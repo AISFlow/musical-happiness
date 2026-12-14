@@ -12,6 +12,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import { ORG_SETTINGS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     AI_PROVIDERS,
@@ -271,7 +272,7 @@
             id="{uid}-base-url"
             type="url"
             bind:value={baseUrl}
-            maxlength={512}
+            maxlength={ORG_SETTINGS.aiBaseUrlMaxChars}
             autocomplete="off"
             spellcheck={false}
             placeholder="https://api.example.com/v1"
@@ -305,7 +306,7 @@
         <Input
           id="{uid}-model"
           bind:value={model}
-          maxlength={100}
+          maxlength={ORG_SETTINGS.aiModelMaxChars}
           autocomplete="off"
           spellcheck={false}
           placeholder={modelPlaceholder}
@@ -332,7 +333,7 @@
           id="{uid}-key"
           type="password"
           bind:value={apiKey}
-          maxlength={512}
+          maxlength={ORG_SETTINGS.aiApiKeyMaxChars}
           autocomplete="off"
           spellcheck={false}
           placeholder={m.org_ai_key_new()}

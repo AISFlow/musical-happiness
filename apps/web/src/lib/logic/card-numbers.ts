@@ -4,6 +4,8 @@
  * `Card.number`). A body never holds the number: what `#12` puts is a
  * reference to the card, by its identifier.
  */
+import { CARDS } from '$lib/api/contract-bounds.ts';
+
 import { foldCase } from './text.ts';
 import type { Card } from './wire.ts';
 
@@ -11,7 +13,16 @@ import type { Card } from './wire.ts';
 const HIGHEST_NUMBER = 2_147_483_647;
 
 /** Format of a board's project unique card ID prefix (e.g. `LAB`, `DEV2`). */
-export const CARD_ID_PREFIX_PATTERN = /^[A-Z][A-Z0-9]{1,7}$/;
+export const CARD_ID_PREFIX_MIN_CHARS = CARDS.idPrefixMinChars;
+export const CARD_ID_PREFIX_MAX_CHARS = CARDS.idPrefixMaxChars;
+export const CARD_ID_PREFIX_PATTERN = new RegExp(CARDS.idPrefixPattern);
+
+const CARD_KEY_QUERY_PATTERN = new RegExp(
+  `^([A-Za-z][A-Za-z0-9]{${String(CARDS.idPrefixMinChars - 1)},${String(CARDS.idPrefixMaxChars - 1)}})-(\\d*)$`,
+);
+const CARD_KEY_NEEDLE_PATTERN = new RegExp(
+  `^[A-Z][A-Z0-9]{0,${String(CARDS.idPrefixMaxChars - 1)}}-?\\d*$`,
+);
 
 /** How many cards `#` offers at most. */
 export const NAMED_AT_MOST = 8;
@@ -58,7 +69,7 @@ export function cardKeyOrNumber(
  */
 export function parseCardKeyQuery(text: string): { prefix: string; number?: number } | undefined {
   const raw = text.trim().replace(/^#/, '');
-  const match = /^([A-Za-z][A-Za-z0-9]{1,7})-(\d*)$/.exec(raw);
+  const match = CARD_KEY_QUERY_PATTERN.exec(raw);
   if (!match?.[1]) return undefined;
   const prefix = match[1].toUpperCase();
   const digits = match[2] ?? '';
@@ -118,7 +129,7 @@ export function cardsNamed(
   const [first] = words;
   const keyNeedle = words.length === 1 && first !== undefined ? first.toUpperCase() : undefined;
   const byKey =
-    keyNeedle && /^[A-Z][A-Z0-9]{0,7}-?\d*$/.test(keyNeedle)
+    keyNeedle && CARD_KEY_NEEDLE_PATTERN.test(keyNeedle)
       ? cards
           .filter((card) => {
             const key = card.cardKey ?? formatCardKey(boardPrefix, card.number);

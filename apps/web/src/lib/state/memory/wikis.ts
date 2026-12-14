@@ -32,14 +32,18 @@ import type {
 } from '../wiki-types.ts';
 
 import { fileAsNew } from './categories.ts';
-import { memberRole } from './container-access.ts';
+import {
+  applyInitialMemoryMembers,
+  checkInitialMemoryMembers,
+  memberRole,
+} from './container-access.ts';
 import { checkedWhole } from './bodies.ts';
 import { MemoryBodyVersions, writtenWhole } from './body-versions.ts';
 import { MemoryPageComments, type OnPage } from './page-comments.ts';
 import { DEFAULT_LIMITS, PageTree, type PageLimits, type Place } from './page-tree.ts';
 import { withMemoryReactions } from './reactions.ts';
 import { fail } from './refuse.ts';
-import { commentOf, copy, memberOf, orderOf, pageOf, scramble } from './shapes.ts';
+import { commentOf, copy, orderOf, pageOf, scramble } from './shapes.ts';
 import { checkWorkspace } from './spaces.ts';
 import { deletedPagesOf, deletion } from './trash.ts';
 import { deriveImportedTitle, parseMemoryDocument } from './wiki-doc-import.ts';
@@ -199,10 +203,12 @@ export class MemoryWikis extends MemoryPageComments implements Wikis {
       createdAt: now,
       updatedAt: now,
     };
+    const initial = checkInitialMemoryMembers(world, workspaceId, userId, draft.members);
     world.containers.set(wiki.id, wiki);
-    world.members.set(wiki.id, [memberOf(wiki.id, userId, 'admin')]);
+    applyInitialMemoryMembers(world, wiki, userId, initial);
+    const memberIds = (world.members.get(wiki.id) ?? []).map((member) => member.userId);
     world.tellContainer(wiki.id, { kind: 'container', container: copy(wiki) });
-    world.tellUsers([userId], { kind: 'container', container: copy(wiki) });
+    world.tellUsers(memberIds, { kind: 'container', container: copy(wiki) });
     // Filed under the maker's default category, as a board is.
     fileAsNew(world, userId, wiki);
     return copy(wiki);

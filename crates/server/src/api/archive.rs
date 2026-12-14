@@ -22,7 +22,7 @@ use super::workspace::{InContainer, InWorkspace};
 use super::{ApiResult, RequiredSession};
 use crate::app::{App, ExportedArchive, Slot, download, utc_day};
 use crate::connection::{Breaker, Connection};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -57,8 +57,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// pages as they stand and the comments on them are its blocks (not the pages in its
 /// trash, nor the versions of bodies).
 ///
-/// A trip has no archive: its plan is not blocks. It is 400 for a trip, which is
-/// exported by `exportTripIcs`, `exportTripGpx` and its own workbook routes.
+/// A trip has no archive: its plan is not blocks. It is 400 (`archive_unsupported_kind`)
+/// for a trip, which is exported by `exportTripIcs`, `exportTripGpx` and its own workbook routes.
 ///
 /// A user runs one export at a time, and the server as many as its setting
 /// `max_concurrent_exports` (2 unless set). Over either it is 429 with the reason
@@ -130,7 +130,7 @@ async fn handle_export_container(
 /// but that a file, a page, a card or a unit the ZIP holds is linked where it is (a
 /// relative link), a person is named in plain text (`@name`), and what else a reference
 /// names is its title where the user reads it, `[[id]]` where not. Comments, the trash
-/// and the versions of bodies are not in it. It is 400 for a trip, as
+/// and the versions of bodies are not in it. It is 400 (`archive_unsupported_kind`) for a trip, as
 /// `exportContainerArchive` is.
 #[utoipa::path(
     get,
@@ -192,7 +192,8 @@ async fn exported_container(ws: &InWorkspace, container_id: &str) -> Result<Cont
     if access.container.kind == ContainerKind::Trip {
         return Err(AppError::bad_request(
             "a trip has no archive: export it with exportTripIcs, exportTripGpx or its workbook",
-        ));
+        )
+        .with_reason(Reason::ArchiveUnsupportedKind));
     }
     Ok(access.container)
 }

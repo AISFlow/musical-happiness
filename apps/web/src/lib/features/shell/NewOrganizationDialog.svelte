@@ -7,6 +7,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -81,7 +82,7 @@
           id="{uid}-name"
           data-testid="new-organization-name"
           autocomplete="organization"
-          maxlength={64}
+          maxlength={NAMES.organizationNameMaxChars}
           enterkeyhint="done"
           disabled={working}
           aria-invalid={problem?.ofName ? 'true' : undefined}

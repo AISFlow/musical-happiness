@@ -29,7 +29,7 @@ use super::{
 };
 use crate::app::{Accepting, Admission, App, Inviting};
 use crate::client_address::ClientAddress;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::{self, ContainerPermission, WorkspacePermission};
 
 /// Where the account to make is in the request that accepts a link: a JSON Pointer.
@@ -69,8 +69,8 @@ pub(super) fn unauthenticated_routes() -> OpenApiRouter<App> {
 /// `editor`; an editor if left out): a guest of the workspace, who sees that board or
 /// wiki and nothing else of it.
 /// Who adds members to the board makes one (its admins, and the workspace's
-/// administrators), while the workspace lets guests be invited
-/// (`setGuestInvitations`); anybody else who sees the board is refused (403), and a
+/// administrators), while the workspace lets guests be invited (`setGuestInvitations`,
+/// else 403 `guest_invitations_disabled`); anybody else who sees the board is refused (403), and a
 /// board the user does not see, or of another workspace, is not there (404). A
 /// template takes no guests (400).
 ///
@@ -159,9 +159,10 @@ async fn guest_of<'r>(
         ));
     }
     if !invites {
-        return Err(AppError::forbidden(
-            "guests are not invited to the boards of this workspace",
-        ));
+        return Err(
+            AppError::forbidden("guests are not invited to the boards of this workspace")
+                .with_reason(Reason::GuestInvitationsDisabled),
+        );
     }
     Ok(Inviting::Guest { container_id, role })
 }

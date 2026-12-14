@@ -3,12 +3,16 @@
 //! A category is a row while it exists. Deleting one removes the row, and with it the
 //! filing of boards under it.
 
+mod delete;
+
 use std::collections::HashSet;
 
 use fvoci_model::{Category, CategoryPatch, CategoryType};
 
+pub use delete::DeletedCategoryMoves;
+
 use crate::Store;
-use crate::db::{FromRow, Id, Row, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope, Time, require_id};
 use crate::error::StoreError;
 
 /// The distance between the sort orders of consecutive categories. Categories are listed
@@ -81,32 +85,6 @@ impl Store {
             .await
     }
 
-    /// Deletes a category of a user in a workspace. The boards filed under it are filed under
-    /// nothing afterwards.
-    ///
-    /// Deleting a category that does not exist, or belongs to another user or workspace,
-    /// succeeds and changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn delete_category(
-        &self,
-        category_id: &str,
-        user_id: &str,
-        workspace_id: &str,
-    ) -> Result<(), StoreError> {
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("DELETE FROM categories WHERE id = ");
-            sql.bind(Id(category_id))
-                .push_bind(" AND user_id = ", Id(user_id))
-                .push_bind(" AND workspace_id = ", Id(workspace_id));
-            scope.execute(sql).await?;
-            Ok(())
-        })
-        .await
-    }
-
     /// Partially updates `name` of a user's category in `workspace_id` in a single
     /// transaction, returning whether the row changed. System categories and no-op
     /// patches return [`CategoryPatchOutcome::Unchanged`] without issuing an `UPDATE`.
@@ -124,12 +102,16 @@ impl Store {
         patch: &CategoryPatch,
     ) -> Result<CategoryPatchOutcome, StoreError> {
         self.transaction(async |scope| {
-            let mut category = get_category(scope, category_id).await?;
-            if category.workspace_id != workspace_id || category.user_id != user_id {
-                return Err(StoreError::not_found(format_args!(
-                    "category ID={category_id}"
-                )));
-            }
+            let mut lock_sql =
+                scope.sql(["SELECT ", CATEGORY_COLUMNS, " FROM categories WHERE id = "]);
+            lock_sql
+                .bind(Id(category_id))
+                .push_bind(" AND user_id = ", Id(user_id))
+                .push_bind(" AND workspace_id = ", Id(workspace_id));
+            let mut category: Category = scope
+                .first_held(LockRank::Category, lock_sql, RowLock::NoKeyUpdate)
+                .await?
+                .ok_or_else(|| StoreError::not_found(format_args!("category ID={category_id}")))?;
             if category.category_type == CategoryType::System {
                 return Ok(CategoryPatchOutcome::Unchanged(category));
             }
@@ -183,10 +165,16 @@ impl Store {
                 return Err(StoreError::DuplicateReorderId(category_id.clone()));
             }
         }
-        self.with_write_conn(async |scope| {
-            if new_order.is_empty() {
-                return Ok(());
-            }
+        if new_order.is_empty() {
+            return Ok(new_order);
+        }
+        require_id(user_id)?;
+        require_id(workspace_id)?;
+        for category_id in &new_order {
+            require_id(category_id)?;
+        }
+        self.transaction(async |scope| {
+            lock_user_categories(scope, user_id, workspace_id, RowLock::NoKeyUpdate).await?;
             let mut sql = scope.sql("UPDATE categories SET sort_order = CASE id");
             // From the first gap, not from 0: a new category is put at 0, before them all.
             let sort_orders = (1..).map(|position: i64| position * CATEGORY_SORT_ORDER_GAP);
@@ -255,10 +243,40 @@ pub(crate) async fn get_user_categories(
     scope.all(sql).await
 }
 
+/// Holds every category row of `(user_id, workspace_id)` in ascending `id` order so
+/// concurrent creates, reorders, and deletes never deadlock on arbitrary heap scan order.
+async fn lock_user_categories(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    workspace_id: &str,
+    lock: RowLock,
+) -> Result<Vec<String>, StoreError> {
+    let mut sql = scope.sql("SELECT id FROM categories WHERE user_id = ");
+    sql.bind(Id(user_id))
+        .push_bind(" AND workspace_id = ", Id(workspace_id))
+        .push(" ORDER BY id");
+    scope.all_held(LockRank::Category, sql, lock).await
+}
+
 pub(crate) async fn create_category(
     scope: &mut Scope<'_>,
     category: &Category,
 ) -> Result<(), StoreError> {
+    // Hold `users` under `LockRank::Users` before `LockRank::Category` so `create_category`
+    // (`INSERT` checks the `users` FK) and `account_erasure` (`Users -> categories`) take
+    // locks in the same order.
+    let mut user_sql = scope.sql("SELECT id FROM users WHERE id = ");
+    user_sql.bind(Id(&category.user_id));
+    let _: Option<String> = scope
+        .first_held(LockRank::Users, user_sql, RowLock::KeyShare)
+        .await?;
+    lock_user_categories(
+        scope,
+        &category.user_id,
+        &category.workspace_id,
+        RowLock::NoKeyUpdate,
+    )
+    .await?;
     let mut sql = scope.sql(
         "INSERT INTO categories (id, name, user_id, workspace_id, created_at, updated_at, \
          sort_order, type) VALUES (",

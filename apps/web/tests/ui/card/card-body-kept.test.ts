@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { KeepOutcome } from '$lib/features/card/body-versions.svelte.ts';
 import CardBody from '$lib/features/card/CardBody.svelte';
+import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 import { BoardStore } from '$lib/state/board.svelte.ts';
 import { CardStore } from '$lib/state/card.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -37,7 +38,10 @@ function body(keep: () => Promise<KeepOutcome>): ReturnType<typeof render> {
     updatedAt: 0,
   };
   const container = new BoardStore(workspace, 'b1');
-  container.members = [{ containerId: 'b1', userId: 'u1', role: 'editor', synthetic: false }];
+  container.members = [
+    { containerId: 'b1', userId: 'u1', role: 'editor', effectiveRole: 'editor', synthetic: false },
+  ];
+  container.permissions = { ...READ_ONLY_PERMISSIONS, canEdit: true, canComment: true };
   const card = new CardStore(container, 'c1', () => undefined);
   card.body = doc(paragraph(text('The body')));
   return render(CardBody, { props: { container, card, keep } });

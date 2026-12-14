@@ -231,10 +231,29 @@ test.describe('pointer drag, resize, slot create, and read-only guard', () => {
     await page.evaluate(() => {
       const board = (
         window as unknown as {
-          fvociDev: { workspace: { board: { members: Record<string, unknown>[] } } };
+          fvociDev: {
+            workspace: {
+              board: { members: Record<string, unknown>[]; permissions: Record<string, boolean> };
+            };
+          };
         }
       ).fvociDev.workspace.board;
-      board.members = board.members.map((member) => ({ ...member, role: 'viewer' }));
+      board.members = board.members.map((member) => ({
+        ...member,
+        role: 'viewer',
+        effectiveRole: 'viewer',
+      }));
+      board.permissions = {
+        ...board.permissions,
+        canEdit: false,
+        canComment: false,
+        canManageProperties: false,
+        canManageVisibility: false,
+        canManageRoles: false,
+        canDelete: false,
+        canShare: false,
+        canManageOthersComments: false,
+      };
     });
 
     await expect(timeGrid(page).locator('[data-time-resize]')).toHaveCount(0);

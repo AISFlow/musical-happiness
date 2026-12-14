@@ -208,9 +208,10 @@ impl App {
             .cancel_account_deletion(user_id, now_millis())
             .await?
         {
-            return Err(AppError::conflict(
-                "the account does not wait to be deleted",
-            ));
+            return Err(
+                AppError::conflict("the account does not wait to be deleted")
+                    .with_reason(Reason::AccountDeletionNotPending),
+            );
         }
         tracing::info!(user_id, "the asking to delete an account was taken back");
         Ok(())

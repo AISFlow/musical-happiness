@@ -7,6 +7,7 @@
   from here.
 -->
 <script lang="ts">
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
@@ -45,7 +46,7 @@
       bind:value={newName}
       aria-label={m.org_new_workspace_name()}
       placeholder={m.org_new_workspace_name()}
-      maxlength={64}
+      maxlength={NAMES.workspaceNameMaxChars}
       class="roomy:h-touch"
       data-testid="new-workspace-name"
     />

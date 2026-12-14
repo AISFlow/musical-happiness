@@ -18,8 +18,12 @@
   }: { workspace: Workspace; router: Router; workspaceId: string } = $props();
 
   async function packFolder(files: FileList): Promise<FolderPackResult> {
-    const { packFolderAsZip } = await import('$lib/features/shell/folder-zip.ts');
-    return packFolderAsZip(files);
+    const [{ packFolderAsZip }, maxBytes] = await Promise.all([
+      import('$lib/features/shell/folder-zip.ts'),
+      // dropped: fall back to DEFAULT_MAX_IMPORT_BYTES when client-config cannot be read; server enforces the exact cap
+      workspace.backend.maxImportBytes?.().catch(() => undefined),
+    ]);
+    return packFolderAsZip(files, 'keep', maxBytes);
   }
 </script>
 

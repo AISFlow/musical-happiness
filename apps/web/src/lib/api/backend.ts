@@ -247,6 +247,9 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   async trashRetentionDays(): Promise<number> {
     return (await this.#config.read()).trashRetentionDays;
   }
+  async maxImportBytes(): Promise<number> {
+    return (await this.#config.read()).maxImportBytes;
+  }
   async legalLinks(): Promise<LegalLinks> {
     return legalLinksOf(await this.#config.read());
   }

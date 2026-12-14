@@ -9,6 +9,7 @@
   changes, and through a refusal of it.
 -->
 <script lang="ts">
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -62,7 +63,7 @@
       <Input
         id="{uid}-name"
         bind:value={name}
-        maxlength={64}
+        maxlength={NAMES.organizationNameMaxChars}
         autocomplete="off"
         disabled={admin.busy}
         class="text-base md:text-sm roomy:h-touch"

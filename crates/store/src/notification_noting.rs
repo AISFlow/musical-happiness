@@ -13,8 +13,8 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Block, BlockType, CardPropertyDefinition, Container, JsonMap, NotificationKind, OrgKind,
-    assigned_users,
+    Block, BlockType, CardPropertyDefinition, Container, ContainerKinds, JsonMap, NotificationKind,
+    OrgKind, assigned_users,
 };
 use serde_json::Value;
 
@@ -342,22 +342,22 @@ impl Noted<'_> {
         sql
     }
 
-    /// Narrows a statement of [`Noted::noting`] to what is noted
-    /// at all: a board or a wiki that is no template, of an organization people work
-    /// in together (in the space of one account nobody else reads anything), for users
-    /// that are accounts (one that was erased is none).
+    /// Narrows a statement of [`Noted::noting`] to what is noted at all: a non-template
+    /// container in [`ContainerKinds::NOTIFIED`] (shared with `notification_places` so the
+    /// outbox and resolver cannot drift), in a shared organization, for live users.
     fn push_noted(&self, sql: &mut Sql, kind: NotificationKind) {
         sql.push_bind(
             " WHERE u.erased_at IS NULL AND bo.id = ",
             Id(&self.block.container_id),
         )
-        .push_bind(" AND bo.is_template = ", false)
-        .push_bind(" AND (o.kind = ", OrgKind::Shared.as_str())
-        .push_bind(
-            " OR ",
-            matches!(kind, NotificationKind::DueSoon | NotificationKind::DueToday),
-        )
-        .push(")");
+        .push_bind(" AND bo.is_template = ", false);
+        crate::container_kinds::push_kinds(sql, "bo.kind", ContainerKinds::NOTIFIED);
+        sql.push_bind(" AND (o.kind = ", OrgKind::Shared.as_str())
+            .push_bind(
+                " OR ",
+                matches!(kind, NotificationKind::DueSoon | NotificationKind::DueToday),
+            )
+            .push(")");
     }
 
     /// Notes that `users` may be told of `kind`: each as the doing of whoever named
@@ -473,8 +473,9 @@ async fn watch_all(
                 .bind_list(batch.iter().map(|user| Id(user)))
                 .push(") WHERE u.erased_at IS NULL AND b.id IN (")
                 .bind_list(blocks.iter().map(|block_id| Id(block_id)))
-                .push_bind(") AND bo.is_template = ", false)
-                .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+                .push_bind(") AND bo.is_template = ", false);
+            crate::container_kinds::push_kinds(&mut sql, "bo.kind", ContainerKinds::NOTIFIED);
+            sql.push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
                 // In one order, whoever watches: two writers of the same rows wait for
                 // one another's, and never each for the other's.
                 .push(" ORDER BY b.id, u.id ON CONFLICT (block_id, user_id) DO NOTHING");
@@ -518,16 +519,9 @@ pub(crate) async fn note_new_cards(
     watch_all(scope, &watched, &[writer]).await
 }
 
-/// Who added whom to which shared-organization container, for [`Store::note_added_to_container`].
-#[derive(Debug, Clone, Copy)]
-pub struct AddedToContainerNotice<'a> {
-    /// Target board, wiki, or course identifier.
-    pub container_id: &'a str,
-    /// User who received membership.
-    pub recipient_id: &'a str,
-    /// User who granted membership.
-    pub actor_id: &'a str,
-}
+mod added;
+
+pub use added::AddedToContainerNotice;
 
 impl Store {
     /// Makes a user who was given a card a watcher of it, where they are not already:
@@ -542,65 +536,4 @@ impl Store {
         self.with_write_conn(async |scope| watch(scope, block_id, &[user_id]).await)
             .await
     }
-
-    /// Notes in `notification_outbox` that `notice.recipient_id` was added to a
-    /// non-template shared-organization container `notice.container_id` by
-    /// `notice.actor_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn note_added_to_container(
-        &self,
-        notice: AddedToContainerNotice<'_>,
-    ) -> Result<(), StoreError> {
-        let AddedToContainerNotice {
-            container_id,
-            recipient_id,
-            actor_id,
-        } = notice;
-        if actor_id.is_empty()
-            || actor_id == recipient_id
-            || !fvoci_model::is_id(recipient_id)
-            || !fvoci_model::is_id(container_id)
-        {
-            return Ok(());
-        }
-        self.with_write_conn(async |scope| {
-            note_added_to_container_in_tx(scope, container_id, recipient_id, actor_id).await
-        })
-        .await
-    }
-}
-
-pub(crate) async fn note_added_to_container_in_tx(
-    scope: &mut Scope<'_>,
-    container_id: &str,
-    recipient_id: &str,
-    actor_id: &str,
-) -> Result<(), StoreError> {
-    if actor_id.is_empty() || actor_id == recipient_id {
-        return Ok(());
-    }
-    let now = scope.now_millis();
-    let mut sql = scope.sql(
-        "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, \
-         block_id, container_id, actor_id, seq, due_at) SELECT w.org_id, u.id, ",
-    );
-    sql.bind(NotificationKind::AddedToContainer.as_str())
-        .push_bind(", ", Id(container_id))
-        .push_bind(", ", Id(container_id))
-        .push_bind(", bo.id, ", OptId(actor_id))
-        .push_bind(", ", now)
-        .push_bind(", ", Time(now))
-        .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
-        .push(&scope.same_organization(&[("w", "bo")]))
-        .push(" JOIN organizations AS o ON o.id = w.org_id")
-        .push_bind(" JOIN users AS u ON u.id = ", Id(recipient_id))
-        .push_bind(" WHERE u.erased_at IS NULL AND bo.id = ", Id(container_id))
-        .push_bind(" AND bo.is_template = ", false)
-        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
-        .push(NOTED_AGAIN);
-    scope.execute(sql).await?;
-    Ok(())
 }

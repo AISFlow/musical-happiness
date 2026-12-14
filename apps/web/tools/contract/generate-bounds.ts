@@ -44,9 +44,12 @@ type BoundValue = number | string;
 
 function readBound(schema: JsonSchema | undefined, bound: BoundKey, label: string): BoundValue {
   const value = schema?.[bound];
+  if (bound === 'pattern') {
+    if (typeof value === 'string' && value.length > 0) return value;
+    throw new Error(`missing or non-string OpenAPI bound ${label}.${bound}`);
+  }
   if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.length > 0) return value;
-  throw new Error(`missing OpenAPI bound ${label}.${bound}`);
+  throw new Error(`missing or non-numeric OpenAPI bound ${label}.${bound}`);
 }
 
 function indexOperations(doc: OpenApiDoc): Map<string, Operation> {

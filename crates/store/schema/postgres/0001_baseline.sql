@@ -855,7 +855,7 @@ CREATE TABLE organizations (
 );
 CREATE INDEX organizations_created_by_idx ON organizations (created_by)
     WHERE created_by IS NOT NULL;
-CREATE INDEX organizations_purge_after_idx ON organizations (purge_after)
+CREATE INDEX organizations_purge_after_idx ON organizations (purge_after, id)
     WHERE purge_after IS NOT NULL;
 CREATE INDEX organizations_deletion_requested_by_idx ON organizations (deletion_requested_by)
     WHERE deletion_requested_by IS NOT NULL;
@@ -924,6 +924,8 @@ CREATE TABLE organization_members (
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
 CREATE INDEX organization_members_user_id_idx ON organization_members (user_id);
+CREATE INDEX organization_members_org_id_created_at_idx
+    ON organization_members (org_id, created_at, user_id);
 CREATE TRIGGER organization_members_of_a_space
     BEFORE INSERT OR UPDATE OF org_id, user_id ON organization_members
     FOR EACH ROW EXECUTE FUNCTION spaces_take_their_owner_alone();

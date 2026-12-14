@@ -5,6 +5,8 @@
  * of a container the reader does not read is in it, and no diary ever is.
  */
 
+import { GRAPH } from '$lib/api/contract-bounds.ts';
+
 /** What a node is. */
 export type GraphNodeKind =
   'board' | 'card' | 'wiki' | 'page' | 'course' | 'unit' | 'journal' | 'journal_entry';
@@ -49,11 +51,11 @@ export interface WorkspaceGraph {
   readonly truncated: boolean;
 }
 
-/** The server's default and greatest number of nodes. */
-export const GRAPH_DEFAULT_LIMIT = 250;
+/** The server's default number of nodes (the maximum is `GRAPH.maxLimit`, 500). */
+export const GRAPH_DEFAULT_LIMIT = GRAPH.defaultLimit;
 
 /** The most nodes a local graph (`focusId`) has, the block it is around included. */
-export const GRAPH_LOCAL_MAX_NODES = 120;
+export const GRAPH_LOCAL_MAX_NODES = GRAPH.localMaxNodes;
 
 /** What of the graph is asked for: every kind where none is named. */
 export interface GraphQuery {

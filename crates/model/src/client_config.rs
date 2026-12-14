@@ -151,9 +151,10 @@ pub struct ClientConfig {
     pub allow_hwp_viewer: bool,
     /// Target URL for the "Powered by fvoci" link on public intake forms (`form_badge_url`).
     pub form_badge_url: String,
-    /// Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
-    /// glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
-    /// `"/tiles"` behind a Cloudflare R2 route, or empty when disabled).
+    /// Base URL or same-origin path prefix where self-hosted vector basemap assets
+    /// (`.pmtiles`, PBF glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`,
+    /// switchable to a same-origin prefix like `"/tiles"`, an explicit operator-controlled
+    /// `https://` URL such as `"https://maps.fvoci.com"`, or empty when disabled).
     pub map_base_path: String,
     /// Whether a self-hosted vector basemap is configured and available at `mapBasePath`.
     /// When false, clients stay on the offline SVG fallback without loading vector map

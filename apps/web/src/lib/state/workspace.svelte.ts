@@ -93,6 +93,10 @@ export class Workspace {
   workspaceUsers = $state.raw<User[]>([]);
   containers = $state.raw<Container[]>([]);
   categories = $state.raw<Category[]>([]);
+  /** True once `categories` reflects a server/WS read for the current visit (false on cached snapshot or rollback). */
+  categoriesServerConfirmed = $state(false);
+  /** In-flight optimistic `deleteCategory` requests for the current visit. */
+  pendingCategoryDeletes = $state(0);
   settings = $state.raw<AccountSettings>(DEFAULT_ACCOUNT_SETTINGS);
   /** Server-configured default retention (from `/api/v1/client-config`), used when plans are off. */
   defaultTrashRetentionDays = $state(30);
@@ -117,6 +121,10 @@ export class Workspace {
 
   readonly sidebar = $derived<SidebarCategory[]>(
     sidebarOf(this.categories, this.containers, this.locale, readerOf(this)),
+  );
+  /** True only when `categories` came from a confirmed server/WS read with no category delete in flight. */
+  readonly categoriesConfirmed = $derived(
+    this.categoriesServerConfirmed && this.pendingCategoryDeletes === 0,
   );
   readonly hiddenContainers = $derived<Container[]>(
     hiddenContainersOf(this.categories, this.containers, this.sidebar, this.locale),

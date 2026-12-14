@@ -7,6 +7,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { ROUTINES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     ROUTINE_COLORS,
@@ -103,14 +104,19 @@
         <input
           bind:value={title}
           required
-          maxlength="80"
+          maxlength={ROUTINES.titleMaxChars}
           placeholder={m.routine_field_title_placeholder()}
           data-testid="routine-title-input"
         />
       </label>
       <label class="field icon">
         <span>{m.routine_field_icon()}</span>
-        <input bind:value={icon} maxlength="16" placeholder="🏃" data-testid="routine-icon-input" />
+        <input
+          bind:value={icon}
+          maxlength={ROUTINES.iconMaxChars}
+          placeholder="🏃"
+          data-testid="routine-icon-input"
+        />
       </label>
     </div>
 
@@ -154,7 +160,7 @@
             type="number"
             bind:value={target}
             min="0.01"
-            max="1000000"
+            max={ROUTINES.valueMax}
             step="any"
             required
             inputmode="decimal"
@@ -165,7 +171,7 @@
           <span>{m.routine_field_unit()}</span>
           <input
             bind:value={unit}
-            maxlength="24"
+            maxlength={ROUTINES.unitMaxChars}
             placeholder={m.routine_field_unit_placeholder()}
             data-testid="routine-unit-input"
           />

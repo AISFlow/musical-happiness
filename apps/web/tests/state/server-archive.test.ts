@@ -412,4 +412,18 @@ describe('an export that does not arrive whole', () => {
       .catch((error: unknown) => error);
     expect(isBackendError(refused) && refused.status).toBe(0);
   });
+
+  it('reads runtime maxImportBytes from client-config', async () => {
+    vi.stubGlobal('fetch', (url: string) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            url.endsWith('/client-config') ? { maxFileBytes: 10, maxImportBytes: 42_000 } : {},
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+    expect(await serverBackend('').maxImportBytes()).toBe(42_000);
+  });
 });

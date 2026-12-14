@@ -160,13 +160,29 @@ test.describe('a mouse', () => {
     await page.evaluate(() => {
       const board = (
         window as unknown as {
-          fvociDev: { workspace: { board: { members: Record<string, unknown>[] } } };
+          fvociDev: {
+            workspace: {
+              board: { members: Record<string, unknown>[]; permissions: Record<string, boolean> };
+            };
+          };
         }
       ).fvociDev.workspace.board;
       board.members = board.members.map((member) => ({
         ...member,
         role: 'viewer',
+        effectiveRole: 'viewer',
       }));
+      board.permissions = {
+        ...board.permissions,
+        canEdit: false,
+        canComment: false,
+        canManageProperties: false,
+        canManageVisibility: false,
+        canManageRoles: false,
+        canDelete: false,
+        canShare: false,
+        canManageOthersComments: false,
+      };
     });
     await expect(bars(page, 'Open a card').locator('[data-grip]')).toHaveCount(0);
     await dragTo(page, bars(page, 'Open a card'), '2026-11-19', async () => {

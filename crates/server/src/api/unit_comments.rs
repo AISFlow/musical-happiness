@@ -93,7 +93,8 @@ async fn handle_get_unit_comments(
 /// Write a comment on a unit
 ///
 /// For the course's members from the commenter's role up (whoever reads an open course
-/// without joining it is refused with 403).
+/// without joining it is refused with 403). Returns the raw [`Block`]; caller-scoped
+/// `canEdit`/`canDelete` flags are stamped on list reads (`getUnitComments`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/courses/{courseId}/units/{unitId}/comments",
@@ -113,7 +114,9 @@ async fn handle_create_unit_comment(
 /// Change a comment on a unit
 ///
 /// Writes a new text over the comment: by its author from the commenter's role up, and
-/// the comment of somebody else by the course's admins only (403).
+/// the comment of somebody else by the course's admins only (403). Returns the raw
+/// [`Block`]; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+/// (`getUnitComments`).
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/courses/{courseId}/units/{unitId}/comments/{commentId}",
@@ -155,7 +158,8 @@ async fn handle_delete_unit_comment(
 ///
 /// Restores a comment deleted on its own onto its unit: for its author from the
 /// commenter's role up if they deleted it themselves, and for the course's admins
-/// whoever wrote or deleted it.
+/// whoever wrote or deleted it. Returns the raw [`Block`]; caller-scoped
+/// `canEdit`/`canDelete` flags are stamped on list reads (`getUnitComments`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/courses/{courseId}/units/{unitId}/comments/{commentId}/restore",

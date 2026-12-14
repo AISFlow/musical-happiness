@@ -2,8 +2,9 @@
 //! build-time `PUBLIC_MAP_*` / `PUBLIC_TILE_*` URLs in production web sources.
 //!
 //! Strict PIPA compliance requires every map tile, `PMTiles` archive, PBF glyph, and sprite
-//! request to remain strictly same-origin (`${origin}${mapBasePath}/...`, driven by
-//! runtime `FVOCI_MAP_BASE_PATH`). No production file under `apps/web/src/` may embed
+//! request to stay on the app's own origin (`${origin}${mapBasePath}/...`) or an explicit
+//! operator-controlled first-party HTTPS basemap origin driven by runtime
+//! `FVOCI_MAP_BASE_PATH`. No production file under `apps/web/src/` may embed hardcoded
 //! third-party tile/glyph/style hostnames or bake `PUBLIC_MAP_*` / `PUBLIC_TILE_*`
 //! hostnames at build time.
 
@@ -17,8 +18,9 @@ pub(crate) const GUARD: Guard = Guard {
     name: "self-hosted map endpoints",
     switch: Switch::On,
     fix: "construct vector-map tile, glyph, and sprite URLs at runtime from \
-          window.location.origin + ClientConfig.mapBasePath (FVOCI_MAP_BASE_PATH), \
-          never from external map hosts or build-time PUBLIC_MAP_*/PUBLIC_TILE_* variables",
+          ClientConfig.mapBasePath (FVOCI_MAP_BASE_PATH: same-origin prefix or explicit \
+          operator-controlled first-party HTTPS origin), never from hardcoded third-party \
+          map hosts or build-time PUBLIC_MAP_*/PUBLIC_TILE_* variables",
 };
 
 /// External map tile, glyph, style, and basemap hosts forbidden in production web code.

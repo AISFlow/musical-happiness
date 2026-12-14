@@ -7,13 +7,15 @@ import { isEmptyDoc } from '../editor/schema.ts';
 import type { PagePlace } from '../logic/page-moves.ts';
 import type { Container } from '../logic/wire.ts';
 
-import type {
-  Courses,
-  CourseUnit,
-  CourseUnitDetail,
-  DeletedItem,
-  Paging,
-  UnitDraft,
+import {
+  accessOf,
+  containerOnly,
+  type Courses,
+  type CourseUnit,
+  type CourseUnitDetail,
+  type DeletedItem,
+  type Paging,
+  type UnitDraft,
 } from './backend.ts';
 import { containerOfWorkspace } from './board-parts.ts';
 import { CourseMeetingsState } from './course-meetings.svelte.ts';
@@ -298,7 +300,6 @@ export class CourseStore
         containerOfWorkspace(backend, this.courseId, workspaceId, 'course'),
         this.#courses.units(this.courseId),
         backend.members(this.courseId),
-        backend.myPermissions(this.courseId),
         this.#courses.myProgress(this.courseId, workspaceId),
         this.#courses.progressSummary(this.courseId, workspaceId),
         this.#courses.schedule(this.courseId, workspaceId),
@@ -306,9 +307,15 @@ export class CourseStore
       if (initialUnitId) this.showUnit(initialUnitId, { speculative: true });
       else this.speculativeItemId = undefined;
 
-      const [course, units, members, permissions, progress, summary, schedule] = await reads;
+      const [courseLoaded, units, members, progress, summary, schedule] = await reads;
       if (this.isClosed() || reading !== this.currentReading()) return;
-      this.applyLoadedContainer(course, members, permissions, membersTold, permSeq);
+      this.applyLoadedContainer(
+        containerOnly(courseLoaded),
+        members,
+        accessOf(courseLoaded),
+        membersTold,
+        permSeq,
+      );
       const pendingPermissions = this.permGate.pendingAfter(permSeq);
       if (pendingPermissions) {
         await pendingPermissions;

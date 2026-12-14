@@ -8,6 +8,7 @@
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import { untrack } from 'svelte';
 
+  import { PAPERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type {
     CitationTargetKind,
@@ -129,8 +130,13 @@
     if (!loader || !selectedKey) return;
     const [ownerId, libraryId, itemKey] = selectedKey.split('|');
     if (!ownerId || !libraryId || !itemKey) return;
-    const parsed = Number.parseInt(String(pageInput ?? '').trim(), 10);
-    const page = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    const parsed = typeof pageInput === 'number' ? pageInput : Number.NaN;
+    const page =
+      Number.isSafeInteger(parsed) &&
+      parsed >= PAPERS.citationPageMin &&
+      parsed <= PAPERS.citationPageMax
+        ? parsed
+        : null;
     const turn = seq;
     const activeWorkspaceId = workspaceId;
     const activeContainerId = containerId;
@@ -342,8 +348,8 @@
           <div class="flex flex-wrap gap-2">
             <input
               type="number"
-              min="1"
-              max="100000"
+              min={PAPERS.citationPageMin}
+              max={PAPERS.citationPageMax}
               bind:value={pageInput}
               placeholder={m.library_cite_page_placeholder()}
               data-testid="card-citation-page-input"
@@ -351,7 +357,7 @@
             />
             <input
               type="text"
-              maxlength="2000"
+              maxlength={PAPERS.citationQuoteMaxChars}
               bind:value={quoteInput}
               placeholder={m.library_cite_quote_placeholder()}
               data-testid="card-citation-quote-input"

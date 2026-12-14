@@ -119,9 +119,15 @@ impl App {
     ) -> Result<TripSnapshot, AppError> {
         let on = self.reach(user_id, container_id).await?;
         let container = on.require(ContainerPermission::View, READ_DENIED)?.clone();
-        let my_permissions = on
-            .access()
-            .map_or_default(super::ContainerAccess::my_permissions);
+        let my_permissions = match on.access() {
+            Some(access) => {
+                let public_links = self
+                    .can_share_container(access.grant, access.container.kind)
+                    .await?;
+                access.my_permissions(public_links)
+            }
+            None => fvoci_model::MyContainerPermissions::default(),
+        };
         let read = self.store().read_trip(container_id).await?;
         let (notes, plan) = places_off_thread(read.notes).await?;
         let settlement = compute_trip_settlement(&read.settings, &read.travelers, &read.expenses);

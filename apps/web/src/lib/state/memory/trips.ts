@@ -30,7 +30,7 @@ import type {
 
 import { MemoryBodyVersions } from './body-versions.ts';
 import { fileAsNew } from './categories.ts';
-import { memberRole } from './container-access.ts';
+import { memberRole, memoryPermissionsOf } from './container-access.ts';
 import { fail } from './refuse.ts';
 import { copy, memberOf } from './shapes.ts';
 import { checkWorkspace } from './spaces.ts';
@@ -168,12 +168,17 @@ export class MemoryTrips implements Trips {
   async snapshot(workspaceId: string, tripId: string): Promise<TripSnapshot> {
     await this.#gate();
     const { container, trip } = this.#read(workspaceId, tripId);
-    return snapshotOf(
-      container,
-      trip,
-      notesOf(this.#world, tripId),
-      this.#geoStatus(trip.settings),
+    const { joinPermissions, joinRole, ...permissions } = memoryPermissionsOf(
+      this.#world,
+      this.#userId,
+      tripId,
     );
+    return {
+      ...snapshotOf(container, trip, notesOf(this.#world, tripId), this.#geoStatus(trip.settings)),
+      permissions,
+      ...(joinPermissions === undefined ? {} : { joinPermissions }),
+      ...(joinRole === undefined ? {} : { joinRole }),
+    };
   }
 
   async putSettings(workspaceId: string, tripId: string, update: TripSettingsUpdate) {

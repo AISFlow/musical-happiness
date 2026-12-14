@@ -199,6 +199,7 @@ wrangler r2 bucket lifecycle list <bucket>
 **서명한 직접 업로드 (`public_url`)**: `file_storage`가 `s3`이고 `public_url`을 설정하면 웹 앱이 브라우저에서 버킷으로 직접 업로드합니다(WebDAV, Zotero 플러그인, 아카이브 가져오기는 항상 서버 경유).
 서버는 권한·파일 크기·조직 저장 용량·열린 업로드 한도를 검사한 뒤 5분간 유효한 서명 URL(`host`, `content-length`, `content-type`, `if-none-match: *`)을 발급합니다.
 10 MiB를 넘는 파일은 멀티파트 부분마다 URL을 발급하고 최종 완료는 서버가 수행합니다.
+
 업로드 완료 후 서버가 객체 길이와 내용을 한 번 읽어 SHA-256 다이제스트와 검색 텍스트를 기록하며, 커밋 동시 한도(읽기 4개, 대기 포함 16개)를 넘으면 429 `uploads_busy`와 `Retry-After`로 답합니다.
 취소되거나 1시간 안에 완료되지 않은 업로드는 서버가 객체와 멀티파트 세션을 정리하며, 24시간을 넘긴 미등록 멀티파트 업로드도 목록 조회 후 중단합니다.
 앱 페이지의 `connect-src`에는 `public_url` 출처 하나만 추가됩니다.
@@ -493,13 +494,6 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 | `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없습니다 |
 | `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없습니다 |
 
-## 키: 운영자 전용 연동
-
-| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
-|---|---|---|---|---|
-| `accounting_data_url` | `FVOCI_ACCOUNTING_DATA_URL` | 문자열 | `""` | 운영자 전용 선택 연동의 엔드포인트 주소입니다. |
-| `accounting_data_token` | `FVOCI_ACCOUNTING_DATA_TOKEN` | 문자열 | `""` | 운영자 전용 선택 연동에 사용하는 Bearer 토큰 설정입니다. |
-
 ## 키: 조직의 요금제
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
@@ -579,16 +573,18 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 
 ## 키: 벡터 지도 베이스맵 (PMTiles)
 
-여행 경로 지도(`TripRouteMap`), 보드 지도 보기, 카드·도감 위치 지도는 브라우저가 외부 타일·글꼴 서버에 직접 연결하지 않도록 **동일 출처(same-origin)** 자체 호스팅 벡터 베이스맵(`planet.pmtiles`, PBF 글꼴 글리프, 라이트·다크 스프라이트)을 사용합니다.
+여행 경로 지도(`TripRouteMap`), 보드 지도 보기, 카드·도감 위치 지도는 브라우저가 제3자 타일·글꼴 서버에 연결하지 않도록 자체 호스팅 벡터 베이스맵(`planet.pmtiles`, PBF 글꼴 글리프, 라이트·다크 스프라이트)을 **동일 출처(same-origin)** 또는 운영자가 직접 통제하는 **자사 HTTPS 베이스맵 출처**(예: 전용 R2 사용자 지정 도메인 `https://maps.fvoci.com`)에서만 읽습니다.
+`https://` 주소를 지정할 때는 **반드시 운영자가 직접 통제하는 자사 호스트**여야 하며 제3자 타일 CDN은 쓰지 마십시오(바이트 범위 요청이 개인 공간 여행을 포함한 지도 뷰포트와 클라이언트 IP를 드러내기 때문입니다).
 베이스맵 저장소는 조직 파일 저장소(`file_storage_path`, `file_storage_s3`)와 물리적·논리적으로 분리되어 있으며 조직 저장 용량이나 파일 정리 대상에 포함하지 않습니다.
 
 - **로컬 개발·오프라인·폐쇄망 설치**: `map_base_path`를 기본값 `"/api/geo"`로 두고 `map_tiles_storage`를 `"local"`(`map_tiles_path` 지정) 또는 `"s3"`(전용 `fvoci-maps` 버킷)로 설정하십시오. `/api/geo/planet.pmtiles`는 최대 `4 MiB` 단일 `Range` 요청만 `206 Partial Content`로 스트리밍하며, 전체 다운로드나 `4 MiB` 초과 범위는 `416`으로 거절합니다.
-- **운영 환경(Cloudflare 엣지 + 전용 `fvoci-maps` R2 버킷)**: Cloudflare Worker/규칙이 동일 출처 `/tiles/*`를 전용 `fvoci-maps` R2 버킷에서 직접 응답하도록 구성하고 서버에는 `FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none`을 설정하십시오. 이 구성에서는 오리진 트래픽과 제3자 IP 노출이 모두 0입니다.
+- **권장 운영 환경(무-Worker R2 사용자 지정 도메인 직접 서빙)**: 전용 `fvoci-maps` R2 버킷에 운영자 소유의 사용자 지정 도메인(예: `https://maps.fvoci.com` 또는 무중단 교체를 위한 버전 경로 `https://maps.fvoci.com/v4`)을 연결하고, 버킷 CORS(`AllowedOrigins`: 앱 출처만 허용, `AllowedMethods: ["GET", "HEAD"]`, `AllowedHeaders: ["Range", "If-None-Match", "If-Match"]`, **`ExposeHeaders: ["ETag", "Content-Length", "Content-Range", "Accept-Ranges"]`** — PMTiles 4.5.0의 아카이브 교체 감지 및 `416` 복구에 필수)와 무료 Cloudflare WAF·Cache Rules를 적용한 뒤 서버에 `FVOCI_MAP_BASE_PATH="https://maps.fvoci.com"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오. 서버가 `index.html`의 `Content-Security-Policy` `connect-src`에 해당 단일 출처만 자동 추가하고 웹 클라이언트는 `credentials: 'omit'`으로 쿠키·공유 토큰 없이 요청하므로, Worker 유지 비용·CloudFront `/tiles/*` 송신(egress) 과금·Cloudflare Tunnel 헤어핀과 제3자 IP 노출이 모두 0입니다.
+- **선택 동일 출처 엣지 경로(`/tiles`)**: Cloudflare Worker/규칙으로 동일 출처 `/tiles/*`를 전용 `fvoci-maps` R2 버킷에 연결하는 경우 `FVOCI_MAP_BASE_PATH="/tiles"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오(`connect-src 'self'` 유지).
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`..`·질의·조각은 시작 오류입니다. `"/api/geo"`가 아닌 값(예: `"/tiles"` 또는 `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류입니다 |
-| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, 엣지 `/tiles` 사용 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류입니다 |
+| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 벡터 베이스맵 기준 경로 또는 운영자 통제 자사 HTTPS 출처(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화), `/`로 시작하는 동일 출처 경로(`/api/geo`, `/tiles`), 또는 운영자가 직접 통제하는 `https://` URL(예: `https://maps.fvoci.com`, 버전 접두사 `https://maps.fvoci.com/v4`)을 허용합니다. `server_url`이 비-HTTPS(`http://`)인 로컬 시험 환경에서만 루프백 `http://127.0.0.1[:포트]`와 `http://localhost[:포트]`를 허용합니다(`server_url`이 `https://`이면 평문 루프백 `http://`도 시작 오류). 절대 URL을 지정하면 서버가 해당 단일 출처만 `index.html` CSP `connect-src`에 자동 추가하고 브라우저는 `credentials: 'omit'`으로 요청합니다. `//`·빈 호스트(`https:///...`)·IPv6 리터럴(`[...]`)·비루프백 `http://`·자격 증명(`user:pass@`)·와일드카드(`*`)·`.`/`..` 및 퍼센트 인코딩 탐색(`%2e`, `%2E`)·빈 조각(`//`)·질의·조각·역슬래시는 시작 오류입니다. `"/api/geo"`가 아닌 값(예: `https://maps.fvoci.com`, `"/tiles"`, `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류입니다 |
+| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, R2 사용자 지정 도메인 직접 서빙·엣지 `/tiles` 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류입니다 |
 | `map_tiles_path` | `FVOCI_MAP_TILES_PATH` | 문자열 | `""` | `map_tiles_storage`가 `"local"`일 때 필수. `planet.pmtiles`·`fonts/`·`sprites/`가 들어 있는 디렉터리 경로. 심볼릭 링크를 푼 절대 경로 기준으로 조직 파일 저장소(`file_storage_path`)나 임시 정리 디렉터리(`tmp_path`·`.tmp`의 `uploads`/`exports`)와 겹치면(`file_storage`가 `"s3"`일 때도 포함) 시작 오류입니다 |
 | `map_tiles_s3_bucket` | `FVOCI_MAP_TILES_S3_BUCKET` | 문자열 | `"fvoci-maps"` | `map_tiles_storage`가 `"s3"`일 때 읽는 전용 S3/R2 버킷 이름. 전용 버킷(`fvoci-maps` 등) 사용을 권장하며, 같은 엔드포인트의 `file_storage_s3.bucket`을 공유할 때는 `map_tiles_s3_key_prefix`와 `file_storage_s3.key_prefix`가 서로 겹치지 않아야 합니다(겹치면 시작 오류입니다) |
 | `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽습니다. 빈 조각(`//`)·`.`·`..`·역슬래시는 시작 오류입니다 |

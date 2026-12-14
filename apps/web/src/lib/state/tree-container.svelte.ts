@@ -1,9 +1,7 @@
 /**
- * Shared reactive state and lifecycle for tree-structured containers
- * (`WikiStore` and `CourseStore`): container metadata, members, permissions,
- * optional `JoinOnWrite` (`true` for wikis, `false` for courses so learners
- * enroll explicitly), `HierarchyWriteQueue` reconciliation, live change
- * handling, background resync, and container join/sharing mutations.
+ * Shared reactive state and lifecycle for `WikiStore` and `CourseStore`:
+ * metadata, members, permissions, optional `JoinOnWrite`, hierarchy write
+ * queue, live changes, background resync, and sharing mutations.
  */
 import type { PagePlace } from '../logic/page-moves.ts';
 import { pageTree } from '../logic/page-tree.ts';
@@ -13,8 +11,8 @@ import {
   isBackendError,
   READ_ONLY_PERMISSIONS,
   type Change,
-  type ContainerPermissions,
   type ContainerRole,
+  type MyContainerPermissions,
 } from './backend.ts';
 import { roleOf } from './board-parts.ts';
 import { ContainerPresence } from './board-presence.svelte.ts';
@@ -25,7 +23,7 @@ import {
   type HierarchyNode,
   type OpenHierarchyNode,
 } from './hierarchy-writes.ts';
-import { joinedPermissions, JoinOnWrite, joinsOnWrite, listOpened } from './join-on-write.ts';
+import { JoinOnWrite, joinsOnWrite, listOpened } from './join-on-write.ts';
 import { MemberWrites, type Shareable } from './member-writes.ts';
 import { noteMembership } from './memberships.svelte.ts';
 import { orderMembers } from './order.ts';
@@ -96,7 +94,7 @@ export abstract class TreeContainer<
     this.#members = members;
     noteMembership(this.workspace, this.containerId, members);
   }
-  permissions = $state.raw<ContainerPermissions>({ ...READ_ONLY_PERMISSIONS });
+  permissions = $state.raw<MyContainerPermissions>({ ...READ_ONLY_PERMISSIONS });
   protected openItem = $state.raw<TOpen | undefined>(undefined);
   moving = $state(0);
 
@@ -117,14 +115,13 @@ export abstract class TreeContainer<
       this.container?.visibility === 'open' &&
       (this.role === '' || (this.joining && this.#awaitingJoin)),
   );
+  readonly joinRole = $derived(this.permissions.joinRole);
   readonly joinsOnWrite = $derived.by(
-    () =>
-      this.#joinsByWrite &&
-      joinsOnWrite(this.joinable && this.role === '', this.workspace, this.container?.minimumRole),
+    () => this.#joinsByWrite && joinsOnWrite(this.joinable && this.role === '', this.permissions),
   );
   readonly shownPermissions = $derived.by(() =>
-    this.joinsOnWrite
-      ? joinedPermissions(this.container?.minimumRole, this.workspace.info?.role === 'admin')
+    this.joinsOnWrite && this.permissions.joinPermissions
+      ? this.permissions.joinPermissions
       : this.permissions,
   );
   readonly canEdit = $derived(this.shownPermissions.canEdit);
@@ -160,11 +157,22 @@ export abstract class TreeContainer<
       isClosed: () => this.#closed,
       currentReading: () => this.#readings,
       apply: (permissions) => {
+        const before = this.permissions;
         this.permissions = permissions;
+        if (
+          before.canComment !== permissions.canComment ||
+          before.canManageOthersComments !== permissions.canManageOthersComments
+        ) {
+          void this.openItem?.comments.reread();
+        }
       },
     });
     this.#joinOnWrite = init.joinsByWrite
-      ? new JoinOnWrite(this, () => this.refreshPermissions())
+      ? new JoinOnWrite(this, async () => {
+          const fallback =
+            this.permissions.joinPermissions ?? (this.role !== '' ? this.permissions : undefined);
+          await this.permGate.refresh(fallback ? { ...fallback } : undefined);
+        })
       : undefined;
     this.writes = new HierarchyWriteQueue({
       workspace: init.workspace,
@@ -200,37 +208,28 @@ export abstract class TreeContainer<
   protected sendDuplicateItem(_itemId: string, _title: string): Promise<TDetail> {
     return Promise.reject(new Error('duplicate is not supported'));
   }
-
   protected sendPatchItemTitle(_itemId: string, _title: string): Promise<TNode> {
     return Promise.reject(new Error('patchTitle is not supported'));
   }
-
   protected findItem(itemId: string | undefined): TNode | undefined {
     return this.items.find((item) => item.id === itemId);
   }
-
   isClosed(): boolean {
     return this.#closed;
   }
-
   protected nextReading(): number {
-    this.#readings += 1;
-    return this.#readings;
+    return ++this.#readings;
   }
-
   protected currentReading(): number {
     return this.#readings;
   }
-
   protected beginWatch(onChange: (change: Change) => void): void {
     this.#stopWatching?.();
     this.#stopWatching = this.workspace.backend.watchContainer(this.containerId, onChange);
   }
-
   settleBody(): Promise<void> {
     return this.openItem?.settleBody() ?? Promise.resolve();
   }
-
   close(): void {
     this.#closed = true;
     this.#stopWatching?.();
@@ -272,7 +271,7 @@ export abstract class TreeContainer<
   protected applyLoadedContainer(
     loaded: Container,
     members: ContainerMember[],
-    permissions: ContainerPermissions,
+    permissions: MyContainerPermissions,
     membersTold: number,
     permSeq: number,
   ): void {
@@ -338,6 +337,7 @@ export abstract class TreeContainer<
 
   #markMissingContainer(): void {
     this.nextReading();
+    this.permGate.clamp();
     this.speculativeItemId = undefined;
     this.openItem?.close();
     this.openItem = undefined;
@@ -347,11 +347,20 @@ export abstract class TreeContainer<
 
   protected applyCommonChange(change: Change, options: CommonChangeOptions): boolean {
     switch (change.kind) {
-      case 'container':
+      case 'container': {
         if (change.container.id !== this.containerId) return true;
+        const prev = this.container;
         if (this.missing) options.reload();
         else this.takeContainer(change.container);
+        if (
+          prev &&
+          (prev.visibility !== change.container.visibility ||
+            prev.minimumRole !== change.container.minimumRole)
+        ) {
+          void this.refreshPermissions();
+        }
         return true;
+      }
       case 'containerDeleted':
         if (change.containerId !== this.containerId) return true;
         if (options.evictOpenOnRemoval) this.workspace.evictContainer(this.containerId);
@@ -371,8 +380,8 @@ export abstract class TreeContainer<
         return true;
       case 'members': {
         if (change.containerId !== this.containerId) return true;
-        const previous = this.members;
-        const next = change.members;
+        const [previous, next] = [this.members, change.members];
+        const [wasJoinOnWrite, promoted] = [this.joinsOnWrite, this.permissions.joinPermissions];
         this.people.told += 1;
         this.members = next;
         const meId = this.workspace.me?.id;
@@ -380,6 +389,8 @@ export abstract class TreeContainer<
         if (removedMe && (options.evictOpenOnRemoval || this.container?.visibility !== 'open')) {
           this.workspace.evictContainer(this.containerId);
         }
+        if (removedMe && this.container?.visibility !== 'open') this.permGate.clamp();
+        else if (!removedMe && wasJoinOnWrite && promoted) this.permGate.setNow({ ...promoted });
         options.onMembersChanged?.(previous, next);
         void this.workspace.learnUsers(next.map(memberId), { members: true });
         void this.refreshPermissions();
@@ -474,19 +485,15 @@ export abstract class TreeContainer<
   setOpen(open: boolean): Promise<void> {
     return this.changeContainer({ visibility: open ? 'open' : 'private' }, 'changeVisibility');
   }
-
   setMinimumRole(role: ContainerRole): Promise<void> {
     return this.changeContainer({ minimumRole: role }, 'changeMinimumRole');
   }
-
   addMember(userId: string, role: ContainerRole): Promise<void> {
     return this.people.add(userId, role);
   }
-
   setMemberRole(userId: string, role: ContainerRole): Promise<void> {
     return this.people.setRole(userId, role);
   }
-
   removeMember(userId: string): Promise<void> {
     return this.people.remove(userId);
   }

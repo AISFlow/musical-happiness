@@ -1,10 +1,6 @@
 /**
- * One open card: its body, comments and attachments.
- *
- * The title, icon and properties of the card live in `BoardStore.cards`
- * (`summary`) so the card and board never disagree. Collaborative body room
- * state is composed via `CollaborativeBodyState` and comment operations via
- * `CommentThreadStore`.
+ * One open card: body, comments, and attachments. Title/icon/properties live in
+ * `BoardStore.cards` (`summary`); collab body and comments delegate to child stores.
  */
 import { sameDocNode } from '../editor/same-doc.ts';
 import type { DocNode } from '../editor/schema.ts';
@@ -342,6 +338,11 @@ export class CardStore {
     }
     void this.board.workspace.learnUsers(authorIds([block]));
     this.#attachments = take(this.#attachments, block);
+  }
+
+  refreshComments(): Promise<void> {
+    if (this.status !== 'ready' || this.#closed) return Promise.resolve();
+    return this.#commentThread.reread();
   }
 
   async refresh(): Promise<void> {

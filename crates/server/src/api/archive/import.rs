@@ -14,7 +14,7 @@ use crate::api::contract::tag;
 use crate::api::workspace::{InContainer, InWorkspace};
 use crate::api::{ApiResult, decode_object, device, json_response};
 use crate::app::{App, ImportFormat, ImportSummary, NoteGrouping, NoteImport};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
 /// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
@@ -104,8 +104,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
 /// (`.csv`/`.json`), `"github"` (`.json`), or one of notes (`"evernote"`, `"keep"`,
 /// `"bear"`, `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one
-/// wiki, grouped as `grouping` says; `"dayone"` is 403 here: a Day One export
-/// goes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault
+/// wiki, grouped as `grouping` says; `"dayone"` is 403 (`personal_space_only`) here: a
+/// Day One export goes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault
 /// is one wiki: a `.md` file is a page, its folder the page of the folder's name, and the
 /// wiki is called as the folder that holds the whole vault, if one does; a note's front
 /// matter gives its page a `title`, an `icon`, `aliases`, `tags` and properties, and what
@@ -159,7 +159,8 @@ async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: B
     if format == ImportFormat::Dayone {
         return Err(AppError::forbidden(
             "Day One imports are permitted only in a personal-space diary",
-        ));
+        )
+        .with_reason(Reason::PersonalSpaceOnly));
     }
     let target_board = board_id
         .as_deref()

@@ -1,7 +1,7 @@
 //! Personal-space-only Day One (`.zip` JSON + `photos/`) diary import route.
 
 use axum::body::Bytes;
-use fvoci_model::{ContainerKind, OrgKind, Problem, UploadPurpose};
+use fvoci_model::{ContainerKind, Problem, UploadPurpose};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -59,11 +59,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     ),
 )]
 async fn handle_import_diary_day_one(InDiary(ws): InDiary, body: Bytes) -> ApiResult {
-    if ws.kind != OrgKind::Personal {
-        return Err(AppError::forbidden(
-            "Day One imports are permitted only in a personal-space diary",
-        ));
-    }
     let user_id = ws.caller.user_id.clone();
     let ImportDiaryDayOneRequest {
         diary_id,

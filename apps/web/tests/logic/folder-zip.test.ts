@@ -4,17 +4,26 @@
  * macOS junk filtering (`.DS_Store`, `__MACOSX`), a vault's hidden folders left
  * out before the bounds are counted, and entry count bounds.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { packFolderAsZip } from '$lib/features/shell/folder-zip.ts';
+import { IMPORTS } from '$lib/api/contract-bounds.ts';
+import {
+  BROWSER_PACK_MAX_BYTES,
+  DEFAULT_MAX_IMPORT_BYTES,
+  MAX_FOLDER_FILES,
+  packFolderAsZip,
+} from '$lib/features/shell/folder-zip.ts';
 
-function fakeFile(relativePath: string, content: string): File {
+function fakeFile(relativePath: string, content: string, fakeSize?: number): File {
   const name = relativePath.split('/').at(-1) ?? relativePath;
   const file = new File([content], name, { type: 'text/plain' });
   Object.defineProperty(file, 'webkitRelativePath', {
     value: relativePath,
     configurable: true,
   });
+  if (fakeSize !== undefined) {
+    Object.defineProperty(file, 'size', { value: fakeSize, configurable: true });
+  }
   return file;
 }
 
@@ -85,7 +94,7 @@ describe('packFolderAsZip', () => {
   });
 
   it("leaves a vault's hidden folders and files out before it counts the bounds", async () => {
-    const git = Array.from({ length: 2100 }, (_, i) =>
+    const git = Array.from({ length: IMPORTS.maxEntries + 10 }, (_, i) =>
       fakeFile(`vault/.git/objects/${String(i)}`, 'object'),
     );
     const files = asFileList([
@@ -116,9 +125,48 @@ describe('packFolderAsZip', () => {
     expect([...entries.keys()]).toEqual(['.vault/Ledger.md']);
   });
 
-  it('enforces the hard file count bound', async () => {
-    const many = Array.from({ length: 2001 }, (_, i) => fakeFile(`dir/f${String(i)}.md`, 'x'));
+  it('enforces the hard file count bound from contract-bounds', async () => {
+    expect(MAX_FOLDER_FILES).toBe(IMPORTS.maxEntries);
+    const many = Array.from({ length: IMPORTS.maxEntries + 1 }, (_, i) =>
+      fakeFile(`dir/f${String(i)}.md`, 'x'),
+    );
     const packed = await packFolderAsZip(asFileList(many));
     expect(packed).toBe('too_large');
+  });
+
+  it('accounts for exact stored-ZIP overhead before reading file bytes', async () => {
+    const file = fakeFile('dir/a.md', '1234567890');
+    const readSpy = vi.spyOn(file, 'arrayBuffer');
+    // EOCD (22) + local header (30) + central header (46) + 2 * UTF-8 name ("dir/a.md" = 8) + payload (10) = 124
+    const exactZipBytes = 22 + 30 + 46 + 2 * 8 + 10;
+
+    expect(await packFolderAsZip(asFileList([file]), 'keep', exactZipBytes - 1)).toBe('too_large');
+    expect(readSpy).not.toHaveBeenCalled();
+
+    const packed = await packFolderAsZip(asFileList([file]), 'keep', exactZipBytes);
+    expect(packed).toBeInstanceOf(File);
+    if (!(packed instanceof File)) return;
+    expect(packed.size).toBe(exactZipBytes);
+    expect(packed.size).toBeLessThanOrEqual(exactZipBytes);
+  });
+
+  it('clamps runtime maxBytes to BROWSER_PACK_MAX_BYTES and falls back to DEFAULT_MAX_IMPORT_BYTES', async () => {
+    expect(DEFAULT_MAX_IMPORT_BYTES).toBe(256 * 1024 * 1024);
+    expect(BROWSER_PACK_MAX_BYTES).toBe(DEFAULT_MAX_IMPORT_BYTES);
+
+    const oversized = fakeFile('dir/huge.bin', '', BROWSER_PACK_MAX_BYTES);
+    const oversizedRead = vi.spyOn(oversized, 'arrayBuffer');
+    const small = fakeFile('dir/ok.md', 'hello');
+
+    // Values above the browser ceiling still clamp at BROWSER_PACK_MAX_BYTES (well below ZIP32 4 GiB).
+    expect(await packFolderAsZip(asFileList([oversized]), 'keep', 8 * 1024 ** 3)).toBe('too_large');
+    expect(await packFolderAsZip(asFileList([small]), 'keep', 8 * 1024 ** 3)).toBeInstanceOf(File);
+
+    // Omitted, NaN, zero, and negative runtime caps fall back to DEFAULT_MAX_IMPORT_BYTES.
+    for (const invalidCap of [undefined, Number.NaN, 0, -1]) {
+      expect(await packFolderAsZip(asFileList([oversized]), 'keep', invalidCap)).toBe('too_large');
+      expect(await packFolderAsZip(asFileList([small]), 'keep', invalidCap)).toBeInstanceOf(File);
+    }
+    expect(oversizedRead).not.toHaveBeenCalled();
   });
 });

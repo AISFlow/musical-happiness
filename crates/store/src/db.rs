@@ -31,7 +31,7 @@ pub(crate) use locks::{
     DeletedContainersHeld, InstanceHeld, LockRank, OrganizationHeld, RowLock, Unranked,
 };
 pub(crate) use params::{
-    Bound, ExactTime, Id, Ids, OptId, OptTime, Param, Time, TimeMicros, to_json_text,
+    Bound, Id, Ids, OptId, OptTime, Param, Time, TimeMicros, require_id, to_json_text,
 };
 pub(crate) use sql_text::IntoSql;
 pub(crate) use time::PgTime;

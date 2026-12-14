@@ -3,6 +3,7 @@
   server's signup valve is set to `waitlist` or `edu_and_invite`.
 -->
 <script lang="ts">
+  import { WAITLIST } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     isBackendError,
@@ -93,7 +94,7 @@
         <Input
           id="{uid}-note"
           bind:value={note}
-          maxlength={500}
+          maxlength={WAITLIST.noteMaxChars}
           data-testid="waitlist-note"
           class="roomy:h-touch roomy:text-base"
         />

@@ -354,6 +354,25 @@ export interface PrivacyDestructionPage {
   nextBefore?: string | null | undefined;
 }
 
+/** Shared organization scheduled for deletion (`GET /api/v1/operator/organizations/pending-deletions`). */
+export interface PendingOrgDeletion {
+  orgId: string;
+  name: string;
+  requestedAt: number;
+  purgeDueAt: number;
+  requestedBy?: string | null | undefined;
+}
+
+export interface PendingOrgDeletionPage {
+  entries: PendingOrgDeletion[];
+  nextCursor: string | null;
+}
+
+export interface PendingOrgDeletionsQuery {
+  limit?: number | undefined;
+  cursor?: string | undefined;
+}
+
 /** Why an address is on the suppression list of outgoing mail. */
 export type MailSuppressionReason =
   'hard_bounce' | 'complaint' | 'manual' | 'soft_bounce_threshold';
@@ -456,6 +475,8 @@ export interface OperatorAdminApi {
   listFeedback?(query?: OperatorRegisterQuery): Promise<FeedbackPage>;
   /** Deletes a stored feedback submission behind step-up + audit reason. */
   deleteFeedbackEntry?(feedbackId: string, reason: string): Promise<void>;
+  /** Lists shared organizations scheduled for deletion, ordered soonest to be purged first. */
+  listPendingOrgDeletions?(query?: PendingOrgDeletionsQuery): Promise<PendingOrgDeletionPage>;
   /** Permanently purges a shared organization that is waiting to be deleted. */
   purgeOrganization?(orgId: string, reason: string): Promise<void>;
   /** Grants or revokes instance administrator privileges for a user account. */

@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    Block, BlockType, Body, Container, ContainerKind, ContainerVisibility, JsonMap,
-    PAGE_ORDER_FIELD, new_id, order_between,
+    Block, BlockType, Body, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind,
+    ContainerVisibility, JsonMap, PAGE_ORDER_FIELD, new_id, order_between,
 };
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ use crate::app::import::bundle_stream::parse_timeout_error;
 use crate::app::import::markdown::{BodyContext, blocks_to_body, markdown_to_blocks};
 use crate::app::import::markdown_nodes::BodyBudget;
 use crate::app::import::staged::StagedContainer;
-use crate::app::import::summary::{ImportSummary, ImportWarningCode};
+use crate::app::import::summary::{ImportSummary, ImportWarningCode, truncate_with_warning};
 use crate::app::reader::html_to_markdown;
 use crate::error::AppError;
 
@@ -99,7 +99,7 @@ pub(super) fn build_course(
     entries: &Entries,
     plan: Vec<Planned>,
     texts: &[Option<String>],
-    title: String,
+    title: &str,
     (max_file_bytes, max_depth, parse_timeout): (u64, usize, Duration),
     deadline: Instant,
     summary: &mut ImportSummary,
@@ -155,6 +155,7 @@ pub(super) fn build_course(
     for (path, reason) in std::mem::take(&mut writer.assets.left_out) {
         summary.push_skipped(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
     }
+    let title = truncate_with_warning(title, CONTAINER_TITLE_MAX_CHARS, "title", summary);
     let container = Container {
         id: course_id,
         kind: ContainerKind::Course,

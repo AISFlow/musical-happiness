@@ -93,6 +93,7 @@ export function offerJournalTools(
           title: store.journal?.title || m.journal_untitled(),
           canEdit: store.canEdit,
           canManage: store.canManage,
+          canShare: store.shownPermissions.canShare,
           workspace,
           containerId: store.journalId,
           joinable: store.joinable,

@@ -6,6 +6,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import { TOKENS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type {
     DavTokenAccess,
@@ -88,7 +89,7 @@
       id="{uid}-name"
       bind:value={name}
       placeholder={m.account_dav_tokens_name_placeholder()}
-      maxlength={80}
+      maxlength={TOKENS.davTokenNameMaxChars}
       required
       aria-invalid={problem?.field === 'name' ? 'true' : undefined}
       aria-describedby={problem?.field === 'name' ? `${uid}-problem` : undefined}

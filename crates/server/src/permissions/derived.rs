@@ -11,55 +11,89 @@ use super::{
     WorkspacePermission, allows_in_workspace, comment_permission, grant, may_become,
 };
 
-/// Projects `grant` into the wire [`ContainerPermissions`] flags for a container of `kind`.
+/// Effective public-link policy for a container after combining server and organization settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicLinksPolicy {
+    /// Both the server and organization allow public links for eligible container kinds.
+    Allowed,
+    /// Either the server or the organization has public links turned off.
+    Disabled,
+}
+
+impl PublicLinksPolicy {
+    /// Returns whether public links are permitted under this policy.
+    #[must_use]
+    pub const fn is_allowed(self) -> bool {
+        matches!(self, Self::Allowed)
+    }
+}
+
+/// Projects `grant` into the wire [`ContainerPermissions`] flags for a container of `kind`
+/// under `public_links` (the combined server `allow_public_links` and organization
+/// `public_links` policy).
 ///
 /// Reflects kind-level wall restrictions: diaries are personal-only (refused by `InLinked`
-/// and `InShared`), so `can_share` and `can_manage_roles` are always `false` on
-/// [`ContainerKind::Diary`].
+/// and `InShared`), so `can_share`, `can_manage_roles`, and `can_manage_visibility` are
+/// always `false` on [`ContainerKind::Diary`].
 #[must_use]
-pub const fn container_permissions(grant: Grant, kind: ContainerKind) -> ContainerPermissions {
+pub const fn container_permissions(
+    grant: Grant,
+    kind: ContainerKind,
+    public_links: PublicLinksPolicy,
+) -> ContainerPermissions {
     let mut perms = grant.to_container_permissions();
-    if !ContainerKinds::LINKED.holds(kind) {
+    if !public_links.is_allowed() || !ContainerKinds::LINKED.holds(kind) {
         perms.can_share = false;
     }
     if !ContainerKinds::SHARED.holds(kind) {
         perms.can_manage_roles = false;
+        perms.can_manage_visibility = false;
     }
     perms
 }
 
-/// What joining an open container would grant `actor` when `grant` permits
+/// What joining an open container of `kind` would grant `actor` when `grant` permits
 /// [`ContainerPermission::Join`], or `None` otherwise.
 #[must_use]
 pub fn join_offer_for_grant(
     grant: Grant,
     actor: Actor,
     facts: ContainerFacts,
+    kind: ContainerKind,
     minimum_role: MinimumRole,
+    public_links: PublicLinksPolicy,
 ) -> Option<(ContainerRole, ContainerPermissions)> {
     grant
         .allows(ContainerPermission::Join)
-        .then(|| join_offer(actor, facts, minimum_role))
+        .then(|| join_offer(actor, facts, kind, minimum_role, public_links))
         .flatten()
 }
 
-/// What joining an open container would grant `actor`: the role joining grants
+/// What joining an open container of `kind` would grant `actor`: the role joining grants
 /// (`minimum_role`) and the resulting [`ContainerPermissions`], or `None` when the caller
-/// is already a member (direct or team-inherited) or cannot join (private container,
-/// template, diary, guest, or non-member of the workspace).
+/// already holds an effective role at or above `minimum_role`, or cannot join (private
+/// container, template, diary, guest, or non-member of the workspace).
 #[must_use]
 pub fn join_offer(
     actor: Actor,
     facts: ContainerFacts,
+    kind: ContainerKind,
     minimum_role: MinimumRole,
+    public_links: PublicLinksPolicy,
 ) -> Option<(ContainerRole, ContainerPermissions)> {
-    if facts.scope != ContainerScope::OpenToRead || !actor.works_there() {
-        return None;
-    }
-    if facts.role.is_some() || facts.team_role.is_some() {
+    if facts.scope != ContainerScope::OpenToRead
+        || !ContainerKinds::OPEN_TO_READ.holds(kind)
+        || !actor.works_there()
+    {
         return None;
     }
     let join_role = ContainerRole::from(minimum_role);
+    let effective_role = facts
+        .role
+        .max(facts.team_role.map(|role| role.min(ContainerRole::Editor)));
+    if effective_role.is_some_and(|role| role >= join_role) {
+        return None;
+    }
     let joined = grant(
         actor,
         ContainerFacts {
@@ -68,7 +102,7 @@ pub fn join_offer(
             team_role: facts.team_role,
         },
     );
-    Some((join_role, joined.to_container_permissions()))
+    Some((join_role, container_permissions(joined, kind, public_links)))
 }
 
 /// Whether a caller holding `grant` as `user_id` may edit a block comment authored by
@@ -155,64 +189,92 @@ mod tests {
     use crate::permissions::table::{GUEST, MEMBER, REMOVED, WORKSPACE_ADMIN};
 
     #[test]
-    fn join_offer_matches_open_non_member_workers_only() {
+    fn join_offer_matches_open_workers_and_role_upgrades() {
         let open = |role, team_role| ContainerFacts {
             scope: ContainerScope::OpenToRead,
             role,
             team_role,
         };
+        let offer = |actor, facts, min_role| {
+            join_offer(
+                actor,
+                facts,
+                ContainerKind::Board,
+                min_role,
+                PublicLinksPolicy::Allowed,
+            )
+        };
 
         // Regular workspace worker on open container: gets minimum_role and its permissions.
-        let (role, perms) = join_offer(MEMBER, open(None, None), MinimumRole::Editor)
+        let (role, perms) = offer(MEMBER, open(None, None), MinimumRole::Editor)
             .expect("open container offers join to non-member worker");
         assert_eq!(role, ContainerRole::Editor);
         assert!(perms.can_edit && perms.can_comment && perms.can_manage_properties);
         assert!(!perms.can_manage_roles && !perms.can_delete && !perms.can_manage_visibility);
 
-        let (role, perms) = join_offer(MEMBER, open(None, None), MinimumRole::Commenter)
-            .expect("commenter join offer");
+        let (role, perms) =
+            offer(MEMBER, open(None, None), MinimumRole::Commenter).expect("commenter join offer");
         assert_eq!(role, ContainerRole::Commenter);
         assert!(!perms.can_edit && perms.can_comment);
 
         let (role, perms) =
-            join_offer(MEMBER, open(None, None), MinimumRole::Viewer).expect("viewer join offer");
+            offer(MEMBER, open(None, None), MinimumRole::Viewer).expect("viewer join offer");
         assert_eq!(role, ContainerRole::Viewer);
         assert!(!perms.can_edit && !perms.can_comment);
 
         // Workspace admin keeps manager permissions upon joining.
-        let (role, perms) = join_offer(WORKSPACE_ADMIN, open(None, None), MinimumRole::Editor)
+        let (role, perms) = offer(WORKSPACE_ADMIN, open(None, None), MinimumRole::Editor)
             .expect("workspace admin join offer");
         assert_eq!(role, ContainerRole::Editor);
         assert!(perms.can_edit && perms.can_manage_roles && perms.can_delete);
         assert!(!perms.can_manage_visibility && !perms.can_share);
 
-        // Already a direct or team-inherited member -> None.
-        assert_eq!(
-            join_offer(
-                MEMBER,
-                open(Some(ContainerRole::Viewer), None),
-                MinimumRole::Editor
+        // Direct or team-inherited viewer/commenter below minimum_role receives upgrade offer.
+        for facts in [
+            open(Some(ContainerRole::Viewer), None),
+            open(None, Some(ContainerRole::Viewer)),
+            open(Some(ContainerRole::Commenter), None),
+            open(None, Some(ContainerRole::Commenter)),
+        ] {
+            let (role, perms) = offer(MEMBER, facts, MinimumRole::Editor)
+                .expect("lower effective role receives upgrade join offer");
+            assert_eq!(role, ContainerRole::Editor);
+            assert!(perms.can_edit && perms.can_comment && perms.can_manage_properties);
+        }
+
+        // Already at or above minimum_role (directly or via team) -> None.
+        for (facts, min_role) in [
+            (open(Some(ContainerRole::Editor), None), MinimumRole::Editor),
+            (open(None, Some(ContainerRole::Editor)), MinimumRole::Editor),
+            (
+                open(Some(ContainerRole::Viewer), Some(ContainerRole::Editor)),
+                MinimumRole::Editor,
             ),
-            None
-        );
+            (open(None, Some(ContainerRole::Viewer)), MinimumRole::Viewer),
+            (open(Some(ContainerRole::Admin), None), MinimumRole::Editor),
+        ] {
+            assert_eq!(
+                offer(MEMBER, facts, min_role),
+                None,
+                "{facts:?} {min_role:?}"
+            );
+        }
+
+        // Diaries never offer open-container join even if passed OpenToRead directly.
         assert_eq!(
             join_offer(
                 MEMBER,
-                open(None, Some(ContainerRole::Viewer)),
-                MinimumRole::Editor
+                open(None, None),
+                ContainerKind::Diary,
+                MinimumRole::Editor,
+                PublicLinksPolicy::Allowed,
             ),
             None
         );
 
         // Guests, non-members, private containers, templates -> None.
-        assert_eq!(
-            join_offer(GUEST, open(None, None), MinimumRole::Editor),
-            None
-        );
-        assert_eq!(
-            join_offer(REMOVED, open(None, None), MinimumRole::Editor),
-            None
-        );
+        assert_eq!(offer(GUEST, open(None, None), MinimumRole::Editor), None);
+        assert_eq!(offer(REMOVED, open(None, None), MinimumRole::Editor), None);
         for scope in [
             ContainerScope::InvitedOnly,
             ContainerScope::OpenTemplate,
@@ -224,11 +286,7 @@ mod tests {
                 role: None,
                 team_role: None,
             };
-            assert_eq!(
-                join_offer(MEMBER, facts, MinimumRole::Editor),
-                None,
-                "{scope:?}"
-            );
+            assert_eq!(offer(MEMBER, facts, MinimumRole::Editor), None, "{scope:?}");
         }
     }
 
@@ -308,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn container_permissions_clears_share_and_role_management_on_diaries_only() {
+    fn container_permissions_respects_diary_wall_and_public_links_policy() {
         let admin_grant = grant(
             WORKSPACE_ADMIN,
             ContainerFacts {
@@ -317,10 +375,18 @@ mod tests {
                 team_role: None,
             },
         );
-        let diary = container_permissions(admin_grant, ContainerKind::Diary);
+        let diary = container_permissions(
+            admin_grant,
+            ContainerKind::Diary,
+            PublicLinksPolicy::Allowed,
+        );
         assert!(diary.can_edit && diary.can_delete && diary.can_manage_properties);
         assert!(!diary.can_share, "diaries cannot be publicly shared");
         assert!(!diary.can_manage_roles, "diaries have no shared members");
+        assert!(
+            !diary.can_manage_visibility,
+            "diaries stay private and cannot change visibility"
+        );
 
         for kind in [
             ContainerKind::Board,
@@ -329,9 +395,24 @@ mod tests {
             ContainerKind::Trip,
             ContainerKind::Journal,
         ] {
-            let perms = container_permissions(admin_grant, kind);
-            assert!(perms.can_share, "{kind:?} can be shared");
-            assert!(perms.can_manage_roles, "{kind:?} can manage roles");
+            let allowed = container_permissions(admin_grant, kind, PublicLinksPolicy::Allowed);
+            assert!(allowed.can_share, "{kind:?} can be shared when enabled");
+            assert!(allowed.can_manage_roles, "{kind:?} can manage roles");
+            assert!(
+                allowed.can_manage_visibility,
+                "{kind:?} can manage visibility"
+            );
+
+            let blocked = container_permissions(admin_grant, kind, PublicLinksPolicy::Disabled);
+            assert!(
+                !blocked.can_share,
+                "{kind:?} canShare is false when public links are disabled"
+            );
+            assert!(blocked.can_manage_roles, "{kind:?} keeps role management");
+            assert!(
+                blocked.can_manage_visibility,
+                "{kind:?} keeps visibility management"
+            );
         }
     }
 }

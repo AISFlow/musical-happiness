@@ -380,3 +380,75 @@ async fn a_restored_board_is_filed_where_it_was_and_the_users_are_told() {
 
     th.teardown().await;
 }
+
+/// Deleting a custom category via `DELETE /categories/{id}` atomically relocates its
+/// workspace-local filings into the user's default category and keeps them there afterwards,
+/// while refusing to delete the system default category.
+#[tokio::test]
+async fn deleting_a_category_moves_workspace_local_filings_to_default_and_retains_them() {
+    let th = Setup::native().start().await.init_basic().await;
+    let user = th.client.me().await;
+    let default_id = category_boards(&th.client, ROOT_WORKSPACE_ID).await[0]
+        .category
+        .id
+        .clone();
+    let custom = create_category(
+        &th.client,
+        &category(ROOT_WORKSPACE_ID, &user.id, "Projects"),
+    )
+    .await;
+    let board_a = open_board(&th, ROOT_WORKSPACE_ID).await;
+    let board_b = open_board(&th, ROOT_WORKSPACE_ID).await;
+    file_board(&th.client, ROOT_WORKSPACE_ID, &custom.id, &board_a).await;
+    file_board(&th.client, ROOT_WORKSPACE_ID, &custom.id, &board_b).await;
+
+    let mut socket = subscribed_socket(&th, ROOT_WORKSPACE_ID, &user.id).await;
+    th.client
+        .delete(&format!("{ROOT_WS}/categories/{}", custom.id))
+        .await
+        .check_no_content();
+
+    let moved_msg = message_of(&mut socket, "containerCategoriesChanged").await;
+    assert_eq!(moved_msg["workspaceId"], json!(ROOT_WORKSPACE_ID));
+    let moved_entries = moved_msg["containerCategories"]
+        .as_array()
+        .expect("containerCategories array");
+    assert_eq!(moved_entries.len(), 2, "{moved_msg}");
+    for id in [&board_a, &board_b] {
+        assert!(
+            moved_entries.iter().any(|entry| {
+                entry["containerId"] == json!(id) && entry["categoryId"] == json!(default_id)
+            }),
+            "missing moved board {id} in {moved_msg}"
+        );
+    }
+
+    let deleted_msg = message_of(&mut socket, "categoryChanged").await;
+    assert_eq!(deleted_msg["category"]["id"], json!(custom.id));
+    assert!(
+        deleted_msg["category"]["deletedAt"].is_number(),
+        "deletedAt set on broadcast: {deleted_msg}"
+    );
+
+    let categories = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
+    assert_eq!(categories.len(), 1, "only the default category remains");
+    assert_eq!(categories[0].category.id, default_id);
+    let retained: Vec<&str> = categories[0]
+        .container_metadata
+        .iter()
+        .map(|entry| entry.container_id.as_str())
+        .collect();
+    assert!(retained.contains(&board_a.as_str()), "{retained:?}");
+    assert!(retained.contains(&board_b.as_str()), "{retained:?}");
+
+    // System default category cannot be deleted and retains its filings.
+    th.client
+        .delete(&format!("{ROOT_WS}/categories/{default_id}"))
+        .await
+        .check_forbidden();
+    let after = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].container_metadata.len(), 2);
+
+    th.teardown().await;
+}

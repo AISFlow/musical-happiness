@@ -1,6 +1,7 @@
 /** A story-only People implementation; the application memory backend has no People service. */
 import { emptyName } from '$lib/logic/person-names.ts';
 import { BackendError } from '$lib/state/backend.ts';
+import { assignableWorkspaceRoles } from '$lib/state/memory/container-access.ts';
 import type {
   People,
   Invitation,
@@ -22,16 +23,21 @@ export class ExamplePeople implements People {
 
   constructor(count: number, mode: PeopleMode) {
     this.#mode = mode;
-    this.#members = Array.from({ length: count }, (_, index) => ({
-      userId: index === 0 ? 'example-reader' : `example-member-${index}`,
-      username: `example-member-${index}`,
-      displayName: `Example member ${index} · 이름이 긴 예시 구성원`,
-      // The second has a title and credentials: the list writes them with the name.
-      ...(index === 1
-        ? { name: { ...emptyName(), title: 'prof' as const, credentials: ['phd' as const] } }
-        : {}),
-      role: index === 0 ? 'admin' : index % 3 === 0 ? 'guest' : 'member',
-    }));
+    this.#members = Array.from({ length: count }, (_, index) => {
+      const role: WorkspaceRole = index === 0 ? 'admin' : index % 3 === 0 ? 'guest' : 'member';
+      return {
+        userId: index === 0 ? 'example-reader' : `example-member-${index}`,
+        username: `example-member-${index}`,
+        displayName: `Example member ${index} · 이름이 긴 예시 구성원`,
+        // The second has a title and credentials: the list writes them with the name.
+        ...(index === 1
+          ? { name: { ...emptyName(), title: 'prof' as const, credentials: ['phd' as const] } }
+          : {}),
+        role,
+        assignableRoles: [],
+      };
+    });
+    this.#refreshAssignableRoles();
     const guest = this.link('guest');
     this.#links =
       count === 0
@@ -88,6 +94,14 @@ export class ExamplePeople implements People {
     this.#guests = enabled;
     return enabled;
   }
+  #refreshAssignableRoles(): void {
+    const adminCount = this.#members.filter((member) => member.role === 'admin').length;
+    this.#members = this.#members.map((member) => ({
+      ...member,
+      assignableRoles: assignableWorkspaceRoles('admin', false, member.role, adminCount),
+    }));
+  }
+
   async setRole(
     _workspaceId: string,
     userId: string,
@@ -97,11 +111,13 @@ export class ExamplePeople implements People {
     const member = this.#members.find((one) => one.userId === userId);
     if (!member) throw new BackendError(404, { detail: 'Example member missing' });
     member.role = role;
-    return { ...member };
+    this.#refreshAssignableRoles();
+    return { ...(this.#members.find((one) => one.userId === userId) ?? member) };
   }
   async removeMember(_workspaceId: string, userId: string): Promise<void> {
     await this.request(true);
     this.#members = this.#members.filter((one) => one.userId !== userId);
+    this.#refreshAssignableRoles();
   }
   async revokeInvitation(_workspaceId: string, id: string): Promise<void> {
     await this.request(true);

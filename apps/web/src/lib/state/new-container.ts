@@ -1,6 +1,7 @@
 /** What the window of new things asks once, for any kind, and making one from a template. */
 import type { Container, ContainerPatch, ContainerVisibility } from '../logic/wire.ts';
 
+import type { InitialContainerMembers } from './backend.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** The kinds a new thing can be made as, each from one press. */
@@ -30,6 +31,8 @@ export interface ContainerDraft {
   file?: File | undefined;
   /** A board made in the browser from one of its own templates (`state/rnr-board.ts`). */
   template?: 'academic-rnr' | undefined;
+  /** Optional atomic initial members/teams when creating a private board or wiki. */
+  members?: InitialContainerMembers | undefined;
 }
 
 /**

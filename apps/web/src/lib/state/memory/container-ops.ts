@@ -30,7 +30,14 @@ import { settingsOf } from './account.ts';
 import { archiveOf, exportableContainers, readImportFile, summarizeImport } from './archive.ts';
 import { checkArchiveCards } from './card-hierarchy.ts';
 import { fileAsNew, withoutContainer } from './categories.ts';
-import { memberRole, reads } from './container-access.ts';
+import {
+  applyInitialMemoryMembers,
+  checkInitialMemoryMembers,
+  memberRole,
+  reads,
+  resolveMemoryJoin,
+  withEffectiveRole,
+} from './container-access.ts';
 import { copiedBlocks, copyTitle, insertCopy } from './copies.ts';
 import { purgeMemberExamScores } from './course-exams.ts';
 import { checkDiariesComing } from './diary-places.ts';
@@ -155,8 +162,9 @@ export function createMemoryBoard(
   } else if (draft.cardProperties) {
     board.cardProperties = copy(draft.cardProperties);
   }
+  const initial = checkInitialMemoryMembers(ctx.world, workspaceId, ctx.userId, draft.members);
   ctx.world.containers.set(board.id, board);
-  ctx.world.members.set(board.id, [memberOf(board.id, ctx.userId, 'admin')]);
+  applyInitialMemoryMembers(ctx.world, board, ctx.userId, initial);
   fileAsNew(ctx.world, ctx.userId, board);
   const view = newStoredBlock(ctx, board.id, '', 'view');
   view.title = firstView.title;
@@ -367,8 +375,9 @@ export async function importMemoryArchive(
 }
 
 function setMembers(world: World, id: string, members: ContainerMember[]): void {
-  world.members.set(id, members);
-  world.tellContainer(id, { kind: 'members', containerId: id, members: copy(members) });
+  const stamped = members.map(withEffectiveRole);
+  world.members.set(id, stamped);
+  world.tellContainer(id, { kind: 'members', containerId: id, members: copy(stamped) });
 }
 
 function keepAnAdmin(members: readonly ContainerMember[]): void {
@@ -383,14 +392,11 @@ export function joinMemoryContainer(ctx: MemoryContainerContext, id: string): Co
   const works = spaces.workersOf(ctx.world, board.workspaceId).has(ctx.userId);
   if (board.visibility !== 'open' || !works) fail(404, 'no such open board');
   const members = ctx.world.members.get(id) ?? [];
-  const existing = members.find((member) => member.userId === ctx.userId);
-  if (existing) return copy(existing);
   const role = board.minimumRole === 'admin' ? 'editor' : board.minimumRole || 'editor';
-  const member = memberOf(id, ctx.userId, role);
-  setMembers(ctx.world, id, [...members, member]);
-  // Filed under the reader's default category, as the server files what is joined.
-  fileAsNew(ctx.world, ctx.userId, board);
-  return copy(member);
+  const joined = resolveMemoryJoin(members, id, ctx.userId, role);
+  if (joined.next) setMembers(ctx.world, id, joined.next);
+  if (joined.added) fileAsNew(ctx.world, ctx.userId, board);
+  return copy(joined.member);
 }
 
 export function addMemoryMember(
@@ -405,8 +411,8 @@ export function addMemoryMember(
   }
   const members = ctx.world.members.get(id) ?? [];
   const existing = members.find((member) => member.userId === userId);
-  if (existing) return copy(existing);
-  const member = memberOf(id, userId, role);
+  if (existing) return withEffectiveRole(copy(existing));
+  const member = withEffectiveRole(memberOf(id, userId, role));
   setMembers(ctx.world, id, [...members, member]);
   fileAsNew(ctx.world, userId, containerInWorld(ctx.world, id));
   ctx.world.tellUsers([userId], {
@@ -424,8 +430,12 @@ export function setMemoryMemberRole(
 ): ContainerMember {
   containerInWorld(ctx.world, id, 'shared');
   const members = ctx.world.members.get(id) ?? [];
-  if (!members.some((member) => member.userId === userId)) fail(404, 'no such member');
-  const member = memberOf(id, userId, role);
+  const existing = members.find((member) => member.userId === userId);
+  if (!existing) fail(404, 'no such member');
+  const member = withEffectiveRole({
+    ...memberOf(id, userId, role),
+    ...(existing.inheritedRole ? { inheritedRole: existing.inheritedRole } : {}),
+  });
   const next = members.map((one) => (one.userId === userId ? member : one));
   keepAnAdmin(next);
   setMembers(ctx.world, id, next);
@@ -435,7 +445,7 @@ export function setMemoryMemberRole(
 /** The members of a shared container, in no order. */
 export function memoryMembers(ctx: MemoryContainerContext, id: string): ContainerMember[] {
   containerInWorld(ctx.world, id, 'shared');
-  return scramble(ctx.world.members.get(id) ?? []).map(copy);
+  return scramble(ctx.world.members.get(id) ?? []).map((member) => withEffectiveRole(copy(member)));
 }
 
 /** The public link of a shared container: off, without a token, until it is set. */
@@ -452,7 +462,12 @@ export function removeMemoryMember(ctx: MemoryContainerContext, id: string, user
   const next = existing.inheritedRole
     ? members.map((member) =>
         member.userId === userId
-          ? { ...member, role: existing.inheritedRole ?? member.role, synthetic: true }
+          ? {
+              ...member,
+              role: existing.inheritedRole ?? member.role,
+              effectiveRole: existing.inheritedRole ?? member.role,
+              synthetic: true,
+            }
           : member,
       )
     : members.filter((member) => member.userId !== userId);

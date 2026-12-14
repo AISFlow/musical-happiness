@@ -81,6 +81,22 @@
     };
   });
 
+  // Re-read per-message server grants when commenting or moderation rights change (promotion or demotion).
+  let permSeen: { store: InlineCommentsStore; canComment: boolean; canAdmin: boolean } | undefined;
+  $effect(() => {
+    const current = store;
+    const comment = canComment;
+    const admin = canAdmin;
+    if (!current) return;
+    if (
+      permSeen?.store === current &&
+      (permSeen.canComment !== comment || permSeen.canAdmin !== admin)
+    ) {
+      void current.load();
+    }
+    permSeen = { store: current, canComment: comment, canAdmin: admin };
+  });
+
   // Read again when the block's threads change elsewhere (another's thread, reply or
   // resolution: `inlineThreadsChanged`), and when changes may have been missed.
   $effect(() => {

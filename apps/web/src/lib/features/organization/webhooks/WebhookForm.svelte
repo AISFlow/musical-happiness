@@ -7,6 +7,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { WEBHOOKS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     isOfAWorkspace,
@@ -84,7 +85,7 @@
       inputmode="url"
       bind:value={url}
       required
-      maxlength={2048}
+      maxlength={WEBHOOKS.urlMaxChars}
       autocomplete="off"
       spellcheck={false}
       placeholder="https://"
@@ -98,7 +99,7 @@
     <Input
       id="{uid}-description"
       bind:value={description}
-      maxlength={500}
+      maxlength={WEBHOOKS.descriptionMaxChars}
       disabled={busy}
       class="text-base md:text-sm roomy:h-touch"
       data-testid="org-webhook-description"

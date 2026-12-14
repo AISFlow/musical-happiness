@@ -176,7 +176,9 @@ async fn with_their_reactions(
 }
 
 /// Writes a comment on the item the commenter was admitted to from the request's body,
-/// decoded as `T` says ([`App::create_comment`]), and answers with it as stored (201).
+/// decoded as `T` says ([`App::create_comment`]), and answers with the stored [`Block`]
+/// (201). Caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+/// ([`CommentWithReactions`]), not on write responses.
 pub(super) async fn create_comment_of<K: CommentParentKind, T: DeserializeOwned>(
     commenter: CommenterOf<K>,
     raw_body: &Bytes,
@@ -194,7 +196,9 @@ pub(super) async fn create_comment_of<K: CommentParentKind, T: DeserializeOwned>
 }
 
 /// Writes a new text over the comment the route names, from the request's body decoded
-/// as `T` says, whose `readAt` `read_at_of` gives ([`App::patch_comment`]).
+/// as `T` says, whose `readAt` `read_at_of` gives ([`App::patch_comment`]). Returns the
+/// stored [`Block`]; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+/// ([`CommentWithReactions`]).
 pub(super) async fn patch_comment_of<K: CommentParentKind, T: DeserializeOwned>(
     commenter: CommenterOf<K>,
     raw_body: &Bytes,
@@ -241,7 +245,8 @@ pub(super) async fn delete_comment_of<K: CommentParentKind>(
 }
 
 /// Brings the comment the route names back from the trash onto its item
-/// ([`App::restore_comment`]).
+/// ([`App::restore_comment`]). Returns the stored [`Block`]; caller-scoped
+/// `canEdit`/`canDelete` flags are stamped on list reads ([`CommentWithReactions`]).
 pub(super) async fn restore_comment_of<K: CommentParentKind>(
     commenter: CommenterOf<K>,
 ) -> ApiResult {

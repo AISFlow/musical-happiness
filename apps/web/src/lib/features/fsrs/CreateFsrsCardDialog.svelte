@@ -6,6 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { FSRS } from '$lib/api/contract-bounds.ts';
   import MathText from '$lib/components/math/MathText.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { hasClozeSyntax, wrapSelectionAsCloze } from '$lib/logic/fsrs-cloze.ts';
@@ -220,7 +221,7 @@
           bind:this={frontInput}
           bind:value={front}
           rows="3"
-          maxlength="10000"
+          maxlength={FSRS.cardTextMaxChars}
           placeholder={cardKind === 'cloze'
             ? m.fsrs_create_front_cloze_placeholder({ example: '{{c1::$e^{i\\pi} + 1 = 0$}}' })
             : m.fsrs_create_front_qa_placeholder()}
@@ -237,7 +238,7 @@
           id="{uid}-back"
           bind:value={back}
           rows="2"
-          maxlength="10000"
+          maxlength={FSRS.cardTextMaxChars}
           placeholder={m.fsrs_create_back_placeholder()}
           data-testid="fsrs-back-input"
           class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:text-sm"

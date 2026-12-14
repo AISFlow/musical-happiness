@@ -18,6 +18,8 @@ import type { MapTheme, VectorBasemapConfig, VectorMapPin, VectorMapRoute } from
 export interface LoadedMapEngine {
   maplibregl: typeof maplibregl;
   pmtiles: typeof pmtilesModule;
+  /** Registered PMTiles protocol instance (populated by `loadMapEngine()`, injectable in tests). */
+  protocol?: Pick<pmtilesModule.Protocol, 'get' | 'add'> | undefined;
 }
 
 let enginePromise: Promise<LoadedMapEngine> | undefined;
@@ -41,11 +43,52 @@ export function supportsWebGL(): boolean {
   }
 }
 
+const DEFAULT_IDEOGRAPH_FONT_FAMILY = "'Noto Sans KR', sans-serif";
+const FONT_WARMUP_TIMEOUT_MS = 500;
+
+/** Reads the locale-ordered `--font-sans-stack` so CJK map labels match the document script. */
+export function localIdeographFontFamily(): string {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
+    return DEFAULT_IDEOGRAPH_FONT_FAMILY;
+  }
+  const stack = getComputedStyle(document.documentElement)
+    .getPropertyValue('--font-sans-stack')
+    .trim();
+  return stack || DEFAULT_IDEOGRAPH_FONT_FAMILY;
+}
+
+/** Best-effort bounded web-font warm-up so MapLibre does not cache missing CJK fallback glyphs. */
+export async function warmIdeographFont(family: string): Promise<void> {
+  if (typeof document === 'undefined') return;
+  const fonts = document.fonts as FontFaceSet | undefined;
+  if (!fonts || typeof fonts.load !== 'function') return;
+  const lang = document.documentElement.lang.trim().toLowerCase();
+  const sample = lang.startsWith('ja') ? 'あ漢' : lang.startsWith('zh') ? '漢' : '한';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const attempt = (weight: 400 | 600): Promise<unknown> => {
+    try {
+      // dropped: best-effort font warm-up falls back cleanly to system glyphs if font load fails
+      return Promise.resolve(fonts.load(`${weight} 16px ${family}`, sample)).catch(() => undefined);
+    } catch {
+      return Promise.resolve(undefined);
+    }
+  };
+  try {
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, FONT_WARMUP_TIMEOUT_MS);
+    });
+    await Promise.race([Promise.all([attempt(400), attempt(600)]), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /**
  * Dynamically loads MapLibre GL, its CSS, its same-origin worker script, and PMTiles
  * on demand, registering the `pmtiles://` protocol once globally.
  */
 export async function loadMapEngine(): Promise<LoadedMapEngine> {
+  const fontReady = warmIdeographFont(localIdeographFontFamily());
   if (!enginePromise) {
     enginePromise = (async () => {
       const [mlMod, workerMod, pmMod] = await Promise.all([
@@ -62,29 +105,70 @@ export async function loadMapEngine(): Promise<LoadedMapEngine> {
         protocolInstance = new pmMod.Protocol({ metadata: false });
         ml.addProtocol('pmtiles', protocolInstance.tile);
       }
-      return { maplibregl: ml, pmtiles: pmMod };
+      return { maplibregl: ml, pmtiles: pmMod, protocol: protocolInstance };
     })();
     enginePromise.catch(() => {
       enginePromise = undefined;
     });
   }
-  return enginePromise;
+  const [engine] = await Promise.all([enginePromise, fontReady]);
+  return engine;
 }
 
-/** Ensures a `FetchSource` with `credentials: 'same-origin'` is registered for `archiveHttpUrl`. */
-export function registerArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
-  if (!protocolInstance) return;
-  if (!protocolInstance.get(archiveHttpUrl)) {
-    const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), 'same-origin');
-    protocolInstance.add(new engine.pmtiles.PMTiles(source));
+type FetchSourceCredentials = ConstructorParameters<typeof pmtilesModule.FetchSource>[2];
+
+/** Selects `'same-origin'` for same-origin archives and `'omit'` for explicit cross-origin basemap hosts. */
+export function archiveCredentials(archiveHttpUrl: string, origin?: string): RequestCredentials {
+  const pageOrigin =
+    origin ??
+    (typeof window !== 'undefined' && window.location.origin ? window.location.origin : '');
+  if (!pageOrigin || pageOrigin === 'null') {
+    return archiveHttpUrl.startsWith('/') ? 'same-origin' : 'omit';
+  }
+  try {
+    const safeOrigin = new URL(pageOrigin).origin;
+    if (safeOrigin === 'null') {
+      return archiveHttpUrl.startsWith('/') ? 'same-origin' : 'omit';
+    }
+    return new URL(archiveHttpUrl, safeOrigin).origin === safeOrigin ? 'same-origin' : 'omit';
+  } catch {
+    return 'omit';
+  }
+}
+
+/** Ensures a `FetchSource` with origin-appropriate credentials is registered for `archiveHttpUrl`. */
+export function registerArchiveSource(
+  engine: LoadedMapEngine,
+  archiveHttpUrl: string,
+  origin?: string,
+): void {
+  const protocol = engine.protocol ?? protocolInstance;
+  if (!protocol) return;
+  if (!protocol.get(archiveHttpUrl)) {
+    // pmtiles's FetchSource.d.ts omits 'omit', though FetchSource forwards credentials straight to fetch().
+    const credentials = archiveCredentials(
+      archiveHttpUrl,
+      origin,
+    ) as unknown as FetchSourceCredentials;
+    const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), credentials);
+    protocol.add(new engine.pmtiles.PMTiles(source));
   }
 }
 
 /** Replaces a cached `PMTiles` entry so a transient header error does not poison retries. */
-export function resetArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
-  if (!protocolInstance) return;
-  const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), 'same-origin');
-  protocolInstance.add(new engine.pmtiles.PMTiles(source));
+export function resetArchiveSource(
+  engine: LoadedMapEngine,
+  archiveHttpUrl: string,
+  origin?: string,
+): void {
+  const protocol = engine.protocol ?? protocolInstance;
+  if (!protocol) return;
+  const credentials = archiveCredentials(
+    archiveHttpUrl,
+    origin,
+  ) as unknown as FetchSourceCredentials;
+  const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), credentials);
+  protocol.add(new engine.pmtiles.PMTiles(source));
 }
 
 /** Converts `VectorMapRoute[]` into a GeoJSON FeatureCollection for the `fvoci-routes` source. */
@@ -184,7 +268,7 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     theme: options.theme,
     shareAuth: options.basemap.shareAuth,
   });
-  registerArchiveSource(options.engine, urls.archiveHttpUrl);
+  registerArchiveSource(options.engine, urls.archiveHttpUrl, options.origin);
 
   const style = buildVectorMapStyle({
     origin: options.origin,
@@ -201,6 +285,7 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     pitch: options.pitch3d ? 45 : 0,
     attributionControl: false,
     validateStyle: true,
+    localIdeographFontFamily: localIdeographFontFamily(),
     transformRequest: createSameOriginTransformRequest(
       options.origin,
       options.basemap.basePath,

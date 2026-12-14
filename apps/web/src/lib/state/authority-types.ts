@@ -4,29 +4,28 @@
  * value on many cards among them), cross-workspace
  * container copy, and the account/workspace `'Today'` hub.
  */
-import type { Recurrence } from '../logic/recurrence.ts';
 import type {
-  BoardView,
-  Container,
-  DeadlineTzMode,
+  ContainerPermissions,
   MemberRole,
-  PropertyValue,
-} from '../logic/wire.ts';
+  MyContainerPermissions,
+} from '../logic/container-members.ts';
+import type { Recurrence } from '../logic/recurrence.ts';
+import type { BoardView, Container, DeadlineTzMode, PropertyValue } from '../logic/wire.ts';
 
 import type { CardPatch, CardSummary, CardTelling, Comment, ViewDraft } from './backend.ts';
 import type { LearningTodayItem, TodayReviewItem } from './course-types.ts';
 
-/** Effective permissions of the current caller on a single container (`my-permissions`). */
-export interface ContainerPermissions {
-  canEdit: boolean;
-  canComment: boolean;
-  canManageProperties: boolean;
-  canManageVisibility: boolean;
-  canManageRoles: boolean;
-  canDelete: boolean;
-  canShare: boolean;
-  canManageOthersComments: boolean;
+export type { ContainerPermissions, MyContainerPermissions };
+
+/** Container returned by `GET /containers/{id}` with caller-scoped server permissions. */
+export interface ContainerRead extends Container {
+  permissions: ContainerPermissions;
+  joinPermissions?: ContainerPermissions;
+  joinRole?: Exclude<MemberRole, ''>;
 }
+
+/** Maximum initial user or team grants accepted per container creation request (`InitialContainerMembers`). */
+export const INITIAL_MEMBERS_MAX = 200;
 
 export const READ_ONLY_PERMISSIONS: ContainerPermissions = {
   canEdit: false,
@@ -39,27 +38,23 @@ export const READ_ONLY_PERMISSIONS: ContainerPermissions = {
   canManageOthersComments: false,
 };
 
-/** Derives fallback `ContainerPermissions` from a local `MemberRole` before or alongside server reads. */
-export function permissionsOfRole(
-  role: MemberRole,
-  options: { isGuest?: boolean; isWorkspaceAdmin?: boolean; isTemplate?: boolean } = {},
-): ContainerPermissions {
-  const effective: MemberRole = options.isGuest && role === 'admin' ? 'editor' : role;
-  const isAdmin = effective === 'admin';
-  const isEditor = isAdmin || effective === 'editor';
-  const isCommenter = isEditor || effective === 'commenter';
-  const wsAdmin = Boolean(options.isWorkspaceAdmin) && !options.isGuest;
-  const isTemplate = Boolean(options.isTemplate);
+/** Extracts caller-scoped `MyContainerPermissions` from a container or snapshot read. */
+export function accessOf(read: {
+  permissions: ContainerPermissions;
+  joinPermissions?: ContainerPermissions;
+  joinRole?: Exclude<MemberRole, ''>;
+}): MyContainerPermissions {
   return {
-    canEdit: isEditor,
-    canComment: isCommenter && !isTemplate,
-    canManageProperties: isEditor,
-    canManageVisibility: isAdmin,
-    canManageRoles: isAdmin || wsAdmin,
-    canDelete: isAdmin || wsAdmin,
-    canShare: isAdmin && !isTemplate,
-    canManageOthersComments: isAdmin && !isTemplate,
+    ...read.permissions,
+    ...(read.joinPermissions === undefined ? {} : { joinPermissions: read.joinPermissions }),
+    ...(read.joinRole === undefined ? {} : { joinRole: read.joinRole }),
   };
+}
+
+/** Strips caller-scoped permission fields so `Container` records stay safe in shared caches. */
+export function containerOnly(read: ContainerRead): Container {
+  const { permissions: _permissions, joinPermissions: _join, joinRole: _role, ...container } = read;
+  return container;
 }
 
 /** Result of creating, moving, or duplicating a board view in one fractional-indexing transaction. */
@@ -262,8 +257,10 @@ export interface WorkspaceToday {
 export interface ServerAuthorityOfBackend {
   /** Number of days deleted items stay in the trash before permanent deletion (`ClientConfig`). */
   trashRetentionDays(): Promise<number>;
-  /** Caller-specific effective permissions on `containerId` (`GET .../my-permissions`). */
-  myPermissions(containerId: string): Promise<ContainerPermissions>;
+  /** Maximum archive import size in bytes (`ClientConfig.maxImportBytes`). */
+  maxImportBytes?(): Promise<number>;
+  /** Caller-specific effective permissions and optional join offer on `containerId`. */
+  myPermissions(containerId: string): Promise<MyContainerPermissions>;
   /** Copies a live board, wiki, or course into `request.targetWorkspaceId`. */
   copyContainerToWorkspace(
     containerId: string,

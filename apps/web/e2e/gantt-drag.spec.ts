@@ -412,11 +412,24 @@ test('nothing is dragged by a reader, nor where the bars are placed by when card
   await page.evaluate(() => {
     const board = (window as unknown as { fvociDev: Dev }).fvociDev.workspace.board as unknown as {
       members: Record<string, unknown>[];
+      permissions: Record<string, boolean>;
     };
     board.members = board.members.map((member) => ({
       ...member,
       role: 'viewer',
+      effectiveRole: 'viewer',
     }));
+    board.permissions = {
+      ...board.permissions,
+      canEdit: false,
+      canComment: false,
+      canManageProperties: false,
+      canManageVisibility: false,
+      canManageRoles: false,
+      canDelete: false,
+      canShare: false,
+      canManageOthersComments: false,
+    };
   });
   await expect(gantt(page).locator('[data-grip]')).toHaveCount(0);
   const share = bar(page, 'Filter, sort and group');

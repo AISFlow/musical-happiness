@@ -131,7 +131,7 @@ async fn handle_get_settings(
 /// has. Where the server is configured without public links every request is 403
 /// (`sharing_disabled`); while the organization has its public links off, enabling a
 /// site is 403 (`public_links_off`). A board or a wiki of the user's own space is not
-/// published (403). For the container's admins; a diary, a course or a trip is 404.
+/// published (403 `personal_space_not_publishable`). For the container's admins; a diary, a course or a trip is 404.
 #[utoipa::path(
     put,
     path = "/w/{workspaceId}/containers/{containerId}/public-site",
@@ -157,7 +157,8 @@ async fn handle_set_settings(
     if kind == OrgKind::Personal {
         return Err(AppError::forbidden(
             "the boards and wikis of your own space are not published",
-        ));
+        )
+        .with_reason(Reason::PersonalSpaceNotPublishable));
     }
     let mut site: PublicSite = decode_object(&body)?;
     site.container_id = container_id;

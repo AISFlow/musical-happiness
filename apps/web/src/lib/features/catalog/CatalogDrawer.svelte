@@ -7,6 +7,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { CATALOG } from '$lib/api/contract-bounds.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
@@ -145,7 +146,12 @@
   <form id={formId} class="form" onsubmit={save} novalidate>
     <label class="field">
       <span>{m.catalog_field_title()}</span>
-      <Input data-testid="catalog-title" maxlength={100} required bind:value={title} />
+      <Input
+        data-testid="catalog-title"
+        maxlength={CATALOG.titleMaxChars}
+        required
+        bind:value={title}
+      />
     </label>
     <label class="field">
       <span>{m.catalog_field_category()}</span>
@@ -159,7 +165,7 @@
       <span>{m.catalog_field_icon()}</span>
       <Input
         data-testid="catalog-icon"
-        maxlength={16}
+        maxlength={CATALOG.iconMaxChars}
         placeholder={CATEGORY_ICONS[category]}
         bind:value={icon}
       />
@@ -169,7 +175,7 @@
       <Textarea
         data-testid="catalog-description"
         rows={3}
-        maxlength={1000}
+        maxlength={CATALOG.descriptionMaxChars}
         bind:value={description}
       />
     </label>

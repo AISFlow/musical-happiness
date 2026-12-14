@@ -13,6 +13,7 @@
   import { tick } from 'svelte';
   import { on } from 'svelte/events';
 
+  import { INLINE_COMMENTS } from '$lib/api/contract-bounds.ts';
   import type { InlineCommentSelection } from '$lib/editor/body-editor.ts';
   import type { DocumentSuggestion } from '$lib/editor/suggestion-actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -289,7 +290,7 @@
           placeholder={m.inline_review_composer_placeholder()}
           aria-label={m.inline_review_composer_placeholder()}
           data-testid="inline-comment-composer-input"
-          maxlength="4000"></textarea>
+          maxlength={INLINE_COMMENTS.bodyMaxChars}></textarea>
         <div class="ir-actions">
           <button
             type="submit"

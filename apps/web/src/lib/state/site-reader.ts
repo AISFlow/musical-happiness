@@ -3,6 +3,8 @@
  * of it without an account, and what a signed-in reader does with it, a copy into a
  * workspace of their own. `src/app/backend.ts` picks what answers.
  */
+import { SEARCH } from '$lib/api/contract-bounds.ts';
+
 import type { ContainerKind } from '../logic/wire.ts';
 
 /** A page of a wiki's site, or a card of a board's, as the site lists it. */
@@ -61,7 +63,7 @@ export interface SiteTarget {
 }
 
 /** The most characters a search of a site asks for (the server's bound). */
-export const SITE_SEARCH_MAX_CHARS = 200;
+export const SITE_SEARCH_MAX_CHARS = SEARCH.siteQueryMaxChars;
 
 export interface SiteReader {
   shell(slug: string, signal?: AbortSignal): Promise<SiteShell>;

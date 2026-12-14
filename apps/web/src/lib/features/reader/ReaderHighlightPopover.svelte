@@ -7,6 +7,7 @@
 <script lang="ts">
   import HighlighterIcon from '@lucide/svelte/icons/highlighter';
 
+  import { READER } from '$lib/api/contract-bounds.ts';
   import { PickerPresentation } from '$lib/components/picker-surface/default-presentation.svelte.ts';
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -93,7 +94,7 @@
       aria-label={m.reader_highlight_note()}
       placeholder={m.reader_highlight_note()}
       rows={3}
-      maxlength={2000}
+      maxlength={READER.highlightNoteMaxChars}
       data-picker-focus
       data-testid="reader-highlight-note"
     />

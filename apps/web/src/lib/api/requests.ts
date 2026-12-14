@@ -10,6 +10,7 @@ import { isFileId } from '../editor/schema.ts';
 import type { Container } from '../logic/wire.ts';
 import {
   BackendError,
+  type ContainerRead,
   type DeletedItem,
   type Paging,
   type TrashReads,
@@ -48,7 +49,14 @@ import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
 import { ServerCalendarFeed } from './calendar-feed.ts';
 import { ServerCardActivity } from './card-activity.ts';
-import { categoryOf, containerOf, deletedItemsOf, userOf, type Schemas } from './convert.ts';
+import {
+  categoryOf,
+  containerOf,
+  containerReadOf,
+  deletedItemsOf,
+  userOf,
+  type Schemas,
+} from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
@@ -419,9 +427,9 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     };
   }
 
-  async container(containerId: string): Promise<Container> {
-    const board = containerOf(
-      await this.inWorkspace<Schemas['Container']>('/containers/{containerId}', {
+  async container(containerId: string): Promise<ContainerRead> {
+    const board = containerReadOf(
+      await this.inWorkspace<Schemas['ContainerRead']>('/containers/{containerId}', {
         containerId,
       }),
     );

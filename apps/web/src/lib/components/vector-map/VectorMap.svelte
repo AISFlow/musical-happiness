@@ -191,6 +191,7 @@
             resetArchiveSource(
               engine,
               buildBasemapUrls({ origin, basePath, theme, shareAuth }).archiveHttpUrl,
+              origin,
             );
             reportMapError(event.error, signal);
             onUnavailable?.();

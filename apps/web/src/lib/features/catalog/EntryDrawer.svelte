@@ -9,6 +9,7 @@
   import ImageIcon from '@lucide/svelte/icons/image';
   import { untrack } from 'svelte';
 
+  import { CATALOG } from '$lib/api/contract-bounds.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
@@ -240,7 +241,11 @@
     </label>
     <label class="field">
       <span>{m.catalog_entry_subtitle()}</span>
-      <Input data-testid="catalog-entry-subtitle" maxlength={200} bind:value={draft.subtitle} />
+      <Input
+        data-testid="catalog-entry-subtitle"
+        maxlength={CATALOG.entrySubtitleMaxChars}
+        bind:value={draft.subtitle}
+      />
     </label>
     <div class="field">
       <label for={`${uid}-rating`}>{m.catalog_entry_rating()}</label>
@@ -249,7 +254,7 @@
           id={`${uid}-rating`}
           type="range"
           min="0"
-          max="10"
+          max={CATALOG.entryRatingHalfMax}
           step="1"
           data-testid="catalog-entry-rating"
           aria-valuetext={draft.ratingHalf > 0

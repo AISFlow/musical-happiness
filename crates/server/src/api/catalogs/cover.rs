@@ -32,7 +32,7 @@ use crate::api::contract::tag;
 use crate::api::etag;
 use crate::api::{ApiResult, json_response};
 use crate::app::{App, BlobCapture, PART_IDLE_TIMEOUT, StoredCover, StreamingBlobSink};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::metrics::UploadAbortReason;
 use crate::storage::StorageError;
 
@@ -51,7 +51,7 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 
 /// A photo past [`CATALOG_COVER_MAX_BYTES`].
 fn too_large() -> AppError {
-    AppError::payload_too_large(CATALOG_COVER_MAX_BYTES)
+    AppError::payload_too_large(CATALOG_COVER_MAX_BYTES).with_reason(Reason::FileTooLarge)
 }
 
 /// How long the body says it is, if it says.
@@ -104,7 +104,8 @@ async fn sniff_photo(body: Body) -> Result<SniffedCover, AppError> {
     let Some(content_type) = CoverImageType::sniff(&head).filter(|_| total > 0) else {
         return Err(AppError::unprocessable_entity(
             "the cover must be a JPEG, PNG, WebP, GIF or AVIF image",
-        ));
+        )
+        .with_reason(Reason::UnsupportedImageFormat));
     };
     Ok(SniffedCover {
         content_type,
@@ -170,10 +171,10 @@ async fn stream_photo(
 /// Put a cover photo on an entry
 ///
 /// The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413
-/// past it), known by its leading bytes whatever `Content-Type` says; anything else,
-/// SVG included, is refused (422). Its bytes count against the organization's storage
-/// (507 `storage_full`). The cover the entry had is replaced and given back. Any member
-/// who works in the workspace may.
+/// `file_too_large` past it), known by its leading bytes whatever `Content-Type` says;
+/// anything else, SVG included, is refused (422 `unsupported_image_format`). Its bytes count
+/// against the organization's storage (507 `storage_full`). The cover the entry had is
+/// replaced and given back. Any member who works in the workspace may.
 #[utoipa::path(
     put,
     path = "/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}/cover",

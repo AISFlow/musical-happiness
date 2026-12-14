@@ -11,7 +11,10 @@ use super::{
 };
 use crate::JsonMap;
 use crate::board_ops::DoneWhen;
-use crate::card_property::{CardPropertyDefinition, PropertyType, validate_card_property_shapes};
+use crate::card_property::{
+    CardPropertyDefinition, CardPropertyError, PROPERTY_NAME_MAX_CHARS, PropertyType,
+    validate_card_property_shapes,
+};
 use crate::formula::rename_references;
 
 /// A partial update of a `Container`. Absent members leave the board unchanged.
@@ -106,6 +109,16 @@ impl ContainerPatch {
             });
         }
         validate_card_property_shapes(&self.updated_card_properties)?;
+        for (id, name) in &self.paired_property_names {
+            if name.trim().chars().count() > PROPERTY_NAME_MAX_CHARS {
+                return Err(ContainerError::InvalidCardProperty(
+                    CardPropertyError::PairedNameTooLong {
+                        id: id.clone(),
+                        limit: PROPERTY_NAME_MAX_CHARS,
+                    },
+                ));
+            }
+        }
         Ok(())
     }
 

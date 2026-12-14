@@ -25,6 +25,7 @@
   import QuoteIcon from '@lucide/svelte/icons/quote';
   import { untrack } from 'svelte';
 
+  import { PAPERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
@@ -139,8 +140,13 @@
     event.preventDefault();
     const sel = store.selected;
     if (!sel || !cardId) return;
-    const parsed = Number.parseInt(String(citePage ?? '').trim(), 10);
-    const parsedPage = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    const parsed = typeof citePage === 'number' ? citePage : Number.NaN;
+    const parsedPage =
+      Number.isSafeInteger(parsed) &&
+      parsed >= PAPERS.citationPageMin &&
+      parsed <= PAPERS.citationPageMax
+        ? parsed
+        : null;
     const request =
       sel.kind === 'item'
         ? {
@@ -358,8 +364,8 @@
           <div class="flex flex-wrap gap-2">
             <input
               type="number"
-              min="1"
-              max="100000"
+              min={PAPERS.citationPageMin}
+              max={PAPERS.citationPageMax}
               bind:value={citePage}
               placeholder={m.library_cite_page_placeholder()}
               data-testid="library-cite-page"
@@ -367,7 +373,7 @@
             />
             <input
               type="text"
-              maxlength="2000"
+              maxlength={PAPERS.citationQuoteMaxChars}
               bind:value={citeQuote}
               placeholder={m.library_cite_quote_placeholder()}
               data-testid="library-cite-quote"

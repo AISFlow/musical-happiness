@@ -18,7 +18,13 @@
  */
 import type { BlockPatch, Container, ContainerPatch, BoardView } from '../logic/wire.ts';
 
-import { isBackendError, type CardPatch, type CardSummary, type CardTelling } from './backend.ts';
+import {
+  containerOnly,
+  isBackendError,
+  type CardPatch,
+  type CardSummary,
+  type CardTelling,
+} from './backend.ts';
 import { keepsWhatWasWritten } from './problems.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { reckoningOf, storedAsAdvance } from './card-advances.ts';
@@ -373,7 +379,7 @@ function patchBoardOrStored(
     }),
     {
       send: () => backend.patchContainer(store.boardId, patch),
-      read: () => backend.container(store.boardId),
+      read: () => backend.container(store.boardId).then(containerOnly),
       own,
     },
   );

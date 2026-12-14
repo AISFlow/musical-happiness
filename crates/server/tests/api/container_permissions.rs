@@ -427,6 +427,11 @@ async fn assert_diary_permissions_block_sharing_and_role_management(admin: &Clie
         json!(false),
         "getContainer must report canManageRoles=false for diaries"
     );
+    assert_eq!(
+        diary_read["permissions"]["canManageVisibility"],
+        json!(false),
+        "getContainer must report canManageVisibility=false for diaries"
+    );
     assert!(
         diary_read.get("joinPermissions").is_none(),
         "diary getContainer omits joinPermissions"
@@ -450,6 +455,11 @@ async fn assert_diary_permissions_block_sharing_and_role_management(admin: &Clie
         diary_my_perms["canManageRoles"],
         json!(false),
         "getMyContainerPermissions must report canManageRoles=false for diaries"
+    );
+    assert_eq!(
+        diary_my_perms["canManageVisibility"],
+        json!(false),
+        "getMyContainerPermissions must report canManageVisibility=false for diaries"
     );
     assert!(
         diary_my_perms.get("joinPermissions").is_none(),
@@ -829,4 +839,148 @@ async fn workspace_members_carry_server_assignable_roles() {
     assert_eq!(find(&own_members, &admin_id)["assignableRoles"], json!([]));
 
     th.teardown().await;
+}
+
+/// Deliverable 7 (`#398`): joining an open container upgrades direct or team-inherited viewers
+/// below `minimumRole`, and `canShare` folds both organization `publicLinks` and server
+/// `allow_public_links` across `getContainer`, `getMyContainerPermissions`, `getBoardSnapshot`,
+/// and `getTrip`.
+#[tokio::test]
+async fn join_offer_upgrades_lower_roles_and_can_share_respects_public_links_switches() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let (admin, direct_viewer) = (&th.client, &th.client2);
+    let direct_id = direct_viewer.me().await.id;
+    let team_viewer = th.add_user("team-viewer-upgrade").await;
+    let team_viewer_id = team_viewer.me().await.id;
+
+    let board = post_container(
+        admin,
+        ROOT_WS,
+        "boards",
+        json!({"visibility": "open", "minimumRole": "editor", "title": "Upgrade Board"}),
+    )
+    .await;
+    let trip = post_container(
+        admin,
+        ROOT_WS,
+        "trips",
+        json!({"visibility": "open", "minimumRole": "editor", "title": "Upgrade Trip"}),
+    )
+    .await;
+    put_member(admin, ROOT_WS, &board.id, &direct_id, "viewer").await;
+    attach_team_role(
+        admin,
+        "Open Viewers",
+        &[&team_viewer_id],
+        &board.id,
+        "viewer",
+    )
+    .await;
+
+    for (label, client) in [
+        ("direct viewer", direct_viewer),
+        ("team viewer", &team_viewer),
+    ] {
+        let read: Value = client
+            .get(&format!("{ROOT_WS}/containers/{}", board.id))
+            .await
+            .ok_json();
+        let snap: Value = client
+            .get(&format!("{ROOT_WS}/boards/{}/snapshot", board.id))
+            .await
+            .ok_json();
+        assert_eq!(read["permissions"]["canEdit"], json!(false), "{label}");
+        assert_eq!(read["joinRole"], json!("editor"), "{label}");
+        assert_eq!(read["joinPermissions"]["canEdit"], json!(true), "{label}");
+        assert_eq!(snap["joinRole"], json!("editor"), "{label} snapshot");
+        assert_eq!(snap["joinPermissions"]["canEdit"], json!(true), "{label}");
+        client
+            .post_empty(&format!("{ROOT_WS}/containers/{}/join", board.id))
+            .await
+            .check_ok();
+        let after: Value = client
+            .get(&format!("{ROOT_WS}/containers/{}", board.id))
+            .await
+            .ok_json();
+        assert_eq!(
+            after["permissions"]["canEdit"],
+            json!(true),
+            "{label} joined"
+        );
+        assert!(after.get("joinRole").is_none(), "{label} joinRole cleared");
+    }
+
+    // Disabling organization `publicLinks` clears `canShare` on every permission read.
+    assert_can_share_flags(admin, &board.id, &trip.id, json!(true), "default").await;
+    let org = crate::org_admin::org_of(&th).await;
+    admin
+        .patch(&format!("/org/{org}"), &json!({"publicLinks": false}))
+        .await
+        .check_ok();
+    assert_can_share_flags(admin, &board.id, &trip.id, json!(false), "org off").await;
+    th.teardown().await;
+}
+
+/// Server `allow_public_links = false` clears `canShare` even when the organization
+/// enables public links.
+#[tokio::test]
+async fn server_public_links_disabled_clears_can_share_across_container_reads() {
+    let server_off = Setup::native()
+        .configure(|cfg| cfg.allow_public_links = false)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board_off = post_container(
+        &server_off.client,
+        ROOT_WS,
+        "boards",
+        json!({"visibility": "private", "title": "Server Off Board"}),
+    )
+    .await;
+    let trip_off = post_container(
+        &server_off.client,
+        ROOT_WS,
+        "trips",
+        json!({"visibility": "private", "title": "Server Off Trip"}),
+    )
+    .await;
+    assert_can_share_flags(
+        &server_off.client,
+        &board_off.id,
+        &trip_off.id,
+        json!(false),
+        "server allow_public_links=false",
+    )
+    .await;
+    server_off.teardown().await;
+}
+
+async fn assert_can_share_flags(
+    client: &Client,
+    board_id: &str,
+    trip_id: &str,
+    want: Value,
+    label: &str,
+) {
+    let read: Value = client
+        .get(&format!("{ROOT_WS}/containers/{board_id}"))
+        .await
+        .ok_json();
+    let my: Value = client
+        .get(&format!("{ROOT_WS}/containers/{board_id}/my-permissions"))
+        .await
+        .ok_json();
+    let snap: Value = client
+        .get(&format!("{ROOT_WS}/boards/{board_id}/snapshot"))
+        .await
+        .ok_json();
+    let trip_snap: Value = client
+        .get(&format!("{ROOT_WS}/trips/{trip_id}"))
+        .await
+        .ok_json();
+    assert_eq!(read["permissions"]["canShare"], want, "{label} read");
+    assert_eq!(my["canShare"], want, "{label} my-permissions");
+    assert_eq!(snap["permissions"]["canShare"], want, "{label} snap");
+    assert_eq!(trip_snap["permissions"]["canShare"], want, "{label} trip");
 }

@@ -2,7 +2,12 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import VectorMap from '$lib/components/vector-map/VectorMap.svelte';
-import type { LoadedMapEngine } from '$lib/components/vector-map/map-engine.ts';
+import {
+  archiveCredentials,
+  localIdeographFontFamily,
+  warmIdeographFont,
+  type LoadedMapEngine,
+} from '$lib/components/vector-map/map-engine.ts';
 import type { VectorMapPin, VectorMapRoute } from '$lib/components/vector-map/types.ts';
 
 type SpyFn = ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
@@ -23,6 +28,8 @@ interface FakeMapRecord {
 function createFakeEngine() {
   const maps: FakeMapRecord[] = [];
   const removedMarkers: HTMLElement[] = [];
+  const fetchSources: { url: string; credentials?: string | undefined }[] = [];
+  const protocolEntries = new Map<string, FakePMTiles>();
 
   class FakeMarker {
     readonly element: HTMLElement;
@@ -97,8 +104,11 @@ function createFakeEngine() {
 
   class FakeFetchSource {
     readonly url: string;
-    constructor(url: string) {
+    readonly credentials?: string | undefined;
+    constructor(url: string, _headers?: Headers, credentials?: string) {
       this.url = url;
+      this.credentials = credentials;
+      fetchSources.push({ url, credentials });
     }
     getKey(): string {
       return this.url;
@@ -111,12 +121,20 @@ function createFakeEngine() {
     }
   }
 
+  const fakeProtocol = {
+    get: (url: string) => protocolEntries.get(url),
+    add: (entry: FakePMTiles) => {
+      protocolEntries.set(entry.source.getKey(), entry);
+    },
+  };
+
   const engine = {
     maplibregl: { Map: FakeMap, Marker: FakeMarker },
     pmtiles: { FetchSource: FakeFetchSource, PMTiles: FakePMTiles },
+    protocol: fakeProtocol,
   } as unknown as LoadedMapEngine;
 
-  return { engine, maps, removedMarkers };
+  return { engine, maps, removedMarkers, fetchSources };
 }
 
 const samplePins: VectorMapPin[] = [
@@ -183,6 +201,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     });
     const rec = fake.maps[0];
     if (!rec) throw new Error('expected fake map');
+    expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
     for (const cb of rec.listeners.get('load') ?? []) cb({});
 
     await waitFor(() => {
@@ -392,6 +411,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     });
     const rec = fake.maps[0];
     if (!rec) throw new Error('expected fake map');
+    expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
     for (const cb of rec.listeners.get('load') ?? []) cb({});
 
     await waitFor(() => {
@@ -415,5 +435,150 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     await fireEvent.click(firstPin);
     expect(secondHandler).toHaveBeenCalledWith('s1');
     expect(firstHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('derives localIdeographFontFamily from the document --font-sans-stack for locale-ordered CJK glyphs', async () => {
+    const jpStack = "'Noto Sans JP', 'Noto Sans', 'Noto Sans KR', sans-serif";
+    document.documentElement.style.setProperty('--font-sans-stack', jpStack);
+    try {
+      expect(localIdeographFontFamily()).toBe(jpStack);
+      const fake = createFakeEngine();
+      render(VectorMap, {
+        props: {
+          basemap: { basePath: '/api/geo', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Japanese route map',
+          loadEngine: async () => fake.engine,
+          checkWebGL: () => true,
+        },
+      });
+      await waitFor(() => {
+        expect(fake.maps).toHaveLength(1);
+      });
+      expect(fake.maps[0]?.options.localIdeographFontFamily).toBe(jpStack);
+    } finally {
+      document.documentElement.style.removeProperty('--font-sans-stack');
+    }
+  });
+
+  it('warms script-scoped ideograph font weights by document lang without throwing on load errors', async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue([]);
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'fonts');
+    const origLang = document.documentElement.lang;
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { load },
+    });
+    try {
+      document.documentElement.lang = 'ko-KR';
+      await expect(warmIdeographFont("'Noto Sans KR', sans-serif")).resolves.toBeUndefined();
+      expect(load).toHaveBeenNthCalledWith(1, "400 16px 'Noto Sans KR', sans-serif", '한');
+      expect(load).toHaveBeenNthCalledWith(2, "600 16px 'Noto Sans KR', sans-serif", '한');
+
+      load.mockClear();
+      document.documentElement.lang = 'en';
+      await warmIdeographFont("'Noto Sans KR', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans KR', sans-serif", '한');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans KR', sans-serif", '한');
+
+      load.mockClear();
+      document.documentElement.lang = 'ja-JP';
+      await warmIdeographFont("'Noto Sans JP', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans JP', sans-serif", 'あ漢');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans JP', sans-serif", 'あ漢');
+
+      load.mockClear();
+      document.documentElement.lang = 'zh-Hans';
+      await warmIdeographFont("'Noto Sans SC', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans SC', sans-serif", '漢');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans SC', sans-serif", '漢');
+    } finally {
+      document.documentElement.lang = origLang;
+      if (origDesc) Object.defineProperty(document, 'fonts', origDesc);
+      else delete (document as unknown as Record<string, unknown>).fonts;
+    }
+  });
+
+  it('mounts cleanly against an explicit first-party HTTPS basemap origin and passes omit vs same-origin credentials to FetchSource', async () => {
+    const fake = createFakeEngine();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const rendered = render(VectorMap, {
+        props: {
+          basemap: { basePath: 'https://maps.fvoci.com', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Direct R2 basemap',
+          loadEngine: async () => fake.engine,
+          checkWebGL: () => true,
+        },
+      });
+
+      await waitFor(() => {
+        expect(fake.maps).toHaveLength(1);
+      });
+      const rec = fake.maps[0];
+      if (!rec) throw new Error('expected fake map');
+
+      expect(fake.fetchSources).toEqual([
+        { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
+      ]);
+
+      // Error reset also re-registers FetchSource with credentials: 'omit'.
+      for (const cb of rec.listeners.get('error') ?? []) {
+        cb({ error: new Error('HTTP status 500'), sourceId: 'basemap' });
+      }
+      expect(fake.fetchSources).toEqual([
+        { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
+        { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
+      ]);
+
+      const style = rec.options.style as {
+        sources: { basemap: { url: string } };
+        glyphs: string;
+        sprite: string;
+      };
+      expect(style.sources.basemap.url).toBe('pmtiles://https://maps.fvoci.com/planet.pmtiles');
+      expect(style.glyphs).toBe('https://maps.fvoci.com/fonts/{fontstack}/{range}.pbf');
+      expect(style.sprite).toBe('https://maps.fvoci.com/sprites/light');
+
+      const transformRequest = rec.options.transformRequest as (url: string) => {
+        url: string;
+        credentials?: string;
+      };
+      expect(transformRequest('https://maps.fvoci.com/sprites/light.json')).toEqual({
+        url: 'https://maps.fvoci.com/sprites/light.json',
+        credentials: 'omit',
+      });
+      expect(() => transformRequest('https://evil.example/tile.pbf')).toThrow(/cross-origin/i);
+      rendered.unmount();
+
+      // Same-origin /api/geo registers FetchSource with credentials: 'same-origin'.
+      const sameOriginFake = createFakeEngine();
+      const sameOriginRendered = render(VectorMap, {
+        props: {
+          basemap: { basePath: '/api/geo', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Same-origin basemap',
+          loadEngine: async () => sameOriginFake.engine,
+          checkWebGL: () => true,
+        },
+      });
+      await waitFor(() => {
+        expect(sameOriginFake.maps).toHaveLength(1);
+      });
+      expect(sameOriginFake.fetchSources).toEqual([
+        { url: `${window.location.origin}/api/geo/planet.pmtiles`, credentials: 'same-origin' },
+      ]);
+      expect(archiveCredentials(`${window.location.origin}/api/geo/planet.pmtiles`)).toBe(
+        'same-origin',
+      );
+      expect(archiveCredentials('https://maps.fvoci.com/planet.pmtiles')).toBe('omit');
+      sameOriginRendered.unmount();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

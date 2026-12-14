@@ -2,13 +2,15 @@
 import type { BoardView, Container, ContainerMember } from '../logic/wire.ts';
 
 import {
+  accessOf,
   BackendError,
+  containerOnly,
   isBackendError,
   READ_ONLY_PERMISSIONS,
   type Backend,
   type BoardSnapshot,
   type CardSummary,
-  type ContainerPermissions,
+  type MyContainerPermissions,
   type User,
 } from './backend.ts';
 import { assignedIds, authorIds, memberId } from './user-names.ts';
@@ -27,8 +29,7 @@ export interface BoardFailureHost {
   views: BoardView[];
   cards: CardSummary[];
   members: ContainerMember[];
-  permissions: ContainerPermissions;
-  permissionsRole: ContainerMember['role'] | '' | undefined;
+  permissions: MyContainerPermissions;
   closeCard(): void;
   isClosed(): boolean;
 }
@@ -68,13 +69,12 @@ export async function handleBoardLoadFailure(
   if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
     host.workspace.evictContainer(host.boardId);
     if (!host.openCard?.missing) host.closeCard();
-    [host.board, host.views, host.cards, host.members, host.permissions, host.permissionsRole] = [
+    [host.board, host.views, host.cards, host.members, host.permissions] = [
       undefined,
       [],
       [],
       [],
       { ...READ_ONLY_PERMISSIONS },
-      undefined,
     ];
     if (error.status === 404) {
       host.missing = true;
@@ -135,20 +135,26 @@ export async function readBoard(workspace: Workspace, boardId: string) {
   return [board, views, cards, members, permissions] as const;
 }
 
-/** The five reads of a board, together: what a backend without `boardSnapshot` reads it by. */
+/** The four reads of a board, together: `container` already carries server permissions. */
 async function readOneByOne(
   backend: Backend,
   boardId: string,
   workspaceId: string | undefined,
 ): Promise<BoardSnapshot> {
-  const [board, views, cards, members, permissions] = await Promise.all([
+  const [boardRead, views, cards, members] = await Promise.all([
     containerOfWorkspace(backend, boardId, workspaceId),
     backend.views(boardId),
     backend.cards(boardId),
     backend.members(boardId),
-    backend.myPermissions(boardId),
   ]);
-  return { board, views, cards, members, permissions, users: [] };
+  return {
+    board: containerOnly(boardRead),
+    views,
+    cards,
+    members,
+    permissions: accessOf(boardRead),
+    users: [],
+  };
 }
 
 /**
@@ -184,7 +190,7 @@ export async function explainBoardRefusal(
   try {
     const board = await containerOfWorkspace(workspace.backend, boardId, workspace.info?.id);
     if (board.visibility !== 'open' || board.isTemplate) return { kind: 'forbidden' };
-    return { kind: 'joinable', board };
+    return { kind: 'joinable', board: containerOnly(board) };
   } catch (error) {
     return isBackendError(error) && error.status === 404
       ? { kind: 'missing' }

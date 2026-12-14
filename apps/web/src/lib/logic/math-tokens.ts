@@ -4,13 +4,14 @@
  * blocks, inline code spans, escaped `\$`, and plain currency amounts.
  */
 
+import { LATEX } from '$lib/api/contract-bounds.ts';
+
 export type MathToken =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'inline'; readonly latex: string; readonly raw: string }
   | { readonly kind: 'display'; readonly latex: string; readonly raw: string };
 
-const MAX_INLINE_LATEX = 2000;
-const MAX_DISPLAY_LATEX = 4000;
+const MAX_LATEX_CHARS = LATEX.maxChars;
 
 function isWordChar(char: string | undefined): boolean {
   if (char === undefined) return false;
@@ -101,7 +102,7 @@ function scanDisplayMath(
     }
     if (source[pos] === '$' && source[pos + 1] === '$') {
       const inner = source.slice(start + 2, pos).trim();
-      if (inner !== '' && inner.length <= MAX_DISPLAY_LATEX) {
+      if (inner !== '' && inner.length <= MAX_LATEX_CHARS) {
         return { end: pos + 2, latex: inner, raw: source.slice(start, pos + 2) };
       }
       return undefined;
@@ -135,7 +136,7 @@ function scanInlineMath(
       const after = source[pos + 1];
       if (isWhitespace(prev) || after === '$' || isWordChar(after)) return undefined;
       const inner = source.slice(start + 1, pos);
-      if (inner === '' || inner.length > MAX_INLINE_LATEX) return undefined;
+      if (inner === '' || inner.length > MAX_LATEX_CHARS) return undefined;
       return { end: pos + 1, latex: inner, raw: source.slice(start, pos + 1) };
     }
     pos += 1;

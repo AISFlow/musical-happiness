@@ -13,9 +13,21 @@ import type { StoredBlock, World } from './world.ts';
 
 export type Role = 'admin' | 'editor' | 'commenter' | 'viewer' | '';
 
+const ROLE_RANK: Record<Exclude<Role, ''>, number> = {
+  viewer: 1,
+  commenter: 2,
+  editor: 3,
+  admin: 4,
+};
+
 /** The highest role of a user on a board; none for who is no member. */
 export function roleOn(members: readonly ContainerMember[], userId: string): Role {
-  return members.find((each) => each.userId === userId)?.role ?? '';
+  const member = members.find((each) => each.userId === userId);
+  if (!member) return '';
+  if (!member.inheritedRole) return member.role;
+  return ROLE_RANK[member.inheritedRole] > ROLE_RANK[member.role]
+    ? member.inheritedRole
+    : member.role;
 }
 
 /** Its author changes a comment with the commenter's role; anybody else's is for the admins. */

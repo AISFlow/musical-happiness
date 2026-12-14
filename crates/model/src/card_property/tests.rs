@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::date_value::DateValueError;
+use crate::relation::RelationLinkError;
 
 fn object(value: Value) -> JsonMap {
     match value {

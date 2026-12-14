@@ -97,8 +97,12 @@ impl WorkspaceSocket {
             }
             skipped.push(message);
         }
+        let skipped_types: Vec<&str> = skipped
+            .iter()
+            .map(|message| message["type"].as_str().unwrap_or("<non-string>"))
+            .collect();
         panic!(
-            "no {action} message matching {path} arrived ({} skipped)",
+            "no {action} message matching {path} arrived ({} skipped: {skipped_types:?})",
             skipped.len()
         );
     }
@@ -533,14 +537,11 @@ async fn assert_synthetic_guest_redaction_race(
 #[tokio::test]
 async fn demoted_guest_resubscribing_mid_dispatch_receives_redacted_member_change() {
     let th = Setup::native().start().await.init_basic().await;
-    let admin = &th.client;
-    let admin_id = admin.me().await.id;
-    let reader = &th.client2;
-    let reader_id = reader.me().await.id;
+    let (admin, reader) = (&th.client, &th.client2);
+    let (admin_id, reader_id) = (admin.me().await.id, reader.me().await.id);
     let second_reader = th.add_user("race-reader-2").await;
     let second_id = second_reader.me().await.id;
-    let boosted = th.add_user("race-boosted").await;
-    let boosted_id = boosted.me().await.id;
+    let boosted_id = th.add_user("race-boosted").await.me().await.id;
     let team_only_id = th.add_user("race-team-only").await.me().await.id;
 
     let board = board_with_admin(
@@ -587,6 +588,10 @@ async fn demoted_guest_resubscribing_mid_dispatch_receives_redacted_member_chang
         WorkspaceSocket::subscribe(&th, reader, ROOT_WORKSPACE_ID, &reader_id).await;
     let mut second_ws =
         WorkspaceSocket::subscribe(&th, &second_reader, ROOT_WORKSPACE_ID, &second_id).await;
+    assert!(
+        th.app.finish_background(PATIENCE).await,
+        "fixture announcements finish before pause"
+    );
     admin_ws.drain().await;
     reader_ws.drain().await;
     second_ws.drain().await;

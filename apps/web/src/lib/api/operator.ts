@@ -24,6 +24,8 @@ import type {
   OperatorRegisterQuery,
   OperatorSuspensionResult,
   OperatorUserSearchResponse,
+  PendingOrgDeletionPage,
+  PendingOrgDeletionsQuery,
   PersonalDataPackage,
   PrivacyDestructionPage,
   SignupValve,
@@ -311,6 +313,14 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       '/api/v1/operator/feedback/{feedbackId}',
       { feedbackId },
       { method: 'DELETE', json },
+    );
+  }
+
+  listPendingOrgDeletions(query: PendingOrgDeletionsQuery = {}): Promise<PendingOrgDeletionPage> {
+    return this.#http.request<Schemas['PendingOrgDeletionPage']>(
+      '/api/v1/operator/organizations/pending-deletions',
+      {},
+      { query: { limit: query.limit, cursor: query.cursor } },
     );
   }
 

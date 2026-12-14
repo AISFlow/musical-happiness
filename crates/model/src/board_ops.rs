@@ -485,11 +485,11 @@ pub struct CategoryContainerUpdate {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CopyContainerToWorkspaceRequest {
-    /// Destination workspace identifier (in the same or another organization, including
-    /// the caller's personal space).
+    /// Destination workspace ID (same or another organization, including personal space).
     pub target_workspace_id: String,
     /// Optional custom title for the copied container; defaults to a localized copy title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 255)]
     pub title: Option<String>,
 }
 

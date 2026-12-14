@@ -3,6 +3,7 @@
   The field starts with the name as it is and holds the focus; Enter submits.
 -->
 <script lang="ts">
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -49,7 +50,7 @@
         bind:value={name}
         aria-label={m.shell_category_name()}
         placeholder={m['Categories.CreateCategoryDialog.Placeholder']()}
-        maxlength={100}
+        maxlength={CONTAINERS.categoryNameMaxChars}
         autocomplete="off"
         enterkeyhint="done"
         class="roomy:h-touch roomy:text-base"

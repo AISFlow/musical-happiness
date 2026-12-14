@@ -26,6 +26,7 @@ import {
 import type { CalendarDate, DateValue } from '$lib/logic/dates.ts';
 import type { Regional } from '$lib/logic/regional.ts';
 import { cardProperty, type PropertyTemplate } from '$lib/logic/wire.ts';
+import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 
 import { openFirstBoard, setup, SMALL } from '../../state/support.ts';
 import { at } from '../../support/zones.ts';
@@ -640,7 +641,12 @@ describe('DayPicker all-day <-> timed switching', () => {
     await tick();
 
     // Revoke edit permission mid-session (TOCTOU).
-    board.members = board.members.map((member) => ({ ...member, role: 'viewer' }));
+    board.members = board.members.map((member) => ({
+      ...member,
+      role: 'viewer',
+      effectiveRole: 'viewer',
+    }));
+    board.permissions = { ...READ_ONLY_PERMISSIONS };
     await fireEvent.click(screen.getByTestId('day-picker-apply'));
     await tick();
     const currentAlpha = board.card(alpha.id);
@@ -758,7 +764,12 @@ describe('Toolbar narrow semantics, CardMaker guards, and TimeGridDrag TOCTOU/Es
       expect(onOpenCard).not.toHaveBeenCalled();
 
       // Read-only viewer -> no card created.
-      board.members = board.members.map((member) => ({ ...member, role: 'viewer' }));
+      board.members = board.members.map((member) => ({
+        ...member,
+        role: 'viewer',
+        effectiveRole: 'viewer',
+      }));
+      board.permissions = { ...READ_ONLY_PERMISSIONS };
       await maker.on(day('2026-11-10'), {
         from: { instant: at('Asia/Seoul', 2026, 11, 10, 9, 0) },
         to: { instant: at('Asia/Seoul', 2026, 11, 10, 10, 0) },

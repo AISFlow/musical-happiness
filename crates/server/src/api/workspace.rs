@@ -11,8 +11,8 @@ use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams, State};
 use axum::http::request::Parts;
 use fvoci_model::{
-    AuditRecord, Container, ContainerKinds, OrgKind, OrgRole, User, UserWorkspace, Workspace,
-    WorkspaceEntry, WorkspaceRole,
+    AuditRecord, Container, ContainerKinds, OrgKind, OrgRole, RefusalReason, User, UserWorkspace,
+    Workspace, WorkspaceEntry, WorkspaceRole,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -26,8 +26,10 @@ use super::contract::tag;
 use super::delegated::{Admits, NotAWall, Wall, sessions_only};
 use super::query::{PagingQuery, QueryParams};
 use super::session::{caller_of, reading};
-use super::{ApiResult, MAX_USER_IDS, RequiredSession, decode_json, json_response};
-use super::{Delegated, Read};
+use super::{
+    ApiResult, Delegated, MAX_USER_IDS, Read, RequiredSession, decode_json, json_response,
+    refuse_root,
+};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -504,14 +506,12 @@ async fn handle_get_workspace_users(
 
 /// Users of a workspace by their identifiers
 ///
-/// The users with the identifiers of the body that the user sees in the workspace, each
-/// once; the body names at least one and at most 200: an empty list, or a longer one,
-/// is 400. An identifier of
-/// somebody the user does not see finds nothing, as one of nobody: the answer does not
-/// tell them apart. The user sees whom `getWorkspaceUsers` finds, and who created or
-/// last changed a card, block or comment of a board of the workspace they read, also
-/// after leaving the workspace. Oldest account first, not in the order of the request:
-/// by `createdAt`, then by identifier.
+/// The users with the identifiers of the body that the user sees in the workspace, each once;
+/// the body names at least one and at most 200 (empty or longer is 400). An identifier of
+/// somebody the user does not see finds nothing, as one of nobody: the answer does not tell them
+/// apart. The user sees whom `getWorkspaceUsers` finds, and who created or last changed a card,
+/// block or comment of a board of the workspace they read, also after leaving the workspace.
+/// Oldest account first, not in the order of the request: by `createdAt`, then by identifier.
 ///
 /// An account that was deleted is answered to whoever asks by its identifier, seen
 /// before or not, as what is left of it: the identifier, an empty `username`, `email`
@@ -537,12 +537,12 @@ async fn handle_get_workspace_users_by_id(
 ) -> ApiResult {
     let user_ids: Vec<String> = decode_json(&body)?;
     if user_ids.is_empty() {
-        return Err(AppError::bad_request("User IDs are empty"));
+        return Err(refuse_root(RefusalReason::TooShort, "User IDs are empty"));
     }
     if user_ids.len() > MAX_USER_IDS {
-        return Err(AppError::bad_request(format_args!(
-            "at most {MAX_USER_IDS} user IDs are asked for at once"
-        )));
+        let msg = format!("at most {MAX_USER_IDS} user IDs are asked for at once");
+        let cap = u64::try_from(MAX_USER_IDS).unwrap_or(u64::MAX);
+        return Err(refuse_root(RefusalReason::TooLong, msg).with_limit(cap));
     }
     let users = ws
         .app

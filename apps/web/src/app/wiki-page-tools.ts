@@ -46,6 +46,7 @@ export function offerWikiTools(
           title: store.wiki?.title || m.wiki_untitled(),
           canEdit: store.canEdit,
           canManage: store.canManage,
+          canShare: store.canShare,
           workspace,
           containerId: store.wikiId,
           joinable: store.joinable,

@@ -16,7 +16,7 @@ use super::workspace::InShared;
 use super::{ApiResult, json_response, no_content};
 use super::{decode_object_with, refusal, require_container_permission};
 use crate::app::{App, members_as_told};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
 /// The refusal to add, change or remove a member.
@@ -127,7 +127,7 @@ async fn handle_add_member(
 ///
 /// Makes the user a member of an open board, with the board's minimum role. A member
 /// below that role is raised to it; a member with that role or a higher one stays as
-/// they are. A template cannot be joined, and a private board is not there for who is
+/// they are. A template cannot be joined (403 `template_not_joinable`), and a private board is not there for who is
 /// no member of it.
 #[utoipa::path(
     post,
@@ -164,7 +164,8 @@ async fn handle_join_container(
     // made anyone an editor of it, of the built-in templates too: of the board every new
     // user's first board is copied from.
     if container.is_template {
-        return Err(AppError::forbidden("a template cannot be joined"));
+        return Err(AppError::forbidden("a template cannot be joined")
+            .with_reason(Reason::TemplateNotJoinable));
     }
     // A guest of the workspace was invited to the open board and has no more to join:
     // to them, as to anybody who does not work in the workspace, there is nothing to

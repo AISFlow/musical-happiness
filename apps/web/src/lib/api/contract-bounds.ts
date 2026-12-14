@@ -292,6 +292,7 @@ export const CONTAINERS = {
   descriptionMaxChars: 2000,
   categoryNameMaxChars: 100,
   propertyNameMaxChars: 200,
+  initialMembersMax: 200,
 } as const;
 
 export const IMPORTS = {

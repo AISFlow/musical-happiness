@@ -1,5 +1,7 @@
 /** How a person's name is shown. */
 
+import { NAMES } from '$lib/api/contract-bounds.ts';
+
 export interface UserNames {
   /** The name to sign in with. */
   username: string;
@@ -27,7 +29,7 @@ export function isGone(user: UserNames): boolean {
 }
 
 /** The longest display name the server takes, in UTF-16 code units as `String.length` counts. */
-export const DISPLAY_NAME_MAX_LENGTH = 64;
+export const DISPLAY_NAME_MAX_LENGTH = NAMES.displayNameMaxChars;
 
 /**
  * Characters a display name refuses beside the control characters (the

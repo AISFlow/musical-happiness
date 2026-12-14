@@ -10,6 +10,7 @@
   import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
+  import { FORMS } from '$lib/api/contract-bounds.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
@@ -167,7 +168,7 @@
             class="roomy:min-h-touch"
             value={field.label}
             placeholder={property?.name}
-            maxlength={200}
+            maxlength={FORMS.labelMaxChars}
             oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
               change(index, { label: event.currentTarget.value });
             }}
@@ -178,7 +179,7 @@
           <Input
             class="roomy:min-h-touch"
             value={field.helpText}
-            maxlength={1000}
+            maxlength={FORMS.helpTextMaxChars}
             oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
               change(index, { helpText: event.currentTarget.value });
             }}

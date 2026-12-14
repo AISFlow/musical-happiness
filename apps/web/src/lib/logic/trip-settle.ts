@@ -6,6 +6,8 @@
  * against who owes. Integer minor units throughout; the backend in memory
  * answers with it, and the screens only show what they are given.
  */
+import { TRIP } from '$lib/api/contract-bounds.ts';
+
 import type {
   TripExpense,
   TripSettings,
@@ -15,7 +17,17 @@ import type {
   TripTravelerBalance,
 } from './trip-wire.ts';
 
-const MAX_AMOUNT_MINOR = 1e15;
+const MAX_AMOUNT_MINOR = TRIP.amountMinorMax;
+const MIN_AMOUNT_MINOR_BIG = BigInt(TRIP.amountMinorMin);
+const MAX_AMOUNT_MINOR_BIG = BigInt(TRIP.amountMinorMax);
+
+/** Contract pattern for trip currency codes (`TRIP.currencyPattern`). */
+export const TRIP_CURRENCY_PATTERN = new RegExp(TRIP.currencyPattern);
+
+/** Whether `code` matches the contract trip currency pattern. */
+export function isValidTripCurrency(code: string): boolean {
+  return TRIP_CURRENCY_PATTERN.test(code);
+}
 
 /** Decimal places of a currency's minor unit (`KRW` 0, `USD` 2, `KWD` 3). */
 export function currencyExponent(code: string): number {
@@ -46,7 +58,10 @@ export function parseMoney(text: string, currency: string): number | undefined {
   const cleaned = text.replace(/[\s,]/g, '');
   const exponent = currencyExponent(currency);
   if (!new RegExp(`^\\d+(\\.\\d{0,${String(exponent)}})?$`).test(cleaned)) return undefined;
-  return Math.round(Number(cleaned) * 10 ** exponent);
+  const [whole = '0', frac = ''] = cleaned.split('.');
+  const minor = BigInt(whole) * 10n ** BigInt(exponent) + BigInt(frac.padEnd(exponent, '0') || '0');
+  if (minor < MIN_AMOUNT_MINOR_BIG || minor > MAX_AMOUNT_MINOR_BIG) return undefined;
+  return Number(minor);
 }
 
 /**

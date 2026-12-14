@@ -173,6 +173,7 @@ mod unit_reviews;
 mod user_row_deletion;
 mod users;
 mod users_at_once;
+mod w31_followups;
 mod webhook_batches;
 mod webhooks;
 mod welcome;

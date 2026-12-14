@@ -9,6 +9,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -78,7 +79,7 @@
       bind:ref={nameField}
       bind:value={name}
       autocomplete="organization"
-      maxlength={64}
+      maxlength={NAMES.organizationNameMaxChars}
       required
       aria-invalid={problem ? 'true' : undefined}
       aria-describedby={problem

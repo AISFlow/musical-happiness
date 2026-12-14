@@ -90,7 +90,7 @@ describe('Migration Hub structured spreadsheet warnings', () => {
         'en',
         [
           'Row 1, column B: The column has no header, and is named B',
-          'Row 4, column C: The value doesn’t fit a Number property, and was left out',
+          'Row 4, column C: The value doesn’t fit this property type (Number), and was left out',
           '6 more notes',
         ],
       ],

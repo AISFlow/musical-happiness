@@ -6,8 +6,7 @@ use std::collections::HashSet;
 use fvoci_model::{
     Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerKinds,
     ContainerVisibility, ContainersAndBlocks, JsonMap, MinimumRole, NewPage, PAGE_ORDER_FIELD,
-    SPREADSHEET_MAX_BYTES, SpreadsheetFormat, SpreadsheetImportOptions, first_chars, new_id,
-    order_between,
+    SPREADSHEET_MAX_BYTES, SpreadsheetFormat, SpreadsheetImportOptions, new_id, order_between,
 };
 use fvoci_store::{NewContainers, StoreError};
 use serde_json::Value;
@@ -19,7 +18,9 @@ use super::wire::MigrationSummary;
 use crate::app::import::document::{derive_import_title, document_to_body, map_extract_error};
 use crate::app::import::spreadsheet::SpreadsheetBoardOutcome;
 use crate::app::import::staged_authors::normalize_dup_title;
-use crate::app::import::summary::{ImportCounts, ImportWarningCode};
+use crate::app::import::summary::{
+    ImportCounts, ImportSummary, ImportWarningCode, truncate_with_warning,
+};
 use crate::app::import::{SpreadsheetUpload, places};
 use crate::app::{App, Slot};
 use crate::error::AppError;
@@ -50,7 +51,13 @@ pub(super) async fn commit_document(
     // or corrupt file leaves zero rows behind.
     let (body, product) = extract_document_body(bytes).await?;
 
-    let wiki_title = first_chars(&title, CONTAINER_TITLE_MAX_CHARS).to_owned();
+    let mut import_summary = ImportSummary::default();
+    let wiki_title = truncate_with_warning(
+        &title,
+        CONTAINER_TITLE_MAX_CHARS,
+        "title",
+        &mut import_summary,
+    );
     if job.skip_duplicates
         && existing.contains(&(ContainerKind::Wiki, normalize_dup_title(&wiki_title)))
     {
@@ -88,16 +95,13 @@ pub(super) async fn commit_document(
         .file_and_count_imported(&combined.containers, &members)
         .await;
 
-    let summary = MigrationSummary {
-        format: MigrationFormat::Document,
-        imported: ImportCounts {
-            wikis: 1,
-            pages: 1,
-            ..ImportCounts::default()
-        },
-        container_ids: vec![wiki_id],
-        ..MigrationSummary::new(MigrationFormat::Document)
+    import_summary.imported = ImportCounts {
+        wikis: 1,
+        pages: 1,
+        ..ImportCounts::default()
     };
+    import_summary.container_ids = vec![wiki_id];
+    let summary = MigrationSummary::from_import(MigrationFormat::Document, import_summary);
     Ok((summary, product))
 }
 

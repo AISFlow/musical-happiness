@@ -271,7 +271,7 @@
     {#if wiki.joinable && !wiki.joinsOnWrite}
       <WikiJoin
         joining={wiki.joining}
-        role={wiki.wiki?.minimumRole}
+        role={wiki.joinRole}
         onJoin={() => {
           void store.join().then((done) => {
             joined = done;
@@ -466,8 +466,9 @@
           bind:open={sharing}
           {workspace}
           shareable={openStore}
-          membersOnly={!openStore.canManage}
-          readOnly={!openStore.canManage}
+          membersOnly={!openStore.canShare}
+          readOnly={!openStore.shownPermissions.canManageRoles}
+          canManageVisibility={openStore.shownPermissions.canManageVisibility}
           linkOf={(readToken: string) =>
             new URL(router.href({ boardId: openStore.wikiId, readToken }), location.href).href}
         />

@@ -916,6 +916,7 @@ fn category_and_property_name_bounds_reject_over_limit_chars() {
         )]),
         Err(CardPropertyError::NameTooLong {
             id: "p1".to_owned(),
+            index: 0,
             limit: PROPERTY_NAME_MAX_CHARS,
         })
     );

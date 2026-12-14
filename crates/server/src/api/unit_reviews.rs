@@ -29,7 +29,7 @@ use super::{
     ApiResult, created, decode_object, device, json_response, no_content, require_granted,
 };
 use crate::app::{App, ContainerAccess};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::{ContainerPermission, Grant};
 
 #[derive(Debug, Default, Deserialize)]
@@ -71,10 +71,13 @@ async fn course_view_access(
 }
 
 /// Ensures the caller is an enrolled member of the course (including viewers, guests, and
-/// personal-space owners), refusing unjoined open-course readers with 403.
-fn require_enrolled_member(access: &ContainerAccess, denial: &str) -> Result<(), AppError> {
+/// personal-space owners), refusing unjoined open-course readers with 403 (`join_required`).
+pub(in crate::api) fn require_enrolled_member(
+    access: &ContainerAccess,
+    denial: &str,
+) -> Result<(), AppError> {
     if !access.has_membership() {
-        return Err(AppError::forbidden(denial));
+        return Err(AppError::forbidden(denial).with_reason(Reason::JoinRequired));
     }
     Ok(())
 }

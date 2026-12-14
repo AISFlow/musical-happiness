@@ -6,6 +6,7 @@
   and as tall as a finger.
 -->
 <script lang="ts">
+  import { FORMS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { Answer } from '$lib/logic/intake-form.ts';
   import type { PublicFormField } from '$lib/state/board-form-types.ts';
@@ -160,7 +161,7 @@
       autocomplete={AUTOCOMPLETE[field.type]}
       class="h-auto min-h-touch text-base"
       value={text}
-      maxlength={5000}
+      maxlength={FORMS.answerMaxChars}
       required={field.required}
       aria-invalid={error ? 'true' : undefined}
       aria-describedby={described}

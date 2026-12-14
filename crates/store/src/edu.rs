@@ -124,23 +124,6 @@ pub(crate) fn push_pending_edu_conditions(sql: &mut Sql, now: i64) {
 }
 
 impl Store {
-    /// When the handle's organization completed EDU self-service verification, if ever.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
-    pub async fn edu_verified_at(&self) -> Result<Option<i64>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT verified_at FROM edu_verifications WHERE org_id = ");
-            sql.bind(scope.org()?);
-            let Some(row) = scope.fetch_optional(sql).await? else {
-                return Ok(None);
-            };
-            Ok(Some(row.time(0)?))
-        })
-        .await
-    }
-
     /// Whether the handle's organization has an actionable EDU verification request waiting
     /// for confirmation or mail delivery at `now`.
     ///

@@ -8,12 +8,14 @@
  * evenly ({@link spreadOrders}). What the server answers is what counts: this
  * is for a board held in memory, and for tests that the two agree.
  */
+import { CARDS } from '$lib/api/contract-bounds.ts';
+
 import { orderBetween } from './page-order.ts';
 
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 /** The longest place given between two others: longer, the board is numbered anew. */
-export const CARD_ORDER_MAX_CHARS = 32;
+export const CARD_ORDER_MAX_CHARS = CARDS.orderMaxChars;
 
 /** A card as the manual order knows it: its place, where it has one, and when it was made. */
 export interface PlacedCard {

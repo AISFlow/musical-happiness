@@ -16,7 +16,8 @@ use super::arguments::{ListUnitReviewsArguments, RecordUnitReviewArguments};
 use super::reads::to_json;
 use super::tools::{ToolError, enter};
 use crate::api::unit_progress::course_view_access;
-use crate::app::{App, Caller, ContainerAccess, Device};
+use crate::api::unit_reviews::require_enrolled_member;
+use crate::app::{App, Caller, Device};
 use crate::error::AppError;
 
 pub(super) async fn list_unit_reviews(
@@ -204,11 +205,4 @@ async fn schedule_review(
         .schedule_unit_review(course_id, unit_id, user_id, &new, Some(now))
         .await?;
     Ok(json!({ "review": review }))
-}
-
-fn require_enrolled_member(access: &ContainerAccess, denial: &str) -> Result<(), AppError> {
-    if !access.has_membership() {
-        return Err(AppError::forbidden(denial));
-    }
-    Ok(())
 }
