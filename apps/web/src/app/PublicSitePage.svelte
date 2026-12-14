@@ -210,7 +210,12 @@
   {:else}
     <main class="state" aria-live="polite">
       {#if view.status === 'loading'}
-        <p>{m.site_loading()}</p>
+        <div class="site-skeleton" data-testid="site-skeleton">
+          <span class="sr-only">{m.site_loading()}</span>
+          <div class="site-skel-bar site-skel-title" aria-hidden="true"></div>
+          <div class="site-skel-bar" aria-hidden="true"></div>
+          <div class="site-skel-bar site-skel-short" aria-hidden="true"></div>
+        </div>
       {:else if view.status === 'missing'}
         <h1 class="state-title">{m.site_missing_title()}</h1>
         <p>{m.site_missing_body()}</p>
@@ -310,6 +315,24 @@
     font-size: 1.5rem;
     font-weight: 600;
   }
+  .site-skeleton {
+    display: grid;
+    inline-size: 100%;
+    gap: 0.75rem;
+  }
+  .site-skel-bar {
+    block-size: 1rem;
+    inline-size: 100%;
+    border-radius: 6px;
+    background: var(--muted);
+  }
+  .site-skel-title {
+    block-size: 1.75rem;
+    inline-size: 55%;
+  }
+  .site-skel-short {
+    inline-size: 72%;
+  }
   .search-label,
   .clone-label {
     display: none;
@@ -342,9 +365,14 @@
       min-inline-size: 2.25rem;
     }
   }
-  @media (min-width: 1600px) {
+  @media (min-width: 90rem) {
     .body {
       grid-template-columns: 18rem minmax(0, 1fr);
+    }
+  }
+  @media (min-width: 120rem) {
+    .body {
+      grid-template-columns: 19rem minmax(0, 1fr);
     }
   }
 </style>

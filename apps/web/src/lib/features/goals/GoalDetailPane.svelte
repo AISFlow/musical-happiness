@@ -97,7 +97,12 @@
         {goal.archivedAt === null ? m.goals_archive() : m.goals_unarchive()}
       </Button>
       {#if canDelete}
-        <Button variant="ghost" size="sm" class="roomy:min-h-touch" onclick={onDelete}>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="ml-auto text-muted-foreground hover:text-destructive roomy:min-h-touch"
+          onclick={onDelete}
+        >
           {m.goals_delete()}
         </Button>
       {/if}
@@ -188,7 +193,7 @@
   h3 {
     margin: 0;
     font-size: 1rem;
-    font-weight: 600;
+    font-weight: 500;
   }
   .description {
     margin: 0;
@@ -231,6 +236,8 @@
   .krs {
     display: grid;
     gap: 0.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
   }
   .list {
     margin: 0;

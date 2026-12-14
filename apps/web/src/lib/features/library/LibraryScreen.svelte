@@ -5,21 +5,27 @@
   and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
 
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
   import DownloadIcon from '@lucide/svelte/icons/download';
+  import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
   import FileUpIcon from '@lucide/svelte/icons/file-up';
   import GlobeIcon from '@lucide/svelte/icons/globe';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
 
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
+  import type { MenuAction } from '$lib/components/menu/actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace } from '$lib/state/backend.ts';
   import type {
     IngestStatus,
     LibraryApi,
+    LibraryItemView,
     PaperBacklinkView,
     PaperScope,
   } from '$lib/state/library-types.ts';
@@ -28,6 +34,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
+  import './library-screen.css';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
   import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
   import { formatAuthors, pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
@@ -44,11 +51,16 @@
   let { workspace, workspaceId, loadApi, onOpenBacklink, quickImport }: Props = $props();
 
   const store = $derived.by(() => new LibraryStore(workspaceId, loadApi));
+  const splitPane = new MediaQuery('min-width: 48rem');
   let searchInput = $state('');
   let identifierInput = $state('');
   let importOpen = $state(false);
   let mobileDetailOpen = $state(false);
+  let pendingDetailFocus = $state(false);
   let ingestNotice = $state('');
+  let headingRef = $state<HTMLHeadingElement | null>(null);
+  let detailPane = $state<HTMLDivElement | null>(null);
+  let lastRowButton: HTMLElement | null = null;
 
   $effect(() => {
     const active = store;
@@ -126,41 +138,121 @@
   }
 
   const EXPORT_FORMATS = ['bibtex', 'ris'] as const;
+  let exportMenuOpen = $state(false);
+  const overflowActions = $derived<MenuAction[]>(
+    EXPORT_FORMATS.map((format) => ({
+      id: `library-export-${format}`,
+      label: format === 'ris' ? m.library_export_ris() : m.library_export_bibtex(),
+      icon: DownloadIcon,
+      disabled: store.items.length === 0,
+      run: () => void store.exportBibliography(format),
+    })),
+  );
+
+  function isSelectedItem(item: LibraryItemView): boolean {
+    const sel = store.selected;
+    return (
+      sel?.kind === 'item' &&
+      sel.ownerId === item.ownerId &&
+      sel.libraryId === item.libraryId &&
+      sel.itemKey === item.itemKey
+    );
+  }
 
   const showingSearch = $derived(store.searchStatus !== 'idle');
+
+  async function focusDetailPane(onlyPromote = false): Promise<void> {
+    await tick();
+    if (!mobileDetailOpen || splitPane.current || !detailPane) return;
+    const active = document.activeElement;
+    if (onlyPromote) {
+      const stillOnFallback =
+        active === detailPane || active === lastRowButton || active === document.body;
+      if (!stillOnFallback) return;
+    } else if (detailPane.contains(active) && active !== detailPane) {
+      pendingDetailFocus = false;
+      return;
+    }
+    const preferred =
+      detailPane.querySelector<HTMLElement>('[data-testid="library-detail-back"]') ??
+      detailPane.querySelector<HTMLElement>('[data-testid="library-detail-title"]');
+    if (preferred) {
+      pendingDetailFocus = false;
+      if (!preferred.hasAttribute('tabindex') && preferred.tagName !== 'BUTTON') {
+        preferred.setAttribute('tabindex', '-1');
+      }
+      preferred.focus({ preventScroll: true });
+      return;
+    }
+    if (active !== detailPane) detailPane.focus({ preventScroll: true });
+  }
+
+  function openDetailFrom(trigger: EventTarget | null): void {
+    lastRowButton = trigger instanceof HTMLElement ? trigger : null;
+    mobileDetailOpen = true;
+    if (!splitPane.current) {
+      pendingDetailFocus = true;
+      void focusDetailPane(false);
+    }
+  }
+
+  function backToList(): void {
+    mobileDetailOpen = false;
+    pendingDetailFocus = false;
+    void tick().then(() => {
+      if (lastRowButton?.isConnected) lastRowButton.focus();
+      else headingRef?.focus();
+    });
+  }
+
+  $effect(() => {
+    if (!pendingDetailFocus || !mobileDetailOpen || splitPane.current) return;
+    if (!store.selected || store.detailStatus === 'loading') return;
+    pendingDetailFocus = false;
+    void focusDetailPane(true);
+  });
 </script>
+
+{#snippet listSkeleton(count: number)}
+  <div class="flex flex-col gap-2" role="status" data-testid="library-skeleton">
+    <span class="sr-only">{m.app_loading()}</span>
+    {#each Array.from({ length: count }, (_, i) => i) as slot (slot)}
+      <div class="grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
+        <div class="h-4 w-48 rounded bg-muted"></div>
+        <div class="h-4 w-36 rounded bg-muted/60"></div>
+      </div>
+    {/each}
+  </div>
+{/snippet}
 
 <div
   class="flex h-full min-h-0 flex-col overflow-hidden bg-background"
   data-testid="library-screen"
 >
-  <header class="flex shrink-0 flex-col gap-3 border-b p-4">
+  <header class="flex shrink-0 flex-col gap-3 border-b px-4 py-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
-        <BookOpenIcon class="size-5 text-foreground" aria-hidden="true" />
-        <h1 class="text-lg font-semibold text-foreground">{m.library_title()}</h1>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        {#each EXPORT_FORMATS as format (format)}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            class="roomy:min-h-touch"
-            disabled={store.items.length === 0}
-            data-testid="library-export-{format}"
-            onclick={() => {
-              void store.exportBibliography(format);
-            }}
+      <div class="flex min-w-0 items-center gap-2">
+        <BookOpenIcon class="size-5 shrink-0 text-foreground" aria-hidden="true" />
+        <h1
+          bind:this={headingRef}
+          tabindex="-1"
+          class="truncate text-lg font-semibold text-foreground outline-none"
+        >
+          {m.library_title()}
+        </h1>
+        {#if store.total > 0}
+          <span
+            class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums"
+            data-testid="library-total-count"
           >
-            <DownloadIcon class="size-4" />
-            <span>{format === 'ris' ? m.library_export_ris() : m.library_export_bibtex()}</span>
-          </Button>
-        {/each}
+            {store.total}
+          </span>
+        {/if}
+      </div>
+      <div class="flex shrink-0 flex-wrap items-center gap-1.5">
         {@render quickImport?.()}
         <Button
           type="button"
-          variant="outline"
           size="sm"
           class="roomy:min-h-touch"
           data-testid="library-open-import"
@@ -168,9 +260,21 @@
             importOpen = true;
           }}
         >
-          <FileUpIcon class="size-4" />
+          <FileUpIcon class="size-4" aria-hidden="true" />
           <span>{m.library_import_button()}</span>
         </Button>
+        <ActionMenu
+          bind:open={exportMenuOpen}
+          title={m.library_title()}
+          actions={overflowActions}
+          align="end"
+        >
+          {#snippet trigger(props: Record<string, unknown>)}
+            <IconButton {...props} label={m.shared_more()} data-testid="library-more-menu">
+              <EllipsisIcon />
+            </IconButton>
+          {/snippet}
+        </ActionMenu>
       </div>
     </div>
 
@@ -190,7 +294,13 @@
             class="min-h-9 w-full rounded-md border border-input-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           />
         </div>
-        <Button type="submit" size="sm" class="roomy:min-h-touch" data-testid="library-search-go">
+        <Button
+          type="submit"
+          variant="secondary"
+          size="sm"
+          class="roomy:min-h-touch"
+          data-testid="library-search-go"
+        >
           {m.library_search_button()}
         </Button>
       </form>
@@ -221,7 +331,7 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={m.library_title()}>
-      {#each ['all', 'mine', 'shared'] as const as tab (tab)}
+      {#each [['all', m.library_scope_all()], ['mine', m.library_scope_mine()], ['shared', m.library_scope_shared()]] as const as [tab, label] (tab)}
         <Button
           type="button"
           role="tab"
@@ -234,13 +344,7 @@
             switchScope(tab);
           }}
         >
-          {#if tab === 'all'}
-            {m.library_scope_all()}
-          {:else if tab === 'mine'}
-            {m.library_scope_mine()}
-          {:else}
-            {m.library_scope_shared()}
-          {/if}
+          {label}
         </Button>
       {/each}
       {#if ingestNotice}
@@ -255,17 +359,14 @@
     {/if}
   </header>
 
-  <div class="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-2">
+  <div class="library-body min-h-0 flex-1" data-detail-open={mobileDetailOpen ? 'true' : 'false'}>
     <div
-      class={[
-        'min-h-0 flex-col overflow-y-auto border-r p-3',
-        mobileDetailOpen ? 'hidden sm:flex' : 'flex',
-      ]}
+      class="library-list-pane min-h-0 flex-col overflow-y-auto p-3"
       data-testid="library-list-pane"
     >
       {#if showingSearch}
         {#if store.searchStatus === 'loading'}
-          <p class="p-2 text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
+          {@render listSkeleton(3)}
         {:else if store.searchStatus === 'failed'}
           <p class="p-2 text-sm text-destructive" role="alert">{store.searchError}</p>
         {:else if store.hits.length === 0}
@@ -277,9 +378,9 @@
                 <button
                   type="button"
                   data-testid="library-search-hit"
-                  class="flex w-full flex-col gap-1 rounded-lg border bg-card p-3 text-left hover:bg-muted roomy:min-h-touch"
-                  onclick={() => {
-                    mobileDetailOpen = true;
+                  class="flex w-full flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted roomy:min-h-touch"
+                  onclick={(event: MouseEvent) => {
+                    openDetailFrom(event.currentTarget);
                     void store.selectHit(hit);
                   }}
                 >
@@ -311,23 +412,31 @@
           </ul>
         {/if}
       {:else if store.listStatus === 'loading'}
-        <p class="p-2 text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
+        {@render listSkeleton(4)}
       {:else if store.listStatus === 'failed'}
         <p class="p-2 text-sm text-destructive" role="alert">{store.listError}</p>
       {:else if store.items.length === 0}
-        <p class="p-2 text-sm text-muted-foreground" data-testid="library-empty">
-          {m.library_empty()}
-        </p>
+        <div
+          class="flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-10 text-center"
+          data-testid="library-empty"
+        >
+          <p class="text-sm text-muted-foreground">{m.library_empty()}</p>
+        </div>
       {:else}
         <ul class="flex flex-col gap-2" data-testid="library-items-list">
           {#each store.items as item (`${item.ownerId}:${item.libraryId}:${item.itemKey}`)}
+            {@const current = isSelectedItem(item)}
             <li>
               <button
                 type="button"
                 data-testid="library-item-row"
-                class="flex w-full flex-col gap-1 rounded-lg border bg-card p-3 text-left hover:bg-muted roomy:min-h-touch"
-                onclick={() => {
-                  mobileDetailOpen = true;
+                aria-current={current ? 'true' : undefined}
+                class={[
+                  'flex w-full flex-col gap-1 rounded-lg border p-3 text-left transition-colors hover:bg-muted roomy:min-h-touch',
+                  current ? 'border-foreground bg-accent' : 'bg-card',
+                ]}
+                onclick={(event: MouseEvent) => {
+                  openDetailFrom(event.currentTarget);
                   void store.selectItem(item);
                 }}
               >
@@ -365,16 +474,16 @@
       {/if}
     </div>
 
-    <div class={['min-h-0 flex-col overflow-hidden', mobileDetailOpen ? 'flex' : 'hidden sm:flex']}>
+    <div
+      bind:this={detailPane}
+      tabindex="-1"
+      class="library-detail-pane min-h-0 flex-col overflow-hidden outline-none"
+    >
       <PaperDetailPanel
         {workspace}
         {store}
         {onOpenBacklink}
-        onBack={mobileDetailOpen
-          ? () => {
-              mobileDetailOpen = false;
-            }
-          : undefined}
+        onBack={mobileDetailOpen && !splitPane.current ? backToList : undefined}
       />
     </div>
   </div>

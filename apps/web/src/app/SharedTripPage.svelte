@@ -103,8 +103,16 @@
     </div>
   </div>
 {:else if !trip}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
+  <div class="flex h-full flex-col gap-4 p-4 sm:px-6" role="status">
+    <span class="sr-only">{m.app_loading()}</span>
+    <div class="flex items-center justify-between gap-3 border-b pb-3" aria-hidden="true">
+      <div class="h-6 w-48 animate-pulse rounded bg-muted"></div>
+      <div class="h-5 w-36 animate-pulse rounded bg-muted"></div>
+    </div>
+    <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-2" aria-hidden="true">
+      <div class="animate-pulse rounded-lg border bg-muted/40 p-4"></div>
+      <div class="animate-pulse rounded-lg border bg-muted/40 p-4"></div>
+    </div>
   </div>
 {:else}
   <div class="h-full min-h-0" data-testid="shared-trip">

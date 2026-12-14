@@ -145,7 +145,9 @@
   data-testid="learning-today-view"
 >
   <p class="sr-only" role="status" aria-live="polite">{announcement}</p>
-  <div class={['flex w-full flex-col gap-5', !embedded && 'mx-auto max-w-4xl px-4 py-5 sm:px-6']}>
+  <div
+    class={['learning-wrap flex w-full flex-col gap-5', !embedded && 'mx-auto px-4 py-5 sm:px-6']}
+  >
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0">
         {#if !embedded}
@@ -205,9 +207,15 @@
     {/if}
 
     {#if (store.status === 'idle' || store.status === 'loading') && totalCount === 0}
-      <p class="py-10 text-center text-sm text-muted-foreground" role="status">
-        {m.app_loading()}
-      </p>
+      <div class="grid gap-2.5" role="status" data-testid="learning-today-skeleton">
+        <span class="sr-only">{m.app_loading()}</span>
+        {#each [0, 1, 2] as slot (slot)}
+          <div class="grid animate-pulse gap-2 rounded-lg border p-3.5" aria-hidden="true">
+            <div class="h-4 w-24 rounded bg-muted"></div>
+            <div class="h-4 w-48 rounded bg-muted"></div>
+          </div>
+        {/each}
+      </div>
     {:else if store.status === 'failed'}
       <div class="flex flex-col items-center gap-3 py-10 text-center">
         <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
@@ -225,52 +233,81 @@
         <p class="max-w-sm text-xs text-muted-foreground">{m.learning_today_empty_hint()}</p>
       </div>
     {:else}
-      {#if store.overdueUnits.length > 0}
-        <section
-          class="flex flex-col gap-2.5"
-          aria-labelledby="{uid}-overdue-heading"
-          data-testid="learning-overdue-section"
-        >
-          <div class="flex flex-col gap-0.5">
-            <h3
-              id="{uid}-overdue-heading"
-              class="flex items-center gap-1.5 text-sm font-semibold text-destructive"
-            >
-              <AlertCircleIcon class="size-4 shrink-0" aria-hidden="true" />
-              {m.learning_today_overdue_heading()} ({store.overdueUnits.length})
-            </h3>
-            <p class="text-xs text-muted-foreground" data-testid="learning-overdue-hint">
-              {m.learning_today_overdue_hint()}
-            </p>
-          </div>
-          <ul class="flex flex-col gap-2">
-            {#each store.overdueUnits as item (item.unitId)}
-              {@render unitRow(item, 'overdue')}
-            {/each}
-          </ul>
-        </section>
-      {/if}
-
-      {#if store.todayUnits.length > 0}
-        <section
-          class="flex flex-col gap-2.5"
-          aria-labelledby="{uid}-today-heading"
-          data-testid="learning-today-section"
-        >
-          <h3
-            id="{uid}-today-heading"
-            class="flex items-center gap-1.5 text-sm font-semibold text-foreground"
+      <div
+        class="learning-sections"
+        data-split={store.overdueUnits.length > 0 && store.todayUnits.length > 0 ? 'true' : 'false'}
+      >
+        {#if store.overdueUnits.length > 0}
+          <section
+            class="flex flex-col gap-2.5"
+            aria-labelledby="{uid}-overdue-heading"
+            data-testid="learning-overdue-section"
           >
-            <CalendarCheckIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
-            {m.learning_today_today_heading()} ({store.todayUnits.length})
-          </h3>
-          <ul class="flex flex-col gap-2">
-            {#each store.todayUnits as item (item.unitId)}
-              {@render unitRow(item, 'today')}
-            {/each}
-          </ul>
-        </section>
-      {/if}
+            <div class="flex flex-col gap-0.5">
+              <h3
+                id="{uid}-overdue-heading"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+              >
+                <AlertCircleIcon class="size-4 shrink-0" aria-hidden="true" />
+                {m.learning_today_overdue_heading()} ({store.overdueUnits.length})
+              </h3>
+              <p class="text-xs text-muted-foreground" data-testid="learning-overdue-hint">
+                {m.learning_today_overdue_hint()}
+              </p>
+            </div>
+            <ul class="flex flex-col gap-2">
+              {#each store.overdueUnits as item (item.unitId)}
+                {@render unitRow(item, 'overdue')}
+              {/each}
+            </ul>
+          </section>
+        {/if}
+
+        {#if store.todayUnits.length > 0}
+          <section
+            class="flex flex-col gap-2.5"
+            aria-labelledby="{uid}-today-heading"
+            data-testid="learning-today-section"
+          >
+            <h3
+              id="{uid}-today-heading"
+              class="flex items-center gap-1.5 text-sm font-medium text-foreground"
+            >
+              <CalendarCheckIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
+              {m.learning_today_today_heading()} ({store.todayUnits.length})
+            </h3>
+            <ul class="flex flex-col gap-2">
+              {#each store.todayUnits as item (item.unitId)}
+                {@render unitRow(item, 'today')}
+              {/each}
+            </ul>
+          </section>
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
+
+<style>
+  .learning-wrap {
+    max-width: 56rem;
+  }
+
+  .learning-sections {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  @media (min-width: 90rem) {
+    .learning-wrap {
+      max-width: 90rem;
+    }
+
+    .learning-sections[data-split='true'] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.5rem;
+    }
+  }
+</style>

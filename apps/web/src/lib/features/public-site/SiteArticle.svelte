@@ -98,7 +98,12 @@
     {:else if current === undefined}
       <p class="lead" role="status">{m.site_no_pages()}</p>
     {:else}
-      <p class="lead" role="status">{m.site_loading()}</p>
+      <div class="article-skeleton" role="status" data-testid="site-article-skeleton">
+        <span class="sr-only">{m.site_loading()}</span>
+        <div class="skel-bar skel-heading" aria-hidden="true"></div>
+        <div class="skel-bar" aria-hidden="true"></div>
+        <div class="skel-bar skel-mid" aria-hidden="true"></div>
+      </div>
     {/if}
   </article>
   {#if headings.length > 1}
@@ -172,7 +177,25 @@
     border-color: var(--muted-foreground);
   }
   .card-title {
-    font-weight: 600;
+    font-weight: 500;
+  }
+  .article-skeleton {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .skel-bar {
+    block-size: 1rem;
+    inline-size: 100%;
+    border-radius: 6px;
+    background: var(--muted);
+  }
+  .skel-heading {
+    block-size: 2rem;
+    inline-size: 50%;
+    margin-block-end: 0.5rem;
+  }
+  .skel-mid {
+    inline-size: 76%;
   }
   .card-text {
     display: -webkit-box;
@@ -193,9 +216,9 @@
       padding-inline: 2rem;
     }
   }
-  @media (min-width: 1600px) {
+  @media (min-width: 90rem) {
     .columns {
-      grid-template-columns: minmax(0, 1fr) 15rem;
+      grid-template-columns: minmax(0, 1fr) 15.5rem;
     }
     .site-outline {
       position: sticky;
@@ -234,6 +257,11 @@
     }
     .cards {
       grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 120rem) {
+    .columns {
+      grid-template-columns: minmax(0, 1fr) 17rem;
     }
   }
 </style>

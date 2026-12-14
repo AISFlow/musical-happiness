@@ -155,8 +155,8 @@
     font-size: var(--text-sm);
     white-space: nowrap;
   }
-  /* Down the side of the widest screens: one note a line. */
-  @media (min-width: 1600px) {
+  /* Down the side of wide screens (matching TripScreen's 90rem 3-pane breakpoint): one note a line. */
+  @media (min-width: 90rem) {
     .notes-nav {
       flex-direction: column;
       align-items: stretch;

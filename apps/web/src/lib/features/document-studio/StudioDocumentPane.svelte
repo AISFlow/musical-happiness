@@ -27,9 +27,17 @@
 </script>
 
 {#if !doc || doc.status.name === 'loading'}
-  <p class="grid h-full place-items-center text-muted-foreground" role="status">
-    {m.documentStudio_loading()}
-  </p>
+  <div
+    class="mx-auto flex w-full max-w-3xl flex-col gap-4 rounded-md border bg-background p-6"
+    role="status"
+    data-testid="studio-skeleton"
+  >
+    <span class="sr-only">{m.documentStudio_loading()}</span>
+    <div class="h-7 w-48 animate-pulse rounded bg-muted" aria-hidden="true"></div>
+    <div class="h-4 w-full animate-pulse rounded bg-muted/60" aria-hidden="true"></div>
+    <div class="h-4 w-full animate-pulse rounded bg-muted/60" aria-hidden="true"></div>
+    <div class="h-4 w-64 animate-pulse rounded bg-muted/40" aria-hidden="true"></div>
+  </div>
 {:else if doc.status.name === 'failed'}
   <StudioFailed {doc} reason={doc.status.reason} />
 {:else if doc.kind === 'text'}

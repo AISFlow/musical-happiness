@@ -116,8 +116,8 @@
   }
 </script>
 
-<section class="flex flex-col gap-3" aria-labelledby="{uid}-title" data-testid="org-danger-zone">
-  <h2 id="{uid}-title" class="text-base font-semibold">{m.org_danger_title()}</h2>
+<section class="flex flex-col gap-4" aria-labelledby="{uid}-title" data-testid="org-danger-zone">
+  <h2 id="{uid}-title" class="text-base font-semibold text-destructive">{m.org_danger_title()}</h2>
   <p class="text-sm text-destructive empty:hidden" role="alert" data-testid="org-danger-problem">
     {problem}
   </p>
@@ -129,12 +129,16 @@
       </Button>
     </div>
   {:else if deletion === undefined || policy === undefined}
-    <p class="text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
+    <div class="grid animate-pulse gap-3" role="status">
+      <span class="sr-only">{m.app_loading()}</span>
+      <div class="h-12 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
+      <div class="h-12 w-full rounded-md bg-muted/40" aria-hidden="true"></div>
+    </div>
   {:else}
     {@const shown = deletion}
-    <label class="flex items-start gap-3 rounded-md border px-3 py-2">
+    <label class="flex items-start gap-3 rounded-md border p-3">
       <span class="min-w-0 flex-1">
-        <span class="block">{m.org_passkey_policy_title()}</span>
+        <span class="block text-sm font-medium">{m.org_passkey_policy_title()}</span>
         <span class="block text-xs text-muted-foreground">
           {policy.canRequire ? m.org_passkey_policy_info() : m.org_passkey_policy_plan()}
         </span>
@@ -148,7 +152,7 @@
         />
       {/key}
     </label>
-    <div class="grid gap-2 rounded-md border border-destructive/50 px-3 py-2">
+    <div class="grid gap-2.5 rounded-md border border-destructive/50 p-3">
       <h3 class="font-medium">{m.org_delete_title()}</h3>
       {#if shown.refusal}
         <p class="text-sm text-muted-foreground" data-testid="org-delete-refused">

@@ -20,7 +20,7 @@
 </script>
 
 <section class="grid gap-2" data-testid="today-hub-diaries">
-  <h3 class="text-sm font-semibold text-muted-foreground">{m.today_hub_diaries()}</h3>
+  <h3 class="text-sm font-medium text-muted-foreground">{m.today_hub_diaries()}</h3>
   <ul class="grid gap-1.5">
     {#each diaries as diary (diary.diaryId)}
       <li

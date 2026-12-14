@@ -191,3 +191,142 @@
     overflow-y: auto;
   }
 }
+
+/* Wide monitor refinement (90rem / 1440px and 2560px): generous rails beside calm prose. */
+@container reader (min-width: 90rem) {
+  .reader-layout,
+  .reader-layout[data-open='true'] {
+    grid-template-columns: 14.5rem 22rem minmax(0, 1fr);
+  }
+}
+
+@container article (min-width: 72rem) {
+  .reader-columns {
+    grid-template-columns: minmax(0, var(--measure)) 19rem;
+    gap: 2rem;
+  }
+
+  .reader-head {
+    max-width: calc(var(--measure) + 21rem);
+  }
+}
+
+.reader-doc {
+  overflow-wrap: anywhere;
+}
+
+.reader-doc :where(p, ul, ol, blockquote, pre, .reader-table, hr) {
+  margin-block: 0 1.1em;
+}
+
+.reader-doc :where(h2, h3, h4) {
+  margin-block: 1.6em 0.6em;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.reader-doc h2 {
+  font-size: 1.4em;
+}
+
+.reader-doc h3 {
+  font-size: 1.2em;
+  font-weight: 500;
+}
+
+.reader-doc h4 {
+  font-size: 1.05em;
+  font-weight: 500;
+}
+
+.reader-doc :where(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.reader-doc ul {
+  list-style: disc;
+}
+
+.reader-doc ol {
+  list-style: decimal;
+}
+
+.reader-doc blockquote {
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.reader-doc :where(code, pre) {
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--muted);
+  font-family: var(--font-mono-stack);
+  font-size: 0.875em;
+}
+
+.reader-doc code {
+  padding: 0.1em 0.3em;
+}
+
+.reader-doc pre {
+  overflow-x: auto;
+  padding: 0.75em 1em;
+}
+
+.reader-doc pre code {
+  padding: 0;
+  background: none;
+}
+
+.reader-doc a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.reader-doc .reader-table {
+  overflow-x: auto;
+}
+
+.reader-doc table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.reader-doc :where(th, td) {
+  padding: 0.35em 0.6em;
+  border: 1px solid var(--border);
+  text-align: start;
+}
+
+.reader-doc hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.reader-doc mark {
+  border-radius: 2px;
+  color: inherit;
+  scroll-margin-block: 6rem;
+}
+
+.reader-doc .reader-mark-yellow {
+  background: var(--option-yellow);
+}
+
+.reader-doc .reader-mark-green {
+  background: var(--option-green);
+}
+
+.reader-doc .reader-mark-blue {
+  background: var(--option-blue);
+}
+
+.reader-doc .reader-mark-pink {
+  background: var(--option-pink);
+}
+
+.reader-doc mark[data-fsrs-anchor-hit='true'] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

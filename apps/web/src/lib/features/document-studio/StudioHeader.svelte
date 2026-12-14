@@ -84,10 +84,10 @@
     type="button"
     aria-pressed={selected}
     class={[
-      'min-h-8 rounded-sm px-2.5 text-sm roomy:min-h-touch',
+      'min-h-8 rounded-sm border px-2.5 text-sm roomy:min-h-touch',
       selected
-        ? 'bg-background font-medium text-foreground shadow-sm'
-        : 'text-muted-foreground hover:text-foreground',
+        ? 'border-border bg-background font-medium text-foreground'
+        : 'border-transparent text-muted-foreground hover:text-foreground',
     ]}
     data-testid={testid}
     {onclick}

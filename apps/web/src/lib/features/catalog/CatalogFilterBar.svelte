@@ -63,6 +63,7 @@
     <SearchIcon aria-hidden="true" />
     <Input
       type="search"
+      class="roomy:h-touch"
       data-testid="catalog-search"
       placeholder={m.catalog_search_placeholder()}
       bind:value={words}
@@ -91,6 +92,7 @@
     <span class="sr-only">{m.catalog_tag()}</span>
     <Input
       id={`${uid}-tag`}
+      class="roomy:h-touch"
       data-testid="catalog-tag"
       placeholder={m.catalog_tag_placeholder()}
       bind:value={filters.tag}
@@ -209,17 +211,42 @@
   .views button[aria-pressed='true'] {
     background: var(--accent);
     color: var(--foreground);
-    font-weight: 600;
+    font-weight: 500;
   }
   .views :global(svg) {
     width: 1rem;
     height: 1rem;
   }
-  /* A phone: the filters two by two under the search, the views across the width. */
+  /* Comfortable density / coarse pointer touch targets (`>= 44px`). */
+  :global([data-density='comfortable']) .bar :is(.select, .placed, .clear, .views button) {
+    min-height: 2.75rem;
+  }
+  :global([data-density='comfortable']) .select {
+    height: 2.75rem;
+  }
+  @media (pointer: coarse) {
+    :global(html:not([data-density])) .bar :is(.select, .placed, .clear, .views button) {
+      min-height: 2.75rem;
+    }
+    :global(html:not([data-density])) .select {
+      height: 2.75rem;
+    }
+  }
+  /* A phone: the filters two by two under the search, the views across the width (`>= 44px` touch). */
   @media (max-width: 40rem) {
     .pick,
     .tag {
       flex: 1 1 40%;
+    }
+    .search :global(input),
+    .tag :global(input),
+    .select {
+      height: 2.75rem;
+      min-height: 2.75rem;
+    }
+    .placed,
+    .clear {
+      min-height: 2.75rem;
     }
     .views {
       flex: 1 1 100%;
@@ -228,7 +255,7 @@
     .views button {
       flex: 1;
       justify-content: center;
-      min-height: 2.5rem;
+      min-height: 2.75rem;
     }
   }
 </style>

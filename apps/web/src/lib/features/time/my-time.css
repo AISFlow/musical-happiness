@@ -1,0 +1,30 @@
+.time-shell {
+  max-width: 56rem;
+}
+
+.time-columns,
+.time-rail,
+.time-stream {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-content: start;
+}
+
+@media (min-width: 90rem) {
+  .time-shell {
+    max-width: 90rem;
+  }
+
+  .time-columns {
+    grid-template-columns: minmax(22rem, 26rem) minmax(0, 1fr);
+    gap: 1.75rem;
+    align-items: start;
+  }
+
+  .time-rail {
+    position: sticky;
+    top: 1rem;
+  }
+}

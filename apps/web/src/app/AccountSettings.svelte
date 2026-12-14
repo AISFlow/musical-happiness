@@ -178,99 +178,187 @@
       signal ? { signal } : undefined,
     );
   }
+  /** Scrolls to an account section and moves focus to its heading without mutating the URL hash. */
+  function jumpTo(id: string): void {
+    const section = document.getElementById(id);
+    if (!section) return;
+    section.scrollIntoView({ block: 'start' });
+    const target = section.querySelector<HTMLElement>('h2, h3, h4') ?? section;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+  }
 </script>
 
 {#if account && workspace.me?.processingSuspendedAt === undefined}
   {@const currentAccount = account}
+  <nav
+    class="account-ia-nav"
+    aria-label={m.shell_settings_group_account()}
+    data-testid="account-settings-nav"
+  >
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-linked');
+      }}
+    >
+      {m.account_linked_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-passkeys');
+      }}
+    >
+      {m.passkeys_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-tokens');
+      }}
+    >
+      {m.account_api_tokens_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-feeds');
+      }}
+    >
+      {m.account_calendar_feed_title()}
+    </button>
+    {#if workspace.me && privacy}
+      <button
+        type="button"
+        class="account-ia-link min-h-8 roomy:min-h-touch"
+        onclick={() => {
+          jumpTo('account-sec-privacy');
+        }}
+      >
+        {m.account_privacy_title()}
+      </button>
+    {/if}
+    {#if workspace.me}
+      <button
+        type="button"
+        class="account-ia-link min-h-8 roomy:min-h-touch"
+        data-danger="true"
+        onclick={() => {
+          jumpTo('account-sec-danger');
+        }}
+      >
+        {m.account_delete_title()}
+      </button>
+    {/if}
+  </nav>
   <EmailChangeHost {workspace} account={currentAccount} />
-  <LinkedSignIns
-    read={() => signedIn(() => currentAccount.identities())}
-    organizations={() =>
-      signInOrganizations(workspace.workspaces, (orgId: string, lookupSignal?: AbortSignal) =>
-        currentAccount.loginOptions(orgId, lookupSignal),
-      )}
-    {onLink}
-    {onUnlink}
-    {justLinked}
-    reveal={linkedAsked}
-  />
-  <PasskeysSection
-    security={() => currentAccount.security()}
-    {signedIn}
-    confirmPassword={(password: string) => signedIn(() => confirmPassword(workspace, password))}
-    reveal={securityAsked}
-  />
-  <ApiTokensSection
-    read={() => signedIn(() => currentAccount.apiTokens.list())}
-    issue={(token: NewApiToken) => signedIn(() => currentAccount.apiTokens.issue(token))}
-    revoke={(tokenId: string) => signedIn(() => currentAccount.apiTokens.revoke(tokenId))}
-    workspaces={tokenWorkspaces(workspace.workspaces)}
-    currentWorkspaceId={isOwnSpace(workspace.info) ? undefined : workspace.info?.id}
-    hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
-    hasPassword={workspace.me?.hasPassword !== false}
-    origin={location.origin}
-  />
-  <DavTokensSection
-    read={() => signedIn(() => currentAccount.davTokens().then((api) => api.list()))}
-    issue={(token: NewDavToken) =>
-      signedIn(() => currentAccount.davTokens().then((api) => api.issue(token)))}
-    revoke={(tokenId: string) =>
-      signedIn(() => currentAccount.davTokens().then((api) => api.revoke(tokenId)))}
-    workspaces={tokenWorkspaces(workspace.workspaces)}
-    hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
-    origin={location.origin}
-    refreshKey={davTokensRefreshKey}
-  />
-  <LazyView chunk={zoteroPluginChunk}>
-    {#snippet children(ZoteroPluginSection)}
-      <ZoteroPluginSection origin={location.origin} basePath={router.basePath} />
-    {/snippet}
-  </LazyView>
-  <CalendarFeedSection
-    read={() => signedIn(() => currentAccount.calendarFeed.status())}
-    issue={() => signedIn(() => currentAccount.calendarFeed.issue())}
-    revoke={() => signedIn(() => currentAccount.calendarFeed.revoke())}
-  />
-  <OrganizationLeaving
-    organizations={leavable}
-    hasPassword={workspace.me?.hasPassword !== false}
-    {unread}
-    onRetry={() => void loadOrganizations()}
-    onLeave={leave}
-  />
+  <div id="account-sec-linked" class="account-ia-group">
+    <LinkedSignIns
+      read={() => signedIn(() => currentAccount.identities())}
+      organizations={() =>
+        signInOrganizations(workspace.workspaces, (orgId: string, lookupSignal?: AbortSignal) =>
+          currentAccount.loginOptions(orgId, lookupSignal),
+        )}
+      {onLink}
+      {onUnlink}
+      {justLinked}
+      reveal={linkedAsked}
+    />
+  </div>
+  <div id="account-sec-passkeys" class="account-ia-group">
+    <PasskeysSection
+      security={() => currentAccount.security()}
+      {signedIn}
+      confirmPassword={(password: string) => signedIn(() => confirmPassword(workspace, password))}
+      reveal={securityAsked}
+    />
+  </div>
+  <div id="account-sec-tokens" class="account-ia-group">
+    <ApiTokensSection
+      read={() => signedIn(() => currentAccount.apiTokens.list())}
+      issue={(token: NewApiToken) => signedIn(() => currentAccount.apiTokens.issue(token))}
+      revoke={(tokenId: string) => signedIn(() => currentAccount.apiTokens.revoke(tokenId))}
+      workspaces={tokenWorkspaces(workspace.workspaces)}
+      currentWorkspaceId={isOwnSpace(workspace.info) ? undefined : workspace.info?.id}
+      hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
+      hasPassword={workspace.me?.hasPassword !== false}
+      origin={location.origin}
+    />
+    <DavTokensSection
+      read={() => signedIn(() => currentAccount.davTokens().then((api) => api.list()))}
+      issue={(token: NewDavToken) =>
+        signedIn(() => currentAccount.davTokens().then((api) => api.issue(token)))}
+      revoke={(tokenId: string) =>
+        signedIn(() => currentAccount.davTokens().then((api) => api.revoke(tokenId)))}
+      workspaces={tokenWorkspaces(workspace.workspaces)}
+      hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
+      origin={location.origin}
+      refreshKey={davTokensRefreshKey}
+    />
+    <LazyView chunk={zoteroPluginChunk}>
+      {#snippet children(ZoteroPluginSection)}
+        <ZoteroPluginSection origin={location.origin} basePath={router.basePath} />
+      {/snippet}
+    </LazyView>
+  </div>
+  <div id="account-sec-feeds" class="account-ia-group">
+    <CalendarFeedSection
+      read={() => signedIn(() => currentAccount.calendarFeed.status())}
+      issue={() => signedIn(() => currentAccount.calendarFeed.issue())}
+      revoke={() => signedIn(() => currentAccount.calendarFeed.revoke())}
+    />
+  </div>
 {/if}
 {#if workspace.me && privacy}
   {@const currentPrivacy = privacy}
-  <PersonalPrivacySection
-    me={workspace.me}
-    locale={workspace.locale}
-    timeZone={workspace.regional.timeZone}
-    exportPersonalArchive={currentPrivacy.exportPersonalArchive
-      ? (workspaceId?: string) =>
-          signedIn(
-            () =>
-              currentPrivacy.exportPersonalArchive?.(workspaceId) ??
-              Promise.reject(new Error('Personal archive export unavailable')),
-          )
-      : undefined}
-    {archiveSpaces}
-    confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
-    signInOrganizations={workspace.me.hasPassword === false && onProvider
-      ? providerOrganizations
-      : undefined}
-    onSignInAgain={onProvider}
-    readCollectionNotice={() =>
-      signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
-    reveal={privacyAsked}
-  />
+  <div id="account-sec-privacy" class="account-ia-group">
+    <PersonalPrivacySection
+      me={workspace.me}
+      locale={workspace.locale}
+      timeZone={workspace.regional.timeZone}
+      exportPersonalArchive={currentPrivacy.exportPersonalArchive
+        ? (workspaceId?: string) =>
+            signedIn(
+              () =>
+                currentPrivacy.exportPersonalArchive?.(workspaceId) ??
+                Promise.reject(new Error('Personal archive export unavailable')),
+            )
+        : undefined}
+      {archiveSpaces}
+      confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
+      signInOrganizations={workspace.me.hasPassword === false && onProvider
+        ? providerOrganizations
+        : undefined}
+      onSignInAgain={onProvider}
+      readCollectionNotice={() =>
+        signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
+      reveal={privacyAsked}
+    />
+  </div>
 {/if}
 {#if workspace.me && account}
   {@const currentAccount = account}
-  <AccountDeletion
-    username={workspace.me.username}
-    read={() => signedIn(() => currentAccount.deletion())}
-    {onDelete}
-  />
+  {#if workspace.me.processingSuspendedAt === undefined}
+    <OrganizationLeaving
+      organizations={leavable}
+      hasPassword={workspace.me.hasPassword !== false}
+      {unread}
+      onRetry={() => void loadOrganizations()}
+      onLeave={leave}
+    />
+  {/if}
+  <div id="account-sec-danger" class="account-ia-group account-ia-danger">
+    <AccountDeletion
+      username={workspace.me.username}
+      read={() => signedIn(() => currentAccount.deletion())}
+      {onDelete}
+    />
+  </div>
 {/if}
 <!-- Pages that cannot be read are not linked: nothing here depends on them. -->
 {#if account}
@@ -282,3 +370,54 @@
     <LegalLinks {links} align="start" class="border-t pt-4" />
   {/await}
 {/if}
+
+<style>
+  .account-ia-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .account-ia-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid var(--border);
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+
+  .account-ia-link:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+
+  .account-ia-link[data-danger='true'] {
+    color: var(--destructive);
+  }
+
+  .account-ia-group {
+    display: grid;
+    gap: 1rem;
+    scroll-margin-top: 1rem;
+  }
+
+  .account-ia-danger {
+    margin-top: 0.5rem;
+  }
+
+  @media (max-width: 40rem) {
+    .account-ia-link {
+      min-height: 2.75rem;
+    }
+  }
+</style>

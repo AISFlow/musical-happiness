@@ -265,7 +265,7 @@
   .trip-tab[aria-selected='true'] {
     color: var(--foreground);
     border-bottom-color: var(--primary);
-    font-weight: 600;
+    font-weight: 500;
   }
   .trip-problem,
   .trip-notice {
@@ -295,6 +295,9 @@
     outline-offset: -2px;
   }
   @media (min-width: 1024px) {
+    .trip-head {
+      padding-bottom: 0.75rem;
+    }
     .trip-tabs {
       display: none;
     }

@@ -125,13 +125,19 @@
             }}
           />
         {/key}
+      {:else if store.opening}
+        <div class="article-skeleton" aria-busy="true" data-testid="reader-skeleton">
+          <span class="sr-only">{m.app_loading()}</span>
+          <div class="h-6 w-48 animate-pulse rounded bg-muted" aria-hidden="true"></div>
+          <div class="h-4 w-36 animate-pulse rounded bg-muted" aria-hidden="true"></div>
+          <div class="h-12 w-full animate-pulse rounded-lg bg-muted/60" aria-hidden="true"></div>
+          <div class="h-12 w-full animate-pulse rounded-lg bg-muted/60" aria-hidden="true"></div>
+        </div>
       {:else}
         <!-- The way back stands with what is said, on the first screen of a phone. -->
         <div class="article-empty">
-          <p role={store.opening ? 'status' : undefined}>
-            {store.opening ? m.app_loading() : m.reader_open_empty()}
-          </p>
-          {#if itemId && !store.opening}
+          <p>{m.reader_open_empty()}</p>
+          {#if itemId}
             <!-- An article that could not be read covers the list on a phone: the way back. -->
             <div class="reader-back">
               <Button
@@ -171,6 +177,16 @@
     padding: 1.5rem;
     color: var(--muted-foreground);
     text-align: center;
+  }
+
+  .article-skeleton {
+    display: grid;
+    align-content: start;
+    gap: 0.875rem;
+    width: 100%;
+    max-width: 48rem;
+    margin-inline: auto;
+    padding: 2rem 1.25rem;
   }
 
   .article-empty p {

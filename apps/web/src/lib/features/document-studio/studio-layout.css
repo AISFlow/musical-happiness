@@ -1,0 +1,15 @@
+.studio-inspector {
+  width: 20rem;
+}
+
+@media (min-width: 90rem) {
+  .studio-inspector {
+    width: 22rem;
+  }
+}
+
+@media (min-width: 120rem) {
+  .studio-inspector {
+    width: 24rem;
+  }
+}

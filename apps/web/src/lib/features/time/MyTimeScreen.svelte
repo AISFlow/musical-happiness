@@ -39,6 +39,8 @@
   import type { TimeTracker } from '$lib/state/time.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import './my-time.css';
+
   import TimeEntryDialog from './TimeEntryDialog.svelte';
   import TimeEntryRow from './TimeEntryRow.svelte';
   import TimeSummaryCard from './TimeSummaryCard.svelte';
@@ -198,12 +200,12 @@
 
 <div class="h-full overflow-y-auto overscroll-contain" data-testid="my-time-screen">
   <div
-    class="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 pt-5 pb-[calc(1.25rem+var(--safe-bottom)+var(--keyboard))] sm:px-6"
+    class="time-shell mx-auto flex w-full flex-col gap-5 px-4 pt-5 pb-[calc(1.25rem+var(--safe-bottom)+var(--keyboard))] sm:px-6"
   >
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {m.time_title()} · {heading}
     </div>
-    <div class="flex flex-wrap items-center justify-between gap-3" data-print-hide>
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b pb-3" data-print-hide>
       <p class="text-sm text-muted-foreground">{m.time_subtitle()}</p>
       <div class="flex flex-wrap items-center gap-2">
         {#if tracker.active}
@@ -244,7 +246,7 @@
           {m.time_add_manual()}
         </Button>
       </div>
-    </div>
+    </header>
 
     <div class="flex flex-wrap items-center justify-between gap-2" data-print-hide>
       <div
@@ -260,8 +262,8 @@
             class={[
               'min-h-8 rounded-md px-3 text-sm font-medium transition-colors roomy:min-h-touch',
               period === item.id
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
+                ? 'border border-border bg-background text-foreground'
+                : 'border border-transparent text-muted-foreground hover:text-foreground',
             ]}
             onclick={() => {
               period = item.id;
@@ -308,140 +310,158 @@
       </div>
     </div>
 
-    <TimeSummaryCard summary={displayedSummary} {filterKind} />
+    <div class="time-columns">
+      <div class="time-rail">
+        <TimeSummaryCard summary={displayedSummary} {filterKind} />
 
-    <div
-      class="flex flex-wrap items-center gap-1.5"
-      role="group"
-      aria-label={m.time_field_kind()}
-      data-print-hide
-    >
-      <button
-        type="button"
-        data-testid="time-filter-all"
-        aria-pressed={filterKind === 'all'}
-        class={[
-          'min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
-          filterKind === 'all'
-            ? 'border-foreground bg-foreground text-background'
-            : 'border-border bg-background text-muted-foreground hover:bg-muted',
-        ]}
-        onclick={() => {
-          filterKind = 'all';
-        }}
-      >
-        {m.time_filter_all()}
-      </button>
-      {#each TIME_ENTRY_KINDS as kind (kind)}
-        <button
-          type="button"
-          data-testid="time-filter-{kind}"
-          aria-pressed={filterKind === kind}
-          class={[
-            'min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
-            filterKind === kind
-              ? [KIND_BADGE_CLASS[kind], 'ring-1 ring-ring/50']
-              : 'border-border bg-background text-muted-foreground hover:bg-muted',
-          ]}
-          onclick={() => {
-            filterKind = kind;
-          }}
+        <div
+          class="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label={m.time_field_kind()}
+          data-print-hide
         >
-          {kindLabel(kind)}
-        </button>
-      {/each}
-    </div>
-
-    {#if status === 'loading' && entries.length === 0}
-      <p class="py-10 text-center text-sm text-muted-foreground" role="status">
-        {m.app_loading()}
-      </p>
-    {:else if status === 'failed'}
-      <div class="flex flex-col items-center gap-3 py-10 text-center">
-        <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-        <Button
-          variant="outline"
-          size="sm"
-          class="roomy:min-h-touch"
-          onclick={() =>
-            void loadFirstPage(
-              bounds.from,
-              bounds.to,
-              filterKind === 'all' ? undefined : filterKind,
-            )}
-        >
-          {m.app_retry()}
-        </Button>
-      </div>
-    {:else if entries.length === 0}
-      <div
-        data-testid="time-empty-state"
-        class="flex flex-col items-center gap-2 rounded-xl border border-dashed py-12 text-center"
-      >
-        <ClockIcon class="size-8 text-muted-foreground/70" aria-hidden="true" />
-        <p class="text-sm font-medium text-foreground">{m.time_summary_empty()}</p>
-        <p class="max-w-sm text-xs text-muted-foreground">{m.time_summary_empty_hint()}</p>
-      </div>
-    {:else}
-      <div class="flex flex-col gap-4" data-testid="time-entry-list">
-        {#each grouped as group (group.day)}
-          <section class="flex flex-col gap-2">
-            {#if period !== 'day'}
-              <h3 class="text-xs font-semibold tracking-wide text-muted-foreground">
-                {formatDayHeading(group.day, locale, reg.timeZone)}
-              </h3>
-            {/if}
-            <ul class="flex flex-col gap-2">
-              {#each group.entries as entry (entry.id)}
-                {@const href = targetHref(entry)}
-                <TimeEntryRow
-                  {entry}
-                  runningNow={entry.endedAt === null ? tracker.now : null}
-                  {locale}
-                  timeZone={reg.timeZone}
-                  hourCycle={reg.hourCycle}
-                  targetHref={href}
-                  onOpenTarget={href
-                    ? () => {
-                        onOpenTarget(entry);
-                      }
-                    : undefined}
-                  onEdit={() => {
-                    openEdit(entry);
-                  }}
-                  onStop={entry.endedAt === null
-                    ? () => {
-                        void tracker.stopTimer();
-                      }
-                    : undefined}
-                  onDelete={() => {
-                    askDelete(entry);
-                  }}
-                />
-              {/each}
-            </ul>
-          </section>
-        {/each}
-      </div>
-
-      {#if hasMore}
-        <div class="flex flex-col items-center gap-2 pt-2">
-          {#if moreFailed}
-            <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-          {/if}
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={loadingMore || status !== 'ready'}
-            data-testid="time-load-more"
-            class="roomy:min-h-touch"
-            onclick={() => void loadMore()}
+          <button
+            type="button"
+            data-testid="time-filter-all"
+            aria-pressed={filterKind === 'all'}
+            class={[
+              'min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
+              filterKind === 'all'
+                ? 'border-foreground bg-foreground text-background'
+                : 'border-border bg-background text-muted-foreground hover:bg-muted',
+            ]}
+            onclick={() => {
+              filterKind = 'all';
+            }}
           >
-            {m.time_load_more()}
-          </Button>
+            {m.time_filter_all()}
+          </button>
+          {#each TIME_ENTRY_KINDS as kind (kind)}
+            <button
+              type="button"
+              data-testid="time-filter-{kind}"
+              aria-pressed={filterKind === kind}
+              class={[
+                'min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
+                filterKind === kind
+                  ? [KIND_BADGE_CLASS[kind], 'ring-1 ring-ring/50']
+                  : 'border-border bg-background text-muted-foreground hover:bg-muted',
+              ]}
+              onclick={() => {
+                filterKind = kind;
+              }}
+            >
+              {kindLabel(kind)}
+            </button>
+          {/each}
         </div>
-      {/if}
-    {/if}
+      </div>
+
+      <div class="time-stream">
+        {#if status === 'loading' && entries.length === 0}
+          <div class="flex flex-col gap-2" role="status" data-testid="time-skeleton">
+            <span class="sr-only">{m.app_loading()}</span>
+            {#each [0, 1, 2] as slot (slot)}
+              <div class="grid animate-pulse gap-2 rounded-lg border p-3.5" aria-hidden="true">
+                <div class="h-4 w-48 rounded bg-muted"></div>
+                <div class="h-4 w-36 rounded bg-muted/60"></div>
+              </div>
+            {/each}
+          </div>
+        {:else if status === 'failed'}
+          <div class="flex flex-col items-center gap-3 py-10 text-center">
+            <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              class="roomy:min-h-touch"
+              onclick={() =>
+                void loadFirstPage(
+                  bounds.from,
+                  bounds.to,
+                  filterKind === 'all' ? undefined : filterKind,
+                )}
+            >
+              {m.app_retry()}
+            </Button>
+          </div>
+        {:else if entries.length === 0}
+          <div
+            data-testid="time-empty-state"
+            class="flex flex-col items-center gap-2 rounded-xl border border-dashed py-12 text-center"
+          >
+            <ClockIcon class="size-8 text-muted-foreground/70" aria-hidden="true" />
+            <p class="text-sm font-medium text-foreground">{m.time_summary_empty()}</p>
+            <p class="max-w-sm text-xs text-muted-foreground">{m.time_summary_empty_hint()}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              class="mt-1 gap-1.5 roomy:min-h-touch"
+              data-testid="time-empty-add"
+              onclick={openCreate}
+            >
+              <PlusIcon class="size-4" aria-hidden="true" />
+              {m.time_add_manual()}
+            </Button>
+          </div>
+        {:else}
+          <div class="flex flex-col gap-4" data-testid="time-entry-list">
+            {#each grouped as group (group.day)}
+              <section class="flex flex-col gap-2">
+                {#if period !== 'day'}
+                  <h3 class="text-xs font-medium tracking-wide text-muted-foreground">
+                    {formatDayHeading(group.day, locale, reg.timeZone)}
+                  </h3>
+                {/if}
+                <ul class="flex flex-col gap-2">
+                  {#each group.entries as entry (entry.id)}
+                    {@const href = targetHref(entry)}
+                    <TimeEntryRow
+                      {entry}
+                      runningNow={entry.endedAt === null ? tracker.now : null}
+                      {locale}
+                      timeZone={reg.timeZone}
+                      hourCycle={reg.hourCycle}
+                      targetHref={href}
+                      onOpenTarget={href
+                        ? () => {
+                            onOpenTarget(entry);
+                          }
+                        : undefined}
+                      onEdit={() => {
+                        openEdit(entry);
+                      }}
+                      onStop={entry.endedAt === null ? () => void tracker.stopTimer() : undefined}
+                      onDelete={() => {
+                        askDelete(entry);
+                      }}
+                    />
+                  {/each}
+                </ul>
+              </section>
+            {/each}
+          </div>
+
+          {#if hasMore}
+            <div class="flex flex-col items-center gap-2 pt-2">
+              {#if moreFailed}
+                <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+              {/if}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loadingMore || status !== 'ready'}
+                data-testid="time-load-more"
+                class="roomy:min-h-touch"
+                onclick={() => void loadMore()}
+              >
+                {m.time_load_more()}
+              </Button>
+            </div>
+          {/if}
+        {/if}
+      </div>
+    </div>
   </div>
 </div>
 

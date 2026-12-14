@@ -86,7 +86,7 @@
 >
   <div class="flex items-center justify-between gap-2">
     <h2 id="{uid}-year" class="flex items-baseline gap-2">
-      <span class="text-base font-semibold">{displayYear(date, locale)}</span>
+      <span class="text-base font-medium">{displayYear(date, locale)}</span>
       <span class="text-sm text-muted-foreground">{displayWeekday(date, locale)}</span>
       <span class="sr-only">{whole}</span>
     </h2>
