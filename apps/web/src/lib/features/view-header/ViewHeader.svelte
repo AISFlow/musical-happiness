@@ -457,6 +457,9 @@
       </ActionMenu>
     {/if}
     {#if canEdit && row}
+      {#if pane.header}
+        <span aria-hidden="true" class="mx-1 h-5 w-px shrink-0 bg-border"></span>
+      {/if}
       {#if onInstantiateTemplate && onOpenCardTemplates}
         <CardTemplateMenu
           {board}

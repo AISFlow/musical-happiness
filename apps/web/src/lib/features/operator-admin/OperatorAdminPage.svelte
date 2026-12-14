@@ -14,17 +14,20 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
-  import * as Tabs from '$lib/ui/tabs/index.js';
 
   import DestructionsTab from './DestructionsTab.svelte';
   import GrowthTab from './GrowthTab.svelte';
   import MailSuppressionsTab from './MailSuppressionsTab.svelte';
+  import OperatorLoadingSkeleton from './OperatorLoadingSkeleton.svelte';
+  import OperatorNav from './OperatorNav.svelte';
+  import type { OperatorTabId } from './operator-nav.ts';
   import OperatorStepUpGate from './OperatorStepUpGate.svelte';
   import OverviewTab from './OverviewTab.svelte';
   import PlansTab from './PlansTab.svelte';
   import ProductStatsTab from './ProductStatsTab.svelte';
   import RegistersTab from './RegistersTab.svelte';
   import SubjectRightsTab from './SubjectRightsTab.svelte';
+  import './operator-admin.css';
 
   interface Props {
     store: OperatorAdminStore;
@@ -53,9 +56,7 @@
 
   nameWindow(() => [m.operator_title()]);
 
-  type TabId =
-    'overview' | 'subjects' | 'registers' | 'destructions' | 'mail' | 'plans' | 'stats' | 'growth';
-  let activeTab = $state<TabId>('overview');
+  let activeTab = $state<OperatorTabId>('overview');
 
   $effect(() => {
     const ready = store.status === 'ready';
@@ -106,14 +107,14 @@
 
 <main
   tabindex="-1"
-  class="mx-auto flex min-h-dvh w-full max-w-5xl flex-col gap-5 px-4 py-6 outline-none"
+  class="operator-page flex min-h-dvh flex-col gap-5 px-4 py-6 outline-none sm:px-6"
   data-testid="operator-admin-page"
 >
-  <header class="flex flex-wrap items-center justify-between gap-3">
+  <header class="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
     <div class="flex min-w-0 items-center gap-2">
       <a
         href={homeHref}
-        class="inline-flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-accent"
+        class="inline-flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-accent roomy:size-touch"
         aria-label={m.operator_back()}
         data-testid="operator-back"
         onclick={goHome}
@@ -151,9 +152,7 @@
   </section>
 
   {#if store.status === 'loading'}
-    <p class="text-muted-foreground" role="status" data-testid="operator-loading">
-      {m.operator_loading()}
-    </p>
+    <OperatorLoadingSkeleton />
   {:else if store.status === 'stepUp'}
     <OperatorStepUpGate
       mode="inline"
@@ -170,93 +169,96 @@
       </Button>
     </div>
   {:else if store.status === 'ready'}
-    <Tabs.Root bind:value={activeTab} class="grid gap-4">
-      <Tabs.List
-        class="flex h-auto w-full flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto"
-      >
-        <Tabs.Trigger
-          value="overview"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-overview"
+    <div class="operator-shell">
+      <OperatorNav
+        {activeTab}
+        onSelect={(tab: OperatorTabId) => {
+          activeTab = tab;
+        }}
+      />
+      <div class="min-w-0">
+        <div
+          id="operator-panel-overview"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-overview"
+          tabindex="0"
+          hidden={activeTab !== 'overview'}
+          class="min-w-0"
         >
-          {m.operator_tab_overview()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="subjects"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-subjects"
+          <OverviewTab {store} {locale} {timeZone} />
+        </div>
+        <div
+          id="operator-panel-subjects"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-subjects"
+          tabindex="0"
+          hidden={activeTab !== 'subjects'}
+          class="min-w-0"
         >
-          {m.operator_tab_subjects()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="registers"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-registers"
+          <SubjectRightsTab {store} {locale} {timeZone} />
+        </div>
+        <div
+          id="operator-panel-registers"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-registers"
+          tabindex="0"
+          hidden={activeTab !== 'registers'}
+          class="min-w-0"
         >
-          {m.operator_tab_registers()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="destructions"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-destructions"
+          <RegistersTab {store} {locale} {timeZone} />
+        </div>
+        <div
+          id="operator-panel-destructions"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-destructions"
+          tabindex="0"
+          hidden={activeTab !== 'destructions'}
+          class="min-w-0"
         >
-          {m.operator_tab_destructions()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="mail"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-mail"
+          <DestructionsTab {store} {locale} {timeZone} />
+        </div>
+        <div
+          id="operator-panel-mail"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-mail"
+          tabindex="0"
+          hidden={activeTab !== 'mail'}
+          class="min-w-0"
         >
-          {m.operator_tab_mail()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="plans"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-plans"
+          <MailSuppressionsTab {store} {locale} {timeZone} />
+        </div>
+        <div
+          id="operator-panel-plans"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-plans"
+          tabindex="0"
+          hidden={activeTab !== 'plans'}
+          class="min-w-0"
         >
-          {m.operator_tab_plans()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="stats"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-stats"
+          <PlansTab {store} {locale} {timeZone} />
+        </div>
+        <div
+          id="operator-panel-stats"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-stats"
+          tabindex="0"
+          hidden={activeTab !== 'stats'}
+          class="min-w-0"
         >
-          {m.operator_tab_stats()}
-        </Tabs.Trigger>
-        <Tabs.Trigger
-          value="growth"
-          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
-          data-testid="operator-tab-growth"
+          <ProductStatsTab {store} {locale} />
+        </div>
+        <div
+          id="operator-panel-growth"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-growth"
+          tabindex="0"
+          hidden={activeTab !== 'growth'}
+          class="min-w-0"
         >
-          {m.operator_tab_growth()}
-        </Tabs.Trigger>
-      </Tabs.List>
-
-      <Tabs.Content value="overview">
-        <OverviewTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-      <Tabs.Content value="subjects">
-        <SubjectRightsTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-      <Tabs.Content value="registers">
-        <RegistersTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-      <Tabs.Content value="destructions">
-        <DestructionsTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-      <Tabs.Content value="mail">
-        <MailSuppressionsTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-      <Tabs.Content value="plans">
-        <PlansTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-      <Tabs.Content value="stats">
-        <ProductStatsTab {store} {locale} />
-      </Tabs.Content>
-      <Tabs.Content value="growth">
-        <GrowthTab {store} {locale} {timeZone} />
-      </Tabs.Content>
-    </Tabs.Root>
+          <GrowthTab {store} {locale} {timeZone} />
+        </div>
+      </div>
+    </div>
   {/if}
 </main>
 

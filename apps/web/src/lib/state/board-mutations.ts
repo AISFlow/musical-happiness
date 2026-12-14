@@ -240,6 +240,7 @@ export async function changeBoardContainer(
   change: (board: Container) => Container,
   description = 'changeBoard',
   groupId?: string,
+  onError?: (error: unknown) => void,
 ): Promise<void> {
   if (!store.board) return;
   const [forward, backward] = containerPatches(change(store.board), store.board);
@@ -251,5 +252,6 @@ export async function changeBoardContainer(
     description,
     groupId,
     boardWrites.keep(backward),
+    onError,
   );
 }

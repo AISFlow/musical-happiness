@@ -32,6 +32,7 @@
   import PageMenu from '$lib/features/wiki/PageMenu.svelte';
   import WikiSettingsDialog from '$lib/features/wiki/WikiSettingsDialog.svelte';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
+  import WikiLoadingSkeleton from '$lib/features/wiki/WikiLoadingSkeleton.svelte';
   import WikiScreen from '$lib/features/wiki/WikiScreen.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
@@ -103,6 +104,12 @@
       wiki?.wiki && (wiki.wiki.title || m.wiki_untitled()),
     ];
   });
+  const loadWiki = (store: WikiStore): Promise<void> => {
+    const remembered = pageId ?? workspace.rememberedWikiPage(store.wikiId);
+    return store.load(
+      remembered ? { pageId: remembered, speculative: pageId === undefined } : undefined,
+    );
+  };
   // Read while it is shown, and closed when it goes. The board shown before lets go.
   $effect(() => {
     const store = wiki;
@@ -130,11 +137,7 @@
       notice = undefined;
       joined = false;
       [trash, trashOpen, sharing] = [undefined, false, false];
-      const explicit = pageId;
-      const remembered = explicit ?? workspace.rememberedWikiPage(store.wikiId);
-      void store.load(
-        remembered ? { pageId: remembered, speculative: explicit === undefined } : undefined,
-      );
+      void loadWiki(store);
     });
     return () => {
       unregisterTools?.();
@@ -245,9 +248,7 @@
 />
 
 {#if !wiki || wiki.status === 'idle' || wiki.status === 'loading'}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-  </div>
+  <WikiLoadingSkeleton />
 {:else if wiki.missing}
   <!-- Not there, or there to be managed only: ManagedContainer tells which. -->
   {@const store = wiki}
@@ -262,9 +263,8 @@
     }}
   />
 {:else if wiki.status === 'failed'}
-  <div class="grid h-full place-items-center p-6 text-center">
-    <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-  </div>
+  {@const failedWiki = wiki}
+  <WikiLoadingSkeleton onRetry={() => void loadWiki(failedWiki)} />
 {:else}
   {@const store = wiki}
   <div class="flex h-full min-h-0 flex-col">

@@ -1,0 +1,222 @@
+/*
+ * Operator Admin (`/admin`) wide-monitor tier (`90rem / 1440px` parity with 31B-2),
+ * sticky left section navigation rail, layout-shift-free loading skeleton, and
+ * hairline danger-action separation (`risky-actions`). Loaded lazily with
+ * OperatorAdminHost / OperatorAdminPage (+0 B to pre-auth boot index-*.css).
+ */
+.operator-page {
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
+}
+
+.operator-shell,
+.operator-skeleton-shell {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.25rem;
+}
+
+.operator-nav {
+  display: flex;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  -webkit-overflow-scrolling: touch;
+}
+
+.operator-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.operator-nav-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.operator-nav-group + .operator-nav-group {
+  padding-inline-start: 0.5rem;
+  border-inline-start: 1px solid var(--border);
+}
+
+.operator-nav-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border-radius: calc(var(--radius) - 2px);
+  padding: 0.375rem 0.75rem;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.operator-nav-link:hover,
+.operator-nav-link[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.operator-nav-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.operator-danger-zone {
+  margin-top: 0.5rem;
+  padding-top: 1rem;
+  border-top: 2px solid var(--border);
+}
+
+.operator-danger-card {
+  border-color: color-mix(in oklch, var(--destructive) 35%, var(--border));
+}
+
+.operator-skeleton-rail {
+  display: flex;
+  gap: 0.5rem;
+  overflow: hidden;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.operator-skeleton-rail-item {
+  height: 2rem;
+  width: 5.5rem;
+  flex: none;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.operator-skeleton-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.operator-skeleton-card {
+  display: grid;
+  gap: 0.625rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 1rem;
+}
+
+.operator-skeleton-cards {
+  display: grid;
+  gap: 1rem;
+}
+
+.operator-skeleton-bar {
+  height: 0.875rem;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.operator-skeleton-num {
+  height: 1.75rem;
+  width: 4rem;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.operator-skeleton-w45 {
+  width: 45%;
+}
+
+.operator-skeleton-w65 {
+  width: 65%;
+}
+
+.operator-skeleton-w85 {
+  width: 85%;
+}
+
+@media (min-width: 40rem) {
+  .operator-skeleton-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 64rem) {
+  .operator-page {
+    max-width: 82rem;
+  }
+
+  .operator-shell,
+  .operator-skeleton-shell {
+    grid-template-columns: 15.5rem minmax(0, 1fr);
+    gap: 2.25rem;
+  }
+
+  .operator-nav {
+    position: sticky;
+    top: 1.5rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+    overflow: visible;
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .operator-nav-group {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.125rem;
+  }
+
+  .operator-nav-group + .operator-nav-group {
+    padding-inline-start: 0;
+    padding-top: 0.75rem;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .operator-nav-link {
+    justify-content: flex-start;
+    white-space: normal;
+  }
+
+  .operator-skeleton-rail {
+    flex-direction: column;
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .operator-skeleton-rail-item {
+    width: 100%;
+  }
+
+  .operator-skeleton-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 90rem) {
+  .operator-page {
+    max-width: 90rem;
+  }
+
+  .operator-shell,
+  .operator-skeleton-shell {
+    grid-template-columns: 17rem minmax(0, 1fr);
+    gap: 3rem;
+  }
+}

@@ -25,7 +25,7 @@ const REASON_LINES: Record<string, () => string> = {
   personal_space_only: () => m.problem_personal_space_only(),
   plan_limit: () => m.problem_plan(),
   public_links_off: () => m.problem_public_links_off(),
-  request_too_large: () => m.problem_file_too_large(),
+  request_too_large: () => m.problem_request_too_large(),
   sharing_disabled: () => m.problem_sharing_disabled(),
   storage_full: () => m.problem_storage_full(),
   template_not_joinable: () => m.problem_template_not_joinable(),

@@ -6,6 +6,7 @@
   import { onMount } from 'svelte';
 
   import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
+  import OperatorLoadingSkeleton from '$lib/features/operator-admin/OperatorLoadingSkeleton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { passkeysSupported } from '$lib/logic/webauthn.ts';
   import { confirmPassword } from '$lib/state/account.ts';
@@ -127,7 +128,5 @@
     </div>
   </main>
 {:else}
-  <main class="grid min-h-dvh place-items-center p-4">
-    <p class="text-muted-foreground" role="status">{m.operator_loading()}</p>
-  </main>
+  <OperatorLoadingSkeleton fullPage />
 {/if}

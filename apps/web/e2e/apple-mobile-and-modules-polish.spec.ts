@@ -237,18 +237,12 @@ test('3-year diary past-year read-only expand, Today highlight, and SpaceBadge p
   await expect(diaryPage(page)).toBeVisible();
   await hideSidebar(page);
 
-  // Privacy reassurance popover on the personal-space lock badge in Diary TopBar.
+  // Understated personal-space lock badge in Diary TopBar (no defensive privacy popover).
   const ownBadge = topBar(page).getByTestId('own-space-badge');
   await expect(ownBadge).toBeVisible();
-  await ownBadge.click();
-  const privacyPopover = page.getByTestId('own-space-privacy-popover');
-  await expect(privacyPopover).toBeVisible();
-  await expect(privacyPopover).toContainText('Diaries stay inside your personal space');
-  await expect(privacyPopover).not.toContainText('0%');
-  await expectNoOverflow(page, 'Diary privacy popover 390x844');
-  await page.keyboard.press('Escape');
-  await expect(privacyPopover).toBeHidden();
-  await expect(ownBadge).toBeFocused();
+  await expect(ownBadge).toHaveAttribute('data-own-space', '');
+  await expect(page.getByTestId('own-space-privacy-popover')).toHaveCount(0);
+  await expectNoOverflow(page, 'Diary own-space badge 390x844');
 
   // Seed a long entry in 2025-11-21 while 2026-11-21 editor is open.
   const diaryId = /\/diaries\/([0-9a-f-]{36})\//u.exec(page.url())?.[1] ?? '';
@@ -431,13 +425,11 @@ test('My time Start timer, natural duration, quick chips, and /today welcome + u
   await expect(unlockDialog).toBeHidden();
   await expect(page.getByTestId('today-hub-locked')).toHaveCount(0);
 
-  // Visit `My space` and check `own-space-badge` privacy reassurance popover there too.
+  // Visit `My space` and verify understated `own-space-badge` without a privacy popover.
   await switchTo(page, 'My space');
   await hideSidebar(page);
-  await topBar(page).getByTestId('own-space-badge').click();
-  await expect(page.getByTestId('own-space-privacy-popover')).toBeVisible();
-  await page.getByTestId('close-own-space-privacy').click();
-  await expect(page.getByTestId('own-space-privacy-popover')).toBeHidden();
+  await expect(topBar(page).getByTestId('own-space-badge')).toBeVisible();
+  await expect(page.getByTestId('own-space-privacy-popover')).toHaveCount(0);
 
   // Navigate to `/me/time`: test `[Start timer]` + natural duration `"1.5"` + quick chips + >= 16px.
   await showSidebar(page);

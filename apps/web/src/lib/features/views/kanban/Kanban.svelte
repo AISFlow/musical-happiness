@@ -32,6 +32,7 @@
   import { whileHere } from '$lib/state/here.ts';
 
   import BulkBar from '../BulkBar.svelte';
+  import '../board-wide.css';
   import { BULK_ROOM } from '../bulk-bar.ts';
   import type { ViewProps } from '../props.ts';
   import { Selection, type Activation } from '../selection.svelte.ts';
@@ -363,6 +364,7 @@
     <div
       bind:this={paging.scroller}
       data-testid="kanban-board"
+      data-board-view="kanban"
       data-drag-list={ROW}
       data-drag-scope="column"
       data-drag-scroll="x"

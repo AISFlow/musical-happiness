@@ -154,7 +154,7 @@
 
 <article
   class={[
-    'mx-auto flex w-full flex-col gap-4 px-4 py-6 @columns/pane:px-8',
+    'journal-article-measure mx-auto flex w-full flex-col gap-4 px-4 py-6 @columns/pane:px-8',
     paneWidths.wideContent ? 'max-w-none' : 'max-w-3xl',
   ]}
   aria-label={detail.title || m.journal_entry_untitled()}
@@ -243,7 +243,7 @@
           {#if canEdit}
             <button
               type="button"
-              class="rounded-full p-0.5 hover:bg-muted"
+              class="inline-flex items-center justify-center rounded-full p-0.5 hover:bg-muted roomy:min-h-touch roomy:min-w-touch"
               aria-label={m.journal_entry_tag_remove({ tag })}
               onclick={() => {
                 removeTag(tag);

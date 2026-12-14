@@ -119,7 +119,7 @@
         <button
           type="button"
           class={[
-            'rounded-full border px-2 py-0.5 text-xs transition-colors',
+            'inline-flex min-h-7 items-center rounded-full border px-2.5 py-0.5 text-xs transition-colors roomy:min-h-touch',
             !tagFilter
               ? 'border-primary bg-primary/10 font-medium text-primary'
               : 'text-muted-foreground hover:bg-muted',
@@ -137,7 +137,7 @@
             data-tag={item.tag}
             aria-pressed={tagFilter === item.tag}
             class={[
-              'rounded-full border px-2 py-0.5 text-xs transition-colors',
+              'inline-flex min-h-7 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors roomy:min-h-touch',
               tagFilter === item.tag
                 ? 'border-primary bg-primary/10 font-medium text-primary'
                 : 'text-muted-foreground hover:bg-muted',
@@ -155,7 +155,15 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
     {#if status === 'loading' && entries.length === 0}
-      <p class="p-3 text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
+      <div class="grid gap-2 p-2" role="status" data-testid="journal-timeline-loading">
+        <span class="sr-only">{m.app_loading()}</span>
+        {#each [1, 2, 3, 4] as item (item)}
+          <div class="journal-skeleton-entry" aria-hidden="true">
+            <div class="journal-skeleton-bar journal-skeleton-w90 animate-pulse"></div>
+            <div class="journal-skeleton-bar journal-skeleton-w65 animate-pulse"></div>
+          </div>
+        {/each}
+      </div>
     {:else if status === 'failed' && entries.length === 0}
       <p class="p-3 text-sm text-destructive" role="alert">{m.app_problem_load()}</p>
     {:else if groups.length === 0}

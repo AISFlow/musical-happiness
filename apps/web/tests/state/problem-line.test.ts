@@ -66,7 +66,7 @@ describe('the line of a failure a screen has no words of its own for', () => {
       [403, 'personal_space_only', m.problem_personal_space_only],
       [403, 'plan_limit', m.problem_plan],
       [403, 'public_links_off', m.problem_public_links_off],
-      [413, 'request_too_large', m.problem_file_too_large],
+      [413, 'request_too_large', m.problem_request_too_large],
       [403, 'sharing_disabled', m.problem_sharing_disabled],
       [507, 'storage_full', m.problem_storage_full],
       [403, 'template_not_joinable', m.problem_template_not_joinable],
@@ -90,6 +90,14 @@ describe('the line of a failure a screen has no words of its own for', () => {
     expect(reasonLine(refusal(403))).toBeUndefined();
     expect(reasonLine(refusal(429, 'large_bodies_busy'))).toBeUndefined();
     expect(reasonLine(refusal(400, 'toString'))).toBeUndefined();
+  });
+
+  it('distinguishes request_too_large from file_too_large so JSON payloads never say file', () => {
+    const reqLine = reasonLine(refusal(413, 'request_too_large'));
+    const fileLine = reasonLine(refusal(413, 'file_too_large'));
+    expect(reqLine).toBe(m.problem_request_too_large());
+    expect(fileLine).toBe(m.problem_file_too_large());
+    expect(reqLine).not.toBe(fileLine);
   });
 });
 

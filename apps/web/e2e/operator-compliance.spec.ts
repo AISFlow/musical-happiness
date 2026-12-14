@@ -67,7 +67,7 @@ test('admin completes step-up password confirmation and exercises all 4 statutor
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByTestId('operator-admin-page')).toBeVisible();
   await expect(page.getByTestId('operator-scope-notice')).toContainText(
-    'statutory operational metadata only',
+    'limited to statutory operational metadata',
   );
 
   // Step-up gate rejects wrong password and unlocks with valid password.

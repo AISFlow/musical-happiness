@@ -21,6 +21,7 @@
   import { keepVersion, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';
+  import JournalLoadingSkeleton from '$lib/features/journal/JournalLoadingSkeleton.svelte';
   import JournalScreen from '$lib/features/journal/JournalScreen.svelte';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
@@ -202,9 +203,7 @@
 />
 
 {#if !journal || journal.status === 'idle' || journal.status === 'loading'}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-  </div>
+  <JournalLoadingSkeleton />
 {:else if journal.missing}
   {@const store = journal}
   <ManagedContainer
@@ -218,9 +217,8 @@
     }}
   />
 {:else if journal.status === 'failed'}
-  <div class="grid h-full place-items-center p-6 text-center">
-    <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-  </div>
+  {@const failedJournal = journal}
+  <JournalLoadingSkeleton onRetry={() => void failedJournal.load(entryId)} />
 {:else}
   {@const store = journal}
   {@const days = workspace.trashRetentionDays}

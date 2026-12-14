@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ComputedSettings from '$lib/features/card/ComputedSettings.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { BackendError } from '$lib/state/backend.ts';
 import type { Computed, FormulaError, FormulaErrorKind } from '$lib/state/computed-types.ts';
@@ -87,8 +88,85 @@ describe('ComputedSettings', () => {
     backend.failNext('patchContainer', new BackendError(403));
     await fireEvent.click(screen.getByTestId('deadline-mode-aoe'));
     await waitFor(() => {
-      expect(screen.getByTestId('computed-save-error').textContent).not.toBe('');
+      expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(
+        m.app_problem_save(),
+      );
     });
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('surfaces reasonLine inline for board-problem and thrown BackendError without leaking stale earlier problems', async () => {
+    const { board, backend, template } = await setupBoard();
+    const onDone = vi.fn();
+
+    // Seed an earlier unrelated save problem so we verify stale errors never leak.
+    board.workspace.report('save', new BackendError(409, { reason: 'version_conflict' }));
+
+    const first = render(ComputedSettings, { board, template: template('due'), onDone });
+    // Generic refusal without a mapped reason must fall back to app_problem_save, not stale version_conflict.
+    backend.failNext('patchContainer', new BackendError(400));
+    await fireEvent.click(screen.getByTestId('deadline-mode-utc'));
+    await waitFor(() => {
+      expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(
+        m.app_problem_save(),
+      );
+    });
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Mapped reason captured via board.changeBoard -> workspace.problems surfaces reasonLine inline.
+    backend.failNext(
+      'patchContainer',
+      new BackendError(422, { reason: 'too_many_computed_properties' }),
+    );
+    await fireEvent.click(screen.getByTestId('deadline-mode-aoe'));
+    await waitFor(() => {
+      expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(
+        m.problem_too_many_computed_properties(),
+      );
+    });
+    first.unmount();
+
+    // Direct thrown BackendError from changeBoard also resolves via reasonLine.
+    vi.spyOn(board, 'changeBoard').mockRejectedValueOnce(
+      new BackendError(403, { reason: 'plan_limit' }),
+    );
+    render(ComputedSettings, { board, template: template('due'), onDone });
+    await fireEvent.click(screen.getByTestId('deadline-mode-aoe'));
+    await waitFor(() => {
+      expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(m.problem_plan());
+    });
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('attributes errors strictly to its own mutation so a concurrent unrelated save problem cannot leak', async () => {
+    const { board, backend, template } = await setupBoard();
+    const onDone = vi.fn();
+    render(ComputedSettings, { board, template: template('due'), onDone });
+
+    let rejectPatch!: (reason?: unknown) => void;
+    vi.spyOn(backend, 'patchContainer').mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPatch = reject;
+        }),
+    );
+
+    await fireEvent.click(screen.getByTestId('deadline-mode-utc'));
+
+    // While ComputedSettings' patchContainer is in flight, an unrelated save problem lands.
+    board.workspace.report('save', new BackendError(409, { reason: 'version_conflict' }));
+
+    // ComputedSettings' own mutation then fails with an unmapped 400.
+    rejectPatch(new BackendError(400));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(
+        m.app_problem_save(),
+      );
+    });
+    expect(screen.getByTestId('computed-save-error').textContent).not.toContain(
+      m.problem_version_conflict(),
+    );
     expect(onDone).not.toHaveBeenCalled();
   });
 

@@ -251,6 +251,7 @@ export async function performBoardAction<T>(
   description: string,
   groupId?: string,
   ready?: () => Promise<void> | undefined,
+  onError?: (error: unknown) => void,
 ): Promise<T | undefined> {
   try {
     return await store.workspace.undo.perform(
@@ -266,6 +267,7 @@ export async function performBoardAction<T>(
       store.workspace.evictContainer(store.boardId);
     }
     store.workspace.report('save', error);
+    onError?.(error);
     return undefined;
   }
 }

@@ -149,7 +149,7 @@
     aria-expanded={open}
     aria-label={m.card_template_menu_label()}
     title={m.card_template_menu_label()}
-    class="inline-flex shrink-0 items-center justify-center rounded-r-md border-l border-border bg-primary px-2 text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:h-touch"
+    class="inline-flex shrink-0 items-center justify-center rounded-r-md border-l border-border bg-primary px-2 text-primary-foreground transition-colors hover:bg-primary/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:h-touch roomy:min-w-touch"
     onclick={() => void toggleMenu()}
   >
     <ChevronDownIcon class="size-4" aria-hidden="true" />
@@ -172,7 +172,7 @@
             type="button"
             role="menuitem"
             data-template-id={tpl.id}
-            class="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:min-h-touch"
             onclick={() => {
               open = false;
               onInstantiateTemplate(tpl.id);
@@ -205,7 +205,7 @@
         type="button"
         role="menuitem"
         data-testid="card-template-blank-card"
-        class="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        class="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:min-h-touch"
         onclick={() => {
           open = false;
           onAddCard();
@@ -219,7 +219,7 @@
         type="button"
         role="menuitem"
         data-testid="card-template-manage"
-        class="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        class="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:min-h-touch"
         onclick={() => {
           open = false;
           onManageTemplates();

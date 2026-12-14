@@ -156,10 +156,21 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-destruction-rows">
           {#if store.destructionEntries.length === 0}
-            {#if store.destructionLoading || !problem}
+            {#if store.destructionLoading}
+              {#each [1, 2, 3] as row (row)}
+                <tr aria-hidden="true">
+                  <td colspan="6" class="px-3 py-2.5">
+                    <div class="operator-skeleton-bar operator-skeleton-w85 animate-pulse"></div>
+                  </td>
+                </tr>
+              {/each}
+              <tr class="sr-only">
+                <td colspan="6">{m.operator_loading()}</td>
+              </tr>
+            {:else if !problem}
               <tr>
                 <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">
-                  {store.destructionLoading ? m.operator_loading() : m.operator_empty_register()}
+                  {m.operator_empty_register()}
                 </td>
               </tr>
             {/if}

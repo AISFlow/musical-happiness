@@ -167,32 +167,45 @@ function sameRollup(
   );
 }
 
+export type PropertySettingsResult = { ok: true } | { ok: false; error?: unknown };
+
 /**
  * Changes what a property computes, or where the whole days of a date property end
  * as deadlines: its `formula`, its `rollup`, its `deadlineTzMode`. A setting the
  * server refuses (a formula that reads in a circle) leaves the board as it was and
- * returns `false`.
+ * returns `{ ok: false, error }` scoped strictly to that mutation.
  */
 export async function setPropertySettings(
   board: BoardStore,
   propertyId: string,
   settings: Pick<PropertyTemplate, 'formula' | 'rollup' | 'deadlineTzMode'>,
-): Promise<boolean> {
+): Promise<PropertySettingsResult> {
+  const failure: { caught: boolean; error: unknown } = { caught: false, error: undefined };
   await board.changeBoard(
     withTemplate(propertyId, (template) => ({ ...template, ...settings })),
     'changePropertySettings',
+    undefined,
+    (caught) => {
+      failure.caught = true;
+      failure.error = caught;
+    },
   );
+  if (failure.caught) return { ok: false, error: failure.error };
   const stored = templateOf(board, propertyId);
-  if (!stored) return false;
-  if ('formula' in settings && (stored.formula ?? '') !== (settings.formula ?? '')) return false;
-  if ('rollup' in settings && !sameRollup(stored.rollup, settings.rollup)) return false;
+  if (!stored) return { ok: false };
+  if ('formula' in settings && (stored.formula ?? '') !== (settings.formula ?? '')) {
+    return { ok: false };
+  }
+  if ('rollup' in settings && !sameRollup(stored.rollup, settings.rollup)) {
+    return { ok: false };
+  }
   if (
     'deadlineTzMode' in settings &&
     (stored.deadlineTzMode ?? 'local') !== (settings.deadlineTzMode ?? 'local')
   ) {
-    return false;
+    return { ok: false };
   }
-  return true;
+  return { ok: true };
 }
 
 /**

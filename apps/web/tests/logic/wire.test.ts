@@ -330,6 +330,32 @@ describe('board tests', () => {
         },
       ]);
     });
+
+    it('treats adding or removing an optional property field symmetrically in forward and inverse patches', () => {
+      const withoutDeadlineMode: PropertyTemplate = {
+        id: 'due-prop',
+        name: 'Due',
+        type: 'date',
+        options: [],
+      };
+      const withDeadlineMode: PropertyTemplate = {
+        ...withoutDeadlineMode,
+        deadlineTzMode: 'utc',
+      };
+
+      const boardAdded = createTestBoard();
+      const boardBase = createBoard(boardAdded);
+      boardBase.cardProperties = [withoutDeadlineMode];
+      boardAdded.cardProperties = [withDeadlineMode];
+
+      const [addForward, addInverse] = createPatchesFromContainers(boardAdded, boardBase);
+      expect(addForward.updatedCardProperties).toEqual([withDeadlineMode]);
+      expect(addInverse.updatedCardProperties).toEqual([withoutDeadlineMode]);
+
+      const [removeForward, removeInverse] = createPatchesFromContainers(boardBase, boardAdded);
+      expect(removeForward.updatedCardProperties).toEqual([withoutDeadlineMode]);
+      expect(removeInverse.updatedCardProperties).toEqual([withDeadlineMode]);
+    });
   });
 });
 

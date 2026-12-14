@@ -65,23 +65,25 @@
     </IconButton>
   </header>
   <div class="scroll">
-    {#if store?.missing}
-      <p class="said" role="status">{m.wiki_split_missing()}</p>
-    {:else if store}
-      {@const shown = store}
-      {#key shown}
-        <CardBody
-          container={wiki}
-          card={shown}
-          of="page"
-          blockId={pageId}
-          testId="split-page-body"
-          references={bodyReferences(wiki, pageId)}
-          {...embeddedBodyHosts(workspace, wiki.wikiId, pageId)}
-          keep={() => keepVersion(pageVersions(shown))}
-        />
-      {/key}
-    {/if}
+    <div class="split-body">
+      {#if store?.missing}
+        <p class="said" role="status">{m.wiki_split_missing()}</p>
+      {:else if store}
+        {@const shown = store}
+        {#key shown}
+          <CardBody
+            container={wiki}
+            card={shown}
+            of="page"
+            blockId={pageId}
+            testId="split-page-body"
+            references={bodyReferences(wiki, pageId)}
+            {...embeddedBodyHosts(workspace, wiki.wikiId, pageId)}
+            keep={() => keepVersion(pageVersions(shown))}
+          />
+        {/key}
+      {/if}
+    </div>
   </div>
 </section>
 
@@ -122,6 +124,10 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 1rem 1.25rem 2rem;
+  }
+  .split-body {
+    max-width: 52rem;
+    margin-inline: auto;
   }
   .said {
     margin: 0;

@@ -27,7 +27,7 @@
 </script>
 
 <section
-  class="grid gap-3 rounded-md border bg-card p-4"
+  class="grid gap-4 rounded-lg border bg-card p-5"
   aria-labelledby="{uid}-bridge-heading"
   data-testid="soft-landing-bridge"
 >
@@ -55,10 +55,7 @@
     {/each}
   </div>
 
-  <div
-    class="grid gap-1.5 rounded-md border bg-muted/30 p-3 text-xs"
-    data-testid="concept-bridge-table"
-  >
+  <div class="grid gap-1 border-t pt-3 text-xs" data-testid="concept-bridge-table">
     <div
       class="grid items-center gap-2 border-b pb-1.5 font-medium text-muted-foreground"
       style:grid-template-columns="minmax(0, 1fr) auto minmax(0, 1fr)"
@@ -70,7 +67,7 @@
 
     {#each activeGuide.pairs as pair, idx (`${activeGuide.key}:${idx}`)}
       <div
-        class="grid items-center gap-2 py-1"
+        class="grid items-center gap-2 border-b py-2 last:border-b-0"
         style:grid-template-columns="minmax(0, 1fr) auto minmax(0, 1fr)"
         data-testid="concept-bridge-row"
       >
@@ -81,10 +78,7 @@
     {/each}
   </div>
 
-  <div
-    class="grid gap-1 rounded-md border bg-background p-3 text-xs"
-    data-testid="concept-bridge-export"
-  >
+  <div class="grid gap-1 rounded-md bg-muted/30 p-3 text-xs" data-testid="concept-bridge-export">
     <span class="font-medium text-foreground">{m.migrate_bridge_export_label()}</span>
     <p class="break-words text-muted-foreground">{activeGuide.exportHint}</p>
   </div>

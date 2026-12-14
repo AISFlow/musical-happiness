@@ -382,14 +382,18 @@ describe('changing computed and deadline property settings', () => {
     const id = await addProperty(board, view, 'formula', 'Calc');
     if (!id) throw new Error('expected formula property');
 
-    expect(await setPropertySettings(board, id, { formula: '1 + 2' })).toBe(true);
+    expect(await setPropertySettings(board, id, { formula: '1 + 2' })).toEqual({ ok: true });
     expect(definition(id)?.formula).toBe('1 + 2');
 
-    expect(await setPropertySettings(board, id, { formula: undefined })).toBe(true);
+    expect(await setPropertySettings(board, id, { formula: undefined })).toEqual({ ok: true });
     expect(definition(id)?.formula).toBeUndefined();
 
-    backend.failNext('patchContainer', new BackendError(400));
-    expect(await setPropertySettings(board, id, { formula: 'prop("Missing")' })).toBe(false);
+    const refusal = new BackendError(400, { reason: 'too_many_computed_properties' });
+    backend.failNext('patchContainer', refusal);
+    expect(await setPropertySettings(board, id, { formula: 'prop("Missing")' })).toEqual({
+      ok: false,
+      error: refusal,
+    });
     expect(definition(id)?.formula).toBeUndefined();
   });
 });

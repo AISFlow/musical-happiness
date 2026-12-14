@@ -58,6 +58,7 @@
   import PageTree from './PageTree.svelte';
   import PageView from './PageView.svelte';
   import { TreeOpen } from './tree-open.svelte.ts';
+  import WikiLoadingSkeleton from './WikiLoadingSkeleton.svelte';
   import { splitOpener } from '$lib/state/split-pane.svelte.ts';
 
   interface Props {
@@ -447,9 +448,7 @@
         {/key}
       </OutlineColumns>
     {:else if !wiki.pagesReady}
-      <div class="grid h-full place-items-center p-6">
-        <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-      </div>
+      <WikiLoadingSkeleton tree={false} />
     {/if}
   </div>
 </div>

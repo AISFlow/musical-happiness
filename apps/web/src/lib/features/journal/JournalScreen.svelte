@@ -25,7 +25,9 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import JournalEntryView from './JournalEntryView.svelte';
+  import JournalLoadingSkeleton from './JournalLoadingSkeleton.svelte';
   import JournalTimeline from './JournalTimeline.svelte';
+  import './journal-wide.css';
 
   interface Props {
     journal: JournalStore;
@@ -176,11 +178,15 @@
   />
 {/snippet}
 
-<div class="relative flex h-full min-h-0" data-testid="journal-screen">
+<div
+  class="journal-workbench relative flex h-full min-h-0"
+  data-testid="journal-screen"
+  data-wide={paneWidths.wideContent ? 'true' : undefined}
+>
   {#if !narrow}
     <aside
       aria-label={m.journal_timeline_label()}
-      class="flex h-full min-h-0 shrink-0 flex-col border-r bg-sidebar"
+      class="journal-rail flex h-full min-h-0 shrink-0 flex-col border-r bg-sidebar"
       style:width="{railWidth}px"
     >
       {@render rail()}
@@ -264,13 +270,10 @@
           />
         {/key}
       {:else if entry?.status === 'loading'}
-        <div class="grid h-full place-items-center p-6">
-          <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-        </div>
+        <JournalLoadingSkeleton rail={false} />
       {:else if entry?.status === 'failed'}
-        <div class="grid h-full place-items-center p-6 text-center">
-          <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-        </div>
+        {@const failedEntry = entry}
+        <JournalLoadingSkeleton rail={false} onRetry={() => void failedEntry.load()} />
       {:else if journal.entriesStatus === 'ready' && journal.entries.length === 0}
         <div class="grid h-full place-items-center p-6 text-center" data-testid="journal-empty">
           <div class="grid max-w-sm justify-items-center gap-3">

@@ -160,11 +160,24 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-stats-rows">
           {#if visibleRows.length === 0}
-            <tr>
-              <td colspan="4" class="px-3 py-4 text-center text-muted-foreground">
-                {plans.statsLoading ? m.operator_loading() : m.operator_stats_empty()}
-              </td>
-            </tr>
+            {#if plans.statsLoading}
+              {#each [1, 2, 3] as row (row)}
+                <tr aria-hidden="true">
+                  <td colspan="4" class="px-3 py-2.5">
+                    <div class="operator-skeleton-bar operator-skeleton-w65 animate-pulse"></div>
+                  </td>
+                </tr>
+              {/each}
+              <tr class="sr-only">
+                <td colspan="4">{m.operator_loading()}</td>
+              </tr>
+            {:else}
+              <tr>
+                <td colspan="4" class="px-3 py-4 text-center text-muted-foreground">
+                  {m.operator_stats_empty()}
+                </td>
+              </tr>
+            {/if}
           {:else}
             {#each visibleRows as row (`${row.day}:${row.metric}:${row.bucket}`)}
               <tr>

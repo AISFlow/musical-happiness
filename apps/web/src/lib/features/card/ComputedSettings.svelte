@@ -21,6 +21,7 @@
   import type { DeadlineTzMode, PropertyTemplate, RollupSettings } from '$lib/logic/wire.ts';
   import { regional } from '$lib/regional.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
+  import { reasonLine } from '$lib/state/problem-line.ts';
   import type {
     FormulaError,
     FormulaErrorKind,
@@ -190,10 +191,14 @@
     saving = true;
     saveError = '';
     try {
-      if (await setPropertySettings(board, template.id, settings)) onDone();
-      else saveError = m.app_problem_save();
-    } catch {
-      saveError = m.app_problem_save();
+      const result = await setPropertySettings(board, template.id, settings);
+      if (result.ok) {
+        onDone();
+      } else {
+        saveError = reasonLine(result.error) ?? m.app_problem_save();
+      }
+    } catch (error) {
+      saveError = reasonLine(error) ?? m.app_problem_save();
     } finally {
       saving = false;
     }

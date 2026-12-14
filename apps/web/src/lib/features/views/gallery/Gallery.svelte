@@ -38,6 +38,7 @@
   import CardMenu from '../kanban/CardMenu.svelte';
   import { CARD_MENU_BUTTON } from '../kanban/kanban.ts';
   import BulkBar from '../BulkBar.svelte';
+  import '../board-wide.css';
   import { BULK_ROOM } from '../bulk-bar.ts';
   import type { ViewProps } from '../props.ts';
   import { activationOf, Selection } from '../selection.svelte.ts';
@@ -142,10 +143,11 @@
     {@attach () => previews.retain()}
     {@attach win.attach}
   >
-    <!-- MIN_CARD is the 14rem below: a card is never narrower, unless the box itself is. -->
+    <!-- MIN_CARD is 14rem below (widened to 17rem on >= 90rem panes via board-wide.css): a card is never narrower, unless the box itself is. -->
     <ul
       aria-label={m.gallery_cards()}
       data-testid="gallery-grid"
+      data-board-view="gallery"
       class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-3 p-3 pb-[calc(0.75rem+var(--safe-bottom))] @header/pane:gap-4 @header/pane:p-4 @header/pane:pb-[calc(1rem+var(--safe-bottom))]"
       {@attach win.attachGrid}
     >
