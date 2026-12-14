@@ -5,7 +5,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { hasContentHash } from '../../tools/build/output.ts';
-import { styleSheetPackages } from '../../tools/licenses/notices.ts';
+import { renderNotices, styleSheetPackages } from '../../tools/licenses/notices.ts';
+import { withPackageNotices } from '../../tools/licenses/package-notices.ts';
+import { readPackageLicense } from '../../tools/licenses/packages.ts';
 import { isAllowed, readAllowedLicenses } from '../../tools/licenses/policy.ts';
 import known from '../../tools/licenses/rhwp-notices.json' with { type: 'json' };
 import {
@@ -168,5 +170,16 @@ describe("the notices of the code formatter's WebAssembly", () => {
     expect(crates.text).toContain(`tidy ${own.version} `);
     expect(crates.text).toContain(`tidy_wasm ${own.version} `);
     expect(crates.text).toContain('oxc_parser');
+  });
+});
+
+describe('additional notices a bundled package ships', () => {
+  it('includes Mermaid third-party Pele copyright and MIT notice when mermaid is bundled', () => {
+    const mermaid = readPackageLicense('mermaid');
+    const rendered = renderNotices([withPackageNotices(mermaid)], []);
+    expect(rendered).toContain(`mermaid ${mermaid.version}`);
+    expect(rendered).toContain('Pele');
+    expect(rendered).toContain('Copyright (c) 2026 kepano');
+    expect(rendered).toContain('MIT License');
   });
 });

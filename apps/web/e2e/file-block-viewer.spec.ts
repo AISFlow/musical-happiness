@@ -335,10 +335,7 @@ test('a block dragged by its name moves, and the viewer does not open', async ({
   await expect(viewer(page)).toHaveCount(0);
 });
 
-test('a file block whose viewer cannot be fetched downloads its file instead', async ({
-  page,
-  browserName,
-}) => {
+test('a file block whose viewer cannot be fetched downloads its file instead', async ({ page }) => {
   await page.route(/\/static\/FileViewer-[0-9a-f]+\.js$/, (route) => route.abort());
   const body = await newPage(page);
   const block = await putFile(page, body, NAME, koreanPdf(1), 'application/pdf');
@@ -346,10 +343,7 @@ test('a file block whose viewer cannot be fetched downloads its file instead', a
     page.waitForEvent('download'),
     block.getByRole('button', { name: `View ${NAME}` }).click(),
   ]);
-  // WebKit saves a name's spaces as `_`.
-  expect(saved.suggestedFilename()).toBe(
-    browserName === 'webkit' ? NAME.replaceAll(' ', '_') : NAME,
-  );
+  expect(saved.suggestedFilename()).toBe(NAME);
   await expect(viewer(page)).toHaveCount(0);
 });
 

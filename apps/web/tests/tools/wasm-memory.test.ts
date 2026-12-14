@@ -97,13 +97,13 @@ describe("a WebAssembly module's memory given a maximum", () => {
     // Valid WebAssembly module that fails re-limiting because its maximum is already set.
     expect(WebAssembly.validate(bytes)).toBe(true);
     expect(() => withMemoryLimit(bytes, 512 * 1024 * 1024)).toThrow(/minimum alone/);
-    // Decode section ID 5 directly: 1 memory, flags=0x01 (has max), min=27 pages (0x1b), max=4096 (0x80 0x20).
+    // Decode section ID 5 directly: 1 memory, flags=0x01 (has max), min=28 pages (0x1c), max=4096 (0x80 0x20).
     const memory = readMemorySection(bytes);
     expect(memory).toEqual({
-      sectionHex: '050501011b8020',
+      sectionHex: '050501011c8020',
       count: 1,
       flags: 0x01,
-      minimum: 27,
+      minimum: 28,
       maximum: 4_096,
     });
     // Sanity check: a 1 GiB cap decodes as 16,384 pages and would never pass the 4,096-page check.

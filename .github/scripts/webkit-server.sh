@@ -14,8 +14,8 @@ set -euo pipefail
 
 # The version of Playwright in apps/web/package.json. The image holds the browsers of
 # exactly that version, and its digest is written here: change the three together.
-VERSION=1.65.1
-DIGEST=sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+VERSION=1.66.0
+DIGEST=sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
 NAME=fvoci-pw-webkit
 PORT=18699
 
