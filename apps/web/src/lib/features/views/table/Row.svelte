@@ -255,7 +255,7 @@
           aria-label={collapsed
             ? m.card_hierarchy_expand({ title })
             : m.card_hierarchy_collapse({ title })}
-          class="relative inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:after:absolute roomy:after:-inset-2.5"
+          class="relative inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:after:absolute roomy:after:-inset-y-2.5 roomy:after:right-0 roomy:after:-left-2.5"
           onclick={() => {
             host.toggleParent(card.id);
           }}

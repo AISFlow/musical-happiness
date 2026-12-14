@@ -213,9 +213,11 @@ describe('what the table draws', () => {
       'size-6',
       'shrink-0',
       'roomy:after:absolute',
-      'roomy:after:-inset-2.5',
+      'roomy:after:-inset-y-2.5',
+      'roomy:after:-left-2.5',
+      'roomy:after:right-0',
     );
-    expect(toggle).not.toHaveClass('roomy:size-touch');
+    expect(toggle).not.toHaveClass('roomy:size-touch', 'roomy:after:-inset-2.5');
     expect(spacer).toHaveClass('size-6', 'shrink-0');
     expect(spacer).not.toHaveClass('roomy:size-touch');
   });

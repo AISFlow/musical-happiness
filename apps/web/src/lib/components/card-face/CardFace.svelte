@@ -192,11 +192,11 @@
   {/if}
 
   {#if shown.length > 0}
-    <!-- Strip each kind's cell padding and min-height so chips wrap compactly flush with the title. -->
+    <!-- Strip each kind's cell padding and minimum size so chips wrap compactly, and let presses pass through display-only checkboxes to the card. -->
     <div
       data-slot="card-properties"
       class={[
-        'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs [&_[data-slot^=property-]]:min-h-0 [&_[data-slot^=property-]]:px-0 [&_[data-slot^=property-]]:py-0 [&_[data-slot^=property-]_a]:px-0 [&_[data-slot^=property-]_a]:py-0',
+        'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs [&_[data-slot=checkbox]]:pointer-events-none [&_[data-slot^=property-]]:min-h-0 [&_[data-slot^=property-]]:min-w-0 [&_[data-slot^=property-]]:px-0 [&_[data-slot^=property-]]:py-0 [&_[data-slot^=property-]_a]:px-0 [&_[data-slot^=property-]_a]:py-0',
         large ? 'mt-2.5' : 'mt-2',
       ]}
     >

@@ -132,6 +132,17 @@ describe('the face of a card', () => {
     expect(screen.getByRole('checkbox', { name: 'Reviewed' })).toBeChecked();
   });
 
+  it('disables pointer events on display-only checkbox chips and strips property min-width', () => {
+    const { container } = show(cardWith({ done: 'true' }), ['done']);
+    const properties = container.querySelector<HTMLElement>('[data-slot="card-properties"]');
+    expect(properties).not.toBeNull();
+    expect(properties).toHaveClass(
+      '[&_[data-slot=checkbox]]:pointer-events-none',
+      '[&_[data-slot^=property-]]:min-w-0',
+    );
+    expect(properties?.querySelector('[data-slot="checkbox"]')).toBeDisabled();
+  });
+
   it('says that the card has a body, and how its tasks stand', () => {
     const { container } = show(cardWith({}), [], { hasBody: true, tasksTotal: 4, tasksDone: 1 });
     expect(container.querySelector('[data-slot="card-has-body"]')).toHaveTextContent(
