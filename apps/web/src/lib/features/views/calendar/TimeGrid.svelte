@@ -107,9 +107,12 @@
     preview?.kind === 'move' || preview?.kind === 'resize' ? preview.id : allDayPreview?.id,
   );
 
-  /** Scrolls to 08:00 once when mounted, leaving subsequent scrolling to the reader. */
+  /**
+   * Scrolls just above 08:00 once when mounted so the centered 08:00 gutter label
+   * stays unclipped under the sticky header, leaving subsequent scrolling to the reader.
+   */
   function attachScroll(element: HTMLElement): void {
-    element.scrollTop = INITIAL_SCROLL_HOUR * HOUR_HEIGHT_PX;
+    element.scrollTop = Math.max(0, INITIAL_SCROLL_HOUR * HOUR_HEIGHT_PX - 10);
   }
 
   function handleColumnClick(event: MouseEvent, date: CalendarDate): void {
@@ -172,7 +175,7 @@
           size="sm"
           aria-pressed={scale === 'day-time'}
           data-density="1"
-          class="h-7 px-2.5 text-xs roomy:h-9"
+          class="h-7 px-2.5 text-xs active:not-aria-[haspopup]:translate-y-0 roomy:h-9"
           onclick={() => {
             onscale('day-time');
           }}
@@ -184,7 +187,7 @@
           size="sm"
           aria-pressed={scale === 'week-time'}
           data-density="3"
-          class="h-7 px-2.5 text-xs roomy:h-9"
+          class="h-7 px-2.5 text-xs active:not-aria-[haspopup]:translate-y-0 roomy:h-9"
           onclick={() => {
             onscale('week-time');
           }}
@@ -213,7 +216,7 @@
       <div class="flex border-b">
         <div
           aria-hidden="true"
-          class="flex w-12 shrink-0 items-end justify-end pr-1.5 pb-1 text-[0.6875rem] text-muted-foreground @columns/pane:w-14"
+          class="flex w-14 shrink-0 items-end justify-end pr-1.5 pb-1 text-[0.6875rem] text-muted-foreground @columns/pane:w-15"
         >
           <span class="sr-only">{timeZone}</span>
         </div>
@@ -236,8 +239,8 @@
                 aria-pressed={picked}
                 tabindex={picked ? 0 : -1}
                 class={[
-                  'flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
-                  picked && !isToday && 'bg-muted font-semibold ring-1 ring-input-border',
+                  'flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                  picked && !isToday && 'bg-muted ring-1 ring-input-border',
                 ]}
                 onclick={() => {
                   onselect(date);
@@ -264,7 +267,7 @@
       <!-- Fixed all-day (`Point::Date`) strip -->
       <div data-testid="timegrid-allday" class="flex min-h-8">
         <div
-          class="flex w-12 shrink-0 items-start justify-end px-1.5 pt-1.5 text-[0.6875rem] text-muted-foreground @columns/pane:w-14"
+          class="flex w-14 shrink-0 items-start justify-end px-1.5 pt-1.5 text-[0.6875rem] text-muted-foreground @columns/pane:w-15"
         >
           <span class="truncate">{m.calendar_timegrid_all_day()}</span>
         </div>
@@ -339,14 +342,14 @@
 
     <!-- Scrollable 00:00–24:00 hour grid -->
     <div class="relative flex" style:height="{GRID_HEIGHT_PX}px">
-      <div aria-hidden="true" class="relative w-12 shrink-0 select-none @columns/pane:w-14">
+      <div aria-hidden="true" class="relative w-14 shrink-0 select-none @columns/pane:w-15">
         {#each hours as hour (hour)}
           <div
             data-hour={hour}
             class="relative pr-1.5 text-right text-[0.6875rem] leading-none text-muted-foreground tabular-nums"
             style:height="{HOUR_HEIGHT_PX}px"
           >
-            <span class={['block', hour === 0 ? 'pt-0.5' : '-translate-y-1/2']}>
+            <span class={['block whitespace-nowrap', hour === 0 ? 'pt-0.5' : '-translate-y-1/2']}>
               {formatHourLabel(hour, locale, hourCycle)}
             </span>
           </div>

@@ -196,7 +196,7 @@
   >
     {#if draggable}
       <svg
-        class="hidden size-4 shrink-0 cursor-grab text-muted-foreground opacity-0 group-hover/row:opacity-100 can-hover:block"
+        class="hidden size-4 shrink-0 cursor-grab text-muted-foreground opacity-0 group-hover/row:opacity-100 @columns/pane:can-hover:block"
         viewBox="0 0 16 16"
         fill="currentColor"
         aria-hidden="true"
@@ -218,7 +218,7 @@
           'size-6 shrink-0 items-center justify-center rounded-sm roomy:size-touch',
           selected || selecting
             ? 'inline-flex'
-            : 'hidden can-hover:inline-flex can-hover:opacity-0 can-hover:group-focus-within/row:opacity-100 can-hover:group-hover/row:opacity-100',
+            : 'hidden can-hover:opacity-0 can-hover:group-focus-within/row:opacity-100 can-hover:group-hover/row:opacity-100 @columns/pane:can-hover:inline-flex',
         ]}
         onclick={(event) => {
           host.toggleSelected(card.id, event.shiftKey);
@@ -265,7 +265,7 @@
           {/if}
         </button>
       {:else}
-        <span class="size-6 shrink-0 roomy:size-touch" aria-hidden="true"></span>
+        <span class="size-5 shrink-0" aria-hidden="true"></span>
       {/if}
     {/if}
     <CardNumber number={card.number} cardKey={card.cardKey} class="ps-1" />

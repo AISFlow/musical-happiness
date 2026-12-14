@@ -98,14 +98,14 @@ describe('the width of the title column', () => {
 });
 
 describe('the tracks of a row', () => {
-  it('start with the title column, capped at half of the pane, and end with what is left', () => {
+  it('start with the title column, capped at 56% of the pane, and end with what is left', () => {
     expect(gridTemplate([120, 240])).toBe(
-      'min(var(--table-title), 50cqw) 120px 240px minmax(0, 1fr)',
+      'min(var(--table-title), 56cqw) 120px 240px minmax(0, 1fr)',
     );
   });
 
   it('are the title column and the rest when there are no properties', () => {
-    expect(gridTemplate([])).toBe('min(var(--table-title), 50cqw) minmax(0, 1fr)');
+    expect(gridTemplate([])).toBe('min(var(--table-title), 56cqw) minmax(0, 1fr)');
   });
 });
 

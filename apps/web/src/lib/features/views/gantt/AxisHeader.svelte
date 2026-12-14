@@ -79,7 +79,7 @@
     {/each}
     <!-- Where the line of today begins: inside the row, so that the corner covers it too. -->
     <div
-      class="absolute bottom-0 h-1.5 w-2 -translate-x-1/2 rounded-t-full bg-primary"
+      class="absolute bottom-0 h-1 w-1.5 -translate-x-1/2 rounded-t-full bg-primary"
       style:left="{todayX}rem"
     ></div>
   </div>

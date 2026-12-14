@@ -34,6 +34,7 @@ async function snap(page: Page, name: string, size: 'wide' | '390'): Promise<voi
   const width = size === 'wide' ? WIDE.width : NARROW.width;
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(scrollWidth, `${name}-${size} horizontal overflow`).toBeLessThanOrEqual(width);
+  await page.mouse.move(0, 0);
   await page.screenshot({
     path: path.join(OUT_DIR, `${name}-${size}.png`),
     animations: 'disabled',

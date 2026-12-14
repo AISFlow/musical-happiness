@@ -34,8 +34,8 @@ export function guessHeight(
   const rows = faceProperties(card, face.templates, face.shownProperties).length;
   const badges = badgesOf(card);
   const hasBadges = badges.hasBody || badges.tasksTotal > 0;
-  // As a card measures in either density: 50px of frame and title, 34px a line, 24px of badges.
-  return 50 + rows * 34 + (rows > 0 ? 4 : 0) + (hasBadges ? 24 : 0);
+  // As a card measures in either density: 50px of frame and title, ~26px per wrapped pair of chips, 24px of badges.
+  return 50 + Math.ceil(rows / 2) * 26 + (rows > 0 ? 8 : 0) + (hasBadges ? 24 : 0);
 }
 
 /** How high each card is: as `measured`, or as its face is guessed to be. */

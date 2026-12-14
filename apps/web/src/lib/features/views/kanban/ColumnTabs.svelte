@@ -53,7 +53,7 @@
   aria-label={m.kanban_columns()}
   {@attach arrowChoice()}
   data-testid="column-tabs"
-  class="relative flex shrink-0 [scrollbar-width:none] overflow-x-auto border-b px-2 @columns/pane:hidden"
+  class="relative flex shrink-0 scroll-px-3 [scrollbar-width:none] overflow-x-auto border-b px-2.5 @columns/pane:hidden"
 >
   {#each tabs as tab, at (tab.key)}
     <button
@@ -69,10 +69,8 @@
     >
       <span
         class={[
-          'flex h-8 max-w-48 items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap group-focus-visible/tab:ring-2 group-focus-visible/tab:ring-ring',
-          at === current
-            ? 'bg-primary font-medium text-primary-foreground'
-            : 'text-muted-foreground',
+          'flex h-8 max-w-48 items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap group-focus-visible/tab:ring-2 group-focus-visible/tab:ring-ring',
+          at === current ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
         ]}
       >
         <span class="truncate">{tab.name}</span>

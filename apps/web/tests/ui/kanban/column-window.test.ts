@@ -9,13 +9,14 @@ import {
   cardsBetween,
   contentHeight,
   drawnRuns,
+  guessHeight,
   NEAR,
   piecesOf,
   topsOf,
   type Piece,
 } from '$lib/features/views/kanban/column-window.ts';
 import { placeAmong } from '$lib/drag/sortable-dom.ts';
-import { createCard, type Card } from '$lib/logic/wire.ts';
+import { createCard, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 
 const cards = (count: number): Card[] =>
   Array.from({ length: count }, (_, at) => ({ ...createCard(), id: `c${String(at)}` }));
@@ -106,6 +107,28 @@ describe('a window on a long column', () => {
 
   it('draws every card without a window', () => {
     expect(short(piecesOf(cards(3), [], 3, undefined, []))).toEqual(['c0', 'c1', 'c2', 'gap']);
+  });
+
+  it('estimates compact wrapped property rows and badges in guessHeight', () => {
+    const templates: PropertyTemplate[] = [
+      { id: 'p1', name: 'One', type: 'text', options: [] },
+      { id: 'p2', name: 'Two', type: 'text', options: [] },
+      { id: 'p3', name: 'Three', type: 'text', options: [] },
+    ];
+    const face = { templates, shownProperties: ['p1', 'p2', 'p3'] };
+    const make = (properties: Card['fields']['properties'], hasBody = false): Card => {
+      const card = { ...createCard(), hasBody };
+      card.fields.properties = properties;
+      return card;
+    };
+    const plain = guessHeight(make({}), face);
+    const one = guessHeight(make({ p1: 'a' }), face);
+    const two = guessHeight(make({ p1: 'a', p2: 'b' }), face);
+    const three = guessHeight(make({ p1: 'a', p2: 'b', p3: 'c' }), face);
+    expect(one).toBeGreaterThan(plain);
+    expect(two).toBe(one);
+    expect(three).toBeGreaterThan(two);
+    expect(guessHeight(make({ p1: 'a' }, true), face)).toBeGreaterThan(one);
   });
 });
 

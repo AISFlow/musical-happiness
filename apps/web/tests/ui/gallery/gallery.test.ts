@@ -129,11 +129,14 @@ describe('the gallery', () => {
       cardHref: (cardId: string) => `/board/b/v/${cardId}`,
       onOpenCard: vi.fn<(cardId: string) => void>(),
     };
-    const { rerender } = render(Gallery, props);
+    const { container, rerender } = render(Gallery, props);
     const [card] = screen.getAllByRole('link');
     if (!card) throw new Error('no cards');
+    const title = container.querySelector('[data-slot="card-title"]');
+    expect(title).not.toHaveClass('pl-6');
     await fireEvent.click(card, { ctrlKey: true });
     expect(screen.getByTestId('selection-bar')).toHaveTextContent('1 selected');
+    expect(title).toHaveClass('pl-6');
     expect(props.onOpenCard).not.toHaveBeenCalled();
 
     // ✕ lets it go, and the focus it had goes back to the card.
@@ -143,6 +146,7 @@ describe('the gallery', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('selection-bar')).toBeNull();
     });
+    expect(title).not.toHaveClass('pl-6');
     await tick();
     expect(document.activeElement).toBe(card);
     await fireEvent.click(card, { ctrlKey: true });

@@ -213,13 +213,14 @@
                 users={face.users}
                 {selected}
                 menuRoom
+                selectRoom={selecting}
                 class="h-full"
               >
                 {#snippet readers()}<CardPresence {board} cardId={card.id} class="mt-2" />{/snippet}
               </CardFace>
             </div>
             {#if board.canEdit}
-              <!-- At the corner, half outside the card: it covers none of what the card shows. -->
+              <!-- Inset at the top-left corner so the checkbox stays inside the card frame. -->
               <button
                 type="button"
                 role="checkbox"
@@ -227,7 +228,7 @@
                 aria-label={m.bulk_select_card({ title: card.title || m['KanbanCard.untitled']() })}
                 data-select-card={card.id}
                 class={[
-                  'absolute -top-2 -left-2 size-6 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 roomy:-top-3 roomy:-left-3 roomy:size-touch',
+                  'absolute top-1.5 left-1.5 size-6 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 roomy:top-0 roomy:left-0 roomy:size-touch',
                   selecting
                     ? 'flex'
                     : 'hidden can-hover:flex can-hover:opacity-0 can-hover:group-focus-within/card:opacity-100 can-hover:group-hover/card:opacity-100',
@@ -239,8 +240,10 @@
                 <span
                   aria-hidden="true"
                   class={[
-                    'flex size-5 items-center justify-center rounded-full border-2 bg-background shadow-xs',
-                    selected && 'border-primary bg-primary text-primary-foreground',
+                    'flex size-5 items-center justify-center rounded-full border shadow-xs',
+                    selected
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-input-border bg-background/95',
                   ]}
                 >
                   {#if selected}

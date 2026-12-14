@@ -67,6 +67,8 @@
     previewText?: string;
     /** A menu button lies over the top corner at the end of the title. */
     menuRoom?: boolean;
+    /** A selection checkbox lies over the top corner at the start of the title. */
+    selectRoom?: boolean;
     /** Classes for the box of the face, such as a height to fill. */
     class?: string;
   }
@@ -95,6 +97,7 @@
     previewImage,
     previewText,
     menuRoom = false,
+    selectRoom = false,
     class: className,
   }: Props = $props();
 
@@ -128,6 +131,7 @@
       title={m.card_parent_hint({ title: parentHint.title })}
       class={[
         'mb-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground',
+        selectRoom && 'pl-6 roomy:pl-7',
         menuRoom && 'pr-7 roomy:pr-9',
       ]}
     >
@@ -145,6 +149,7 @@
     class={[
       'flex min-w-0 items-start gap-1.5 font-medium wrap-anywhere',
       large && 'text-base',
+      selectRoom && 'pl-6 roomy:pl-7',
       menuRoom && 'pr-7 roomy:pr-9',
       !card.title && 'text-muted-foreground',
     ]}
@@ -177,15 +182,22 @@
   {/if}
 
   {#if shown.length > 0}
-    <!-- The kinds bring their own side padding; pulled out so that the values line up with the title. -->
+    <!-- Strip each kind's cell padding and min-height so chips wrap compactly flush with the title. -->
     <div
       data-slot="card-properties"
-      class={['-mx-2 flex flex-col text-sm', large ? 'mt-2' : 'mt-1']}
+      class={[
+        'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs [&_[data-slot^=property-]]:min-h-0 [&_[data-slot^=property-]]:px-0 [&_[data-slot^=property-]]:py-0',
+        large ? 'mt-2.5' : 'mt-2',
+      ]}
     >
       {#each shown as template (template.id)}
-        <div data-property={template.id} title={template.name} class="flex min-w-0 items-center">
+        <div
+          data-property={template.id}
+          title={template.name}
+          class="flex max-w-full min-w-0 items-center gap-1"
+        >
           <span class="sr-only">{template.name}:</span>
-          <div class={template.type === 'checkbox' ? 'shrink-0' : 'min-w-0 flex-1'}>
+          <div class={template.type === 'checkbox' ? 'shrink-0' : 'min-w-0'}>
             <PropertyValue
               {template}
               {card}

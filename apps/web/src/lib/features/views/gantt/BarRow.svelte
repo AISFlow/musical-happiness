@@ -216,7 +216,7 @@
             {/if}
           </button>
         {:else}
-          <span class="size-6 shrink-0 roomy:size-touch" aria-hidden="true"></span>
+          <span class="size-5 shrink-0" aria-hidden="true"></span>
         {/if}
       </div>
     {/if}
@@ -266,7 +266,7 @@
         'group/bar absolute top-1/2 flex h-6 -translate-y-1/2 items-center gap-1 rounded-sm text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-dragged:z-5 roomy:h-8 roomy:after:absolute roomy:after:-inset-y-1.5',
         isMilestone
           ? 'z-2 justify-center bg-transparent text-foreground'
-          : 'bg-primary/80 text-primary-foreground data-dragged:bg-primary data-dragged:shadow-lg data-dragged:ring-2 data-dragged:ring-ring can-hover:hover:bg-primary',
+          : 'bg-primary text-primary-foreground data-dragged:bg-primary data-dragged:shadow-lg data-dragged:ring-2 data-dragged:ring-ring can-hover:hover:bg-primary/90',
         // The room at the sides is the grips', where there are grips for a finger.
         draggable && bar.width >= GRIPS_MIN_WIDTH
           ? 'roomy:after:inset-x-0'

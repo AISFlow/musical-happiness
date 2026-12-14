@@ -94,7 +94,7 @@ describe('TimeGrid component', () => {
     });
 
     const scroll = screen.getByTestId('timegrid-scroll');
-    expect(scroll.scrollTop).toBe(INITIAL_SCROLL_HOUR * HOUR_HEIGHT_PX);
+    expect(scroll.scrollTop).toBe(Math.max(0, INITIAL_SCROLL_HOUR * HOUR_HEIGHT_PX - 10));
     expect(screen.getByTestId('time-grid')).toHaveAttribute('data-days', '3');
     expect(screen.getByTestId('timegrid-density')).toBeVisible();
 

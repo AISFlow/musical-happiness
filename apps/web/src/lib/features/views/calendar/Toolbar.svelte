@@ -134,7 +134,7 @@
         size="sm"
         aria-pressed={scale === choice.id}
         data-scale={choice.id}
-        class="h-7 px-2 roomy:h-touch roomy:px-2"
+        class="h-7 px-2 active:not-aria-[haspopup]:translate-y-0 roomy:h-touch roomy:px-2"
         onclick={() => {
           onscale(choice.id);
         }}
