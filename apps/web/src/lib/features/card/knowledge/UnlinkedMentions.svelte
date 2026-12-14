@@ -36,7 +36,8 @@
   const uid = $props.id();
   const knowledge = $derived(workspace.backend.knowledge);
   const titles = $derived(referenceTitles(workspace));
-  const blankCardTitle = $derived(kind === 'card' && title?.trim() === '');
+  const normalizedTitle = $derived(title?.trim() ?? '');
+  const blankCardTitle = $derived(kind === 'card' && title !== undefined && normalizedTitle === '');
 
   let open = $state(false);
   let found = $state.raw<UnlinkedMention[]>();
@@ -44,23 +45,44 @@
   let linking = $state<string>();
   let problem = $state('');
   let here = true;
+  let generation = 0;
+  let seenScope: { blockId: string; title: string | undefined } | undefined;
 
   onMount(() => () => {
     here = false;
   });
 
+  // Renaming a card (or switching target block) invalidates cached and in-flight mentions.
+  $effect.pre(() => {
+    const nextBlockId = blockId;
+    const nextTitle = kind === 'card' ? normalizedTitle : undefined;
+    if (
+      seenScope !== undefined &&
+      (seenScope.blockId !== nextBlockId || seenScope.title !== nextTitle)
+    ) {
+      generation += 1;
+      found = undefined;
+      open = false;
+      reading = false;
+      problem = '';
+      linking = undefined;
+    }
+    seenScope = { blockId: nextBlockId, title: nextTitle };
+  });
+
   async function toggle(): Promise<void> {
     open = !open;
     if (!open || found || reading || !knowledge) return;
+    const reqGen = ++generation;
     reading = true;
     problem = '';
     try {
       const mentions = await knowledge.unlinkedMentions(workspace.info?.id ?? '', blockId);
-      if (here) found = mentions;
+      if (here && reqGen === generation) found = mentions;
     } catch (error) {
-      if (here) problem = problemLine(error, m.knowledge_unlinked_failed);
+      if (here && reqGen === generation) problem = problemLine(error, m.knowledge_unlinked_failed);
     } finally {
-      if (here) reading = false;
+      if (here && reqGen === generation) reading = false;
     }
   }
 
@@ -90,24 +112,28 @@
 
   async function link(mention: UnlinkedMention): Promise<void> {
     if (!knowledge || linking) return;
+    const reqGen = generation;
+    const targetBlockId = blockId;
     linking = mention.sourceId;
     problem = '';
     try {
       const linked = await knowledge.linkMention(
         workspace.info?.id ?? '',
-        blockId,
+        targetBlockId,
         mention.sourceId,
         mention.matchedTerm,
       );
       if (!here) return;
-      found = found?.filter((each) => each.sourceId !== mention.sourceId);
-      onlinked?.(linked);
+      if (reqGen === generation) {
+        found = found?.filter((each) => each.sourceId !== mention.sourceId);
+      }
+      if (blockId === targetBlockId) onlinked?.(linked);
     } catch (error) {
-      if (here) {
+      if (here && reqGen === generation) {
         problem = problemLine(error, m.knowledge_mention_not_linked);
       }
     } finally {
-      if (here) linking = undefined;
+      if (here && reqGen === generation) linking = undefined;
     }
   }
 </script>

@@ -373,7 +373,7 @@
       min-height: 2.75rem;
     }
   }
-  @media (max-width: 30rem) {
+  @container (max-width: 30rem) {
     .inline-switch {
       gap: 0.125rem;
     }

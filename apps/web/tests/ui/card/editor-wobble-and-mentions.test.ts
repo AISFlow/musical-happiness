@@ -1,7 +1,7 @@
 /**
  * Regression tests for FT-1 editor, title, wobble, and UnlinkedMentions polish:
  * - Zero font-weight wobble across MarkdownSourceEditor, inline-review.css, and WikiWorkbench tabs
- * - Unified 1-row non-wrapping editor footer combining [Edit | Suggest] + [Rich | Markdown] + [Review (N)]
+ * - Unified container-responsive editor footer combining [Edit | Suggest] + [Rich | Markdown] + [Review (N)]
  * - Single shared FooterHost interface (no duplicate declarations)
  * - CardTitle horizontal focus ring breathing room with matching read/edit vertical padding
  * - UnlinkedMentions disclosure chevron, blank-card suppression without ReferenceTitles.of(), and
@@ -73,15 +73,17 @@ describe('zero-wobble tab and toggle stylesheets', () => {
     expect(ruleBody(workbench, ".tab[aria-selected='true']")).not.toMatch(/font-weight:\s*600/);
   });
 
-  it('enforces single-row non-wrapping narrow footer rules and shares one FooterHost definition', () => {
+  it('uses container-query compact rules with safe wrapping and shares one FooterHost definition', () => {
     const reviewCss = readFileSync(
       path.join(SRC_ROOT, 'lib/features/card/inline-review/inline-review.css'),
       'utf8',
     );
-    expect(ruleBody(reviewCss, '.ir-bar-controls')).toContain('flex-wrap: nowrap');
+    expect(ruleBody(reviewCss, '.ir-bar')).toContain('container-type: inline-size');
+    expect(ruleBody(reviewCss, '.ir-bar-controls')).toContain('flex-wrap: wrap');
     expect(ruleBody(reviewCss, '.ir-bar-left')).toContain('flex-wrap: nowrap');
-    expect(ruleBody(reviewCss, '.ir-bar-right')).toContain('flex-wrap: nowrap');
-    expect(reviewCss).toContain('@media (max-width: 30rem)');
+    expect(ruleBody(reviewCss, '.ir-bar-right')).toContain('flex-wrap: wrap');
+    expect(reviewCss).toContain('@container (max-width: 30rem)');
+    expect(reviewCss).not.toContain('@media (max-width: 30rem)');
     expect(reviewCss).toContain('white-space: nowrap');
 
     const sourceEditor = readFileSync(
@@ -97,7 +99,8 @@ describe('zero-wobble tab and toggle stylesheets', () => {
       'utf8',
     );
     expect(ruleBody(sourceEditor, '.switch')).toContain('flex-wrap: nowrap');
-    expect(sourceEditor).toContain('@media (max-width: 30rem)');
+    expect(sourceEditor).toContain('@container (max-width: 30rem)');
+    expect(sourceEditor).not.toContain('@media (max-width: 30rem)');
     expect(bridge).toContain('export interface FooterHost');
     expect(sourceEditor).not.toContain('interface FooterHost');
     expect(reviewedBody).not.toContain('interface FooterHost');
@@ -303,5 +306,91 @@ describe('UnlinkedMentions disclosure cue and kind-aware untitled handling', () 
       view.unmount();
       board.close();
     }
+  });
+
+  it('invalidates cached mentions and ignores stale in-flight responses when a card is renamed', async () => {
+    const alphaMention: UnlinkedMention = {
+      sourceId: 'src-alpha',
+      sourceKind: 'card',
+      sourceTitle: 'Old Note',
+      containerId: 'board-1',
+      containerTitle: 'Roadmap',
+      snippet: 'References Alpha before rename.',
+      matchedTerm: 'Alpha',
+    };
+    const betaMention: UnlinkedMention = {
+      sourceId: 'src-beta',
+      sourceKind: 'card',
+      sourceTitle: 'New Note',
+      containerId: 'board-1',
+      containerTitle: 'Roadmap',
+      snippet: 'References Beta after rename.',
+      matchedTerm: 'Beta',
+    };
+    const gammaMention: UnlinkedMention = {
+      sourceId: 'src-gamma',
+      sourceKind: 'card',
+      sourceTitle: 'Gamma Note',
+      containerId: 'board-1',
+      containerTitle: 'Roadmap',
+      snippet: 'References Gamma latest.',
+      matchedTerm: 'Gamma',
+    };
+
+    const resolvers: ((mentions: UnlinkedMention[]) => void)[] = [];
+    const unlinkedMentions = vi.fn(
+      () =>
+        new Promise<UnlinkedMention[]>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const workspace = mockKnowledgeWorkspace(unlinkedMentions);
+
+    const view = render(UnlinkedMentions, {
+      props: { workspace, blockId: 'card-rename', kind: 'card', title: 'Alpha' },
+    });
+
+    // 1. Load cached mentions for "Alpha".
+    await fireEvent.click(within(screen.getByTestId('unlinked-mentions')).getByRole('button'));
+    expect(unlinkedMentions).toHaveBeenCalledTimes(1);
+    resolvers.shift()?.([alphaMention]);
+    await waitFor(() => {
+      expect(screen.getByText('Old Note')).toBeInTheDocument();
+    });
+
+    // 2. Rename "Alpha" -> "" -> "Beta": cached Alpha mentions are cleared and refetched.
+    await view.rerender({ workspace, blockId: 'card-rename', kind: 'card', title: '' });
+    expect(screen.queryByTestId('unlinked-mentions')).toBeNull();
+
+    await view.rerender({ workspace, blockId: 'card-rename', kind: 'card', title: 'Beta' });
+    const betaToggle = within(screen.getByTestId('unlinked-mentions')).getByRole('button');
+    expect(betaToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Old Note')).toBeNull();
+
+    // Start in-flight request #2 for "Beta", then rename to "Gamma" before #2 settles.
+    await fireEvent.click(betaToggle);
+    expect(unlinkedMentions).toHaveBeenCalledTimes(2);
+    const resolveBeta = resolvers.shift();
+
+    await view.rerender({ workspace, blockId: 'card-rename', kind: 'card', title: 'Gamma' });
+    const gammaToggle = within(screen.getByTestId('unlinked-mentions')).getByRole('button');
+    expect(gammaToggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Start request #3 for "Gamma" while #2 is still pending.
+    await fireEvent.click(gammaToggle);
+    expect(unlinkedMentions).toHaveBeenCalledTimes(3);
+    const resolveGamma = resolvers.shift();
+
+    // Stale #2 resolves late: ignored and must not overwrite Gamma or clear loading state.
+    resolveBeta?.([betaMention]);
+    await tick();
+    expect(screen.queryByText('New Note')).toBeNull();
+
+    // Request #3 settles with Gamma's mentions.
+    resolveGamma?.([gammaMention]);
+    await waitFor(() => {
+      expect(screen.getByText('Gamma Note')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('New Note')).toBeNull();
   });
 });

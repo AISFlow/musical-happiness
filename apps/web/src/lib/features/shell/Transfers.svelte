@@ -452,7 +452,6 @@
   /* Drop below any other modal dialog or alert open on the page or over a card dialog. */
   :global(
       :root:has(
-        [role='dialog']:not([data-card-dialog], [data-state='closed']),
         [aria-modal='true']:not([data-card-dialog], [data-state='closed']),
         [role='alertdialog']:not([data-state='closed'])
       )

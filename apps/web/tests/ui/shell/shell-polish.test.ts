@@ -6,6 +6,9 @@
  * - Transfers 6000ms auto-dismiss & hover hold, settled-only z-index lowering with F8 override,
  *   and dynamic mobile graph-summary clearance
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -134,19 +137,24 @@ describe('sidebar navigation layout, interactions, and hover/active distinction'
 });
 
 describe('PersonProfile balanced truncation and profile dialog', () => {
-  it('renders short name and full handle inside a flexible non-crushing row and opens profile card', async () => {
+  it('shrink-wraps beside sibling badges, shows full ordinary handles for short names, and opens profile card', async () => {
     render(PersonProfile, {
       props: {
         userId: 'u-seoyeon',
-        username: 'seoyeon',
+        username: 'seoyeon_research',
         displayName: '서연',
         locale: 'ko',
       },
     });
 
     const trigger = screen.getByTestId('person-profile');
-    expect(trigger.className).toContain('flex-1');
+    expect(trigger.className).toContain('grid');
+    expect(trigger.className).toContain('grid-flow-col');
+    expect(trigger.className).toContain('auto-cols-[minmax(0,auto)]');
+    expect(trigger.className).toContain('max-w-full');
     expect(trigger.className).toContain('min-w-0');
+    expect(trigger.className).not.toMatch(/(?:^|\s)w-full(?:\s|$)/);
+    expect(trigger.className).not.toMatch(/(?:^|\s)flex-1(?:\s|$)/);
 
     const [nameSpan, handleSpan] = trigger.querySelectorAll('span');
     expect(nameSpan?.textContent).toBe('서연');
@@ -154,19 +162,19 @@ describe('PersonProfile balanced truncation and profile dialog', () => {
     expect(nameSpan?.className).toContain('truncate');
     expect(nameSpan?.className).not.toContain('shrink-0');
 
-    expect(handleSpan?.textContent.trim()).toBe('@seoyeon');
+    expect(handleSpan?.textContent.trim()).toBe('@seoyeon_research');
     expect(handleSpan?.className).toContain('min-w-0');
-    expect(handleSpan?.className).toContain('max-w-[55%]');
-    expect(handleSpan?.className).toContain('shrink-0');
     expect(handleSpan?.className).toContain('truncate');
+    expect(handleSpan?.className).not.toContain('shrink-0');
+    expect(handleSpan?.className).not.toContain('max-w-[');
 
     await fireEvent.click(trigger);
     const card = await screen.findByTestId('profile-card');
     expect(within(card).getByText('서연')).toBeInTheDocument();
-    expect(card.textContent).toContain('@seoyeon');
+    expect(card.textContent).toContain('@seoyeon_research');
   });
 
-  it('allows long display names to shrink while preserving handle budget and caps ultra-long handles', () => {
+  it('lets long names and ultra-long handles truncate cleanly inside equal minmax(0,auto) tracks', () => {
     const view = render(PersonProfile, {
       props: {
         userId: 'u-long',
@@ -182,8 +190,8 @@ describe('PersonProfile balanced truncation and profile dialog', () => {
     expect(longName?.className).toContain('min-w-0');
     expect(longName?.className).toContain('truncate');
     expect(normalHandle?.textContent.trim()).toBe('@seoyeon');
-    expect(normalHandle?.className).toContain('max-w-[55%]');
-    expect(normalHandle?.className).toContain('shrink-0');
+    expect(normalHandle?.className).toContain('min-w-0');
+    expect(normalHandle?.className).toContain('truncate');
     view.unmount();
 
     render(PersonProfile, {
@@ -198,8 +206,9 @@ describe('PersonProfile balanced truncation and profile dialog', () => {
       .getByTestId('person-profile')
       .querySelectorAll('span');
     expect(shortName?.textContent).toBe('민규');
-    expect(shortName?.className).not.toContain('shrink-0');
-    expect(ultraLongHandle?.className).toContain('max-w-[55%]');
+    expect(shortName?.className).toContain('min-w-0');
+    expect(shortName?.className).toContain('truncate');
+    expect(ultraLongHandle?.className).toContain('min-w-0');
     expect(ultraLongHandle?.className).toContain('truncate');
   });
 });
@@ -310,6 +319,18 @@ describe('Transfers settled layering, 6000ms auto-dismiss, and mobile graph-summ
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8', bubbles: true }));
     expect(stack).toHaveAttribute('data-reached');
     expect(stack).toHaveAttribute('data-settled');
+
+    // Settled z-index drop matches only real modals (aria-modal / alertdialog), not non-modal role=dialog popovers.
+    const transfersSource = readFileSync(
+      path.resolve(import.meta.dirname, '../../../src/lib/features/shell/Transfers.svelte'),
+      'utf8',
+    );
+    const styleBlock = transfersSource.slice(transfersSource.indexOf('<style>'));
+    expect(styleBlock).toContain(
+      "[aria-modal='true']:not([data-card-dialog], [data-state='closed'])",
+    );
+    expect(styleBlock).toContain("[role='alertdialog']:not([data-state='closed'])");
+    expect(styleBlock).not.toContain("[role='dialog']");
   });
 
   it('measures a tall mobile graph-summary dynamically and clears lift when graph-summary unmounts', async () => {

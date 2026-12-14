@@ -62,13 +62,13 @@
 {:else}
   <Popover.Root>
     <Popover.Trigger
-      class="flex w-full max-w-full min-w-0 flex-1 items-baseline gap-1.5 rounded-sm text-start outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      class="grid max-w-full min-w-0 auto-cols-[minmax(0,auto)] grid-flow-col items-baseline gap-1.5 rounded-sm text-start outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
       data-testid="person-profile"
       data-person={username}
     >
       <span class="min-w-0 truncate" translate="no">{titled}</span>
       {#if displayName}
-        <span class="max-w-[55%] min-w-0 shrink-0 truncate text-muted-foreground" translate="no">
+        <span class="min-w-0 truncate text-muted-foreground" translate="no">
           @{username}
         </span>
       {/if}
