@@ -15,7 +15,7 @@ import {
   overlayPresentation,
   pageWidthTier,
 } from '$lib/layout/presentation.ts';
-import { page, pane } from '$lib/layout/room.svelte.ts';
+import { page, pane, insets } from '$lib/layout/room.svelte.ts';
 
 import { watched } from '../../state/watched.svelte.ts';
 
@@ -147,6 +147,53 @@ describe('page.wide reactive contract (--container-wide: 90rem) and $derived mem
       expect(seen).toEqual([true, false]);
     } finally {
       stop();
+    }
+  });
+
+  it('keeps the 1rem insets probe content-box so safe-area padding cannot collapse rem tracking', async () => {
+    let observedProbe: Element | undefined;
+    let resizeCallback: ResizeObserverCallback | undefined;
+    class StubResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe(target: Element): void {
+        observedProbe = target;
+      }
+      disconnect(): void {
+        observedProbe = undefined;
+      }
+    }
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+
+    const stopWatch = insets.watch();
+    const sheet = document.createElement('style');
+    document.head.append(sheet);
+    try {
+      expect(observedProbe).toBeInstanceOf(HTMLElement);
+      const probeEl = observedProbe as HTMLElement;
+      expect(probeEl.style.boxSizing).toBe('content-box');
+      expect(probeEl.style.width).toBe('1rem');
+
+      // Remove inline fontSize so only the stylesheet rule controls root font-size (no html attribute mutation).
+      root.style.removeProperty('font-size');
+      sheet.textContent = ':root { font-size: 16px; }';
+      page.width = 1440;
+      page.height = 900;
+      await tick();
+      expect(page.wide).toBe(true);
+
+      const fireRem = (width: number): void => {
+        resizeCallback?.([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+      };
+      fireRem(16);
+      sheet.textContent = ':root { font-size: 20px; }';
+      fireRem(20);
+      await tick();
+      expect(page.wide).toBe(false);
+    } finally {
+      sheet.remove();
+      stopWatch();
     }
   });
 

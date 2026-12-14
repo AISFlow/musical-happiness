@@ -136,7 +136,9 @@
 
   function closeOpenMenuOnEscape(event: KeyboardEvent): void {
     if (event.key !== 'Escape' || isComposing(event)) return;
-    if (root?.closest('[inert], [aria-hidden="true"]')) return;
+    if (!root || root.closest('[inert], [aria-hidden="true"]')) return;
+    const target = event.target;
+    if (!(target instanceof Node) || (!root.contains(target) && !target.contains(root))) return;
     if (banner.pickerOpen) {
       event.preventDefault();
       event.stopPropagation();

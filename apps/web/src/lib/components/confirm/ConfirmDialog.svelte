@@ -50,8 +50,8 @@
     if (result && typeof (result as PromiseLike<void>).then === 'function') {
       confirming = true;
       try {
-        await result;
-        open = false;
+        const [outcome] = await Promise.allSettled([result]);
+        if (outcome.status === 'fulfilled') open = false;
       } finally {
         confirming = false;
       }

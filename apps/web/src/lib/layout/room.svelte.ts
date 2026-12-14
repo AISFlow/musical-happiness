@@ -140,7 +140,7 @@ class Insets {
   watch(): () => void {
     const probe = document.createElement('div');
     probe.style.cssText =
-      'position:fixed;visibility:hidden;pointer-events:none;width:1rem;' +
+      'position:fixed;visibility:hidden;pointer-events:none;box-sizing:content-box;width:1rem;' +
       'padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)';
     document.body.append(probe);
     const refresh = (): void => {

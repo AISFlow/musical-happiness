@@ -12,6 +12,9 @@
  * - `EmptyState`, `PageLoadingSkeleton` (`role="status"` outside `aria-busy`), `ProblemAlert`, `FoldHeading`
  * - `Problems` snackbar independent hover/focus pause and keyboard-dismiss focus handoff / non-sticky pause
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -197,6 +200,56 @@ describe('overlay focus restoration and clearance across Dialog, AlertDialog, Sh
       expect(document.activeElement).toBe(trigger);
     });
   });
+
+  it('keeps ConfirmDialog open, clears busy, and emits zero unhandled rejection when async onConfirm rejects', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let rejectAsync: ((reason?: unknown) => void) | undefined;
+      const onConfirm = vi.fn(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectAsync = reject;
+          }),
+      );
+      render(W31bPrimitivesHarness, { props: { onConfirm } });
+
+      const trigger = screen.getByTestId('open-confirm');
+      trigger.focus();
+      await fireEvent.click(trigger);
+
+      const dialog = await screen.findByTestId('confirm-dialog');
+      const confirmBtn = within(dialog).getByRole('button', { name: 'Delete board' });
+      const cancelBtn = within(dialog).getByRole('button', { name: 'Cancel' });
+
+      await fireEvent.click(confirmBtn);
+      await tick();
+      expect(confirmBtn).toBeDisabled();
+      expect(cancelBtn).toBeDisabled();
+      expect(confirmBtn).toHaveAttribute('aria-busy', 'true');
+
+      rejectAsync?.(new Error('server refused delete'));
+      await waitFor(() => {
+        expect(confirmBtn).not.toBeDisabled();
+        expect(cancelBtn).not.toBeDisabled();
+      });
+      expect(confirmBtn).not.toHaveAttribute('aria-busy');
+      expect(screen.getByTestId('confirm-dialog')).toBeVisible();
+
+      // After rejection clears busy, Escape closes normally and returns focus to trigger.
+      await fireEvent.keyDown(dialog, { key: 'Escape' });
+      await waitFor(() => {
+        expect(screen.queryByTestId('confirm-dialog')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+      });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
 
 describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
@@ -276,6 +329,30 @@ describe('PageBannerHeader Escape isolation inside an enclosing Dialog', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('banner-enclosing-dialog')).toBeNull();
     });
+  });
+
+  it('does not hijack Escape from a sibling portaled overlay while the cover picker is open', async () => {
+    const inlineBannerHost = createBannerHost();
+    render(W31bPrimitivesHarness, { props: { inlineBannerHost } });
+
+    const changeCover = await screen.findByTestId('banner-change-cover');
+    await fireEvent.click(changeCover);
+    expect(await screen.findByTestId('banner-cover-picker')).toBeVisible();
+
+    // Open a sibling portaled ActionMenu dropdown (non-modal, outside banner root).
+    const menuTrigger = screen.getByTestId('open-overlay-menu');
+    menuTrigger.focus();
+    await fireEvent.click(menuTrigger);
+    const menuItem = await screen.findByRole('menuitem', { name: 'Open alert from menu' });
+    menuItem.focus();
+
+    // Pressing Escape inside the sibling dropdown closes ONLY the dropdown and leaves the cover picker open.
+    await fireEvent.keyDown(menuItem, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('menuitem', { name: 'Open alert from menu' })).toBeNull();
+    });
+    expect(screen.getByTestId('banner-cover-picker')).toBeVisible();
+    expect(document.activeElement).not.toBe(changeCover);
   });
 });
 
@@ -552,5 +629,32 @@ describe('controls, page-chrome primitives, StepUpDialog, and Problems snackbar'
     vi.advanceTimersByTime(8_000);
     await tick();
     expect(region.querySelector('[data-problem="export"]')).toBeNull();
+  });
+
+  it('keeps roomy Switch/Checkbox hit targets at exact 44px (--spacing-touch) and excludes inline link buttons from 44px min-height', () => {
+    const appCss = readFileSync(
+      path.resolve(import.meta.dirname, '../../src/styles/app.css'),
+      'utf8',
+    );
+    expect(appCss).toMatch(/--spacing-touch:\s*2\.75rem;/);
+
+    const comfortableRule =
+      /\[data-density='comfortable'\]\s*:is\(\[data-slot='switch'\],\s*\[data-slot='checkbox'\]\)::after\s*\{([^}]+)\}/.exec(
+        appCss,
+      );
+    const coarseRule =
+      /@media\s*\(pointer:\s*coarse\)\s*\{\s*:root:not\(\[data-density\]\)\s*:is\(\[data-slot='switch'\],\s*\[data-slot='checkbox'\]\)::after\s*\{([^}]+)\}/.exec(
+        appCss,
+      );
+    expect(comfortableRule?.[1]?.trim()).toBe(
+      'inset: min(0px, (100% - var(--spacing-touch)) / 2);',
+    );
+    expect(coarseRule?.[1]?.trim()).toBe('inset: min(0px, (100% - var(--spacing-touch)) / 2);');
+
+    // Inline prose link buttons must not inflate line boxes to 44px; standard buttons keep roomy touch height.
+    render(W31bPrimitivesHarness);
+    expect(screen.getByTestId('inline-link-btn')).not.toHaveClass('roomy:min-h-touch');
+    expect(screen.getByTestId('header-primary')).toHaveClass('roomy:min-h-touch');
+    expect(screen.getByTestId('header-quiet')).toHaveClass('roomy:min-h-touch');
   });
 });

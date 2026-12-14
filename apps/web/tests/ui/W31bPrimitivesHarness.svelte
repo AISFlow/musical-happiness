@@ -38,6 +38,7 @@
     submitWorking?: boolean;
     headerLiveStatus?: string;
     bannerHost?: PageBannerHost;
+    inlineBannerHost?: PageBannerHost;
   }
 
   let {
@@ -50,6 +51,7 @@
     submitWorking = false,
     headerLiveStatus = '',
     bannerHost,
+    inlineBannerHost,
   }: Props = $props();
 
   let alertOpen = $state(false);
@@ -223,6 +225,7 @@
     <SubmitButton working={submitWorking} workingLabel="Saving changes" testId="guarded-submit">
       Save
     </SubmitButton>
+    <Button variant="link" data-testid="inline-link-btn">Learn more</Button>
   </form>
 
   <FoldHeading
@@ -265,6 +268,16 @@
   />
 
   <ProblemAlert testId="sample-problem-info" tone="info" detail="Background index is warming up." />
+
+  {#if inlineBannerHost}
+    <PageBannerHeader
+      host={inlineBannerHost}
+      workspaceId="01930000-0000-7000-8000-00000000a001"
+      targetKind="block"
+      targetId="01930000-0000-7000-8000-00000000a003"
+      editable={true}
+    />
+  {/if}
 </main>
 
 <AlertDialog.Root bind:open={alertOpen}>
