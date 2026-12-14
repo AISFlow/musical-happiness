@@ -21,7 +21,7 @@
 - 두 `llama-server` 컨테이너는 Docker secret(`embed_api_key` → `/run/secrets/embed_api_key`)을 `--api-key-file`로 읽어 `POST /v1/embeddings`의 Bearer 토큰을 직접 검증합니다. `EMBED_API_KEY`가 비어 있으면 `llama-server`가 인증을 비활성화하므로 `compose.yaml`의 최상위 검사(`x-required-env`)가 빈 값이나 미설정 시 즉시 시작을 거절합니다.
 - `--pooling cls --embd-normalize 2` 옵션은 `bge-m3` CLS 벡터를 L2 정규화해 반환합니다. `fvoci-server`는 받은 벡터가 1,024차원이고 모든 성분이 유한한 수인지 다시 검증합니다.
 - arm64 이미지는 시작 시 CPU 기능(A1 Neoverse N1의 NEON, dotprod, fp16)에 맞는 백엔드를 자동 선택합니다.
-- 이미지는 태그와 SHA-256 다이제스트로 고정합니다(`ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43f…444b`, `traefik:v3.6.25@sha256:3126…372d`). 버전을 올릴 때는 태그와 다이제스트를 함께 바꾸십시오.
+- 이미지는 태그와 SHA-256 다이제스트로 고정합니다(`ghcr.io/ggml-org/llama.cpp:server-b13258@sha256:9547…84b0`, `traefik:v3.8.2@sha256:2726…f267`). 버전을 올릴 때는 태그와 다이제스트를 함께 바꾸십시오.
 
 ## 디스크 비보존 설계
 

@@ -30,5 +30,10 @@ syn = { version = "3", default-features = false, features = ["full", "parsing", 
 flate2.workspace = true
 zip.workspace = true
 
+[dev-dependencies]
+# Compiles Traefik PathRegexp rules in config regression tests (already in the lockfile).
+# License: MIT OR Apache-2.0.
+regex = "1"
+
 [lints]
 workspace = true

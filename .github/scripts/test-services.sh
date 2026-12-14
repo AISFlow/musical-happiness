@@ -28,9 +28,9 @@ set -euo pipefail
 
 POSTGRES=fvoci-test-postgres
 POSTGRES_PORT=15434
-POSTGRES_IMAGE='pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa'
-POSTGRES_17_IMAGE='pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7'
-POSTGRES_19_IMAGE='pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08'
+POSTGRES_IMAGE='pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d'
+POSTGRES_17_IMAGE='pgvector/pgvector:1.0.0-pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061'
+POSTGRES_19_IMAGE='pgvector/pgvector:1.0.0-pg19-trixie@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837'
 # The stock image of 18 that every PostgreSQL here ran before pgvector's: what `stock-18`
 # shows the schema is refused on, for want of `vector`.
 POSTGRES_STOCK_18_IMAGE='postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328'
@@ -43,7 +43,7 @@ POSTGRES_COLLATION=2.41
 S3=fvoci-test-s3
 S3_PORT=18333
 S3_BUCKET=fvoci-test
-S3_IMAGE='chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9'
+S3_IMAGE='chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f'
 
 # Tries a command every half second until it succeeds, for 90 seconds by the clock.
 wait_for() {

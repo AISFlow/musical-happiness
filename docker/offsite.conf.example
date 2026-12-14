@@ -6,7 +6,7 @@
 #
 # A password of crypt is obscured, as rclone writes it: type the passphrase, then
 # Ctrl-D, after
-#   docker run --rm -i rclone/rclone:1.76.0 obscure -
+#   docker run --rm -i rclone/rclone:1.76.1 obscure -
 # (never as an argument: the shell's history keeps those).
 
 # source: the object store of fvoci's bucket (which bucket is the .env's

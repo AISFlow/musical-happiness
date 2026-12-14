@@ -43,6 +43,8 @@ mod swallowed;
 mod test;
 mod tiers;
 mod times;
+#[cfg(test)]
+mod traefik;
 mod trailers;
 mod web_sources;
 mod yap;

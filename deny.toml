@@ -29,13 +29,12 @@ ignore = [
     # does, or when an advisory names a vulnerability in smallstr (which gets its own
     # identifier and fails this check again).
     { id = "RUSTSEC-2026-0215", reason = "a notice that smallstr is unmaintained, not a vulnerability; yrs 0.28.2, the newest release, depends on it" },
-    # chrono and humantime are no longer maintained (notices of 2026-11, no vulnerability
-    # named, every release affected). object_store (S3 files) brings both. Remove an
-    # entry when the crate is gone from the tree (an object_store release without it),
-    # or when an advisory names a vulnerability in it (which gets its own identifier and
-    # fails this check again).
-    { id = "RUSTSEC-2026-0543", reason = "a notice that chrono is unmaintained, not a vulnerability; object_store 0.14.2, the newest release, depends on it" },
-    { id = "RUSTSEC-2026-0542", reason = "a notice that humantime is unmaintained, not a vulnerability; object_store 0.14.2, the newest release, depends on it" },
+    # chrono is no longer maintained (a notice of 2026-11, no vulnerability named, every
+    # release affected). object_store 0.14.3 (S3 files) and pdf_oxide 0.3.78 (PDF text)
+    # depend on it. Remove this entry when chrono is gone from the tree, or when an
+    # advisory names a vulnerability in it (which gets its own identifier and fails this
+    # check again).
+    { id = "RUSTSEC-2026-0543", reason = "a notice that chrono is unmaintained, not a vulnerability; object_store 0.14.3 and pdf_oxide 0.3.78, the newest releases, depend on it" },
     # ttf-parser, which reads the TrueType fonts embedded in PDFs for pdf_oxide (the
     # text of PDFs, crates/pdf-text), is no longer maintained (a notice of 2026, no
     # vulnerability named). It runs only in the child process that crate starts, held

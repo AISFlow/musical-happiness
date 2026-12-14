@@ -39,7 +39,7 @@ x-required-env:
   - "${EMBED_API_KEY:?set EMBED_API_KEY in .env}"
 
 x-llama: &llama
-  image: ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b
+  image: ghcr.io/ggml-org/llama.cpp:server-b13258@sha256:9547102e04ebb17443c8251ee0dd7fddfe4ecfe5a770d8a8dfba6ad12abc84b0
   restart: unless-stopped
   # Not read_only: Docker Compose copies environment secrets into /run/secrets in the
   # container rootfs (same constraint as prometheus in docker/compose.yaml).
@@ -130,7 +130,7 @@ services:
 
   proxy:
     profiles: [proxy]
-    image: traefik:v3.6.25@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
+    image: traefik:v3.8.2@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
     restart: unless-stopped
     read_only: true
     tmpfs:

@@ -21,7 +21,7 @@
 /// image derived from the stock pin with PGDG's `postgresql-NN-pgvector`. The Debian
 /// stays trixie whatever the bump: another glibc orders text otherwise, and the volumes
 /// were made with trixie's (`test-services.sh` refuses any other).
-pub(crate) const POSTGRES_IMAGE: &str = "pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa";
+pub(crate) const POSTGRES_IMAGE: &str = "pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d";
 
 /// The S3-compatible object store.
-pub(super) const OBJECT_STORE_IMAGE: &str = "chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9";
+pub(super) const OBJECT_STORE_IMAGE: &str = "chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f";
