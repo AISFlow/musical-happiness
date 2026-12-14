@@ -15,8 +15,9 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
@@ -67,28 +68,62 @@ const APPROVED_TXT_FILES: [&str; 10] = [
 /// Directory prefix under which direct font charset `.txt` files are approved.
 const APPROVED_CHARSET_TXT_PREFIX: &str = "apps/web/tools/fonts/charsets/";
 
-/// The manifest of a copy of another repository, and the directory beside it that holds
-/// the copy.
+/// The manifest of a copy of another repository (`vendor/<pkg>/upstream.json`), and the
+/// directory beside it that holds the copy.
+const VENDOR_PREFIX: &str = "vendor/";
 const UPSTREAM_MANIFEST: &str = "upstream.json";
 const UPSTREAM: &str = "upstream/";
 
 /// The files that make a directory a package.
 const PACKAGE_MANIFESTS: [&str; 2] = ["package.json", "Cargo.toml"];
 
-/// Lists all tracked files and the subset copied from upstream repositories via
-/// `upstream.json` manifests.
-fn tracked_and_copies(root: &Path) -> Result<(Vec<String>, BTreeSet<String>)> {
-    let files = names::tracked_files(root)?;
+/// Whether `path` is a top-level vendored manifest (`vendor/<pkg>/upstream.json`).
+fn is_vendor_upstream_manifest(path: &str) -> bool {
+    let Some(pkg) = path
+        .strip_prefix(VENDOR_PREFIX)
+        .and_then(|rest| rest.strip_suffix(UPSTREAM_MANIFEST))
+        .and_then(|rest| rest.strip_suffix('/'))
+    else {
+        return false;
+    };
+    !pkg.is_empty() && !pkg.contains('/') && !matches!(pkg, "." | "..")
+}
+
+/// Lists the vendored files declared by `vendor/<pkg>/upstream.json` manifests in `files`.
+fn copies_of_manifests(root: &Path, files: &[String]) -> Result<BTreeSet<String>> {
     let mut copies = BTreeSet::new();
     for manifest in files
         .iter()
-        .filter(|file| Path::new(file).file_name() == Some(UPSTREAM_MANIFEST.as_ref()))
+        .filter(|file| is_vendor_upstream_manifest(file))
     {
         let text = std::fs::read_to_string(root.join(manifest))
             .with_context(|| format!("reading {manifest}"))?;
         copies.extend(copied(manifest, &text).with_context(|| format!("reading {manifest}"))?);
     }
-    Ok((files, copies))
+    Ok(copies)
+}
+
+/// Lists files tracked in the git index (`--cached`), excluding untracked working-tree drafts.
+fn index_files(root: &Path) -> Result<Vec<String>> {
+    let output = Command::new("git")
+        .args(["-c", "core.quotePath=false", "ls-files", "-z", "--cached"])
+        .current_dir(root)
+        .output()
+        .context("running git ls-files --cached")?;
+    if !output.status.success() {
+        bail!(
+            "git ls-files --cached failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let listed = String::from_utf8(output.stdout).context("git lists the files as text")?;
+    let mut files: Vec<String> = listed
+        .split('\0')
+        .filter(|file| !file.is_empty())
+        .map(str::to_owned)
+        .collect();
+    files.sort();
+    Ok(files)
 }
 
 /// The guard's places in the repository.
@@ -98,7 +133,8 @@ fn tracked_and_copies(root: &Path) -> Result<(Vec<String>, BTreeSet<String>)> {
 /// Fails if git cannot list the files or one cannot be read.
 pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
     let root = workspace.root();
-    let (files, copies) = tracked_and_copies(root)?;
+    let files = names::tracked_files(root)?;
+    let copies = copies_of_manifests(root, &files)?;
     let top: BTreeSet<String> = files
         .iter()
         .filter_map(|file| file.split('/').next())
@@ -113,15 +149,24 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
     Ok((format!("{} files", files.len()), places))
 }
 
-/// Checks every tracked non-vendored `.md` and `.txt` file against the allowlist.
+/// Checks every indexed non-vendored `.md` and `.txt` file against the allowlist.
 ///
 /// # Errors
 ///
-/// Fails if git cannot list the files or an `upstream.json` manifest cannot be read.
+/// Fails if git cannot list the index or a vendored `upstream.json` manifest cannot be read.
 pub(crate) fn allowlist_places(workspace: &Workspace) -> Result<Found> {
-    let (files, copies) = tracked_and_copies(workspace.root())?;
-    let places = find_unapproved(&files, &copies);
-    Ok((format!("{} files", files.len()), places))
+    let (count, places) = allowlist_in_root(workspace.root())?;
+    Ok((format!("{count} files"), places))
+}
+
+fn allowlist_in_root(root: &Path) -> Result<(usize, Vec<Place>)> {
+    let files = index_files(root)?;
+    let places = allowlist_for_files(root, &files)?;
+    Ok((files.len(), places))
+}
+
+fn allowlist_for_files(root: &Path, files: &[String]) -> Result<Vec<Place>> {
+    Ok(find_unapproved(files, &copies_of_manifests(root, files)?))
 }
 
 /// Returns a [`Place`] for each tracked non-vendored `.md`/`.txt` file outside the
@@ -154,19 +199,37 @@ pub(crate) fn is_approved_doc_or_txt(path: &str) -> bool {
     true
 }
 
-/// The files, from the root, that the `upstream.json` at `manifest` with the text
-/// `text` lists: its keys, under the `upstream/` beside it.
+/// The files, from the root, that the `vendor/<pkg>/upstream.json` at `manifest` with the
+/// text `text` lists: its keys, under the `upstream/` beside it.
 ///
 /// # Errors
 ///
-/// Fails if the text is not a JSON object of hashes.
+/// Fails if `manifest` is outside `vendor/<pkg>/upstream.json`, if the text is not a JSON
+/// object of non-empty hashes, or if any entry names a non-canonical relative path.
 pub(crate) fn copied(manifest: &str, text: &str) -> Result<Vec<String>> {
+    if !is_vendor_upstream_manifest(manifest) {
+        bail!("{manifest} is not a vendor/<pkg>/upstream.json manifest");
+    }
     let directory = &manifest[..manifest.len() - UPSTREAM_MANIFEST.len()];
     let hashes: std::collections::BTreeMap<String, String> = serde_json::from_str(text)?;
-    Ok(hashes
-        .into_keys()
-        .map(|file| format!("{directory}{UPSTREAM}{file}"))
-        .collect())
+    let mut out = Vec::with_capacity(hashes.len());
+    for (file, hash) in hashes {
+        let bad_path = file.is_empty()
+            || file.starts_with('/')
+            || file.ends_with('/')
+            || file.contains('\\')
+            || file
+                .split('/')
+                .any(|s| s.is_empty() || matches!(s, "." | ".."));
+        if bad_path {
+            bail!("invalid upstream path {file:?} in {manifest}");
+        }
+        if hash.trim().is_empty() {
+            bail!("empty upstream hash for {file:?} in {manifest}");
+        }
+        out.push(format!("{directory}{UPSTREAM}{file}"));
+    }
+    Ok(out)
 }
 
 /// The pointers of the file `file` (from the root) with the text `text` that name no file.
@@ -363,28 +426,75 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_excludes_vendored_upstream_md_and_txt_files() {
-        let files = vec![
-            "README.md".to_owned(),
-            "vendor/rhwp-studio/upstream/README.md".to_owned(),
-            "vendor/rhwp-studio/upstream/LICENSE.txt".to_owned(),
-            "docs/unapproved.md".to_owned(),
-            "stray.txt".to_owned(),
-        ];
-        let copies = BTreeSet::from([
-            "vendor/rhwp-studio/upstream/README.md".to_owned(),
-            "vendor/rhwp-studio/upstream/LICENSE.txt".to_owned(),
-        ]);
-        let found: Vec<String> = find_unapproved(&files, &copies)
+    fn allowlist_manifest_discovery_exempts_only_valid_vendor_manifests() {
+        const MSG: &str = "unapproved tracked .md/.txt file";
+        let root = scratch("doc-links-allowlist-manifests");
+        write(
+            &root,
+            "vendor/pkg/upstream.json",
+            r#"{"README.md": "1c3a", "LICENSE.txt": "d35f"}"#,
+        );
+        write(&root, "docs/upstream.json", r#"{"secret.md": "1c3a"}"#);
+        write(
+            &root,
+            "vendor/a/b/upstream.json",
+            r#"{"nested.md": "1c3a"}"#,
+        );
+        let files: Vec<String> = [
+            "README.md",
+            "vendor/pkg/upstream.json",
+            "vendor/pkg/upstream/README.md",
+            "vendor/pkg/upstream/LICENSE.txt",
+            "docs/upstream.json",
+            "docs/upstream/secret.md",
+            "vendor/a/b/upstream.json",
+            "vendor/a/b/upstream/nested.md",
+            "stray.txt",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let found: Vec<String> = allowlist_for_files(&root, &files)
+            .expect("valid vendor manifest")
             .iter()
             .map(ToString::to_string)
             .collect();
         assert_places(
             &found,
             &[
-                ("docs/unapproved.md:1", "unapproved tracked .md/.txt file"),
-                ("stray.txt:1", "unapproved tracked .md/.txt file"),
+                ("docs/upstream/secret.md:1", MSG),
+                ("vendor/a/b/upstream/nested.md:1", MSG),
+                ("stray.txt:1", MSG),
             ],
+        );
+        assert!(copied("docs/upstream.json", r#"{"a.md": "1c3a"}"#).is_err());
+        assert!(copied("vendor/x/upstream.json", r#"{"a.md": ""}"#).is_err());
+        assert!(copied("vendor/x/upstream.json", r#"{"../a.md": "1c3a"}"#).is_err());
+    }
+
+    #[test]
+    fn allowlist_ignores_untracked_drafts_until_staged() {
+        let root = scratch("doc-links-git-index");
+        write(&root, "README.md", "# Repo\n");
+        write(&root, "draft.md", "# Local draft\n");
+        let run_git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .expect("git");
+            assert!(ok.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-q"]);
+        run_git(&["add", "README.md"]);
+        let (count, before) = allowlist_in_root(&root).expect("index checked");
+        assert_eq!((count, before.len()), (1, 0), "untracked draft: {before:?}");
+        run_git(&["add", "draft.md"]);
+        let (count, after) = allowlist_in_root(&root).expect("index checked after stage");
+        assert_eq!(count, 2);
+        let found: Vec<String> = after.iter().map(ToString::to_string).collect();
+        assert_places(
+            &found,
+            &[("draft.md:1", "unapproved tracked .md/.txt file")],
         );
     }
 }

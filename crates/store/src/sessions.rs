@@ -145,7 +145,7 @@ impl Store {
                 Time(idle_since).checked()?,
             );
             let session = scope.checked_first(read).await?;
-            session.map(Session::from).ok_or(StoreError::NoRows)
+            session.ok_or(StoreError::NoRows)?.try_into()
         })
         .await
     }
@@ -305,24 +305,44 @@ struct SessionRow {
     processing_suspended_at: Option<PgTime>,
 }
 
-impl From<SessionRow> for Session {
+impl TryFrom<SessionRow> for Session {
+    type Error = StoreError;
+
     /// The session of `row`, whose origin columns are all present or all `NULL`
     /// (`sessions_login_origin_check`).
-    fn from(row: SessionRow) -> Self {
-        Session {
+    fn try_from(row: SessionRow) -> Result<Self, Self::Error> {
+        let login = match (
+            row.login_provider_id,
+            row.login_org_id,
+            row.login_issuer,
+            row.login_subject,
+            row.login_revision,
+        ) {
+            (None, None, None, None, None) => None,
+            (Some(pid), Some(oid), Some(issuer), Some(subject), Some(revision)) => {
+                Some(LoginOrigin {
+                    provider_id: pid.to_string(),
+                    org_id: oid.to_string(),
+                    issuer,
+                    subject,
+                    revision,
+                })
+            }
+            _ => {
+                return Err(StoreError::Corrupt {
+                    column: "login_provider_id",
+                    reason: "incomplete OIDC login origin columns on sessions row".to_owned(),
+                });
+            }
+        };
+        Ok(Session {
             id: row.id.to_string(),
             user_id: row.user_id.to_string(),
             created_at: row.created_at.0,
             last_used_at: row.last_used_at.0,
             expires_at: row.expires_at.0,
             user_agent: row.user_agent,
-            login: row.login_provider_id.map(|provider_id| LoginOrigin {
-                provider_id: provider_id.to_string(),
-                org_id: row.login_org_id.map_or_default(|org_id| org_id.to_string()),
-                issuer: row.login_issuer.unwrap_or_default(),
-                subject: row.login_subject.unwrap_or_default(),
-                revision: row.login_revision.unwrap_or_default(),
-            }),
+            login,
             password_confirmed_at: row.password_confirmed_at.map(|PgTime(millis)| millis),
             // The schema holds the two together and the method to its two words.
             step_up: row
@@ -336,7 +356,7 @@ impl From<SessionRow> for Session {
                 }),
             step_up_passkey_id: row.step_up_passkey_id.map(|id| id.to_string()),
             processing_suspended_at: row.processing_suspended_at.map(|PgTime(millis)| millis),
-        }
+        })
     }
 }
 
@@ -535,7 +555,11 @@ pub(crate) async fn session_by_digest(
          FROM sessions WHERE token_hash = $1",
         token_digest,
     );
-    Ok(scope.checked_first(read).await?.map(Session::from))
+    scope
+        .checked_first(read)
+        .await?
+        .map(Session::try_from)
+        .transpose()
 }
 
 /// Stores a session under the digest of its token, as one that has confirmed nothing:
@@ -550,6 +574,7 @@ pub(crate) async fn insert_session(
         STORED_COLUMNS,
         ") VALUES (",
     ]);
+    let login = session.login.as_ref();
     sql.bind(token_digest)
         .push_bind(", ", Id(&session.id))
         .push_bind(", ", Id(&session.user_id))
@@ -557,28 +582,11 @@ pub(crate) async fn insert_session(
         .push_bind(", ", Time(session.created_at))
         .push_bind(", ", Time(session.expires_at))
         .push_bind(", ", &session.user_agent)
-        .push_bind(", ", OptId(session.login_provider_id().unwrap_or_default()))
-        .push_bind(
-            ", ",
-            OptId(
-                session
-                    .login
-                    .as_ref()
-                    .map_or("", |login| login.org_id.as_str()),
-            ),
-        )
-        .push_bind(
-            ", ",
-            Param::OptText(session.login.as_ref().map(|login| login.issuer.clone())),
-        )
-        .push_bind(
-            ", ",
-            Param::OptText(session.login.as_ref().map(|login| login.subject.clone())),
-        )
-        .push_bind(
-            ", ",
-            Param::OptInt(session.login.as_ref().map(|login| login.revision)),
-        )
+        .push_bind(", ", OptId(login.map_or("", |l| l.provider_id.as_str())))
+        .push_bind(", ", OptId(login.map_or("", |l| l.org_id.as_str())))
+        .push_bind(", ", Param::OptText(login.map(|l| l.issuer.clone())))
+        .push_bind(", ", Param::OptText(login.map(|l| l.subject.clone())))
+        .push_bind(", ", Param::OptInt(login.map(|l| l.revision)))
         .push(")")
         .of_account(&session.user_id);
     scope.execute(sql).await?;

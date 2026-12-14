@@ -552,6 +552,11 @@ async fn a_place_is_taken_and_compared_in_one_spelling() {
         .expect_err("a record of another spelling");
     assert!(is_invalid_path(&error), "{error:?}");
     let error = test
+        .save_file_record(&file_at(&board_id, ""))
+        .await
+        .expect_err("a record with an empty path");
+    assert!(is_invalid_path(&error), "{error:?}");
+    let error = test
         .mark_writing(&alias, i64::MAX)
         .await
         .expect_err("a mark of another spelling");
@@ -588,12 +593,67 @@ async fn a_place_is_taken_and_compared_in_one_spelling() {
     test.teardown().await;
 }
 
-/// PostgreSQL enforces non-empty canonical relative storage paths on both `files` and
-/// `file_versions` (`files_path_check`, `file_versions_path_check`).
+fn assert_path_constraint(err: &StoreError, name: &str, bad: &str) {
+    assert!(
+        matches!(
+            err,
+            StoreError::Database(sqlx::Error::Database(db)) if db.constraint() == Some(name)
+        ),
+        "{name} {bad:?}: {err:?}"
+    );
+}
+
+async fn assert_signed_uploads_rejects_bad_path(
+    test: &Store,
+    org_id: &str,
+    user_id: &str,
+    board_id: &str,
+    workspace_id: &str,
+    bad: &str,
+) {
+    let escaped = bad.replace('\'', "''");
+    let err = test
+        .execute_unchecked(&format!(
+            "INSERT INTO signed_uploads (org_id, id, user_id, container_id, workspace_id, \
+             container_kind, name, size, content_type, blob_id, path, created_at, expires_at, \
+             signed_until, sweep_after) VALUES ('{org_id}', '{}', '{user_id}', '{board_id}', \
+             '{workspace_id}', 'board', 'a.bin', 1, 'application/octet-stream', '{}', \
+             '{escaped}', now(), now(), now(), now())",
+            new_id(),
+            new_id()
+        ))
+        .await
+        .expect_err(&format!("open signed_uploads must reject {bad:?}"));
+    assert_path_constraint(&err, "signed_uploads_path_check", bad);
+    if !bad.is_empty() {
+        let err = test
+            .execute_unchecked(&format!(
+                "INSERT INTO signed_uploads (org_id, id, user_id, container_id, workspace_id, \
+                 container_kind, name, size, content_type, blob_id, path, created_at, \
+                 expires_at, signed_until, sweep_after, closed_at) VALUES ('{org_id}', '{}', \
+                 '{user_id}', '{board_id}', '{workspace_id}', 'board', 'a.bin', 1, \
+                 'application/octet-stream', '{}', '{escaped}', now(), now(), now(), now(), now())",
+                new_id(),
+                new_id()
+            ))
+            .await
+            .expect_err(&format!("closed signed_uploads must reject {bad:?}"));
+        assert_path_constraint(&err, "signed_uploads_path_check", bad);
+    }
+}
+
+/// PostgreSQL enforces canonical relative storage paths on `files`, `file_versions`,
+/// `loose_objects`, and `signed_uploads` (`files_path_check`, `file_versions_path_check`,
+/// `loose_objects_path_check`, `signed_uploads_path_check`), including 1-character segments.
 #[tokio::test]
 async fn postgres_rejects_non_canonical_file_paths() {
     let test = common::setup().await;
-    let (board_id, _) = board(&test).await;
+    let (board_id, user_id) = board(&test).await;
+    let workspace_id = test
+        .get_container(&board_id)
+        .await
+        .expect("board")
+        .workspace_id;
     let place = format!("boards/20261112/{board_id}/x.png");
     let file = file_at(&board_id, &place);
     test.save_file_record(&file)
@@ -622,14 +682,7 @@ async fn postgres_rejects_non_canonical_file_paths() {
             ))
             .await
             .expect_err(&format!("files must reject {bad:?}"));
-        assert!(
-            matches!(
-                err,
-                StoreError::Database(sqlx::Error::Database(ref db))
-                    if db.constraint() == Some("files_path_check")
-            ),
-            "files {bad:?}: {err:?}"
-        );
+        assert_path_constraint(&err, "files_path_check", bad);
         let err = test
             .execute_unchecked(&format!(
                 "INSERT INTO file_versions (file_id, version, path, size, created_at, org_id) \
@@ -638,24 +691,76 @@ async fn postgres_rejects_non_canonical_file_paths() {
             ))
             .await
             .expect_err(&format!("file_versions must reject {bad:?}"));
-        assert!(
-            matches!(
-                err,
-                StoreError::Database(sqlx::Error::Database(ref db))
-                    if db.constraint() == Some("file_versions_path_check")
-            ),
-            "file_versions {bad:?}: {err:?}"
-        );
+        assert_path_constraint(&err, "file_versions_path_check", bad);
+        let err = test
+            .execute_unchecked(&format!(
+                "INSERT INTO loose_objects (path, state, created_at, retry_at, org_id) \
+                 VALUES ('{escaped}', 'writing', now(), now(), '{org_id}')"
+            ))
+            .await
+            .expect_err(&format!("loose_objects must reject {bad:?}"));
+        assert_path_constraint(&err, "loose_objects_path_check", bad);
+        assert_signed_uploads_rejects_bad_path(
+            &test,
+            &org_id,
+            &user_id,
+            &board_id,
+            &workspace_id,
+            bad,
+        )
+        .await;
     }
 
-    // Valid FileKey and BlobKey paths are accepted in `file_versions`.
+    assert_canonical_paths_accepted(&test, &org_id, &user_id, &board_id, &workspace_id, &file.id)
+        .await;
+    test.teardown().await;
+}
+
+async fn assert_canonical_paths_accepted(
+    test: &Store,
+    org_id: &str,
+    user_id: &str,
+    board_id: &str,
+    workspace_id: &str,
+    file_id: &str,
+) {
+    let one_char = "files/a/item";
+    test.save_file_record(&file_at(board_id, one_char))
+        .await
+        .expect("1-char segment accepted in files");
+    test.execute_unchecked(&format!(
+        "INSERT INTO file_versions (file_id, version, path, size, created_at, org_id) \
+         VALUES ('{file_id}', 1, '{one_char}', 4, now(), '{org_id}')"
+    ))
+    .await
+    .expect("1-char segment accepted in file_versions");
     let valid_blob = format!("blobs/{}", new_id());
     test.execute_unchecked(&format!(
         "INSERT INTO file_versions (file_id, version, path, size, created_at, org_id) \
-         VALUES ('{}', 1, '{valid_blob}', 4, now(), '{org_id}')",
-        file.id
+         VALUES ('{file_id}', 2, '{valid_blob}', 4, now(), '{org_id}')"
     ))
     .await
-    .expect("canonical path accepted in file_versions");
-    test.teardown().await;
+    .expect("BlobKey accepted in file_versions");
+    test.execute_unchecked(&format!(
+        "INSERT INTO loose_objects (path, state, created_at, retry_at, org_id) \
+         VALUES ('{one_char}', 'writing', now(), now(), '{org_id}')"
+    ))
+    .await
+    .expect("1-char segment accepted in loose_objects");
+    for (path, closed_sql, label) in [
+        (one_char, "NULL", "1-char segment in open signed_uploads"),
+        ("", "now()", "empty path in closed signed_uploads"),
+    ] {
+        test.execute_unchecked(&format!(
+            "INSERT INTO signed_uploads (org_id, id, user_id, container_id, workspace_id, \
+             container_kind, name, size, content_type, blob_id, path, created_at, expires_at, \
+             signed_until, sweep_after, closed_at) VALUES ('{org_id}', '{}', '{user_id}', \
+             '{board_id}', '{workspace_id}', 'board', 'a.bin', 1, 'application/octet-stream', \
+             '{}', '{path}', now(), now(), now(), now(), {closed_sql})",
+            new_id(),
+            new_id()
+        ))
+        .await
+        .expect(label);
+    }
 }

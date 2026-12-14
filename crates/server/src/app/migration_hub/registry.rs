@@ -177,12 +177,11 @@ impl FromStr for MigrationFormat {
     type Err = ParseMigrationFormatError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let trimmed = value.trim();
         MIGRATION_REGISTRY
             .iter()
             .map(|row| row.format)
-            .find(|format| format.as_str() == trimmed)
-            .ok_or_else(|| ParseMigrationFormatError(trimmed.to_owned()))
+            .find(|format| format.as_str() == value)
+            .ok_or_else(|| ParseMigrationFormatError(value.to_owned()))
     }
 }
 
@@ -333,6 +332,10 @@ mod tests {
             "moodle",
             "mstodo",
             "applenotes",
+            " notion ",
+            "notion\n",
+            " notion",
+            "notion ",
         ] {
             assert!(
                 rejected.parse::<MigrationFormat>().is_err(),

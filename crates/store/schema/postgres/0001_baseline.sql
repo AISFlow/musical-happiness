@@ -1600,6 +1600,16 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION diaries_are_of_a_space() FROM PUBLIC;
 
+CREATE FUNCTION containers_keep_their_workspace_and_builtin() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'a container does not change its workspace or unset is_builtin'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION containers_keep_their_workspace_and_builtin() FROM PUBLIC;
+
 CREATE TABLE containers (
     id uuid NOT NULL,
     workspace_id uuid NOT NULL,
@@ -1648,6 +1658,14 @@ CREATE UNIQUE INDEX containers_workspace_card_id_prefix_idx
 CREATE TRIGGER diaries_of_a_space
     BEFORE INSERT OR UPDATE OF org_id, workspace_id, kind ON containers
     FOR EACH ROW EXECUTE FUNCTION diaries_are_of_a_space();
+CREATE TRIGGER containers_keep_their_workspace_and_builtin
+    BEFORE UPDATE OF workspace_id, is_builtin ON containers
+    FOR EACH ROW
+    WHEN (
+        new.workspace_id IS DISTINCT FROM old.workspace_id
+        OR (old.is_builtin AND NOT new.is_builtin)
+    )
+    EXECUTE FUNCTION containers_keep_their_workspace_and_builtin();
 ALTER TABLE containers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE containers FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_templates ON containers FOR SELECT USING (
@@ -2047,6 +2065,16 @@ CREATE POLICY org_wall ON webhook_deliveries USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+CREATE FUNCTION categories_keep_their_workspace() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'a category does not change its workspace'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION categories_keep_their_workspace() FROM PUBLIC;
+
 CREATE TABLE categories (
     id uuid NOT NULL,
     name text NOT NULL,
@@ -2067,6 +2095,11 @@ CREATE TABLE categories (
 );
 CREATE INDEX categories_user_id_workspace_id_idx ON categories (user_id, workspace_id);
 CREATE INDEX categories_workspace_idx ON categories (workspace_id, org_id);
+CREATE TRIGGER categories_keep_their_workspace
+    BEFORE UPDATE OF workspace_id ON categories
+    FOR EACH ROW
+    WHEN (new.workspace_id IS DISTINCT FROM old.workspace_id)
+    EXECUTE FUNCTION categories_keep_their_workspace();
 ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE categories FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON categories USING (
@@ -3427,7 +3460,14 @@ CREATE TABLE loose_objects (
     last_error text NOT NULL DEFAULT '',
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT loose_objects_pkey PRIMARY KEY (org_id, path),
-    CONSTRAINT loose_objects_state_check CHECK (state IN ('writing', 'doomed'))
+    CONSTRAINT loose_objects_state_check CHECK (state IN ('writing', 'doomed')),
+    CONSTRAINT loose_objects_path_check CHECK (
+        path <> ''
+        AND path NOT LIKE '/%'
+        AND path NOT LIKE '%/'
+        AND path NOT LIKE '%//%'
+        AND path !~ '(^|/)[.][.]?(/|$)'
+        AND strpos(path, chr(92)) = 0)
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX loose_objects_path_idx ON loose_objects (path);
 CREATE INDEX loose_objects_state_retry_at_idx ON loose_objects (state, retry_at);
@@ -3464,7 +3504,7 @@ CREATE TABLE files (
         AND path NOT LIKE '/%'
         AND path NOT LIKE '%/'
         AND path NOT LIKE '%//%'
-        AND path !~ '(^|/)\.\.?(/|$)'
+        AND path !~ '(^|/)[.][.]?(/|$)'
         AND strpos(path, chr(92)) = 0),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
     CONSTRAINT files_org_id_id_key UNIQUE (org_id, id),
@@ -3511,7 +3551,7 @@ CREATE TABLE file_versions (
         AND path NOT LIKE '/%'
         AND path NOT LIKE '%/'
         AND path NOT LIKE '%//%'
-        AND path !~ '(^|/)\.\.?(/|$)'
+        AND path !~ '(^|/)[.][.]?(/|$)'
         AND strpos(path, chr(92)) = 0),
     CONSTRAINT file_versions_blob_org_fkey
         FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id)
@@ -3704,7 +3744,15 @@ CREATE TABLE signed_uploads (
     CONSTRAINT signed_uploads_signed_until_check CHECK (signed_until <= expires_at + interval '5 minutes'),
     CONSTRAINT signed_uploads_lease_check CHECK ((commit_lease IS NULL) = (committing_since IS NULL)),
     CONSTRAINT signed_uploads_completed_check CHECK (completed_file_id = '' OR closed_at IS NOT NULL),
-    CONSTRAINT signed_uploads_path_check CHECK (path <> '' OR closed_at IS NOT NULL),
+    CONSTRAINT signed_uploads_path_check CHECK (
+        (closed_at IS NOT NULL AND path = '')
+        OR (
+            path <> ''
+            AND path NOT LIKE '/%'
+            AND path NOT LIKE '%/'
+            AND path NOT LIKE '%//%'
+            AND path !~ '(^|/)[.][.]?(/|$)'
+            AND strpos(path, chr(92)) = 0)),
     CONSTRAINT signed_uploads_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT signed_uploads_user_id_fkey

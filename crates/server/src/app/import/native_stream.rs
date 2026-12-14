@@ -121,6 +121,16 @@ where
     i64::deserialize(deserializer).map(Some)
 }
 
+/// Maximum Unicode scalar values echoed for an unknown view key in 400 error details.
+const MAX_UNKNOWN_KEY_PREVIEW_CHARS: usize = 64;
+
+fn preview_unknown_key(key: &str) -> std::borrow::Cow<'_, str> {
+    match key.char_indices().nth(MAX_UNKNOWN_KEY_PREVIEW_CHARS) {
+        Some((byte_idx, _)) => std::borrow::Cow::Owned(format!("{}...", &key[..byte_idx])),
+        None => std::borrow::Cow::Borrowed(key),
+    }
+}
+
 pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result<Block, AppError> {
     let wire: ArchiveBlockWire = serde_json::from_str(raw_data).map_err(|error| {
         AppError::bad_request(format_args!(
@@ -133,8 +143,9 @@ pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result
             .keys()
             .find(|key| !SHARED_VIEW_MEMBERS.contains(&key.as_str()))
     {
+        let preview = preview_unknown_key(unknown);
         return Err(AppError::bad_request(format_args!(
-            "view block in archive line {line_number} uses unknown field {unknown:?}"
+            "view block in archive line {line_number} uses unknown field {preview:?}"
         )));
     }
     // Every member by name, and every field of the block: neither has one the other lacks.

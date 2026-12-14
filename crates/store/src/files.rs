@@ -232,11 +232,10 @@ impl Store {
     }
 }
 
-/// Refuses a place of the file storage that a new record, mark or session would name
-/// otherwise than the one way ([`fvoci_model::is_storage_path`]); the empty place of an
-/// import upload session that names no object passes.
+/// Refuses a place of the file storage that a new record, version or signed upload would
+/// name otherwise than the one way ([`fvoci_model::is_storage_path`]).
 pub(crate) fn check_new_path(path: &str) -> Result<(), StoreError> {
-    if path.is_empty() || fvoci_model::is_storage_path(path) {
+    if fvoci_model::is_storage_path(path) {
         Ok(())
     } else {
         Err(StoreError::InvalidPath(path.to_owned()))

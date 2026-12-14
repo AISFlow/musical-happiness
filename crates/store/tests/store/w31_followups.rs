@@ -13,7 +13,7 @@ use fvoci_model::{
     ContainerRole, ContainerVisibility, MinimumRole, new_id,
 };
 use fvoci_store::personal_export::{OwnBlocks, TrashedTripSnapshot, WatermarkScope};
-use fvoci_store::{Store, StoreError};
+use fvoci_store::{SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, Store, StoreError};
 use serde_json::json;
 
 use crate::common;
@@ -441,7 +441,108 @@ async fn postgres_rejects_cross_workspace_category_containers_inserts_and_update
         "expected foreign_key_violation on container_id update: {bad_update_container:?}"
     );
 
+    // Parent-row immutability: moving a category or container to another workspace cannot
+    // break an existing filing.
+    let moved_cat = store
+        .execute_unchecked(&format!(
+            "UPDATE categories SET workspace_id = '{ws_b}' WHERE id = '{cat_a}'"
+        ))
+        .await
+        .expect_err("updating categories.workspace_id must fail");
+    assert!(is_restrict_violation(&moved_cat), "cat: {moved_cat:?}");
+    let moved_container = store
+        .execute_unchecked(&format!(
+            "UPDATE containers SET workspace_id = '{ws_b}' WHERE id = '{}'",
+            board_a.id
+        ))
+        .await
+        .expect_err("updating containers.workspace_id must fail");
+    assert!(
+        is_restrict_violation(&moved_container),
+        "container: {moved_container:?}"
+    );
+    assert_builtin_template_filing_rules(store, &user_id, &ws_a, &org_id).await;
     test.teardown().await;
+}
+
+fn is_restrict_violation(err: &StoreError) -> bool {
+    matches!(
+        err,
+        StoreError::Database(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23001")
+    )
+}
+
+async fn assert_builtin_template_filing_rules(
+    store: &Store,
+    user_id: &str,
+    ws_id: &str,
+    org_id: &str,
+) {
+    let system_org = store.for_org(SYSTEM_ORG_ID).expect("system org");
+    let mut builtin_tpl = Container {
+        id: new_id(),
+        workspace_id: SYSTEM_WORKSPACE_ID.to_owned(),
+        visibility: ContainerVisibility::Open,
+        is_template: true,
+        ..Container::default()
+    };
+    system_org
+        .insert_container(&mut builtin_tpl, "")
+        .await
+        .expect("built-in template stored");
+    let mut non_builtin_sys = Container {
+        id: new_id(),
+        workspace_id: SYSTEM_WORKSPACE_ID.to_owned(),
+        visibility: ContainerVisibility::Open,
+        is_template: false,
+        ..Container::default()
+    };
+    system_org
+        .insert_container(&mut non_builtin_sys, user_id)
+        .await
+        .expect("non-built-in system board stored");
+    let default_cat = setup_default_category(store, ws_id, user_id).await;
+    let tpl_cat = setup_member_with_category(store, ws_id, user_id, "Tpl Cat").await;
+    store
+        .add_update_category_container(user_id, &tpl_cat, std::slice::from_ref(&builtin_tpl.id))
+        .await
+        .expect("built-in template filed");
+    let moved = store
+        .delete_category_moving_to_default(&tpl_cat, &default_cat, user_id, ws_id)
+        .await
+        .expect("built-in template moves to default on category delete");
+    assert_eq!(moved.moved, vec![builtin_tpl.id.clone()], "moved builtin");
+    assert!(
+        filed_container_ids(store, user_id, ws_id)
+            .await
+            .contains(&builtin_tpl.id),
+        "built-in template filed in default category"
+    );
+    let unset_builtin = system_org
+        .execute_unchecked(&format!(
+            "UPDATE containers SET is_builtin = false WHERE id = '{}'",
+            builtin_tpl.id
+        ))
+        .await
+        .expect_err("unsetting containers.is_builtin must fail");
+    assert!(
+        is_restrict_violation(&unset_builtin),
+        "unset is_builtin: {unset_builtin:?}"
+    );
+    let non_builtin_err = store
+        .execute_unchecked(&format!(
+            "INSERT INTO category_containers \
+             (id, user_id, category_id, container_id, created_at, updated_at, org_id) \
+             VALUES ('{}', '{user_id}', '{default_cat}', '{}', now(), now(), '{org_id}')",
+            new_id(),
+            non_builtin_sys.id
+        ))
+        .await
+        .expect_err("non-built-in system-org board must be refused");
+    assert!(
+        common::refused_over_a_foreign_key(&non_builtin_err),
+        "non-built-in system board: {non_builtin_err:?}"
+    );
 }
 
 #[tokio::test]

@@ -572,13 +572,19 @@ async fn assert_db_rejects_numbered_template(th: &TestServer, card_id: &str) {
         .expect("stored card")
         .fields;
     fields.insert("isTemplate".to_owned(), json!(true));
+    let err = th
+        .app
+        .store()
+        .set_block_fields_unchecked(card_id, &fields)
+        .await
+        .expect_err("PostgreSQL must reject a numbered template row");
     assert!(
-        th.app
-            .store()
-            .set_block_fields_unchecked(card_id, &fields)
-            .await
-            .is_err(),
-        "PostgreSQL must reject a numbered template row"
+        matches!(
+            err,
+            fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                if db.constraint() == Some("blocks_template_unnumbered_check")
+        ),
+        "expected blocks_template_unnumbered_check, got: {err:?}"
     );
 }
 

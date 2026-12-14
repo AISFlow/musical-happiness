@@ -225,6 +225,39 @@ async fn postgres_rejects_numbered_card_template_rows() {
             "{label}: unexpected constraint error: {err:?}"
         );
     }
+
+    // `deleted_blocks_template_unnumbered_check` rejects a numbered template row in
+    // `deleted_blocks` and accepts `"number": null`.
+    let org_id = test.tenant().org_id().expect("org");
+    let bad_deleted = test
+        .execute_unchecked(&format!(
+            "INSERT INTO deleted_blocks \
+             (id, container_id, deleted_at, deletion_id, block, org_id, block_type) \
+             VALUES ('{}', '{board_id}', now(), '{}', \
+             '{{\"fields\": {{\"isTemplate\": true}}, \"number\": 7}}'::jsonb, '{org_id}', 'card')",
+            new_id(),
+            new_id()
+        ))
+        .await
+        .expect_err("deleted_blocks must reject numbered template row");
+    assert!(
+        matches!(
+            bad_deleted,
+            fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                if db.constraint() == Some("deleted_blocks_template_unnumbered_check")
+        ),
+        "deleted_blocks numbered template: {bad_deleted:?}"
+    );
+    test.execute_unchecked(&format!(
+        "INSERT INTO deleted_blocks \
+         (id, container_id, deleted_at, deletion_id, block, org_id, block_type) \
+         VALUES ('{}', '{board_id}', now(), '{}', \
+         '{{\"fields\": {{\"isTemplate\": true}}, \"number\": null}}'::jsonb, '{org_id}', 'card')",
+        new_id(),
+        new_id()
+    ))
+    .await
+    .expect("deleted_blocks accepts template with null number");
     test.teardown().await;
 }
 
