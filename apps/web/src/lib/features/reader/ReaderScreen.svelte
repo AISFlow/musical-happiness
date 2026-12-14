@@ -126,7 +126,7 @@
           />
         {/key}
       {:else if store.opening}
-        <div class="article-skeleton" role="status" data-testid="reader-skeleton">
+        <div class="article-skeleton" aria-busy="true" data-testid="reader-skeleton">
           <span class="sr-only">{m.app_loading()}</span>
           <div class="h-6 w-48 animate-pulse rounded bg-muted" aria-hidden="true"></div>
           <div class="h-4 w-36 animate-pulse rounded bg-muted" aria-hidden="true"></div>

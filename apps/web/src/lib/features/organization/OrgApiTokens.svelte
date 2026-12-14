@@ -85,7 +85,7 @@
       </Button>
     </div>
   {:else if tokens === undefined}
-    <div class="grid animate-pulse gap-2" role="status">
+    <div class="grid animate-pulse gap-2" aria-busy="true">
       <span class="sr-only">{m.app_loading()}</span>
       <div class="h-12 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
     </div>

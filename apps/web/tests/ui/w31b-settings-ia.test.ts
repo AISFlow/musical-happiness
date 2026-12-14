@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AccountSettings from '../../src/app/AccountSettings.svelte';
 import { Router } from '../../src/app/router.svelte.ts';
+import LinkedSignIns from '$lib/features/account/LinkedSignIns.svelte';
 import OrgPage from '$lib/features/organization/OrgPage.svelte';
 import SettingsDialog from '$lib/features/shell/SettingsDialog.svelte';
 import { overlayDepth, releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
@@ -147,6 +148,21 @@ describe('AccountSettings jump buttons inside SettingsDialog', () => {
       expect(screen.queryByTestId('settings-dialog')).toBeNull();
     });
     expect(overlayDepth(history.state)).toBe(0);
+  });
+
+  it('keeps a single unique status region in LinkedSignIns while identities load after OIDC link', () => {
+    render(LinkedSignIns, {
+      props: {
+        read: () => new Promise(() => undefined),
+        organizations: () => new Promise(() => undefined),
+        onLink: vi.fn().mockResolvedValue(undefined),
+        onUnlink: vi.fn().mockResolvedValue(undefined),
+        justLinked: true,
+      },
+    });
+    const section = screen.getByTestId('linked-sign-ins');
+    expect(within(section).getAllByRole('status')).toHaveLength(1);
+    expect(within(section).getByRole('status')).toHaveTextContent(/connected/i);
   });
 });
 
