@@ -28,10 +28,7 @@
   import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
-  interface FooterHost {
-    readonly active: boolean;
-    mount(controls: Snippet): () => void;
-  }
+  import type { FooterHost } from './inline-review-bridge.svelte.ts';
 
   interface Props {
     /** The body's editor, once made. */
@@ -339,12 +336,14 @@
 <style>
   .switch {
     display: flex;
+    flex-wrap: nowrap;
     justify-content: flex-end;
     gap: 0.25rem;
     margin-block-start: 0.5rem;
   }
   .inline-switch {
     margin-block-start: 0;
+    min-width: 0;
   }
   .choice {
     min-height: 2rem;
@@ -372,6 +371,15 @@
   @media (pointer: coarse) {
     .choice {
       min-height: 2.75rem;
+    }
+  }
+  @media (max-width: 30rem) {
+    .inline-switch {
+      gap: 0.125rem;
+    }
+    .inline-switch .choice {
+      padding: 0 0.25rem;
+      font-size: 0.75rem;
     }
   }
   .source {

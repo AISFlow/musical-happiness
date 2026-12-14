@@ -10,14 +10,10 @@
 
   import {
     inlineReviewChunk,
+    type FooterHost,
     type InlineReviewBridge,
     type ReviewHostProps,
   } from './inline-review-bridge.svelte.ts';
-
-  interface FooterHost {
-    readonly active: boolean;
-    mount(controls: Snippet): () => void;
-  }
 
   interface Props {
     review: InlineReviewBridge;

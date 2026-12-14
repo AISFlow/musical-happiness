@@ -116,7 +116,7 @@
           aria-label={namedAs(container.kind, title) ?? title}
           {title}
           aria-current={container.id === containerId ? 'page' : undefined}
-          class="grid size-8 place-items-center rounded-lg hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:ring-1 aria-[current=page]:ring-input-border roomy:size-touch"
+          class="grid size-8 place-items-center rounded-lg hover:bg-sidebar-accent/55 aria-[current=page]:bg-sidebar-accent aria-[current=page]:ring-1 aria-[current=page]:ring-input-border roomy:size-touch"
           onclick={(event) => {
             open(event, container);
           }}

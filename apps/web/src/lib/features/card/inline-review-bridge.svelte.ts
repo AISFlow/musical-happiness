@@ -4,6 +4,7 @@
  */
 import type { Editor as TiptapEditor } from '@tiptap/core';
 import type { Mappable } from '@tiptap/pm/transform';
+import type { Snippet } from 'svelte';
 
 import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 import type { InlineCommentSelection } from '$lib/editor/body-editor.ts';
@@ -11,6 +12,12 @@ import type { EditorReviewMode } from '$lib/editor/suggestion-marks.ts';
 import type { ChangeListener } from '$lib/state/changes.ts';
 import type { InlineCommentsApi } from '$lib/state/inline-comments-types.ts';
 import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
+
+/** Enclosing review bar host that mounts sibling editor mode controls on the same row. */
+export interface FooterHost {
+  readonly active: boolean;
+  mount(controls: Snippet): () => void;
+}
 
 /** What the review of a body (`InlineReviewHost.svelte`) is given, but the bridge. */
 export interface ReviewHostProps {

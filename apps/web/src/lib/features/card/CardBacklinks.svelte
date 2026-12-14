@@ -26,9 +26,11 @@
     of?: 'card' | 'page' | 'unit';
     /** The level of the heading: under a card's title, or under a page's or unit's. */
     heading?: 'h2' | 'h3';
+    /** Live title when already known by the caller (suppresses unlinked mentions on blank cards). */
+    title?: string | undefined;
   }
 
-  let { workspace, blockId, of = 'card', heading = 'h3' }: Props = $props();
+  let { workspace, blockId, of = 'card', heading = 'h3', title }: Props = $props();
 
   /** How many are read at a time (the server's own page). */
   const AT_ONCE = 50;
@@ -133,6 +135,8 @@
 <UnlinkedMentions
   {workspace}
   {blockId}
+  kind={of}
+  {title}
   onlinked={(linked: LinkedBlock) => {
     if (!read.some((each) => each.id === linked.id)) read = [...read, linked];
   }}

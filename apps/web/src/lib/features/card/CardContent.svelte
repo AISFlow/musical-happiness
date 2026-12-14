@@ -374,7 +374,7 @@
           {#if !summary.fields.isTemplate && !subcardsCollapsed}
             <SubcardsSection {board} card={summary} {onOpenCard} bind:expanded={subcardsExpanded} />
           {/if}
-          <CardBacklinks workspace={board.workspace} blockId={card.cardId} />
+          <CardBacklinks workspace={board.workspace} blockId={card.cardId} title={summary.title} />
           {#if !attachmentsCollapsed}
             <CardAttachments
               {board}

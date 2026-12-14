@@ -326,61 +326,63 @@
   inert={(presentation !== 'docked' && effectiveOpen) || undefined}
   data-testid="inline-review-bar"
 >
-  <div class="ir-bar-left">
-    {#if canEdit}
-      <div class="ir-segmented" role="group" aria-label={m.inline_review_mode_label()}>
-        <button
-          type="button"
-          class="ir-seg-btn"
-          aria-pressed={bridge.mode === 'edit'}
-          data-testid="review-mode-edit"
-          onclick={() => {
-            bridge.mode = 'edit';
-          }}
-        >
-          <PencilIcon class="size-3.5" aria-hidden="true" />
-          {m.inline_review_mode_edit()}
-        </button>
-        <button
-          type="button"
-          class="ir-seg-btn"
-          aria-pressed={bridge.mode === 'suggest'}
-          data-testid="review-mode-suggest"
-          onclick={() => {
-            bridge.mode = 'suggest';
-          }}
-        >
-          <PenLineIcon class="size-3.5" aria-hidden="true" />
-          {m.inline_review_mode_suggest()}
-        </button>
-      </div>
-      {#if bridge.mode === 'suggest'}
-        <p class="ir-mode-hint" role="status" data-testid="review-mode-suggest-hint">
-          {m.inline_review_mode_suggest_hint()}
-        </p>
+  <div class="ir-bar-controls">
+    <div class="ir-bar-left">
+      {#if canEdit}
+        <div class="ir-segmented" role="group" aria-label={m.inline_review_mode_label()}>
+          <button
+            type="button"
+            class="ir-seg-btn"
+            aria-pressed={bridge.mode === 'edit'}
+            data-testid="review-mode-edit"
+            onclick={() => {
+              bridge.mode = 'edit';
+            }}
+          >
+            <PencilIcon class="size-3.5" aria-hidden="true" />
+            {m.inline_review_mode_edit()}
+          </button>
+          <button
+            type="button"
+            class="ir-seg-btn"
+            aria-pressed={bridge.mode === 'suggest'}
+            data-testid="review-mode-suggest"
+            onclick={() => {
+              bridge.mode = 'suggest';
+            }}
+          >
+            <PenLineIcon class="size-3.5" aria-hidden="true" />
+            {m.inline_review_mode_suggest()}
+          </button>
+        </div>
       {/if}
-    {/if}
-  </div>
+    </div>
 
-  <div class="ir-bar-right">
-    {@render footerControls?.()}
-    <button
-      bind:this={toggleBtn}
-      type="button"
-      class="ir-pill-btn"
-      aria-expanded={effectiveOpen}
-      data-testid="inline-review-toggle"
-      onclick={() => {
-        railOpen = !effectiveOpen;
-        if (!railOpen) bridge.clearPending();
-      }}
-    >
-      <MessageSquareIcon class="size-3.5" aria-hidden="true" />
-      {badgeCount > 0
-        ? m.inline_review_rail_toggle({ count: badgeCount })
-        : m.inline_review_rail_open_button()}
-    </button>
+    <div class="ir-bar-right">
+      {@render footerControls?.()}
+      <button
+        bind:this={toggleBtn}
+        type="button"
+        class="ir-pill-btn"
+        aria-expanded={effectiveOpen}
+        data-testid="inline-review-toggle"
+        onclick={() => {
+          railOpen = !effectiveOpen;
+          if (!railOpen) bridge.clearPending();
+        }}
+      >
+        <MessageSquareIcon class="size-3.5" aria-hidden="true" />
+        {badgeCount > 0
+          ? m.inline_review_rail_toggle({ count: badgeCount })
+          : m.inline_review_rail_open_button()}
+      </button>
+    </div>
   </div>
+  {#if canEdit && bridge.mode === 'suggest'}
+    <p class="ir-mode-hint" role="status" data-testid="review-mode-suggest-hint">
+      {m.inline_review_mode_suggest_hint()}
+    </p>
+  {/if}
 </div>
 
 <div

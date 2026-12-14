@@ -318,7 +318,7 @@
             <Button
               variant="outline"
               class="roomy:min-h-touch"
-              aria-label={m.shell_shortcuts()}
+              aria-label={`${m['TableRow.open']()} ${m.shell_shortcuts()}`}
               aria-haspopup="dialog"
               data-testid="settings-open-shortcuts"
               onpointerenter={() => {

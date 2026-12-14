@@ -1,9 +1,11 @@
 /**
  * Regression tests for FT-1 editor, title, wobble, and UnlinkedMentions polish:
  * - Zero font-weight wobble across MarkdownSourceEditor, inline-review.css, and WikiWorkbench tabs
- * - Unified 1-row editor footer combining [편집 | 제안] + [리치 편집 | 마크다운 원문] + [코멘트]
+ * - Unified 1-row non-wrapping editor footer combining [Edit | Suggest] + [Rich | Markdown] + [Review (N)]
+ * - Single shared FooterHost interface (no duplicate declarations)
  * - CardTitle horizontal focus ring breathing room with matching read/edit vertical padding
- * - UnlinkedMentions disclosure chevron and automatic hiding on blank untitled items
+ * - UnlinkedMentions disclosure chevron, blank-card suppression without ReferenceTitles.of(), and
+ *   preserving disclosure on untitled wiki pages for alias mentions
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -19,7 +21,8 @@ import CardBody from '$lib/features/card/CardBody.svelte';
 import CardTitle from '$lib/features/card/CardTitle.svelte';
 import { inlineReviewChunk } from '$lib/features/card/inline-review-bridge.svelte.ts';
 import UnlinkedMentions from '$lib/features/card/knowledge/UnlinkedMentions.svelte';
-import type { Knowledge } from '$lib/state/knowledge-types.ts';
+import type { Knowledge, UnlinkedMention } from '$lib/state/knowledge-types.ts';
+import { ReferenceTitles } from '$lib/state/reference-titles.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { openFirstBoard } from '../../state/support.ts';
@@ -32,14 +35,14 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe('zero-wobble tab and toggle stylesheets', () => {
-  function ruleBody(source: string, selector: string): string {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(source);
-    if (!match?.[1]) throw new Error(`missing CSS rule for ${selector}`);
-    return match[1];
-  }
+function ruleBody(source: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(source);
+  if (!match?.[1]) throw new Error(`missing CSS rule for ${selector}`);
+  return match[1];
+}
 
+describe('zero-wobble tab and toggle stylesheets', () => {
   it('keeps constant font-weight: 500 across resting and active states in MarkdownSourceEditor, inline-review.css, and WikiWorkbench', () => {
     const sourceEditor = readFileSync(
       path.join(SRC_ROOT, 'lib/features/card/MarkdownSourceEditor.svelte'),
@@ -69,14 +72,50 @@ describe('zero-wobble tab and toggle stylesheets', () => {
     expect(ruleBody(workbench, '.tab')).toContain('font-weight: 500');
     expect(ruleBody(workbench, ".tab[aria-selected='true']")).not.toMatch(/font-weight:\s*600/);
   });
+
+  it('enforces single-row non-wrapping narrow footer rules and shares one FooterHost definition', () => {
+    const reviewCss = readFileSync(
+      path.join(SRC_ROOT, 'lib/features/card/inline-review/inline-review.css'),
+      'utf8',
+    );
+    expect(ruleBody(reviewCss, '.ir-bar-controls')).toContain('flex-wrap: nowrap');
+    expect(ruleBody(reviewCss, '.ir-bar-left')).toContain('flex-wrap: nowrap');
+    expect(ruleBody(reviewCss, '.ir-bar-right')).toContain('flex-wrap: nowrap');
+    expect(reviewCss).toContain('@media (max-width: 30rem)');
+    expect(reviewCss).toContain('white-space: nowrap');
+
+    const sourceEditor = readFileSync(
+      path.join(SRC_ROOT, 'lib/features/card/MarkdownSourceEditor.svelte'),
+      'utf8',
+    );
+    const reviewedBody = readFileSync(
+      path.join(SRC_ROOT, 'lib/features/card/ReviewedBody.svelte'),
+      'utf8',
+    );
+    const bridge = readFileSync(
+      path.join(SRC_ROOT, 'lib/features/card/inline-review-bridge.svelte.ts'),
+      'utf8',
+    );
+    expect(ruleBody(sourceEditor, '.switch')).toContain('flex-wrap: nowrap');
+    expect(sourceEditor).toContain('@media (max-width: 30rem)');
+    expect(bridge).toContain('export interface FooterHost');
+    expect(sourceEditor).not.toContain('interface FooterHost');
+    expect(reviewedBody).not.toContain('interface FooterHost');
+  });
 });
 
 describe('unified 1-row editor footer', () => {
-  it('places edit/suggest, rich/markdown mode switch, and comments toggle on one single inline-review-bar without duplicates', async () => {
+  it('places edit/suggest, rich/markdown mode switch, and comments toggle with badge count on one non-wrapping row', async () => {
     inlineReviewChunk.ensure();
-    const { board } = await openFirstBoard();
+    const { board, workspace } = await openFirstBoard();
     const summary = board.cards.find((card) => card.title === 'Alpha');
     if (!summary) throw new Error('missing Alpha card');
+    const wsId = workspace.info?.id;
+    const inlineComments = await workspace.backend.inlineComments?.();
+    if (!wsId || !inlineComments) throw new Error('missing inlineComments backend');
+    await inlineComments.createThread(wsId, summary.id, { anchorQuote: 'alpha', body: 'Note 1' });
+    await inlineComments.createThread(wsId, summary.id, { anchorQuote: 'beta', body: 'Note 2' });
+
     const card = await board.showCard(summary.id);
     const view = render(CardBody, {
       props: { container: board, card, blockId: summary.id },
@@ -86,33 +125,41 @@ describe('unified 1-row editor footer', () => {
         expect(screen.getByTestId('card-body')).toHaveAttribute('data-editor', 'ready');
         expect(screen.getByTestId('inline-review-bar')).toBeInTheDocument();
         expect(screen.getByTestId('body-mode-rich')).toBeInTheDocument();
+        expect(screen.getByTestId('inline-review-toggle').textContent).toContain('2');
       });
 
       const bar = screen.getByTestId('inline-review-bar');
-      expect(within(bar).getByTestId('review-mode-edit')).toBeInTheDocument();
-      expect(within(bar).getByTestId('review-mode-suggest')).toBeInTheDocument();
-      expect(within(bar).getByTestId('body-mode-rich')).toBeInTheDocument();
-      expect(within(bar).getByTestId('body-mode-source')).toBeInTheDocument();
-      expect(within(bar).getByTestId('inline-review-toggle')).toBeInTheDocument();
+      const controlsRow = bar.querySelector('.ir-bar-controls');
+      expect(controlsRow).not.toBeNull();
+      if (!(controlsRow instanceof HTMLElement)) throw new Error('missing controls row');
+
+      const row = within(controlsRow);
+      expect(row.getByTestId('review-mode-edit')).toBeInTheDocument();
+      expect(row.getByTestId('review-mode-suggest')).toBeInTheDocument();
+      expect(row.getByTestId('body-mode-rich')).toBeInTheDocument();
+      expect(row.getByTestId('body-mode-source')).toBeInTheDocument();
+      expect(row.getByTestId('inline-review-toggle')).toBeInTheDocument();
       expect(screen.getAllByTestId('body-mode-rich')).toHaveLength(1);
       expect(screen.getAllByTestId('body-mode-source')).toHaveLength(1);
 
       // Switching to Markdown source and back works from the unified bar.
-      await fireEvent.click(within(bar).getByTestId('body-mode-source'));
+      await fireEvent.click(row.getByTestId('body-mode-source'));
       await tick();
       expect(screen.getByTestId('markdown-source')).toBeInTheDocument();
-      expect(within(bar).getByTestId('body-mode-source')).toHaveAttribute('aria-pressed', 'true');
+      expect(row.getByTestId('body-mode-source')).toHaveAttribute('aria-pressed', 'true');
 
-      await fireEvent.click(within(bar).getByTestId('body-mode-rich'));
+      await fireEvent.click(row.getByTestId('body-mode-rich'));
       await tick();
       expect(screen.queryByTestId('markdown-source')).toBeNull();
-      expect(within(bar).getByTestId('body-mode-rich')).toHaveAttribute('aria-pressed', 'true');
+      expect(row.getByTestId('body-mode-rich')).toHaveAttribute('aria-pressed', 'true');
 
-      // Entering Suggest mode hides the Markdown switch while keeping the review bar intact.
-      await fireEvent.click(within(bar).getByTestId('review-mode-suggest'));
+      // Entering Suggest mode hides the Markdown switch and places the hint below the controls row.
+      await fireEvent.click(row.getByTestId('review-mode-suggest'));
       await tick();
       expect(screen.queryByTestId('body-mode-source')).toBeNull();
-      expect(within(bar).getByTestId('inline-review-toggle')).toBeInTheDocument();
+      const hint = within(bar).getByTestId('review-mode-suggest-hint');
+      expect(controlsRow.contains(hint)).toBe(false);
+      expect(row.getByTestId('inline-review-toggle')).toBeInTheDocument();
     } finally {
       view.unmount();
       board.close();
@@ -149,55 +196,112 @@ describe('CardTitle alignment and focus breathing room', () => {
   });
 });
 
-describe('UnlinkedMentions disclosure cue and untitled hiding', () => {
-  it('hides on blank untitled cards and reappears with a rotating disclosure chevron once titled', async () => {
-    const { board, workspace } = await openFirstBoard();
-    const untitled = await board.createCard({ title: '' });
-    if (!untitled) throw new Error('missing untitled card');
-    const view = render(CardBacklinks, {
-      props: { workspace, blockId: untitled.id },
-    });
-    try {
-      await waitFor(() => {
-        expect(screen.queryByTestId('unlinked-mentions')).toBeNull();
-      });
-
-      await board.setCardTitle(untitled.id, 'Architecture Notes');
-      const section = await screen.findByTestId('unlinked-mentions');
-      const toggle = within(section).getByRole('button');
-      expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      expect(toggle.className).toContain('text-muted-foreground');
-      const chevron = toggle.querySelector('svg');
-      expect(chevron).not.toBeNull();
-      expect(chevron?.getAttribute('class')).not.toContain('rotate-90');
-
-      await fireEvent.click(toggle);
-      await tick();
-      expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      expect(chevron?.getAttribute('class')).toContain('rotate-90');
-    } finally {
-      view.unmount();
-      board.close();
-    }
-  });
-
-  it('still renders with the disclosure chevron when title resolution is unavailable in mocks', () => {
-    const workspace = {
+describe('UnlinkedMentions disclosure cue and kind-aware untitled handling', () => {
+  function mockKnowledgeWorkspace(
+    unlinkedMentions: (wsId: string, blockId: string) => Promise<UnlinkedMention[]> = vi.fn(() =>
+      Promise.resolve([]),
+    ),
+  ) {
+    return {
       info: { id: 'ws-1' },
       containers: [],
       backend: {
         knowledge: {
-          unlinkedMentions: vi.fn(() => Promise.resolve([])),
+          unlinkedMentions,
         } as unknown as Knowledge,
       },
       activeContainer: undefined,
       report: vi.fn(),
       onClose: () => vi.fn(),
     } as unknown as Workspace;
+  }
 
-    render(UnlinkedMentions, { props: { workspace, blockId: 'mock-id' } });
+  it('hides on untitled cards without calling ReferenceTitles.of() and appears with a rotating chevron once titled', async () => {
+    const ofSpy = vi.spyOn(ReferenceTitles.prototype, 'of');
+    const workspace = mockKnowledgeWorkspace();
+    const view = render(UnlinkedMentions, {
+      props: { workspace, blockId: 'card-blank', kind: 'card', title: '' },
+    });
+
+    expect(screen.queryByTestId('unlinked-mentions')).toBeNull();
+    expect(ofSpy).not.toHaveBeenCalled();
+
+    await view.rerender({ workspace, blockId: 'card-blank', kind: 'card', title: '   ' });
+    expect(screen.queryByTestId('unlinked-mentions')).toBeNull();
+    expect(ofSpy).not.toHaveBeenCalled();
+
+    await view.rerender({
+      workspace,
+      blockId: 'card-blank',
+      kind: 'card',
+      title: 'Architecture Notes',
+    });
     const section = screen.getByTestId('unlinked-mentions');
     const toggle = within(section).getByRole('button');
-    expect(toggle.querySelector('svg')).not.toBeNull();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const chevron = toggle.querySelector('svg');
+    expect(chevron).not.toBeNull();
+    expect(chevron?.getAttribute('class')).not.toContain('rotate-90');
+
+    await fireEvent.click(toggle);
+    await tick();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(chevron?.getAttribute('class')).toContain('rotate-90');
+    expect(ofSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the disclosure on untitled wiki pages so alias-only pages still surface mentions', async () => {
+    const ofSpy = vi.spyOn(ReferenceTitles.prototype, 'of');
+    const unlinkedMentions = vi.fn(() =>
+      Promise.resolve([
+        {
+          sourceId: 'src-1',
+          sourceKind: 'card' as const,
+          sourceTitle: 'Sprint Plan',
+          containerId: 'board-1',
+          containerTitle: 'Roadmap',
+          snippet: 'Check AliasTerm before launch.',
+          matchedTerm: 'AliasTerm',
+        },
+      ]),
+    );
+    const workspace = mockKnowledgeWorkspace(unlinkedMentions);
+
+    render(UnlinkedMentions, {
+      props: { workspace, blockId: 'page-alias-only', kind: 'page', title: '' },
+    });
+
+    const section = screen.getByTestId('unlinked-mentions');
+    const toggle = within(section).getByRole('button');
+    expect(ofSpy).not.toHaveBeenCalled();
+
+    await fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(unlinkedMentions).toHaveBeenCalledWith('ws-1', 'page-alias-only');
+      expect(within(section).getByText('Sprint Plan')).toBeInTheDocument();
+      expect(within(section).getByText('AliasTerm')).toBeInTheDocument();
+    });
+    expect(ofSpy).not.toHaveBeenCalled();
+  });
+
+  it('forwards card title and kind through CardBacklinks without calling ReferenceTitles.of() for the target', async () => {
+    const { board, workspace } = await openFirstBoard();
+    const ofSpy = vi.spyOn(ReferenceTitles.prototype, 'of');
+    const untitled = await board.createCard({ title: '' });
+    if (!untitled) throw new Error('missing untitled card');
+    const view = render(CardBacklinks, {
+      props: { workspace, blockId: untitled.id, title: untitled.title },
+    });
+    try {
+      expect(screen.queryByTestId('unlinked-mentions')).toBeNull();
+      expect(ofSpy).not.toHaveBeenCalled();
+
+      await view.rerender({ workspace, blockId: untitled.id, title: 'Roadmap Spec' });
+      expect(screen.getByTestId('unlinked-mentions')).toBeInTheDocument();
+      expect(ofSpy).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      board.close();
+    }
   });
 });

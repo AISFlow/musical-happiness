@@ -23,23 +23,20 @@
   interface Props {
     workspace: Workspace;
     blockId: string;
+    /** Target kind; cards have no aliases, while pages can match aliases even when untitled. */
+    kind?: 'card' | 'page' | 'unit';
+    /** Live title when already known by the caller; suppresses blank-title cards without title lookup. */
+    title?: string | undefined;
     /** A mention made a reference: the text that now names it. */
     onlinked?: (linked: LinkedBlock) => void;
   }
 
-  let { workspace, blockId, onlinked }: Props = $props();
+  let { workspace, blockId, kind = 'card', title, onlinked }: Props = $props();
 
   const uid = $props.id();
   const knowledge = $derived(workspace.backend.knowledge);
   const titles = $derived(referenceTitles(workspace));
-  const current = $derived(
-    workspace.info?.id &&
-      'references' in workspace.backend &&
-      typeof workspace.backend.watchSelf === 'function'
-      ? titles.of(blockId)
-      : undefined,
-  );
-  const blankTitle = $derived(current?.title.trim() === '');
+  const blankCardTitle = $derived(kind === 'card' && title?.trim() === '');
 
   let open = $state(false);
   let found = $state.raw<UnlinkedMention[]>();
@@ -115,7 +112,7 @@
   }
 </script>
 
-{#if knowledge && !blankTitle}
+{#if knowledge && !blankCardTitle}
   <section class="flex flex-col gap-2" data-testid="unlinked-mentions" data-print-hide>
     <Button
       variant="ghost"

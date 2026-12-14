@@ -1,9 +1,9 @@
 <!--
-  The pages of the workspace in the sidebar (`Sidebar.svelte`), each in a
-  uniform 1-column list: Today, the graph, the routines, the goals, the
-  catalogs, the operator's modules (`secretNav`), the reader and the paper
-  library. The pointer coming over one, or the focus coming to it, fetches its
-  page ahead (`onWarm`).
+  The pages of the workspace in the sidebar (`Sidebar.svelte`), each where the reader
+  has it: Today and the graph (side by side in a balanced 2-item row in a drawer with
+  both), the routines, the goals, the catalogs, the operator's modules (`secretNav`),
+  the reader and the paper library. The pointer coming over one, or the focus coming
+  to it, fetches its page ahead (`onWarm`).
 -->
 <script module lang="ts">
   import type { ContainerKind } from '$lib/logic/wire.ts';
@@ -33,8 +33,7 @@
     workspace: Workspace;
     /** The space shown is the reader's own. */
     ownSpace: boolean;
-    /** Kept for `Sidebar.svelte` compatibility; nav entries always stack in 1 column. */
-    beside?: boolean;
+    beside: boolean;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     /** The knowledge graph of the workspace; none of an own space. */
     graph?: { active: boolean; onOpen: () => void } | undefined;
@@ -58,7 +57,7 @@
   let {
     workspace,
     ownSpace,
-    beside = false,
+    beside,
     todayHub,
     graph,
     routines,
@@ -126,10 +125,15 @@
     />
   {/if}
 {/snippet}
-{#if hubShown}
-  <div class="shrink-0 px-2 pb-1" data-beside={beside ? '' : undefined}>{@render hub()}</div>
+{#if !beside && hubShown && graphShown}
+  <div class="grid shrink-0 grid-cols-2 gap-1 px-2 pb-1">
+    {@render hub()}
+    {@render graphButton()}
+  </div>
+{:else}
+  {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
+  {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
 {/if}
-{#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
 {#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
 {#if goals && workspace.me?.id && !isGuest(workspace)}
   <div class="shrink-0 px-2 pb-1">
