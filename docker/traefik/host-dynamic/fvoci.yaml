@@ -15,20 +15,21 @@
 # 4. `FVOCI_PROXY_HOST` MUST be non-empty in the host Traefik environment (or replace
 #    `{{ env "FVOCI_PROXY_HOST" }}` below with your literal hostname); an unset variable
 #    renders `Host(``)`, which never matches and returns 404.
-# 5. Path sanitization (Traefik v3.8+): set `entryPoints.websecure.http.sanitizePath: false`
-#    (or `--entrypoints.websecure.http.sanitizepath=false`) on the shared `websecure`
-#    entrypoint so valid WebDAV segments starting with `.;` (e.g. `.;notes`) are not
-#    stripped as dot-segments with path parameters. The priority-200
-#    `fvoci-dot-segment-guard` router below blocks actual `.` and `..` traversal
-#    segments at the proxy edge with 400 Bad Request while valid WebDAV names pass
-#    untouched to `fvoci`.
+# 5. Path sanitization (Traefik v3.8+): do NOT set `sanitizePath: false` on a shared
+#    `websecure` entrypoint that serves other apps — `fvoci-dot-segment-guard` only
+#    matches `Host(FVOCI_PROXY_HOST)`, so disabling `sanitizePath` globally would remove
+#    dot-segment normalization for co-hosted apps. Keep `sanitizePath` enabled on a
+#    shared host Traefik (only set `sanitizePath: false` if the entrypoint is dedicated
+#    exclusively to fvoci, or mount WebDAV on a dedicated entrypoint), and keep the
+#    priority-2000 `fvoci-dot-segment-guard` router below in place as defense-in-depth
+#    for fvoci.
 
 http:
   routers:
     fvoci-dot-segment-guard:
       entryPoints:
         - websecure
-      priority: 200
+      priority: 2000
       rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && PathRegexp(`(?:^|/)\.\.?(?:/|$)`)'
       tls:
         certResolver: letsencrypt
@@ -39,7 +40,7 @@ http:
     fvoci-passthrough:
       entryPoints:
         - websecure
-      priority: 100
+      priority: 1000
       rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && (PathPrefix(`/dav/`) || PathPrefix(`/api/geo/`))'
       # Behind CloudFront, require an exact custom origin header value (never presence-only):
       # rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && Header(`X-Origin-Verify`, `<exact-secret>`) && (PathPrefix(`/dav/`) || PathPrefix(`/api/geo/`))'

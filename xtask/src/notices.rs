@@ -4,6 +4,9 @@
 //!   `about.hbs` carry the Korean dictionary's Apache-2.0 notice (`mecab-ko-dic`).
 //! - Every third-party normal dependency of `fvoci-server` appears in `NOTICE` so
 //!   dependency changes cannot drift past license notice generation silently.
+//! - Whenever `object_store` is a normal dependency of `fvoci-server`, both `NOTICE`
+//!   and `about.hbs` carry its bundled `humantime` attribution (`chronotope/humantime`).
+//! - `NOTICE` uses LF line endings only (no `\r` / CRLF bytes).
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -16,6 +19,9 @@ use crate::steps;
 
 /// What only the dictionary's notice says (`crates/analyzer/dictionary/NOTICE.txt`).
 const DICTIONARY: &str = "mecab-ko-dic-2.1.1-20180720";
+
+/// Upstream `object_store` `NOTICE.txt` attribution for its bundled `humantime` code.
+const OBJECT_STORE_HUMANTIME: &str = "chronotope/humantime";
 
 /// Runs `cargo tree` with `args` in `root` and returns its UTF-8 stdout.
 fn cargo_tree(root: &Path, cargo: &OsStr, args: &[&str]) -> Result<String> {
@@ -115,6 +121,48 @@ fn missing_from_notice<'src>(tree: &'src str, notice: &'src str) -> Vec<(&'src s
         .collect()
 }
 
+/// Notice files lacking [`OBJECT_STORE_HUMANTIME`] when `object_store` is in `tree`.
+fn missing_humantime_files(tree: &str, notice: &str, about_hbs: &str) -> Vec<&'static str> {
+    let uses_object_store = third_party_crates(tree)
+        .iter()
+        .any(|(name, _)| *name == "object_store");
+    if !uses_object_store {
+        return Vec::new();
+    }
+    [("NOTICE", notice), ("about.hbs", about_hbs)]
+        .into_iter()
+        .filter_map(|(file, text)| (!text.contains(OBJECT_STORE_HUMANTIME)).then_some(file))
+        .collect()
+}
+
+/// Number of carriage return (`\r`) bytes in `notice`.
+fn carriage_return_count(notice: &str) -> usize {
+    notice.bytes().filter(|&byte| byte == b'\r').count()
+}
+
+/// Verifies `notice` contains zero carriage return (`\r`) bytes without writing to stdout.
+fn verify_notice_lf_only(notice: &str) -> Result<()> {
+    let cr_count = carriage_return_count(notice);
+    if cr_count > 0 {
+        bail!(
+            "NOTICE contains {cr_count} carriage return (CR / CRLF) byte(s); \
+             cargo-about preserves CRLF from upstream license files — strip them with \
+             `tr -d '\\r' < NOTICE > NOTICE.lf && mv NOTICE.lf NOTICE`"
+        );
+    }
+    Ok(())
+}
+
+/// Verifies `NOTICE` uses LF line endings only (no CR / CRLF bytes).
+fn check_notice_lf_only(notice: &str) -> Result<()> {
+    if let Err(error) = verify_notice_lf_only(notice) {
+        steps::say(&format!("    {error}"));
+        return Err(error);
+    }
+    steps::say("    NOTICE uses LF line endings only");
+    Ok(())
+}
+
 /// Verifies `NOTICE` and `about.hbs` carry the dictionary notice whenever `fvoci-analyzer`
 /// is linked into another workspace crate.
 fn check_dictionary_notice(
@@ -153,9 +201,9 @@ fn check_dictionary_notice(
     Ok(())
 }
 
-/// Verifies every third-party normal dependency of `fvoci-server` is listed in `NOTICE`.
-fn check_server_crates(root: &Path, cargo: &OsStr, notice: &str) -> Result<()> {
-    let tree = cargo_tree(
+/// Resolves `fvoci-server`'s normal dependency tree via `cargo tree`.
+fn server_normal_tree(root: &Path, cargo: &OsStr) -> Result<String> {
+    cargo_tree(
         root,
         cargo,
         &[
@@ -169,12 +217,16 @@ fn check_server_crates(root: &Path, cargo: &OsStr, notice: &str) -> Result<()> {
             "--format",
             "{p}",
         ],
-    )?;
-    let expected = third_party_crates(&tree);
+    )
+}
+
+/// Verifies every third-party normal dependency of `fvoci-server` is listed in `NOTICE`.
+fn check_server_crates(tree: &str, notice: &str) -> Result<()> {
+    let expected = third_party_crates(tree);
     if expected.is_empty() {
         bail!("`cargo tree` returned no third-party crates for fvoci-server");
     }
-    let missing = missing_from_notice(&tree, notice);
+    let missing = missing_from_notice(tree, notice);
     if !missing.is_empty() {
         let names: Vec<String> = missing
             .iter()
@@ -200,19 +252,53 @@ fn check_server_crates(root: &Path, cargo: &OsStr, notice: &str) -> Result<()> {
     Ok(())
 }
 
+/// Verifies `NOTICE` and `about.hbs` carry `object_store`'s bundled `humantime`
+/// attribution whenever `object_store` is in `tree`, without writing to stdout.
+fn verify_humantime_attribution(tree: &str, notice: &str, about_hbs: &str) -> Result<()> {
+    let missing = missing_humantime_files(tree, notice, about_hbs);
+    if !missing.is_empty() {
+        bail!(
+            "fvoci-server depends on object_store: {} lack(s) its bundled humantime attribution ({OBJECT_STORE_HUMANTIME})",
+            missing.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// Verifies `NOTICE` and `about.hbs` carry `object_store`'s bundled `humantime`
+/// attribution whenever `object_store` is in `fvoci-server`'s normal dependency tree.
+fn check_humantime_attribution(tree: &str, notice: &str, about_hbs: &str) -> Result<()> {
+    if let Err(error) = verify_humantime_attribution(tree, notice, about_hbs) {
+        steps::say(&format!("    {error}"));
+        return Err(error);
+    }
+    steps::say(
+        "    object_store's bundled humantime attribution goes where object_store is linked",
+    );
+    Ok(())
+}
+
 /// Runs the third-party notice checks for the server binary.
 ///
 /// # Errors
 ///
-/// Fails if `cargo tree` fails, `NOTICE` or `about.hbs` cannot be read, the dictionary
-/// notice is absent, or a third-party normal dependency of `fvoci-server` is missing from
-/// `NOTICE`.
+/// Fails if `cargo tree` fails, `NOTICE` or `about.hbs` cannot be read, `NOTICE` contains
+/// carriage returns, the dictionary or `object_store` `humantime` attribution is absent,
+/// or a third-party normal dependency of `fvoci-server` is missing from `NOTICE`.
 pub(crate) fn run(root: &Path, cargo: &OsStr) -> Result<()> {
     let notice = std::fs::read_to_string(root.join("NOTICE")).context("reading NOTICE")?;
     let about_hbs = std::fs::read_to_string(root.join("about.hbs")).context("reading about.hbs")?;
     let dictionary = check_dictionary_notice(root, cargo, &notice, &about_hbs);
-    let crates = check_server_crates(root, cargo, &notice);
-    dictionary.and(crates)
+    let lf_only = check_notice_lf_only(&notice);
+    let server = match server_normal_tree(root, cargo) {
+        Ok(tree) => {
+            let crates = check_server_crates(&tree, &notice);
+            let humantime = check_humantime_attribution(&tree, &notice, &about_hbs);
+            crates.and(humantime)
+        }
+        Err(error) => Err(error),
+    };
+    dictionary.and(lf_only).and(server)
 }
 
 #[cfg(test)]
@@ -280,6 +366,82 @@ mod tests {
             missing_from_notice(tree, drifted),
             [("object_store", "0.14.3"), ("parking_lot", "0.13.0")],
             "drifted NOTICE should report missing and stale crate versions"
+        );
+    }
+
+    #[test]
+    fn humantime_attribution_is_enforced_when_object_store_is_linked() {
+        let with_object_store = "fvoci-server v0.1.0 (/w/crates/server)\n\
+                                 object_store v0.14.3\n";
+        let without_object_store = "fvoci-server v0.1.0 (/w/crates/server)\n\
+                                    anyhow v1.0.105\n\
+                                    object_store_extra v0.1.0\n";
+        let with_notice = "https://github.com/chronotope/humantime\n";
+        let empty = "";
+
+        assert_eq!(
+            missing_humantime_files(with_object_store, with_notice, with_notice),
+            Vec::<&str>::new(),
+            "both NOTICE and about.hbs carrying humantime attribution should pass"
+        );
+        assert!(
+            verify_humantime_attribution(with_object_store, with_notice, with_notice).is_ok(),
+            "verify_humantime_attribution should succeed when both files carry attribution"
+        );
+
+        assert_eq!(
+            missing_humantime_files(with_object_store, empty, with_notice),
+            ["NOTICE"],
+            "missing attribution in NOTICE should be caught"
+        );
+        assert_eq!(
+            missing_humantime_files(with_object_store, with_notice, empty),
+            ["about.hbs"],
+            "missing attribution in about.hbs should be caught"
+        );
+        assert_eq!(
+            missing_humantime_files(with_object_store, empty, empty),
+            ["NOTICE", "about.hbs"],
+            "missing attribution in both files should report both"
+        );
+        let err = verify_humantime_attribution(with_object_store, empty, with_notice)
+            .expect_err("missing NOTICE attribution must fail");
+        assert!(
+            err.to_string().contains(OBJECT_STORE_HUMANTIME),
+            "error should cite {OBJECT_STORE_HUMANTIME}: {err:#}"
+        );
+
+        assert_eq!(
+            missing_humantime_files(without_object_store, empty, empty),
+            Vec::<&str>::new(),
+            "without object_store in the dependency tree, humantime attribution is not required"
+        );
+        assert!(
+            verify_humantime_attribution(without_object_store, empty, empty).is_ok(),
+            "without object_store, verify_humantime_attribution should succeed"
+        );
+    }
+
+    #[test]
+    fn notice_lf_only_rejects_cr_and_crlf_bytes() {
+        assert!(
+            verify_notice_lf_only("line 1\nline 2\n").is_ok(),
+            "LF-only NOTICE should pass"
+        );
+
+        let crlf_err =
+            verify_notice_lf_only("line 1\r\nline 2\n").expect_err("CRLF NOTICE must be rejected");
+        assert!(
+            crlf_err.to_string().contains("1 carriage return")
+                && crlf_err.to_string().contains("tr -d '\\r'"),
+            "CRLF error should report count and tr hint: {crlf_err:#}"
+        );
+
+        let mixed_err = verify_notice_lf_only("line 1\rline 2\r\n")
+            .expect_err("lone CR and CRLF bytes must both be counted");
+        assert!(
+            mixed_err.to_string().contains("2 carriage return"),
+            "mixed CR error should count every CR byte: {mixed_err:#}"
         );
     }
 }
