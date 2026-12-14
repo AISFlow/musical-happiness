@@ -161,18 +161,30 @@
 
   const showingSearch = $derived(store.searchStatus !== 'idle');
 
-  async function focusDetailPane(): Promise<void> {
+  async function focusDetailPane(onlyPromote = false): Promise<void> {
     await tick();
-    if (!mobileDetailOpen || splitPane.current) return;
-    const target =
-      detailPane?.querySelector<HTMLElement>('[data-testid="library-detail-back"]') ??
-      detailPane?.querySelector<HTMLElement>('[data-testid="library-detail-title"]') ??
-      detailPane;
-    if (!target) return;
-    if (!target.hasAttribute('tabindex') && target.tagName !== 'BUTTON') {
-      target.setAttribute('tabindex', '-1');
+    if (!mobileDetailOpen || splitPane.current || !detailPane) return;
+    const active = document.activeElement;
+    if (onlyPromote) {
+      const stillOnFallback =
+        active === detailPane || active === lastRowButton || active === document.body;
+      if (!stillOnFallback) return;
+    } else if (detailPane.contains(active) && active !== detailPane) {
+      pendingDetailFocus = false;
+      return;
     }
-    target.focus({ preventScroll: true });
+    const preferred =
+      detailPane.querySelector<HTMLElement>('[data-testid="library-detail-back"]') ??
+      detailPane.querySelector<HTMLElement>('[data-testid="library-detail-title"]');
+    if (preferred) {
+      pendingDetailFocus = false;
+      if (!preferred.hasAttribute('tabindex') && preferred.tagName !== 'BUTTON') {
+        preferred.setAttribute('tabindex', '-1');
+      }
+      preferred.focus({ preventScroll: true });
+      return;
+    }
+    if (active !== detailPane) detailPane.focus({ preventScroll: true });
   }
 
   function openDetailFrom(trigger: EventTarget | null): void {
@@ -180,7 +192,7 @@
     mobileDetailOpen = true;
     if (!splitPane.current) {
       pendingDetailFocus = true;
-      void focusDetailPane();
+      void focusDetailPane(false);
     }
   }
 
@@ -197,7 +209,7 @@
     if (!pendingDetailFocus || !mobileDetailOpen || splitPane.current) return;
     if (!store.selected || store.detailStatus === 'loading') return;
     pendingDetailFocus = false;
-    void focusDetailPane();
+    void focusDetailPane(true);
   });
 </script>
 

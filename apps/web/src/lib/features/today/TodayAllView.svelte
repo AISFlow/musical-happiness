@@ -36,7 +36,7 @@
     canStartDiary: boolean;
     startingDiary: boolean;
     hasWorkspace: boolean;
-    hasRoutines: boolean;
+    routinesState: 'loading' | 'present' | 'empty';
     routines?: Snippet | undefined;
     spaceOf: (item: { workspace: TodayWorkspaceMeta }) => string;
     meetingStartsAt: (meeting: TodayMeetingItem) => string;
@@ -59,7 +59,7 @@
     canStartDiary,
     startingDiary,
     hasWorkspace,
-    hasRoutines,
+    routinesState,
     routines,
     spaceOf,
     meetingStartsAt,
@@ -76,11 +76,15 @@
   }: Props = $props();
 
   const data = $derived(store.data);
-  const hasAside = $derived(
-    hasRoutines ||
+  const hasLoadedAside = $derived(
+    routinesState === 'present' ||
       store.diaries.length > 0 ||
       Boolean(data && (data.dueGoalCheckins.length > 0 || data.lockedWorkspaceCount > 0)),
   );
+  const asideLoading = $derived(
+    routinesState === 'loading' && !hasLoadedAside && store.status !== 'failed' && !isWelcomeState,
+  );
+  const hasAside = $derived(hasLoadedAside || asideLoading);
   const hasAgenda = $derived(
     Boolean(
       data &&
@@ -107,6 +111,7 @@
     class="today-aside"
     aria-label={m.today_hub_title()}
     hidden={!hasAside}
+    data-loading-only={asideLoading ? 'true' : undefined}
     data-testid="today-aside"
   >
     {#if data && data.lockedWorkspaceCount > 0}
@@ -137,6 +142,16 @@
       />
     {/if}
     {@render routines?.()}
+    {#if asideLoading}
+      <div
+        class="today-routines-skeleton today-skeleton-card animate-pulse"
+        aria-hidden="true"
+        data-testid="today-routines-skeleton"
+      >
+        <div class="h-4 w-24 rounded bg-muted"></div>
+        <div class="h-9 w-full rounded-md bg-muted"></div>
+      </div>
+    {/if}
     {#if store.diaries.length > 0}
       <TodayDiaries
         diaries={store.diaries}

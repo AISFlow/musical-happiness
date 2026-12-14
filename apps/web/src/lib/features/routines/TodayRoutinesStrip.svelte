@@ -30,8 +30,8 @@
     workspaceId: string;
     href: string;
     onOpenAll: () => void;
-    /** Reports whether the strip actually rendered at least one routine. */
-    onPresence?: ((visible: boolean) => void) | undefined;
+    /** Reports whether the strip is loading, rendered routines, or confirmed empty. */
+    onPresence?: ((state: 'loading' | 'present' | 'empty') => void) | undefined;
   }
 
   interface PendingTap {
@@ -48,18 +48,23 @@
   const writes = new DayWrites<PendingTap>();
   const deviceToday = new DeviceToday(() => workspace.regional.timeZone);
   let strip = $state.raw<TodayRoutines | undefined>();
+  let status = $state<'loading' | 'ready'>('loading');
   let loadedFor: string | undefined;
   let reloadTurn = $state(0);
   let settled = 0;
   let disposed = false;
 
+  const presence = $derived<'loading' | 'present' | 'empty'>(
+    status === 'loading' ? 'loading' : strip && strip.routines.length > 0 ? 'present' : 'empty',
+  );
+
   onDestroy(() => {
     disposed = true;
-    onPresence?.(false);
+    onPresence?.('empty');
   });
 
   $effect(() => {
-    onPresence?.(Boolean(strip && strip.routines.length > 0));
+    onPresence?.(presence);
   });
 
   function applyPending(answer: TodayRoutines, id: string): TodayRoutines {
@@ -89,11 +94,13 @@
     const _turn = reloadTurn;
     if (!load) {
       strip = undefined;
+      status = 'ready';
       return;
     }
     untrack(() => {
       if (loadedFor !== id) {
         strip = undefined;
+        status = 'loading';
         loadedFor = id;
       }
     });
@@ -109,10 +116,14 @@
             return;
           }
           strip = applyPending(answer, id);
+          status = 'ready';
           if (settled !== settledAtStart) reloadTurn += 1;
         },
         () => {
-          if (!disposed && !stop.signal.aborted) strip = undefined;
+          if (!disposed && !stop.signal.aborted) {
+            strip = undefined;
+            status = 'ready';
+          }
         },
       );
     return () => {

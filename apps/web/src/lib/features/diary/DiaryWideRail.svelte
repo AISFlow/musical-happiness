@@ -4,7 +4,6 @@
   visible while preserving comfortable 48rem reading line length.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -12,7 +11,7 @@
   import type { CalendarDate } from '$lib/logic/dates.ts';
   import { dateIn, yearOf, type MonthDay } from '$lib/logic/diary-days.ts';
   import { streakOf } from '$lib/logic/diary-streak.ts';
-  import { monthAround, type DiaryCalendar } from '$lib/state/diary-calendar.svelte.ts';
+  import type { DiaryCalendar } from '$lib/state/diary-calendar.svelte.ts';
 
   import WrittenDays from './WrittenDays.svelte';
 
@@ -34,19 +33,7 @@
       .map((year) => dateIn(year, monthDay))
       .find((date) => date !== undefined && date <= today) ?? today,
   );
-  const targetMonth = $derived(monthAround(opening).from);
   const streak = $derived(streakOf(calendar.runs, today));
-
-  $effect(() => {
-    if (!active) return;
-    const target = targetMonth;
-    const _sync = calendar.resyncVersion;
-    untrack(() => {
-      if (!calendar.hasMonth(target) && calendar.month !== target) {
-        void calendar.showMonth(target);
-      }
-    });
-  });
 </script>
 
 {#if active}

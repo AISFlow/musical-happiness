@@ -9,6 +9,7 @@
   is not written yet) and the most ever, counted on the reader's today.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { parseDate, type DateValue as PickedDay } from '@internationalized/date';
   import FlameIcon from '@lucide/svelte/icons/flame';
 
@@ -51,6 +52,30 @@
   const visibleMonth = $derived(monthAround(placeholder.toString() as CalendarDate).from);
   const visibleDays = $derived(calendar.daysOf(visibleMonth));
 
+  $effect(() => calendar.pinMonth(visibleMonth));
+
+  let lastFetch: { calendar: DiaryCalendar; sync: number; month: CalendarDate } | undefined;
+  $effect(() => {
+    const activeCalendar = calendar;
+    const month = visibleMonth;
+    const sync = activeCalendar.resyncVersion;
+    if (activeCalendar.hasMonth(month)) {
+      lastFetch = undefined;
+      return;
+    }
+    if (
+      lastFetch?.calendar === activeCalendar &&
+      lastFetch.sync === sync &&
+      lastFetch.month === month
+    ) {
+      return;
+    }
+    lastFetch = { calendar: activeCalendar, sync, month };
+    untrack(() => {
+      activeCalendar.ensureMonth(month);
+    });
+  });
+
   function pick(picked: PickedDay | undefined): void {
     if (picked) onPick(picked.toString() as CalendarDate);
   }
@@ -83,13 +108,8 @@
     bind:placeholder={
       () => placeholder,
       (moved: PickedDay) => {
-        // The placeholder follows the focus from day to day: a month is read as it is gone to.
-        const another = moved.year !== placeholder.year || moved.month !== placeholder.month;
+        // Updating placeholder updates `visibleMonth`, whose `$effect` pins and ensures the month.
         placeholder = moved;
-        if (another) {
-          const movedDate = moved.toString() as CalendarDate;
-          if (!calendar.hasMonth(movedDate)) void calendar.showMonth(movedDate);
-        }
       }
     }
     {locale}

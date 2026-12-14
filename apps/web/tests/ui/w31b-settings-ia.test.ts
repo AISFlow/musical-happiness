@@ -17,15 +17,26 @@ import { overlayDepth, releaseOverlayEntries } from '$lib/layout/back.svelte.ts'
 import type { Account, PersonalPrivacy } from '$lib/state/backend.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { Organizations, OrgMember } from '$lib/state/organization.ts';
+import type { Security } from '$lib/state/security.ts';
 
 import { setup } from '../state/support.ts';
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 35));
+const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+
+function restoreScrollIntoView(): void {
+  if (originalScrollIntoView) {
+    Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoView);
+  } else {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+}
 
 afterEach(async () => {
   releaseOverlayEntries();
   cleanup();
   await settle();
+  restoreScrollIntoView();
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -139,47 +150,106 @@ describe('AccountSettings jump buttons inside SettingsDialog', () => {
   });
 });
 
-describe('OrgPage Settings IA nav buttons and lazy Danger gating', () => {
-  it('uses button nav with zero hash/history changes, tracks active section, and gates danger target', async () => {
+function makeOrgAdmin(): OrgAdmin {
+  const adminMember: OrgMember = {
+    userId: 'u1',
+    username: 'ada',
+    displayName: 'Ada',
+    role: 'admin',
+  };
+  const orgsApi: Organizations = {
+    organization: vi.fn().mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Research',
+      allowPublicLinks: true,
+      allowExport: true,
+      allowApiTokens: true,
+      createdAt: 0,
+    }),
+    workspaces: vi.fn().mockResolvedValue([]),
+    members: vi.fn().mockResolvedValue({ members: [adminMember], nextCursor: null }),
+    records: vi.fn().mockResolvedValue({ records: [], canExport: false }),
+    oidcProvider: vi.fn().mockResolvedValue({ configured: false }),
+    oidcDomains: vi.fn().mockResolvedValue([]),
+    usage: vi.fn().mockRejectedValue(new Error('skip')),
+    aiSettings: vi.fn().mockRejectedValue(new Error('skip')),
+    embeddingsSettings: vi.fn().mockRejectedValue(new Error('skip')),
+    geoSettings: vi.fn().mockRejectedValue(new Error('skip')),
+    apiTokens: vi.fn().mockResolvedValue([]),
+    webhooks: {
+      list: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+      deliveries: vi.fn().mockResolvedValue([]),
+      test: vi.fn(),
+    },
+  } as unknown as Organizations;
+  return new OrgAdmin(orgsApi, 'org-1');
+}
+
+function makeMockSecurity(): () => Promise<Security> {
+  const security = {
+    orgDeletion: vi.fn().mockResolvedValue({ name: 'Acme Research', graceDays: 14, refusal: null }),
+    orgPasskeyPolicy: vi.fn().mockResolvedValue({ required: false, canRequire: true }),
+    setOrgPasskeyPolicy: vi.fn().mockResolvedValue({ required: true, canRequire: true }),
+    scheduleOrgDeletion: vi.fn().mockResolvedValue(undefined),
+    stepUpState: vi.fn().mockResolvedValue({ password: true, passkey: false }),
+    stepUpWithPasskey: vi.fn().mockResolvedValue(undefined),
+  } as unknown as Security;
+  return vi.fn<() => Promise<Security>>().mockResolvedValue(security);
+}
+
+interface ObserverRecord {
+  callback: IntersectionObserverCallback;
+  elements: Set<Element>;
+  disconnected: boolean;
+}
+
+function stubIntersectionObserver(): ObserverRecord[] {
+  const observers: ObserverRecord[] = [];
+  class MockIntersectionObserver implements IntersectionObserver {
+    readonly root = null;
+    readonly rootMargin = '';
+    readonly scrollMargin = '';
+    readonly thresholds = [0];
+    readonly #record: ObserverRecord;
+
+    constructor(callback: IntersectionObserverCallback) {
+      this.#record = { callback, elements: new Set(), disconnected: false };
+      observers.push(this.#record);
+    }
+
+    observe(target: Element): void {
+      this.#record.elements.add(target);
+    }
+
+    unobserve(target: Element): void {
+      this.#record.elements.delete(target);
+    }
+
+    disconnect(): void {
+      this.#record.disconnected = true;
+      this.#record.elements.clear();
+    }
+
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
+  }
+  vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+  return observers;
+}
+
+describe('OrgPage Settings IA nav buttons, lazy Danger gating, and IntersectionObserver tracking', () => {
+  it('gates Danger nav on both lazy chunk readiness and security prop, tracks observer entries, and keeps Danger active on click', async () => {
     const scrollSpy = vi.fn();
     Element.prototype.scrollIntoView = scrollSpy;
-    const adminMember: OrgMember = {
-      userId: 'u1',
-      username: 'ada',
-      displayName: 'Ada',
-      role: 'admin',
-    };
-    const orgsApi: Organizations = {
-      organization: vi.fn().mockResolvedValue({
-        id: 'org-1',
-        name: 'Acme Research',
-        allowPublicLinks: true,
-        allowExport: true,
-        allowApiTokens: true,
-        createdAt: 0,
-      }),
-      workspaces: vi.fn().mockResolvedValue([]),
-      members: vi.fn().mockResolvedValue({ members: [adminMember], nextCursor: null }),
-      records: vi.fn().mockResolvedValue({ records: [], canExport: false }),
-      oidcProvider: vi.fn().mockResolvedValue({ configured: false }),
-      oidcDomains: vi.fn().mockResolvedValue([]),
-      usage: vi.fn().mockRejectedValue(new Error('skip')),
-      aiSettings: vi.fn().mockRejectedValue(new Error('skip')),
-      embeddingsSettings: vi.fn().mockRejectedValue(new Error('skip')),
-      geoSettings: vi.fn().mockRejectedValue(new Error('skip')),
-      apiTokens: vi.fn().mockResolvedValue([]),
-      webhooks: {
-        list: vi.fn().mockResolvedValue([]),
-        create: vi.fn(),
-        update: vi.fn(),
-        remove: vi.fn(),
-        deliveries: vi.fn().mockResolvedValue([]),
-        test: vi.fn(),
-      },
-    } as unknown as Organizations;
+    const observers = stubIntersectionObserver();
 
-    const admin = new OrgAdmin(orgsApi, 'org-1');
+    const admin = makeOrgAdmin();
     await admin.load();
+    const security = makeMockSecurity();
 
     render(OrgPage, {
       admin,
@@ -188,20 +258,86 @@ describe('OrgPage Settings IA nav buttons and lazy Danger gating', () => {
       homeHref: '/',
       workspaceHref: (id: string) => `/w/${id}`,
       onSsoSignIn: vi.fn().mockResolvedValue(undefined),
+      security,
     });
 
-    const nav = await screen.findByTestId('org-settings-nav');
+    const nav = screen.getByTestId('org-settings-nav');
     expect(nav.querySelectorAll('a')).toHaveLength(0);
+    // Before the lazy OrgDangerZone chunk finishes loading, neither the section nor the nav item exists.
+    expect(document.getElementById('org-sec-danger')).toBeNull();
+    expect(nav.querySelector('[data-section-id="org-sec-danger"]')).toBeNull();
     expect(within(nav).getAllByRole('button')).toHaveLength(11);
+
+    // Once the lazy chunk resolves with security configured, both section and nav button mount.
+    await waitFor(() => {
+      expect(nav.querySelector('[data-section-id="org-sec-danger"]')).not.toBeNull();
+      expect(document.getElementById('org-sec-danger')).not.toBeNull();
+    });
+    expect(within(nav).getAllByRole('button')).toHaveLength(12);
+
+    const activeObserver = observers[observers.length - 1];
+    expect(activeObserver).toBeDefined();
+    const aiSection = document.getElementById('org-sec-ai');
+    const recordsSection = document.getElementById('org-sec-records');
+    const dangerSection = document.getElementById('org-sec-danger');
+    if (!activeObserver || !aiSection || !recordsSection || !dangerSection) {
+      throw new Error('missing observed organization sections');
+    }
+
+    // Observer entry updates aria-current="location" cleanly on scroll.
+    activeObserver.callback(
+      [{ target: aiSection, isIntersecting: true } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await waitFor(() => {
+      expect(nav.querySelector('[data-section-id="org-sec-ai"]')).toHaveAttribute(
+        'aria-current',
+        'location',
+      );
+    });
+
+    // Clicking a short last section (Danger Zone) keeps aria-current="location" even when
+    // the observer reports an earlier section intersecting the top band while scroll settles.
     const lenBefore = history.length;
-    const recordsBtn = nav.querySelector<HTMLButtonElement>('[data-section-id="org-sec-records"]');
-    expect(recordsBtn).not.toBeNull();
-    if (recordsBtn) {
-      await fireEvent.click(recordsBtn);
-      expect(recordsBtn).toHaveAttribute('aria-current', 'location');
+    const dangerBtn = nav.querySelector<HTMLButtonElement>('[data-section-id="org-sec-danger"]');
+    expect(dangerBtn).not.toBeNull();
+    if (dangerBtn) {
+      await fireEvent.click(dangerBtn);
+      expect(dangerBtn).toHaveAttribute('aria-current', 'location');
     }
     expect(history.length).toBe(lenBefore);
     expect(location.hash).toBe('');
     expect(scrollSpy).toHaveBeenCalled();
+
+    activeObserver.callback(
+      [
+        { target: aiSection, isIntersecting: false } as unknown as IntersectionObserverEntry,
+        { target: recordsSection, isIntersecting: true } as unknown as IntersectionObserverEntry,
+        { target: dangerSection, isIntersecting: false } as unknown as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+    expect(nav.querySelector('[data-section-id="org-sec-danger"]')).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    expect(nav.querySelector('[data-section-id="org-sec-records"]')).not.toHaveAttribute(
+      'aria-current',
+    );
+
+    // Without security (even after dangerChunk is loaded in module cache), Danger nav is omitted.
+    cleanup();
+    render(OrgPage, {
+      admin,
+      locale: 'en',
+      meId: 'u1',
+      homeHref: '/',
+      workspaceHref: (id: string) => `/w/${id}`,
+      onSsoSignIn: vi.fn().mockResolvedValue(undefined),
+    });
+    const navNoSecurity = await screen.findByTestId('org-settings-nav');
+    expect(within(navNoSecurity).getAllByRole('button')).toHaveLength(11);
+    expect(navNoSecurity.querySelector('[data-section-id="org-sec-danger"]')).toBeNull();
+    expect(document.getElementById('org-sec-danger')).toBeNull();
   });
 });

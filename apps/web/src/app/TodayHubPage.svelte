@@ -55,11 +55,13 @@
 
   let { workspace, router }: Props = $props();
 
+  type RoutinesPresence = 'loading' | 'present' | 'empty';
+
   const uid = $props.id();
   const store = $derived(new TodayHubStore(workspace));
   let unlockingOwn = $state(false);
   let startingDiary = $state(false);
-  let routinesPresentFor = $state<string | undefined>(undefined);
+  let routinesReport = $state<{ at: string; state: RoutinesPresence } | undefined>(undefined);
 
   const routinesStrip = new LazyChunk(
     () => import('$lib/features/routines/TodayRoutinesStrip.svelte'),
@@ -70,7 +72,13 @@
       ? workspace.info?.id
       : undefined,
   );
-  const hasVisibleRoutines = $derived(Boolean(routinesAt && routinesPresentFor === routinesAt));
+  const routinesState = $derived<RoutinesPresence>(
+    !routinesAt || routinesStrip.failed
+      ? 'empty'
+      : routinesReport?.at === routinesAt
+        ? routinesReport.state
+        : 'loading',
+  );
   const workspaceId = $derived(
     workspace.backend.course && workspace.info?.id && workspace.me?.id
       ? workspace.info.id
@@ -362,7 +370,7 @@
           canStartDiary={Boolean(openOwnWorkspace && workspace.backend.diary)}
           {startingDiary}
           hasWorkspace={Boolean(primaryWorkspaceId)}
-          hasRoutines={hasVisibleRoutines}
+          {routinesState}
           {spaceOf}
           meetingStartsAt={(meeting: TodayMeetingItem) =>
             displayDateTime(meeting.startsAt, {
@@ -410,9 +418,9 @@
                     onOpenAll={() => {
                       router.go({ kind: 'routines', workspaceId: at });
                     }}
-                    onPresence={(present: boolean) => {
-                      if (present) routinesPresentFor = at;
-                      else if (routinesPresentFor === at) routinesPresentFor = undefined;
+                    onPresence={(state: RoutinesPresence) => {
+                      if (routinesAt === at) routinesReport = { at, state };
+                      else if (routinesReport?.at === at) routinesReport = undefined;
                     }}
                   />
                 {/snippet}

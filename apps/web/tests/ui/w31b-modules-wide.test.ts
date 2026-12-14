@@ -99,12 +99,9 @@ const SAMPLE_PAPER: LibraryItemView = {
 function makeLibraryApi(overrides: Partial<LibraryApi> = {}): LibraryApi {
   return {
     listItems: vi.fn().mockResolvedValue({ items: [SAMPLE_PAPER], total: 1 }),
-    getItem: vi.fn().mockResolvedValue({
+    getItemDetail: vi.fn().mockResolvedValue({
       item: SAMPLE_PAPER,
       backlinks: [],
-      notes: [],
-      highlights: [],
-      bookmarks: [],
     }),
     search: vi.fn().mockResolvedValue({ query: '', hits: [], total: 0 }),
     importBibliography: vi.fn(),
@@ -334,6 +331,7 @@ describe('LibraryScreen, RoutinesScreen, TodayHub, Catalog & PublicSite hygiene'
     const hub = await screen.findByTestId('today-hub-page');
     await waitFor(() => {
       expect(screen.queryByTestId('today-hub-skeleton')).toBeNull();
+      expect(screen.queryByTestId('today-routines-skeleton')).toBeNull();
     });
     const aside = within(hub).getByTestId('today-aside');
     expect(aside).toHaveAttribute('hidden');

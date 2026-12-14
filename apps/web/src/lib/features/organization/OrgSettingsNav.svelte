@@ -6,6 +6,8 @@
   section on scroll via `IntersectionObserver`.
 -->
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   interface Props {
@@ -40,36 +42,80 @@
     ],
   ];
 
+  const sectionIds = $derived([
+    ...NAV_GROUPS.flatMap((group) => group.map((item) => item.id)),
+    ...(showDanger ? ['org-sec-danger'] : []),
+  ]);
+  const currentSection = $derived(
+    sectionIds.includes(activeSection) ? activeSection : (sectionIds[0] ?? 'org-sec-workspaces'),
+  );
+
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- observer/scroll scratch set, never rendered directly
+  const visible = new Set<string>();
+  let observedIds: string[] = [];
+  let pinnedSection: string | undefined;
+  let pinTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function isAtScrollBottom(): boolean {
+    const doc = document.documentElement;
+    if (doc.scrollHeight <= window.innerHeight) return false;
+    return window.scrollY + window.innerHeight >= doc.scrollHeight - 4;
+  }
+
+  function syncActiveFromScroll(): void {
+    if (pinnedSection) return;
+    if (isAtScrollBottom() && observedIds.length > 0) {
+      const last = observedIds[observedIds.length - 1];
+      if (last) activeSection = last;
+      return;
+    }
+    const first = observedIds.find((id) => visible.has(id));
+    if (first) activeSection = first;
+  }
+
+  onDestroy(() => {
+    clearTimeout(pinTimer);
+    pinnedSection = undefined;
+  });
+
   $effect(() => {
-    const ids = [
-      ...NAV_GROUPS.flatMap((group) => group.map((item) => item.id)),
-      ...(showDanger ? ['org-sec-danger'] : []),
-    ];
+    const ids = sectionIds;
+    visible.clear();
+    observedIds = [];
     if (typeof IntersectionObserver === 'undefined') return;
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local observer tracking set, never rendered
-    const visible = new Set<string>();
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) visible.add(entry.target.id);
           else visible.delete(entry.target.id);
         }
-        const first = ids.find((id) => visible.has(id));
-        if (first) activeSection = first;
+        syncActiveFromScroll();
       },
       { rootMargin: '-10% 0px -70% 0px', threshold: 0 },
     );
     for (const id of ids) {
       const element = document.getElementById(id);
-      if (element) observer.observe(element);
+      if (element) {
+        observedIds.push(id);
+        observer.observe(element);
+      }
     }
     return () => {
       observer.disconnect();
+      visible.clear();
+      observedIds = [];
     };
   });
 
   function jumpTo(id: string): void {
     activeSection = id;
+    // Keep the chosen section active while smooth/programmatic scroll settles,
+    // including short last sections (Danger Zone) that cannot reach the top band.
+    pinnedSection = id;
+    clearTimeout(pinTimer);
+    pinTimer = setTimeout(() => {
+      pinnedSection = undefined;
+    }, 450);
     const section = document.getElementById(id);
     if (!section) return;
     section.scrollIntoView({ block: 'start' });
@@ -79,6 +125,8 @@
   }
 </script>
 
+<svelte:window onscroll={syncActiveFromScroll} />
+
 <nav class="org-nav" aria-label={m.org_title()} data-testid="org-settings-nav">
   {#each NAV_GROUPS as group, idx (idx)}
     <div class="org-nav-group">
@@ -87,7 +135,7 @@
           type="button"
           class="org-nav-link min-h-9 roomy:min-h-touch"
           data-section-id={item.id}
-          aria-current={activeSection === item.id ? 'location' : undefined}
+          aria-current={currentSection === item.id ? 'location' : undefined}
           onclick={() => {
             jumpTo(item.id);
           }}
@@ -104,7 +152,7 @@
         class="org-nav-link min-h-9 roomy:min-h-touch"
         data-section-id="org-sec-danger"
         data-danger="true"
-        aria-current={activeSection === 'org-sec-danger' ? 'location' : undefined}
+        aria-current={currentSection === 'org-sec-danger' ? 'location' : undefined}
         onclick={() => {
           jumpTo('org-sec-danger');
         }}
