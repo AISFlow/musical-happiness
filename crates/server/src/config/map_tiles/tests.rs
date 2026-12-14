@@ -250,25 +250,28 @@ fn map_base_path_redacts_raw_input_and_rejects_mismatched_storage() {
     let s3 = S3Config::default();
     let tmp = default_tmp();
 
-    for secret_input in [
+    for (idx, candidate) in [
         "https://deploy:s3cr3t_tok@maps.fvoci.com",
         "https://maps.fvoci.com?sig=s3cr3t_q#s3cr3t_f",
         "https://maps.fvoci.com/s3cr3t_dir/%2e%2e",
         "http://s3cr3t-host.internal/tiles",
         "https://s3cr3t_bad.fvoci.com",
         "s3cr3t_relative",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let err = MapTilesSettings {
-            map_base_path: secret_input.to_owned(),
+            map_base_path: candidate.to_owned(),
             ..MapTilesSettings::default()
         }
         .check(ServerScheme::Https, "local", "./files", &tmp, &s3)
-        .expect_err("must reject secret-bearing invalid map_base_path");
+        .expect_err("must reject invalid map_base_path");
         let msg = err.to_string();
-        assert!(msg.contains("map_base_path"), "{secret_input}: {msg}");
+        assert!(msg.contains("map_base_path"), "case #{idx}: {msg}");
         assert!(
             !msg.contains("s3cr3t"),
-            "error must never echo raw map_base_path: {msg}"
+            "case #{idx}: error must never echo raw map_base_path: {msg}"
         );
     }
 
