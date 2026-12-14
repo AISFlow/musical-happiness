@@ -18,6 +18,14 @@ const NOTICES: Record<string, { file: string; about: string }[]> = {
       about: 'Its preset shape geometries are derived from ECMA-376 Part 1 (Office Open XML).',
     },
   ],
+  // The diagram library's layered layout engine and edge path builder are
+  // derived from Pele (its THIRD_PARTY_NOTICES).
+  mermaid: [
+    {
+      file: 'THIRD_PARTY_NOTICES',
+      about: 'Its layered layout engine and edge path builder are derived from Pele.',
+    },
+  ],
 };
 
 /** The package's licence, its other notices added to the text. */

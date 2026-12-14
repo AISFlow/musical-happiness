@@ -19,14 +19,6 @@ minimumReleaseAge: 1440
 allowBuilds:
   esbuild: false
 
-# openapi-typescript 7.13.0 names TypeScript ^5 only, and makes the client's types
-# from the contract under TypeScript 6 as it did under 5 (web `check` compares them).
-# Upstream the gap is only that range (openapi-ts/openapi-typescript#2550): remove
-# this once a release names 6.
-peerDependencyRules:
-  allowedVersions:
-    openapi-typescript>typescript: '6'
-
 # @sveltejs/mcp 0.1.31, whose autofixer web `check` runs, lints with ESLint 9 of its own
 # (upstream names eslint ^9), and eslint 9 is marked deprecated. Accepted for that one
 # version, not overridden: an ESLint 10 under the autofixer could change what it
@@ -34,5 +26,10 @@ peerDependencyRules:
 allowedDeprecatedVersions:
   eslint: '9.39.5'
 
+# openapi-typescript 7.13.0 names TypeScript ^5 only, and makes the client's types
+# from the contract under TypeScript 6 as it did under 5 (web `check` compares them).
+# Upstream the gap is only that range (openapi-ts/openapi-typescript#2550): remove
+# the `:peer` override once a release names 6.
 overrides:
   katex: '0.19.1'
+  'openapi-typescript>typescript:peer': '^5 || ^6'
