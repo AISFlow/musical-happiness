@@ -8,6 +8,7 @@
   for the one above it (`onlinked`).
 -->
 <script lang="ts">
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import { onMount } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -31,6 +32,14 @@
   const uid = $props.id();
   const knowledge = $derived(workspace.backend.knowledge);
   const titles = $derived(referenceTitles(workspace));
+  const current = $derived(
+    workspace.info?.id &&
+      'references' in workspace.backend &&
+      typeof workspace.backend.watchSelf === 'function'
+      ? titles.of(blockId)
+      : undefined,
+  );
+  const blankTitle = $derived(current?.title.trim() === '');
 
   let open = $state(false);
   let found = $state.raw<UnlinkedMention[]>();
@@ -106,15 +115,20 @@
   }
 </script>
 
-{#if knowledge}
+{#if knowledge && !blankTitle}
   <section class="flex flex-col gap-2" data-testid="unlinked-mentions" data-print-hide>
     <Button
       variant="ghost"
-      class="self-start roomy:min-h-touch"
+      size="sm"
+      class="self-start text-muted-foreground hover:text-foreground roomy:min-h-touch"
       aria-expanded={open}
       aria-controls="{uid}-list"
       onclick={() => void toggle()}
     >
+      <ChevronRightIcon
+        class={['size-3.5 transition-transform', open && 'rotate-90']}
+        aria-hidden="true"
+      />
       {m.knowledge_unlinked_mentions()}
       {#if found}<span class="font-normal text-muted-foreground">{found.length}</span>{/if}
     </Button>

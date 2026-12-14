@@ -28,6 +28,11 @@
   import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
+  interface FooterHost {
+    readonly active: boolean;
+    mount(controls: Snippet): () => void;
+  }
+
   interface Props {
     /** The body's editor, once made. */
     editor: TiptapEditor | undefined;
@@ -39,13 +44,24 @@
     /** Runs `flush` just before the body's room is left or settled; optional `hasDraft` tells whether uncommitted text awaits. */
     leaving?:
       ((flush: () => void, hasDraft?: () => boolean) => (() => void) | undefined) | undefined;
+    /** Optional enclosing review bar host so both share one aligned footer row. */
+    footerHost?: FooterHost | undefined;
     children: Snippet;
   }
 
-  let { editor, references, enabled, suggesting = false, leaving, children }: Props = $props();
+  let {
+    editor,
+    references,
+    enabled,
+    suggesting = false,
+    leaving,
+    footerHost,
+    children,
+  }: Props = $props();
 
   const INDENT = '  ';
   const uid = $props.id();
+  const hosted = $derived(footerHost?.active === true);
 
   let mode = $state<'rich' | 'source'>('rich');
   let source = $state.raw<Source | undefined>();
@@ -257,7 +273,34 @@
   $effect.pre(() => () => {
     if (dirty) commit();
   });
+
+  // Hand the mode switch to the enclosing review bar when one is mounted so both share one row.
+  $effect(() => footerHost?.mount(modeSwitch));
 </script>
+
+{#snippet modeSwitch()}
+  {#if offered && editor}
+    <div
+      class={['switch', hosted && 'inline-switch']}
+      role="group"
+      aria-label={m.editor_source_mode()}
+    >
+      {#each [['rich', m.editor_source_rich()], ['source', m.editor_source_markdown()]] as const as [name, label] (name)}
+        <button
+          type="button"
+          class="choice"
+          aria-pressed={mode === name}
+          aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
+          data-testid="body-mode-{name}"
+          onkeydown={hosted ? switched : undefined}
+          onclick={() => void (name === 'source' ? toSource() : toRich())}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 
 <div class="source-host" role="presentation" onkeydowncapture={switched}>
   {#if mode === 'source'}
@@ -288,21 +331,8 @@
     {@render children()}
   </div>
   <!-- Below the body: the body starts where it does without the switch, and nothing moves when the editor arrives. -->
-  {#if offered && editor}
-    <div class="switch" role="group" aria-label={m.editor_source_mode()}>
-      {#each [['rich', m.editor_source_rich()], ['source', m.editor_source_markdown()]] as const as [name, label] (name)}
-        <button
-          type="button"
-          class="choice"
-          aria-pressed={mode === name}
-          aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
-          data-testid="body-mode-{name}"
-          onclick={() => void (name === 'source' ? toSource() : toRich())}
-        >
-          {label}
-        </button>
-      {/each}
-    </div>
+  {#if !hosted}
+    {@render modeSwitch()}
   {/if}
 </div>
 
@@ -313,17 +343,23 @@
     gap: 0.25rem;
     margin-block-start: 0.5rem;
   }
+  .inline-switch {
+    margin-block-start: 0;
+  }
   .choice {
     min-height: 2rem;
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     padding: 0 0.625rem;
     font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
     color: var(--muted-foreground);
   }
   .choice[aria-pressed='true'] {
+    border-color: var(--border);
     background: var(--muted);
     color: var(--foreground);
-    font-weight: 600;
   }
   .choice:hover {
     color: var(--foreground);

@@ -66,9 +66,9 @@
       data-testid="person-profile"
       data-person={username}
     >
-      <span class="min-w-0 truncate" translate="no">{titled}</span>
+      <span class="max-w-full min-w-0 shrink-0 truncate" translate="no">{titled}</span>
       {#if displayName}
-        <span class="max-w-[50%] min-w-0 shrink-0 truncate text-muted-foreground" translate="no">
+        <span class="min-w-0 shrink truncate text-muted-foreground" translate="no">
           @{username}
         </span>
       {/if}

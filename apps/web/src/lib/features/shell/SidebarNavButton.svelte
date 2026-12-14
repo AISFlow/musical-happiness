@@ -23,7 +23,7 @@
   type="button"
   data-testid={testId}
   aria-current={active ? 'page' : undefined}
-  class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium roomy:min-h-touch"
+  class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-accent/55 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium roomy:min-h-touch"
   {onclick}
   onpointerenter={onWarm}
   onfocus={onWarm}

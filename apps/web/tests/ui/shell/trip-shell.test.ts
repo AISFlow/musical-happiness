@@ -3,9 +3,10 @@
  * its words when it has no title, its kind in the trash, its place among the
  * recently opened, and among the hidden ones. (The search of the workspace
  * finding the open ones the reader has not joined: `search-places.test.ts`.)
- * And the sidebar as a phone's drawer: the knowledge graph beside Today, the
- * tools of the workspace at the foot of the list that scrolls, so that the
- * list keeps its room; beside the board, all at the foot as before.
+ * And the sidebar as a phone's drawer: Today and the knowledge graph stacked in
+ * a uniform 1-column list, the tools of the workspace at the foot of the list
+ * that scrolls, so that the list keeps its room; beside the board, all at the
+ * foot as before.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -197,13 +198,13 @@ describe('the sidebar as a drawer', () => {
     return workspace;
   }
 
-  it('puts Today and the graph side by side, and the tools at the foot of the list', async () => {
+  it('stacks Today and the graph in 1 column, and puts the tools at the foot of the list', async () => {
     show(await loaded(), false);
     const today = screen.getByTestId('open-today-hub');
     const graph = screen.getByTestId('open-graph');
-    const row = today.parentElement;
-    expect(row).toBe(graph.parentElement);
-    expect(row).toHaveClass('grid', 'grid-cols-2');
+    expect(today.parentElement).not.toBe(graph.parentElement);
+    expect(today.parentElement).not.toHaveClass('grid-cols-2');
+    expect(graph.parentElement).not.toHaveClass('grid-cols-2');
 
     const list = screen.getByTestId('sidebar-list');
     const tools = screen.getByTestId('sidebar-drawer-tools');

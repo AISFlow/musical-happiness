@@ -307,6 +307,7 @@
     border-radius: var(--radius-md);
     padding: 0 0.75rem;
     font-size: 0.875rem;
+    font-weight: 500;
     white-space: nowrap;
     text-overflow: ellipsis;
     color: var(--muted-foreground);
@@ -314,7 +315,6 @@
   .tab[aria-selected='true'] {
     background: var(--muted);
     color: var(--foreground);
-    font-weight: 600;
   }
   .tab:focus-visible {
     outline: 2px solid var(--ring);

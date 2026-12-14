@@ -132,7 +132,7 @@
     },
   ]);
 
-  const TITLE = 'w-full min-w-0 text-xl font-semibold tracking-tight @card-roomy/card:text-2xl';
+  const TITLE = 'min-w-0 py-0.5 text-xl font-semibold tracking-tight @card-roomy/card:text-2xl';
 </script>
 
 <div class="flex flex-col items-start gap-1" data-testid="card-heading">
@@ -195,7 +195,7 @@
       enterkeyhint="done"
       class={[
         TITLE,
-        'field-sizing-content resize-none overflow-hidden rounded-md bg-transparent placeholder:text-muted-foreground roomy:min-h-touch',
+        '-mx-1.5 field-sizing-content w-[calc(100%+0.75rem)] resize-none overflow-hidden rounded-md bg-transparent px-1.5 placeholder:text-muted-foreground roomy:min-h-touch',
       ]}
       onfocus={() => {
         editing = true;
@@ -209,7 +209,7 @@
       {#snippet child({ props })}
         <h2
           {...props}
-          class={[TITLE, card.title === '' && 'text-muted-foreground']}
+          class={[TITLE, 'w-full', card.title === '' && 'text-muted-foreground']}
           data-testid="card-title"
         >
           {card.title || m['KanbanCard.untitled']()}
@@ -217,7 +217,10 @@
       {/snippet}
     </Dialog.Title>
   {:else}
-    <h2 class={[TITLE, card.title === '' && 'text-muted-foreground']} data-testid="card-title">
+    <h2
+      class={[TITLE, 'w-full', card.title === '' && 'text-muted-foreground']}
+      data-testid="card-title"
+    >
       {card.title || m['KanbanCard.untitled']()}
     </h2>
   {/if}

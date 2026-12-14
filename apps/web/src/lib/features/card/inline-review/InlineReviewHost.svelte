@@ -8,7 +8,7 @@
   import PenLineIcon from '@lucide/svelte/icons/pen-line';
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import type { Transaction } from '@tiptap/pm/state';
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
 
   import { anchorThread, findInlineCommentRange } from '$lib/editor/inline-comment-mark.ts';
@@ -38,6 +38,8 @@
 
   interface Props extends ReviewHostProps {
     bridge: InlineReviewBridge;
+    /** Optional editor mode controls placed beside the comments toggle on the same row. */
+    footerControls?: Snippet | undefined;
   }
 
   let {
@@ -46,6 +48,7 @@
     loadApi,
     editor,
     bridge,
+    footerControls,
     of,
     canEdit,
     canComment,
@@ -359,22 +362,25 @@
     {/if}
   </div>
 
-  <button
-    bind:this={toggleBtn}
-    type="button"
-    class="ir-pill-btn"
-    aria-expanded={effectiveOpen}
-    data-testid="inline-review-toggle"
-    onclick={() => {
-      railOpen = !effectiveOpen;
-      if (!railOpen) bridge.clearPending();
-    }}
-  >
-    <MessageSquareIcon class="size-3.5" aria-hidden="true" />
-    {badgeCount > 0
-      ? m.inline_review_rail_toggle({ count: badgeCount })
-      : m.inline_review_rail_open_button()}
-  </button>
+  <div class="ir-bar-right">
+    {@render footerControls?.()}
+    <button
+      bind:this={toggleBtn}
+      type="button"
+      class="ir-pill-btn"
+      aria-expanded={effectiveOpen}
+      data-testid="inline-review-toggle"
+      onclick={() => {
+        railOpen = !effectiveOpen;
+        if (!railOpen) bridge.clearPending();
+      }}
+    >
+      <MessageSquareIcon class="size-3.5" aria-hidden="true" />
+      {badgeCount > 0
+        ? m.inline_review_rail_toggle({ count: badgeCount })
+        : m.inline_review_rail_open_button()}
+    </button>
+  </div>
 </div>
 
 <div

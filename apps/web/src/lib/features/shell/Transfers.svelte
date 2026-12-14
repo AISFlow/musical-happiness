@@ -8,9 +8,10 @@
   More uploads than four at once are one card, with the list of each behind
   a button.
 
-  Where it is: at the bottom right, above any dialog, which does not close
-  when it is pressed, and above what is pinned to the bottom edge (the round
-  "New" button of a folded board header, the comment field of an open card).
+  Where it is: at the bottom right, under an open dialog until reached by F8
+  (which brings it above dialogs without closing them), and above what is pinned
+  to the bottom edge (the round "New" button of a folded board header, the
+  comment field of an open card, or the knowledge graph summary on narrow screens).
   In a window narrower than `sm` (40rem) it is as wide as the window and
   above a line of problems too, and it steps aside while the reader writes
   (the focus in a field): there the keyboard, the comment field and the line
@@ -287,7 +288,7 @@
   <section
     bind:this={stack}
     aria-label={m.shell_transfers_label()}
-    class="pointer-events-none fixed right-[calc(0.75rem+var(--safe-right))] bottom-[calc(var(--transfers-lift)+var(--safe-bottom)+var(--keyboard))] left-[calc(0.75rem+var(--safe-left))] z-[60] data-writing:max-sm:hidden sm:right-[calc(1rem+var(--safe-right))] sm:left-auto sm:w-[22rem]"
+    class="pointer-events-none fixed right-[calc(0.75rem+var(--safe-right))] bottom-[calc(var(--transfers-lift)+var(--safe-bottom)+var(--keyboard))] left-[calc(0.75rem+var(--safe-left))] z-45 data-reached:z-[60] data-writing:max-sm:hidden sm:right-[calc(1rem+var(--safe-right))] sm:left-auto sm:w-[22rem]"
     data-testid="transfers"
     data-transfers
     data-print-hide
@@ -415,6 +416,13 @@
   /* Above the comment field, the last row of an open card. */
   :global(:root:has([data-card-dialog])) section {
     --transfers-lift: 6.5rem;
+  }
+
+  /* Clear of Knowledge Graph's bottom summary card on narrow viewports. */
+  @media (max-width: 39.99rem) {
+    :global(:root:has([data-testid='graph-summary'])) section {
+      --transfers-lift: 7.5rem;
+    }
   }
 
   /* Aside while a sheet is open from the bottom (BottomSheet): back when it closes, or reached. */

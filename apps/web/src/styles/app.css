@@ -316,7 +316,7 @@
    */
   --font-sans-stack:
     'Noto Sans', 'Noto Sans KR', 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC', system-ui,
-    sans-serif;
+    sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
   --font-mono-stack: 'D2Coding', ui-monospace, 'Noto Sans Mono', monospace;
 
   /* Line height of one-line controls and labels, and of running text. */
@@ -327,19 +327,19 @@
 :lang(ko) {
   --font-sans-stack:
     'Noto Sans KR', 'Noto Sans', 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC', system-ui,
-    sans-serif;
+    sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
 }
 
 :lang(ja) {
   --font-sans-stack:
     'Noto Sans JP', 'Noto Sans', 'Noto Sans KR', 'Noto Sans SC', 'Noto Sans TC', system-ui,
-    sans-serif;
+    sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
 }
 
 :lang(zh) {
   --font-sans-stack:
     'Noto Sans', 'Noto Sans SC', 'Noto Sans TC', 'Noto Sans JP', 'Noto Sans KR', system-ui,
-    sans-serif;
+    sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
 }
 
 :lang(zh-Hant),
@@ -347,7 +347,7 @@
 :lang(zh-HK) {
   --font-sans-stack:
     'Noto Sans', 'Noto Sans TC', 'Noto Sans SC', 'Noto Sans JP', 'Noto Sans KR', system-ui,
-    sans-serif;
+    sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
 }
 
 /*

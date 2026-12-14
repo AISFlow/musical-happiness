@@ -108,7 +108,7 @@
     <button
       type="button"
       aria-expanded={!folded}
-      class="flex min-h-8 w-full items-center gap-1 rounded-md py-1 pl-1 text-left text-xs font-medium text-muted-foreground hover:bg-sidebar-accent roomy:min-h-touch"
+      class="flex min-h-8 w-full items-center gap-1 rounded-md py-1 pl-1 text-left text-xs font-medium text-muted-foreground hover:bg-sidebar-accent/55 roomy:min-h-touch"
       onclick={() => {
         folded = !folded;
       }}
@@ -136,7 +136,7 @@
                   ? 'page'
                   : undefined}
                 aria-describedby={describedBy}
-                class="flex min-h-8 items-center gap-2 rounded-md py-1 pr-2 pl-2 select-none [-webkit-touch-callout:none] hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium roomy:min-h-touch"
+                class="flex min-h-8 items-center gap-2 rounded-md py-1 pr-2 pl-2 select-none [-webkit-touch-callout:none] hover:bg-sidebar-accent/55 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium roomy:min-h-touch"
                 onclick={(event: MouseEvent) => {
                   follow(event, favorite);
                 }}

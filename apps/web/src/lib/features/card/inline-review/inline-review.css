@@ -25,6 +25,15 @@
   gap: 0.5rem;
 }
 
+.ir-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
 .ir-segmented {
   display: inline-flex;
   align-items: center;
@@ -58,7 +67,6 @@
 .ir-seg-btn[aria-pressed='true'] {
   background: var(--background);
   color: var(--foreground);
-  font-weight: 600;
 }
 
 .ir-seg-btn:focus-visible,
@@ -100,7 +108,6 @@
 
 .ir-pill-btn[aria-expanded='true'] {
   background: var(--muted);
-  font-weight: 600;
 }
 
 .ir-docked-wrap {
@@ -211,7 +218,6 @@
 .ir-tab[aria-selected='true'] {
   background: var(--muted);
   color: var(--foreground);
-  font-weight: 600;
 }
 
 .ir-card {

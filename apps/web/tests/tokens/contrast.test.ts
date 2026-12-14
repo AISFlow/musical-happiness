@@ -176,3 +176,17 @@ describe('colour arithmetic', () => {
     expect(half.r).toBeCloseTo(0.214, 3);
   });
 });
+
+describe('cross-platform emoji font fallback', () => {
+  it('appends Apple, Segoe UI, and Noto Color Emoji after sans-serif in every --font-sans-stack block', () => {
+    const stacks = [...css.matchAll(/--font-sans-stack:\s*([^;]+);/g)].map((m) =>
+      (m[1] ?? '').replace(/\s+/g, ' ').trim(),
+    );
+    expect(stacks).toHaveLength(5);
+    for (const stack of stacks) {
+      expect(stack).toMatch(
+        /sans-serif,\s*'Apple Color Emoji',\s*'Segoe UI Emoji',\s*'Noto Color Emoji'$/,
+      );
+    }
+  });
+});
