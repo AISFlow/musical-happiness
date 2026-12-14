@@ -4,6 +4,7 @@ import type { CalendarDate } from '$lib/logic/dates.ts';
 import {
   durationParts,
   formatDurationInput,
+  formatPeriodHeading,
   formatTimerClock,
   fromDateTimeInput,
   groupEntriesByDay,
@@ -167,6 +168,45 @@ describe('time logic: inclusive period boundaries', () => {
     expect(shiftPeriod('2024-01-31' as CalendarDate, 'month', 1)).toBe('2024-02-29');
     expect(shiftPeriod('2026-03-01' as CalendarDate, 'day', -1)).toBe('2026-02-28');
     expect(shiftPeriod('2026-11-24' as CalendarDate, 'week', 1)).toBe('2026-12-01');
+  });
+
+  it('orders week range years to match locale YMD vs MDY conventions', () => {
+    expect(
+      formatPeriodHeading(
+        '2026-11-15' as CalendarDate,
+        '2026-11-21' as CalendarDate,
+        'week',
+        'ko-KR',
+        'Asia/Seoul',
+      ),
+    ).toBe('2026년 11월 15일 – 11월 21일');
+    expect(
+      formatPeriodHeading(
+        '2026-11-15' as CalendarDate,
+        '2026-11-21' as CalendarDate,
+        'week',
+        'en-US',
+        'America/New_York',
+      ),
+    ).toBe('Nov 15 – Nov 21, 2026');
+    expect(
+      formatPeriodHeading(
+        '2026-12-28' as CalendarDate,
+        '2027-01-03' as CalendarDate,
+        'week',
+        'ko-KR',
+        'Asia/Seoul',
+      ),
+    ).toBe('2026년 12월 28일 – 2027년 1월 3일');
+    expect(
+      formatPeriodHeading(
+        '2026-12-28' as CalendarDate,
+        '2027-01-03' as CalendarDate,
+        'week',
+        'en-US',
+        'America/New_York',
+      ),
+    ).toBe('Dec 28, 2026 – Jan 3, 2027');
   });
 });
 

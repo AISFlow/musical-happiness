@@ -206,12 +206,12 @@
     background: none;
     color: var(--muted-foreground);
     font-size: 0.875rem;
+    font-weight: 500;
     cursor: pointer;
   }
   .views button[aria-pressed='true'] {
     background: var(--accent);
     color: var(--foreground);
-    font-weight: 500;
   }
   .views :global(svg) {
     width: 1rem;

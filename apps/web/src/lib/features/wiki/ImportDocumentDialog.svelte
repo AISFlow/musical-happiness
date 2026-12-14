@@ -142,20 +142,38 @@
       </Dialog.Header>
 
       <div class="grid gap-3">
-        <div class="grid gap-1.5">
+        <div class="grid min-w-0 gap-1.5">
           <Label for="{uid}-file">{m.wiki_import_file_label()}</Label>
-          <input
-            id="{uid}-file"
-            type="file"
-            accept=".hwp,.hwpx,.docx"
-            disabled={submitting}
-            data-testid="import-document-file"
-            class="block w-full cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-base text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 fine:md:text-sm roomy:min-h-touch"
-            onchange={onFileChange}
-            {@attach (input: HTMLInputElement) => {
-              if (session) input.value = '';
-            }}
-          />
+          <div class="relative min-w-0">
+            <input
+              id="{uid}-file"
+              type="file"
+              accept=".hwp,.hwpx,.docx"
+              disabled={submitting}
+              data-testid="import-document-file"
+              class="peer sr-only"
+              onchange={onFileChange}
+              {@attach (input: HTMLInputElement) => {
+                if (session) input.value = '';
+              }}
+            />
+            <label
+              for="{uid}-file"
+              class={[
+                'flex w-full min-w-0 items-center gap-3 rounded-md border border-input bg-background px-3 py-2 text-base text-foreground peer-focus-visible:border-ring peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50 fine:md:text-sm roomy:min-h-touch',
+                submitting ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+              ]}
+            >
+              <span
+                class="shrink-0 rounded-sm bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
+              >
+                {m.ui_choose_file()}
+              </span>
+              <span class={['min-w-0 truncate', !file && 'text-muted-foreground']}>
+                {file ? file.name : m.ui_no_file_chosen()}
+              </span>
+            </label>
+          </div>
         </div>
 
         <div class="grid gap-1.5">

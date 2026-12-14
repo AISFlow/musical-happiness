@@ -39,24 +39,22 @@
 </script>
 
 {#if unit.kind === 'unit' && (amountText !== '' || dateText !== '')}
-  <span class="flex shrink-0 items-center gap-1 text-[0.6875rem] tabular-nums">
+  <span class="flex shrink-0 items-center gap-0.5 text-[0.625rem] tabular-nums">
     {#if amountText !== ''}
-      <span
-        class="rounded bg-muted px-1 py-0.5 text-muted-foreground"
-        data-testid="unit-tree-amount"
-      >
+      <span class="text-muted-foreground" data-testid="unit-tree-amount">
         {amountText}
       </span>
     {/if}
     {#if dateText !== ''}
       <span
         class={[
-          'rounded px-1 py-0.5 font-medium',
+          'font-medium',
           overdue
-            ? 'bg-destructive/15 text-destructive'
+            ? 'rounded bg-destructive/15 px-1 text-destructive'
             : isToday
-              ? 'bg-primary/15 text-primary'
+              ? 'rounded bg-primary/15 px-1 text-primary'
               : 'text-muted-foreground',
+          amountText !== '' && !overdue && !isToday && 'pl-0.5',
         ]}
         title={overdue
           ? `${effectiveDate} (${m.course_unit_badge_overdue()})`

@@ -133,11 +133,17 @@
       {/if}
     </div>
 
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-      <span class="tabular-nums" data-testid="time-entry-range">{startClock} – {endClock}</span>
+    <div
+      class="flex flex-col gap-0.5 text-xs text-muted-foreground sm:flex-row sm:items-baseline sm:gap-x-2"
+    >
+      <span class="shrink-0 tabular-nums" data-testid="time-entry-range">
+        {startClock} – {endClock}
+      </span>
       {#if entry.note}
-        <span aria-hidden="true">·</span>
-        <span class="min-w-0 break-words text-foreground/85" data-testid="time-entry-note">
+        <span
+          class="min-w-0 break-words text-foreground/85 sm:before:mr-2 sm:before:text-muted-foreground sm:before:content-['·']"
+          data-testid="time-entry-note"
+        >
           {entry.note}
         </span>
       {/if}

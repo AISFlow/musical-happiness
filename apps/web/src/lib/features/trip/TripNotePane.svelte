@@ -5,6 +5,11 @@
   editor renames the note, sets its day, and deletes it once that is confirmed.
 -->
 <script lang="ts">
+  import CarIcon from '@lucide/svelte/icons/car';
+  import FootprintsIcon from '@lucide/svelte/icons/footprints';
+  import PlaneIcon from '@lucide/svelte/icons/plane';
+  import ShipIcon from '@lucide/svelte/icons/ship';
+  import TrainFrontIcon from '@lucide/svelte/icons/train-front';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import type { Snippet } from 'svelte';
 
@@ -15,7 +20,7 @@
   import type { TripDaySummary, TripNote } from '$lib/state/trip-types.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
 
-  import { circled, duration, km, MODE_MARK } from './trip-format.ts';
+  import { circled, duration, km } from './trip-format.ts';
 
   interface Props {
     note: TripNote;
@@ -114,9 +119,21 @@
     <p class="note-route" data-testid="trip-note-route">
       {#each day.legs as leg (leg.toOrdinal)}
         <span class="note-leg">
-          {circled(leg.fromOrdinal)}→{circled(leg.toOrdinal)}
-          <span aria-hidden="true">{MODE_MARK[leg.mode]}</span>
-          {km(leg.distanceKm)} · {duration(leg.minutes)}
+          <span>{circled(leg.fromOrdinal)}→{circled(leg.toOrdinal)}</span>
+          {#if leg.mode === 'drive'}
+            <CarIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          {:else if leg.mode === 'walk'}
+            <FootprintsIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          {:else if leg.mode === 'transit'}
+            <TrainFrontIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          {:else if leg.mode === 'flight'}
+            <PlaneIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          {:else if leg.mode === 'ferry'}
+            <ShipIcon class="size-3.5 shrink-0" aria-hidden="true" />
+          {:else}
+            <span aria-hidden="true">·</span>
+          {/if}
+          <span>{km(leg.distanceKm)} · {duration(leg.minutes)}</span>
         </span>
       {/each}
       <span class="note-leg note-sum">Σ {km(day.distanceKm)} · {duration(day.minutes)}</span>
@@ -149,7 +166,7 @@
   }
   .note-title,
   .note-title-input {
-    flex: 1 1 12rem;
+    flex: 1 1 14rem;
     min-width: 0;
     min-height: 2.75rem;
     font-size: var(--text-xl);
@@ -189,6 +206,11 @@
     color: var(--muted-foreground);
     font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
+  }
+  .note-leg {
+    display: inline-flex;
+    gap: 0.25rem;
+    align-items: center;
   }
   .note-sum {
     color: var(--foreground);

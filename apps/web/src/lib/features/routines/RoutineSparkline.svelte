@@ -141,12 +141,12 @@
     border-radius: 0.25rem;
     color: var(--muted-foreground);
     font-size: 0.75rem;
+    font-weight: 500;
   }
 
   .spans button[aria-pressed='true'] {
     background: var(--hue-soft);
     color: var(--foreground);
-    font-weight: 600;
   }
 
   .spans button:focus-visible {

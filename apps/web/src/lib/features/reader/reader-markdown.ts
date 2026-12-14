@@ -80,7 +80,7 @@ class Drawing {
       case 'image': {
         const image = token as Tokens.Image;
         const href = safeHref(image.href);
-        const label = `🖼 ${withReferencesRead(image.text) || href || ''}`.trim();
+        const label = (withReferencesRead(image.text).trim() || href || '').trim();
         if (!href) {
           this.#text(label, parent);
           return;

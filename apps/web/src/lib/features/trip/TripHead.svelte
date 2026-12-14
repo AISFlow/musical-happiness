@@ -260,12 +260,12 @@
     color: var(--muted-foreground);
     border-bottom: 2px solid transparent;
     font-size: var(--text-sm);
+    font-weight: 500;
     white-space: nowrap;
   }
   .trip-tab[aria-selected='true'] {
     color: var(--foreground);
     border-bottom-color: var(--primary);
-    font-weight: 500;
   }
   .trip-problem,
   .trip-notice {

@@ -17,8 +17,15 @@
 </script>
 
 <script lang="ts">
+  import BookOpenIcon from '@lucide/svelte/icons/book-open';
+  import CoffeeIcon from '@lucide/svelte/icons/coffee';
+  import FilmIcon from '@lucide/svelte/icons/film';
+  import ImageIcon from '@lucide/svelte/icons/image';
+  import StarIcon from '@lucide/svelte/icons/star';
+  import UtensilsIcon from '@lucide/svelte/icons/utensils';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { CatalogEntry } from '$lib/state/catalog-types.ts';
+  import type { CatalogCategory, CatalogEntry } from '$lib/state/catalog-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -50,6 +57,14 @@
 
   const coverOf = (entry: CatalogEntry) => hub.api.coverUrl(hub.workspaceId, entry);
   const catalogName = (entry: CatalogEntry) => hub.catalogOf(entry.catalogId)?.title ?? '';
+  const CATEGORY_FALLBACK_ICON: Record<CatalogCategory, typeof StarIcon> = {
+    dining: UtensilsIcon,
+    cafe_drink: CoffeeIcon,
+    book: BookOpenIcon,
+    film: FilmIcon,
+    exhibition: ImageIcon,
+    other: StarIcon,
+  };
 </script>
 
 {#snippet rating(entry: CatalogEntry)}
@@ -129,6 +144,8 @@
   <ul class="gallery" data-testid="catalog-gallery" aria-busy={hub.entriesStatus === 'loading'}>
     {#each hub.entries as entry (entry.id)}
       {@const cover = coverOf(entry)}
+      {@const catalog = hub.catalogOf(entry.catalogId)}
+      {@const FallbackIcon = CATEGORY_FALLBACK_ICON[catalog?.category ?? 'other']}
       <li>
         <button
           type="button"
@@ -143,7 +160,11 @@
               <img src={cover} alt="" loading="lazy" decoding="async" />
             {:else}
               <span class="placeholder" aria-hidden="true">
-                {hub.catalogOf(entry.catalogId)?.icon || '⭐'}
+                {#if catalog?.icon}
+                  {catalog.icon}
+                {:else}
+                  <FallbackIcon class="size-9 text-muted-foreground" />
+                {/if}
               </span>
             {/if}
           </span>

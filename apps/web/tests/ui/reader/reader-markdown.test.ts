@@ -67,6 +67,8 @@ describe('the article drawn from its Markdown', () => {
     expect(root.querySelector('a[href^="javascript"], a[href^="data"]')).toBeNull();
     const image = root.querySelector('a.reader-image-link');
     expect(image?.getAttribute('href')).toBe('https://example.com/p.png');
+    expect(image?.textContent).toBe('picture');
+    expect(image?.textContent).not.toContain('🖼');
     expect((window as { ran?: boolean }).ran).toBeUndefined();
   });
 
