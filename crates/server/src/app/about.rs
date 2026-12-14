@@ -21,8 +21,10 @@ pub struct ServerMetadata {
     pub build_date: String,
     /// The version string of the PostgreSQL the server runs on.
     pub db_version: String,
-    /// Same-origin path prefix for self-hosted vector basemap assets (`map_base_path`),
-    /// such as `"/api/geo"` or `"/tiles"`, or empty when disabled.
+    /// Base URL or same-origin path prefix for self-hosted vector basemap assets
+    /// (`map_base_path`), such as `"/api/geo"`, `"/tiles"`, or an explicit
+    /// operator-controlled `https://` URL like `"https://maps.fvoci.com"`, or empty when
+    /// disabled.
     pub map_base_path: String,
 }
 

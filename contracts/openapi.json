@@ -5362,7 +5362,7 @@
             "description": "Static server-enforced bounds not attached to a single request field."
           },
           "mapBasePath": {
-            "description": "Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF\nglyphs, sprites) are served (`map_base_path`, default `\"/api/geo\"`, switchable to\n`\"/tiles\"` behind a Cloudflare R2 route, or empty when disabled).",
+            "description": "Base URL or same-origin path prefix where self-hosted vector basemap assets\n(`.pmtiles`, PBF glyphs, sprites) are served (`map_base_path`, default `\"/api/geo\"`,\nswitchable to a same-origin prefix like `\"/tiles\"`, an explicit operator-controlled\n`https://` URL such as `\"https://maps.fvoci.com\"`, or empty when disabled).",
             "type": "string"
           },
           "mapBasemapAvailable": {
@@ -24851,7 +24851,7 @@
             "type": "string"
           },
           "mapBasePath": {
-            "description": "Same-origin path prefix for self-hosted vector basemap assets (`map_base_path`),\nsuch as `\"/api/geo\"` or `\"/tiles\"`, or empty when disabled.",
+            "description": "Base URL or same-origin path prefix for self-hosted vector basemap assets\n(`map_base_path`), such as `\"/api/geo\"`, `\"/tiles\"`, or an explicit\noperator-controlled `https://` URL like `\"https://maps.fvoci.com\"`, or empty when\ndisabled.",
             "type": "string"
           },
           "version": {

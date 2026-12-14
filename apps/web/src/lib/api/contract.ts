@@ -16415,9 +16415,10 @@ export interface components {
             /** @description Static server-enforced bounds not attached to a single request field. */
             limits: components["schemas"]["ClientLimits"];
             /**
-             * @description Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
-             *     glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
-             *     `"/tiles"` behind a Cloudflare R2 route, or empty when disabled).
+             * @description Base URL or same-origin path prefix where self-hosted vector basemap assets
+             *     (`.pmtiles`, PBF glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`,
+             *     switchable to a same-origin prefix like `"/tiles"`, an explicit operator-controlled
+             *     `https://` URL such as `"https://maps.fvoci.com"`, or empty when disabled).
              */
             mapBasePath: string;
             /**
@@ -25249,8 +25250,10 @@ export interface components {
             /** @description The version string of the PostgreSQL the server runs on. */
             dbVersion: string;
             /**
-             * @description Same-origin path prefix for self-hosted vector basemap assets (`map_base_path`),
-             *     such as `"/api/geo"` or `"/tiles"`, or empty when disabled.
+             * @description Base URL or same-origin path prefix for self-hosted vector basemap assets
+             *     (`map_base_path`), such as `"/api/geo"`, `"/tiles"`, or an explicit
+             *     operator-controlled `https://` URL like `"https://maps.fvoci.com"`, or empty when
+             *     disabled.
              */
             mapBasePath: string;
             /** @description The version of the server, the one the contract's `info.version` gives too. */
