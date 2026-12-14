@@ -1,6 +1,6 @@
 {
   "cutWith": {
-    "subset-font": "2.9.0",
+    "subset-font": "2.10.0",
     "harfbuzzjs": "1.6.4",
     "fontverter": "2.0.0",
     "wawoff2": "2.0.1"
