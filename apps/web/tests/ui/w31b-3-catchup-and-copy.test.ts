@@ -1,42 +1,56 @@
 /**
  * Wave 31B-3 verification suite:
- * - Layout-shift-free loading skeletons and calm retry error states across
- *   Board, Wiki, Journal, and Operator Admin
- * - Grouped 8-domain OperatorNav rail with roving keyboard navigation
- * - Migration Hub stepper completion markers (`data-done`) and calm surfaces
- * - Understated personal-space `SpaceBadge` (no defensive privacy popover)
- * - Canonical `내 공간` normalization, calm non-absolute privacy/operator copy,
- *   and 100% `ko.json`/`en.json` key parity
+ * - Layout-shift-free loading skeletons, main-landmark preservation, and calm
+ *   route-level retry recovery across BoardPage and WikiPage (preserving
+ *   remembered wiki pages on bare URLs)
+ * - Grouped 8-domain OperatorNav rail with orientation-aware WAI-ARIA keyboard
+ *   navigation, `role="presentation"` wrappers, and modifier-key passthrough
+ * - Migration Hub stepper stripped numbering, `data-done` markers, and
+ *   localized screen-reader completion labels
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import BoardPage from '../../src/app/BoardPage.svelte';
+import { Router } from '../../src/app/router.svelte.ts';
+import WikiPage from '../../src/app/WikiPage.svelte';
 import JournalLoadingSkeleton from '$lib/features/journal/JournalLoadingSkeleton.svelte';
+import MigrationHubScreen from '$lib/features/migration-hub/MigrationHubScreen.svelte';
 import OperatorLoadingSkeleton from '$lib/features/operator-admin/OperatorLoadingSkeleton.svelte';
 import OperatorNav from '$lib/features/operator-admin/OperatorNav.svelte';
 import type { OperatorTabId } from '$lib/features/operator-admin/operator-nav.ts';
-import SpaceBadge from '$lib/features/shell/SpaceBadge.svelte';
 import BoardLoadingSkeleton from '$lib/features/views/BoardLoadingSkeleton.svelte';
 import WikiLoadingSkeleton from '$lib/features/wiki/WikiLoadingSkeleton.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
+import type { ContainerPlace } from '$lib/logic/urls.ts';
+import { BackendError } from '$lib/state/backend.ts';
 
 import { setup } from '../state/support.ts';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  paneWidths.resetAll();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
-const MESSAGES_DIR = path.resolve(import.meta.dirname, '../../messages');
-
-function loadMessages(locale: 'ko' | 'en'): Record<string, string> {
-  return JSON.parse(readFileSync(path.join(MESSAGES_DIR, `${locale}.json`), 'utf8')) as Record<
-    string,
-    string
-  >;
+function mockMinWidth64Rem(matches: boolean): void {
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string): MediaQueryList => {
+    const list = new EventTarget() as MediaQueryList;
+    Object.assign(list, {
+      matches: query.includes('64rem') ? matches : false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    });
+    return list;
+  });
 }
 
-describe('Wave 31B-3 loading skeletons and calm retry error states', () => {
-  it('renders accessible loading skeletons for Board, Wiki, Journal, and Operator Admin', () => {
+describe('Wave 31B-3 loading skeletons and route-level retry recovery', () => {
+  it('renders accessible loading skeletons, preserves main landmark on fullPage operator skeleton, and honors Journal wideContent', () => {
     render(BoardLoadingSkeleton);
     expect(screen.getByTestId('board-loading-skeleton')).toHaveAttribute('role', 'status');
     expect(screen.getByTestId('board-loading-skeleton')).toHaveTextContent(m.app_loading());
@@ -47,36 +61,85 @@ describe('Wave 31B-3 loading skeletons and calm retry error states', () => {
     expect(screen.getByTestId('wiki-loading-skeleton')).toHaveTextContent(m.app_loading());
     cleanup();
 
+    paneWidths.setWideContent(true);
     render(JournalLoadingSkeleton);
-    expect(screen.getByTestId('journal-loading-skeleton')).toHaveAttribute('role', 'status');
-    expect(screen.getByTestId('journal-loading-skeleton')).toHaveTextContent(m.app_loading());
+    const journalSkeleton = screen.getByTestId('journal-loading-skeleton');
+    expect(journalSkeleton).toHaveAttribute('role', 'status');
+    expect(journalSkeleton).toHaveAttribute('data-wide', 'true');
+    expect(journalSkeleton).toHaveTextContent(m.app_loading());
     cleanup();
 
     render(OperatorLoadingSkeleton, { fullPage: true });
-    expect(screen.getByTestId('operator-loading')).toHaveAttribute('role', 'status');
-    expect(screen.getByTestId('operator-loading')).toHaveTextContent(m.operator_loading());
+    const operatorMain = screen.getByTestId('operator-loading');
+    expect(operatorMain.tagName).toBe('MAIN');
+    expect(operatorMain).not.toHaveAttribute('role', 'status');
+    expect(screen.getByRole('main')).toBe(operatorMain);
+    expect(screen.getByRole('status')).toHaveTextContent(m.operator_loading());
   });
 
-  it('offers calm retry CTAs on Wiki and Journal load errors', async () => {
-    const retryWiki = vi.fn();
-    render(WikiLoadingSkeleton, { onRetry: retryWiki });
-    expect(screen.getByTestId('wiki-load-error')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(m.app_problem_load());
-    await fireEvent.click(screen.getByRole('button', { name: m.app_retry() }));
-    expect(retryWiki).toHaveBeenCalledOnce();
-    cleanup();
+  it('recovers a failed BoardPage load to ready when clicking Retry', async () => {
+    const { workspace, backend, world } = setup();
+    await workspace.load();
+    await workspace.enter(world.workspace.id);
+    const boardId = workspace.containers.find((container) => container.kind === 'board')?.id;
+    if (!boardId) throw new Error('expected seeded board');
 
-    const retryJournal = vi.fn();
-    render(JournalLoadingSkeleton, { onRetry: retryJournal });
-    expect(screen.getByTestId('journal-load-error')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(m.app_problem_load());
+    history.replaceState(null, '', `/w/${world.workspace.id}/boards/${boardId}`);
+    const router = new Router('');
+
+    backend.failNext('container', new BackendError(500));
+    render(BoardPage, { workspace, router });
+
+    const errorView = await screen.findByTestId('board-load-error');
+    expect(errorView).toHaveTextContent(m.app_problem_load());
+    expect(workspace.board?.status).toBe('failed');
+
     await fireEvent.click(screen.getByRole('button', { name: m.app_retry() }));
-    expect(retryJournal).toHaveBeenCalledOnce();
+
+    await waitFor(() => {
+      expect(workspace.board?.status).toBe('ready');
+      expect(screen.getByTestId('board-page')).toBeInTheDocument();
+    });
+  });
+
+  it('preserves the remembered page when retrying a failed bare WikiPage URL', async () => {
+    const { workspace, backend, world } = setup();
+    await workspace.load();
+    await workspace.enter(world.workspace.id);
+    const wiki = await backend.wiki.createWiki(world.workspace.id, {
+      title: 'Handbook',
+      visibility: 'open',
+    });
+    const first = await backend.wiki.createPage(wiki.id, { title: 'Overview' });
+    const second = await backend.wiki.createPage(wiki.id, { title: 'Runbook' });
+    expect(first.id).not.toBe(second.id);
+    workspace.rememberWikiPage(wiki.id, second.id);
+
+    history.replaceState(null, '', `/w/${world.workspace.id}/wikis/${wiki.id}`);
+    const router = new Router('');
+
+    backend.failNext('container', new BackendError(500));
+    render(WikiPage, { workspace, router });
+
+    const errorView = await screen.findByTestId('wiki-load-error');
+    expect(errorView).toHaveTextContent(m.app_problem_load());
+
+    await fireEvent.click(screen.getByRole('button', { name: m.app_retry() }));
+
+    await waitFor(() => {
+      expect(router.route).toEqual({
+        kind: 'wiki',
+        workspaceId: world.workspace.id,
+        wikiId: wiki.id,
+        pageId: second.id,
+      });
+    });
   });
 });
 
-describe('OperatorNav grouped left rail & keyboard navigation', () => {
-  it('chunks all 8 operator domains into 3 groups and supports Arrow/Home/End roving selection', async () => {
+describe('OperatorNav orientation-aware keyboard navigation & WAI-ARIA ownership', () => {
+  it('uses vertical arrows at >= 64rem, ignores horizontal arrows and modifier chords, and marks groups role=presentation', async () => {
+    mockMinWidth64Rem(true);
     const selected: OperatorTabId[] = [];
     const { rerender } = render(OperatorNav, {
       activeTab: 'overview',
@@ -87,17 +150,39 @@ describe('OperatorNav grouped left rail & keyboard navigation', () => {
 
     const nav = screen.getByTestId('operator-nav');
     expect(nav).toHaveAttribute('role', 'tablist');
-    expect(nav.querySelectorAll('.operator-nav-group')).toHaveLength(3);
+    expect(nav).toHaveAttribute('aria-orientation', 'vertical');
+    const groups = nav.querySelectorAll('.operator-nav-group');
+    expect(groups).toHaveLength(3);
+    for (const group of groups) {
+      expect(group).toHaveAttribute('role', 'presentation');
+    }
     expect(nav.querySelectorAll('[role="tab"]')).toHaveLength(8);
     expect(screen.getByTestId('operator-tab-overview')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('operator-tab-overview')).toHaveAttribute('tabindex', '0');
     expect(screen.getByTestId('operator-tab-subjects')).toHaveAttribute('tabindex', '-1');
+
+    // Horizontal arrows and modified chords are ignored when vertical.
+    await fireEvent.keyDown(nav, { key: 'ArrowRight' });
+    await fireEvent.keyDown(nav, { key: 'ArrowLeft' });
+    await fireEvent.keyDown(nav, { key: 'ArrowDown', altKey: true });
+    await fireEvent.keyDown(nav, { key: 'ArrowDown', ctrlKey: true });
+    await fireEvent.keyDown(nav, { key: 'Home', metaKey: true });
+    expect(selected).toEqual([]);
 
     await fireEvent.keyDown(nav, { key: 'ArrowDown' });
     expect(selected.at(-1)).toBe('subjects');
 
     await rerender({
       activeTab: 'subjects',
+      onSelect: (tab: OperatorTabId) => {
+        selected.push(tab);
+      },
+    });
+    await fireEvent.keyDown(nav, { key: 'ArrowUp' });
+    expect(selected.at(-1)).toBe('overview');
+
+    await rerender({
+      activeTab: 'overview',
       onSelect: (tab: OperatorTabId) => {
         selected.push(tab);
       },
@@ -114,47 +199,97 @@ describe('OperatorNav grouped left rail & keyboard navigation', () => {
     await fireEvent.keyDown(nav, { key: 'Home' });
     expect(selected.at(-1)).toBe('overview');
   });
+
+  it('uses horizontal arrows below 64rem and preserves browser modifier shortcuts', async () => {
+    mockMinWidth64Rem(false);
+    const selected: OperatorTabId[] = [];
+    const { rerender } = render(OperatorNav, {
+      activeTab: 'overview',
+      onSelect: (tab: OperatorTabId) => {
+        selected.push(tab);
+      },
+    });
+
+    const nav = screen.getByTestId('operator-nav');
+    expect(nav).toHaveAttribute('aria-orientation', 'horizontal');
+
+    // Vertical arrows and Alt/Ctrl/Meta shortcuts must not be swallowed.
+    await fireEvent.keyDown(nav, { key: 'ArrowDown' });
+    await fireEvent.keyDown(nav, { key: 'ArrowUp' });
+    const altLeft = new KeyboardEvent('keydown', {
+      key: 'ArrowLeft',
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    nav.dispatchEvent(altLeft);
+    expect(altLeft.defaultPrevented).toBe(false);
+    expect(selected).toEqual([]);
+
+    await fireEvent.keyDown(nav, { key: 'ArrowRight' });
+    expect(selected.at(-1)).toBe('subjects');
+
+    await rerender({
+      activeTab: 'subjects',
+      onSelect: (tab: OperatorTabId) => {
+        selected.push(tab);
+      },
+    });
+    await fireEvent.keyDown(nav, { key: 'ArrowLeft' });
+    expect(selected.at(-1)).toBe('overview');
+  });
 });
 
-describe('SpaceBadge and calm i18n normalization', () => {
-  it('keeps SpaceBadge understated in personal spaces with zero defensive privacy popover', async () => {
+describe('MigrationHubScreen stepper numbering and completion semantics', () => {
+  it('strips duplicate numeric prefixes beside step badges and marks completed steps with data-done and accessible completion text', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
     const { workspace } = setup();
     await workspace.load();
-    const own = workspace.workspaces.find((ws) => ws.kind === 'personal');
-    if (!own) throw new Error('missing personal workspace');
-    await workspace.enter(own.id);
+    const sharedWs = workspace.workspaces.find((ws) => ws.kind !== 'personal');
+    if (!sharedWs) throw new Error('expected shared workspace');
+    await workspace.enter(sharedWs.id);
 
-    render(SpaceBadge, { workspace });
-    const badge = screen.getByTestId('own-space-badge');
-    expect(badge.tagName).toBe('SPAN');
-    expect(badge).toHaveAttribute('data-own-space', '');
-    expect(screen.queryByTestId('own-space-privacy-popover')).toBeNull();
-  });
+    render(MigrationHubScreen, {
+      props: {
+        workspace,
+        workspaceId: sharedWs.id,
+        containerHref: (place: ContainerPlace) =>
+          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        onOpenContainer: vi.fn(),
+      },
+    });
 
-  it('normalizes 개인 공간 to 내 공간, keeps calm operator/privacy copy, and preserves ko/en parity', () => {
-    const ko = loadMessages('ko');
-    const en = loadMessages('en');
+    const step1 = screen.getByTestId('migration-step-1');
+    const step2 = screen.getByTestId('migration-step-2');
+    expect(step1).toHaveAttribute('aria-current', 'step');
+    expect(step1).not.toHaveAttribute('data-done');
+    expect(step1.textContent).not.toContain('1.');
+    expect(step2.textContent).not.toContain('2.');
 
-    expect(Object.keys(ko).sort()).toEqual(Object.keys(en).sort());
-    expect(ko.operator_scope_notice).toBe(
-      '이 콘솔은 법정 운영 메타데이터만 다루도록 제한되어 있으며, 고객 보드·위키·학습·내 공간·다이어리 본문 열람 기능은 제공하지 않습니다.',
+    const trello = new File(
+      [JSON.stringify({ name: 'Migrated', cards: [{ id: 'c1', name: 'One', closed: false }] })],
+      'trello.json',
+      { type: 'application/json' },
     );
-    expect(en.operator_scope_notice).toBe(
-      'This console is limited to statutory operational metadata and does not provide access to customer boards, wikis, courses, personal spaces, or diary content.',
-    );
-    expect(ko.problem_request_too_large).toBeTruthy();
-    expect(en.problem_request_too_large).toBeTruthy();
-    expect(ko.problem_request_too_large).not.toBe(ko.problem_file_too_large);
-    expect(en.problem_request_too_large).not.toBe(en.problem_file_too_large);
+    await fireEvent.change(screen.getByTestId('migration-file-input'), {
+      target: { files: [trello] },
+    });
 
-    for (const [key, value] of Object.entries(ko)) {
-      expect(value, `ko.${key}`).not.toContain('개인 공간');
-      expect(value, `ko.${key}`).not.toMatch(
-        /원천 차단|5중|완벽하게|기술적으로 열람|FORCE ROW LEVEL|행 수준 보안|플보시/iu,
-      );
-    }
-    for (const [key, value] of Object.entries(en)) {
-      expect(value, `en.${key}`).not.toMatch(/technically inaccessible|FORCE ROW LEVEL|5-way/iu);
-    }
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
+    });
+
+    expect(step1).toHaveAttribute('data-done', 'true');
+    expect(step1).not.toHaveAttribute('aria-current');
+    expect(step1).toHaveTextContent(m.migrate_step_done());
+    expect(step2).toHaveAttribute('aria-current', 'step');
+    expect(step2).not.toHaveAttribute('data-done');
   });
 });

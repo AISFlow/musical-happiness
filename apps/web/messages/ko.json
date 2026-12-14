@@ -5775,6 +5775,7 @@
   "migrate_step_1": "1. 파일 올리기 & 자동 판별",
   "migrate_step_2": "2. 미리보기 & 팀원 계정 매칭",
   "migrate_step_3": "3. 소프트 랜딩 정착 런치패드",
+  "migrate_step_done": "완료",
   "migrate_bridge_title": "쓰시던 서비스에서는 이렇게 부르던 기능입니다",
   "migrate_bridge_col_source": "쓰시던 개념",
   "migrate_bridge_col_target": "에프브이오씨아이에서는",

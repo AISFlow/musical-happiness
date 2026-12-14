@@ -12,7 +12,7 @@
 
 .journal-skeleton-rail {
   display: none;
-  width: 16rem;
+  width: 18rem;
   flex: none;
   flex-direction: column;
   gap: 0.75rem;
@@ -31,6 +31,10 @@
   align-content: start;
   gap: 0.875rem;
   padding: 1.5rem 1rem;
+}
+
+.journal-skeleton-shell[data-wide='true'] > .journal-skeleton-doc {
+  max-width: none;
 }
 
 .journal-skeleton-bar {
@@ -89,34 +93,25 @@
 }
 
 /*
- * Wide-monitor reading tier (`>= 90rem / 1440px`): docks the persistent timeline,
- * month, and tag rail cleanly beside a 48rem-52rem reading column within 90rem
- * so 1920px and 2560px monitors avoid a wide whitespace gulf between rail and prose.
+ * Wide-monitor reading tier (`@container pane (min-width: 90rem)`): frames the
+ * timeline rail beside a 48rem-52rem reading column within 90rem when wide
+ * content mode is off, without fighting `PaneResizer` rail widths or narrow split panes.
  */
 .journal-workbench {
   width: 100%;
 }
 
-@media (min-width: 90rem) {
+@container pane (min-width: 90rem) {
   .journal-workbench:not([data-wide='true']),
-  .journal-skeleton-shell {
+  .journal-skeleton-shell:not([data-wide='true']) {
     max-width: 90rem;
     margin-inline: auto;
-  }
-
-  .journal-workbench:not([data-wide='true']) > .journal-rail {
-    min-width: 19.5rem;
-  }
-}
-
-@media (min-width: 120rem) {
-  .journal-workbench:not([data-wide='true']) > .journal-rail {
-    min-width: 21rem;
   }
 }
 
 @container doc (min-width: 68rem) {
-  .journal-article-measure:not([data-wide]) {
+  .journal-article-measure:not([data-wide]),
+  .journal-skeleton-shell:not([data-wide='true']) > .journal-skeleton-doc {
     max-width: 52rem;
   }
 }

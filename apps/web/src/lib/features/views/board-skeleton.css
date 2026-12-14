@@ -1,7 +1,7 @@
 /*
- * BoardPage lazy styles: layout-shift-free board loading skeleton and wide-monitor
- * (`>= 90rem / 1440px` pane) ergonomics for Kanban, Gallery, and Table views.
- * Loaded lazily with BoardPage so pre-auth boot CSS stays at +0 B.
+ * BoardPage lazy skeleton styles: layout-shift-free board loading skeleton
+ * matching the 3rem ViewHeader height and responsive column placeholders.
+ * Loaded lazily with BoardLoadingSkeleton so pre-auth boot CSS stays at +0 B.
  */
 .board-skeleton {
   display: flex;
@@ -154,29 +154,5 @@
 
   .board-skeleton-col-xl {
     display: flex;
-  }
-
-  /* Wide Kanban: let columns breathe at 19rem (304px) while preserving 16/17rem below 90rem. */
-  [data-testid='kanban-board'] {
-    gap: 1rem;
-    padding-inline: 1.5rem;
-  }
-
-  [data-testid='kanban-board'] > [data-column] {
-    width: 19rem;
-  }
-
-  /* Wide Gallery: cap track sprawl on 2560px ultrawide screens for scannable card density. */
-  [data-testid='gallery-grid'] {
-    max-width: 108rem;
-    margin-inline: auto;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
-    gap: 1.25rem;
-    padding-inline: 1.5rem;
-  }
-
-  /* Wide Table: widen pinned title column so long titles scan cleanly without clipping. */
-  [data-testid='table'] {
-    --table-title: 26rem;
   }
 }

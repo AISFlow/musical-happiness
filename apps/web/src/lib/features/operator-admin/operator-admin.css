@@ -50,7 +50,6 @@
 
 .operator-nav-link {
   display: inline-flex;
-  min-height: 2.25rem;
   flex: none;
   align-items: center;
   border-radius: calc(var(--radius) - 2px);
@@ -147,12 +146,6 @@
 
 .operator-skeleton-w85 {
   width: 85%;
-}
-
-@media (max-width: 40rem) {
-  .operator-nav-link {
-    min-height: 2.75rem;
-  }
 }
 
 @media (min-width: 40rem) {

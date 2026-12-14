@@ -532,4 +532,62 @@ describe('OperatorAdminPage', () => {
       expect(screen.getByTestId('operator-erase-status')).toBeInTheDocument();
     });
   });
+
+  it('keeps all 8 tab panels mounted so typed statutory drafts survive tab switches and every aria-controls target exists', async () => {
+    const { backend, store } = await setupOperatorPage(true);
+
+    render(OperatorAdminPage, {
+      props: {
+        store,
+        username: 'hana',
+        locale: 'en',
+        timeZone: 'UTC',
+        homeHref: '/',
+        onGoHome: vi.fn(),
+        onConfirmPassword: async (password: string) => {
+          await backend.confirmPassword(password);
+          await store.afterStepUpConfirmed();
+        },
+      },
+    });
+
+    // Every tab button's aria-controls resolves to a mounted tabpanel with tabindex="0".
+    const tabs = screen
+      .getByTestId('operator-nav')
+      .querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect(tabs).toHaveLength(8);
+    for (const tab of tabs) {
+      const panelId = tab.getAttribute('aria-controls');
+      expect(panelId).toBeTruthy();
+      const panel = panelId ? document.getElementById(panelId) : null;
+      expect(panel, panelId ?? '').not.toBeNull();
+      expect(panel).toHaveAttribute('role', 'tabpanel');
+      expect(panel).toHaveAttribute('tabindex', '0');
+    }
+
+    // Type query + statutory reason on Subjects, switch to Registers and back -> drafts preserved.
+    await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
+    const subjectsPanel = document.getElementById('operator-panel-subjects');
+    const registersPanel = document.getElementById('operator-panel-registers');
+    expect(subjectsPanel).not.toHaveAttribute('hidden');
+    expect(registersPanel).toHaveAttribute('hidden');
+
+    await fireEvent.input(screen.getByTestId('operator-search-query'), {
+      target: { value: 'minjun@example.com' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-search-reason'), {
+      target: { value: 'PIPA Art. 35 verification draft' },
+    });
+
+    await fireEvent.click(screen.getByTestId('operator-tab-registers'));
+    expect(subjectsPanel).toHaveAttribute('hidden');
+    expect(registersPanel).not.toHaveAttribute('hidden');
+
+    await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
+    expect(subjectsPanel).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('operator-search-query')).toHaveValue('minjun@example.com');
+    expect(screen.getByTestId('operator-search-reason')).toHaveValue(
+      'PIPA Art. 35 verification draft',
+    );
+  });
 });

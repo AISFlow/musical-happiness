@@ -176,29 +176,87 @@
           activeTab = tab;
         }}
       />
-      <div
-        id="operator-panel-{activeTab}"
-        role="tabpanel"
-        aria-labelledby="operator-tab-btn-{activeTab}"
-        class="min-w-0"
-      >
-        {#if activeTab === 'overview'}
+      <div class="min-w-0">
+        <div
+          id="operator-panel-overview"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-overview"
+          tabindex="0"
+          hidden={activeTab !== 'overview'}
+          class="min-w-0"
+        >
           <OverviewTab {store} {locale} {timeZone} />
-        {:else if activeTab === 'subjects'}
+        </div>
+        <div
+          id="operator-panel-subjects"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-subjects"
+          tabindex="0"
+          hidden={activeTab !== 'subjects'}
+          class="min-w-0"
+        >
           <SubjectRightsTab {store} {locale} {timeZone} />
-        {:else if activeTab === 'registers'}
+        </div>
+        <div
+          id="operator-panel-registers"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-registers"
+          tabindex="0"
+          hidden={activeTab !== 'registers'}
+          class="min-w-0"
+        >
           <RegistersTab {store} {locale} {timeZone} />
-        {:else if activeTab === 'destructions'}
+        </div>
+        <div
+          id="operator-panel-destructions"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-destructions"
+          tabindex="0"
+          hidden={activeTab !== 'destructions'}
+          class="min-w-0"
+        >
           <DestructionsTab {store} {locale} {timeZone} />
-        {:else if activeTab === 'mail'}
+        </div>
+        <div
+          id="operator-panel-mail"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-mail"
+          tabindex="0"
+          hidden={activeTab !== 'mail'}
+          class="min-w-0"
+        >
           <MailSuppressionsTab {store} {locale} {timeZone} />
-        {:else if activeTab === 'plans'}
+        </div>
+        <div
+          id="operator-panel-plans"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-plans"
+          tabindex="0"
+          hidden={activeTab !== 'plans'}
+          class="min-w-0"
+        >
           <PlansTab {store} {locale} {timeZone} />
-        {:else if activeTab === 'stats'}
+        </div>
+        <div
+          id="operator-panel-stats"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-stats"
+          tabindex="0"
+          hidden={activeTab !== 'stats'}
+          class="min-w-0"
+        >
           <ProductStatsTab {store} {locale} />
-        {:else}
+        </div>
+        <div
+          id="operator-panel-growth"
+          role="tabpanel"
+          aria-labelledby="operator-tab-btn-growth"
+          tabindex="0"
+          hidden={activeTab !== 'growth'}
+          class="min-w-0"
+        >
           <GrowthTab {store} {locale} {timeZone} />
-        {/if}
+        </div>
       </div>
     </div>
   {/if}

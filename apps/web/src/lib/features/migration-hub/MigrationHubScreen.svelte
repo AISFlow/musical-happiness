@@ -75,6 +75,8 @@
   let runToken = 0;
   let destroyed = false;
 
+  const stepLabel = (label: string): string => label.replace(/^\d+\.\s*/, '');
+
   const step = $derived<1 | 2 | 3>(committed ? 3 : prepared ? 2 : 1);
   const ownSpace = $derived(isOwnSpace(workspace.info));
   const workspaceName = $derived(nameOfWorkspace(workspace.info, m.shell_workspace_unnamed));
@@ -299,7 +301,10 @@
         <span class="migration-step-badge" aria-hidden="true">
           {#if done}<CheckIcon class="size-3.5" />{:else}{item.num}{/if}
         </span>
-        <span>{item.label}</span>
+        <span>{stepLabel(item.label)}</span>
+        {#if done}
+          <span class="sr-only"> ({m.migrate_step_done()})</span>
+        {/if}
       </li>
     {/each}
   </ol>

@@ -41,7 +41,7 @@
       {@const active = pillKey === selected}
       <button
         type="button"
-        class="inline-flex min-h-9 items-center rounded-md border px-3 py-1 text-xs font-medium roomy:min-h-touch {active
+        class="inline-flex min-h-touch items-center rounded-md border px-3 py-1 text-xs font-medium {active
           ? 'border-primary bg-muted text-foreground'
           : 'bg-background text-muted-foreground hover:text-foreground'}"
         aria-pressed={active}

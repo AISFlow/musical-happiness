@@ -104,6 +104,12 @@
       wiki?.wiki && (wiki.wiki.title || m.wiki_untitled()),
     ];
   });
+  const loadWiki = (store: WikiStore): Promise<void> => {
+    const remembered = pageId ?? workspace.rememberedWikiPage(store.wikiId);
+    return store.load(
+      remembered ? { pageId: remembered, speculative: pageId === undefined } : undefined,
+    );
+  };
   // Read while it is shown, and closed when it goes. The board shown before lets go.
   $effect(() => {
     const store = wiki;
@@ -131,11 +137,7 @@
       notice = undefined;
       joined = false;
       [trash, trashOpen, sharing] = [undefined, false, false];
-      const explicit = pageId;
-      const remembered = explicit ?? workspace.rememberedWikiPage(store.wikiId);
-      void store.load(
-        remembered ? { pageId: remembered, speculative: explicit === undefined } : undefined,
-      );
+      void loadWiki(store);
     });
     return () => {
       unregisterTools?.();
@@ -262,7 +264,7 @@
   />
 {:else if wiki.status === 'failed'}
   {@const failedWiki = wiki}
-  <WikiLoadingSkeleton onRetry={() => void failedWiki.load(pageId ? { pageId } : undefined)} />
+  <WikiLoadingSkeleton onRetry={() => void loadWiki(failedWiki)} />
 {:else}
   {@const store = wiki}
   <div class="flex h-full min-h-0 flex-col">

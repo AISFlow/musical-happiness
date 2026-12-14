@@ -1,11 +1,12 @@
 <!--
-  Grouped section navigation rail for `/admin` (matching 31B-2 `OrgSettingsNav` IA):
-  chunks the 8 operator domains into 3 scannable groups (Operations & Audit,
-  Compliance & Delivery, Plans & Telemetry) as a sticky left rail on >= 64rem
-  viewports and a horizontal scroll strip on narrower screens.
+  Grouped section navigation rail for `/admin`: arranges the 8 operator tabs into
+  3 visual groups (overview/subjects/registers, destructions/mail,
+  plans/stats/growth) as a sticky vertical left rail on >= 64rem viewports and a
+  horizontal scroll strip on narrower screens.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
 
@@ -44,6 +45,8 @@
     group.map((item) => item.id),
   );
 
+  const vertical = new MediaQuery('min-width: 64rem');
+
   function focusTab(id: OperatorTabId): void {
     onSelect(id);
     void tick().then(() => {
@@ -52,12 +55,15 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     const index = FLAT_IDS.indexOf(activeTab);
     if (index < 0) return;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+    const nextKey = vertical.current ? 'ArrowDown' : 'ArrowRight';
+    const prevKey = vertical.current ? 'ArrowUp' : 'ArrowLeft';
+    if (event.key === nextKey) {
       event.preventDefault();
       focusTab(FLAT_IDS[(index + 1) % FLAT_IDS.length] ?? 'overview');
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+    } else if (event.key === prevKey) {
       event.preventDefault();
       focusTab(FLAT_IDS[(index - 1 + FLAT_IDS.length) % FLAT_IDS.length] ?? 'overview');
     } else if (event.key === 'Home') {
@@ -73,20 +79,21 @@
 <div
   class="operator-nav"
   role="tablist"
+  aria-orientation={vertical.current ? 'vertical' : 'horizontal'}
   tabindex="-1"
   aria-label={m.operator_title()}
   data-testid="operator-nav"
   onkeydown={handleKeydown}
 >
   {#each NAV_GROUPS as group, idx (idx)}
-    <div class="operator-nav-group">
+    <div class="operator-nav-group" role="presentation">
       {#each group as item (item.id)}
         {@const selected = activeTab === item.id}
         <button
           id="operator-tab-btn-{item.id}"
           type="button"
           role="tab"
-          class="operator-nav-link roomy:min-h-touch"
+          class="operator-nav-link min-h-touch sm:min-h-9 roomy:min-h-touch"
           aria-selected={selected}
           aria-controls="operator-panel-{item.id}"
           tabindex={selected ? 0 : -1}

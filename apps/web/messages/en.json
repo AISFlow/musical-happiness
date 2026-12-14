@@ -5775,6 +5775,7 @@
   "migrate_step_1": "1. Upload & auto-detect",
   "migrate_step_2": "2. Preview & match authors",
   "migrate_step_3": "3. Soft-landing launchpad",
+  "migrate_step_done": "Completed",
   "migrate_bridge_title": "Here is how your previous tool maps to fvoci",
   "migrate_bridge_col_source": "In your previous tool",
   "migrate_bridge_col_target": "In fvoci",

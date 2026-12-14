@@ -141,6 +141,28 @@ test('Board, Wiki, Journal, Migration Hub, Operator Admin, and SpaceBadge fit al
         .getByTestId('journal-screen')
         .evaluate((el) => Math.round(el.getBoundingClientRect().width));
       expect(screenWidth, `Journal 90rem frame at ${vp.label}`).toBeLessThanOrEqual(1441);
+      if (vp.width === 1920) {
+        const entryView = page.getByTestId('journal-entry-view');
+        const narrowMeasure = await entryView.evaluate((el) =>
+          Math.round(el.getBoundingClientRect().width),
+        );
+        expect(narrowMeasure, 'Journal default measure <= 52rem (832px)').toBeLessThanOrEqual(833);
+
+        await page.getByTestId('wide-content-toggle').click();
+        await expect(entryView).toHaveAttribute('data-wide', '');
+        const wideMeasure = await entryView.evaluate((el) =>
+          Math.round(el.getBoundingClientRect().width),
+        );
+        expect(wideMeasure, 'Journal wide-content mode expands beyond 52rem').toBeGreaterThan(832);
+        await assertContainerFitsViewport(
+          page,
+          '[data-testid="journal-screen"]',
+          `Journal wide ${vp.label}`,
+        );
+
+        await page.getByTestId('wide-content-toggle').click();
+        await expect(entryView).not.toHaveAttribute('data-wide', '');
+      }
     }
   }
 
@@ -160,6 +182,11 @@ test('Board, Wiki, Journal, Migration Hub, Operator Admin, and SpaceBadge fit al
         'data-layout',
         'stacked',
       );
+      const pillBox = await page.getByTestId('bridge-pill-notion').boundingBox();
+      expect(
+        pillBox?.height ?? 0,
+        'SoftLandingBridge pill >= 44px at 390px',
+      ).toBeGreaterThanOrEqual(44);
     }
     if (vp.width >= 1920) {
       await expect(page.getByTestId('migration-hub-page')).toHaveAttribute('data-layout', 'wide');

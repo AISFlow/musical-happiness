@@ -43,10 +43,9 @@
 {#if fullPage}
   <main
     class="operator-page flex min-h-dvh flex-col gap-5 px-4 py-6 sm:px-6"
-    role="status"
     data-testid="operator-loading"
   >
-    <span class="sr-only">{m.operator_loading()}</span>
+    <span class="sr-only" role="status">{m.operator_loading()}</span>
     <div class="grid gap-2" aria-hidden="true">
       <div class="operator-skeleton-num operator-skeleton-w45 animate-pulse"></div>
       <div class="operator-skeleton-bar operator-skeleton-w65 animate-pulse"></div>

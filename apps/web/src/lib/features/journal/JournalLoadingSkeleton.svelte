@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import './journal-wide.css';
@@ -21,7 +22,12 @@
     </div>
   </div>
 {:else}
-  <div class="journal-skeleton-shell" role="status" data-testid="journal-loading-skeleton">
+  <div
+    class="journal-skeleton-shell"
+    role="status"
+    data-testid="journal-loading-skeleton"
+    data-wide={paneWidths.wideContent ? 'true' : undefined}
+  >
     <span class="sr-only">{m.app_loading()}</span>
     {#if rail}
       <div class="journal-skeleton-rail" aria-hidden="true">

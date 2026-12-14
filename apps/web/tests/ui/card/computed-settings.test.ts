@@ -138,6 +138,38 @@ describe('ComputedSettings', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it('attributes errors strictly to its own mutation so a concurrent unrelated save problem cannot leak', async () => {
+    const { board, backend, template } = await setupBoard();
+    const onDone = vi.fn();
+    render(ComputedSettings, { board, template: template('due'), onDone });
+
+    let rejectPatch!: (reason?: unknown) => void;
+    vi.spyOn(backend, 'patchContainer').mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPatch = reject;
+        }),
+    );
+
+    await fireEvent.click(screen.getByTestId('deadline-mode-utc'));
+
+    // While ComputedSettings' patchContainer is in flight, an unrelated save problem lands.
+    board.workspace.report('save', new BackendError(409, { reason: 'version_conflict' }));
+
+    // ComputedSettings' own mutation then fails with an unmapped 400.
+    rejectPatch(new BackendError(400));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(
+        m.app_problem_save(),
+      );
+    });
+    expect(screen.getByTestId('computed-save-error').textContent).not.toContain(
+      m.problem_version_conflict(),
+    );
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('words every formula error kind in both languages, with no server prose fallback', async () => {
     const { board, backend, template } = await setupBoard();
     let error: FormulaError = { kind: 'typeMismatch', at: 18, expected: 'number', found: 'text' };

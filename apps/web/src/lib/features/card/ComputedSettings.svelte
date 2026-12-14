@@ -190,18 +190,12 @@
     if (saving) return;
     saving = true;
     saveError = '';
-    const lastProblemId = board.workspace.problems.reduce(
-      (max, problem) => Math.max(max, problem.id),
-      0,
-    );
     try {
-      if (await setPropertySettings(board, template.id, settings)) {
+      const result = await setPropertySettings(board, template.id, settings);
+      if (result.ok) {
         onDone();
       } else {
-        const added = [...board.workspace.problems]
-          .reverse()
-          .find((problem) => problem.id > lastProblemId && problem.action === 'save');
-        saveError = reasonLine(added?.error) ?? m.app_problem_save();
+        saveError = reasonLine(result.error) ?? m.app_problem_save();
       }
     } catch (error) {
       saveError = reasonLine(error) ?? m.app_problem_save();

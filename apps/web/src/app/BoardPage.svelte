@@ -313,11 +313,7 @@
   <div class="grid h-full place-items-center p-6 text-center" data-testid="board-load-error">
     <div class="grid max-w-sm justify-items-center gap-3">
       <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-      <Button
-        variant="outline"
-        class="roomy:min-h-touch"
-        onclick={() => void failedBoard.refresh()}
-      >
+      <Button variant="outline" class="roomy:min-h-touch" onclick={() => void failedBoard.load()}>
         {m.app_retry()}
       </Button>
     </div>

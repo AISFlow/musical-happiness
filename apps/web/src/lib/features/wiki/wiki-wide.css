@@ -12,7 +12,7 @@
 
 .wiki-skeleton-tree {
   display: none;
-  width: 15rem;
+  width: 18rem;
   flex: none;
   flex-direction: column;
   gap: 0.625rem;
@@ -109,11 +109,11 @@
 }
 
 /*
- * Wide-monitor (`>= 90rem / 1440px`) docked right rail for Outline + Local Graph:
- * keeps the 48rem reading column exact while adding a quiet hairline separator
- * and breathing room for outline headings and graph nodes.
+ * Wide-monitor (`@container pane (min-width: 90rem)`) docked right rail for
+ * Outline + Local Graph: keeps the 48rem reading column exact while adding a
+ * quiet hairline separator and breathing room without affecting narrow split panes.
  */
-@media (min-width: 90rem) {
+@container pane (min-width: 90rem) {
   .wiki-wide-aside {
     max-width: 18rem;
     border-inline-start: 1px solid var(--border);

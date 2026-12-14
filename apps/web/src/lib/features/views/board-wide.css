@@ -1,0 +1,30 @@
+/*
+ * Wide-monitor (`@container pane (min-width: 90rem)`) ergonomics for Kanban,
+ * Gallery, and Table views, keyed on semantic `data-board-view` hooks and
+ * loaded lazily with those views (+0 B to pre-auth boot CSS).
+ */
+@container pane (min-width: 90rem) {
+  /* Wide Kanban: let columns breathe at 19rem (304px) while preserving 16/17rem below 90rem. */
+  [data-board-view='kanban'] {
+    gap: 1rem;
+    padding-inline: 1.5rem;
+  }
+
+  [data-board-view='kanban'] > [data-column] {
+    width: 19rem;
+  }
+
+  /* Wide Gallery: cap track sprawl on 2560px ultrawide screens for scannable card density. */
+  [data-board-view='gallery'] {
+    max-width: 108rem;
+    margin-inline: auto;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+    gap: 1.25rem;
+    padding-inline: 1.5rem;
+  }
+
+  /* Wide Table: widen pinned title column so long titles scan cleanly without clipping. */
+  [data-board-view='table'] {
+    --table-title: 26rem;
+  }
+}
