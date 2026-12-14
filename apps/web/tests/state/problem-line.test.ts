@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { describeError } from '$lib/state/library.svelte.ts';
-import { problemLine } from '$lib/state/problem-line.ts';
+import { problemLine, reasonLine } from '$lib/state/problem-line.ts';
 import { BackendError, type ErrorStatus } from '$lib/state/problems.ts';
 
 const TITLE = 'Too many large request bodies at once';
@@ -66,6 +66,7 @@ describe('the line of a failure a screen has no words of its own for', () => {
       [403, 'personal_space_only', m.problem_personal_space_only],
       [403, 'plan_limit', m.problem_plan],
       [403, 'public_links_off', m.problem_public_links_off],
+      [413, 'request_too_large', m.problem_file_too_large],
       [403, 'sharing_disabled', m.problem_sharing_disabled],
       [507, 'storage_full', m.problem_storage_full],
       [403, 'template_not_joinable', m.problem_template_not_joinable],
@@ -80,7 +81,15 @@ describe('the line of a failure a screen has no words of its own for', () => {
       expect(line, `${status} ${reason}`).not.toContain(TITLE);
       expect(line, `${status} ${reason}`).not.toContain(DETAIL);
       expect(line, `${status} ${reason}`).not.toContain(reason);
+      expect(reasonLine(refusal(status, reason)), `${status} ${reason}`).toBe(expected());
     }
+  });
+
+  it('reasonLine returns undefined for unmapped, transient, or prototype-key reasons', () => {
+    expect(reasonLine(new Error('local error'))).toBeUndefined();
+    expect(reasonLine(refusal(403))).toBeUndefined();
+    expect(reasonLine(refusal(429, 'large_bodies_busy'))).toBeUndefined();
+    expect(reasonLine(refusal(400, 'toString'))).toBeUndefined();
   });
 });
 

@@ -376,8 +376,8 @@ async fn oidc_query_and_workspace_users_batch_report_structured_places_and_limit
         .await;
     empty_ids.check_bad_request();
     assert_eq!(
-        empty_ids.refused_places(),
-        vec![String::new()],
+        empty_ids.value()["errors"],
+        json!([{"pointer": "", "reason": "too_short"}]),
         "{}",
         empty_ids.value()
     );
@@ -389,8 +389,8 @@ async fn oidc_query_and_workspace_users_batch_report_structured_places_and_limit
         .await;
     over_cap.check_bad_request();
     assert_eq!(
-        over_cap.refused_places(),
-        vec![String::new()],
+        over_cap.value()["errors"],
+        json!([{"pointer": "", "reason": "too_long"}]),
         "{}",
         over_cap.value()
     );

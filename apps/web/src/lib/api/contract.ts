@@ -5095,8 +5095,8 @@ export interface paths {
          *     `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
          *     (`.csv`/`.json`), `"github"` (`.json`), or one of notes (`"evernote"`, `"keep"`,
          *     `"bear"`, `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one
-         *     wiki, grouped as `grouping` says; `"dayone"` is 403 here: a Day One export
-         *     goes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault
+         *     wiki, grouped as `grouping` says; `"dayone"` is 403 (`personal_space_only`) here: a
+         *     Day One export goes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault
          *     is one wiki: a `.md` file is a page, its folder the page of the folder's name, and the
          *     wiki is called as the folder that holds the whole vault, if one does; a note's front
          *     matter gives its page a `title`, an `icon`, `aliases`, `tags` and properties, and what
@@ -5116,7 +5116,6 @@ export interface paths {
          *     properties and options its new cards need only from a user who may manage its
          *     properties; for another, the values that have none are left out and said in
          *     `warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.
-         *     Day One imports are refused here with 403 (`personal_space_only`).
          */
         post: operations["importArchive"];
         delete?: never;
@@ -6432,7 +6431,8 @@ export interface paths {
         put?: never;
         /**
          * Import a canvas onto a board
-         * @description The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 `file_too_large` past it; at most 500 nodes
+         * @description The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 `file_too_large` past it — or
+         *     `request_too_large` past the server's `max_request_bytes`; at most 500 nodes
          *     and 2000 edges, 400 past them), for whoever may add cards to the board, made in one
          *     write: a node of `text` a card, its first line the title (a `#` heading's text) and
          *     the rest its body in Markdown; a node of a file, a link or a group makes nothing
@@ -7613,8 +7613,8 @@ export interface paths {
          *     pages as they stand and the comments on them are its blocks (not the pages in its
          *     trash, nor the versions of bodies).
          *
-         *     A trip has no archive: its plan is not blocks. It is 400 for a trip, which is
-         *     exported by `exportTripIcs`, `exportTripGpx` and its own workbook routes.
+         *     A trip has no archive: its plan is not blocks. It is 400 (`archive_unsupported_kind`)
+         *     for a trip, which is exported by `exportTripIcs`, `exportTripGpx` and its own workbook routes.
          *
          *     A user runs one export at a time, and the server as many as its setting
          *     `max_concurrent_exports` (2 unless set). Over either it is 429 with the reason
@@ -9483,7 +9483,7 @@ export interface paths {
          * Import a Day One `.zip` export into a personal diary
          * @description Imports entries and `photos/*` from a Day One `.zip` archive uploaded via TUS v1.0.0
          *     (`purpose=import`) into `diaryId` in the authenticated user's own personal space.
-         *     Refused outside the caller's personal space (`403` `personal_space_only` / `404`) and without a password-confirmed
+         *     Refused outside the caller's personal space (`404`) and without a password-confirmed
          *     session (`401` `password_sign_in_required`). Multiple entries on the same local date
          *     or entries landing on a date that already has diary text append cleanly beneath an
          *     `HH:MM` divider without overwriting existing diary text.

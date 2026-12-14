@@ -311,7 +311,8 @@ fn canvas_file_name(title: &str) -> Result<CleanFilename, AppError> {
 
 /// Import a canvas onto a board
 ///
-/// The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 `file_too_large` past it; at most 500 nodes
+/// The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 `file_too_large` past it — or
+/// `request_too_large` past the server's `max_request_bytes`; at most 500 nodes
 /// and 2000 edges, 400 past them), for whoever may add cards to the board, made in one
 /// write: a node of `text` a card, its first line the title (a `#` heading's text) and
 /// the rest its body in Markdown; a node of a file, a link or a group makes nothing

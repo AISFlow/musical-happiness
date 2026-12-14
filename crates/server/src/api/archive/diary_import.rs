@@ -1,7 +1,7 @@
 //! Personal-space-only Day One (`.zip` JSON + `photos/`) diary import route.
 
 use axum::body::Bytes;
-use fvoci_model::{ContainerKind, OrgKind, Problem, UploadPurpose};
+use fvoci_model::{ContainerKind, Problem, UploadPurpose};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -12,7 +12,7 @@ use crate::api::contract::tag;
 use crate::api::workspace::InDiary;
 use crate::api::{ApiResult, decode_object, json_response};
 use crate::app::{App, CREATE_ENTRY_DENIED, ImportSummary};
-use crate::error::{AppError, Reason};
+use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 /// Request body for importing a Day One `.zip` export into a personal-space diary.
@@ -33,7 +33,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 ///
 /// Imports entries and `photos/*` from a Day One `.zip` archive uploaded via TUS v1.0.0
 /// (`purpose=import`) into `diaryId` in the authenticated user's own personal space.
-/// Refused outside the caller's personal space (`403` `personal_space_only` / `404`) and without a password-confirmed
+/// Refused outside the caller's personal space (`404`) and without a password-confirmed
 /// session (`401` `password_sign_in_required`). Multiple entries on the same local date
 /// or entries landing on a date that already has diary text append cleanly beneath an
 /// `HH:MM` divider without overwriting existing diary text.
@@ -59,12 +59,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     ),
 )]
 async fn handle_import_diary_day_one(InDiary(ws): InDiary, body: Bytes) -> ApiResult {
-    if ws.kind != OrgKind::Personal {
-        return Err(AppError::forbidden(
-            "Day One imports are permitted only in a personal-space diary",
-        )
-        .with_reason(Reason::PersonalSpaceOnly));
-    }
     let user_id = ws.caller.user_id.clone();
     let ImportDiaryDayOneRequest {
         diary_id,

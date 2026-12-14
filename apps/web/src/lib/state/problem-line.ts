@@ -25,6 +25,7 @@ const REASON_LINES: Record<string, () => string> = {
   personal_space_only: () => m.problem_personal_space_only(),
   plan_limit: () => m.problem_plan(),
   public_links_off: () => m.problem_public_links_off(),
+  request_too_large: () => m.problem_file_too_large(),
   sharing_disabled: () => m.problem_sharing_disabled(),
   storage_full: () => m.problem_storage_full(),
   template_not_joinable: () => m.problem_template_not_joinable(),
@@ -33,15 +34,21 @@ const REASON_LINES: Record<string, () => string> = {
   version_conflict: () => m.problem_version_conflict(),
 };
 
+/**
+ * Returns the localized reader-actionable line for a `BackendError` whose `reason` is
+ * mapped in `REASON_LINES`, or `undefined` when the caller should apply its own fallback.
+ */
+export function reasonLine(error: unknown): string | undefined {
+  if (!isBackendError(error) || !error.reason) return undefined;
+  const line = Object.hasOwn(REASON_LINES, error.reason) ? REASON_LINES[error.reason] : undefined;
+  return line?.();
+}
+
 export function problemLine(error: unknown, otherwise: () => string): string {
   if (!isBackendError(error)) return otherwise();
   if (error.status === 0) return m.app_problem_network();
-  if (error.reason) {
-    const byReason = Object.hasOwn(REASON_LINES, error.reason)
-      ? REASON_LINES[error.reason]
-      : undefined;
-    if (byReason) return byReason();
-  }
+  const byReason = reasonLine(error);
+  if (byReason) return byReason;
   if (error.status === 403) return m.problem_forbidden();
   if (error.status === 404) return m.problem_gone();
   if (error.status === 429 || error.status === 503) return m.problem_not_now();

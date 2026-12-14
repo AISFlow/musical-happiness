@@ -1,11 +1,13 @@
 //! The descriptions of the reasons of a board's computed properties (formulas and
-//! rollups), and of an office-hours booking page.
+//! rollups), office-hours booking pages, and course/container access policies.
 
 use crate::error::Reason;
 
-/// The descriptions of the reasons of boards and booking pages.
+/// The descriptions of the reasons of boards, booking pages, courses, and container access.
 pub(super) fn describe_boards(reason: Reason) -> Option<&'static str> {
-    describe_computed(reason).or_else(|| describe_booking(reason))
+    describe_computed(reason)
+        .or_else(|| describe_booking(reason))
+        .or_else(|| describe_course_and_access(reason))
 }
 
 /// The descriptions of the reasons of a board's formulas and rollups.
@@ -52,11 +54,18 @@ fn describe_booking(reason: Reason) -> Option<&'static str> {
              starts at `slotStart` (it is past, outside the page's windows, beyond the days \
              it books ahead, or not on a step of its slots). Nothing was booked."
         }
+        _ => return None,
+    })
+}
+
+/// The descriptions of course-enrollment and container/workspace access refusals.
+fn describe_course_and_access(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
         Reason::JoinRequired => {
             "Status 403, recording personal course state (`putMyExamScore`, `deleteMyExamScore`, \
              `redistributeMyCourseSchedule`, `putUnitSchedule`, `scheduleUnitReview`, unit \
-             progress): unjoined readers of an open course must join the course first \
-             (`joinContainer`)."
+             progress, and MCP `record_unit_review`): unjoined readers of an open course must \
+             join the course first (`joinContainer`)."
         }
         Reason::TemplateNotJoinable => {
             "Status 403 (`joinContainer`): templates are shared for copying rather than joining \

@@ -72,7 +72,7 @@ async fn course_view_access(
 
 /// Ensures the caller is an enrolled member of the course (including viewers, guests, and
 /// personal-space owners), refusing unjoined open-course readers with 403 (`join_required`).
-pub(super) fn require_enrolled_member(
+pub(in crate::api) fn require_enrolled_member(
     access: &ContainerAccess,
     denial: &str,
 ) -> Result<(), AppError> {

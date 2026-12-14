@@ -1,9 +1,10 @@
-//! The descriptions of the reasons an archive to import is refused for.
+//! The descriptions of the reasons archive imports, media covers, and container exports
+//! are refused for.
 
 use crate::error::Reason;
 
-/// The descriptions of the reasons an archive to import is refused for: its size, the size
-/// of an entry, and two entries of one path.
+/// The descriptions of the reasons an archive import, cover upload, or container export is
+/// refused for.
 pub(super) fn describe_archive(reason: Reason) -> Option<&'static str> {
     Some(match reason {
         Reason::ArchiveTooLarge => {
@@ -24,6 +25,13 @@ pub(super) fn describe_archive(reason: Reason) -> Option<&'static str> {
              ASCII as its code point. Rename one and zip the archive again. Nothing of the \
              archive is stored."
         }
+        other => return describe_media_and_exports(other),
+    })
+}
+
+/// The descriptions of media format and container export/import-scope refusals.
+fn describe_media_and_exports(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
         Reason::UnsupportedImageFormat => {
             "Status 400 (`uploadAppearanceCover`) or 422 (`putCatalogEntryCover`): the uploaded \
              cover is not a supported raster image (PNG, JPEG, WebP, GIF, or AVIF) by its leading \
@@ -35,8 +43,9 @@ pub(super) fn describe_archive(reason: Reason) -> Option<&'static str> {
              (for example `exportTripIcs`, `exportTripGpx`, or the trip workbook)."
         }
         Reason::PersonalSpaceOnly => {
-            "Status 403 (`importArchive`, `importDiaryDayOne`): Day One diary imports are \
-             permitted only into a diary inside the caller's own personal space."
+            "Status 403 (`importArchive` with `format: \"dayone\"`): Day One diary imports are \
+             permitted only into a diary inside the caller's own personal space via \
+             `importDiaryDayOne`."
         }
         _ => return None,
     })

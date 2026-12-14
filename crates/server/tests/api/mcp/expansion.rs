@@ -470,15 +470,15 @@ async fn assert_review_isolation(
     )
     .await;
     assert_eq!(unjoined["reviews"], json!([]), "{unjoined}");
-    let unjoined_write = refused(
+    let u = refused(
         writer,
         "record_unit_review",
         &json!({"workspaceId": TEST_WORKSPACE_ID, "courseId": open_theirs,
                 "unitId": open_unit.id, "intervalDays": 1}),
     )
     .await;
-    assert_eq!(unjoined_write["status"], 403, "{unjoined_write}");
-
+    assert_eq!(u["status"], 403, "{u}");
+    assert_eq!(u["reason"], "join_required", "{u}");
     let other_reviews = called(
         other_agent,
         "list_unit_reviews",

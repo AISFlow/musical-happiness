@@ -150,7 +150,7 @@
       "errors": [
         {
           "pointer": "",
-          "reason": "invalid"
+          "reason": "too_short"
         }
       ],
       "instance": "urn:uuid:<request-id>",
