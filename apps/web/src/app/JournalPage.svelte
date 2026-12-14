@@ -346,8 +346,9 @@
         shareable={store}
         linkOf={(readToken: string) =>
           new URL(router.href({ boardId: store.journalId, readToken }), location.href).href}
-        membersOnly={!store.canManage}
-        readOnly={!store.canManage}
+        membersOnly={!store.shownPermissions.canShare}
+        readOnly={!store.shownPermissions.canManageRoles}
+        canManageVisibility={store.shownPermissions.canManageVisibility}
       />
     {/snippet}
   </LazyDialog>

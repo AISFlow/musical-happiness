@@ -62,13 +62,13 @@
     /** The whole address of the public link with a read token. */
     linkOf: (readToken: string) => string;
     /**
-     * The members alone: for a board or a wiki the reader manages without reading
-     * it, or reads without being its admin, whose openness and public link are not
-     * theirs to change or read.
+     * Public links, sites, and forms are omitted (non-admin, managed-only, or public links off).
      */
     membersOnly?: boolean;
-    /** The members are shown, not changed: for a reader who is no admin of the board. */
+    /** The members are shown, not changed: for a reader who cannot manage roles. */
     readOnly?: boolean;
+    /** Whether workspace openness and minimum-role controls are shown. */
+    canManageVisibility?: boolean;
     /** The section the dialog begins at, if not the top. */
     at?: 'members';
     /** Optional aggregate progress rate label for a course member (courses only). */
@@ -82,13 +82,14 @@
     linkOf,
     membersOnly = false,
     readOnly = false,
+    canManageVisibility = !membersOnly && !readOnly,
     at,
     memberProgress,
   }: Props = $props();
 
   const workspaceName = $derived(shownSpaceName(workspace, m.shell_workspace_unnamed));
   /** The own space: what is in it is shown to others by its public link and nothing else. */
-  const linkOnly = $derived(isOwnSpace(workspace.info) && !membersOnly && !readOnly);
+  const linkOnly = $derived(isOwnSpace(workspace.info) && !membersOnly);
   const words = $derived(shareWords(shareable.container?.kind));
   const formsSection = boardShareSection();
   const boardSection = $derived(
@@ -243,7 +244,7 @@
   >
     <Dialog.Header class="shrink-0 flex-row items-center gap-2 border-b py-2 pr-2 pl-4">
       <Dialog.Title class="min-w-0 flex-1 text-base font-semibold">
-        {readOnly ? m.share_members_title() : words.title()}
+        {readOnly && !linkOnly ? m.share_members_title() : words.title()}
       </Dialog.Title>
       <Dialog.Close>
         {#snippet child({ props }: { props: Record<string, unknown> })}
@@ -258,7 +259,7 @@
       class="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-5 overflow-y-auto overscroll-contain p-4"
     >
       <!-- The workspace. -->
-      {#if !membersOnly && !linkOnly}
+      {#if canManageVisibility && !linkOnly}
         <section class="grid gap-2" aria-labelledby="{uid}-workspace">
           <h3 id="{uid}-workspace" class="font-medium">
             {m.share_workspace_title({

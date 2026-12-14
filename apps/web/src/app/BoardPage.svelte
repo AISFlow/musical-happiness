@@ -194,7 +194,7 @@
   const automationsOffered = $derived(
     !isSharedRoute(router.route) &&
       workspace.backend.boardAutomations !== undefined &&
-      board?.canShare === true &&
+      board?.canManageRoles === true &&
       !isOwnSpace(workspace.info) &&
       board.board?.isTemplate !== true,
   );

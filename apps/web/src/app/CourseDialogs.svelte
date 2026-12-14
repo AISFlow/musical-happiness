@@ -170,8 +170,9 @@
         bind:open={sharing}
         {workspace}
         shareable={store}
-        membersOnly={!store.canManage}
-        readOnly={!store.canManage}
+        membersOnly={!store.canShare}
+        readOnly={!store.shownPermissions.canManageRoles}
+        canManageVisibility={store.shownPermissions.canManageVisibility}
         {memberProgress}
         linkOf={(readToken: string) =>
           new URL(router.href({ boardId: store.courseId, readToken }), location.href).href}

@@ -138,6 +138,7 @@
               title: store.course?.title || m.course_untitled(),
               canEdit: store.canEdit,
               canManage: store.canManage,
+              canShare: store.canShare,
               workspace,
               containerId: store.courseId,
               joinable: store.joinable,

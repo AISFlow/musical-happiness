@@ -21,6 +21,7 @@
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import { cardTrash, type Trash } from '$lib/state/trash.svelte.ts';
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -140,8 +141,19 @@
   );
   /** Whether the page renders its own `<h1>`: an open wiki's, an open journal's, or a trip's (`TripScreen`). */
   const pageHasHeading = $derived(wikiHasHeading || journalHasHeading || trip?.trip !== undefined);
-  /** Sharing is for the board's admins; a template is shared as it is made, never joined. */
+  const ownSpace = $derived(isOwnSpace(workspace.info));
+  /** Public links, sites, and forms require server `canShare` on a non-template board. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
+  /** Managing board members/teams in a shared space follows `canManageRoles`. */
+  const canManageMembers = $derived(
+    !ownSpace && store?.canManageRoles === true && store.board?.isTemplate !== true,
+  );
+  /** Workspace openness and minimum-role controls in a shared space follow `canManageVisibility`. */
+  const canManageVisibility = $derived(
+    !ownSpace && store?.canManageVisibility === true && store.board?.isTemplate !== true,
+  );
+  /** Share/Members button stays offered whenever links, members, or visibility can be managed. */
+  const canShareBoard = $derived(canShare || canManageMembers || canManageVisibility);
   /** The trash of cards is for the board's editors, as the server has it. */
   const canRestoreCards = $derived(store?.canEdit === true);
   /** Registered container tools for an open wiki, course, or diary. */
@@ -212,7 +224,7 @@
       onDescribe: () => {
         describingIn = containerId;
       },
-      canShareBoard: canShare,
+      canShareBoard,
       onShareBoard: openShareBoard,
       canRestoreCards,
       onOpenCardTrash: openTrash,
@@ -355,7 +367,7 @@
   <TopBarContainerTools
     {workspace}
     {store}
-    canShareBoard={canShare}
+    {canShareBoard}
     {canRestoreCards}
     onOpenMembers={openBoardMembers}
     onShareBoard={openShareBoard}
@@ -434,7 +446,8 @@
         {workspace}
         shareable={openStore}
         membersOnly={!canShare}
-        readOnly={!canShare}
+        readOnly={!canManageMembers}
+        {canManageVisibility}
         at={sharingMembers ? 'members' : undefined}
         linkOf={(readToken: string) =>
           new URL(sharedHref(openStore.boardId, readToken), location.href).href}

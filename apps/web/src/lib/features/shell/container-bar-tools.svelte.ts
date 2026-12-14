@@ -22,6 +22,7 @@ import { SvelteMap } from 'svelte/reactivity';
 
 import type { MenuAction } from '$lib/components/menu/actions.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { isOwnSpace } from '$lib/state/backend.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { exportActions } from './container-export.ts';
@@ -116,6 +117,7 @@ interface DocBarOptions {
   title: string;
   canEdit: boolean;
   canManage: boolean;
+  canShare?: boolean | undefined;
   workspace?: Workspace | undefined;
   containerId?: string | undefined;
   joinable?: boolean | undefined;
@@ -143,6 +145,7 @@ function docBarTools(options: DocBarOptions, spec: DocBarSpec): ContainerBarTool
     title,
     canEdit,
     canManage,
+    canShare,
     workspace,
     containerId,
     joinable,
@@ -175,12 +178,15 @@ function docBarTools(options: DocBarOptions, spec: DocBarSpec): ContainerBarTool
         ]
       : []),
   ];
+  const showShare = !(workspace && isOwnSpace(workspace.info) && canShare === false);
   return {
-    share: {
-      testId: spec.shareTestId,
-      label: canManage ? m.shell_share() : m.share_members_title(),
-      onOpen: onShare,
-    },
+    share: showShare
+      ? {
+          testId: spec.shareTestId,
+          label: canShare || canManage ? m.shell_share() : m.share_members_title(),
+          onOpen: onShare,
+        }
+      : undefined,
     trash: canEdit && !joinable ? { ...spec.trash, onOpen: onTrash } : undefined,
     menu: { testId: spec.menuTestId, title, label: spec.menuLabel, actions },
   };
@@ -205,6 +211,7 @@ interface CourseBarOptions {
   title: string;
   canEdit: boolean;
   canManage: boolean;
+  canShare?: boolean | undefined;
   workspace?: Workspace | undefined;
   containerId?: string | undefined;
   joinable?: boolean | undefined;
@@ -286,12 +293,13 @@ function courseMenuActions(options: CourseBarOptions): MenuAction[] {
 
 /** Builds container-bar tools for an open course. */
 export function courseBarTools(options: CourseBarOptions): ContainerBarTools {
-  const { title, canEdit, canManage, onShare, onTrash } = options;
+  const { title, canEdit, canManage, canShare, workspace, onShare, onTrash } = options;
+  const showShare = onShare && !(workspace && isOwnSpace(workspace.info) && canShare === false);
   return {
-    share: onShare
+    share: showShare
       ? {
           testId: 'share-course',
-          label: canManage ? m.shell_share() : m.share_members_title(),
+          label: canShare || canManage ? m.shell_share() : m.share_members_title(),
           onOpen: onShare,
         }
       : undefined,

@@ -135,6 +135,8 @@
         linkOf={(readToken: string) =>
           new URL(router.href({ boardId: store.containerId, readToken }), location.href).href}
         membersOnly
+        readOnly={false}
+        canManageVisibility={false}
       />
     {/snippet}
   </LazyDialog>
