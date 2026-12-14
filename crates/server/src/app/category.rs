@@ -8,7 +8,6 @@ use fvoci_model::{
 use fvoci_store::categories::CategoryPatchOutcome;
 
 use super::App;
-use super::category_containers::category_of_workspace_takes;
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing};
 
@@ -105,10 +104,18 @@ impl App {
             return Err(AppError::forbidden("a system category cannot be deleted"));
         }
 
-        let default_category_id = self
-            .move_containers_to_default_category(user_id, workspace_id, category_id)
-            .await?;
-        self.store()
+        let category_containers = self.user_category_containers(user_id, workspace_id).await?;
+        let Some(default_category_id) = category_containers
+            .iter()
+            .find(|entry| entry.category.category_type == CategoryType::System)
+            .map(|entry| entry.category.id.clone())
+        else {
+            return Err(AppError::internal(
+                "deleteCategory: no default category found",
+            ));
+        };
+        let outcome = self
+            .store()
             .delete_category_moving_to_default(
                 category_id,
                 &default_category_id,
@@ -116,6 +123,26 @@ impl App {
                 workspace_id,
             )
             .await?;
+
+        if !outcome.moved.is_empty() {
+            let updated = self.read_category_containers(user_id, workspace_id).await?;
+            self.tell_category_containers(workspace_id, user_id, &default_category_id, &updated)
+                .await?;
+        }
+        for (container_id, other_workspace_id) in outcome.elsewhere {
+            if self
+                .works_in_workspace(user_id, &other_workspace_id)
+                .await?
+            {
+                self.add_containers_to_default_category(
+                    user_id,
+                    &other_workspace_id,
+                    &[container_id],
+                )
+                .await
+                .map_err(|error| error.context("deleteCategory"))?;
+            }
+        }
 
         // The category is gone from the store. What is sent to the user's connections is
         // the category as it was, marked as deleted now.
@@ -149,77 +176,6 @@ impl App {
             return Err(AppError::not_found(CATEGORY));
         }
         Ok(category)
-    }
-
-    /// Moves the boards of a category to the user's default category, which is created
-    /// if the user does not have it yet. A board of another workspace, filed here before the
-    /// categories took the boards of their own workspace only, goes to the user's default
-    /// category of its own workspace if the user works there, and is filed nowhere if not. A
-    /// board that is gone meanwhile is left out.
-    async fn move_containers_to_default_category(
-        &self,
-        user_id: &str,
-        workspace_id: &str,
-        source_category_id: &str,
-    ) -> Result<String, AppError> {
-        let category_containers = self.user_category_containers(user_id, workspace_id).await?;
-        let Some(source) = category_containers
-            .iter()
-            .find(|entry| entry.category.id == source_category_id)
-        else {
-            return Err(AppError::not_found(CATEGORY));
-        };
-        let Some(default) = category_containers
-            .iter()
-            .find(|entry| entry.category.category_type == CategoryType::System)
-        else {
-            return Err(AppError::internal(
-                "moveBoardsToDefaultCategory: no default category found",
-            ));
-        };
-
-        let mut container_ids = Vec::with_capacity(source.container_metadata.len());
-        let mut elsewhere = Vec::new();
-        for metadata in &source.container_metadata {
-            // Of any workspace: a board of another is filed in its own (below), which a
-            // handle of this workspace would not find (`App::container`).
-            let Some(container) = self
-                .store()
-                .get_container(&metadata.container_id)
-                .await
-                .found()?
-            else {
-                continue;
-            };
-            if category_of_workspace_takes(&container, workspace_id) {
-                container_ids.push(container.id);
-            } else {
-                elsewhere.push(container);
-            }
-        }
-        self.add_update_user_category_container(
-            workspace_id,
-            user_id,
-            &default.category.id,
-            &container_ids,
-        )
-        .await
-        .map_err(|error| error.context("moveBoardsToDefaultCategory"))?;
-        for container in elsewhere {
-            if self
-                .works_in_workspace(user_id, &container.workspace_id)
-                .await?
-            {
-                self.add_containers_to_default_category(
-                    user_id,
-                    &container.workspace_id,
-                    &[container.id],
-                )
-                .await
-                .map_err(|error| error.context("moveBoardsToDefaultCategory"))?;
-            }
-        }
-        Ok(default.category.id.clone())
     }
 
     /// Puts a user's categories in a workspace into the given order and tells the user's

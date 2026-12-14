@@ -15,13 +15,17 @@ struct Tree(PathBuf);
 
 impl Tree {
     fn new() -> Self {
-        let counter = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "fvoci-confine-cgroup-{}-{counter}",
-            std::process::id(),
-        ));
-        std::fs::create_dir_all(&path).expect("a directory");
-        Self(path)
+        let pid = std::process::id();
+        let base = std::env::temp_dir();
+        loop {
+            let counter = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("fvoci-confine-cgroup-{pid}-{counter}"));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("a directory: {error}"),
+            }
+        }
     }
 
     fn limit(&self, cgroup: &str, value: &str) {

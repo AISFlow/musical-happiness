@@ -415,6 +415,15 @@ async fn handle_copy_container_to_workspace(
         .await?
         .ok_or_else(|| AppError::not_found("board"))?;
     let request: CopyContainerToWorkspaceRequest = decode_object(&body)?;
+    if let Some(raw) = request.title.as_deref()
+        && raw.chars().count() > fvoci_model::CONTAINER_TITLE_MAX_CHARS
+    {
+        return Err(fvoci_model::ContainerError::TooLong {
+            member: "title",
+            limit: fvoci_model::CONTAINER_TITLE_MAX_CHARS,
+        }
+        .into());
+    }
     let copied = app
         .copy_container_to_workspace(
             &session,

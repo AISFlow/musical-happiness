@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Block, BlockType, CardPropertyDefinition, Container, ContainerKind, JsonMap, NotificationKind,
+    Block, BlockType, CardPropertyDefinition, Container, ContainerKinds, JsonMap, NotificationKind,
     OrgKind, assigned_users,
 };
 use serde_json::Value;
@@ -343,23 +343,21 @@ impl Noted<'_> {
     }
 
     /// Narrows a statement of [`Noted::noting`] to what is noted at all: a non-template
-    /// container that resolves block notification places (excluding diaries and trips, whose
-    /// untitled day notes are rendered per-locale rather than as block titles), in a shared
-    /// organization (in the space of one account nobody else reads anything), for live users.
+    /// container in [`ContainerKinds::NOTIFIED`] (shared with `notification_places` so the
+    /// outbox and resolver cannot drift), in a shared organization, for live users.
     fn push_noted(&self, sql: &mut Sql, kind: NotificationKind) {
         sql.push_bind(
             " WHERE u.erased_at IS NULL AND bo.id = ",
             Id(&self.block.container_id),
         )
-        .push_bind(" AND bo.is_template = ", false)
-        .push_bind(" AND bo.kind <> ", ContainerKind::Diary.as_str())
-        .push_bind(" AND bo.kind <> ", ContainerKind::Trip.as_str())
-        .push_bind(" AND (o.kind = ", OrgKind::Shared.as_str())
-        .push_bind(
-            " OR ",
-            matches!(kind, NotificationKind::DueSoon | NotificationKind::DueToday),
-        )
-        .push(")");
+        .push_bind(" AND bo.is_template = ", false);
+        crate::container_kinds::push_kinds(sql, "bo.kind", ContainerKinds::NOTIFIED);
+        sql.push_bind(" AND (o.kind = ", OrgKind::Shared.as_str())
+            .push_bind(
+                " OR ",
+                matches!(kind, NotificationKind::DueSoon | NotificationKind::DueToday),
+            )
+            .push(")");
     }
 
     /// Notes that `users` may be told of `kind`: each as the doing of whoever named
@@ -475,10 +473,9 @@ async fn watch_all(
                 .bind_list(batch.iter().map(|user| Id(user)))
                 .push(") WHERE u.erased_at IS NULL AND b.id IN (")
                 .bind_list(blocks.iter().map(|block_id| Id(block_id)))
-                .push_bind(") AND bo.is_template = ", false)
-                .push_bind(" AND bo.kind <> ", ContainerKind::Diary.as_str())
-                .push_bind(" AND bo.kind <> ", ContainerKind::Trip.as_str())
-                .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+                .push_bind(") AND bo.is_template = ", false);
+            crate::container_kinds::push_kinds(&mut sql, "bo.kind", ContainerKinds::NOTIFIED);
+            sql.push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
                 // In one order, whoever watches: two writers of the same rows wait for
                 // one another's, and never each for the other's.
                 .push(" ORDER BY b.id, u.id ON CONFLICT (block_id, user_id) DO NOTHING");

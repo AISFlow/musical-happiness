@@ -315,4 +315,34 @@ mod tests {
             "{pretty}"
         );
     }
+
+    #[tokio::test]
+    async fn spill_array_drop_cleans_up_spool_file() {
+        let dir = std::env::temp_dir().join(format!("fvoci-spill-test-{}", fvoci_model::new_id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let writer = super::ArchiveWriter::new();
+        let spool_count = || {
+            std::fs::read_dir(&dir)
+                .expect("read dir")
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "spool"))
+                .count()
+        };
+        {
+            let mut spill = super::SpillArray::new(dir.clone(), "trash.json".to_owned());
+            spill
+                .push(&writer, &json!({"id": "c1"}), "test")
+                .await
+                .expect("push to spool");
+            assert_eq!(spool_count(), 1, "spool file created on first push");
+        }
+        for _ in 0..100 {
+            if spool_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(spool_count(), 0, "dropping SpillArray cleans up spool file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

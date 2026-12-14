@@ -5,7 +5,11 @@
 //! it. The rows refer to boards by identifier only; nothing here reads the boards
 //! themselves.
 
+mod membership;
+
 use std::collections::HashSet;
+
+pub(crate) use membership::forget_removed_member;
 
 use fvoci_model::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, CategoryContainerMetadata, CategoryContainerUpdate,
@@ -14,7 +18,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::categories::get_user_categories;
-use crate::db::{Id, LockRank, RowLock, Scope, SqlFragment, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, SqlFragment, Time, require_id};
 use crate::error::StoreError;
 
 impl Store {
@@ -54,7 +58,7 @@ impl Store {
         category_id: &str,
         container_ids: &[String],
     ) -> Result<(), StoreError> {
-        self.with_write_conn(async |scope| {
+        self.transaction(async |scope| {
             add_update_category_container(scope, user_id, category_id, container_ids).await
         })
         .await
@@ -82,10 +86,14 @@ impl Store {
                 return Err(StoreError::DuplicateReorderId(container_id.clone()));
             }
         }
+        if new_order.is_empty() {
+            return Ok(new_order);
+        }
+        require_id(category_id)?;
+        for container_id in &new_order {
+            require_id(container_id)?;
+        }
         self.transaction(async |scope| {
-            if new_order.is_empty() {
-                return Ok(());
-            }
             let mut lock_sql = scope.sql("SELECT id FROM categories WHERE id = ");
             lock_sql.bind(Id(category_id));
             if scope
@@ -129,7 +137,14 @@ impl Store {
         container_id: &str,
         update: &CategoryContainerUpdate,
     ) -> Result<(), StoreError> {
+        require_id(user_id)?;
+        require_id(workspace_id)?;
+        require_id(category_id)?;
+        require_id(container_id)?;
         self.transaction(async |scope| {
+            membership::hold_and_verify_filing_access(scope, user_id, workspace_id, container_id)
+                .await?;
+
             let mut cat_sql = scope.sql("SELECT id FROM categories WHERE id = ");
             cat_sql
                 .bind(Id(category_id))
@@ -187,65 +202,10 @@ impl Store {
     }
 }
 
-/// Cleans up post-removal member state for `(user_id, container_id)`:
-/// removes guest favorites when uninvited, and deletes `category_containers` filings
-/// unless the user still holds team-inherited access on `container_id`.
-/// Called from [`Store::remove_member`] under `LockRank::Container`
-/// (`Container < WorkspaceMembers < Category`).
-pub(crate) async fn forget_removed_member(
-    scope: &mut Scope<'_>,
-    container_id: &str,
-    user_id: &str,
-) -> Result<(), StoreError> {
-    let workspace_id = crate::containers::get_container(scope, container_id)
-        .await?
-        .workspace_id;
-    crate::favorites::forget_guest_uninvited(scope, &workspace_id, user_id).await?;
-    if crate::container_team_access::role_for(scope, container_id, user_id)
-        .await?
-        .is_none()
-    {
-        forget_member_of_container(scope, container_id, user_id).await?;
-    }
-    Ok(())
-}
-
-/// Removes every `category_containers` filing of `(user_id, container_id)` after
-/// locking the referenced category rows in ascending `id` order ([`LockRank::Category`]).
-async fn forget_member_of_container(
-    scope: &mut Scope<'_>,
-    container_id: &str,
-    user_id: &str,
-) -> Result<(), StoreError> {
-    let mut cats_sql =
-        scope.sql("SELECT DISTINCT category_id FROM category_containers WHERE user_id = ");
-    cats_sql
-        .bind(Id(user_id))
-        .push_bind(" AND container_id = ", Id(container_id))
-        .push(" ORDER BY category_id");
-    let category_ids: Vec<String> = scope.all(cats_sql).await?;
-    if category_ids.is_empty() {
-        return Ok(());
-    }
-    let mut lock_sql = scope.sql("SELECT id FROM categories WHERE id IN (");
-    lock_sql
-        .bind_list(category_ids.iter().map(|id| Id(id)))
-        .push(") ORDER BY id");
-    let _: Vec<String> = scope
-        .all_held(LockRank::Category, lock_sql, RowLock::NoKeyUpdate)
-        .await?;
-    let mut sql = scope.sql("DELETE FROM category_containers WHERE user_id = ");
-    sql.changing_no_access()
-        .bind(Id(user_id))
-        .push_bind(" AND container_id = ", Id(container_id));
-    scope.execute(sql).await?;
-    Ok(())
-}
-
 /// The key by which a user files a board once: in each organization where rows carry
 /// theirs (PostgreSQL), as a built-in template, the system organization's, is filed in
 /// each organization the user works in.
-fn filed_once(scope: &Scope<'_>) -> SqlFragment {
+pub(super) fn filed_once(scope: &Scope<'_>) -> SqlFragment {
     scope.tenant_conflict(&["user_id", "container_id"])
 }
 
@@ -307,6 +267,21 @@ pub(crate) async fn add_update_category_container(
         .collect();
     if container_ids.is_empty() {
         return Ok(());
+    }
+    require_id(user_id)?;
+    require_id(category_id)?;
+    for &container_id in &container_ids {
+        require_id(container_id)?;
+    }
+
+    let mut cat_sql = scope.sql("SELECT id FROM categories WHERE id = ");
+    cat_sql.bind(Id(category_id));
+    if scope
+        .first_held::<String>(LockRank::Category, cat_sql, RowLock::NoKeyUpdate)
+        .await?
+        .is_none()
+    {
+        return Err(StoreError::not_found("category, board or user"));
     }
 
     let now = scope.now_millis();

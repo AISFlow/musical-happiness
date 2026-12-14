@@ -30,39 +30,6 @@ pub(super) fn all_env_keys() -> impl Iterator<Item = (&'static str, EnvKind)> {
     TABLES.iter().copied().flatten().copied()
 }
 
-/// Ensures internal operator-only keys stay absent from `docs/configuration.md` and
-/// returns `(defaults, env)` with those keys filtered out.
-#[cfg(test)]
-pub(super) fn filter_public_doc_keys(
-    documented_defaults: &BTreeMap<String, serde_json::Value>,
-    documented_env: &BTreeMap<String, String>,
-    code_defaults: BTreeMap<String, serde_json::Value>,
-    env_name: fn(&str) -> String,
-) -> (
-    BTreeMap<String, serde_json::Value>,
-    BTreeMap<String, String>,
-) {
-    let exempt: std::collections::HashSet<&str> = accounting_data::ENV_KEYS
-        .iter()
-        .map(|(key, _)| *key)
-        .collect();
-    for key in &exempt {
-        assert!(
-            !documented_defaults.contains_key(*key) && !documented_env.contains_key(*key),
-            "internal operator-only key must stay out of docs/configuration.md"
-        );
-    }
-    let defaults = code_defaults
-        .into_iter()
-        .filter(|(key, _)| !exempt.contains(key.as_str()))
-        .collect();
-    let env = all_env_keys()
-        .filter(|(key, _)| !exempt.contains(*key))
-        .map(|(key, _)| (key.to_owned(), env_name(key)))
-        .collect();
-    (defaults, env)
-}
-
 /// The largest file, unless the configuration says otherwise: 100 MiB.
 const DEFAULT_MAX_FILE_BYTES: i64 = 100 * 1024 * 1024;
 

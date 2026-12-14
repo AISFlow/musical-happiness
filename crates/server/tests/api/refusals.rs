@@ -951,5 +951,24 @@ async fn card_moves_points_at_group_value_and_formula_preview_reports_computed_l
         json!(fvoci_model::computed::MAX_COMPUTED_PROPERTIES),
         "{preview_body}"
     );
+    assert!(
+        preview_body.get("errors").is_none(),
+        "formula-preview computed cap must not attach /cardProperties pointer: {preview_body}"
+    );
+
+    // Copy-to-workspace with a 256-char or padded 255+space title returns 400 at /title.
+    for over_copy in [
+        "복".repeat(CONTAINER_TITLE_MAX_CHARS + 1),
+        format!("{} ", "복".repeat(CONTAINER_TITLE_MAX_CHARS)),
+    ] {
+        let bad_copy = th
+            .client
+            .post(
+                &format!("{TEST_WS}/containers/{board_id}/copy-to-workspace"),
+                &json!({"targetWorkspaceId": TEST_WORKSPACE_ID, "title": over_copy}),
+            )
+            .await;
+        assert_too_long(&bad_copy, "/title", CONTAINER_TITLE_MAX_CHARS);
+    }
     th.teardown().await;
 }

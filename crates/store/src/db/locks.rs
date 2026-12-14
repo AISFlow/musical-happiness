@@ -312,13 +312,15 @@ pub(crate) enum LockRank {
     /// board's trash, and a write of a body that embeds some, after its block.
     SyncedBlocks,
     WorkspaceMembers,
-    /// A user's sidebar category (`categories`), locked in ascending `id` order before
-    /// mutating the category or its `category_containers` filings.
-    Category,
     /// The turn of account handles and email addresses (`signups::claim_account_names`),
     /// taken after provider or invitation checks and before holding `users` rows.
     AccountNames,
     Users,
+    /// A user's sidebar category (`categories`), locked in ascending `id` order before
+    /// mutating the category or its `category_containers` filings. Ordered after `Users`
+    /// so account erasure (`Users -> categories`) and category creation
+    /// (`Users` FK -> `Category`) acquire locks in the same direction.
+    Category,
     /// A session, under its account.
     Session,
     /// An API token, under its account and its session.

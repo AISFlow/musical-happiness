@@ -1,7 +1,9 @@
 //! Application-layer orchestration for atomically creating a board or wiki together with
 //! initial direct user and team grants.
 
-use fvoci_model::{Block, CheckedInitialMembers, Container, ContainersAndBlocks, new_id};
+use fvoci_model::{
+    Block, CategoryType, CheckedInitialMembers, Container, ContainersAndBlocks, new_id,
+};
 use fvoci_store::InitialMembersError;
 
 use super::App;
@@ -115,10 +117,13 @@ impl App {
                     "failed to note added_to_container notifications"
                 );
             }
-            let ids = std::slice::from_ref(&container_id);
             for member_id in &other_members {
                 if let Err(error) = app
-                    .add_containers_to_default_category(member_id, &workspace_id, ids)
+                    .file_initial_member_in_default_category(
+                        member_id,
+                        &workspace_id,
+                        &container_id,
+                    )
                     .await
                 {
                     tracing::warn!(
@@ -130,6 +135,43 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Files `container_id` into `member_id`'s default category only if they are still a
+    /// member and have not already filed it elsewhere, broadcasting on insert.
+    async fn file_initial_member_in_default_category(
+        &self,
+        member_id: &str,
+        workspace_id: &str,
+        container_id: &str,
+    ) -> Result<(), AppError> {
+        let categories = self
+            .user_category_containers(member_id, workspace_id)
+            .await?;
+        let Some(default_category_id) = categories
+            .iter()
+            .find(|entry| entry.category.category_type == CategoryType::System)
+            .map(|entry| entry.category.id.clone())
+        else {
+            return Ok(());
+        };
+        let inserted = self
+            .store()
+            .file_container_in_default_category_if_member(
+                member_id,
+                workspace_id,
+                container_id,
+                &default_category_id,
+            )
+            .await?;
+        if inserted {
+            let updated = self
+                .read_category_containers(member_id, workspace_id)
+                .await?;
+            self.tell_category_containers(workspace_id, member_id, &default_category_id, &updated)
+                .await?;
+        }
+        Ok(())
     }
 }
 

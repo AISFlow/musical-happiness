@@ -697,3 +697,49 @@ async fn the_cards_past_the_text_a_deck_is_drafted_with_are_left_out_and_counted
         deck.summary.skipped.first()
     );
 }
+
+#[tokio::test]
+async fn overlong_deck_name_passes_through_parser_and_truncates_with_warning_on_stage() {
+    let dir = TempDir::new();
+    let long_deck = "A".repeat(300);
+    let decks_json = serde_json::json!({
+        "1": {"name": "Default"},
+        "10": {"name": format!("{long_deck}::Subdeck")}
+    })
+    .to_string();
+    let extra = format!("UPDATE col SET decks = {};", quoted(&decks_json));
+    let db = collection(&extra);
+    let deck = convert(
+        &dir,
+        &[
+            ("collection.anki2", &db),
+            ("media", br#"{"0":"cat.jpg"}"#),
+            ("0", b"\xff\xd8\xff\xe0jpg"),
+        ],
+        Scheduling::Keep,
+        1 << 20,
+    )
+    .await
+    .expect("converted apkg");
+    assert_eq!(
+        deck.title.chars().count(),
+        300,
+        "deck_title must not silently truncate at 200 before staging"
+    );
+    let staged =
+        crate::app::migration_hub::stage_media_for_test(&deck).expect("staged media course");
+    assert_eq!(
+        staged.containers[0].container.title.chars().count(),
+        fvoci_model::CONTAINER_TITLE_MAX_CHARS,
+        "staged course title truncated to CONTAINER_TITLE_MAX_CHARS"
+    );
+    assert!(
+        staged
+            .summary
+            .warnings
+            .iter()
+            .any(|w| w.code == ImportWarningCode::ContentTruncated),
+        "expected ContentTruncated warning: {:?}",
+        staged.summary.warnings
+    );
+}

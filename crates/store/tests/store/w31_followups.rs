@@ -39,6 +39,32 @@ async fn setup_member_with_category(
     category.id
 }
 
+async fn setup_default_category(store: &Store, workspace_id: &str, user_id: &str) -> String {
+    let category = Category {
+        id: new_id(),
+        name: "Default".to_owned(),
+        user_id: user_id.to_owned(),
+        workspace_id: workspace_id.to_owned(),
+        category_type: CategoryType::System,
+        ..Category::default()
+    };
+    store
+        .create_category(&category)
+        .await
+        .expect("default category created");
+    category.id
+}
+
+async fn filed_container_ids(store: &Store, user_id: &str, workspace_id: &str) -> Vec<String> {
+    store
+        .get_user_category_containers(user_id, workspace_id)
+        .await
+        .expect("categories")
+        .into_iter()
+        .flat_map(|c| c.container_metadata.into_iter().map(|m| m.container_id))
+        .collect()
+}
+
 #[tokio::test]
 async fn personal_export_rejects_invalid_uuids() {
     let test = common::setup().await;
@@ -241,28 +267,16 @@ async fn remove_member_cleans_up_sidebar_categories_unless_team_access_remains()
         .remove_member(&board.id, &member)
         .await
         .expect("remove member");
-    let member_cats = store
-        .get_user_category_containers(&member, &workspace_id)
-        .await
-        .expect("member categories");
-    let filed: Vec<&str> = member_cats
-        .iter()
-        .flat_map(|c| c.container_metadata.iter().map(|m| m.container_id.as_str()))
-        .collect();
-    assert!(!filed.contains(&board.id.as_str()), "stale filing removed");
+    let filed = filed_container_ids(store, &member, &workspace_id).await;
+    assert!(!filed.contains(&board.id), "stale filing removed");
     assert!(
-        filed.contains(&other_board.id.as_str()),
+        filed.contains(&other_board.id),
         "unrelated container filing kept"
     );
-    let admin_cats = store
-        .get_user_category_containers(&admin, &workspace_id)
-        .await
-        .expect("admin categories");
     assert!(
-        admin_cats
-            .iter()
-            .flat_map(|c| c.container_metadata.iter())
-            .any(|m| m.container_id == board.id),
+        filed_container_ids(store, &admin, &workspace_id)
+            .await
+            .contains(&board.id),
         "other members' category filings are untouched"
     );
 
@@ -285,19 +299,24 @@ async fn remove_member_cleans_up_sidebar_categories_unless_team_access_remains()
         )
         .await
         .expect("team grant");
-    store
+    let removed_change = store
         .remove_member(&other_board.id, &member)
         .await
         .expect("remove direct member with team access");
-    let member_cats_after = store
-        .get_user_category_containers(&member, &workspace_id)
-        .await
-        .expect("member categories after");
+    assert_eq!(removed_change, fvoci_store::MemberChange::Done);
     assert!(
-        member_cats_after
-            .iter()
-            .flat_map(|c| c.container_metadata.iter())
-            .any(|m| m.container_id == other_board.id),
+        matches!(
+            store
+                .get_member_for_container(&other_board.id, &member)
+                .await,
+            Err(StoreError::NotFound(_))
+        ),
+        "direct membership row must be removed even while team access remains"
+    );
+    assert!(
+        filed_container_ids(store, &member, &workspace_id)
+            .await
+            .contains(&other_board.id),
         "filing kept when team access remains"
     );
 
@@ -331,7 +350,7 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
         .expect("filed");
 
     // Self-delete guard: passing default_cat as both arguments is a safe no-op.
-    store
+    let noop = store
         .delete_category_moving_to_default(
             &default_cat.id,
             &default_cat.id,
@@ -340,13 +359,16 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
         )
         .await
         .expect("self delete no-op");
+    assert!(noop.moved.is_empty() && noop.elsewhere.is_empty());
     assert!(store.get_category(&default_cat.id).await.is_ok());
 
     // Deleting custom category moves its filing into default_cat atomically.
-    store
+    let outcome = store
         .delete_category_moving_to_default(&custom_cat, &default_cat.id, &user_id, &workspace_id)
         .await
         .expect("atomic move + delete");
+    assert_eq!(outcome.moved, vec![board.id.clone()]);
+    assert_eq!(outcome.elsewhere, Vec::<(String, String)>::new());
     assert!(store.get_category(&custom_cat).await.is_err());
     let listed = store
         .get_user_category_containers(&user_id, &workspace_id)
@@ -361,6 +383,194 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
 }
 
 #[tokio::test]
+async fn delete_category_moving_to_default_preserves_other_moves_and_avoids_deadlock() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "race_cat_user").await;
+    let workspace_id = common::workspace(store).await;
+    let boards = common::create_test_boards(store, &workspace_id, &user_id, 2).await;
+    let (board_stay, board_move) = (&boards[0].id, &boards[1].id);
+
+    let default_cat = Category {
+        id: new_id(),
+        name: "Default".to_owned(),
+        user_id: user_id.clone(),
+        workspace_id: workspace_id.clone(),
+        category_type: CategoryType::System,
+        ..Category::default()
+    };
+    store
+        .create_category(&default_cat)
+        .await
+        .expect("default category");
+    let cat_x = setup_member_with_category(store, &workspace_id, &user_id, "Cat X").await;
+    let cat_y = setup_member_with_category(store, &workspace_id, &user_id, "Cat Y").await;
+
+    // File both boards in X, then move board_move to Y before deleting X.
+    store
+        .add_update_category_container(&user_id, &cat_x, &[board_stay.clone(), board_move.clone()])
+        .await
+        .expect("filed in X");
+    store
+        .add_update_category_container(&user_id, &cat_y, std::slice::from_ref(board_move))
+        .await
+        .expect("moved to Y");
+    let outcome = store
+        .delete_category_moving_to_default(&cat_x, &default_cat.id, &user_id, &workspace_id)
+        .await
+        .expect("delete X");
+    assert_eq!(outcome.moved, vec![board_stay.clone()]);
+
+    let listed = store
+        .get_user_category_containers(&user_id, &workspace_id)
+        .await
+        .expect("listed");
+    let cat_of = |cid: &str| {
+        listed
+            .iter()
+            .find(|c| c.container_metadata.iter().any(|m| m.container_id == cid))
+            .map(|c| c.category.id.as_str())
+    };
+    assert_eq!(
+        cat_of(board_move),
+        Some(cat_y.as_str()),
+        "moved board stays in Y"
+    );
+    assert_eq!(
+        cat_of(board_stay),
+        Some(default_cat.id.as_str()),
+        "remaining board moved to Default"
+    );
+
+    // Concurrent move-to-default + delete-category completes with zero 40P01 deadlocks.
+    for i in 0..8 {
+        let doomed =
+            setup_member_with_category(store, &workspace_id, &user_id, &format!("D{i}")).await;
+        store
+            .add_update_category_container(&user_id, &doomed, std::slice::from_ref(board_stay))
+            .await
+            .expect("filed in doomed");
+        let (move_res, del_res) = tokio::join!(
+            store.add_update_category_container(
+                &user_id,
+                &default_cat.id,
+                std::slice::from_ref(board_stay)
+            ),
+            store.delete_category_moving_to_default(
+                &doomed,
+                &default_cat.id,
+                &user_id,
+                &workspace_id
+            ),
+        );
+        move_res.expect("concurrent move succeeds without deadlock");
+        del_res.expect("concurrent delete succeeds without deadlock");
+    }
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn file_container_in_default_category_if_member_preserves_custom_and_skips_removed() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let owner = common::user(store, "file_owner").await;
+    let member = common::user(store, "file_member").await;
+    let removed = common::user(store, "file_removed").await;
+    let workspace_id = common::workspace(store).await;
+    let board = &common::create_test_boards(store, &workspace_id, &owner, 1).await[0];
+
+    store
+        .save_member(&ContainerMember::new(
+            &board.id,
+            &member,
+            ContainerRole::Editor,
+        ))
+        .await
+        .expect("member added");
+
+    let member_default = setup_default_category(store, &workspace_id, &member).await;
+    let member_custom = setup_member_with_category(store, &workspace_id, &member, "Custom").await;
+    let removed_default = setup_default_category(store, &workspace_id, &removed).await;
+
+    // 1. Non-member / removed member gets zero stale rows.
+    let filed_removed = store
+        .file_container_in_default_category_if_member(
+            &removed,
+            &workspace_id,
+            &board.id,
+            &removed_default,
+        )
+        .await
+        .expect("removed check");
+    assert!(!filed_removed, "non-member must not receive stale filing");
+    assert_eq!(
+        filed_container_ids(store, &removed, &workspace_id).await,
+        Vec::<String>::new()
+    );
+
+    // 2. Member who already dragged board into Custom keeps Custom placement.
+    store
+        .add_update_category_container(&member, &member_custom, std::slice::from_ref(&board.id))
+        .await
+        .expect("custom filing");
+    let overwritten = store
+        .file_container_in_default_category_if_member(
+            &member,
+            &workspace_id,
+            &board.id,
+            &member_default,
+        )
+        .await
+        .expect("do nothing on existing filing");
+    assert!(!overwritten, "existing custom placement must be preserved");
+    let member_cats = store
+        .get_user_category_containers(&member, &workspace_id)
+        .await
+        .expect("member cats");
+    let in_custom = member_cats
+        .iter()
+        .find(|c| c.category.id == member_custom)
+        .expect("custom cat")
+        .container_metadata
+        .iter()
+        .any(|m| m.container_id == board.id);
+    assert!(in_custom, "board remains in custom category");
+
+    // 3. Unfiled active member is filed into default category cleanly.
+    let board2 = &common::create_test_boards(store, &workspace_id, &owner, 1).await[0];
+    store
+        .save_member(&ContainerMember::new(
+            &board2.id,
+            &member,
+            ContainerRole::Viewer,
+        ))
+        .await
+        .expect("member added to board2");
+    let inserted = store
+        .file_container_in_default_category_if_member(
+            &member,
+            &workspace_id,
+            &board2.id,
+            &member_default,
+        )
+        .await
+        .expect("insert default filing");
+    assert!(inserted, "active unfiled member gets default filing");
+
+    test.teardown().await;
+}
+
+fn mention_body(user_id: &str, label: &str) -> Body {
+    Body::from_stored(json!({
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [
+            {"type": "mention", "attrs": {"userId": user_id, "label": label}}
+        ]}]
+    }))
+}
+
+#[tokio::test]
 async fn trip_day_note_mentions_enqueue_no_outbox_and_batch_added_notifies_all_recipients() {
     let test = common::setup().await;
     let store = &test.store;
@@ -369,7 +579,7 @@ async fn trip_day_note_mentions_enqueue_no_outbox_and_batch_added_notifies_all_r
     let r2 = common::user(store, "trip_r2").await;
     let workspace_id = common::workspace(store).await;
 
-    // 1. Trip day note with @mention enqueues zero notification_outbox rows.
+    // 1. Trip day note with real `@mention` (`attrs.userId`) enqueues zero notification_outbox rows.
     let mut trip = Container {
         id: new_id(),
         workspace_id: workspace_id.clone(),
@@ -398,12 +608,7 @@ async fn trip_day_note_mentions_enqueue_no_outbox_and_batch_added_notifies_all_r
             "dayDate": "2026-10-01",
         }))
         .expect("trip day note fields"),
-        body: Some(Body::from_stored(json!({
-            "type": "doc",
-            "content": [{"type": "paragraph", "content": [
-                {"type": "mention", "attrs": {"id": r1, "label": "trip_r1"}}
-            ]}]
-        }))),
+        body: Some(mention_body(&r1, "trip_r1")),
         ..Block::default()
     };
     store
@@ -421,6 +626,34 @@ async fn trip_day_note_mentions_enqueue_no_outbox_and_batch_added_notifies_all_r
     assert_eq!(
         outbox[0], "0",
         "trip day note mention enqueues no outbox row"
+    );
+
+    // Positive control: the exact same mention body on a regular board card enqueues 1 row for r1.
+    let board = &common::create_test_boards(store, &workspace_id, &actor, 1).await[0];
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "Board Card".to_owned(),
+        body: Some(mention_body(&r1, "trip_r1")),
+        ..Block::default()
+    };
+    store
+        .insert_block(&mut card, &actor)
+        .await
+        .expect("board card");
+    let board_outbox = store
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT recipient_id::text FROM notification_outbox WHERE container_id = '{}'",
+            board.id
+        ))
+        .await
+        .expect("board outbox");
+    assert_eq!(
+        board_outbox,
+        vec![r1.clone()],
+        "board card mention must enqueue outbox row for mentioned user"
     );
 
     // 2. Batch `note_added_to_container_batch` enqueues for r1 & r2 (skipping actor and bad IDs).
@@ -444,6 +677,105 @@ async fn trip_day_note_mentions_enqueue_no_outbox_and_batch_added_notifies_all_r
     let mut expected = vec![r1, r2];
     expected.sort();
     assert_eq!(added, expected, "batch inserted both recipients cleanly");
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn category_writes_reject_invalid_ids_and_put_guards_removed_private_member() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let admin = common::user(store, "put_admin").await;
+    let member = common::user(store, "put_member").await;
+    let workspace_id = common::workspace(store).await;
+    let missing_cat = new_id();
+
+    // Invalid UUIDs fail with StoreError::InvalidId even when the category does not exist.
+    assert!(matches!(
+        store
+            .delete_category_moving_to_default("bad-id", &missing_cat, &admin, &workspace_id)
+            .await,
+        Err(StoreError::InvalidId(_))
+    ));
+    assert!(matches!(
+        store
+            .reorder_category_containers(&missing_cat, vec!["bad-id".to_owned()])
+            .await,
+        Err(StoreError::InvalidId(_))
+    ));
+    assert!(matches!(
+        store
+            .reorder_category_containers("bad-id", vec![new_id()])
+            .await,
+        Err(StoreError::InvalidId(_))
+    ));
+    assert_eq!(
+        store
+            .reorder_category_containers(&missing_cat, Vec::new())
+            .await
+            .expect("empty reorder is a no-op"),
+        Vec::<String>::new()
+    );
+
+    // Private board: member can file while a member, and loses put access once removed.
+    let mut private_board = Container {
+        id: new_id(),
+        workspace_id: workspace_id.clone(),
+        kind: ContainerKind::Board,
+        visibility: ContainerVisibility::Private,
+        title: "Private Filing Board".to_owned(),
+        ..Container::default()
+    };
+    store
+        .insert_container(&mut private_board, &admin)
+        .await
+        .expect("private board");
+    store
+        .save_member(&ContainerMember::new(
+            &private_board.id,
+            &admin,
+            ContainerRole::Admin,
+        ))
+        .await
+        .expect("admin member");
+    store
+        .save_member(&ContainerMember::new(
+            &private_board.id,
+            &member,
+            ContainerRole::Editor,
+        ))
+        .await
+        .expect("member added");
+    let cat_id = setup_member_with_category(store, &workspace_id, &member, "Private Cat").await;
+    let update = fvoci_model::CategoryContainerUpdate {
+        index: Some(0),
+        hidden: Some(false),
+    };
+    store
+        .put_category_container(&member, &workspace_id, &cat_id, &private_board.id, &update)
+        .await
+        .expect("active member may file private board");
+
+    // Concurrent remove_member + put_category_container never leaves a stale filing behind.
+    let (rem_res, _put_res) = tokio::join!(
+        store.remove_member(&private_board.id, &member),
+        store.put_category_container(&member, &workspace_id, &cat_id, &private_board.id, &update),
+    );
+    assert_eq!(
+        rem_res.expect("remove succeeds"),
+        fvoci_store::MemberChange::Done
+    );
+    let err = store
+        .put_category_container(&member, &workspace_id, &cat_id, &private_board.id, &update)
+        .await
+        .expect_err("removed member must be refused filing on private board");
+    assert!(err.is_not_found(), "got {err:?}");
+    let after = filed_container_ids(store, &member, &workspace_id).await;
+    assert_eq!(
+        after,
+        Vec::<String>::new(),
+        "no stale filing remains after concurrent remove_member: {after:?}"
+    );
 
     test.teardown().await;
 }
