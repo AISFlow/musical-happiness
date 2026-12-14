@@ -142,6 +142,20 @@ test('Board, Wiki, Journal, Migration Hub, Operator Admin, and SpaceBadge fit al
         .evaluate((el) => Math.round(el.getBoundingClientRect().width));
       expect(screenWidth, `Journal 90rem frame at ${vp.label}`).toBeLessThanOrEqual(1441);
       if (vp.width === 1920) {
+        const resizerValue = Number(
+          await page.getByTestId('journal-timeline-resizer').getAttribute('aria-valuenow'),
+        );
+        expect(resizerValue, 'Journal timeline resizer reports a positive width').toBeGreaterThan(
+          0,
+        );
+        const railWidth = await page
+          .locator('[data-testid="journal-screen"] > aside.journal-rail')
+          .evaluate((el) => Math.round(el.getBoundingClientRect().width));
+        expect(
+          Math.abs(railWidth - resizerValue),
+          'Journal timeline rail width matches PaneResizer aria-valuenow',
+        ).toBeLessThanOrEqual(2);
+
         const entryView = page.getByTestId('journal-entry-view');
         const narrowMeasure = await entryView.evaluate((el) =>
           Math.round(el.getBoundingClientRect().width),

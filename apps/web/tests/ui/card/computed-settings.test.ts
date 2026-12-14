@@ -153,16 +153,28 @@ describe('ComputedSettings', () => {
 
     await fireEvent.click(screen.getByTestId('deadline-mode-utc'));
 
-    // While ComputedSettings' patchContainer is in flight, an unrelated save problem lands.
-    board.workspace.report('save', new BackendError(409, { reason: 'version_conflict' }));
+    // Land an unrelated save problem right after ComputedSettings' 400 is reported
+    // so it is the newest save problem in workspace.problems when changeBoard resolves.
+    const originalReport = board.workspace.report.bind(board.workspace);
+    const reportSpy = vi.spyOn(board.workspace, 'report').mockImplementation((action, error) => {
+      originalReport(action, error);
+      if (action === 'save' && error instanceof BackendError && error.status === 400) {
+        reportSpy.mockRestore();
+        originalReport('save', new BackendError(409, { reason: 'version_conflict' }));
+      }
+    });
 
-    // ComputedSettings' own mutation then fails with an unmapped 400.
+    // ComputedSettings' own mutation fails with an unmapped 400.
     rejectPatch(new BackendError(400));
 
     await waitFor(() => {
       expect(screen.getByTestId('computed-save-error').textContent.trim()).toBe(
         m.app_problem_save(),
       );
+    });
+    expect(board.workspace.problems.at(-1)?.error).toMatchObject({
+      status: 409,
+      reason: 'version_conflict',
     });
     expect(screen.getByTestId('computed-save-error').textContent).not.toContain(
       m.problem_version_conflict(),

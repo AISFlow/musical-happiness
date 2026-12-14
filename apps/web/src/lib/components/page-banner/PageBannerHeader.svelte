@@ -312,7 +312,7 @@
             </label>
             {#if banner.uploadFailed}
               <p class="banner-error" role="alert" data-testid="banner-upload-error">
-                {m.banner_upload_failed()}
+                {banner.uploadError ?? m.banner_upload_failed()}
               </p>
             {/if}
           </div>
@@ -321,7 +321,7 @@
 
       {#if banner.saveFailed}
         <p class="banner-error" role="alert" data-testid="banner-save-error">
-          {m.banner_save_failed()}
+          {banner.saveError ?? m.banner_save_failed()}
         </p>
       {/if}
 

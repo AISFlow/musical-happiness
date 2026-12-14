@@ -320,4 +320,48 @@ describe('BannerState reasonLine capture', () => {
       m.problem_storage_full(),
     );
   });
+
+  it('renders mapped uploadError and saveError in PageBannerHeader and falls back on generic errors', async () => {
+    let uploadRejection: Error = new BackendError(422, {
+      reason: 'unsupported_image_format',
+    });
+    const uploadHost = hostOf({
+      reasonOf: reasonLine,
+      uploadCover: () => Promise.reject(uploadRejection),
+    });
+    const first = render(PageBannerHeader, props(uploadHost));
+    await fireEvent.click(await screen.findByTestId('banner-add-cover'));
+    const fileInput = await screen.findByTestId('banner-file-input');
+
+    await fireEvent.change(fileInput, {
+      target: { files: [new File(['img'], 'bad.heic', { type: 'image/heic' })] },
+    });
+    expect(await screen.findByTestId('banner-upload-error')).toHaveTextContent(
+      m.problem_unsupported_image_format(),
+    );
+
+    uploadRejection = new Error('network blip');
+    await fireEvent.change(fileInput, {
+      target: { files: [new File(['img'], 'cover.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('banner-upload-error')).toHaveTextContent(m.banner_upload_failed());
+    });
+    first.unmount();
+
+    let saveRejection: Error = new BackendError(403, { reason: 'plan_limit' });
+    const saveHost = hostOf({
+      reasonOf: reasonLine,
+      save: () => Promise.reject(saveRejection),
+    });
+    render(PageBannerHeader, props(saveHost));
+    await fireEvent.click(await screen.findByTestId('banner-add-cover'));
+    expect(await screen.findByTestId('banner-save-error')).toHaveTextContent(m.problem_plan());
+
+    saveRejection = new Error('transient failure');
+    await fireEvent.click(screen.getByTestId('banner-preset-sunset'));
+    await waitFor(() => {
+      expect(screen.getByTestId('banner-save-error')).toHaveTextContent(m.banner_save_failed());
+    });
+  });
 });

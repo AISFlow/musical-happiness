@@ -16,6 +16,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
+  import { reasonLine } from '$lib/state/problem-line.ts';
   import { largeSaveRefused } from '$lib/state/refusal-lines.ts';
   import type { Problem, Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -40,10 +41,6 @@
     if (error?.status === 507 || error?.reason === 'storage_full') {
       return m.app_problem_storage_full();
     }
-    if (problem.action === 'import' && error?.status === 403) {
-      return m.app_problem_import_forbidden({ workspace: workspaceName });
-    }
-    if (error?.status === 403) return m.app_problem_forbidden();
     // The limits of a wiki's tree, which nothing in the request could have helped.
     if (error?.reason === 'page_too_deep' && error.limit) {
       return m.app_problem_page_too_deep({ limit: error.limit });
@@ -68,13 +65,8 @@
     if (error?.reason === 'too_many_chapters' && error.limit) {
       return m.app_problem_too_many_chapters({ limit: error.limit });
     }
-    if (problem.action === 'import' && error?.status === 413) {
-      return error.reason === 'archive_too_large' && error.limit
-        ? m.app_problem_import_too_large({ limit: humanFileSize(error.limit) })
-        : m.app_problem_import_too_big();
-    }
-    if (problem.action === 'import' && error?.status === 400) {
-      return m.app_problem_import_invalid();
+    if (problem.action === 'import' && error?.reason === 'archive_too_large' && error.limit) {
+      return m.app_problem_import_too_large({ limit: humanFileSize(error.limit) });
     }
     // Refused only once the server had no room for a while (`api/import-room.ts`).
     if (problem.action === 'import' && error?.reason === 'server_imports_busy') {
@@ -85,6 +77,18 @@
     }
     if (problem.action === 'import' && error?.reason === 'too_many_uploads') {
       return m.app_problem_upload_busy();
+    }
+    const byReason = reasonLine(error);
+    if (byReason) return byReason;
+    if (problem.action === 'import' && error?.status === 403) {
+      return m.app_problem_import_forbidden({ workspace: workspaceName });
+    }
+    if (error?.status === 403) return m.app_problem_forbidden();
+    if (problem.action === 'import' && error?.status === 413) {
+      return m.app_problem_import_too_big();
+    }
+    if (problem.action === 'import' && error?.status === 400) {
+      return m.app_problem_import_invalid();
     }
     if (problem.action === 'import' && error?.status === 429) {
       return m.problem_not_now();
