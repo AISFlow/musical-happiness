@@ -9,9 +9,8 @@
 //! an organization gets its policy (`org_wall`).
 //!
 //! The first migration is the baseline, the whole schema of a new database. A database
-//! whose record holds another first migration, as one made before the baseline was
-//! written again does, is refused for what it is ([`SchemaState::Foreign`]): it is
-//! made again, empty.
+//! whose migration record does not match this server's migrations is refused
+//! ([`SchemaState::Foreign`]).
 
 mod inspect;
 mod steps;

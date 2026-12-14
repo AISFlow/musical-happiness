@@ -3,7 +3,7 @@
   open over it. Which board, view and card comes from the address; this
   component keeps the store and the address in step.
 
-  The parts are features of their own and meet here (src/lib/README.md):
+  The parts are features of their own and meet here:
   `view-header`, the views (`BoardViews.svelte`), `card`, `board-import`, `board-insights`,
   `automations` and `card-templates`. The views, the card dialog, the spreadsheet import, the
   insights, the automations and the card templates are loaded on demand via `LazyChunk`.

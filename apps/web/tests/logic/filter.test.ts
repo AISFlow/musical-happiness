@@ -536,8 +536,8 @@ describe('the filter of cards', () => {
     });
   });
 
-  // Q16 in docs/notes.md: the filter compares calendar days in the reader's
-  // time zone, so these three cases hold in every time zone.
+  // The filter compares calendar days in the reader's time zone, so these three
+  // cases hold in every time zone.
   describe('verify isClauseMet method - (createdTime) date property', () => {
     // The day the card was created on, for the reader: 7 December 2023.
     const checkDate = calendarDate(2023, 12, 7);

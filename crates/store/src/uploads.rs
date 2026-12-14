@@ -104,7 +104,9 @@ impl Store {
         upload: &Upload,
         storage_cap: Option<i64>,
     ) -> Result<Upload, StoreError> {
-        check_new_path(&upload.path)?;
+        if !upload.path.is_empty() {
+            check_new_path(&upload.path)?;
+        }
         self.transaction(async |scope| {
             let mut created = upload.clone();
             if let Some(cap) = storage_cap {

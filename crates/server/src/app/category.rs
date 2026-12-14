@@ -144,9 +144,8 @@ impl App {
     }
 
     /// Best-effort post-commit follow-up after [`Store::delete_category_moving_to_default`]
-    /// has already committed: announces the updated default category and re-files any legacy
-    /// cross-workspace filings without turning a committed deletion into a 5xx or skipping
-    /// the category deletion broadcast.
+    /// has already committed: announces the updated default category without turning a
+    /// committed deletion into a 5xx or skipping the category deletion broadcast.
     async fn finish_deleted_category(
         &self,
         category_id: &str,
@@ -181,38 +180,6 @@ impl App {
                         category_id,
                         default_category_id,
                         "deleteCategory: post-commit sidebar refresh read failed"
-                    );
-                }
-            }
-        }
-        for (container_id, other_workspace_id) in outcome.elsewhere {
-            match self.works_in_workspace(user_id, &other_workspace_id).await {
-                Ok(true) => {
-                    if let Err(error) = self
-                        .add_containers_to_default_category(
-                            user_id,
-                            &other_workspace_id,
-                            std::slice::from_ref(&container_id),
-                        )
-                        .await
-                    {
-                        tracing::warn!(
-                            %error,
-                            category_id,
-                            container_id = %container_id,
-                            other_workspace_id = %other_workspace_id,
-                            "deleteCategory: post-commit cross-workspace re-filing failed"
-                        );
-                    }
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        category_id,
-                        container_id = %container_id,
-                        other_workspace_id = %other_workspace_id,
-                        "deleteCategory: post-commit workspace membership check failed"
                     );
                 }
             }

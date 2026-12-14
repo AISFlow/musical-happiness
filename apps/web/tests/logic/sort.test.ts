@@ -1,6 +1,5 @@
 /**
- * The order of cards: the manual order and the order by several sort options
- * (Q1 and Q6 in docs/notes.md).
+ * The order of cards: the manual order and the order by several sort options.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

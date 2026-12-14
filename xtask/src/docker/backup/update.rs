@@ -54,8 +54,7 @@ pub(super) fn updates(trial: &Trial, backups: &Path) -> Result<()> {
     Ok(())
 }
 
-/// All `before-update-<project>-*` (and legacy `before-update-<project>`) image tags
-/// created by `update.sh` for this trial.
+/// All `before-update-<project>-*` image tags created by `update.sh` for this trial.
 pub(in crate::docker) fn kept_tags(trial: &Trial) -> Result<Vec<String>> {
     let pattern = format!("fvoci-server:before-update-{}*", trial.project);
     let listed = capture(

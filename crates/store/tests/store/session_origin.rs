@@ -76,8 +76,8 @@ fn origin(provider: &StoredProvider) -> LoginOrigin {
         provider_id: provider.id.clone(),
         org_id: provider.org_id.clone(),
         issuer: provider.issuer.clone(),
-        subject: Some("subject".to_owned()),
-        revision: Some(provider.revision),
+        subject: "subject".to_owned(),
+        revision: provider.revision,
     }
 }
 
@@ -237,9 +237,8 @@ async fn unlinking_ends_the_users_sessions_of_that_issuer() {
     );
 }
 
-/// Unlinking one identity of an issuer ends the user's sessions made for it, and those
-/// of the issuer that know no subject (an older server made them), but not those made
-/// for another identity of the same issuer.
+/// Unlinking one identity of an issuer ends the user's sessions made for it, and not
+/// those made for another identity of the same issuer.
 #[tokio::test]
 async fn unlinking_ends_the_sessions_of_that_identity_only() {
     let test = common::setup().await;
@@ -268,13 +267,12 @@ async fn unlinking_ends_the_sessions_of_that_identity_only() {
         .await
         .expect("tied");
     }
-    let made_for = |subject: Option<&str>| LoginOrigin {
-        subject: subject.map(str::to_owned),
+    let made_for = |subject: &str| LoginOrigin {
+        subject: subject.to_owned(),
         ..origin(&stored)
     };
-    let first = open(&test, &user, Some(made_for(Some("first")))).await;
-    let second = open(&test, &user, Some(made_for(Some("second")))).await;
-    let of_before = open(&test, &user, Some(made_for(None))).await;
+    let first = open(&test, &user, Some(made_for("first"))).await;
+    let second = open(&test, &user, Some(made_for("second"))).await;
     let unlinked = test
         .unlink_identity(
             &user,
@@ -286,20 +284,102 @@ async fn unlinking_ends_the_sessions_of_that_identity_only() {
         )
         .await
         .expect("asked");
-    let alive_after = [
-        alive(&test, &first).await,
-        alive(&test, &second).await,
-        alive(&test, &of_before).await,
-    ];
+    let alive_after = [alive(&test, &first).await, alive(&test, &second).await];
     let read = test.get_session(&second, T0, 0).await.expect("read");
     test.teardown().await;
     assert!(matches!(unlinked, Unlinked::Removed(_)));
     assert_eq!(
         alive_after,
-        [false, true, false],
-        "the first identity's, and the one that knows no subject, end"
+        [false, true],
+        "only the unlinked identity's session ends"
     );
-    assert_eq!(read.login, Some(made_for(Some("second"))));
+    assert_eq!(read.login, Some(made_for("second")));
+}
+
+/// PostgreSQL enforces all-or-nothing OIDC origin columns on both `sessions` and
+/// `api_tokens`: a session or token with an OIDC provider cannot omit `subject` or
+/// `revision`, or store an empty subject.
+#[tokio::test]
+async fn postgres_rejects_oidc_sessions_and_tokens_missing_subject_or_revision() {
+    let test = common::setup().await;
+    let user = person(&test, "strict-origin").await;
+    let provider_id = new_id();
+    let org_id = new_id();
+    let at = "to_timestamp(1800000000)";
+    let end = "to_timestamp(1800001000)";
+
+    for (label, cols) in [
+        (
+            "session missing subject",
+            format!("'{provider_id}', '{org_id}', 'https://idp.example', 1, NULL"),
+        ),
+        (
+            "session empty subject",
+            format!("'{provider_id}', '{org_id}', 'https://idp.example', 1, ''"),
+        ),
+        (
+            "session missing revision",
+            format!("'{provider_id}', '{org_id}', 'https://idp.example', NULL, 'sub-1'"),
+        ),
+    ] {
+        let sess_id = new_id();
+        let tok = new_id();
+        let err = test
+            .execute_unchecked(&format!(
+                "INSERT INTO sessions (id, token_hash, user_id, created_at, last_used_at, \
+                 expires_at, user_agent, login_provider_id, login_org_id, login_issuer, \
+                 login_revision, login_subject) VALUES \
+                 ('{sess_id}', '{tok}', '{user}', {at}, {at}, {end}, '', {cols})"
+            ))
+            .await
+            .expect_err(label);
+        assert!(
+            matches!(
+                err,
+                fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                    if db.constraint() == Some("sessions_login_origin_check")
+            ),
+            "{label}: unexpected error {err:?}"
+        );
+    }
+
+    for (label, cols) in [
+        (
+            "token missing subject",
+            format!("'{provider_id}', 1, 'https://idp.example', NULL"),
+        ),
+        (
+            "token empty subject",
+            format!("'{provider_id}', 1, 'https://idp.example', ''"),
+        ),
+        (
+            "token missing revision",
+            format!("'{provider_id}', NULL, 'https://idp.example', 'sub-1'"),
+        ),
+    ] {
+        let token_id = new_id();
+        let hash = new_id();
+        let err = test
+            .execute_unchecked(&format!(
+                "INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, scope, \
+                 origin_provider_id, origin_provider_revision, origin_issuer, origin_subject, \
+                 created_at, expires_at) VALUES \
+                 ('{token_id}', '{user}', 'pat', 'fvoci_pat_abcdef', '{hash}', 'read', \
+                  {cols}, {at}, {end})"
+            ))
+            .await
+            .expect_err(label);
+        assert!(
+            matches!(
+                err,
+                fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                    if db.constraint() == Some("api_tokens_origin_check")
+            ),
+            "{label}: unexpected error {err:?}"
+        );
+    }
+
+    test.teardown().await;
 }
 
 /// A sign-in through the provider that ends after the identity was unlinked makes no
@@ -453,9 +533,9 @@ async fn a_change_of_what_signing_in_takes_raises_the_revision() {
     assert_eq!(
         made.login,
         Some(LoginOrigin {
-            subject: Some("subject".to_owned()),
+            subject: "subject".to_owned(),
             ..origin(&read)
         })
     );
-    assert_eq!(made.login.and_then(|login| login.revision), Some(6));
+    assert_eq!(made.login.map(|login| login.revision), Some(6));
 }

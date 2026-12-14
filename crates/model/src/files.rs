@@ -44,8 +44,9 @@ pub struct FileRecord {
     /// Never sent to clients in this record.
     #[serde(skip)]
     pub search_text: String,
-    /// Whether text extraction completed for the file's current version (distinguishing a
-    /// confirmed empty/encrypted/unsupported file from an unextracted legacy record).
+    /// Whether background text extraction completed for the file's current version
+    /// (distinguishing a confirmed empty, encrypted, or unsupported file from one still
+    /// awaiting async extraction).
     /// Never sent to clients in this record.
     #[serde(skip)]
     pub search_text_extracted: bool,

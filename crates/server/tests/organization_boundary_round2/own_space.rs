@@ -1629,10 +1629,9 @@ async fn a_provider_session_of(ts: &TestServer, user_id: &str, username: &str) -
     let provider = new_id();
     let changed = store
         .execute_unchecked(&format!(
-            "UPDATE sessions SET login_provider_id = '{provider}', \
-             login_org_id = '{}', login_issuer = 'https://provider.example' \
-             WHERE user_id = '{user_id}' AND CAST(id AS TEXT) NOT IN ({})",
-            org_id,
+            "UPDATE sessions SET login_provider_id = '{provider}', login_org_id = '{org_id}', \
+             login_issuer = 'https://provider.example', login_revision = 1, \
+             login_subject = '{user_id}' WHERE user_id = '{user_id}' AND CAST(id AS TEXT) NOT IN ({})",
             known.join(", ")
         ))
         .await;

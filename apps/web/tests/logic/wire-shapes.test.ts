@@ -207,9 +207,14 @@ describe('blocks', () => {
     expect(card.fields.properties).toEqual({});
   });
 
-  it('reads the file of an attachment under its older name too', () => {
-    const old = createAttachmentBlock({ ...createBlock(), fields: { attachmentId: 'file-1' } });
-    expect(old.fields).toEqual({ fileId: 'file-1' });
+  it('reads the file of an attachment from fileId only and ignores retired attachmentId', () => {
+    const canonical = createAttachmentBlock({ ...createBlock(), fields: { fileId: 'file-1' } });
+    expect(canonical.fields).toEqual({ fileId: 'file-1' });
+    const ignored = createAttachmentBlock({
+      ...createBlock(),
+      fields: { attachmentId: 'file-1' },
+    });
+    expect(ignored.fields).toEqual({ fileId: '' });
   });
 
   it('names the kind of identifier for a block type', () => {

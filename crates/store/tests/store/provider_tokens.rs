@@ -49,12 +49,12 @@ pub(crate) async fn put(
 }
 
 /// Where a session made through `provider` came from, at `revision`.
-fn origin(provider: &StoredProvider, revision: Option<i64>) -> LoginOrigin {
+fn origin(provider: &StoredProvider, revision: i64) -> LoginOrigin {
     LoginOrigin {
         provider_id: provider.id.clone(),
         org_id: provider.org_id.clone(),
         issuer: provider.issuer.clone(),
-        subject: Some("subject".to_owned()),
+        subject: "subject".to_owned(),
         revision,
     }
 }
@@ -129,18 +129,16 @@ async fn is_live(store: &Store, digest: &str) -> bool {
 }
 
 /// A session makes a token while its provider is there, switched on and at the
-/// session's revision. A new secret, the provider switched off, or a session that
-/// knows no revision makes none; a session made with a password is not asked.
+/// session's revision. A new secret or the provider switched off makes none; a session
+/// made with a password is not asked.
 #[tokio::test]
 async fn a_session_makes_a_token_only_while_its_provider_is_as_it_was() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;
     let workspace = common::workspace_of(&test, &[&alice]).await;
     let first = put(&test, &provider("https://one.example"), None, &alice).await;
-    let at_first = origin(&first, Some(first.revision));
+    let at_first = origin(&first, first.revision);
     let of_first = session(&test, &alice, Some(at_first)).await;
-    let unrevised = origin(&first, None);
-    let knows_no_revision = session(&test, &alice, Some(unrevised)).await;
     let password = session(&test, &alice, None).await;
 
     let made = issue(&test, &alice, &of_first, "first", &workspace).await;
@@ -159,11 +157,6 @@ async fn a_session_makes_a_token_only_while_its_provider_is_as_it_was() {
         )],
         "stored with the provider the session was made through, as the session keeps it"
     );
-    assert_eq!(
-        issue(&test, &alice, &knows_no_revision, "unrevised", &workspace).await,
-        Issuance::ProviderChanged,
-        "a session that knows no revision proves none"
-    );
 
     let mut next = first.clone();
     next.sealed_client_secret = "another sealed secret".to_owned();
@@ -181,7 +174,7 @@ async fn a_session_makes_a_token_only_while_its_provider_is_as_it_was() {
         Issuance::ProviderChanged,
         "the session stays, and proves the revision before"
     );
-    let at_second = origin(&second, Some(second.revision));
+    let at_second = origin(&second, second.revision);
     let of_second = session(&test, &alice, Some(at_second)).await;
     let made = issue(&test, &alice, &of_second, "second", &workspace).await;
     assert!(matches!(made, Issuance::Issued(_)), "{made:?}");
@@ -196,7 +189,7 @@ async fn a_session_makes_a_token_only_while_its_provider_is_as_it_was() {
     );
     let made = issue(&test, &alice, &password, "password", &workspace).await;
     assert!(matches!(made, Issuance::Issued(_)), "{made:?}");
-    for digest in ["unrevised", "stale", "off"] {
+    for digest in ["stale", "off"] {
         assert!(!is_live(&test, digest).await, "{digest}: not stored");
     }
     test.teardown().await;
@@ -219,7 +212,7 @@ async fn a_change_of_the_provider_takes_back_the_token_under_way(change: Change)
     let alice = common::user(&test, "alice").await;
     let workspace = common::workspace_of(&test, &[&alice]).await;
     let first = put(&test, &provider("https://one.example"), None, &alice).await;
-    let login = origin(&first, Some(first.revision));
+    let login = origin(&first, first.revision);
     let session_id = session(&test, &alice, Some(login)).await;
     let mut next = first.clone();
     match change {

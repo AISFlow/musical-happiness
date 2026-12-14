@@ -95,7 +95,7 @@ impl AuthCache {
                 login.provider_id.len()
                     + login.org_id.len()
                     + login.issuer.len()
-                    + login.subject.as_ref().map_or(0, String::len)
+                    + login.subject.len()
             });
         self.sessions
             .insert(store, digest, session.clone(), stamp, heap);

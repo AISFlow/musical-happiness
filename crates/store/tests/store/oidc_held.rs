@@ -252,8 +252,8 @@ async fn a_held_sign_in_is_carried_over_to_the_members_account() {
         (
             new.id.clone(),
             NEW.to_owned(),
-            Some("ada".to_owned()),
-            Some(new.revision)
+            "ada".to_owned(),
+            new.revision,
         )
     );
     let paging = Paging {

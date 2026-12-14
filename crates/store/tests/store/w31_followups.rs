@@ -13,7 +13,7 @@ use fvoci_model::{
     ContainerRole, ContainerVisibility, MinimumRole, new_id,
 };
 use fvoci_store::personal_export::{OwnBlocks, TrashedTripSnapshot, WatermarkScope};
-use fvoci_store::{Store, StoreError};
+use fvoci_store::{SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, Store, StoreError};
 use serde_json::json;
 
 use crate::common;
@@ -359,7 +359,7 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
         )
         .await
         .expect("self delete no-op");
-    assert!(noop.moved.is_empty() && noop.elsewhere.is_empty());
+    assert_eq!(noop.moved, Vec::<String>::new());
     assert!(store.get_category(&default_cat.id).await.is_ok());
 
     // Deleting custom category moves its filing into default_cat atomically.
@@ -368,7 +368,6 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
         .await
         .expect("atomic move + delete");
     assert_eq!(outcome.moved, vec![board.id.clone()]);
-    assert_eq!(outcome.elsewhere, Vec::<(String, String)>::new());
     assert!(store.get_category(&custom_cat).await.is_err());
     let listed = store
         .get_user_category_containers(&user_id, &workspace_id)
@@ -380,6 +379,170 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
     assert_eq!(listed[0].container_metadata[0].container_id, board.id);
 
     test.teardown().await;
+}
+
+#[tokio::test]
+async fn postgres_rejects_cross_workspace_category_containers_inserts_and_updates() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "cross_ws_cat_user").await;
+    let ws_a = common::workspace(store).await;
+    let ws_b = common::workspace(store).await;
+    let board_a = &common::create_test_boards(store, &ws_a, &user_id, 1).await[0];
+    let board_b = &common::create_test_boards(store, &ws_b, &user_id, 1).await[0];
+    let cat_a = setup_member_with_category(store, &ws_a, &user_id, "Cat A").await;
+    let cat_b = setup_member_with_category(store, &ws_b, &user_id, "Cat B").await;
+    let org_id = store.tenant().org_id().expect("org");
+
+    // Direct INSERT of ws_b's board into ws_a's category is refused by the trigger.
+    let bad_insert = store
+        .execute_unchecked(&format!(
+            "INSERT INTO category_containers \
+             (id, user_id, category_id, container_id, created_at, updated_at, org_id) \
+             VALUES ('{}', '{user_id}', '{cat_a}', '{}', now(), now(), '{org_id}')",
+            new_id(),
+            board_b.id
+        ))
+        .await
+        .expect_err("cross-workspace INSERT must fail");
+    assert!(
+        common::refused_over_a_foreign_key(&bad_insert),
+        "expected foreign_key_violation from trigger: {bad_insert:?}"
+    );
+
+    // Valid same-workspace filing succeeds, and updating its category_id or container_id
+    // across workspaces is refused by the trigger.
+    store
+        .add_update_category_container(&user_id, &cat_a, std::slice::from_ref(&board_a.id))
+        .await
+        .expect("same-workspace filing succeeds");
+    let bad_update_cat = store
+        .execute_unchecked(&format!(
+            "UPDATE category_containers SET category_id = '{cat_b}' \
+             WHERE user_id = '{user_id}' AND container_id = '{}'",
+            board_a.id
+        ))
+        .await
+        .expect_err("cross-workspace UPDATE of category_id must fail");
+    assert!(
+        common::refused_over_a_foreign_key(&bad_update_cat),
+        "expected foreign_key_violation on category_id update: {bad_update_cat:?}"
+    );
+    let bad_update_container = store
+        .execute_unchecked(&format!(
+            "UPDATE category_containers SET container_id = '{}' \
+             WHERE user_id = '{user_id}' AND category_id = '{cat_a}'",
+            board_b.id
+        ))
+        .await
+        .expect_err("cross-workspace UPDATE of container_id must fail");
+    assert!(
+        common::refused_over_a_foreign_key(&bad_update_container),
+        "expected foreign_key_violation on container_id update: {bad_update_container:?}"
+    );
+
+    // Parent-row immutability: moving a category or container to another workspace cannot
+    // break an existing filing.
+    let moved_cat = store
+        .execute_unchecked(&format!(
+            "UPDATE categories SET workspace_id = '{ws_b}' WHERE id = '{cat_a}'"
+        ))
+        .await
+        .expect_err("updating categories.workspace_id must fail");
+    assert!(is_restrict_violation(&moved_cat), "cat: {moved_cat:?}");
+    let moved_container = store
+        .execute_unchecked(&format!(
+            "UPDATE containers SET workspace_id = '{ws_b}' WHERE id = '{}'",
+            board_a.id
+        ))
+        .await
+        .expect_err("updating containers.workspace_id must fail");
+    assert!(
+        is_restrict_violation(&moved_container),
+        "container: {moved_container:?}"
+    );
+    assert_builtin_template_filing_rules(store, &user_id, &ws_a, &org_id).await;
+    test.teardown().await;
+}
+
+fn is_restrict_violation(err: &StoreError) -> bool {
+    matches!(
+        err,
+        StoreError::Database(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23001")
+    )
+}
+
+async fn assert_builtin_template_filing_rules(
+    store: &Store,
+    user_id: &str,
+    ws_id: &str,
+    org_id: &str,
+) {
+    let system_org = store.for_org(SYSTEM_ORG_ID).expect("system org");
+    let mut builtin_tpl = Container {
+        id: new_id(),
+        workspace_id: SYSTEM_WORKSPACE_ID.to_owned(),
+        visibility: ContainerVisibility::Open,
+        is_template: true,
+        ..Container::default()
+    };
+    system_org
+        .insert_container(&mut builtin_tpl, "")
+        .await
+        .expect("built-in template stored");
+    let mut non_builtin_sys = Container {
+        id: new_id(),
+        workspace_id: SYSTEM_WORKSPACE_ID.to_owned(),
+        visibility: ContainerVisibility::Open,
+        is_template: false,
+        ..Container::default()
+    };
+    system_org
+        .insert_container(&mut non_builtin_sys, user_id)
+        .await
+        .expect("non-built-in system board stored");
+    let default_cat = setup_default_category(store, ws_id, user_id).await;
+    let tpl_cat = setup_member_with_category(store, ws_id, user_id, "Tpl Cat").await;
+    store
+        .add_update_category_container(user_id, &tpl_cat, std::slice::from_ref(&builtin_tpl.id))
+        .await
+        .expect("built-in template filed");
+    let moved = store
+        .delete_category_moving_to_default(&tpl_cat, &default_cat, user_id, ws_id)
+        .await
+        .expect("built-in template moves to default on category delete");
+    assert_eq!(moved.moved, vec![builtin_tpl.id.clone()], "moved builtin");
+    assert!(
+        filed_container_ids(store, user_id, ws_id)
+            .await
+            .contains(&builtin_tpl.id),
+        "built-in template filed in default category"
+    );
+    let unset_builtin = system_org
+        .execute_unchecked(&format!(
+            "UPDATE containers SET is_builtin = false WHERE id = '{}'",
+            builtin_tpl.id
+        ))
+        .await
+        .expect_err("unsetting containers.is_builtin must fail");
+    assert!(
+        is_restrict_violation(&unset_builtin),
+        "unset is_builtin: {unset_builtin:?}"
+    );
+    let non_builtin_err = store
+        .execute_unchecked(&format!(
+            "INSERT INTO category_containers \
+             (id, user_id, category_id, container_id, created_at, updated_at, org_id) \
+             VALUES ('{}', '{user_id}', '{default_cat}', '{}', now(), now(), '{org_id}')",
+            new_id(),
+            non_builtin_sys.id
+        ))
+        .await
+        .expect_err("non-built-in system-org board must be refused");
+    assert!(
+        common::refused_over_a_foreign_key(&non_builtin_err),
+        "non-built-in system board: {non_builtin_err:?}"
+    );
 }
 
 #[tokio::test]

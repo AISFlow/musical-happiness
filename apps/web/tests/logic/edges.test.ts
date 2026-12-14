@@ -1,7 +1,6 @@
 /**
  * The undo manager past its plain cases, and the calculations at their
- * edges. A case that pins a numbered rule names it (Q9, Q14, Q15 in
- * docs/notes.md).
+ * edges.
  */
 import { describe, expect, it } from 'vitest';
 

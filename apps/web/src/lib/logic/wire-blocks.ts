@@ -397,8 +397,7 @@ export function createAttachmentBlock(source?: Block): AttachmentBlock {
   return {
     ...createTyped('attachment', source),
     fields: {
-      fileId:
-        (fields.attachmentId as string | undefined) || (fields.fileId as string | undefined) || '',
+      fileId: (fields.fileId as string | undefined) || '',
     },
   };
 }

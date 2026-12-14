@@ -59,7 +59,7 @@ pub struct KeptFileVersion {
     pub restored_from: Option<i64>,
     /// Whether it is the file's newest: what the file is read as.
     pub is_current: bool,
-    /// Content-addressed blob identifier when backed by `blobs`, or `None` for legacy files.
+    /// Content-addressed blob ID when backed by `blobs`, or `None` for direct `FileKey` objects.
     pub blob_id: Option<String>,
 }
 

@@ -89,15 +89,6 @@ async fn a_worker_that_observed_lock_loss_cannot_delete_the_new_holders_file() {
         .collect_unreferenced_files(i64::MAX)
         .await
         .expect("the original is doomed");
-    // Asked before the gate goes in, so that it is not one of the reads it counts.
-    assert!(
-        !ts.app
-            .store()
-            .other_spellings_stored()
-            .await
-            .expect("paths checked"),
-        "all paths are canonical"
-    );
     let independent = Store::connect(&ts.app.config().database_connection)
         .await
         .expect("a separate pool controls the handover");

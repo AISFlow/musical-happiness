@@ -12,7 +12,6 @@ use fvoci_model::{
     NewBoardView, NewCardAttachment, RestoredCards, drop_attachments, is_id,
 };
 use fvoci_store::MovedCards;
-use serde_json::Value;
 
 pub use create::BoardStart;
 
@@ -570,10 +569,7 @@ pub(super) fn remap_copied_block_files(
             .and_then(|old| file_map.get(old))
             .cloned()
         {
-            block
-                .fields
-                .insert("fileId".to_owned(), Value::String(new_name));
-            block.fields.remove("attachmentId");
+            block.set_attachment_file(new_name);
         }
     }
     Ok(())

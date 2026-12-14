@@ -1006,27 +1006,20 @@ async fn native_archive_deduplicates_members_round_trips_and_rejects_retired_v1_
     );
 
     // Normal export -> import round-trip.
-    let exported = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/archive/export",
-            created.id
-        ))
-        .await;
+    let export_url = format!("{TEST_WS}/containers/{}/archive/export", created.id);
+    let exported = ts.client.get(&export_url).await;
     exported.check_ok();
     let before_rt = boards_of(&ts).await.len();
     import(&ts.client, TEST_WORKSPACE_ID, &exported.body)
         .await
         .check_ok();
-    assert_eq!(
-        boards_of(&ts).await.len(),
-        before_rt + 1,
-        "round-trip imported"
-    );
+    assert_eq!(boards_of(&ts).await.len(), before_rt + 1);
 
-    // A view of a `.fvoci` version 1 archive with a key that no view has is rejected
-    // with 400.
-    for retired_key in [
+    // Any unknown key outside `SHARED_VIEW_MEMBERS` on a view block is rejected with 400,
+    // and oversized unknown keys are truncated so 400 problem details stay bounded.
+    let oversized_ascii = "k".repeat(65_536);
+    let oversized_utf8 = "가".repeat(1_024);
+    for unknown_key in [
         "cardOrder",
         "hiddenOptionIds",
         "visibleOptionIds",
@@ -1036,18 +1029,19 @@ async fn native_archive_deduplicates_members_round_trips_and_rejects_retired_v1_
         "groupById",
         "sortOptions",
         "datePropertyId",
+        "unknownCustomField",
+        oversized_ascii.as_str(),
+        oversized_utf8.as_str(),
     ] {
-        let mut fields = serde_json::Map::new();
-        fields.insert(retired_key.to_owned(), json!([]));
         let bad_jsonl = format!(
             "{}\n{}\n",
             json!({"type": "container", "data": {"id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Legacy View", "createdAt": 1, "updatedAt": 1}}),
-            json!({"type": "block", "data": {"id": "v1", "containerId": "b1", "type": "view", "title": "Board", "fields": fields, "createdAt": 1, "updatedAt": 1}})
+            json!({"type": "block", "data": {"id": "v1", "containerId": "b1", "type": "view", "title": "Board", "fields": {unknown_key: []}, "createdAt": 1, "updatedAt": 1}})
         );
         let bad_archive = native_archive_entries(&[("b1/container.jsonl", &bad_jsonl)]);
-        import(&ts.client, TEST_WORKSPACE_ID, &bad_archive)
-            .await
-            .check_bad_request();
+        let resp = import(&ts.client, TEST_WORKSPACE_ID, &bad_archive).await;
+        resp.check_bad_request();
+        assert!(resp.body.len() < 1024, "body len {}", resp.body.len());
     }
 
     ts.teardown().await;

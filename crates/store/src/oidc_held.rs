@@ -284,8 +284,8 @@ impl Store {
                 provider_id: provider.id,
                 org_id: provider.org_id,
                 issuer: provider.issuer.clone(),
-                subject: Some(held.subject),
-                revision: Some(provider.revision),
+                subject: held.subject,
+                revision: provider.revision,
             });
             sessions::insert_session(scope, session, token_digest).await?;
             Ok(Ok(CarriedOver {

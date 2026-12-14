@@ -385,8 +385,8 @@ impl Store {
                 provider_id: provider_id.to_owned(),
                 org_id: row.id(2)?,
                 issuer: row.text(1)?,
-                subject: Some(account.identity().subject.to_owned()),
-                revision: Some(row.int(3)?),
+                subject: account.identity().subject.to_owned(),
+                revision: row.int(3)?,
             };
             let joined = match admit(scope, account, newcomers, session).await? {
                 Ok(joined) => joined,

@@ -234,7 +234,7 @@ async fn a_session_made_just_now_binds_the_identity_and_applies_the_settings() {
     assert_eq!(session.user_id, admin.id);
     assert_eq!(
         (login.issuer.as_str(), login.revision),
-        (TWO, Some(applied.provider.revision)),
+        (TWO, applied.provider.revision),
         "it proves the provider as it is now"
     );
     let kept = test.oidc_former_provider(NOW).await.expect("read");

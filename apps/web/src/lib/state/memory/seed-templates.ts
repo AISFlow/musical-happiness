@@ -29,14 +29,7 @@ export interface SeedAsset {
   name: string;
 }
 
-/** Legacy file descriptor kept for synthetic test fixtures. */
-export interface LegacySeedFile {
-  fileId: string;
-  archiveMember: string;
-  bytes: number;
-}
-
-export type SeedFile = SeedAsset | LegacySeedFile;
+export type SeedFile = SeedAsset;
 
 export interface SeedCourseSchedule {
   startDate: string;
@@ -209,25 +202,15 @@ export function placeSeedFiles(
 ): Map<string, string> {
   const assetIdOf = new Map<string, string>();
   for (const file of files) {
-    if ('asset' in file) {
-      const fileId = world.newId();
-      assetIdOf.set(file.asset, fileId);
-      world.files.set(fileId, {
-        fileId,
-        containerId,
-        name: file.name,
-        size: 1024,
-        contentType: contentTypeOf(file.asset),
-      });
-    } else {
-      world.files.set(file.fileId, {
-        fileId: file.fileId,
-        containerId,
-        name: file.archiveMember.split('/').pop() ?? file.fileId,
-        size: file.bytes,
-        contentType: 'image/png',
-      });
-    }
+    const fileId = world.newId();
+    assetIdOf.set(file.asset, fileId);
+    world.files.set(fileId, {
+      fileId,
+      containerId,
+      name: file.name,
+      size: 1024,
+      contentType: contentTypeOf(file.asset),
+    });
   }
   return assetIdOf;
 }

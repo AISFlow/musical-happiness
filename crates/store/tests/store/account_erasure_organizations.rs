@@ -601,8 +601,8 @@ async fn an_organization_goes_with_the_account_it_was_put_out_of_use_for() {
             provider_id: new_id(),
             org_id: org.clone(),
             issuer: "https://idp.example".to_owned(),
-            subject: Some("former".to_owned()),
-            revision: Some(1),
+            subject: "former".to_owned(),
+            revision: 1,
         }),
         ..Session::default()
     };

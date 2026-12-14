@@ -300,6 +300,14 @@ fn carry_over_225_nfd_file_references_match_nfc_entries() {
         Some("stored123.png"),
         "NFD attachment fileId resolved against NFC file_map"
     );
+    assert_eq!(
+        attachment
+            .fields
+            .get("attachmentId")
+            .and_then(Value::as_str),
+        Some(decomposed),
+        "retired attachmentId is not rewritten as a file field"
+    );
 
     let mut card = Block {
         id: new_id(),

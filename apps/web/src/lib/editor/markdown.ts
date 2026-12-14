@@ -2,9 +2,8 @@
  * Markdown into document nodes, one way.
  *
  * Bodies are stored as documents, not as Markdown, so nothing is ever
- * converted back and forth. Markdown comes in at three places: text written
- * by an older version (the built-in templates), text pasted as Markdown, and
- * imports. This reads it as GitHub flavoured Markdown in which a single line
+ * converted back and forth. Markdown comes in at three places: built-in
+ * templates, text pasted as Markdown, and imports. This reads it as GitHub flavoured Markdown in which a single line
  * break is a line break, and keeps a tally of
  * everything the document cannot say, so that a conversion can be judged by
  * numbers (`markdown-notes.ts`). A row of columns is written `:::columns`,

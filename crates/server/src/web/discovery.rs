@@ -24,9 +24,9 @@ const ROBOTS_TXT_PATH: &str = "/robots.txt";
 /// The origin-root well-known path for security disclosure metadata (RFC 9116).
 const SECURITY_TXT_PATH: &str = "/.well-known/security.txt";
 
-/// The legacy top-level path for security.txt; always answered with 404 so the SPA
+/// The top-level path for security.txt; always answered with 404 so the SPA
 /// fallback never returns `index.html` for it.
-const LEGACY_SECURITY_TXT_PATH: &str = "/security.txt";
+const TOP_LEVEL_SECURITY_TXT_PATH: &str = "/security.txt";
 
 /// How long caches may keep `/robots.txt` and `/.well-known/security.txt`: one hour,
 /// matching `/problems` and well inside the 180-day `Expires` window.
@@ -79,7 +79,7 @@ pub(crate) fn https_origin_of(server_url: &str) -> Option<String> {
 }
 
 /// Origin-root routes for `/robots.txt`, `/.well-known/security.txt`, and the disabled
-/// legacy `/security.txt`.
+/// top-level `/security.txt`.
 ///
 /// Always mounted at the server's origin root regardless of `FVOCI_BASE_PATH`, because
 /// RFC 9309 and RFC 9116 clients only query the origin root. When `security_contact` is
@@ -93,7 +93,7 @@ pub(crate) fn origin_routes(web: Arc<WebRoot>) -> Router {
     Router::new()
         .route(ROBOTS_TXT_PATH, get(handle_robots_txt))
         .route(SECURITY_TXT_PATH, security_route)
-        .route(LEGACY_SECURITY_TXT_PATH, any(handle_not_found))
+        .route(TOP_LEVEL_SECURITY_TXT_PATH, any(handle_not_found))
         .with_state(web)
 }
 

@@ -21,9 +21,6 @@ pub const CARD_VALUES_FIELD: &str = "properties";
 /// The member of an attachment that names its file, by its stored name.
 pub const ATTACHMENT_FILE_FIELD: &str = "fileId";
 
-/// The member an older attachment named its file by, read where `fileId` is not there.
-pub const OLD_ATTACHMENT_FILE_FIELD: &str = "attachmentId";
-
 /// The member of an attachment that holds the size of its file, in bytes.
 pub const ATTACHMENT_SIZE_FIELD: &str = "size";
 
@@ -60,13 +57,11 @@ pub trait BlockFields: sealed::Sealed {
     /// The values of the card's properties to change, where `properties` is an object.
     fn card_values_mut(&mut self) -> Option<&mut JsonMap>;
 
-    /// The stored name of the file an attachment names: its `fileId`, or where that is
-    /// no text its `attachmentId`; `None` for an empty name. An empty `fileId` is no
-    /// name, and `attachmentId` is not read past it.
+    /// The stored name of the file an attachment names: its `fileId`; `None` for an empty
+    /// or non-string value.
     fn attachment_file(&self) -> Option<&str>;
 
-    /// Names `stored_name` as the file of an attachment, by `fileId`, and no longer by
-    /// `attachmentId`.
+    /// Names `stored_name` as the file of an attachment, by `fileId`.
     fn set_attachment_file(&mut self, stored_name: String);
 
     /// What `contentOrder` holds, of whatever kind.
@@ -107,15 +102,13 @@ impl BlockFields for JsonMap {
     }
 
     fn attachment_file(&self) -> Option<&str> {
-        [ATTACHMENT_FILE_FIELD, OLD_ATTACHMENT_FILE_FIELD]
-            .iter()
-            .find_map(|key| self.get(*key).and_then(Value::as_str))
+        self.get(ATTACHMENT_FILE_FIELD)
+            .and_then(Value::as_str)
             .filter(|name| !name.is_empty())
     }
 
     fn set_attachment_file(&mut self, stored_name: String) {
         self.insert(ATTACHMENT_FILE_FIELD.to_owned(), Value::String(stored_name));
-        self.remove(OLD_ATTACHMENT_FILE_FIELD);
     }
 
     fn content_order(&self) -> Option<&Value> {
@@ -178,8 +171,8 @@ impl Block {
         self.fields.card_values_mut()
     }
 
-    /// The stored name of the file of an attachment block: its `fileId`, or failing that
-    /// its `attachmentId`; `None` for an empty name and for a block of another type.
+    /// The stored name of the file of an attachment block: its `fileId`; `None` for an
+    /// empty name and for a block of another type.
     #[must_use]
     pub fn attachment_file(&self) -> Option<&str> {
         if self.block_type != BlockType::Attachment {

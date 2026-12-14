@@ -451,12 +451,12 @@ describe('the server backend', () => {
     expect(await backend.attachments('b', 'c')).toMatchObject([
       { id: 'a', fileId: 'f1', name: 'plan.pdf', size: 120, contentType: 'application/pdf' },
     ]);
-    // An older block names its file `attachmentId`, and says no size.
+    // A block without `fileId` (or using retired `attachmentId`) leaves fileId empty and size 0.
     serve([
       { ...BLOCK, id: 'o', type: 'attachment', title: 'old.png', fields: { attachmentId: 'f0' } },
     ]);
     expect(await backend.attachments('b', 'c')).toMatchObject([
-      { id: 'o', fileId: 'f0', name: 'old.png', size: 0, contentType: '' },
+      { id: 'o', fileId: '', name: 'old.png', size: 0, contentType: '' },
     ]);
   });
 });

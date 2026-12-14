@@ -10,9 +10,7 @@ use fvoci_model::{Block, BlockType, ContainerKinds, FileRecord};
 
 use crate::Store;
 use crate::container_kinds;
-use crate::db::{
-    FromRow, Id, LockRank, OptId, OptTime, Param, Row, RowLock, Scope, Sql, SqlFragment, Time,
-};
+use crate::db::{FromRow, Id, LockRank, OptId, OptTime, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// Display name and bounded extracted text of a file currently attached to a block
@@ -234,65 +232,14 @@ impl Store {
     }
 }
 
-/// Refuses a place of the file storage that a new record, mark or session would name
-/// otherwise than the one way ([`fvoci_model::is_storage_path`]); the empty place of a
-/// record or session that names none passes. A record the store held already, as one
-/// that comes back from the trash, is taken as it was.
+/// Refuses a place of the file storage that a new record, version or signed upload would
+/// name otherwise than the one way ([`fvoci_model::is_storage_path`]).
 pub(crate) fn check_new_path(path: &str) -> Result<(), StoreError> {
-    if path.is_empty() || fvoci_model::is_storage_path(path) {
+    if fvoci_model::is_storage_path(path) {
         Ok(())
     } else {
         Err(StoreError::InvalidPath(path.to_owned()))
     }
-}
-
-/// The places that rows name otherwise than the one way: those that a rough condition
-/// finds, checked with [`fvoci_model::is_storage_path`].
-pub(crate) async fn other_spellings(scope: &mut Scope<'_>) -> Result<Vec<String>, StoreError> {
-    let trashed_path = scope.json_element_text("f", "path");
-    let trashed_files = scope.json_elements("d.files", "f");
-    let rough = |p: &SqlFragment| -> SqlFragment {
-        let mut rough = SqlFragment::new();
-        rough.push_fragment(p).push(" <> '' AND (");
-        for pattern in ["'%//%'", "'/%'", "'%/'", "'.%'", "'%/.%'"] {
-            rough
-                .push_fragment(p)
-                .push(" LIKE ")
-                .push(pattern)
-                .push(" OR ");
-        }
-        rough
-            .push("strpos(")
-            .push_fragment(p)
-            .push(", chr(92)) > 0)");
-        rough
-    };
-    let rough_path = rough(&SqlFragment::of(&["path"]));
-    let rough_trashed = rough(&trashed_path);
-    let mut statement = SqlFragment::of(&["SELECT path FROM files WHERE "]);
-    statement
-        .push_fragment(&rough_path)
-        .push(" UNION SELECT path FROM uploads WHERE ")
-        .push_fragment(&rough_path)
-        .push(" UNION SELECT path FROM loose_objects WHERE ")
-        .push_fragment(&rough_path)
-        .push(" UNION SELECT path FROM file_versions WHERE ")
-        .push_fragment(&rough_path)
-        .push(" UNION SELECT ")
-        .push_fragment(&trashed_path)
-        .push(" FROM deleted_containers AS d, ")
-        .push_fragment(&trashed_files)
-        .push(" WHERE ")
-        .push_fragment(&rough_trashed);
-    let sql = scope.sql(&statement);
-    let mut found = Vec::new();
-    for row in scope.fetch_all(sql).await? {
-        let path = row.text(0)?;
-        if !fvoci_model::is_storage_path(&path) {
-            found.push(path);
-        }
-    }
-    Ok(found)
 }
 
 pub(crate) async fn save_file_record(

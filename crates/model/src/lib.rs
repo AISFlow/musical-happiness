@@ -167,8 +167,8 @@ pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
     CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, COMMENT_AUTOMATION_FIELD, CONTENT_ORDER_FIELD,
-    DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges,
-    TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
+    DEFAULT_TEMPLATE_FIELD, ParseBlockTypeError, PropertyChanges, TEMPLATE_FIELD,
+    VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
 pub use block_ids::{UnmatchedRelation, collect_block_references, generate_block_ids};

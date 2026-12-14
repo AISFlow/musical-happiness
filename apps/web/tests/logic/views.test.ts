@@ -1,6 +1,5 @@
 /**
- * Search, grouping, the property table and CSV rows. A case that pins a
- * numbered rule names it (Q3, Q4, Q12, Q13 in docs/notes.md).
+ * Search, grouping, the property table and CSV rows.
  */
 import { describe, expect, it, vi } from 'vitest';
 

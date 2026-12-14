@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use futures_util::StreamExt as _;
 use fvoci_model::{
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, Body, CleanFilename, Container,
-    FileKey, FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, is_portable_path, new_id,
+    FileKey, FileRecord, JsonMap, ListedFile, is_portable_path, new_id,
 };
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use unicode_normalization::UnicodeNormalization as _;
@@ -556,7 +556,6 @@ impl App {
             updated_fields.set_attachment_file(new_name);
             block_patches.push(BlockPatch {
                 updated_fields,
-                deleted_fields: vec![OLD_ATTACHMENT_FILE_FIELD.to_owned()],
                 ..BlockPatch::default()
             });
         }

@@ -487,9 +487,9 @@ async fn a_category_takes_a_board_of_its_organization_or_a_template() {
         ..Container::default()
     };
     system
-        .insert_container(&mut template, &user_id)
+        .insert_container(&mut template, "")
         .await
-        .expect("the template is stored");
+        .expect("the built-in template is stored");
     let category = |store: &Store, workspace_id: &str| {
         let category = Category {
             id: new_id(),
@@ -666,12 +666,21 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
         ],
         "the keys of the organizations' tables that do not name the organization"
     );
-    let trigger_pairs: Vec<(&str, &str)> = triggers
+    let mut trigger_pairs: Vec<(&str, &str)> = triggers
         .iter()
         .map(|(table, name)| (table.as_str(), name.as_str()))
         .collect();
+    trigger_pairs.sort_unstable();
+    let mut expected_triggers = NO_KEY_TRIGGERS.to_vec();
+    expected_triggers.extend([
+        // No key says a category keeps its workspace once created (protects `category_containers`).
+        ("categories", "categories_keep_their_workspace"),
+        // No key says a container keeps its workspace and `is_builtin` flag once created.
+        ("containers", "containers_keep_their_workspace_and_builtin"),
+    ]);
+    expected_triggers.sort_unstable();
     assert_eq!(
-        trigger_pairs, NO_KEY_TRIGGERS,
+        trigger_pairs, expected_triggers,
         "the checks of what has no key"
     );
 }

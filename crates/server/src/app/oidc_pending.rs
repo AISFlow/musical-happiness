@@ -220,8 +220,8 @@ mod tests {
             provider_id: "provider".to_owned(),
             org_id: "organization".to_owned(),
             issuer: "https://provider.example".to_owned(),
-            subject: None,
-            revision: None,
+            subject: "subject".to_owned(),
+            revision: 1,
         };
         Session {
             created_at,

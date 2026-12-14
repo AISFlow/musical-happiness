@@ -318,16 +318,14 @@ module_inception = "allow"
 enum_glob_use = "allow"
 
 # Line tables only: backtraces and panics keep their files and lines, and a debugger
-# steps by line, while the target folder and the binaries shrink to about half
-# (docs/handoff.md 2, "빌드 크기").
+# steps by line, while the target folder and the binaries shrink to about half.
 [profile.dev]
 debug = "line-tables-only"
 
 # The server as it ships (`cargo build --release`, the image's build): thin LTO across
 # the crates and one codegen unit make it smaller and faster at the cost of a longer
 # build, and without its symbol table it is smaller still; a backtrace of a panic then
-# names no function, only the message and where it panicked stay
-# (docs/handoff.md 2, "빌드 크기").
+# names no function, only the message and where it panicked stay.
 [profile.release]
 lto = "thin"
 codegen-units = 1

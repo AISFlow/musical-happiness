@@ -208,7 +208,7 @@ async fn a_trial_of_the_last_settings_saved_applies_them() {
     assert!(applied.provider.sso_required);
     assert_eq!(left, None);
     let login = made.login.expect("made through the provider");
-    assert_eq!(login.revision, Some(applied.provider.revision));
+    assert_eq!(login.revision, applied.provider.revision);
     assert_eq!(
         recorded[..3],
         [
@@ -403,8 +403,8 @@ async fn a_token_made_during_a_trial_waits_for_the_provider() {
         provider_id: enforced.id.clone(),
         org_id: enforced.org_id.clone(),
         issuer: enforced.issuer.clone(),
-        subject: Some(identity().subject.to_owned()),
-        revision: Some(enforced.revision),
+        subject: identity().subject.to_owned(),
+        revision: enforced.revision,
     };
     let through = Session {
         id: new_id(),

@@ -407,13 +407,19 @@ async fn numbered_world(th: &TestServer) -> NumberedWorld {
         .check_ok();
     let (teamed, _) = card_read_through_a_team(th, &user2).await;
 
-    // Board Alpha: #1 (ordinary), #2 (ordinary), #3 (contains "#2abc" in body)
+    // Board Alpha: #1 (ordinary), #2 (ordinary), #3 (contains "#2abc" in body), and an
+    // unnumbered template card.
     let alpha_1 = new_card(&th.client, &alpha.id, "Alpha first", "body").await;
     let alpha_2 = new_card(&th.client, &alpha.id, "Alpha second", "body").await;
     let text_card = new_card(&th.client, &alpha.id, "Release note", "see #2abc details").await;
-    // Alpha #1 made a template, as an older server did: the store keeps number 1,
-    // search must exclude it.
-    crate::blocks::make_template_unchecked(th, &alpha_1.id).await;
+    th.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", alpha.id),
+            &json!({"title": "Alpha template", "isTemplate": true}),
+        )
+        .await
+        .check_created();
+    assert_db_rejects_numbered_template(th, &alpha_1.id).await;
 
     // Board Beta: #1 (ordinary), #2 (ordinary)
     new_card(&th.client, &beta.id, "Beta first", "body").await;
@@ -530,11 +536,11 @@ async fn check_numbered_search(th: &TestServer, w: &NumberedWorld) {
     );
     assert_eq!(alpha_hit.number, Some(2), "alpha hit reports card number 2");
 
-    // Converted template (Alpha #1, preserved DB number 1) must NOT appear in `#1`.
+    // Unnumbered card template must NOT appear in `#1`.
     let owner_ones: Vec<SearchHit> = search(&th.client, TEST_WS, "#1").await.ok_json();
     assert!(
-        owner_ones.iter().all(|hit| hit.title != "Alpha first"),
-        "template with preserved #1 is excluded: {owner_ones:?}"
+        owner_ones.iter().all(|hit| hit.title != "Alpha template"),
+        "template card is excluded from #1: {owner_ones:?}"
     );
 
     // Non-digit characters mixed in (`#2abc`) stay ordinary text search.
@@ -554,6 +560,31 @@ async fn check_numbered_search(th: &TestServer, w: &NumberedWorld) {
         pages.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
         [w.page_with_hash_2.as_str()],
         "kind=page runs text search for #2 and returns no cards: {pages:?}"
+    );
+}
+
+async fn assert_db_rejects_numbered_template(th: &TestServer, card_id: &str) {
+    let mut fields = th
+        .app
+        .store()
+        .get_block(card_id)
+        .await
+        .expect("stored card")
+        .fields;
+    fields.insert("isTemplate".to_owned(), json!(true));
+    let err = th
+        .app
+        .store()
+        .set_block_fields_unchecked(card_id, &fields)
+        .await
+        .expect_err("PostgreSQL must reject a numbered template row");
+    assert!(
+        matches!(
+            err,
+            fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                if db.constraint() == Some("blocks_template_unnumbered_check")
+        ),
+        "expected blocks_template_unnumbered_check, got: {err:?}"
     );
 }
 

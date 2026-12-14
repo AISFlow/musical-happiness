@@ -84,15 +84,6 @@ impl App {
         self.require_server_lock()?;
         // What it could not give back fails the run, once the removals are done.
         let staged = self.release_lapsed_staged_blobs(now).await;
-        // While rows name places otherwise than the one way, every place counts as held
-        // (`Store::held_objects`): the doomed objects wait, listed, for those rows to be
-        // written the one way, rather than be taken off the list as kept.
-        if self.store().other_spellings_stored().await? {
-            tracing::warn!("doomed objects are not removed while rows name places another way");
-            self.count_loose_objects().await?;
-            staged?;
-            return Ok(RemovedObjects::default());
-        }
         // What cannot be doomed now is doomed by a later run; the removals go on.
         match self.store().doom_stale_writing(now).await {
             Ok(0) => {}
@@ -330,9 +321,6 @@ impl App {
                     Ok(held) if held.is_empty() => {
                         self.remove_doomed_object(path, 0, now).await;
                     }
-                    // Held for an unknown spelling: left doomed, as the housekeeping
-                    // leaves it.
-                    Ok(_) if !matches!(self.store().other_spellings_stored().await, Ok(false)) => {}
                     Ok(_) => {
                         self.keep_held(path, now).await;
                     }

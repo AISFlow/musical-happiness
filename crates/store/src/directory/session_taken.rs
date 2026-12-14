@@ -393,8 +393,8 @@ mod tests {
             provider_id: "ours".to_owned(),
             org_id: "org".to_owned(),
             issuer: "https://one.example".to_owned(),
-            subject: None,
-            revision: None,
+            subject: "subject".to_owned(),
+            revision: 1,
         };
         let made = Session {
             login: Some(login),

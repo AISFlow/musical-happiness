@@ -15,7 +15,7 @@ use std::io::{self, BufRead, BufReader};
 
 use fvoci_model::{
     ATTACHMENT_FILE_FIELD, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD,
-    OLD_ATTACHMENT_FILE_FIELD,
+    SHARED_VIEW_MEMBERS,
 };
 use fvoci_model::{
     BODY_MAX_BYTES, Block, BlockError, BlockType, Body, CardPropertyDefinition, Container,
@@ -54,18 +54,6 @@ pub(super) const MAX_CONTAINERS_PER_ENTRY: usize = 64;
 
 /// Maximum `containerMember` lines accepted in a single `container.jsonl` entry.
 pub(super) const MAX_MEMBER_LINES: usize = 10_000;
-
-/// Keys of a view that no view has: an archive whose view holds one is refused.
-const RETIRED_VIEW_KEYS: [&str; 8] = [
-    "hiddenOptionIds",
-    "visibleOptionIds",
-    "collapsedOptionIds",
-    "kanbanCalculations",
-    "defaultPropertyIds",
-    "groupById",
-    "sortOptions",
-    "datePropertyId",
-];
 
 pub(super) fn too_many_archive_items(kind: &str, limit: usize) -> AppError {
     let limit_u64 = u64::try_from(limit).unwrap_or(u64::MAX);
@@ -133,6 +121,16 @@ where
     i64::deserialize(deserializer).map(Some)
 }
 
+/// Maximum Unicode scalar values echoed for an unknown view key in 400 error details.
+const MAX_UNKNOWN_KEY_PREVIEW_CHARS: usize = 64;
+
+fn preview_unknown_key(key: &str) -> std::borrow::Cow<'_, str> {
+    match key.char_indices().nth(MAX_UNKNOWN_KEY_PREVIEW_CHARS) {
+        Some((byte_idx, _)) => std::borrow::Cow::Owned(format!("{}...", &key[..byte_idx])),
+        None => std::borrow::Cow::Borrowed(key),
+    }
+}
+
 pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result<Block, AppError> {
     let wire: ArchiveBlockWire = serde_json::from_str(raw_data).map_err(|error| {
         AppError::bad_request(format_args!(
@@ -140,12 +138,14 @@ pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result
         ))
     })?;
     if wire.block_type == BlockType::View
-        && let Some(&retired) = RETIRED_VIEW_KEYS
-            .iter()
-            .find(|&&key| wire.fields.contains_key(key))
+        && let Some(unknown) = wire
+            .fields
+            .keys()
+            .find(|key| !SHARED_VIEW_MEMBERS.contains(&key.as_str()))
     {
+        let preview = preview_unknown_key(unknown);
         return Err(AppError::bad_request(format_args!(
-            "view block in archive line {line_number} uses retired field {retired:?}"
+            "view block in archive line {line_number} uses unknown field {preview:?}"
         )));
     }
     // Every member by name, and every field of the block: neither has one the other lacks.
@@ -726,9 +726,7 @@ fn may_expand_fields_on_rewrite(block: &Block, container: Pass1Container) -> boo
     let has_card_relations =
         block.block_type == BlockType::Card && container == Pass1Container::WithRelations;
     let has_attachment_file = block.block_type == BlockType::Attachment
-        && [ATTACHMENT_FILE_FIELD, OLD_ATTACHMENT_FILE_FIELD]
-            .iter()
-            .any(|field| block.fields.contains_key(*field));
+        && block.fields.contains_key(ATTACHMENT_FILE_FIELD);
     let has_rewritten_field = [CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD]
         .iter()
         .any(|field| block.fields.contains_key(*field))

@@ -685,79 +685,75 @@ async fn duplicating_a_board_copies_its_files() {
     ts.teardown().await;
 }
 
-/// Duplicating a single card copies the files its attachment blocks refer to, whether a
-/// block names its file as `fileId` or as `attachmentId` alone.
+/// Duplicating a single card copies files referenced by canonical `fileId`, and ignores
+/// retired `attachmentId` fields.
 #[tokio::test]
 async fn duplicating_a_card_copies_its_files() {
     let ts = Setup::native().start().await.init_basic().await;
-    for key in ["fileId", "attachmentId"] {
-        duplicate_a_card_whose_attachment_names_its_file_as(&ts, key).await;
+    for legacy_only in [false, true] {
+        let (board, file_id) = board_with_attachment(&ts).await;
+        let blocks = crate::blocks::blocks_of(&ts.client, &board.id).await;
+        let id_of = |block_type: BlockType| {
+            blocks
+                .iter()
+                .find(|block| block.block_type == block_type)
+                .map(|block| block.id.clone())
+                .expect("the board has the block")
+        };
+        let card_id = id_of(BlockType::Card);
+        if legacy_only {
+            let att_id = id_of(BlockType::Attachment);
+            let mut fields = ts
+                .app
+                .store()
+                .get_block(&att_id)
+                .await
+                .expect("stored")
+                .fields;
+            fields.remove("fileId");
+            fields.insert("attachmentId".to_owned(), Value::String(file_id.clone()));
+            ts.app
+                .store()
+                .set_block_fields_unchecked(&att_id, &fields)
+                .await
+                .expect("attachmentId written");
+        }
+        let copy = ts
+            .client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards/{card_id}/duplicate", board.id),
+                &json!({}),
+            )
+            .await
+            .created_json::<fvoci_model::Card>();
+        let copies: Vec<Block> = ts
+            .client
+            .get(&format!(
+                "{TEST_WS}/boards/{}/cards/{}/attachments",
+                board.id, copy.id
+            ))
+            .await
+            .ok_json();
+        let attachment = copies.first().expect("a copied attachment block");
+        if legacy_only {
+            assert_eq!(attachment.fields.get("fileId"), None, "{attachment:?}");
+            continue;
+        }
+        let new_file_id = attachment
+            .fields
+            .get("fileId")
+            .and_then(Value::as_str)
+            .expect("a copied file id");
+        assert_ne!(new_file_id, file_id, "a copy of the attachment's file");
+        ts.client
+            .get(&format!(
+                "{TEST_WS}/containers/{}/files/{new_file_id}",
+                board.id
+            ))
+            .await
+            .check_ok();
     }
     ts.teardown().await;
-}
-
-async fn duplicate_a_card_whose_attachment_names_its_file_as(ts: &TestServer, key: &str) {
-    let (board, file_id) = board_with_attachment(ts).await;
-    let blocks = crate::blocks::blocks_of(&ts.client, &board.id).await;
-    let id_of = |block_type: BlockType| {
-        blocks
-            .iter()
-            .find(|block| block.block_type == block_type)
-            .map(|block| block.id.clone())
-            .expect("the board has the block")
-    };
-    let card_id = id_of(BlockType::Card);
-    if key == "attachmentId" {
-        // As an older server wrote it.
-        let attachment_id = id_of(BlockType::Attachment);
-        let store = ts.app.store();
-        let mut fields = store
-            .get_block(&attachment_id)
-            .await
-            .expect("the attachment is stored")
-            .fields;
-        fields.remove("fileId");
-        fields.insert("attachmentId".to_owned(), Value::String(file_id.clone()));
-        store
-            .set_block_fields_unchecked(&attachment_id, &fields)
-            .await
-            .expect("the attachment names its file as attachmentId");
-    }
-
-    let copy = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards/{card_id}/duplicate", board.id),
-            &json!({}),
-        )
-        .await
-        .created_json::<fvoci_model::Card>();
-    let copies: Vec<Block> = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/boards/{}/cards/{}/attachments",
-            board.id, copy.id
-        ))
-        .await
-        .ok_json();
-    let attachment = copies.first().expect("a copied attachment block");
-    let new_file_id = attachment
-        .fields
-        .get("fileId")
-        .and_then(Value::as_str)
-        .expect("a copied file id");
-    assert_ne!(
-        new_file_id, file_id,
-        "a copy of the attachment's file ({key})"
-    );
-    let download = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{new_file_id}",
-            board.id
-        ))
-        .await;
-    download.check_ok();
 }
 
 // -- files are tied to their board --------------------------------------------------------
@@ -827,15 +823,9 @@ async fn foreign_file(ts: &TestServer) -> ForeignFile {
         fields.insert(key.to_owned(), Value::String(file_id.clone()));
         fields
     };
-    // `createCardAttachment` takes a file of the board only: the attachments are written
-    // as an older server let them be.
-    attached_unchecked(
-        ts,
-        &ts.client2,
-        &intruder_board.id,
-        [named("fileId"), named("attachmentId")],
-    )
-    .await;
+    // `createCardAttachment` takes a file of the board only: write directly to the store
+    // to verify cross-board file isolation during duplication and export.
+    attached_unchecked(ts, &ts.client2, &intruder_board.id, [named("fileId")]).await;
     ForeignFile {
         owner_board,
         file_id,
@@ -941,22 +931,20 @@ async fn a_file_of_another_board_is_neither_copied_nor_exported() {
         .iter()
         .filter(|block| block.block_type == BlockType::Attachment)
     {
-        for key in ["fileId", "attachmentId"] {
-            let Some(name) = block.fields.get(key).and_then(Value::as_str) else {
-                continue;
-            };
-            if name.is_empty() {
-                continue;
-            }
-            let response = ts
-                .client2
-                .get(&format!("{TEST_WS}/containers/{copy_id}/files/{name}"))
-                .await;
-            assert_ne!(
-                response.body, SECRET,
-                "the duplicate's {key} {name} does not give the file out"
-            );
+        let Some(name) = block.fields.get("fileId").and_then(Value::as_str) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
         }
+        let response = ts
+            .client2
+            .get(&format!("{TEST_WS}/containers/{copy_id}/files/{name}"))
+            .await;
+        assert_ne!(
+            response.body, SECRET,
+            "the duplicate's fileId {name} does not give the file out"
+        );
     }
 
     let export = ts
