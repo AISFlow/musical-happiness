@@ -339,3 +339,49 @@ entryPoints:
         "commented setting or another entrypoint must not satisfy websecure sanitizePath check"
     );
 }
+
+#[test]
+fn oci_embed_traefik_configs_disable_response_buffering() {
+    for relative in [
+        "deploy/oci-embed/traefik/dynamic/fvoci-embed.yaml",
+        "deploy/oci-embed/traefik/host-dynamic/fvoci-embed.yaml",
+    ] {
+        let content = read_repo_file(relative);
+        let lines: Vec<&str> = content.lines().collect();
+        let buffering = yaml_section(
+            &lines,
+            &["http", "middlewares", "fvoci-embed-body", "buffering"],
+        )
+        .unwrap_or_else(|| {
+            panic!("{relative}: missing `http.middlewares.fvoci-embed-body.buffering`")
+        });
+        assert_eq!(
+            require_u32(buffering, "maxRequestBodyBytes", relative),
+            262_144,
+            "{relative}: maxRequestBodyBytes must stay 256 KiB"
+        );
+        assert_eq!(
+            require_u32(buffering, "memRequestBodyBytes", relative),
+            262_144,
+            "{relative}: memRequestBodyBytes must match maxRequestBodyBytes"
+        );
+        assert_eq!(
+            yaml_scalar(buffering, "disableResponseBuffer").as_deref(),
+            Some("true"),
+            "{relative}: disableResponseBuffer must be true to prevent response buffering"
+        );
+    }
+
+    let host_comments: String =
+        read_repo_file("deploy/oci-embed/traefik/host-dynamic/fvoci-embed.yaml")
+            .lines()
+            .filter(|line| line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+    for required in ["TMPDIR", "tmpfs", "swapoff -a", "--profile proxy"] {
+        assert!(
+            host_comments.contains(required),
+            "deploy/oci-embed/traefik/host-dynamic/fvoci-embed.yaml must document `{required}` for RAM-backed temp storage"
+        );
+    }
+}

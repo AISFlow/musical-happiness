@@ -32,12 +32,6 @@
 
 name: fvoci-embed
 
-# Fail fast during `docker compose config` / `up` if EMBED_API_KEY is unset or empty:
-# llama-server --api-key-file disables authentication when given an empty key file.
-# Kept in an extension field (never in container env or labels).
-x-required-env:
-  - "${EMBED_API_KEY:?set EMBED_API_KEY in .env}"
-
 x-llama: &llama
   image: ghcr.io/ggml-org/llama.cpp:server-b13258@sha256:9547102e04ebb17443c8251ee0dd7fddfe4ecfe5a770d8a8dfba6ad12abc84b0
   restart: unless-stopped
@@ -67,6 +61,34 @@ x-llama: &llama
 services:
   embed-query:
     <<: *llama
+    # Fail closed before starting llama-server: --api-key-file disables auth if the file
+    # is empty or contains only blanks/comments, and secret interpolation must not appear
+    # in `docker compose config`.
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        LC_ALL=C
+        export LC_ALL
+        key_file=/run/secrets/embed_api_key
+        fail() { echo "embed: /run/secrets/embed_api_key must contain a valid API key token" >&2; exit 1; }
+        [ -f "$$key_file" ] && [ -r "$$key_file" ] && [ -s "$$key_file" ] || fail
+        raw_bytes=$$(wc -c <"$$key_file")
+        clean_bytes=$$(tr -d '\000\r' <"$$key_file" | wc -c)
+        [ "$$raw_bytes" -eq "$$clean_bytes" ] || fail
+        keys=0
+        while IFS= read -r line || [ -n "$$line" ]; do
+          case $$line in
+            '' | '#'*) continue ;;
+          esac
+          bad=$$(printf '%s' "$$line" | tr -d '\041-\176')
+          [ -z "$$bad" ] || fail
+          keys=$$((keys + 1))
+        done <"$$key_file"
+        [ "$$keys" -ge 1 ] || fail
+        exec /app/llama-server "$$@"
+      - --
     ports:
       - "127.0.0.1:${EMBED_QUERY_PORT:-18081}:8080"
     command:
@@ -95,10 +117,35 @@ services:
     cpuset: "0"
     cpu_shares: 2048
     mem_limit: 1g
+    memswap_limit: 1g
 
   embed-index:
     <<: *llama
-    entrypoint: ["nice", "-n", "10", "/app/llama-server"]
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        LC_ALL=C
+        export LC_ALL
+        key_file=/run/secrets/embed_api_key
+        fail() { echo "embed: /run/secrets/embed_api_key must contain a valid API key token" >&2; exit 1; }
+        [ -f "$$key_file" ] && [ -r "$$key_file" ] && [ -s "$$key_file" ] || fail
+        raw_bytes=$$(wc -c <"$$key_file")
+        clean_bytes=$$(tr -d '\000\r' <"$$key_file" | wc -c)
+        [ "$$raw_bytes" -eq "$$clean_bytes" ] || fail
+        keys=0
+        while IFS= read -r line || [ -n "$$line" ]; do
+          case $$line in
+            '' | '#'*) continue ;;
+          esac
+          bad=$$(printf '%s' "$$line" | tr -d '\041-\176')
+          [ -z "$$bad" ] || fail
+          keys=$$((keys + 1))
+        done <"$$key_file"
+        [ "$$keys" -ge 1 ] || fail
+        exec nice -n 10 /app/llama-server "$$@"
+      - --
     ports:
       - "127.0.0.1:${EMBED_INDEX_PORT:-18082}:8080"
     command:
@@ -127,6 +174,7 @@ services:
     cpuset: "1-3"
     cpu_shares: 512
     mem_limit: 1g
+    memswap_limit: 1g
 
   proxy:
     profiles: [proxy]
@@ -139,6 +187,7 @@ services:
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
+    memswap_limit: 256m
     # Traefik static loaders (file vs CLI flags) are mutually exclusive; compose passes
     # static flags here so EMBED_ACME_EMAIL from .env takes effect without editing YAML.
     # For a file-based static config, see ./traefik/traefik.yaml.

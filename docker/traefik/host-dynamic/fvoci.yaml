@@ -15,14 +15,16 @@
 # 4. `FVOCI_PROXY_HOST` MUST be non-empty in the host Traefik environment (or replace
 #    `{{ env "FVOCI_PROXY_HOST" }}` below with your literal hostname); an unset variable
 #    renders `Host(``)`, which never matches and returns 404.
-# 5. Path sanitization (Traefik v3.8+): do NOT set `sanitizePath: false` on a shared
-#    `websecure` entrypoint that serves other apps — `fvoci-dot-segment-guard` only
-#    matches `Host(FVOCI_PROXY_HOST)`, so disabling `sanitizePath` globally would remove
-#    dot-segment normalization for co-hosted apps. Keep `sanitizePath` enabled on a
-#    shared host Traefik (only set `sanitizePath: false` if the entrypoint is dedicated
-#    exclusively to fvoci, or mount WebDAV on a dedicated entrypoint), and keep the
-#    priority-2000 `fvoci-dot-segment-guard` router below in place as defense-in-depth
-#    for fvoci.
+# 5. Path sanitization & WebDAV `;` segments (Traefik v3.8+): do NOT set
+#    `sanitizePath: false` on a shared `websecure` entrypoint that serves other apps —
+#    `fvoci-dot-segment-guard` only matches `Host(FVOCI_PROXY_HOST)`, so disabling
+#    `sanitizePath` globally would remove dot-segment normalization for co-hosted apps.
+#    Note the trade-off: keeping `sanitizePath: true` on a shared entrypoint normalizes
+#    legal WebDAV dot-parameter segments (e.g., `.;notes`, `..;notes`) before routing.
+#    Full WebDAV path semantics therefore require either the dedicated `--profile proxy`
+#    or a dedicated fvoci-only unsanitized (`sanitizePath: false`) entrypoint paired with
+#    the priority-2000 `fvoci-dot-segment-guard` router below (keep that guard in place
+#    in all setups as defense-in-depth).
 
 http:
   routers:

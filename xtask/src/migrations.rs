@@ -16,9 +16,11 @@
 
 mod sql;
 
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
+use syn::spanned::Spanned as _;
 
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
@@ -32,17 +34,12 @@ pub(crate) const GUARD: Guard = Guard {
           CONCURRENTLY) is dropped or becomes an operator's step outside the migrations",
 };
 
-/// The directory of the migrations and the file that lists them, from the root.
+/// The directory of the migrations, the file that lists them, and the canonical relative
+/// prefix `include_str!` uses from that file.
 const DIRECTORY: &str = "crates/store/schema/postgres";
 const LIST: &str = "crates/store/src/schema/steps.rs";
+const INCLUDE_PREFIX: &str = "../../schema/postgres/";
 
-/// How the list includes a file, before its name.
-const INCLUDED: &str = "/schema/postgres/";
-
-/// The leading words of the statements that open, end or mark a transaction, which a
-/// migration, run in one transaction of its own, may not hold. `COMMIT PREPARED` and
-/// `ROLLBACK PREPARED` lead with `commit` and `rollback`; `WORK` and `TRANSACTION` may
-/// follow any of them.
 const TRANSACTION_CONTROL: [&[&str]; 9] = [
     &["begin"],
     &["start", "transaction"],
@@ -55,9 +52,6 @@ const TRANSACTION_CONTROL: [&[&str]; 9] = [
     &["prepare", "transaction"],
 ];
 
-/// The statements that cannot run inside a transaction block when they hold
-/// `CONCURRENTLY`, by their leading words: building, dropping or rebuilding an index,
-/// and `ALTER TABLE … DETACH PARTITION … CONCURRENTLY`.
 const OUTSIDE_A_TRANSACTION: [&[&str]; 5] = [
     &["create", "index"],
     &["create", "unique", "index"],
@@ -66,7 +60,6 @@ const OUTSIDE_A_TRANSACTION: [&[&str]; 5] = [
     &["alter", "table"],
 ];
 
-/// The word that takes the statements of [`OUTSIDE_A_TRANSACTION`] out of a transaction.
 const CONCURRENTLY: &str = "concurrently";
 
 /// The guard's places in the workspace.
@@ -75,151 +68,256 @@ const CONCURRENTLY: &str = "concurrently";
 ///
 /// Fails if the directory or the list cannot be read.
 pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
-    let root = workspace.root();
-    let list =
-        std::fs::read_to_string(root.join(LIST)).with_context(|| format!("reading {LIST}"))?;
-    let mut files = Vec::new();
-    for entry in
-        std::fs::read_dir(root.join(DIRECTORY)).with_context(|| format!("reading {DIRECTORY}"))?
-    {
-        let name = entry
-            .with_context(|| format!("reading {DIRECTORY}"))?
-            .file_name()
-            .to_string_lossy()
-            .into_owned();
+    places_in(workspace.root())
+}
+
+/// The guard's places under `root`, rejecting symlinks inside [`DIRECTORY`].
+fn places_in(root: &Path) -> Result<Found> {
+    let list = fs::read_to_string(root.join(LIST)).with_context(|| format!("reading {LIST}"))?;
+    let is_symlink = |p: &Path, label: &str| -> Result<bool> {
+        let meta = fs::symlink_metadata(p).with_context(|| format!("reading {label}"))?;
+        Ok(meta.file_type().is_symlink())
+    };
+    let dir = root.join(DIRECTORY);
+    if is_symlink(&dir, DIRECTORY)? {
+        let p = Place::new(DIRECTORY, 1, "migrations directory may not be a symlink");
+        return Ok(("0 migrations".to_owned(), vec![p]));
+    }
+    let (mut files, mut places) = (Vec::new(), Vec::new());
+    for entry in fs::read_dir(&dir).with_context(|| format!("reading {DIRECTORY}"))? {
+        let entry = entry.with_context(|| format!("reading {DIRECTORY}"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rel = format!("{DIRECTORY}/{name}");
+        if is_symlink(&entry.path(), &rel)? {
+            let msg = "migrations directory may not contain symlinks";
+            places.push(Place::new(&rel, 1, msg));
+            continue;
+        }
         if Path::new(&name)
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
         {
             files.push(name);
         }
     }
-    let mut places = find(&files, &list);
+    places.extend(find(&files, &list));
     for file in &files {
         let path = format!("{DIRECTORY}/{file}");
         let text =
-            std::fs::read_to_string(root.join(&path)).with_context(|| format!("reading {path}"))?;
+            fs::read_to_string(root.join(&path)).with_context(|| format!("reading {path}"))?;
         places.extend(transaction_places(&path, &text));
     }
     Ok((format!("{} migrations", files.len()), places))
 }
 
-/// The statements of a migration that control its transaction (their leading words are
-/// one of [`TRANSACTION_CONTROL`]) or cannot run inside one (one of
-/// [`OUTSIDE_A_TRANSACTION`] with `CONCURRENTLY`; `ALTER TABLE` only to detach), read after
-/// comments, literals and dollar-quoted bodies are blanked, so a function's
-/// `BEGIN … END` is no statement of the migration. Each is told at the line where it
-/// starts.
+/// Statements controlling the transaction ([`TRANSACTION_CONTROL`]) or forbidden inside one
+/// ([`OUTSIDE_A_TRANSACTION`] with `CONCURRENTLY`), after blanking comments and bodies.
 pub(crate) fn transaction_places(path: &str, text: &str) -> Vec<Place> {
     let code = sql::code_of(text);
     let lines: Vec<&str> = text.lines().collect();
     let mut places = Vec::new();
     for (line, statement) in sql::statements(&code) {
         let words = sql::words(statement);
-        let leads = |leading: &[&str]| {
-            words.len() >= leading.len()
-                && words
-                    .iter()
-                    .zip(leading.iter())
-                    .all(|(word, wanted)| word == wanted)
-        };
-        let has = |wanted: &str| words.iter().any(|word| word == wanted);
-        let controls = TRANSACTION_CONTROL.iter().any(|leading| leads(leading));
+        let leads = |p: &[&str]| words.len() >= p.len() && words.iter().zip(p).all(|(w, q)| w == q);
+        let has = |q: &str| words.iter().any(|w| w == q);
+        let controls = TRANSACTION_CONTROL.iter().any(|p| leads(p));
         let outside = has(CONCURRENTLY)
-            && OUTSIDE_A_TRANSACTION.iter().any(|leading| leads(leading))
+            && OUTSIDE_A_TRANSACTION.iter().any(|p| leads(p))
             && (!leads(&["alter", "table"]) || has("detach"));
         if controls || outside {
-            let shown = lines.get(line - 1).map_or("", |shown| shown.trim());
-            places.push(Place::new(
-                path,
-                line,
-                format!("`{shown}` cannot run in the one transaction of a migration"),
-            ));
+            let shown = lines.get(line - 1).map_or("", |s| s.trim());
+            let msg = format!("`{shown}` cannot run in the one transaction of a migration");
+            places.push(Place::new(path, line, msg));
         }
     }
     places
 }
 
-/// The places where the files of the directory and the list disagree.
+/// The places where the files of the directory and the `STEPS` AST disagree.
 pub(crate) fn find(files: &[String], list: &str) -> Vec<Place> {
+    let elements = match steps_elements(list) {
+        Ok(elements) => elements,
+        Err(place) => return vec![place],
+    };
     let mut places = Vec::new();
-    let included: Vec<(usize, &str)> = list
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let at = line.find(INCLUDED)?;
-            let name = line[at + INCLUDED.len()..].split('"').next()?;
-            Some((index + 1, name))
-        })
-        .collect();
-    for file in files {
-        if !included.iter().any(|(_, name)| name == file) {
-            places.push(Place::new(
-                &format!("{DIRECTORY}/{file}"),
-                1,
-                format!("{file} is not in STEPS, so it is never applied"),
-            ));
+    let mut included = Vec::new();
+    for (position, expr) in elements.iter().enumerate() {
+        if let Some(name) = check_step(position + 1, expr, files, &mut places) {
+            included.push(name);
         }
     }
-    places.extend(version_places(list, included.len()));
-    for (position, (line, name)) in included.iter().enumerate() {
-        if !files.iter().any(|file| file == name) {
-            places.push(Place::new(
-                LIST,
-                *line,
-                format!("{name} is not in {DIRECTORY}"),
-            ));
-        }
-        let number = format!("{:04}_", position + 1);
-        if !name.starts_with(&number) {
-            places.push(Place::new(
-                LIST,
-                *line,
-                format!(
-                    "{name} is migration {} of STEPS and is not numbered {number}",
-                    position + 1
-                ),
-            ));
+    for file in files {
+        if !included.iter().any(|name| name == file) {
+            let msg = format!("{file} is not in STEPS, so it is never applied");
+            places.push(Place::new(&format!("{DIRECTORY}/{file}"), 1, msg));
         }
     }
     places
 }
 
-/// The places where a step's `version` is not its place in the list, which numbers its
-/// file: sqlx records a migration by its version, so two steps of one version are one.
-fn version_places(list: &str, steps: usize) -> Vec<Place> {
-    let versions: Vec<(usize, &str)> = list
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let value = line.trim().strip_prefix("version:")?;
-            Some((index + 1, value.trim().trim_end_matches(',')))
-        })
-        .collect();
-    let mut places: Vec<Place> = versions
+/// Builds a [`Place`] at the start line of `span` in `steps.rs`.
+fn list_place(span: proc_macro2::Span, msg: impl Into<String>) -> Place {
+    Place::new(LIST, span.start().line.max(1), msg.into())
+}
+
+/// Fails with a [`Place`] if `attrs` contains a `cfg` or `cfg_attr` attribute.
+fn reject_cfg(attrs: &[syn::Attribute], what: &str) -> std::result::Result<(), Place> {
+    let found = attrs.iter().find(|a| {
+        a.path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "cfg" || s.ident == "cfg_attr")
+    });
+    match found {
+        Some(a) => Err(list_place(
+            a.span(),
+            format!("{what} may not use conditional compilation attributes"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Parses `steps.rs` and returns the expressions inside `const STEPS`'s array initializer.
+fn steps_elements(list: &str) -> std::result::Result<Vec<syn::Expr>, Place> {
+    let syntax = syn::parse_file(list)
+        .map_err(|err| list_place(err.span(), format!("cannot parse {LIST}: {err}")))?;
+    let mut constants = syntax.items.into_iter().filter_map(|item| match item {
+        syn::Item::Const(c) if c.ident == "STEPS" => Some(c),
+        _ => None,
+    });
+    let item = constants
+        .next()
+        .ok_or_else(|| Place::new(LIST, 1, "STEPS const not found"))?;
+    if let Some(extra) = constants.next() {
+        return Err(list_place(extra.span(), "STEPS is defined more than once"));
+    }
+    reject_cfg(&item.attrs, "STEPS")?;
+    let span = item.expr.span();
+    let inner = match *item.expr {
+        syn::Expr::Reference(r) => {
+            reject_cfg(&r.attrs, "STEPS expression")?;
+            *r.expr
+        }
+        other => other,
+    };
+    match inner {
+        syn::Expr::Array(a) => {
+            reject_cfg(&a.attrs, "STEPS array")?;
+            Ok(a.elems.into_iter().collect())
+        }
+        _ => Err(list_place(span, "STEPS is not an array literal")),
+    }
+}
+
+/// Validates one `Step` struct literal in `STEPS` and returns its included SQL filename.
+fn check_step(
+    expected: usize,
+    expr: &syn::Expr,
+    files: &[String],
+    places: &mut Vec<Place>,
+) -> Option<String> {
+    let label = format!("migration {expected} of STEPS");
+    let syn::Expr::Struct(step) = expr else {
+        places.push(list_place(
+            expr.span(),
+            format!("{label} is not a struct literal"),
+        ));
+        return None;
+    };
+    if let Err(place) = reject_cfg(&step.attrs, &label) {
+        places.push(place);
+        return None;
+    }
+    let cfg_errs: Vec<Place> = step
+        .fields
         .iter()
-        .enumerate()
-        .filter(|(position, (_, version))| version.parse::<usize>() != Ok(position + 1))
-        .map(|(position, (line, version))| {
-            Place::new(
-                LIST,
-                *line,
-                format!(
-                    "migration {} of STEPS has the version {version}, not {}",
-                    position + 1,
-                    position + 1
-                ),
-            )
-        })
+        .filter_map(|f| reject_cfg(&f.attrs, &format!("{label} field")).err())
         .collect();
-    if versions.len() != steps {
-        places.push(Place::new(
-            LIST,
-            1,
-            format!("STEPS names {steps} files and {} versions", versions.len()),
+    if !cfg_errs.is_empty() {
+        places.extend(cfg_errs);
+        return None;
+    }
+    let field = |name| {
+        step.fields
+            .iter()
+            .find(|f| matches!(&f.member, syn::Member::Named(id) if id == name))
+    };
+    match field("version") {
+        None => places.push(list_place(step.span(), format!("{label} has no version"))),
+        Some(f) => match step_version(&f.expr) {
+            Ok(v) if v == expected => {}
+            Ok(v) => places.push(list_place(
+                f.span(),
+                format!("{label} has the version {v}, not {expected}"),
+            )),
+            Err(why) => places.push(list_place(f.span(), format!("{label} {why}"))),
+        },
+    }
+    let Some(sql) = field("sql") else {
+        places.push(list_place(step.span(), format!("{label} has no sql field")));
+        return None;
+    };
+    let name = match included_sql_filename(&sql.expr) {
+        Ok(name) => name,
+        Err(why) => {
+            places.push(list_place(sql.span(), format!("{label} {why}")));
+            return None;
+        }
+    };
+    if !files.iter().any(|file| file == &name) {
+        places.push(list_place(
+            sql.span(),
+            format!("{name} is not in {DIRECTORY}"),
         ));
     }
-    places
+    let number = format!("{expected:04}_");
+    if !name.starts_with(&number) {
+        places.push(list_place(
+            sql.span(),
+            format!("{name} is {label} and is not numbered {number}"),
+        ));
+    }
+    Some(name)
+}
+
+/// Parses a step's `version` field as a base-10 integer literal.
+fn step_version(expr: &syn::Expr) -> std::result::Result<usize, String> {
+    let syn::Expr::Lit(expr_lit) = expr else {
+        return Err("has a non-integer version".to_owned());
+    };
+    if reject_cfg(&expr_lit.attrs, "version").is_err() {
+        return Err("version may not use conditional compilation attributes".to_owned());
+    }
+    let syn::Lit::Int(lit) = &expr_lit.lit else {
+        return Err("has a non-integer version".to_owned());
+    };
+    lit.base10_parse()
+        .map_err(|err| format!("has an invalid version: {err}"))
+}
+
+/// Extracts the filename from `include_str!(...)`, requiring the exact canonical
+/// relative path `../../schema/postgres/<filename>` with no intermediate traversal.
+fn included_sql_filename(expr: &syn::Expr) -> std::result::Result<String, String> {
+    let missing = || format!("does not include a file from {DIRECTORY}");
+    let syn::Expr::Macro(expr_mac) = expr else {
+        return Err(missing());
+    };
+    if reject_cfg(&expr_mac.attrs, "sql").is_err() {
+        return Err("sql may not use conditional compilation attributes".to_owned());
+    }
+    if !expr_mac.mac.path.is_ident("include_str") {
+        return Err(missing());
+    }
+    let lit = expr_mac
+        .mac
+        .parse_body::<syn::LitStr>()
+        .map_err(|err| format!("has an invalid include_str! argument: {err}"))?;
+    let value = lit.value();
+    let Some(name) = value.strip_prefix(INCLUDE_PREFIX) else {
+        return Err(missing());
+    };
+    let invalid = name.is_empty() || matches!(name, "." | "..") || name.contains(['/', '\\']);
+    (!invalid).then(|| name.to_owned()).ok_or_else(missing)
 }
 
 #[cfg(test)]
@@ -227,88 +325,125 @@ mod tests {
     use super::*;
     use crate::guard::assert_places;
 
-    /// What a probe that passes finds.
     const NONE: [String; 0] = [];
+    const BASE: &str = "0001_baseline.sql";
+    const EXTRA: &str = "0002_extra.sql";
+    const INC: &str = "include_str!(\"../../schema/postgres/0001_baseline.sql\")";
+    const STEP1: &str =
+        "Step { version: 1, sql: include_str!(\"../../schema/postgres/0001_baseline.sql\") }";
 
-    /// A list of steps, each the version and the file.
     fn list(steps: &[(usize, &str)]) -> String {
-        steps
+        let entries: Vec<String> = steps
             .iter()
-            .map(|(version, name)| {
-                format!(
-                    "    version: {version},\n    sql: include_str!(\"../../schema/postgres/{name}\"),"
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn found(files: &[&str], included: &[&str]) -> Vec<String> {
-        let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-        let steps: Vec<(usize, &str)> = included
-            .iter()
-            .enumerate()
-            .map(|(position, name)| (position + 1, *name))
+            .map(|(v, n)| format!("    Step {{\n        version: {v},\n        sql: include_str!(\"../../schema/postgres/{n}\"),\n    }},"))
             .collect();
-        find(&files, &list(&steps))
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    }
-
-    #[test]
-    fn a_version_that_is_not_its_place_is_refused() {
-        let files = ["0001_baseline.sql".to_owned(), "0002_extra.sql".to_owned()];
-        let found: Vec<String> = find(
-            &files,
-            &list(&[(1, "0001_baseline.sql"), (1, "0002_extra.sql")]),
+        format!(
+            "const STEPS: [Step; {}] = [\n{}\n];\n",
+            steps.len(),
+            entries.join("\n")
         )
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        assert_places(
-            &found,
-            &[("crates/store/src/schema/steps.rs:3", "the version 1, not 2")],
-        );
+    }
+
+    fn find_text(files: &[&str], src: &str) -> Vec<String> {
+        let owned: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
+        find(&owned, src).iter().map(ToString::to_string).collect()
+    }
+
+    fn found(files: &[&str], inc: &[&str]) -> Vec<String> {
+        let steps: Vec<_> = inc.iter().enumerate().map(|(i, n)| (i + 1, *n)).collect();
+        find_text(files, &list(&steps))
     }
 
     #[test]
-    fn a_file_the_list_does_not_name_is_refused() {
+    fn steps_list_mismatches_and_comments_are_checked() {
+        let l7 = format!("{LIST}:7");
+        let l8 = format!("{LIST}:8");
+        let e1 = format!("{DIRECTORY}/{EXTRA}:1");
         assert_places(
-            &found(
-                &["0001_baseline.sql", "0002_extra.sql"],
-                &["0001_baseline.sql"],
-            ),
-            &[(
-                "crates/store/schema/postgres/0002_extra.sql:1",
-                "not in STEPS",
-            )],
+            &find_text(&[BASE, EXTRA], &list(&[(1, BASE), (1, EXTRA)])),
+            &[(&l7, "the version 1, not 2")],
         );
+        assert_places(&found(&[BASE, EXTRA], &[BASE]), &[(&e1, "not in STEPS")]);
+        assert_places(
+            &found(&[BASE], &[BASE, "0002_gone.sql"]),
+            &[(&l8, "0002_gone.sql is not in")],
+        );
+        assert_places(
+            &found(&[BASE, "0003_skip.sql"], &[BASE, "0003_skip.sql"]),
+            &[(&l8, "not numbered 0002_")],
+        );
+        let dead =
+            format!("Step {{ version: 2, sql: include_str!(\"../../schema/postgres/{EXTRA}\") }}");
+        for src in [
+            format!("const STEPS: [Step; 1] = [{STEP1}, // {dead}\n];"),
+            format!("const STEPS: [Step; 1] = [{STEP1}, /* {dead} */];"),
+        ] {
+            assert_places(&find_text(&[BASE, EXTRA], &src), &[(&e1, "not in STEPS")]);
+        }
+    }
+
+    fn assert_refused(src: &str, needle: &str) {
+        let got = find_text(&[BASE], src);
+        assert!(got.iter().any(|p| p.contains(needle)), "{src}: {got:?}");
     }
 
     #[test]
-    fn a_named_file_that_is_missing_or_misnumbered_is_refused() {
-        assert_places(
-            &found(
-                &["0001_baseline.sql"],
-                &["0001_baseline.sql", "0002_gone.sql"],
+    fn conditional_compilation_attributes_are_refused() {
+        let cases = [
+            format!("#[cfg(all())] const STEPS: [Step; 1] = [{STEP1}];"),
+            format!("const STEPS: &[Step] = #[cfg(all())] &[{STEP1}];"),
+            format!("const STEPS: &[Step] = & #[cfg(all())] [{STEP1}];"),
+            format!("const STEPS: [Step; 1] = [#[cfg(any())] {STEP1}];"),
+            format!("const STEPS: [Step; 1] = [Step {{ #[cfg(any())] version: 1, sql: {INC} }}];"),
+            format!(
+                "const STEPS: [Step; 1] = [Step {{ version: 1, #[cfg_attr(all(), allow(unused))] sql: {INC} }}];"
             ),
-            &[(
-                "crates/store/src/schema/steps.rs:4",
-                "0002_gone.sql is not in",
-            )],
-        );
+            format!("const STEPS: [Step; 1] = [Step {{ version: #[cfg(any())] 1, sql: {INC} }}];"),
+            format!("const STEPS: [Step; 1] = [Step {{ version: 1, sql: #[cfg(any())] {INC} }}];"),
+        ];
+        for src in &cases {
+            assert_refused(src, "conditional compilation attributes");
+        }
+    }
+
+    #[test]
+    fn include_str_outside_migrations_directory_is_refused() {
+        let bad = "../../other/schema/postgres/0001_baseline.sql\
+            |/crates/store/schema/postgres/0001_baseline.sql\
+            |../../../../../crates/store/schema/postgres/0001_baseline.sql\
+            |../../schema/sub/../postgres/0001_baseline.sql\
+            |./../../schema/postgres/0001_baseline.sql\
+            |../../schema/postgres/./0001_baseline.sql\
+            |../../schema/postgres/sub/../0001_baseline.sql\
+            |../../schema/postgres/sub/0001_baseline.sql\
+            |../../schema/postgres/|../../schema/postgres/.|../../schema/postgres/..";
+        for p in bad.split('|') {
+            let s = format!(
+                "const STEPS: [Step; 1] = [Step {{ version: 1, sql: include_str!(\"{p}\") }}];"
+            );
+            assert_refused(&s, "does not include a file from");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_migrations_directory_are_refused() {
+        use crate::files::testing;
+        let root = testing::scratch("migrations-symlink");
+        testing::write(&root, LIST, &list(&[(1, BASE)]));
+        testing::write(&root, &format!("{DIRECTORY}/{BASE}"), "SELECT 1;\n");
+        let link = format!("{DIRECTORY}/0002_link.sql");
+        std::os::unix::fs::symlink(root.join(format!("{DIRECTORY}/{BASE}")), root.join(&link))
+            .expect("symlink is created");
+        let (_, places) = places_in(&root).expect("places_in runs");
+        let shown: Vec<String> = places.iter().map(ToString::to_string).collect();
         assert_places(
-            &found(
-                &["0001_baseline.sql", "0003_skip.sql"],
-                &["0001_baseline.sql", "0003_skip.sql"],
-            ),
-            &[("crates/store/src/schema/steps.rs:4", "not numbered 0002_")],
+            &shown,
+            &[(&format!("{link}:1"), "may not contain symlinks")],
         );
     }
 
-    /// The places of a migration, as text.
-    fn statement_places(text: &str) -> Vec<String> {
+    fn stmt_places(text: &str) -> Vec<String> {
         transaction_places("x.sql", text)
             .iter()
             .map(ToString::to_string)
@@ -316,95 +451,48 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_that_controls_the_transaction_is_refused() {
-        for statement in [
-            "BEGIN;",
-            "begin work;",
-            "BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;",
-            "START TRANSACTION;",
-            "COMMIT;",
-            "COMMIT ;",
-            "COMMIT WORK;",
-            "commit transaction;",
-            "COMMIT PREPARED 'x';",
-            "END;",
-            "end work;",
-            "ROLLBACK;",
-            "ROLLBACK TO SAVEPOINT a;",
-            "ROLLBACK PREPARED 'x';",
-            "ABORT;",
-            "SAVEPOINT a;",
-            "RELEASE SAVEPOINT a;",
-            "RELEASE a;",
-            "PREPARE TRANSACTION 'x';",
-            "CREATE INDEX CONCURRENTLY a ON b (c);",
-        ] {
-            let found = statement_places(&format!("SELECT 1;\n{statement}\n"));
-            assert_eq!(found.len(), 1, "{statement}: {found:?}");
-            assert!(found[0].starts_with("x.sql:2: `"), "{statement}: {found:?}");
+    fn transaction_control_and_concurrently_rules() {
+        let cases = "BEGIN;|begin work;|BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;\
+                     |START TRANSACTION;|COMMIT;|COMMIT ;|COMMIT WORK;|commit transaction;\
+                     |COMMIT PREPARED 'x';|END;|end work;|ROLLBACK;|ROLLBACK TO SAVEPOINT a;\
+                     |ROLLBACK PREPARED 'x';|ABORT;|SAVEPOINT a;|RELEASE SAVEPOINT a;\
+                     |RELEASE a;|PREPARE TRANSACTION 'x';|CREATE INDEX CONCURRENTLY a ON b (c);\
+                     |CREATE UNIQUE INDEX CONCURRENTLY a ON b (c);|DROP INDEX CONCURRENTLY a;\
+                     |REINDEX INDEX CONCURRENTLY a;|ALTER TABLE t DETACH PARTITION p CONCURRENTLY;";
+        for stmt in cases.split('|') {
+            let got = stmt_places(&format!("SELECT 1;\n{stmt}\n"));
+            assert_eq!(got.len(), 1, "{stmt}: {got:?}");
+            assert!(got[0].starts_with("x.sql:2: `"), "{stmt}: {got:?}");
         }
-        // A statement after another on its line, and one over several lines.
         assert_places(
-            &statement_places("UPDATE t SET a = 1; COMMIT;\nCOMMIT\n  WORK\n;\n"),
+            &stmt_places("UPDATE t SET a = 1; COMMIT;\nCOMMIT\n  WORK\n;\n"),
             &[
                 ("x.sql:1", "COMMIT;` cannot run"),
                 ("x.sql:2", "`COMMIT` cannot run"),
             ],
         );
-    }
-
-    #[test]
-    fn bodies_comments_and_literals_hold_no_statement() {
-        let text = "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  \
+        let safe = "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  \
                     SAVEPOINT_COUNT := 1;\n  RETURN NEW;\nEND;\n$$;\n\
-                    DO $body$ BEGIN PERFORM 1; END $body$;\n\
-                    /* Build this index non-concurrently: the server is stopped.\nCOMMIT;\n*/\n\
+                    DO $body$ BEGIN PERFORM 1; END $body$;\n/*\nCOMMIT;\n*/\n\
                     COMMENT ON TABLE t IS 'Updated concurrently; COMMIT; it''s said';\n\
-                    CREATE INDEX \"concurrently\" ON t (c);\n\
-                    -- ROLLBACK;\n\
+                    CREATE INDEX \"concurrently\" ON t (c);\n-- ROLLBACK;\n\
                     CREATE TABLE u (begin_at timestamptz, ended boolean);\n\
-                    SELECT CASE WHEN true THEN 1 END;\n";
-        assert_eq!(statement_places(text), NONE);
-    }
-
-    #[test]
-    fn a_sql_standard_body_is_one_statement() {
-        let text = "CREATE FUNCTION f(x int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  \
-                    SELECT CASE WHEN x > 0 THEN 1 END;\n  SELECT 2;\nEND;\n\
-                    CREATE PROCEDURE p() BEGIN ATOMIC INSERT INTO t VALUES (1); END;\nCOMMIT;\n\
-                    CREATE FUNCTION e() RETURNS void LANGUAGE sql BEGIN ATOMIC END;\nCOMMIT;\n";
-        // An empty body closes where it opens.
+                    SELECT CASE WHEN true THEN 1 END;\n\
+                    REFRESH MATERIALIZED VIEW CONCURRENTLY v;\nALTER TABLE t DETACH PARTITION p;\n";
+        assert_eq!(stmt_places(safe), NONE);
+        let atomic = "CREATE FUNCTION f(x int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  \
+                      SELECT CASE WHEN x > 0 THEN 1 END;\n  SELECT 2;\nEND;\n\
+                      CREATE PROCEDURE p() BEGIN ATOMIC INSERT INTO t VALUES (1); END;\nCOMMIT;\n\
+                      CREATE FUNCTION e() RETURNS void LANGUAGE sql BEGIN ATOMIC END;\nCOMMIT;\n";
         assert_places(
-            &statement_places(text),
+            &stmt_places(atomic),
             &[("x.sql:7", "`COMMIT;`"), ("x.sql:9", "`COMMIT;`")],
         );
-    }
-
-    #[test]
-    fn a_dollar_inside_an_identifier_opens_no_quote() {
         assert_places(
-            &statement_places(
+            &stmt_places(
                 "CREATE TABLE probe$a$b (id int);\nCREATE INDEX CONCURRENTLY a ON b (c);\n",
             ),
             &[("x.sql:2", "CONCURRENTLY")],
-        );
-    }
-
-    #[test]
-    fn concurrently_is_refused_only_where_it_leaves_the_transaction() {
-        for statement in [
-            "CREATE UNIQUE INDEX CONCURRENTLY a ON b (c);",
-            "DROP INDEX CONCURRENTLY a;",
-            "REINDEX INDEX CONCURRENTLY a;",
-            "ALTER TABLE t DETACH PARTITION p CONCURRENTLY;",
-        ] {
-            assert_eq!(statement_places(statement).len(), 1, "{statement}");
-        }
-        assert_eq!(
-            statement_places(
-                "REFRESH MATERIALIZED VIEW CONCURRENTLY v;\nALTER TABLE t DETACH PARTITION p;\n"
-            ),
-            NONE
         );
     }
 }

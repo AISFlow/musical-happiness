@@ -12,6 +12,15 @@
 # 3. `EMBED_QUERY_HOST` and `EMBED_INDEX_HOST` MUST be non-empty in the host Traefik
 #    environment (or replace the `{{ env "..." }}` expressions below with literal
 #    hostnames); unset variables render `Host(``)`, which never matches and returns 404.
+# 4. Traefik v3.8+ is required for `disableResponseBuffer: true` on `buffering` so large
+#    embedding responses stream directly without response buffering.
+# 5. Mandatory for zero-disk persistence: run the shared host Traefik with RAM-backed
+#    temporary storage (`TMPDIR=/dev/shm` or a `tmpfs`-mounted `/tmp`) on a swap-disabled
+#    host (`swapoff -a`). Traefik's `buffering` middleware (`vulcand/oxy` `multibuf`) calls
+#    `os.CreateTemp(os.TempDir(), ...)` whenever a request body reaches `>= 262144` bytes
+#    or streams past `maxRequestBodyBytes`, writing to a temp file before aborting. If the
+#    host Traefik's `/tmp` is disk-backed, use `docker compose --profile proxy` instead
+#    (whose `proxy` container mounts `tmpfs: [/tmp:size=8m]` with `memswap_limit: 256m`).
 
 http:
   routers:
@@ -43,6 +52,8 @@ http:
     fvoci-embed-body:
       buffering:
         maxRequestBodyBytes: 262144
+        memRequestBodyBytes: 262144
+        disableResponseBuffer: true
     fvoci-embed-rate:
       rateLimit:
         average: 200

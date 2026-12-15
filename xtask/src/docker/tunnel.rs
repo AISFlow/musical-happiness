@@ -15,6 +15,33 @@ use crate::steps::say;
 const SERVICE: &str = "cloudflared";
 const SECRET: &str = "tunnel_token";
 
+/// The pinned `cloudflared` image repository prefix.
+const IMAGE_PREFIX: &str = "cloudflare/cloudflared:";
+/// Required delimiter between the version tag and the SHA-256 digest.
+const DIGEST_PREFIX: &str = "@sha256:";
+/// Exact length in hex characters of a SHA-256 digest.
+const SHA256_HEX_LEN: usize = 64;
+
+/// Returns `true` when `image` pins `cloudflare/cloudflared` to a numeric dot-separated
+/// version tag and a 64-character lowercase SHA-256 digest.
+fn is_pinned_cloudflared_image(image: &str) -> bool {
+    let Some(rest) = image.strip_prefix(IMAGE_PREFIX) else {
+        return false;
+    };
+    let Some((version, digest)) = rest.split_once(DIGEST_PREFIX) else {
+        return false;
+    };
+    let valid_version = !version.is_empty()
+        && version
+            .split('.')
+            .all(|segment| !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit()));
+    let valid_digest = digest.len() == SHA256_HEX_LEN
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    valid_version && valid_digest
+}
+
 /// Checks the profile on and off.
 ///
 /// # Errors
@@ -29,12 +56,9 @@ pub(super) fn profile(trial: &Trial) -> Result<()> {
     );
     let service = &with["services"][SERVICE];
     let image = service["image"].as_str().unwrap_or_default();
-    let version = image
-        .strip_prefix("cloudflare/cloudflared:")
-        .unwrap_or_default();
     ensure!(
-        !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.'),
-        "cloudflared's image is not one pinned version: {image:?}"
+        is_pinned_cloudflared_image(image),
+        "cloudflared's image is not a pinned version with a sha256 digest: {image:?}"
     );
     let networks: Vec<&String> = service["networks"]
         .as_object()
@@ -125,4 +149,52 @@ fn config(trial: &Trial, profiles: &[&str], token: &str) -> Result<Value> {
         String::from_utf8_lossy(&output.stderr).trim()
     );
     serde_json::from_slice(&output.stdout).context("docker compose config gave no JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_pinned_cloudflared_image;
+
+    const PROD_DIGEST: &str = "cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254";
+
+    #[test]
+    fn accepts_pinned_cloudflared_production_reference() {
+        let prod = format!("cloudflare/cloudflared:2026.12.0@sha256:{PROD_DIGEST}");
+        assert!(is_pinned_cloudflared_image(&prod), "{prod:?}");
+        let two_part = format!("cloudflare/cloudflared:2026.12@sha256:{PROD_DIGEST}");
+        assert!(is_pinned_cloudflared_image(&two_part), "{two_part:?}");
+    }
+
+    #[test]
+    fn rejects_unpinned_or_malformed_cloudflared_references() {
+        let short_digest = &PROD_DIGEST[..63];
+        let long_digest = format!("{PROD_DIGEST}0");
+        let upper_digest = PROD_DIGEST.to_ascii_uppercase();
+        let non_hex_digest = format!("g{}", &PROD_DIGEST[1..]);
+        let cases = [
+            // Missing @sha256: digest.
+            "cloudflare/cloudflared:2026.12.0".to_owned(),
+            "cloudflare/cloudflared:2026.12.0@sha256:".to_owned(),
+            format!("cloudflare/cloudflared:2026.12.0@sha512:{PROD_DIGEST}"),
+            // Wrong digest length or invalid hex characters.
+            format!("cloudflare/cloudflared:2026.12.0@sha256:{short_digest}"),
+            format!("cloudflare/cloudflared:2026.12.0@sha256:{long_digest}"),
+            format!("cloudflare/cloudflared:2026.12.0@sha256:{upper_digest}"),
+            format!("cloudflare/cloudflared:2026.12.0@sha256:{non_hex_digest}"),
+            // Malformed version tag.
+            format!("cloudflare/cloudflared:@sha256:{PROD_DIGEST}"),
+            format!("cloudflare/cloudflared:.2026.12.0@sha256:{PROD_DIGEST}"),
+            format!("cloudflare/cloudflared:2026.12.0.@sha256:{PROD_DIGEST}"),
+            format!("cloudflare/cloudflared:2026..12@sha256:{PROD_DIGEST}"),
+            format!("cloudflare/cloudflared:latest@sha256:{PROD_DIGEST}"),
+            format!("cloudflare/cloudflared:2026.12.0-alpine@sha256:{PROD_DIGEST}"),
+            // Wrong repository.
+            format!("other/cloudflared:2026.12.0@sha256:{PROD_DIGEST}"),
+            format!("cloudflare/other:2026.12.0@sha256:{PROD_DIGEST}"),
+            String::new(),
+        ];
+        for image in &cases {
+            assert!(!is_pinned_cloudflared_image(image), "must reject {image:?}");
+        }
+    }
 }

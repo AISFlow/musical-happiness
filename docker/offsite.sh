@@ -102,19 +102,122 @@ needs_crypt_env() {
         fail "$config's remote [offsite-env] is not of type crypt: the env, which holds every secret, would leave as it is (offsite.conf.example says what it is)"
 }
 
+# Validates raw S3 key_prefix "$1" (for label "$2") against allowed characters and
+# dot/empty path segments, then trims leading/trailing slashes and writes the
+# normalized prefix to stdout.
+validate_and_normalize_s3_prefix() {
+    _raw=$1
+    _label=$2
+    case $_raw in
+    *[!A-Za-z0-9/._-]*) fail "$_label holds what this script does not pass on" ;;
+    esac
+    _norm=$(normalize_s3_prefix "$_raw")
+    if [ -n "$_norm" ]; then
+        case "/$_norm/" in
+        *//* | */./* | */../*)
+            fail "$_label must not contain empty segments or dot path segments"
+            ;;
+        esac
+    fi
+    printf '%s' "$_norm"
+    unset _raw _label _norm
+}
+
+# Ensures no mounted config file or FVOCI_CONFIG overrides file_storage, s3 bucket, or
+# s3 key_prefix inconsistently with the compose environment settings. When compose omits
+# FVOCI_FILE_STORAGE_S3_KEY_PREFIX (pass-through), adopts a validated mounted key_prefix
+# from /opt/fvoci or /opt/fvoci/config.json into `mounted_prefix` (matching entrypoint.sh
+# and update.sh). Never prints any value from the config file.
+check_s3_config_consistency() {
+    _chk_storage=$1
+    _chk_bucket=$2
+    _has_compose_prefix=$3
+    _compose_prefix=$4
+    mounted_prefix=""
+    cfg_env=$(fvoci_setting FVOCI_CONFIG)
+    if [ -n "$cfg_env" ]; then
+        fail "fvoci sets FVOCI_CONFIG, which may override file_storage/s3_bucket/s3_key_prefix; cannot verify effective S3 namespace"
+    fi
+    mounts=$(fvoci_config_mounts)
+    [ -n "$mounts" ] || return 0
+    tab=$(printf '\t')
+    while IFS="$tab" read -r mtype msource mtarget; do
+        [ -n "$mtarget" ] || continue
+        if [ "$mtype" != bind ] || [ -z "$msource" ]; then
+            fail "fvoci mounts $mtarget via $mtype, which may override file_storage/s3_bucket/s3_key_prefix; cannot verify effective S3 namespace"
+        fi
+        case $mtarget in
+        /opt/fvoci | /etc/fvoci)
+            cfg_host=$msource/config.json
+            [ -e "$cfg_host" ] || continue
+            ;;
+        *) cfg_host=$msource ;;
+        esac
+        [ -f "$cfg_host" ] && [ -r "$cfg_host" ] ||
+            fail "fvoci mounts $mtarget from $cfg_host, which cannot be read to verify file_storage/s3_bucket/s3_key_prefix"
+        command -v jq >/dev/null 2>&1 ||
+            fail "fvoci mounts $mtarget, and jq is unavailable to verify file_storage/s3_bucket/s3_key_prefix safely"
+        cfg_fields=$(read_config_storage_fields "$cfg_host") ||
+            fail "fvoci mounts $mtarget, which cannot be parsed safely to verify file_storage/s3_bucket/s3_key_prefix"
+        parse_config_storage_fields "$cfg_fields" ||
+            fail "fvoci mounts $mtarget with unexpected multiline storage fields; cannot verify effective S3 namespace"
+        unset cfg_fields
+        if [ -n "$cfg_storage" ] && [ "$cfg_storage" != "$_chk_storage" ]; then
+            if [ "$cfg_storage" = s3 ] || ! fvoci_has_setting FVOCI_FILE_STORAGE; then
+                fail "mounted config $mtarget sets file_storage inconsistently with compose FVOCI_FILE_STORAGE; align .env and mounted config before running offsite.sh"
+            fi
+        fi
+        if [ -n "$cfg_bucket" ] && { ! fvoci_has_setting FVOCI_FILE_STORAGE_S3_BUCKET || [ "$cfg_bucket" != "$_chk_bucket" ]; }; then
+            fail "mounted config $mtarget sets file_storage_s3.bucket inconsistently with compose FVOCI_FILE_STORAGE_S3_BUCKET; align .env and mounted config before running offsite.sh"
+        fi
+        if [ -n "$cfg_prefix" ]; then
+            norm_cfg_prefix=$(validate_and_normalize_s3_prefix "$cfg_prefix" "mounted config $mtarget file_storage_s3.key_prefix")
+            if [ "$_has_compose_prefix" = yes ]; then
+                if [ "$norm_cfg_prefix" != "$_compose_prefix" ]; then
+                    fail "mounted config $mtarget sets file_storage_s3.key_prefix inconsistently with compose FVOCI_FILE_STORAGE_S3_KEY_PREFIX; align .env and mounted config before running offsite.sh"
+                fi
+            else
+                case $mtarget in
+                /opt/fvoci | /opt/fvoci/config.json)
+                    if [ -n "$mounted_prefix" ] && [ "$mounted_prefix" != "$norm_cfg_prefix" ]; then
+                        fail "multiple mounted config files disagree on file_storage_s3.key_prefix; align mounted configs before running offsite.sh"
+                    fi
+                    mounted_prefix=$norm_cfg_prefix
+                    ;;
+                esac
+            fi
+            unset norm_cfg_prefix
+        fi
+    done <<END
+$mounts
+END
+    unset _chk_storage _chk_bucket _has_compose_prefix _compose_prefix
+}
+
 # The bucket fvoci's files are in, and the prefix of their keys in it, as rclone's path.
 fvoci_bucket() {
+    bucket=$(fvoci_setting FVOCI_FILE_STORAGE_S3_BUCKET)
+    has_compose_prefix=no
+    prefix=""
+    if fvoci_has_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX; then
+        has_compose_prefix=yes
+        _raw_x=$(fvoci_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX; printf x)
+        _raw_x=${_raw_x%x}
+        _nl=$(printf '\n_')
+        _nl=${_nl%_}
+        _raw_prefix=${_raw_x%"$_nl"}
+        prefix=$(validate_and_normalize_s3_prefix "$_raw_prefix" "FVOCI_FILE_STORAGE_S3_KEY_PREFIX")
+        unset _raw_x _nl _raw_prefix
+    fi
+    check_s3_config_consistency "$storage" "$bucket" "$has_compose_prefix" "$prefix"
+    if [ "$has_compose_prefix" = no ] && [ -n "$mounted_prefix" ]; then
+        prefix=$mounted_prefix
+    fi
     [ "$storage" = s3 ] ||
         fail "fvoci keeps its files in its volume, and each backup has them (files.tar): offsite.sh backup copies them"
-    bucket=$(fvoci_setting FVOCI_FILE_STORAGE_S3_BUCKET)
-    prefix=$(fvoci_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX)
     case $bucket in
     '' | *[!a-z0-9.-]*) fail "FVOCI_FILE_STORAGE_S3_BUCKET is not a bucket's name" ;;
     esac
-    case $prefix in
-    *[!A-Za-z0-9/._-]*) fail "FVOCI_FILE_STORAGE_S3_KEY_PREFIX holds what this script does not pass on" ;;
-    esac
-    prefix=$(printf '%s' "$prefix" | sed 's|^/*||; s|/*$||')
     printf '%s\n' "$bucket${prefix:+/$prefix}"
 }
 
@@ -122,7 +225,7 @@ fvoci_bucket() {
 # is none of them is neither copied there nor back.
 backup_file() {
     case $1 in
-    db.dump | made | files.tar) ;;
+    db.dump | made | files.tar | files.manifest) ;;
     compose-[0-9]*-*) case $1 in *[!A-Za-z0-9._-]*) return 1 ;; esac ;;
     *) return 1 ;;
     esac
@@ -190,6 +293,41 @@ backup)
         esac
         ! printf '%s\n' "$envs" | grep -qx env ||
             fail "offsite-env:$name has an env already, of a copy that ended halfway: remove it from the store, then copy again; nothing was copied"
+    fi
+    # For S3 backups, require files.manifest and verify every path recorded in the backup
+    # snapshot is present in offsite:files BEFORE copying or publishing offsite:backups/$name/made.
+    made_storage=$(awk -v key="file_storage=" 'index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/\r$/, "", v); print v; exit }' <"$folder/made")
+    if [ "$made_storage" = s3 ]; then
+        [ -f "$folder/files.manifest" ] && [ -r "$folder/files.manifest" ] ||
+            fail "$folder/made records file_storage=s3, but $folder/files.manifest is missing: cannot verify offsite:files completeness; refusing to publish offsite:backups/$name/made"
+        verify_dir=$(mktemp -d)
+        trap 'rm -rf -- "$verify_dir"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        cat -- "$folder/files.manifest" >"$verify_dir/manifest.raw" ||
+            fail "cannot read $folder/files.manifest: refusing to publish offsite:backups/$name/made"
+        tr -d '\r' <"$verify_dir/manifest.raw" >"$verify_dir/manifest.lf"
+        awk 'length($0) > 0' "$verify_dir/manifest.lf" >"$verify_dir/manifest.nonempty"
+        LC_ALL=C sort -u "$verify_dir/manifest.nonempty" >"$verify_dir/expected"
+        if [ -s "$verify_dir/expected" ]; then
+            status=0
+            run_rclone lsf "$quiet" -R --files-only offsite:files </dev/null >"$verify_dir/present.raw" || status=$?
+            case $status in
+            0) ;;
+            3) : >"$verify_dir/present.raw" ;;
+            *) fail "rclone cannot list offsite:files to verify $folder/files.manifest (it said why above): refusing to publish offsite:backups/$name/made" ;;
+            esac
+            LC_ALL=C sort -u "$verify_dir/present.raw" >"$verify_dir/present"
+            LC_ALL=C comm -23 "$verify_dir/expected" "$verify_dir/present" >"$verify_dir/missing"
+            if [ -s "$verify_dir/missing" ]; then
+                missing_count=$(wc -l <"$verify_dir/missing" | tr -d ' ')
+                sample=$(head -n 5 "$verify_dir/missing" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+                fail "offsite:files is missing $missing_count file(s) listed in $folder/files.manifest (first: $sample): refusing to publish offsite:backups/$name/made"
+            fi
+        fi
+        rm -rf -- "$verify_dir"
+        trap - EXIT HUP INT TERM
     fi
     copied=0
     for file in "$folder"/*; do

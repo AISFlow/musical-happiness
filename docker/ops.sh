@@ -71,6 +71,10 @@ check_shared_options() {
     COMPOSE_PATH_SEPARATOR=:
     export COMPOSE_FILE COMPOSE_PATH_SEPARATOR
     installation=$(checked_config --format yaml) || exit 1
+    installation_json=""
+    if command -v jq >/dev/null 2>&1; then
+        installation_json=$(compose config --format json 2>/dev/null) || installation_json=""
+    fi
     check_image_names
     # Without -p, the project as compose names it: COMPOSE_PROJECT_NAME of the
     # environment or the .env, else the files' name.
@@ -204,11 +208,50 @@ END
     unset names service name
 }
 
-# A variable of the service fvoci's environment as compose reads its files and .env,
-# its quotes taken off, and the lines below it that are deeper joined by a space.
-# Empty when it has none.
+# A variable of the service fvoci's environment as compose reads its files and .env.
+# Prefers compose's JSON config via jq when available; its awk fallback only unquotes a
+# matching outer YAML quote pair (never deleting interior quotes) and treats unquoted
+# null/~ as unset. Empty when absent or null.
 fvoci_setting() {
+    if [ -n "${installation_json:-}" ] && command -v jq >/dev/null 2>&1; then
+        printf '%s\n' "$installation_json" |
+            jq -r --arg k "$1" '(.services.fvoci.environment // {})[$k] | if . == null then empty else tostring end'
+        return
+    fi
     printf '%s\n' "$installation" | awk -v line="      $1:" '
+        function unquote_yaml(s,    n, first, last, inner, out, i, c, nextc) {
+            n = length(s)
+            if (n >= 2) {
+                first = substr(s, 1, 1)
+                last = substr(s, n, 1)
+                if (first == "\047" && last == "\047") {
+                    inner = substr(s, 2, n - 2)
+                    gsub(/\047\047/, "\047", inner)
+                    return inner
+                }
+                if (first == "\"" && last == "\"") {
+                    inner = substr(s, 2, n - 2)
+                    out = ""
+                    for (i = 1; i <= length(inner); i++) {
+                        c = substr(inner, i, 1)
+                        if (c == "\\" && i < length(inner)) {
+                            i++
+                            nextc = substr(inner, i, 1)
+                            if (nextc == "\"") out = out "\""
+                            else if (nextc == "\\") out = out "\\"
+                            else if (nextc == "n") out = out "\n"
+                            else if (nextc == "r") out = out "\r"
+                            else if (nextc == "t") out = out "\t"
+                            else out = out "\\" nextc
+                        } else {
+                            out = out c
+                        }
+                    }
+                    return out
+                }
+            }
+            return s
+        }
         found && /^       / { sub(/^ */, ""); value = value " " $0; next }
         found { exit }
         /^[^ ]/ { top = $1 }
@@ -219,7 +262,136 @@ fvoci_setting() {
             value = substr($0, length(line) + 1); sub(/^ */, "", value)
             found = 1
         }
-        END { if (found) { gsub(/["\047]/, "", value); print value } }'
+        END {
+            if (!found) exit
+            if (value == "" || value == "null" || value == "~") exit
+            print unquote_yaml(value)
+        }'
+}
+
+# Whether a variable is set (non-null, even when empty string "") in service fvoci's
+# environment as compose reads its files and .env.
+fvoci_has_setting() {
+    if [ -n "${installation_json:-}" ] && command -v jq >/dev/null 2>&1; then
+        printf '%s\n' "$installation_json" |
+            jq -e --arg k "$1" '(.services.fvoci.environment // {}) | has($k) and .[$k] != null' >/dev/null
+        return
+    fi
+    printf '%s\n' "$installation" | awk -v line="      $1:" '
+        found && /^       / { next }
+        found { exit }
+        /^[^ ]/ { top = $1 }
+        /^  [^ ]/ { service = $1 }
+        /^    [^ ]/ { setting = $1 }
+        top == "services:" && service == "fvoci:" && setting == "environment:" &&
+        index($0 " ", line " ") == 1 {
+            value = substr($0, length(line) + 1); sub(/^ */, "", value)
+            found = 1
+        }
+        END { exit !(found && value != "" && value != "null" && value != "~") }'
+}
+
+# Volumes mounted on service fvoci that target a configuration file or directory
+# (/opt/fvoci/config.json, /etc/fvoci/config.json, /opt/fvoci, /etc/fvoci), printed as
+# tab-separated `type<TAB>source<TAB>target` lines.
+fvoci_config_mounts() {
+    if [ -n "${installation_json:-}" ] && command -v jq >/dev/null 2>&1; then
+        printf '%s\n' "$installation_json" | jq -r '
+            (.services.fvoci.volumes // [])[] |
+            (.target // "" | sub("/+$"; "")) as $t |
+            select($t == "/opt/fvoci/config.json" or $t == "/etc/fvoci/config.json" or
+                   $t == "/opt/fvoci" or $t == "/etc/fvoci") |
+            "\(.type // "")\t\(.source // "")\t\($t)"
+        '
+        return
+    fi
+    printf '%s\n' "$installation" | awk '
+        function unquote(s) {
+            sub(/^[ \t]+/, "", s)
+            sub(/[ \t]+$/, "", s)
+            if (length(s) >= 2 && ((substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"") ||
+                (substr(s, 1, 1) == "\047" && substr(s, length(s), 1) == "\047"))) {
+                s = substr(s, 2, length(s) - 2)
+            }
+            return s
+        }
+        function flush_vol(    t) {
+            t = vol_target
+            sub(/\/+$/, "", t)
+            if (t == "/opt/fvoci/config.json" || t == "/etc/fvoci/config.json" ||
+                t == "/opt/fvoci" || t == "/etc/fvoci") {
+                print vol_type "\t" vol_source "\t" t
+            }
+            vol_type = ""; vol_source = ""; vol_target = ""
+        }
+        /^[^ ]/ { if (in_vols) { flush_vol(); in_vols = 0 } top = $1 }
+        /^  [^ ]/ { if (in_vols) { flush_vol(); in_vols = 0 } service = $1 }
+        /^    [^ ]/ {
+            if (in_vols) { flush_vol(); in_vols = 0 }
+            in_vols = (top == "services:" && service == "fvoci:" && $1 == "volumes:")
+            next
+        }
+        in_vols && /^      - / {
+            flush_vol()
+            rest = substr($0, 9)
+            if (index(rest, "type:") == 1) vol_type = unquote(substr(rest, 6))
+            else if (index(rest, "source:") == 1) vol_source = unquote(substr(rest, 8))
+            else if (index(rest, "target:") == 1) vol_target = unquote(substr(rest, 8))
+            next
+        }
+        in_vols && /^        [^ ]/ {
+            rest = substr($0, 9)
+            if (index(rest, "type:") == 1) vol_type = unquote(substr(rest, 6))
+            else if (index(rest, "source:") == 1) vol_source = unquote(substr(rest, 8))
+            else if (index(rest, "target:") == 1) vol_target = unquote(substr(rest, 8))
+        }
+        END { if (in_vols) flush_vol() }'
+}
+
+# Reads storage settings from a JSON config file ("$1", or "-" for stdin) via jq.
+# Validates each field is null or a single-line string (no \r or \n) and emits three
+# tagged non-empty lines (storage:..., bucket:..., prefix:...) so shell command
+# substitution never drops empty trailing fields.
+read_config_storage_fields() {
+    # shellcheck disable=SC2016 # jq variables, not the shell's.
+    _jq_prog='
+        def optstr:
+            if . == null then ""
+            elif type == "string" then
+                if test("[\r\n]") then error("multiline") else . end
+            else error("non-string")
+            end;
+        if type != "object" then error("not object") else . end |
+        (if .file_storage_s3 == null then {}
+         elif (.file_storage_s3 | type) == "object" then .file_storage_s3
+         else error("bad s3") end) as $s3 |
+        "storage:" + (.file_storage | optstr),
+        "bucket:" + ($s3.bucket | optstr),
+        "prefix:" + ($s3.key_prefix | optstr)
+    '
+    if [ "$1" = - ]; then
+        jq -r "$_jq_prog" 2>/dev/null
+    else
+        jq -r "$_jq_prog" "$1" 2>/dev/null
+    fi
+}
+
+# Parses the 3 tagged lines returned by read_config_storage_fields into cfg_storage,
+# cfg_bucket, and cfg_prefix.
+parse_config_storage_fields() {
+    [ "$(printf '%s\n' "$1" | wc -l)" -eq 3 ] || return 1
+    _l1=$(printf '%s\n' "$1" | sed -n '1p')
+    _l2=$(printf '%s\n' "$1" | sed -n '2p')
+    _l3=$(printf '%s\n' "$1" | sed -n '3p')
+    case $_l1 in storage:*) cfg_storage=${_l1#storage:} ;; *) return 1 ;; esac
+    case $_l2 in bucket:*) cfg_bucket=${_l2#bucket:} ;; *) return 1 ;; esac
+    case $_l3 in prefix:*) cfg_prefix=${_l3#prefix:} ;; *) return 1 ;; esac
+    unset _l1 _l2 _l3
+}
+
+# Trims leading and trailing slashes from an S3 key_prefix, matching storage/s3.rs.
+normalize_s3_prefix() {
+    printf '%s' "$1" | sed 's|^/*||; s|/*$||'
 }
 
 # FVOCI_SECRET_KEY as compose resolves it from "$1" (and the shell's environment, unless
@@ -246,20 +418,235 @@ YAML
     unset json
 }
 
-# Warns when the project runs cloudflared and the range of its network edge is not
-# among FVOCI_TRUSTED_PROXIES: a new network (after `down`) may have another, and every
-# person behind the tunnel would then be counted as cloudflared's one address.
+# SHA-256 hex digest of FVOCI_SECRET_KEY from "$1" (and the shell env unless the caller
+# unset FVOCI_SECRET_KEY), JSON-decoded and normalized identically to
+# docker/fvoci/entrypoint.sh (strip \r and trailing \n). Prints nothing when unset or
+# empty; never prints the key itself.
+secret_key_sha256_from() {
+    json=$(
+        unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+        docker compose --project-name fvoci-key-check --env-file "$1" -f - config --format json 2>/dev/null <<'YAML'
+services:
+  k:
+    image: scratch
+    environment:
+      FVOCI_SECRET_KEY:
+YAML
+    ) || return 1
+    if command -v jq >/dev/null 2>&1; then
+        if ! printf '%s\n' "$json" | jq -e '
+            (.services.k.environment.FVOCI_SECRET_KEY // "") |
+            type == "string" and (gsub("\r"; "") | sub("\n+\\z"; "") | length > 0)
+        ' >/dev/null 2>&1; then
+            unset json
+            return 0
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+            printf '%s\n' "$json" | jq -j '.services.k.environment.FVOCI_SECRET_KEY | gsub("\r"; "") | sub("\n+\\z"; "")' |
+                sha256sum | cut -d' ' -f1
+        elif command -v shasum >/dev/null 2>&1; then
+            printf '%s\n' "$json" | jq -j '.services.k.environment.FVOCI_SECRET_KEY | gsub("\r"; "") | sub("\n+\\z"; "")' |
+                shasum -a 256 | cut -d' ' -f1
+        else
+            printf '%s\n' "$json" | jq -j '.services.k.environment.FVOCI_SECRET_KEY | gsub("\r"; "") | sub("\n+\\z"; "")' |
+                perl -MDigest::SHA=sha256_hex -e 'local $/; print sha256_hex(<STDIN>), "\n"'
+        fi
+        unset json
+        return 0
+    fi
+    # Fallback without jq: decode JSON, normalize, and hash via perl.
+    printf '%s\n' "$json" | perl -MJSON::PP=decode_json -MDigest::SHA=sha256_hex -e '
+        local $/;
+        my $data = decode_json(<STDIN>);
+        my $v = $data->{services}{k}{environment}{FVOCI_SECRET_KEY};
+        exit 0 if !defined($v) || $v eq "";
+        $v =~ s/\r//g;
+        $v =~ s/\n+\z//;
+        exit 0 if $v eq "";
+        print sha256_hex($v), "\n";
+    '
+    unset json
+}
+
+# Resolves the effective Docker network name for `edge` from compose config
+# (.networks.edge.name), falling back to `${project}_edge`.
+edge_network_name() {
+    net=""
+    if [ -n "${installation_json:-}" ] && command -v jq >/dev/null 2>&1; then
+        net=$(printf '%s\n' "$installation_json" | jq -r '.networks.edge.name // empty')
+    else
+        net=$(printf '%s\n' "$installation" | awk '
+            /^[^ ]/ { top = $1; section = "" }
+            /^  [^ ]/ { section = $1 }
+            top == "networks:" && section == "edge:" && /^    name: / {
+                v = substr($0, 11)
+                sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+                if (length(v) >= 2 && ((substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") ||
+                    (substr(v, 1, 1) == "\047" && substr(v, length(v), 1) == "\047"))) {
+                    v = substr(v, 2, length(v) - 2)
+                }
+                print v
+                exit
+            }')
+    fi
+    printf '%s\n' "${net:-${project}_edge}"
+}
+
+# Returns 0 when CIDR "$1" (IPv4 or IPv6) is covered by any entry in the comma-separated
+# CIDR/IP list "$2" (prefix containment for IPv4 and IPv6), 1 otherwise.
+cidr_covered_by() {
+    awk -v target="$1" -v list="$2" '
+        function parse_ipv4(ip,    parts, n, i, v, acc) {
+            n = split(ip, parts, ".")
+            if (n != 4) return -1
+            acc = 0
+            for (i = 1; i <= 4; i++) {
+                if (parts[i] !~ /^[0-9]+$/) return -1
+                v = parts[i] + 0
+                if (v < 0 || v > 255) return -1
+                acc = acc * 256 + v
+            }
+            return acc
+        }
+        function hex_to_int(s,    i, ch, pos, val) {
+            s = tolower(s)
+            if (s == "" || length(s) > 4 || s ~ /[^0-9a-f]/) return -1
+            val = 0
+            for (i = 1; i <= length(s); i++) {
+                ch = substr(s, i, 1)
+                pos = index("0123456789abcdef", ch)
+                val = val * 16 + (pos - 1)
+            }
+            return val
+        }
+        function parse_ipv6(ip, out,    idx, left, right, lp, rp, ln, rn, i, v, v4, hi, lo, fill, pos) {
+            delete out
+            # Reject multiple "::"
+            idx = index(ip, "::")
+            if (idx > 0) {
+                left = substr(ip, 1, idx - 1)
+                right = substr(ip, idx + 2)
+                if (index(right, "::") > 0) return 0
+                ln = (left == "" ? 0 : split(left, lp, ":"))
+                rn = (right == "" ? 0 : split(right, rp, ":"))
+            } else {
+                ln = split(ip, lp, ":")
+                rn = 0
+            }
+            # Optional embedded IPv4 in final group
+            if (rn > 0 && index(rp[rn], ".") > 0) {
+                v4 = parse_ipv4(rp[rn])
+                if (v4 < 0) return 0
+                hi = int(v4 / 65536); lo = v4 % 65536
+                rp[rn] = sprintf("%x", hi); rp[rn + 1] = sprintf("%x", lo); rn++
+            } else if (idx == 0 && ln > 0 && index(lp[ln], ".") > 0) {
+                v4 = parse_ipv4(lp[ln])
+                if (v4 < 0) return 0
+                hi = int(v4 / 65536); lo = v4 % 65536
+                lp[ln] = sprintf("%x", hi); lp[ln + 1] = sprintf("%x", lo); ln++
+            }
+            if (idx > 0) {
+                if (ln + rn >= 8) return 0
+                fill = 8 - ln - rn
+            } else {
+                if (ln != 8) return 0
+                fill = 0
+            }
+            pos = 0
+            for (i = 1; i <= ln; i++) {
+                v = hex_to_int(lp[i]); if (v < 0) return 0
+                out[++pos] = v
+            }
+            for (i = 1; i <= fill; i++) out[++pos] = 0
+            for (i = 1; i <= rn; i++) {
+                v = hex_to_int(rp[i]); if (v < 0) return 0
+                out[++pos] = v
+            }
+            return (pos == 8)
+        }
+        function parse_cidr(spec, res,    slash, addr, pstr, p, v4) {
+            delete res
+            sub(/^[ \t]+/, "", spec); sub(/[ \t]+$/, "", spec)
+            if (spec == "") return 0
+            slash = index(spec, "/")
+            if (slash > 0) {
+                addr = substr(spec, 1, slash - 1)
+                pstr = substr(spec, slash + 1)
+                if (pstr !~ /^[0-9]+$/) return 0
+                p = pstr + 0
+            } else {
+                addr = spec
+                p = -1
+            }
+            if (index(addr, ":") > 0) {
+                if (p < 0) p = 128
+                if (p < 0 || p > 128) return 0
+                if (!parse_ipv6(addr, res)) return 0
+                if (res[1] == 0 && res[2] == 0 && res[3] == 0 && res[4] == 0 && res[5] == 0 && res[6] == 65535) {
+                    if (p < 96) return 0
+                    res["family"] = 4
+                    res["prefix"] = p - 96
+                    res["v4"] = res[7] * 65536 + res[8]
+                    return 1
+                }
+                res["family"] = 6
+                res["prefix"] = p
+                return 1
+            }
+            v4 = parse_ipv4(addr)
+            if (v4 < 0) return 0
+            if (p < 0) p = 32
+            if (p < 0 || p > 32) return 0
+            res["family"] = 4
+            res["prefix"] = p
+            res["v4"] = v4
+            return 1
+        }
+        function covers(sup, sub_c,    p, shift, full, rem, i) {
+            if (sup["family"] != sub_c["family"]) return 0
+            p = sup["prefix"]
+            if (p > sub_c["prefix"]) return 0
+            if (p == 0) return 1
+            if (sup["family"] == 4) {
+                shift = 2 ^ (32 - p)
+                return int(sup["v4"] / shift) == int(sub_c["v4"] / shift)
+            }
+            full = int(p / 16)
+            rem = p % 16
+            for (i = 1; i <= full; i++) {
+                if (sup[i] != sub_c[i]) return 0
+            }
+            if (rem > 0) {
+                shift = 2 ^ (16 - rem)
+                if (int(sup[full + 1] / shift) != int(sub_c[full + 1] / shift)) return 0
+            }
+            return 1
+        }
+        BEGIN {
+            if (!parse_cidr(target, tgt)) exit 1
+            n = split(list, entries, ",")
+            for (k = 1; k <= n; k++) {
+                if (parse_cidr(entries[k], cand) && covers(cand, tgt)) exit 0
+            }
+            exit 1
+        }'
+}
+
+# Warns when the project runs an ingress proxy (cloudflared or Traefik) on `edge` and
+# the subnet of `edge` is not covered by FVOCI_TRUSTED_PROXIES: a new network
+# (after `down`) may get another range, and every client behind the proxy would then be
+# counted as the proxy container's address.
 check_trusted_edge() {
     services=$(compose config --services) || return 0
-    printf '%s\n' "$services" | grep -qx cloudflared || return 0
-    ranges=$(docker network inspect "${project}_edge" \
+    printf '%s\n' "$services" | grep -Eqx 'cloudflared|proxy|traefik' || return 0
+    edge_net=$(edge_network_name)
+    ranges=$(docker network inspect "$edge_net" \
         --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null) || return 0
-    trusted=$(fvoci_setting FVOCI_TRUSTED_PROXIES | tr -d ' ')
+    trusted=$(fvoci_setting FVOCI_TRUSTED_PROXIES)
     for range in $ranges; do
-        case ",$trusted," in
-        *",$range,"*) ;;
-        *) say "warning: the network edge is $range, which FVOCI_TRUSTED_PROXIES lacks: set it to $range in the .env and docker compose up -d" ;;
-        esac
+        if ! cidr_covered_by "$range" "$trusted"; then
+            say "warning: the network edge ($edge_net) is $range, which FVOCI_TRUSTED_PROXIES lacks: set it to $range in the .env and docker compose up -d"
+        fi
     done
 }
 
@@ -327,16 +714,17 @@ remote_type() {
 }
 
 # Sends "$2 $3" (a method and a path) inside fvoci's container, to its admin socket when
-# "$1" is admin and to its HTTP port (under FVOCI_BASE_PATH) when it is http. Prints the
-# status code on a line, then the body. fvoci's image has no curl; perl is in every
-# Debian.
+# "$1" is admin and to its HTTP port (under FVOCI_BASE_PATH) when it is http, with an
+# optional timeout in seconds "$4" (default 600). Prints the status code on a line, then
+# the body. fvoci's image has no curl; perl is in every Debian.
 fvoci_request() {
     # shellcheck disable=SC2016 # perl's variables, not the shell's.
     compose exec -T fvoci perl -MIO::Socket::UNIX -MIO::Socket::INET -e '
-        my ($to, $method, $path) = @ARGV;
+        my ($to, $method, $path, $timeout) = @ARGV;
+        $timeout = 600 unless defined($timeout) && $timeout =~ /\A[0-9]+\z/ && $timeout > 0;
         # A comparison of many files takes long; a server that hangs does not hold this.
-        $SIG{ALRM} = sub { die "fvoci did not answer ($to $path) within 600 s\n" };
-        alarm 600;
+        $SIG{ALRM} = sub { die "fvoci did not answer ($to $path) within $timeout s\n" };
+        alarm $timeout;
         my $socket = $to eq "admin"
             ? IO::Socket::UNIX->new(Peer => $ENV{FVOCI_ADMIN_SOCKET_PATH} || "/var/tmp/fvoci_local.socket")
             : IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $ENV{FVOCI_PORT} || 8000, Timeout => 10);

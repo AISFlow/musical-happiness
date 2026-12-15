@@ -82,6 +82,177 @@ image=$fvoci_image
 [ -n "$image" ] || fail "compose names no image for fvoci. Nothing was changed"
 old_container=$(compose ps --quiet fvoci)
 old_image=$(docker inspect --format '{{.Image}}' "$old_container")
+
+# Resolves effective storage backend, S3 bucket, and normalized S3 key_prefix on both the
+# live running fvoci container (live env + mounted config if any) and the new compose
+# config (new env + mounted config if any), refusing any change without a manual file
+# migration.
+resolve_live_storage() {
+    live_storage=local
+    live_bucket=""
+    live_prefix=""
+    live_has_opt_mount=no
+    live_has_etc_mount=no
+    if command -v jq >/dev/null 2>&1; then
+        live_inspect=$(docker inspect "$old_container") ||
+            fail "cannot inspect the running fvoci container. Nothing was changed"
+        live_targets=$(printf '%s\n' "$live_inspect" | jq -r '
+            (.[0].Mounts // [])[] | (.Destination // "" | sub("/+$"; "")) |
+            select(. == "/opt/fvoci/config.json" or . == "/opt/fvoci" or
+                   . == "/etc/fvoci/config.json" or . == "/etc/fvoci")
+        ')
+    else
+        live_targets=$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$old_container" |
+            awk '{ sub(/\/+$/, ""); if ($0 == "/opt/fvoci/config.json" || $0 == "/opt/fvoci" || $0 == "/etc/fvoci/config.json" || $0 == "/etc/fvoci") print }') ||
+            fail "cannot inspect the running fvoci container. Nothing was changed"
+    fi
+    for t in $live_targets; do
+        case $t in
+        /opt/fvoci | /opt/fvoci/config.json) live_has_opt_mount=yes ;;
+        /etc/fvoci | /etc/fvoci/config.json) live_has_etc_mount=yes ;;
+        esac
+    done
+    if [ "$live_has_opt_mount" = yes ] || [ "$live_has_etc_mount" = yes ]; then
+        command -v jq >/dev/null 2>&1 ||
+            fail "running fvoci mounts a config file, and jq is unavailable to verify effective storage settings. Nothing was changed"
+        if [ "$live_has_opt_mount" = yes ]; then
+            live_cfg_fields=$(docker exec "$old_container" cat /opt/fvoci/config.json 2>/dev/null |
+                read_config_storage_fields -) ||
+                fail "cannot read mounted /opt/fvoci/config.json inside running fvoci container to verify effective storage settings. Nothing was changed"
+            parse_config_storage_fields "$live_cfg_fields" ||
+                fail "running fvoci mounted /opt/fvoci/config.json has unexpected storage fields. Nothing was changed"
+            [ -z "$cfg_storage" ] || live_storage=$cfg_storage
+            live_bucket=$cfg_bucket
+            live_prefix=$cfg_prefix
+            unset live_cfg_fields
+        fi
+    fi
+    if command -v jq >/dev/null 2>&1; then
+        # shellcheck disable=SC2016 # jq variables, not the shell's.
+        live_env_fields=$(printf '%s\n' "$live_inspect" | jq -r '
+            (.[0].Config.Env // []) |
+            map(
+                (index("=")) as $eq |
+                if $eq == null then empty
+                else {key: .[0:$eq], value: .[$eq+1:]}
+                end
+            ) | from_entries |
+            def chk($k):
+                if has($k) then
+                    (.[$k] | if test("[\r\n]") then error("multiline") else "1:" + . end)
+                else "0:"
+                end;
+            "cfg:" + chk("FVOCI_CONFIG"),
+            "storage:" + chk("FVOCI_FILE_STORAGE"),
+            "bucket:" + chk("FVOCI_FILE_STORAGE_S3_BUCKET"),
+            "prefix:" + chk("FVOCI_FILE_STORAGE_S3_KEY_PREFIX")
+        ' 2>/dev/null) ||
+            fail "running fvoci container has unreadable or multiline storage environment variables. Nothing was changed"
+        unset live_inspect
+        [ "$(printf '%s\n' "$live_env_fields" | wc -l)" -eq 4 ] ||
+            fail "cannot parse running fvoci storage environment variables. Nothing was changed"
+        _e1=$(printf '%s\n' "$live_env_fields" | sed -n '1p')
+        _e2=$(printf '%s\n' "$live_env_fields" | sed -n '2p')
+        _e3=$(printf '%s\n' "$live_env_fields" | sed -n '3p')
+        _e4=$(printf '%s\n' "$live_env_fields" | sed -n '4p')
+        unset live_env_fields
+        case $_e1 in cfg:1:?*) fail "running fvoci sets FVOCI_CONFIG; cannot verify effective storage settings. Nothing was changed" ;; esac
+        case $_e2 in storage:1:*) live_storage=${_e2#storage:1:} ;; esac
+        case $_e3 in bucket:1:*) live_bucket=${_e3#bucket:1:} ;; esac
+        case $_e4 in prefix:1:*) live_prefix=${_e4#prefix:1:} ;; esac
+        unset _e1 _e2 _e3 _e4
+    else
+        live_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$old_container") ||
+            fail "cannot inspect the running fvoci container. Nothing was changed"
+        live_cfg_env=$(printf '%s\n' "$live_env" | awk -F= '$1 == "FVOCI_CONFIG" { print substr($0, index($0, "=") + 1); exit }')
+        [ -z "$live_cfg_env" ] ||
+            fail "running fvoci sets FVOCI_CONFIG; cannot verify effective storage settings. Nothing was changed"
+        if printf '%s\n' "$live_env" | grep -q '^FVOCI_FILE_STORAGE='; then
+            live_storage=$(printf '%s\n' "$live_env" | awk -F= '$1 == "FVOCI_FILE_STORAGE" { print substr($0, index($0, "=") + 1); exit }')
+        fi
+        if printf '%s\n' "$live_env" | grep -q '^FVOCI_FILE_STORAGE_S3_BUCKET='; then
+            live_bucket=$(printf '%s\n' "$live_env" | awk -F= '$1 == "FVOCI_FILE_STORAGE_S3_BUCKET" { print substr($0, index($0, "=") + 1); exit }')
+        fi
+        if printf '%s\n' "$live_env" | grep -q '^FVOCI_FILE_STORAGE_S3_KEY_PREFIX='; then
+            live_prefix=$(printf '%s\n' "$live_env" | awk -F= '$1 == "FVOCI_FILE_STORAGE_S3_KEY_PREFIX" { print substr($0, index($0, "=") + 1); exit }')
+        fi
+        unset live_env live_cfg_env
+    fi
+    if [ "$live_storage" = s3 ]; then live_storage=s3; else live_storage=local; fi
+    live_prefix=$(normalize_s3_prefix "$live_prefix")
+}
+
+resolve_new_storage() {
+    new_cfg_env=$(fvoci_setting FVOCI_CONFIG)
+    [ -z "$new_cfg_env" ] ||
+        fail "new compose config sets FVOCI_CONFIG; cannot verify effective storage settings. Nothing was changed"
+    new_storage=local
+    new_bucket=""
+    new_prefix=""
+    new_mounts=$(fvoci_config_mounts)
+    if [ -n "$new_mounts" ]; then
+        tab=$(printf '\t')
+        while IFS="$tab" read -r mtype msource mtarget; do
+            [ -n "$mtarget" ] || continue
+            if [ "$mtype" != bind ] || [ -z "$msource" ]; then
+                fail "new compose config mounts $mtarget via $mtype; cannot verify effective storage settings. Nothing was changed"
+            fi
+            case $mtarget in
+            /opt/fvoci)
+                cfg_host=$msource/config.json
+                ;;
+            /etc/fvoci)
+                cfg_host=$msource/config.json
+                [ -e "$cfg_host" ] || continue
+                ;;
+            *) cfg_host=$msource ;;
+            esac
+            [ -f "$cfg_host" ] && [ -r "$cfg_host" ] ||
+                fail "new compose config mounts $mtarget from $cfg_host, which cannot be read to verify effective storage settings. Nothing was changed"
+            command -v jq >/dev/null 2>&1 ||
+                fail "new compose config mounts $mtarget, and jq is unavailable to verify effective storage settings. Nothing was changed"
+            new_cfg_fields=$(read_config_storage_fields "$cfg_host") ||
+                fail "new compose config mounts $mtarget, which cannot be parsed safely to verify effective storage settings. Nothing was changed"
+            parse_config_storage_fields "$new_cfg_fields" ||
+                fail "new compose config mounts $mtarget with unexpected storage fields. Nothing was changed"
+            unset new_cfg_fields
+            case $mtarget in
+            /opt/fvoci | /opt/fvoci/config.json)
+                [ -z "$cfg_storage" ] || new_storage=$cfg_storage
+                new_bucket=$cfg_bucket
+                new_prefix=$cfg_prefix
+                ;;
+            esac
+        done <<END
+$new_mounts
+END
+    fi
+    if fvoci_has_setting FVOCI_FILE_STORAGE; then
+        new_storage=$(fvoci_setting FVOCI_FILE_STORAGE)
+    fi
+    if fvoci_has_setting FVOCI_FILE_STORAGE_S3_BUCKET; then
+        new_bucket=$(fvoci_setting FVOCI_FILE_STORAGE_S3_BUCKET)
+    fi
+    if fvoci_has_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX; then
+        new_prefix=$(fvoci_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX)
+    fi
+    if [ "$new_storage" = s3 ]; then new_storage=s3; else new_storage=local; fi
+    new_prefix=$(normalize_s3_prefix "$new_prefix")
+}
+
+resolve_live_storage
+resolve_new_storage
+if [ "$live_storage" != "$new_storage" ]; then
+    fail "fvoci is running with effective file_storage=$live_storage, while the new compose config uses file_storage=$new_storage: switching storage modes requires a manual file migration (do not run update.sh across a local <-> s3 switch). Nothing was changed"
+fi
+if [ "$live_storage" = s3 ]; then
+    if [ "$live_bucket" != "$new_bucket" ]; then
+        fail "fvoci is running with effective S3 bucket \"$live_bucket\", while the new compose config uses \"$new_bucket\": changing the S3 bucket requires a manual file migration. Nothing was changed"
+    fi
+    if [ "$live_prefix" != "$new_prefix" ]; then
+        fail "fvoci is running with effective S3 key_prefix \"$live_prefix\", while the new compose config uses \"$new_prefix\": changing the S3 key_prefix requires a manual file migration. Nothing was changed"
+    fi
+fi
 schema_before=$(schema_version)
 rows_before=$(row_counts)
 

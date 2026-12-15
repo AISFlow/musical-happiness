@@ -17,8 +17,8 @@
 | `embed-index` | 백그라운드 색인 묶음 처리 (`127.0.0.1:18082`, `EMBED_INDEX_HOST` `:443`) | `cpuset "1-3"`, `cpu_shares` 512, `nice 10` | 1 | 2,048 | `-b 2048 -ub 512` |
 | `proxy` (`--profile proxy`, 선택) | Traefik v3 리버스 프록시: HTTPS `:443` 단일 포트 TLS-ALPN-01, 본문 256 KiB 상한, 속도 제한 | 공용 | — | — | — |
 
-- 두 `llama-server` 컨테이너는 같은 GGUF 파일을 읽기 전용 `mmap`으로 공유합니다. Q8_0 모델(약 0.6 GiB) 기준으로 세 컨테이너 합계 메모리는 3 GiB 미만입니다(`mem_limit` 1 GiB, 1 GiB, 256 MiB).
-- 두 `llama-server` 컨테이너는 Docker secret(`embed_api_key` → `/run/secrets/embed_api_key`)을 `--api-key-file`로 읽어 `POST /v1/embeddings`의 Bearer 토큰을 직접 검증합니다. `EMBED_API_KEY`가 비어 있으면 `llama-server`가 인증을 비활성화하므로 `compose.yaml`의 최상위 검사(`x-required-env`)가 빈 값이나 미설정 시 즉시 시작을 거절합니다.
+- 두 `llama-server` 컨테이너는 같은 GGUF 파일을 읽기 전용 `mmap`으로 공유합니다. Q8_0 모델(약 0.6 GiB) 기준으로 세 컨테이너 합계 메모리는 3 GiB 미만입니다(`mem_limit`·`memswap_limit` 각각 1 GiB, 1 GiB, 256 MiB).
+- 두 `llama-server` 컨테이너는 Docker secret(`embed_api_key` → `/run/secrets/embed_api_key`)을 `--api-key-file`로 읽어 `POST /v1/embeddings`의 Bearer 토큰을 직접 검증합니다. `EMBED_API_KEY`가 비어 있거나 주석만 있으면 `llama-server`가 인증을 비활성화할 수 있고, `llama-server`는 `std::getline`으로 빈 줄과 0열 `#` 주석만 건너뛰어 CRLF(`\r`), 공백만 있는 줄, 들여쓴 `#` 주석을 그대로 API 키로 취급할 수 있습니다. 따라서 두 컨테이너의 시작 엔트리포인트가 `llama-server`를 실행하기 전에 `/run/secrets/embed_api_key`에 NUL·CR(`\r`) 바이트가 전혀 없고, 빈 줄·0열 `#` 주석 외의 모든 줄이 공백·제어 문자 없는 출력 가능 ASCII 토큰인지(최소 1개 이상) 검증해 실패 시 토큰 값을 출력하지 않고 즉시 종료합니다(`compose.yaml`에는 비밀을 보간하지 않아 `docker compose config`에도 값이 노출되지 않습니다).
 - `--pooling cls --embd-normalize 2` 옵션은 `bge-m3` CLS 벡터를 L2 정규화해 반환합니다. `fvoci-server`는 받은 벡터가 1,024차원이고 모든 성분이 유한한 수인지 다시 검증합니다.
 - arm64 이미지는 시작 시 CPU 기능(A1 Neoverse N1의 NEON, dotprod, fp16)에 맞는 백엔드를 자동 선택합니다.
 - 이미지는 태그와 SHA-256 다이제스트로 고정합니다(`ghcr.io/ggml-org/llama.cpp:server-b13258@sha256:9547…84b0`, `traefik:v3.8.2@sha256:2726…f267`). 버전을 올릴 때는 태그와 다이제스트를 함께 바꾸십시오.
@@ -26,9 +26,10 @@
 ## 디스크 비보존 설계
 
 - `llama-server`는 `--log-disable`로 로그를 쓰지 않으며, Docker 로그 드라이버도 `none`으로 설정합니다.
-- Traefik은 접근 로그(`accessLog`)를 켜지 않고 자체 오류만 `ERROR` 수준으로 기록합니다. 오류 로그에는 요청 본문과 헤더를 남기지 않습니다.
+- Traefik은 접근 로그(`accessLog`)를 켜지 않고 자체 오류만 `ERROR` 수준으로 기록합니다. 오류 로그에는 요청 본문과 헤더를 남기지 않습니다. `fvoci-embed-body` 미들웨어는 `maxRequestBodyBytes: 262144`, `memRequestBodyBytes: 262144`, `disableResponseBuffer: true`를 설정해 응답 버퍼링을 끄고 256 KiB 미만 요청을 메모리에서 처리합니다. 다만 Traefik `buffering` 미들웨어(`vulcand/oxy` `multibuf`)는 요청 본문이 정확히 `262144`바이트에 도달하거나 스트리밍 본문이 상한을 넘을 때 중단하기 전에 `os.TempDir()`에 임시 파일을 생성(`os.CreateTemp`)합니다. Compose `--profile proxy`의 `proxy` 컨테이너는 `/tmp`를 메모리 `tmpfs`(`size=8m`)로 마운트하고 `memswap_limit: 256m`을 걸어 이를 RAM 안에 가둡니다. 기존 네이티브·공용 호스트 Traefik(`traefik/host-dynamic/fvoci-embed.yaml`)을 쓸 때는 **반드시 스왑을 끈 호스트(`swapoff -a`)에서 호스트 Traefik이 RAM 기반 임시 저장소(`TMPDIR=/dev/shm` 또는 `tmpfs` 마운트 `/tmp`)를 쓰도록 설정**해야 하며, 호스트 Traefik의 `/tmp`가 디스크 기반이면 `--profile proxy` 사용을 권장합니다.
 - `llama-server` 컨테이너는 `cap_drop: [ALL]`, `no-new-privileges:true`, 메모리 `/tmp`(`tmpfs`), 읽기 전용 모델 마운트로 실행합니다(Docker Compose가 환경 변수 기반 secret을 `/run/secrets`에 복사하므로 `llama-server` 컨테이너에는 `read_only: true`를 걸지 않습니다).
 - Traefik(`proxy`) 컨테이너는 루트 파일시스템을 읽기 전용(`read_only: true`)으로 잠그고 `/tmp`는 메모리(`tmpfs`)를 씁니다. Traefik 볼륨(`traefik-acme`)에는 Let's Encrypt ACME 인증서(`/acme/acme.json`)만 보관합니다.
+- 세 컨테이너(`embed-query`, `embed-index`, `proxy`) 모두 `memswap_limit`을 `mem_limit`과 같게 고정해 컨테이너 스왑을 막습니다. 다만 호스트 스왑이 켜져 있으면 커널이 `tmpfs`나 프로세스 메모리(특히 컨테이너 cgroup 바깥에서 도는 공용 호스트 Traefik)를 디스크 스왑으로 내보낼 수 있으므로, 디스크 비보존 불변식을 지키려면 **반드시 스왑을 끈 호스트(`swapoff -a`, `/etc/fstab`의 swap 항목 제거)** 에서 실행하십시오.
 
 ## 설치 절차
 
@@ -53,7 +54,7 @@
    ```
 
 5. 호스트 구성에 따라 두 가지 방식 중 하나로 실행하십시오:
-   - **기존 호스트 공용 Traefik 사용(기본값, 포트 443 충돌 방지)**: `embed-query`(`127.0.0.1:18081`)와 `embed-index`(`127.0.0.1:18082`)만 띄운 뒤 `traefik/host-dynamic/fvoci-embed.yaml`을 호스트 Traefik의 동적 설정 디렉터리에 복사하십시오.
+   - **기존 호스트 공용 Traefik 사용(기본값, 포트 443 충돌 방지)**: `embed-query`(`127.0.0.1:18081`)와 `embed-index`(`127.0.0.1:18082`)만 띄운 뒤 `traefik/host-dynamic/fvoci-embed.yaml`을 호스트 Traefik의 동적 설정 디렉터리에 복사하십시오. 디스크 비보존 불변식을 위해 호스트 스왑을 끄고(`swapoff -a`) 호스트 Traefik이 RAM 기반 임시 저장소(`TMPDIR=/dev/shm` 또는 `tmpfs` 마운트 `/tmp`)를 쓰도록 반드시 설정하십시오(호스트 `/tmp`가 디스크 기반이면 아래 `--profile proxy`를 권장합니다).
 
      ```sh
      docker compose up -d --wait
