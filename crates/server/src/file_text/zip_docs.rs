@@ -7,6 +7,7 @@ use zip::ZipArchive;
 
 use super::normalize::TextCollector;
 use super::xml::{TagKind, TextMode, XmlHandler, local_name, parse_xml};
+use super::zip_guard::open_zip_reader;
 
 /// Maximum ZIP directory entries accepted before refusing an archive during text extraction.
 pub(crate) const MAX_ZIP_ENTRIES: usize = 4_096;
@@ -36,12 +37,9 @@ pub(crate) fn extract_zip_reader<R: Read + Seek>(
     budget: &mut u64,
     out: &mut TextCollector,
 ) -> bool {
-    let Ok(mut archive) = ZipArchive::new(reader) else {
+    let Ok(mut archive) = open_zip_reader(reader, MAX_ZIP_ENTRIES) else {
         return false;
     };
-    if archive.len() > MAX_ZIP_ENTRIES {
-        return false;
-    }
     let names = entry_names(&archive);
     let Some(kind) = zip_kind(&mut archive, &names) else {
         return false;

@@ -6,7 +6,9 @@
 //! `.zotero*`) and refusing zip-slip, symlinks, oversized streams, high compression ratios,
 //! and excessive entry counts.
 
-use std::io::{Cursor, Read as _};
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
 use fvoci_model::paper::is_os_junk_filename;
@@ -16,6 +18,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use zip::ZipArchive;
 
 use crate::app::import::zip_name::{Head, Unmarked, entry_name};
+use crate::file_text::zip_guard::{ZipGuardError, check_zip_entries_slice};
 
 /// Maximum byte size of a Zotero `<KEY>.prop` XML sidecar (64 KiB).
 pub(crate) const MAX_ZOTERO_PROP_BYTES: usize = 64 * 1024;
@@ -191,6 +194,28 @@ fn is_zotero_or_os_junk(path: &str) -> bool {
     is_os_junk_filename(path) || base.starts_with(".zotero")
 }
 
+/// Counting reader wrapper tracking actual raw bytes consumed by the decompressor so
+/// trailing-padded or header-spoofed ZIP entries cannot bypass [`MAX_ZOTERO_ZIP_RATIO`].
+struct MeteredRead<R> {
+    inner: R,
+    bytes_read: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for MeteredRead<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.bytes_read
+            .fetch_add(u64::try_from(n).unwrap_or(u64::MAX), Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+impl<R: Seek> Seek for MeteredRead<R> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
 /// Extracts the primary PDF attachment from a Zotero `<KEY>.zip` byte buffer under strict
 /// entry-count, symlink, zip-slip, `Read::take`, and compression-ratio bounds.
 ///
@@ -200,9 +225,21 @@ fn is_zotero_or_os_junk(path: &str) -> bool {
 pub(crate) fn extract_pdf_from_zotero_zip(
     zip_bytes: &[u8],
 ) -> Result<ExtractedZoteroPdf, ZoteroZipError> {
-    let cursor = Cursor::new(zip_bytes);
+    check_zip_entries_slice(zip_bytes, MAX_ZOTERO_ZIP_ENTRIES).map_err(|err| match err {
+        ZipGuardError::TooManyEntries { count, .. } => ZoteroZipError::TooManyEntries {
+            count: usize::try_from(count).unwrap_or(usize::MAX),
+        },
+        ZipGuardError::EntryCountMismatch
+        | ZipGuardError::InvalidArchive
+        | ZipGuardError::Io(_) => ZoteroZipError::InvalidArchive(err.to_string()),
+    })?;
+    let raw_bytes_read = Arc::new(AtomicU64::new(0));
+    let metered = MeteredRead {
+        inner: Cursor::new(zip_bytes),
+        bytes_read: Arc::clone(&raw_bytes_read),
+    };
     let mut archive =
-        ZipArchive::new(cursor).map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))?;
+        ZipArchive::new(metered).map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))?;
     if archive.len() > MAX_ZOTERO_ZIP_ENTRIES {
         return Err(ZoteroZipError::TooManyEntries {
             count: archive.len(),
@@ -218,6 +255,7 @@ pub(crate) fn extract_pdf_from_zotero_zip(
         .collect::<Result<_, _>>()?;
     let unmarked = Unmarked::of(raw_names.iter().map(Vec::as_slice));
 
+    let zip_len = u64::try_from(zip_bytes.len()).unwrap_or(u64::MAX);
     let mut total_unpacked = 0_u64;
     let mut found_pdf: Option<ExtractedZoteroPdf> = None;
 
@@ -237,9 +275,16 @@ pub(crate) fn extract_pdf_from_zotero_zip(
         if entry.is_dir() || is_zotero_or_os_junk(&path) {
             continue;
         }
-        let compressed = entry.compressed_size().max(1);
+        let header_compressed = entry.compressed_size().min(zip_len);
+        let raw_before = raw_bytes_read.load(Ordering::Relaxed);
         let remaining = MAX_ZOTERO_ZIP_UNPACKED_BYTES.saturating_sub(total_unpacked);
-        let bytes = read_bounded_entry(&mut entry, remaining, compressed)?;
+        let bytes = read_bounded_entry(
+            &mut entry,
+            remaining,
+            header_compressed,
+            &raw_bytes_read,
+            raw_before,
+        )?;
         total_unpacked = total_unpacked.saturating_add(u64::try_from(bytes.len()).unwrap_or(0));
 
         let mut head = Head::default();
@@ -261,9 +306,11 @@ pub(crate) fn extract_pdf_from_zotero_zip(
 }
 
 fn read_bounded_entry(
-    reader: &mut impl std::io::Read,
+    reader: &mut impl Read,
     max_bytes: u64,
-    compressed_size: u64,
+    header_compressed: u64,
+    raw_bytes_read: &AtomicU64,
+    raw_before: u64,
 ) -> Result<Vec<u8>, ZoteroZipError> {
     let mut out = Vec::new();
     let mut chunk = [0_u8; 16 * 1024];
@@ -279,9 +326,18 @@ fn read_bounded_entry(
         if next_len > max_bytes {
             return Err(ZoteroZipError::ZipBomb);
         }
-        if next_len >= RATIO_CHECK_FLOOR_BYTES && next_len / compressed_size > MAX_ZOTERO_ZIP_RATIO
-        {
-            return Err(ZoteroZipError::ZipBomb);
+        if next_len >= RATIO_CHECK_FLOOR_BYTES {
+            let actual_raw = raw_bytes_read
+                .load(Ordering::Relaxed)
+                .saturating_sub(raw_before);
+            let effective_compressed = if actual_raw > 0 {
+                header_compressed.min(actual_raw).max(1)
+            } else {
+                header_compressed.max(1)
+            };
+            if next_len > effective_compressed.saturating_mul(MAX_ZOTERO_ZIP_RATIO) {
+                return Err(ZoteroZipError::ZipBomb);
+            }
         }
         out.extend_from_slice(&chunk[..n]);
     }
@@ -331,5 +387,85 @@ mod tests {
         assert!(is_zotero_or_os_junk("Thumbs.db"));
         assert!(is_zotero_or_os_junk("desktop.ini"));
         assert!(is_zotero_or_os_junk(".zotero-ft-info"));
+    }
+
+    /// Builds a valid single-entry DEFLATE ZIP whose compressed entry payload has
+    /// `trailing_padding` junk bytes appended after the DEFLATE end-of-block marker,
+    /// inflating `entry.compressed_size()` in both headers while `flate2` consumes only
+    /// the short leading DEFLATE stream.
+    fn build_trailing_padded_deflate_zip(
+        name: &str,
+        uncompressed: &[u8],
+        trailing_padding: usize,
+    ) -> Vec<u8> {
+        use std::io::Write as _;
+
+        let mut base = Vec::new();
+        {
+            let mut zw = zip::ZipWriter::new(Cursor::new(&mut base));
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file(name, opts).expect("start file");
+            zw.write_all(uncompressed).expect("write payload");
+            zw.finish().expect("finish zip");
+        }
+        // Locate central directory header (`PK\x01\x02`) and EOCD (`PK\x05\x06`).
+        let cd_pos = base
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .expect("CD header");
+        let eocd_pos = base
+            .windows(4)
+            .rposition(|w| w == b"PK\x05\x06")
+            .expect("EOCD");
+        let old_comp = u32::from_le_bytes([base[18], base[19], base[20], base[21]]);
+        let pad_u32 = u32::try_from(trailing_padding).expect("pad fits u32");
+        let new_comp = old_comp.checked_add(pad_u32).expect("comp fits u32");
+
+        let mut out = Vec::with_capacity(base.len() + trailing_padding);
+        out.extend_from_slice(&base[..cd_pos]);
+        out.extend(std::iter::repeat_n(0xAA_u8, trailing_padding));
+        let new_cd_pos = u32::try_from(out.len()).expect("cd offset fits u32");
+        out.extend_from_slice(&base[cd_pos..]);
+
+        // Patch compressed_size in Local File Header (offset 18) and CD Header (offset +20).
+        out[18..22].copy_from_slice(&new_comp.to_le_bytes());
+        let cd_start = usize::try_from(new_cd_pos).expect("usize");
+        out[cd_start + 20..cd_start + 24].copy_from_slice(&new_comp.to_le_bytes());
+        // Patch cd_offset in EOCD (offset +16).
+        let new_eocd_pos = eocd_pos + trailing_padding;
+        out[new_eocd_pos + 16..new_eocd_pos + 20].copy_from_slice(&new_cd_pos.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn zotero_trailing_padded_deflate_ratio_bomb_is_rejected_while_normal_pdf_passes() {
+        // 4 MiB payload starting with `%PDF-1.7\n` compresses to ~4 KiB; padding it by
+        // 64 KiB drops the header-declared ratio to ~60:1 (below 100:1), which only the
+        // `MeteredRead` actual-raw-bytes counter catches as a >100:1 zip bomb.
+        let mut bomb_pdf = b"%PDF-1.7\n".to_vec();
+        bomb_pdf.resize(4 * 1024 * 1024, 0);
+        let padded_zip = build_trailing_padded_deflate_zip("paper.pdf", &bomb_pdf, 64 * 1024);
+        assert_eq!(
+            extract_pdf_from_zotero_zip(&padded_zip).unwrap_err(),
+            ZoteroZipError::ZipBomb,
+            "trailing-padded DEFLATE bomb must be caught by MeteredRead"
+        );
+
+        // Normal valid PDF archive extracts cleanly.
+        let valid_pdf = b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n";
+        let valid_zip = build_trailing_padded_deflate_zip("article.pdf", valid_pdf, 0);
+        let extracted = extract_pdf_from_zotero_zip(&valid_zip).expect("valid Zotero PDF");
+        assert_eq!(extracted.filename, "article.pdf");
+        assert_eq!(extracted.bytes, valid_pdf);
+
+        // Crafted Zip64 EOCD inflated entry count is rejected before ZipArchive::new.
+        let zip64_bomb =
+            crate::file_text::zip_guard::tests::build_crafted_zip64_inflated_eocd(500_000);
+        assert_eq!(
+            extract_pdf_from_zotero_zip(&zip64_bomb).unwrap_err(),
+            ZoteroZipError::TooManyEntries { count: 500_000 },
+            "Zotero parser must reject inflated Zip64 EOCD before ZipArchive::new"
+        );
     }
 }

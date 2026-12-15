@@ -245,6 +245,17 @@ async fn create_non_empty_tus(
     body: Body,
     origin: &ExternalOrigin,
 ) -> Response {
+    let declared = optional_content_length(req_headers);
+    let is_inline = is_offset_octet_stream(req_headers) && declared != Some(0);
+    let checksum = if is_inline {
+        match parse_optional_checksum(req_headers) {
+            Ok(c) => c,
+            Err(err) => return err.into_response(),
+        }
+    } else {
+        None
+    };
+
     let upload = match ctx
         .org_app()
         .create_dav_tus_upload(
@@ -265,16 +276,10 @@ async fn create_non_empty_tus(
         Err(err) => return err.into_response(),
     };
 
-    let mut final_offset = 0_i64;
-    let mut final_expires = upload.expires_at;
-    let mut completed_etag: Option<String> = None;
+    let (mut final_offset, mut final_expires, mut completed_etag) =
+        (0_i64, upload.expires_at, None);
 
-    if is_offset_octet_stream(req_headers) && optional_content_length(req_headers) != Some(0) {
-        let checksum = match parse_optional_checksum(req_headers) {
-            Ok(c) => c,
-            Err(err) => return err.into_response(),
-        };
-        let declared = optional_content_length(req_headers);
+    if is_inline {
         let stream = body.into_data_stream();
         let at = TusPatchAt {
             upload_id: &upload.id,
@@ -291,7 +296,21 @@ async fn create_non_empty_tus(
                 final_expires = outcome.expires_at;
                 completed_etag = outcome.completed_dav_etag;
             }
-            Err(err) => return err.into_response(),
+            Err(err) => {
+                if let Err(term_err) = ctx
+                    .org_app()
+                    .terminate_tus_upload(&upload.id, &ctx.verified.user_id)
+                    .await
+                    && term_err.status() != 404
+                {
+                    tracing::warn!(
+                        %term_err,
+                        upload_id = upload.id,
+                        "failed to terminate WebDAV TUS upload after inline creation-with-upload error"
+                    );
+                }
+                return err.into_response();
+            }
         }
     }
 

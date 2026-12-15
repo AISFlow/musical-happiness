@@ -23,6 +23,7 @@ mod xlsx_structured;
 mod xml;
 mod xml_strict;
 mod zip_docs;
+pub(crate) mod zip_guard;
 pub(crate) mod zip_sniff;
 
 use std::fmt;

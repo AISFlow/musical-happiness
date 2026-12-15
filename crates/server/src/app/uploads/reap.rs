@@ -7,6 +7,7 @@ use super::CLOSED_UPLOAD_GRACE_MILLIS;
 use super::signed::STALE_COMMIT_MILLIS;
 use crate::app::App;
 use crate::app::loose_objects::Written;
+use crate::app::upload_limits::remove_files_with_prefix;
 use crate::error::AppError;
 use crate::metrics::UploadAbortReason;
 
@@ -61,6 +62,13 @@ impl App {
                     if deleted.completed_file_id.is_empty() {
                         self.cleanup_upload_artifacts(&deleted, UploadAbortReason::Expired)
                             .await;
+                    } else {
+                        let prefix = format!("{}.", deleted.id);
+                        remove_files_with_prefix(
+                            &self.config().tmp_dir().join("tus-verify"),
+                            &prefix,
+                        )
+                        .await;
                     }
                     summary.removed += 1;
                 }

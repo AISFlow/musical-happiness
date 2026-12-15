@@ -43,3 +43,41 @@ pub(super) fn parse_sheet_hyperlinks(
     }
     Ok(links)
 }
+
+/// Parses an Excel `=HYPERLINK("url", "label")` formula into `(url, optional_label)`.
+pub(super) fn parse_hyperlink_formula(formula: &str) -> Option<(String, Option<String>)> {
+    let trimmed = formula.trim().trim_start_matches('=').trim();
+    if !trimmed.to_ascii_uppercase().starts_with("HYPERLINK(") {
+        return None;
+    }
+    let args_str = trimmed.get(10..)?.trim_end().strip_suffix(')')?;
+    let mut quoted = Vec::new();
+    let mut chars = args_str.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            let mut val = String::new();
+            while let Some(c) = chars.next() {
+                if c == '"' {
+                    if chars.peek() == Some(&'"') {
+                        let _ = chars.next();
+                        val.push('"');
+                    } else {
+                        break;
+                    }
+                } else {
+                    val.push(c);
+                }
+            }
+            quoted.push(val);
+        }
+    }
+    let url = quoted.first()?.trim().to_owned();
+    if url.is_empty() {
+        return None;
+    }
+    let label = quoted
+        .get(1)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    Some((url, label))
+}

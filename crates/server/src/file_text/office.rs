@@ -11,7 +11,7 @@
 //! numeric references and never follows a document type, and the compound-file reader
 //! refuses a sector chain that comes back on itself.
 
-use std::io::{Cursor, Read, Seek};
+use std::io::{Read, Seek};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -21,13 +21,11 @@ use super::cfb::{CFB_SIGNATURE, Cfb};
 use super::hwp;
 use super::normalize::TextCollector;
 use super::zip_docs::{self, MAX_ZIP_ENTRIES, ZipKind};
+use super::zip_guard::{ZipGuardError, open_zip_slice};
 use super::{
     ExtractedText, MAX_EXTRACT_INPUT_BYTES, MAX_UNPACKED_BYTES, ZIP_EMPTY_ARCHIVE,
     ZIP_LOCAL_HEADER, is_encrypted_workbook,
 };
-
-/// The signature that begins each header of a ZIP's central directory (`PK\x01\x02`).
-const ZIP_CENTRAL_HEADER: [u8; 4] = [0x50, 0x4B, 0x01, 0x02];
 
 /// The most text of one office document the library keeps, in UTF-8 bytes of its NFC
 /// form (1 MiB): a few hundred pages of prose, cut into passages.
@@ -104,7 +102,7 @@ pub fn sniff_office_format(bytes: &[u8]) -> OfficeSniff {
     if !is_zip(bytes) && !is_compound {
         return OfficeSniff::Other;
     }
-    if bytes.len() > MAX_EXTRACT_INPUT_BYTES || is_crowded_zip(bytes) {
+    if bytes.len() > MAX_EXTRACT_INPUT_BYTES {
         return OfficeSniff::TooLarge;
     }
     if is_compound {
@@ -117,12 +115,11 @@ pub fn sniff_office_format(bytes: &[u8]) -> OfficeSniff {
             OfficeSniff::Other
         };
     }
-    let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
-        return OfficeSniff::Other;
+    let mut archive = match open_zip_slice(bytes, MAX_ZIP_ENTRIES) {
+        Ok(archive) => archive,
+        Err(ZipGuardError::TooManyEntries { .. }) => return OfficeSniff::TooLarge,
+        Err(_) => return OfficeSniff::Other,
     };
-    if archive.len() > MAX_ZIP_ENTRIES {
-        return OfficeSniff::TooLarge;
-    }
     let names = zip_docs::entry_names(&archive);
     match zip_docs::zip_kind(&mut archive, &names) {
         Some(ZipKind::Docx) => OfficeSniff::Office(OfficeFormat::Docx),
@@ -142,17 +139,19 @@ pub fn extract_office_text(
     format: OfficeFormat,
     stop: Arc<AtomicBool>,
 ) -> OfficeText {
-    if bytes.len() > MAX_EXTRACT_INPUT_BYTES || is_crowded_zip(bytes) {
+    if bytes.len() > MAX_EXTRACT_INPUT_BYTES {
         return OfficeText::TooLarge;
     }
     let mut budget = MAX_UNPACKED_BYTES;
     let mut out = TextCollector::with_limit(MAX_OFFICE_TEXT_BYTES).stopping_on(stop);
     match format {
         OfficeFormat::Docx | OfficeFormat::Hwpx => {
-            let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
-                return OfficeText::Unreadable;
+            let mut archive = match open_zip_slice(bytes, MAX_ZIP_ENTRIES) {
+                Ok(archive) => archive,
+                Err(ZipGuardError::TooManyEntries { .. }) => return OfficeText::TooLarge,
+                Err(_) => return OfficeText::Unreadable,
             };
-            if archive.len() > MAX_ZIP_ENTRIES || has_bomb_part(&mut archive) {
+            if has_bomb_part(&mut archive) {
                 return OfficeText::TooLarge;
             }
             let names = zip_docs::entry_names(&archive);
@@ -175,20 +174,6 @@ pub fn extract_office_text(
     let mut text = out.finish();
     text.truncated |= budget == 0 || stopped;
     OfficeText::Text(text)
-}
-
-/// Whether `bytes` begin as a ZIP and hold more central-directory headers than an archive
-/// is read with. The zip crate parses every header of the directory before it says how
-/// many there are, and each header it parses begins with [`ZIP_CENTRAL_HEADER`] at a
-/// place of its own: counting the signature bounds that parse, in one pass over bytes
-/// already bounded.
-fn is_crowded_zip(bytes: &[u8]) -> bool {
-    is_zip(bytes)
-        && bytes
-            .windows(ZIP_CENTRAL_HEADER.len())
-            .filter(|window| *window == ZIP_CENTRAL_HEADER)
-            .nth(MAX_ZIP_ENTRIES)
-            .is_some()
 }
 
 fn is_zip(bytes: &[u8]) -> bool {

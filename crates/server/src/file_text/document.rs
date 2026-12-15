@@ -10,11 +10,12 @@ use unicode_normalization::UnicodeNormalization as _;
 use zip::ZipArchive;
 
 use super::cfb::{CFB_SIGNATURE, Cfb};
-use super::docx_structured;
-use super::hwp_structured;
-use super::hwpx_structured;
 use super::zip_docs::{DOCX_MAIN, HWPX_MIME_TYPE, HWPX_PACKAGE, MAX_ZIP_ENTRIES, MIMETYPE_PEEK};
-use super::{MAX_EXTRACT_INPUT_BYTES, MAX_UNPACKED_BYTES, ZIP_EMPTY_ARCHIVE, ZIP_LOCAL_HEADER};
+use super::zip_guard::open_zip_slice;
+use super::{
+    MAX_EXTRACT_INPUT_BYTES, MAX_UNPACKED_BYTES, ZIP_EMPTY_ARCHIVE, ZIP_LOCAL_HEADER,
+    docx_structured, hwp_structured, hwpx_structured, zip_docs,
+};
 
 /// Maximum top-level structured blocks kept from a single document.
 pub(crate) const MAX_DOC_BLOCKS: usize = 20_000;
@@ -453,15 +454,14 @@ fn extract_zip_structured(
     bytes: &[u8],
     budget: &mut u64,
 ) -> Result<ExtractedDocument, ExtractDocumentError> {
-    let mut archive =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|_| ExtractDocumentError::Corrupt)?;
-    if archive.len() > MAX_ZIP_ENTRIES {
-        return Err(ExtractDocumentError::LimitsExceeded);
-    }
-    let names: Vec<String> = archive
-        .file_names()
-        .filter_map(|name| name.ok().map(std::borrow::Cow::into_owned))
-        .collect();
+    let mut archive = open_zip_slice(bytes, MAX_ZIP_ENTRIES).map_err(|err| {
+        if err.is_too_many_entries() {
+            ExtractDocumentError::LimitsExceeded
+        } else {
+            ExtractDocumentError::Corrupt
+        }
+    })?;
+    let names = zip_docs::entry_names(&archive);
 
     if names.iter().any(|name| name == DOCX_MAIN) {
         return docx_structured::extract_docx_document(&mut archive, &names, budget);

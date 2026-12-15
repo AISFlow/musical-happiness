@@ -15,25 +15,11 @@ use super::super::export::ARCHIVE_VERSION;
 use super::zip_name::{EntryName, EntryPath, Unmarked, entry_name as decoded_name};
 use super::{MAX_ENTRIES, MAX_JSONL_BYTES, MAX_VERSION_BYTES};
 use crate::error::{AppError, ErrorKind, Reason};
+pub(super) use crate::file_text::zip_guard::count_central_headers;
+use crate::file_text::zip_guard::{self, ZipGuardError};
+#[cfg(test)]
+pub(super) use crate::file_text::zip_guard::{CENTRAL_HEADER, SCAN_CHUNK_BYTES};
 use fvoci_model::ArchiveHeader;
-
-/// The signature each entry of a ZIP's central directory begins with (APPNOTE 4.3.12).
-pub(super) const CENTRAL_HEADER: &[u8; 4] = b"PK\x01\x02";
-
-/// End of Central Directory signature (APPNOTE 4.3.16, 22 bytes + up to 65,535-byte comment).
-const EOCD_SIGNATURE: &[u8; 4] = b"PK\x05\x06";
-
-/// Zip64 End of Central Directory Locator signature (APPNOTE 4.3.15, 20 bytes).
-const ZIP64_LOCATOR_SIGNATURE: &[u8; 4] = b"PK\x06\x07";
-
-/// Zip64 End of Central Directory Record signature (APPNOTE 4.3.14, >= 56 bytes).
-const ZIP64_EOCD_SIGNATURE: &[u8; 4] = b"PK\x06\x06";
-
-/// Maximum tail window scanned to locate the EOCD and optional 20-byte Zip64 locator.
-const MAX_EOCD_TAIL_BYTES: u64 = 22 + 65_535 + 20;
-
-/// How much of an archive is read at a time to count its central headers.
-pub(super) const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// The archive as it is read while it is imported, with how the names that bit 11 does
 /// not mark are read, decided once for all of them ([`Unmarked`]). Cloning it copies no
@@ -211,82 +197,22 @@ pub(super) fn check_declared_eocd_entries(
     counted_headers: u64,
     max_entries: u64,
 ) -> Result<(), AppError> {
-    if file_len < 22 {
-        return Err(AppError::bad_request("zip: invalid archive"));
-    }
-    let tail_len = usize::try_from(file_len.min(MAX_EOCD_TAIL_BYTES)).unwrap_or(0);
-    let tail_start = file_len - u64::try_from(tail_len).unwrap_or(0);
-    reader
-        .seek(SeekFrom::Start(tail_start))
-        .map_err(|error| AppError::internal(format_args!("cannot seek the archive: {error}")))?;
-    let mut tail = vec![0_u8; tail_len];
-    reader
-        .read_exact(&mut tail)
-        .map_err(|error| AppError::internal(format_args!("cannot read the archive: {error}")))?;
-
-    let eocd_pos = (0..=tail.len().saturating_sub(22))
-        .rev()
-        .find(|&pos| {
-            &tail[pos..pos + 4] == EOCD_SIGNATURE && {
-                let comment_len = usize::from(u16::from_le_bytes([tail[pos + 20], tail[pos + 21]]));
-                pos + 22 + comment_len == tail.len()
+    zip_guard::check_declared_eocd_entries(reader, file_len, counted_headers, max_entries).map_err(
+        |error| match error {
+            ZipGuardError::TooManyEntries { max_entries, .. } => AppError::too_large(
+                format_args!("the archive has more than {max_entries} entries"),
+                max_entries,
+            )
+            .with_reason(Reason::ArchiveTooLarge),
+            ZipGuardError::EntryCountMismatch => {
+                AppError::bad_request("zip: central directory entry count mismatch")
             }
-        })
-        .ok_or_else(|| AppError::bad_request("zip: invalid archive"))?;
-
-    let disk_16 = u16::from_le_bytes([tail[eocd_pos + 8], tail[eocd_pos + 9]]);
-    let total_16 = u16::from_le_bytes([tail[eocd_pos + 10], tail[eocd_pos + 11]]);
-
-    let declared =
-        if eocd_pos >= 20 && &tail[eocd_pos - 20..eocd_pos - 16] == ZIP64_LOCATOR_SIGNATURE {
-            let loc = &tail[eocd_pos - 20..eocd_pos];
-            let z64_offset = u64::from_le_bytes([
-                loc[8], loc[9], loc[10], loc[11], loc[12], loc[13], loc[14], loc[15],
-            ]);
-            if z64_offset.checked_add(56).is_none_or(|end| end > file_len) {
-                return Err(AppError::bad_request("zip: invalid archive"));
+            ZipGuardError::InvalidArchive => AppError::bad_request("zip: invalid archive"),
+            ZipGuardError::Io(io_err) => {
+                AppError::internal(format_args!("cannot read the archive: {io_err}"))
             }
-            reader.seek(SeekFrom::Start(z64_offset)).map_err(|error| {
-                AppError::internal(format_args!("cannot seek the archive: {error}"))
-            })?;
-            let mut z64 = [0_u8; 56];
-            reader.read_exact(&mut z64).map_err(|error| {
-                AppError::internal(format_args!("cannot read the archive: {error}"))
-            })?;
-            if &z64[0..4] != ZIP64_EOCD_SIGNATURE {
-                return Err(AppError::bad_request("zip: invalid archive"));
-            }
-            let disk_64 = u64::from_le_bytes([
-                z64[24], z64[25], z64[26], z64[27], z64[28], z64[29], z64[30], z64[31],
-            ]);
-            let total_64 = u64::from_le_bytes([
-                z64[32], z64[33], z64[34], z64[35], z64[36], z64[37], z64[38], z64[39],
-            ]);
-            let mut max_decl = disk_64.max(total_64);
-            if disk_16 != u16::MAX {
-                max_decl = max_decl.max(u64::from(disk_16));
-            }
-            if total_16 != u16::MAX {
-                max_decl = max_decl.max(u64::from(total_16));
-            }
-            max_decl
-        } else {
-            u64::from(disk_16).max(u64::from(total_16))
-        };
-
-    if declared > max_entries {
-        return Err(AppError::too_large(
-            format_args!("the archive has more than {max_entries} entries"),
-            max_entries,
-        )
-        .with_reason(Reason::ArchiveTooLarge));
-    }
-    if declared > counted_headers {
-        return Err(AppError::bad_request(
-            "zip: central directory entry count mismatch",
-        ));
-    }
-    Ok(())
+        },
+    )
 }
 
 /// The refusal of an archive of more than [`MAX_ENTRIES`] entries.
@@ -295,37 +221,6 @@ pub(crate) fn too_many_entries() -> AppError {
         format_args!("the archive has more than {MAX_ENTRIES} entries"),
         MAX_ENTRIES,
     )
-}
-
-/// Counts the central headers' signatures in what `reader` gives, up to the first count
-/// over `limit`, where it stops reading.
-pub(super) fn count_central_headers(reader: &mut impl Read, limit: u64) -> io::Result<u64> {
-    let mut chunk = vec![0; SCAN_CHUNK_BYTES];
-    // The last bytes of the chunk before: a signature may span two chunks.
-    let mut carried = 0;
-    let mut count: u64 = 0;
-    loop {
-        let read = match reader.read(chunk.get_mut(carried..).unwrap_or_default()) {
-            Ok(0) => return Ok(count),
-            Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        let filled = chunk.get(..carried + read).unwrap_or_default();
-        let found = filled
-            .windows(CENTRAL_HEADER.len())
-            .filter(|window| window == CENTRAL_HEADER)
-            .count();
-        count = count.saturating_add(u64::try_from(found).unwrap_or(u64::MAX));
-        if count > limit {
-            return Ok(count);
-        }
-        // Three bytes are kept: four would count a signature at the end twice.
-        let keep = filled.len().min(CENTRAL_HEADER.len() - 1);
-        let start = filled.len() - keep;
-        chunk.copy_within(start..start + keep, 0);
-        carried = keep;
-    }
 }
 
 /// The most an entry may unpack to: a `container.jsonl`, the archive's `version.json`
