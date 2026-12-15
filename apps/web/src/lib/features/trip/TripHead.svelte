@@ -215,6 +215,7 @@
 <style>
   .trip-head {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
     padding: 0.75rem 1rem 0;
     border-bottom: 1px solid var(--border);
