@@ -181,10 +181,14 @@
             <PropertyMenu {board} {template} {presentation} startOpen={template.id === added} />
           {:else}
             <span
-              class="flex min-h-8 items-center gap-2 px-1 py-1 text-muted-foreground roomy:min-h-touch"
+              class="flex min-h-8 items-center gap-2 px-1 text-muted-foreground @max-card-roomy/card:py-1 roomy:min-h-touch"
             >
               <Icon class="size-4 shrink-0" />
-              <span class="line-clamp-2 whitespace-normal">{template.name}</span>
+              <span
+                class="truncate @max-card-roomy/card:line-clamp-2 @max-card-roomy/card:whitespace-normal"
+              >
+                {template.name}
+              </span>
             </span>
           {/if}
         </dt>

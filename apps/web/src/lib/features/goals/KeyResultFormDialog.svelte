@@ -233,7 +233,7 @@
   @media (pointer: fine) and (min-width: 48rem) {
     input,
     select {
-      font-size: var(--text-sm);
+      font-size: 0.875rem;
     }
   }
   .pair {

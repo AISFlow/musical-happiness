@@ -4,11 +4,14 @@
  * height the on-screen keyboard covers is worked out from what the browser
  * reports.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { coveredHeight } from '$lib/layout/keyboard.ts';
+import { coveredHeight, visualViewportBounds, watchKeyboard } from '$lib/layout/keyboard.ts';
 import { cardFrame, overlayPresentation, sidebarShape } from '$lib/layout/presentation.ts';
 import { PageRoom, PaneRoom } from '$lib/layout/room.svelte.ts';
+
+import DialogFocusHarness from '../DialogFocusHarness.svelte';
 
 const root = document.documentElement;
 const BOUNDARIES: Record<string, string> = {
@@ -25,6 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   root.removeAttribute('style');
 });
 
@@ -123,5 +127,95 @@ describe('the height the on-screen keyboard covers', () => {
 
   it('is nothing while the page is zoomed in', () => {
     expect(coveredHeight(740, visual(370, 0, 2))).toBe(0);
+    expect(visualViewportBounds(812, visual(360, 84, 2))).toBeUndefined();
+  });
+
+  it('tracks --visual-top and --visual-height when visualViewport.offsetTop > 0 and keeps DialogContent inside [84, 444]', async () => {
+    const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const originalVisualViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const listeners = new Map<string, Set<EventListener>>();
+    const mockViewport = {
+      height: 360,
+      offsetTop: 84,
+      scale: 1,
+      addEventListener(type: string, listener: EventListener) {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(listener);
+        listeners.set(type, set);
+      },
+      removeEventListener(type: string, listener: EventListener) {
+        listeners.get(type)?.delete(listener);
+      },
+    };
+    const fire = (type: 'resize' | 'scroll'): void => {
+      for (const listener of listeners.get(type) ?? []) listener(new Event(type));
+    };
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 812 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: mockViewport });
+
+    const onChange = vi.fn();
+    let stop: (() => void) | undefined;
+    try {
+      stop = watchKeyboard(onChange);
+      expect(onChange).toHaveBeenCalledWith(368);
+      expect(root.style.getPropertyValue('--keyboard')).toBe('368px');
+      expect(root.style.getPropertyValue('--visual-top')).toBe('84px');
+      expect(root.style.getPropertyValue('--visual-height')).toBe('360px');
+
+      // Render a real non-full-viewport DialogContent and verify its visual-viewport classes and resolved bounds.
+      render(DialogFocusHarness);
+      screen.getByTestId('direct-trigger').click();
+      const dialog = await screen.findByTestId('name-dialog');
+      expect(dialog.className).toContain('top-[calc(var(--visual-top)+var(--visual-height)/2)]');
+      expect(dialog.className).toContain(
+        'max-h-[calc(var(--visual-height)-2rem-var(--safe-top)-var(--safe-bottom))]',
+      );
+
+      const visualTop = parseFloat(root.style.getPropertyValue('--visual-top'));
+      const visualHeight = parseFloat(root.style.getPropertyValue('--visual-height'));
+      const centerY = visualTop + visualHeight / 2;
+      const maxHeight = visualHeight - 32; // 2rem at 16px root, 0 safe-area insets
+      const topEdge = centerY - maxHeight / 2;
+      const bottomEdge = centerY + maxHeight / 2;
+      expect(topEdge).toBe(100);
+      expect(bottomEdge).toBe(428);
+      expect(topEdge).toBeGreaterThanOrEqual(84);
+      expect(bottomEdge).toBeLessThanOrEqual(444);
+
+      // Panning further with unchanged covered height (`812 - 344 - 100 = 368`) still updates `--visual-top` / `--visual-height`.
+      mockViewport.offsetTop = 100;
+      mockViewport.height = 344;
+      fire('scroll');
+      expect(root.style.getPropertyValue('--keyboard')).toBe('368px');
+      expect(root.style.getPropertyValue('--visual-top')).toBe('100px');
+      expect(root.style.getPropertyValue('--visual-height')).toBe('344px');
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      // Closing keyboard and returning offsetTop to 0 clears the inline visual overrides.
+      mockViewport.offsetTop = 0;
+      mockViewport.height = 812;
+      fire('resize');
+      expect(root.style.getPropertyValue('--keyboard')).toBe('0px');
+      expect(root.style.getPropertyValue('--visual-top')).toBe('');
+      expect(root.style.getPropertyValue('--visual-height')).toBe('');
+
+      // Cleanup removes all three properties.
+      mockViewport.offsetTop = 84;
+      mockViewport.height = 360;
+      fire('resize');
+      stop();
+      stop = undefined;
+      expect(root.style.getPropertyValue('--keyboard')).toBe('');
+      expect(root.style.getPropertyValue('--visual-top')).toBe('');
+      expect(root.style.getPropertyValue('--visual-height')).toBe('');
+    } finally {
+      stop?.();
+      if (originalInnerHeight) Object.defineProperty(window, 'innerHeight', originalInnerHeight);
+      if (originalVisualViewport) {
+        Object.defineProperty(window, 'visualViewport', originalVisualViewport);
+      } else {
+        Reflect.deleteProperty(window, 'visualViewport');
+      }
+    }
   });
 });

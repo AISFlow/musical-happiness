@@ -37,7 +37,7 @@
   }
 </script>
 
-<div class="order-last flex w-full items-center border-t py-1 @columns/pane:contents">
+<div class="flex w-full items-center border-t py-1 @columns/pane:contents">
   <div
     data-testid="active-timer-pill"
     class="flex max-w-full shrink-0 items-center overflow-hidden rounded-full border border-destructive/40 bg-destructive/10 text-xs text-foreground @columns/pane:max-w-72"

@@ -117,7 +117,7 @@
       aria-label={m.trip_geo_route_origin()}
       bind:value={originId}
       data-testid="trip-geo-route-from"
-      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
+      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-xs roomy:min-h-touch"
     >
       {#each places as place (place.id)}
         <option value={place.id}>{place.label}</option>
@@ -127,7 +127,7 @@
       aria-label={m.trip_geo_route_destination()}
       bind:value={destId}
       data-testid="trip-geo-route-to"
-      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
+      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-xs roomy:min-h-touch"
     >
       {#each places as place (place.id)}
         <option value={place.id}>{place.label}</option>
@@ -140,7 +140,7 @@
       aria-label={m.trip_geo_route_mode()}
       bind:value={transitMode}
       data-testid="trip-geo-route-mode"
-      class="min-h-9 w-full min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
+      class="min-h-9 w-full min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-xs roomy:min-h-touch"
     >
       {#each MODES as mode (mode)}
         <option value={mode}>{modeName(mode)}</option>

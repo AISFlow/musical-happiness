@@ -110,7 +110,7 @@
         rows="7"
         placeholder={m.library_import_placeholder()}
         data-testid="library-import-textarea"
-        class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 font-mono text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm"
+        class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 font-mono text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-xs"
       ></textarea>
 
       {#if summary}

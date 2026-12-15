@@ -186,7 +186,7 @@
 
   @media (pointer: fine) and (min-width: 48rem) {
     select {
-      font-size: var(--text-sm);
+      font-size: var(--text-xs);
     }
   }
 

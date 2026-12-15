@@ -81,12 +81,21 @@
     current.on('focus', focus);
     current.on('blur', blur);
     const page = current.view.dom.ownerDocument;
-    const pressed = on(current.view.dom, 'mousedown', (event) => {
-      choosing = event.button === 0;
-    });
+    // Capture so `choosing` is set before ProseMirror's own mousedown/focus handlers run:
+    // otherwise `MobileEditorToolbar` mounts mid-click over a block near the bottom of a
+    // short mobile viewport and steals `mouseup`, dropping the `click`.
+    const pressed = on(
+      current.view.dom,
+      'mousedown',
+      (event) => {
+        choosing = event.button === 0;
+      },
+      { capture: true },
+    );
     const released = on(page, 'mouseup', () => (choosing = false));
-    // Chosen text dragged elsewhere ends with no `mouseup`.
+    // Chosen text dragged elsewhere or cancelled mid-gesture ends with no `mouseup`.
     const dropped = on(page, 'dragend', () => (choosing = false));
+    const cancelled = on(page, 'pointercancel', () => (choosing = false));
     // Comment-only users select prose in a read-only editor without firing ProseMirror focus.
     const selChanged = on(page, 'selectionchange', () => {
       const sel = page.getSelection();
@@ -105,6 +114,7 @@
       pressed();
       released();
       dropped();
+      cancelled();
       selChanged();
     };
   }
@@ -140,7 +150,7 @@
   {onComment}
   onZoom={zoom}
 />
-{#if phone && editable && (focused || inBar)}
+{#if phone && editable && ((focused && !choosing) || inBar)}
   <MobileEditorToolbar {editor} {changes} {uploads} bind:within={inBar} {onComment} />
 {/if}
 <ImageLightbox image={zoomed} onclose={() => (zoomed = undefined)} />

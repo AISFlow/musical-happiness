@@ -30,7 +30,7 @@
   import { viewersOf } from './page-viewers.ts';
   import PageViewers from './PageViewers.svelte';
   import { buildTreeActions, WIKI_TREE_LABELS, type TreeLabels } from './tree-actions.ts';
-  import { TreeDrag } from './tree-drag.svelte.ts';
+  import { NARROW_INDENT_MAX, TreeDrag } from './tree-drag.svelte.ts';
   import type { TreeOpen } from './tree-open.svelte.ts';
 
   interface Props {
@@ -104,7 +104,6 @@
   const alt = isApplePlatform() ? '⌥' : 'Alt+';
   const keys = $derived(!fingerPointer.current);
   const narrow = $derived(pane.measured && !pane.columns);
-  const NARROW_INDENT_MAX = 6;
   const indentRem = (depth: number): string =>
     `${0.25 + (narrow ? Math.min(depth, NARROW_INDENT_MAX) : depth) * 0.75}rem`;
   let said = $state('');
@@ -124,6 +123,7 @@
     pages: () => wiki.pages,
     enabled: () => mayMove,
     rules: () => rules,
+    maxVisualDepth: () => (narrow ? NARROW_INDENT_MAX : undefined),
     unfold: (pageId) => {
       open.set([pageId]);
     },

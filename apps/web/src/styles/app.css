@@ -219,6 +219,8 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --keyboard: 0px;
+  --visual-top: 0px;
+  --visual-height: calc(100dvh - var(--keyboard));
 
   /* What dims the page behind a sheet, a drawer or a dialog, and how much it blurs it. */
   --scrim: oklch(0 0 0 / 12%);

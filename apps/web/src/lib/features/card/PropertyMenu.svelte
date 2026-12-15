@@ -173,10 +173,14 @@
       {...props}
       type="button"
       data-testid="property-name"
-      class="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left text-muted-foreground hover:bg-muted aria-expanded:bg-muted roomy:min-h-touch"
+      class="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-muted-foreground hover:bg-muted aria-expanded:bg-muted @max-card-roomy/card:py-1 roomy:min-h-touch"
     >
       <Icon class="size-4 shrink-0" />
-      <span class="line-clamp-2 whitespace-normal">{template.name}</span>
+      <span
+        class="truncate @max-card-roomy/card:line-clamp-2 @max-card-roomy/card:whitespace-normal"
+      >
+        {template.name}
+      </span>
     </button>
   {/snippet}
 

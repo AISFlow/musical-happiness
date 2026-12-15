@@ -166,6 +166,21 @@ for (const vp of VIEWPORTS) {
       ).toBe(false);
       await assertNoHorizontalOverflow(page, cardHeader, 'card-header');
 
+      // CardHeader DOM/Tab order: primary row (`card-menu`) precedes wrapped tools (`target-timer-start`) with no CSS `order` inversion.
+      const cardOrderCheck = await page.evaluate(() => {
+        const menu = document.querySelector('[data-testid="card-menu"]');
+        const timer = document.querySelector('[data-testid="target-timer-start"]');
+        const tools = document.querySelector('[data-testid="card-header-tools"]');
+        if (!menu || !timer || !tools) return null;
+        return {
+          timerFollowsMenu: Boolean(
+            menu.compareDocumentPosition(timer) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+          toolsOrder: getComputedStyle(tools).order,
+        };
+      });
+      expect(cardOrderCheck).toEqual({ timerFollowsMenu: true, toolsOrder: '0' });
+
       // 2. CardProperties: Korean label `걸리는 시간(분)` must not be single-line truncated.
       const durationButton = page
         .getByTestId('card-properties')
@@ -186,6 +201,34 @@ for (const vp of VIEWPORTS) {
         labelMetrics.scrollHeight,
         `걸리는 시간(분) scrollHeight (${String(labelMetrics.scrollHeight)}) <= clientHeight + 2 (${String(labelMetrics.clientHeight + 2)})`,
       ).toBeLessThanOrEqual(labelMetrics.clientHeight + 2);
+
+      // 2b. CreateFsrsCardDialog: tags input >= 16px on mobile AND positive visualViewport.offsetTop keeps dialog within [84, 444].
+      await page.getByTestId('card-flashcard-add').click();
+      const fsrsDialog = page.getByTestId('fsrs-create-dialog');
+      await expect(fsrsDialog).toBeVisible();
+      const tagsFontSize = await page
+        .getByTestId('fsrs-tags-input')
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(tagsFontSize, 'fsrs-tags-input font-size >= 16px').toBeGreaterThanOrEqual(16);
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty('--visual-top', '84px');
+        document.documentElement.style.setProperty('--visual-height', '360px');
+      });
+      await expect
+        .poll(async () => {
+          const box = await fsrsDialog.boundingBox();
+          return box !== null && box.y >= 83.5 && box.y + box.height <= 444.5;
+        })
+        .toBe(true);
+      const pannedBox = await boxOf(fsrsDialog, 'fsrs-create-dialog with offsetTop=84');
+      expect(pannedBox.y, 'dialog top >= 84').toBeGreaterThanOrEqual(83.5);
+      expect(pannedBox.y + pannedBox.height, 'dialog bottom <= 444').toBeLessThanOrEqual(444.5);
+      await page.evaluate(() => {
+        document.documentElement.style.removeProperty('--visual-top');
+        document.documentElement.style.removeProperty('--visual-height');
+      });
+      await page.keyboard.press('Escape');
+      await expect(fsrsDialog).toBeHidden();
 
       // 3. TopBar with ActiveTimerPill running: BoardTitle visible, NotificationBell + bar-menu inside viewport.
       await timerStart.click();
@@ -218,6 +261,30 @@ for (const vp of VIEWPORTS) {
       expect(boardTitleBox.x + boardTitleBox.width).toBeLessThanOrEqual(bellBox.x + 0.5);
       expect(bellBox.x + bellBox.width).toBeLessThanOrEqual(barMenuBox.x + 0.5);
       await assertNoHorizontalOverflow(page, bar, 'top-bar with active timer');
+
+      // TopBar DOM/Tab order: Row 1 (`open-notifications` -> `bar-menu`) precedes Row 2 (`active-timer-link` -> `active-timer-stop`) with no CSS `order` inversion.
+      const topBarOrderCheck = await page.evaluate(() => {
+        const bell = document.querySelector('[data-testid="open-notifications"]');
+        const more = document.querySelector('[data-testid="bar-menu"]');
+        const timerLink = document.querySelector('[data-testid="active-timer-link"]');
+        const timerPill = document.querySelector('[data-testid="active-timer-pill"]');
+        const wrapper = timerPill?.parentElement;
+        if (!bell || !more || !timerLink || !wrapper) return null;
+        return {
+          moreFollowsBell: Boolean(
+            bell.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+          timerFollowsMore: Boolean(
+            more.compareDocumentPosition(timerLink) & Node.DOCUMENT_POSITION_FOLLOWING,
+          ),
+          wrapperOrder: getComputedStyle(wrapper).order,
+        };
+      });
+      expect(topBarOrderCheck).toEqual({
+        moreFollowsBell: true,
+        timerFollowsMore: true,
+        wrapperOrder: '0',
+      });
 
       await page.getByTestId('active-timer-stop').click();
       await expect(page.getByTestId('active-timer-pill')).toBeHidden();

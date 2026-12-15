@@ -166,7 +166,15 @@
     border: 1px solid var(--input);
     border-radius: 0.5rem;
     background: transparent;
+    font-size: var(--text-base);
     resize: vertical;
+  }
+
+  @media (pointer: fine) and (min-width: 48rem) {
+    input[type='number'],
+    textarea {
+      font-size: 0.875rem;
+    }
   }
 
   input:focus-visible,

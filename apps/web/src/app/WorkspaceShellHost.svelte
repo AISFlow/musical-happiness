@@ -21,7 +21,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
 
   import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
   import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
@@ -270,7 +270,6 @@
     if (workspace.info?.id)
       router.go({ kind: 'workspaceModule', workspaceId: workspace.info.id, slug });
   };
-
   async function agreeToPolicies(): Promise<void> {
     if (!privacy || !legalPolicy) return;
     const activePrivacy = privacy;
@@ -449,7 +448,7 @@
   bind:shortcutsOpen
   onWarm={warmPage}
 >
-  {#snippet search(shown: Workspace)}
+  {#snippet search(shown: Workspace, trailing?: Snippet)}
     <TopBarTools
       workspace={shown}
       {router}
@@ -457,6 +456,7 @@
       {onOpenLinked}
       onSso={(id: string) => onProvider(id)}
       onOpenShortcuts={() => (shortcutsOpen = true)}
+      {trailing}
     />
   {/snippet}
   {#snippet children({ workspace: shown, addBoard }: PaneTools)}
