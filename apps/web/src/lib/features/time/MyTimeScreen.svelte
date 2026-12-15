@@ -157,7 +157,7 @@
       summary = result.summary;
       pageIndex = nextPage;
     } catch (error) {
-      moreFailed = seq === fetchSeq && !isSignedOut(error);
+      if (seq === fetchSeq) moreFailed = !isSignedOut(error);
     } finally {
       if (seq === fetchSeq) loadingMore = false;
     }

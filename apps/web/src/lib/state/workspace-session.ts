@@ -21,6 +21,7 @@ import { isOwnSpace, type ProblemAction } from './workspace-types.ts';
 import {
   buildVisitHost,
   enterWorkspaceVisit,
+  flushPendingResync,
   refreshVisitSidebar,
   rememberVisit,
   type WorkspaceVisitHost,
@@ -241,6 +242,7 @@ export class WorkspaceSession {
     const session = ++this.#sessionGen;
     this.#entering += 1;
     this.#refreshing += 1;
+    this.#clearWatcher();
     this.caches.clear();
     this.leave(undefined, false);
     store.workspaces = [];
@@ -254,7 +256,8 @@ export class WorkspaceSession {
       store.defaultTrashRetentionDays = retentionDays;
       this.#takeSettings(settings);
       if (leaves?.(settings)) return;
-      this.#stopWatching?.();
+      if (session !== this.#sessionGen) return;
+      this.#clearWatcher();
       if (!me.processingSuspendedAt) {
         this.#stopWatching = store.backend.watchSelf(this.#applyChange);
         const chosen = workspaceId ?? preferred?.() ?? store.firstChoice();
@@ -263,7 +266,12 @@ export class WorkspaceSession {
       } else {
         this.leave(undefined, false);
       }
-      if (session === this.#sessionGen) store.status = 'ready';
+      if (session === this.#sessionGen) {
+        store.status = 'ready';
+        if (this.#pendingResync && store.info && store.entered === 'ready') {
+          flushPendingResync(this.#visit, this.#entering, store.info.id);
+        }
+      }
     } catch (error) {
       if (session !== this.#sessionGen) return;
       const over = sessionOver(error);
@@ -336,15 +344,20 @@ export class WorkspaceSession {
     this.close();
   }
 
-  close(): void {
-    [this.#entering, this.#refreshing, this.#pendingResync, this.#enteringWorkspaceId] = [
-      this.#entering + 1,
-      this.#refreshing + 1,
-      false,
-      undefined,
-    ];
+  #clearWatcher(): void {
     this.#stopWatching?.();
     this.#stopWatching = undefined;
+  }
+
+  close(): void {
+    [
+      this.#sessionGen,
+      this.#entering,
+      this.#refreshing,
+      this.#pendingResync,
+      this.#enteringWorkspaceId,
+    ] = [this.#sessionGen + 1, this.#entering + 1, this.#refreshing + 1, false, undefined];
+    this.#clearWatcher();
     this.#dropActiveContainers();
     this.caches.clear();
     this.#store.transfers.clear();

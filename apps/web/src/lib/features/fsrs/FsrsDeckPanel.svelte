@@ -50,21 +50,31 @@
 
   $effect(() => {
     const current = store;
-    const ws = workspaceId;
-    const dueOnly = filterMode === 'due';
+    const _ws = workspaceId;
     untrack(() => {
       alive = true;
       jumpGen += 1;
       reviewing = false;
       unavailableCardId = undefined;
       paperNotice = '';
-      void current.load(ws, { dueOnly });
     });
     return () => {
       alive = false;
       jumpGen += 1;
       current.close();
     };
+  });
+
+  $effect(() => {
+    const current = store;
+    const ws = workspaceId;
+    const dueOnly = filterMode === 'due';
+    untrack(() => {
+      jumpGen += 1;
+      unavailableCardId = undefined;
+      paperNotice = '';
+      void current.load(ws, { dueOnly });
+    });
   });
 
   const dueQueue = $derived(store.cards.filter((card) => card.dueAt <= Date.now()));

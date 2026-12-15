@@ -461,4 +461,202 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
     await Promise.resolve();
     expect(jumped).not.toHaveBeenCalled();
   });
+
+  it('reconciles a delete started under due filter when switched to all with a stale snapshot and still invokes onChanged', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en-US' });
+    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const fsrsApi = await backend.fsrs();
+
+    const deletedCard = await fsrsApi.createCard(wsId, {
+      cardKind: 'qa',
+      front: 'Doomed card',
+      back: 'A1',
+    });
+    const keptCard = await fsrsApi.createCard(wsId, {
+      cardKind: 'qa',
+      front: 'Kept card',
+      back: 'A2',
+    });
+
+    const origDelete = fsrsApi.deleteCard.bind(fsrsApi);
+    let releaseDelete!: () => void;
+    vi.spyOn(fsrsApi, 'deleteCard').mockImplementationOnce(async (id, cardId) => {
+      await new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      });
+      return origDelete(id, cardId);
+    });
+
+    const origList = fsrsApi.listCards.bind(fsrsApi);
+    let allListCalls = 0;
+    vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
+      if (query?.dueOnly === false) {
+        allListCalls += 1;
+        if (allListCalls === 1) {
+          // Stale snapshot taken before deleteCard commits on the server.
+          return Promise.resolve({
+            cards: [deletedCard, keptCard],
+            dueCount: 2,
+            totalCount: 2,
+            canUseFsrs: true,
+          });
+        }
+      }
+      return origList(id, query, signal);
+    });
+
+    const onChanged = vi.fn();
+    render(FsrsDeckPanel, {
+      props: { workspace, workspaceId: wsId, onJumpSource: vi.fn(), onChanged },
+    });
+
+    const items = await screen.findAllByTestId('fsrs-card-item');
+    expect(items).toHaveLength(2);
+    const doomedRow = items.find((el) => el.getAttribute('data-card-id') === deletedCard.id);
+    const deleteBtn = doomedRow?.querySelector<HTMLButtonElement>(
+      '[data-testid="fsrs-card-delete"]',
+    );
+    if (!deleteBtn) throw new Error('expected delete button for doomed card');
+
+    await fireEvent.click(deleteBtn);
+    await waitFor(() => {
+      expect(releaseDelete).toBeDefined();
+    });
+
+    // Switch filter from due -> all while delete is still in flight; stale snapshot includes deletedCard.
+    await fireEvent.click(screen.getByTestId('fsrs-filter-all'));
+    await waitFor(() => {
+      expect(allListCalls).toBe(1);
+    });
+
+    // Now delete commits: deletedCard must disappear, active query refreshes, and onChanged runs.
+    releaseDelete();
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(allListCalls).toBe(2);
+      const remainingIds = screen
+        .getAllByTestId('fsrs-card-item')
+        .map((el) => el.getAttribute('data-card-id'));
+      expect(remainingIds).toEqual([keptCard.id]);
+    });
+  });
+
+  it('drops an in-flight source jump and its error when rating advances FsrsReviewSession to the next card', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en-US' });
+    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const fsrsApi = await backend.fsrs();
+
+    const wiki = await backend.wiki.createWiki(wsId, { title: 'Physics', visibility: 'private' });
+    const pageA = await backend.wiki.createPage(wiki.id, { title: 'Card A Source' });
+    const pageB = await backend.wiki.createPage(wiki.id, { title: 'Card B Source' });
+    const pageC = await backend.wiki.createPage(wiki.id, { title: 'Card C Source' });
+
+    const cardA = await fsrsApi.createCard(wsId, {
+      cardKind: 'qa',
+      front: 'Question A',
+      back: 'Answer A',
+      source: { kind: 'wiki', containerId: wiki.id, targetId: pageA.id },
+    });
+    const cardB = await fsrsApi.createCard(wsId, {
+      cardKind: 'qa',
+      front: 'Question B',
+      back: 'Answer B',
+      source: { kind: 'wiki', containerId: wiki.id, targetId: pageB.id },
+    });
+    const cardC = await fsrsApi.createCard(wsId, {
+      cardKind: 'qa',
+      front: 'Question C',
+      back: 'Answer C',
+      source: { kind: 'wiki', containerId: wiki.id, targetId: pageC.id },
+    });
+
+    const store = new FsrsStore(workspace);
+    await store.load(wsId, { dueOnly: true });
+
+    const resolvers: ((jump: FsrsSourceJump) => void)[] = [];
+    vi.spyOn(fsrsApi, 'resolveSource').mockImplementation(
+      () =>
+        new Promise<FsrsSourceJump>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+
+    const jumped = vi.fn();
+    render(FsrsReviewSession, {
+      props: {
+        store,
+        workspaceId: wsId,
+        locale: 'en-US',
+        initialQueue: [cardA, cardB, cardC],
+        onJumpSource: jumped,
+        onClose: vi.fn(),
+      },
+    });
+
+    // Start jump on card A, then reveal & rate card A before resolveSource settles.
+    await fireEvent.click(screen.getByTestId('fsrs-source-jump-chip'));
+    await waitFor(() => {
+      expect(resolvers).toHaveLength(1);
+      expect(screen.getByTestId('fsrs-source-jump-chip')).toBeDisabled();
+    });
+
+    await fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+    await fireEvent.keyDown(window, { key: '3' });
+    await waitFor(() => {
+      expect(screen.getByTestId('fsrs-review-card')).toHaveAttribute('data-card-id', cardB.id);
+    });
+    // `jumping` resets cleanly on card advance so card B's jump chip is immediately clickable.
+    expect(screen.getByTestId('fsrs-source-jump-chip')).not.toBeDisabled();
+
+    // Late success from card A must NOT navigate out of card B.
+    resolvers.shift()?.({
+      available: true,
+      reason: null,
+      sourceKind: 'wiki',
+      containerId: wiki.id,
+      targetId: pageA.id,
+      containerTitle: 'Physics',
+      targetTitle: 'Card A Source',
+      fileSize: null,
+      pageNumber: null,
+      sectionAnchor: null,
+      quote: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(jumped).not.toHaveBeenCalled();
+
+    // Start jump on card B, advance to card C, then resolve card B as unavailable: must NOT show error on card C.
+    await fireEvent.click(screen.getByTestId('fsrs-source-jump-chip'));
+    await waitFor(() => {
+      expect(resolvers).toHaveLength(1);
+    });
+    await fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+    await fireEvent.keyDown(window, { key: '3' });
+    await waitFor(() => {
+      expect(screen.getByTestId('fsrs-review-card')).toHaveAttribute('data-card-id', cardC.id);
+    });
+
+    resolvers.shift()?.({
+      available: false,
+      reason: 'deleted',
+      sourceKind: 'wiki',
+      containerId: wiki.id,
+      targetId: pageB.id,
+      containerTitle: null,
+      targetTitle: null,
+      fileSize: null,
+      pageNumber: null,
+      sectionAnchor: null,
+      quote: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId('fsrs-source-unavailable')).toBeNull();
+    expect(jumped).not.toHaveBeenCalled();
+  });
 });

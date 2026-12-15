@@ -42,10 +42,7 @@ export class ReaderStore {
   opening = $state(false);
   /** What the last action said, for the live region; empty when nothing, and again after a while. */
   notice = $state('');
-  /**
-   * The items imported without a page whose page was tried and could not be read: a
-   * batch of pages moves on past them, and the screen names them.
-   */
+  /** Imported items whose page could not be read; batches move past them and the screen names them. */
   unfetched = $state.raw<ReaderItem[]>([]);
 
   #doingCount = $state(0);
@@ -54,6 +51,7 @@ export class ReaderStore {
   /** The items deleted here: a list asked for before a deletion never shows one again. */
   readonly #removed: Partial<Record<string, true>> = {};
   #listAsked = 0;
+  #filterGen = 0;
   #itemAsked = 0;
   #feedsAsked = 0;
   /** The latest succeeded mutation per item so stale list/snapshot reads never clobber it. */
@@ -127,6 +125,7 @@ export class ReaderStore {
    */
   async list(filter: ReaderFilter = this.filter, more = false): Promise<void> {
     if (this.#isLeft()) return;
+    if (!more && filter !== this.filter) this.#filterGen += 1;
     const [asked, since] = [++this.#listAsked, this.#changes];
     this.#listing?.abort();
     const listing = new AbortController();
@@ -274,9 +273,11 @@ export class ReaderStore {
     }
   }
 
-  async #reload(filter: ReaderFilter = this.filter): Promise<void> {
+  async #reload(filter?: ReaderFilter): Promise<void> {
+    const filterGen = this.#filterGen;
     await this.loadFeeds();
-    if (!this.#isLeft()) await this.list(filter);
+    if (this.#isLeft() || (!filter && filterGen !== this.#filterGen)) return;
+    await this.list(filter ?? this.filter);
   }
 
   async clip(url: string): Promise<ReaderItemDetail | undefined> {
@@ -440,12 +441,7 @@ export class ReaderStore {
       .slice(0, SNAPSHOTS_AT_ONCE);
   }
 
-  /**
-   * Fetches the pages of `items` an import kept without one (at most five), each kept
-   * after what the import noted of it. Whether every page was read. A page that could
-   * not be read is named in `unfetched`, and its item left as it is: what was asked of
-   * it meanwhile (a star) stays. One past the fetches a user may ask for was not tried.
-   */
+  /** Fetches pages for up to `SNAPSHOTS_AT_ONCE` unfetched items, reconciling newer mutations and noting misses. */
   async snapshot(items: readonly ReaderItem[]): Promise<boolean> {
     const ids = items
       .filter(wantsSnapshot)

@@ -404,4 +404,111 @@ describe('TimeTracker store', () => {
 
     workspace.close();
   });
+
+  it('ignores delayed mount-1 startTimer, stopTimer, refreshActive, patchEntry, and errors after stop and restart', async () => {
+    vi.useFakeTimers();
+    const { backend, workspace, world } = makeEnv();
+    await workspace.load(world.workspace.id);
+    const tracker = timeTracker(workspace);
+    if (!tracker) throw new Error('expected tracker');
+
+    const makeEntry = (id: string, note: string, endedAt: number | null = null): TimeEntry => ({
+      id,
+      workspaceId: world.workspace.id,
+      containerId: null,
+      blockId: null,
+      targetKind: null,
+      targetTitle: '',
+      kind: 'study',
+      startedAt: Date.now(),
+      endedAt,
+      note,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    const mount1Entry = makeEntry('01930000-0000-7000-8000-000000000101', 'mount-1');
+    const mount2Entry = makeEntry('01930000-0000-7000-8000-000000000202', 'mount-2');
+
+    let resolveM1Refresh!: (entry: TimeEntry | null) => void;
+    let resolveM2Refresh!: (entry: TimeEntry | null) => void;
+    let refreshCalls = 0;
+    vi.spyOn(backend.time, 'getActiveTimeEntry').mockImplementation(() => {
+      refreshCalls += 1;
+      if (refreshCalls === 1) {
+        return new Promise((resolve) => {
+          resolveM1Refresh = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveM2Refresh = resolve;
+      });
+    });
+
+    let resolveM1Start!: (res: { entry: TimeEntry }) => void;
+    let startCalls = 0;
+    vi.spyOn(backend.time, 'startTimeEntry').mockImplementation(() => {
+      startCalls += 1;
+      if (startCalls === 1) {
+        return new Promise((resolve) => {
+          resolveM1Start = resolve;
+        });
+      }
+      return Promise.resolve({ entry: mount2Entry });
+    });
+
+    let resolveM1Patch!: (entry: TimeEntry) => void;
+    vi.spyOn(backend.time, 'patchTimeEntry').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveM1Patch = resolve;
+        }),
+    );
+
+    const reportSpy = vi.spyOn(workspace, 'report');
+
+    // Mount 1 starts and fires in-flight refreshActive, startTimer, and patchEntry.
+    const stopMount1 = tracker.start();
+    const m1Start = tracker.startTimer({ kind: 'study' });
+    const m1Patch = tracker.patchEntry(mount2Entry.id, { note: 'stale-patch' });
+    expect(tracker.busy).toBe(true);
+
+    // Mount 1 unmounts, then Mount 2 remounts and establishes mount2Entry.
+    stopMount1();
+    expect(tracker.busy).toBe(false);
+    const stopMount2 = tracker.start();
+    resolveM2Refresh(mount2Entry);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tracker.active?.id).toBe(mount2Entry.id);
+
+    // Also start a delayed mount-2 stop error check: first verify mount-1 settlements cannot touch mount 2.
+    const versionBeforeStale = tracker.version;
+    resolveM1Refresh(mount1Entry);
+    resolveM1Start({ entry: mount1Entry });
+    resolveM1Patch({ ...mount2Entry, endedAt: Date.now() + 1000, note: 'stale-stopped' });
+    await Promise.all([m1Start, m1Patch]);
+    await Promise.resolve();
+
+    expect(tracker.active?.id).toBe(mount2Entry.id);
+    expect(tracker.active?.note).toBe('mount-2');
+    expect(tracker.version).toBe(versionBeforeStale);
+
+    // Delayed stopTimer failure from mount 2 settled after stop -> mount 3 must not report stale error.
+    let rejectM2Stop!: (error: unknown) => void;
+    vi.spyOn(backend.time, 'stopTimeEntry').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectM2Stop = reject;
+        }),
+    );
+    const m2Stop = tracker.stopTimer();
+    stopMount2();
+    const stopMount3 = tracker.start();
+    rejectM2Stop(new BackendError(500, { detail: 'stale stop error' }));
+    await m2Stop;
+    expect(reportSpy).not.toHaveBeenCalled();
+
+    stopMount3();
+    workspace.close();
+  });
 });

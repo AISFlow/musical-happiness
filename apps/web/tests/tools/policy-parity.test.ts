@@ -52,9 +52,19 @@ describe('the content security policy, wherever it is written', () => {
     const [, policy] =
       /const STATIC_DOCUMENT_POLICY: &str = "([^"]+)";/.exec(read('crates/server/src/web.rs')) ??
       [];
-    expect(staticHeaders('viewer-frame.html')['Content-Security-Policy']).toBe(policy);
     expect(policy).toBe("sandbox allow-scripts; frame-ancestors 'self'");
+    for (const active of [
+      'viewer-frame.html',
+      'index.HTM',
+      '/static/favicon.svg',
+      'ICON.SVG',
+      'doc.xhtml',
+      'feed.xml',
+    ]) {
+      expect(staticHeaders(active)['Content-Security-Policy'], active).toBe(policy);
+    }
     expect(staticHeaders('app.js')['Content-Security-Policy']).toBeUndefined();
+    expect(staticHeaders('/static/logo.png')['Content-Security-Policy']).toBeUndefined();
   });
 
   it('is one policy in both frames, which may start workers from blobs and reach no network', () => {

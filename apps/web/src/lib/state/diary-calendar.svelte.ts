@@ -68,10 +68,13 @@ export class DiaryCalendar {
   readonly #months = new SvelteMap<CalendarDate, readonly DiaryDay[]>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-month request counters, never rendered
   readonly #monthReads = new Map<CalendarDate, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-month realtime mutation epochs, never rendered
+  readonly #monthMutations = new Map<CalendarDate, number>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- ref-counted mounted calendar months protected from eviction
   readonly #pinned = new Map<CalendarDate, number>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight month dedupe set, never rendered
   readonly #pendingMonths = new Set<CalendarDate>();
+  #deleteEpoch = 0;
   #counting: Promise<void> | undefined;
   #closed = false;
   #countAgain = false;
@@ -133,12 +136,20 @@ export class DiaryCalendar {
     if (this.#isClosed()) return;
     const { from, to } = monthAround(date);
     if (this.month !== from) [this.month, this.days] = [from, this.#months.get(from) ?? []];
+    await this.#readMonth(from, to, true);
+  }
+
+  async #readMonth(from: CalendarDate, to: CalendarDate, allowRetry: boolean): Promise<void> {
+    if (this.#isClosed()) return;
     const diaries = this.#host.workspace.backend.diary;
     if (!diaries) return;
     const reading = (this.#monthReads.get(from) ?? 0) + 1;
     this.#monthReads.set(from, reading);
     this.#pendingMonths.add(from);
     const sync = this.resyncVersion;
+    const mutation = this.#monthMutations.get(from) ?? 0;
+    const deletes = this.#deleteEpoch;
+    let retry = false;
     try {
       const days = await diaries.days(this.#host.diaryId, from, to);
       if (
@@ -148,21 +159,26 @@ export class DiaryCalendar {
       ) {
         return;
       }
-      this.#months.set(from, days);
-      if (this.#months.size > MAX_CACHED_MONTHS) {
-        for (const key of this.#months.keys()) {
-          if (key !== from && key !== this.month && !this.#pinned.has(key)) {
-            this.#months.delete(key);
-            break;
+      if ((this.#monthMutations.get(from) ?? 0) !== mutation || this.#deleteEpoch !== deletes) {
+        retry = allowRetry;
+      } else {
+        this.#months.set(from, days);
+        if (this.#months.size > MAX_CACHED_MONTHS) {
+          for (const key of this.#months.keys()) {
+            if (key !== from && key !== this.month && !this.#pinned.has(key)) {
+              this.#months.delete(key);
+              break;
+            }
           }
         }
+        if (this.month === from) this.days = days;
       }
-      if (this.month === from) this.days = days;
     } catch (error) {
       if (!this.#isClosed()) this.#failed(error);
     } finally {
       if (this.#monthReads.get(from) === reading) this.#pendingMonths.delete(from);
     }
+    if (retry && !this.#isClosed()) await this.#readMonth(from, to, false);
   }
 
   /** Reads the runs; asked again while they are read, they are read once more after. */
@@ -202,6 +218,10 @@ export class DiaryCalendar {
   /** Entries made or changed: their days, and the runs where a day no run holds is written. */
   heard(entries: readonly DiaryEntry[]): void {
     if (this.#isClosed()) return;
+    for (const entry of entries) {
+      const { from } = monthAround(entry.date);
+      this.#monthMutations.set(from, (this.#monthMutations.get(from) ?? 0) + 1);
+    }
     for (const [monthStart, current] of this.#months) {
       const updated = upsertMonthDays(current, monthStart, entries);
       if (updated !== current) this.#months.set(monthStart, updated);
@@ -225,6 +245,7 @@ export class DiaryCalendar {
   /** Blocks of the diary deleted: an entry's day is no longer written. */
   heardDeleted(blockIds: readonly string[]): void {
     if (this.#isClosed()) return;
+    if (blockIds.length > 0) this.#deleteEpoch += 1;
     for (const [monthStart, current] of this.#months) {
       const filtered = current.filter((day) => !blockIds.includes(day.entryId));
       if (filtered.length !== current.length) this.#months.set(monthStart, filtered);

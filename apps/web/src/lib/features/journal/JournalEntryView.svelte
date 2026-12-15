@@ -64,13 +64,21 @@
   let editingTitle = $state(false);
   let titleTimer: ReturnType<typeof setTimeout> | undefined;
   let unsavedTitle = $state<string | undefined>(undefined);
+  let lastDetailTitle = untrack(() => detail.title);
+  let confirmedTitle = lastDetailTitle;
   let draftVersion = 0;
-  let inFlightVersion: number | undefined;
+  let titleSaving = false;
+  let saveRequest = 0;
   let tagInput = $state('');
 
   $effect(() => {
     const stored = detail.title;
-    if (!untrack(() => editingTitle || unsavedTitle !== undefined)) draftTitle = stored;
+    untrack(() => {
+      if (stored === lastDetailTitle) return;
+      lastDetailTitle = stored;
+      if (!titleSaving && unsavedTitle === undefined) confirmedTitle = stored;
+      if (!editingTitle && unsavedTitle === undefined && !titleSaving) draftTitle = stored;
+    });
   });
 
   $effect(() => {
@@ -85,26 +93,43 @@
   async function saveTitle(): Promise<void> {
     clearTimeout(titleTimer);
     titleTimer = undefined;
-    if (unsavedTitle === undefined) return;
-    const title = unsavedTitle.trim();
-    const version = draftVersion;
-    if (!canEdit || store.removed) return;
-    if (title === detail.title) {
-      if (draftVersion === version) unsavedTitle = undefined;
+    if (titleSaving) {
+      if (unsavedTitle !== undefined) saveRequest += 1;
       return;
     }
-    if (inFlightVersion === version) return;
-    inFlightVersion = version;
-    let saved: boolean;
+    let handled = ++saveRequest;
+    titleSaving = true;
     try {
-      saved = await onPatch({ title });
-    } catch {
-      saved = false;
+      while (unsavedTitle !== undefined) {
+        if (!canEdit || store.removed) return;
+        const title = unsavedTitle.trim();
+        const version = draftVersion;
+        if (title === confirmedTitle) {
+          if (draftVersion === version) unsavedTitle = undefined;
+          return;
+        }
+        let saved: boolean;
+        try {
+          saved = await onPatch({ title });
+        } catch {
+          saved = false;
+        }
+        if (saved) {
+          confirmedTitle = title;
+          if (draftVersion === version && unsavedTitle.trim() === title) {
+            unsavedTitle = undefined;
+            return;
+          }
+        } else {
+          confirmedTitle = detail.title;
+        }
+        const latest = saveRequest;
+        if (latest === handled) return;
+        handled = latest;
+      }
     } finally {
-      if (inFlightVersion === version) inFlightVersion = undefined;
-    }
-    if (saved && draftVersion === version && unsavedTitle.trim() === title) {
-      unsavedTitle = undefined;
+      titleSaving = false;
+      if (!editingTitle && unsavedTitle === undefined) draftTitle = confirmedTitle;
     }
   }
 
@@ -129,7 +154,7 @@
       titleTimer = undefined;
       draftVersion += 1;
       unsavedTitle = undefined;
-      draftTitle = detail.title;
+      draftTitle = confirmedTitle;
       titleField?.blur();
     }
   }
@@ -141,7 +166,7 @@
       unsavedTitle = draftTitle;
       void saveTitle();
     } else {
-      draftTitle = detail.title;
+      draftTitle = confirmedTitle;
     }
   }
 
@@ -204,7 +229,7 @@
               value={toDateTimeLocal(detail.recordedAt, timeZone)}
               aria-label={m.journal_entry_recorded_at()}
               data-testid="journal-entry-recorded-at"
-              class="min-h-7 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
+              class="min-h-7 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-xs roomy:min-h-touch"
               onchange={onRecordedAtChange}
             />
           {:else}
@@ -293,7 +318,7 @@
           maxlength={JOURNAL_TAG_MAX_CHARS + 1}
           placeholder={m.journal_entry_tags_placeholder()}
           data-testid="journal-tag-input"
-          class="min-h-7 w-36 rounded-md border border-transparent bg-transparent px-1.5 text-base placeholder:text-muted-foreground hover:border-input-border focus-visible:border-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
+          class="min-h-7 w-36 rounded-md border border-transparent bg-transparent px-1.5 text-base placeholder:text-muted-foreground hover:border-input-border focus-visible:border-ring focus-visible:outline-none fine:md:text-xs roomy:min-h-touch"
           onkeydown={onTagKey}
           onblur={() => {
             if (tagInput.trim()) commitTag();

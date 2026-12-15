@@ -12,6 +12,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 
 import type { CourseStore } from './course.svelte.ts';
+import { isSignedOut } from './problems.ts';
 import {
   courseReviewIntervals,
   type CompletedUnitReview,
@@ -129,7 +130,10 @@ export class TodayReviewsStore {
       }
       return result;
     } catch (error) {
-      this.#workspace.report('save', error);
+      const sameWorkspace =
+        this.loadedWorkspaceId === targetWorkspaceId &&
+        (this.#workspace.info === undefined || this.#workspace.info.id === targetWorkspaceId);
+      if (sameWorkspace || isSignedOut(error)) this.#workspace.report('save', error);
       return undefined;
     } finally {
       this.busyIds.delete(item.id);

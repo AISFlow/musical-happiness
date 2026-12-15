@@ -116,6 +116,7 @@ export class VersionsList {
   readonly first: Promise<void>;
 
   readonly #source: VersionsSource;
+  #readGen = 0;
 
   constructor(source: VersionsSource) {
     this.#source = source;
@@ -129,15 +130,18 @@ export class VersionsList {
 
   /** Reads the list (again). */
   async read(): Promise<void> {
+    const gen = ++this.#readGen;
     // A list that is shown stays while it is read again.
     if (this.versions.length === 0) this.status = 'loading';
     try {
       const list = await this.#source.list();
+      if (gen !== this.#readGen) return;
       await this.#source.learnUsers(list.map((one) => one.createdBy).filter((id) => id !== ''));
+      if (gen !== this.#readGen) return;
       this.versions = list;
       this.status = 'ready';
     } catch {
-      this.status = 'failed';
+      if (gen === this.#readGen) this.status = 'failed';
     }
   }
 

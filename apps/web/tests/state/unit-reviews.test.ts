@@ -573,5 +573,44 @@ describe('unit reviews & notes in memory backend', () => {
     await loadingWs2;
     expect(todayStore.status).toBe('ready');
     expect(todayStore.items.map((row) => row.id)).toEqual(['ws2-review']);
+
+    // Scenario 3: late refusal (403) from ws1 after switching to ws2 must not report against ws2,
+    // while a session-wide 401 still reports sign-out.
+    const reportSpy = vi.spyOn(made.workspace, 'report');
+    let rejectWs1Forbidden!: (error: unknown) => void;
+    vi.spyOn(made.backend.course.reviews, 'completeUnitReview').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectWs1Forbidden = reject)),
+    );
+    await todayStore.load(ws1);
+    const forbiddenComplete = todayStore.complete(first, {});
+    await vi.waitFor(() => {
+      expect(rejectWs1Forbidden).toBeDefined();
+    });
+    vi.spyOn(made.backend.course.reviews, 'getWorkspaceTodayReviews').mockResolvedValueOnce([
+      ws2Item,
+    ]);
+    await todayStore.load(ws2);
+    rejectWs1Forbidden(new BackendError(403, { detail: 'forbidden in ws1' }));
+    expect(await forbiddenComplete).toBeUndefined();
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(made.workspace.problems).toEqual([]);
+
+    let rejectWs1SignedOut!: (error: unknown) => void;
+    vi.spyOn(made.backend.course.reviews, 'completeUnitReview').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectWs1SignedOut = reject)),
+    );
+    await todayStore.load(ws1);
+    const signedOutComplete = todayStore.complete(first, {});
+    await vi.waitFor(() => {
+      expect(rejectWs1SignedOut).toBeDefined();
+    });
+    vi.spyOn(made.backend.course.reviews, 'getWorkspaceTodayReviews').mockResolvedValueOnce([
+      ws2Item,
+    ]);
+    await todayStore.load(ws2);
+    rejectWs1SignedOut(new BackendError(401, { detail: 'session expired' }));
+    expect(await signedOutComplete).toBeUndefined();
+    expect(reportSpy).toHaveBeenCalledWith('save', expect.objectContaining({ status: 401 }));
+    expect(made.workspace.status).toBe('signedOut');
   });
 });

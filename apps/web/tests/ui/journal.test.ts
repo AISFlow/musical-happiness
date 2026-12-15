@@ -357,11 +357,14 @@ describe('JournalTimeline and JournalEntryView rendering', () => {
     await fireEvent.keyDown(tagInput, { key: 'Enter' });
     expect(onPatch).toHaveBeenCalledWith({ tags: ['release', 'hotfix'] });
 
-    // Mobile Safari anti-zoom & touch target sizing on date/month inputs.
+    // Mobile Safari anti-zoom & touch target sizing on date/tag inputs while preserving desktop text-xs.
     const recordedAt = screen.getByTestId('journal-entry-recorded-at');
     expect(recordedAt.className).toContain('text-base');
-    expect(recordedAt.className).toContain('fine:md:text-sm');
+    expect(recordedAt.className).toContain('fine:md:text-xs');
     expect(recordedAt.className).toContain('roomy:min-h-touch');
+    expect(tagInput.className).toContain('text-base');
+    expect(tagInput.className).toContain('fine:md:text-xs');
+    expect(tagInput.className).toContain('roomy:min-h-touch');
 
     store.close();
   });
@@ -433,6 +436,81 @@ describe('JournalTimeline and JournalEntryView rendering', () => {
     store.close();
   });
 
+  it('serializes overlapping title edits and preserves a revert to Original while Intermediate is in flight', async () => {
+    const { workspace, world } = setup();
+    await workspace.load();
+    const api = await workspace.backend.journals?.();
+    if (!api) throw new Error('expected MemoryJournals');
+    const journal = await api.createJournal(world.workspace.id, { title: 'Serial Log' });
+    const store = new JournalStore(workspace, journal.id);
+    await store.load();
+    const created = await store.createEntry({ title: 'Original' });
+    if (!created) throw new Error('expected created entry');
+    store.showEntry(created.id);
+    if (!store.openEntry) throw new Error('expected open entry');
+
+    const pending: ((ok: boolean) => void)[] = [];
+    const onPatch = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const body = createRawSnippet(() => ({ render: () => '<div data-testid="stub-body"></div>' }));
+    render(JournalEntryView, {
+      store: store.openEntry,
+      detail: created,
+      canEdit: true,
+      authorName: 'Ada',
+      locale: 'en-US',
+      timeZone: 'UTC',
+      hourCycle: 'h23',
+      onPatch,
+      body,
+    });
+
+    const input = screen.getByTestId<HTMLTextAreaElement>('journal-entry-title');
+
+    // (a) Revert back to "Original" while "Intermediate" is in flight: must send "Original" after "Intermediate" resolves.
+    await fireEvent.input(input, { target: { value: 'Intermediate' } });
+    await fireEvent.blur(input);
+    expect(onPatch).toHaveBeenCalledTimes(1);
+    expect(onPatch).toHaveBeenLastCalledWith({ title: 'Intermediate' });
+
+    await fireEvent.input(input, { target: { value: 'Original' } });
+    await fireEvent.blur(input);
+    // Must not start a concurrent overlapping PATCH or drop the revert against stale detail.title.
+    expect(onPatch).toHaveBeenCalledTimes(1);
+
+    pending.shift()?.(true);
+    await waitFor(() => {
+      expect(onPatch).toHaveBeenCalledTimes(2);
+    });
+    expect(onPatch).toHaveBeenLastCalledWith({ title: 'Original' });
+    pending.shift()?.(true);
+    await Promise.resolve();
+
+    // (b) Two distinct edits "A" then "B" run serially without overlapping PATCHes.
+    await fireEvent.input(input, { target: { value: 'A' } });
+    await fireEvent.blur(input);
+    expect(onPatch).toHaveBeenCalledTimes(3);
+    expect(onPatch).toHaveBeenLastCalledWith({ title: 'A' });
+
+    await fireEvent.input(input, { target: { value: 'B' } });
+    await fireEvent.blur(input);
+    expect(onPatch).toHaveBeenCalledTimes(3);
+
+    pending.shift()?.(true);
+    await waitFor(() => {
+      expect(onPatch).toHaveBeenCalledTimes(4);
+    });
+    expect(onPatch).toHaveBeenLastCalledWith({ title: 'B' });
+    pending.shift()?.(true);
+    await Promise.resolve();
+
+    store.close();
+  });
+
   it('applies 16px mobile font and touch height to JournalTimeline month filter and restores opener focus on browser back', async () => {
     const { workspace, world } = setup();
     await workspace.load();
@@ -467,7 +545,7 @@ describe('JournalTimeline and JournalEntryView rendering', () => {
       await fireEvent.click(opener);
       const monthInput = await screen.findByTestId('journal-month-filter');
       expect(monthInput.className).toContain('text-base');
-      expect(monthInput.className).toContain('fine:md:text-sm');
+      expect(monthInput.className).toContain('fine:md:text-xs');
       expect(monthInput.className).toContain('roomy:min-h-touch');
 
       await waitFor(() => {

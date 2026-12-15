@@ -90,6 +90,9 @@ export function cspHashes(): Plugin {
   };
 }
 
+/** Active document extensions under `static/` that match `crates/server/src/web.rs::is_sandboxed_static_mime`. */
+const SANDBOXED_STATIC_EXTENSIONS = new Set(['.html', '.htm', '.svg', '.xhtml', '.xml']);
+
 /**
  * Headers every file under `static/` carries, as the server sends them
  * (crates/server/src/web.rs).
@@ -98,13 +101,13 @@ export function cspHashes(): Plugin {
  *   of its own, so loading the app's scripts, style sheets and fonts is a
  *   cross-origin request for it. The files are the public build; nothing
  *   is sent with them that a stranger could not fetch.
- * - An HTML document there (the viewer's frame) is sandboxed by a header too,
- *   so that opened as a page of its own it has no origin either.
+ * - Any active document there (HTML, SVG, XHTML, XML) is sandboxed by a
+ *   header too, so that opened as a page of its own it has no origin either.
  */
 export function staticHeaders(fileName: string): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
-    ...(path.extname(fileName) === '.html'
+    ...(SANDBOXED_STATIC_EXTENSIONS.has(path.extname(fileName).toLowerCase())
       ? { 'Content-Security-Policy': "sandbox allow-scripts; frame-ancestors 'self'" }
       : {}),
   };

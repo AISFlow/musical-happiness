@@ -331,4 +331,49 @@ describe('the reader store', () => {
     expect(store.items).toEqual([]);
     expect(store.open).toBeUndefined();
   });
+
+  it('does not overwrite a newer filter selection when refreshAll loadFeeds settles late', async () => {
+    const { api, lists, itemsSpy } = fakeApi();
+    api.refreshAll = vi.fn(() => Promise.resolve({ refreshed: [], remaining: 0 }));
+    let resolveFeeds!: () => void;
+    api.feeds = vi.fn(
+      () =>
+        new Promise<Awaited<ReturnType<ReaderApi['feeds']>>>((resolve) => {
+          resolveFeeds = () => {
+            resolve({
+              feeds: [],
+              counts: { inboxUnread: 0, inbox: 0, starred: 1, archived: 0, total: 1 },
+              feedLimit: 100,
+              itemLimit: 5000,
+            });
+          };
+        }),
+    );
+
+    const store = new ReaderStore('ws', () => Promise.resolve(api));
+    expect(store.filter.view).toBe('inbox');
+
+    const refreshing = store.refreshAll();
+    await vi.waitFor(() => {
+      expect(resolveFeeds).toBeDefined();
+    });
+
+    // While refreshAll's loadFeeds() is pending, user switches to Starred.
+    const starredList = store.list({ view: 'starred' });
+    await vi.waitFor(() => {
+      expect(lists).toHaveLength(1);
+    });
+    const starredItem = { ...item('star-1', 'Starred'), isStarred: true };
+    lists[0]?.resolve({ items: [starredItem], nextCursor: null });
+    await starredList;
+    expect(store.filter.view).toBe('starred');
+    expect(store.items.map((one) => one.id)).toEqual(['star-1']);
+
+    // Now loadFeeds() finishes: refreshAll must NOT revert the filter or re-request Inbox.
+    resolveFeeds();
+    await refreshing;
+    expect(store.filter.view).toBe('starred');
+    expect(store.items.map((one) => one.id)).toEqual(['star-1']);
+    expect(itemsSpy).toHaveBeenCalledTimes(1);
+  });
 });
