@@ -237,10 +237,12 @@ fvoci_setting() {
                         if (c == "\\" && i < length(inner)) {
                             i++
                             nextc = substr(inner, i, 1)
-                            if (nextc == "n") out = out "\n"
+                            if (nextc == "\"") out = out "\""
+                            else if (nextc == "\\") out = out "\\"
+                            else if (nextc == "n") out = out "\n"
                             else if (nextc == "r") out = out "\r"
                             else if (nextc == "t") out = out "\t"
-                            else out = out nextc
+                            else out = out "\\" nextc
                         } else {
                             out = out c
                         }
@@ -580,6 +582,13 @@ cidr_covered_by() {
                 if (p < 0) p = 128
                 if (p < 0 || p > 128) return 0
                 if (!parse_ipv6(addr, res)) return 0
+                if (res[1] == 0 && res[2] == 0 && res[3] == 0 && res[4] == 0 && res[5] == 0 && res[6] == 65535) {
+                    if (p < 96) return 0
+                    res["family"] = 4
+                    res["prefix"] = p - 96
+                    res["v4"] = res[7] * 65536 + res[8]
+                    return 1
+                }
                 res["family"] = 6
                 res["prefix"] = p
                 return 1

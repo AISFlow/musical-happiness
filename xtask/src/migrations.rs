@@ -16,8 +16,8 @@
 
 mod sql;
 
-use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::fs;
+use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use syn::spanned::Spanned as _;
@@ -34,9 +34,11 @@ pub(crate) const GUARD: Guard = Guard {
           CONCURRENTLY) is dropped or becomes an operator's step outside the migrations",
 };
 
-/// The directory of the migrations and the file that lists them, from the root.
+/// The directory of the migrations, the file that lists them, and the canonical relative
+/// prefix `include_str!` uses from that file.
 const DIRECTORY: &str = "crates/store/schema/postgres";
 const LIST: &str = "crates/store/src/schema/steps.rs";
+const INCLUDE_PREFIX: &str = "../../schema/postgres/";
 
 const TRANSACTION_CONTROL: [&[&str]; 9] = [
     &["begin"],
@@ -66,18 +68,31 @@ const CONCURRENTLY: &str = "concurrently";
 ///
 /// Fails if the directory or the list cannot be read.
 pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
-    let root = workspace.root();
-    let list =
-        std::fs::read_to_string(root.join(LIST)).with_context(|| format!("reading {LIST}"))?;
-    let mut files = Vec::new();
-    for entry in
-        std::fs::read_dir(root.join(DIRECTORY)).with_context(|| format!("reading {DIRECTORY}"))?
-    {
-        let name = entry
-            .with_context(|| format!("reading {DIRECTORY}"))?
-            .file_name()
-            .to_string_lossy()
-            .into_owned();
+    places_in(workspace.root())
+}
+
+/// The guard's places under `root`, rejecting symlinks inside [`DIRECTORY`].
+fn places_in(root: &Path) -> Result<Found> {
+    let list = fs::read_to_string(root.join(LIST)).with_context(|| format!("reading {LIST}"))?;
+    let is_symlink = |p: &Path, label: &str| -> Result<bool> {
+        let meta = fs::symlink_metadata(p).with_context(|| format!("reading {label}"))?;
+        Ok(meta.file_type().is_symlink())
+    };
+    let dir = root.join(DIRECTORY);
+    if is_symlink(&dir, DIRECTORY)? {
+        let p = Place::new(DIRECTORY, 1, "migrations directory may not be a symlink");
+        return Ok(("0 migrations".to_owned(), vec![p]));
+    }
+    let (mut files, mut places) = (Vec::new(), Vec::new());
+    for entry in fs::read_dir(&dir).with_context(|| format!("reading {DIRECTORY}"))? {
+        let entry = entry.with_context(|| format!("reading {DIRECTORY}"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rel = format!("{DIRECTORY}/{name}");
+        if is_symlink(&entry.path(), &rel)? {
+            let msg = "migrations directory may not contain symlinks";
+            places.push(Place::new(&rel, 1, msg));
+            continue;
+        }
         if Path::new(&name)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
@@ -85,11 +100,11 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
             files.push(name);
         }
     }
-    let mut places = find(&files, &list);
+    places.extend(find(&files, &list));
     for file in &files {
         let path = format!("{DIRECTORY}/{file}");
         let text =
-            std::fs::read_to_string(root.join(&path)).with_context(|| format!("reading {path}"))?;
+            fs::read_to_string(root.join(&path)).with_context(|| format!("reading {path}"))?;
         places.extend(transaction_places(&path, &text));
     }
     Ok((format!("{} migrations", files.len()), places))
@@ -280,33 +295,8 @@ fn step_version(expr: &syn::Expr) -> std::result::Result<usize, String> {
         .map_err(|err| format!("has an invalid version: {err}"))
 }
 
-/// Lexically resolves a relative `include_str!` path from `LIST`'s directory without
-/// reading the filesystem, rejecting absolute paths, backslashes, trailing slashes, and
-/// paths escaping the repository root.
-fn resolve_included_path(raw: &str) -> Option<PathBuf> {
-    if raw.is_empty() || raw.ends_with('/') || raw.contains('\\') {
-        return None;
-    }
-    let mut parts: Vec<OsString> = Path::new(LIST)
-        .parent()?
-        .components()
-        .map(|c| c.as_os_str().to_owned())
-        .collect();
-    for component in Path::new(raw).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop()?;
-            }
-            Component::Normal(seg) => parts.push(seg.to_owned()),
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(parts.into_iter().collect())
-}
-
-/// Extracts the filename from `include_str!(...)` after lexically verifying that its
-/// resolved parent directory equals [`DIRECTORY`].
+/// Extracts the filename from `include_str!(...)`, requiring the exact canonical
+/// relative path `../../schema/postgres/<filename>` with no intermediate traversal.
 fn included_sql_filename(expr: &syn::Expr) -> std::result::Result<String, String> {
     let missing = || format!("does not include a file from {DIRECTORY}");
     let syn::Expr::Macro(expr_mac) = expr else {
@@ -322,16 +312,12 @@ fn included_sql_filename(expr: &syn::Expr) -> std::result::Result<String, String
         .mac
         .parse_body::<syn::LitStr>()
         .map_err(|err| format!("has an invalid include_str! argument: {err}"))?;
-    let resolved = resolve_included_path(&lit.value()).ok_or_else(missing)?;
-    if resolved.parent() != Some(Path::new(DIRECTORY)) {
+    let value = lit.value();
+    let Some(name) = value.strip_prefix(INCLUDE_PREFIX) else {
         return Err(missing());
-    }
-    resolved
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|n| !n.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(missing)
+    };
+    let invalid = name.is_empty() || matches!(name, "." | "..") || name.contains(['/', '\\']);
+    (!invalid).then(|| name.to_owned()).ok_or_else(missing)
 }
 
 #[cfg(test)]
@@ -396,6 +382,11 @@ mod tests {
         }
     }
 
+    fn assert_refused(src: &str, needle: &str) {
+        let got = find_text(&[BASE], src);
+        assert!(got.iter().any(|p| p.contains(needle)), "{src}: {got:?}");
+    }
+
     #[test]
     fn conditional_compilation_attributes_are_refused() {
         let cases = [
@@ -411,34 +402,45 @@ mod tests {
             format!("const STEPS: [Step; 1] = [Step {{ version: 1, sql: #[cfg(any())] {INC} }}];"),
         ];
         for src in &cases {
-            let got = find_text(&[BASE], src);
-            assert!(
-                got.iter()
-                    .any(|p| p.contains("conditional compilation attributes")),
-                "{src}: {got:?}"
-            );
+            assert_refused(src, "conditional compilation attributes");
         }
     }
 
     #[test]
     fn include_str_outside_migrations_directory_is_refused() {
-        for bad in [
-            "../../other/schema/postgres/0001_baseline.sql",
-            "/crates/store/schema/postgres/0001_baseline.sql",
-            "../../../../../crates/store/schema/postgres/0001_baseline.sql",
-            "../../schema/postgres/sub/0001_baseline.sql",
-            "../../schema/postgres/",
-        ] {
-            let src = format!(
-                "const STEPS: [Step; 1] = [Step {{ version: 1, sql: include_str!(\"{bad}\") }}];"
+        let bad = "../../other/schema/postgres/0001_baseline.sql\
+            |/crates/store/schema/postgres/0001_baseline.sql\
+            |../../../../../crates/store/schema/postgres/0001_baseline.sql\
+            |../../schema/sub/../postgres/0001_baseline.sql\
+            |./../../schema/postgres/0001_baseline.sql\
+            |../../schema/postgres/./0001_baseline.sql\
+            |../../schema/postgres/sub/../0001_baseline.sql\
+            |../../schema/postgres/sub/0001_baseline.sql\
+            |../../schema/postgres/|../../schema/postgres/.|../../schema/postgres/..";
+        for p in bad.split('|') {
+            let s = format!(
+                "const STEPS: [Step; 1] = [Step {{ version: 1, sql: include_str!(\"{p}\") }}];"
             );
-            let got = find_text(&[BASE], &src);
-            assert!(
-                got.iter()
-                    .any(|p| p.contains("does not include a file from")),
-                "{bad:?}: {got:?}"
-            );
+            assert_refused(&s, "does not include a file from");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_migrations_directory_are_refused() {
+        use crate::files::testing;
+        let root = testing::scratch("migrations-symlink");
+        testing::write(&root, LIST, &list(&[(1, BASE)]));
+        testing::write(&root, &format!("{DIRECTORY}/{BASE}"), "SELECT 1;\n");
+        let link = format!("{DIRECTORY}/0002_link.sql");
+        std::os::unix::fs::symlink(root.join(format!("{DIRECTORY}/{BASE}")), root.join(&link))
+            .expect("symlink is created");
+        let (_, places) = places_in(&root).expect("places_in runs");
+        let shown: Vec<String> = places.iter().map(ToString::to_string).collect();
+        assert_places(
+            &shown,
+            &[(&format!("{link}:1"), "may not contain symlinks")],
+        );
     }
 
     fn stmt_places(text: &str) -> Vec<String> {

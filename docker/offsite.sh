@@ -126,7 +126,8 @@ validate_and_normalize_s3_prefix() {
 # Ensures no mounted config file or FVOCI_CONFIG overrides file_storage, s3 bucket, or
 # s3 key_prefix inconsistently with the compose environment settings. When compose omits
 # FVOCI_FILE_STORAGE_S3_KEY_PREFIX (pass-through), adopts a validated mounted key_prefix
-# into `mounted_prefix`. Never prints any value from the config file.
+# from /opt/fvoci or /opt/fvoci/config.json into `mounted_prefix` (matching entrypoint.sh
+# and update.sh). Never prints any value from the config file.
 check_s3_config_consistency() {
     _chk_storage=$1
     _chk_bucket=$2
@@ -176,10 +177,14 @@ check_s3_config_consistency() {
                     fail "mounted config $mtarget sets file_storage_s3.key_prefix inconsistently with compose FVOCI_FILE_STORAGE_S3_KEY_PREFIX; align .env and mounted config before running offsite.sh"
                 fi
             else
-                if [ -n "$mounted_prefix" ] && [ "$mounted_prefix" != "$norm_cfg_prefix" ]; then
-                    fail "multiple mounted config files disagree on file_storage_s3.key_prefix; align mounted configs before running offsite.sh"
-                fi
-                mounted_prefix=$norm_cfg_prefix
+                case $mtarget in
+                /opt/fvoci | /opt/fvoci/config.json)
+                    if [ -n "$mounted_prefix" ] && [ "$mounted_prefix" != "$norm_cfg_prefix" ]; then
+                        fail "multiple mounted config files disagree on file_storage_s3.key_prefix; align mounted configs before running offsite.sh"
+                    fi
+                    mounted_prefix=$norm_cfg_prefix
+                    ;;
+                esac
             fi
             unset norm_cfg_prefix
         fi
@@ -300,7 +305,11 @@ backup)
         trap 'exit 129' HUP
         trap 'exit 130' INT
         trap 'exit 143' TERM
-        tr -d '\r' <"$folder/files.manifest" | awk 'length($0) > 0' | LC_ALL=C sort -u >"$verify_dir/expected"
+        cat -- "$folder/files.manifest" >"$verify_dir/manifest.raw" ||
+            fail "cannot read $folder/files.manifest: refusing to publish offsite:backups/$name/made"
+        tr -d '\r' <"$verify_dir/manifest.raw" >"$verify_dir/manifest.lf"
+        awk 'length($0) > 0' "$verify_dir/manifest.lf" >"$verify_dir/manifest.nonempty"
+        LC_ALL=C sort -u "$verify_dir/manifest.nonempty" >"$verify_dir/expected"
         if [ -s "$verify_dir/expected" ]; then
             status=0
             run_rclone lsf "$quiet" -R --files-only offsite:files </dev/null >"$verify_dir/present.raw" || status=$?
