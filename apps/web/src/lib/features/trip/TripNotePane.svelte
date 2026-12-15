@@ -151,12 +151,16 @@
 <style>
   .note-pane {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
     align-content: start;
     min-width: 0;
     max-width: 52rem;
     margin-inline: auto;
     padding: 1rem;
+  }
+  .note-pane > :global(*) {
+    min-width: 0;
   }
   .note-head {
     display: flex;
@@ -166,7 +170,7 @@
   }
   .note-title,
   .note-title-input {
-    flex: 1 1 14rem;
+    flex: 1 1 8rem;
     min-width: 0;
     min-height: 2.75rem;
     font-size: var(--text-xl);
