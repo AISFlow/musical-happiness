@@ -54,14 +54,10 @@ impl NotificationReader<'_> {
             .push_bind(" WHERE n.recipient_id = ", Id(self.user_id));
         let mut closed = Vec::new();
         for row in scope.fetch_all(sql).await? {
-            let Some(kind_text) = row.opt_text(1)? else {
+            let (Some(kind_text), None) = (row.opt_text(1)?, row.opt_time(2)?) else {
                 closed.push(row.id(0)?);
                 continue;
             };
-            if row.opt_time(2)?.is_some() {
-                closed.push(row.id(0)?);
-                continue;
-            }
             let kind = kind_text
                 .parse()
                 .map_err(|error: fvoci_model::UnknownOrgKind| StoreError::Corrupt {
@@ -87,6 +83,7 @@ impl NotificationReader<'_> {
                 .bind_list(closed.iter().map(|org_id| Id(org_id)))
                 .push(")");
         }
+        sql.push(crate::notification_triage::LIVE_ORG);
     }
 }
 
@@ -286,7 +283,8 @@ impl Store {
                         .push(", updated_at)")
                         .push_bind(" WHERE recipient_id = ", Id(reader.user_id))
                         .push_bind(" AND id = ", Id(notification_id))
-                        .push(" AND read_at IS NULL");
+                        .push(" AND read_at IS NULL")
+                        .push(crate::notification_triage::LIVE_ORG);
                     scope.execute(sql).await?;
                 }
                 Ok(Some(row.id(0)?))

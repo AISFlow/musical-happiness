@@ -175,6 +175,7 @@ impl Store {
                 .push_bind(" WHERE purge_after IS NOT NULL AND id = ", scope.org()?);
             scope.execute(sql).await?;
             crate::embeddings::upkeep::requeue_org_sources(scope).await?;
+            crate::paper::pages::requeue_org_ingest_jobs(scope, now).await?;
             record(scope, actor_id, AuditAction::OrgDeletionCancelled, now).await?;
             Ok(true)
         })

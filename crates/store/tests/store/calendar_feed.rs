@@ -28,7 +28,7 @@ async fn make_session(store: &Store, user_id: &str, digest: &str, now: i64) -> S
         user_id: user_id.to_owned(),
         created_at: now,
         last_used_at: now,
-        expires_at: now + 86_400_000,
+        expires_at: now.max(store.clock().now_millis()) + 86_400_000,
         ..Session::default()
     };
     let ok = store

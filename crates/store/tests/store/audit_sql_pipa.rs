@@ -1,5 +1,6 @@
 //! Regression tests for Phase 2 Axis 1 SQL/PIPA remediation (items A1-1..A1-6, B1-1..B1-6).
 
+mod coderabbit;
 mod embeddings;
 mod tokens;
 

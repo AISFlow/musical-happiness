@@ -19,6 +19,11 @@ use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 use crate::notifications::{NOTIFICATION_COLUMNS, NotificationReader, StoredNotification};
 
+/// Live-organization guard appended directly to final `notifications` statements so a
+/// concurrent outbox commit or org soft-delete cannot expose a deleted org's notification.
+pub(crate) const LIVE_ORG: &str = " AND EXISTS (SELECT 1 FROM organizations AS live_org \
+     WHERE live_org.id = notifications.org_id AND live_org.deleted_at IS NULL)";
+
 /// What a change of one notification sets: the text after `SET`, with `now` bound where
 /// it is written `{now}`.
 const UNREAD: &str = "read_at = NULL, archived_at = NULL";

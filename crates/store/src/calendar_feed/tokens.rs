@@ -130,12 +130,13 @@ impl Store {
             if !scope.exists(lock_user).await? {
                 return Ok(CalendarFeedIssuance::SessionEnded);
             }
+            let checked_at = new.now.max(scope.now_millis());
             let mut lock_session = scope.sql("SELECT id FROM sessions WHERE id = ");
             lock_session
                 .bind(Id(new.session_id))
                 .push_bind(" AND user_id = ", Id(new.user_id))
                 .push_bind(" AND token_hash = ", new.session_token_digest)
-                .push_bind(" AND expires_at > ", Time(new.now))
+                .push_bind(" AND expires_at > ", Time(checked_at))
                 .push_lock(scope.row_lock(LockRank::Session, new.session_id, RowLock::Share));
             if !scope.exists(lock_session).await? {
                 return Ok(CalendarFeedIssuance::SessionEnded);

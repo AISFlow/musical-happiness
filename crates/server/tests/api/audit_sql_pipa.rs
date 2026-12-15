@@ -37,19 +37,15 @@ async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
     ts.client_with_token(&cookie)
 }
 
-/// A1-5: Suspending personal data processing (PIPA Art. 37) immediately closes public-link
-/// WebSocket readers of the user's personal space and hides public links until resumed.
-#[tokio::test]
-async fn processing_suspension_closes_personal_space_public_links_and_ws_readers() {
-    let ts = Setup::local_mode().start().await.init_basic().await;
-    let user2 = ts.client2.me().await;
-    let own = own_workspace(&ts.client2).await;
-    let own_ws = &own.id;
-
+async fn seed_personal_shared_board(
+    ts: &TestServer,
+    user_id: &str,
+    own: &UserWorkspace,
+) -> (String, String, String) {
     let board: Container = ts
         .client2
         .create_board(&new_board(
-            own_ws,
+            &own.id,
             ContainerVisibility::Private,
             "Own Public",
         ))
@@ -58,7 +54,7 @@ async fn processing_suspension_closes_personal_space_public_links_and_ws_readers
     let card: Value = ts
         .client2
         .post(
-            &format!("/w/{own_ws}/boards/{}/cards", board.id),
+            &format!("/w/{}/boards/{}/cards", own.id, board.id),
             &json!({"title": "Personal Shared Card"}),
         )
         .await
@@ -85,28 +81,49 @@ async fn processing_suspension_closes_personal_space_public_links_and_ws_readers
             &board.id,
             PublicLinkChange::On,
             &fvoci_model::new_id(),
-            &user2.id,
+            user_id,
         )
         .await
         .expect("share own board")
         .token;
-    let shared_url = format!("/shared/{}?readToken={read_token}", board.id);
+    (board.id, card_id, read_token)
+}
 
-    // Baseline: anonymous HTTP GET works and an anonymous WS reader subscribes.
+/// A1-5: Suspending personal data processing (PIPA Art. 37) immediately closes public-link
+/// WebSocket readers of the user's personal space and hides public links until resumed.
+#[tokio::test]
+async fn processing_suspension_closes_personal_space_public_links_and_ws_readers() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let user2 = ts.client2.me().await;
+    let own = own_workspace(&ts.client2).await;
+    let (board_id, card_id, read_token) = seed_personal_shared_board(&ts, &user2.id, &own).await;
+    let shared_url = format!("/shared/{board_id}?readToken={read_token}");
+
+    // Baseline: anonymous HTTP GET works, cached Audience::shared_board is true, and WS subscribes.
     ts.anonymous().get(&shared_url).await.check_ok();
+    let own_audience = fvoci_server::app::Audience::new(
+        ts.app.store().for_org(&own.org_id).expect("own org handle"),
+    );
+    assert!(
+        own_audience
+            .shared_board(&board_id, &read_token)
+            .await
+            .expect("baseline shared_board")
+    );
     let mut reader = Socket::connect(&ts).await;
     reader
         .send(json!({
             "type": "subscribeBlocks",
-            "workspaceId": own_ws,
+            "workspaceId": own.id,
             "blockIds": [card_id],
             "readToken": read_token,
         }))
         .await;
-    // Wait briefly so subscription registers before operator suspends.
-    let _ = reader
-        .next_json(std::time::Duration::from_millis(150))
-        .await;
+    let ack = reader
+        .next_json(PATIENCE)
+        .await
+        .expect("blocksSubscribed ack");
+    assert_eq!(ack["type"], json!("blocksSubscribed"));
 
     // Operator suspends user2's processing: WS reader is evicted and public link returns 404.
     let operator = confirm_password(&ts, &ts.client).await;
@@ -124,8 +141,14 @@ async fn processing_suspension_closes_personal_space_public_links_and_ws_readers
         "live WS reader of suspended user's personal space must be evicted"
     );
     ts.anonymous().get(&shared_url).await.check_not_found();
+    assert!(
+        !own_audience
+            .shared_board(&board_id, &read_token)
+            .await
+            .expect("suspended shared_board")
+    );
 
-    // Resuming processing restores public link access.
+    // Resuming processing invalidates the cached false and restores public link access.
     operator
         .post(
             &format!("/operator/users/{}/suspension", user2.id),
@@ -133,6 +156,12 @@ async fn processing_suspension_closes_personal_space_public_links_and_ws_readers
         )
         .await
         .check_ok();
+    assert!(
+        own_audience
+            .shared_board(&board_id, &read_token)
+            .await
+            .expect("resumed shared_board")
+    );
     ts.anonymous().get(&shared_url).await.check_ok();
     ts.teardown().await;
 }

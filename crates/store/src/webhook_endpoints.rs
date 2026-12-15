@@ -22,7 +22,7 @@ use fvoci_model::{
 use self::rows::{events_param, find, mutates_delivery, park_deliveries};
 pub(crate) use self::rows::{payload_format, turn_off_failing};
 use crate::Store;
-use crate::db::{Id, OptId, Time};
+use crate::db::{Id, LockRank, OptId, RowLock, Time};
 use crate::error::StoreError;
 use crate::org_admin;
 use crate::org_deletion::policy::{PasskeyStepUpFailure, verify_org_passkey_step_up_in_tx};
@@ -175,6 +175,14 @@ impl Store {
     ) -> Result<EndpointMade, StoreError> {
         self.transaction(async |scope| {
             let (_, held) = org_admin::held_by_admin(scope, actor_id).await?;
+            // Hold `users(actor_id)` before `Session` so the `created_by` FK `FOR KEY SHARE`
+            // follows `Organization -> Users -> Session -> OrgPlan` and cannot deadlock with
+            // concurrent passkey removal (`Users (FOR UPDATE) -> Session`).
+            let mut lock_user = scope.sql("SELECT 1 FROM users WHERE id = ");
+            lock_user.bind(Id(actor_id));
+            scope
+                .hold(LockRank::Users, actor_id, lock_user, RowLock::KeyShare)
+                .await?;
             if let Some(session_id) = session_id
                 && let Err(failure) =
                     verify_org_passkey_step_up_in_tx(scope, held, actor_id, session_id).await?
