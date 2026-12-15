@@ -363,12 +363,25 @@ fn oci_embed_traefik_configs_disable_response_buffering() {
         assert_eq!(
             require_u32(buffering, "memRequestBodyBytes", relative),
             262_144,
-            "{relative}: memRequestBodyBytes must match maxRequestBodyBytes so requests stay in RAM"
+            "{relative}: memRequestBodyBytes must match maxRequestBodyBytes"
         );
         assert_eq!(
             yaml_scalar(buffering, "disableResponseBuffer").as_deref(),
             Some("true"),
-            "{relative}: disableResponseBuffer must be true to prevent disk/tmpfs spill"
+            "{relative}: disableResponseBuffer must be true to prevent response buffering"
+        );
+    }
+
+    let host_comments: String =
+        read_repo_file("deploy/oci-embed/traefik/host-dynamic/fvoci-embed.yaml")
+            .lines()
+            .filter(|line| line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+    for required in ["TMPDIR", "tmpfs", "swapoff -a", "--profile proxy"] {
+        assert!(
+            host_comments.contains(required),
+            "deploy/oci-embed/traefik/host-dynamic/fvoci-embed.yaml must document `{required}` for RAM-backed temp storage"
         );
     }
 }

@@ -3,19 +3,24 @@
 # has no fvoci container and whose database and files' volume are empty (new volumes):
 # refuses otherwise, changing nothing. Starts PostgreSQL alone, restores the database in
 # one transaction and the files, runs pending migrations (full-text search is stored in
-# the database and comes back with it), starts fvoci behind closed ingress to compare
-# the files with the records (stopping fvoci on any mismatch), and only then opens the
-# full stack. compose.yaml's header says more.
+# the database and comes back with it), verifies files in a closed-ingress temporary
+# fvoci container (no published ports, detached from edge), tears it down, and only then
+# opens the full stack. compose.yaml's header says more.
 #
 # <backup folder> is trusted input: pg_restore runs SQL as PostgreSQL's superuser,
 # and tar extracts members from files.tar.
 #
 #   docker/restore.sh [-p project] [-f compose.yaml]... [--env-file .env]
 #                     [--profile name]... [--key-not-checked] [--other-project]
-#                     <backup folder>
+#                     [--reconcile-timeout 600] <backup folder>
+#   docker/restore.sh [-p project] [-f compose.yaml]... [--env-file .env]
+#                     [--profile name]... [--reconcile-timeout 600] --verify-only
 #
 # --key-not-checked: proceed when <backup>/env is absent or has no FVOCI_SECRET_KEY.
 # --other-project: proceed when <backup>/made names a different compose project.
+# --reconcile-timeout: seconds (60..3600, default 600) to wait for files/reconcile.
+# --verify-only: verify an already-restored stopped stack behind closed ingress and open
+#                ingress only after files/reconcile succeeds.
 set -eu
 script=restore
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -25,6 +30,8 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 backup=""
 key_not_checked=no
 other_project=no
+verify_only=no
+reconcile_timeout=600
 while [ $# -gt 0 ]; do
     shared_option "$@"
     if [ "$shift_by" -gt 0 ]; then
@@ -40,6 +47,14 @@ while [ $# -gt 0 ]; do
         other_project=yes
         shift
         ;;
+    --verify-only)
+        verify_only=yes
+        shift
+        ;;
+    --reconcile-timeout)
+        reconcile_timeout=${2:?$1 needs a value}
+        shift 2
+        ;;
     -*) fail "unknown option $1" ;;
     *)
         [ -z "$backup" ] || fail "one backup folder, not two"
@@ -48,124 +63,227 @@ while [ $# -gt 0 ]; do
         ;;
     esac
 done
+case $reconcile_timeout in
+'' | *[!0-9]* | 0* | ?????*)
+    fail "--reconcile-timeout takes an integer number of seconds between 60 and 3600"
+    ;;
+esac
+if [ "$reconcile_timeout" -lt 60 ] || [ "$reconcile_timeout" -gt 3600 ]; then
+    fail "--reconcile-timeout takes an integer number of seconds between 60 and 3600"
+fi
+if [ "$verify_only" = yes ]; then
+    [ -z "$backup" ] || fail "--verify-only takes no backup folder (it verifies an already-restored stopped stack)"
+    [ "$key_not_checked" = no ] && [ "$other_project" = no ] ||
+        fail "--key-not-checked and --other-project do not apply with --verify-only"
+fi
 check_shared_options
-[ -n "$backup" ] || fail "which backup folder? (one that backup.sh made)"
-[ -f "$backup/db.dump" ] || fail "$backup has no db.dump: not a folder backup.sh made"
 
 started=$(now_ms)
 storage=$(file_storage)
-if [ -f "$backup/made" ]; then
-    made_project=$(awk -v key="project=" 'index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/\r$/, "", v); print v; exit }' <"$backup/made")
-    made_storage=$(awk -v key="file_storage=" 'index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/\r$/, "", v); print v; exit }' <"$backup/made")
-    if [ -n "$made_project" ] && [ "$made_project" != "$project" ]; then
-        if [ "$other_project" = yes ]; then
-            say "warning: $backup was made for project $made_project, restoring into project $project (--other-project)"
-        else
-            fail "$backup was made for project $made_project, not $project (pass --other-project to restore into another project). Nothing was changed"
+
+if [ "$verify_only" = no ]; then
+    [ -n "$backup" ] || fail "which backup folder? (one that backup.sh made)"
+    [ -f "$backup/db.dump" ] || fail "$backup has no db.dump: not a folder backup.sh made"
+
+    if [ -f "$backup/made" ]; then
+        made_project=$(awk -v key="project=" 'index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/\r$/, "", v); print v; exit }' <"$backup/made")
+        made_storage=$(awk -v key="file_storage=" 'index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/\r$/, "", v); print v; exit }' <"$backup/made")
+        if [ -n "$made_project" ] && [ "$made_project" != "$project" ]; then
+            if [ "$other_project" = yes ]; then
+                say "warning: $backup was made for project $made_project, restoring into project $project (--other-project)"
+            else
+                fail "$backup was made for project $made_project, not $project (pass --other-project to restore into another project). Nothing was changed"
+            fi
+        fi
+        if [ -n "$made_storage" ] && [ "$made_storage" != "$storage" ]; then
+            fail "$backup was made with file_storage=$made_storage, while this installation uses file_storage=$storage. Nothing was changed"
         fi
     fi
-    if [ -n "$made_storage" ] && [ "$made_storage" != "$storage" ]; then
-        fail "$backup was made with file_storage=$made_storage, while this installation uses file_storage=$storage. Nothing was changed"
+    if [ "$storage" = local ]; then
+        [ -f "$backup/files.tar" ] ||
+            fail "$backup has no files.tar (its files were in S3) while this installation keeps them in its volume. Nothing was changed"
+    elif [ -f "$backup/files.tar" ]; then
+        say "the files of $backup/files.tar are not restored: this installation keeps its files in S3"
+    fi
+    # The key that seals the sign-in providers' secrets must be the backup's, or they do
+    # not open. Both are read as compose reads an .env (quotes, escapes, a $ and the
+    # variables it names, multiline values): the value compose gives fvoci now (the shell's
+    # wins over the .env's), against the backup's .env read alone (the shell's
+    # FVOCI_SECRET_KEY left out, which would win over it too). Compared here, printed nowhere.
+    current_key=$(secret_key_from "$env_file") ||
+        fail "compose cannot read FVOCI_SECRET_KEY from $env_file. Nothing was changed"
+    backup_key=""
+    if [ -f "$backup/env" ]; then
+        # What compose says of the backup's .env is not shown (it may quote a secret); a
+        # warning (a $ read as a variable not set) is how compose read it then too.
+        backup_key=$(
+            unset FVOCI_SECRET_KEY
+            secret_key_from "$backup/env"
+        ) || fail "compose cannot read $backup/env (COMPOSE_FILE='$COMPOSE_FILE' docker compose --env-file '$backup/env' config -q says why, quoting it). Nothing was changed"
+    fi
+    if [ -n "$backup_key" ]; then
+        [ "$backup_key" = "$current_key" ] ||
+            fail "FVOCI_SECRET_KEY is not the backup's ($backup/env has it): the sign-in providers' secrets would not open. Nothing was changed"
+    elif [ "$key_not_checked" = yes ]; then
+        say "warning: $backup/env does not say FVOCI_SECRET_KEY (--key-not-checked): the .env's must be the one the backup was made with"
+    else
+        fail "$backup/env does not say FVOCI_SECRET_KEY (pass --key-not-checked if you verified that this .env has the backup's FVOCI_SECRET_KEY). Nothing was changed"
+    fi
+    unset backup_key current_key
+    fvoci_containers=$(compose ps --all --quiet fvoci) || fail "compose cannot list the containers of $project"
+    [ -z "$fvoci_containers" ] ||
+        fail "fvoci has a container: a restore goes into an installation without one (docker compose down, and remove its volumes postgres-data and fvoci-data). Nothing was changed"
+else
+    if running fvoci; then
+        fail "fvoci is already running: --verify-only verifies an already-restored stopped stack (stop fvoci first). Nothing was changed"
     fi
 fi
-if [ "$storage" = local ]; then
-    [ -f "$backup/files.tar" ] ||
-        fail "$backup has no files.tar (its files were in S3) while this installation keeps them in its volume. Nothing was changed"
-elif [ -f "$backup/files.tar" ]; then
-    say "the files of $backup/files.tar are not restored: this installation keeps its files in S3"
-fi
-# The key that seals the sign-in providers' secrets must be the backup's, or they do
-# not open. Both are read as compose reads an .env (quotes, escapes, a $ and the
-# variables it names, multiline values): the value compose gives fvoci now (the shell's
-# wins over the .env's), against the backup's .env read alone (the shell's
-# FVOCI_SECRET_KEY left out, which would win over it too). Compared here, printed nowhere.
-current_key=$(secret_key_from "$env_file") ||
-    fail "compose cannot read FVOCI_SECRET_KEY from $env_file. Nothing was changed"
-backup_key=""
-if [ -f "$backup/env" ]; then
-    # What compose says of the backup's .env is not shown (it may quote a secret); a
-    # warning (a $ read as a variable not set) is how compose read it then too.
-    backup_key=$(
-        unset FVOCI_SECRET_KEY
-        secret_key_from "$backup/env"
-    ) || fail "compose cannot read $backup/env (COMPOSE_FILE='$COMPOSE_FILE' docker compose --env-file '$backup/env' config -q says why, quoting it). Nothing was changed"
-fi
-if [ -n "$backup_key" ]; then
-    [ "$backup_key" = "$current_key" ] ||
-        fail "FVOCI_SECRET_KEY is not the backup's ($backup/env has it): the sign-in providers' secrets would not open. Nothing was changed"
-elif [ "$key_not_checked" = yes ]; then
-    say "warning: $backup/env does not say FVOCI_SECRET_KEY (--key-not-checked): the .env's must be the one the backup was made with"
-else
-    fail "$backup/env does not say FVOCI_SECRET_KEY (pass --key-not-checked if you verified that this .env has the backup's FVOCI_SECRET_KEY). Nothing was changed"
-fi
-unset backup_key current_key
-fvoci_containers=$(compose ps --all --quiet fvoci) || fail "compose cannot list the containers of $project"
-[ -z "$fvoci_containers" ] ||
-    fail "fvoci has a container: a restore goes into an installation without one (docker compose down, and remove its volumes postgres-data and fvoci-data). Nothing was changed"
+
+verify_override=""
+verify_active=no
+verify_egress_net=no
+reconcile_hint=no
+verify_compose() {
+    COMPOSE_FILE="$COMPOSE_FILE:$verify_override" docker compose --env-file "$env_file" "$@"
+}
+cleanup_verify() {
+    if [ "$verify_active" = yes ] && [ -n "$verify_override" ] && [ -f "$verify_override" ]; then
+        verify_compose rm --stop --force fvoci >/dev/null 2>&1 || true
+    fi
+    if [ "$verify_egress_net" = yes ]; then
+        docker network rm "${project}_restore_verify_egress" >/dev/null 2>&1 || true
+        verify_egress_net=no
+    fi
+    if [ -n "$verify_override" ]; then
+        rm -f -- "$verify_override"
+        verify_override=""
+    fi
+    verify_active=no
+}
 
 stage="starting PostgreSQL"
-stop_fvoci_on_fail=no
 said_where_it_stopped() {
     status=$?
+    cleanup_verify
     if [ "$status" -ne 0 ]; then
-        if [ "$stop_fvoci_on_fail" = yes ]; then
-            compose stop fvoci >/dev/null 2>&1 || true
-        fi
         printf '%s\n' "restore: stopped while $stage." >&2
+        if [ "$reconcile_hint" = yes ]; then
+            printf '%s\n' \
+                "restore: the closed-ingress verification container was removed and ingress was NOT opened." \
+                "restore: after restoring any missing files or increasing --reconcile-timeout, resume with:" \
+                "  docker/restore.sh -p $project --env-file '$env_file' --reconcile-timeout <60..3600> --verify-only" >&2
+        fi
     fi
 }
 trap said_where_it_stopped EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
 say "starting PostgreSQL alone"
 compose up --detach --wait --wait-timeout 300 postgres
 
-# Empty: no table, view or sequence of the database's own, no file in the volume.
-stage="looking whether the database and the volume are empty (nothing was changed)"
-relations=$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'
-      AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')")
-[ "$relations" = 0 ] ||
-    fail "the database holds $relations tables and the like: a restore goes into an empty one (docker compose down, then remove the project's volume postgres-data). Nothing was changed: PostgreSQL alone was started"
-if [ "$storage" = local ]; then
-    present=$(compose run --rm --no-deps -T --pull never --entrypoint find fvoci /data/files \
-        -mindepth 1 -not -path '/data/files/.tmp*' -not -name .fvoci-ready -print -quit)
-    [ -z "$present" ] ||
-        fail "the files' volume holds files: a restore goes into an empty one (remove the project's volume fvoci-data). Nothing was changed: PostgreSQL alone was started"
+if [ "$verify_only" = no ]; then
+    # Empty: no table, view or sequence of the database's own, no file in the volume.
+    stage="looking whether the database and the volume are empty (nothing was changed)"
+    relations=$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'
+          AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')")
+    [ "$relations" = 0 ] ||
+        fail "the database holds $relations tables and the like: a restore goes into an empty one (docker compose down, then remove the project's volume postgres-data). Nothing was changed: PostgreSQL alone was started"
+    if [ "$storage" = local ]; then
+        present=$(compose run --rm --no-deps -T --pull never --entrypoint find fvoci /data/files \
+            -mindepth 1 -not -path '/data/files/.tmp*' -not -name .fvoci-ready -print -quit)
+        [ -z "$present" ] ||
+            fail "the files' volume holds files: a restore goes into an empty one (remove the project's volume fvoci-data). Nothing was changed: PostgreSQL alone was started"
+    fi
+
+    stage="setting the role fvoci (the database is still empty)"
+    compose run --rm --no-deps -T roles >/dev/null
+    say "restoring the database"
+    # One transaction: a restore that fails leaves the database empty, to be tried again.
+    stage="restoring the database (in one transaction: it is still empty)"
+    compose exec -T postgres pg_restore --username=postgres --dbname=fvoci \
+        --exit-on-error --single-transaction <"$backup/db.dump"
+    if [ "$storage" = local ]; then
+        say "restoring the files"
+        stage="restoring the files: the database is restored; remove the volumes before trying again"
+        compose run --rm --no-deps -T --pull never --entrypoint tar fvoci \
+            --extract --no-same-owner --file=- --directory=/data -- files <"$backup/files.tar"
+    fi
+else
+    stage="checking that the database is restored before --verify-only"
+    relations=$(sql "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'
+          AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')")
+    [ "$relations" != 0 ] ||
+        fail "the database is empty: nothing to verify with --verify-only (run restore.sh <backup folder> first)"
+    stage="setting the role fvoci"
+    compose run --rm --no-deps -T roles >/dev/null
 fi
 
-stage="setting the role fvoci (the database is still empty)"
-compose run --rm --no-deps -T roles >/dev/null
-say "restoring the database"
-# One transaction: a restore that fails leaves the database empty, to be tried again.
-stage="restoring the database (in one transaction: it is still empty)"
-compose exec -T postgres pg_restore --username=postgres --dbname=fvoci \
-    --exit-on-error --single-transaction <"$backup/db.dump"
-if [ "$storage" = local ]; then
-    say "restoring the files"
-    stage="restoring the files: the database is restored; remove the volumes before trying again"
-    compose run --rm --no-deps -T --pull never --entrypoint tar fvoci \
-        --extract --no-same-owner --file=- --directory=/data -- files <"$backup/files.tar"
-fi
-
-say "running migrations and starting fvoci behind closed ingress to verify files"
+say "running migrations and starting fvoci in a closed-ingress verification container"
 stage="running migrations (the database and files are restored)"
 compose run --rm --no-deps -T migrate
+has_local_s3=no
 if checked_config --services | grep -qx s3; then
+    has_local_s3=yes
     stage="starting s3 for file verification"
     compose up --detach --no-build --no-deps --wait --wait-timeout 300 s3
 fi
-stage="starting fvoci behind closed ingress (docker compose logs fvoci)"
-stop_fvoci_on_fail=yes
-compose up --detach --no-build --no-deps --wait --wait-timeout 300 fvoci
+
+# Closed-ingress temporary Compose override: clears all published host ports and detaches
+# fvoci from `edge`, keeping only the internal `backend` network (plus an isolated
+# egress-only network when reconciling against an external S3 store). Neither host ports
+# nor any proxy/tunnel on `edge` can reach fvoci before files/reconcile passes.
+stage="creating closed-ingress verification override"
+old_umask=$(umask)
+umask 077
+verify_override=$(mktemp "${TMPDIR:-/tmp}/fvoci-restore-verify.XXXXXX")
+umask "$old_umask"
+case $verify_override in
+*:*) fail "temporary override path $verify_override contains ':' and cannot be appended to COMPOSE_FILE" ;;
+esac
+if [ "$storage" = s3 ] && [ "$has_local_s3" = no ]; then
+    verify_egress_net=yes
+    cat >"$verify_override" <<'YAML'
+services:
+  fvoci:
+    ports: !reset []
+    networks: !override
+      - backend
+      - restore_verify_egress
+    restart: "no"
+networks:
+  restore_verify_egress: {}
+YAML
+else
+    cat >"$verify_override" <<'YAML'
+services:
+  fvoci:
+    ports: !reset []
+    networks: !override
+      - backend
+    restart: "no"
+YAML
+fi
+
+stage="starting closed-ingress verification fvoci container (docker compose logs fvoci)"
+verify_active=yes
+reconcile_hint=yes
+verify_compose up --detach --no-build --no-deps --wait --wait-timeout 300 fvoci
+ready=$(COMPOSE_FILE="$COMPOSE_FILE:$verify_override" fvoci_request http GET /api/v1/ready 30) ||
+    fail "closed-ingress verification fvoci container did not answer /api/v1/ready"
+case $ready in
+200*) ;;
+*) fail "closed-ingress verification fvoci container is not ready ($(first_line "$ready"))" ;;
+esac
 say "schema $(schema_version), $(row_counts)"
 
-# A comparison of the files with the records, which changes nothing, before any ingress
-# (proxy/tunnel) opens. If reconciliation fails or finds missing files, stop fvoci so a
-# broken restore never serves traffic.
-stage="comparing the files with the records before opening ingress (POST /api/v1/admin/files/reconcile)"
-answer=$(fvoci_request admin POST /api/v1/admin/files/reconcile)
+# A comparison of the files with the records, which changes nothing, inside the
+# closed-ingress container before any host port or ingress (proxy/tunnel) opens.
+stage="comparing the files with the records before opening ingress (POST /api/v1/admin/files/reconcile, timeout ${reconcile_timeout}s)"
+answer=$(COMPOSE_FILE="$COMPOSE_FILE:$verify_override" fvoci_request admin POST /api/v1/admin/files/reconcile "$reconcile_timeout")
 case $answer in
 200*) ;;
 *) fail "the files were not compared with the records ($(first_line "$answer"))" ;;
@@ -174,13 +292,21 @@ missing=$(printf '%s' "$answer" | sed -n 's/.*"missing":{"count":\([0-9]*\).*/\1
 [ -n "$missing" ] || fail "the comparison of the files answered what this script does not read: $(printf '%s' "$answer" | tail -n +2)"
 if [ "$storage" = s3 ]; then where="the bucket"; else where="the volume"; fi
 [ "$missing" = 0 ] ||
-    fail "restored $backup, but $missing files the records name are not in $where (fvoci was stopped before opening ingress; inspect or restore missing files before starting)"
-stop_fvoci_on_fail=no
+    fail "verification failed: $missing files the records name are not in $where (ingress was not opened)"
+reconcile_hint=no
 say "every file the records name is in $where"
+
+# Tear down the closed-ingress verification container cleanly before opening normal ingress.
+stage="tearing down closed-ingress verification container"
+cleanup_verify
 
 say "opening the full installation"
 stage="opening the full installation: the database and files are verified (docker compose logs)"
 compose up --detach --no-build --wait --wait-timeout 300
 check_trusted_edge
 trap - EXIT
-say "restored $backup in $(seconds $(($(now_ms) - started)))"
+if [ "$verify_only" = yes ]; then
+    say "verified and opened the installation in $(seconds $(($(now_ms) - started)))"
+else
+    say "restored $backup in $(seconds $(($(now_ms) - started)))"
+fi

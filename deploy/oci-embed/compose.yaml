@@ -75,21 +75,11 @@ services:
         fail() { echo "embed: /run/secrets/embed_api_key must contain a valid API key token" >&2; exit 1; }
         [ -f "$$key_file" ] && [ -r "$$key_file" ] && [ -s "$$key_file" ] || fail
         raw_bytes=$$(wc -c <"$$key_file")
-        clean_bytes=$$(tr -d '\000' <"$$key_file" | wc -c)
+        clean_bytes=$$(tr -d '\000\r' <"$$key_file" | wc -c)
         [ "$$raw_bytes" -eq "$$clean_bytes" ] || fail
-        tab=$$(printf '\t')
-        cr=$$(printf '\r')
         keys=0
         while IFS= read -r line || [ -n "$$line" ]; do
-          line=$${line%"$$cr"}
-          trimmed=$$line
-          while :; do
-            case $$trimmed in
-              ' '* | "$$tab"*) trimmed=$${trimmed#?} ;;
-              *) break ;;
-            esac
-          done
-          case $$trimmed in
+          case $$line in
             '' | '#'*) continue ;;
           esac
           bad=$$(printf '%s' "$$line" | tr -d '\041-\176')
@@ -142,21 +132,11 @@ services:
         fail() { echo "embed: /run/secrets/embed_api_key must contain a valid API key token" >&2; exit 1; }
         [ -f "$$key_file" ] && [ -r "$$key_file" ] && [ -s "$$key_file" ] || fail
         raw_bytes=$$(wc -c <"$$key_file")
-        clean_bytes=$$(tr -d '\000' <"$$key_file" | wc -c)
+        clean_bytes=$$(tr -d '\000\r' <"$$key_file" | wc -c)
         [ "$$raw_bytes" -eq "$$clean_bytes" ] || fail
-        tab=$$(printf '\t')
-        cr=$$(printf '\r')
         keys=0
         while IFS= read -r line || [ -n "$$line" ]; do
-          line=$${line%"$$cr"}
-          trimmed=$$line
-          while :; do
-            case $$trimmed in
-              ' '* | "$$tab"*) trimmed=$${trimmed#?} ;;
-              *) break ;;
-            esac
-          done
-          case $$trimmed in
+          case $$line in
             '' | '#'*) continue ;;
           esac
           bad=$$(printf '%s' "$$line" | tr -d '\041-\176')

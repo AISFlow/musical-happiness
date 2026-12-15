@@ -266,7 +266,8 @@ services:
       FVOCI_FILE_STORAGE: ${FVOCI_FILE_STORAGE:-local}
       FVOCI_FILE_STORAGE_S3_ENDPOINT: ${FVOCI_FILE_STORAGE_S3_ENDPOINT:-}
       FVOCI_FILE_STORAGE_S3_BUCKET: ${FVOCI_FILE_STORAGE_S3_BUCKET:-}
-      FVOCI_FILE_STORAGE_S3_KEY_PREFIX: ${FVOCI_FILE_STORAGE_S3_KEY_PREFIX:-}
+      # Passed only when set in .env or shell so a mounted config.json keeps its key_prefix.
+      FVOCI_FILE_STORAGE_S3_KEY_PREFIX:
       FVOCI_FILE_STORAGE_S3_REGION: ${FVOCI_FILE_STORAGE_S3_REGION:-}
       FVOCI_FILE_STORAGE_S3_HTTPS: ${FVOCI_FILE_STORAGE_S3_HTTPS:-false}
       # An empty secret is not mounted, and an empty *_FILE is passed over.
