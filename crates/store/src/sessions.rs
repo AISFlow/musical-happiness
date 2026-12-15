@@ -379,8 +379,7 @@ pub(crate) enum KeptSession<'a> {
     Only(&'a str),
 }
 
-/// Ends an account's sign-ins and revokes every personal API token and WebDAV device
-/// token across all organizations in the caller's transaction.
+/// Ends an account's sign-ins and revokes its API, WebDAV, and calendar tokens.
 pub(crate) async fn end_sign_ins_of_user(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -393,6 +392,7 @@ pub(crate) async fn end_sign_ins_of_user(
     scope.execute(sql).await?;
     api_tokens::revoke_of_user(scope, user_id).await?;
     dav::revoke_of_user(scope, user_id).await?;
+    crate::calendar_feed::revoke_of_user(scope, user_id).await?;
     Ok(SessionsEnded::new(match kept {
         KeptSession::None => EndedSessionScope::User(user_id.to_owned()),
         KeptSession::Only(id) => EndedSessionScope::UserExcept {
@@ -445,9 +445,8 @@ pub(crate) async fn end_sessions_of_origin(
     }))
 }
 
-/// Ends the sessions of a user made for `identity`, through a provider of its issuer
-/// in whichever organization ([`LoginOrigin::is_of_identity`]): for when the user unlinks
-/// that identity.
+/// Ends a user's sessions, API tokens, and WebDAV tokens made for `identity`
+/// ([`LoginOrigin::is_of_identity`]): for when the user unlinks that identity.
 pub(crate) async fn end_sessions_of_identity(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -458,6 +457,7 @@ pub(crate) async fn end_sessions_of_identity(
         .push_bind(" AND login_subject = ", identity.subject);
     scope.execute(sql).await?;
     api_tokens::revoke_of_identity(scope, user_id, identity).await?;
+    dav::revoke_of_identity(scope, user_id, identity).await?;
     Ok(SessionsEnded::new(EndedSessionScope::Identity {
         user_id: user_id.to_owned(),
         issuer: identity.issuer.to_owned(),

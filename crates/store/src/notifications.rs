@@ -43,10 +43,10 @@ impl NotificationReader<'_> {
         scope: &mut Scope<'_>,
     ) -> Result<Vec<String>, StoreError> {
         let mut sql = scope.sql([
-            "SELECT DISTINCT n.org_id, o.kind, p.id, ",
+            "SELECT DISTINCT n.org_id, o.kind, o.deleted_at, p.id, ",
             HAS_PASSWORD,
             " FROM notifications AS n \
-             JOIN organizations AS o ON o.id = n.org_id \
+             LEFT JOIN organizations AS o ON o.id = n.org_id \
              JOIN users AS u ON u.id = n.recipient_id \
              LEFT JOIN oidc_providers AS p ON p.org_id = n.org_id AND p.sso_required = ",
         ]);
@@ -54,8 +54,17 @@ impl NotificationReader<'_> {
             .push_bind(" WHERE n.recipient_id = ", Id(self.user_id));
         let mut closed = Vec::new();
         for row in scope.fetch_all(sql).await? {
-            let kind = org_kind(&row, 1)?;
-            let takes = taken(kind, row.id(2)?, &row.text(3)?);
+            let (Some(kind_text), None) = (row.opt_text(1)?, row.opt_time(2)?) else {
+                closed.push(row.id(0)?);
+                continue;
+            };
+            let kind = kind_text
+                .parse()
+                .map_err(|error: fvoci_model::UnknownOrgKind| StoreError::Corrupt {
+                    column: "kind",
+                    reason: error.to_string(),
+                })?;
+            let takes = taken(kind, row.id(3)?, &row.text(4)?);
             if !takes.opened_by(self.making) {
                 closed.push(row.id(0)?);
             }
@@ -74,6 +83,7 @@ impl NotificationReader<'_> {
                 .bind_list(closed.iter().map(|org_id| Id(org_id)))
                 .push(")");
         }
+        sql.push(crate::notification_triage::LIVE_ORG);
     }
 }
 
@@ -207,7 +217,7 @@ impl Store {
         self.system()
             .with_conn(async |scope| {
                 let mut sql = scope.sql([
-                    "SELECT o.kind, p.id, ",
+                    "SELECT o.kind, o.deleted_at, p.id, ",
                     HAS_PASSWORD,
                     " FROM organizations AS o \
                      JOIN users AS u ON u.id = ",
@@ -218,9 +228,16 @@ impl Store {
                         true,
                     )
                     .push_bind(" WHERE o.id = ", Id(org_id));
-                for row in scope.fetch_all(sql).await? {
+                let rows = scope.fetch_all(sql).await?;
+                if rows.is_empty() {
+                    return Ok(true);
+                }
+                for row in rows {
+                    if row.opt_time(1)?.is_some() {
+                        return Ok(true);
+                    }
                     let kind = org_kind(&row, 0)?;
-                    let takes = taken(kind, row.id(1)?, &row.text(2)?);
+                    let takes = taken(kind, row.id(2)?, &row.text(3)?);
                     if !takes.opened_by(reader.making) {
                         return Ok(true);
                     }
@@ -266,7 +283,8 @@ impl Store {
                         .push(", updated_at)")
                         .push_bind(" WHERE recipient_id = ", Id(reader.user_id))
                         .push_bind(" AND id = ", Id(notification_id))
-                        .push(" AND read_at IS NULL");
+                        .push(" AND read_at IS NULL")
+                        .push(crate::notification_triage::LIVE_ORG);
                     scope.execute(sql).await?;
                 }
                 Ok(Some(row.id(0)?))

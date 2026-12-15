@@ -149,6 +149,7 @@ CREATE TABLE users (
     erase_kind text,
     erase_actor_channel text,
     erase_actor_user_id uuid,
+    erase_personal_space boolean NOT NULL DEFAULT false,
     erased_at timestamptz,
     first_name text NOT NULL DEFAULT '',
     last_name text NOT NULL DEFAULT '',
@@ -3804,6 +3805,10 @@ CREATE TABLE dav_tokens (
     token_hash bytea NOT NULL,
     scopes jsonb NOT NULL,
     access text NOT NULL DEFAULT 'read_write',
+    origin_provider_id uuid,
+    origin_provider_revision bigint,
+    origin_issuer text,
+    origin_subject text,
     created_at timestamptz NOT NULL,
     last_used_at timestamptz,
     expires_at timestamptz,
@@ -3817,6 +3822,12 @@ CREATE TABLE dav_tokens (
         jsonb_typeof(scopes) = 'array' AND jsonb_array_length(scopes) > 0
         AND scopes <@ '["dav", "library_sync"]'::jsonb),
     CONSTRAINT dav_tokens_access_check CHECK (access IN ('read_only', 'read_write')),
+    CONSTRAINT dav_tokens_origin_check CHECK (
+        (origin_provider_id IS NULL AND origin_provider_revision IS NULL
+            AND origin_issuer IS NULL AND origin_subject IS NULL)
+        OR (origin_provider_id IS NOT NULL AND origin_provider_revision IS NOT NULL
+            AND origin_issuer IS NOT NULL AND origin_subject IS NOT NULL AND origin_subject <> '')
+    ),
     CONSTRAINT dav_tokens_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT dav_tokens_user_id_fkey
@@ -3824,6 +3835,8 @@ CREATE TABLE dav_tokens (
     CONSTRAINT dav_tokens_workspace_org_fkey
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
+CREATE INDEX dav_tokens_origin_provider_idx ON dav_tokens (origin_provider_id)
+    WHERE origin_provider_id IS NOT NULL;
 CREATE INDEX dav_tokens_user_id_idx ON dav_tokens (user_id, created_at DESC);
 CREATE INDEX dav_tokens_workspace_idx ON dav_tokens (org_id, workspace_id)
     WHERE workspace_id IS NOT NULL;
@@ -7659,6 +7672,8 @@ CREATE TABLE notifications (
     archived_at timestamptz,
     automation_name text,
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT notifications_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
         'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled')),
@@ -7707,6 +7722,8 @@ CREATE TABLE notification_outbox (
     actor_token_name text,
     automation_name text,
     CONSTRAINT notification_outbox_pkey PRIMARY KEY (org_id, recipient_id, kind, source_id),
+    CONSTRAINT notification_outbox_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
         'due_today', 'added_to_container', 'automation', 'webhook_disabled'))

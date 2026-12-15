@@ -366,8 +366,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
-            // Of a restoration and the removal for good, the one that comes second finds
-            // the workspace the first left: the removal holds the row.
+            // Restoration and purge serialize on the org row.
             let mut sql = scope.sql("UPDATE workspaces SET deleted_at = NULL");
             sql.push_bind(", modified_by = ", OptId(actor_id))
                 .push_bind(", updated_at = ", Time(scope.now_millis()))
@@ -377,6 +376,7 @@ impl Store {
             if scope.execute(sql).await.map_err(name_taken)? == 0 {
                 return Err(StoreError::not_found("workspace in the trash"));
             }
+            crate::embeddings::upkeep::requeue_workspace_sources(scope, workspace_id).await?;
             let entry = AuditEntry::new("", actor_id, AuditAction::WorkspaceRestored, workspace_id);
             audit::record_entry(scope, &entry).await
         })
@@ -723,11 +723,11 @@ pub(crate) async fn is_last_org_admin(
 }
 
 /// Whether the handle's organization has an administrator besides the user whose
-/// account is in use.
+/// account is in use and not processing-suspended.
 async fn another_admin(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, StoreError> {
     let mut sql = scope.sql(
         "SELECT 1 FROM organization_members AS om JOIN users AS u ON u.id = om.user_id \
-         WHERE u.deleted_at IS NULL AND om.org_id = ",
+         WHERE u.deleted_at IS NULL AND u.processing_suspended_at IS NULL AND om.org_id = ",
     );
     sql.bind(scope.org()?)
         .push_bind(" AND om.role = ", OrgRole::Admin.as_str())

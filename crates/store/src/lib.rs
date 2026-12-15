@@ -184,8 +184,9 @@ pub use body_versions::{
     KeptVersion,
 };
 pub use calendar_feed::{
-    CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
-    CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
+    CalendarFeedCard, CalendarFeedExam, CalendarFeedIssuance, CalendarFeedMeeting,
+    CalendarFeedReview, CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken,
+    NewCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
@@ -249,7 +250,7 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgMembersFilter, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{ApiKeyChange, OpencodeApprovalOutcome, OrgAiChange, OrgAiSave, OrgAiSettings};
-pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
+pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger, PasskeyStepUpFailure};
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::{Written, notes::MentionCandidate, title_links::StubOutcome};
@@ -257,14 +258,9 @@ pub use passkeys::{
     ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
     PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,
 };
-pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
-pub use person_names::ChangedName;
 pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
-pub use reactions::Reacted;
 #[cfg(feature = "test-util")]
 pub use revisions::HeldWrite;
-pub use revisions::{Fence, ReadSet, Stamp};
-pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_text::{NumberSearch, TextFound, TextHit, TextSearch};
 pub use server_lock::{ServerFence, ServerLock};
@@ -276,25 +272,28 @@ pub use signups::{
 pub use storage_quota::{
     OrgStorageCounters, ReapedReservations, StorageDriftReport, StorageReservation,
 };
-pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, EmptyWorkspaceTrash, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
-pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use visibility::{VisibilityScope, VisibilityVersion};
 pub use webhook_deliveries::{
     Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, NotedTest, PREVIOUS_SECRET_SIGNS_MILLIS,
     Redelivery, Settled,
 };
-pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
+pub use webhook_endpoints::{
+    EndpointChange, EndpointChanged, EndpointDeleted, EndpointMade, NewEndpointRow,
+};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
 pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
 pub use {entitlements::OrgPlanEduSnapshot, file_refs::NewBodyFiles, users::AdminChange};
 pub use {error::StoreError, error::Taken, favorites::FavoriteAdded, favorites::StoredFavorite};
+pub use {password_reset::PASSWORD_RESET_LIFETIME_MILLIS, person_names::ChangedName};
+pub use {reactions::Reacted, revisions::Fence, revisions::ReadSet, revisions::Stamp};
+pub use {schema::SchemaCheck, subscriptions::WatchedBlock, unit_reviews::DueReviewCandidate};
 
 use db::Scope;
 use observe::Watch;

@@ -6,9 +6,12 @@
 use fvoci_model::{
     Block, BlockType, CardPropertyDefinition, Container, ContainerKind, ContainerMember,
     ContainerRole, ContainerVisibility, DiaryMaking, NewCourseExam, NewCourseMeeting,
-    NewUnitReview, PropertyType, WorkspaceRole, new_id,
+    NewUnitReview, PropertyType, Session, WorkspaceRole, new_id,
 };
-use fvoci_store::{CalendarFeedWindow, Erasing};
+use fvoci_store::{
+    CalendarFeedIssuance, CalendarFeedTokenRecord, CalendarFeedWindow, Erasing,
+    NewCalendarFeedToken, Store,
+};
 use serde_json::json;
 
 use crate::common;
@@ -16,6 +19,49 @@ use crate::common;
 const T0: i64 = 1_764_633_600_000; // 2025-12-02T00:00:00Z
 const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+async fn make_session(store: &Store, user_id: &str, digest: &str, now: i64) -> String {
+    let user = store.get_user_by_id(user_id).await.expect("user exists");
+    let id = new_id();
+    let session = Session {
+        id: id.clone(),
+        user_id: user_id.to_owned(),
+        created_at: now,
+        last_used_at: now,
+        expires_at: now.max(store.clock().now_millis()) + 86_400_000,
+        ..Session::default()
+    };
+    let ok = store
+        .create_session(&session, digest, &user.password_hash)
+        .await
+        .expect("session created");
+    assert!(ok, "session must be stored");
+    id
+}
+
+async fn issue_token(
+    store: &Store,
+    user_id: &str,
+    session_id: &str,
+    session_digest: &str,
+    token_hash: &str,
+    now: i64,
+) -> CalendarFeedTokenRecord {
+    match store
+        .upsert_calendar_feed_token(NewCalendarFeedToken {
+            user_id,
+            session_id,
+            session_token_digest: session_digest,
+            token_hash,
+            now,
+        })
+        .await
+        .expect("upsert calendar feed token")
+    {
+        CalendarFeedIssuance::Issued(record) => record,
+        CalendarFeedIssuance::SessionEnded => panic!("expected live session to issue token"),
+    }
+}
 
 #[tokio::test]
 async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
@@ -31,10 +77,8 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
         None
     );
 
-    let first = store
-        .upsert_calendar_feed_token(&user_id, HASH_A, T0)
-        .await
-        .expect("issue first token");
+    let session_id = make_session(store, &user_id, "cal-sess-1", T0).await;
+    let first = issue_token(store, &user_id, &session_id, "cal-sess-1", HASH_A, T0).await;
     assert_eq!(first.user_id, user_id);
     assert_eq!(first.created_at, T0);
     assert_eq!(first.last_used_at, None);
@@ -71,10 +115,15 @@ async fn token_lifecycle_rotation_monotonic_last_used_and_revocation() {
     assert_eq!(status.last_used_at, Some(T0 + 5_000));
 
     // Rotate token: old hash stops resolving, last_used_at resets, stale hash update ignored.
-    let rotated = store
-        .upsert_calendar_feed_token(&user_id, HASH_B, T0 + 10_000)
-        .await
-        .expect("rotate token");
+    let rotated = issue_token(
+        store,
+        &user_id,
+        &session_id,
+        "cal-sess-1",
+        HASH_B,
+        T0 + 10_000,
+    )
+    .await;
     assert_eq!(rotated.created_at, T0 + 10_000);
     assert_eq!(rotated.last_used_at, None);
     assert_eq!(
@@ -134,14 +183,18 @@ async fn user_row_cascade_delete_and_erasure_remove_calendar_feed_tokens() {
     let user_cascade = common::user(store, "cascade_cal").await;
     let user_erase = common::user(store, "erase_cal").await;
 
-    store
-        .upsert_calendar_feed_token(&user_cascade, HASH_A, T0)
-        .await
-        .expect("insert cascade token");
-    store
-        .upsert_calendar_feed_token(&user_erase, HASH_B, T0)
-        .await
-        .expect("insert erase token");
+    let sess_cascade = make_session(store, &user_cascade, "cal-casc-1", T0).await;
+    let sess_erase = make_session(store, &user_erase, "cal-erase-1", T0).await;
+    issue_token(
+        store,
+        &user_cascade,
+        &sess_cascade,
+        "cal-casc-1",
+        HASH_A,
+        T0,
+    )
+    .await;
+    issue_token(store, &user_erase, &sess_erase, "cal-erase-1", HASH_B, T0).await;
 
     // Physical DELETE FROM users cascades to calendar_feed_tokens.
     common::remove_own_space(&test, &user_cascade).await;
@@ -184,10 +237,8 @@ async fn suspended_or_deactivated_user_token_is_never_live() {
     let test = common::setup().await;
     let store = &test.store;
     let user_id = common::user(store, "susp_cal").await;
-    store
-        .upsert_calendar_feed_token(&user_id, HASH_A, T0)
-        .await
-        .expect("insert token");
+    let session_id = make_session(store, &user_id, "cal-susp-1", T0).await;
+    issue_token(store, &user_id, &session_id, "cal-susp-1", HASH_A, T0).await;
 
     // Suspend personal data processing.
     common::try_execute_raw(

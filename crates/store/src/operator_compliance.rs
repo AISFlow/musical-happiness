@@ -548,6 +548,10 @@ impl Store {
     ///
     /// Returns [`StoreError::UserNotFound`] if no active user has `user_id`, and
     /// [`StoreError::Database`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "invalidates user personal space visibility"
+    )]
     pub async fn operator_set_processing_suspended(
         &self,
         user_id: &str,
@@ -555,59 +559,54 @@ impl Store {
         now: i64,
         audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<SuspensionOutcome, StoreError> {
-        self.transaction(async |scope| {
-            let _held_instance = users::lock_instance(scope).await?;
-            users::lock_user(scope, user_id).await?;
-            match action {
-                SuspensionAction::Suspend { reason } => {
-                    let mut admin_sql = scope.sql("SELECT is_admin FROM users WHERE id = ");
-                    admin_sql.bind(Id(user_id));
-                    if scope.first::<bool>(admin_sql).await?.unwrap_or(false)
-                        && !users::has_another_active_admin(scope, user_id).await?
-                    {
-                        return Ok(SuspensionOutcome::LastAdmin);
+        self.system()
+            .transaction(async |scope| {
+                let _held_instance = users::lock_instance(scope).await?;
+                users::lock_user(scope, user_id).await?;
+                let (suspended_at, suspended_reason, ended) = match action {
+                    SuspensionAction::Suspend { reason } => {
+                        let mut admin_sql = scope.sql("SELECT is_admin FROM users WHERE id = ");
+                        admin_sql.bind(Id(user_id));
+                        if scope.first::<bool>(admin_sql).await?.unwrap_or(false)
+                            && !users::has_another_active_admin(scope, user_id).await?
+                        {
+                            return Ok(SuspensionOutcome::LastAdmin);
+                        }
+                        let mut sql = scope.sql("UPDATE users SET processing_suspended_at = ");
+                        sql.bind(Time(now))
+                            .push_bind(", processing_suspended_reason = ", reason)
+                            .push_bind(", updated_at = ", Time(now))
+                            .push_bind(" WHERE id = ", Id(user_id));
+                        scope.execute(sql).await?;
+                        let ended = sessions::end_sessions_for_suspension(scope, user_id).await?;
+                        (Some(now), Some(reason.to_owned()), ended)
                     }
-                    let mut sql = scope.sql("UPDATE users SET processing_suspended_at = ");
-                    sql.bind(Time(now))
-                        .push_bind(", processing_suspended_reason = ", reason)
-                        .push_bind(", updated_at = ", Time(now))
-                        .push_bind(" WHERE id = ", Id(user_id));
-                    scope.execute(sql).await?;
-                    let ended = sessions::end_sessions_for_suspension(scope, user_id).await?;
-                    if let Some(entry) = audit {
-                        record_operator_audit_in_tx(scope, entry).await?;
+                    SuspensionAction::Resume => {
+                        let mut sql = scope.sql(
+                            "UPDATE users SET processing_suspended_at = NULL, \
+                             processing_suspended_reason = NULL, updated_at = ",
+                        );
+                        sql.bind(Time(now)).push_bind(" WHERE id = ", Id(user_id));
+                        scope.execute(sql).await?;
+                        (None, None, SessionsEnded::none())
                     }
-                    Ok(SuspensionOutcome::Applied(SuspensionApplied {
-                        result: OperatorSuspensionResult {
-                            user_id: user_id.to_owned(),
-                            processing_suspended_at: Some(now),
-                            processing_suspended_reason: Some(reason.to_owned()),
-                        },
-                        ended,
-                    }))
+                };
+                if let Some(space) = crate::directory::space_of(scope, user_id).await? {
+                    scope.invalidate_visibility_of(&space)?;
                 }
-                SuspensionAction::Resume => {
-                    let mut sql = scope.sql(
-                        "UPDATE users SET processing_suspended_at = NULL, \
-                         processing_suspended_reason = NULL, updated_at = ",
-                    );
-                    sql.bind(Time(now)).push_bind(" WHERE id = ", Id(user_id));
-                    scope.execute(sql).await?;
-                    if let Some(entry) = audit {
-                        record_operator_audit_in_tx(scope, entry).await?;
-                    }
-                    Ok(SuspensionOutcome::Applied(SuspensionApplied {
-                        result: OperatorSuspensionResult {
-                            user_id: user_id.to_owned(),
-                            processing_suspended_at: None,
-                            processing_suspended_reason: None,
-                        },
-                        ended: SessionsEnded::none(),
-                    }))
+                if let Some(entry) = audit {
+                    record_operator_audit_in_tx(scope, entry).await?;
                 }
-            }
-        })
-        .await
+                Ok(SuspensionOutcome::Applied(SuspensionApplied {
+                    result: OperatorSuspensionResult {
+                        user_id: user_id.to_owned(),
+                        processing_suspended_at: suspended_at,
+                        processing_suspended_reason: suspended_reason,
+                    },
+                    ended,
+                }))
+            })
+            .await
     }
 
     /// Marks an active user's email address as verified at `now`, optionally committing

@@ -20,6 +20,7 @@ mod alone;
 mod api_tokens;
 mod appearances;
 mod attachment_search;
+mod audit_sql_pipa;
 mod block_reads_and_patches;
 mod blocks;
 mod blocks_and_deletion;

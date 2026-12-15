@@ -351,6 +351,7 @@ impl Store {
             if is_own_space_of(scope, user_id).await? {
                 erased.removed = Some(crate::org_erasure::remove_organization(scope, held).await?);
                 erased.removed_own_space = true;
+                ErasureInitiator::mark_personal_space_erased(scope, user_id).await?;
                 return Ok(erased);
             }
             if is_out_of_use(scope).await? && administers_organization(scope, user_id).await? {
@@ -379,18 +380,9 @@ impl Store {
         .await
     }
 
-    /// Ends the erasing of an account at `now`: removes its identities, its sessions,
-    /// its settings and credentials, the names of its tokens from what they were
-    /// copied into (the versions and documents an agent wrote, and what others were
-    /// told the account did through one), the links mailed to its own
-    /// address that nobody used (and the address from those that were), and who it is
-    /// from the records of the audit log about it, in every organization; and leaves of
-    /// its row the identifier, with no name, address or password. Not while the account
-    /// still has a place in an organization, and not for an account whose erasing did
-    /// not begin or ended before: the answer says which.
-    ///
-    /// The links are of any organization: they are held as `link_locks` has it, under
-    /// the turn and each organization's row, before the account's own row.
+    /// Ends the erasing of an account at `now`, removing personal data, token names,
+    /// unused links, and audit identities and leaving only the tombstoned user row.
+    /// Returns [`ErasureEnd::StillPlaced`] while the account still belongs to an org.
     ///
     /// # Errors
     ///
@@ -415,10 +407,10 @@ impl Store {
         .await
     }
 
-    /// Ends the erasing of an account at `now` and atomically records legal registers
-    /// (`privacy_destruction_log`, `admin_privilege_log` if the account was an admin, and
-    /// optional `operator_audit_log`). Persisted initiator metadata from
-    /// [`Store::begin_account_erasure_with_initiator`] takes precedence over `audit`.
+    /// Ends account erasure at `now` and atomically records `privacy_destruction_log`,
+    /// `admin_privilege_log` (if admin), and optional `operator_audit_log`. Persisted
+    /// initiator metadata from [`Store::begin_account_erasure_with_initiator`] takes
+    /// precedence over `audit`.
     ///
     /// # Errors
     ///
@@ -438,7 +430,8 @@ impl Store {
                 personal::hold_organizations_of_links_to(scope, turn, &addresses).await?;
                 let mut sql = scope.sql(
                     "SELECT erase_started_at, erased_at, is_admin, erase_kind, \
-                     erase_actor_channel, erase_actor_user_id FROM users WHERE id = ",
+                     erase_actor_channel, erase_actor_user_id, erase_personal_space \
+                     FROM users WHERE id = ",
                 );
                 sql.bind(Id(user_id));
                 sql.push_lock(scope.row_lock(LockRank::Users, user_id, RowLock::Update));
@@ -455,7 +448,8 @@ impl Store {
                     return Ok(ErasureEnd::NotBegun);
                 }
                 let was_admin = row.bool(2)?.then_some(());
-                let persisted = ErasureInitiator::from_row_at(&row, 3, 4, 5)?;
+                let persisted_own_space = row.bool(6)?;
+                let persisted = ErasureInitiator::from_row_at(&row, 3, 4, 5, 6)?;
                 if has_a_place(scope, user_id).await? {
                     return Ok(ErasureEnd::StillPlaced);
                 }
@@ -483,16 +477,18 @@ impl Store {
                      terms_version = NULL, terms_accepted_at = NULL, privacy_version = NULL, \
                      privacy_accepted_at = NULL, age_confirmed_at = NULL, \
                      processing_suspended_at = NULL, processing_suspended_reason = NULL, \
-                     origin_org_name = NULL, origin_at = NULL, is_admin = ",
+                     origin_org_name = NULL, origin_at = NULL, erase_personal_space = false, \
+                     is_admin = ",
                 );
                 sql.bind(false)
                     .push_bind(", erased_at = ", Time(now))
                     .push_bind(", updated_at = ", Time(now))
                     .push_bind(" WHERE id = ", Id(user_id));
                 scope.execute(sql).await?;
-                let effective = persisted
+                let mut effective = persisted
                     .as_ref()
-                    .map_or(audit, |origin| origin.override_audit(audit));
+                    .map_or(audit, |o| o.override_audit(audit));
+                effective.personal_space_destroyed |= persisted_own_space;
                 operator_compliance::record_account_erasure_registers(
                     scope, user_id, was_admin, counts, effective, now,
                 )
@@ -797,7 +793,8 @@ async fn heir_in(
 ) -> Result<Option<String>, StoreError> {
     let mut sql = scope.sql(
         "SELECT wm.user_id FROM workspace_members AS wm JOIN users AS u ON u.id = wm.user_id \
-         WHERE u.deleted_at IS NULL AND wm.workspace_id = ",
+         WHERE u.deleted_at IS NULL AND u.erased_at IS NULL \
+         AND u.processing_suspended_at IS NULL AND wm.workspace_id = ",
     );
     sql.bind(Id(workspace_id))
         .push_bind(" AND wm.user_id <> ", Id(user_id))

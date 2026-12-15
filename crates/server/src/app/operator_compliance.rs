@@ -297,15 +297,11 @@ impl App {
         Ok(package)
     }
 
-    /// Suspends or resumes personal data processing for `user_id` (PIPA Article 37),
-    /// committing the state mutation and `operator_audit_log` row atomically in one
-    /// database transaction and closing active WebSocket connections on suspension.
+    /// Suspends or resumes personal data processing for `user_id` (PIPA Article 37).
     ///
     /// # Errors
     ///
-    /// Returns `400` if `reason` is invalid, `404` if `user_id` is not an active account,
-    /// `409` (`last_admin`) if suspending would leave no active unsuspended instance
-    /// administrator, or the store's error.
+    /// Returns `400`, `404`, `409` (`last_admin`), or the store's error.
     pub async fn operator_set_suspension(
         &self,
         ctx: &OperatorContext<'_>,
@@ -348,6 +344,9 @@ impl App {
             .audit_failure(ctx, action, target, &reason, result)
             .await?;
         self.ws().close(applied.ended.into_scope());
+        if request.suspended {
+            self.end_own_space_readers_of_user(user_id).await;
+        }
         Ok(applied.result)
     }
 

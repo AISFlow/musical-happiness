@@ -170,12 +170,19 @@ impl Store {
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
             let org = scope.org()?;
-            let mut check = scope.sql("SELECT etag FROM dav_nodes WHERE org_id = ");
+            let mut check = scope.sql(
+                "SELECT n.etag FROM dav_nodes AS n \
+                 JOIN organizations AS o ON o.id = n.org_id \
+                 WHERE n.org_id = ",
+            );
             check
                 .bind(org.clone())
-                .push_bind(" AND id = ", Id(dav_node_id))
-                .push(" AND kind = 'resource' AND NOT is_metadata_hidden")
-                .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share));
+                .push_bind(" AND n.id = ", Id(dav_node_id))
+                .push(
+                    " AND n.deleted_at IS NULL AND o.deleted_at IS NULL \
+                     AND n.kind = 'resource' AND NOT n.is_metadata_hidden",
+                )
+                .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share.of("n")));
             let current_etag: Option<String> = scope.first(check).await?;
             if current_etag.as_deref() != Some(expected_etag) {
                 return Ok(false);
@@ -307,11 +314,17 @@ impl Store {
                 "SELECT DISTINCT p.org_id, p.dav_node_id, n.etag \
                  FROM library_pages AS p \
                  JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
+                 JOIN organizations AS o ON o.id = p.org_id \
+                 LEFT JOIN workspaces AS w ON w.org_id = n.org_id AND w.id = n.workspace_id \
                  LEFT JOIN library_ingest_jobs AS j \
                    ON j.org_id = p.org_id AND j.dav_node_id = p.dav_node_id \
                  WHERE p.analyzer_version < ",
             );
             sql.bind(current_version)
+                .push(
+                    " AND n.deleted_at IS NULL AND o.deleted_at IS NULL \
+                     AND (n.root_kind <> 'workspace' OR w.deleted_at IS NULL)",
+                )
                 .push(" AND (j.id IS NULL OR j.status NOT IN ('pending', 'running'))")
                 .push_bind(" LIMIT ", limit.clamp(1, 200));
             scope
@@ -404,4 +417,54 @@ pub(super) async fn copy_pages_and_job_in_tx(
         .push_bind(" AND dav_node_id = ", Id(src_id));
     scope.execute(cp_job).await?;
     Ok(())
+}
+
+const REQUEUE_INGEST_JOBS: &str = "UPDATE library_ingest_jobs AS j SET \
+     status = 'pending', attempts = 0, leased_until = NULL, dead_letter_reason = NULL, \
+     next_attempt_at = ";
+
+async fn requeue_ingest_jobs(
+    scope: &mut Scope<'_>,
+    root_node_id: Option<&str>,
+    now: i64,
+) -> Result<(), StoreError> {
+    let org = scope.org()?;
+    let mut sql = match root_node_id {
+        Some(root_id) => crate::dav::tree::live_subtree_sql(scope, &[root_id], REQUEUE_INGEST_JOBS),
+        None => scope.sql(REQUEUE_INGEST_JOBS),
+    };
+    sql.changing_no_access()
+        .bind(Time(now))
+        .push_bind(", updated_at = ", Time(now))
+        .push_bind(" FROM dav_nodes AS n WHERE j.org_id = ", org)
+        .push(
+            " AND n.org_id = j.org_id AND n.id = j.dav_node_id \
+              AND j.status IN ('running', 'dead_letter') \
+              AND n.deleted_at IS NULL AND n.kind = 'resource' \
+              AND NOT n.is_metadata_hidden AND n.etag = j.node_etag",
+        );
+    if root_node_id.is_some() {
+        sql.push(" AND j.dav_node_id IN (SELECT id FROM tree WHERE NOT in_cycle)");
+    }
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Resets in-flight or dead-lettered ingest jobs for live WebDAV resources in the scope's
+/// organization back to `pending` (`attempts = 0`) after cancelling scheduled org deletion.
+pub(crate) async fn requeue_org_ingest_jobs(
+    scope: &mut Scope<'_>,
+    now: i64,
+) -> Result<(), StoreError> {
+    requeue_ingest_jobs(scope, None, now).await
+}
+
+/// Resets in-flight or dead-lettered ingest jobs for live WebDAV resources in the restored
+/// subtree rooted at `root_node_id` back to `pending` (`attempts = 0`).
+pub(crate) async fn requeue_dav_subtree_ingest_jobs(
+    scope: &mut Scope<'_>,
+    root_node_id: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    requeue_ingest_jobs(scope, Some(root_node_id), now).await
 }

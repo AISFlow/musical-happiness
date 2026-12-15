@@ -377,16 +377,19 @@ async fn has_acting_admin(
     container_id: &str,
     except: Option<&str>,
 ) -> Result<bool, StoreError> {
-    // An admin counts who can act as one: a member of the board's workspace who is no
-    // guest. A guest is no more than an editor, and who has left opens nothing.
+    // An admin counts who can act as one: an active, unsuspended member of the board's
+    // workspace who is no guest. A guest is no more than an editor, and who has left
+    // opens nothing.
     let mut sql = scope.sql(
         "SELECT 1 FROM container_members AS bm JOIN containers AS b ON b.id = bm.container_id \
          JOIN workspace_members AS wm \
-         ON wm.workspace_id = b.workspace_id AND wm.user_id = bm.user_id WHERE bm.container_id = ",
+         ON wm.workspace_id = b.workspace_id AND wm.user_id = bm.user_id \
+         JOIN users AS u ON u.id = bm.user_id WHERE bm.container_id = ",
     );
     sql.bind(Id(container_id))
         .push_bind(" AND bm.role = ", ContainerRole::Admin.as_str())
-        .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str());
+        .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str())
+        .push(" AND u.deleted_at IS NULL AND u.processing_suspended_at IS NULL");
     if let Some(user_id) = except {
         sql.push_bind(" AND bm.user_id <> ", Id(user_id));
     }

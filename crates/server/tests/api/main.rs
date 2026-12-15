@@ -40,6 +40,7 @@ mod api_tokens_versions;
 mod appearances;
 mod archive_names;
 mod attachment_search;
+mod audit_sql_pipa;
 mod behind_a_tunnel;
 mod block_summaries;
 mod blocks;

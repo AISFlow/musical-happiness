@@ -113,17 +113,21 @@ pub(crate) async fn held_role(
     }
 }
 
-/// Whether no other member of the workspace than the user administers it.
+/// Whether no other active, unsuspended member of the workspace than the user administers it.
 pub(crate) async fn is_only_administrator(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,
 ) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("SELECT 1 FROM workspace_members WHERE workspace_id = ");
+    let mut sql = scope.sql(
+        "SELECT 1 FROM workspace_members AS wm \
+         JOIN users AS u ON u.id = wm.user_id \
+         WHERE wm.workspace_id = ",
+    );
     sql.bind(Id(workspace_id))
-        .push_bind(" AND user_id <> ", Id(user_id))
-        .push_bind(" AND role = ", WorkspaceRole::Admin.as_str())
-        .push(" LIMIT 1");
+        .push_bind(" AND wm.user_id <> ", Id(user_id))
+        .push_bind(" AND wm.role = ", WorkspaceRole::Admin.as_str())
+        .push(" AND u.deleted_at IS NULL AND u.processing_suspended_at IS NULL LIMIT 1");
     Ok(!scope.exists(sql).await?)
 }
 

@@ -5,7 +5,7 @@ use axum::Extension;
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{RawPathParams, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use fvoci_model::{CalendarFeedStatus, CleanFilename, IssuedCalendarFeed};
 use utoipa_axum::router::OpenApiRouter;
@@ -17,8 +17,10 @@ use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::{ApiResult, RequiredSession, created, json_response, no_content};
 use crate::app::App;
+use crate::auth::secret::token_digest;
 use crate::client_address::ClientAddress;
 use crate::error::AppError;
+use crate::http_credentials;
 
 /// Media type of an RFC 5545 iCalendar response.
 const ICS_CONTENT_TYPE: &str = "text/calendar; charset=utf-8";
@@ -74,8 +76,15 @@ async fn handle_get_calendar_feed(
 async fn handle_create_calendar_feed(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
+    headers: HeaderMap,
 ) -> ApiResult {
-    let issued = app.create_calendar_feed(&session.user_id).await?;
+    let Some(credential) =
+        http_credentials::session_credential(app.authenticator().session_cookie(), &headers)
+    else {
+        return Err(AppError::unauthorized("no session token"));
+    };
+    let session_digest = token_digest(credential.token());
+    let issued = app.create_calendar_feed(&session, &session_digest).await?;
     Ok(created(&issued))
 }
 

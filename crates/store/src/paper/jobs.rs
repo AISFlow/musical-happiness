@@ -288,15 +288,19 @@ impl Store {
             let mut sql = scope.sql(
                 "WITH picked AS (\
                  SELECT q.org_id, q.id FROM library_ingest_jobs AS q \
+                 JOIN dav_nodes AS n ON n.org_id = q.org_id AND n.id = q.dav_node_id \
+                 JOIN organizations AS o ON o.id = q.org_id \
                  WHERE ((q.status = 'pending' AND q.next_attempt_at <= ",
             );
-            sql.bind(Time(now))
+            sql.changing_no_access()
+                .bind(Time(now))
                 .push_bind(
                     ") OR (q.status = 'running' AND q.leased_until IS NOT NULL AND q.leased_until <= ",
                     Time(now),
                 )
                 .push_bind(
                     ")) AND q.attempts < q.max_attempts \
+                     AND n.deleted_at IS NULL AND o.deleted_at IS NULL \
                      ORDER BY q.next_attempt_at ASC, q.id ASC LIMIT ",
                     batch_size.clamp(1, 64),
                 )

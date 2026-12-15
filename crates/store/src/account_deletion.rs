@@ -429,7 +429,7 @@ pub(crate) async fn is_last_instance_admin(
 }
 
 /// Whether the organization has an administrator besides the user whose account is in
-/// use: one that waits to be deleted is none.
+/// use and not processing-suspended: one that waits to be deleted or is suspended is none.
 async fn has_another_admin(
     scope: &mut Scope<'_>,
     org_id: &str,
@@ -437,7 +437,7 @@ async fn has_another_admin(
 ) -> Result<bool, StoreError> {
     let mut sql = scope.sql(
         "SELECT 1 FROM organization_members AS om JOIN users AS u ON u.id = om.user_id \
-         WHERE u.deleted_at IS NULL AND om.org_id = ",
+         WHERE u.deleted_at IS NULL AND u.processing_suspended_at IS NULL AND om.org_id = ",
     );
     sql.bind(Id(org_id))
         .push_bind(" AND om.role = ", OrgRole::Admin.as_str())

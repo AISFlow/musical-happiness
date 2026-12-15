@@ -188,7 +188,7 @@ async fn a_session_makes_a_token_only_while_its_provider_is_as_it_was() {
         "a provider switched off proves nothing"
     );
     let made = issue(&test, &alice, &password, "password", &workspace).await;
-    assert!(matches!(made, Issuance::Issued(_)), "{made:?}");
+    assert!(matches!(made, Issuance::Issued(_)));
     for digest in ["stale", "off"] {
         assert!(!is_live(&test, digest).await, "{digest}: not stored");
     }

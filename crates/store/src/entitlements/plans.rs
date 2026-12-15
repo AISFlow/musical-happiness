@@ -324,7 +324,7 @@ pub(crate) async fn start_plan(scope: &mut Scope<'_>, org: Bound) -> Result<(), 
 
 /// How a plan is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PlanRead {
+pub(crate) enum PlanRead {
     /// As it is.
     Read,
     /// Held against any change but a read to the end of the transaction (`FOR NO KEY

@@ -119,6 +119,7 @@ impl Store {
             let mut sql = scope.sql(
                 "SELECT 1 FROM workspace_members AS wm \
                  JOIN workspaces AS w ON w.id = wm.workspace_id \
+                 JOIN users AS u ON u.id = wm.user_id \
                  WHERE wm.workspace_id = ",
             );
             sql.bind(Id(workspace_id))
@@ -127,7 +128,7 @@ impl Store {
                 .push(&scope.same_organization(&[("wm", "w")]))
                 .push_bind(" AND wm.user_id <> ", Id(user_id))
                 .push_bind(" AND wm.role = ", WorkspaceRole::Admin.as_str())
-                .push(" LIMIT 1");
+                .push(" AND u.deleted_at IS NULL AND u.processing_suspended_at IS NULL LIMIT 1");
             scope.exists(sql).await
         })
         .await

@@ -9,12 +9,13 @@ use fvoci_model::dav::{
     DavToken, DavTokenAccess, DavTokenScope, DavTokenScopes, IssuedDavToken, NewDavToken,
 };
 use fvoci_model::{Limit, OrgKind, RefusalReason, Refusals, Session, new_id};
-use fvoci_store::SessionTaken;
 use fvoci_store::dav::{DavTokenIssuance, NewDavTokenRow};
+use fvoci_store::{Making, SessionTaken};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 
-use crate::app::{App, sso};
+use crate::app::api_tokens::SSO_TOKEN_MAX_DAYS;
+use crate::app::{App, Asker, sso};
 use crate::auth::api_token::{self, DAY_MILLIS, USE_RECORDING_INTERVAL_MILLIS};
 use crate::auth::now_millis;
 use crate::auth::secret::{SECRET_LENGTH, new_secret};
@@ -109,7 +110,7 @@ impl App {
             return Err(AppError::unauthorized("invalid WebDAV credentials"));
         }
         if found.org_kind == OrgKind::Shared {
-            self.check_dav_org_integrations_allowed(&org_app, &found.org_id, &found.user_id)
+            self.check_verified_dav_org_policy(&org_app, &found, now)
                 .await?;
         }
         if found
@@ -163,14 +164,17 @@ impl App {
             .await?;
         let org_app = self.in_organization(&org_id)?;
         org_app.note_organization();
-        let entitlements = org_app.entitlements().await?;
-        if entitlements.max_api_tokens_per_member == Limit::AtMost(0) {
-            return Err(api_token::disallowed_by_organization());
-        }
-        if org_kind == OrgKind::Shared {
-            self.check_dav_org_integrations_allowed(&org_app, &org_id, &session.user_id)
-                .await?;
-        }
+        let sso_required = if org_kind == OrgKind::Shared {
+            self.check_dav_org_sso_tokens_allowed(&org_app, &org_id, &session.user_id)
+                .await?
+        } else {
+            false
+        };
+        let expires_in_days = if sso_required {
+            Some(expires_in_days.map_or(SSO_TOKEN_MAX_DAYS, |days| days.min(SSO_TOKEN_MAX_DAYS)))
+        } else {
+            expires_in_days
+        };
         let now = now_millis();
         let raw_token = format!("{DAV_TOKEN_PREFIX}{}", new_secret());
         let prefix = raw_token[..DAV_TOKEN_PREFIX.len() + DAV_TOKEN_SHOWN_CHARS].to_owned();
@@ -180,28 +184,28 @@ impl App {
         let token_id = new_id();
         let issuance = org_app
             .store()
-            .create_dav_token(
-                NewDavTokenRow {
-                    id: &token_id,
-                    user_id: &session.user_id,
-                    session_id: &session.id,
-                    session_token_digest,
-                    workspace_id: workspace_id.as_deref(),
-                    name: &name,
-                    token_prefix: &prefix,
-                    token_hash: &token_hash,
-                    scopes: &scopes,
-                    access: new.access,
-                    created_at: now,
-                    expires_at,
-                },
-                entitlements.max_api_tokens_per_member.get(),
-            )
+            .create_dav_token(NewDavTokenRow {
+                id: &token_id,
+                user_id: &session.user_id,
+                session_id: &session.id,
+                session_token_digest,
+                workspace_id: workspace_id.as_deref(),
+                name: &name,
+                token_prefix: &prefix,
+                token_hash: &token_hash,
+                scopes: &scopes,
+                access: new.access,
+                created_at: now,
+                expires_at,
+            })
             .await?;
         let dav_token = match issuance {
             DavTokenIssuance::Issued(token) => *token,
             DavTokenIssuance::SessionEnded => {
                 return Err(AppError::unauthorized("the session has ended"));
+            }
+            DavTokenIssuance::ProviderChanged => {
+                return Err(AppError::provider_changed());
             }
             DavTokenIssuance::LimitReached { limit } => {
                 return Err(AppError::too_many_api_tokens(limit));
@@ -249,25 +253,56 @@ impl App {
         Ok(())
     }
 
-    async fn check_dav_org_integrations_allowed(
+    async fn check_dav_org_sso_tokens_allowed(
         &self,
         org_app: &Self,
         org_id: &str,
         user_id: &str,
+    ) -> Result<bool, AppError> {
+        let required = self.store().required_provider_for(user_id, org_id).await?;
+        if required.is_none() {
+            return Ok(false);
+        }
+        let org = org_app.store().organization().await?;
+        if !org.allow_api_tokens {
+            return Err(api_token::disallowed_by_organization());
+        }
+        Ok(true)
+    }
+
+    async fn check_verified_dav_org_policy(
+        &self,
+        org_app: &Self,
+        found: &fvoci_store::dav::LiveDavToken,
+        now: i64,
     ) -> Result<(), AppError> {
         let entitlements = org_app.entitlements().await?;
         if entitlements.max_api_tokens_per_member == Limit::AtMost(0) {
             return Err(api_token::disallowed_by_organization());
         }
-        if self
+        let required = self
             .store()
-            .required_provider_for(user_id, org_id)
-            .await?
-            .is_some()
-        {
+            .required_provider_for(&found.user_id, &found.org_id)
+            .await?;
+        let takes = SessionTaken::of_organization(required);
+        let asker = Asker {
+            user_id: &found.user_id,
+            making: Making::of_api_token(found.origin_provider_id.as_deref()),
+            delegation: None,
+        };
+        sso::require_session_opens(asker, &found.org_id, &takes)?;
+        if matches!(takes, SessionTaken::Through(_)) {
             let org = org_app.store().organization().await?;
             if !org.allow_api_tokens {
                 return Err(api_token::disallowed_by_organization());
+            }
+            let max_window = i64::from(SSO_TOKEN_MAX_DAYS).saturating_mul(DAY_MILLIS);
+            let sso_deadline = found.created_at.saturating_add(max_window);
+            let effective_end = found
+                .expires_at
+                .map_or(sso_deadline, |exp| exp.min(sso_deadline));
+            if effective_end <= now {
+                return Err(api_token::past_its_days_there());
             }
         }
         Ok(())
