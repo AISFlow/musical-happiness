@@ -218,7 +218,13 @@
     border: 1px solid var(--input-border);
     border-radius: var(--radius);
     background: var(--background);
+    font-size: var(--text-base);
     resize: vertical;
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    textarea {
+      font-size: var(--text-sm);
+    }
   }
   .failed {
     margin: 0;

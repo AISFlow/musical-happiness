@@ -19,6 +19,8 @@ import type { TreeItem } from '$lib/state/tree-source.ts';
 const UNFOLD_AFTER = 700;
 /** How far in a level of the tree is drawn, in pixels (`PageTree`: 0.75rem a level). */
 const LEVEL_WIDTH = 12;
+/** Deepest visual indent level painted in a narrow pane (`PageTree` + `TreeDrag`). */
+export const NARROW_INDENT_MAX = 6;
 
 /** Where a node let go would go: the row it is over, and how. */
 export interface DropMark {
@@ -37,6 +39,8 @@ export interface TreeDragSource<P extends TreeItem = TreeItem> {
   enabled: () => boolean;
   /** Optional placement rules (e.g. course depth-2 and chapter-only parenting). */
   rules?: () => TreeRules<P> | undefined;
+  /** Visual indent cap when the tree is narrow; `undefined` means uncapped. */
+  maxVisualDepth?: () => number | undefined;
   /** Unfolds a node held over. */
   unfold: (pageId: string) => void;
   ondrop: (pageId: string, to: PagePlace) => void;
@@ -182,8 +186,21 @@ export class TreeDrag<P extends TreeItem = TreeItem> {
     const levels = levelsAfter(rows, row).filter((level) => canGoUnder(level.parentId ?? ''));
     if (levels.length === 0) return undefined;
     const level = Math.floor((point.x - box.left - 4) / LEVEL_WIDTH);
-    const up = Math.min(levels.length - 1, Math.max(0, row.depth - level));
-    const target = levels[up] ?? levels[0];
+    const cap = this.#source.maxVisualDepth?.();
+    const visualDepth = cap === undefined ? row.depth : Math.min(row.depth, cap);
+    let target: PageRow<P> | undefined;
+    if (level >= visualDepth) {
+      target = levels[0];
+    } else if (cap === undefined) {
+      const up = Math.min(levels.length - 1, Math.max(0, row.depth - level));
+      target = levels[up] ?? levels[0];
+    } else {
+      const desired = Math.max(0, level);
+      const shallowest = levels.at(-1);
+      target =
+        levels.find((candidate) => candidate.depth <= desired) ??
+        (shallowest && shallowest.depth < visualDepth ? shallowest : levels[0]);
+    }
     if (!target) return undefined;
     // When placing after an open node whose children stay visible (e.g. a
     // chapter dragged past an open chapter), draw the drop line after the

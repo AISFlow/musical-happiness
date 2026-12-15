@@ -123,7 +123,7 @@
   }
 </script>
 
-<fieldset class="flex flex-col gap-2.5 rounded-lg border bg-muted/20 p-3">
+<fieldset class="flex min-w-0 flex-col gap-2.5 rounded-lg border bg-muted/20 p-3">
   <legend class="px-1 text-xs font-medium text-muted-foreground">
     {m.fsrs_create_source_kind()}
   </legend>
@@ -140,7 +140,7 @@
       value={source?.kind ?? ''}
       aria-label={m.fsrs_create_source_kind()}
       data-testid="fsrs-source-kind-select"
-      class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
       onchange={(event) => {
         setKind(event.currentTarget.value);
       }}
@@ -160,7 +160,7 @@
           <select
             value={source.containerId ?? ''}
             data-testid="fsrs-source-container-select"
-            class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
             onchange={(event) => {
               update({ containerId: event.currentTarget.value || null, targetId: '' });
             }}
@@ -180,7 +180,7 @@
             value={source.targetId}
             disabled={loadingItems || !source.containerId}
             data-testid="fsrs-source-item-select"
-            class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+            class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50 fine:md:text-sm roomy:min-h-touch"
             onchange={(event) => {
               update({ targetId: event.currentTarget.value });
             }}
@@ -198,7 +198,7 @@
             type="text"
             value={source.targetId}
             data-testid="fsrs-source-target-input"
-            class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
             oninput={(event) => {
               update({ targetId: event.currentTarget.value.trim() });
             }}
@@ -216,7 +216,7 @@
             value={source.sectionAnchor ?? ''}
             maxlength={FSRS.sourceSectionAnchorMaxChars}
             data-testid="fsrs-source-section-input"
-            class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
             oninput={(event) => {
               update({ sectionAnchor: event.currentTarget.value });
             }}
@@ -232,7 +232,7 @@
             max={FSRS.sourcePageMax}
             value={source.pageNumber ?? ''}
             data-testid="fsrs-source-page-input"
-            class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
             oninput={(event) => {
               const num = event.currentTarget.valueAsNumber;
               update({
@@ -254,7 +254,7 @@
           value={source.quote ?? ''}
           maxlength={FSRS.sourceQuoteMaxChars}
           data-testid="fsrs-source-quote-input"
-          class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
           oninput={(event) => {
             update({ quote: event.currentTarget.value });
           }}

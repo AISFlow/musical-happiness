@@ -336,12 +336,12 @@
           data-testid="library-cite-form"
           onsubmit={submitCitation}
         >
-          <div class="grid gap-2 sm:grid-cols-2">
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <select
               aria-label={m.library_cite_board()}
               value={boardId}
               data-testid="library-cite-board"
-              class="min-h-9 rounded-md border border-input-border bg-background px-2 text-sm text-foreground"
+              class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
               onchange={(event) => {
                 void pickBoard(event.currentTarget.value);
               }}
@@ -354,7 +354,7 @@
               aria-label={m.library_cite_card()}
               bind:value={cardId}
               data-testid="library-cite-card"
-              class="min-h-9 rounded-md border border-input-border bg-background px-2 text-sm text-foreground"
+              class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
             >
               {#each boardCards as card (card.id)}
                 <option value={card.id}>{card.title || card.id}</option>
@@ -369,7 +369,7 @@
               bind:value={citePage}
               placeholder={m.library_cite_page_placeholder()}
               data-testid="library-cite-page"
-              class="min-h-9 w-24 rounded-md border border-input-border bg-background px-2 text-sm text-foreground"
+              class="min-h-9 w-24 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
             />
             <input
               type="text"
@@ -377,7 +377,7 @@
               bind:value={citeQuote}
               placeholder={m.library_cite_quote_placeholder()}
               data-testid="library-cite-quote"
-              class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-sm text-foreground"
+              class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
             />
             <Button
               type="submit"

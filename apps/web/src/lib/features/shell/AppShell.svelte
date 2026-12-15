@@ -93,7 +93,7 @@
     onSwitchWorkspace?: (workspaceId: string) => void;
     onCreateOrganization?: (name: string) => Promise<void>;
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
-    search?: Snippet<[Workspace]>;
+    search?: Snippet<[Workspace, Snippet | undefined]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
     onWarm?: ((page: NavPage) => void) | undefined;
     children: Snippet<[PaneTools]>;

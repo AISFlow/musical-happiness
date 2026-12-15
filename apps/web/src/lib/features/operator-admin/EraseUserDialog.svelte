@@ -68,15 +68,19 @@
       <Dialog.Description>{m.operator_erase_description()}</Dialog.Description>
     </Dialog.Header>
 
-    <div class="grid gap-1 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs">
-      <p class="font-medium text-foreground">
+    <div
+      class="grid grid-cols-1 gap-1 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs"
+    >
+      <p class="font-medium break-words text-foreground">
         {user.displayName} (@{user.username}) · {user.email}
       </p>
-      <p class="text-muted-foreground">{m.operator_erase_reason_preview({ reason })}</p>
+      <p class="break-words text-muted-foreground">
+        {m.operator_erase_reason_preview({ reason })}
+      </p>
     </div>
 
-    <form class="grid gap-3" onsubmit={(event) => void submit(event)}>
-      <div class="grid gap-1.5">
+    <form class="grid grid-cols-1 gap-3" onsubmit={(event) => void submit(event)}>
+      <div class="grid grid-cols-1 gap-1.5">
         <Label for="{uid}-username">
           {m.operator_erase_type_username({ username: user.username })}
         </Label>

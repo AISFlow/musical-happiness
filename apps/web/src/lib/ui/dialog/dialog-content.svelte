@@ -1,4 +1,4 @@
-<!-- fvoci: the close label is a translated message; the dialog is centred above the on-screen keyboard (`--keyboard`), because iPhone Safari does not shrink the page for it; and closing restores focus through `useDialogFocus`, for dialogs opened without a trigger. -->
+<!-- fvoci: the close label is a translated message; the dialog is centred inside the visible visual viewport (`--visual-top`, `--visual-height`), because iPhone Safari does not shrink the page for the on-screen keyboard and may pan `visualViewport.offsetTop`; and closing restores focus through `useDialogFocus`, for dialogs opened without a trigger. -->
 <script lang="ts">
 	import { Dialog as DialogPrimitive } from "bits-ui";
 	import XIcon from '@lucide/svelte/icons/x';
@@ -29,6 +29,12 @@
 	$effect(() => {
 		dialogFocus?.bindSurface(ref);
 	});
+	const callerClass = $derived(cn(className));
+	const isFullViewport = $derived(
+		/\b(?:rounded-none|h-dvh)\b/.test(callerClass) ||
+			callerClass.includes('h-[calc(100dvh-var(--keyboard))]') ||
+			callerClass.includes('@container/card')
+	);
 </script>
 
 <DialogPortal {...portalProps}>
@@ -41,7 +47,9 @@
 			dialogFocus?.restore(event, ref);
 		}}
 		class={cn(
-			"bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 ring-foreground/10 grid max-w-[calc(100%_-_2rem)] gap-4 rounded-xl p-4 text-sm ring-1 duration-100 sm:max-w-md fixed top-[calc((100dvh-var(--keyboard))/2)] left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+			"bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 ring-foreground/10 grid max-w-[calc(100%_-_2rem)] gap-4 rounded-xl p-4 text-sm ring-1 duration-100 sm:max-w-md fixed top-[calc(var(--visual-top)+var(--visual-height)/2)] left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+			!isFullViewport &&
+				"max-h-[calc(var(--visual-height)-2rem-var(--safe-top)-var(--safe-bottom))] overflow-y-auto",
 			className
 		)}
 		{...restProps}

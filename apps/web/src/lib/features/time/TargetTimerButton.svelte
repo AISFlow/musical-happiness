@@ -71,7 +71,7 @@
       disabled={busy}
       aria-label={m.time_start_timer()}
       data-testid="target-timer-start"
-      class="h-8 gap-1.5 rounded-r-none border-r-0 px-2 text-xs sm:px-2.5 roomy:min-h-touch"
+      class="h-8 gap-1.5 rounded-r-none border-r-0 px-2 text-xs sm:px-2.5 roomy:min-h-touch roomy:min-w-touch"
       onclick={() => {
         onStart(defaultKind);
       }}
@@ -88,7 +88,7 @@
           disabled={busy}
           data-testid="target-timer-kind"
           aria-label={m.time_choose_kind()}
-          class="h-8 rounded-l-none px-1.5 roomy:min-h-touch"
+          class="h-8 rounded-l-none px-1.5 roomy:min-h-touch roomy:min-w-touch"
         >
           <ChevronDownIcon class="size-3.5" aria-hidden="true" />
         </Button>

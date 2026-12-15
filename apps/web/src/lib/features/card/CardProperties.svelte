@@ -172,7 +172,7 @@
       {@const Icon = propertyTypeIcon(template.type)}
       {@const options = optionCallbacks(board, template.id)}
       <div
-        class="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-x-1 @card-roomy/card:grid-cols-[10rem_minmax(0,1fr)]"
+        class="grid grid-cols-[minmax(8.5rem,42%)_minmax(0,1fr)] items-start gap-x-1 @card-roomy/card:grid-cols-[10rem_minmax(0,1fr)]"
         data-property={template.id}
         data-property-type={template.type}
       >
@@ -181,10 +181,14 @@
             <PropertyMenu {board} {template} {presentation} startOpen={template.id === added} />
           {:else}
             <span
-              class="flex min-h-8 items-center gap-2 px-1 text-muted-foreground roomy:min-h-touch"
+              class="flex min-h-8 items-center gap-2 px-1 text-muted-foreground @max-card-roomy/card:py-1 roomy:min-h-touch"
             >
               <Icon class="size-4 shrink-0" />
-              <span class="truncate">{template.name}</span>
+              <span
+                class="truncate @max-card-roomy/card:line-clamp-2 @max-card-roomy/card:break-keep @max-card-roomy/card:whitespace-normal"
+              >
+                {template.name}
+              </span>
             </span>
           {/if}
         </dt>

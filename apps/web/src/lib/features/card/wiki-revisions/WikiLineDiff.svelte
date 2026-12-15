@@ -119,7 +119,7 @@
       </label>
       <select
         id="{uid}-from"
-        class="h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-sm text-foreground roomy:min-h-touch"
+        class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
         value={String(fromVersion)}
         data-testid="wiki-diff-from"
         onchange={(e) => {
@@ -138,7 +138,7 @@
       </label>
       <select
         id="{uid}-to"
-        class="h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-sm text-foreground roomy:min-h-touch"
+        class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
         value={String(toVersion)}
         data-testid="wiki-diff-to"
         onchange={(e) => {

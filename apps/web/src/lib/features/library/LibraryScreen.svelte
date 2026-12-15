@@ -291,7 +291,7 @@
             placeholder={m.library_search_placeholder()}
             aria-label={m.library_search_placeholder()}
             data-testid="library-search-input"
-            class="min-h-9 w-full rounded-md border border-input-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-9 w-full rounded-md border border-input-border bg-background pr-3 pl-8 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
           />
         </div>
         <Button
@@ -313,7 +313,7 @@
             placeholder={m.library_ingest_placeholder()}
             aria-label={m.library_ingest_placeholder()}
             data-testid="library-ingest-input"
-            class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
           />
           <Button
             type="submit"

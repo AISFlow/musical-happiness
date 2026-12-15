@@ -28,9 +28,10 @@
     spaceName(shown, workspace.workspaces, (orgId: string | undefined) => orgNames.of(orgId)),
   );
   const guest = $derived(isGuest(workspace));
+  const narrow = $derived(pane.measured && !pane.columns);
 </script>
 
-{#if shown && (isOwnSpace(shown) || guest || pane.columns)}
+{#if shown && (isOwnSpace(shown) || (guest && !narrow) || pane.columns)}
   <span class="flex min-w-0 shrink-[2] items-center gap-1 pl-1" data-testid="space-badge">
     {#if isOwnSpace(shown)}
       <span
@@ -42,7 +43,7 @@
         <span class="sr-only @columns/pane:not-sr-only">{name}</span>
       </span>
     {:else}
-      <span class="min-w-0 truncate text-sm text-muted-foreground">
+      <span class="hidden min-w-0 truncate text-sm text-muted-foreground @columns/pane:inline">
         {name}
       </span>
     {/if}

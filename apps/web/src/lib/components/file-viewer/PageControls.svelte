@@ -25,7 +25,7 @@
   let { session, where, previous, next }: Props = $props();
 </script>
 
-<footer class="flex min-h-12 items-center justify-center gap-1 border-t p-1">
+<footer class="flex min-h-12 flex-wrap items-center justify-center gap-1 border-t p-1">
   <IconButton
     label={previous}
     disabled={!session.canTurn(-1)}

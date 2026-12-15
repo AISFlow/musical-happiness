@@ -155,10 +155,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content
-    class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] max-w-xl overflow-y-auto"
-    data-testid="fsrs-create-dialog"
-  >
+  <Dialog.Content class="max-w-xl" data-testid="fsrs-create-dialog">
     <Dialog.Header>
       <Dialog.Title>{m.fsrs_create_title()}</Dialog.Title>
     </Dialog.Header>
@@ -226,7 +223,7 @@
             ? m.fsrs_create_front_cloze_placeholder({ example: '{{c1::$e^{i\\pi} + 1 = 0$}}' })
             : m.fsrs_create_front_qa_placeholder()}
           data-testid="fsrs-front-input"
-          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:text-sm"
+          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm"
         ></textarea>
       </div>
 
@@ -241,7 +238,7 @@
           maxlength={FSRS.cardTextMaxChars}
           placeholder={m.fsrs_create_back_placeholder()}
           data-testid="fsrs-back-input"
-          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:text-sm"
+          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm"
         ></textarea>
       </div>
 
@@ -266,7 +263,7 @@
           bind:value={tagsRaw}
           placeholder={m.fsrs_create_tags_placeholder()}
           data-testid="fsrs-tags-input"
-          class="min-h-9 rounded-md border border-input-border bg-background px-3 text-sm font-normal text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          class="min-h-9 rounded-md border border-input-border bg-background px-3 text-base font-normal text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
         />
       </label>
 

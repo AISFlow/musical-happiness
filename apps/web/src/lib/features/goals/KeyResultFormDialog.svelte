@@ -208,10 +208,12 @@
 <style>
   .form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.875rem;
   }
   label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.375rem;
     font-size: 0.875rem;
     font-weight: 500;
@@ -219,16 +221,24 @@
   input,
   select {
     width: 100%;
+    min-width: 0;
     min-height: 2.75rem;
     padding: 0 0.625rem;
     border: 1px solid var(--input-border);
     border-radius: var(--radius);
     background: var(--background);
+    font-size: var(--text-base);
     font-weight: 400;
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    input,
+    select {
+      font-size: 0.875rem;
+    }
   }
   .pair {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
     gap: 0.875rem;
   }
   .failed {

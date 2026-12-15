@@ -150,6 +150,7 @@
 <style>
   .panel {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 0.75rem;
     padding: 1rem;
@@ -165,18 +166,28 @@
 
   .pick {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
     color: var(--muted-foreground);
     font-size: 0.8125rem;
   }
 
   select {
+    width: 100%;
+    min-width: 0;
     min-height: var(--spacing-touch);
     padding-inline: 0.5rem;
     border: 1px solid var(--input);
     border-radius: 0.5rem;
     background: var(--background);
     color: var(--foreground);
+    font-size: var(--text-base);
+  }
+
+  @media (pointer: fine) and (min-width: 48rem) {
+    select {
+      font-size: var(--text-xs);
+    }
   }
 
   .summary,
@@ -187,6 +198,7 @@
 
   .rows {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
   }
 
@@ -196,6 +208,7 @@
 
   li {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
   }
 

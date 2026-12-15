@@ -163,7 +163,7 @@
         {/if}
       </div>
       {#if page.stage !== 'compact' || viewers !== undefined || actions !== undefined || (store.canWatch && store.watching !== undefined)}
-        <div class="ml-auto flex shrink-0 flex-wrap items-center gap-1 pt-1">
+        <div class="ml-auto flex max-w-full flex-wrap items-center gap-1 pt-1">
           {@render viewers?.()}
           <WideContentToggle />
           {#if store.canWatch && store.watching !== undefined}

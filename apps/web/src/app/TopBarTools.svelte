@@ -11,11 +11,13 @@
 
 <script lang="ts">
   import KeyboardIcon from '@lucide/svelte/icons/keyboard';
+  import type { Snippet } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { shortcutsDialogBodyChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { shortcutsKeysLabel, shortcutsKeysNames } from '$lib/features/shell/shortcuts-keys.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { pane } from '$lib/layout/room.svelte.ts';
   import type { WorkspaceInfo } from '$lib/state/backend.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -34,6 +36,8 @@
     onOpenShortcuts?: (() => void) | undefined;
     /** Optional chunk override for intent-prefetch tests. */
     shortcutsChunk?: Pick<LazyChunk<unknown>, 'load'> | undefined;
+    /** Narrow-pane overflow trigger (`bar-menu`) placed before the wrapped timer row in DOM order. */
+    trailing?: Snippet | undefined;
   }
 
   let {
@@ -44,7 +48,10 @@
     onSso,
     onOpenShortcuts,
     shortcutsChunk = shortcutsDialogBodyChunk,
+    trailing,
   }: Props = $props();
+
+  const narrow = $derived(pane.measured && !pane.columns);
 
   const keys = shortcutsKeysLabel();
   let aiHost = $state<{ openAi: (seedQuery?: string, from?: HTMLElement) => boolean }>();
@@ -62,12 +69,18 @@
   }
 </script>
 
-{#if workspace.backend.time}
-  <LazyView chunk={timeHostChunk} quiet>
-    {#snippet children(TimeHost)}
-      <TimeHost {workspace} {router} {openWorkspaces} {onOpenLinked} {onSso} />
-    {/snippet}
-  </LazyView>
+{#snippet activeTimer()}
+  {#if workspace.backend.time}
+    <LazyView chunk={timeHostChunk} quiet>
+      {#snippet children(TimeHost)}
+        <TimeHost {workspace} {router} {openWorkspaces} {onOpenLinked} {onSso} />
+      {/snippet}
+    </LazyView>
+  {/if}
+{/snippet}
+
+{#if !narrow}
+  {@render activeTimer()}
 {/if}
 <WorkspaceSearch {workspace} {router} onAskAi={askWorkspaceAi} />
 <WorkspaceAiHost bind:this={aiHost} {workspace} {router} />
@@ -86,4 +99,8 @@
   >
     <KeyboardIcon aria-hidden="true" />
   </IconButton>
+{/if}
+{@render trailing?.()}
+{#if narrow}
+  {@render activeTimer()}
 {/if}

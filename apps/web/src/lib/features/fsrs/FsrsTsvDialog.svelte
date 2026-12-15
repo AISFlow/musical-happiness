@@ -88,10 +88,7 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content
-    class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] max-w-xl overflow-y-auto"
-    data-testid="fsrs-tsv-dialog"
-  >
+  <Dialog.Content class="max-w-xl" data-testid="fsrs-tsv-dialog">
     <Dialog.Header>
       <Dialog.Title>{m.fsrs_tsv_title()}</Dialog.Title>
     </Dialog.Header>
@@ -166,7 +163,7 @@
           disabled={working || !store.canUseFsrs}
           placeholder={m.fsrs_tsv_import_placeholder()}
           data-testid="fsrs-tsv-textarea"
-          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+          class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 font-mono text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50 fine:md:text-xs"
         ></textarea>
 
         {#if importError}

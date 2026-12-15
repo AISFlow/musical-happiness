@@ -21,7 +21,9 @@
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
+  import { pane } from '$lib/layout/room.svelte.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { cardTrash, type Trash } from '$lib/state/trash.svelte.ts';
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -52,8 +54,8 @@
     /** Show the button that opens the drawer. */
     menuButton: boolean;
     onOpenSidebar: (event: MouseEvent) => void;
-    /** The buttons of the search and of the notifications, where there are any. */
-    search?: Snippet<[Workspace]>;
+    /** The buttons of the search and of the notifications, where there are any; receives `bar-menu` on narrow panes so wrapped tools follow it in DOM order. */
+    search?: Snippet<[Workspace, Snippet | undefined]>;
     /** Opens the keyboard shortcuts dialog from narrow `bar-menu`. */
     onOpenShortcuts?: (() => void) | undefined;
     /** Kept away: a drawer of the screen below is out. */
@@ -142,6 +144,11 @@
   /** Whether the page renders its own `<h1>`: an open wiki's, an open journal's, or a trip's (`TripScreen`). */
   const pageHasHeading = $derived(wikiHasHeading || journalHasHeading || trip?.trip !== undefined);
   const ownSpace = $derived(isOwnSpace(workspace.info));
+  const hasTitle = $derived(
+    meTime || reviewsToday || learningToday || todayHub || container !== undefined,
+  );
+  const narrow = $derived(pane.measured && !pane.columns);
+  const guestBadge = $derived(isGuest(workspace) && !ownSpace);
   /** Public links, sites, and forms require server `canShare` on a non-template board. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
   /** Managing board members/teams in a shared space follows `canManageRoles`. */
@@ -234,11 +241,48 @@
   );
 </script>
 
+{#snippet narrowMore()}
+  <ActionMenu title={m.shell_bar_more()} actions={narrowActions}>
+    {#snippet trigger(props: Record<string, unknown>)}
+      <IconButton
+        {...props}
+        label={m.shell_bar_more()}
+        data-testid="bar-menu"
+        aria-busy={workspace.undoBusy}
+        class="aria-busy:motion-safe:animate-pulse aria-busy:motion-reduce:opacity-60 @columns/pane:hidden"
+      >
+        <EllipsisIcon />
+      </IconButton>
+    {/snippet}
+  </ActionMenu>
+{/snippet}
+
+{#snippet statusBadges()}
+  {#if container?.isTemplate}
+    <span
+      data-testid="template-note"
+      title={m['Workspace.editing-board-template']()}
+      class="shrink-0 rounded-md border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground"
+    >
+      <span aria-hidden="true">{m.shell_template_note()}</span>
+      <span class="sr-only">{m['Workspace.editing-board-template']()}</span>
+    </span>
+  {/if}
+  {#if store && !store.canEdit}
+    <span
+      data-testid="read-only"
+      class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+    >
+      {m.shared_read_only()}
+    </span>
+  {/if}
+{/snippet}
+
 <header
   data-testid="top-bar"
   data-print-hide
   {inert}
-  class="flex h-12 shrink-0 items-center gap-1 border-b px-1.5 @columns/pane:h-14 @columns/pane:gap-2 @columns/pane:px-3"
+  class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1 border-b px-1.5 @columns/pane:h-14 @columns/pane:flex-nowrap @columns/pane:gap-2 @columns/pane:px-3"
 >
   {#if menuButton}
     <IconButton label={m.shell_open_sidebar()} data-testid="open-sidebar" onclick={onOpenSidebar}>
@@ -249,7 +293,9 @@
   <SpaceBadge {workspace} />
 
   {#if meTime}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <ClockIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -259,7 +305,9 @@
       </h1>
     </div>
   {:else if reviewsToday}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -269,7 +317,9 @@
       </h1>
     </div>
   {:else if learningToday}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -279,7 +329,9 @@
       </h1>
     </div>
   {:else if todayHub}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <SunIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -289,7 +341,9 @@
       </h1>
     </div>
   {:else if container}
-    <div class="flex min-w-0 shrink items-center gap-1.5 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-1.5 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <ContainerIcon
         icon={container.icon}
         kind={container.kind}
@@ -342,27 +396,12 @@
         />
       {/key}
     {/if}
-    {#if container.isTemplate}
-      <span
-        data-testid="template-note"
-        title={m['Workspace.editing-board-template']()}
-        class="shrink-0 rounded-md border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground"
-      >
-        <span aria-hidden="true">{m.shell_template_note()}</span>
-        <span class="sr-only">{m['Workspace.editing-board-template']()}</span>
-      </span>
-    {/if}
-    {#if store && !store.canEdit}
-      <span
-        data-testid="read-only"
-        class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
-      >
-        {m.shared_read_only()}
-      </span>
+    {#if !narrow && (container.isTemplate || (store && !store.canEdit))}
+      {@render statusBadges()}
     {/if}
   {/if}
 
-  <div class="min-w-0 flex-1"></div>
+  <div class={['min-w-0 flex-1', hasTitle && 'hidden @columns/pane:block']}></div>
 
   <TopBarContainerTools
     {workspace}
@@ -375,7 +414,7 @@
     tools={containerTools}
   />
 
-  {@render search?.(workspace)}
+  {@render search?.(workspace, narrow ? narrowMore : undefined)}
 
   <!-- An undo or redo waiting for a write says so on both (on the menu in a narrow pane), until it is carried out. -->
   <IconButton
@@ -402,19 +441,22 @@
   >
     <Redo2Icon />
   </IconButton>
-  <ActionMenu title={m.shell_bar_more()} actions={narrowActions}>
-    {#snippet trigger(props: Record<string, unknown>)}
-      <IconButton
-        {...props}
-        label={m.shell_bar_more()}
-        data-testid="bar-menu"
-        aria-busy={workspace.undoBusy}
-        class="aria-busy:motion-safe:animate-pulse aria-busy:motion-reduce:opacity-60 @columns/pane:hidden"
-      >
-        <EllipsisIcon />
-      </IconButton>
-    {/snippet}
-  </ActionMenu>
+  {#if !search || !narrow}
+    {@render narrowMore()}
+  {/if}
+  {#if narrow && (guestBadge || container?.isTemplate || (store && !store.canEdit))}
+    <div class="flex w-full flex-wrap items-center gap-1.5 border-t py-1">
+      {#if guestBadge}
+        <span
+          class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+          data-testid="guest-badge"
+        >
+          {m.people_role_guest()}
+        </span>
+      {/if}
+      {@render statusBadges()}
+    </div>
+  {/if}
 </header>
 
 {#if store && canRestoreCards}

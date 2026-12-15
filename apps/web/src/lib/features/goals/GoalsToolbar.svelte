@@ -143,6 +143,7 @@
 <style>
   .toolbar {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.625rem;
   }
   .row {
@@ -160,6 +161,10 @@
     font-size: 0.75rem;
     color: var(--muted-foreground);
   }
+  .period {
+    min-width: 0;
+    max-width: 100%;
+  }
   .period select,
   .search {
     min-height: 2.75rem;
@@ -167,10 +172,22 @@
     border: 1px solid var(--input-border);
     border-radius: var(--radius);
     background: var(--background);
+    font-size: var(--text-base);
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    .period select,
+    .search {
+      font-size: var(--text-sm);
+    }
+  }
+  .period select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
   }
   .search {
     flex: 1;
-    min-width: 10rem;
+    min-width: min(10rem, 100%);
   }
   .pills {
     display: flex;

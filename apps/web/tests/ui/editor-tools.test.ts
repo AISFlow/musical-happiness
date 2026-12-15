@@ -358,6 +358,31 @@ describe('the bar over a phone’s keyboard', () => {
     expect(bar()).toBeNull();
   });
 
+  it('waits until mouseup before mounting the mobile toolbar so a press near the bottom is never stolen mid-click', async () => {
+    onAPhone();
+    const { container } = render(BodyEditor, {
+      doc: doc(paragraph(text('above'))),
+    });
+    const editor = editorIn(container);
+    const bar = (): HTMLElement | null =>
+      container.querySelector('[data-testid="mobile-editor-toolbar"]');
+
+    // Simulate mousedown -> focus -> mouseup on the editor surface.
+    Object.defineProperty(document, 'elementFromPoint', { value: () => null, configurable: true });
+    try {
+      await fireEvent.mouseDown(editor.view.dom, { button: 0 });
+      editor.view.dom.focus();
+      await tick();
+      expect(bar()).toBeNull();
+
+      await fireEvent.mouseUp(document);
+      await tick();
+      expect(bar()).not.toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  });
+
   it('shows for an editor given the focus as it is made', async () => {
     onAPhone();
     const { container } = render(BodyEditor, {

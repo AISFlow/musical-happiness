@@ -158,6 +158,7 @@
                 }
                 placeholder={`1 ${code} = ? ${home}`}
                 aria-invalid={rateProblem?.code === code || undefined}
+                class="roomy:h-touch"
                 data-testid="trip-rate-input"
               />
               <Button
@@ -195,6 +196,7 @@
 <style>
   .settle {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
     padding: 1rem;
     border: 1px solid var(--border);
@@ -218,11 +220,12 @@
   }
   .settle-split {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.75rem;
   }
   .settle-list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
     font-size: var(--text-sm);
   }
@@ -237,6 +240,7 @@
   }
   .settle-rate {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.375rem;
     padding: 0.5rem 0.75rem;
     border-radius: var(--radius-md);
@@ -245,6 +249,7 @@
   }
   .settle-rates {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
   }
   .settle-rate-form {
@@ -298,6 +303,7 @@
   }
   .settle-transfers {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
   }
   .amount {

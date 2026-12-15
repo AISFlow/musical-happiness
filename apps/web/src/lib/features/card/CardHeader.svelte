@@ -99,6 +99,32 @@
   const workspace = $derived(board.workspace);
   const cardTitle = $derived(card.summary?.title || m['KanbanCard.untitled']());
   const there = $derived(card.summary !== undefined && !card.missing);
+  const hasTools = $derived(
+    extraActions !== undefined || (there && board.role !== '' && !card.summary?.fields.isTemplate),
+  );
+  let headerWidth = $state(0);
+  const measureHeader = (node: HTMLElement): (() => void) => {
+    const read = (): void => {
+      headerWidth = node.clientWidth;
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return () => undefined;
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  };
+  const stackedTools = $derived.by(() => {
+    if (headerWidth > 0) {
+      const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      return headerWidth < 36 * rootSize;
+    }
+    return (
+      frame === 'full' ||
+      (frame === 'panel' && (page.stage !== 'expanded' || paneWidths.cardPanelWidth < 576))
+    );
+  });
   const number = $derived(card.summary?.fields.isTemplate ? undefined : card.summary?.number);
   const cardKey = $derived(
     card.summary?.fields.isTemplate
@@ -203,8 +229,20 @@
   });
 </script>
 
+{#snippet headerTools()}{#if extraActions}{@render extraActions(
+      card,
+    )}{/if}{#if there && board.role !== '' && !card.summary?.fields.isTemplate}<WatchToggle
+      {workspace}
+      blockId={card.cardId}
+      kind="card"
+    />{/if}{/snippet}
+
 <header
-  class="flex h-12 shrink-0 items-center gap-1 px-1.5 @card-roomy/card:px-3"
+  {@attach measureHeader}
+  class={[
+    'flex min-h-12 shrink-0 items-center gap-x-1',
+    stackedTools ? 'flex-wrap px-1.5' : 'h-12 flex-nowrap px-3',
+  ]}
   data-testid="card-header"
 >
   {#if frame === 'full'}
@@ -213,7 +251,7 @@
     </IconButton>
   {/if}
   <p
-    class="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-muted-foreground"
+    class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden px-1.5 text-muted-foreground"
     data-testid="card-location"
   >
     {#if board.board?.icon}
@@ -233,17 +271,17 @@
       <CardNumber {number} {cardKey} copyable />
     {/if}
   </p>
-  {#if extraActions}
-    {@render extraActions(card)}
-  {/if}
-  {#if there && board.role !== '' && !card.summary?.fields.isTemplate}
-    <WatchToggle {workspace} blockId={card.cardId} kind="card" />
+  {#if !stackedTools && hasTools}
+    {@render headerTools()}
   {/if}
   {#if there && !card.summary?.fields.isTemplate && !board.container?.isTemplate}
     <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={card.cardId} />
   {/if}
   <span
-    class="shrink-0 px-1 text-xs text-muted-foreground"
+    class={[
+      'shrink-0 text-xs text-muted-foreground',
+      (copied !== undefined || saveState !== 'idle') && 'px-1',
+    ]}
     role="status"
     aria-live="polite"
     data-testid="card-save-state"
@@ -293,5 +331,13 @@
     <IconButton label={m.ui_close()} data-testid="card-close" onclick={onClose}>
       <XIcon aria-hidden="true" />
     </IconButton>
+  {/if}
+  {#if stackedTools && hasTools}
+    <div
+      data-testid="card-header-tools"
+      class="flex w-full flex-wrap items-center gap-1 border-t border-b py-1 empty:hidden"
+    >
+      {@render headerTools()}
+    </div>
   {/if}
 </header>
