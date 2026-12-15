@@ -16,6 +16,7 @@ mod tus;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -427,13 +428,24 @@ pub(super) fn ancestor_href_map(
     )
 }
 
-/// Reads an XML WebDAV request body bounded strictly to [`MAX_BODY_BYTES`] (128 KiB),
-/// answering `413 Payload Too Large` immediately on overflow.
+/// Reads an XML WebDAV body bounded to [`MAX_BODY_BYTES`] and `PART_IDLE_TIMEOUT`.
 pub(super) async fn read_bounded_xml(body: Body) -> Result<Vec<u8>, DavReject> {
+    read_bounded_xml_with_timeout(body, crate::app::PART_IDLE_TIMEOUT).await
+}
+
+async fn read_bounded_xml_with_timeout(
+    body: Body,
+    timeout: Duration,
+) -> Result<Vec<u8>, DavReject> {
     let mut out = Vec::new();
     let mut stream = body.into_data_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|_| reject(StatusCode::BAD_REQUEST.into_response()))?;
+    loop {
+        let chunk = match tokio::time::timeout(timeout, stream.next()).await {
+            Ok(Some(Ok(chunk))) => chunk,
+            Ok(Some(Err(_))) => return Err(reject(StatusCode::BAD_REQUEST.into_response())),
+            Ok(None) => return Ok(out),
+            Err(_) => return Err(reject(StatusCode::REQUEST_TIMEOUT.into_response())),
+        };
         if out.len().saturating_add(chunk.len()) > MAX_BODY_BYTES {
             return Err(reject(dav_error_response(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -442,7 +454,6 @@ pub(super) async fn read_bounded_xml(body: Body) -> Result<Vec<u8>, DavReject> {
         }
         out.extend_from_slice(&chunk);
     }
-    Ok(out)
 }
 
 pub(super) fn dav_status_to_http(status: Status) -> StatusCode {
@@ -470,19 +481,14 @@ pub(super) fn dav_precondition_response(status: StatusCode, pre: &Precondition) 
 }
 
 pub(super) fn xml_response(status: StatusCode, bytes: Vec<u8>) -> Response {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/xml; charset=utf-8"),
-    );
-    (status, headers, Body::from(bytes)).into_response()
+    let ct = HeaderValue::from_static("application/xml; charset=utf-8");
+    (status, [(CONTENT_TYPE, ct)], Body::from(bytes)).into_response()
 }
 
 pub(super) fn dav_error_response(status: StatusCode, message: &str) -> Response {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("text/plain; charset=utf-8"),
-    );
-    (status, headers, Body::from(message.to_owned())).into_response()
+    let ct = HeaderValue::from_static("text/plain; charset=utf-8");
+    (status, [(CONTENT_TYPE, ct)], Body::from(message.to_owned())).into_response()
 }
+
+#[cfg(test)]
+mod tests;

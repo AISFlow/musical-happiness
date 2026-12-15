@@ -20,9 +20,10 @@ use fvoci_model::{add_days, format_hhmm, is_calendar_date, is_web_url};
 use zip::ZipArchive;
 
 use crate::error::AppError;
+use crate::file_text::zip_guard::open_zip_slice;
 
 mod links;
-use links::parse_sheet_hyperlinks;
+use links::{parse_hyperlink_formula, parse_sheet_hyperlinks};
 
 /// Maximum total decompressed bytes read across all XML parts of one `.xlsx` archive, and
 /// held by its parsed cells (32 MiB).
@@ -97,9 +98,14 @@ pub(super) fn read_workbook_sheets(
             "uploaded file is not a valid .xlsx archive",
         ));
     }
-    let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|_| AppError::unprocessable_entity("cannot open .xlsx zip archive"))?;
-    if archive.is_empty() || archive.len() > MAX_ZIP_ENTRIES {
+    let mut archive = open_zip_slice(bytes, MAX_ZIP_ENTRIES).map_err(|err| {
+        AppError::unprocessable_entity(if err.is_too_many_entries() {
+            "xlsx archive entry count is empty or exceeds safety bounds"
+        } else {
+            "cannot open .xlsx zip archive"
+        })
+    })?;
+    if archive.is_empty() {
         return Err(AppError::unprocessable_entity(
             "xlsx archive entry count is empty or exceeds safety bounds",
         ));
@@ -397,7 +403,7 @@ fn parse_row_cells(
         let open_tag = &rest[..=tag_end];
         let cell_ref = xml_attr(open_tag, "r").unwrap_or_default();
         let col_idx = col_index_from_ref(&cell_ref).unwrap_or(auto_col);
-        auto_col = col_idx + 1;
+        auto_col = col_idx.saturating_add(1);
         let cell_type = xml_attr(open_tag, "t").unwrap_or_default();
         let inner = if rest[..tag_end].ends_with('/') {
             rest = &rest[tag_end + 1..];
@@ -480,43 +486,6 @@ fn decode_cell(
         hyperlink,
         is_numeric,
     })
-}
-
-fn parse_hyperlink_formula(formula: &str) -> Option<(String, Option<String>)> {
-    let trimmed = formula.trim().trim_start_matches('=').trim();
-    if !trimmed.to_ascii_uppercase().starts_with("HYPERLINK(") {
-        return None;
-    }
-    let args_str = trimmed.get(10..)?.trim_end().strip_suffix(')')?;
-    let mut quoted = Vec::new();
-    let mut chars = args_str.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '"' {
-            let mut val = String::new();
-            while let Some(c) = chars.next() {
-                if c == '"' {
-                    if chars.peek() == Some(&'"') {
-                        let _ = chars.next();
-                        val.push('"');
-                    } else {
-                        break;
-                    }
-                } else {
-                    val.push(c);
-                }
-            }
-            quoted.push(val);
-        }
-    }
-    let url = quoted.first()?.trim().to_owned();
-    if url.is_empty() {
-        return None;
-    }
-    let label = quoted
-        .get(1)
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    Some((url, label))
 }
 
 fn find_tag_start(xml: &str, name: &str) -> Option<usize> {
@@ -650,13 +619,12 @@ fn decode_entities(raw: &str) -> String {
 fn col_index_from_ref(cell_ref: &str) -> Option<usize> {
     let mut col = 0_usize;
     let mut saw_letter = false;
-    for b in cell_ref.bytes() {
-        if b.is_ascii_alphabetic() {
-            saw_letter = true;
-            let digit = usize::from(b.to_ascii_uppercase() - b'A') + 1;
-            col = col.checked_mul(26)?.checked_add(digit)?;
-        } else {
-            break;
+    for b in cell_ref.bytes().take_while(u8::is_ascii_alphabetic) {
+        saw_letter = true;
+        let digit = usize::from(b.to_ascii_uppercase() - b'A') + 1;
+        col = col.saturating_mul(26).saturating_add(digit);
+        if col > MAX_ROW_COLS {
+            return Some(MAX_ROW_COLS);
         }
     }
     saw_letter.then(|| col.saturating_sub(1))

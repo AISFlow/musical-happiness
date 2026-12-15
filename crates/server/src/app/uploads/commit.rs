@@ -19,7 +19,7 @@ use crate::app::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
 };
 use crate::app::loose_objects::WRITE_SETTLE_MILLIS;
-use crate::app::upload_limits::{remove_local_file, serialize_sha256};
+use crate::app::upload_limits::{remove_files_with_prefix, remove_local_file, serialize_sha256};
 use crate::app::uploads::extraction_without_capture;
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
@@ -291,12 +291,15 @@ impl<'a> TusStreamState<'a> {
         })
     }
 
-    /// Removes what the completed upload left locally, its staged tail and its spooled
-    /// file, and keeps the lease of this `PATCH`, which the commit closed.
+    /// Removes what the completed upload left locally — its staged tail, any leftover
+    /// `tus-verify` spool files, and its spooled blob file — and keeps the lease of this
+    /// `PATCH`, which the commit closed.
     pub(super) async fn completed(&self, lease: &mut PatchLeaseGuard) {
         if let Some(old_lease) = self.upload.tail_lease.as_deref() {
             remove_local_file(&self.app.tus_tail_path(&self.upload.id, old_lease)).await;
         }
+        let prefix = format!("{}.", self.upload.id);
+        remove_files_with_prefix(&self.app.config().tmp_dir().join("tus-verify"), &prefix).await;
         remove_local_file(&self.app.tus_local_path(&self.upload.id)).await;
         lease.disarm();
     }

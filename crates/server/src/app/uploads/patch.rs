@@ -2,8 +2,13 @@
 //! tokens, `460 Checksum Mismatch` pre-flush verification, strict `10 MiB` Cloudflare R2
 //! equal non-trailing part re-chunking, and persisted part-boundary `Sha256` state.
 
+mod verify_spool;
+
+#[cfg(test)]
+mod tests;
+
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _};
@@ -12,11 +17,10 @@ use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+use self::verify_spool::{OpenVerifySpool, VerifySpoolGuard};
 use super::{PatchLeaseGuard, STALE_PATCH_LEASE_MILLIS};
 use crate::app::App;
-use crate::app::upload_limits::{
-    LargeUploadSlot, deserialize_sha256, open_seekable_file, remove_local_file,
-};
+use crate::app::upload_limits::{LargeUploadSlot, deserialize_sha256, open_seekable_file};
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing};
 
@@ -55,7 +59,7 @@ pub(crate) struct TusPatchAt<'a> {
 /// Verified `PATCH` payload buffered in RAM (`<= 10 MiB`) or spooled to disk (`> 10 MiB`).
 enum VerifiedBody {
     InMemory(Vec<u8>),
-    SpooledFile { path: std::path::PathBuf },
+    SpooledFile(VerifySpoolGuard),
 }
 
 impl App {
@@ -211,7 +215,31 @@ impl App {
         patch_lease: &str,
         remaining: u64,
         expected: Sha256Digest,
+        stream: S,
+    ) -> Result<VerifiedBody, AppError>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin,
+        E: std::fmt::Display,
+    {
+        self.verify_checksum_before_flush_with_timeout(
+            upload,
+            patch_lease,
+            remaining,
+            expected,
+            stream,
+            super::PART_IDLE_TIMEOUT,
+        )
+        .await
+    }
+
+    async fn verify_checksum_before_flush_with_timeout<S, E>(
+        &self,
+        upload: &Upload,
+        patch_lease: &str,
+        remaining: u64,
+        expected: Sha256Digest,
         mut stream: S,
+        idle_timeout: Duration,
     ) -> Result<VerifiedBody, AppError>
     where
         S: Stream<Item = Result<Bytes, E>> + Unpin,
@@ -220,10 +248,10 @@ impl App {
         let mut hasher = Sha256::new();
         let mut received = 0_u64;
         let mut mem: Vec<u8> = Vec::new();
-        let mut spool: Option<(std::path::PathBuf, File)> = None;
+        let mut spool: Option<OpenVerifySpool> = None;
         let mut last_refresh = Instant::now();
 
-        while let Some(item) = tokio::time::timeout(super::PART_IDLE_TIMEOUT, stream.next())
+        while let Some(item) = tokio::time::timeout(idle_timeout, stream.next())
             .await
             .map_err(|_| AppError::bad_request("upload timed out waiting for data"))?
         {
@@ -235,71 +263,41 @@ impl App {
                 .refresh_lease_if_due(&upload.id, patch_lease, &mut last_refresh)
                 .await
             {
-                cleanup_spool(&mut spool).await;
+                if let Some(open) = spool.take() {
+                    open.remove().await;
+                }
                 return Err(err);
             }
             received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
             if received > remaining {
-                cleanup_spool(&mut spool).await;
+                if let Some(open) = spool.take() {
+                    open.remove().await;
+                }
                 return Err(patch_overflow_error(upload));
             }
             hasher.update(&chunk);
-            if let Some((_, ref mut file)) = spool {
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|e| AppError::internal(format_args!("verify spool write: {e}")))?;
+            if let Some(open) = &mut spool {
+                open.write_all(&chunk).await?;
             } else if mem.len().saturating_add(chunk.len()) <= BLOB_PART_BYTES {
                 mem.extend_from_slice(&chunk);
             } else {
-                spool = Some(
-                    self.open_verify_spool(&upload.id, patch_lease, &mut mem, &chunk)
-                        .await?,
-                );
+                let path = self.tus_verify_path(&upload.id, patch_lease);
+                spool = Some(OpenVerifySpool::create(path, &mut mem, &chunk).await?);
             }
         }
         let actual = Sha256Digest::from(<[u8; 32]>::from(hasher.finalize()));
         if actual != expected {
-            cleanup_spool(&mut spool).await;
+            if let Some(open) = spool.take() {
+                open.remove().await;
+            }
             return Err(AppError::checksum_mismatch(
                 "Upload-Checksum SHA-256 digest did not match the received bytes",
             ));
         }
         match spool {
-            Some((path, mut file)) => {
-                file.flush()
-                    .await
-                    .map_err(|e| AppError::internal(format_args!("verify spool flush: {e}")))?;
-                drop(file);
-                Ok(VerifiedBody::SpooledFile { path })
-            }
+            Some(open) => Ok(VerifiedBody::SpooledFile(open.finish().await?)),
             None => Ok(VerifiedBody::InMemory(mem)),
         }
-    }
-
-    async fn open_verify_spool(
-        &self,
-        upload_id: &str,
-        patch_lease: &str,
-        mem: &mut Vec<u8>,
-        chunk: &[u8],
-    ) -> Result<(std::path::PathBuf, File), AppError> {
-        let path = self.tus_verify_path(upload_id, patch_lease);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|e| AppError::internal(format_args!("verify spool dir: {e}")))?;
-        }
-        let mut file = File::create(&path)
-            .await
-            .map_err(|e| AppError::internal(format_args!("verify spool create: {e}")))?;
-        file.write_all(mem)
-            .await
-            .map_err(|e| AppError::internal(format_args!("verify spool flush: {e}")))?;
-        file.write_all(chunk)
-            .await
-            .map_err(|e| AppError::internal(format_args!("verify spool write: {e}")))?;
-        *mem = Vec::new();
-        Ok((path, file))
     }
 
     async fn apply_verified_body(
@@ -310,13 +308,14 @@ impl App {
         lease: &mut PatchLeaseGuard,
     ) -> Result<TusPatchOutcome, AppError> {
         let mut state = TusStreamState::open(self, upload, patch_lease).await?;
-        let feed = match &verified {
-            VerifiedBody::InMemory(bytes) => state.write(bytes).await,
-            VerifiedBody::SpooledFile { path } => feed_file_into_state(&mut state, path).await,
+        let feed = match verified {
+            VerifiedBody::InMemory(bytes) => state.write(&bytes).await,
+            VerifiedBody::SpooledFile(guard) => {
+                let result = feed_file_into_state(&mut state, guard.path()).await;
+                guard.remove().await;
+                result
+            }
         };
-        if let VerifiedBody::SpooledFile { path } = &verified {
-            remove_local_file(path).await;
-        }
         feed?;
         state.commit(lease).await
     }
@@ -353,13 +352,6 @@ impl App {
             state.write(&chunk).await?;
         }
         state.commit(lease).await
-    }
-}
-
-async fn cleanup_spool(spool: &mut Option<(std::path::PathBuf, File)>) {
-    if let Some((path, file)) = spool.take() {
-        drop(file);
-        remove_local_file(&path).await;
     }
 }
 

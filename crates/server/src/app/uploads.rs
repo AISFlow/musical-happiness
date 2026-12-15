@@ -20,7 +20,7 @@ use fvoci_model::{BlobKey, CleanFilename, Sha256Digest, Upload, UploadPurpose, n
 use fvoci_store::ClaimedImportUpload;
 
 use super::App;
-use super::upload_limits::{remove_files_with_prefix, remove_local_file};
+use super::upload_limits::remove_local_file;
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::metrics::UploadAbortReason;
@@ -385,9 +385,7 @@ impl App {
                 "failed to abort S3 multipart upload during cleanup"
             );
         }
-        let prefix = format!("{}.", upload.id);
-        remove_files_with_prefix(&self.config().tmp_dir().join("tus-tails"), &prefix).await;
-        remove_files_with_prefix(&self.config().tmp_dir().join("tus-verify"), &prefix).await;
+        self.sweep_aborted_tus_spools(&upload.id).await;
         remove_local_file(&self.tus_local_path(&upload.id)).await;
         remove_local_file(&self.tus_import_path(&upload.id)).await;
         self.metrics().upload_aborted(reason);

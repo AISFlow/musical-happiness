@@ -6,16 +6,19 @@
 //! `.zotero*`) and refusing zip-slip, symlinks, oversized streams, high compression ratios,
 //! and excessive entry counts.
 
-use std::io::{Cursor, Read as _};
+use std::io::{BufReader, Cursor, ErrorKind, Read};
 
 use base64::Engine as _;
+use flate2::Crc;
+use flate2::bufread::DeflateDecoder;
 use fvoci_model::paper::is_os_junk_filename;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use unicode_normalization::UnicodeNormalization as _;
-use zip::ZipArchive;
+use zip::{CompressionMethod, ZipArchive};
 
 use crate::app::import::zip_name::{Head, Unmarked, entry_name};
+use crate::file_text::zip_guard::{ZipGuardError, check_zip_entries_slice};
 
 /// Maximum byte size of a Zotero `<KEY>.prop` XML sidecar (64 KiB).
 pub(crate) const MAX_ZOTERO_PROP_BYTES: usize = 64 * 1024;
@@ -192,7 +195,8 @@ fn is_zotero_or_os_junk(path: &str) -> bool {
 }
 
 /// Extracts the primary PDF attachment from a Zotero `<KEY>.zip` byte buffer under strict
-/// entry-count, symlink, zip-slip, `Read::take`, and compression-ratio bounds.
+/// entry-count, symlink, zip-slip, uncompressed-size, CRC-32, and exact DEFLATE `total_in`
+/// compression-ratio bounds.
 ///
 /// # Errors
 ///
@@ -200,9 +204,16 @@ fn is_zotero_or_os_junk(path: &str) -> bool {
 pub(crate) fn extract_pdf_from_zotero_zip(
     zip_bytes: &[u8],
 ) -> Result<ExtractedZoteroPdf, ZoteroZipError> {
-    let cursor = Cursor::new(zip_bytes);
-    let mut archive =
-        ZipArchive::new(cursor).map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))?;
+    check_zip_entries_slice(zip_bytes, MAX_ZOTERO_ZIP_ENTRIES).map_err(|err| match err {
+        ZipGuardError::TooManyEntries { count, .. } => ZoteroZipError::TooManyEntries {
+            count: usize::try_from(count).unwrap_or(usize::MAX),
+        },
+        ZipGuardError::EntryCountMismatch
+        | ZipGuardError::InvalidArchive
+        | ZipGuardError::Io(_) => ZoteroZipError::InvalidArchive(err.to_string()),
+    })?;
+    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
+        .map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))?;
     if archive.len() > MAX_ZOTERO_ZIP_ENTRIES {
         return Err(ZoteroZipError::TooManyEntries {
             count: archive.len(),
@@ -211,19 +222,20 @@ pub(crate) fn extract_pdf_from_zotero_zip(
     let raw_names: Vec<Vec<u8>> = (0..archive.len())
         .map(|i| {
             archive
-                .by_index_raw(i)
+                .by_index_data(i)
                 .map(|f| f.name_raw().to_vec())
                 .map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))
         })
         .collect::<Result<_, _>>()?;
     let unmarked = Unmarked::of(raw_names.iter().map(Vec::as_slice));
 
+    let zip_len = u64::try_from(zip_bytes.len()).unwrap_or(u64::MAX);
     let mut total_unpacked = 0_u64;
     let mut found_pdf: Option<ExtractedZoteroPdf> = None;
 
     for idx in 0..archive.len() {
         let mut entry = archive
-            .by_index(idx)
+            .by_index_raw(idx)
             .map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))?;
         if entry.is_symlink()
             || entry
@@ -237,9 +249,32 @@ pub(crate) fn extract_pdf_from_zotero_zip(
         if entry.is_dir() || is_zotero_or_os_junk(&path) {
             continue;
         }
-        let compressed = entry.compressed_size().max(1);
+        if entry.encrypted() {
+            return Err(ZoteroZipError::InvalidArchive(
+                "encrypted zip entry is not supported".to_owned(),
+            ));
+        }
+        let expected_size = entry.size();
+        let expected_crc = entry.crc32();
+        let header_compressed = entry.compressed_size().min(zip_len);
         let remaining = MAX_ZOTERO_ZIP_UNPACKED_BYTES.saturating_sub(total_unpacked);
-        let bytes = read_bounded_entry(&mut entry, remaining, compressed)?;
+        let bytes = match entry.compression() {
+            CompressionMethod::Stored => {
+                read_bounded_stored(&mut entry, remaining, expected_size, expected_crc)?
+            }
+            CompressionMethod::Deflated => read_bounded_deflated(
+                &mut entry,
+                remaining,
+                header_compressed,
+                expected_size,
+                expected_crc,
+            )?,
+            other => {
+                return Err(ZoteroZipError::InvalidArchive(format!(
+                    "unsupported zip compression method: {other:?}"
+                )));
+            }
+        };
         total_unpacked = total_unpacked.saturating_add(u64::try_from(bytes.len()).unwrap_or(0));
 
         let mut head = Head::default();
@@ -260,76 +295,94 @@ pub(crate) fn extract_pdf_from_zotero_zip(
     found_pdf.ok_or(ZoteroZipError::NoPdfFound)
 }
 
-fn read_bounded_entry(
-    reader: &mut impl std::io::Read,
+fn read_bounded_stored(
+    raw_entry: &mut impl Read,
     max_bytes: u64,
-    compressed_size: u64,
+    expected_size: u64,
+    expected_crc: u32,
 ) -> Result<Vec<u8>, ZoteroZipError> {
     let mut out = Vec::new();
+    let mut crc = Crc::new();
     let mut chunk = [0_u8; 16 * 1024];
-    let mut limited = reader.take(max_bytes.saturating_add(1));
+    let mut limited = raw_entry.take(max_bytes.saturating_add(1));
     loop {
-        let n = limited
-            .read(&mut chunk)
-            .map_err(|e| ZoteroZipError::InvalidArchive(e.to_string()))?;
-        if n == 0 {
-            break;
-        }
+        let n = match limited.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) => return Err(ZoteroZipError::InvalidArchive(err.to_string())),
+        };
         let next_len = u64::try_from(out.len().saturating_add(n)).unwrap_or(u64::MAX);
         if next_len > max_bytes {
             return Err(ZoteroZipError::ZipBomb);
         }
-        if next_len >= RATIO_CHECK_FLOOR_BYTES && next_len / compressed_size > MAX_ZOTERO_ZIP_RATIO
-        {
-            return Err(ZoteroZipError::ZipBomb);
-        }
+        crc.update(&chunk[..n]);
         out.extend_from_slice(&chunk[..n]);
     }
+    verify_entry_integrity(&out, expected_size, expected_crc, crc.sum())?;
     Ok(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zb64_decodes_utf8_korean_and_slashes_before_path_split() {
-        let raw_b64 = format!(
-            "{}{ZOTERO_B64_SUFFIX}",
-            base64::engine::general_purpose::STANDARD.encode("한국어_논문.pdf")
-        );
-        let decoded = decode_zotero_entry_name(raw_b64.as_bytes(), 0, Unmarked::Utf8).unwrap();
-        assert_eq!(decoded, "한국어_논문.pdf");
+fn read_bounded_deflated(
+    raw_entry: &mut impl Read,
+    max_bytes: u64,
+    header_compressed: u64,
+    expected_size: u64,
+    expected_crc: u32,
+) -> Result<Vec<u8>, ZoteroZipError> {
+    // Use `DeflateDecoder::total_in()` directly so `BufReader` prefetching trailing junk
+    // bytes within its 8 KiB buffer cannot inflate the compressed-byte denominator.
+    let mut decoder = DeflateDecoder::new(BufReader::new(raw_entry));
+    let mut out = Vec::new();
+    let mut crc = Crc::new();
+    let mut chunk = [0_u8; 16 * 1024];
+    loop {
+        let n = match decoder.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) => return Err(ZoteroZipError::InvalidArchive(err.to_string())),
+        };
+        let next_len = u64::try_from(out.len().saturating_add(n)).unwrap_or(u64::MAX);
+        if next_len > max_bytes {
+            return Err(ZoteroZipError::ZipBomb);
+        }
+        if next_len >= RATIO_CHECK_FLOOR_BYTES {
+            let consumed = decoder.total_in();
+            let effective_compressed = if consumed > 0 {
+                header_compressed.min(consumed).max(1)
+            } else {
+                1
+            };
+            if next_len > effective_compressed.saturating_mul(MAX_ZOTERO_ZIP_RATIO) {
+                return Err(ZoteroZipError::ZipBomb);
+            }
+        }
+        crc.update(&chunk[..n]);
+        out.extend_from_slice(&chunk[..n]);
     }
-
-    #[test]
-    fn zotero_prop_parses_with_quick_xml() {
-        let xml = br#"<properties version="1"><mtime>1733500000000</mtime><hash>abc123</hash></properties>"#;
-        let prop = parse_zotero_prop(xml).expect("prop");
-        assert_eq!(prop.mtime_ms, Some(1_733_500_000_000));
-        assert_eq!(prop.hash.as_deref(), Some("abc123"));
-    }
-
-    #[test]
-    fn zip_slip_and_os_junk_are_handled_strictly() {
-        assert!(matches!(
-            validate_safe_entry_path("../etc/passwd"),
-            Err(ZoteroZipError::ZipSlip)
-        ));
-        assert!(matches!(
-            validate_safe_entry_path("/abs/file.pdf"),
-            Err(ZoteroZipError::ZipSlip)
-        ));
-        assert!(matches!(
-            validate_safe_entry_path("C:evil.pdf"),
-            Err(ZoteroZipError::ZipSlip)
-        ));
-        assert!(validate_safe_entry_path("1: Introduction.pdf").is_ok());
-        assert!(is_zotero_or_os_junk("__MACOSX/paper.pdf"));
-        assert!(is_zotero_or_os_junk("._paper.pdf"));
-        assert!(is_zotero_or_os_junk(".DS_Store"));
-        assert!(is_zotero_or_os_junk("Thumbs.db"));
-        assert!(is_zotero_or_os_junk("desktop.ini"));
-        assert!(is_zotero_or_os_junk(".zotero-ft-info"));
-    }
+    verify_entry_integrity(&out, expected_size, expected_crc, crc.sum())?;
+    Ok(out)
 }
+
+fn verify_entry_integrity(
+    out: &[u8],
+    expected_size: u64,
+    expected_crc: u32,
+    actual_crc: u32,
+) -> Result<(), ZoteroZipError> {
+    if u64::try_from(out.len()).ok() != Some(expected_size) {
+        return Err(ZoteroZipError::InvalidArchive(
+            "zip entry uncompressed size mismatch".to_owned(),
+        ));
+    }
+    if actual_crc != expected_crc {
+        return Err(ZoteroZipError::InvalidArchive(
+            "zip entry crc32 mismatch".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

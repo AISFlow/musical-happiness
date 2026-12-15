@@ -28,7 +28,8 @@ use super::xml::{TagKind, TextMode, local_name};
 use super::xml_strict::{
     StructuredXmlHandler, XmlAttr, XmlStrictError, attr_value, parse_xml_strict,
 };
-use super::zip_docs::MAX_ZIP_ENTRIES;
+use super::zip_docs::{MAX_ZIP_ENTRIES, entry_names};
+use super::zip_guard::open_zip_slice;
 
 /// The most cell formats (`cellXfs`) read of a workbook's styles.
 const MAX_CELL_FORMATS: usize = 65_536;
@@ -153,15 +154,14 @@ pub(crate) fn read_workbook(
     bytes: &[u8],
     sheet: Option<&str>,
 ) -> Result<WorkbookSheet, ReadWorkbookError> {
-    let mut archive =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|_| ReadWorkbookError::NotWorkbook)?;
-    if archive.len() > MAX_ZIP_ENTRIES {
-        return Err(ReadWorkbookError::Unpacked);
-    }
-    let names: Vec<String> = archive
-        .file_names()
-        .filter_map(|name| name.ok().map(std::borrow::Cow::into_owned))
-        .collect();
+    let mut archive = open_zip_slice(bytes, MAX_ZIP_ENTRIES).map_err(|err| {
+        if err.is_too_many_entries() {
+            ReadWorkbookError::Unpacked
+        } else {
+            ReadWorkbookError::NotWorkbook
+        }
+    })?;
+    let names = entry_names(&archive);
     let mut package = Package {
         archive: &mut archive,
         names: &names,

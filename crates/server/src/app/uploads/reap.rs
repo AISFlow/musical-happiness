@@ -1,12 +1,13 @@
 //! Background sweep of expired TUS and signed uploads, expired storage reservations, residual
 //! `< 10 MiB` staged tails, and orphaned S3 multipart uploads (`ListMultipartUploads`).
 
-use fvoci_model::SignedUpload;
+use fvoci_model::{SignedUpload, Upload};
 
 use super::CLOSED_UPLOAD_GRACE_MILLIS;
 use super::signed::STALE_COMMIT_MILLIS;
 use crate::app::App;
 use crate::app::loose_objects::Written;
+use crate::app::upload_limits::remove_files_with_prefix;
 use crate::error::AppError;
 use crate::metrics::UploadAbortReason;
 
@@ -24,6 +25,12 @@ const SIGNED_SWEEP_BATCHES: usize = 10;
 
 /// How far the sweep moves a row it failed on.
 const SIGNED_SWEEP_RETRY_MILLIS: i64 = 15 * 60 * 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TusSpoolScope {
+    VerifyOnly,
+    VerifyAndTails,
+}
 
 /// Summary of one upload and orphan-multipart cleanup sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,6 +61,10 @@ impl App {
         let mut summary = CleanedUp::default();
 
         for upload in expired {
+            if !self.sweep_upload_spools_before_reap(&upload).await {
+                summary.left += 1;
+                continue;
+            }
             match self.store().delete_upload(&upload.id).await {
                 Ok(Some(deleted)) => {
                     // Completed file uploads stay closed only for HEAD recovery; reaping
@@ -61,6 +72,8 @@ impl App {
                     if deleted.completed_file_id.is_empty() {
                         self.cleanup_upload_artifacts(&deleted, UploadAbortReason::Expired)
                             .await;
+                    } else if upload.completed_file_id.is_empty() {
+                        self.sweep_verify_spools_best_effort(&deleted.id).await;
                     }
                     summary.removed += 1;
                 }
@@ -121,6 +134,53 @@ impl App {
         }
 
         Ok(summary)
+    }
+
+    /// Best-effort post-deletion sweep of `tus-verify` and `tus-tails` spools after an
+    /// upload has been aborted or its expired row deleted; warnings are already logged on
+    /// incomplete sweeps.
+    pub(super) async fn sweep_aborted_tus_spools(&self, upload_id: &str) {
+        let _all_removed = self
+            .sweep_tus_spools(upload_id, TusSpoolScope::VerifyAndTails)
+            .await;
+    }
+
+    async fn sweep_verify_spools_best_effort(&self, upload_id: &str) {
+        let _all_removed = self
+            .sweep_tus_spools(upload_id, TusSpoolScope::VerifyOnly)
+            .await;
+    }
+
+    async fn sweep_upload_spools_before_reap(&self, upload: &Upload) -> bool {
+        let scope = if upload.completed_file_id.is_empty() {
+            TusSpoolScope::VerifyAndTails
+        } else {
+            TusSpoolScope::VerifyOnly
+        };
+        self.sweep_tus_spools(&upload.id, scope).await
+    }
+
+    async fn sweep_tus_spools(&self, upload_id: &str, scope: TusSpoolScope) -> bool {
+        let prefix = format!("{upload_id}.");
+        let tmp = self.config().tmp_dir();
+        let verify_ok = remove_files_with_prefix(&tmp.join("tus-verify"), &prefix).await;
+        let tails_ok = match scope {
+            TusSpoolScope::VerifyAndTails => {
+                remove_files_with_prefix(&tmp.join("tus-tails"), &prefix).await
+            }
+            TusSpoolScope::VerifyOnly => true,
+        };
+        if !(verify_ok && tails_ok) {
+            tracing::warn!(
+                upload_id,
+                ?scope,
+                verify_ok,
+                tails_ok,
+                "TUS staging spool sweep incomplete"
+            );
+            return false;
+        }
+        true
     }
 
     async fn sweep_orphan_s3_multiparts(

@@ -1,5 +1,7 @@
 //! WebDAV `GET`, `HEAD`, and streaming `PUT` handlers.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::header::{
     ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_MATCH, IF_MODIFIED_SINCE,
@@ -304,25 +306,42 @@ async fn stream_put_into_sink(
     body: Body,
 ) -> Result<DavPutResult, DavReject> {
     let app = ctx.org_app().clone();
-    let mut sink =
+    let sink =
         StreamingBlobSink::begin_replacing(app, declared_len, BlobCapture::Disabled, replaced)
             .await
             .map_err(|err| reject(err.into_response()))?;
-
-    let mut stream = body.into_data_stream();
-    while let Some(chunk_res) = stream.next().await {
-        let Ok(chunk) = chunk_res else {
-            sink.abort_with_reason(UploadAbortReason::ClientDisconnect)
-                .await;
-            return Err(reject(StatusCode::BAD_REQUEST.into_response()));
-        };
-        if let Err(err) = sink.write(&chunk).await {
-            return Err(reject(err.into_response()));
-        }
-    }
+    let sink = write_body_into_sink(sink, body, crate::app::PART_IDLE_TIMEOUT).await?;
     sink.finish_dav(target)
         .await
         .map_err(|err| reject(ctx.write_failed(err)))
+}
+
+pub(super) async fn write_body_into_sink(
+    mut sink: StreamingBlobSink,
+    body: Body,
+    idle_timeout: Duration,
+) -> Result<StreamingBlobSink, DavReject> {
+    let mut stream = body.into_data_stream();
+    loop {
+        match tokio::time::timeout(idle_timeout, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                if let Err(err) = sink.write(&chunk).await {
+                    return Err(reject(err.into_response()));
+                }
+            }
+            Ok(Some(Err(_))) => {
+                sink.abort_with_reason(UploadAbortReason::ClientDisconnect)
+                    .await;
+                return Err(reject(StatusCode::BAD_REQUEST.into_response()));
+            }
+            Ok(None) => return Ok(sink),
+            Err(_) => {
+                sink.abort_with_reason(UploadAbortReason::ClientDisconnect)
+                    .await;
+                return Err(reject(StatusCode::REQUEST_TIMEOUT.into_response()));
+            }
+        }
+    }
 }
 
 fn download_headers(node: &DavNode, etag: &str, modtime_str: &str) -> Result<HeaderMap, AppError> {

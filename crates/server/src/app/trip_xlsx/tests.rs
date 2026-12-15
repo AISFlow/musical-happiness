@@ -733,3 +733,51 @@ fn a_note_whose_lines_cannot_be_its_body_is_not_written_over_a_trip() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn huge_column_ref_and_omitted_ref_followup_do_not_overflow_or_clobber_column_a() {
+    let sheet_xml = concat!(
+        "<worksheet><sheetData>",
+        "<row r=\"1\">",
+        "<c r=\"A1\" t=\"inlineStr\"><is><t>2026-05-01</t></is></c>",
+        "<c r=\"B1\" t=\"inlineStr\"><is><t>도쿄역</t></is></c>",
+        "<c r=\"GKGWBYLWRXTLPO1\" t=\"inlineStr\"><is><t>huge-col</t></is></c>",
+        "<c t=\"inlineStr\"><is><t>omitted-after-huge-1</t></is></c>",
+        "<c t=\"inlineStr\"><is><t>omitted-after-huge-2</t></is></c>",
+        "</row>",
+        "<row r=\"2\">",
+        "<c r=\"A2\" t=\"inlineStr\"><is><t>preserved-row-2</t></is></c>",
+        "<c r=\"ZZZZZZZZZZZZZZZZZZZ2\" t=\"inlineStr\"><is><t>beyond-u64</t></is></c>",
+        "<c t=\"inlineStr\"><is><t>omitted-after-beyond</t></is></c>",
+        "</row>",
+        "</sheetData></worksheet>"
+    );
+    let bytes = workbook(&[("일정", sheet_xml.to_owned())], "<sst/>");
+    let book = ooxml::read_workbook_sheets(&bytes, |_| true)
+        .expect("huge column refs must skip cleanly without panic or overflow");
+    assert_eq!(book.sheets.len(), 1);
+    let rows = &book.sheets[0].rows;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].len(), 2, "out-of-range cells must be skipped");
+    assert_eq!(
+        rows[0][0].text.as_ref(),
+        "2026-05-01",
+        "column A must not be overwritten by wrapped auto_col"
+    );
+    assert_eq!(rows[0][1].text.as_ref(), "도쿄역");
+    assert_eq!(rows[1].len(), 1);
+    assert_eq!(rows[1][0].text.as_ref(), "preserved-row-2");
+}
+
+#[test]
+fn crafted_zip64_eocd_inflated_entry_count_is_rejected_with_422_before_open() {
+    let bomb = crate::file_text::zip_guard::tests::build_crafted_zip64_inflated_eocd(500_000);
+    let Err(err) = parse(&bomb) else {
+        panic!("inflated Zip64 EOCD must fail before ZipArchive::new");
+    };
+    assert_eq!(err.status(), 422, "{err:?}");
+    assert!(
+        err.to_string().contains("entry count"),
+        "expected entry-count error before open, got: {err}"
+    );
+}

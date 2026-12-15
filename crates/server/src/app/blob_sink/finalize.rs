@@ -264,6 +264,9 @@ impl StreamingBlobSink {
             return;
         }
         self.finished = true;
+        // Drop the large-upload concurrency slot immediately before any `.await` so slow
+        // storage or DB cleanup cannot block concurrent large uploads.
+        self.large_slot = None;
         self.capture = None;
         self.buffer.clear();
         let app = self.app.clone();
@@ -271,9 +274,10 @@ impl StreamingBlobSink {
         let multipart_id = self.multipart_id.take();
         let reservation_id = self.reservation_id.take();
         let local_path = self.local_temp.take().map(|t| t.path);
-        // Run cleanup in a detached task so cancelling the caller's future mid-await
-        // cannot drop S3 multipart abort, temp-file removal, or reservation release.
-        let task = tokio::spawn(async move {
+        // Run local temp removal and quota reservation release in a tracked task so
+        // cancelling the caller mid-await cannot drop them, while offloading slow S3
+        // `AbortMultipartUpload` onto its own tracked task so it cannot delay 408/4xx.
+        let task = self.app.spawn_tracked(async move {
             cleanup_aborted_sink(
                 &app,
                 &blob_path,
@@ -351,14 +355,6 @@ pub(super) async fn cleanup_aborted_sink(
     local_path: Option<&std::path::Path>,
     reason: UploadAbortReason,
 ) {
-    if let Some(mp_id) = multipart_id {
-        if let Some(s3) = app.files().multipart()
-            && let Err(error) = s3.abort_multipart(blob_path, mp_id).await
-        {
-            tracing::warn!(%error, path = blob_path, multipart_id = mp_id, "failed to abort S3 multipart");
-        }
-        app.upload_concurrency().unregister_sink_multipart(mp_id);
-    }
     if let Some(path) = local_path {
         remove_local_file(path).await;
     }
@@ -366,6 +362,26 @@ pub(super) async fn cleanup_aborted_sink(
         && let Err(error) = app.store().release_storage_reservation(res_id).await
     {
         tracing::warn!(%error, reservation_id = res_id, "failed to release storage reservation");
+    }
+    if let Some(mp_id) = multipart_id {
+        let bg_app = app.clone();
+        let bg_path = blob_path.to_owned();
+        let bg_mp = mp_id.to_owned();
+        app.spawn_tracked(async move {
+            if let Some(s3) = bg_app.files().multipart()
+                && let Err(error) = s3.abort_multipart(&bg_path, &bg_mp).await
+            {
+                tracing::warn!(
+                    %error,
+                    path = bg_path,
+                    multipart_id = bg_mp,
+                    "failed to abort S3 multipart"
+                );
+            }
+            bg_app
+                .upload_concurrency()
+                .unregister_sink_multipart(&bg_mp);
+        });
     }
     app.metrics().upload_aborted(reason);
     tracing::info!(
