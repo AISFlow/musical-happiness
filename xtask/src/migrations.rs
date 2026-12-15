@@ -19,6 +19,7 @@ mod sql;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
+use syn::spanned::Spanned as _;
 
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
@@ -140,86 +141,145 @@ pub(crate) fn transaction_places(path: &str, text: &str) -> Vec<Place> {
     places
 }
 
-/// The places where the files of the directory and the list disagree.
+/// The places where the files of the directory and the `STEPS` AST disagree.
 pub(crate) fn find(files: &[String], list: &str) -> Vec<Place> {
+    let elements = match steps_elements(list) {
+        Ok(elements) => elements,
+        Err(place) => return vec![place],
+    };
     let mut places = Vec::new();
-    let included: Vec<(usize, &str)> = list
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let at = line.find(INCLUDED)?;
-            let name = line[at + INCLUDED.len()..].split('"').next()?;
-            Some((index + 1, name))
-        })
-        .collect();
-    for file in files {
-        if !included.iter().any(|(_, name)| name == file) {
-            places.push(Place::new(
-                &format!("{DIRECTORY}/{file}"),
-                1,
-                format!("{file} is not in STEPS, so it is never applied"),
-            ));
+    let mut included = Vec::new();
+    for (position, expr) in elements.iter().enumerate() {
+        if let Some(name) = check_step(position + 1, expr, files, &mut places) {
+            included.push(name);
         }
     }
-    places.extend(version_places(list, included.len()));
-    for (position, (line, name)) in included.iter().enumerate() {
-        if !files.iter().any(|file| file == name) {
-            places.push(Place::new(
-                LIST,
-                *line,
-                format!("{name} is not in {DIRECTORY}"),
-            ));
-        }
-        let number = format!("{:04}_", position + 1);
-        if !name.starts_with(&number) {
-            places.push(Place::new(
-                LIST,
-                *line,
-                format!(
-                    "{name} is migration {} of STEPS and is not numbered {number}",
-                    position + 1
-                ),
-            ));
+    for file in files {
+        if !included.iter().any(|name| name == file) {
+            let msg = format!("{file} is not in STEPS, so it is never applied");
+            places.push(Place::new(&format!("{DIRECTORY}/{file}"), 1, msg));
         }
     }
     places
 }
 
-/// The places where a step's `version` is not its place in the list, which numbers its
-/// file: sqlx records a migration by its version, so two steps of one version are one.
-fn version_places(list: &str, steps: usize) -> Vec<Place> {
-    let versions: Vec<(usize, &str)> = list
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let value = line.trim().strip_prefix("version:")?;
-            Some((index + 1, value.trim().trim_end_matches(',')))
-        })
-        .collect();
-    let mut places: Vec<Place> = versions
-        .iter()
-        .enumerate()
-        .filter(|(position, (_, version))| version.parse::<usize>() != Ok(position + 1))
-        .map(|(position, (line, version))| {
-            Place::new(
-                LIST,
-                *line,
-                format!(
-                    "migration {} of STEPS has the version {version}, not {}",
-                    position + 1,
-                    position + 1
-                ),
-            )
-        })
-        .collect();
-    if versions.len() != steps {
-        places.push(Place::new(
-            LIST,
-            1,
-            format!("STEPS names {steps} files and {} versions", versions.len()),
-        ));
+/// Builds a [`Place`] at the start line of `span` in `steps.rs`.
+fn list_place(span: proc_macro2::Span, msg: impl Into<String>) -> Place {
+    Place::new(LIST, span.start().line.max(1), msg.into())
+}
+
+/// Parses `steps.rs` and returns the expressions inside `const STEPS`'s array initializer.
+fn steps_elements(list: &str) -> std::result::Result<Vec<syn::Expr>, Place> {
+    let syntax = syn::parse_file(list)
+        .map_err(|err| list_place(err.span(), format!("cannot parse {LIST}: {err}")))?;
+    let Some(item) = syntax.items.into_iter().find_map(|item| match item {
+        syn::Item::Const(constant) if constant.ident == "STEPS" => Some(constant),
+        _ => None,
+    }) else {
+        return Err(Place::new(LIST, 1, "STEPS const not found"));
+    };
+    let span = item.expr.span();
+    let inner = match *item.expr {
+        syn::Expr::Reference(reference) => *reference.expr,
+        other => other,
+    };
+    match inner {
+        syn::Expr::Array(array) => Ok(array.elems.into_iter().collect()),
+        _ => Err(list_place(span, "STEPS is not an array literal")),
     }
-    places
+}
+
+/// Validates one `Step` struct literal in `STEPS` and returns its included SQL filename.
+fn check_step(
+    expected: usize,
+    expr: &syn::Expr,
+    files: &[String],
+    places: &mut Vec<Place>,
+) -> Option<String> {
+    let mut err = |s, msg: String| places.push(list_place(s, msg));
+    let syn::Expr::Struct(step) = expr else {
+        err(
+            expr.span(),
+            format!("migration {expected} of STEPS is not a struct literal"),
+        );
+        return None;
+    };
+    let field = |name| {
+        step.fields
+            .iter()
+            .find(|f| matches!(&f.member, syn::Member::Named(id) if id == name))
+    };
+    match field("version") {
+        None => err(
+            step.span(),
+            format!("migration {expected} of STEPS has no version"),
+        ),
+        Some(f) => match step_version(&f.expr) {
+            Ok(v) if v == expected => {}
+            Ok(v) => err(
+                f.span(),
+                format!("migration {expected} of STEPS has the version {v}, not {expected}"),
+            ),
+            Err(why) => err(f.span(), format!("migration {expected} of STEPS {why}")),
+        },
+    }
+    let Some(sql) = field("sql") else {
+        err(
+            step.span(),
+            format!("migration {expected} of STEPS has no sql field"),
+        );
+        return None;
+    };
+    let name = match included_sql_filename(&sql.expr) {
+        Ok(name) => name,
+        Err(why) => {
+            err(sql.span(), format!("migration {expected} of STEPS {why}"));
+            return None;
+        }
+    };
+    if !files.iter().any(|file| file == &name) {
+        err(sql.span(), format!("{name} is not in {DIRECTORY}"));
+    }
+    let number = format!("{expected:04}_");
+    if !name.starts_with(&number) {
+        err(
+            sql.span(),
+            format!("{name} is migration {expected} of STEPS and is not numbered {number}"),
+        );
+    }
+    Some(name)
+}
+
+/// Parses a step's `version` field as a base-10 integer literal.
+fn step_version(expr: &syn::Expr) -> std::result::Result<usize, String> {
+    let syn::Expr::Lit(expr_lit) = expr else {
+        return Err("has a non-integer version".to_owned());
+    };
+    let syn::Lit::Int(lit) = &expr_lit.lit else {
+        return Err("has a non-integer version".to_owned());
+    };
+    lit.base10_parse()
+        .map_err(|err| format!("has an invalid version: {err}"))
+}
+
+/// Extracts the filename from `include_str!(".../schema/postgres/<name>")`.
+fn included_sql_filename(expr: &syn::Expr) -> std::result::Result<String, String> {
+    let missing = || format!("does not include a file from {DIRECTORY}");
+    let syn::Expr::Macro(expr_mac) = expr else {
+        return Err(missing());
+    };
+    if !expr_mac.mac.path.is_ident("include_str") {
+        return Err(missing());
+    }
+    let lit = expr_mac
+        .mac
+        .parse_body::<syn::LitStr>()
+        .map_err(|err| format!("has an invalid include_str! argument: {err}"))?;
+    let path = lit.value();
+    let (_, name) = path.split_once(INCLUDED).ok_or_else(missing)?;
+    (!name.is_empty() && !name.contains('/'))
+        .then(|| name.to_owned())
+        .ok_or_else(missing)
 }
 
 #[cfg(test)]
@@ -230,17 +290,18 @@ mod tests {
     /// What a probe that passes finds.
     const NONE: [String; 0] = [];
 
-    /// A list of steps, each the version and the file.
+    /// A valid Rust `STEPS` definition from `(version, filename)` pairs.
     fn list(steps: &[(usize, &str)]) -> String {
-        steps
+        let entries = steps
             .iter()
             .map(|(version, name)| {
                 format!(
-                    "    version: {version},\n    sql: include_str!(\"../../schema/postgres/{name}\"),"
+                    "    Step {{\n        version: {version},\n        sql: include_str!(\"../../schema/postgres/{name}\"),\n    }},"
                 )
             })
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n");
+        format!("const STEPS: [Step; {}] = [\n{entries}\n];\n", steps.len())
     }
 
     fn found(files: &[&str], included: &[&str]) -> Vec<String> {
@@ -268,7 +329,7 @@ mod tests {
         .collect();
         assert_places(
             &found,
-            &[("crates/store/src/schema/steps.rs:3", "the version 1, not 2")],
+            &[("crates/store/src/schema/steps.rs:7", "the version 1, not 2")],
         );
     }
 
@@ -294,7 +355,7 @@ mod tests {
                 &["0001_baseline.sql", "0002_gone.sql"],
             ),
             &[(
-                "crates/store/src/schema/steps.rs:4",
+                "crates/store/src/schema/steps.rs:8",
                 "0002_gone.sql is not in",
             )],
         );
@@ -303,8 +364,30 @@ mod tests {
                 &["0001_baseline.sql", "0003_skip.sql"],
                 &["0001_baseline.sql", "0003_skip.sql"],
             ),
-            &[("crates/store/src/schema/steps.rs:4", "not numbered 0002_")],
+            &[("crates/store/src/schema/steps.rs:8", "not numbered 0002_")],
         );
+    }
+
+    #[test]
+    fn commented_out_steps_are_ignored_by_ast_parser() {
+        let files = ["0001_baseline.sql".to_owned(), "0002_extra.sql".to_owned()];
+        let live =
+            "Step { version: 1, sql: include_str!(\"../../schema/postgres/0001_baseline.sql\") },";
+        let dead =
+            "Step { version: 2, sql: include_str!(\"../../schema/postgres/0002_extra.sql\") },";
+        for src in [
+            format!("const STEPS: [Step; 1] = [{live} // {dead}\n];"),
+            format!("const STEPS: [Step; 1] = [{live} /* {dead} */];"),
+        ] {
+            let found: Vec<String> = find(&files, &src).iter().map(ToString::to_string).collect();
+            assert_places(
+                &found,
+                &[(
+                    "crates/store/schema/postgres/0002_extra.sql:1",
+                    "not in STEPS",
+                )],
+            );
+        }
     }
 
     /// The places of a migration, as text.

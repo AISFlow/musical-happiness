@@ -19,13 +19,16 @@
 # When git cannot say, or nothing changed, nothing is skipped.
 #
 # The rules are wide: a job is skipped only when no file it could test changed.
-# - Every file under apps/web/: the Rust tests are skipped. No cargo test reads the
-#   web app; `cargo xtask check` does (names), and it always runs.
-# - Every file a `.rs` under crates/ or xtask/src/: the web app's check, unit tests,
-#   stories, `e2e` and `e2e:apple` are skipped. Its build and `e2e:live`, which runs
-#   the server, are not. The web app reads files of crates/ that are not Rust
-#   (crates/collab/tests/data/, crates/server/assets/) and the root's (deny.toml):
-#   those, like any other file, run everything.
+# - Every file under apps/web/ except apps/web/index.html: the Rust tests are skipped.
+#   `crates/server/tests/web/version_and_csp.rs` reads `apps/web/index.html`, so changing
+#   it runs everything; `cargo xtask check` always runs.
+# - Every file a `.rs` under crates/ or xtask/src/ except crates/server/src/web/csp.rs
+#   and crates/server/src/web.rs: the web app's check, unit tests, stories, `e2e` and
+#   `e2e:apple` are skipped. Its build and `e2e:live`, which runs the server, are not.
+#   The web app's unit tests (`apps/web/tests/tools/policy-parity.test.ts`) read
+#   `crates/server/src/web/csp.rs` and `crates/server/src/web.rs`, and the web app reads
+#   files of crates/ that are not Rust (crates/collab/tests/data/, crates/server/assets/)
+#   and the root's (deny.toml): those, like any other file, run everything.
 # - A file no job reads (.coderabbit.yaml, the review bot's settings) counts on neither
 #   side: a change of such files alone skips every job but `cargo xtask check`.
 # - A push whose HEAD is a two-parent merge commit and whose tree is one a pull request's
@@ -50,8 +53,16 @@ skip_by_files() {
     any=true
     case $path in .coderabbit.yaml) continue ;; esac
     job_reads=true
-    case $path in apps/web/*) ;; *) web_only=false ;; esac
-    case $path in crates/*.rs | xtask/src/*.rs) ;; *) rust_only=false ;; esac
+    case $path in
+      apps/web/index.html) web_only=false ;;
+      apps/web/*) ;;
+      *) web_only=false ;;
+    esac
+    case $path in
+      crates/server/src/web/csp.rs | crates/server/src/web.rs) rust_only=false ;;
+      crates/*.rs | xtask/src/*.rs) ;;
+      *) rust_only=false ;;
+    esac
   done <"$list"
   echo "plan: $(tr -cd '\0' <"$list" | wc -c) files changed; any a job reads: $job_reads;" \
     "all the web app's: $web_only; all Rust: $rust_only"

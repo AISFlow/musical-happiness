@@ -142,8 +142,8 @@
 # project's name and the image's (FVOCI_IMAGE) are names, shown as
 # they are (an image's that is not a name is refused, unshown): never put a secret on
 # their lines. update.sh refuses a running service that compose does not see (its
-# profile off, or gone from the new files); with cloudflared they warn when the range
-# of edge, which `down` may change, is not trusted.
+# profile off, or gone from the new files); with cloudflared or proxy (Traefik) they
+# warn when the range of edge, which `down` may change, is not trusted.
 #   docker/backup.sh [--dir ~/fvoci-backups] [--keep-days 14]
 #     while fvoci runs or not: the database (pg_dump -Fc), the files of the volume (not
 #     S3's: the bucket is yours to back up, and it says so; offsite.sh copies it),
@@ -266,6 +266,7 @@ services:
       FVOCI_FILE_STORAGE: ${FVOCI_FILE_STORAGE:-local}
       FVOCI_FILE_STORAGE_S3_ENDPOINT: ${FVOCI_FILE_STORAGE_S3_ENDPOINT:-}
       FVOCI_FILE_STORAGE_S3_BUCKET: ${FVOCI_FILE_STORAGE_S3_BUCKET:-}
+      FVOCI_FILE_STORAGE_S3_KEY_PREFIX: ${FVOCI_FILE_STORAGE_S3_KEY_PREFIX:-}
       FVOCI_FILE_STORAGE_S3_REGION: ${FVOCI_FILE_STORAGE_S3_REGION:-}
       FVOCI_FILE_STORAGE_S3_HTTPS: ${FVOCI_FILE_STORAGE_S3_HTTPS:-false}
       # An empty secret is not mounted, and an empty *_FILE is passed over.
@@ -499,8 +500,15 @@ services:
 
   cloudflared:
     profiles: [tunnel]
-    image: cloudflare/cloudflared:2026.12.0
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
     logging: *logging
+    # Not read_only: compose copies the environment secret into /run/secrets in the
+    # container rootfs (same constraint as prometheus below).
+    tmpfs:
+      - /tmp:size=8m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     # Its metrics stay inside its container; it updates only with this file.
     command:
       - tunnel

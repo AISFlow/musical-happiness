@@ -33,6 +33,8 @@ http:
     fvoci-embed-body:
       buffering:
         maxRequestBodyBytes: 262144
+        memRequestBodyBytes: 262144
+        disableResponseBuffer: true
     fvoci-embed-rate:
       rateLimit:
         average: 200

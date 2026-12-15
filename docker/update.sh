@@ -82,6 +82,20 @@ image=$fvoci_image
 [ -n "$image" ] || fail "compose names no image for fvoci. Nothing was changed"
 old_container=$(compose ps --quiet fvoci)
 old_image=$(docker inspect --format '{{.Image}}' "$old_container")
+live_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$old_container") ||
+    fail "cannot inspect the running fvoci container. Nothing was changed"
+running_storage=$(printf '%s\n' "$live_env" |
+    awk -F= '$1 == "FVOCI_FILE_STORAGE" { print substr($0, index($0, "=") + 1); exit }')
+unset live_env
+if [ "$running_storage" = s3 ]; then
+    running_storage=s3
+else
+    running_storage=local
+fi
+new_storage=$(file_storage)
+if [ "$running_storage" != "$new_storage" ]; then
+    fail "fvoci is running with FVOCI_FILE_STORAGE=$running_storage, while the new compose config uses file_storage=$new_storage: switching storage modes requires a manual file migration (do not run update.sh across a local <-> s3 switch). Nothing was changed"
+fi
 schema_before=$(schema_version)
 rows_before=$(row_counts)
 

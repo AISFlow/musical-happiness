@@ -148,6 +148,26 @@ merge_change crates/model/src/lib.rs=two crates/collab/tests/data/made-here.json
 expect_plan "data under crates/ (the web app's tests read some) skips nothing" "" \
   EVENT=pull_request
 
+repo web-index-html
+merge_change apps/web/index.html=x
+expect_plan "apps/web/index.html (read by Rust CSP integration test) skips nothing" "" \
+  EVENT=pull_request
+
+repo web-index-html-with-web
+merge_change apps/web/index.html=x apps/web/src/app.ts=two
+expect_plan "apps/web/index.html with other web files skips nothing" "" \
+  EVENT=pull_request
+
+repo rust-web-csp
+merge_change crates/server/src/web/csp.rs=x
+expect_plan "crates/server/src/web/csp.rs (read by web policy-parity test) skips nothing" "" \
+  EVENT=pull_request
+
+repo rust-web-rs
+merge_change crates/server/src/web.rs=x
+expect_plan "crates/server/src/web.rs (read by web policy-parity test) skips nothing" "" \
+  EVENT=pull_request
+
 repo root-file
 merge_change apps/web/src/app.ts=two deny.toml=x
 expect_plan "a file of the root (the web app reads deny.toml) skips nothing" "" \

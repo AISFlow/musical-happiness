@@ -12,6 +12,8 @@
 # 3. `EMBED_QUERY_HOST` and `EMBED_INDEX_HOST` MUST be non-empty in the host Traefik
 #    environment (or replace the `{{ env "..." }}` expressions below with literal
 #    hostnames); unset variables render `Host(``)`, which never matches and returns 404.
+# 4. Traefik v3.8+ is required for `disableResponseBuffer: true` on `buffering` so large
+#    embedding responses stream directly without spilling to `/tmp` on disk.
 
 http:
   routers:
@@ -43,6 +45,8 @@ http:
     fvoci-embed-body:
       buffering:
         maxRequestBodyBytes: 262144
+        memRequestBodyBytes: 262144
+        disableResponseBuffer: true
     fvoci-embed-rate:
       rateLimit:
         average: 200

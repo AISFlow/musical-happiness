@@ -102,19 +102,84 @@ needs_crypt_env() {
         fail "$config's remote [offsite-env] is not of type crypt: the env, which holds every secret, would leave as it is (offsite.conf.example says what it is)"
 }
 
+# Ensures no mounted config file or FVOCI_CONFIG overrides file_storage, s3 bucket, or
+# s3 key_prefix inconsistently with the compose environment settings. Never prints any
+# value from the config file.
+check_s3_config_consistency() {
+    cfg_env=$(fvoci_setting FVOCI_CONFIG)
+    if [ -n "$cfg_env" ]; then
+        fail "fvoci sets FVOCI_CONFIG, which may override file_storage/s3_bucket/s3_key_prefix; cannot verify effective S3 namespace"
+    fi
+    mounts=$(fvoci_config_mounts)
+    [ -n "$mounts" ] || return 0
+    tab=$(printf '\t')
+    while IFS="$tab" read -r mtype msource mtarget; do
+        [ -n "$mtarget" ] || continue
+        if [ "$mtype" != bind ] || [ -z "$msource" ]; then
+            fail "fvoci mounts $mtarget via $mtype, which may override file_storage/s3_bucket/s3_key_prefix; cannot verify effective S3 namespace"
+        fi
+        case $mtarget in
+        /opt/fvoci | /etc/fvoci)
+            cfg_host=$msource/config.json
+            [ -e "$cfg_host" ] || continue
+            ;;
+        *) cfg_host=$msource ;;
+        esac
+        [ -f "$cfg_host" ] && [ -r "$cfg_host" ] ||
+            fail "fvoci mounts $mtarget from $cfg_host, which cannot be read to verify file_storage/s3_bucket/s3_key_prefix"
+        command -v jq >/dev/null 2>&1 ||
+            fail "fvoci mounts $mtarget, and jq is unavailable to verify file_storage/s3_bucket/s3_key_prefix safely"
+        cfg_fields=$(jq -r '
+            def optstr: if . == null then "" elif type == "string" then . else error("non-string") end;
+            (.file_storage | optstr),
+            ((.file_storage_s3 // {}) | if type == "object" then (.bucket | optstr) else error("bad s3") end),
+            ((.file_storage_s3 // {}) | if type == "object" then (.key_prefix | optstr) else error("bad s3") end)
+        ' "$cfg_host" 2>/dev/null) ||
+            fail "fvoci mounts $mtarget, which cannot be parsed safely to verify file_storage/s3_bucket/s3_key_prefix"
+        if [ "$(printf '%s\n' "$cfg_fields" | wc -l)" -ne 3 ]; then
+            fail "fvoci mounts $mtarget with unexpected multiline storage fields; cannot verify effective S3 namespace"
+        fi
+        cfg_storage=$(printf '%s\n' "$cfg_fields" | sed -n '1p')
+        cfg_bucket=$(printf '%s\n' "$cfg_fields" | sed -n '2p')
+        cfg_prefix=$(printf '%s\n' "$cfg_fields" | sed -n '3p' | sed 's|^/*||; s|/*$||')
+        unset cfg_fields
+        if [ -n "$cfg_storage" ] && [ "$cfg_storage" != "$1" ]; then
+            if [ "$cfg_storage" = s3 ] || ! fvoci_has_setting FVOCI_FILE_STORAGE; then
+                fail "mounted config $mtarget sets file_storage inconsistently with compose FVOCI_FILE_STORAGE; align .env and mounted config before running offsite.sh"
+            fi
+        fi
+        if [ -n "$cfg_bucket" ] && { ! fvoci_has_setting FVOCI_FILE_STORAGE_S3_BUCKET || [ "$cfg_bucket" != "$2" ]; }; then
+            fail "mounted config $mtarget sets file_storage_s3.bucket inconsistently with compose FVOCI_FILE_STORAGE_S3_BUCKET; align .env and mounted config before running offsite.sh"
+        fi
+        if [ -n "$cfg_prefix" ] && { ! fvoci_has_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX || [ "$cfg_prefix" != "$3" ]; }; then
+            fail "mounted config $mtarget sets file_storage_s3.key_prefix inconsistently with compose FVOCI_FILE_STORAGE_S3_KEY_PREFIX; align .env and mounted config before running offsite.sh"
+        fi
+    done <<END
+$mounts
+END
+}
+
 # The bucket fvoci's files are in, and the prefix of their keys in it, as rclone's path.
 fvoci_bucket() {
-    [ "$storage" = s3 ] ||
-        fail "fvoci keeps its files in its volume, and each backup has them (files.tar): offsite.sh backup copies them"
     bucket=$(fvoci_setting FVOCI_FILE_STORAGE_S3_BUCKET)
     prefix=$(fvoci_setting FVOCI_FILE_STORAGE_S3_KEY_PREFIX)
-    case $bucket in
-    '' | *[!a-z0-9.-]*) fail "FVOCI_FILE_STORAGE_S3_BUCKET is not a bucket's name" ;;
-    esac
     case $prefix in
     *[!A-Za-z0-9/._-]*) fail "FVOCI_FILE_STORAGE_S3_KEY_PREFIX holds what this script does not pass on" ;;
     esac
     prefix=$(printf '%s' "$prefix" | sed 's|^/*||; s|/*$||')
+    if [ -n "$prefix" ]; then
+        case "/$prefix/" in
+        *//* | */./* | */../*)
+            fail "FVOCI_FILE_STORAGE_S3_KEY_PREFIX must not contain empty segments or dot path segments"
+            ;;
+        esac
+    fi
+    check_s3_config_consistency "$storage" "$bucket" "$prefix"
+    [ "$storage" = s3 ] ||
+        fail "fvoci keeps its files in its volume, and each backup has them (files.tar): offsite.sh backup copies them"
+    case $bucket in
+    '' | *[!a-z0-9.-]*) fail "FVOCI_FILE_STORAGE_S3_BUCKET is not a bucket's name" ;;
+    esac
     printf '%s\n' "$bucket${prefix:+/$prefix}"
 }
 

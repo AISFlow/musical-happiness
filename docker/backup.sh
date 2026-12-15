@@ -39,6 +39,21 @@ if [ "$offsite" = no ]; then
     [ "$offsite_env" = no ] && [ -z "$offsite_config" ] || fail "--offsite-env and --offsite-config are for --offsite"
 fi
 check_shared_options
+# Refuse a shell-overridden FVOCI_SECRET_KEY that differs from $env_file so the copied
+# backup env never mismatches the active sealing key (compared only, never printed).
+if [ -n "${FVOCI_SECRET_KEY+x}" ]; then
+    effective_key=$(secret_key_from "$env_file") ||
+        fail "compose cannot read FVOCI_SECRET_KEY from $env_file. Nothing was changed"
+    file_key=$(
+        unset FVOCI_SECRET_KEY
+        secret_key_from "$env_file"
+    ) || fail "compose cannot read FVOCI_SECRET_KEY from $env_file. Nothing was changed"
+    key_mismatch=no
+    [ "$effective_key" = "$file_key" ] || key_mismatch=yes
+    unset effective_key file_key
+    [ "$key_mismatch" = no ] ||
+        fail "shell environment overrides FVOCI_SECRET_KEY with a value that differs from $env_file: backup's env copy would not match the active key (unset FVOCI_SECRET_KEY or update $env_file first). Nothing was changed"
+fi
 if [ "$offsite" = yes ]; then
     # Before anything is made: offsite.sh is given the same.
     [ -n "$offsite_config" ] || offsite_config=${FVOCI_OFFSITE_CONFIG:-${HOME:-.}/.config/fvoci/offsite.conf}
@@ -74,17 +89,25 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# The database first, then the files: a file uploaded in between is kept without a
-# record (a comparison of the files reports it), never a record without its file.
+# The database first, then the files: a file uploaded in between stays in files.tar
+# without a DB row, whereas a permanent purge between pg_dump and tar can omit a
+# DB-referenced file. Stop/quiesce fvoci for a strictly atomic local backup, and verify
+# any live backup after restore via POST /api/v1/admin/files/reconcile (restore.sh runs
+# this automatically before opening ingress).
 compose exec -T postgres pg_dump --username=postgres --dbname=fvoci --format=custom \
     >"$work/db.dump"
 if [ "$storage" = local ]; then
-    # GNU tar ends with 1 when a file changed or went while it was read (an upload, a
-    # purge): what it wrote is whole, and the database tells what the files must be.
+    # GNU tar exits 1 when a file changed or vanished while reading (concurrent upload or
+    # purge) and >1 on a fatal archive error. Warn loudly on 1 so the operator knows a
+    # concurrent purge may have left a DB-referenced file missing from files.tar, and
+    # fail cleanly on >1.
     # shellcheck disable=SC2016 # the container's shell expands it.
     set -- -c 'tar "$@"; status=$?
-        [ "$status" -ne 1 ] || echo "backup: a file changed or went while it was read; the archive is whole" >&2
-        [ "$status" -le 1 ]' tar --create --file=- --directory=/data \
+        if [ "$status" -eq 1 ]; then
+            echo "backup: warning: a file changed or vanished while archiving after pg_dump; a concurrent purge may have left a DB-referenced file missing from files.tar (quiesce writes for an atomic local backup, or verify with POST /api/v1/admin/files/reconcile after restore)" >&2
+            exit 0
+        fi
+        exit "$status"' tar --create --file=- --directory=/data \
         --warning=no-file-changed --warning=no-file-removed \
         --exclude=files/.tmp --exclude=files/.fvoci-ready files
     if running fvoci; then
@@ -134,14 +157,19 @@ say "made $backup_dir/$name (${size} KiB: the database, $files_said) in $(second
 
 # The bucket right after the dump, so that the files it names are copied before fvoci
 # removes those deleted for good meanwhile (within the hour); the old ones are kept.
+# Never publish offsite:backups/$name/made if copying S3 files failed.
 offsite_status=0
 if [ "$offsite" = yes ]; then
     set -- -p "$project" --env-file "$env_file" --config "$offsite_config"
     if [ "$storage" = s3 ]; then
         "$here/offsite.sh" "$@" files || offsite_status=1
     fi
-    [ "$offsite_env" = no ] || set -- "$@" --with-env
-    "$here/offsite.sh" "$@" backup "$backup_dir/$name" || offsite_status=1
+    if [ "$offsite_status" -eq 0 ]; then
+        [ "$offsite_env" = no ] || set -- "$@" --with-env
+        "$here/offsite.sh" "$@" backup "$backup_dir/$name" || offsite_status=1
+    else
+        say "skipping offsite backup upload for $backup_dir/$name because copying S3 files failed; the local backup is kept for retry" >&2
+    fi
 fi
 
 if [ "$keep_days" -gt 0 ]; then

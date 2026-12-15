@@ -2,9 +2,10 @@
 # Restores a folder that backup.sh made into an installation of docker/compose.yaml that
 # has no fvoci container and whose database and files' volume are empty (new volumes):
 # refuses otherwise, changing nothing. Starts PostgreSQL alone, restores the database in
-# one transaction and the files, then starts everything (`up`, which runs any pending
-# migrations; full-text search is stored in the database and comes back with it), and
-# compares the files with the records. compose.yaml's header says more.
+# one transaction and the files, runs pending migrations (full-text search is stored in
+# the database and comes back with it), starts fvoci behind closed ingress to compare
+# the files with the records (stopping fvoci on any mismatch), and only then opens the
+# full stack. compose.yaml's header says more.
 #
 # <backup folder> is trusted input: pg_restore runs SQL as PostgreSQL's superuser,
 # and tar extracts members from files.tar.
@@ -103,9 +104,15 @@ fvoci_containers=$(compose ps --all --quiet fvoci) || fail "compose cannot list 
     fail "fvoci has a container: a restore goes into an installation without one (docker compose down, and remove its volumes postgres-data and fvoci-data). Nothing was changed"
 
 stage="starting PostgreSQL"
+stop_fvoci_on_fail=no
 said_where_it_stopped() {
     status=$?
-    [ "$status" -eq 0 ] || printf '%s\n' "restore: stopped while $stage." >&2
+    if [ "$status" -ne 0 ]; then
+        if [ "$stop_fvoci_on_fail" = yes ]; then
+            compose stop fvoci >/dev/null 2>&1 || true
+        fi
+        printf '%s\n' "restore: stopped while $stage." >&2
+    fi
 }
 trap said_where_it_stopped EXIT
 trap 'exit 129' HUP
@@ -142,14 +149,22 @@ if [ "$storage" = local ]; then
         --extract --no-same-owner --file=- --directory=/data -- files <"$backup/files.tar"
 fi
 
-say "starting the installation (migrate brings an older backup's schema up to date)"
-stage="starting the installation: the database and files are restored (docker compose logs migrate fvoci)"
-compose up --detach --no-build --wait --wait-timeout 300
+say "running migrations and starting fvoci behind closed ingress to verify files"
+stage="running migrations (the database and files are restored)"
+compose run --rm --no-deps -T migrate
+if checked_config --services | grep -qx s3; then
+    stage="starting s3 for file verification"
+    compose up --detach --no-build --no-deps --wait --wait-timeout 300 s3
+fi
+stage="starting fvoci behind closed ingress (docker compose logs fvoci)"
+stop_fvoci_on_fail=yes
+compose up --detach --no-build --no-deps --wait --wait-timeout 300 fvoci
 say "schema $(schema_version), $(row_counts)"
-check_trusted_edge
 
-# A comparison of the files with the records, which changes nothing.
-stage="comparing the files with the records: all else is restored (POST /api/v1/admin/files/reconcile)"
+# A comparison of the files with the records, which changes nothing, before any ingress
+# (proxy/tunnel) opens. If reconciliation fails or finds missing files, stop fvoci so a
+# broken restore never serves traffic.
+stage="comparing the files with the records before opening ingress (POST /api/v1/admin/files/reconcile)"
 answer=$(fvoci_request admin POST /api/v1/admin/files/reconcile)
 case $answer in
 200*) ;;
@@ -159,7 +174,13 @@ missing=$(printf '%s' "$answer" | sed -n 's/.*"missing":{"count":\([0-9]*\).*/\1
 [ -n "$missing" ] || fail "the comparison of the files answered what this script does not read: $(printf '%s' "$answer" | tail -n +2)"
 if [ "$storage" = s3 ]; then where="the bucket"; else where="the volume"; fi
 [ "$missing" = 0 ] ||
-    fail "restored $backup, but $missing files the records name are not in $where (the admin socket's files/reconcile lists them)"
+    fail "restored $backup, but $missing files the records name are not in $where (fvoci was stopped before opening ingress; inspect or restore missing files before starting)"
+stop_fvoci_on_fail=no
 say "every file the records name is in $where"
+
+say "opening the full installation"
+stage="opening the full installation: the database and files are verified (docker compose logs)"
+compose up --detach --no-build --wait --wait-timeout 300
+check_trusted_edge
 trap - EXIT
 say "restored $backup in $(seconds $(($(now_ms) - started)))"

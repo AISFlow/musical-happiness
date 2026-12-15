@@ -222,6 +222,65 @@ fvoci_setting() {
         END { if (found) { gsub(/["\047]/, "", value); print value } }'
 }
 
+# Whether a variable is present in the service fvoci's environment as compose reads its
+# files and .env (even when empty).
+fvoci_has_setting() {
+    printf '%s\n' "$installation" | awk -v line="      $1:" '
+        /^[^ ]/ { top = $1 }
+        /^  [^ ]/ { service = $1 }
+        /^    [^ ]/ { setting = $1 }
+        top == "services:" && service == "fvoci:" && setting == "environment:" &&
+        index($0 " ", line " ") == 1 { found = 1; exit }
+        END { exit !found }'
+}
+
+# Volumes mounted on service fvoci that target a configuration file or directory
+# (/opt/fvoci/config.json, /etc/fvoci/config.json, /opt/fvoci, /etc/fvoci), printed as
+# tab-separated `type<TAB>source<TAB>target` lines.
+fvoci_config_mounts() {
+    printf '%s\n' "$installation" | awk '
+        function unquote(s) {
+            sub(/^[ \t]+/, "", s)
+            sub(/[ \t]+$/, "", s)
+            if (length(s) >= 2 && ((substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"") ||
+                (substr(s, 1, 1) == "\047" && substr(s, length(s), 1) == "\047"))) {
+                s = substr(s, 2, length(s) - 2)
+            }
+            return s
+        }
+        function flush_vol(    t) {
+            t = vol_target
+            sub(/\/+$/, "", t)
+            if (t == "/opt/fvoci/config.json" || t == "/etc/fvoci/config.json" ||
+                t == "/opt/fvoci" || t == "/etc/fvoci") {
+                print vol_type "\t" vol_source "\t" t
+            }
+            vol_type = ""; vol_source = ""; vol_target = ""
+        }
+        /^[^ ]/ { if (in_vols) { flush_vol(); in_vols = 0 } top = $1 }
+        /^  [^ ]/ { if (in_vols) { flush_vol(); in_vols = 0 } service = $1 }
+        /^    [^ ]/ {
+            if (in_vols) { flush_vol(); in_vols = 0 }
+            in_vols = (top == "services:" && service == "fvoci:" && $1 == "volumes:")
+            next
+        }
+        in_vols && /^      - / {
+            flush_vol()
+            rest = substr($0, 9)
+            if (index(rest, "type:") == 1) vol_type = unquote(substr(rest, 6))
+            else if (index(rest, "source:") == 1) vol_source = unquote(substr(rest, 8))
+            else if (index(rest, "target:") == 1) vol_target = unquote(substr(rest, 8))
+            next
+        }
+        in_vols && /^        [^ ]/ {
+            rest = substr($0, 9)
+            if (index(rest, "type:") == 1) vol_type = unquote(substr(rest, 6))
+            else if (index(rest, "source:") == 1) vol_source = unquote(substr(rest, 8))
+            else if (index(rest, "target:") == 1) vol_target = unquote(substr(rest, 8))
+        }
+        END { if (in_vols) flush_vol() }'
+}
+
 # FVOCI_SECRET_KEY as compose resolves it from "$1" (and the shell's environment, unless
 # the caller unset FVOCI_SECRET_KEY), as one JSON-encoded string value so line ends and
 # inner NAME= lines inside a multiline value are never split. Prints nothing when it is
@@ -246,12 +305,13 @@ YAML
     unset json
 }
 
-# Warns when the project runs cloudflared and the range of its network edge is not
-# among FVOCI_TRUSTED_PROXIES: a new network (after `down`) may have another, and every
-# person behind the tunnel would then be counted as cloudflared's one address.
+# Warns when the project runs an ingress proxy (cloudflared or Traefik) on `edge` and
+# the subnet of `${project}_edge` is not among FVOCI_TRUSTED_PROXIES: a new network
+# (after `down`) may get another range, and every client behind the proxy would then be
+# counted as the proxy container's address.
 check_trusted_edge() {
     services=$(compose config --services) || return 0
-    printf '%s\n' "$services" | grep -qx cloudflared || return 0
+    printf '%s\n' "$services" | grep -Eqx 'cloudflared|proxy|traefik' || return 0
     ranges=$(docker network inspect "${project}_edge" \
         --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null) || return 0
     trusted=$(fvoci_setting FVOCI_TRUSTED_PROXIES | tr -d ' ')
