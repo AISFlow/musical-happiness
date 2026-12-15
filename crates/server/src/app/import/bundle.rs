@@ -415,7 +415,7 @@ fn open_zip_bounded(path: &Path, max_entries: u64) -> Result<OpenedArchive, AppE
     if headers > max_entries {
         return Err(too_many_bundle_entries(max_entries));
     }
-    check_declared_eocd_entries(&mut shared, file_len, headers, max_entries)?;
+    check_declared_eocd_entries(&mut shared, file_len, max_entries, too_many_bundle_entries)?;
     shared.rewind_start();
     let (counted_shared, bytes_read) = shared.with_fresh_counter();
     let archive = zip::ZipArchive::new(counted_shared)

@@ -561,3 +561,83 @@ async fn completed_grace_reap_sweeps_verify_spools_and_defers_row_on_failed_swee
 
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn expired_open_reap_sweeps_verify_and_tail_spools_and_defers_row_on_failed_sweep() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let me = ts.client.me().await;
+
+    let upload = ts
+        .app
+        .create_tus_upload(
+            &me.id,
+            TusCreateRequest {
+                purpose: UploadPurpose::File,
+                container_id: board.id.clone(),
+                workspace_id: TEST_WORKSPACE_ID.to_owned(),
+                filename: CleanFilename::parse("reap-expired-open.bin").expect("valid filename"),
+                size: 1024,
+                content_type: "application/octet-stream".to_owned(),
+            },
+        )
+        .await
+        .expect("create open upload");
+
+    let tmp = ts.app.config().tmp_dir();
+    let verify_dir = tmp.join("tus-verify");
+    let tails_dir = tmp.join("tus-tails");
+    std::fs::create_dir_all(&verify_dir).expect("create tus-verify dir");
+    std::fs::create_dir_all(&tails_dir).expect("create tus-tails dir");
+
+    let verify_file = verify_dir.join(format!("{}.lease.verify", upload.id));
+    let tail_file = tails_dir.join(format!("{}.lease.tail", upload.id));
+    let blocking_tail = tails_dir.join(format!("{}.blocked.tail", upload.id));
+    std::fs::write(&verify_file, b"verify-bytes").expect("write verify spool");
+    std::fs::write(&tail_file, b"tail-bytes").expect("write tail spool");
+    std::fs::create_dir(&blocking_tail).expect("create blocking tail dir");
+
+    let past_expiry = upload.expires_at + 60_000;
+    let first = ts
+        .app
+        .clean_up_uploads(past_expiry)
+        .await
+        .expect("first expired-open reap");
+    assert_eq!(
+        first.removed, 0,
+        "expired open row must not be deleted when tail/verify sweep fails"
+    );
+    assert!(
+        first.left >= 1,
+        "failed spool sweep increments left: {first:?}"
+    );
+    assert!(!verify_file.exists(), "verify spool swept on first pass");
+    assert!(
+        !tail_file.exists(),
+        "regular tail spool swept on first pass"
+    );
+    assert!(
+        blocking_tail.exists(),
+        "blocking tail dir remains for retry"
+    );
+
+    std::fs::remove_dir(&blocking_tail).expect("remove blocking tail dir");
+    let retry_tail = tails_dir.join(format!("{}.retry.tail", upload.id));
+    std::fs::write(&retry_tail, b"retry-tail").expect("write retry tail");
+
+    let second = ts
+        .app
+        .clean_up_uploads(past_expiry)
+        .await
+        .expect("second expired-open reap");
+    assert_eq!(
+        second.removed, 1,
+        "expired open row reaped cleanly on retry"
+    );
+    assert_eq!(second.left, 0, "no failures remain on clean retry");
+    assert!(!retry_tail.exists(), "retry tail spool removed on reap");
+
+    ts.teardown().await;
+}

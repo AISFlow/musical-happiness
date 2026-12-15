@@ -155,7 +155,7 @@ pub(crate) async fn open_archive(path: &Path) -> Result<Archive, AppError> {
         // Walk the archive's EOCD/Zip64 metadata and actual central-directory headers
         // before `ZipArchive::new` allocates any entry table, avoiding false refusals on
         // stored payloads that contain `PK\x01\x02` signatures.
-        check_declared_eocd_entries(&mut file, len, 0, MAX_ENTRIES)?;
+        check_declared_eocd_entries(&mut file, len, MAX_ENTRIES, |_| too_many_entries())?;
         file.position = 0;
         zip::ZipArchive::new(file)
             .map(Archive::new)
@@ -185,16 +185,12 @@ pub(super) fn zip_error(error: &zip::result::ZipError) -> AppError {
 pub(super) fn check_declared_eocd_entries(
     reader: &mut SharedFile,
     file_len: u64,
-    counted_headers: u64,
     max_entries: u64,
+    on_too_many: impl FnOnce(u64) -> AppError,
 ) -> Result<(), AppError> {
-    zip_guard::check_declared_eocd_entries(reader, file_len, counted_headers, max_entries).map_err(
-        |error| match error {
-            ZipGuardError::TooManyEntries { max_entries, .. } => AppError::too_large(
-                format_args!("the archive has more than {max_entries} entries"),
-                max_entries,
-            )
-            .with_reason(Reason::ArchiveTooLarge),
+    zip_guard::check_declared_eocd_entries(reader, file_len, max_entries).map_err(|error| {
+        match error {
+            ZipGuardError::TooManyEntries { max_entries, .. } => on_too_many(max_entries),
             ZipGuardError::EntryCountMismatch => {
                 AppError::bad_request("zip: central directory entry count mismatch")
             }
@@ -202,8 +198,8 @@ pub(super) fn check_declared_eocd_entries(
             ZipGuardError::Io(io_err) => {
                 AppError::internal(format_args!("cannot read the archive: {io_err}"))
             }
-        },
-    )
+        }
+    })
 }
 
 /// The refusal of an archive of more than [`MAX_ENTRIES`] entries.
@@ -381,5 +377,51 @@ pub(crate) async fn verify_native_header(zip: &Archive) -> Result<(), AppError> 
             "unsupported archive version; got {}, want {ARCHIVE_VERSION}",
             header.version
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::new_id;
+
+    use super::{MAX_ENTRIES, open_archive};
+    use crate::app::doomed::Doomed;
+    use crate::app::import::bundle::SafeBundle;
+    use crate::app::import::summary::BundleLimits;
+    use crate::error::{ErrorKind, Reason};
+    use crate::file_text::zip_guard::tests::build_crafted_zip64_inflated_eocd;
+
+    #[tokio::test]
+    async fn too_many_entries_reason_differs_between_native_archive_and_bundle() {
+        let dir = std::env::temp_dir().join(format!("fvoci-archive-reason-{}", new_id()));
+        std::fs::create_dir_all(&dir).expect("create tempdir");
+        let _cleanup = Doomed::directory(dir.clone());
+        let zip_path = dir.join("over-limit.zip");
+        // Zero `PK\x01\x02` headers so both `open_archive` and `SafeBundle::open` hit
+        // `check_declared_eocd_entries`'s `TooManyEntries` path.
+        let bomb = build_crafted_zip64_inflated_eocd(MAX_ENTRIES + 1);
+        std::fs::write(&zip_path, &bomb).expect("write crafted zip");
+
+        let native_err = open_archive(&zip_path)
+            .await
+            .expect_err("native open_archive must reject archive over MAX_ENTRIES");
+        assert_eq!(native_err.kind(), ErrorKind::PayloadTooLarge);
+        assert_eq!(native_err.status(), 413);
+        assert_eq!(
+            native_err.reason(),
+            None,
+            "native open_archive must omit Reason so imports API preserves problem shape"
+        );
+
+        let bundle_err = SafeBundle::open(&zip_path, &dir, BundleLimits::default())
+            .await
+            .expect_err("bundle open must reject archive over max_entries");
+        assert_eq!(bundle_err.kind(), ErrorKind::PayloadTooLarge);
+        assert_eq!(bundle_err.status(), 413);
+        assert_eq!(
+            bundle_err.reason(),
+            Some(Reason::ArchiveTooLarge),
+            "bundle open must preserve Reason::ArchiveTooLarge"
+        );
     }
 }

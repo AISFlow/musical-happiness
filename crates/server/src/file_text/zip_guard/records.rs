@@ -85,6 +85,51 @@ pub(super) struct TailWindow<'a> {
     pub(super) file_len: u64,
 }
 
+struct MatchedZip64Record {
+    offset: u64,
+    record: Zip64Record,
+    has_embedded_eocd: bool,
+}
+
+/// Matches `zip 9.9.0`'s `Zip32CentralDirectoryEnd::may_be_zip64` branch so preflight
+/// selects Zip64 vs Zip32 in exact lockstep with `ZipArchive::new`.
+pub(super) const fn may_be_zip64(eocd: &Zip32Eocd) -> bool {
+    eocd.total_entries == u16::MAX || eocd.cd_size == u32::MAX || eocd.cd_offset == u32::MAX
+}
+
+/// Inspects a `PK\x06\x07` Zip64 locator preceding a non-sentinel EOCD for Zip64 entry-count
+/// or oversized extensible-sector bombs without rejecting embedded EOCDs prematurely so a
+/// failing non-sentinel outer EOCD still falls back to earlier candidates.
+pub(super) fn probe_non_sentinel_zip64_locator<R: Read + Seek>(
+    reader: &mut R,
+    tail: &TailWindow<'_>,
+    locator_pos: u64,
+    loc: Zip64Locator,
+    max_entries: u64,
+) -> Result<(), ZipGuardError> {
+    let _ = find_zip64_records_ending_at(reader, tail, locator_pos, max_entries)?;
+    if let Some(raw) = read_fixed_56(reader, tail, loc.eocd64_offset)?
+        && &raw[0..4] == ZIP64_EOCD_SIGNATURE
+    {
+        let rec = parse_zip64_record(&raw);
+        let rec_decl = rec.disk_entries.max(rec.total_entries);
+        if rec_decl > max_entries {
+            return Err(ZipGuardError::TooManyEntries {
+                count: rec_decl,
+                max_entries,
+            });
+        }
+        if loc.eocd64_offset < locator_pos
+            && rec.record_size.checked_add(ZIP64_RECORD_OVERHEAD)
+                == Some(locator_pos - loc.eocd64_offset)
+            && !valid_zip64_record_size(rec.record_size, locator_pos - loc.eocd64_offset)
+        {
+            return Err(ZipGuardError::InvalidArchive);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn inspect_zip64_locator<R: Read + Seek>(
     reader: &mut R,
     tail: &TailWindow<'_>,
@@ -122,14 +167,19 @@ pub(super) fn inspect_zip64_locator<R: Read + Seek>(
     if !(ZIP64_EOCD_MIN_BYTES_U64..=ZIP64_EOCD_MAX_BYTES).contains(&expected_len) {
         return Err(ZipGuardError::InvalidArchive);
     }
-    let [(z64_offset, z64)] = ending.as_slice() else {
+    let [matched] = ending.as_slice() else {
         return Err(ZipGuardError::InvalidArchive);
     };
-    if *z64_offset != loc.eocd64_offset
+    let z64_offset = matched.offset;
+    let z64 = matched.record;
+    if z64_offset != loc.eocd64_offset
+        || matched.has_embedded_eocd
         || !valid_zip64_record_size(z64.record_size, expected_len)
         || z64.disk_number != 0
         || z64.disk_with_cd != 0
         || z64.disk_with_cd != loc.disk_with_cd
+        || (eocd.disk_number != 0 && eocd.disk_number != u16::MAX)
+        || (eocd.disk_with_cd != 0 && eocd.disk_with_cd != u16::MAX)
     {
         return Err(ZipGuardError::InvalidArchive);
     }
@@ -157,15 +207,15 @@ pub(super) fn inspect_zip64_locator<R: Read + Seek>(
         .total_entries
         .checked_mul(CDFH_MIN_BYTES_U64)
         .and_then(|bytes| bytes.checked_add(z64.cd_offset));
-    if cd_end > *z64_offset || min_cd_end.is_none_or(|end| end > *z64_offset) {
+    if cd_end > z64_offset || min_cd_end.is_none_or(|end| end > z64_offset) {
         return Err(ZipGuardError::InvalidArchive);
     }
     Ok(CandidateCd {
         declared: z64.total_entries,
         cd_start: z64.cd_offset,
         cd_size: z64.cd_size,
-        cd_end_limit: *z64_offset,
-        abuts: cd_end == *z64_offset,
+        cd_end_limit: z64_offset,
+        abuts: cd_end == z64_offset,
     })
 }
 
@@ -181,7 +231,7 @@ fn find_zip64_records_ending_at<R: Read + Seek>(
     tail: &TailWindow<'_>,
     locator_pos: u64,
     max_entries: u64,
-) -> Result<Vec<(u64, Zip64Record)>, ZipGuardError> {
+) -> Result<Vec<MatchedZip64Record>, ZipGuardError> {
     let win_start = locator_pos.saturating_sub(ZIP64_EOCD_MAX_BYTES);
     let win_len = usize::try_from(locator_pos - win_start).unwrap_or(0);
     if win_len < ZIP64_EOCD_MIN_BYTES {
@@ -222,7 +272,12 @@ fn find_zip64_records_ending_at<R: Read + Seek>(
         if !valid_zip64_record_size(rec.record_size, locator_pos - abs) {
             return Err(ZipGuardError::InvalidArchive);
         }
-        ending.push((abs, rec));
+        let has_embedded_eocd = memmem::find(&slice[hdr_end..], EOCD_SIGNATURE).is_some();
+        ending.push(MatchedZip64Record {
+            offset: abs,
+            record: rec,
+            has_embedded_eocd,
+        });
     }
     Ok(ending)
 }
