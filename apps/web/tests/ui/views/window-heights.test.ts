@@ -205,4 +205,33 @@ describe('the heights of the rows of a window', () => {
     expect(observer.disconnected).toBe(true);
     expect(frames.waiting()).toBe(0);
   });
+
+  it('flushes layout before observing a newly measured row', () => {
+    const heights = new WindowHeights(() => GUESS);
+    const unwatch = heights.watch(scrollingBox(400, 4000));
+    const row = placed(0);
+    const calls: string[] = [];
+    const rectSpy = vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => {
+      calls.push('getBoundingClientRect');
+      return new DOMRect(0, 0, 200, 80);
+    });
+    const observeSpy = vi
+      .spyOn(FakeResizeObserver.prototype, 'observe')
+      .mockImplementation(function (this: FakeResizeObserver, target: Element) {
+        calls.push('observe');
+        this.observed.add(target);
+      });
+    try {
+      heights.measure(row, 'row');
+      expect(rectSpy).toHaveBeenCalledOnce();
+      expect(observeSpy).toHaveBeenCalledOnce();
+      expect(observeSpy).toHaveBeenCalledWith(row);
+      expect(calls).toEqual(['getBoundingClientRect', 'observe']);
+      expect(heights.reader()('row')).toBeUndefined();
+    } finally {
+      rectSpy.mockRestore();
+      observeSpy.mockRestore();
+      unwatch();
+    }
+  });
 });

@@ -128,6 +128,10 @@ export class WindowHeights {
   readonly measure = (element: HTMLElement, key: string): (() => void) => {
     this.#keys.set(element, key);
     this.#observer ??= new ResizeObserver(this.#onResized);
+    // Force layout before observing so WebKit does not deliver an unlaid-out 0x0
+    // entry on rAF-mounted items at minDepth and treat the subsequent
+    // updateLayout() at the same depth as an undelivered notification loop.
+    element.getBoundingClientRect();
     this.#observer.observe(element);
     this.#release();
     return () => {
