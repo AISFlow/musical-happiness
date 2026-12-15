@@ -152,19 +152,10 @@ pub(crate) async fn open_archive(path: &Path) -> Result<Archive, AppError> {
             .map_err(|error| AppError::internal(format_args!("cannot read the archive: {error}")))?
             .len();
         let mut file = SharedFile::new(Arc::new(file), len);
-        // Counted before the directory is read, as reading it holds every entry in memory.
-        // Every entry the reader keeps begins with the central header's signature, so it
-        // keeps at most as many entries as signatures, whatever the end records say. The
-        // capacity it reserves first follows the declared count, which the crate bounds
-        // only by the file's length (about a 47th of it, as entries): that reservation is
-        // not bounded here.
-        let headers = count_central_headers(&mut file, MAX_ENTRIES).map_err(|error| {
-            AppError::internal(format_args!("cannot read the archive: {error}"))
-        })?;
-        if headers > MAX_ENTRIES {
-            return Err(too_many_entries());
-        }
-        check_declared_eocd_entries(&mut file, len, headers, MAX_ENTRIES)?;
+        // Walk the archive's EOCD/Zip64 metadata and actual central-directory headers
+        // before `ZipArchive::new` allocates any entry table, avoiding false refusals on
+        // stored payloads that contain `PK\x01\x02` signatures.
+        check_declared_eocd_entries(&mut file, len, 0, MAX_ENTRIES)?;
         file.position = 0;
         zip::ZipArchive::new(file)
             .map(Archive::new)

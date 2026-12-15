@@ -8,17 +8,35 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_util::{StreamExt as _, stream};
 use fvoci_model::{BLOB_PART_BYTES, Sha256Digest, Upload, UploadPurpose, Workspace, new_id};
+use fvoci_store::Store;
 use fvoci_store::testing::TestDatabase;
-use fvoci_store::{Store, Tenant};
 
 use crate::app::App;
-use crate::config::Configuration;
+use crate::config::{Configuration, S3Config};
 use crate::storage::FileBackend;
 
 impl App {
-    /// Runs `test` against an isolated PostgreSQL database and temp directory with one
+    /// Runs `test` against an isolated PostgreSQL database and local file backend with one
     /// organization whose large-upload concurrency caps equal `large_slots`.
     pub(crate) async fn with_test_upload_org<F, Fut>(large_slots: u32, test: F)
+    where
+        F: FnOnce(Self) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        Self::with_test_upload_org_backend(large_slots, None, test).await;
+    }
+
+    /// Runs `test` against an isolated PostgreSQL database and custom S3 file backend with
+    /// one organization whose large-upload concurrency caps equal `large_slots`.
+    pub(crate) async fn with_test_upload_org_s3<F, Fut>(large_slots: u32, s3: S3Config, test: F)
+    where
+        F: FnOnce(Self) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        Self::with_test_upload_org_backend(large_slots, Some(s3), test).await;
+    }
+
+    async fn with_test_upload_org_backend<F, Fut>(large_slots: u32, s3: Option<S3Config>, test: F)
     where
         F: FnOnce(Self) -> Fut,
         Fut: Future<Output = ()>,
@@ -27,7 +45,7 @@ impl App {
         let dir = std::env::temp_dir().join(format!("fvoci-upload-unit-{}", new_id()));
         std::fs::create_dir_all(&dir).expect("create unit scratch dir");
 
-        let config = Configuration {
+        let mut config = Configuration {
             database_connection: database.database_connection().to_owned(),
             file_storage_path: dir.join("uploads").display().to_string(),
             uploads: crate::config::UploadSettings {
@@ -37,12 +55,16 @@ impl App {
             },
             ..Configuration::default()
         };
+        if let Some(s3_cfg) = s3 {
+            config.file_storage = "s3".to_owned();
+            config.file_storage_s3 = s3_cfg;
+        }
         let (settings, _) = config.check().expect("valid test config");
 
         let store = Store::connect(&settings.config().database_connection)
             .await
             .expect("connect test store");
-        let org_id = store
+        let _org_id = store
             .create_organization(
                 "",
                 &Workspace {
@@ -55,7 +77,10 @@ impl App {
         let files = FileBackend::from_config(settings.config()).expect("open file backend");
         let app = Self::new(settings, store, files)
             .expect("construct test app")
-            .scoped(Tenant::org(&org_id).expect("org tenant"));
+            .instance_org()
+            .await
+            .expect("load test instance org")
+            .expect("test org exists");
 
         test(app.clone()).await;
 

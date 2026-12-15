@@ -3,14 +3,17 @@
 //! atomic quota reservation, fenced `patch_lease`, `460` checksum verification, and strict
 //! `10 MiB` non-trailing S3 multipart engine.
 
+mod create;
+
 use axum::body::Body;
-use axum::http::header::{CACHE_CONTROL, ETAG, LOCATION};
+use axum::http::header::{CACHE_CONTROL, ETAG};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fvoci_model::dav::{DavNodeKind, DavRootKind, DavWriteGuard, first_unsatisfied_lock};
-use fvoci_model::{CleanFilename, Upload, UploadPurpose, new_id};
+use fvoci_model::dav::{DavNodeKind, DavRootKind, first_unsatisfied_lock};
+use fvoci_model::{CleanFilename, Upload, UploadPurpose};
 use fvoci_webdav::{DavSegment, EntityTag, IfHeader, Precondition};
 
+use self::create::{create_non_empty_tus, create_zero_byte_tus};
 use super::if_guard::{LockTarget, Taken, check_if_and_locks};
 use super::origin::ExternalOrigin;
 use super::{
@@ -22,8 +25,8 @@ use crate::api::uploads::headers::{
     header_value, http_date_header, is_offset_octet_stream, optional_content_length,
     parse_optional_checksum, parse_upload_length, parse_upload_metadata, parse_upload_offset,
 };
-use crate::app::dav::{DavEmptyResource, VerifiedDavToken};
-use crate::app::{TUS_RESUMABLE, TusCreateRequest, TusPatchAt};
+use crate::app::dav::VerifiedDavToken;
+use crate::app::{TUS_RESUMABLE, TusPatchAt};
 use crate::auth::now_millis;
 
 /// Handles oCIS TUS v1.0.0 `POST` on a target WebDAV collection, returning `201 Created`
@@ -197,140 +200,6 @@ fn parse_mtime_millis(raw: &str) -> Option<i64> {
     jiff::Timestamp::from_millisecond(millis)
         .ok()
         .map(|_| millis)
-}
-
-async fn create_zero_byte_tus(
-    ctx: &DavContext,
-    parent_id: &str,
-    meta: &DavTusMetadata,
-    origin: &ExternalOrigin,
-    guard: DavWriteGuard<'_>,
-) -> Response {
-    let outcome = match ctx
-        .org_app()
-        .put_dav_empty_resource(DavEmptyResource {
-            parent_id,
-            name: meta.filename.as_str(),
-            content_type: &meta.content_type,
-            actor_id: &ctx.verified.user_id,
-            mtime: meta.client_mtime,
-            guard,
-        })
-        .await
-    {
-        Ok(out) => out,
-        Err(err) => return ctx.write_failed(err),
-    };
-    let location = origin.url_for(&format!("/dav/_tus/{}", new_id()));
-    let mut headers = HeaderMap::new();
-    headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
-    headers.insert(HDR_UPLOAD_OFFSET, HeaderValue::from(0_i64));
-    if let Ok(loc) = header_value(&location) {
-        headers.insert(LOCATION, loc);
-    }
-    if let Ok(etag) = EntityTag::strong(&outcome.node.etag)
-        && let Ok(val) = header_value(&etag.to_string())
-    {
-        headers.insert(ETAG, val);
-    }
-    (StatusCode::CREATED, headers, Body::empty()).into_response()
-}
-
-async fn create_non_empty_tus(
-    ctx: &DavContext,
-    parent_id: &str,
-    upload_len: u64,
-    meta: DavTusMetadata,
-    req_headers: &HeaderMap,
-    body: Body,
-    origin: &ExternalOrigin,
-) -> Response {
-    let declared = optional_content_length(req_headers);
-    let is_inline = is_offset_octet_stream(req_headers) && declared != Some(0);
-    let checksum = if is_inline {
-        match parse_optional_checksum(req_headers) {
-            Ok(c) => c,
-            Err(err) => return err.into_response(),
-        }
-    } else {
-        None
-    };
-
-    let upload = match ctx
-        .org_app()
-        .create_dav_tus_upload(
-            &ctx.verified.user_id,
-            TusCreateRequest {
-                purpose: UploadPurpose::Dav,
-                container_id: parent_id.to_owned(),
-                workspace_id: ctx.verified.workspace_id.clone().unwrap_or_default(),
-                filename: meta.filename,
-                size: upload_len,
-                content_type: meta.content_type,
-            },
-            meta.client_mtime,
-        )
-        .await
-    {
-        Ok(u) => u,
-        Err(err) => return err.into_response(),
-    };
-
-    let (mut final_offset, mut final_expires, mut completed_etag) =
-        (0_i64, upload.expires_at, None);
-
-    if is_inline {
-        let stream = body.into_data_stream();
-        let at = TusPatchAt {
-            upload_id: &upload.id,
-            user_id: &ctx.verified.user_id,
-            dav_root: Some(&ctx.root_access.root.id),
-        };
-        match ctx
-            .org_app()
-            .patch_tus_upload_at(at, 0, declared, checksum, stream)
-            .await
-        {
-            Ok(outcome) => {
-                final_offset = outcome.offset;
-                final_expires = outcome.expires_at;
-                completed_etag = outcome.completed_dav_etag;
-            }
-            Err(err) => {
-                if let Err(term_err) = ctx
-                    .org_app()
-                    .terminate_tus_upload(&upload.id, &ctx.verified.user_id)
-                    .await
-                    && term_err.status() != 404
-                {
-                    tracing::warn!(
-                        %term_err,
-                        upload_id = upload.id,
-                        "failed to terminate WebDAV TUS upload after inline creation-with-upload error"
-                    );
-                }
-                return err.into_response();
-            }
-        }
-    }
-
-    let location = origin.url_for(&format!("/dav/_tus/{}", upload.id));
-    let mut headers = HeaderMap::new();
-    headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
-    headers.insert(HDR_UPLOAD_OFFSET, HeaderValue::from(final_offset));
-    if let Ok(exp) = http_date_header(final_expires) {
-        headers.insert(HDR_UPLOAD_EXPIRES, exp);
-    }
-    if let Ok(loc) = header_value(&location) {
-        headers.insert(LOCATION, loc);
-    }
-    if let Some(etag_raw) = completed_etag
-        && let Ok(etag) = EntityTag::strong(&etag_raw)
-        && let Ok(val) = header_value(&etag.to_string())
-    {
-        headers.insert(ETAG, val);
-    }
-    (StatusCode::CREATED, headers, Body::empty()).into_response()
 }
 
 async fn handle_tus_head(verified: &VerifiedDavToken, upload_id: &str) -> Response {

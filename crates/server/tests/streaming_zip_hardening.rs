@@ -336,5 +336,228 @@ async fn dav_tus_creation_with_upload_bad_checksum_and_failed_patch_release_uplo
     assert_eq!(counters.reserved_bytes, 0, "reservation settled");
     assert_eq!(counters.used_bytes, 1500, "exact logical bytes settled");
 
+    // 4. Near quota cap (only 500 bytes remaining), `Content-Length > Upload-Length` must
+    // fail BEFORE `create_dav_tus_upload` with 413 Payload Too Large (NOT 507 Storage Full)
+    // and leave zero open uploads or reservations.
+    assert_near_quota_content_length_overflow_returns_413(
+        &ts.base_url,
+        &token.token,
+        &metadata,
+        org_app,
+        &me.id,
+    )
+    .await;
+
+    ts.teardown().await;
+}
+
+async fn assert_near_quota_content_length_overflow_returns_413(
+    base_url: &str,
+    token: &str,
+    metadata: &str,
+    org_app: &App,
+    user_id: &str,
+) {
+    let oversized_inline = dav_send(
+        base_url,
+        "POST",
+        "/dav/personal/",
+        Some(token),
+        &[
+            ("tus-resumable", "1.0.0"),
+            ("upload-length", "1500"),
+            ("upload-metadata", metadata),
+            ("content-type", "application/offset+octet-stream"),
+            ("content-length", "1600"),
+        ],
+        vec![b'o'; 1600],
+    )
+    .await;
+    assert_eq!(
+        oversized_inline.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "Content-Length > Upload-Length near quota cap must return 413, not 507"
+    );
+    assert_no_open_upload_or_reservation(org_app, user_id, "Content-Length > Upload-Length").await;
+}
+
+#[tokio::test]
+async fn dav_tus_inline_creation_aborted_mid_stream_terminates_upload_and_quota() {
+    let ts = Setup::native()
+        .configure(|config| {
+            config.max_file_bytes = 2_000;
+            config.max_import_bytes = 2_000;
+            config.max_org_storage_bytes = 2_000;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let me = ts.client.me().await;
+    let token = issue_dav_token(&ts.client, json!({"name": "TUS Cancel Client"})).await;
+    let verified = ts
+        .app
+        .verify_dav_token(&token.token, DavTokenScope::Dav, None)
+        .await
+        .expect("verify DAV token");
+    let org_app = &verified.app;
+    let metadata = format!("filename {}", STANDARD.encode(b"cancel-mid-stream.bin"));
+
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+    let url = format!("{}/dav/personal/", ts.base_url);
+    let auth = format!(
+        "Basic {}",
+        STANDARD.encode(format!("davuser:{}", token.token))
+    );
+    let metadata_hdr = metadata.clone();
+    let req_task = tokio::spawn(async move {
+        let http = reqwest::Client::new();
+        http.post(url)
+            .header("authorization", auth)
+            .header("tus-resumable", "1.0.0")
+            .header("upload-length", "1500")
+            .header("upload-metadata", metadata_hdr)
+            .header("content-type", "application/offset+octet-stream")
+            .body(reqwest::Body::wrap_stream(channel_stream(rx)))
+            .send()
+            .await
+    });
+
+    // Send an initial partial chunk and keep `tx` open so inline PATCH blocks mid-stream.
+    tx.send(Ok(Bytes::from(vec![b'p'; 128])))
+        .await
+        .expect("send initial chunk");
+    wait_for(
+        "DAV TUS upload row created and reserving 1500 bytes",
+        async || {
+            let usage_ok = org_app
+                .store()
+                .upload_usage(&me.id, now_millis())
+                .await
+                .is_ok_and(|u| u.user_sessions == 1);
+            let reserved_ok = org_app
+                .store()
+                .org_storage_counters()
+                .await
+                .is_ok_and(|c| c.reserved_bytes == 1500);
+            usage_ok && reserved_ok
+        },
+    )
+    .await;
+
+    // Abort the client HTTP future mid-stream before releasing `tx`; the server's tracked
+    // creation task must observe cancellation and run `terminate_tus_upload` to completion.
+    req_task.abort();
+    let _ = req_task.await;
+    drop(tx);
+
+    wait_for(
+        "cancelled DAV TUS upload row and quota released",
+        async || {
+            let usage_ok = org_app
+                .store()
+                .upload_usage(&me.id, now_millis())
+                .await
+                .is_ok_and(|u| u.user_sessions == 0);
+            let reserved_ok = org_app
+                .store()
+                .org_storage_counters()
+                .await
+                .is_ok_and(|c| c.reserved_bytes == 0);
+            usage_ok && reserved_ok
+        },
+    )
+    .await;
+    assert!(
+        ts.app.finish_background(Duration::from_secs(5)).await,
+        "tracked compensation tasks settle cleanly"
+    );
+    assert_no_open_upload_or_reservation(org_app, &me.id, "mid-stream cancel").await;
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn completed_grace_reap_sweeps_verify_spools_and_defers_row_on_failed_sweep() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let me = ts.client.me().await;
+    let payload = b"small completed tus file for reap sweep test".to_vec();
+    let payload_u64 = u64::try_from(payload.len()).expect("fits u64");
+
+    let upload = ts
+        .app
+        .create_tus_upload(
+            &me.id,
+            TusCreateRequest {
+                purpose: UploadPurpose::File,
+                container_id: board.id.clone(),
+                workspace_id: TEST_WORKSPACE_ID.to_owned(),
+                filename: CleanFilename::parse("reap-grace.bin").expect("valid filename"),
+                size: payload_u64,
+                content_type: "application/octet-stream".to_owned(),
+            },
+        )
+        .await
+        .expect("create upload");
+    let mut body = stream::iter([Ok::<Bytes, std::io::Error>(Bytes::from(payload))]);
+    let done = ts
+        .app
+        .patch_tus_upload(&upload.id, &me.id, 0, Some(payload_u64), None, &mut body)
+        .await
+        .expect("complete upload");
+    assert!(done.completed_file.is_some(), "upload completed");
+
+    // Plant leftover `tus-verify/{upload.id}.*` entries: one normal file, one directory
+    // whose unlink fails with EISDIR, and one unrelated upload's file.
+    let verify_dir = ts.app.config().tmp_dir().join("tus-verify");
+    std::fs::create_dir_all(&verify_dir).expect("create tus-verify dir");
+    let stale_file = verify_dir.join(format!("{}.stale.verify", upload.id));
+    let blocking_dir = verify_dir.join(format!("{}.blocked.verify", upload.id));
+    let unrelated = verify_dir.join("unrelated-upload.lease.verify");
+    std::fs::write(&stale_file, b"stale").expect("write stale spool");
+    std::fs::create_dir(&blocking_dir).expect("create blocking dir");
+    std::fs::write(&unrelated, b"keep").expect("write unrelated spool");
+
+    let past_grace = now_millis() + fvoci_server::app::CLOSED_UPLOAD_GRACE_MILLIS + 60_000;
+    let first = ts
+        .app
+        .clean_up_uploads(past_grace)
+        .await
+        .expect("first reap pass");
+    assert_eq!(
+        first.removed, 0,
+        "completed-grace row must not be deleted when verify sweep fails"
+    );
+    assert!(
+        first.left >= 1,
+        "failed verify sweep must increment summary.left: {first:?}"
+    );
+    assert!(!stale_file.exists(), "regular stale spool file was removed");
+    assert!(blocking_dir.exists(), "blocking dir remains for retry");
+    assert!(unrelated.exists(), "unrelated verify spool untouched");
+
+    // Clear the blocker and plant another leftover verify spool; next reap pass retries,
+    // removes the spool, and reaps the completed-grace DB row cleanly.
+    std::fs::remove_dir(&blocking_dir).expect("remove blocking dir");
+    let retry_spool = verify_dir.join(format!("{}.retry.verify", upload.id));
+    std::fs::write(&retry_spool, b"retry").expect("write retry spool");
+
+    let second = ts
+        .app
+        .clean_up_uploads(past_grace)
+        .await
+        .expect("second reap pass");
+    assert_eq!(second.removed, 1, "completed-grace row reaped on retry");
+    assert_eq!(second.left, 0, "no failures left on clean retry");
+    assert!(
+        !retry_spool.exists(),
+        "leftover tus-verify spool removed during completed-grace reap"
+    );
+    assert!(unrelated.exists(), "unrelated verify spool still untouched");
+    std::fs::remove_file(&unrelated).expect("cleanup unrelated file");
+
     ts.teardown().await;
 }

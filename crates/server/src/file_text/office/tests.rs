@@ -195,17 +195,31 @@ fn an_archive_of_too_many_entries_is_told_too_large_and_never_read() {
 
 #[test]
 fn a_central_directory_past_the_entry_bound_is_refused_before_it_is_parsed() {
-    // No archive at all, only the headers a crafted directory would have: the zip crate
-    // would parse each of them before it counted them.
-    let mut headers = b"PK\x03\x04".to_vec();
-    for _ in 0..=4_096 {
-        headers.extend_from_slice(b"PK\x01\x02");
-        headers.extend_from_slice(&[0; 42]);
-    }
-    assert_eq!(sniff_office_format(&headers), OfficeSniff::TooLarge);
-    assert_eq!(read(&headers, OfficeFormat::Docx), OfficeText::TooLarge);
-    headers.truncate(headers.len() - 46);
-    assert_eq!(sniff_office_format(&headers), OfficeSniff::Other);
+    // Crafted central directory with 4,097 headers (even if the EOCD under-declares 1):
+    // walking the central directory stops at the 4,097th header before `zip` parses them.
+    let build_cd_only = |count: usize, declared: u16| {
+        let mut buf = b"PK\x03\x04".to_vec();
+        let cd_offset = u32::try_from(buf.len()).expect("offset fits u32");
+        for _ in 0..count {
+            buf.extend_from_slice(b"PK\x01\x02");
+            buf.extend_from_slice(&[0; 42]);
+        }
+        let cd_size = u32::try_from(count * 46).expect("cd_size fits u32");
+        buf.extend_from_slice(b"PK\x05\x06");
+        buf.extend_from_slice(&0_u16.to_le_bytes()); // disk number
+        buf.extend_from_slice(&0_u16.to_le_bytes()); // disk with CD
+        buf.extend_from_slice(&declared.to_le_bytes());
+        buf.extend_from_slice(&declared.to_le_bytes());
+        buf.extend_from_slice(&cd_size.to_le_bytes());
+        buf.extend_from_slice(&cd_offset.to_le_bytes());
+        buf.extend_from_slice(&0_u16.to_le_bytes()); // comment len
+        buf
+    };
+    let over_cap = build_cd_only(4_097, 1);
+    assert_eq!(sniff_office_format(&over_cap), OfficeSniff::TooLarge);
+    assert_eq!(read(&over_cap, OfficeFormat::Docx), OfficeText::TooLarge);
+    let at_cap = build_cd_only(4_096, 4_096);
+    assert_eq!(sniff_office_format(&at_cap), OfficeSniff::Other);
 }
 
 #[test]

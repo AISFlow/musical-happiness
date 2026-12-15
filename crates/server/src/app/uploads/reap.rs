@@ -55,6 +55,21 @@ impl App {
         let mut summary = CleanedUp::default();
 
         for upload in expired {
+            // Sweep leftover `tus-verify/{id}.*` spools for completed-grace rows BEFORE
+            // deleting the DB row so a failed sweep leaves the row for the next pass
+            // instead of stranding large spools until restart.
+            if !upload.completed_file_id.is_empty() {
+                let prefix = format!("{}.", upload.id);
+                let verify_dir = self.config().tmp_dir().join("tus-verify");
+                if !remove_files_with_prefix(&verify_dir, &prefix).await {
+                    tracing::warn!(
+                        upload_id = upload.id,
+                        "failed to sweep verify spools for completed upload; deferring reap"
+                    );
+                    summary.left += 1;
+                    continue;
+                }
+            }
             match self.store().delete_upload(&upload.id).await {
                 Ok(Some(deleted)) => {
                     // Completed file uploads stay closed only for HEAD recovery; reaping
@@ -62,7 +77,7 @@ impl App {
                     if deleted.completed_file_id.is_empty() {
                         self.cleanup_upload_artifacts(&deleted, UploadAbortReason::Expired)
                             .await;
-                    } else {
+                    } else if upload.completed_file_id.is_empty() {
                         let prefix = format!("{}.", deleted.id);
                         remove_files_with_prefix(
                             &self.config().tmp_dir().join("tus-verify"),

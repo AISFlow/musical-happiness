@@ -1,54 +1,47 @@
-//! Pre-open ZIP entry-count and EOCD/Zip64 consistency guard.
+//! Pre-open ZIP entry-count, Zip64 extensible-sector, and central-directory guard.
 //!
 //! Runs before `zip::ZipArchive::new` so a spoofed EOCD or Zip64 EOCD `number_of_files`
-//! cannot pre-allocate an oversized central-directory `IndexMap`, and an archive packed
-//! with excess central-directory headers is refused before the zip crate parses them.
+//! cannot pre-allocate an oversized central-directory `IndexMap`, a huge Zip64 extensible
+//! data sector cannot exhaust RAM, decoy/shifted EOCD or Zip64 records cannot trigger
+//! unchecked fallbacks in `zip`, and actual central-directory headers are walked directly
+//! instead of scanning entry payload bytes for `PK\x01\x02`.
+
+mod records;
 
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use memchr::memmem;
 use zip::ZipArchive;
 
+use self::records::{
+    CandidateCd, EOCD_MIN_BYTES, EOCD_SEARCH_WINDOW_BYTES, EOCD_SIGNATURE, MAX_EOCD_TAIL_BYTES,
+    TailWindow, ZIP64_LOCATOR_BYTES, ZIP64_LOCATOR_SIGNATURE, inspect_zip32_candidate,
+    inspect_zip64_locator, parse_zip32_eocd, parse_zip64_locator,
+};
+
 /// Signature starting each ZIP central-directory file header (APPNOTE 4.3.12).
 pub(crate) const CENTRAL_HEADER: &[u8; 4] = b"PK\x01\x02";
 
-/// End of Central Directory signature (APPNOTE 4.3.16, 22 bytes + up to 65,535-byte comment).
-const EOCD_SIGNATURE: &[u8; 4] = b"PK\x05\x06";
+/// Fixed size of a central-directory file header before its variable-length fields.
+pub(super) const CDFH_MIN_BYTES: usize = 46;
+pub(super) const CDFH_MIN_BYTES_U64: u64 = 46;
 
-/// Zip64 End of Central Directory Locator signature (APPNOTE 4.3.15, 20 bytes).
-const ZIP64_LOCATOR_SIGNATURE: &[u8; 4] = b"PK\x06\x07";
-
-/// Zip64 End of Central Directory Record signature (APPNOTE 4.3.14, >= 56 bytes).
-const ZIP64_EOCD_SIGNATURE: &[u8; 4] = b"PK\x06\x06";
-
-/// Fixed size of a Zip32 EOCD record without its trailing comment.
-const EOCD_MIN_BYTES: usize = 22;
-
-/// Fixed size of a Zip64 EOCD locator immediately preceding the EOCD record.
-const ZIP64_LOCATOR_BYTES: usize = 20;
-
-/// Minimum size of a Zip64 EOCD record (signature through total-entries field and offset).
-const ZIP64_EOCD_MIN_BYTES: usize = 56;
-
-/// Maximum tail window scanned to locate the EOCD and optional 20-byte Zip64 locator.
-const MAX_EOCD_TAIL_BYTES: u64 = 22 + 65_535 + 20;
+/// Maximum Zip64 extensible data sector allowed before opening (64 KiB).
+pub(crate) const MAX_ZIP64_EXTENSIBLE_SECTOR_BYTES: u64 = 64 * 1024;
 
 /// Chunk size read at a time by [`count_central_headers`].
 pub(crate) const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
 
-/// Minimum streaming scan buffer for [`check_zip_entries_reader`].
-const MIN_READER_SCAN_BYTES: usize = 4 * 1024;
-
-/// Why a ZIP archive failed the pre-open entry-count guard.
+/// Why a ZIP archive failed the pre-open guard.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ZipGuardError {
     /// Central-directory headers or EOCD/Zip64 declared entry count exceeded `max_entries`.
     #[error("zip archive has more than {max_entries} entries ({count})")]
     TooManyEntries { count: u64, max_entries: u64 },
-    /// EOCD/Zip64 declared more entries than `PK\x01\x02` headers exist in the archive.
+    /// EOCD/Zip64 declared entry count disagreed with the central-directory header walk.
     #[error("zip: central directory entry count mismatch")]
     EntryCountMismatch,
-    /// Archive is truncated, missing a valid EOCD, or has a malformed Zip64 record.
+    /// Archive is truncated, missing a valid EOCD, or has a malformed/ambiguous Zip64 record.
     #[error("zip: invalid archive")]
     InvalidArchive,
     /// Underlying reader failed while seeking or reading.
@@ -101,65 +94,26 @@ fn count_central_headers_chunked(
     }
 }
 
-/// Validates EOCD (and Zip64 EOCD if present) declared entry counts against `max_entries`
-/// and `counted_headers` before `ZipArchive::new` runs.
+/// Validates EOCD, Zip64 EOCD/extensible-sector bounds, and central-directory headers
+/// against `max_entries` before `ZipArchive::new` runs.
 pub(crate) fn check_declared_eocd_entries<R: Read + Seek>(
     reader: &mut R,
     file_len: u64,
-    counted_headers: u64,
+    _counted_headers: u64,
     max_entries: u64,
 ) -> Result<(), ZipGuardError> {
-    let min_u64 = u64::try_from(EOCD_MIN_BYTES).unwrap_or(22);
-    if file_len < min_u64 {
-        return Err(ZipGuardError::InvalidArchive);
-    }
-    let tail_len = usize::try_from(file_len.min(MAX_EOCD_TAIL_BYTES)).unwrap_or(0);
-    let tail_start = file_len - u64::try_from(tail_len).unwrap_or(0);
-    reader.seek(SeekFrom::Start(tail_start))?;
-    let mut tail = vec![0_u8; tail_len];
-    reader.read_exact(&mut tail)?;
-
-    let eocd_pos = find_exact_eocd(&tail).ok_or(ZipGuardError::InvalidArchive)?;
-    let declared = inspect_eocd_at(reader, &tail, tail_start, file_len, eocd_pos, max_entries)?;
-
-    // Also guard against a decoy exact-EOF EOCD placed after a Zip64 EOCD that would
-    // trigger fallback in the `zip` crate.
-    check_earlier_zip64_eocds(reader, &tail[..eocd_pos], file_len, max_entries)?;
-
-    if declared > max_entries {
-        return Err(ZipGuardError::TooManyEntries {
-            count: declared,
-            max_entries,
-        });
-    }
-    if declared > counted_headers {
-        return Err(ZipGuardError::EntryCountMismatch);
-    }
-    Ok(())
+    validate_zip_structure(reader, file_len, max_entries)
 }
 
-/// Pre-open guard for an in-memory ZIP byte slice, checking both `PK\x01\x02` header count
-/// and EOCD/Zip64 declared entry counts against `max_entries`.
+/// Pre-open guard for an in-memory ZIP byte slice, checking EOCD/Zip64 bounds and walking
+/// actual central-directory headers against `max_entries`.
 pub(crate) fn check_zip_entries_slice(
     bytes: &[u8],
     max_entries: usize,
 ) -> Result<(), ZipGuardError> {
     let max_u64 = u64::try_from(max_entries).unwrap_or(u64::MAX);
     let file_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if bytes.len() < EOCD_MIN_BYTES {
-        return Err(ZipGuardError::InvalidArchive);
-    }
-    let mut counted = 0_u64;
-    for _ in memmem::find_iter(bytes, CENTRAL_HEADER) {
-        counted = counted.saturating_add(1);
-        if counted > max_u64 {
-            return Err(ZipGuardError::TooManyEntries {
-                count: counted,
-                max_entries: max_u64,
-            });
-        }
-    }
-    check_declared_eocd_entries(&mut Cursor::new(bytes), file_len, counted, max_u64)
+    validate_zip_structure(&mut Cursor::new(bytes), file_len, max_u64)
 }
 
 /// Streaming pre-open guard for any seekable ZIP reader without loading the file into RAM.
@@ -170,21 +124,7 @@ pub(crate) fn check_zip_entries_reader<R: Read + Seek>(
 ) -> Result<(), ZipGuardError> {
     let max_u64 = u64::try_from(max_entries).unwrap_or(u64::MAX);
     let file_len = reader.seek(SeekFrom::End(0))?;
-    if file_len < u64::try_from(EOCD_MIN_BYTES).unwrap_or(22) {
-        return Err(ZipGuardError::InvalidArchive);
-    }
-    reader.seek(SeekFrom::Start(0))?;
-    let chunk_len = usize::try_from(file_len)
-        .unwrap_or(SCAN_CHUNK_BYTES)
-        .clamp(MIN_READER_SCAN_BYTES, SCAN_CHUNK_BYTES);
-    let counted = count_central_headers_chunked(reader, max_u64, chunk_len)?;
-    if counted > max_u64 {
-        return Err(ZipGuardError::TooManyEntries {
-            count: counted,
-            max_entries: max_u64,
-        });
-    }
-    check_declared_eocd_entries(reader, file_len, counted, max_u64)?;
+    validate_zip_structure(reader, file_len, max_u64)?;
     reader.seek(SeekFrom::Start(0))?;
     Ok(())
 }
@@ -221,125 +161,167 @@ pub(crate) fn open_zip_reader<R: Read + Seek>(
     Ok(archive)
 }
 
-fn find_exact_eocd(tail: &[u8]) -> Option<usize> {
-    (0..=tail.len().checked_sub(EOCD_MIN_BYTES)?)
-        .rev()
-        .find(|&pos| {
-            &tail[pos..pos + 4] == EOCD_SIGNATURE && {
-                let comment_len = usize::from(u16::from_le_bytes([tail[pos + 20], tail[pos + 21]]));
-                pos + EOCD_MIN_BYTES + comment_len == tail.len()
-            }
-        })
-}
-
-fn inspect_eocd_at<R: Read + Seek>(
+fn validate_zip_structure<R: Read + Seek>(
     reader: &mut R,
-    tail: &[u8],
-    tail_start: u64,
-    file_len: u64,
-    eocd_pos: usize,
-    max_entries: u64,
-) -> Result<u64, ZipGuardError> {
-    let disk_16 = u16::from_le_bytes([tail[eocd_pos + 8], tail[eocd_pos + 9]]);
-    let total_16 = u16::from_le_bytes([tail[eocd_pos + 10], tail[eocd_pos + 11]]);
-
-    if eocd_pos >= ZIP64_LOCATOR_BYTES
-        && &tail[eocd_pos - ZIP64_LOCATOR_BYTES..eocd_pos - 16] == ZIP64_LOCATOR_SIGNATURE
-    {
-        let loc = &tail[eocd_pos - ZIP64_LOCATOR_BYTES..eocd_pos];
-        let z64_offset = u64::from_le_bytes([
-            loc[8], loc[9], loc[10], loc[11], loc[12], loc[13], loc[14], loc[15],
-        ]);
-        let Some(z64_declared) = read_zip64_declared_entries(reader, z64_offset, file_len)? else {
-            return Err(ZipGuardError::InvalidArchive);
-        };
-        let mut max_decl = z64_declared;
-        if disk_16 != u16::MAX {
-            max_decl = max_decl.max(u64::from(disk_16));
-        }
-        if total_16 != u16::MAX {
-            max_decl = max_decl.max(u64::from(total_16));
-        }
-        return Ok(max_decl);
-    }
-
-    let declared = u64::from(disk_16).max(u64::from(total_16));
-    if declared > max_entries {
-        return Ok(declared);
-    }
-    let cd_offset = u64::from(u32::from_le_bytes([
-        tail[eocd_pos + 16],
-        tail[eocd_pos + 17],
-        tail[eocd_pos + 18],
-        tail[eocd_pos + 19],
-    ]));
-    let eocd_abs = tail_start.saturating_add(u64::try_from(eocd_pos).unwrap_or(u64::MAX));
-    if cd_offset > eocd_abs || (declared > 0 && cd_offset == eocd_abs) {
-        return Err(ZipGuardError::InvalidArchive);
-    }
-    Ok(declared)
-}
-
-fn check_earlier_zip64_eocds<R: Read + Seek>(
-    reader: &mut R,
-    prefix: &[u8],
     file_len: u64,
     max_entries: u64,
 ) -> Result<(), ZipGuardError> {
-    if prefix.len() < ZIP64_LOCATOR_BYTES + 4 {
-        return Ok(());
+    let min_u64 = u64::try_from(EOCD_MIN_BYTES).unwrap_or(22);
+    if file_len < min_u64 {
+        return Err(ZipGuardError::InvalidArchive);
     }
-    for pos in memmem::find_iter(prefix, EOCD_SIGNATURE) {
-        if pos < ZIP64_LOCATOR_BYTES {
+    let tail_len = usize::try_from(file_len.min(MAX_EOCD_TAIL_BYTES)).unwrap_or(0);
+    let tail_start = file_len - u64::try_from(tail_len).unwrap_or(0);
+    reader.seek(SeekFrom::Start(tail_start))?;
+    let mut tail_buf = vec![0_u8; tail_len];
+    reader.read_exact(&mut tail_buf)?;
+    let tail = TailWindow {
+        bytes: &tail_buf,
+        start: tail_start,
+        file_len,
+    };
+
+    let min_eocd_abs = file_len.saturating_sub(EOCD_SEARCH_WINDOW_BYTES);
+    let Some(max_pos) = tail.bytes.len().checked_sub(EOCD_MIN_BYTES) else {
+        return Err(ZipGuardError::InvalidArchive);
+    };
+
+    let mut found_valid = false;
+    let mut first_err: Option<ZipGuardError> = None;
+
+    for pos in (0..=max_pos).rev() {
+        if &tail.bytes[pos..pos + 4] != EOCD_SIGNATURE {
             continue;
         }
-        let loc_start = pos - ZIP64_LOCATOR_BYTES;
-        if &prefix[loc_start..loc_start + 4] != ZIP64_LOCATOR_SIGNATURE {
+        let eocd_abs = tail.start + u64::try_from(pos).unwrap_or(u64::MAX);
+        if eocd_abs < min_eocd_abs {
+            break;
+        }
+        let eocd = parse_zip32_eocd(&tail.bytes[pos..pos + EOCD_MIN_BYTES]);
+        let Some(comment_end) = pos
+            .checked_add(EOCD_MIN_BYTES)
+            .and_then(|s| s.checked_add(eocd.comment_len))
+        else {
+            continue;
+        };
+        if comment_end > tail.bytes.len() {
             continue;
         }
-        let loc = &prefix[loc_start..pos];
-        let z64_offset = u64::from_le_bytes([
-            loc[8], loc[9], loc[10], loc[11], loc[12], loc[13], loc[14], loc[15],
-        ]);
-        if let Some(declared) = read_zip64_declared_entries(reader, z64_offset, file_len)?
-            && declared > max_entries
+        // Refuse EOCD signatures embedded inside another EOCD's comment (checked after any
+        // later candidate so an inflated decoy inside the comment reports TooManyEntries).
+        if memmem::find(
+            &tail.bytes[pos + EOCD_MIN_BYTES..comment_end],
+            EOCD_SIGNATURE,
+        )
+        .is_some()
         {
-            return Err(ZipGuardError::TooManyEntries {
-                count: declared,
-                max_entries,
-            });
+            return Err(ZipGuardError::InvalidArchive);
+        }
+
+        let has_locator = pos >= ZIP64_LOCATOR_BYTES
+            && &tail.bytes[pos - ZIP64_LOCATOR_BYTES..pos - 16] == ZIP64_LOCATOR_SIGNATURE;
+        let candidate = if has_locator {
+            let loc = parse_zip64_locator(&tail.bytes[pos - ZIP64_LOCATOR_BYTES..pos]);
+            let locator_pos = eocd_abs - u64::try_from(ZIP64_LOCATOR_BYTES).unwrap_or(20);
+            inspect_zip64_locator(reader, &tail, locator_pos, loc, &eocd, max_entries)?
+        } else {
+            match inspect_zip32_candidate(reader, eocd_abs, &eocd, max_entries) {
+                Ok(cand) => cand,
+                Err(err @ (ZipGuardError::TooManyEntries { .. } | ZipGuardError::Io(_))) => {
+                    return Err(err);
+                }
+                Err(err) => {
+                    first_err = first_err.or(Some(err));
+                    continue;
+                }
+            }
+        };
+
+        match walk_central_directory(reader, candidate, max_entries) {
+            Ok(()) if candidate.abuts => return Ok(()),
+            Ok(()) => found_valid = true,
+            Err(err @ (ZipGuardError::TooManyEntries { .. } | ZipGuardError::Io(_))) => {
+                return Err(err);
+            }
+            Err(err) if has_locator => return Err(err),
+            Err(err) => first_err = first_err.or(Some(err)),
         }
     }
-    Ok(())
+
+    if found_valid {
+        Ok(())
+    } else {
+        Err(first_err.unwrap_or(ZipGuardError::InvalidArchive))
+    }
 }
 
-/// Reads the Zip64 EOCD record at `z64_offset`, returning `Ok(None)` if out of bounds or
-/// missing the `PK\x06\x06` signature, or `Ok(Some(max(disk_64, total_64)))` when valid.
-fn read_zip64_declared_entries<R: Read + Seek>(
+fn walk_central_directory<R: Read + Seek>(
     reader: &mut R,
-    z64_offset: u64,
-    file_len: u64,
-) -> Result<Option<u64>, ZipGuardError> {
-    let min_u64 = u64::try_from(ZIP64_EOCD_MIN_BYTES).unwrap_or(56);
-    if z64_offset
-        .checked_add(min_u64)
-        .is_none_or(|end| end > file_len)
-    {
-        return Ok(None);
+    cand: CandidateCd,
+    max_entries: u64,
+) -> Result<(), ZipGuardError> {
+    if cand.declared > max_entries {
+        return Err(ZipGuardError::TooManyEntries {
+            count: cand.declared,
+            max_entries,
+        });
     }
-    reader.seek(SeekFrom::Start(z64_offset))?;
-    let mut z64 = [0_u8; ZIP64_EOCD_MIN_BYTES];
-    reader.read_exact(&mut z64)?;
-    if &z64[0..4] != ZIP64_EOCD_SIGNATURE {
-        return Ok(None);
+    let cd_end = cand
+        .cd_start
+        .checked_add(cand.cd_size)
+        .filter(|&end| end <= cand.cd_end_limit)
+        .ok_or(ZipGuardError::InvalidArchive)?;
+    if cand.declared == 0 {
+        return if cand.cd_size == 0 {
+            Ok(())
+        } else {
+            Err(ZipGuardError::EntryCountMismatch)
+        };
     }
-    let disk_64 = u64::from_le_bytes([
-        z64[24], z64[25], z64[26], z64[27], z64[28], z64[29], z64[30], z64[31],
-    ]);
-    let total_64 = u64::from_le_bytes([
-        z64[32], z64[33], z64[34], z64[35], z64[36], z64[37], z64[38], z64[39],
-    ]);
-    Ok(Some(disk_64.max(total_64)))
+    let min_bytes = cand
+        .declared
+        .checked_mul(CDFH_MIN_BYTES_U64)
+        .ok_or(ZipGuardError::InvalidArchive)?;
+    if cand.cd_size < min_bytes {
+        return Err(ZipGuardError::EntryCountMismatch);
+    }
+
+    reader.seek(SeekFrom::Start(cand.cd_start))?;
+    let mut pos = cand.cd_start;
+    let mut count = 0_u64;
+    let mut hdr = [0_u8; CDFH_MIN_BYTES];
+    while pos < cd_end {
+        if cd_end - pos < CDFH_MIN_BYTES_U64 {
+            return Err(ZipGuardError::InvalidArchive);
+        }
+        reader.read_exact(&mut hdr)?;
+        if &hdr[0..4] != CENTRAL_HEADER {
+            return Err(ZipGuardError::InvalidArchive);
+        }
+        count = count.saturating_add(1);
+        if count > max_entries {
+            return Err(ZipGuardError::TooManyEntries { count, max_entries });
+        }
+        let name_len = u64::from(u16::from_le_bytes([hdr[28], hdr[29]]));
+        let extra_len = u64::from(u16::from_le_bytes([hdr[30], hdr[31]]));
+        let comment_len = u64::from(u16::from_le_bytes([hdr[32], hdr[33]]));
+        let skip = name_len + extra_len + comment_len;
+        let next = pos
+            .checked_add(CDFH_MIN_BYTES_U64)
+            .and_then(|p| p.checked_add(skip))
+            .ok_or(ZipGuardError::InvalidArchive)?;
+        if next > cd_end {
+            return Err(ZipGuardError::InvalidArchive);
+        }
+        if skip > 0 {
+            reader.seek(SeekFrom::Start(next))?;
+        }
+        pos = next;
+    }
+    if count != cand.declared {
+        return Err(ZipGuardError::EntryCountMismatch);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

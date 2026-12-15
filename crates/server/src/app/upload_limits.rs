@@ -193,18 +193,34 @@ pub(crate) async fn remove_local_file(path: &std::path::Path) -> bool {
 }
 
 /// Removes every file in `dir` whose filename begins with `prefix`.
-pub(crate) async fn remove_files_with_prefix(dir: &std::path::Path, prefix: &str) {
+///
+/// Returns `true` when `dir` is absent or when scanning `dir` and removing every matching
+/// file succeeded (treating per-file `NotFound` as success), and `false` if reading the
+/// directory or unlinking any matching entry failed.
+pub(crate) async fn remove_files_with_prefix(dir: &std::path::Path, prefix: &str) -> bool {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
         Err(error) => {
             tracing::warn!(%error, dir = %dir.display(), "failed to scan TUS staging directory");
-            return;
+            return false;
         }
     };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if entry.file_name().to_string_lossy().starts_with(prefix) {
-            remove_local_file(&entry.path()).await;
+    let mut all_ok = true;
+    loop {
+        match entries.next_entry().await {
+            Ok(Some(entry)) => {
+                if entry.file_name().to_string_lossy().starts_with(prefix)
+                    && !remove_local_file(&entry.path()).await
+                {
+                    all_ok = false;
+                }
+            }
+            Ok(None) => return all_ok,
+            Err(error) => {
+                tracing::warn!(%error, dir = %dir.display(), "failed to read TUS staging directory entry");
+                return false;
+            }
         }
     }
 }
@@ -262,7 +278,38 @@ impl super::App {
 mod tests {
     use fvoci_model::new_id;
 
-    use super::remove_local_file;
+    use super::{remove_files_with_prefix, remove_local_file};
+
+    #[tokio::test]
+    async fn remove_files_with_prefix_reports_success_and_unlink_failures() {
+        let dir = std::env::temp_dir().join(format!("fvoci-prefix-{}", new_id()));
+        assert!(
+            remove_files_with_prefix(&dir, "u1.").await,
+            "missing directory counts as clean"
+        );
+        std::fs::create_dir(&dir).expect("create dir");
+        let own_file = dir.join("u1.a.verify");
+        let other_file = dir.join("u2.a.verify");
+        let blocking_dir = dir.join("u1.blocked.verify");
+        std::fs::write(&own_file, b"stale").expect("write own");
+        std::fs::write(&other_file, b"other").expect("write other");
+        std::fs::create_dir(&blocking_dir).expect("create blocking subdir");
+
+        assert!(
+            !remove_files_with_prefix(&dir, "u1.").await,
+            "directory entry matching prefix fails unlink and reports false"
+        );
+        assert!(!own_file.exists(), "matching regular file was removed");
+        assert!(other_file.exists(), "unrelated file kept");
+        assert!(blocking_dir.exists(), "blocking subdir remains");
+
+        std::fs::remove_dir(&blocking_dir).expect("remove blocking subdir");
+        assert!(
+            remove_files_with_prefix(&dir, "u1.").await,
+            "retry succeeds once blocking entry is gone"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup dir");
+    }
 
     #[tokio::test]
     async fn a_file_is_gone_once_removed_or_not_there_and_not_where_it_cannot_be() {
