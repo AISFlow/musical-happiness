@@ -307,11 +307,13 @@ impl Store {
                 "SELECT DISTINCT p.org_id, p.dav_node_id, n.etag \
                  FROM library_pages AS p \
                  JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
+                 JOIN organizations AS o ON o.id = p.org_id \
                  LEFT JOIN library_ingest_jobs AS j \
                    ON j.org_id = p.org_id AND j.dav_node_id = p.dav_node_id \
                  WHERE p.analyzer_version < ",
             );
             sql.bind(current_version)
+                .push(" AND n.deleted_at IS NULL AND o.deleted_at IS NULL")
                 .push(" AND (j.id IS NULL OR j.status NOT IN ('pending', 'running'))")
                 .push_bind(" LIMIT ", limit.clamp(1, 200));
             scope

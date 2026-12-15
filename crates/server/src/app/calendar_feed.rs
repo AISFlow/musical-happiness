@@ -17,11 +17,11 @@ use std::fmt::Write as _;
 use fvoci_model::scheduling::deadline::DeadlineTzMode;
 use fvoci_model::{
     CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IssuedCalendarFeed, OrgKind,
-    TimeZone, add_days,
+    Session, TimeZone, add_days,
 };
 use fvoci_store::{
-    CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
-    CalendarFeedWindow, Making,
+    CalendarFeedCard, CalendarFeedExam, CalendarFeedIssuance, CalendarFeedMeeting,
+    CalendarFeedReview, CalendarFeedWindow, Making, NewCalendarFeedToken,
 };
 
 use self::ics::{
@@ -79,30 +79,45 @@ impl App {
         })
     }
 
-    /// Generates a new 256-bit CSPRNG calendar feed token for `user_id` (immediately
-    /// rotating and invalidating any previous token) and returns the one-time `https://`
-    /// and `webcal://` subscription URLs.
+    /// Generates a new 256-bit CSPRNG calendar feed token for `session`'s user
+    /// (immediately rotating and invalidating any previous token) while verifying that
+    /// `session` is still live and unrotated, returning the one-time `https://` and
+    /// `webcal://` subscription URLs.
     ///
     /// # Errors
     ///
-    /// Returns the store's error if persisting the digest fails.
+    /// Returns `401` if the issuing session ended or rotated concurrently, or the store's
+    /// error if persisting the digest fails.
     pub async fn create_calendar_feed(
         &self,
-        user_id: &str,
+        session: &Session,
+        session_token_digest: &str,
     ) -> Result<IssuedCalendarFeed, AppError> {
         let now = now_millis();
         let token = new_secret();
         let digest = token_digest(&token);
-        let stored = self
+        let stored = match self
             .store()
-            .upsert_calendar_feed_token(user_id, &digest, now)
-            .await?;
+            .upsert_calendar_feed_token(NewCalendarFeedToken {
+                user_id: &session.user_id,
+                session_id: &session.id,
+                session_token_digest,
+                token_hash: &digest,
+                now,
+            })
+            .await?
+        {
+            CalendarFeedIssuance::Issued(record) => record,
+            CalendarFeedIssuance::SessionEnded => {
+                return Err(AppError::unauthorized("the session has ended"));
+            }
+        };
         let https_url = self
             .settings()
             .server_url()
             .at(&format!("{CALENDAR_FEED_PATH_PREFIX}{token}.ics"));
         let webcal_url = to_webcal_url(&https_url);
-        tracing::info!(user_id = %user_id, "calendar feed token issued");
+        tracing::info!(user_id = %session.user_id, "calendar feed token issued");
         Ok(IssuedCalendarFeed {
             active: true,
             created_at: stored.created_at,

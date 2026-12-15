@@ -21,9 +21,9 @@ pub struct EmbeddingOrg {
     pub settings: OrgEmbeddings,
 }
 
-/// Whether the organization of the settings `e` is shared.
-const SHARED: &str =
-    "EXISTS (SELECT 1 FROM organizations AS o WHERE o.id = e.org_id AND o.kind = 'shared')";
+/// Whether the organization of the settings `e` is shared and in use.
+const SHARED: &str = "EXISTS (SELECT 1 FROM organizations AS o \
+     WHERE o.id = e.org_id AND o.kind = 'shared' AND o.deleted_at IS NULL)";
 
 impl Store {
     /// Up to `limit` organizations the job has something to do for at `now`, the one it
@@ -91,7 +91,7 @@ impl Store {
             let mut sql = scope.sql(
                 "SELECT o.id FROM organizations AS o \
                  LEFT JOIN org_embeddings AS e ON e.org_id = o.id \
-                 WHERE o.kind = 'shared' AND NOT o.is_system \
+                 WHERE o.kind = 'shared' AND NOT o.is_system AND o.deleted_at IS NULL \
                  AND (e.org_id IS NULL OR e.resolved_at IS NULL OR e.resolved_at < ",
             );
             sql.bind(Time(stale_before)).push_bind(

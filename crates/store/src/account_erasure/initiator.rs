@@ -1,5 +1,6 @@
 //! Persisted erasure initiator metadata on `users` (`erase_kind`, `erase_actor_channel`,
-//! `erase_actor_user_id`), preserving who initiated an erasure across crash recovery.
+//! `erase_actor_user_id`, `erase_personal_space`), preserving who initiated an erasure
+//! and whether the personal space was destroyed across crash recovery.
 
 use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind};
 
@@ -19,6 +20,8 @@ pub struct ErasureInitiator {
     pub actor_channel: PrivacyDestructionChannel,
     /// Operator account ID when initiated via `web_admin`, if any.
     pub actor_user_id: Option<String>,
+    /// Whether the user's personal space was already destroyed in an earlier erasure step.
+    pub personal_space_destroyed: bool,
 }
 
 impl ErasureInitiator {
@@ -30,11 +33,13 @@ impl ErasureInitiator {
                 kind: PrivacyDestructionKind::AccountErasedGrace,
                 actor_channel: PrivacyDestructionChannel::Housekeeping,
                 actor_user_id: None,
+                personal_space_destroyed: false,
             },
             Erasing::AtOnce => Self {
                 kind: PrivacyDestructionKind::AccountErasedOperator,
                 actor_channel: PrivacyDestructionChannel::UnixSocket,
                 actor_user_id: None,
+                personal_space_destroyed: false,
             },
         }
     }
@@ -46,15 +51,30 @@ impl ErasureInitiator {
             kind: PrivacyDestructionKind::AccountErasedOperator,
             actor_channel: PrivacyDestructionChannel::WebAdmin,
             actor_user_id: Some(actor_user_id.into()),
+            personal_space_destroyed: false,
         }
     }
 
-    /// Reads persisted initiator metadata from columns `kind_col`, `channel_col`, `actor_col`.
+    /// Records inside the personal-space erasure transaction that `user_id`'s personal
+    /// space was destroyed so crash recovery still logs `personalSpace: true`.
+    pub(super) async fn mark_personal_space_erased(
+        scope: &mut Scope<'_>,
+        user_id: &str,
+    ) -> Result<(), StoreError> {
+        let mut sql = scope.sql("UPDATE users SET erase_personal_space = ");
+        sql.bind(true).push_bind(" WHERE id = ", Id(user_id));
+        scope.execute(sql).await?;
+        Ok(())
+    }
+
+    /// Reads persisted initiator metadata from columns `kind_col`, `channel_col`,
+    /// `actor_col`, and `personal_space_col`.
     pub(super) fn from_row_at(
         row: &Row,
         kind_col: usize,
         channel_col: usize,
         actor_col: usize,
+        personal_space_col: usize,
     ) -> Result<Option<Self>, StoreError> {
         let Some(kind_str) = row.opt_text(kind_col)? else {
             return Ok(None);
@@ -79,6 +99,7 @@ impl ErasureInitiator {
             kind,
             actor_channel,
             actor_user_id: (!actor_id.is_empty()).then_some(actor_id),
+            personal_space_destroyed: row.bool(personal_space_col)?,
         }))
     }
 
@@ -88,25 +109,26 @@ impl ErasureInitiator {
         user_id: &str,
     ) -> Result<Option<Self>, StoreError> {
         let mut sql = scope.sql(
-            "SELECT erase_kind, erase_actor_channel, erase_actor_user_id \
+            "SELECT erase_kind, erase_actor_channel, erase_actor_user_id, erase_personal_space \
              FROM users WHERE id = ",
         );
         sql.bind(Id(user_id));
         match scope.fetch_optional(sql).await? {
-            Some(row) => Self::from_row_at(&row, 0, 1, 2),
+            Some(row) => Self::from_row_at(&row, 0, 1, 2, 3),
             None => Ok(None),
         }
     }
 
     /// Produces an [`ErasureAudit`] using this persisted initiator metadata while
-    /// keeping `fallback.personal_space_destroyed`.
+    /// preserving any `personal_space_destroyed` recorded either before a crash or now.
     #[must_use]
     pub(super) fn override_audit<'a>(&'a self, fallback: ErasureAudit<'a>) -> ErasureAudit<'a> {
         ErasureAudit {
             kind: self.kind,
             actor_channel: self.actor_channel,
             actor_user_id: self.actor_user_id.as_deref(),
-            personal_space_destroyed: fallback.personal_space_destroyed,
+            personal_space_destroyed: self.personal_space_destroyed
+                || fallback.personal_space_destroyed,
         }
     }
 }

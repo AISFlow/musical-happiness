@@ -179,10 +179,11 @@ impl App {
     }
 
     /// Ends what connections follow of the boards of the account's own space by a
-    /// public link: the links open nothing while the account waits to be deleted. The
-    /// asking stands whatever becomes of this; a connection that is missed is told
-    /// nothing more once what it was let in by is checked again.
-    async fn end_readers_of_own_space(&self, user_id: &str, own_space_id: Option<&str>) {
+    /// public link: the links open nothing while the account waits to be deleted or has
+    /// personal data processing suspended. The asking stands whatever becomes of this; a
+    /// connection that is missed is told nothing more once what it was let in by is
+    /// checked again.
+    pub(super) async fn end_readers_of_own_space(&self, user_id: &str, own_space_id: Option<&str>) {
         let Some(own_space_id) = own_space_id else {
             return;
         };
@@ -193,6 +194,24 @@ impl App {
         };
         if let Err(error) = ended.await {
             tracing::warn!(user_id, %error, "the readers of an own space's links were not ended");
+        }
+    }
+
+    /// Looks up `user_id`'s personal space and closes any live WebSocket readers of its
+    /// public links (used when suspending personal data processing under PIPA Art. 37).
+    pub(super) async fn end_own_space_readers_of_user(&self, user_id: &str) {
+        match self.store().user_personal_org_id(user_id).await {
+            Ok(own_space_id) => {
+                self.end_readers_of_own_space(user_id, own_space_id.as_deref())
+                    .await;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    user_id,
+                    %error,
+                    "failed to look up personal space while ending suspended readers"
+                );
+            }
         }
     }
 

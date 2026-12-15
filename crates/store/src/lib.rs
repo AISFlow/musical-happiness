@@ -184,8 +184,9 @@ pub use body_versions::{
     KeptVersion,
 };
 pub use calendar_feed::{
-    CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
-    CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
+    CalendarFeedCard, CalendarFeedExam, CalendarFeedIssuance, CalendarFeedMeeting,
+    CalendarFeedReview, CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken,
+    NewCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
@@ -772,8 +773,7 @@ async fn finish<T>(
         }
         Err(error) => {
             if let Err(rollback_error) = tx.rollback().await {
-                // The operation's own error says why it failed; the rollback's is
-                // logged with it, and leaves the write unsettled.
+                // The operation's own error says why it failed; rollback failure is logged.
                 tracing::error!(error = %rollback_error, cause = %error, "transaction rollback failed");
                 return Err(error);
             }

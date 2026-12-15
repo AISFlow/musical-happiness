@@ -20,12 +20,13 @@ pub(crate) mod tree;
 use fvoci_model::OrgKind;
 use fvoci_model::dav::{
     DavLockRecord, DavNode, DavNodeKind, DavProp, DavRootKind, DavToken, DavTokenAccess,
-    DavTokenScope, DavTokenScopes,
+    DavTokenScopes,
 };
 
 use crate::Store;
-use crate::db::{FromRow, Id, Param, Row, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, Param, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
+use crate::oidc::{Identity, StoredProvider};
 
 pub use acquire::{DavLockOutcome, DavLockPlace, NewDavLock};
 pub use copy_move::{CopyDavParams, CopyMoveOutcome, MoveDavParams};
@@ -38,9 +39,6 @@ pub use trash::{DavRestoreOutcome, DavTrashTarget};
 pub(crate) const DAV_NODE_COLUMNS: &str = "id, org_id, root_kind, owner_id, workspace_id, \
     parent_id, name, kind, blob_id, size, etag, content_type, display_name, is_metadata_hidden, \
     created_by, created_at, updated_at";
-
-/// Minimum gap between `dav_tokens.last_used_at` updates (1 minute) to avoid write amplification.
-const TOUCH_THROTTLE_MILLIS: i64 = 60_000;
 
 /// Stored WebDAV device token returned for constant-time authentication and authorization.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +61,8 @@ pub struct LiveDavToken {
     pub scopes: DavTokenScopes,
     /// Read-write or read-only access on `/dav/…`.
     pub access: DavTokenAccess,
+    /// Creation timestamp (ms since Unix epoch).
+    pub created_at: i64,
     /// Optional expiration timestamp (ms since Unix epoch).
     pub expires_at: Option<i64>,
     /// Revocation timestamp (ms since Unix epoch), if revoked.
@@ -72,6 +72,8 @@ pub struct LiveDavToken {
     /// Whether an operator suspended the processing of the owner's personal data: the
     /// token stands for nobody until that is lifted.
     pub processing_suspended: bool,
+    /// The OIDC provider of the issuing session, if the token was issued from an SSO session.
+    pub origin_provider_id: Option<String>,
 }
 
 impl FromRow for DavNode {
@@ -139,73 +141,131 @@ impl FromRow for DavLockRecord {
     }
 }
 
-pub(crate) fn decode_scopes(row: &Row, index: usize) -> Result<DavTokenScopes, StoreError> {
-    let raw: Vec<String> =
-        serde_json::from_value(row.json(index, "scopes")?).map_err(|e| StoreError::Corrupt {
-            column: "scopes",
-            reason: e.to_string(),
-        })?;
-    let parsed: Vec<DavTokenScope> = raw
-        .iter()
-        .map(|s| {
-            s.parse().map_err(|_| StoreError::Corrupt {
-                column: "scopes",
-                reason: format!("unknown dav token scope {s:?}"),
-            })
-        })
-        .collect::<Result<_, _>>()?;
-    DavTokenScopes::try_new(parsed).map_err(|_| StoreError::Corrupt {
-        column: "scopes",
-        reason: "empty dav token scopes".to_owned(),
-    })
+/// Opens `fvoci.system` for `op` inside the caller's transaction and restores the wall
+/// immediately afterward so cross-organization DAV token operations live solely in `dav`.
+async fn with_open_wall<T>(
+    scope: &mut Scope<'_>,
+    op: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let wall = crate::directory::open_wall(scope).await?;
+    let result = op(scope).await;
+    let closed = crate::directory::close_wall(scope, wall).await;
+    match (result, closed) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+    }
 }
 
-pub(crate) fn decode_access(row: &Row, index: usize) -> Result<DavTokenAccess, StoreError> {
-    let raw = row.text(index)?;
-    raw.parse().map_err(|_| StoreError::Corrupt {
-        column: "access",
-        reason: format!("unknown dav token access {raw:?}"),
+/// Verifies under `LockRank::Provider` (`RowLock::Share`) that `provider_id` is still
+/// enabled at `revision`, opening the wall only for that read in the caller's transaction.
+pub(super) async fn provider_matches_revision(
+    scope: &mut Scope<'_>,
+    provider_id: &str,
+    revision: i64,
+) -> Result<bool, StoreError> {
+    with_open_wall(scope, async |scope| {
+        let mut check = scope.sql("SELECT 1 FROM oidc_providers WHERE id = ");
+        check
+            .bind(Id(provider_id))
+            .push_bind(" AND enabled = ", true)
+            .push_bind(" AND revision = ", revision)
+            .push_lock(scope.row_lock(LockRank::Provider, provider_id, RowLock::Share));
+        scope.exists(check).await
     })
-}
-
-pub(crate) fn decode_dav_token_row(row: &Row) -> Result<DavToken, StoreError> {
-    let scopes = decode_scopes(row, 8)?;
-    let access = decode_access(row, 9)?;
-    Ok(DavToken {
-        id: row.id(0)?,
-        org_id: row.id(1)?,
-        org_name: row.text(2)?,
-        user_id: row.id(3)?,
-        workspace_id: row.opt_id(4)?,
-        workspace_name: row.opt_text(5)?,
-        name: row.text(6)?,
-        token_prefix: row.text(7)?,
-        scopes: scopes.to_vec(),
-        access,
-        created_at: row.time(10)?,
-        last_used_at: row.opt_time(11)?,
-        expires_at: row.opt_time(12)?,
-    })
+    .await
 }
 
 /// Revokes every live WebDAV device token owned by `user_id` across all organizations,
 /// inside the caller's transaction.
-///
-/// Opens `fvoci.system` only for this `UPDATE` and restores the previous wall state
-/// immediately afterward, matching [`Store::revoke_user_dav_token`] without widening
-/// `org_wall`.
 pub(crate) async fn revoke_of_user(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
-    let wall = crate::directory::open_wall(scope).await?;
-    let mut sql = scope.sql("UPDATE dav_tokens SET revoked_at = ");
-    sql.bind(Time(scope.now_millis()))
-        .push_bind(" WHERE user_id = ", Id(user_id))
-        .push(" AND revoked_at IS NULL");
-    let result = scope.execute(sql).await;
-    let closed = crate::directory::close_wall(scope, wall).await;
-    match (result, closed) {
-        (Ok(_), Ok(())) => Ok(()),
-        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+    with_open_wall(scope, async |scope| {
+        let mut sql = scope.sql("UPDATE dav_tokens SET revoked_at = ");
+        sql.bind(Time(scope.now_millis()))
+            .push_bind(" WHERE user_id = ", Id(user_id))
+            .push(" AND revoked_at IS NULL");
+        scope.execute(sql).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Revokes `dav_tokens` whose issuing session came through `before` when `before` is
+/// removed or changes signing revision, matching [`crate::api_tokens::follow_provider`].
+pub(crate) async fn follow_provider(
+    scope: &mut Scope<'_>,
+    before: Option<&StoredProvider>,
+    after: Option<&StoredProvider>,
+) -> Result<(), StoreError> {
+    let Some(before) = before else {
+        return Ok(());
+    };
+    match after {
+        None => revoke_of_provider(scope, &before.id, None).await,
+        Some(after) if after.revision != before.revision => {
+            revoke_of_provider(scope, &before.id, Some(after.revision)).await
+        }
+        Some(_) => Ok(()),
     }
+}
+
+async fn revoke_of_provider(
+    scope: &mut Scope<'_>,
+    provider_id: &str,
+    keeping_revision: Option<i64>,
+) -> Result<(), StoreError> {
+    with_open_wall(scope, async |scope| {
+        let mut sql = scope.sql("UPDATE dav_tokens SET revoked_at = ");
+        sql.bind(Time(scope.now_millis()))
+            .push_bind(" WHERE origin_provider_id = ", Id(provider_id))
+            .push(" AND revoked_at IS NULL");
+        if let Some(revision) = keeping_revision {
+            sql.push_bind(" AND origin_provider_revision <> ", revision);
+        }
+        scope.execute(sql).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Revokes `dav_tokens` across all organizations that were issued from sessions of any
+/// OIDC provider owned by the scope's organization (when that organization is erased).
+pub(crate) async fn revoke_of_organization_providers(
+    scope: &mut Scope<'_>,
+) -> Result<(), StoreError> {
+    let org = scope.org()?;
+    with_open_wall(scope, async |scope| {
+        let mut sql = scope.sql("UPDATE dav_tokens SET revoked_at = ");
+        sql.bind(Time(scope.now_millis()))
+            .push(
+                " WHERE revoked_at IS NULL AND origin_provider_id IN \
+                 (SELECT id FROM oidc_providers WHERE org_id = ",
+            )
+            .bind(org)
+            .push(")");
+        scope.execute(sql).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Revokes `dav_tokens` of `user_id` across all organizations that were issued from
+/// sessions authenticated by `identity` (when that OIDC identity is unlinked).
+pub(crate) async fn revoke_of_identity(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    identity: Identity<'_>,
+) -> Result<(), StoreError> {
+    with_open_wall(scope, async |scope| {
+        let mut sql = scope.sql("UPDATE dav_tokens SET revoked_at = ");
+        sql.bind(Time(scope.now_millis()))
+            .push_bind(" WHERE user_id = ", Id(user_id))
+            .push_bind(" AND origin_issuer = ", identity.issuer)
+            .push_bind(" AND origin_subject = ", identity.subject)
+            .push(" AND revoked_at IS NULL");
+        scope.execute(sql).await?;
+        Ok(())
+    })
+    .await
 }
 
 impl Store {
@@ -228,8 +288,9 @@ impl Store {
             .with_conn(async |scope| {
                 let mut sql = scope.sql(
                     "SELECT t.id, t.org_id, o.kind, o.deleted_at IS NOT NULL, t.user_id, \
-                     t.workspace_id, t.token_hash, t.scopes, t.access, t.expires_at, t.revoked_at, \
-                     t.last_used_at, u.processing_suspended_at IS NOT NULL \
+                     t.workspace_id, t.token_hash, t.scopes, t.access, t.created_at, \
+                     t.expires_at, t.revoked_at, t.last_used_at, \
+                     u.processing_suspended_at IS NOT NULL, t.origin_provider_id \
                      FROM dav_tokens AS t \
                      JOIN organizations AS o ON o.id = t.org_id \
                      JOIN users AS u ON u.id = t.user_id \
@@ -259,12 +320,14 @@ impl Store {
                     user_id: row.id(4)?,
                     workspace_id: row.opt_id(5)?,
                     token_hash,
-                    scopes: decode_scopes(&row, 7)?,
-                    access: decode_access(&row, 8)?,
-                    expires_at: row.opt_time(9)?,
-                    revoked_at: row.opt_time(10)?,
-                    last_used_at: row.opt_time(11)?,
-                    processing_suspended: row.bool(12)?,
+                    scopes: tokens::decode_scopes(&row, 7)?,
+                    access: tokens::decode_access(&row, 8)?,
+                    created_at: row.time(9)?,
+                    expires_at: row.opt_time(10)?,
+                    revoked_at: row.opt_time(11)?,
+                    last_used_at: row.opt_time(12)?,
+                    processing_suspended: row.bool(13)?,
+                    origin_provider_id: row.opt_id(14)?,
                 }))
             })
             .await
@@ -304,7 +367,7 @@ impl Store {
                     .fetch_all(sql)
                     .await?
                     .iter()
-                    .map(decode_dav_token_row)
+                    .map(tokens::decode_dav_token_row)
                     .collect()
             })
             .await
@@ -335,33 +398,6 @@ impl Store {
                 Ok(scope.execute(sql).await? > 0)
             })
             .await
-    }
-
-    /// Records `last_used_at` for `token_id` (throttled to at most once per minute).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] on failure.
-    pub async fn touch_dav_token_last_used(
-        &self,
-        token_id: &str,
-        now: i64,
-    ) -> Result<(), StoreError> {
-        let cutoff = now.saturating_sub(TOUCH_THROTTLE_MILLIS);
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE dav_tokens SET last_used_at = ");
-            sql.changing_no_access()
-                .bind(Time(now))
-                .push_bind(" WHERE id = ", Id(token_id))
-                .push_bind(
-                    " AND (last_used_at IS NULL OR last_used_at < ",
-                    Time(cutoff),
-                )
-                .push(")");
-            scope.execute(sql).await?;
-            Ok(())
-        })
-        .await
     }
 
     /// Prunes expired `dav_locks` rows across all organizations (housekeeping sweep).

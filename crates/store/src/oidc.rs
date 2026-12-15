@@ -202,12 +202,9 @@ impl Store {
         .await
     }
 
-    /// Removes the provider of the handle's organization, the sign-ins under way
-    /// through it, the former provider kept beside it, and the sessions (and tokens)
-    /// made through a provider of the organization under its issuer, unless it is the
-    /// one the organization takes nothing else than (`sso_required`): that one stays,
-    /// and is released first. Asked and removed in one transaction that holds the
-    /// provider, so that no removal passes an enforcement that is switched on beside it.
+    /// Removes the provider, in-flight sign-ins, former provider, and matching sessions/tokens
+    /// unless `sso_required` is set (which stays until released). Runs in one transaction
+    /// holding the provider so removal serializes with enforcement switches.
     ///
     /// # Errors
     ///
@@ -227,6 +224,7 @@ impl Store {
             let ended =
                 sessions::end_sessions_of_origin(scope, &provider.org_id, &provider.issuer).await?;
             crate::api_tokens::follow_provider(scope, Some(&provider), None).await?;
+            crate::dav::follow_provider(scope, Some(&provider), None).await?;
             oidc_former::give_way(scope, Some(actor_id)).await?;
             let entry = AuditEntry::new(
                 "",
@@ -553,9 +551,9 @@ pub(crate) async fn write_provider<'c>(
     } else {
         SessionsEnded::none()
     };
-    // After the sessions, as where the provider is removed: a token that one of them
-    // was making is stored by now (ending them waited for it), and goes with the rest.
+    // After the sessions: any in-flight token commits first, then goes with the rest.
     crate::api_tokens::follow_provider(scope, before, Some(&stored)).await?;
+    crate::dav::follow_provider(scope, before, Some(&stored)).await?;
     Ok(Written {
         provider: stored,
         dropped_pending,

@@ -125,6 +125,7 @@ pub(crate) async fn remove_organization<'c>(
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
     crate::api_tokens::revoke_of_organization_providers(scope).await?;
+    crate::dav::revoke_of_organization_providers(scope).await?;
     let mut sql = scope.sql("SELECT id FROM sessions WHERE login_org_id = ");
     sql.bind(scope.org()?);
     let sessions: Vec<String> = scope.all(sql).await?;
@@ -135,6 +136,11 @@ pub(crate) async fn remove_organization<'c>(
     removed.zeroed_blob_paths.extend(org_blobs);
     removed.zeroed_blob_paths.sort_unstable();
     removed.zeroed_blob_paths.dedup();
+    for table in ["notification_outbox", "notifications"] {
+        let mut del = scope.sql(["DELETE FROM ", table, " WHERE org_id = "]);
+        del.bind(scope.org()?);
+        scope.execute(del).await?;
+    }
     let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;

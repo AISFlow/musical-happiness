@@ -78,6 +78,7 @@ impl App {
             kind: audit.kind,
             actor_channel: audit.actor_channel,
             actor_user_id: audit.actor_user_id.map(str::to_owned),
+            personal_space_destroyed: false,
         };
         let begun = app
             .store()

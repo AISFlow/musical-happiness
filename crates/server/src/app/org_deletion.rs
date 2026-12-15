@@ -429,13 +429,17 @@ impl App {
             client_ip: ctx.client_ip,
             user_agent: ctx.user_agent,
         };
-        let removed = self
-            .scoped(tenant)
+        let org_app = self.scoped(tenant);
+        let removed = org_app
             .store()
             .purge_organization(purger, now_millis())
             .await?
             .ok_or_else(|| AppError::not_found("organization"))?;
         self.ws().close(removed.ended.into_scope());
+        org_app.remove_files(&removed.purged.files).await;
+        org_app
+            .remove_zeroed_blobs(&removed.purged.zeroed_blob_paths)
+            .await;
         tracing::info!(operator = %ctx.actor_user_id, %org_id, "an operator removed an organization asked to be deleted");
         Ok(())
     }
@@ -460,14 +464,18 @@ impl App {
             let Ok(tenant) = Tenant::org(&org_id) else {
                 continue;
             };
-            match app
-                .scoped(tenant)
+            let org_app = app.scoped(tenant);
+            match org_app
                 .store()
                 .purge_organization(OrgPurger::Housekeeping, now)
                 .await
             {
                 Ok(Some(removed)) => {
                     self.ws().close(removed.ended.into_scope());
+                    org_app.remove_files(&removed.purged.files).await;
+                    org_app
+                        .remove_zeroed_blobs(&removed.purged.zeroed_blob_paths)
+                        .await;
                     tracing::info!(%org_id, records = removed.purged.records, "an organization whose deletion was asked 30 days ago was removed");
                 }
                 Ok(None) => {}

@@ -63,6 +63,7 @@ async fn handle_list_webhooks(org: OrgAdmin) -> ApiResult {
     responses((status = 201, description = "The endpoint, and its secret told this once.", body = IssuedWebhookEndpoint)),
 )]
 async fn handle_create_webhook(org: OrgAdmin, body: Bytes) -> ApiResult {
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let new: NewWebhookEndpoint = decode_object(&body)?;
     let issued = org
         .app
@@ -93,6 +94,7 @@ async fn handle_patch_webhook(
     Path((_, webhook_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let patch: WebhookEndpointPatch = decode_object(&body)?;
     let endpoint = org
         .app
@@ -116,6 +118,7 @@ async fn handle_delete_webhook(
     org: OrgAdmin,
     Path((_, webhook_id)): Path<(String, String)>,
 ) -> ApiResult {
+    org.app.require_org_passkey_step_up(&org.session).await?;
     org.app
         .delete_webhook_endpoint(&webhook_id, &org.session.user_id)
         .await?;
@@ -142,6 +145,7 @@ async fn handle_rotate_webhook_secret(
     org: OrgAdmin,
     Path((_, webhook_id)): Path<(String, String)>,
 ) -> ApiResult {
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let issued = org
         .app
         .rotate_webhook_secret(&org.org_id, &webhook_id, &org.session.user_id)

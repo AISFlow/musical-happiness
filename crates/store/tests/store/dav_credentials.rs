@@ -33,23 +33,20 @@ pub(crate) async fn seed_dav_token_for_tenancy(
     let scopes =
         DavTokenScopes::try_new([DavTokenScope::Dav, DavTokenScope::LibrarySync]).expect("scopes");
     let issued = store
-        .create_dav_token(
-            NewDavTokenRow {
-                id: &token_id,
-                user_id,
-                session_id: &session_id,
-                session_token_digest: &session_digest,
-                workspace_id: Some(workspace_id),
-                name: &format!("dav-{username}"),
-                token_prefix: "fvoci_dav_abcdef",
-                token_hash: &hash,
-                scopes: &scopes,
-                access: DavTokenAccess::ReadWrite,
-                created_at: 10,
-                expires_at: None,
-            },
-            None,
-        )
+        .create_dav_token(NewDavTokenRow {
+            id: &token_id,
+            user_id,
+            session_id: &session_id,
+            session_token_digest: &session_digest,
+            workspace_id: Some(workspace_id),
+            name: &format!("dav-{username}"),
+            token_prefix: "fvoci_dav_abcdef",
+            token_hash: &hash,
+            scopes: &scopes,
+            access: DavTokenAccess::ReadWrite,
+            created_at: 10,
+            expires_at: None,
+        })
         .await
         .expect("dav token stored");
     assert!(
@@ -208,23 +205,20 @@ async fn dav_tokens_access_constraint_refuses_unknown_value() {
     let scopes = DavTokenScopes::try_new([DavTokenScope::Dav]).expect("scopes");
     let hash = [0xAB_u8; 32];
     let issued = test
-        .create_dav_token(
-            NewDavTokenRow {
-                id: &token_id,
-                user_id: &alice,
-                session_id: &session_id,
-                session_token_digest: "digest-access-check",
-                workspace_id: None,
-                name: "Backup",
-                token_prefix: "fvoci_dav_abcdef",
-                token_hash: &hash,
-                scopes: &scopes,
-                access: DavTokenAccess::ReadWrite,
-                created_at: 100,
-                expires_at: None,
-            },
-            None,
-        )
+        .create_dav_token(NewDavTokenRow {
+            id: &token_id,
+            user_id: &alice,
+            session_id: &session_id,
+            session_token_digest: "digest-access-check",
+            workspace_id: None,
+            name: "Backup",
+            token_prefix: "fvoci_dav_abcdef",
+            token_hash: &hash,
+            scopes: &scopes,
+            access: DavTokenAccess::ReadWrite,
+            created_at: 100,
+            expires_at: None,
+        })
         .await
         .expect("token created");
     assert!(matches!(issued, DavTokenIssuance::Issued(_)));
@@ -309,23 +303,20 @@ async fn assert_deleted_user_refused(test: &common::TestStore, user_id: &str, se
     let token_id = new_id();
     let hash = [0x44_u8; 32];
     let after_delete = test
-        .create_dav_token(
-            NewDavTokenRow {
-                id: &token_id,
-                user_id,
-                session_id,
-                session_token_digest: "digest-kept-new-2",
-                workspace_id: None,
-                name: "Deleted User Token",
-                token_prefix: "fvoci_dav_delet1",
-                token_hash: &hash,
-                scopes: &scopes,
-                access: DavTokenAccess::ReadWrite,
-                created_at: 130,
-                expires_at: None,
-            },
-            None,
-        )
+        .create_dav_token(NewDavTokenRow {
+            id: &token_id,
+            user_id,
+            session_id,
+            session_token_digest: "digest-kept-new-2",
+            workspace_id: None,
+            name: "Deleted User Token",
+            token_prefix: "fvoci_dav_delet1",
+            token_hash: &hash,
+            scopes: &scopes,
+            access: DavTokenAccess::ReadWrite,
+            created_at: 130,
+            expires_at: None,
+        })
         .await
         .expect("refused cleanly");
     assert_eq!(
@@ -378,23 +369,20 @@ async fn interleaving_password_change_first_deletes_other_session() {
         let token_id = new_id();
         let hash = [0x11_u8; 32];
         issuer_store
-            .create_dav_token(
-                NewDavTokenRow {
-                    id: &token_id,
-                    user_id: &issuer_user,
-                    session_id: &issuer_session,
-                    session_token_digest: "digest-other",
-                    workspace_id: None,
-                    name: "Raced Token",
-                    token_prefix: "fvoci_dav_raced1",
-                    token_hash: &hash,
-                    scopes: &scopes,
-                    access: DavTokenAccess::ReadWrite,
-                    created_at: 110,
-                    expires_at: None,
-                },
-                None,
-            )
+            .create_dav_token(NewDavTokenRow {
+                id: &token_id,
+                user_id: &issuer_user,
+                session_id: &issuer_session,
+                session_token_digest: "digest-other",
+                workspace_id: None,
+                name: "Raced Token",
+                token_prefix: "fvoci_dav_raced1",
+                token_hash: &hash,
+                scopes: &scopes,
+                access: DavTokenAccess::ReadWrite,
+                created_at: 110,
+                expires_at: None,
+            })
             .await
     });
     gate.waits_for(changer_pid, &issuing).await;
@@ -462,23 +450,20 @@ async fn interleaving_password_change_first_rotates_kept_session() {
         let token_id = new_id();
         let hash = [0x33_u8; 32];
         issuer_store
-            .create_dav_token(
-                NewDavTokenRow {
-                    id: &token_id,
-                    user_id: &issuer_user,
-                    session_id: &issuer_session,
-                    session_token_digest: "digest-kept-old-b",
-                    workspace_id: None,
-                    name: "Rotated Credential Token",
-                    token_prefix: "fvoci_dav_rotat1",
-                    token_hash: &hash,
-                    scopes: &scopes,
-                    access: DavTokenAccess::ReadWrite,
-                    created_at: 110,
-                    expires_at: None,
-                },
-                None,
-            )
+            .create_dav_token(NewDavTokenRow {
+                id: &token_id,
+                user_id: &issuer_user,
+                session_id: &issuer_session,
+                session_token_digest: "digest-kept-old-b",
+                workspace_id: None,
+                name: "Rotated Credential Token",
+                token_prefix: "fvoci_dav_rotat1",
+                token_hash: &hash,
+                scopes: &scopes,
+                access: DavTokenAccess::ReadWrite,
+                created_at: 110,
+                expires_at: None,
+            })
             .await
     });
     gate.waits_for(changer_pid, &issuing).await;
@@ -529,23 +514,20 @@ async fn interleaving_issuance_first_then_password_change() {
         let token_id = new_id();
         let hash = [0x22_u8; 32];
         issuer_store
-            .create_dav_token(
-                NewDavTokenRow {
-                    id: &token_id,
-                    user_id: &issuer_user,
-                    session_id: &issuer_session,
-                    session_token_digest: "digest-other-2",
-                    workspace_id: None,
-                    name: "Committed First",
-                    token_prefix: "fvoci_dav_first1",
-                    token_hash: &hash,
-                    scopes: &scopes,
-                    access: DavTokenAccess::ReadWrite,
-                    created_at: 110,
-                    expires_at: None,
-                },
-                None,
-            )
+            .create_dav_token(NewDavTokenRow {
+                id: &token_id,
+                user_id: &issuer_user,
+                session_id: &issuer_session,
+                session_token_digest: "digest-other-2",
+                workspace_id: None,
+                name: "Committed First",
+                token_prefix: "fvoci_dav_first1",
+                token_hash: &hash,
+                scopes: &scopes,
+                access: DavTokenAccess::ReadWrite,
+                created_at: 110,
+                expires_at: None,
+            })
             .await
     });
     let issuer_pid = gate.stopped(&issuing).await;

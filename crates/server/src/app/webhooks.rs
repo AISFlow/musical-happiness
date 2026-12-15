@@ -128,6 +128,22 @@ impl App {
             }
             .validate()?;
         }
+        let resulting_enabled = patch.enabled.unwrap_or(endpoint.enabled);
+        let mutates_delivery =
+            patch.url.is_some() || patch.events.is_some() || patch.payload_format.is_some();
+        if patch.enabled == Some(true) || (resulting_enabled && mutates_delivery) {
+            let entitlements = self.entitlements().await?;
+            if !entitlements.can_use_org_webhooks {
+                return Err(AppError::plan_limit(
+                    fvoci_model::Capability::CanUseOrgWebhooks,
+                ));
+            }
+            if entitlements.max_org_webhooks == fvoci_model::Limit::AtMost(0) {
+                return Err(AppError::plan_limit(
+                    fvoci_model::Capability::MaxOrgWebhooks,
+                ));
+            }
+        }
         if let Some(url) = &patch.url {
             self.check_webhook_url(url).await?;
         }

@@ -723,11 +723,11 @@ pub(crate) async fn is_last_org_admin(
 }
 
 /// Whether the handle's organization has an administrator besides the user whose
-/// account is in use.
+/// account is in use and not processing-suspended.
 async fn another_admin(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, StoreError> {
     let mut sql = scope.sql(
         "SELECT 1 FROM organization_members AS om JOIN users AS u ON u.id = om.user_id \
-         WHERE u.deleted_at IS NULL AND om.org_id = ",
+         WHERE u.deleted_at IS NULL AND u.processing_suspended_at IS NULL AND om.org_id = ",
     );
     sql.bind(scope.org()?)
         .push_bind(" AND om.role = ", OrgRole::Admin.as_str())

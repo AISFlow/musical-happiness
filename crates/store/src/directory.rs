@@ -58,9 +58,9 @@ pub(crate) const IN_USE: &str = " AND t.deleted_at IS NULL AND o.deleted_at IS N
                       AND o.is_system = false AND t.is_system = false";
 
 /// The condition that the organization `o`, if it is the space of an account, is of
-/// one in use: not of one that waits to be deleted or is being erased.
+/// one in use and not processing-suspended (PIPA Article 37).
 const OWNER_IN_USE: &str = " AND NOT EXISTS (SELECT 1 FROM users AS owner \
-                            WHERE owner.id = o.owner_id AND owner.deleted_at IS NOT NULL)";
+                            WHERE owner.id = o.owner_id AND (owner.deleted_at IS NOT NULL OR owner.processing_suspended_at IS NOT NULL))";
 
 /// What a user is in a workspace, and whose the workspace is.
 #[derive(Debug, Clone, PartialEq, Eq)]

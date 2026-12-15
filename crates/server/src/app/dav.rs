@@ -420,6 +420,18 @@ impl App {
         Ok(self.files().open(&path, range).await?)
     }
 
+    /// Best-effort deletion of doomed non-blob file objects after commit.
+    pub(crate) async fn remove_files(&self, files: &[fvoci_model::FileRecord]) {
+        for file in files {
+            if file.blob_id.is_none() && !self.remove_doomed_now(&file.path).await {
+                tracing::warn!(
+                    path = %file.path,
+                    "post-commit delete of purged file deferred to sweep"
+                );
+            }
+        }
+    }
+
     /// Best-effort deletion of unreferenced blobs after commit.
     pub(crate) async fn remove_zeroed_blobs(&self, paths: &[String]) {
         for path in paths {

@@ -32,8 +32,8 @@ pub use ledger::CountedUsage;
 pub(crate) use ledger::{FormCount, count_form, over_mail_quota};
 pub use plans::{OrgPlan, OrgPlanEduSnapshot, PlanGrant, PlanGrantOutcome};
 pub(crate) use plans::{
-    can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
-    start_plan, upgrade_free_to_edu,
+    PlanRead, can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
+    read_plan, start_plan, upgrade_free_to_edu,
 };
 pub(crate) use retention::{TrashCutoff, push_org_retention_days, push_org_retention_joins};
 pub use rows::TierRow;

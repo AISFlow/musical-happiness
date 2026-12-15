@@ -303,20 +303,29 @@ async fn queue_after(
              FROM search_blocks AS s \
              JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id \
              JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id \
+             JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
              JOIN organizations AS o ON o.id = s.org_id \
-             WHERE o.kind = 'shared' AND c.kind <> 'diary' AND s.org_id = ",
+             WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
+             AND NOT c.is_template AND NOT c.is_builtin \
+             AND c.kind <> 'diary' AND c.kind <> 'trip' AND s.org_id = ",
         ),
         Stage::Files => scope.sql(
             "INSERT INTO embedding_jobs (org_id, file_id) SELECT f.org_id, f.id FROM files AS f \
              JOIN containers AS c ON c.org_id = f.org_id AND c.id = f.container_id \
+             JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
              JOIN organizations AS o ON o.id = f.org_id \
-             WHERE o.kind = 'shared' AND c.kind <> 'diary' AND f.org_id = ",
+             WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
+             AND NOT c.is_template AND NOT c.is_builtin \
+             AND c.kind <> 'diary' AND c.kind <> 'trip' AND f.org_id = ",
         ),
         Stage::Pages => scope.sql(
             "INSERT INTO embedding_jobs (org_id, dav_node_id, page_number) \
              SELECT p.org_id, p.dav_node_id, p.page_number FROM library_pages AS p \
+             JOIN dav_nodes AS dn ON dn.org_id = p.org_id AND dn.id = p.dav_node_id \
+             LEFT JOIN workspaces AS w ON w.org_id = dn.org_id AND w.id = dn.workspace_id \
              JOIN organizations AS o ON o.id = p.org_id \
-             WHERE o.kind = 'shared' AND p.org_id = ",
+             WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND dn.deleted_at IS NULL \
+             AND (dn.root_kind <> 'workspace' OR w.deleted_at IS NULL) AND p.org_id = ",
         ),
     };
     sql.changing_no_access().bind(Id(org_id));

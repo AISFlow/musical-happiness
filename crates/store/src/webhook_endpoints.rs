@@ -221,7 +221,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the actor administers the organization no
-    /// more, and [`StoreError::Database`] if a statement fails.
+    /// more, [`StoreError::OverPlan`] if the plan disallows enabling or updating an
+    /// active endpoint, and [`StoreError::Database`] if a statement fails.
     pub async fn change_webhook_endpoint(
         &self,
         endpoint_id: &str,
@@ -230,6 +231,20 @@ impl Store {
     ) -> Result<Option<WebhookEndpoint>, StoreError> {
         self.transaction(async |scope| {
             org_admin::held_by_admin(scope, actor_id).await?;
+            let mut current_sql =
+                scope.sql("SELECT enabled FROM webhook_endpoints WHERE org_id = ");
+            current_sql
+                .bind(scope.org()?)
+                .push_bind(" AND id = ", Id(endpoint_id));
+            let Some(current_enabled): Option<bool> = scope.first(current_sql).await? else {
+                return Ok(None);
+            };
+            let resulting_enabled = change.enabled.unwrap_or(current_enabled);
+            let mutates_delivery =
+                change.url.is_some() || change.events.is_some() || change.payload_format.is_some();
+            if change.enabled == Some(true) || (resulting_enabled && mutates_delivery) {
+                crate::entitlements::require_org_webhooks(scope).await?;
+            }
             let now = scope.now_millis();
             let mut sql = scope.sql("UPDATE webhook_endpoints SET updated_at = ");
             sql.bind(Time(now));

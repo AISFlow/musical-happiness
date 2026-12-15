@@ -73,15 +73,6 @@ async fn workspaces_of(client: &Client) -> Vec<String> {
     listed.into_iter().map(|workspace| workspace.id).collect()
 }
 
-/// A day from now, in milliseconds since the Unix epoch: past any wait of a doomed
-/// object.
-fn a_day_from_now() -> i64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after the epoch");
-    i64::try_from(now.as_millis()).expect("a time") + 24 * 60 * 60 * 1000
-}
-
 /// How many rows the statement counts, read past the wall.
 async fn count(ts: &TestServer, query: &str) -> i64 {
     let texts = ts
@@ -429,16 +420,9 @@ async fn an_organization_goes_for_good_after_its_wait() {
     let doomed = format!("SELECT count(*) FROM loose_objects WHERE org_id = '{org_id}'");
     assert_eq!(
         count(&ts, &doomed).await,
-        2,
-        "the objects of its files are doomed"
+        0,
+        "purging immediately removes doomed blob objects and clears loose_objects"
     );
-    // What the server's housekeeping does, which reaches every organization's list.
-    ts.app
-        .housekeeping()
-        .remove_doomed_objects(a_day_from_now())
-        .await
-        .expect("the objects go");
-    assert_eq!(count(&ts, &doomed).await, 0, "and removed");
     let digest = format!(
         "SELECT count(*) FROM privacy_destruction_log WHERE kind = 'org_purged_grace' \
          AND actor_channel = 'housekeeping' AND subject_ref <> '{org_id}' \
@@ -814,6 +798,110 @@ async fn deleting_oidc_or_geo_settings_requires_passkey_step_up_when_org_require
 
     ts.teardown().await;
     fake.stop();
+}
+
+/// Regression for B1-2: org webhook mutations enforce `require_org_passkey_step_up` when
+/// the org requires passkeys, without locking out admins on orgs without `require_passkey`.
+#[tokio::test]
+async fn org_webhook_mutations_enforce_passkey_step_up_only_when_org_requires_passkeys() {
+    let sink = crate::webhook_sink::WebhookSink::start().await;
+    let ts = Setup::native()
+        .configure(|config| {
+            open_with_plans(config);
+            crate::webhook_sink::with_webhooks(config);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (org_id, admin1, _admin1_key) = setup_passkey_required_org(&ts).await;
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE org_entitlements SET can_use_org_webhooks = true, max_org_webhooks = 5 \
+             WHERE org_id = '{org_id}'"
+        ))
+        .await
+        .expect("enable org webhooks");
+
+    let base = format!("/org/{org_id}/webhooks");
+    let pw_only = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
+    let refused_create = pw_only
+        .post(&base, &json!({"url": sink.url, "events": ["card.created"]}))
+        .await;
+    refused_create.check_forbidden();
+    assert_eq!(refused_create.error_reason(), "passkey_step_up_required");
+
+    // Passkey-stepped admin can create, then password-only admin is refused on patch/rotate/delete.
+    let made: Value = admin1
+        .post(&base, &json!({"url": sink.url, "events": ["card.created"]}))
+        .await
+        .created_json();
+    let wid = made["endpoint"]["id"].as_str().expect("webhook id");
+    for refused in [
+        pw_only
+            .patch(&format!("{base}/{wid}"), &json!({"description": "nope"}))
+            .await,
+        pw_only
+            .post(&format!("{base}/{wid}/rotate-secret"), &json!({}))
+            .await,
+        pw_only.delete(&format!("{base}/{wid}")).await,
+    ] {
+        refused.check_forbidden();
+        assert_eq!(refused.error_reason(), "passkey_step_up_required");
+    }
+
+    // Passkey-stepped admin succeeds on patch, rotate-secret, and delete.
+    admin1
+        .patch(&format!("{base}/{wid}"), &json!({"description": "ok"}))
+        .await
+        .check_ok();
+    admin1
+        .post(&format!("{base}/{wid}/rotate-secret"), &json!({}))
+        .await
+        .check_ok();
+    admin1
+        .delete(&format!("{base}/{wid}"))
+        .await
+        .check_no_content();
+
+    // On an org WITHOUT `require_passkey`, an admin without passkey step-up is NOT locked out.
+    let (open_org, _) = start_org(&ts.client2).await;
+    grant(
+        &pw_only,
+        &open_org,
+        &json!({"tier": "enterprise", "reason": "open webhook test"}),
+    )
+    .await
+    .check_ok();
+    let open_base = format!("/org/{open_org}/webhooks");
+    let open_made: Value = ts
+        .client2
+        .post(
+            &open_base,
+            &json!({"url": sink.url, "events": ["card.created"]}),
+        )
+        .await
+        .created_json();
+    let open_wid = open_made["endpoint"]["id"].as_str().expect("open wid");
+    ts.client2
+        .patch(
+            &format!("{open_base}/{open_wid}"),
+            &json!({"description": "ok"}),
+        )
+        .await
+        .check_ok();
+    ts.client2
+        .post(&format!("{open_base}/{open_wid}/rotate-secret"), &json!({}))
+        .await
+        .check_ok();
+    ts.client2
+        .delete(&format!("{open_base}/{open_wid}"))
+        .await
+        .check_no_content();
+
+    ts.teardown().await;
 }
 
 /// Regression for R2 P2-5: scheduling an organization for deletion immediately evicts

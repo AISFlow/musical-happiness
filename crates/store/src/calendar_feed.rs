@@ -7,44 +7,22 @@
 //! module.
 
 use fvoci_model::{
-    BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole, is_id,
+    BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
 };
-use subtle::ConstantTimeEq as _;
 
 mod rows;
+mod tokens;
 
 use rows::{card_from_row, exam_from_row, meeting_from_row, review_from_row};
+pub(crate) use tokens::revoke_of_user;
+pub use tokens::{
+    CalendarFeedIssuance, CalendarFeedTokenRecord, LiveCalendarFeedToken, NewCalendarFeedToken,
+};
 
 use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Param, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
-
-/// Metadata of a user's stored calendar feed token (never holds the raw secret).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CalendarFeedTokenRecord {
-    /// Owner account identifier.
-    pub user_id: String,
-    /// Creation timestamp in milliseconds since the Unix epoch.
-    pub created_at: i64,
-    /// Timestamp when a calendar client last fetched the feed, if ever.
-    pub last_used_at: Option<i64>,
-}
-
-/// Active calendar feed token resolved by SHA-256 digest for an in-use account.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LiveCalendarFeedToken {
-    /// Owner account identifier.
-    pub user_id: String,
-    /// Owner's configured IANA time zone (`"auto"` or IANA zone name).
-    pub time_zone: String,
-    /// Owner's display name (falling back to username) for calendar metadata.
-    pub owner_name: String,
-    /// Creation timestamp in milliseconds since the Unix epoch.
-    pub created_at: i64,
-    /// Timestamp when the token was last used, if ever.
-    pub last_used_at: Option<i64>,
-}
 
 /// Date and timestamp bounds used when querying calendar feed items in one workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,165 +152,6 @@ pub struct WorkspaceCalendarFeedItems {
 }
 
 impl Store {
-    /// Returns the stored calendar feed token metadata for `user_id`, if active.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn calendar_feed_status(
-        &self,
-        user_id: &str,
-    ) -> Result<Option<CalendarFeedTokenRecord>, StoreError> {
-        if !is_id(user_id) {
-            return Ok(None);
-        }
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT user_id, created_at, last_used_at \
-                 FROM calendar_feed_tokens WHERE user_id = ",
-            );
-            sql.bind(Id(user_id));
-            let Some(row) = scope.fetch_optional(sql).await? else {
-                return Ok(None);
-            };
-            Ok(Some(CalendarFeedTokenRecord {
-                user_id: row.id(0)?,
-                created_at: row.time(1)?,
-                last_used_at: row.opt_time(2)?,
-            }))
-        })
-        .await
-    }
-
-    /// Creates or atomically rotates the calendar feed token for `user_id`, storing only
-    /// its SHA-256 hex digest `token_hash` and resetting `last_used_at` to `NULL`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidId`] if `user_id` is not an identifier, and
-    /// [`StoreError::Database`] if the write fails.
-    pub async fn upsert_calendar_feed_token(
-        &self,
-        user_id: &str,
-        token_hash: &str,
-        now: i64,
-    ) -> Result<CalendarFeedTokenRecord, StoreError> {
-        if !is_id(user_id) {
-            return Err(StoreError::InvalidId(user_id.to_owned()));
-        }
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql(
-                "INSERT INTO calendar_feed_tokens (user_id, token_hash, created_at, last_used_at) \
-                 VALUES (",
-            );
-            sql.bind(Id(user_id))
-                .push_bind(", ", token_hash)
-                .push_bind(", ", Time(now))
-                .push(
-                    ", NULL) ON CONFLICT (user_id) DO UPDATE \
-                     SET token_hash = EXCLUDED.token_hash, \
-                         created_at = EXCLUDED.created_at, \
-                         last_used_at = NULL",
-                );
-            scope.execute(sql).await?;
-            Ok(CalendarFeedTokenRecord {
-                user_id: user_id.to_owned(),
-                created_at: now,
-                last_used_at: None,
-            })
-        })
-        .await
-    }
-
-    /// Revokes the calendar feed token for `user_id`. Returns whether a token existed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn delete_calendar_feed_token(&self, user_id: &str) -> Result<bool, StoreError> {
-        if !is_id(user_id) {
-            return Ok(false);
-        }
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("DELETE FROM calendar_feed_tokens WHERE user_id = ");
-            sql.bind(Id(user_id));
-            Ok(scope.execute(sql).await? > 0)
-        })
-        .await
-    }
-
-    /// Looks up a live calendar feed token by its lowercase hex SHA-256 digest and
-    /// confirms the stored digest in constant time, returning `None` if no token matches
-    /// or if the owning account is deactivated, erased, or processing-suspended.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn live_calendar_feed_token(
-        &self,
-        token_hash: &str,
-    ) -> Result<Option<LiveCalendarFeedToken>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT cft.user_id, cft.token_hash, COALESCE(us.time_zone, 'auto'), \
-                 COALESCE(NULLIF(u.display_name, ''), u.username), \
-                 cft.created_at, cft.last_used_at \
-                 FROM calendar_feed_tokens AS cft \
-                 JOIN users AS u ON u.id = cft.user_id \
-                 LEFT JOIN user_settings AS us ON us.user_id = u.id \
-                 WHERE cft.token_hash = ",
-            );
-            sql.bind(token_hash)
-                .push(" AND u.deleted_at IS NULL")
-                .push(" AND u.erased_at IS NULL")
-                .push(" AND u.processing_suspended_at IS NULL");
-            let Some(row) = scope.fetch_optional(sql).await? else {
-                return Ok(None);
-            };
-            let stored_hash = row.text(1)?;
-            if !bool::from(stored_hash.as_bytes().ct_eq(token_hash.as_bytes())) {
-                return Ok(None);
-            }
-            Ok(Some(LiveCalendarFeedToken {
-                user_id: row.id(0)?,
-                time_zone: row.text(2)?,
-                owner_name: row.text(3)?,
-                created_at: row.time(4)?,
-                last_used_at: row.opt_time(5)?,
-            }))
-        })
-        .await
-    }
-
-    /// Records that the calendar feed token matching `(user_id, token_hash)` was fetched
-    /// at `now`. Matching `token_hash` ensures a concurrent rotation is never overwritten
-    /// by a stale fetch, and an older timestamp never moves `last_used_at` backwards.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn record_calendar_feed_use(
-        &self,
-        user_id: &str,
-        token_hash: &str,
-        now: i64,
-    ) -> Result<(), StoreError> {
-        if !is_id(user_id) {
-            return Ok(());
-        }
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE calendar_feed_tokens SET last_used_at = ");
-            sql.bind(Time(now))
-                .push_bind(" WHERE user_id = ", Id(user_id))
-                .push_bind(" AND token_hash = ", token_hash)
-                .push_bind(" AND (last_used_at IS NULL OR last_used_at < ", Time(now))
-                .push(")");
-            scope.execute(sql).await?;
-            Ok(())
-        })
-        .await
-    }
-
     /// Reads calendar feed items (`due_point` cards, course meetings, course exams, and
     /// personal `unit_reviews`) that `user_id` has read permission for inside
     /// `workspace_id`, evaluated on an organization-scoped handle.
