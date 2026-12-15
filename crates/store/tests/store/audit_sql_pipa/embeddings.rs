@@ -7,7 +7,7 @@ use fvoci_model::{
     note_field_map,
 };
 use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
-use fvoci_store::embeddings::EmbeddingSource;
+use fvoci_store::embeddings::{EmbeddingSource, Written};
 use fvoci_store::paper::prepare_pages_for_storage;
 use fvoci_store::testing::time_sql;
 use fvoci_store::{OrgDeletionAsked, WorkspaceTrashing};
@@ -15,7 +15,9 @@ use fvoci_store::{OrgDeletionAsked, WorkspaceTrashing};
 use super::{BoardFlavor, T0, seed_board_with_doc};
 use crate::attachment_search::plain_body;
 use crate::common::{self, TestStore};
-use crate::embeddings::{activate as activate_emb, model as emb_model, take_all};
+use crate::embeddings::{
+    activate as activate_emb, embed as embed_job, model as emb_model, take_all,
+};
 use crate::paper_rag::upload_dav_file;
 use crate::webhooks::admin;
 
@@ -429,5 +431,267 @@ async fn claim_time_source_text_excludes_and_deletes_ineligible_jobs() {
     let taken_org = take_all(&test, &test.org_id).await;
     assert!(taken_org.is_empty(), "soft-deleted org jobs must not claim");
     assert_eq!(job_count(&test, &test.org_id).await, 0);
+    test.teardown().await;
+}
+
+async fn assert_dav_restore_and_model_switch_requeue(
+    test: &TestStore,
+    ws: &str,
+    root_id: &str,
+    alice: &str,
+    done: (&str, &str, &str),
+) {
+    let (card_done, file_done, pdf_done) = done;
+    let pdf_dav_missing =
+        upload_indexed_pdf(test, root_id, "davmiss.pdf", alice, 63, "dav miss").await;
+    for id in [pdf_done, &pdf_dav_missing] {
+        test.delete_dav_node(id, alice, &DavWriteGuard::default())
+            .await
+            .expect("trash dav pdf");
+    }
+    assert!(
+        take_all(test, &test.org_id).await.is_empty(),
+        "trashed DAV nodes must not be claimed"
+    );
+    for id in [pdf_done, &pdf_dav_missing] {
+        let out = test
+            .restore_deleted_dav_node(
+                DavTrashTarget::Workspace {
+                    workspace_id: ws,
+                    also_personal_of: None,
+                },
+                id,
+            )
+            .await
+            .expect("restore dav pdf");
+        assert!(
+            matches!(out, DavRestoreOutcome::Restored(_)),
+            "DAV restore must succeed"
+        );
+    }
+    let after_dav: Vec<EmbeddingSource> = take_all(test, &test.org_id)
+        .await
+        .into_iter()
+        .map(|j| j.source)
+        .collect();
+    assert_eq!(
+        after_dav,
+        vec![EmbeddingSource::Page {
+            dav_node_id: pdf_dav_missing,
+            page_number: 1,
+        }],
+        "DAV restore must skip already-embedded pdf_done and queue pdf_dav_missing"
+    );
+
+    assert_eq!(
+        test.trash_workspace(ws, alice)
+            .await
+            .expect("trash ws before model switch"),
+        WorkspaceTrashing::Done,
+        "workspace must trash cleanly before model switch"
+    );
+    let rev = test.org_embeddings().await.expect("read rev").revision;
+    let v2 = emb_model("n2-v2");
+    assert!(
+        test.activate_embeddings(Some(&v2), rev)
+            .await
+            .expect("switch to v2"),
+        "switching active model to v2 must succeed"
+    );
+    test.restore_workspace(ws, alice)
+        .await
+        .expect("restore after model switch");
+    let after_switch: Vec<EmbeddingSource> = take_all(test, &test.org_id)
+        .await
+        .into_iter()
+        .map(|j| j.source)
+        .collect();
+    assert!(
+        after_switch.contains(&EmbeddingSource::Block(card_done.to_owned())),
+        "stale-model block must re-queue on restore"
+    );
+    assert!(
+        after_switch.contains(&EmbeddingSource::File(file_done.to_owned())),
+        "stale-model file must re-queue on restore"
+    );
+    assert!(
+        after_switch.contains(&EmbeddingSource::Page {
+            dav_node_id: pdf_done.to_owned(),
+            page_number: 1,
+        }),
+        "stale-model page must re-queue on restore"
+    );
+}
+
+/// N2: Restoring a workspace or DAV file skips sources that already have vectors for the
+/// active `(provider, model, dimensions)`, re-queues sources missing current-model vectors,
+/// and re-queues sources whose existing vectors belong to a different model.
+#[tokio::test]
+async fn restore_workspace_and_dav_skip_sources_with_current_vectors() {
+    let test = common::setup().await;
+    let alice = admin(&test, "emb_n2_ws").await;
+    let v1 = emb_model("n2-v1");
+    activate_emb(&test, &test.org_id, &v1).await;
+    let _ = take_all(&test, &test.org_id).await;
+
+    let ws = common::workspace_of(&test, &[&alice]).await;
+    let root = test
+        .ensure_workspace_root(&ws, &alice)
+        .await
+        .expect("dav root");
+    let (card_done, file_done) =
+        seed_board_with_doc(&test, &ws, &alice, BoardFlavor::Live, "done").await;
+    let pdf_done = upload_indexed_pdf(&test, &root.id, "done.pdf", &alice, 61, "done page").await;
+
+    let initial_jobs = take_all(&test, &test.org_id).await;
+    assert_eq!(initial_jobs.len(), 3);
+    for job in &initial_jobs {
+        assert_eq!(
+            embed_job(&test, &test.org_id, job, &v1, &[1]).await,
+            Written::Written
+        );
+    }
+    assert_eq!(job_count(&test, &test.org_id).await, 0);
+
+    let (card_missing, file_missing) =
+        seed_board_with_doc(&test, &ws, &alice, BoardFlavor::Live, "miss").await;
+    let pdf_missing =
+        upload_indexed_pdf(&test, &root.id, "miss.pdf", &alice, 62, "missing page").await;
+
+    assert_eq!(
+        test.trash_workspace(&ws, &alice).await.expect("trash ws"),
+        WorkspaceTrashing::Done
+    );
+    assert!(take_all(&test, &test.org_id).await.is_empty());
+    assert_eq!(job_count(&test, &test.org_id).await, 0);
+
+    test.restore_workspace(&ws, &alice)
+        .await
+        .expect("restore ws");
+    let restored: Vec<EmbeddingSource> = take_all(&test, &test.org_id)
+        .await
+        .into_iter()
+        .map(|j| j.source)
+        .collect();
+    assert!(restored.contains(&EmbeddingSource::Block(card_missing)));
+    assert!(restored.contains(&EmbeddingSource::File(file_missing)));
+    assert!(restored.contains(&EmbeddingSource::Page {
+        dav_node_id: pdf_missing,
+        page_number: 1,
+    }));
+    assert!(!restored.contains(&EmbeddingSource::Block(card_done.clone())));
+    assert!(!restored.contains(&EmbeddingSource::File(file_done.clone())));
+    assert!(!restored.contains(&EmbeddingSource::Page {
+        dav_node_id: pdf_done.clone(),
+        page_number: 1,
+    }));
+
+    assert_dav_restore_and_model_switch_requeue(
+        &test,
+        &ws,
+        &root.id,
+        &alice,
+        (&card_done, &file_done, &pdf_done),
+    )
+    .await;
+    test.teardown().await;
+}
+
+/// N2: Cancelling a scheduled organization deletion skips sources that already have
+/// current-model vectors while re-queueing sources missing them.
+#[tokio::test]
+async fn org_deletion_cancel_skips_sources_with_current_vectors() {
+    let test = common::setup().await;
+    let alice = admin(&test, "emb_n2_org").await;
+    let (org_b, ws_b) = common::organization(&test.store, "Skip Vec Org").await;
+    let store_b = test.for_org(&org_b).expect("org_b handle");
+    store_b
+        .execute_unchecked(&format!(
+            "INSERT INTO organization_members (org_id, user_id, role, created_at) \
+             VALUES ('{org_b}', '{alice}', 'admin', {})",
+            time_sql(T0)
+        ))
+        .await
+        .expect("alice admin of org_b");
+    common::works_in(&store_b, &ws_b, &alice).await;
+
+    let v1 = emb_model("n2-org-v1");
+    activate_emb(&store_b, &org_b, &v1).await;
+    let _ = take_all(&store_b, &org_b).await;
+
+    let mut board = Container {
+        id: new_id(),
+        workspace_id: ws_b.clone(),
+        visibility: ContainerVisibility::Open,
+        title: "SkipVec".to_owned(),
+        ..Container::default()
+    };
+    store_b
+        .insert_container(&mut board, &alice)
+        .await
+        .expect("board");
+    let card_done = crate::attachment_search::insert_card_with_files(
+        &store_b,
+        &board.id,
+        &alice,
+        "done",
+        "body",
+        &[],
+    )
+    .await
+    .id;
+    let file_done = crate::attachment_search::save_doc_file(
+        &store_b, &org_b, &board.id, "done.txt", "done.txt", ".txt", "done doc",
+    )
+    .await
+    .id;
+    let jobs = take_all(&store_b, &org_b).await;
+    assert_eq!(jobs.len(), 2);
+    for job in &jobs {
+        assert_eq!(
+            embed_job(&store_b, &org_b, job, &v1, &[1]).await,
+            Written::Written
+        );
+    }
+
+    let card_missing = crate::attachment_search::insert_card_with_files(
+        &store_b,
+        &board.id,
+        &alice,
+        "miss",
+        "body",
+        &[],
+    )
+    .await
+    .id;
+    let file_missing = crate::attachment_search::save_doc_file(
+        &store_b, &org_b, &board.id, "miss.txt", "miss.txt", ".txt", "miss doc",
+    )
+    .await
+    .id;
+
+    let asked = store_b
+        .ask_org_deletion(&alice, "Skip Vec Org", T0, T0 + 86_400_000)
+        .await
+        .expect("ask deletion");
+    assert!(matches!(asked, OrgDeletionAsked::Scheduled(_)));
+    assert!(take_all(&store_b, &org_b).await.is_empty());
+    assert_eq!(job_count(&test, &org_b).await, 0);
+
+    assert!(
+        store_b
+            .cancel_org_deletion(&alice, T0 + 1_000)
+            .await
+            .expect("cancel deletion")
+    );
+    let after_cancel: Vec<EmbeddingSource> = take_all(&store_b, &org_b)
+        .await
+        .into_iter()
+        .map(|j| j.source)
+        .collect();
+    assert!(after_cancel.contains(&EmbeddingSource::Block(card_missing)));
+    assert!(after_cancel.contains(&EmbeddingSource::File(file_missing)));
+    assert!(!after_cancel.contains(&EmbeddingSource::Block(card_done)));
+    assert!(!after_cancel.contains(&EmbeddingSource::File(file_done)));
     test.teardown().await;
 }

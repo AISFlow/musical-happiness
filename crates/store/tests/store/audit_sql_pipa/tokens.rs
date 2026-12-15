@@ -636,6 +636,58 @@ async fn org_purge_revokes_cross_org_sso_dav_tokens() {
     test.teardown().await;
 }
 
+async fn insert_late_cross_org_tokens(
+    holder: &mut sqlx::postgres::PgConnection,
+    org_id: &str,
+    alice: &str,
+    prov: &fvoci_store::StoredProvider,
+    late_dav_hash: &[u8; 32],
+    late_pat_digest: &str,
+) {
+    let late_dav_id = new_id();
+    sqlx::query(
+        "INSERT INTO dav_tokens \
+         (id, org_id, user_id, name, token_prefix, token_hash, scopes, access, \
+          origin_provider_id, origin_provider_revision, origin_issuer, origin_subject, created_at) \
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'Late Cross-Org DAV', 'fvoci_dav_late01', $4, \
+                 '[\"dav\"]'::jsonb, 'read_write', $5::uuid, $6, $7, 'sub-alice', \
+                 TIMESTAMPTZ 'epoch' + $8 * INTERVAL '1 millisecond')",
+    )
+    .bind(&late_dav_id)
+    .bind(org_id)
+    .bind(alice)
+    .bind(late_dav_hash.as_slice())
+    .bind(&prov.id)
+    .bind(prov.revision)
+    .bind(&prov.issuer)
+    .bind(T0 + 50)
+    .execute(&mut *holder)
+    .await
+    .expect("insert cross-org dav token under held provider share lock");
+    let late_pat_id = new_id();
+    sqlx::query(
+        "INSERT INTO api_tokens \
+         (id, user_id, name, token_prefix, token_hash, scope, allow_personal_space, notify_self, \
+          origin_provider_id, origin_provider_revision, origin_issuer, origin_subject, \
+          created_at, expires_at) \
+         VALUES ($1::uuid, $2::uuid, 'Late Cross-Org PAT', 'fvoci_pat_late01', $3, 'read', \
+                 false, false, $4::uuid, $5, $6, 'sub-alice', \
+                 TIMESTAMPTZ 'epoch' + $7 * INTERVAL '1 millisecond', \
+                 TIMESTAMPTZ 'epoch' + $8 * INTERVAL '1 millisecond')",
+    )
+    .bind(&late_pat_id)
+    .bind(alice)
+    .bind(late_pat_digest)
+    .bind(&prov.id)
+    .bind(prov.revision)
+    .bind(&prov.issuer)
+    .bind(T0 + 50)
+    .bind(T0 + 86_400_000)
+    .execute(&mut *holder)
+    .await
+    .expect("insert cross-org api token under held provider share lock");
+}
+
 async fn assert_purge_blocks_on_provider_share_lock(test: &crate::common::TestStore, alice: &str) {
     let (org_lock, prov_lock, _sess_lock) = setup_disposable_sso_org(
         test,
@@ -686,6 +738,22 @@ async fn assert_purge_blocks_on_provider_share_lock(test: &crate::common::TestSt
         blocked,
         "purge_organization must block on FOR SHARE held against oidc_providers"
     );
+    // Insert cross-org DAV and API tokens referencing `prov_lock.id` INSIDE the held
+    // `FOR SHARE` tx while `purge_organization` is already blocked. If purge only blocked
+    // on the cascade inside `DELETE FROM organizations` (after revocation already ran),
+    // these newly-committed tokens would survive unrevoked; blocking up front on
+    // `oidc_providers FOR UPDATE` guarantees READ COMMITTED revocation sees and revokes them.
+    let late_dav_hash = [0xEE_u8; 32];
+    let late_pat_digest = "r2-late-cross-org-pat-digest";
+    insert_late_cross_org_tokens(
+        &mut holder,
+        &test.org_id,
+        alice,
+        &prov_lock,
+        &late_dav_hash,
+        late_pat_digest,
+    )
+    .await;
     sqlx::raw_sql("COMMIT")
         .execute(&mut holder)
         .await
@@ -693,6 +761,22 @@ async fn assert_purge_blocks_on_provider_share_lock(test: &crate::common::TestSt
     assert!(
         purging.await.expect("join").expect("purge").is_some(),
         "org purge must complete once the provider FOR SHARE lock is released"
+    );
+    let late_dav = test
+        .lookup_dav_token_by_hash(&late_dav_hash)
+        .await
+        .expect("lookup late dav token")
+        .expect("late dav token row must exist");
+    assert!(
+        late_dav.revoked_at.is_some(),
+        "cross-org DAV token committed while provider FOR SHARE was held must be revoked"
+    );
+    assert!(
+        test.live_api_token(late_pat_digest, T0 + 100)
+            .await
+            .expect("lookup late api token")
+            .is_none(),
+        "cross-org API token committed while provider FOR SHARE was held must be revoked"
     );
 }
 

@@ -5,6 +5,7 @@ mod tokens;
 
 use std::num::NonZeroU32;
 
+use fvoci_model::paper::PageRange;
 use fvoci_model::{
     Block, BlockType, Capability, Container, ContainerKind, ContainerMember, ContainerRole,
     ContainerVisibility, EntitlementMode, LoginOrigin, OrgRole, Session, TripSectionKind,
@@ -16,7 +17,7 @@ use fvoci_store::testing::time_sql;
 use fvoci_store::{
     Attempt, ClaimLimits, DeliveryLimits, EndpointChange, Erasing, ErasureInitiator, Making,
     MemberChange, MembershipChange, NotificationReader, OrgDeletionAsked, OrgPurger, OrgRoleChange,
-    OverPlan, Paging, Settled, Store, StoreError,
+    OverPlan, Paging, Settled, Store, StoreError, WorkspaceTrashing,
 };
 
 use crate::attachment_search::{insert_card_with_files, plain_body, save_doc_file};
@@ -273,8 +274,7 @@ async fn last_admin_guards_exclude_suspended_and_pending_deletion_admins() {
         .expect("standing");
     assert!(
         standing.sole_admin_of.iter().any(|o| o.id == test.org_id),
-        "alice must be sole org admin when bob is suspended (sole_admin_of={})",
-        standing.sole_admin_of.len()
+        "alice must be sole org admin when bob is suspended"
     );
     assert!(
         !test
@@ -862,30 +862,78 @@ async fn private_board_handover_skips_suspended_and_pending_deletion_admins() {
     test.teardown().await;
 }
 
-/// B1-6 & Item 7: `Store::find_stale_analyzer_nodes` and `Store::replace_library_pages`
-/// exclude soft-deleted `dav_nodes`, soft-deleted workspaces, and soft-deleted organizations.
+async fn assert_in_flight_page_survives_ws_trash(
+    test: &TestStore,
+    alice: &str,
+    trashed_ws: &str,
+    in_flight: &fvoci_model::dav::DavNode,
+) {
+    let in_flight_pages = prepare_pages_for_storage(&[(1, "in-flight page text".to_owned())]);
+    assert!(
+        test.replace_library_pages(&in_flight.id, &in_flight.etag, &in_flight_pages)
+            .await
+            .expect("replace in trashed ws"),
+        "replace_library_pages must succeed for an in-flight file in a trashed workspace"
+    );
+    assert!(
+        take_all(test, &test.org_id).await.is_empty(),
+        "embeddings must exclude trashed workspace pages while trashed"
+    );
+    test.restore_workspace(trashed_ws, alice)
+        .await
+        .expect("restore trashed workspace");
+    let read = test
+        .read_library_pages(
+            alice,
+            trashed_ws,
+            &in_flight.id,
+            PageRange::new(1, 5).expect("range"),
+        )
+        .await
+        .expect("read restored pages")
+        .expect("in-flight pages must be readable after restore");
+    assert_eq!(read.total_pages, 1, "restored file must have 1 page");
+    assert_eq!(
+        read.pages[0].text, "in-flight page text",
+        "restored page text must match in-flight ingest"
+    );
+    let emb_after: Vec<EmbeddingSource> = take_all(test, &test.org_id)
+        .await
+        .into_iter()
+        .map(|j| j.source)
+        .collect();
+    assert!(
+        emb_after.contains(&EmbeddingSource::Page {
+            dav_node_id: in_flight.id.clone(),
+            page_number: 1,
+        }),
+        "restored in-flight page must be eligible for embedding"
+    );
+}
+
+/// B1-6, Item 7 & N1: `Store::find_stale_analyzer_nodes` excludes soft-deleted `dav_nodes`,
+/// soft-deleted workspaces, and soft-deleted organizations; `Store::replace_library_pages`
+/// rejects soft-deleted `dav_nodes` while allowing in-flight extracts for a trashed workspace
+/// so restoring that workspace preserves readable pages and re-queues them for embedding.
 #[tokio::test]
 async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
     let test = common::setup().await;
     let alice = admin(&test, "stale_alice").await;
     let ws = common::workspace_of(&test, &[&alice]).await;
     let trashed_ws = common::workspace_of(&test, &[&alice]).await;
-    let root = test
-        .ensure_workspace_root(&ws, &alice)
-        .await
-        .expect("dav root");
+    let root = test.ensure_workspace_root(&ws, &alice).await.expect("root");
     let trashed_root = test
         .ensure_workspace_root(&trashed_ws, &alice)
         .await
-        .expect("trashed dav root");
+        .expect("trashed root");
     let live = upload_dav_file(&test, &root.id, "live.pdf", &alice, 10).await;
     let deleted = upload_dav_file(&test, &root.id, "gone.pdf", &alice, 11).await;
     let in_trashed_ws = upload_dav_file(&test, &trashed_root.id, "tws.pdf", &alice, 12).await;
+    let in_flight = upload_dav_file(&test, &trashed_root.id, "inflight.pdf", &alice, 13).await;
 
-    let mut next_ver = 2;
     let pages = prepare_pages_for_storage(&[(1, "text".to_owned())]);
+    let next_ver = pages[0].analyzer_version + 1;
     for node in [&live, &deleted, &in_trashed_ws] {
-        next_ver = pages[0].analyzer_version + 1;
         assert!(
             test.replace_library_pages(&node.id, &node.etag, &pages)
                 .await
@@ -895,13 +943,16 @@ async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
     test.execute_unchecked("UPDATE library_ingest_jobs SET status = 'done'")
         .await
         .expect("mark initial ingest jobs done");
+    activate_emb(&test, &test.org_id, &emb_model("stale-inflight-v1")).await;
+    let _ = take_all(&test, &test.org_id).await;
+
     soft_delete_dav_node(&test, &deleted.id, &alice).await;
-    test.execute_unchecked(&format!(
-        "UPDATE workspaces SET deleted_at = {} WHERE id = '{trashed_ws}'",
-        time_sql(T0)
-    ))
-    .await
-    .expect("trash workspace");
+    assert_eq!(
+        test.trash_workspace(&trashed_ws, &alice)
+            .await
+            .expect("trash workspace"),
+        WorkspaceTrashing::Done
+    );
 
     let stale = test
         .system()
@@ -911,14 +962,6 @@ async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
     let ids: Vec<&str> = stale.iter().map(|n| n.dav_node_id.as_str()).collect();
     assert_eq!(ids, vec![live.id.as_str()]);
 
-    // Worker-side recheck (`replace_library_pages`) also refuses trashed node / trashed workspace.
-    assert!(
-        !test
-            .replace_library_pages(&in_trashed_ws.id, &in_trashed_ws.etag, &pages)
-            .await
-            .expect("replace in trashed ws"),
-        "replace_library_pages must refuse files in a trashed workspace"
-    );
     assert!(
         !test
             .replace_library_pages(&deleted.id, &deleted.etag, &pages)
@@ -926,6 +969,7 @@ async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
             .expect("replace deleted node"),
         "replace_library_pages must refuse soft-deleted DAV nodes"
     );
+    assert_in_flight_page_survives_ws_trash(&test, &alice, &trashed_ws, &in_flight).await;
 
     test.system()
         .execute_unchecked(&format!(

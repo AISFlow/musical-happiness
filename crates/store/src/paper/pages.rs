@@ -173,7 +173,6 @@ impl Store {
             let mut check = scope.sql(
                 "SELECT n.etag FROM dav_nodes AS n \
                  JOIN organizations AS o ON o.id = n.org_id \
-                 LEFT JOIN workspaces AS w ON w.org_id = n.org_id AND w.id = n.workspace_id \
                  WHERE n.org_id = ",
             );
             check
@@ -181,7 +180,6 @@ impl Store {
                 .push_bind(" AND n.id = ", Id(dav_node_id))
                 .push(
                     " AND n.deleted_at IS NULL AND o.deleted_at IS NULL \
-                     AND (n.root_kind <> 'workspace' OR w.deleted_at IS NULL) \
                      AND n.kind = 'resource' AND NOT n.is_metadata_hidden",
                 )
                 .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share.of("n")));

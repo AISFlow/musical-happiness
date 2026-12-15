@@ -132,13 +132,15 @@ impl Store {
             .await
     }
 
-    /// Registers an endpoint of the handle's organization, as its administrator
-    /// `actor_id`, unless it has as many as it may or the workspace is none of its own.
+    /// Test-only helper mirroring [`Store::create_webhook_endpoint_for_session`] without
+    /// session passkey step-up re-verification.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the actor administers the organization no
-    /// more, and [`StoreError::Database`] if a statement fails.
+    /// more, [`StoreError::OverPlan`] if the plan disallows org webhooks, and
+    /// [`StoreError::Database`] if a statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn create_webhook_endpoint(
         &self,
         new: NewEndpointRow<'_>,
@@ -148,8 +150,9 @@ impl Store {
             .await
     }
 
-    /// As [`Store::create_webhook_endpoint`], additionally re-verifying the organization's
-    /// live `require_passkey` policy against `session_id` under the org lock.
+    /// Registers an endpoint of the handle's organization as its administrator `actor_id`,
+    /// re-verifying the organization's live `require_passkey` policy against `session_id`
+    /// under the org lock.
     ///
     /// # Errors
     ///
@@ -222,15 +225,15 @@ impl Store {
         .await
     }
 
-    /// Changes the endpoint `endpoint_id` as `change` says, as the administrator
-    /// `actor_id`. Turning it on forgets its failures; turning it off says an
-    /// administrator did. Returns it as it is then; `None` if there is no such endpoint.
+    /// Test-only helper mirroring [`Store::change_webhook_endpoint_for_session`] without
+    /// session passkey step-up re-verification.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the actor administers the organization no
     /// more, [`StoreError::OverPlan`] if the plan disallows enabling or updating an
     /// active endpoint, and [`StoreError::Database`] if a statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn change_webhook_endpoint(
         &self,
         endpoint_id: &str,
@@ -246,8 +249,10 @@ impl Store {
         }
     }
 
-    /// As [`Store::change_webhook_endpoint`], additionally re-verifying the organization's
-    /// live `require_passkey` policy against `session_id` under the org lock.
+    /// Changes the endpoint `endpoint_id` as `change` says, as administrator `actor_id`,
+    /// re-verifying the organization's live `require_passkey` policy against `session_id`
+    /// under the org lock. Turning it on forgets its failures; turning it off records a
+    /// manual disable.
     ///
     /// # Errors
     ///
@@ -343,13 +348,14 @@ impl Store {
         .await
     }
 
-    /// Deletes the endpoint `endpoint_id`, and its deliveries with it, as the
-    /// administrator `actor_id`. Returns whether there was one.
+    /// Test-only helper mirroring [`Store::delete_webhook_endpoint_for_session`] without
+    /// session passkey step-up re-verification.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the actor administers the organization no
     /// more, and [`StoreError::Database`] if a statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn delete_webhook_endpoint(
         &self,
         endpoint_id: &str,
@@ -362,8 +368,9 @@ impl Store {
         ))
     }
 
-    /// As [`Store::delete_webhook_endpoint`], additionally re-verifying the organization's
-    /// live `require_passkey` policy against `session_id` under the org lock.
+    /// Deletes the endpoint `endpoint_id` and its deliveries as administrator `actor_id`,
+    /// re-verifying the organization's live `require_passkey` policy against `session_id`
+    /// under the org lock.
     ///
     /// # Errors
     ///
