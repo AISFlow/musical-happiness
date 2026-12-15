@@ -244,6 +244,7 @@
   }
   .trip-tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
     align-items: center;
     margin-inline-start: auto;

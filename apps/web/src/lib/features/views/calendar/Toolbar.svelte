@@ -86,7 +86,7 @@
 
 <div
   data-testid="calendar-toolbar"
-  class="flex h-12 shrink-0 items-center gap-0.5 border-b px-1.5 @columns/pane:px-3"
+  class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-0.5 gap-y-1 border-b px-1.5 py-1 @columns/pane:h-12 @columns/pane:flex-nowrap @columns/pane:px-3 @columns/pane:py-0"
 >
   <IconButton
     label={prevLabel}
@@ -117,65 +117,70 @@
   <h2
     data-testid="calendar-period"
     aria-live="polite"
-    class="ml-2 min-w-0 truncate font-semibold @columns/pane:text-lg"
+    class="ml-2 min-w-36 flex-1 truncate font-semibold @columns/pane:min-w-0 @columns/pane:flex-initial @columns/pane:text-lg"
   >
     {title}
   </h2>
-  <div class="min-w-1 flex-1"></div>
-  <div
-    role="group"
-    aria-label={m.calendar_scale()}
-    data-testid="calendar-scale"
-    class="mr-1 hidden shrink-0 rounded-md border p-0.5 @columns/pane:flex roomy:border-0 roomy:p-0"
-  >
-    {#each SCALES as choice (choice.id)}
-      <Button
-        variant={scale === choice.id ? 'secondary' : 'ghost'}
-        size="sm"
-        aria-pressed={scale === choice.id}
-        data-scale={choice.id}
-        class="h-7 px-2 active:not-aria-[haspopup]:translate-y-0 roomy:h-touch roomy:px-2"
-        onclick={() => {
-          onscale(choice.id);
-        }}
-      >
-        {choice.label()}
-      </Button>
-    {/each}
-  </div>
-  <IconButton
-    label={week || timeGrid ? m.calendar_show_month() : m.calendar_show_week()}
-    data-testid="calendar-scale-toggle"
-    class="shrink-0 @columns/pane:hidden"
-    onclick={() => {
-      onscale(week || timeGrid ? 'month' : 'week');
-    }}
-  >
-    {#if week || timeGrid}<CalendarDaysIcon />{:else}<CalendarRangeIcon />{/if}
-  </IconButton>
-  <IconButton
-    label={timeGridToggleLabel}
-    data-testid="calendar-timegrid-toggle"
-    class={['shrink-0 @columns/pane:hidden', timeGrid && 'bg-secondary text-secondary-foreground']}
-    onclick={toggleTimeGrid}
-  >
-    <ClockIcon />
-  </IconButton>
-  <Button
-    bind:ref={undatedButton}
-    variant="ghost"
-    aria-label={m.calendar_undated_count({ count: undated })}
-    aria-expanded={undatedOpen}
-    data-testid="calendar-undated"
-    class="shrink-0 gap-1.5 px-2 roomy:h-touch roomy:min-w-touch"
-    onclick={onundated}
-  >
-    <CalendarOffIcon />
-    <span class="hidden @view-row/pane:inline">{m.calendar_undated()}</span>
-    <span
-      class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-muted px-1 text-[0.6875rem] leading-none font-semibold ring-1 ring-input-border"
+  <div class="hidden min-w-1 flex-1 @columns/pane:block"></div>
+  <div class="ml-auto flex shrink-0 items-center gap-0.5 @columns/pane:contents">
+    <div
+      role="group"
+      aria-label={m.calendar_scale()}
+      data-testid="calendar-scale"
+      class="mr-1 hidden shrink-0 rounded-md border p-0.5 @columns/pane:flex roomy:border-0 roomy:p-0"
     >
-      {undated}
-    </span>
-  </Button>
+      {#each SCALES as choice (choice.id)}
+        <Button
+          variant={scale === choice.id ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={scale === choice.id}
+          data-scale={choice.id}
+          class="h-7 px-2 active:not-aria-[haspopup]:translate-y-0 roomy:h-touch roomy:px-2"
+          onclick={() => {
+            onscale(choice.id);
+          }}
+        >
+          {choice.label()}
+        </Button>
+      {/each}
+    </div>
+    <IconButton
+      label={week || timeGrid ? m.calendar_show_month() : m.calendar_show_week()}
+      data-testid="calendar-scale-toggle"
+      class="shrink-0 @columns/pane:hidden"
+      onclick={() => {
+        onscale(week || timeGrid ? 'month' : 'week');
+      }}
+    >
+      {#if week || timeGrid}<CalendarDaysIcon />{:else}<CalendarRangeIcon />{/if}
+    </IconButton>
+    <IconButton
+      label={timeGridToggleLabel}
+      data-testid="calendar-timegrid-toggle"
+      class={[
+        'shrink-0 @columns/pane:hidden',
+        timeGrid && 'bg-secondary text-secondary-foreground',
+      ]}
+      onclick={toggleTimeGrid}
+    >
+      <ClockIcon />
+    </IconButton>
+    <Button
+      bind:ref={undatedButton}
+      variant="ghost"
+      aria-label={m.calendar_undated_count({ count: undated })}
+      aria-expanded={undatedOpen}
+      data-testid="calendar-undated"
+      class="shrink-0 gap-1.5 px-2 roomy:h-touch roomy:min-w-touch"
+      onclick={onundated}
+    >
+      <CalendarOffIcon />
+      <span class="hidden @view-row/pane:inline">{m.calendar_undated()}</span>
+      <span
+        class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-muted px-1 text-[0.6875rem] leading-none font-semibold ring-1 ring-input-border"
+      >
+        {undated}
+      </span>
+    </Button>
+  </div>
 </div>

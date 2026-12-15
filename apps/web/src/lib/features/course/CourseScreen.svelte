@@ -160,7 +160,7 @@
   closeOnBack(
     () => drawerOut,
     () => {
-      drawer = false;
+      void closeDrawer();
     },
   );
 

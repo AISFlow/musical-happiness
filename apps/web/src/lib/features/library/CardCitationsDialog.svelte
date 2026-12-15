@@ -337,7 +337,7 @@
             aria-label={m.library_citation_pick_paper()}
             bind:value={selectedKey}
             data-testid="card-citation-paper-select"
-            class="min-h-9 rounded-md border border-input-border bg-background px-2 text-sm text-foreground"
+            class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
           >
             {#each libraryItems as item (`${item.ownerId}|${item.libraryId}|${item.itemKey}`)}
               <option value={`${item.ownerId}|${item.libraryId}|${item.itemKey}`}>
@@ -353,7 +353,7 @@
               bind:value={pageInput}
               placeholder={m.library_cite_page_placeholder()}
               data-testid="card-citation-page-input"
-              class="min-h-9 w-24 rounded-md border border-input-border bg-background px-2 text-sm text-foreground"
+              class="min-h-9 w-24 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
             />
             <input
               type="text"
@@ -361,7 +361,7 @@
               bind:value={quoteInput}
               placeholder={m.library_cite_quote_placeholder()}
               data-testid="card-citation-quote-input"
-              class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-sm text-foreground"
+              class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
             />
             <Button
               type="submit"

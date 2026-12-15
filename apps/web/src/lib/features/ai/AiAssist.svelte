@@ -252,7 +252,7 @@
           {...props}
           variant="outline"
           size="sm"
-          class="h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch"
+          class="h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch roomy:min-w-touch"
           data-testid="ai-assist"
         >
           <SparklesIcon class="size-3.5" aria-hidden="true" />
@@ -376,7 +376,7 @@
     variant="outline"
     size="sm"
     class={[
-      'h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch',
+      'h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch roomy:min-w-touch',
       retrying && 'pointer-events-none opacity-60',
     ]}
     data-testid="ai-assist-retry"

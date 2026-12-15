@@ -208,7 +208,7 @@
             </label>
             <select
               id="{uid}-author-{idx}"
-              class="min-h-touch w-full rounded-md border border-input-border bg-background px-2 text-xs text-foreground"
+              class="min-h-touch w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm"
               aria-label="{m.migrate_authors_col_member()}: {author.displayName}"
               value={authorMap[author.externalKey] ?? ''}
               disabled={committing}

@@ -199,11 +199,13 @@
 <style>
   .expenses {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     padding: 0.75rem 0;
   }
   .block {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
   }
   .block-head {
@@ -260,6 +262,7 @@
   }
   .rows {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
   }
   .row {
@@ -273,6 +276,7 @@
   }
   .row-main {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     flex: 1;
     min-width: 0;
     min-height: 2.75rem;

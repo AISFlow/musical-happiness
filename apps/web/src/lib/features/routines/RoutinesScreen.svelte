@@ -129,7 +129,10 @@
       >
         <span class="sr-only">{m.app_loading()}</span>
         {#each threeColumns ? [0, 1, 2] : [0, 1] as slot (slot)}
-          <div class="grid animate-pulse gap-3 rounded-xl border p-4" aria-hidden="true">
+          <div
+            class="grid animate-pulse grid-cols-1 gap-3 rounded-xl border p-4"
+            aria-hidden="true"
+          >
             <div class="h-5 w-40 rounded bg-muted"></div>
             <div class="h-9 w-full rounded-md bg-muted"></div>
             <div class="h-12 w-full rounded-md bg-muted/60"></div>
@@ -222,6 +225,7 @@
 
   .inner {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     max-width: 112rem;
     gap: 1.25rem;
     margin-inline: auto;
@@ -275,6 +279,7 @@
   .main,
   .cards {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     align-items: start;
     gap: 1rem;
@@ -282,6 +287,7 @@
 
   .archived {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
   }
 
@@ -324,5 +330,11 @@
 
   .cards.three {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  @media (max-width: 26.25rem) {
+    .screen {
+      padding-inline: 0.5rem;
+    }
   }
 </style>

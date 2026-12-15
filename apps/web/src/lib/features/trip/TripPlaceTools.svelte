@@ -178,12 +178,15 @@
   }
 </script>
 
-<div class="grid gap-3 rounded-lg border border-border bg-card p-3" data-testid="trip-geo-places">
-  <form class="grid gap-2" onsubmit={(event) => void runSearch(event)}>
+<div
+  class="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-3"
+  data-testid="trip-geo-places"
+>
+  <form class="grid grid-cols-1 gap-2" onsubmit={(event) => void runSearch(event)}>
     <label for={`${uid}-search`} class="text-xs font-medium text-muted-foreground">
       {m.trip_geo_search_label()}
     </label>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <Input
         id={`${uid}-search`}
         bind:value={searchQuery}
@@ -191,7 +194,7 @@
         placeholder={m.trip_geo_search_placeholder()}
         disabled={!searchAllowed}
         data-testid="trip-geo-search-input"
-        class="roomy:h-touch roomy:text-base"
+        class="w-auto min-w-36 flex-1 roomy:h-touch roomy:text-base"
         oninput={resetSearch}
       />
       <Button
@@ -221,9 +224,11 @@
         {m.trip_geo_search_empty()}
       </p>
     {:else if searchMatchesInput && searchResults.length > 0}
-      <ul class="grid gap-1.5" data-testid="trip-geo-search-results">
+      <ul class="grid grid-cols-1 gap-1.5" data-testid="trip-geo-search-results">
         {#each searchResults as place, index (`${place.googlePlaceId}:${index}`)}
-          <li class="flex items-start justify-between gap-2 rounded-md border bg-background p-2">
+          <li
+            class="flex min-w-0 flex-wrap items-start justify-between gap-2 rounded-md border bg-background p-2"
+          >
             <div class="min-w-0 flex-1">
               <p class="truncate text-xs font-medium text-foreground">{place.title}</p>
               {#if place.formattedAddress}
@@ -252,11 +257,11 @@
     {/if}
   </form>
 
-  <form class="grid gap-2 border-t pt-3" onsubmit={(event) => void runParse(event)}>
+  <form class="grid grid-cols-1 gap-2 border-t pt-3" onsubmit={(event) => void runParse(event)}>
     <label for={`${uid}-parse`} class="text-xs font-medium text-muted-foreground">
       {m.trip_geo_parse_label()}
     </label>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <Input
         id={`${uid}-parse`}
         inputmode="url"
@@ -264,7 +269,7 @@
         bind:value={parseInput}
         placeholder="https://maps.google.com/… · 35.6586, 139.7454"
         data-testid="trip-geo-parse-input"
-        class="roomy:h-touch roomy:text-base"
+        class="w-auto min-w-36 flex-1 roomy:h-touch roomy:text-base"
         oninput={resetParse}
       />
       <Button

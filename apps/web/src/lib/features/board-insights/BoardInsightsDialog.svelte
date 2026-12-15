@@ -272,6 +272,7 @@
 <style>
   .body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 1rem;
     min-height: 0;
@@ -291,6 +292,7 @@
   }
   .numbers {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
     min-width: 0;
     padding: 0.75rem;

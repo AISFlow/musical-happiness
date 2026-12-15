@@ -107,17 +107,17 @@
 </script>
 
 <form
-  class="grid gap-2 rounded-lg border border-border bg-card p-3"
+  class="grid grid-cols-1 gap-2 rounded-lg border border-border bg-card p-3"
   data-testid="trip-geo-route"
   onsubmit={(event) => void compute(event)}
 >
   <p class="text-xs font-medium text-muted-foreground">{m.trip_geo_route_title()}</p>
-  <div class="grid gap-2 sm:grid-cols-2">
+  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
     <select
       aria-label={m.trip_geo_route_origin()}
       bind:value={originId}
       data-testid="trip-geo-route-from"
-      class="min-h-9 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
+      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
     >
       {#each places as place (place.id)}
         <option value={place.id}>{place.label}</option>
@@ -127,7 +127,7 @@
       aria-label={m.trip_geo_route_destination()}
       bind:value={destId}
       data-testid="trip-geo-route-to"
-      class="min-h-9 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
+      class="min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
     >
       {#each places as place (place.id)}
         <option value={place.id}>{place.label}</option>
@@ -140,7 +140,7 @@
       aria-label={m.trip_geo_route_mode()}
       bind:value={transitMode}
       data-testid="trip-geo-route-mode"
-      class="min-h-9 flex-1 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
+      class="min-h-9 w-full min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
     >
       {#each MODES as mode (mode)}
         <option value={mode}>{modeName(mode)}</option>

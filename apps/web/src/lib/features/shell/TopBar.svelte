@@ -238,7 +238,7 @@
   data-testid="top-bar"
   data-print-hide
   {inert}
-  class="flex h-12 shrink-0 items-center gap-1 border-b px-1.5 @columns/pane:h-14 @columns/pane:gap-2 @columns/pane:px-3"
+  class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1 border-b px-1.5 @columns/pane:h-14 @columns/pane:flex-nowrap @columns/pane:gap-2 @columns/pane:px-3"
 >
   {#if menuButton}
     <IconButton label={m.shell_open_sidebar()} data-testid="open-sidebar" onclick={onOpenSidebar}>
@@ -249,7 +249,9 @@
   <SpaceBadge {workspace} />
 
   {#if meTime}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <ClockIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -259,7 +261,9 @@
       </h1>
     </div>
   {:else if reviewsToday}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -269,7 +273,9 @@
       </h1>
     </div>
   {:else if learningToday}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -279,7 +285,9 @@
       </h1>
     </div>
   {:else if todayHub}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <SunIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1
         class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
@@ -289,7 +297,9 @@
       </h1>
     </div>
   {:else if container}
-    <div class="flex min-w-0 shrink items-center gap-1.5 pl-1">
+    <div
+      class="flex min-w-0 flex-1 items-center gap-1.5 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+    >
       <ContainerIcon
         icon={container.icon}
         kind={container.kind}
@@ -342,27 +352,33 @@
         />
       {/key}
     {/if}
-    {#if container.isTemplate}
-      <span
-        data-testid="template-note"
-        title={m['Workspace.editing-board-template']()}
-        class="shrink-0 rounded-md border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground"
+    {#if container.isTemplate || (store && !store.canEdit)}
+      <div
+        class="order-last flex w-full flex-wrap items-center gap-1.5 border-t py-1 @columns/pane:contents"
       >
-        <span aria-hidden="true">{m.shell_template_note()}</span>
-        <span class="sr-only">{m['Workspace.editing-board-template']()}</span>
-      </span>
-    {/if}
-    {#if store && !store.canEdit}
-      <span
-        data-testid="read-only"
-        class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
-      >
-        {m.shared_read_only()}
-      </span>
+        {#if container.isTemplate}
+          <span
+            data-testid="template-note"
+            title={m['Workspace.editing-board-template']()}
+            class="shrink-0 rounded-md border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground"
+          >
+            <span aria-hidden="true">{m.shell_template_note()}</span>
+            <span class="sr-only">{m['Workspace.editing-board-template']()}</span>
+          </span>
+        {/if}
+        {#if store && !store.canEdit}
+          <span
+            data-testid="read-only"
+            class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+          >
+            {m.shared_read_only()}
+          </span>
+        {/if}
+      </div>
     {/if}
   {/if}
 
-  <div class="min-w-0 flex-1"></div>
+  <div class="hidden min-w-0 flex-1 @columns/pane:block"></div>
 
   <TopBarContainerTools
     {workspace}

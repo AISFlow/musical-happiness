@@ -21,7 +21,7 @@
   import type { MenuAction } from '$lib/components/menu/actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isApplePlatform } from '$lib/keys.ts';
-  import { fingerPointer } from '$lib/layout/room.svelte.ts';
+  import { fingerPointer, pane } from '$lib/layout/room.svelte.ts';
   import { stepped, type MoveStep, type PagePlace, type TreeRules } from '$lib/logic/page-moves.ts';
   import { pageRows, type PageRow } from '$lib/logic/page-tree.ts';
   import type { TreeItem, TreeSource } from '$lib/state/tree-source.ts';
@@ -103,6 +103,10 @@
   };
   const alt = isApplePlatform() ? '⌥' : 'Alt+';
   const keys = $derived(!fingerPointer.current);
+  const narrow = $derived(pane.measured && !pane.columns);
+  const NARROW_INDENT_MAX = 6;
+  const indentRem = (depth: number): string =>
+    `${0.25 + (narrow ? Math.min(depth, NARROW_INDENT_MAX) : depth) * 0.75}rem`;
   let said = $state('');
 
   const uid = $props.id();
@@ -359,7 +363,7 @@
               page.id === currentId && 'bg-muted font-medium',
               mark?.zone === 'inside' && 'bg-primary/10 ring-2 ring-primary ring-inset',
             ]}
-            style:padding-left="{0.25 + row.depth * 0.75}rem"
+            style:padding-left={indentRem(row.depth)}
           >
             {#if row.hasChildren}
               <button
@@ -436,7 +440,7 @@
                 'pointer-events-none absolute right-1 h-0.5 rounded-full bg-primary',
                 mark.zone === 'before' ? '-top-px' : '-bottom-px',
               ]}
-              style:left="{0.25 + mark.depth * 0.75}rem"
+              style:left={indentRem(mark.depth)}
               data-testid="drop-line"
               aria-hidden="true"
             ></div>

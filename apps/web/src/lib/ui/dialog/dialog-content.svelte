@@ -29,6 +29,12 @@
 	$effect(() => {
 		dialogFocus?.bindSurface(ref);
 	});
+	const callerClass = $derived(cn(className));
+	const isFullViewport = $derived(
+		/\b(?:rounded-none|h-dvh)\b/.test(callerClass) ||
+			callerClass.includes('h-[calc(100dvh-var(--keyboard))]') ||
+			callerClass.includes('@container/card')
+	);
 </script>
 
 <DialogPortal {...portalProps}>
@@ -42,6 +48,8 @@
 		}}
 		class={cn(
 			"bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 ring-foreground/10 grid max-w-[calc(100%_-_2rem)] gap-4 rounded-xl p-4 text-sm ring-1 duration-100 sm:max-w-md fixed top-[calc((100dvh-var(--keyboard))/2)] left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+			!isFullViewport &&
+				"max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] overflow-y-auto",
 			className
 		)}
 		{...restProps}

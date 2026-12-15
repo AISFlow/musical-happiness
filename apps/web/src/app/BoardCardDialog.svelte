@@ -90,54 +90,42 @@
   {...studios.slashFor(workspace.secretAccountingEnabled)}
 >
   {#snippet headerActions(card: CardStore)}
-    {#if !isSharedRoute(router.route) && workspace.backend.time && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing}
-      <TimeTargetControl
-        {workspace}
-        workspaceId={board.board?.workspaceId}
-        containerId={board.boardId}
-        blockId={card.cardId}
-        defaultKind="work"
-      />
-    {/if}
-    {#if !isSharedRoute(router.route) && workspace.backend.fsrs && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing && board.board?.workspaceId}
-      <IconButton
-        label={m.card_flashcard_add()}
-        data-testid="card-flashcard-add"
-        onclick={() => {
-          createFsrsCardChunk.ensure();
-          flashcardCardId = card.cardId;
-          flashcardOpen = true;
-        }}
-      >
-        <LayersIcon class="size-4" />
-      </IconButton>
-    {/if}
-    {#if !isSharedRoute(router.route) && workspace.backend.library && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing && board.board?.workspaceId}
-      <IconButton
-        label={m.card_citations_open()}
-        data-testid="card-citations-open"
-        onclick={() => {
-          cardCitationsChunk.ensure();
-          citationsCardId = card.cardId;
-          citationsOpen = true;
-        }}
-      >
-        <QuoteIcon class="size-4" />
-      </IconButton>
-    {/if}
-    {@const assistant = workspace.backend.assistant}
-    {@const workspaceId = board.board?.workspaceId}
-    {#if assistant && workspaceId && offersAssistant(workspace.info) && !isSharedRoute(router.route) && workspace.me?.id && card.summary && !card.missing}
-      {#key card.cardId}
-        <AiAssist
-          {assistant}
+    {#if !isSharedRoute(router.route) && workspace.me?.id && card.summary && !card.missing}{@const canAct =
+        !board.board?.isTemplate && !card.summary.fields.isTemplate}{@const assistant =
+        workspace.backend.assistant}{@const workspaceId =
+        board.board?.workspaceId}{#if canAct && workspace.backend.time}<TimeTargetControl
+          {workspace}
           {workspaceId}
-          target={{ kind: 'card', boardId: board.boardId, cardId: card.cardId }}
-          canEdit={board.canEdit}
-          insert={(markdown: string) => insertInto(card.cardId, markdown)}
-        />
-      {/key}
-    {/if}
+          containerId={board.boardId}
+          blockId={card.cardId}
+          defaultKind="work"
+        />{/if}{#if canAct && workspace.backend.fsrs && workspaceId}<IconButton
+          label={m.card_flashcard_add()}
+          data-testid="card-flashcard-add"
+          onclick={() => {
+            createFsrsCardChunk.ensure();
+            flashcardCardId = card.cardId;
+            flashcardOpen = true;
+          }}
+        >
+          <LayersIcon class="size-4" />
+        </IconButton>{/if}{#if canAct && workspace.backend.library && workspaceId}<IconButton
+          label={m.card_citations_open()}
+          data-testid="card-citations-open"
+          onclick={() => {
+            cardCitationsChunk.ensure();
+            citationsCardId = card.cardId;
+            citationsOpen = true;
+          }}
+        >
+          <QuoteIcon class="size-4" />
+        </IconButton>{/if}{#if assistant && workspaceId && offersAssistant(workspace.info)}{#key card.cardId}<AiAssist
+            {assistant}
+            {workspaceId}
+            target={{ kind: 'card', boardId: board.boardId, cardId: card.cardId }}
+            canEdit={board.canEdit}
+            insert={(markdown: string) => insertInto(card.cardId, markdown)}
+          />{/key}{/if}{/if}
   {/snippet}
 </CardDialog>
 

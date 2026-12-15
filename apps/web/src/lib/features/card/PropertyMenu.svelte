@@ -173,10 +173,10 @@
       {...props}
       type="button"
       data-testid="property-name"
-      class="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-muted-foreground hover:bg-muted aria-expanded:bg-muted roomy:min-h-touch"
+      class="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left text-muted-foreground hover:bg-muted aria-expanded:bg-muted roomy:min-h-touch"
     >
       <Icon class="size-4 shrink-0" />
-      <span class="truncate">{template.name}</span>
+      <span class="line-clamp-2 whitespace-normal">{template.name}</span>
     </button>
   {/snippet}
 

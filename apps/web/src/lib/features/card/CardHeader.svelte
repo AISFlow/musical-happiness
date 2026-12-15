@@ -204,7 +204,7 @@
 </script>
 
 <header
-  class="flex h-12 shrink-0 items-center gap-1 px-1.5 @card-roomy/card:px-3"
+  class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1 px-1.5 @card-roomy/card:h-12 @card-roomy/card:flex-nowrap @card-roomy/card:px-3"
   data-testid="card-header"
 >
   {#if frame === 'full'}
@@ -213,7 +213,7 @@
     </IconButton>
   {/if}
   <p
-    class="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-muted-foreground"
+    class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden px-1.5 text-muted-foreground"
     data-testid="card-location"
   >
     {#if board.board?.icon}
@@ -233,17 +233,28 @@
       <CardNumber {number} {cardKey} copyable />
     {/if}
   </p>
-  {#if extraActions}
-    {@render extraActions(card)}
-  {/if}
-  {#if there && board.role !== '' && !card.summary?.fields.isTemplate}
-    <WatchToggle {workspace} blockId={card.cardId} kind="card" />
+  {#if extraActions !== undefined || (there && board.role !== '' && !card.summary?.fields.isTemplate)}
+    <div
+      data-testid="card-header-tools"
+      class="order-last flex w-full flex-wrap items-center gap-1 border-t border-b py-1 empty:hidden @card-roomy/card:contents"
+    >
+      {#if extraActions}{@render extraActions(
+          card,
+        )}{/if}{#if there && board.role !== '' && !card.summary?.fields.isTemplate}<WatchToggle
+          {workspace}
+          blockId={card.cardId}
+          kind="card"
+        />{/if}
+    </div>
   {/if}
   {#if there && !card.summary?.fields.isTemplate && !board.container?.isTemplate}
     <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={card.cardId} />
   {/if}
   <span
-    class="shrink-0 px-1 text-xs text-muted-foreground"
+    class={[
+      'shrink-0 text-xs text-muted-foreground',
+      (copied !== undefined || saveState !== 'idle') && 'px-1',
+    ]}
     role="status"
     aria-live="polite"
     data-testid="card-save-state"

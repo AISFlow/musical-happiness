@@ -184,6 +184,7 @@
 <style>
   .card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     gap: 0.875rem;
     padding: 1rem;
@@ -273,7 +274,7 @@
 
   .stepper {
     display: grid;
-    grid-template-columns: var(--spacing-touch) 1fr var(--spacing-touch);
+    grid-template-columns: var(--spacing-touch) minmax(0, 1fr) var(--spacing-touch);
     align-items: center;
     gap: 0.5rem;
   }
@@ -284,6 +285,8 @@
 
   output {
     display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: center;
     gap: 0.375rem;
@@ -370,5 +373,15 @@
     gap: 0.375rem;
     color: var(--muted-foreground);
     font-size: 0.8125rem;
+  }
+
+  @media (max-width: 26.25rem) {
+    .card {
+      padding: 0.75rem;
+    }
+
+    .recent {
+      grid-template-columns: repeat(auto-fit, minmax(min(var(--spacing-touch), 100%), 1fr));
+    }
   }
 </style>

@@ -330,6 +330,7 @@
   }
   .trip-map {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(18rem, 1fr);
     gap: 0.5rem;
     min-height: 22rem;

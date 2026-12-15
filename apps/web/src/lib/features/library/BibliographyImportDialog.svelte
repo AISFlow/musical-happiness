@@ -82,7 +82,7 @@
           id="{uid}-format"
           bind:value={format}
           data-testid="library-import-format"
-          class="min-h-9 rounded-md border border-input-border bg-background px-2 text-sm text-foreground"
+          class="min-h-9 min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
         >
           <option value="auto">{m.library_import_format_auto()}</option>
           <option value="bibtex">BibTeX (.bib)</option>
@@ -110,7 +110,7 @@
         rows="7"
         placeholder={m.library_import_placeholder()}
         data-testid="library-import-textarea"
-        class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        class="w-full resize-y rounded-md border border-input-border bg-background px-3 py-2 font-mono text-base text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none fine:md:text-sm"
       ></textarea>
 
       {#if summary}
