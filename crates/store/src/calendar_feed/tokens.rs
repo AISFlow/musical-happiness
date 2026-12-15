@@ -63,7 +63,7 @@ pub enum CalendarFeedIssuance {
 /// matching [`crate::api_tokens::revoke_of_user`] and [`crate::dav::revoke_of_user`].
 pub(crate) async fn revoke_of_user(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
     let mut sql = scope.sql("DELETE FROM calendar_feed_tokens WHERE user_id = ");
-    sql.bind(Id(user_id)).of_account(user_id);
+    sql.bind(Id(user_id));
     scope.execute(sql).await?;
     Ok(())
 }

@@ -323,6 +323,7 @@ impl Store {
                 }
                 return Err(err);
             }
+            crate::embeddings::upkeep::requeue_dav_subtree_pages(scope, node_id).await?;
             let mut read = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,

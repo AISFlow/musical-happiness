@@ -218,6 +218,7 @@ impl Store {
                 Some(provider) if provider.sso_required => return Ok(Removal::Enforced),
                 Some(provider) => provider,
             };
+            hold_provider_row(scope, &provider.id).await?;
             let mut sql = scope.sql("DELETE FROM oidc_providers WHERE org_id = ");
             sql.bind(Id(&provider.org_id));
             scope.execute(sql).await?;

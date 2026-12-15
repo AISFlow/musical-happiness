@@ -23,6 +23,37 @@ const VECTOR_TABLES: [(&str, &str); 3] = [
     ("page_vectors", "dav_node_id, page_number, chunk"),
 ];
 
+const QUEUE_BLOCKS: &str = "INSERT INTO embedding_jobs (org_id, block_id) \
+     SELECT s.org_id, s.block_id FROM search_blocks AS s \
+     JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id \
+     JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id \
+     JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
+     JOIN organizations AS o ON o.id = s.org_id \
+     WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
+     AND NOT c.is_template AND NOT c.is_builtin \
+     AND c.kind <> 'diary' AND c.kind <> 'trip' AND s.org_id = ";
+
+const QUEUE_FILES: &str = "INSERT INTO embedding_jobs (org_id, file_id) \
+     SELECT f.org_id, f.id FROM files AS f \
+     JOIN containers AS c ON c.org_id = f.org_id AND c.id = f.container_id \
+     JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
+     JOIN organizations AS o ON o.id = f.org_id \
+     WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
+     AND NOT c.is_template AND NOT c.is_builtin \
+     AND c.kind <> 'diary' AND c.kind <> 'trip' AND f.org_id = ";
+
+const QUEUE_PAGES: &str = "INSERT INTO embedding_jobs (org_id, dav_node_id, page_number) \
+     SELECT p.org_id, p.dav_node_id, p.page_number FROM library_pages AS p \
+     JOIN dav_nodes AS dn ON dn.org_id = p.org_id AND dn.id = p.dav_node_id \
+     LEFT JOIN workspaces AS w ON w.org_id = dn.org_id AND w.id = dn.workspace_id \
+     JOIN organizations AS o ON o.id = p.org_id \
+     WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND dn.deleted_at IS NULL \
+     AND (dn.root_kind <> 'workspace' OR w.deleted_at IS NULL) AND p.org_id = ";
+
+const UPSERT_JOB: &str = " ON CONFLICT (org_id, source_id, page) DO UPDATE SET \
+     generation = nextval('embedding_job_generations'), attempts = 0, due_at = NULL, \
+     failure = NULL, dead_at = NULL";
+
 /// How far an organization's embeddings have come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EmbeddingProgress {
@@ -298,35 +329,9 @@ async fn queue_after(
     limit: i64,
 ) -> Result<Vec<(String, Option<i64>)>, StoreError> {
     let mut sql = match cursor.stage {
-        Stage::Blocks => scope.sql(
-            "INSERT INTO embedding_jobs (org_id, block_id) SELECT s.org_id, s.block_id \
-             FROM search_blocks AS s \
-             JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id \
-             JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id \
-             JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
-             JOIN organizations AS o ON o.id = s.org_id \
-             WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
-             AND NOT c.is_template AND NOT c.is_builtin \
-             AND c.kind <> 'diary' AND c.kind <> 'trip' AND s.org_id = ",
-        ),
-        Stage::Files => scope.sql(
-            "INSERT INTO embedding_jobs (org_id, file_id) SELECT f.org_id, f.id FROM files AS f \
-             JOIN containers AS c ON c.org_id = f.org_id AND c.id = f.container_id \
-             JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
-             JOIN organizations AS o ON o.id = f.org_id \
-             WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
-             AND NOT c.is_template AND NOT c.is_builtin \
-             AND c.kind <> 'diary' AND c.kind <> 'trip' AND f.org_id = ",
-        ),
-        Stage::Pages => scope.sql(
-            "INSERT INTO embedding_jobs (org_id, dav_node_id, page_number) \
-             SELECT p.org_id, p.dav_node_id, p.page_number FROM library_pages AS p \
-             JOIN dav_nodes AS dn ON dn.org_id = p.org_id AND dn.id = p.dav_node_id \
-             LEFT JOIN workspaces AS w ON w.org_id = dn.org_id AND w.id = dn.workspace_id \
-             JOIN organizations AS o ON o.id = p.org_id \
-             WHERE o.kind = 'shared' AND o.deleted_at IS NULL AND dn.deleted_at IS NULL \
-             AND (dn.root_kind <> 'workspace' OR w.deleted_at IS NULL) AND p.org_id = ",
-        ),
+        Stage::Blocks => scope.sql(QUEUE_BLOCKS),
+        Stage::Files => scope.sql(QUEUE_FILES),
+        Stage::Pages => scope.sql(QUEUE_PAGES),
     };
     sql.changing_no_access().bind(Id(org_id));
     let (key, order) = match cursor.stage {
@@ -347,11 +352,10 @@ async fn queue_after(
             sql.bind(Id(after));
         }
     }
-    sql.push(order).push_bind(" LIMIT ", limit).push(
-        " ON CONFLICT (org_id, source_id, page) DO UPDATE SET \
-         generation = nextval('embedding_job_generations'), attempts = 0, due_at = NULL, \
-         failure = NULL, dead_at = NULL RETURNING source_id, page_number::bigint",
-    );
+    sql.push(order)
+        .push_bind(" LIMIT ", limit)
+        .push(UPSERT_JOB)
+        .push(" RETURNING source_id, page_number::bigint");
     let rows = scope.fetch_all(sql).await?;
     let mut queued: Vec<(String, Option<i64>)> = rows
         .iter()
@@ -360,4 +364,101 @@ async fn queue_after(
     // RETURNING keeps no order: the cursor is the greatest key queued.
     queued.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     Ok(queued)
+}
+
+/// Acquires the shared `org_embeddings_active` advisory lock (serializing with
+/// `activate_embeddings`) and returns the scope's org ID if it is a live shared org with
+/// an active embedding model.
+async fn active_shared_org(scope: &mut Scope<'_>) -> Result<Option<String>, StoreError> {
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    let mut gate = scope
+        .sql("SELECT pg_advisory_xact_lock_shared(hashtext('org_embeddings_active'), hashtext(");
+    gate.bind(&org_id).push("))");
+    scope.fetch_optional(gate).await?;
+    let mut check = scope.sql(
+        "SELECT 1 FROM org_embeddings AS e JOIN organizations AS o ON o.id = e.org_id \
+         WHERE e.org_id = ",
+    );
+    check
+        .bind(Id(&org_id))
+        .push(" AND e.active_model IS NOT NULL AND o.kind = 'shared' AND o.deleted_at IS NULL");
+    Ok(scope.exists(check).await?.then_some(org_id))
+}
+
+async fn requeue_blocks_files_pages(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    workspace_id: Option<&str>,
+) -> Result<(), StoreError> {
+    let mut blocks = scope.sql(QUEUE_BLOCKS);
+    blocks.changing_no_access().bind(Id(org_id));
+    if let Some(ws) = workspace_id {
+        blocks.push_bind(" AND c.workspace_id = ", Id(ws));
+    }
+    blocks.push(" ORDER BY s.block_id").push(UPSERT_JOB);
+    scope.execute(blocks).await?;
+
+    let mut files = scope.sql(QUEUE_FILES);
+    files.changing_no_access().bind(Id(org_id));
+    if let Some(ws) = workspace_id {
+        files.push_bind(" AND c.workspace_id = ", Id(ws));
+    }
+    files.push(" ORDER BY f.id").push(UPSERT_JOB);
+    scope.execute(files).await?;
+
+    let mut pages = scope.sql(QUEUE_PAGES);
+    pages.changing_no_access().bind(Id(org_id));
+    if let Some(ws) = workspace_id {
+        pages.push_bind(
+            " AND dn.root_kind = 'workspace' AND dn.workspace_id = ",
+            Id(ws),
+        );
+    }
+    pages
+        .push(" ORDER BY p.dav_node_id, p.page_number")
+        .push(UPSERT_JOB);
+    scope.execute(pages).await?;
+    Ok(())
+}
+
+/// Re-enqueues eligible blocks, files, and workspace DAV library pages after restoring a
+/// soft-deleted workspace when the organization has an active embedding model.
+pub(crate) async fn requeue_workspace_sources(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+) -> Result<(), StoreError> {
+    let Some(org_id) = active_shared_org(scope).await? else {
+        return Ok(());
+    };
+    requeue_blocks_files_pages(scope, &org_id, Some(workspace_id)).await
+}
+
+/// Re-enqueues eligible blocks, files, and library pages across the organization after
+/// cancelling a scheduled organization deletion when an active embedding model is set.
+pub(crate) async fn requeue_org_sources(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let Some(org_id) = active_shared_org(scope).await? else {
+        return Ok(());
+    };
+    requeue_blocks_files_pages(scope, &org_id, None).await
+}
+
+/// Re-enqueues eligible library pages in the restored live WebDAV subtree rooted at
+/// `root_node_id` when the organization has an active embedding model.
+pub(crate) async fn requeue_dav_subtree_pages(
+    scope: &mut Scope<'_>,
+    root_node_id: &str,
+) -> Result<(), StoreError> {
+    let Some(org_id) = active_shared_org(scope).await? else {
+        return Ok(());
+    };
+    let mut sql = crate::dav::tree::live_subtree_sql(scope, &[root_node_id], QUEUE_PAGES);
+    sql.changing_no_access()
+        .bind(Id(&org_id))
+        .push(
+            " AND p.dav_node_id IN (SELECT id FROM tree WHERE NOT in_cycle) \
+             ORDER BY p.dav_node_id, p.page_number",
+        )
+        .push(UPSERT_JOB);
+    scope.execute(sql).await?;
+    Ok(())
 }

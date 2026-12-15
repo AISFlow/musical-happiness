@@ -359,7 +359,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the actor administers the organization no
-    /// more, and [`StoreError::Database`] if a statement fails.
+    /// more, [`StoreError::OverPlan`] if the plan disallows organization webhooks, and
+    /// [`StoreError::Database`] if a statement fails.
     pub async fn redeliver_webhook(
         &self,
         endpoint_id: &str,
@@ -369,6 +370,7 @@ impl Store {
     ) -> Result<Redelivery, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
+            crate::entitlements::require_org_webhooks(scope).await?;
             // The row asked for again is one that turning off parks, or none.
             match hold_endpoint(scope, endpoint_id).await? {
                 None => return Ok(Redelivery::NotFound),

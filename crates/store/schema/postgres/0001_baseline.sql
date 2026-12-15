@@ -3835,7 +3835,7 @@ CREATE TABLE dav_tokens (
     CONSTRAINT dav_tokens_workspace_org_fkey
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
-CREATE INDEX dav_tokens_origin_provider_idx ON dav_tokens (org_id, origin_provider_id)
+CREATE INDEX dav_tokens_origin_provider_idx ON dav_tokens (origin_provider_id)
     WHERE origin_provider_id IS NOT NULL;
 CREATE INDEX dav_tokens_user_id_idx ON dav_tokens (user_id, created_at DESC);
 CREATE INDEX dav_tokens_workspace_idx ON dav_tokens (org_id, workspace_id)

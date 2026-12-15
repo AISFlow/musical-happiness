@@ -5,12 +5,16 @@
 //! - B1-4: operator org purge immediately deletes physical blobs and clears `loose_objects`
 //! - B1-5: crash-resumed web operator erasure preserves `personalSpace: true` in register
 
+use axum::body::Bytes;
 use fvoci_model::{
-    BlobKey, Container, ContainerVisibility, EntitlementMode, IssuedCalendarFeed, PublicLinkChange,
-    UserWorkspace,
+    BlobKey, Container, ContainerVisibility, EntitlementMode, FileKey, FileRecord,
+    IssuedCalendarFeed, NewWebhookEndpoint, PublicLinkChange, UserWorkspace, WebhookEndpointPatch,
+    WebhookEventType, WebhookPayloadFormat, new_id,
 };
 use fvoci_server::storage::StorageError;
-use fvoci_store::{Erasing, ErasureInitiator};
+use fvoci_store::{
+    Attempt, ClaimLimits, DeliveryLimits, Erasing, ErasureInitiator, Settled, Tenant,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -253,7 +257,7 @@ async fn dav_tokens_enforce_sso_origin_window_idp_revocation_and_live_plan_limit
         let exp = tok.expires_at.expect("SSO DAV token must expire");
         assert!(
             exp <= tok.created_at + ninety_days_ms + 1_000,
-            "SSO DAV token expiry must be capped to 90 days: {tok:?}"
+            "SSO DAV token expiry must be capped to 90 days"
         );
     }
     assert_eq!(
@@ -445,6 +449,326 @@ async fn crash_resumed_web_operator_erasure_preserves_personal_space_true_in_reg
                 && e["destroyedItems"]["personalSpace"] == json!(true)
         }),
         "crash recovery must preserve personalSpace: true in register: {destructions}"
+    );
+    ts.teardown().await;
+}
+
+async fn settle_webhook_test_event(ts: &TestServer, event_id: &str) {
+    let now = fvoci_server::auth::now_millis();
+    let claimed = ts
+        .app
+        .store()
+        .system()
+        .claim_webhook_deliveries(
+            now + 60_000,
+            now + 120_000,
+            ClaimLimits {
+                rows: 10,
+                per_endpoint: 5,
+                per_org: 5,
+            },
+        )
+        .await
+        .expect("claim");
+    let row = claimed
+        .iter()
+        .find(|d| d.event.id == event_id)
+        .expect("claimed test event");
+    let settled = ts
+        .app
+        .store()
+        .system()
+        .settle_webhook_delivery(
+            row,
+            Attempt {
+                at: now + 60_050,
+                latency_ms: 5,
+                status: Some(200),
+                error: None,
+            },
+            now + 120_000,
+            DeliveryLimits {
+                max_attempts: 5,
+                disable_after: 5,
+            },
+        )
+        .await
+        .expect("settle");
+    assert_eq!(
+        settled,
+        Settled::Done,
+        "seeded webhook delivery must settle cleanly before downgrade"
+    );
+}
+
+async fn setup_enterprise_webhook_org(
+    name: &str,
+) -> (crate::webhook_sink::WebhookSink, TestServer, String, Client) {
+    let sink = crate::webhook_sink::WebhookSink::start().await;
+    let ts = Setup::native()
+        .configure(|config| {
+            "open".clone_into(&mut config.org_creation);
+            "on".clone_into(&mut config.entitlements);
+            crate::webhook_sink::with_webhooks(config);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let made: UserWorkspace = ts
+        .client
+        .post("/org", &json!({"name": name}))
+        .await
+        .created_json();
+    let org_id = made.org_id;
+    let operator = confirm_password(&ts, &ts.client).await;
+    crate::plans::grant(
+        &operator,
+        &org_id,
+        &json!({"tier": "enterprise", "reason": "enable webhooks and enterprise policy"}),
+    )
+    .await
+    .check_ok();
+    (sink, ts, org_id, operator)
+}
+
+/// Items 3 & 9: After downgrading to a zero-allowance webhook plan, manual redelivery is
+/// refused with `403 plan_limit`, while editing description with unchanged `url`/`events`/
+/// `payloadFormat` succeeds (and changing `events` is still refused).
+#[tokio::test]
+async fn downgraded_org_blocks_webhook_redelivery_and_allows_unchanged_delivery_edit() {
+    let (sink, ts, org_id, operator) = setup_enterprise_webhook_org("Webhook Downgrade Org").await;
+    let base = format!("/org/{org_id}/webhooks");
+    let created: Value = operator
+        .post(
+            &base,
+            &json!({
+                "url": sink.url,
+                "description": "initial",
+                "events": ["card.created", "card.updated"],
+                "payloadFormat": "fvoci",
+            }),
+        )
+        .await
+        .created_json();
+    let wid = created["endpoint"]["id"].as_str().expect("wid").to_owned();
+    let test_resp = operator
+        .post(&format!("{base}/{wid}/test"), &json!({}))
+        .await;
+    test_resp.check_status(StatusCode::ACCEPTED);
+    let event_id = test_resp.value()["id"]
+        .as_str()
+        .expect("event id")
+        .to_owned();
+    settle_webhook_test_event(&ts, &event_id).await;
+
+    crate::plans::grant(
+        &operator,
+        &org_id,
+        &json!({
+            "tier": "enterprise",
+            "overrides": {"maxOrgWebhooks": 0},
+            "reason": "downgrade to zero webhooks",
+        }),
+    )
+    .await
+    .check_ok();
+
+    let redel = operator
+        .post(
+            &format!("{base}/{wid}/deliveries/{event_id}/redeliver"),
+            &json!({}),
+        )
+        .await;
+    redel.check_forbidden();
+    assert_eq!(redel.error_reason(), "plan_limit", "{}", redel.text());
+    assert_eq!(redel.value()["capability"], json!("max_org_webhooks"));
+
+    let updated: Value = operator
+        .patch(
+            &format!("{base}/{wid}"),
+            &json!({
+                "url": sink.url,
+                "description": "description updated after downgrade",
+                "events": ["card.updated", "card.created"],
+                "payloadFormat": "fvoci",
+            }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        updated["description"],
+        json!("description updated after downgrade")
+    );
+
+    let refused_events = operator
+        .patch(
+            &format!("{base}/{wid}"),
+            &json!({"events": ["card.deleted"]}),
+        )
+        .await;
+    refused_events.check_forbidden();
+    assert_eq!(refused_events.error_reason(), "plan_limit");
+    ts.teardown().await;
+}
+
+/// Item 6: If another admin enables `require_passkey` after the pre-check (e.g. while
+/// outbound URL validation is in flight), the mutation boundary re-verifies the live
+/// policy and session step-up under the org/session lock and refuses the un-stepped write.
+#[tokio::test]
+async fn webhook_mutation_rechecks_passkey_policy_after_url_validation() {
+    let (sink, ts, org_id, operator) = setup_enterprise_webhook_org("Passkey Flip Org").await;
+    let pw_digest = fvoci_server::auth::secret::token_digest(&operator.token);
+    let pw_session = ts
+        .app
+        .store()
+        .get_session(&pw_digest, fvoci_server::auth::now_millis(), 0)
+        .await
+        .expect("pw session");
+    let org_app = ts.app.scoped(Tenant::org(&org_id).expect("org tenant"));
+
+    let new_ep = |description: &str| NewWebhookEndpoint {
+        url: sink.url.clone(),
+        description: description.to_owned(),
+        events: vec![WebhookEventType::CardCreated],
+        payload_format: WebhookPayloadFormat::Fvoci,
+        workspace_id: None,
+    };
+    let created = org_app
+        .create_webhook_endpoint(&org_id, &pw_session, &new_ep("before policy"))
+        .await
+        .expect("allowed when require_passkey is off");
+    let wid = created.endpoint.id.clone();
+
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE organizations SET require_passkey = true, require_passkey_at = now() \
+             WHERE id = '{org_id}'"
+        ))
+        .await
+        .expect("flip require_passkey");
+
+    let create_err = org_app
+        .create_webhook_endpoint(&org_id, &pw_session, &new_ep("must fail"))
+        .await
+        .expect_err("un-stepped create refused");
+    assert_eq!(create_err.status(), 403, "{create_err:?}");
+
+    let patch_err = org_app
+        .change_webhook_endpoint(
+            &wid,
+            &pw_session,
+            &WebhookEndpointPatch {
+                url: Some(sink.url.clone()),
+                description: Some("should not commit".to_owned()),
+                ..WebhookEndpointPatch::default()
+            },
+        )
+        .await
+        .expect_err("un-stepped patch refused");
+    assert_eq!(patch_err.status(), 403, "{patch_err:?}");
+
+    let rot_err = org_app
+        .rotate_webhook_secret(&org_id, &wid, &pw_session)
+        .await
+        .expect_err("un-stepped rotate-secret refused");
+    assert_eq!(rot_err.status(), 403, "{rot_err:?}");
+
+    let del_err = org_app
+        .delete_webhook_endpoint(&wid, &pw_session)
+        .await
+        .expect_err("un-stepped delete refused");
+    assert_eq!(del_err.status(), 403, "{del_err:?}");
+
+    let endpoints = org_app.webhook_endpoints().await.expect("list");
+    assert_eq!(endpoints.len(), 1);
+    assert_eq!(endpoints[0].description, "before policy");
+    ts.teardown().await;
+}
+
+/// Item 10: Erasing a user's personal space immediately deletes non-blob (`blob_id IS NULL`)
+/// physical file objects from storage and clears `loose_objects` without waiting for sweep.
+#[tokio::test]
+async fn personal_space_erasure_immediately_deletes_non_blob_files() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let user2 = ts.client2.me().await;
+    let own = own_workspace(&ts.client2).await;
+    let board: Container = ts
+        .client2
+        .create_board(&new_board(
+            &own.id,
+            ContainerVisibility::Private,
+            "Legacy File",
+        ))
+        .await
+        .created_json();
+
+    let file_id = new_id();
+    let stored_name = format!("{file_id}.txt");
+    let path = FileKey {
+        org_id: &own.org_id,
+        container_id: &board.id,
+        secret: &stored_name,
+    }
+    .to_string();
+    ts.app
+        .files()
+        .put_bytes(&path, Bytes::from_static(b"personal legacy file"))
+        .await
+        .expect("write non-blob file");
+    let now = fvoci_server::auth::now_millis();
+    ts.app
+        .store()
+        .for_org(&own.org_id)
+        .expect("own org handle")
+        .save_file_record(&FileRecord {
+            id: file_id,
+            container_id: board.id,
+            stored_name,
+            name: "legacy.txt".to_owned(),
+            extension: ".txt".to_owned(),
+            path: path.clone(),
+            size: 20,
+            blob_id: None,
+            created_by: user2.id.clone(),
+            search_text_extracted: true,
+            created_at: now,
+            ..FileRecord::default()
+        })
+        .await
+        .expect("save non-blob file record");
+    assert!(
+        ts.app.files().open(&path, None).await.is_ok(),
+        "non-blob file must exist before erasure"
+    );
+
+    let operator = confirm_password(&ts, &ts.client).await;
+    operator
+        .post(
+            &format!("/operator/users/{}/erase", user2.id),
+            &json!({"reason": "PIPA immediate erasure"}),
+        )
+        .await
+        .check_no_content();
+
+    let loose = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT count(*)::text FROM loose_objects WHERE path = '{path}'"
+        ))
+        .await
+        .expect("count loose");
+    assert_eq!(loose, ["0"], "loose_objects must be cleared immediately");
+    assert!(
+        matches!(
+            ts.app.files().open(&path, None).await,
+            Err(StorageError::NotFound(_))
+        ),
+        "non-blob physical file in personal space must be deleted immediately on erasure"
     );
     ts.teardown().await;
 }

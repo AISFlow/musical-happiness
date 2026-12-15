@@ -170,12 +170,21 @@ impl Store {
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
             let org = scope.org()?;
-            let mut check = scope.sql("SELECT etag FROM dav_nodes WHERE org_id = ");
+            let mut check = scope.sql(
+                "SELECT n.etag FROM dav_nodes AS n \
+                 JOIN organizations AS o ON o.id = n.org_id \
+                 LEFT JOIN workspaces AS w ON w.org_id = n.org_id AND w.id = n.workspace_id \
+                 WHERE n.org_id = ",
+            );
             check
                 .bind(org.clone())
-                .push_bind(" AND id = ", Id(dav_node_id))
-                .push(" AND kind = 'resource' AND NOT is_metadata_hidden")
-                .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share));
+                .push_bind(" AND n.id = ", Id(dav_node_id))
+                .push(
+                    " AND n.deleted_at IS NULL AND o.deleted_at IS NULL \
+                     AND (n.root_kind <> 'workspace' OR w.deleted_at IS NULL) \
+                     AND n.kind = 'resource' AND NOT n.is_metadata_hidden",
+                )
+                .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share.of("n")));
             let current_etag: Option<String> = scope.first(check).await?;
             if current_etag.as_deref() != Some(expected_etag) {
                 return Ok(false);
@@ -308,12 +317,16 @@ impl Store {
                  FROM library_pages AS p \
                  JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
                  JOIN organizations AS o ON o.id = p.org_id \
+                 LEFT JOIN workspaces AS w ON w.org_id = n.org_id AND w.id = n.workspace_id \
                  LEFT JOIN library_ingest_jobs AS j \
                    ON j.org_id = p.org_id AND j.dav_node_id = p.dav_node_id \
                  WHERE p.analyzer_version < ",
             );
             sql.bind(current_version)
-                .push(" AND n.deleted_at IS NULL AND o.deleted_at IS NULL")
+                .push(
+                    " AND n.deleted_at IS NULL AND o.deleted_at IS NULL \
+                     AND (n.root_kind <> 'workspace' OR w.deleted_at IS NULL)",
+                )
                 .push(" AND (j.id IS NULL OR j.status NOT IN ('pending', 'running'))")
                 .push_bind(" LIMIT ", limit.clamp(1, 200));
             scope

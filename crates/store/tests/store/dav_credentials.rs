@@ -403,7 +403,8 @@ async fn interleaving_password_change_first_deletes_other_session() {
         .expect("list tokens");
     assert!(
         live.is_empty(),
-        "ended session must never leave a live DAV token after password change: {live:?}"
+        "ended session must never leave a live DAV token after password change (count = {})",
+        live.len()
     );
     test.teardown().await;
 }

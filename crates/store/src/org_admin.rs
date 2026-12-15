@@ -366,8 +366,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
-            // Of a restoration and the removal for good, the one that comes second finds
-            // the workspace the first left: the removal holds the row.
+            // Restoration and purge serialize on the org row.
             let mut sql = scope.sql("UPDATE workspaces SET deleted_at = NULL");
             sql.push_bind(", modified_by = ", OptId(actor_id))
                 .push_bind(", updated_at = ", Time(scope.now_millis()))
@@ -377,6 +376,7 @@ impl Store {
             if scope.execute(sql).await.map_err(name_taken)? == 0 {
                 return Err(StoreError::not_found("workspace in the trash"));
             }
+            crate::embeddings::upkeep::requeue_workspace_sources(scope, workspace_id).await?;
             let entry = AuditEntry::new("", actor_id, AuditAction::WorkspaceRestored, workspace_id);
             audit::record_entry(scope, &entry).await
         })

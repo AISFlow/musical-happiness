@@ -74,12 +74,21 @@ async fn lock_and_trash_org_workspaces(scope: &mut Scope<'_>) -> Result<Vec<Stri
 
 /// Hard-purges the scope's organization and all of its workspaces, Trash, WebDAV trees,
 /// sessions, and doomed blobs in strict global [`LockRank`] order:
-/// `OrgBlobs -> Organization -> Workspace (sorted) -> Container (sorted) -> Block (sorted)
-/// -> DavTree (sorted) -> StagedBlob (sorted) -> Blob (sorted) -> OrgStorage`.
+/// `OrgBlobs -> Organization -> Provider (sorted) -> Workspace (sorted) -> Container (sorted)
+/// -> Block (sorted) -> DavTree (sorted) -> StagedBlob (sorted) -> Blob (sorted) -> OrgStorage`.
 pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
     _held: HeldForRemoval<'c>,
 ) -> Result<RemovedOrganization, StoreError> {
+    // Lock OIDC providers before any deeper lock so concurrent token issuances holding
+    // `Provider(Share)` commit before session deletion and token revocation, and later
+    // issuances block until the organization (and its providers) are deleted.
+    let mut providers_sql = scope.sql("SELECT id FROM oidc_providers WHERE org_id = ");
+    providers_sql.bind(scope.org()?).push(" ORDER BY id");
+    let _providers: Vec<String> = scope
+        .all_held(LockRank::Provider, providers_sql, RowLock::Update)
+        .await?;
+
     let mut sql = scope.sql("UPDATE organizations SET default_workspace_id = NULL WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
@@ -124,14 +133,11 @@ pub(crate) async fn remove_organization<'c>(
     let mut sql = scope.sql("DELETE FROM time_entries WHERE org_id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
+    let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
+    sql.bind(scope.org()?).push(" RETURNING id");
+    let sessions: Vec<String> = scope.all(sql).await?;
     crate::api_tokens::revoke_of_organization_providers(scope).await?;
     crate::dav::revoke_of_organization_providers(scope).await?;
-    let mut sql = scope.sql("SELECT id FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    let sessions: Vec<String> = scope.all(sql).await?;
-    let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
     let org_blobs = crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
     removed.zeroed_blob_paths.extend(org_blobs);
     removed.zeroed_blob_paths.sort_unstable();

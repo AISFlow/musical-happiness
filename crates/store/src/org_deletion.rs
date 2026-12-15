@@ -12,8 +12,8 @@
 //! privacy destruction register keeps a record that names the organization by a digest
 //! only.
 
-mod policy;
-pub use policy::OrgPasskeyRequirement;
+pub(crate) mod policy;
+pub use policy::{OrgPasskeyRequirement, PasskeyStepUpFailure};
 
 use fvoci_model::org_deletion::{
     OrgDeletion, OrgDeletionRefusal, PendingOrgDeletion, PendingOrgDeletionCursor,
@@ -160,14 +160,11 @@ impl Store {
     /// Returns [`StoreError::Database`] if a statement fails; nothing is changed then.
     pub async fn cancel_org_deletion(&self, actor_id: &str, now: i64) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
-            let Some(row) = hold_standing(scope, actor_id, RowLock::Update).await? else {
+            let Some(row) = hold_standing(scope, actor_id, RowLock::NoKeyUpdate).await? else {
                 return Ok(false);
             };
             // Its 30 days over, it goes, whether the housekeeping came by yet or not.
-            if row
-                .opt_time(5)?
-                .is_none_or(|purge_after| purge_after <= now)
-            {
+            if row.opt_time(5)?.is_none_or(|due| due <= now) {
                 return Ok(false);
             }
             let mut sql = scope.sql(
@@ -177,6 +174,7 @@ impl Store {
             sql.bind(Time(now))
                 .push_bind(" WHERE purge_after IS NOT NULL AND id = ", scope.org()?);
             scope.execute(sql).await?;
+            crate::embeddings::upkeep::requeue_org_sources(scope).await?;
             record(scope, actor_id, AuditAction::OrgDeletionCancelled, now).await?;
             Ok(true)
         })

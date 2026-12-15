@@ -10,10 +10,14 @@
 //! An account's own space has no endpoint: what is in it is its owner's alone.
 
 use fvoci_model::{
-    IssuedWebhookEndpoint, NewWebhookEndpoint, WebhookDelivery, WebhookEndpoint,
-    WebhookEndpointPatch, WebhookEvent, WebhookPayload, WebhookTest, is_id, new_id,
+    IssuedWebhookEndpoint, NewWebhookEndpoint, Session, WebhookDelivery, WebhookEndpoint,
+    WebhookEndpointPatch, WebhookEvent, WebhookEventType, WebhookPayload, WebhookTest, is_id,
+    new_id,
 };
-use fvoci_store::{EndpointChange, EndpointMade, NewEndpointRow, Redelivery};
+use fvoci_store::{
+    EndpointChange, EndpointChanged, EndpointDeleted, EndpointMade, NewEndpointRow,
+    PasskeyStepUpFailure, Redelivery,
+};
 
 use super::App;
 use super::list_page::ListPage;
@@ -63,7 +67,7 @@ impl App {
     pub async fn create_webhook_endpoint(
         &self,
         org_id: &str,
-        actor_id: &str,
+        session: &Session,
         new: &NewWebhookEndpoint,
     ) -> Result<IssuedWebhookEndpoint, AppError> {
         new.validate()?;
@@ -89,7 +93,7 @@ impl App {
         };
         match self
             .store()
-            .create_webhook_endpoint(row, actor_id)
+            .create_webhook_endpoint_for_session(row, &session.user_id, &session.id)
             .await
             .or_missing("organization")?
         {
@@ -99,20 +103,22 @@ impl App {
             )
             .with_reason(Reason::WebhookLimit)),
             EndpointMade::NoSuchWorkspace => Err(AppError::not_found("workspace")),
+            EndpointMade::PasskeyStepUpRequired(failure) => Err(passkey_step_up_error(failure)),
         }
     }
 
     /// Changes the endpoint `endpoint_id` as `patch` says, on behalf of the
-    /// administrator `actor_id`.
+    /// administrator's `session`.
     ///
     /// # Errors
     ///
-    /// Returns 400 for a change that is refused, 404 if there is no such endpoint or
-    /// the actor administers the organization no more, and the store's error.
+    /// Returns 400 for a change that is refused, 403 (`passkey_step_up_required` or
+    /// `plan_limit`), 404 if there is no such endpoint or the actor administers the
+    /// organization no more, and the store's error.
     pub async fn change_webhook_endpoint(
         &self,
         endpoint_id: &str,
-        actor_id: &str,
+        session: &Session,
         patch: &WebhookEndpointPatch,
     ) -> Result<WebhookEndpoint, AppError> {
         patch.validate()?;
@@ -129,8 +135,13 @@ impl App {
             .validate()?;
         }
         let resulting_enabled = patch.enabled.unwrap_or(endpoint.enabled);
-        let mutates_delivery =
-            patch.url.is_some() || patch.events.is_some() || patch.payload_format.is_some();
+        let mutates_delivery = patch.url.as_deref().is_some_and(|url| url != endpoint.url)
+            || patch.events.as_deref().is_some_and(|events| {
+                canonical_events(events) != canonical_events(&endpoint.events)
+            })
+            || patch
+                .payload_format
+                .is_some_and(|format| format != endpoint.payload_format);
         if patch.enabled == Some(true) || (resulting_enabled && mutates_delivery) {
             let entitlements = self.entitlements().await?;
             if !entitlements.can_use_org_webhooks {
@@ -155,28 +166,33 @@ impl App {
             enabled: patch.enabled,
             secret_sealed: None,
         };
-        self.store()
-            .change_webhook_endpoint(endpoint_id, change, actor_id)
+        match self
+            .store()
+            .change_webhook_endpoint_for_session(endpoint_id, change, &session.user_id, &session.id)
             .await
             .or_missing("organization")?
-            .ok_or_else(|| AppError::not_found("webhook endpoint"))
+        {
+            EndpointChanged::Changed(endpoint) => Ok(endpoint),
+            EndpointChanged::NotFound => Err(AppError::not_found("webhook endpoint")),
+            EndpointChanged::PasskeyStepUpRequired(failure) => Err(passkey_step_up_error(failure)),
+        }
     }
 
     /// Gives the endpoint `endpoint_id` a new signing secret, answered once, on behalf
-    /// of the administrator `actor_id`. The one it replaces signs beside it for a day
+    /// of the administrator's `session`. The one it replaces signs beside it for a day
     /// ([`PREVIOUS_SECRET_SIGNS_MILLIS`](fvoci_store::PREVIOUS_SECRET_SIGNS_MILLIS)),
     /// for the receiver to take the new one; the one before that signs nothing more.
     ///
     /// # Errors
     ///
-    /// Returns 404 if there is no such endpoint or the actor administers the
-    /// organization no more, 409 without the server's key (`secret_key_required`), and
-    /// the store's error.
+    /// Returns 403 (`passkey_step_up_required`), 404 if there is no such endpoint or the
+    /// actor administers the organization no more, 409 without the server's key
+    /// (`secret_key_required`), and the store's error.
     pub async fn rotate_webhook_secret(
         &self,
         org_id: &str,
         endpoint_id: &str,
-        actor_id: &str,
+        session: &Session,
     ) -> Result<IssuedWebhookEndpoint, AppError> {
         // There first: what is not there is not there, with the server's key or without.
         self.webhook_endpoint(endpoint_id).await?;
@@ -186,37 +202,43 @@ impl App {
             secret_sealed: Some(&sealed),
             ..EndpointChange::default()
         };
-        let endpoint = self
+        let endpoint = match self
             .store()
-            .change_webhook_endpoint(endpoint_id, change, actor_id)
-            .await
-            .or_missing("organization")?
-            .ok_or_else(|| AppError::not_found("webhook endpoint"))?;
-        Ok(IssuedWebhookEndpoint { endpoint, secret })
-    }
-
-    /// Deletes the endpoint `endpoint_id` and its log, on behalf of the administrator
-    /// `actor_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 if there is no such endpoint or the actor administers the
-    /// organization no more, and the store's error.
-    pub async fn delete_webhook_endpoint(
-        &self,
-        endpoint_id: &str,
-        actor_id: &str,
-    ) -> Result<(), AppError> {
-        named(endpoint_id, "webhook endpoint")?;
-        if self
-            .store()
-            .delete_webhook_endpoint(endpoint_id, actor_id)
+            .change_webhook_endpoint_for_session(endpoint_id, change, &session.user_id, &session.id)
             .await
             .or_missing("organization")?
         {
-            Ok(())
-        } else {
-            Err(AppError::not_found("webhook endpoint"))
+            EndpointChanged::Changed(endpoint) => endpoint,
+            EndpointChanged::NotFound => return Err(AppError::not_found("webhook endpoint")),
+            EndpointChanged::PasskeyStepUpRequired(failure) => {
+                return Err(passkey_step_up_error(failure));
+            }
+        };
+        Ok(IssuedWebhookEndpoint { endpoint, secret })
+    }
+
+    /// Deletes the endpoint `endpoint_id` and its log, on behalf of the administrator's
+    /// `session`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 (`passkey_step_up_required`), 404 if there is no such endpoint or the
+    /// actor administers the organization no more, and the store's error.
+    pub async fn delete_webhook_endpoint(
+        &self,
+        endpoint_id: &str,
+        session: &Session,
+    ) -> Result<(), AppError> {
+        named(endpoint_id, "webhook endpoint")?;
+        match self
+            .store()
+            .delete_webhook_endpoint_for_session(endpoint_id, &session.user_id, &session.id)
+            .await
+            .or_missing("organization")?
+        {
+            EndpointDeleted::Deleted => Ok(()),
+            EndpointDeleted::NotFound => Err(AppError::not_found("webhook endpoint")),
+            EndpointDeleted::PasskeyStepUpRequired(failure) => Err(passkey_step_up_error(failure)),
         }
     }
 
@@ -354,6 +376,28 @@ impl App {
         };
         Ok(key.seal(secret, &secret_context(org_id, endpoint_id)))
     }
+}
+
+/// Canonical sorted, deduplicated event names for comparing against stored endpoints.
+fn canonical_events(events: &[WebhookEventType]) -> Vec<&'static str> {
+    let mut words: Vec<&'static str> = events.iter().map(|kind| kind.as_str()).collect();
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
+/// Maps a transactional passkey step-up refusal to the HTTP 403 problem response.
+fn passkey_step_up_error(failure: PasskeyStepUpFailure) -> AppError {
+    let message = match failure {
+        PasskeyStepUpFailure::Missing => {
+            "step up with an active passkey: the organization requires passkeys"
+        }
+        PasskeyStepUpFailure::Cooldown => {
+            "a passkey registered with a password cannot satisfy this organization's \
+             passkey policy for 24 hours"
+        }
+    };
+    AppError::forbidden(message).with_reason(Reason::PasskeyStepUpRequired)
 }
 
 /// Text that is no identifier names nothing: 404 `what`, as for an identifier of

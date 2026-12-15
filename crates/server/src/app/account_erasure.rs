@@ -275,6 +275,7 @@ impl App {
             );
             // Those made through its provider: the account's own are closed already.
             self.ws().close(removed.ended.into_scope());
+            self.remove_files(&removed.purged.files).await;
             self.remove_zeroed_blobs(&removed.purged.zeroed_blob_paths)
                 .await;
         }

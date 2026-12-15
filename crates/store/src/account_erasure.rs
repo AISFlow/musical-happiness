@@ -793,7 +793,8 @@ async fn heir_in(
 ) -> Result<Option<String>, StoreError> {
     let mut sql = scope.sql(
         "SELECT wm.user_id FROM workspace_members AS wm JOIN users AS u ON u.id = wm.user_id \
-         WHERE u.deleted_at IS NULL AND wm.workspace_id = ",
+         WHERE u.deleted_at IS NULL AND u.erased_at IS NULL \
+         AND u.processing_suspended_at IS NULL AND wm.workspace_id = ",
     );
     sql.bind(Id(workspace_id))
         .push_bind(" AND wm.user_id <> ", Id(user_id))

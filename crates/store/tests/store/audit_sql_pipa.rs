@@ -1,5 +1,6 @@
 //! Regression tests for Phase 2 Axis 1 SQL/PIPA remediation (items A1-1..A1-6, B1-1..B1-6).
 
+mod embeddings;
 mod tokens;
 
 use std::num::NonZeroU32;
@@ -13,8 +14,9 @@ use fvoci_store::embeddings::EmbeddingSource;
 use fvoci_store::paper::prepare_pages_for_storage;
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
-    EndpointChange, Making, MemberChange, MembershipChange, NotificationReader, OrgDeletionAsked,
-    OrgPurger, OrgRoleChange, OverPlan, Paging, Store, StoreError,
+    Attempt, ClaimLimits, DeliveryLimits, EndpointChange, Erasing, ErasureInitiator, Making,
+    MemberChange, MembershipChange, NotificationReader, OrgDeletionAsked, OrgPurger, OrgRoleChange,
+    OverPlan, Paging, Settled, Store, StoreError,
 };
 
 use crate::attachment_search::{insert_card_with_files, plain_body, save_doc_file};
@@ -271,7 +273,8 @@ async fn last_admin_guards_exclude_suspended_and_pending_deletion_admins() {
         .expect("standing");
     assert!(
         standing.sole_admin_of.iter().any(|o| o.id == test.org_id),
-        "alice must be sole org admin when bob is suspended: {standing:?}"
+        "alice must be sole org admin when bob is suspended (sole_admin_of={})",
+        standing.sole_admin_of.len()
     );
     assert!(
         !test
@@ -338,12 +341,12 @@ struct EmbeddingFixtures {
 }
 
 #[derive(Clone, Copy)]
-enum BoardFlavor {
+pub(super) enum BoardFlavor {
     Live,
     Template,
 }
 
-async fn seed_board_with_doc(
+pub(super) async fn seed_board_with_doc(
     test: &TestStore,
     ws: &str,
     alice: &str,
@@ -589,6 +592,22 @@ async fn change_webhook_endpoint_enforces_entitlement_gate() {
         )
         .await
     ));
+    let kept = test
+        .change_webhook_endpoint(
+            &ep,
+            EndpointChange {
+                url: Some("https://hooks.example.com/in"),
+                description: Some("updated after downgrade"),
+                events: Some(&[WebhookEventType::CardCreated]),
+                payload_format: Some(WebhookPayloadFormat::Fvoci),
+                ..EndpointChange::default()
+            },
+            &alice,
+        )
+        .await
+        .expect("unchanged delivery config allowed")
+        .expect("endpoint exists");
+    assert_eq!(kept.description, "updated after downgrade");
     assert!(
         test.change_webhook_endpoint(
             &ep,
@@ -602,50 +621,270 @@ async fn change_webhook_endpoint_enforces_entitlement_gate() {
         .expect("secret rotation allowed")
         .is_some()
     );
+    assert_disable_and_reenable_gate(&test, &ep, &alice).await;
+    test.teardown().await;
+}
+
+async fn assert_disable_and_reenable_gate(test: &TestStore, ep: &str, alice: &str) {
     let disabled = test
         .change_webhook_endpoint(
-            &ep,
+            ep,
             EndpointChange {
                 enabled: Some(false),
                 ..EndpointChange::default()
             },
-            &alice,
+            alice,
         )
         .await
         .expect("disable allowed")
         .expect("endpoint exists");
-    assert!(!disabled.enabled);
-    assert!(is_over(
-        test.change_webhook_endpoint(
-            &ep,
+    assert!(
+        !disabled.enabled,
+        "disabling an existing webhook endpoint must succeed after downgrade"
+    );
+    let reenable = test
+        .change_webhook_endpoint(
+            ep,
             EndpointChange {
                 enabled: Some(true),
                 ..EndpointChange::default()
             },
-            &alice,
+            alice,
+        )
+        .await;
+    assert!(
+        matches!(
+            reenable,
+            Err(StoreError::OverPlan(OverPlan::Limit(
+                Capability::CanUseOrgWebhooks
+            )))
+        ),
+        "re-enabling a webhook endpoint must remain plan-gated after downgrade"
+    );
+}
+
+/// Item 3: `Store::redeliver_webhook` enforces `require_org_webhooks` under `OrgPlan`,
+/// rejecting manual redelivery of settled events after downgrade to a zero-allowance plan.
+#[tokio::test]
+async fn redeliver_webhook_enforces_entitlement_gate() {
+    let test = common::setup().await;
+    test.set_entitlement_mode(EntitlementMode::On);
+    let alice = admin(&test, "wh_redel_alice").await;
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE org_entitlements SET can_use_org_webhooks = true, max_org_webhooks = 5 \
+             WHERE org_id = '{}'",
+            test.org_id
+        ))
+        .await
+        .expect("enable webhooks");
+
+    let ep = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let noted = test
+        .note_webhook_test(&ep, &new_id(), &alice)
+        .await
+        .expect("note test")
+        .expect("enabled");
+    let claimed = test
+        .system()
+        .claim_webhook_deliveries(
+            T0 + 100_000,
+            T0 + 200_000,
+            ClaimLimits {
+                rows: 10,
+                per_endpoint: 5,
+                per_org: 5,
+            },
         )
         .await
-    ));
+        .expect("claim");
+    assert_eq!(claimed.len(), 1);
+    let settled = test
+        .system()
+        .settle_webhook_delivery(
+            &claimed[0],
+            Attempt {
+                at: T0 + 100_050,
+                latency_ms: 10,
+                status: Some(200),
+                error: None,
+            },
+            T0 + 160_000,
+            DeliveryLimits {
+                max_attempts: 5,
+                disable_after: 5,
+            },
+        )
+        .await
+        .expect("settle");
+    assert_eq!(settled, Settled::Done);
+
+    // Zero-allowance downgrade (`max_org_webhooks = 0`) rejects manual redelivery.
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE org_entitlements SET can_use_org_webhooks = true, max_org_webhooks = 0 \
+             WHERE org_id = '{}'",
+            test.org_id
+        ))
+        .await
+        .expect("downgrade max=0");
+    let err_zero = test
+        .redeliver_webhook(&ep, &noted.event_id, 100, &alice)
+        .await;
+    assert!(
+        matches!(
+            err_zero,
+            Err(StoreError::OverPlan(OverPlan::Limit(
+                Capability::MaxOrgWebhooks
+            )))
+        ),
+        "expected MaxOrgWebhooks, got {err_zero:?}"
+    );
+
+    // Feature-disabled downgrade (`can_use_org_webhooks = false`) also rejects redelivery.
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE org_entitlements SET can_use_org_webhooks = false, max_org_webhooks = 0 \
+             WHERE org_id = '{}'",
+            test.org_id
+        ))
+        .await
+        .expect("downgrade flag=false");
+    let err_off = test
+        .redeliver_webhook(&ep, &noted.event_id, 100, &alice)
+        .await;
+    assert!(
+        matches!(
+            err_off,
+            Err(StoreError::OverPlan(OverPlan::Limit(
+                Capability::CanUseOrgWebhooks
+            )))
+        ),
+        "expected CanUseOrgWebhooks, got {err_off:?}"
+    );
     test.teardown().await;
 }
 
-/// B1-6: `Store::find_stale_analyzer_nodes` excludes soft-deleted `dav_nodes` and
-/// soft-deleted organizations.
+/// Item 2: Private-board handover during account erasure skips suspended and
+/// pending-deletion workspace admins, picking the oldest active direct admin or recording
+/// `boards_without_admin` when no eligible successor exists.
+#[tokio::test]
+async fn private_board_handover_skips_suspended_and_pending_deletion_admins() {
+    let test = common::setup().await;
+    let org_admin = admin(&test, "ho_org_admin").await;
+    let alice = common::user(&test, "ho_alice").await;
+    let bob = common::user(&test, "ho_bob").await;
+    let carol = common::user(&test, "ho_carol").await;
+    let dave = common::user(&test, "ho_dave").await;
+
+    // Workspace 1: Alice (sole board admin), Bob (older, suspended), Carol (newer, active).
+    let ws1 = common::workspace_of(&test, &[&alice, &bob, &carol]).await;
+    // Workspace 2: Alice (sole board admin), Bob (suspended), Dave (pending deletion).
+    let ws2 = common::workspace_of(&test, &[&alice, &bob, &dave]).await;
+    for (ws, uid, ts) in [
+        (&ws1, &alice, T0),
+        (&ws1, &bob, T0 + 1_000),
+        (&ws1, &carol, T0 + 2_000),
+        (&ws2, &alice, T0),
+        (&ws2, &bob, T0 + 1_000),
+        (&ws2, &dave, T0 + 2_000),
+    ] {
+        test.execute_unchecked(&format!(
+            "UPDATE workspace_members SET role = 'admin', via_org_admin = false, created_at = {} \
+             WHERE workspace_id = '{ws}' AND user_id = '{uid}'",
+            time_sql(ts)
+        ))
+        .await
+        .expect("set direct ws admin");
+    }
+
+    let mut b1 = Container {
+        id: new_id(),
+        workspace_id: ws1.clone(),
+        visibility: ContainerVisibility::Private,
+        title: "Handover To Carol".to_owned(),
+        ..Container::default()
+    };
+    let mut b2 = Container {
+        id: new_id(),
+        workspace_id: ws2.clone(),
+        visibility: ContainerVisibility::Private,
+        title: "No Successor".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut b1, &alice)
+        .await
+        .expect("b1");
+    test.insert_container_with_admin(&mut b2, &alice)
+        .await
+        .expect("b2");
+
+    suspend_user(&test, &bob).await;
+    mark_user_pending_deletion(&test, &dave).await;
+
+    test.system()
+        .begin_account_erasure_with_initiator(
+            &alice,
+            T0 + 5_000,
+            Erasing::AtOnce,
+            &ErasureInitiator::operator_web(&org_admin),
+        )
+        .await
+        .expect("begin erasure");
+    let left = test
+        .erase_account_from_organization(&alice, Erasing::AtOnce)
+        .await
+        .expect("erase alice from org");
+
+    assert_eq!(
+        left.handed_over.len(),
+        1,
+        "exactly one private board must be handed over"
+    );
+    assert_eq!(left.handed_over[0].container_id, b1.id);
+    assert_eq!(left.handed_over[0].heir_id, carol);
+    assert_eq!(left.boards_without_admin, vec![b2.id.clone()]);
+
+    let b1_members = test
+        .get_members_for_container(&b1.id)
+        .await
+        .expect("b1 members");
+    assert!(
+        b1_members
+            .iter()
+            .any(|m| m.user_id == carol && m.role == ContainerRole::Admin),
+        "carol must become b1 admin"
+    );
+    assert!(
+        !b1_members.iter().any(|m| m.user_id == bob),
+        "suspended bob must not inherit b1"
+    );
+    test.teardown().await;
+}
+
+/// B1-6 & Item 7: `Store::find_stale_analyzer_nodes` and `Store::replace_library_pages`
+/// exclude soft-deleted `dav_nodes`, soft-deleted workspaces, and soft-deleted organizations.
 #[tokio::test]
 async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
     let test = common::setup().await;
     let alice = admin(&test, "stale_alice").await;
     let ws = common::workspace_of(&test, &[&alice]).await;
+    let trashed_ws = common::workspace_of(&test, &[&alice]).await;
     let root = test
         .ensure_workspace_root(&ws, &alice)
         .await
         .expect("dav root");
+    let trashed_root = test
+        .ensure_workspace_root(&trashed_ws, &alice)
+        .await
+        .expect("trashed dav root");
     let live = upload_dav_file(&test, &root.id, "live.pdf", &alice, 10).await;
     let deleted = upload_dav_file(&test, &root.id, "gone.pdf", &alice, 11).await;
+    let in_trashed_ws = upload_dav_file(&test, &trashed_root.id, "tws.pdf", &alice, 12).await;
 
     let mut next_ver = 2;
-    for node in [&live, &deleted] {
-        let pages = prepare_pages_for_storage(&[(1, "text".to_owned())]);
+    let pages = prepare_pages_for_storage(&[(1, "text".to_owned())]);
+    for node in [&live, &deleted, &in_trashed_ws] {
         next_ver = pages[0].analyzer_version + 1;
         assert!(
             test.replace_library_pages(&node.id, &node.etag, &pages)
@@ -657,6 +896,12 @@ async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
         .await
         .expect("mark initial ingest jobs done");
     soft_delete_dav_node(&test, &deleted.id, &alice).await;
+    test.execute_unchecked(&format!(
+        "UPDATE workspaces SET deleted_at = {} WHERE id = '{trashed_ws}'",
+        time_sql(T0)
+    ))
+    .await
+    .expect("trash workspace");
 
     let stale = test
         .system()
@@ -665,6 +910,22 @@ async fn find_stale_analyzer_nodes_excludes_soft_deleted_nodes_and_orgs() {
         .expect("find stale");
     let ids: Vec<&str> = stale.iter().map(|n| n.dav_node_id.as_str()).collect();
     assert_eq!(ids, vec![live.id.as_str()]);
+
+    // Worker-side recheck (`replace_library_pages`) also refuses trashed node / trashed workspace.
+    assert!(
+        !test
+            .replace_library_pages(&in_trashed_ws.id, &in_trashed_ws.etag, &pages)
+            .await
+            .expect("replace in trashed ws"),
+        "replace_library_pages must refuse files in a trashed workspace"
+    );
+    assert!(
+        !test
+            .replace_library_pages(&deleted.id, &deleted.etag, &pages)
+            .await
+            .expect("replace deleted node"),
+        "replace_library_pages must refuse soft-deleted DAV nodes"
+    );
 
     test.system()
         .execute_unchecked(&format!(

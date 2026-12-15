@@ -13,15 +13,19 @@
 //! those whose post is under way, which settle as they go; turned on again, they are
 //! due at once.
 
+mod rows;
+
 use fvoci_model::{
-    NotificationKind, OrgRole, WEBHOOK_ENDPOINTS_PER_ORG, WebhookDisabledReason, WebhookEndpoint,
-    WebhookEventType, WebhookPayloadFormat,
+    WEBHOOK_ENDPOINTS_PER_ORG, WebhookEndpoint, WebhookEventType, WebhookPayloadFormat,
 };
 
+use self::rows::{events_param, find, mutates_delivery, park_deliveries};
+pub(crate) use self::rows::{payload_format, turn_off_failing};
 use crate::Store;
-use crate::db::{FromRow, Id, OptId, OptTime, Param, Row, Scope, Time};
+use crate::db::{Id, OptId, Time};
 use crate::error::StoreError;
 use crate::org_admin;
+use crate::org_deletion::policy::{PasskeyStepUpFailure, verify_org_passkey_step_up_in_tx};
 
 /// The columns of an endpoint as [`WebhookEndpoint::from_row`] reads them.
 pub(crate) const ENDPOINT_COLUMNS: &str = "id, workspace_id, url, description, events, \
@@ -73,58 +77,30 @@ pub enum EndpointMade {
     TooMany,
     /// The workspace is none of the organization's in use.
     NoSuchWorkspace,
+    /// The organization requires a mature passkey step-up that the session does not hold.
+    PasskeyStepUpRequired(PasskeyStepUpFailure),
 }
 
-impl FromRow for WebhookEndpoint {
-    fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let events = row.json_as(4, "events")?;
-        let payload_format = payload_format(&row.text(5)?)?;
-        Ok(Self {
-            id: row.id(0)?,
-            workspace_id: row.opt_id(1)?,
-            url: row.text(2)?,
-            description: row.text(3)?,
-            events,
-            payload_format,
-            enabled: row.bool(6)?,
-            disabled_reason: row
-                .opt_text(7)?
-                .as_deref()
-                .map(disabled_reason)
-                .transpose()?,
-            failures: row.int(8)?,
-            created_by: row.opt_id(9)?,
-            created_at: row.time(10)?,
-            updated_at: row.time(11)?,
-            secret_rotated_at: row.time(12)?,
-        })
-    }
+/// What came of changing an endpoint in a session-verified transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EndpointChanged {
+    /// Endpoint updated as requested.
+    Changed(WebhookEndpoint),
+    /// No such endpoint in this organization.
+    NotFound,
+    /// The organization requires a mature passkey step-up that the session does not hold.
+    PasskeyStepUpRequired(PasskeyStepUpFailure),
 }
 
-pub(crate) fn payload_format(text: &str) -> Result<WebhookPayloadFormat, StoreError> {
-    text.parse().map_err(|_| StoreError::Corrupt {
-        column: "payload_format",
-        reason: format!("unknown payload format {text:?}"),
-    })
-}
-
-fn disabled_reason(text: &str) -> Result<WebhookDisabledReason, StoreError> {
-    match text {
-        "manual" => Ok(WebhookDisabledReason::Manual),
-        "failing" => Ok(WebhookDisabledReason::Failing),
-        other => Err(StoreError::Corrupt {
-            column: "disabled_reason",
-            reason: format!("unknown reason {other:?}"),
-        }),
-    }
-}
-
-/// The events as their column holds them: each once, in one order.
-fn events_param(events: &[WebhookEventType]) -> Result<Param, StoreError> {
-    let mut words: Vec<&str> = events.iter().map(|kind| kind.as_str()).collect();
-    words.sort_unstable();
-    words.dedup();
-    Param::jsonb(&words)
+/// What came of deleting an endpoint in a session-verified transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointDeleted {
+    /// Endpoint was deleted.
+    Deleted,
+    /// No such endpoint in this organization.
+    NotFound,
+    /// The organization requires a mature passkey step-up that the session does not hold.
+    PasskeyStepUpRequired(PasskeyStepUpFailure),
 }
 
 impl Store {
@@ -168,8 +144,40 @@ impl Store {
         new: NewEndpointRow<'_>,
         actor_id: &str,
     ) -> Result<EndpointMade, StoreError> {
+        self.create_webhook_endpoint_inner(new, actor_id, None)
+            .await
+    }
+
+    /// As [`Store::create_webhook_endpoint`], additionally re-verifying the organization's
+    /// live `require_passkey` policy against `session_id` under the org lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`], [`StoreError::OverPlan`], or [`StoreError::Database`].
+    pub async fn create_webhook_endpoint_for_session(
+        &self,
+        new: NewEndpointRow<'_>,
+        actor_id: &str,
+        session_id: &str,
+    ) -> Result<EndpointMade, StoreError> {
+        self.create_webhook_endpoint_inner(new, actor_id, Some(session_id))
+            .await
+    }
+
+    async fn create_webhook_endpoint_inner(
+        &self,
+        new: NewEndpointRow<'_>,
+        actor_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<EndpointMade, StoreError> {
         self.transaction(async |scope| {
-            org_admin::held_by_admin(scope, actor_id).await?;
+            let (_, held) = org_admin::held_by_admin(scope, actor_id).await?;
+            if let Some(session_id) = session_id
+                && let Err(failure) =
+                    verify_org_passkey_step_up_in_tx(scope, held, actor_id, session_id).await?
+            {
+                return Ok(EndpointMade::PasskeyStepUpRequired(failure));
+            }
             crate::entitlements::room_for_webhook(scope).await?;
             let mut sql = scope.sql("SELECT COUNT(*) FROM webhook_endpoints WHERE org_id = ");
             sql.bind(scope.org()?);
@@ -229,20 +237,54 @@ impl Store {
         change: EndpointChange<'_>,
         actor_id: &str,
     ) -> Result<Option<WebhookEndpoint>, StoreError> {
+        match self
+            .change_webhook_endpoint_inner(endpoint_id, change, actor_id, None)
+            .await?
+        {
+            EndpointChanged::Changed(endpoint) => Ok(Some(endpoint)),
+            EndpointChanged::NotFound | EndpointChanged::PasskeyStepUpRequired(_) => Ok(None),
+        }
+    }
+
+    /// As [`Store::change_webhook_endpoint`], additionally re-verifying the organization's
+    /// live `require_passkey` policy against `session_id` under the org lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`], [`StoreError::OverPlan`], or [`StoreError::Database`].
+    pub async fn change_webhook_endpoint_for_session(
+        &self,
+        endpoint_id: &str,
+        change: EndpointChange<'_>,
+        actor_id: &str,
+        session_id: &str,
+    ) -> Result<EndpointChanged, StoreError> {
+        self.change_webhook_endpoint_inner(endpoint_id, change, actor_id, Some(session_id))
+            .await
+    }
+
+    async fn change_webhook_endpoint_inner(
+        &self,
+        endpoint_id: &str,
+        change: EndpointChange<'_>,
+        actor_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<EndpointChanged, StoreError> {
         self.transaction(async |scope| {
-            org_admin::held_by_admin(scope, actor_id).await?;
-            let mut current_sql =
-                scope.sql("SELECT enabled FROM webhook_endpoints WHERE org_id = ");
-            current_sql
-                .bind(scope.org()?)
-                .push_bind(" AND id = ", Id(endpoint_id));
-            let Some(current_enabled): Option<bool> = scope.first(current_sql).await? else {
-                return Ok(None);
+            let (_, held) = org_admin::held_by_admin(scope, actor_id).await?;
+            if let Some(session_id) = session_id
+                && let Err(failure) =
+                    verify_org_passkey_step_up_in_tx(scope, held, actor_id, session_id).await?
+            {
+                return Ok(EndpointChanged::PasskeyStepUpRequired(failure));
+            }
+            let Some(current) = find(scope, endpoint_id).await? else {
+                return Ok(EndpointChanged::NotFound);
             };
-            let resulting_enabled = change.enabled.unwrap_or(current_enabled);
-            let mutates_delivery =
-                change.url.is_some() || change.events.is_some() || change.payload_format.is_some();
-            if change.enabled == Some(true) || (resulting_enabled && mutates_delivery) {
+            let resulting_enabled = change.enabled.unwrap_or(current.enabled);
+            if change.enabled == Some(true)
+                || (resulting_enabled && mutates_delivery(&current, change))
+            {
                 crate::entitlements::require_org_webhooks(scope).await?;
             }
             let now = scope.now_millis();
@@ -286,14 +328,17 @@ impl Store {
             sql.push_bind(" WHERE org_id = ", scope.org()?)
                 .push_bind(" AND id = ", Id(endpoint_id));
             if scope.execute(sql).await? == 0 {
-                return Ok(None);
+                return Ok(EndpointChanged::NotFound);
             }
             if let Some(enabled) = change.enabled {
                 let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
                 let due_at = enabled.then_some(now);
                 park_deliveries(scope, &org_id, endpoint_id, due_at, now).await?;
             }
-            find(scope, endpoint_id).await
+            Ok(match find(scope, endpoint_id).await? {
+                Some(endpoint) => EndpointChanged::Changed(endpoint),
+                None => EndpointChanged::NotFound,
+            })
         })
         .await
     }
@@ -310,111 +355,52 @@ impl Store {
         endpoint_id: &str,
         actor_id: &str,
     ) -> Result<bool, StoreError> {
+        Ok(matches!(
+            self.delete_webhook_endpoint_inner(endpoint_id, actor_id, None)
+                .await?,
+            EndpointDeleted::Deleted
+        ))
+    }
+
+    /// As [`Store::delete_webhook_endpoint`], additionally re-verifying the organization's
+    /// live `require_passkey` policy against `session_id` under the org lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] or [`StoreError::Database`].
+    pub async fn delete_webhook_endpoint_for_session(
+        &self,
+        endpoint_id: &str,
+        actor_id: &str,
+        session_id: &str,
+    ) -> Result<EndpointDeleted, StoreError> {
+        self.delete_webhook_endpoint_inner(endpoint_id, actor_id, Some(session_id))
+            .await
+    }
+
+    async fn delete_webhook_endpoint_inner(
+        &self,
+        endpoint_id: &str,
+        actor_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<EndpointDeleted, StoreError> {
         self.transaction(async |scope| {
-            org_admin::held_by_admin(scope, actor_id).await?;
+            let (_, held) = org_admin::held_by_admin(scope, actor_id).await?;
+            if let Some(session_id) = session_id
+                && let Err(failure) =
+                    verify_org_passkey_step_up_in_tx(scope, held, actor_id, session_id).await?
+            {
+                return Ok(EndpointDeleted::PasskeyStepUpRequired(failure));
+            }
             let mut sql = scope.sql("DELETE FROM webhook_endpoints WHERE org_id = ");
             sql.bind(scope.org()?)
                 .push_bind(" AND id = ", Id(endpoint_id));
-            Ok(scope.execute(sql).await? > 0)
+            Ok(if scope.execute(sql).await? > 0 {
+                EndpointDeleted::Deleted
+            } else {
+                EndpointDeleted::NotFound
+            })
         })
         .await
     }
-}
-
-/// Makes the rows still to be posted to the endpoint `endpoint_id` of `org_id` due at
-/// `due_at`: at no time (`None`) for one turned off, but for those whose post is under
-/// way at `now`, which settle as they go; at once for one turned on again, those due at
-/// no time and those whose post was under way and never settled (a server stopped),
-/// whose lease is past and goes.
-pub(crate) async fn park_deliveries(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    endpoint_id: &str,
-    due_at: Option<i64>,
-    now: i64,
-) -> Result<(), StoreError> {
-    let mut sql = scope.sql("UPDATE webhook_deliveries SET due_at = ");
-    sql.bind(OptTime(due_at));
-    if due_at.is_some() {
-        sql.push(", leased_until = NULL");
-    }
-    sql.push_bind(" WHERE org_id = ", Id(org_id))
-        .push_bind(" AND endpoint_id = ", Id(endpoint_id))
-        .push(" AND state = 'pending'");
-    if due_at.is_some() {
-        sql.push_bind(" AND (due_at IS NULL OR leased_until <= ", Time(now))
-            .push(")");
-    } else {
-        sql.push_bind(
-            " AND due_at IS NOT NULL AND (leased_until IS NULL OR leased_until <= ",
-            Time(now),
-        )
-        .push(")");
-    }
-    scope.execute(sql).await?;
-    Ok(())
-}
-
-/// Turns the endpoint `endpoint_id` of `org_id` off for its failures in a row, at `at`,
-/// takes the rows still to be posted to it out of the drain's way, and notes its
-/// administrators to be told.
-pub(crate) async fn turn_off_failing(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    endpoint_id: &str,
-    at: i64,
-) -> Result<(), StoreError> {
-    let mut sql = scope.sql(
-        "UPDATE webhook_endpoints SET enabled = false, disabled_reason = 'failing', \
-         disabled_at = ",
-    );
-    sql.bind(Time(at))
-        .push_bind(", updated_at = ", Time(at))
-        .push_bind(" WHERE org_id = ", Id(org_id))
-        .push_bind(" AND id = ", Id(endpoint_id));
-    scope.execute(sql).await?;
-    park_deliveries(scope, org_id, endpoint_id, None, at).await?;
-    note_disabled(scope, org_id, endpoint_id, at).await
-}
-
-/// Notes each administrator of the organization `org_id` to be told its endpoint
-/// `endpoint_id` was turned off: of the endpoint itself, which a notification of it
-/// names in every place.
-async fn note_disabled(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    endpoint_id: &str,
-    now: i64,
-) -> Result<(), StoreError> {
-    let mut sql = scope.sql(
-        "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, block_id, \
-         container_id, seq, due_at) SELECT om.org_id, om.user_id, ",
-    );
-    sql.bind(NotificationKind::WebhookDisabled.as_str())
-        .push_bind(", ", Id(endpoint_id))
-        .push_bind(", ", Id(endpoint_id))
-        .push_bind(", ", Id(endpoint_id))
-        .push_bind(", ", now)
-        .push_bind(", ", Time(now))
-        .push(" FROM organization_members AS om JOIN users AS u ON u.id = om.user_id")
-        .push_bind(" WHERE om.org_id = ", Id(org_id))
-        .push_bind(" AND om.role = ", OrgRole::Admin.as_str())
-        .push(
-            " AND u.erased_at IS NULL ORDER BY om.user_id \
-             ON CONFLICT (org_id, recipient_id, kind, source_id) DO UPDATE SET \
-             seq = notification_outbox.seq + 1, due_at = excluded.due_at, attempts = 0",
-        );
-    scope.execute(sql).await?;
-    Ok(())
-}
-
-/// The endpoint `endpoint_id` of the scope's organization.
-async fn find(
-    scope: &mut Scope<'_>,
-    endpoint_id: &str,
-) -> Result<Option<WebhookEndpoint>, StoreError> {
-    let mut sql = scope.sql(["SELECT ", ENDPOINT_COLUMNS, " FROM webhook_endpoints"]);
-    sql.push_bind(" WHERE org_id = ", scope.org()?)
-        .push_bind(" AND id = ", Id(endpoint_id));
-    scope.first(sql).await
 }
