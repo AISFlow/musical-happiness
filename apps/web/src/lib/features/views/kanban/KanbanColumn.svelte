@@ -1,22 +1,8 @@
 <!--
-  One column of the board: a heading and a list of cards that scrolls on its
-  own.
-
-  The column is an item of the board's row of columns, dragged by its heading
-  (scope "column", lib/drag); its cards are items of the list inside it (no
-  scope). While cards are on their way the list shows a gap where they would
-  land. The cards themselves stay in the list, hidden, and so does the column
-  while a pointer drags it: a finger keeps sending its touch events to the
-  element it landed on.
-
-  A long column draws a window of its cards (column-window.ts) and a blank
-  for the rest. Each card tells a screen reader where it is among all
-  (`aria-posinset`), and the drag where it is among those that stay
-  (`data-drag-at`). The page's own search finds only the cards drawn.
-
-  The width is a matter of the pane, in classes: as wide as the pane less a
-  sliver of the neighbours where only one column fits, a fixed width where
-  two do.
+  One column of the board: a heading and a scrollable card list.
+  Dragged by its heading (scope "column", lib/drag); cards stay hidden in the
+  DOM while dragged so touch events keep firing. Long columns window their
+  cards (column-window.ts), keeping `aria-posinset` and `data-drag-at` intact.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -38,10 +24,11 @@
     cardsBetween,
     contentHeight,
     drawnRuns,
-    heightsOf,
     guessHeight,
+    heightsOf,
     piecesOf,
     topsOf,
+    watchColumnViewport,
     WINDOW_FROM,
   } from './column-window.ts';
   import type { Activation } from '../selection.svelte.ts';
@@ -52,43 +39,33 @@
 
   interface Props {
     board: BoardStore;
-    /** The view showing this column: another view may reuse the same column with other card shapes. */
+    /** View id: another view may reuse this column with different card shapes. */
     viewId: string;
     groupBy: PropertyTemplate;
     group: BoardGroup;
-    /** The name the column shows: of the option, or of the person. */
     name: string;
-    /** The id of the column's box, which its tab names. */
     panelId: string;
-    /** Where the column currently stands in the row, including while the keyboard carries it. */
     drawnAt: number;
     face: FaceContext;
-    /** The reader may change the board. */
     editable: boolean;
-    /** Cards can be made in, and moved into, this column: its value can be set on a card. */
     settable: boolean;
-    /** The columns are options of a select property: they have names, colours and an order. */
     isOption: boolean;
-    /** The column can go a place to the left, to the right. Undefined: columns cannot be reordered. */
     canStep: { left: boolean; right: boolean } | undefined;
     noValueName: string;
-    /** The other columns, for the menu of a card. */
     columns: readonly MoveTarget[];
     cardHref: (cardId: string) => string;
-    /** The cards on their way, wherever they come from. */
     draggedIds: readonly string[];
-    /** Where the gap is, counted among the cards without the dragged ones; -1 for no gap. */
+    /** Gap index among staying cards; -1 for no gap. */
     gapAt: number;
     gapHeight: number;
-    /** Drawn in the gap instead of an outline: the card the keyboard carries. */
+    /** Card carried by keyboard drag, rendered in the gap. */
     carried: Card | undefined;
     carriedCount: number;
     selectedIds: readonly string[];
-    /** A pointer drags this column: it stays in the document, out of sight. */
+    /** Hidden while dragged by pointer so touch events keep targeting it. */
     hidden: boolean;
-    /** The keyboard carries this column: its heading is the stand-in that holds the focus. */
+    /** Carried by keyboard drag: heading stands in and holds focus. */
     lifted: boolean;
-    /** The heading is being renamed. */
     renaming: boolean;
     cardHelpId: string;
     columnHelpId: string;
@@ -145,30 +122,31 @@
   const GAP_KEY = ' gap';
   const NO_COLUMNS: readonly MoveTarget[] = [];
 
-  // Read through these, the list below is put together again only when the
-  // gap of this column or the dragged cards change, not on every move of a
-  // gap in another column.
+  // Scoped reads keep list recomputation tied to this column's gap and dragged ids.
   const gap = $derived(gapAt);
   const dragged = $derived(draggedIds);
-  // Looked up by every card drawn: a selection holds up to 200 of them.
   const away = $derived(new Set(dragged));
   const chosen = $derived(new Set(selectedIds));
 
   // ------------------------------------------------------------- window
 
-  // A long column draws a window of its cards (column-window.ts): those near
-  // what is in sight, near the focus, the gap and the card opened last.
   const windowed = $derived(group.cards.length > WINDOW_FROM);
   let list = $state<HTMLElement | null>(null);
   let scrollTop = $state(0);
-  /** Where the list is scrolled, at once: `scrollTop` follows a card's scroll at its scroll event. */
+  /** Immediate scroll position; `scrollTop` follows at the scroll event. */
   let scrolled = 0;
+  let atEnd = false;
   let viewHeight = $state(0);
-  /** The card that has, or last had, the focus in the list. */
   let focusId = $state<string | undefined>(undefined);
+  const isAtEnd = (el: HTMLElement): boolean =>
+    el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+  const watchViewport = watchColumnViewport((height) => {
+    viewHeight = height;
+  });
   const cardHeights = new WindowHeights(
     (cardId) => guesses?.get(cardId),
     () => {
+      if ((atEnd || carriedAtEnd) && list) list.scrollTop = list.scrollHeight;
       scrolled = list?.scrollTop ?? scrolled;
     },
   );
@@ -186,10 +164,10 @@
     });
   });
 
-  /** The cards that are not on their way: what the drag counts and the list stacks. */
   const staying = $derived(
     dragged.length === 0 ? group.cards : group.cards.filter((card) => !away.has(card.id)),
   );
+  const carriedAtEnd = $derived(gap === staying.length && carried !== undefined);
   const guesses = $derived(
     windowed
       ? new Map(
@@ -197,13 +175,11 @@
         )
       : undefined,
   );
-  // The room of the cards left out and the column's height follow a card as soon as it is
-  // measured; which cards are drawn, a frame later (`tops`, window-heights.ts).
+  // Blanks and extent follow measured heights immediately; drawn runs update a frame later.
   const heights = $derived(guesses ? heightsOf(staying, cardHeights.readerNow(), guesses) : []);
   const tops = $derived(topsOf(guesses ? heightsOf(staying, cardHeights.reader(), guesses) : []));
   const extent = $derived(contentHeight(topsOf(heights), gap, gapHeight));
   const atOf = $derived(windowed ? new Map(staying.map((card, at) => [card.id, at])) : undefined);
-  // The card opened last stays drawn once it is closed, even if the column crossed `WINDOW_FROM` meanwhile.
   let openedLast: string | undefined;
   $effect(() => {
     const cardId = board.openCard?.cardId;
@@ -213,7 +189,6 @@
 
   const pieces = $derived.by(() => {
     if (!atOf) return piecesOf(group.cards, dragged, gap, undefined, heights);
-    // A screen above and one below what is in sight, so that a fling finds cards drawn.
     const screen = viewHeight || 800;
     const inSight = cardsBetween(tops, scrollTop - screen, scrollTop + 2 * screen, gap, gapHeight);
     const pin = (cardId: string | undefined): number =>
@@ -222,18 +197,28 @@
     return piecesOf(group.cards, dragged, gap, runs, heights);
   });
 
-  // A column moved among the others (including while carried by the keyboard or
-  // put back on cancel), or shown again once a pointer has dragged it, may come
-  // back scrolled to its top without a scroll event: put it back where its window is.
+  // Restore scroll when a column is reordered or shown again after pointer drag.
   $effect(() => {
     if (drawnAt < 0 || panelId === '' || hidden || !list) return;
     if (list.scrollTop !== scrolled) list.scrollTop = scrolled;
   });
 
-  /** The card of whatever took the focus in the list: the card, its menu, the stand-in it is carried as. */
+  // Keep a reader pinned to the end (or carrying at the end) when extent changes as cards measure.
+  $effect(() => {
+    if (!windowed || !list || extent <= 0) return;
+    if (carriedAtEnd || (atEnd && (isAtEnd(list) || Math.abs(list.scrollTop - scrolled) <= 2))) {
+      list.scrollTop = list.scrollHeight;
+      scrolled = list.scrollTop;
+      atEnd = true;
+    } else if (atEnd) {
+      atEnd = false;
+    }
+  });
+
   function onFocusIn(event: FocusEvent): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (list) atEnd = isAtEnd(list);
     const cardId =
       target
         .closest('[role="listitem"]')
@@ -398,20 +383,18 @@
       'relative flex min-h-12 flex-col gap-2 overflow-y-auto overscroll-y-contain p-2 pb-[max(0.5rem,calc(var(--fab-room,0px)+var(--bulk-room,0px)))]',
       windowed && '[overflow-anchor:none]',
     ]}
-    bind:clientHeight={viewHeight}
     onscroll={(event) => {
-      scrollTop = event.currentTarget.scrollTop;
+      const el = event.currentTarget;
+      scrollTop = el.scrollTop;
       scrolled = scrollTop;
+      atEnd = isAtEnd(el);
     }}
     onfocusin={onFocusIn}
+    {@attach watchViewport}
     {@attach cardHeights.watch}
   >
     {#if windowed}
-      <!--
-        As high as the whole column: what scrolls keeps its height while the
-        window moves, though the cards that leave it go before the blank that
-        stands for them grows, and a browser keeps the scroll where it is.
-      -->
+      <!-- Full-column height spacer so scrolling keeps its height while the window moves. -->
       <div
         aria-hidden="true"
         class="pointer-events-none absolute top-0 left-0 w-px"

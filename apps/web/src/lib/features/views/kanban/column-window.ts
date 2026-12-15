@@ -34,7 +34,9 @@ export function guessHeight(
   const rows = faceProperties(card, face.templates, face.shownProperties).length;
   const badges = badgesOf(card);
   const hasBadges = badges.hasBody || badges.tasksTotal > 0;
-  // As a card measures in either density: 50px of frame and title, 34px a line, 24px of badges.
+  // Conservative per-property upper bound: CardFace wraps chips horizontally and reports exact
+  // heights on mount via ResizeObserver, while never underestimating narrow-column cards so
+  // bottom-of-column expansion does not push a focused last card out of view.
   return 50 + rows * 34 + (rows > 0 ? 4 : 0) + (hasBadges ? 24 : 0);
 }
 
@@ -193,4 +195,52 @@ export function piecesOf(
 /** The blank at one end of a window: the one there, or an empty one. */
 function edge(piece: Piece | undefined, key: 'start' | 'end'): Piece {
   return piece?.kind === 'blank' ? { ...piece, key } : { kind: 'blank', key, height: 0, cards: 0 };
+}
+
+/**
+ * Watches a column list's viewport height for `{@attach}` without mutating window
+ * state inside a `ResizeObserver` pass (which triggers undelivered-notification
+ * loops in WebKit when mounting cards deeper in the same list).
+ */
+export function watchColumnViewport(
+  onHeight: (height: number) => void,
+): (element: HTMLElement) => () => void {
+  return (element) => {
+    const initial = element.clientHeight;
+    let last = initial;
+    if (initial > 0) onHeight(initial);
+    let frame: number | undefined;
+    let pending: number | undefined;
+    const deliver = (next: number): void => {
+      if (Math.abs(next - last) < 1) return;
+      last = next;
+      onHeight(next);
+    };
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(() => {
+            const next = element.clientHeight;
+            if (frame === undefined && Math.abs(next - last) < 1) return;
+            if (typeof requestAnimationFrame === 'undefined') {
+              deliver(next);
+              return;
+            }
+            pending = next;
+            if (frame !== undefined) return;
+            frame = requestAnimationFrame(() => {
+              frame = undefined;
+              const height = pending;
+              pending = undefined;
+              if (height !== undefined) deliver(height);
+            });
+          });
+    observer?.observe(element);
+    return () => {
+      observer?.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      pending = undefined;
+    };
+  };
 }

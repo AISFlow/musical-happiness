@@ -276,7 +276,7 @@
   data-last={axis.last}
   data-edges={chart.relations.edges.length}
   data-late={chart.relations.late.size}
-  class="flex h-full min-h-0 flex-col [--gantt-row:2.25rem] [--gantt-title:7rem] @columns/pane:[--gantt-title:var(--gantt-title-wide,14rem)] roomy:[--gantt-row:2.75rem]"
+  class="flex h-full min-h-0 flex-col [--gantt-row:2.25rem] [--gantt-title:8.75rem] @columns/pane:[--gantt-title:var(--gantt-title-wide,14rem)] roomy:[--gantt-row:2.75rem]"
   style:--gantt-title-wide="{titleWidth}px"
   style:--gantt-width="{axis.width}rem"
 >

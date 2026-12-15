@@ -13,10 +13,12 @@
   title in place.
 
   For someone who may edit, a box at the start of the title cell selects the
-  row; it shows under a pointer that rests on the row, and on every row once
-  one is selected. A press with Ctrl or ⌘ or Shift anywhere on the row
-  selects too (`host.pick`), as does any press while selecting. Tab does not
-  stop at the box: X on a cell does what it does (Table.svelte).
+  row; on wide panes (`@columns/pane`) it shows under a resting pointer or
+  focus, and at any width it shows on every row once selection starts so
+  narrow panes keep room for the title. A press with Ctrl or ⌘ or Shift
+  anywhere on the row selects too (`host.pick`), as does any press while
+  selecting. Tab does not stop at the box: X on a cell does what it does
+  (Table.svelte).
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -196,7 +198,7 @@
   >
     {#if draggable}
       <svg
-        class="hidden size-4 shrink-0 cursor-grab text-muted-foreground opacity-0 group-hover/row:opacity-100 can-hover:block"
+        class="hidden size-4 shrink-0 cursor-grab text-muted-foreground opacity-0 group-hover/row:opacity-100 @columns/pane:can-hover:block"
         viewBox="0 0 16 16"
         fill="currentColor"
         aria-hidden="true"
@@ -218,7 +220,7 @@
           'size-6 shrink-0 items-center justify-center rounded-sm roomy:size-touch',
           selected || selecting
             ? 'inline-flex'
-            : 'hidden can-hover:inline-flex can-hover:opacity-0 can-hover:group-focus-within/row:opacity-100 can-hover:group-hover/row:opacity-100',
+            : 'hidden can-hover:opacity-0 can-hover:group-focus-within/row:opacity-100 can-hover:group-hover/row:opacity-100 @columns/pane:can-hover:inline-flex',
         ]}
         onclick={(event) => {
           host.toggleSelected(card.id, event.shiftKey);
@@ -253,7 +255,7 @@
           aria-label={collapsed
             ? m.card_hierarchy_expand({ title })
             : m.card_hierarchy_collapse({ title })}
-          class="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:size-touch"
+          class="relative inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:after:absolute roomy:after:-inset-y-2.5 roomy:after:right-0 roomy:after:-left-2.5"
           onclick={() => {
             host.toggleParent(card.id);
           }}
@@ -265,7 +267,7 @@
           {/if}
         </button>
       {:else}
-        <span class="size-6 shrink-0 roomy:size-touch" aria-hidden="true"></span>
+        <span data-hierarchy-spacer class="size-6 shrink-0" aria-hidden="true"></span>
       {/if}
     {/if}
     <CardNumber number={card.number} cardKey={card.cardKey} class="ps-1" />
