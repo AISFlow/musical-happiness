@@ -7,7 +7,7 @@
  *   and trash/restore lifecycle.
  * - `JournalTimeline` & `JournalEntryView` rendering without Diary mood/weather/place widgets.
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRawSnippet } from 'svelte';
@@ -19,7 +19,10 @@ import {
   normalizeTagInput,
 } from '$lib/features/journal/journal-helpers.ts';
 import JournalEntryView from '$lib/features/journal/JournalEntryView.svelte';
+import JournalScreen from '$lib/features/journal/JournalScreen.svelte';
 import JournalTimeline from '$lib/features/journal/JournalTimeline.svelte';
+import { overlayDepth } from '$lib/layout/back.svelte.ts';
+import { pane } from '$lib/layout/room.svelte.ts';
 import { JOURNAL_MAX_TAGS, JOURNAL_TAG_MAX_CHARS, monthBounds } from '$lib/state/journal-types.ts';
 import { JournalStore } from '$lib/state/journal.svelte.ts';
 import { newKinds } from '$lib/state/new-container.ts';
@@ -327,7 +330,7 @@ describe('JournalTimeline and JournalEntryView rendering', () => {
     if (!created) throw new Error('expected created entry');
     store.showEntry(created.id);
     if (!store.openEntry) throw new Error('expected open entry');
-    const onPatch = vi.fn();
+    const onPatch = vi.fn(() => Promise.resolve(true));
     const body = createRawSnippet(() => ({ render: () => '<div data-testid="stub-body"></div>' }));
 
     render(JournalEntryView, {
@@ -354,6 +357,139 @@ describe('JournalTimeline and JournalEntryView rendering', () => {
     await fireEvent.keyDown(tagInput, { key: 'Enter' });
     expect(onPatch).toHaveBeenCalledWith({ tags: ['release', 'hotfix'] });
 
+    // Mobile Safari anti-zoom & touch target sizing on date/month inputs.
+    const recordedAt = screen.getByTestId('journal-entry-recorded-at');
+    expect(recordedAt.className).toContain('text-base');
+    expect(recordedAt.className).toContain('fine:md:text-sm');
+    expect(recordedAt.className).toContain('roomy:min-h-touch');
+
     store.close();
+  });
+
+  it('retains a failed title draft across external updates and retries without wiping newer typing', async () => {
+    const { workspace, world } = setup();
+    await workspace.load();
+    const api = await workspace.backend.journals?.();
+    if (!api) throw new Error('expected MemoryJournals');
+    const journal = await api.createJournal(world.workspace.id, { title: 'Draft Log' });
+    const store = new JournalStore(workspace, journal.id);
+    await store.load();
+    const created = await store.createEntry({ title: 'Original' });
+    if (!created) throw new Error('expected created entry');
+    store.showEntry(created.id);
+    if (!store.openEntry) throw new Error('expected open entry');
+
+    const pending: ((ok: boolean) => void)[] = [];
+    const onPatch = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const body = createRawSnippet(() => ({ render: () => '<div data-testid="stub-body"></div>' }));
+
+    const props = {
+      store: store.openEntry,
+      detail: created,
+      canEdit: true,
+      authorName: 'Ada',
+      locale: 'en-US',
+      timeZone: 'UTC',
+      hourCycle: 'h23' as const,
+      onPatch,
+      body,
+    };
+    const { rerender } = render(JournalEntryView, { props });
+
+    const input = screen.getByTestId<HTMLInputElement>('journal-entry-title');
+    await fireEvent.input(input, { target: { value: 'Unsaved Draft' } });
+    await fireEvent.blur(input);
+    expect(onPatch).toHaveBeenCalledTimes(1);
+    expect(onPatch).toHaveBeenLastCalledWith({ title: 'Unsaved Draft' });
+
+    // First patch fails: draft must remain in the input even if detail rerenders.
+    pending.shift()?.(false);
+    await Promise.resolve();
+    await rerender({ ...props, detail: { ...created, tags: ['synced'] } });
+    expect(input).toHaveValue('Unsaved Draft');
+
+    // Retry on blur, then type a newer title before the retry settles.
+    await fireEvent.blur(input);
+    expect(onPatch).toHaveBeenCalledTimes(2);
+    await fireEvent.input(input, { target: { value: 'Newer Typing' } });
+    pending.shift()?.(true);
+    await Promise.resolve();
+    expect(input).toHaveValue('Newer Typing');
+
+    // Final blur saves the newer title and clears draft once acknowledged.
+    await fireEvent.blur(input);
+    expect(onPatch).toHaveBeenCalledTimes(3);
+    expect(onPatch).toHaveBeenLastCalledWith({ title: 'Newer Typing' });
+    pending.shift()?.(true);
+    await Promise.resolve();
+    await rerender({ ...props, detail: { ...created, title: 'Newer Typing' } });
+    expect(input).toHaveValue('Newer Typing');
+
+    store.close();
+  });
+
+  it('applies 16px mobile font and touch height to JournalTimeline month filter and restores opener focus on browser back', async () => {
+    const { workspace, world } = setup();
+    await workspace.load();
+    const api = await workspace.backend.journals?.();
+    if (!api) throw new Error('expected MemoryJournals');
+    const journal = await api.createJournal(world.workspace.id, { title: 'Mobile Log' });
+    const store = new JournalStore(workspace, journal.id);
+    await store.load();
+    const created = await store.createEntry({ title: 'Entry 1' });
+    if (!created) throw new Error('expected created entry');
+    store.showEntry(created.id);
+
+    const prevColumns = document.documentElement.style.getPropertyValue('--container-columns');
+    const prevWidth = pane.width;
+    history.replaceState(null, '', '/w/ws/journals/j1/e1');
+    document.documentElement.style.setProperty('--container-columns', '40rem');
+    pane.width = 390;
+
+    try {
+      const missingEntry = createRawSnippet(() => ({ render: () => '<div></div>' }));
+      const body = createRawSnippet(() => ({ render: () => '<div></div>' }));
+      render(JournalScreen, {
+        journal: store,
+        entry: store.openEntry,
+        entryHref: (id: string) => `/w/ws/journals/${journal.id}/${id}`,
+        onOpenEntry: vi.fn(),
+        missingEntry,
+        body,
+      });
+
+      const opener = screen.getByTestId('journal-open-timeline');
+      await fireEvent.click(opener);
+      const monthInput = await screen.findByTestId('journal-month-filter');
+      expect(monthInput.className).toContain('text-base');
+      expect(monthInput.className).toContain('fine:md:text-sm');
+      expect(monthInput.className).toContain('roomy:min-h-touch');
+
+      await waitFor(() => {
+        expect(overlayDepth(history.state)).toBe(1);
+      });
+
+      // Browser Back closes the drawer via closeDrawer() and restores focus to the opener.
+      history.back();
+      await waitFor(() => {
+        expect(screen.queryByTestId('journal-timeline-drawer')).toBeNull();
+      });
+      await waitFor(() => {
+        expect(opener).toHaveFocus();
+      });
+    } finally {
+      pane.width = prevWidth;
+      if (prevColumns) {
+        document.documentElement.style.setProperty('--container-columns', prevColumns);
+      } else {
+        document.documentElement.style.removeProperty('--container-columns');
+      }
+      store.close();
+    }
   });
 });

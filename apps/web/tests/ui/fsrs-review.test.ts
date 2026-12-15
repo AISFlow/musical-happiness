@@ -2,9 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import CreateFsrsCardDialog from '$lib/features/fsrs/CreateFsrsCardDialog.svelte';
+import FsrsDeckPanel from '$lib/features/fsrs/FsrsDeckPanel.svelte';
 import FsrsReviewSession from '$lib/features/fsrs/FsrsReviewSession.svelte';
+import { BackendError } from '$lib/state/backend.ts';
 import { FsrsStore } from '$lib/state/fsrs.svelte.ts';
-import type { FsrsCardList } from '$lib/state/fsrs-types.ts';
+import type { FsrsCardList, FsrsCardView, FsrsSourceJump } from '$lib/state/fsrs-types.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -279,5 +281,184 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
     });
     await Promise.resolve();
     expect(pagesSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops stale mutations after scope change or close and respects dueOnly on create', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en-US' });
+    const ws1 = (await backend.workspaces())[0]?.id ?? '';
+    const ws2 = 'ws-other';
+    const fsrsApi = await backend.fsrs();
+
+    const store = new FsrsStore(workspace);
+    await store.load(ws1, { dueOnly: true });
+
+    // Creating a card due in the future while dueOnly is active updates totalCount without showing it in cards.
+    const futureCard: FsrsCardView = {
+      ...(await fsrsApi.createCard(ws1, { cardKind: 'qa', front: 'Future Q', back: 'Future A' })),
+      dueAt: Date.now() + 86_400_000,
+    };
+    vi.spyOn(fsrsApi, 'createCard').mockResolvedValueOnce(futureCard);
+    await store.create(ws1, { cardKind: 'qa', front: 'Future Q', back: 'Future A' });
+    expect(store.totalCount).toBe(1);
+    expect(store.dueCount).toBe(0);
+    expect(store.cards).toEqual([]);
+
+    // In-flight create/plan-limit failure on ws1 must not mutate state after switching to ws2 or close().
+    let rejectStalePlan!: (err: unknown) => void;
+    vi.spyOn(fsrsApi, 'createCard').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectStalePlan = reject)),
+    );
+    const staleCreate = store.create(ws1, { cardKind: 'qa', front: 'Stale', back: 'Card' });
+    await waitFor(() => {
+      expect(rejectStalePlan).toBeDefined();
+    });
+
+    vi.spyOn(fsrsApi, 'listCards').mockResolvedValueOnce({
+      cards: [],
+      dueCount: 0,
+      totalCount: 0,
+      canUseFsrs: true,
+    });
+    await store.load(ws2, { dueOnly: false });
+    expect(store.canUseFsrs).toBe(true);
+    expect(store.planBlocked).toBe(false);
+
+    rejectStalePlan(new BackendError(403, { reason: 'plan_limit', detail: 'limit' }));
+    await staleCreate;
+    expect(store.canUseFsrs).toBe(true);
+    expect(store.planBlocked).toBe(false);
+    expect(store.cards).toEqual([]);
+
+    // In-flight review that settles after close() must not mutate cards/dueCount.
+    const existing = await fsrsApi.createCard(ws1, { cardKind: 'qa', front: 'Q1', back: 'A1' });
+    await store.load(ws1, { dueOnly: false });
+    let resolveReview!: (value: Awaited<ReturnType<typeof fsrsApi.reviewCard>>) => void;
+    vi.spyOn(fsrsApi, 'reviewCard').mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReview = resolve)),
+    );
+    const pendingReview = store.review(ws1, existing.id, 'good');
+    await waitFor(() => {
+      expect(resolveReview).toBeDefined();
+    });
+    const dueBeforeClose = store.dueCount;
+    store.close();
+    resolveReview({
+      card: { ...existing, dueAt: Date.now() + 86_400_000 },
+      log: {
+        id: 'l1',
+        cardId: existing.id,
+        rating: 'good',
+        stateBefore: 'new',
+        stateAfter: 'review',
+        stabilityBefore: 0,
+        stabilityAfter: 1,
+        difficultyBefore: 0,
+        difficultyAfter: 5,
+        elapsedDays: 0,
+        scheduledDays: 1,
+        reviewedAt: Date.now(),
+      },
+    });
+    await pendingReview;
+    expect(store.dueCount).toBe(dueBeforeClose);
+  });
+
+  it('aborts in-flight source jumps when FsrsDeckPanel or FsrsReviewSession unmounts or switches workspace', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en-US' });
+    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const fsrsApi = await backend.fsrs();
+
+    const wiki = await backend.wiki.createWiki(wsId, { title: 'Math', visibility: 'private' });
+    const page = await backend.wiki.createPage(wiki.id, { title: 'Proofs' });
+    await fsrsApi.createCard(wsId, {
+      cardKind: 'qa',
+      front: 'Theorem?',
+      back: 'Proof',
+      source: { kind: 'wiki', containerId: wiki.id, targetId: page.id },
+    });
+
+    let resolveJump!: (jump: FsrsSourceJump) => void;
+    vi.spyOn(fsrsApi, 'resolveSource').mockImplementation(
+      () => new Promise((resolve) => (resolveJump = resolve)),
+    );
+
+    const jumped = vi.fn();
+    const deck = render(FsrsDeckPanel, {
+      props: { workspace, workspaceId: wsId, onJumpSource: jumped },
+    });
+
+    await fireEvent.click(await screen.findByTestId('fsrs-card-source-jump'));
+    await waitFor(() => {
+      expect(resolveJump).toBeDefined();
+    });
+
+    // Unmount before resolveSource settles: navigation must be aborted.
+    deck.unmount();
+    resolveJump({
+      available: true,
+      reason: null,
+      sourceKind: 'wiki',
+      containerId: wiki.id,
+      targetId: page.id,
+      containerTitle: 'Math',
+      targetTitle: 'Proofs',
+      fileSize: null,
+      pageNumber: null,
+      sectionAnchor: null,
+      quote: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(jumped).not.toHaveBeenCalled();
+
+    // In FsrsReviewSession, switching workspaceId before resolveSource settles also aborts jump.
+    const store = new FsrsStore(workspace);
+    await store.load(wsId, { dueOnly: true });
+    let resolveSessionJump!: (jump: FsrsSourceJump) => void;
+    vi.spyOn(fsrsApi, 'resolveSource').mockImplementationOnce(
+      () => new Promise((resolve) => (resolveSessionJump = resolve)),
+    );
+    const session = render(FsrsReviewSession, {
+      props: {
+        store,
+        workspaceId: wsId,
+        locale: 'en-US',
+        initialQueue: store.cards,
+        onJumpSource: jumped,
+        onClose: vi.fn(),
+      },
+    });
+    await fireEvent.click(screen.getByTestId('fsrs-source-jump-chip'));
+    await waitFor(() => {
+      expect(resolveSessionJump).toBeDefined();
+    });
+    await session.rerender({
+      store,
+      workspaceId: 'ws-next',
+      locale: 'en-US',
+      initialQueue: store.cards,
+      onJumpSource: jumped,
+      onClose: vi.fn(),
+    });
+    resolveSessionJump({
+      available: true,
+      reason: null,
+      sourceKind: 'wiki',
+      containerId: wiki.id,
+      targetId: page.id,
+      containerTitle: 'Math',
+      targetTitle: 'Proofs',
+      fileSize: null,
+      pageNumber: null,
+      sectionAnchor: null,
+      quote: null,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(jumped).not.toHaveBeenCalled();
   });
 });

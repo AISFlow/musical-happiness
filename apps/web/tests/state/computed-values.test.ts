@@ -202,6 +202,7 @@ describe('the computed values of a board', () => {
     (workspace.backend as unknown as { time: TimeTracking }).time = time;
     const tracker = timeTracker(workspace);
     if (!tracker) throw new Error('expected time tracker');
+    const stopTracker = tracker.start();
 
     const board = new ComputedValues(workspace, 'b6');
     const release = board.retain();
@@ -244,6 +245,7 @@ describe('the computed values of a board', () => {
     await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
     await flush();
     expect(values).toHaveBeenCalledTimes(5);
+    stopTracker();
   });
 });
 

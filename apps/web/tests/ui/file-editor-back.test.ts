@@ -54,7 +54,9 @@ function stubVersions(): VersionsSource {
 function sendFromFrame(frame: HTMLIFrameElement, message: FromEditor): void {
   const fakeWindow = frame.contentWindow;
   if (!fakeWindow) throw new Error('iframe has no contentWindow');
-  window.dispatchEvent(new MessageEvent('message', { data: message, source: fakeWindow }));
+  window.dispatchEvent(
+    new MessageEvent('message', { data: message, origin: 'null', source: fakeWindow }),
+  );
 }
 
 beforeEach(() => {

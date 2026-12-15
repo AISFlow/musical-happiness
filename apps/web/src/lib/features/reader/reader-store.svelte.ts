@@ -56,8 +56,10 @@ export class ReaderStore {
   #listAsked = 0;
   #itemAsked = 0;
   #feedsAsked = 0;
-  /** Of each item, the last change asked: an earlier answer coming later is dropped. */
-  readonly #changeAsked: Partial<Record<string, number>> = {};
+  /** The latest succeeded mutation per item so stale list/snapshot reads never clobber it. */
+  readonly #mutated: Partial<Record<string, { at: number; item: ReaderItem }>> = {};
+  /** Per-item serialization tail for overlapping `change()` writes. */
+  readonly #changeQueue: Partial<Record<string, Promise<void>>> = {};
   #changes = 0;
   #left = false;
   #feeding: AbortController | undefined;
@@ -74,24 +76,17 @@ export class ReaderStore {
   get busy(): boolean {
     return this.#doingCount > 0;
   }
-
   /** Whether the reader was disposed (method avoids TS false narrowing across awaits). */
   #isLeft(): boolean {
     return this.#left;
   }
-
   /** Says `text` in the live region, for five seconds. */
   say(text: string): void {
     clearTimeout(this.#quiet);
     if (this.#isLeft()) return;
     this.notice = text;
-    this.#quiet = text
-      ? setTimeout(() => {
-          this.notice = '';
-        }, 5000)
-      : undefined;
+    this.#quiet = text ? setTimeout(() => (this.notice = ''), 5000) : undefined;
   }
-
   /** Gives up what is being asked: the reader was left. */
   dispose(): void {
     this.#left = true;
@@ -132,24 +127,32 @@ export class ReaderStore {
    */
   async list(filter: ReaderFilter = this.filter, more = false): Promise<void> {
     if (this.#isLeft()) return;
-    const asked = ++this.#listAsked;
+    const [asked, since] = [++this.#listAsked, this.#changes];
     this.#listing?.abort();
     const listing = new AbortController();
-    this.#listing = listing;
-    this.filter = filter;
-    this.listing = true;
+    [this.#listing, this.filter, this.listing] = [listing, filter, true];
     const paging = more && this.#shown === filter;
     try {
       const api = await this.#api();
       if (this.#isLeft() || asked !== this.#listAsked) return;
       const cursor = paging ? (this.nextCursor ?? undefined) : undefined;
-      const query = { ...filter, cursor, limit: 30 };
-      const page = await api.items(this.workspaceId, query, listing.signal);
+      const page = await api.items(
+        this.workspaceId,
+        { ...filter, cursor, limit: 30 },
+        listing.signal,
+      );
       if (this.#isLeft() || asked !== this.#listAsked) return;
-      const kept = page.items.filter((item) => !this.#removed[item.id]);
+      const kept = page.items.flatMap((row) => {
+        if (this.#removed[row.id]) return [];
+        const next = this.#since(row, since);
+        const drop =
+          next !== row &&
+          (!inView(next, filter.view) ||
+            (filter.tag !== undefined && !next.tags.includes(filter.tag)));
+        return drop ? [] : [next];
+      });
       this.items = paging ? [...this.items, ...kept] : kept;
-      this.nextCursor = page.nextCursor;
-      this.#shown = filter;
+      [this.nextCursor, this.#shown] = [page.nextCursor, filter];
     } catch (error) {
       if (!this.#isLeft() && asked === this.#listAsked && !listing.signal.aborted) {
         this.say(readerProblem(error));
@@ -165,8 +168,7 @@ export class ReaderStore {
     const asked = ++this.#itemAsked;
     this.#opening?.abort();
     if (!itemId) {
-      this.open = undefined;
-      this.opening = false;
+      [this.open, this.opening] = [undefined, false];
       return;
     }
     if (this.open?.item.id === itemId) {
@@ -178,6 +180,7 @@ export class ReaderStore {
 
   /** Reads the item `itemId` into `open`, for the asking `asked`: a later asking wins. */
   async #read(itemId: string, asked: number): Promise<void> {
+    const since = this.#changes;
     const opening = new AbortController();
     this.#opening = opening;
     this.opening = true;
@@ -186,8 +189,9 @@ export class ReaderStore {
       if (this.#isLeft() || asked !== this.#itemAsked) return;
       const detail = await api.item(this.workspaceId, itemId, opening.signal);
       if (this.#isLeft() || asked !== this.#itemAsked) return;
-      this.open = detail;
-      if (!detail.item.isRead) void this.change(detail.item, { isRead: true });
+      const reconciled = this.#since(detail.item, since);
+      this.open = { ...detail, item: reconciled };
+      if (!reconciled.isRead) void this.change(reconciled, { isRead: true });
     } catch (error) {
       if (!this.#isLeft() && asked === this.#itemAsked && !opening.signal.aborted) {
         this.open = undefined;
@@ -205,21 +209,30 @@ export class ReaderStore {
     if (this.open?.item.id === item.id) this.open = { ...this.open, item };
   }
 
-  /** Changes an item; of two changes of one item, the answer to the later one stays. */
-  async change(item: ReaderItem, change: ReaderItemChange): Promise<void> {
-    if (this.#isLeft()) return;
-    const asked = ++this.#changes;
-    this.#changeAsked[item.id] = asked;
-    try {
-      const api = await this.#api();
-      if (this.#isLeft()) return;
-      const changed = await api.patchItem(this.workspaceId, item.id, change);
-      if (this.#isLeft() || this.#changeAsked[item.id] !== asked) return;
-      this.#replace(changed);
-      void this.loadFeeds();
-    } catch (error) {
-      if (!this.#isLeft()) this.say(readerProblem(error));
-    }
+  /** Changes an item; overlapping writes to the same item run in order so a later failure keeps an earlier write. */
+  change(item: ReaderItem, change: ReaderItemChange): Promise<void> {
+    if (this.#isLeft()) return Promise.resolve();
+    const prev = this.#changeQueue[item.id] ?? Promise.resolve();
+    const tracked = prev
+      .then(async () => {
+        if (this.#isLeft() || this.#removed[item.id]) return;
+        try {
+          const api = await this.#api();
+          if (this.#isLeft() || this.#removed[item.id]) return;
+          const changed = await api.patchItem(this.workspaceId, item.id, change);
+          if (this.#isLeft() || this.#removed[item.id]) return;
+          this.#mutated[item.id] = { at: ++this.#changes, item: changed };
+          this.#replace(changed);
+          void this.loadFeeds();
+        } catch (error) {
+          if (!this.#isLeft()) this.say(readerProblem(error));
+        }
+      })
+      .finally(() => {
+        if (this.#changeQueue[item.id] === tracked) this.#changeQueue[item.id] = undefined;
+      });
+    this.#changeQueue[item.id] = tracked;
+    return tracked;
   }
 
   async remove(item: ReaderItem): Promise<boolean> {
@@ -229,6 +242,7 @@ export class ReaderStore {
     );
     if (!done || this.#isLeft()) return false;
     this.#removed[item.id] = true;
+    this.#mutated[item.id] = undefined;
     this.items = this.items.filter((one) => one.id !== item.id);
     this.unfetched = this.unfetched.filter((one) => one.id !== item.id);
     if (this.open?.item.id === item.id) this.open = undefined;
@@ -260,6 +274,11 @@ export class ReaderStore {
     }
   }
 
+  async #reload(filter: ReaderFilter = this.filter): Promise<void> {
+    await this.loadFeeds();
+    if (!this.#isLeft()) await this.list(filter);
+  }
+
   async clip(url: string): Promise<ReaderItemDetail | undefined> {
     const kept = await this.#doing(
       (api) => api.clip(this.workspaceId, url.trim()),
@@ -277,9 +296,7 @@ export class ReaderStore {
       (made) => m.reader_notice_subscribed({ title: made.title }),
     );
     if (!feed || this.#isLeft()) return undefined;
-    await this.loadFeeds();
-    if (this.#isLeft()) return undefined;
-    await this.list({ view: 'inbox', feedId: feed.id });
+    await this.#reload({ view: 'inbox', feedId: feed.id });
     return feed;
   }
 
@@ -292,9 +309,7 @@ export class ReaderStore {
         }),
     );
     if (!all || this.#isLeft()) return false;
-    await this.loadFeeds();
-    if (this.#isLeft()) return false;
-    await this.list(this.filter);
+    await this.#reload();
     return true;
   }
 
@@ -307,9 +322,7 @@ export class ReaderStore {
           : m.reader_notice_refreshed({ added: refresh.added }),
     );
     if (!done || this.#isLeft()) return false;
-    await this.loadFeeds();
-    if (this.#isLeft()) return false;
-    await this.list(this.filter);
+    await this.#reload();
     return done.outcome !== 'failed';
   }
 
@@ -329,7 +342,6 @@ export class ReaderStore {
     if (this.open?.item.id !== itemId) return;
     this.open = { ...this.open, highlights: update(this.open.highlights) };
   }
-
   async highlight(
     passage: { start: number; end: number; text: string },
     note: string,
@@ -337,26 +349,24 @@ export class ReaderStore {
   ): Promise<ReaderHighlight | undefined> {
     const itemId = this.open?.item.id;
     if (!itemId || this.#isLeft()) return undefined;
+    const body = {
+      quoteText: passage.text,
+      note,
+      color,
+      startOffset: passage.start,
+      endOffset: passage.end,
+    };
     const made = await this.#doing(
-      (api) =>
-        api.highlight(this.workspaceId, itemId, {
-          quoteText: passage.text,
-          note,
-          color,
-          startOffset: passage.start,
-          endOffset: passage.end,
-        }),
+      (api) => api.highlight(this.workspaceId, itemId, body),
       () => m.reader_notice_highlighted(),
     );
     if (!made || this.#isLeft()) return undefined;
     this.#withHighlights(itemId, (all) => [...all.filter((one) => one.id !== made.id), made]);
     return made;
   }
-
   #place(h: ReaderHighlight): { itemId: string; highlightId: string } {
     return { itemId: h.itemId, highlightId: h.id };
   }
-
   async deleteHighlight(highlight: ReaderHighlight): Promise<void> {
     const done = await this.#doing(
       (api) => api.deleteHighlight(this.workspaceId, this.#place(highlight)).then(() => true),
@@ -365,7 +375,6 @@ export class ReaderStore {
     if (!done || this.#isLeft()) return;
     this.#withHighlights(highlight.itemId, (all) => all.filter((one) => one.id !== highlight.id));
   }
-
   /** Changes the note or colour of the reader's own highlight; whether it was kept. */
   async editHighlight(
     highlight: ReaderHighlight,
@@ -381,7 +390,6 @@ export class ReaderStore {
     );
     return true;
   }
-
   /** Renames a feed or files it under another folder (empty for none); whether it was kept. */
   async editFeed(feed: ReaderFeed, patch: { title?: string; folder?: string }): Promise<boolean> {
     const kept = await this.#doing(
@@ -393,7 +401,6 @@ export class ReaderStore {
     void this.loadFeeds();
     return true;
   }
-
   async makeCard(highlight: ReaderHighlight, kind: FsrsCardKind = 'qa'): Promise<void> {
     const made = await this.#doing(
       (api) => api.makeCard(this.workspaceId, this.#place(highlight), kind),
@@ -421,9 +428,7 @@ export class ReaderStore {
       (error) => importProblem(error, readerProblem),
     );
     if (!done || this.#isLeft()) return undefined;
-    await this.loadFeeds();
-    if (this.#isLeft()) return done;
-    await this.list({ view: 'inbox' });
+    await this.#reload({ view: 'inbox' });
     return done;
   }
 
@@ -485,12 +490,11 @@ export class ReaderStore {
     return done.missed.length === 0;
   }
 
-  /** `read`, an item answered for a request sent after the change `since`: what was changed of it since stays. */
+  /** Reconciles a stale read started at `since` against any newer succeeded mutation of the same item. */
   #since(read: ReaderItem, since: number): ReaderItem {
-    if ((this.#changeAsked[read.id] ?? 0) <= since) return read;
-    const shown = this.items.find((one) => one.id === read.id) ?? this.open?.item;
-    if (shown?.id !== read.id) return read;
-    const { isRead, isStarred, isArchived, tags } = shown;
+    const newer = this.#mutated[read.id];
+    if (!newer || newer.at <= since) return read;
+    const { isRead, isStarred, isArchived, tags } = newer.item;
     return { ...read, isRead, isStarred, isArchived, tags };
   }
 }

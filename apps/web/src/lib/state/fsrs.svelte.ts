@@ -23,6 +23,23 @@ import type {
 import { isBackendError } from './problems.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
+function sameScope(
+  prev: { workspaceId: string; query: ListFsrsCardsQuery } | undefined,
+  workspaceId: string,
+  query: ListFsrsCardsQuery,
+): boolean {
+  if (prev?.workspaceId !== workspaceId) return false;
+  const a = prev.query;
+  return (
+    Boolean(a.dueOnly) === Boolean(query.dueOnly) &&
+    a.deckContainerId === query.deckContainerId &&
+    a.sourceKind === query.sourceKind &&
+    a.sourceTargetId === query.sourceTargetId &&
+    a.tag === query.tag &&
+    a.limit === query.limit
+  );
+}
+
 export class FsrsStore {
   cards = $state.raw<FsrsCardView[]>([]);
   dueCount = $state(0);
@@ -36,6 +53,7 @@ export class FsrsStore {
 
   readonly #workspace: Workspace;
   #generation = 0;
+  #scopeGen = 0;
   #abort: AbortController | undefined;
   #lastQuery: { workspaceId: string; query: ListFsrsCardsQuery } | undefined;
 
@@ -62,10 +80,18 @@ export class FsrsStore {
     return false;
   }
 
+  #matchesScope(scopeGen: number, workspaceId: string): boolean {
+    return (
+      scopeGen === this.#scopeGen &&
+      (this.#lastQuery === undefined || this.#lastQuery.workspaceId === workspaceId)
+    );
+  }
+
   async load(workspaceId: string, query: ListFsrsCardsQuery = {}): Promise<void> {
     this.#abort?.abort();
     const controller = new AbortController();
     this.#abort = controller;
+    if (!sameScope(this.#lastQuery, workspaceId, query)) this.#scopeGen += 1;
     const gen = ++this.#generation;
     this.#lastQuery = { workspaceId, query };
     this.status = 'loading';
@@ -106,7 +132,8 @@ export class FsrsStore {
     return active;
   }
 
-  #finishMutation(superseded: boolean): void {
+  #finishMutation(superseded: boolean, scopeGen: number): void {
+    if (scopeGen !== this.#scopeGen) return;
     if (superseded && this.#lastQuery) {
       void this.reload();
     } else if (this.status === 'loading') {
@@ -118,23 +145,30 @@ export class FsrsStore {
     workspaceId: string,
     request: CreateFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
+    const scopeGen = this.#scopeGen;
     const superseded = this.#supersedeInFlightLoad();
     this.mutating = true;
     try {
       const api = await this.#api();
-      if (!api) return undefined;
+      if (!api || !this.#matchesScope(scopeGen, workspaceId)) return undefined;
       const created = await api.createCard(workspaceId, request);
+      if (!this.#matchesScope(scopeGen, workspaceId)) return undefined;
       this.totalCount += 1;
-      if (created.dueAt <= Date.now()) this.dueCount += 1;
-      this.cards = [created, ...this.cards];
+      const isDue = created.dueAt <= Date.now();
+      if (isDue) this.dueCount += 1;
+      if (!this.#lastQuery?.query.dueOnly || isDue) {
+        this.cards = [created, ...this.cards];
+      }
       if (this.status === 'loading') this.status = 'ready';
       return created;
     } catch (error) {
-      if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);
+      if (this.#matchesScope(scopeGen, workspaceId) && !this.#notePlanLimit(error)) {
+        this.#workspace.report('save', error);
+      }
       return undefined;
     } finally {
       this.mutating = false;
-      this.#finishMutation(superseded);
+      this.#finishMutation(superseded, scopeGen);
     }
   }
 
@@ -143,32 +177,38 @@ export class FsrsStore {
     cardId: string,
     request: PatchFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
+    const scopeGen = this.#scopeGen;
     const superseded = this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
-      if (!api) return undefined;
+      if (!api || !this.#matchesScope(scopeGen, workspaceId)) return undefined;
       const updated = await api.patchCard(workspaceId, cardId, request);
+      if (!this.#matchesScope(scopeGen, workspaceId)) return undefined;
       this.cards = this.cards.map((card) => (card.id === cardId ? updated : card));
       if (this.status === 'loading') this.status = 'ready';
       return updated;
     } catch (error) {
-      if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);
+      if (this.#matchesScope(scopeGen, workspaceId) && !this.#notePlanLimit(error)) {
+        this.#workspace.report('save', error);
+      }
       return undefined;
     } finally {
       this.#setBusy(cardId, false);
-      this.#finishMutation(superseded);
+      this.#finishMutation(superseded, scopeGen);
     }
   }
 
   async remove(workspaceId: string, cardId: string): Promise<boolean> {
+    const scopeGen = this.#scopeGen;
     const superseded = this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
-      if (!api) return false;
+      if (!api || !this.#matchesScope(scopeGen, workspaceId)) return false;
       const existing = this.cards.find((card) => card.id === cardId);
       await api.deleteCard(workspaceId, cardId);
+      if (!this.#matchesScope(scopeGen, workspaceId)) return false;
       this.cards = this.cards.filter((card) => card.id !== cardId);
       this.totalCount = Math.max(0, this.totalCount - 1);
       if (existing && existing.dueAt <= Date.now()) {
@@ -177,11 +217,11 @@ export class FsrsStore {
       if (this.status === 'loading') this.status = 'ready';
       return true;
     } catch (error) {
-      this.#workspace.report('save', error);
+      if (this.#matchesScope(scopeGen, workspaceId)) this.#workspace.report('save', error);
       return false;
     } finally {
       this.#setBusy(cardId, false);
-      this.#finishMutation(superseded);
+      this.#finishMutation(superseded, scopeGen);
     }
   }
 
@@ -190,14 +230,16 @@ export class FsrsStore {
     cardId: string,
     rating: FsrsRating,
   ): Promise<ReviewedFsrsCard | undefined> {
+    const scopeGen = this.#scopeGen;
     const superseded = this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
-      if (!api) return undefined;
+      if (!api || !this.#matchesScope(scopeGen, workspaceId)) return undefined;
       const wasDue =
         (this.cards.find((card) => card.id === cardId)?.dueAt ?? Infinity) <= Date.now();
       const reviewed = await api.reviewCard(workspaceId, cardId, rating);
+      if (!this.#matchesScope(scopeGen, workspaceId)) return undefined;
       const stillDue = reviewed.card.dueAt <= Date.now();
       if (wasDue && !stillDue) this.dueCount = Math.max(0, this.dueCount - 1);
       else if (!wasDue && stillDue) this.dueCount += 1;
@@ -209,21 +251,32 @@ export class FsrsStore {
       if (this.status === 'loading') this.status = 'ready';
       return reviewed;
     } catch (error) {
-      if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);
+      if (this.#matchesScope(scopeGen, workspaceId) && !this.#notePlanLimit(error)) {
+        this.#workspace.report('save', error);
+      }
       return undefined;
     } finally {
       this.#setBusy(cardId, false);
-      this.#finishMutation(superseded);
+      this.#finishMutation(superseded, scopeGen);
     }
   }
 
-  async resolveSource(workspaceId: string, cardId: string): Promise<FsrsSourceJump | undefined> {
+  async resolveSource(
+    workspaceId: string,
+    cardId: string,
+    signal?: AbortSignal,
+  ): Promise<FsrsSourceJump | undefined> {
+    const scopeGen = this.#scopeGen;
     try {
       const api = await this.#api();
-      if (!api) return undefined;
-      return await api.resolveSource(workspaceId, cardId);
+      if (!api || signal?.aborted || !this.#matchesScope(scopeGen, workspaceId)) return undefined;
+      const jump = await api.resolveSource(workspaceId, cardId, signal);
+      if (signal?.aborted || !this.#matchesScope(scopeGen, workspaceId)) return undefined;
+      return jump;
     } catch (error) {
-      this.#workspace.report('load', error);
+      if (!signal?.aborted && this.#matchesScope(scopeGen, workspaceId)) {
+        this.#workspace.report('load', error);
+      }
       return undefined;
     }
   }
@@ -232,15 +285,19 @@ export class FsrsStore {
     workspaceId: string,
     request: ImportAnkiTsvRequest,
   ): Promise<AnkiImportResult | undefined> {
+    const scopeGen = this.#scopeGen;
     this.mutating = true;
     try {
       const api = await this.#api();
-      if (!api) return undefined;
+      if (!api || !this.#matchesScope(scopeGen, workspaceId)) return undefined;
       const result = await api.importTsv(workspaceId, request);
+      if (!this.#matchesScope(scopeGen, workspaceId)) return undefined;
       if (result.importedCount > 0) await this.reload();
       return result;
     } catch (error) {
-      if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);
+      if (this.#matchesScope(scopeGen, workspaceId) && !this.#notePlanLimit(error)) {
+        this.#workspace.report('save', error);
+      }
       return undefined;
     } finally {
       this.mutating = false;
@@ -265,6 +322,7 @@ export class FsrsStore {
   }
 
   close(): void {
+    this.#scopeGen += 1;
     this.#generation += 1;
     this.#abort?.abort();
     this.#abort = undefined;

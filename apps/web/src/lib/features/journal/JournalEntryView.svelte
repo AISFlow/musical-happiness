@@ -37,7 +37,7 @@
     locale: string;
     timeZone: string | undefined;
     hourCycle: 'h12' | 'h23' | undefined;
-    onPatch: (patch: JournalEntryPatch) => void;
+    onPatch: (patch: JournalEntryPatch) => Promise<boolean>;
     body: Snippet<[JournalEntryStore]>;
     actions?: Snippet<[JournalEntryStore]> | undefined;
   }
@@ -63,12 +63,14 @@
   let draftTitle = $state(untrack(() => detail.title));
   let editingTitle = $state(false);
   let titleTimer: ReturnType<typeof setTimeout> | undefined;
-  let unsavedTitle: string | undefined;
+  let unsavedTitle = $state<string | undefined>(undefined);
+  let draftVersion = 0;
+  let inFlightVersion: number | undefined;
   let tagInput = $state('');
 
   $effect(() => {
     const stored = detail.title;
-    if (!untrack(() => editingTitle)) draftTitle = stored;
+    if (!untrack(() => editingTitle || unsavedTitle !== undefined)) draftTitle = stored;
   });
 
   $effect(() => {
@@ -80,21 +82,40 @@
     }
   });
 
-  function saveTitle(): void {
+  async function saveTitle(): Promise<void> {
     clearTimeout(titleTimer);
     titleTimer = undefined;
     if (unsavedTitle === undefined) return;
     const title = unsavedTitle.trim();
-    unsavedTitle = undefined;
+    const version = draftVersion;
     if (!canEdit || store.removed) return;
-    if (title !== detail.title) onPatch({ title });
+    if (title === detail.title) {
+      if (draftVersion === version) unsavedTitle = undefined;
+      return;
+    }
+    if (inFlightVersion === version) return;
+    inFlightVersion = version;
+    let saved: boolean;
+    try {
+      saved = await onPatch({ title });
+    } catch {
+      saved = false;
+    } finally {
+      if (inFlightVersion === version) inFlightVersion = undefined;
+    }
+    if (saved && draftVersion === version && unsavedTitle.trim() === title) {
+      unsavedTitle = undefined;
+    }
   }
 
   function onTitleInput(event: Event & { currentTarget: HTMLTextAreaElement }): void {
     draftTitle = event.currentTarget.value.replace(/\s*[\r\n]+\s*/g, ' ');
     unsavedTitle = draftTitle;
+    draftVersion += 1;
     clearTimeout(titleTimer);
-    titleTimer = setTimeout(saveTitle, PAUSE);
+    titleTimer = setTimeout(() => {
+      void saveTitle();
+    }, PAUSE);
   }
 
   function onTitleKey(event: KeyboardEvent): void {
@@ -105,6 +126,8 @@
     } else if (event.key === 'Escape') {
       event.preventDefault();
       clearTimeout(titleTimer);
+      titleTimer = undefined;
+      draftVersion += 1;
       unsavedTitle = undefined;
       draftTitle = detail.title;
       titleField?.blur();
@@ -113,17 +136,23 @@
 
   function onTitleBlur(): void {
     editingTitle = false;
-    const typed = unsavedTitle !== undefined;
-    saveTitle();
-    draftTitle = typed ? draftTitle.trim() : detail.title;
+    if (unsavedTitle !== undefined) {
+      draftTitle = draftTitle.trim();
+      unsavedTitle = draftTitle;
+      void saveTitle();
+    } else {
+      draftTitle = detail.title;
+    }
   }
 
-  onDestroy(saveTitle);
+  onDestroy(() => {
+    void saveTitle();
+  });
 
   function onRecordedAtChange(event: Event & { currentTarget: HTMLInputElement }): void {
     const ms = fromDateTimeLocal(event.currentTarget.value, timeZone);
     if (ms !== undefined && ms !== detail.recordedAt) {
-      onPatch({ recordedAt: ms });
+      void onPatch({ recordedAt: ms });
     }
   }
 
@@ -134,11 +163,11 @@
       return;
     }
     tagInput = '';
-    onPatch({ tags: next });
+    void onPatch({ tags: next });
   }
 
   function removeTag(tag: string): void {
-    onPatch({ tags: detail.tags.filter((item) => item !== tag) });
+    void onPatch({ tags: detail.tags.filter((item) => item !== tag) });
   }
 
   function onTagKey(event: KeyboardEvent): void {
@@ -175,7 +204,7 @@
               value={toDateTimeLocal(detail.recordedAt, timeZone)}
               aria-label={m.journal_entry_recorded_at()}
               data-testid="journal-entry-recorded-at"
-              class="h-7 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
+              class="min-h-7 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
               onchange={onRecordedAtChange}
             />
           {:else}
@@ -200,7 +229,8 @@
 
     {#if canEdit}
       <h1 class="sr-only">
-        {(editingTitle ? draftTitle.trim() : detail.title) || m.journal_entry_untitled()}
+        {(editingTitle || unsavedTitle !== undefined ? draftTitle.trim() : detail.title) ||
+          m.journal_entry_untitled()}
       </h1>
       <textarea
         bind:this={titleField}
@@ -263,7 +293,7 @@
           maxlength={JOURNAL_TAG_MAX_CHARS + 1}
           placeholder={m.journal_entry_tags_placeholder()}
           data-testid="journal-tag-input"
-          class="h-7 w-36 rounded-md border border-transparent bg-transparent px-1.5 text-xs placeholder:text-muted-foreground hover:border-input-border focus-visible:border-ring focus-visible:outline-none roomy:min-h-touch"
+          class="min-h-7 w-36 rounded-md border border-transparent bg-transparent px-1.5 text-base placeholder:text-muted-foreground hover:border-input-border focus-visible:border-ring focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
           onkeydown={onTagKey}
           onblur={() => {
             if (tagInput.trim()) commitTag();

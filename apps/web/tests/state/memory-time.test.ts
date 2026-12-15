@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BackendError } from '$lib/state/backend.ts';
+import type { TimeEntry } from '$lib/state/time-types.ts';
 import { TimeTracker, timeTracker } from '$lib/state/time.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -342,6 +343,64 @@ describe('TimeTracker store', () => {
     ).rejects.toMatchObject({ status: 401, reason: 'password_sign_in_required' });
     expect(reportSpy).not.toHaveBeenCalled();
     expect(tracker.wall).toEqual({ kind: 'password' });
+
+    workspace.close();
+  });
+
+  it('stops ticking and ignores in-flight refreshActive, startTimer, and patchEntry after teardown', async () => {
+    vi.useFakeTimers();
+    const { backend, workspace, world } = makeEnv();
+    await workspace.load(world.workspace.id);
+    const tracker = timeTracker(workspace);
+    if (!tracker) throw new Error('expected tracker');
+
+    const activeSample: TimeEntry = {
+      id: '01930000-0000-7000-8000-000000000099',
+      workspaceId: world.workspace.id,
+      containerId: null,
+      blockId: null,
+      targetKind: null,
+      targetTitle: '',
+      kind: 'study',
+      startedAt: Date.now(),
+      endedAt: null,
+      note: 'in-flight',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    let resolveRefresh!: (entry: TimeEntry | null) => void;
+    vi.spyOn(backend.time, 'getActiveTimeEntry').mockImplementation(
+      () => new Promise((resolve) => (resolveRefresh = resolve)),
+    );
+    let resolveStart!: (res: { entry: TimeEntry }) => void;
+    vi.spyOn(backend.time, 'startTimeEntry').mockImplementation(
+      () => new Promise((resolve) => (resolveStart = resolve)),
+    );
+    let resolvePatch!: (entry: TimeEntry) => void;
+    vi.spyOn(backend.time, 'patchTimeEntry').mockImplementation(
+      () => new Promise((resolve) => (resolvePatch = resolve)),
+    );
+
+    const stopSync = tracker.start();
+    const pendingRefresh = tracker.refreshActive();
+    const pendingStart = tracker.startTimer({ kind: 'study' });
+    const pendingPatch = tracker.patchEntry(activeSample.id, { note: 'edited' });
+
+    // Teardown clears active and bumps refresh sequence before any in-flight call resolves.
+    stopSync();
+    expect(tracker.active).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const versionBefore = tracker.version;
+    resolveRefresh(activeSample);
+    resolveStart({ entry: activeSample });
+    resolvePatch(activeSample);
+    await Promise.all([pendingRefresh, pendingStart, pendingPatch]);
+
+    expect(tracker.active).toBeNull();
+    expect(tracker.version).toBe(versionBefore);
+    expect(vi.getTimerCount()).toBe(0);
 
     workspace.close();
   });

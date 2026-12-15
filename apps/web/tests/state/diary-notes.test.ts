@@ -824,4 +824,56 @@ describe('the calendar of a diary', () => {
     store.close();
     second.close();
   });
+
+  it('ignores in-flight entries, month days, and runs completions or errors after close()', async () => {
+    const { store: first, backend, diary, today, workspace } = await aPage();
+    first.close();
+    const reportSpy = vi.spyOn(workspace, 'report');
+
+    let rejectEntries!: () => void;
+    vi.spyOn(backend.diary, 'entriesOn').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectEntries = () => {
+            reject(new BackendError(500, { detail: 'late entries failure' }));
+          };
+        }),
+    );
+    let rejectDays!: () => void;
+    vi.spyOn(backend.diary, 'days').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDays = () => {
+            reject(new BackendError(500, { detail: 'late days failure' }));
+          };
+        }),
+    );
+    let rejectRuns!: () => void;
+    const runsSpy = vi.spyOn(backend.diary, 'runs').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRuns = () => {
+            reject(new BackendError(500, { detail: 'late runs failure' }));
+          };
+        }),
+    );
+
+    const store = new DiaryStore(workspace, diary.id);
+    const showing = store.show(monthDayOf(today));
+    const showingMonth = store.calendar.showMonth(today);
+    // Queue a recount so #count's finally would retry if not guarded by close().
+    store.calendar.resync();
+    store.close();
+
+    rejectEntries();
+    rejectDays();
+    rejectRuns();
+    await Promise.all([showing, showingMonth]);
+    await settle();
+
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(runsSpy).toHaveBeenCalledTimes(1);
+    expect(store.calendar.counted).toBe(false);
+    expect(store.calendar.days).toEqual([]);
+  });
 });

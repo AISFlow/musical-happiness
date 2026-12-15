@@ -109,7 +109,9 @@ export class TimeTracker {
 
     return () => {
       this.#started = false;
+      this.#refreshSeq += 1;
       this.#stopTick();
+      this.active = null;
       if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
@@ -123,7 +125,7 @@ export class TimeTracker {
     const seq = ++this.#refreshSeq;
     try {
       const entry = await this.#api.getActiveTimeEntry();
-      if (seq !== this.#refreshSeq) return this.active;
+      if (!this.#started || seq !== this.#refreshSeq) return this.active;
       const prev = this.active;
       this.#setActive(entry);
       if (entry?.id !== prev?.id || entry?.updatedAt !== prev?.updatedAt) {
@@ -143,6 +145,7 @@ export class TimeTracker {
     this.#refreshSeq += 1;
     try {
       const result = await this.#api.startTimeEntry(request);
+      if (!this.#started) return undefined;
       this.#refreshSeq += 1;
       this.#setActive(result.entry);
       this.#changed();
@@ -218,6 +221,7 @@ export class TimeTracker {
   async patchEntry(entryId: string, patch: TimeEntryPatch): Promise<TimeEntry> {
     try {
       const updated = await this.#api.patchTimeEntry(entryId, patch);
+      if (!this.#started) return updated;
       if (this.active?.id === entryId) {
         this.#refreshSeq += 1;
         this.#setActive(updated.endedAt === null ? updated : null);
@@ -280,7 +284,7 @@ export class TimeTracker {
   #setActive(entry: TimeEntry | null): void {
     this.active = entry;
     this.now = Date.now();
-    if (entry !== null) this.#startTick();
+    if (entry !== null && this.#started) this.#startTick();
     else this.#stopTick();
   }
 
@@ -303,6 +307,7 @@ export class TimeTracker {
     try {
       const channel = new BroadcastChannel(`fvoci:time:${userId}`);
       channel.onmessage = (event: MessageEvent<unknown>) => {
+        if (!this.#started) return;
         const data = event.data as Partial<SyncMessage> | null;
         if (data?.type !== 'sync') return;
         this.#setActive(data.active ?? null);

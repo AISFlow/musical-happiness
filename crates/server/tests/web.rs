@@ -136,7 +136,7 @@ async fn the_viewer_frame_is_sandboxed() {
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         assert_eq!(
             header(&response, &CONTENT_SECURITY_POLICY),
-            "sandbox allow-scripts",
+            "sandbox allow-scripts; frame-ancestors 'self'",
             "{path}"
         );
         assert_eq!(

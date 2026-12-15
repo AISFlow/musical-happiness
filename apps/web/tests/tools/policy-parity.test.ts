@@ -53,7 +53,7 @@ describe('the content security policy, wherever it is written', () => {
       /const STATIC_DOCUMENT_POLICY: &str = "([^"]+)";/.exec(read('crates/server/src/web.rs')) ??
       [];
     expect(staticHeaders('viewer-frame.html')['Content-Security-Policy']).toBe(policy);
-    expect(policy).toBe('sandbox allow-scripts');
+    expect(policy).toBe("sandbox allow-scripts; frame-ancestors 'self'");
     expect(staticHeaders('app.js')['Content-Security-Policy']).toBeUndefined();
   });
 

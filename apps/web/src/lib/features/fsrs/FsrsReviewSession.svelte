@@ -27,7 +27,7 @@
     workspaceId: string;
     locale: string;
     initialQueue: readonly FsrsCardView[];
-    onJumpSource: (jump: FsrsSourceJump) => void;
+    onJumpSource: (jump: FsrsSourceJump, targetWs: string) => void;
     onClose: () => void;
     onReviewed?: (() => void) | undefined;
   }
@@ -41,6 +41,18 @@
   let revealed = $state(false);
   let sourceError = $state('');
   let jumping = $state(false);
+  let alive = true;
+  let jumpGen = 0;
+
+  $effect(() => {
+    const _ws = workspaceId;
+    alive = true;
+    jumpGen += 1;
+    return () => {
+      alive = false;
+      jumpGen += 1;
+    };
+  });
 
   const current = $derived<FsrsCardView | undefined>(queue[index]);
   const busy = $derived(current ? store.busyIds.has(current.id) : false);
@@ -60,8 +72,9 @@
   async function submitRating(rating: FsrsRating): Promise<void> {
     const card = current;
     if (!card || !revealed || busy || !store.canUseFsrs) return;
-    const result = await store.review(workspaceId, card.id, rating);
-    if (!result) return;
+    const targetWs = workspaceId;
+    const result = await store.review(targetWs, card.id, rating);
+    if (!result || !alive || workspaceId !== targetWs) return;
     reviewedCount += 1;
     onReviewed?.();
     revealed = false;
@@ -77,18 +90,20 @@
   async function jumpToSource(): Promise<void> {
     const card = current;
     if (!card?.source || jumping) return;
+    const targetWs = workspaceId;
+    const gen = ++jumpGen;
     jumping = true;
     sourceError = '';
     try {
-      const jump = await store.resolveSource(workspaceId, card.id);
-      if (!jump) return;
+      const jump = await store.resolveSource(targetWs, card.id);
+      if (!alive || gen !== jumpGen || workspaceId !== targetWs || !jump) return;
       if (!jump.available) {
         sourceError = m.fsrs_source_unavailable();
         return;
       }
-      onJumpSource(jump);
+      onJumpSource(jump, targetWs);
     } finally {
-      jumping = false;
+      if (alive && gen === jumpGen) jumping = false;
     }
   }
 

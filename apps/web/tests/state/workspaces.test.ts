@@ -380,3 +380,85 @@ describe('an answer that would take the reader somewhere', () => {
     expect(card?.title).toBe('Kept');
   });
 });
+
+describe('patch-scoped session-safe changeSettings', () => {
+  it('reverts only the failed patch field without clobbering a concurrent succeeded preference', async () => {
+    const { workspace, backend } = twoWorkspaces();
+    await workspace.load();
+    const origPatch = backend.patchSettings.bind(backend);
+    let failFirst!: (error: unknown) => void;
+    let calls = 0;
+    vi.spyOn(backend, 'patchSettings').mockImplementation((patch) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((_, reject) => {
+          failFirst = reject;
+        });
+      }
+      return origPatch(patch);
+    });
+
+    const p1 = workspace.changeSettings({ theme: 'dark' });
+    const p2 = workspace.changeSettings({ density: 'compact' });
+    expect(workspace.settings.theme).toBe('dark');
+    expect(workspace.settings.density).toBe('compact');
+
+    await vi.waitFor(() => {
+      expect(failFirst).toBeDefined();
+    });
+    failFirst(new BackendError(500, { detail: 'temporary' }));
+    await Promise.all([p1, p2]);
+
+    // Theme reverted to confirmed default ('auto'), while density stayed 'compact'.
+    expect(workspace.settings.theme).toBe('auto');
+    expect(workspace.settings.density).toBe('compact');
+    expect(workspace.problems).toHaveLength(1);
+
+    // Next: first succeeds, second fails -> first stays confirmed while only second reverts.
+    vi.spyOn(backend, 'patchSettings')
+      .mockImplementationOnce((patch) => origPatch(patch))
+      .mockRejectedValueOnce(new BackendError(500, { detail: 'second failed' }));
+    const p3 = workspace.changeSettings({ theme: 'dark' });
+    const p4 = workspace.changeSettings({ haptics: false });
+    await Promise.all([p3, p4]);
+    expect(workspace.settings.theme).toBe('dark');
+    expect(workspace.settings.haptics).toBe(true);
+  });
+
+  it('discards late settings completions from a closed or replaced session', async () => {
+    const { workspace, backend } = twoWorkspaces();
+    await workspace.load();
+    let resolveStale!: (settings: Awaited<ReturnType<typeof backend.settings>>) => void;
+    vi.spyOn(backend, 'patchSettings').mockImplementationOnce(
+      () => new Promise((resolve) => (resolveStale = resolve)),
+    );
+
+    const stale = workspace.changeSettings({ theme: 'dark' });
+    await vi.waitFor(() => {
+      expect(resolveStale).toBeDefined();
+    });
+
+    // Replace session via load(): bootstrap reads server's 'auto' theme.
+    await workspace.load();
+    expect(workspace.settings.theme).toBe('auto');
+
+    // Late completion from the replaced session must be discarded.
+    resolveStale({ ...workspace.settings, theme: 'dark' });
+    await stale;
+    expect(workspace.settings.theme).toBe('auto');
+
+    // Failure after close() must neither mutate settings nor report a problem.
+    let rejectClosed!: (error: unknown) => void;
+    vi.spyOn(backend, 'patchSettings').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectClosed = reject)),
+    );
+    const closedWrite = workspace.changeSettings({ density: 'compact' });
+    await vi.waitFor(() => {
+      expect(rejectClosed).toBeDefined();
+    });
+    workspace.close();
+    rejectClosed(new BackendError(500, { detail: 'after close' }));
+    await closedWrite;
+    expect(workspace.problems).toEqual([]);
+  });
+});

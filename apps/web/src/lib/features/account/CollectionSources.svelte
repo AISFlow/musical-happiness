@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { legalHref } from '$lib/logic/legal-links.ts';
   import type { CollectionNotice, CollectionSource } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -28,6 +29,7 @@
   const whenFormatter = $derived(
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone }),
   );
+  const privacyHref = $derived(legalHref(notice?.suspensionRight.privacyUrl));
 
   async function load(): Promise<void> {
     const token = ++loadToken;
@@ -95,9 +97,9 @@
     </ul>
     <p class="text-muted-foreground" data-testid="collection-suspend-right">
       {m.account_privacy_suspend_right()}
-      {#if notice.suspensionRight.privacyUrl}
+      {#if privacyHref}
         <a
-          href={notice.suspensionRight.privacyUrl}
+          href={privacyHref}
           target="_blank"
           rel="noopener noreferrer"
           class="underline underline-offset-4 hover:text-foreground"

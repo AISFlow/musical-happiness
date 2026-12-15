@@ -468,7 +468,7 @@ describe('P2-6 & P2-7: JournalEntryView deleted-entry destroy guard and TopBar j
     store.showEntry(created.id);
     const open = store.openEntry;
     if (!open) throw new Error('expected openEntry');
-    const onPatch = vi.fn();
+    const onPatch = vi.fn(() => Promise.resolve(true));
     const body = createRawSnippet(() => ({ render: () => '<div></div>' }));
 
     const rendered = render(JournalEntryView, {

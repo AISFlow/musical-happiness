@@ -105,7 +105,7 @@ export function staticHeaders(fileName: string): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': '*',
     ...(path.extname(fileName) === '.html'
-      ? { 'Content-Security-Policy': 'sandbox allow-scripts' }
+      ? { 'Content-Security-Policy': "sandbox allow-scripts; frame-ancestors 'self'" }
       : {}),
   };
 }

@@ -10,6 +10,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import { isAllowedHref } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     PROPERTIES_MAX,
@@ -213,14 +214,19 @@
               <dt class="shrink-0 text-muted-foreground">{property.key}</dt>
               <dd class="min-w-0 truncate">
                 {#if property.type === 'url'}
-                  <a
-                    href={String(property.value)}
-                    rel="noopener noreferrer"
-                    target="_blank"
-                    class="underline-offset-2 hover:underline"
-                  >
-                    {property.value}
-                  </a>
+                  {@const url = String(property.value)}
+                  {#if isAllowedHref(url)}
+                    <a
+                      href={url}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                      class="underline-offset-2 hover:underline"
+                    >
+                      {url}
+                    </a>
+                  {:else}
+                    <span>{url}</span>
+                  {/if}
                 {:else}
                   {shown(property)}
                 {/if}

@@ -566,4 +566,37 @@ describe('knowledge components and stub handlers', () => {
     });
     expect(writeJoined).toHaveBeenCalledTimes(1);
   });
+
+  it('PagePropertiesBar renders safe URLs as links and disallowed schemes as plain text', async () => {
+    const workspace = fakeWorkspace({
+      properties: vi.fn(() =>
+        Promise.resolve<PageFrontmatter>({
+          aliases: [],
+          tags: [],
+          properties: [
+            { key: 'docs', type: 'url', value: 'https://example.com/docs' },
+            { key: 'xss', type: 'url', value: 'javascript:alert(1)' },
+            { key: 'data', type: 'url', value: 'data:text/html,<script>alert(1)</script>' },
+          ],
+        }),
+      ),
+      putProperties: vi.fn((_w: string, _p: string, front: PageFrontmatter) =>
+        Promise.resolve(front),
+      ),
+    });
+
+    render(PagePropertiesBar, {
+      props: { workspace, wikiId: 'wiki-1', pageId: 'page-1', canEdit: false },
+    });
+
+    const safeLink = await screen.findByRole('link', { name: 'https://example.com/docs' });
+    expect(safeLink).toHaveAttribute('href', 'https://example.com/docs');
+
+    const xssRow = document.querySelector('[data-property="xss"]');
+    const dataRow = document.querySelector('[data-property="data"]');
+    expect(xssRow).toHaveTextContent('javascript:alert(1)');
+    expect(xssRow?.querySelector('a')).toBeNull();
+    expect(dataRow).toHaveTextContent('data:text/html,<script>alert(1)</script>');
+    expect(dataRow?.querySelector('a')).toBeNull();
+  });
 });

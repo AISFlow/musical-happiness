@@ -142,8 +142,12 @@ function editing(
     sent.push({ message, transfer: (transfer as unknown[] | undefined) ?? [] });
   }) as Window['postMessage']);
   const detach = session.attach(frame);
-  const says = (data: FromEditor | Record<string, unknown>, source: Window | null = inside) => {
-    window.dispatchEvent(new MessageEvent('message', { data, source }));
+  const says = (
+    data: FromEditor | Record<string, unknown>,
+    source: Window | null = inside,
+    origin = 'null',
+  ) => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
   };
   const settled = async (): Promise<void> => {
     await vi.advanceTimersByTimeAsync(0);
@@ -292,10 +296,12 @@ describe('a document handed to the editor’s frame', () => {
     expect(away.frame.src).toBe('about:blank');
   });
 
-  it('hears only its own frame, and only the protocol’s messages', async () => {
+  it('hears only its own frame, opaque null origin, and only the protocol’s messages', async () => {
     const { session, says, settled, sent, detach } = editing();
     says({ kind: 'ready' }, window);
     says({ kind: 'ready' }, null);
+    says({ kind: 'ready' }, undefined, 'https://evil.example');
+    says({ kind: 'ready' }, undefined, '');
     says({ kind: 'ready', more: true });
     await settled();
     expect(sent).toEqual([]);

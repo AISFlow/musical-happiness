@@ -45,12 +45,12 @@ import { WorkspaceSession } from './workspace-session.ts';
 import {
   applyWorkspaceChange,
   buildChangeTarget,
-  changeWorkspaceSettings,
   deleteWorkspaceContainer,
   exportContainerArchive,
   exportWorkspaceArchive,
   importWorkspaceArchive,
   runUndoAction,
+  SettingsWrites,
   type WorkspaceChangeTarget,
 } from './workspace-sync.ts';
 import type {
@@ -154,6 +154,7 @@ export class Workspace {
   readonly #userNames: UserNames;
   readonly transfers = new Transfers(this);
   readonly #sidebarWrites: SidebarWrites;
+  readonly #settingsWrites: SettingsWrites;
   readonly #categoryOps: WorkspaceCategories;
   readonly #session: WorkspaceSession;
   readonly #changeTarget: WorkspaceChangeTarget<BoardStore>;
@@ -164,6 +165,12 @@ export class Workspace {
     this.#lastWorkspace = options.lastWorkspace;
     this.#userNames = new UserNames(this, options.goneUserName);
     this.#sidebarWrites = new SidebarWrites(() => void this.#refresh());
+    this.#settingsWrites = new SettingsWrites(
+      this.backend,
+      () => this.settings,
+      this.#applySettings.bind(this),
+      this.report.bind(this),
+    );
     this.#categoryOps = new WorkspaceCategories(
       this,
       this.#sidebarWrites,
@@ -176,6 +183,9 @@ export class Workspace {
       this.#takeSettings.bind(this),
       this.#apply.bind(this),
     );
+    this.#session.onClose(() => {
+      this.#settingsWrites.reset();
+    });
     this.#changeTarget = buildChangeTarget(
       this,
       this.#session.caches,
@@ -222,6 +232,7 @@ export class Workspace {
     leaves?: (settings: AccountSettings) => boolean,
     preferred?: () => string | undefined,
   ): Promise<void> {
+    this.#settingsWrites.reset();
     return this.#session.load(workspaceId, leaves, preferred);
   }
   firstChoice(): string | undefined {
@@ -241,10 +252,13 @@ export class Workspace {
     this.#session.close();
   }
 
-  #takeSettings(settings: AccountSettings): void {
+  #applySettings(settings: AccountSettings): void {
     this.settings = settings;
     setRegionalSettings(settings);
     setDisplaySettings(settings);
+  }
+  #takeSettings(settings: AccountSettings): void {
+    this.#settingsWrites.takeServer(settings);
   }
   #apply(change: Change): void {
     applyWorkspaceChange(this.#changeTarget, change);
@@ -269,8 +283,7 @@ export class Workspace {
     return this.#userNames.search(query);
   }
   changeSettings(patch: AccountSettingsPatch): Promise<void> {
-    const [take, report] = [this.#takeSettings.bind(this), this.report.bind(this)];
-    return changeWorkspaceSettings(this.settings, this.backend, take, report, patch);
+    return this.#settingsWrites.change(patch);
   }
   /**
    * The board, opened, or the one kept resumed. Its store's class is imported, not named

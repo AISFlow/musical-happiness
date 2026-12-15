@@ -57,8 +57,8 @@ async function mounted(name: string, file: Buffer, engine?: () => Promise<ArrayB
     sent.push(message);
   });
   session.attach(frame);
-  const tell = (data: unknown): void => {
-    window.dispatchEvent(new MessageEvent('message', { data, source: window_ }));
+  const tell = (data: unknown, origin = 'null'): void => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source: window_ }));
   };
   return { session, sent, tell };
 }
@@ -82,6 +82,19 @@ describe('a frame given up in the session, each cause told apart', () => {
     expect(session.status.name).toBe('opening');
     await vi.advanceTimersByTimeAsync(1);
     expect(session.status).toEqual({ name: 'failed', reason: 'unstarted' });
+  });
+
+  it('ignores messages whose origin is not opaque null even from the frame window', async () => {
+    const { session, sent, tell } = await mounted('deck.pptx', numberedPptx(3, []));
+    tell({ kind: 'ready' }, 'https://evil.example');
+    tell({ kind: 'ready' }, '');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([]);
+    expect(session.status).toEqual({ name: 'opening', format: 'pptx', late: false });
+    tell({ kind: 'ready' }, 'null');
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
   });
 
   it('a frame given up is not heard, nor handed the file, when it says it is ready after all', async () => {
@@ -271,7 +284,9 @@ describe('a Hangul document where the server does not let it be opened', () => {
     if (!window_) throw new Error('no frame');
     const sent = vi.spyOn(window_, 'postMessage');
     made.attach(frame);
-    window.dispatchEvent(new MessageEvent('message', { data: { kind: 'ready' }, source: window_ }));
+    window.dispatchEvent(
+      new MessageEvent('message', { data: { kind: 'ready' }, origin: 'null', source: window_ }),
+    );
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sent).not.toHaveBeenCalled();
     expect(engine).not.toHaveBeenCalled();
