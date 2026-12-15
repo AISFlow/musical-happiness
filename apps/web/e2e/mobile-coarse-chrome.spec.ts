@@ -1,18 +1,24 @@
 /**
- * Mobile coarse-pointer (`390x844` and `375x812`, `hasTouch: true`) regression
- * tests covering Phase 2 mobile chrome and layout fixes:
+ * Mobile coarse-pointer (`390x844` and `375x812`, `hasTouch: true`) and desktop
+ * fine-pointer (`1280x800`) regression tests covering Phase 2 chrome & layout fixes:
  *   1. `CardHeader`: `card-location` stays readable (`>= 80px`), `#N` chip never
  *      collides with `TimeTargetControl`, and `card-menu` stays within the viewport.
- *   2. `CardProperties`: Korean label `걸리는 시간(분)` is never single-line clipped.
+ *   2. `CardProperties`: Korean label `걸리는 시간(분)` is never single-line clipped
+ *      and preserves `word-break: keep-all`.
  *   3. `TopBar`: with `ActiveTimerPill` running, `board-title` remains readable and
- *      `open-notifications` + `bar-menu` stay strictly inside the viewport right edge.
+ *      `open-notifications` + `bar-menu` stay strictly inside the viewport right edge;
+ *      on module routes with no title block (`/routines`), tools remain right-aligned.
  *   4. Calendar `Toolbar`: `calendar-period` keeps readable width (`>= 100px`) with
  *      zero horizontal document overflow.
+ *   5. Desktop (`1280x800`, `pointer: fine`): wide-card property labels stay single-line
+ *      truncated (`PropertyMenu` & read-only `CardProperties`) and `fine:md:text-xs` /
+ *      `var(--text-xs)` controls (`TripRouteCalc`, `RoutineTeamPanel`) compute to `13px`.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { boardPath } from './address.ts';
-import { openApp, topBar } from './shell.support.ts';
+import { boardPath, WORKSPACE } from './address.ts';
+import { boardLink, openApp, READ_ONLY_BOARD, topBar } from './shell.support.ts';
+import { openSeededTrip } from './trip.support.ts';
 import { goInside } from './wiki.support.ts';
 
 interface Rect {
@@ -192,7 +198,9 @@ for (const vp of VIEWPORTS) {
         clientWidth: el.clientWidth,
         scrollHeight: el.scrollHeight,
         clientHeight: el.clientHeight,
+        wordBreak: getComputedStyle(el).wordBreak,
       }));
+      expect(labelMetrics.wordBreak, '걸리는 시간(분) uses word-break: keep-all').toBe('keep-all');
       expect(
         labelMetrics.scrollWidth,
         `걸리는 시간(분) scrollWidth (${String(labelMetrics.scrollWidth)}) <= clientWidth + 2 (${String(labelMetrics.clientWidth + 2)})`,
@@ -306,6 +314,205 @@ for (const vp of VIEWPORTS) {
         'calendar-undated',
       );
       await assertNoHorizontalOverflow(page, calendarToolbar, 'calendar-toolbar');
+
+      // 5. TopBar on a module route without a title block (/routines): tools stay right-aligned.
+      await goInside(page, `/w/${WORKSPACE}/routines`);
+      await expect(page.getByTestId('routines-page')).toBeVisible();
+      await expect(bar.getByTestId('open-sidebar')).toBeVisible();
+      const routinesMenuBox = await assertWithinViewport(
+        bar.getByTestId('bar-menu'),
+        vp.width,
+        'bar-menu on no-title routines route',
+      );
+      expect(
+        vp.width - (routinesMenuBox.x + routinesMenuBox.width),
+        'bar-menu right edge within 16px of viewport right on no-title route',
+      ).toBeLessThanOrEqual(16);
+      const routinesBellBox = await assertWithinViewport(
+        bar.getByTestId('open-notifications'),
+        vp.width,
+        'open-notifications on no-title routines route',
+      );
+      expect(
+        routinesBellBox.x,
+        'open-notifications packed right, not left next to open-sidebar',
+      ).toBeGreaterThan(vp.width / 2);
+      expect(routinesBellBox.x + routinesBellBox.width).toBeLessThanOrEqual(
+        routinesMenuBox.x + 0.5,
+      );
+      await assertNoHorizontalOverflow(page, bar, 'top-bar on no-title routines route');
     });
   });
 }
+
+test.describe('desktop fine-pointer parity at 1280x800', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test.beforeEach(() => {
+    test.skip(
+      test.info().project.name !== 'desktop',
+      'wide desktop fine-pointer parity regression runs on the desktop project',
+    );
+  });
+
+  test('wide-card property labels stay single-line truncated and fine:md:text-xs controls compute to 13px', async ({
+    page,
+  }) => {
+    await openApp(page);
+    expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(true);
+
+    // 1. Editable wide desktop card (PropertyMenu): long property label stays single-line truncated.
+    const longName = 'Estimated implementation duration in minutes';
+    await page.evaluate(async (name) => {
+      interface BoardHandle {
+        changeBoard(
+          updater: (board: { cardProperties: unknown[] }) => unknown,
+          reason?: string,
+        ): Promise<void>;
+      }
+      const { workspace } = (
+        window as unknown as { fvociDev: { workspace: { board: BoardHandle } } }
+      ).fvociDev;
+      await workspace.board.changeBoard((board) => ({
+        ...board,
+        cardProperties: [
+          ...board.cardProperties,
+          { id: 'desktop-long-prop', name, type: 'number', options: [] },
+        ],
+      }));
+    }, longName);
+
+    await page.locator('[data-card]').first().click();
+    await expect(page.getByTestId('card-dialog')).toBeVisible();
+
+    const longPropButton = page
+      .getByTestId('card-properties')
+      .getByTestId('property-name')
+      .filter({ hasText: longName });
+    await expect(longPropButton).toBeVisible();
+
+    const editableMetrics = await longPropButton.evaluate((btn) => {
+      const span = btn.querySelector('span');
+      if (!span) throw new Error('missing property label span');
+      const btnStyle = getComputedStyle(btn);
+      const spanStyle = getComputedStyle(span);
+      return {
+        paddingTop: Number.parseFloat(btnStyle.paddingTop),
+        paddingBottom: Number.parseFloat(btnStyle.paddingBottom),
+        whiteSpace: spanStyle.whiteSpace,
+        textOverflow: spanStyle.textOverflow,
+        overflowX: spanStyle.overflowX,
+        lineHeight: Number.parseFloat(spanStyle.lineHeight),
+        rectHeight: span.getBoundingClientRect().height,
+        scrollWidth: span.scrollWidth,
+        clientWidth: span.clientWidth,
+      };
+    });
+    expect(editableMetrics.paddingTop, 'wide desktop property button has no vertical py-1').toBe(0);
+    expect(editableMetrics.paddingBottom, 'wide desktop property button has no vertical py-1').toBe(
+      0,
+    );
+    expect(editableMetrics.whiteSpace, 'wide property label stays nowrap').toBe('nowrap');
+    expect(editableMetrics.textOverflow, 'wide property label uses ellipsis').toBe('ellipsis');
+    expect(editableMetrics.overflowX, 'wide property label clips overflow').toBe('hidden');
+    expect(
+      editableMetrics.scrollWidth,
+      'long label truncates horizontally instead of wrapping',
+    ).toBeGreaterThan(editableMetrics.clientWidth);
+    expect(
+      editableMetrics.rectHeight,
+      'wide property label height stays single-line',
+    ).toBeLessThanOrEqual(editableMetrics.lineHeight * 1.35);
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('card-dialog')).toBeHidden();
+
+    // 2. Read-only wide desktop card (CardProperties): label span also stays single-line truncated.
+    await boardLink(page, READ_ONLY_BOARD).click();
+    await expect(page.getByTestId('board-page')).toBeVisible();
+    await page.locator('[data-card]').first().click();
+    await expect(page.getByTestId('card-dialog')).toBeVisible();
+
+    const readOnlyRow = page.getByTestId('card-properties').locator('dt > span').first();
+    await expect(readOnlyRow).toBeVisible();
+    const readOnlyMetrics = await readOnlyRow.evaluate((row) => {
+      const span = row.querySelector('span');
+      if (!span) throw new Error('missing read-only property label span');
+      const rowStyle = getComputedStyle(row);
+      const spanStyle = getComputedStyle(span);
+      return {
+        paddingTop: Number.parseFloat(rowStyle.paddingTop),
+        paddingBottom: Number.parseFloat(rowStyle.paddingBottom),
+        whiteSpace: spanStyle.whiteSpace,
+        textOverflow: spanStyle.textOverflow,
+        overflowX: spanStyle.overflowX,
+        lineHeight: Number.parseFloat(spanStyle.lineHeight),
+        rectHeight: span.getBoundingClientRect().height,
+      };
+    });
+    expect(readOnlyMetrics.paddingTop, 'read-only wide label has no py-1').toBe(0);
+    expect(readOnlyMetrics.paddingBottom, 'read-only wide label has no py-1').toBe(0);
+    expect(readOnlyMetrics.whiteSpace, 'read-only wide label stays nowrap').toBe('nowrap');
+    expect(readOnlyMetrics.textOverflow, 'read-only wide label uses ellipsis').toBe('ellipsis');
+    expect(readOnlyMetrics.overflowX, 'read-only wide label clips overflow').toBe('hidden');
+    expect(
+      readOnlyMetrics.rectHeight,
+      'read-only wide label height stays single-line',
+    ).toBeLessThanOrEqual(readOnlyMetrics.lineHeight * 1.35);
+
+    // 3. TripRouteCalc (fine:md:text-xs): desktop selects compute to 13px (0.8125rem), not 15px.
+    const trip = await openSeededTrip(page, '', { opened: true });
+    await page.evaluate(
+      async ({ workspaceId, tripId }) => {
+        const trips = await (
+          window as unknown as {
+            fvociDev: {
+              backend: {
+                trips(): Promise<{
+                  putSettings(ws: string, id: string, update: object): Promise<unknown>;
+                }>;
+              };
+            };
+          }
+        ).fvociDev.backend.trips();
+        await trips.putSettings(workspaceId, tripId, { allowExternalGeo: true });
+      },
+      { workspaceId: trip.workspaceId, tripId: trip.tripId },
+    );
+
+    for (const testId of ['trip-geo-route-from', 'trip-geo-route-to', 'trip-geo-route-mode']) {
+      const select = page.getByTestId(testId);
+      await expect(select, `${testId} visible on wide desktop`).toBeVisible();
+      const fontSize = await select.evaluate((el) =>
+        Number.parseFloat(getComputedStyle(el).fontSize),
+      );
+      expect(fontSize, `${testId} computes to 13px (text-xs), not 15px (text-sm)`).toBeCloseTo(
+        13,
+        1,
+      );
+    }
+
+    // 4. RoutineTeamPanel (@media (pointer: fine) and (min-width: 48rem)): select computes to 13px.
+    await page.evaluate(async (ws) => {
+      const routines = await (
+        window as unknown as {
+          fvociDev: {
+            backend: {
+              routines(): Promise<{
+                create(workspaceId: string, req: object): Promise<unknown>;
+              }>;
+            };
+          };
+        }
+      ).fvociDev.backend.routines();
+      await routines.create(ws, { title: 'Daily review', kind: 'check', targetDaysPerWeek: 5 });
+    }, WORKSPACE);
+    await goInside(page, `/w/${WORKSPACE}/routines`);
+    const teamPick = page.getByTestId('routine-team-pick');
+    await expect(teamPick).toBeVisible();
+    const teamPickSize = await teamPick.evaluate((el) =>
+      Number.parseFloat(getComputedStyle(el).fontSize),
+    );
+    expect(teamPickSize, 'routine-team-pick computes to 13px (var(--text-xs))').toBeCloseTo(13, 1);
+  });
+});

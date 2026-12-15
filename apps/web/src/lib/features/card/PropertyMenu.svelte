@@ -177,7 +177,7 @@
     >
       <Icon class="size-4 shrink-0" />
       <span
-        class="truncate @max-card-roomy/card:line-clamp-2 @max-card-roomy/card:whitespace-normal"
+        class="truncate @max-card-roomy/card:line-clamp-2 @max-card-roomy/card:break-keep @max-card-roomy/card:whitespace-normal"
       >
         {template.name}
       </span>

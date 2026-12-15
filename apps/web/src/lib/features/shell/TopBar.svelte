@@ -144,6 +144,9 @@
   /** Whether the page renders its own `<h1>`: an open wiki's, an open journal's, or a trip's (`TripScreen`). */
   const pageHasHeading = $derived(wikiHasHeading || journalHasHeading || trip?.trip !== undefined);
   const ownSpace = $derived(isOwnSpace(workspace.info));
+  const hasTitle = $derived(
+    meTime || reviewsToday || learningToday || todayHub || container !== undefined,
+  );
   const narrow = $derived(pane.measured && !pane.columns);
   const guestBadge = $derived(isGuest(workspace) && !ownSpace);
   /** Public links, sites, and forms require server `canShare` on a non-template board. */
@@ -398,7 +401,7 @@
     {/if}
   {/if}
 
-  <div class="hidden min-w-0 flex-1 @columns/pane:block"></div>
+  <div class={['min-w-0 flex-1', hasTitle && 'hidden @columns/pane:block']}></div>
 
   <TopBarContainerTools
     {workspace}
