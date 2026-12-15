@@ -626,4 +626,94 @@ describe('the policies of the organization', () => {
     });
     expect(screen.getByTestId('org-name')).toHaveValue('Acme Labs');
   });
+
+  it('opens passkey step-up and retries webhook creation when the server asks for passkey_step_up_required', async () => {
+    vi.stubGlobal('PublicKeyCredential', () => undefined);
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create: vi.fn(), get: vi.fn() },
+    });
+    try {
+      const made = policyApi(undefined);
+      let stepUpDone = false;
+      const create = vi.fn(() => {
+        if (!stepUpDone) {
+          return Promise.reject(new BackendError(403, { reason: 'passkey_step_up_required' }));
+        }
+        return Promise.resolve({
+          endpoint: {
+            id: 'wh1',
+            workspaceId: null,
+            url: 'https://hooks.example.com/stepped',
+            description: '',
+            events: ['card.created'],
+            payloadFormat: 'fvoci',
+            enabled: true,
+            disabledReason: null,
+            failures: 0,
+            createdAt: 0,
+            updatedAt: 0,
+            secretRotatedAt: 0,
+          },
+          secret: 'whsec_stepped',
+        });
+      });
+      Object.assign(made.api, {
+        webhooks: {
+          list: () => Promise.resolve([]),
+          create,
+          change: vi.fn(),
+          remove: vi.fn(),
+          rotateSecret: vi.fn(),
+          test: vi.fn(),
+          deliveries: () => Promise.resolve([]),
+          redeliver: vi.fn(),
+        },
+      });
+      const stepUpWithPasskey = vi.fn(() => {
+        stepUpDone = true;
+        return Promise.resolve();
+      });
+      const admin = new OrgAdmin(made.api, 'o1', { report: vi.fn() });
+      await admin.load();
+      render(OrgPage, {
+        props: {
+          admin,
+          locale: 'en-US',
+          meId: 'u1',
+          homeHref: '/',
+          workspaceHref: (id: string) => `/w/${id}`,
+          onSsoSignIn: () => Promise.resolve(),
+          security: () =>
+            Promise.resolve({
+              stepUpState: () => Promise.resolve({ password: true, passkey: true }),
+              stepUpWithPasskey,
+              orgDeletion: () =>
+                Promise.resolve({ orgId: 'o1', name: 'Acme', graceDays: 30, requirePasskey: true }),
+              orgPasskeyPolicy: () => Promise.resolve({ required: true, canRequire: true }),
+            } as never),
+          confirmPassword: () => Promise.resolve(),
+        },
+      });
+
+      await fireEvent.click(await screen.findByTestId('org-webhooks-open'));
+      await fireEvent.click(await screen.findByTestId('org-webhook-add'));
+      await fireEvent.input(screen.getByTestId('org-webhook-url'), {
+        target: { value: 'https://hooks.example.com/stepped' },
+      });
+      await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+
+      const passkeyButton = await screen.findByTestId('step-up-passkey');
+      expect(screen.queryByTestId('step-up-password')).toBeNull();
+      await fireEvent.click(passkeyButton);
+
+      await waitFor(() => {
+        expect(stepUpWithPasskey).toHaveBeenCalledOnce();
+        expect(create).toHaveBeenCalledTimes(2);
+      });
+      expect(await screen.findByTestId('org-webhook-secret-value')).toHaveValue('whsec_stepped');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

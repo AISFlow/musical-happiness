@@ -308,3 +308,139 @@ describe('Hangul studio plan gating and fail-closed lease check', () => {
     expect(doc.hwpPlanCheckFailed).toBe(false);
   });
 });
+
+describe('StudioDocument open/close race protection', () => {
+  it('ignores in-flight open completion after close() and rejects subsequent open/reload calls', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(board.id, new File(['# Hello\n'], 'notes.md'));
+    const origDetails = made.backend.fileDetails.bind(made.backend);
+    let release!: () => void;
+    let calls = 0;
+    made.backend.fileDetails = (containerId, id) => {
+      calls += 1;
+      return new Promise((resolve, reject) => {
+        const inner = origDetails(containerId, id);
+        release = () => {
+          inner.then(resolve, reject);
+        };
+      });
+    };
+
+    const doc = new StudioDocument(made.workspace, { containerId: board.id, fileId }, true);
+    const opening = doc.open();
+    doc.close();
+    release();
+    await opening;
+
+    expect(doc.status).toEqual({ name: 'loading' });
+    expect(doc.document).toBeUndefined();
+    expect(doc.text).toBe('');
+
+    // open() and reload() after close() are no-ops and do not start new fetches.
+    await doc.open();
+    await doc.reload();
+    expect(calls).toBe(1);
+  });
+
+  it('drops a stale earlier open() response when a newer open() supersedes it', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(board.id, new File(['# v1\n'], 'notes.md'));
+    const origDetails = made.backend.fileDetails.bind(made.backend);
+    let releaseFirst!: () => void;
+    let detailCalls = 0;
+    made.backend.fileDetails = (containerId, id) => {
+      detailCalls += 1;
+      if (detailCalls === 1) {
+        return new Promise((_, reject) => {
+          releaseFirst = () => {
+            reject(new BackendError(500));
+          };
+        });
+      }
+      return origDetails(containerId, id);
+    };
+
+    const doc = new StudioDocument(made.workspace, { containerId: board.id, fileId }, true);
+    const first = doc.open();
+    const second = doc.open();
+    await second;
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.text).toBe('# v1\n');
+
+    // Late failure of the superseded first open() must not overwrite ready state.
+    releaseFirst();
+    await first;
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.text).toBe('# v1\n');
+  });
+
+  it('discards a delayed initial VersionsList.read() response and error after a newer open/reload completes', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(board.id, new File(['# v1\n'], 'notes.md'));
+    const file = { containerId: board.id, fileId };
+
+    const origList = made.backend.fileVersions.list.bind(made.backend.fileVersions);
+    const v1Snapshot = await origList(board.id, fileId);
+    let releaseFirstList!: () => void;
+    let listCalls = 0;
+    made.backend.fileVersions.list = (containerId, id) => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return new Promise((resolve) => {
+          releaseFirstList = () => {
+            resolve(v1Snapshot);
+          };
+        });
+      }
+      return origList(containerId, id);
+    };
+
+    // Constructor kicks off initial VersionsList.read() (call #1, delayed with stale v1 snapshot).
+    const doc = new StudioDocument(made.workspace, file, true);
+    const firstOpen = doc.open();
+
+    // Write v2 and issue a newer open() which triggers list.read() (call #2) returning [v2, v1].
+    await writeOver(made.backend, file, 1, '# v2\n');
+    await doc.open();
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.text).toBe('# v2\n');
+    expect(doc.list?.versions.map((one) => one.version)).toEqual([2, 1]);
+    expect(doc.list?.status).toBe('ready');
+
+    // Delayed initial constructor read settles with stale [v1]: must not overwrite [v2, v1].
+    releaseFirstList();
+    await firstOpen;
+    expect(doc.list?.versions.map((one) => one.version)).toEqual([2, 1]);
+    expect(doc.list?.status).toBe('ready');
+
+    // Also verify a delayed failing read cannot flip status to failed after a newer read succeeds.
+    let rejectStaleList!: (error: unknown) => void;
+    made.backend.fileVersions.list = (containerId, id) => {
+      listCalls += 1;
+      if (listCalls === 3) {
+        return new Promise((_, reject) => {
+          rejectStaleList = reject;
+        });
+      }
+      return origList(containerId, id);
+    };
+    const failingRead = doc.list?.read();
+    await doc.list?.read();
+    expect(doc.list?.status).toBe('ready');
+    rejectStaleList(new BackendError(503));
+    await failingRead;
+    expect(doc.list?.status).toBe('ready');
+    expect(doc.list?.versions.map((one) => one.version)).toEqual([2, 1]);
+
+    doc.close();
+  });
+});

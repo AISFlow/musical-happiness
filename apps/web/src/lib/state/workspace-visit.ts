@@ -88,12 +88,12 @@ export async function openOrResumeBoard<
   return created;
 }
 
-function flushPendingResync<B extends CacheableBoard>(
+export function flushPendingResync<B extends CacheableBoard>(
   host: WorkspaceVisitHost<B>,
   turn: number,
   workspaceId: string,
 ): void {
-  if (!host.pendingResync()) return;
+  if (!host.pendingResync() || host.store.status !== 'ready') return;
   host.setPendingResync(false);
   if (turn === host.currentEntering() && host.store.info?.id === workspaceId) {
     void refreshVisitSidebar(host);
@@ -140,12 +140,14 @@ export async function enterWorkspaceVisit<B extends CacheableBoard>(
     ({ users: store.users, containers: store.containers, categories: store.categories } = read);
     store.categoriesServerConfirmed = true;
     store.workspaceUsers = read.users;
-    if (host.visitEvictionGen() === evictionGen) {
+    if (host.visitEvictionGen() === evictionGen && !host.pendingResync()) {
       host.setCacheableVisit(true);
       rememberVisit(host);
     }
     caches.pruneContainers(workspaceId, store.containers, store.board);
     flushPendingResync(host, turn, workspaceId);
+  } else {
+    host.setPendingResync(false);
   }
 }
 
@@ -201,11 +203,14 @@ export async function refreshVisitSidebar<B extends CacheableBoard>(
 ): Promise<{ readonly error: unknown } | undefined> {
   const { store, caches } = host;
   const workspace = store.info;
-  if (store.status !== 'ready' || !workspace) return undefined;
+  if (!workspace) return undefined;
   if (host.enteringWorkspaceId() === workspace.id) {
-    host.setPendingResync(true);
+    if (store.status === 'ready' || store.status === 'loading') {
+      host.setPendingResync(true);
+    }
     return undefined;
   }
+  if (store.status !== 'ready') return undefined;
   const [session, reading] = [host.sessionGen(), host.nextRefreshing()];
   return refreshWorkspaceSidebar(
     store,

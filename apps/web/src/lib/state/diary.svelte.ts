@@ -25,6 +25,7 @@ export class DiaryStore implements EntryHost {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- consulted, never shown: each store is
   readonly #days = new Map<CalendarDate, EntryStore>();
   #stop: (() => void) | undefined;
+  #closed = false;
   #readings = 0;
   #deletions = 0;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- consulted, never shown
@@ -40,7 +41,12 @@ export class DiaryStore implements EntryHost {
     return this.workspace.containers.find((container) => container.id === this.diaryId);
   }
 
+  #isClosed(): boolean {
+    return this.#closed;
+  }
+
   async show(monthDay: MonthDay): Promise<void> {
+    if (this.#isClosed()) return;
     if (!this.#stop) {
       this.#stop = this.workspace.backend.watchContainer(this.diaryId, (change) => {
         this.#hear(change);
@@ -58,6 +64,7 @@ export class DiaryStore implements EntryHost {
   }
 
   async #read(monthDay: MonthDay): Promise<void> {
+    if (this.#isClosed()) return;
     const diaries = this.workspace.backend.diary;
     if (!diaries) return;
     this.#readings += 1;
@@ -65,7 +72,7 @@ export class DiaryStore implements EntryHost {
     const asked = this.#deletions;
     try {
       const read = await diaries.entriesOn(this.diaryId, monthDay);
-      if (reading !== this.#readings || this.monthDay !== monthDay) return;
+      if (this.#isClosed() || reading !== this.#readings || this.monthDay !== monthDay) return;
       const entries = read.filter((entry) => (this.#goneAt.get(entry.id) ?? 0) <= asked);
       this.entries = entries;
       for (const entry of entries) this.#days.get(entry.date)?.adopt(entry);
@@ -75,7 +82,7 @@ export class DiaryStore implements EntryHost {
       }
       [this.status, this.missing] = ['ready', false];
     } catch (error) {
-      if (reading !== this.#readings) return;
+      if (this.#isClosed() || reading !== this.#readings) return;
       if (isBackendError(error) && (error.status === 404 || error.status === 403)) {
         [this.status, this.missing] = ['failed', true];
       } else {
@@ -115,15 +122,18 @@ export class DiaryStore implements EntryHost {
    * once; refused (`day_taken`: the day has an entry since), it throws.
    */
   async restoreEntry(entryId: string): Promise<void> {
+    if (this.#isClosed()) return;
     const diaries = this.workspace.backend.diary;
     if (!diaries) return;
     const entry = await diaries.restoreEntry(this.diaryId, entryId);
+    if (this.#isClosed()) return;
     this.#goneAt.delete(entryId);
     this.received(entry);
     this.#days.get(entry.date)?.adopt(entry);
   }
 
   async reload(): Promise<void> {
+    if (this.#isClosed()) return;
     this.calendar.resync();
     if (this.monthDay) await this.#read(this.monthDay);
   }
@@ -133,6 +143,7 @@ export class DiaryStore implements EntryHost {
   }
 
   #hear(change: Change): void {
+    if (this.#isClosed()) return;
     switch (change.kind) {
       case 'entries':
         this.calendar.heard(change.entries);
@@ -171,9 +182,11 @@ export class DiaryStore implements EntryHost {
   }
 
   #fetchEntry(entryId: string): void {
+    if (this.#isClosed()) return;
     const asked = this.#deletions;
     void this.workspace.backend.diary?.entry(this.diaryId, entryId).then(
       (detail) => {
+        if (this.#isClosed()) return;
         const now = this.entries.find((one) => one.id === detail.id);
         if (now && now.updatedAt > detail.updatedAt) return;
         if ((this.#goneAt.get(detail.id) ?? 0) > asked) return;
@@ -190,9 +203,11 @@ export class DiaryStore implements EntryHost {
   }
 
   #gone(entry: DiaryEntryDetail): void {
+    if (this.#isClosed()) return;
     const asked = this.#deletions;
     void this.workspace.backend.diary?.entry(this.diaryId, entry.id).then(
       (still) => {
+        if (this.#isClosed()) return;
         if ((this.#goneAt.get(still.id) ?? 0) > asked) return;
         const now = this.entries.find((one) => one.id === still.id);
         if (now && now.updatedAt > still.updatedAt) return;
@@ -200,6 +215,7 @@ export class DiaryStore implements EntryHost {
         this.#days.get(still.date)?.adopt(still);
       },
       (error: unknown) => {
+        if (this.#isClosed()) return;
         if (isBackendError(error) && error.status === 404) {
           this.calendar.heardDeleted([entry.id]);
           this.#deleted(entry.id);
@@ -217,8 +233,12 @@ export class DiaryStore implements EntryHost {
   }
 
   close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#readings += 1;
     this.#stop?.();
     this.#stop = undefined;
+    this.calendar.close();
     for (const day of this.#days.values()) day.close();
     this.#days.clear();
   }

@@ -84,6 +84,8 @@ export class StudioDocument {
   /** The reader's next write joins the container first (`writesOnJoin`). */
   #joins = false;
   #closed = false;
+  /** Counts every `open()` and `close()` so overlapping or post-close opens drop stale results. */
+  #opening = 0;
   /** Counts what was asked to be shown, an older version or the edited one, so a late read is let go. */
   #showing = 0;
   /** Whether `open` ran already: the list reads itself once, made, for the first open alone. */
@@ -109,7 +111,6 @@ export class StudioDocument {
   get kind(): StudioKind | undefined {
     return studioKindOf(this.name);
   }
-
   /** There are changes not saved. */
   get dirty(): boolean {
     if (this.kind === 'text') return this.text !== this.original;
@@ -117,29 +118,24 @@ export class StudioDocument {
     for (const [index, text] of this.edits) if (blocks[index]?.text !== text) return true;
     return false;
   }
-
   /** What the header says of the document. */
   get badge(): 'saved' | 'editing' | 'restored' {
     if (this.restored && this.dirty) return 'restored';
     return this.dirty ? 'editing' : 'saved';
   }
-
   /** The paragraph's text as edited. */
   blockText(index: number): string {
     return this.edits.get(index) ?? this.document?.blocks[index]?.text ?? '';
   }
-
   setBlock(index: number, text: string): void {
     if (this.document?.blocks[index]?.locked) return;
     this.edits.set(index, text);
     this.#changed();
   }
-
   setText(text: string): void {
     this.text = text;
     this.#changed();
   }
-
   #changed(): void {
     if (this.saving.name === 'saved' || this.saving.name === 'failed')
       this.saving = { name: 'idle' };
@@ -167,21 +163,29 @@ export class StudioDocument {
     this.unkept = !keepDraft(place, this.base, this.#body(), this.#writer);
   }
 
+  #staleOpen(turn: number): boolean {
+    return this.#closed || turn !== this.#opening;
+  }
+
   /** Reads the file as its newest version, and what drafts there are of it; never throws. */
   async open(): Promise<void> {
+    if (this.#closed) return;
+    const turn = ++this.#opening;
     try {
-      const failed = await this.#open();
-      if (failed && !this.#closed) this.status = { name: 'failed', reason: failed };
+      const failed = await this.#open(turn);
+      if (failed && !this.#staleOpen(turn)) this.status = { name: 'failed', reason: failed };
     } catch {
       // Whatever it was (a document made to be too deep to read), it is said, with "Try again".
-      if (!this.#closed) this.status = { name: 'failed', reason: 'unreadable' };
+      if (!this.#staleOpen(turn)) this.status = { name: 'failed', reason: 'unreadable' };
     }
   }
 
-  async #open(): Promise<OpenFailure | undefined> {
-    this.status = { name: 'loading' };
-    this.hwpPlanLimited = false;
-    this.hwpPlanCheckFailed = false;
+  async #open(turn: number): Promise<OpenFailure | undefined> {
+    [this.status, this.hwpPlanLimited, this.hwpPlanCheckFailed] = [
+      { name: 'loading' },
+      false,
+      false,
+    ];
     // The list's own first read serves the first open only; any later one (retry, reload) re-reads.
     const listed = this.#listed;
     this.#listed = true;
@@ -192,24 +196,32 @@ export class StudioDocument {
         backend.myPermissions(containerId),
         backend.fileDetails(containerId, fileId),
       ]);
-      this.#joins = !permissions.canEdit && (await writesOnJoin(this.#workspace, containerId));
-      this.canWrite = permissions.canEdit || this.#joins;
-      this.name = details.name;
+      if (this.#staleOpen(turn)) return undefined;
+      const joins = !permissions.canEdit && (await writesOnJoin(this.#workspace, containerId));
+      if (this.#staleOpen(turn)) return undefined;
+      [this.#joins, this.canWrite, this.name] = [joins, permissions.canEdit || joins, details.name];
     } catch (error) {
+      if (this.#staleOpen(turn)) return undefined;
       return isBackendError(error) && error.status >= 500 ? 'unreadable' : 'missing';
     }
     if (!this.kind) return 'unsupported';
     await (listed ? this.list?.read() : this.list?.first);
+    if (this.#staleOpen(turn)) return undefined;
     const current = this.list?.current;
     if (!current) return 'unreadable';
     // Asked each time, as the viewer asks: the server's answer may have changed.
-    if (isHangulName(this.name) && !(await hangulAllowed())) return 'hangul-off';
+    if (isHangulName(this.name) && !(await hangulAllowed()))
+      return this.#staleOpen(turn) ? undefined : 'hangul-off';
+    if (this.#staleOpen(turn)) return undefined;
     const read = await this.#read(current);
-    if (this.#closed) return undefined;
+    if (this.#staleOpen(turn)) return undefined;
     if (typeof read === 'string') return read;
-    if ((isHangulName(this.name) || read.document?.format === 'hwpx') && this.source) {
-      if (!(await this.#checkHangulPlan(this.source))) return undefined;
-    }
+    if (
+      (isHangulName(this.name) || read.document?.format === 'hwpx') &&
+      this.source &&
+      !(await this.#checkHangulPlan(this.source, turn))
+    )
+      return undefined;
     this.#take(read);
     this.status = { name: 'ready' };
     this.#lookForDrafts();
@@ -230,19 +242,16 @@ export class StudioDocument {
 
   /**
    * Checks `can_edit_hwp_studio` before unlocking Hangul editing (by name or sniffed bytes),
-   * failing closed to read-only if the plan check fails. Returns `false` if closed mid-flight.
+   * failing closed to read-only if the plan check fails. Returns `false` if stale or closed.
    */
-  async #checkHangulPlan(source: VersionsSource): Promise<boolean> {
+  async #checkHangulPlan(source: VersionsSource, turn: number): Promise<boolean> {
     try {
       const lease = await source.lease();
-      if (this.#closed) return false;
-      if (lease.canEditHwpStudio === false) {
-        this.hwpPlanLimited = true;
-        this.canWrite = false;
-      }
+      if (this.#staleOpen(turn)) return false;
+      if (lease.canEditHwpStudio === false) [this.hwpPlanLimited, this.canWrite] = [true, false];
       return true;
     } catch (error) {
-      if (this.#closed) return false;
+      if (this.#staleOpen(turn)) return false;
       this.canWrite = false;
       if (source.refusalOf(error) === 'plan') this.hwpPlanLimited = true;
       else this.hwpPlanCheckFailed = true;
@@ -273,18 +282,19 @@ export class StudioDocument {
       if (document.format === 'hwpx' && !(await hangulAllowed())) return 'hangul-off';
       return { version: version.version, text: '', document };
     } catch {
-      // Not to be read here, whatever the reason (a document nested too deep to walk).
       return 'unreadable';
     }
   }
 
   #take(read: ReadVersion): void {
-    this.base = read.version;
-    this.original = read.text;
-    this.text = read.text;
-    this.document = read.document;
+    [this.base, this.original, this.text, this.document, this.restored] = [
+      read.version,
+      read.text,
+      read.text,
+      read.document,
+      false,
+    ];
     this.edits.clear();
-    this.restored = false;
   }
 
   #lookForDrafts(): void {
@@ -315,24 +325,21 @@ export class StudioDocument {
     this.offer = undefined;
     if (this.dirty) this.#keeper.schedule();
   }
-
   /** Throws the draft written from an older version away. */
   discardConflict(): void {
-    const conflict = this.conflict;
-    if (this.#place && conflict) dropDraft(this.#place, conflict.base);
+    if (this.#place && this.conflict) dropDraft(this.#place, this.conflict.base);
     this.conflict = undefined;
   }
-
   /** The text of a draft, to be copied out: a text file's, or the paragraphs it changed. */
   draftText(draft: StudioDraft): string {
     const body = draft.body;
     return body.kind === 'text' ? body.text : body.edits.map(([, text]) => text).join('\n\n');
   }
-
   /** The text of what is edited, to be copied out: a text file's, or every paragraph. */
   wholeText(): string {
-    if (this.kind === 'text') return this.text;
-    return (this.document?.blocks ?? []).map((_, index) => this.blockText(index)).join('\n');
+    return this.kind === 'text'
+      ? this.text
+      : (this.document?.blocks ?? []).map((_, index) => this.blockText(index)).join('\n');
   }
 
   async #bytes(): Promise<Uint8Array<ArrayBuffer> | 'export' | 'too-large'> {
@@ -451,10 +458,9 @@ export class StudioDocument {
 
   /** Opens the newest version again, leaving what was edited here (its draft stays to be copied). */
   async reload(): Promise<void> {
+    if (this.#closed) return;
     this.#keeper.flush();
-    this.saving = { name: 'idle' };
-    this.#showing += 1;
-    this.older = undefined;
+    [this.saving, this.#showing, this.older] = [{ name: 'idle' }, this.#showing + 1, undefined];
     await this.open();
   }
 
@@ -485,9 +491,8 @@ export class StudioDocument {
   /** Keeps a draft waiting, and stops. */
   close(): void {
     this.#keeper.flush();
-    this.#closed = true;
+    [this.#closed, this.#opening] = [true, this.#opening + 1];
   }
-
   /** Keeps a draft waiting at once (the page goes). */
   flush(): void {
     this.#keeper.flush();

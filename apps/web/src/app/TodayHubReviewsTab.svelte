@@ -49,12 +49,29 @@
     return { workspaceId, courseId: item.containerId, unitId: item.unitId };
   }
 
-  async function handleFsrsJump(jump: FsrsSourceJump): Promise<void> {
+  let alive = true;
+  let jumpSeq = 0;
+
+  $effect(() => {
+    const _ws = workspaceId;
+    alive = true;
+    jumpSeq += 1;
+    return () => {
+      alive = false;
+      jumpSeq += 1;
+    };
+  });
+
+  async function handleFsrsJump(jump: FsrsSourceJump, targetWs: string): Promise<void> {
+    const seq = ++jumpSeq;
     try {
       const { jumpToFsrsSource } = await import('./fsrs-jump.ts');
-      jumpToFsrsSource(workspace, workspaceId, router, jump);
+      if (!alive || seq !== jumpSeq || workspaceId !== targetWs) return;
+      jumpToFsrsSource(workspace, targetWs, router, jump);
     } catch (error) {
-      workspace.report('load', error);
+      if (alive && seq === jumpSeq && workspaceId === targetWs) {
+        workspace.report('load', error);
+      }
     }
   }
 </script>
@@ -74,16 +91,18 @@
 {#if workspace.backend.fsrs}
   <LazyView chunk={fsrsDeckChunk}>
     {#snippet children(FsrsDeckPanel)}
-      <FsrsDeckPanel
-        {workspace}
-        {workspaceId}
-        onJumpSource={(jump: FsrsSourceJump) => {
-          void handleFsrsJump(jump);
-        }}
-        {onChanged}
-      >
-        {#snippet quickImport()}<QuickImportLink format="anki" />{/snippet}
-      </FsrsDeckPanel>
+      {#key workspaceId}
+        <FsrsDeckPanel
+          {workspace}
+          {workspaceId}
+          onJumpSource={(jump: FsrsSourceJump, targetWs: string) => {
+            void handleFsrsJump(jump, targetWs);
+          }}
+          {onChanged}
+        >
+          {#snippet quickImport()}<QuickImportLink format="anki" />{/snippet}
+        </FsrsDeckPanel>
+      {/key}
     {/snippet}
   </LazyView>
 {/if}

@@ -213,6 +213,7 @@ describe('MyTimeScreen natural duration, quick chips, anchor/kind defaults, and 
     await made.workspace.load();
     const tracker = timeTracker(made.workspace);
     if (!tracker) throw new Error('expected tracker');
+    const stopTracker = tracker.start();
 
     render(MyTimeScreen, {
       tracker,
@@ -237,6 +238,7 @@ describe('MyTimeScreen natural duration, quick chips, anchor/kind defaults, and 
     await waitFor(() => {
       expect(tracker.active).toBeNull();
     });
+    stopTracker();
 
     // Step back to yesterday (2026-11-23) while keeping `lecture` filter active.
     await fireEvent.click(screen.getByTestId('time-period-prev'));

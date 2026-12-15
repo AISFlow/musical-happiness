@@ -210,7 +210,13 @@ export class EditingSession {
   attach = (frame: HTMLIFrameElement): (() => void) => {
     this.#frame = frame;
     const onMessage = (event: MessageEvent): void => {
-      if (event.source === null || event.source !== frame.contentWindow) return;
+      if (
+        event.origin !== 'null' ||
+        event.source === null ||
+        event.source !== frame.contentWindow
+      ) {
+        return;
+      }
       this.#receive(event.data);
     };
     // The frame's document loads once: another load is the frame gone somewhere else.

@@ -86,7 +86,7 @@
   closeOnBack(
     () => drawerOut,
     () => {
-      drawer = false;
+      void closeDrawer();
     },
   );
 
@@ -264,7 +264,8 @@
             locale={journal.workspace.locale}
             timeZone={journal.workspace.regional.timeZone}
             hourCycle={journal.workspace.regional.hourCycle}
-            onPatch={(patch: JournalEntryPatch) => void journal.patchEntry(entry.entryId, patch)}
+            onPatch={async (patch: JournalEntryPatch) =>
+              Boolean(await journal.patchEntry(entry.entryId, patch))}
             {body}
             actions={entryActions}
           />

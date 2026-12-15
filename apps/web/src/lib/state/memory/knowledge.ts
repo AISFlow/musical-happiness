@@ -9,22 +9,20 @@
 import type { DocNode } from '../../editor/schema.ts';
 import { findMention, titleKey, titleLinksIn } from '../../logic/title-links.ts';
 import { BackendError, type DownloadedFile } from '../backend.ts';
-import type {
-  CanvasImported,
-  Knowledge,
-  NoteQuery,
-  NoteRow,
-  NotesFound,
-  PageFrontmatter,
-  PageProperty,
-  StubPageMade,
-  UnlinkedMention,
-} from '../knowledge-types.ts';
 import {
   ALIASES_MAX,
   PROPERTIES_MAX,
   TAGS_MAX,
   UNLINKED_MENTIONS_MAX,
+  type CanvasImported,
+  type Knowledge,
+  type NoteQuery,
+  type NoteRow,
+  type NotesFound,
+  type PageFrontmatter,
+  type PageProperty,
+  type StubPageMade,
+  type UnlinkedMention,
 } from '../knowledge-types.ts';
 import type { LinkedBlock } from '../references.ts';
 import type { CardDraft } from '../backend-model.ts';
@@ -69,34 +67,53 @@ function onceIndexed(
 const once = (names: readonly string[], clean?: (name: string) => string): string[] =>
   onceIndexed(names, clean).map(({ value }) => value);
 
+const URL_SCHEMES = ['http://', 'https://', 'mailto:'];
+
+function urlRefusal(value: unknown): 'too_long' | 'invalid_format' | undefined {
+  if (typeof value !== 'string') return 'invalid_format';
+  if (Array.from(value).length > 500) return 'too_long';
+  // eslint-disable-next-line no-control-regex -- matches server `is_address` control-char check
+  if (/[\s\u0000-\u001f\u007f-\u009f]/.test(value)) return 'invalid_format';
+  const low = value.toLowerCase();
+  return URL_SCHEMES.some((s) => low.startsWith(s) && low.length > s.length)
+    ? undefined
+    : 'invalid_format';
+}
+
 /** The front matter as the server keeps it, or a refusal at the member it does not take. */
 function cleaned(written: PageFrontmatter): PageFrontmatter {
   const aliases = onceIndexed(written.aliases);
   const tags = onceIndexed(written.tags, (tag) => tag.replace(/^#+/, ''));
   const keys = new Set<string>();
-  const properties = written.properties.filter((property) => {
-    const key = titleKey(property.key);
-    return key !== '' && !keys.has(key) && keys.add(key);
-  });
-  if (aliases.length > ALIASES_MAX) {
-    fail(400, 'too many other names', { field: 'aliases', reason: 'too_long' });
+  const properties: { index: number; prop: PageProperty }[] = [];
+  for (const [index, raw] of written.properties.entries()) {
+    const key = titleKey(raw.key);
+    if (key === '' || keys.has(key)) continue;
+    keys.add(key);
+    const value = typeof raw.value === 'string' ? raw.value.trim() : raw.value;
+    properties.push({ index, prop: { ...raw, key: raw.key.trim(), value } });
   }
+  if (aliases.length > ALIASES_MAX)
+    fail(400, 'too many other names', { field: 'aliases', reason: 'too_long' });
   const badTag = tags.find(({ value }) => /[\s#,]/.test(value));
-  if (badTag) {
+  if (badTag)
     fail(400, 'a tag has no space', {
-      field: String(badTag.index),
+      field: `${badTag.index}`,
       within: 'tags',
       reason: 'invalid_format',
     });
-  }
   if (tags.length > TAGS_MAX) fail(400, 'too many tags', { field: 'tags', reason: 'too_long' });
-  if (properties.length > PROPERTIES_MAX) {
+  if (properties.length > PROPERTIES_MAX)
     fail(400, 'too many properties', { field: 'properties', reason: 'too_long' });
+  for (const { index, prop } of properties) {
+    const reason = prop.type === 'url' ? urlRefusal(prop.value) : undefined;
+    if (reason)
+      fail(400, 'invalid url property', { field: 'value', within: `properties/${index}`, reason });
   }
   return {
     aliases: aliases.map(({ value }) => value),
     tags: tags.map(({ value }) => value),
-    properties: properties.map((each) => ({ ...each, key: each.key.trim() })),
+    properties: properties.map(({ prop }) => prop),
   };
 }
 
@@ -446,25 +463,18 @@ export class MemoryKnowledge implements Knowledge {
 
 /** Whether the page's property of the filter's name answers it. */
 function passes(row: NoteRow, filter: NonNullable<NoteQuery['propertyFilters']>[number]): boolean {
-  const property: PageProperty | undefined = row.properties.find(
-    (each) => titleKey(each.key) === titleKey(filter.key),
-  );
+  const property = row.properties.find((each) => titleKey(each.key) === titleKey(filter.key));
   if (filter.op === 'exists') return property !== undefined;
   if (filter.value === undefined) return false;
   if (!property) return filter.op === 'neq';
   const [have, want] = [property.value, filter.value];
-  switch (filter.op) {
-    case 'eq':
-      return String(have).toLowerCase() === String(want).toLowerCase();
-    case 'neq':
-      return String(have).toLowerCase() !== String(want).toLowerCase();
-    case 'contains':
-      return String(have).toLowerCase().includes(String(want).toLowerCase());
-    case 'gte':
-      return typeof have === 'number' ? have >= Number(want) : String(have) >= String(want);
-    case 'lte':
-      return typeof have === 'number' ? have <= Number(want) : String(have) <= String(want);
-  }
+  const [haveLow, wantLow] = [String(have).toLowerCase(), String(want).toLowerCase()];
+  if (filter.op === 'eq') return haveLow === wantLow;
+  if (filter.op === 'neq') return haveLow !== wantLow;
+  if (filter.op === 'contains') return haveLow.includes(wantLow);
+  if (filter.op === 'gte')
+    return typeof have === 'number' ? have >= Number(want) : String(have) >= String(want);
+  return typeof have === 'number' ? have <= Number(want) : String(have) <= String(want);
 }
 
 function order(query: NoteQuery): (a: NoteRow, b: NoteRow) => number {

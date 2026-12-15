@@ -4,8 +4,10 @@
  * document of the format opened, nothing that loses something without the
  * writer's choice, and nothing over a newer version of the file.
  */
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import FileViewer from '$lib/components/file-viewer/FileViewer.svelte';
 import {
   EditingSession,
   editorAddress,
@@ -13,7 +15,8 @@ import {
   type EditLimits,
 } from '$lib/file-viewer/editing.svelte.ts';
 import type { FromEditor, Loss, Recount, ToEditor } from '$lib/file-viewer/editor-protocol.ts';
-import type { WriteRefusal } from '$lib/file-viewer/lease.svelte.ts';
+import { setHangulSource } from '$lib/file-viewer/hangul.ts';
+import type { HeldFileLease, WriteRefusal } from '$lib/file-viewer/lease.svelte.ts';
 import type {
   FileVersion,
   VersionsSource,
@@ -142,8 +145,12 @@ function editing(
     sent.push({ message, transfer: (transfer as unknown[] | undefined) ?? [] });
   }) as Window['postMessage']);
   const detach = session.attach(frame);
-  const says = (data: FromEditor | Record<string, unknown>, source: Window | null = inside) => {
-    window.dispatchEvent(new MessageEvent('message', { data, source }));
+  const says = (
+    data: FromEditor | Record<string, unknown>,
+    source: Window | null = inside,
+    origin = 'null',
+  ) => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
   };
   const settled = async (): Promise<void> => {
     await vi.advanceTimersByTimeAsync(0);
@@ -292,10 +299,12 @@ describe('a document handed to the editor’s frame', () => {
     expect(away.frame.src).toBe('about:blank');
   });
 
-  it('hears only its own frame, and only the protocol’s messages', async () => {
+  it('hears only its own frame, opaque null origin, and only the protocol’s messages', async () => {
     const { session, says, settled, sent, detach } = editing();
     says({ kind: 'ready' }, window);
     says({ kind: 'ready' }, null);
+    says({ kind: 'ready' }, undefined, 'https://evil.example');
+    says({ kind: 'ready' }, undefined, '');
     says({ kind: 'ready', more: true });
     await settled();
     expect(sent).toEqual([]);
@@ -660,5 +669,134 @@ describe('a file that got a newer version while it was edited', () => {
     await settled();
     expect(session.saving).toEqual({ name: 'failed', reason: 'refused' });
     expect(session.saved).toBeUndefined();
+  });
+});
+
+describe('FileViewer lease acquisition across version switches', () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+    setHangulSource(() => Promise.resolve(true));
+  });
+
+  afterEach(() => {
+    cleanup();
+    setHangulSource(() => Promise.resolve(true));
+  });
+
+  it('releases the acquired lease and discards refusal effects when switching to a historical version while Edit is pending', async () => {
+    const blob = new Blob([bufferOf(HWPX)], { type: 'application/hwp+zip' });
+    const v2: FileVersion = {
+      version: 2,
+      createdAt: 20,
+      createdBy: 'me',
+      size: HWPX.byteLength,
+      isCurrent: true,
+      restoredFrom: null,
+    };
+    const v1: FileVersion = {
+      version: 1,
+      createdAt: 10,
+      createdBy: 'me',
+      size: HWPX.byteLength,
+      isCurrent: false,
+      restoredFrom: null,
+    };
+
+    const released: string[] = [];
+    let resolveHold!: (value: HeldFileLease | 'editing') => void;
+    let rejectHold: ((error: unknown) => void) | undefined;
+    let holdCalls = 0;
+    const { source } = versions();
+    const viewerSource: VersionsSource = {
+      ...source,
+      list: () => Promise.resolve([v2, v1]),
+      bytes: () => Promise.resolve(blob),
+      holdLease: () => {
+        holdCalls += 1;
+        return new Promise((resolve, reject) => {
+          resolveHold = resolve;
+          rejectHold = reject;
+        });
+      },
+      releaseLease: (leaseId) => {
+        released.push(leaseId);
+        return Promise.resolve();
+      },
+    };
+
+    const onEdit = vi.fn();
+    render(FileViewer, {
+      props: {
+        file: { name: '회의록.hwpx', size: HWPX.byteLength, read: () => Promise.resolve(blob) },
+        versions: viewerSource,
+        onClose: () => undefined,
+        onEdit,
+      },
+    });
+
+    // Wait for the frame to mount, mark the latest v2 shown, and click Edit.
+    const frame = await screen.findByTestId<HTMLIFrameElement>('file-viewer-frame');
+    await waitFor(() => {
+      expect(frame.contentWindow).not.toBeNull();
+    });
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { kind: 'shown', pages: 1 },
+        origin: 'null',
+        source: frame.contentWindow,
+      }),
+    );
+    const editBtn = await screen.findByTestId('file-viewer-edit');
+    await fireEvent.click(editBtn);
+    await waitFor(() => {
+      expect(holdCalls).toBe(1);
+    });
+
+    // Open Versions and switch to historical v1 while lease acquisition for v2 is still pending.
+    await fireEvent.click(screen.getByTestId('file-viewer-versions'));
+    const listEl = await screen.findByTestId('file-versions-list');
+    const v1Row = listEl.querySelector<HTMLElement>('li[data-version="1"]');
+    if (!v1Row) throw new Error('expected version 1 row');
+    await fireEvent.click(within(v1Row).getByTestId('file-version-view'));
+    await waitFor(() => {
+      expect(screen.getByTestId('file-viewer-older')).toBeTruthy();
+    });
+
+    // Lease settles as held for superseded v2: must release lease and NOT launch editor over v1.
+    resolveHold({ leaseId: 'stale-lease-1', seconds: 90 });
+    await waitFor(() => {
+      expect(released).toEqual(['stale-lease-1']);
+    });
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('file-viewer-older')).toBeTruthy();
+
+    // Also verify refusal path: switch back to v2, click Edit, switch to v1, reject lease -> no stale editNote on v1.
+    const v2Row = listEl.querySelector<HTMLElement>('li[data-version="2"]');
+    if (!v2Row) throw new Error('expected version 2 row');
+    await fireEvent.click(within(v2Row).getByTestId('file-version-view'));
+    const frame2 = await screen.findByTestId<HTMLIFrameElement>('file-viewer-frame');
+    await waitFor(() => {
+      expect(frame2.contentWindow).not.toBeNull();
+    });
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { kind: 'shown', pages: 1 },
+        origin: 'null',
+        source: frame2.contentWindow,
+      }),
+    );
+    await fireEvent.click(await screen.findByTestId('file-viewer-edit'));
+    await waitFor(() => {
+      expect(holdCalls).toBe(2);
+    });
+    await fireEvent.click(within(v1Row).getByTestId('file-version-view'));
+    await waitFor(() => {
+      expect(screen.getByTestId('file-viewer-older')).toBeTruthy();
+    });
+    rejectHold?.(new Error('network failure'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('file-viewer-editing').textContent.trim()).toBe('');
   });
 });

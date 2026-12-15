@@ -348,6 +348,7 @@
                 api={admin.webhooks}
                 orgId={admin.orgId}
                 workspaces={webhookWorkspaces}
+                guard={guarded}
                 focusOnMount
               />
             {/key}

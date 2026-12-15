@@ -108,6 +108,7 @@
   ): Promise<void> {
     const seq = ++fetchSeq;
     status = 'loading';
+    loadingMore = false;
     moreFailed = false;
     try {
       const result = await tracker.listEntries({ from, to, kind, page: 0, perPage: PAGE_SIZE });
@@ -156,9 +157,9 @@
       summary = result.summary;
       pageIndex = nextPage;
     } catch (error) {
-      moreFailed = seq === fetchSeq && !isSignedOut(error);
+      if (seq === fetchSeq) moreFailed = !isSignedOut(error);
     } finally {
-      loadingMore = false;
+      if (seq === fetchSeq) loadingMore = false;
     }
   }
 

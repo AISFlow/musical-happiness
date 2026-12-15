@@ -711,6 +711,42 @@ describe('CollectionSources', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it('blocks unsafe javascript: and data: privacyUrl values and falls back to operator copy', async () => {
+    for (const badUrl of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>']) {
+      render(CollectionSources, {
+        props: {
+          read: () =>
+            Promise.resolve({
+              ...INVITED,
+              suspensionRight: { ...INVITED.suspensionRight, privacyUrl: badUrl },
+            }),
+          locale: 'en',
+          timeZone: 'UTC',
+        },
+      });
+      await screen.findAllByTestId('collection-source');
+      expect(screen.queryByTestId('collection-privacy-link')).toBeNull();
+      expect(screen.getByTestId('collection-suspend-right')).toHaveTextContent(
+        'Ask the operator of this server.',
+      );
+      cleanup();
+    }
+
+    render(CollectionSources, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...INVITED,
+            suspensionRight: { ...INVITED.suspensionRight, privacyUrl: '/privacy' },
+          }),
+        locale: 'en',
+        timeZone: 'UTC',
+      },
+    });
+    await screen.findAllByTestId('collection-source');
+    expect(screen.getByTestId('collection-privacy-link')).toHaveAttribute('href', '/privacy');
+  });
+
   it('opens the settings at the part an address asks for, once', () => {
     expect(settingsPartAsked('?settings=privacy')).toBe('privacy');
     expect(settingsPartAsked('?settings=security')).toBe('security');

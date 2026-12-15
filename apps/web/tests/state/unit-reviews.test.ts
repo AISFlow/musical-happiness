@@ -10,7 +10,7 @@
  * - `CourseReviewsStore` & `TodayReviewsStore` reactive state updates
  * - `review_due` memory notification shape and text
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { unitProgressOf } from '$lib/api/unit-progress.ts';
 import {
@@ -484,5 +484,133 @@ describe('unit reviews & notes in memory backend', () => {
     await otherReviews.loadNotes(u1.id);
     expect(otherReviews.notes).toEqual([]);
     otherStore.close();
+  });
+
+  it('does not deadlock TodayReviewsStore in loading when complete overlaps load or workspace switch', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const ws1 = made.world.workspace.id;
+    const ws2 = 'ws-second';
+    const course = await made.backend.course.createCourse(ws1, {
+      title: 'Algorithms',
+      visibility: 'private',
+    });
+    const u1 = await made.backend.course.createUnit(course.id, { kind: 'unit', title: 'Graphs' });
+    const u2 = await made.backend.course.createUnit(course.id, { kind: 'unit', title: 'DP' });
+    const today = dateOfInstant(made.world.now(), 'UTC');
+    await made.backend.course.reviews.scheduleUnitReview(course.id, u1.id, {
+      scheduledDate: today,
+      intervalDays: 1,
+    });
+    await made.backend.course.reviews.scheduleUnitReview(course.id, u2.id, {
+      scheduledDate: today,
+      intervalDays: 1,
+    });
+
+    const todayStore = todayReviews(made.workspace);
+    await todayStore.load(ws1);
+    expect(todayStore.items).toHaveLength(2);
+    const [first, second] = todayStore.items;
+    if (!first || !second) throw new Error('expected two due reviews');
+
+    // Scenario 1: complete(first) starts, overlapping load(ws1) starts, complete finishes first,
+    // then stale load(ws1) resolves with both rows -> status settles 'ready' and first stays removed.
+    const origComplete = made.backend.course.reviews.completeUnitReview.bind(
+      made.backend.course.reviews,
+    );
+    let releaseComplete!: () => void;
+    vi.spyOn(made.backend.course.reviews, 'completeUnitReview').mockImplementationOnce(
+      async (...args) => {
+        await new Promise<void>((resolve) => {
+          releaseComplete = resolve;
+        });
+        return origComplete(...args);
+      },
+    );
+    let resolveReload!: (rows: typeof todayStore.items) => void;
+    vi.spyOn(made.backend.course.reviews, 'getWorkspaceTodayReviews').mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReload = resolve)),
+    );
+
+    const completing = todayStore.complete(first, {});
+    await vi.waitFor(() => {
+      expect(releaseComplete).toBeDefined();
+    });
+    const reloading = todayStore.load(ws1);
+    expect(todayStore.status).toBe('loading');
+    releaseComplete();
+    await completing;
+    resolveReload([first, second]);
+    await reloading;
+    expect(todayStore.status).toBe('ready');
+    expect(todayStore.items.map((row) => row.id)).toEqual([second.id]);
+
+    // Scenario 2: complete(second) starts on ws1, then user switches to ws2 before complete finishes.
+    let releaseSecondComplete!: () => void;
+    vi.spyOn(made.backend.course.reviews, 'completeUnitReview').mockImplementationOnce(
+      async (...args) => {
+        await new Promise<void>((resolve) => {
+          releaseSecondComplete = resolve;
+        });
+        return origComplete(...args);
+      },
+    );
+    let resolveWs2Load!: (rows: typeof todayStore.items) => void;
+    vi.spyOn(made.backend.course.reviews, 'getWorkspaceTodayReviews').mockImplementationOnce(
+      () => new Promise((resolve) => (resolveWs2Load = resolve)),
+    );
+
+    const completingWs1 = todayStore.complete(second, {});
+    await vi.waitFor(() => {
+      expect(releaseSecondComplete).toBeDefined();
+    });
+    const loadingWs2 = todayStore.load(ws2);
+    expect(todayStore.loadedWorkspaceId).toBe(ws2);
+    releaseSecondComplete();
+    await completingWs1;
+    const ws2Item = { ...second, id: 'ws2-review', unitTitle: 'WS2 Unit' };
+    resolveWs2Load([ws2Item]);
+    await loadingWs2;
+    expect(todayStore.status).toBe('ready');
+    expect(todayStore.items.map((row) => row.id)).toEqual(['ws2-review']);
+
+    // Scenario 3: late refusal (403) from ws1 after switching to ws2 must not report against ws2,
+    // while a session-wide 401 still reports sign-out.
+    const reportSpy = vi.spyOn(made.workspace, 'report');
+    let rejectWs1Forbidden!: (error: unknown) => void;
+    vi.spyOn(made.backend.course.reviews, 'completeUnitReview').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectWs1Forbidden = reject)),
+    );
+    await todayStore.load(ws1);
+    const forbiddenComplete = todayStore.complete(first, {});
+    await vi.waitFor(() => {
+      expect(rejectWs1Forbidden).toBeDefined();
+    });
+    vi.spyOn(made.backend.course.reviews, 'getWorkspaceTodayReviews').mockResolvedValueOnce([
+      ws2Item,
+    ]);
+    await todayStore.load(ws2);
+    rejectWs1Forbidden(new BackendError(403, { detail: 'forbidden in ws1' }));
+    expect(await forbiddenComplete).toBeUndefined();
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(made.workspace.problems).toEqual([]);
+
+    let rejectWs1SignedOut!: (error: unknown) => void;
+    vi.spyOn(made.backend.course.reviews, 'completeUnitReview').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectWs1SignedOut = reject)),
+    );
+    await todayStore.load(ws1);
+    const signedOutComplete = todayStore.complete(first, {});
+    await vi.waitFor(() => {
+      expect(rejectWs1SignedOut).toBeDefined();
+    });
+    vi.spyOn(made.backend.course.reviews, 'getWorkspaceTodayReviews').mockResolvedValueOnce([
+      ws2Item,
+    ]);
+    await todayStore.load(ws2);
+    rejectWs1SignedOut(new BackendError(401, { detail: 'session expired' }));
+    expect(await signedOutComplete).toBeUndefined();
+    expect(reportSpy).toHaveBeenCalledWith('save', expect.objectContaining({ status: 401 }));
+    expect(made.workspace.status).toBe('signedOut');
   });
 });

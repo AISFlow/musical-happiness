@@ -43,8 +43,9 @@ const BASE_URL_PLACEHOLDER: &str = "{{.BaseURL}}";
 ///
 /// The one such document is the web app's file viewer frame. The app frames it with
 /// `sandbox="allow-scripts"`; this sandboxes it the same way when it is opened on its
-/// own, so that it never runs with the app's origin.
-const STATIC_DOCUMENT_POLICY: &str = "sandbox allow-scripts";
+/// own, so that it never runs with the app's origin, and restricts framing to the app's
+/// own origin.
+const STATIC_DOCUMENT_POLICY: &str = "sandbox allow-scripts; frame-ancestors 'self'";
 
 /// Baseline browser capability lockdown sent on every response.
 const PERMISSIONS_POLICY_VALUE: &str =
@@ -280,7 +281,7 @@ impl WebRoot {
 }
 
 /// Whether `content_type` names an active document type under `/static/` that must carry
-/// `Content-Security-Policy: sandbox allow-scripts` when opened directly.
+/// `Content-Security-Policy: sandbox allow-scripts; frame-ancestors 'self'` when served.
 fn is_sandboxed_static_mime(content_type: &str) -> bool {
     let media_type = content_type.split(';').next().map_or("", str::trim);
     media_type.eq_ignore_ascii_case("text/html")

@@ -163,7 +163,10 @@ async fn only_the_shell_names_workers(router: &axum::Router) {
             .expect("res");
         assert_eq!(res.status(), StatusCode::OK, "{frame}");
         let csp = header(&res, &CONTENT_SECURITY_POLICY);
-        assert_eq!(csp, "sandbox allow-scripts", "{frame}");
+        assert_eq!(
+            csp, "sandbox allow-scripts; frame-ancestors 'self'",
+            "{frame}"
+        );
         assert!(!csp.contains("worker-src 'self' blob:"), "{frame}");
     }
 

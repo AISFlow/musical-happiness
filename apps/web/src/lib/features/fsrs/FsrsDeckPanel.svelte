@@ -30,7 +30,7 @@
   interface Props {
     workspace: Workspace;
     workspaceId: string;
-    onJumpSource: (jump: FsrsSourceJump) => void;
+    onJumpSource: (jump: FsrsSourceJump, targetWs: string) => void;
     onChanged?: (() => void) | undefined;
     /** Beside the deck's actions: the Migration Hub's link for an Anki deck. */
     quickImport?: Snippet | undefined;
@@ -45,48 +45,68 @@
   let tsvOpen = $state(false);
   let unavailableCardId = $state<string | undefined>(undefined);
   let paperNotice = $state('');
+  let alive = true;
+  let jumpGen = 0;
+
+  $effect(() => {
+    const current = store;
+    const _ws = workspaceId;
+    untrack(() => {
+      alive = true;
+      jumpGen += 1;
+      reviewing = false;
+      unavailableCardId = undefined;
+      paperNotice = '';
+    });
+    return () => {
+      alive = false;
+      jumpGen += 1;
+      current.close();
+    };
+  });
 
   $effect(() => {
     const current = store;
     const ws = workspaceId;
     const dueOnly = filterMode === 'due';
     untrack(() => {
-      reviewing = false;
+      jumpGen += 1;
       unavailableCardId = undefined;
       paperNotice = '';
       void current.load(ws, { dueOnly });
     });
-    return () => {
-      current.close();
-    };
   });
 
   const dueQueue = $derived(store.cards.filter((card) => card.dueAt <= Date.now()));
 
-  function handleJump(jump: FsrsSourceJump): void {
+  function handleJump(jump: FsrsSourceJump, targetWs: string): void {
+    if (!alive || workspaceId !== targetWs) return;
     if (jump.sourceKind === 'paper' && !jump.containerId && jump.targetId) {
       paperNotice = m.fsrs_paper_jump_notice({ id: jump.targetId });
       return;
     }
-    onJumpSource(jump);
+    onJumpSource(jump, targetWs);
   }
 
   async function jumpFromCard(card: FsrsCardView): Promise<void> {
     if (!card.source) return;
+    const targetWs = workspaceId;
+    const gen = ++jumpGen;
     unavailableCardId = undefined;
     paperNotice = '';
-    const jump = await store.resolveSource(workspaceId, card.id);
-    if (!jump) return;
+    const jump = await store.resolveSource(targetWs, card.id);
+    if (!alive || gen !== jumpGen || workspaceId !== targetWs || !jump) return;
     if (!jump.available) {
       unavailableCardId = card.id;
       return;
     }
-    handleJump(jump);
+    handleJump(jump, targetWs);
   }
 
   async function removeCard(cardId: string): Promise<void> {
-    const removed = await store.remove(workspaceId, cardId);
-    if (removed) onChanged?.();
+    const targetWs = workspaceId;
+    const removed = await store.remove(targetWs, cardId);
+    if (removed && alive && workspaceId === targetWs) onChanged?.();
   }
 </script>
 

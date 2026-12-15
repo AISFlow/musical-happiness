@@ -55,7 +55,9 @@ test('a PDF and a Word document are viewed on the card, and by the reader of the
   // The frame's document is sandboxed by the server too, and the app's files may be read from it.
   const frameDocument = await api.get('/static/viewer-frame.html');
   expect(frameDocument.ok()).toBe(true);
-  expect(frameDocument.headers()['content-security-policy']).toBe('sandbox allow-scripts');
+  expect(frameDocument.headers()['content-security-policy']).toBe(
+    "sandbox allow-scripts; frame-ancestors 'self'",
+  );
   expect(frameDocument.headers()['access-control-allow-origin']).toBe('*');
 
   const errors = watchErrors(page);

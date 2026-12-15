@@ -824,4 +824,117 @@ describe('the calendar of a diary', () => {
     store.close();
     second.close();
   });
+
+  it('ignores in-flight entries, month days, and runs completions or errors after close()', async () => {
+    const { store: first, backend, diary, today, workspace } = await aPage();
+    first.close();
+    const reportSpy = vi.spyOn(workspace, 'report');
+
+    let rejectEntries!: () => void;
+    vi.spyOn(backend.diary, 'entriesOn').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectEntries = () => {
+            reject(new BackendError(500, { detail: 'late entries failure' }));
+          };
+        }),
+    );
+    let rejectDays!: () => void;
+    vi.spyOn(backend.diary, 'days').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDays = () => {
+            reject(new BackendError(500, { detail: 'late days failure' }));
+          };
+        }),
+    );
+    let rejectRuns!: () => void;
+    const runsSpy = vi.spyOn(backend.diary, 'runs').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRuns = () => {
+            reject(new BackendError(500, { detail: 'late runs failure' }));
+          };
+        }),
+    );
+
+    const store = new DiaryStore(workspace, diary.id);
+    const showing = store.show(monthDayOf(today));
+    const showingMonth = store.calendar.showMonth(today);
+    // Queue a recount so #count's finally would retry if not guarded by close().
+    store.calendar.resync();
+    store.close();
+
+    rejectEntries();
+    rejectDays();
+    rejectRuns();
+    await Promise.all([showing, showingMonth]);
+    await settle();
+
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(runsSpy).toHaveBeenCalledTimes(1);
+    expect(store.calendar.counted).toBe(false);
+    expect(store.calendar.days).toEqual([]);
+  });
+
+  it('does not overwrite newer realtime writes or deletes when an earlier showMonth read resolves late', async () => {
+    const { store, backend, diary, today } = await aPage();
+    const device = backend.as(backend.userId).diary;
+    const origDays = backend.diary.days.bind(backend.diary);
+
+    // 1) Realtime write arrives while showMonth is in flight with a stale empty snapshot.
+    let releaseStaleWriteRead!: () => void;
+    let calls = 0;
+    const daysSpy = vi.spyOn(backend.diary, 'days').mockImplementation((id, from, to) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          releaseStaleWriteRead = () => {
+            resolve([]);
+          };
+        });
+      }
+      return origDays(id, from, to);
+    });
+
+    const showingWrite = store.calendar.showMonth(today);
+    await vi.waitFor(() => {
+      expect(releaseStaleWriteRead).toBeDefined();
+    });
+    const made = await device.createEntry(diary.id, today);
+    await vi.waitFor(() => {
+      expect(store.calendar.days).toEqual([{ date: today, entryId: made.id, mood: null }]);
+    });
+
+    releaseStaleWriteRead();
+    await showingWrite;
+    expect(store.calendar.days).toEqual([{ date: today, entryId: made.id, mood: null }]);
+    expect(daysSpy).toHaveBeenCalledTimes(2);
+
+    // 2) Realtime delete arrives while showMonth is in flight with a stale snapshot containing `made`.
+    let releaseStaleDeleteRead!: () => void;
+    daysSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseStaleDeleteRead = () => {
+            resolve([{ date: today, entryId: made.id, mood: null }]);
+          };
+        }),
+    );
+
+    const showingDelete = store.calendar.showMonth(today);
+    await vi.waitFor(() => {
+      expect(releaseStaleDeleteRead).toBeDefined();
+    });
+    await device.deleteEntry(diary.id, made.id);
+    await vi.waitFor(() => {
+      expect(store.calendar.days).toEqual([]);
+    });
+
+    releaseStaleDeleteRead();
+    await showingDelete;
+    expect(store.calendar.days).toEqual([]);
+    expect(daysSpy).toHaveBeenCalledTimes(4);
+    store.close();
+  });
 });

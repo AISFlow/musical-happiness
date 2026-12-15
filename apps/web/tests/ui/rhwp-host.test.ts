@@ -130,7 +130,11 @@ describe('rhwp-host imperative lifecycle and token sync', () => {
     }) as Window['postMessage']);
 
     window.dispatchEvent(
-      new MessageEvent('message', { data: { kind: 'opened', pages: 1 }, source: inside }),
+      new MessageEvent('message', {
+        data: { kind: 'opened', pages: 1 },
+        origin: 'null',
+        source: inside,
+      }),
     );
     handle.setVisible(true);
     expect(handle.frame.classList.contains('invisible')).toBe(false);
@@ -341,7 +345,11 @@ describe('can_edit_hwp_studio read-only gating', () => {
     const detach = session.attach(frame);
 
     window.dispatchEvent(
-      new MessageEvent('message', { data: { kind: 'opened', pages: 1 }, source: inside }),
+      new MessageEvent('message', {
+        data: { kind: 'opened', pages: 1 },
+        origin: 'null',
+        source: inside,
+      }),
     );
     session.save();
     window.dispatchEvent(
@@ -355,6 +363,7 @@ describe('can_edit_hwp_studio read-only gating', () => {
           unprotected: false,
           recounts: [],
         },
+        origin: 'null',
         source: inside,
       }),
     );

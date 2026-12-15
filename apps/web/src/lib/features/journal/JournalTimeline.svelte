@@ -96,7 +96,7 @@
         value={monthFilter}
         aria-label={m.journal_filter_month()}
         data-testid="journal-month-filter"
-        class="h-8 min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
+        class="min-h-8 min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-xs roomy:min-h-touch"
         onchange={(event) => {
           onMonthFilter(event.currentTarget.value);
         }}

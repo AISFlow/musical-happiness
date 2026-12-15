@@ -367,6 +367,7 @@ describe('MyTimeScreen', () => {
     await workspace.load(world.workspace.id);
     const tracker = timeTracker(workspace);
     if (!tracker) throw new Error('expected tracker');
+    const stopTracker = tracker.start();
 
     await tracker.startTimer({ kind: 'work', note: 'Late shift' });
 
@@ -397,6 +398,7 @@ describe('MyTimeScreen', () => {
     });
     expect(screen.getByTestId('time-summary-total').textContent).not.toBe('0m');
 
+    stopTracker();
     workspace.close();
   });
 
@@ -535,6 +537,172 @@ describe('MyTimeScreen', () => {
     await waitFor(() => {
       expect(listSpy.mock.calls.some(([q]) => q?.page === 1)).toBe(true);
     });
+
+    workspace.close();
+  });
+
+  it('resets loadingMore on period switch and guards loadMore finally against stale fetches', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load(world.workspace.id);
+    const tracker = timeTracker(workspace);
+    if (!tracker) throw new Error('expected tracker');
+
+    const makePage = (prefix: string, count: number): TimeEntry[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        ...SAMPLE_ENTRY,
+        id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
+        startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
+        endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
+        note: `${prefix}-${String(idx)}`,
+      }));
+
+    const dayAFrom = Date.UTC(2026, 10, 24, 0, 0, 0);
+    const dayBFrom = Date.UTC(2026, 10, 25, 0, 0, 0);
+    let releaseDayAMore: (() => void) | undefined;
+    let releaseDayBMore: (() => void) | undefined;
+    const summary = {
+      totalMs: 1_800_000,
+      byKind: { lecture: 0, study: 1_800_000, work: 0, other: 0 },
+      count: 60,
+    };
+
+    vi.spyOn(backend.time, 'listTimeEntries').mockImplementation(async (query) => {
+      const page = query?.page ?? 0;
+      if (query?.from === dayAFrom && page === 1) {
+        await new Promise<void>((resolve) => {
+          releaseDayAMore = resolve;
+        });
+        return { entries: makePage('a111', 10), summary };
+      }
+      if (query?.from === dayBFrom && page === 1) {
+        await new Promise<void>((resolve) => {
+          releaseDayBMore = resolve;
+        });
+        return { entries: makePage('b111', 10), summary };
+      }
+      return {
+        entries: makePage(query?.from === dayBFrom ? 'b000' : 'a000', 50),
+        summary,
+      };
+    });
+
+    render(MyTimeScreen, {
+      props: {
+        tracker,
+        locale: 'en',
+        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
+        targetHref: () => undefined,
+        onOpenTarget: () => undefined,
+      },
+    });
+
+    // Trigger page 1 load on Day A (stays in flight).
+    await fireEvent.click(await screen.findByTestId('time-load-more'));
+    await waitFor(() => {
+      expect(releaseDayAMore).toBeDefined();
+      expect(screen.getByTestId('time-load-more')).toBeDisabled();
+    });
+
+    // Switch to Day B while Day A's loadMore is still in flight: loadingMore resets cleanly.
+    await fireEvent.click(screen.getByTestId('time-period-next'));
+    await screen.findByText('b000-0');
+    expect(screen.getByTestId('time-load-more')).not.toBeDisabled();
+
+    // Start Day B's loadMore, then let stale Day A's loadMore finish: Day B stays disabled.
+    await fireEvent.click(screen.getByTestId('time-load-more'));
+    await waitFor(() => {
+      expect(releaseDayBMore).toBeDefined();
+      expect(screen.getByTestId('time-load-more')).toBeDisabled();
+    });
+
+    releaseDayAMore?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByTestId('time-load-more')).toBeDisabled();
+    expect(screen.queryByText('a111-0')).toBeNull();
+
+    // When Day B's own loadMore completes, Day B's rows appear cleanly.
+    releaseDayBMore?.();
+    await screen.findByText('b111-0');
+
+    workspace.close();
+  });
+
+  it('keeps period B loadMore failure alert visible when a stale period A loadMore rejects afterward', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load(world.workspace.id);
+    const tracker = timeTracker(workspace);
+    if (!tracker) throw new Error('expected tracker');
+
+    const makePage = (prefix: string, count: number): TimeEntry[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        ...SAMPLE_ENTRY,
+        id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
+        startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
+        endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
+        note: `${prefix}-${String(idx)}`,
+      }));
+
+    const dayAFrom = Date.UTC(2026, 10, 24, 0, 0, 0);
+    const dayBFrom = Date.UTC(2026, 10, 25, 0, 0, 0);
+    let rejectDayAMore!: (error: unknown) => void;
+    const summary = {
+      totalMs: 1_800_000,
+      byKind: { lecture: 0, study: 1_800_000, work: 0, other: 0 },
+      count: 60,
+    };
+
+    vi.spyOn(backend.time, 'listTimeEntries').mockImplementation((query) => {
+      const page = query?.page ?? 0;
+      if (query?.from === dayAFrom && page === 1) {
+        return new Promise((_, reject) => {
+          rejectDayAMore = reject;
+        });
+      }
+      if (query?.from === dayBFrom && page === 1) {
+        return Promise.reject(new BackendError(500, { detail: 'period B loadMore failed' }));
+      }
+      return Promise.resolve({
+        entries: makePage(query?.from === dayBFrom ? 'b000' : 'a000', 50),
+        summary,
+      });
+    });
+
+    render(MyTimeScreen, {
+      props: {
+        tracker,
+        locale: 'en',
+        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
+        targetHref: () => undefined,
+        onOpenTarget: () => undefined,
+      },
+    });
+
+    // Start Period A's loadMore (stays pending).
+    await fireEvent.click(await screen.findByTestId('time-load-more'));
+    await waitFor(() => {
+      expect(rejectDayAMore).toBeDefined();
+    });
+
+    // Switch to Period B, then fail Period B's loadMore -> error alert appears.
+    await fireEvent.click(screen.getByTestId('time-period-next'));
+    await screen.findByText('b000-0');
+    await fireEvent.click(screen.getByTestId('time-load-more'));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+
+    // Stale Period A loadMore rejects now: Period B's error alert must remain visible.
+    rejectDayAMore(new BackendError(500, { detail: 'stale period A failed' }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByRole('alert')).toBeTruthy();
 
     workspace.close();
   });

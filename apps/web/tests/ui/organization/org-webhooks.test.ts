@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OrgWebhooks from '$lib/features/organization/webhooks/OrgWebhooks.svelte';
 import WebhookForm from '$lib/features/organization/webhooks/WebhookForm.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/backend.ts';
 import type {
   IssuedWebhookEndpoint,
@@ -374,5 +375,73 @@ describe('the webhooks of the organization', () => {
         payloadFormat: 'slack',
       }),
     );
+  });
+
+  it('runs step-up guard around webhook create, patch, toggle, rotate, and delete', async () => {
+    const guardCalled = vi.fn();
+    const guard = <T>(action: () => Promise<T>): Promise<T> => {
+      guardCalled();
+      return action();
+    };
+    render(OrgWebhooks, { props: { api: api({}), orgId: 'org', workspaces: [], guard } });
+    await screen.findAllByTestId('org-webhook-edit');
+
+    // Create
+    await fireEvent.click(screen.getByTestId('org-webhook-add'));
+    await fireEvent.input(screen.getByTestId('org-webhook-url'), {
+      target: { value: 'https://hooks.example.com/new' },
+    });
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    await screen.findByTestId('org-webhook-secret-value');
+    await fireEvent.click(
+      within(screen.getByTestId('org-webhook-secret')).getByRole('button', {
+        name: m.org_webhooks_secret_done(),
+      }),
+    );
+    expect(guardCalled).toHaveBeenCalledTimes(1);
+
+    // Edit patch
+    const [editA] = two(screen.getAllByTestId('org-webhook-edit'));
+    await fireEvent.click(editA);
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    await waitFor(() => {
+      expect(guardCalled).toHaveBeenCalledTimes(2);
+      expect(two(screen.getAllByTestId('org-webhook-toggle'))[0]).toBeEnabled();
+    });
+
+    // Enable/disable toggle
+    const [toggleA] = two(screen.getAllByTestId('org-webhook-toggle'));
+    await fireEvent.click(toggleA);
+    await waitFor(() => {
+      expect(guardCalled).toHaveBeenCalledTimes(3);
+      expect(two(screen.getAllByTestId('org-webhook-rotate'))[0]).toBeEnabled();
+    });
+
+    // Secret rotation
+    const [rotateA] = two(screen.getAllByTestId('org-webhook-rotate'));
+    await fireEvent.click(rotateA);
+    const rotateDialog = await screen.findByTestId('confirm-dialog');
+    await fireEvent.click(within(rotateDialog).getByRole('button', { name: 'New secret' }));
+    await screen.findByTestId('org-webhook-secret-value');
+    await fireEvent.click(
+      within(screen.getByTestId('org-webhook-secret')).getByRole('button', {
+        name: m.org_webhooks_secret_done(),
+      }),
+    );
+    await waitFor(() => {
+      expect(guardCalled).toHaveBeenCalledTimes(4);
+      expect(screen.getAllByRole('button', { name: m.org_webhooks_delete() })[0]).toBeEnabled();
+    });
+
+    // Delete
+    const [removeA] = two(screen.getAllByRole('button', { name: m.org_webhooks_delete() }));
+    await fireEvent.click(removeA);
+    const deleteDialog = await screen.findByTestId('confirm-dialog');
+    await fireEvent.click(
+      within(deleteDialog).getByRole('button', { name: m.org_webhooks_delete() }),
+    );
+    await waitFor(() => {
+      expect(guardCalled).toHaveBeenCalledTimes(5);
+    });
   });
 });

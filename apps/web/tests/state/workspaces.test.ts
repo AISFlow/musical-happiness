@@ -380,3 +380,209 @@ describe('an answer that would take the reader somewhere', () => {
     expect(card?.title).toBe('Kept');
   });
 });
+
+describe('patch-scoped session-safe changeSettings', () => {
+  it('reverts only the failed patch field without clobbering a concurrent succeeded preference', async () => {
+    const { workspace, backend } = twoWorkspaces();
+    await workspace.load();
+    const origPatch = backend.patchSettings.bind(backend);
+    let failFirst!: (error: unknown) => void;
+    let calls = 0;
+    vi.spyOn(backend, 'patchSettings').mockImplementation((patch) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((_, reject) => {
+          failFirst = reject;
+        });
+      }
+      return origPatch(patch);
+    });
+
+    const p1 = workspace.changeSettings({ theme: 'dark' });
+    const p2 = workspace.changeSettings({ density: 'compact' });
+    expect(workspace.settings.theme).toBe('dark');
+    expect(workspace.settings.density).toBe('compact');
+
+    await vi.waitFor(() => {
+      expect(failFirst).toBeDefined();
+    });
+    failFirst(new BackendError(500, { detail: 'temporary' }));
+    await Promise.all([p1, p2]);
+
+    // Theme reverted to confirmed default ('auto'), while density stayed 'compact'.
+    expect(workspace.settings.theme).toBe('auto');
+    expect(workspace.settings.density).toBe('compact');
+    expect(workspace.problems).toHaveLength(1);
+
+    // Next: first succeeds, second fails -> first stays confirmed while only second reverts.
+    vi.spyOn(backend, 'patchSettings')
+      .mockImplementationOnce((patch) => origPatch(patch))
+      .mockRejectedValueOnce(new BackendError(500, { detail: 'second failed' }));
+    const p3 = workspace.changeSettings({ theme: 'dark' });
+    const p4 = workspace.changeSettings({ haptics: false });
+    await Promise.all([p3, p4]);
+    expect(workspace.settings.theme).toBe('dark');
+    expect(workspace.settings.haptics).toBe(true);
+  });
+
+  it('discards late settings completions from a closed or replaced session', async () => {
+    const { workspace, backend } = twoWorkspaces();
+    await workspace.load();
+    let resolveStale!: (settings: Awaited<ReturnType<typeof backend.settings>>) => void;
+    vi.spyOn(backend, 'patchSettings').mockImplementationOnce(
+      () => new Promise((resolve) => (resolveStale = resolve)),
+    );
+
+    const stale = workspace.changeSettings({ theme: 'dark' });
+    await vi.waitFor(() => {
+      expect(resolveStale).toBeDefined();
+    });
+
+    // Replace session via load(): bootstrap reads server's 'auto' theme.
+    await workspace.load();
+    expect(workspace.settings.theme).toBe('auto');
+
+    // Late completion from the replaced session must be discarded.
+    resolveStale({ ...workspace.settings, theme: 'dark' });
+    await stale;
+    expect(workspace.settings.theme).toBe('auto');
+
+    // Failure after close() must neither mutate settings nor report a problem.
+    let rejectClosed!: (error: unknown) => void;
+    vi.spyOn(backend, 'patchSettings').mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectClosed = reject)),
+    );
+    const closedWrite = workspace.changeSettings({ density: 'compact' });
+    await vi.waitFor(() => {
+      expect(rejectClosed).toBeDefined();
+    });
+    workspace.close();
+    rejectClosed(new BackendError(500, { detail: 'after close' }));
+    await closedWrite;
+    expect(workspace.problems).toEqual([]);
+  });
+});
+
+describe('workspace bootstrap resync and session close guards', () => {
+  it('queues a realtime resync arriving during initial bootstrap and drains it once ready', async () => {
+    const { workspace, backend, first, readBoards } = twoWorkspaces();
+    const initialBoards = await backend.boards(first.id);
+    const created = await backend.createBoard(
+      first.id,
+      { title: 'Added Before Resync' },
+      {
+        title: 'Board',
+        fields: {
+          viewType: 'board',
+          groupBy: '',
+          sort: [],
+          hiddenGroups: [],
+          collapsedGroups: [],
+          shownProperties: [],
+          visibleGroups: [],
+          columnWidths: {},
+          columnCalculations: {},
+          groupCalculations: {},
+          defaultTemplateId: '',
+          filter: { operation: 'and', filters: [] },
+        },
+      },
+    );
+
+    let emitChange: ((change: { kind: 'resync' }) => void) | undefined;
+    vi.spyOn(backend, 'watchSelf').mockImplementation((listener) => {
+      emitChange = listener;
+      return () => undefined;
+    });
+
+    readBoards.mockClear();
+    let releaseInitialBoards!: () => void;
+    readBoards.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseInitialBoards = () => {
+            // Stale snapshot taken before `created.board` existed.
+            resolve(initialBoards);
+          };
+        }),
+    );
+
+    const loading = workspace.load(first.id);
+    await vi.waitFor(() => {
+      expect(emitChange).toBeDefined();
+      expect(releaseInitialBoards).toBeDefined();
+    });
+    expect(workspace.status).toBe('loading');
+
+    // Reconnect / subscription resync arrives while initial bootstrap is still in flight.
+    emitChange?.({ kind: 'resync' });
+    releaseInitialBoards();
+    await loading;
+
+    await vi.waitFor(() => {
+      expect(readBoards).toHaveBeenCalledTimes(2);
+      expect(workspace.containers.map((one) => one.id)).toContain(created.board.id);
+    });
+    expect(workspace.status).toBe('ready');
+    workspace.close();
+  });
+
+  it('prevents installing watchSelf after close() during bootstrap and disposes prior watcher on replacement load()', async () => {
+    const { workspace, backend, first } = twoWorkspaces();
+    const origMe = backend.me.bind(backend);
+    let releaseFirstMe!: () => void;
+    vi.spyOn(backend, 'me').mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          const inner = origMe();
+          releaseFirstMe = () => {
+            inner.then(resolve, reject);
+          };
+        }),
+    );
+
+    const stopSpies: ReturnType<typeof vi.fn>[] = [];
+    const watchSpy = vi.spyOn(backend, 'watchSelf').mockImplementation(() => {
+      const stop = vi.fn();
+      stopSpies.push(stop);
+      return stop;
+    });
+
+    // Closing while bootstrap is in flight must discard the continuation and never subscribe watchSelf.
+    const abortedLoad = workspace.load(first.id);
+    await vi.waitFor(() => {
+      expect(releaseFirstMe).toBeDefined();
+    });
+    workspace.close();
+    releaseFirstMe();
+    await abortedLoad;
+    expect(watchSpy).not.toHaveBeenCalled();
+
+    // Load session 1 cleanly: installs watcher #1.
+    await workspace.load(first.id);
+    expect(watchSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpies[0]).not.toHaveBeenCalled();
+
+    // Start replacement load(): watcher #1 must be disposed immediately before session 2 bootstrap settles.
+    let releaseSecondMe!: () => void;
+    vi.spyOn(backend, 'me').mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          const inner = origMe();
+          releaseSecondMe = () => {
+            inner.then(resolve, reject);
+          };
+        }),
+    );
+    const replacement = workspace.load(first.id);
+    expect(stopSpies[0]).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(releaseSecondMe).toBeDefined();
+    });
+    releaseSecondMe();
+    await replacement;
+    expect(watchSpy).toHaveBeenCalledTimes(2);
+    workspace.close();
+    expect(stopSpies[1]).toHaveBeenCalledTimes(1);
+  });
+});

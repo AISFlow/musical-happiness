@@ -77,7 +77,9 @@ test('a member edits an HWPX and saves it as a version; over a newer version, as
   await page.getByTestId('file-viewer-edit').click();
   await expect(editor(page)).toHaveAttribute('data-status', 'ready');
   // The frame's document came from the server sandboxed: without an origin, scripts only.
-  expect(frames).toEqual([{ status: 200, policy: 'sandbox allow-scripts' }]);
+  expect(frames).toEqual([
+    { status: 200, policy: "sandbox allow-scripts; frame-ancestors 'self'" },
+  ]);
 
   // Live dark ↔ light theme switch mirrors post-toggle host --background into --fvoci-background.
   const editorIframe = page.frame({ url: /editor-frame\.html/ });

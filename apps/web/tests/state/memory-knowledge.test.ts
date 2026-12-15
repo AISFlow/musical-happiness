@@ -71,6 +71,52 @@ describe('front matter', () => {
     const written = { aliases: [], tags: ['x'], properties: [] };
     expect(await status(other.knowledge.putProperties(wiki.id, road.id, written))).toBe(404);
   });
+
+  it('validates url properties against allowed schemes, whitespace, and length', async () => {
+    const { knowledge, wiki, page } = await aWiki();
+    const road = await page('Road plan');
+
+    const accepted = await knowledge.putProperties(wiki.id, road.id, {
+      aliases: [],
+      tags: [],
+      properties: [
+        { key: 'web', type: 'url', value: 'https://example.com/a' },
+        { key: 'plain', type: 'url', value: 'http://example.com' },
+        { key: 'mail', type: 'url', value: 'mailto:ada@example.com' },
+      ],
+    });
+    expect(accepted.properties.map((p) => p.value)).toEqual([
+      'https://example.com/a',
+      'http://example.com',
+      'mailto:ada@example.com',
+    ]);
+
+    for (const [value, reason] of [
+      ['javascript:alert(1)', 'invalid_format'],
+      ['data:text/html,<script>alert(1)</script>', 'invalid_format'],
+      ['https://example.com/has space', 'invalid_format'],
+      [`https://example.com/${'a'.repeat(500)}`, 'too_long'],
+    ] as const) {
+      let caught: unknown;
+      try {
+        await knowledge.putProperties(wiki.id, road.id, {
+          aliases: [],
+          tags: [],
+          properties: [{ key: 'link', type: 'url', value }],
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(isBackendError(caught)).toBe(true);
+      if (isBackendError(caught)) {
+        expect(caught.status).toBe(400);
+        expect(caught.errors[0]).toMatchObject({
+          pointer: '/properties/0/value',
+          reason,
+        });
+      }
+    }
+  });
 });
 
 describe('links by title that wait for their page', () => {

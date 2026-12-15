@@ -27,7 +27,7 @@
     workspaceId: string;
     locale: string;
     initialQueue: readonly FsrsCardView[];
-    onJumpSource: (jump: FsrsSourceJump) => void;
+    onJumpSource: (jump: FsrsSourceJump, targetWs: string) => void;
     onClose: () => void;
     onReviewed?: (() => void) | undefined;
   }
@@ -39,11 +39,40 @@
   let index = $state(0);
   let reviewedCount = $state(0);
   let revealed = $state(false);
-  let sourceError = $state('');
-  let jumping = $state(false);
+  let sourceErrorTarget = $state<{ ws: string; cardId: string; message: string }>();
+  let jumpingTarget = $state<{ ws: string; cardId: string }>();
+  let alive = true;
+  let jumpGen = 0;
 
   const current = $derived<FsrsCardView | undefined>(queue[index]);
   const busy = $derived(current ? store.busyIds.has(current.id) : false);
+  const jumping = $derived(
+    current !== undefined &&
+      jumpingTarget?.ws === workspaceId &&
+      jumpingTarget.cardId === current.id,
+  );
+  const sourceError = $derived(
+    current !== undefined &&
+      sourceErrorTarget?.ws === workspaceId &&
+      sourceErrorTarget.cardId === current.id
+      ? sourceErrorTarget.message
+      : '',
+  );
+
+  $effect(() => {
+    const _ws = workspaceId;
+    alive = true;
+    jumpGen += 1;
+    return () => {
+      alive = false;
+      jumpGen += 1;
+    };
+  });
+
+  $effect(() => {
+    const _cardId = current?.id;
+    jumpGen += 1;
+  });
 
   function isTypingTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
@@ -60,12 +89,15 @@
   async function submitRating(rating: FsrsRating): Promise<void> {
     const card = current;
     if (!card || !revealed || busy || !store.canUseFsrs) return;
-    const result = await store.review(workspaceId, card.id, rating);
-    if (!result) return;
+    const targetWs = workspaceId;
+    const result = await store.review(targetWs, card.id, rating);
+    if (!result || !alive || workspaceId !== targetWs || queue.at(index)?.id !== card.id) return;
     reviewedCount += 1;
     onReviewed?.();
+    jumpGen += 1;
+    jumpingTarget = undefined;
     revealed = false;
-    sourceError = '';
+    sourceErrorTarget = undefined;
     if (rating === 'again') {
       // Re-queue lapsed/learning card at the end of the session so the learner practices it again.
       queue = [...queue.slice(0, index), ...queue.slice(index + 1), result.card];
@@ -77,18 +109,33 @@
   async function jumpToSource(): Promise<void> {
     const card = current;
     if (!card?.source || jumping) return;
-    jumping = true;
-    sourceError = '';
+    const targetWs = workspaceId;
+    const targetCardId = card.id;
+    const gen = ++jumpGen;
+    jumpingTarget = { ws: targetWs, cardId: targetCardId };
+    sourceErrorTarget = undefined;
     try {
-      const jump = await store.resolveSource(workspaceId, card.id);
-      if (!jump) return;
-      if (!jump.available) {
-        sourceError = m.fsrs_source_unavailable();
+      const jump = await store.resolveSource(targetWs, targetCardId);
+      if (
+        !alive ||
+        gen !== jumpGen ||
+        workspaceId !== targetWs ||
+        current?.id !== targetCardId ||
+        !jump
+      ) {
         return;
       }
-      onJumpSource(jump);
+      if (!jump.available) {
+        sourceErrorTarget = {
+          ws: targetWs,
+          cardId: targetCardId,
+          message: m.fsrs_source_unavailable(),
+        };
+        return;
+      }
+      onJumpSource(jump, targetWs);
     } finally {
-      jumping = false;
+      if (alive && gen === jumpGen) jumpingTarget = undefined;
     }
   }
 

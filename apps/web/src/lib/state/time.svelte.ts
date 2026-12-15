@@ -56,6 +56,7 @@ export class TimeTracker {
   #tickHandle: ReturnType<typeof setInterval> | undefined;
   #channel: BroadcastChannel | undefined;
   #started = false;
+  #mountGen = 0;
   #refreshSeq = 0;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listeners, never shown
   readonly #listeners = new Set<() => void>();
@@ -83,6 +84,10 @@ export class TimeTracker {
     };
   }
 
+  #isLive(gen: number): boolean {
+    return this.#started && gen === this.#mountGen;
+  }
+
   /**
    * Starts active-timer polling on boot, tab visibility/focus sync, and
    * same-browser `BroadcastChannel` sync. Returns a cleanup function.
@@ -90,6 +95,7 @@ export class TimeTracker {
   start(): () => void {
     if (this.#started) return () => undefined;
     this.#started = true;
+    const gen = ++this.#mountGen;
     void this.refreshActive();
 
     const onFocus = (): void => {
@@ -105,11 +111,16 @@ export class TimeTracker {
       document.addEventListener('visibilitychange', onVisibility);
     }
 
-    this.#openChannel();
+    this.#openChannel(gen);
 
     return () => {
+      if (!this.#started || this.#mountGen !== gen) return;
       this.#started = false;
+      this.#mountGen += 1;
+      this.#refreshSeq += 1;
+      this.busy = false;
       this.#stopTick();
+      this.active = null;
       if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
@@ -120,10 +131,11 @@ export class TimeTracker {
 
   /** Fetches the authoritative active timer from the backend. */
   async refreshActive(): Promise<TimeEntry | null> {
+    const gen = this.#mountGen;
     const seq = ++this.#refreshSeq;
     try {
       const entry = await this.#api.getActiveTimeEntry();
-      if (seq !== this.#refreshSeq) return this.active;
+      if (!this.#isLive(gen) || seq !== this.#refreshSeq) return this.active;
       const prev = this.active;
       this.#setActive(entry);
       if (entry?.id !== prev?.id || entry?.updatedAt !== prev?.updatedAt) {
@@ -139,10 +151,12 @@ export class TimeTracker {
   /** Starts a live timer, atomically stopping any previously running timer. */
   async startTimer(request: StartTimeEntryRequest): Promise<StartedTimeEntry | undefined> {
     if (this.busy) return undefined;
+    const gen = this.#mountGen;
     this.busy = true;
     this.#refreshSeq += 1;
     try {
       const result = await this.#api.startTimeEntry(request);
+      if (!this.#isLive(gen)) return undefined;
       this.#refreshSeq += 1;
       this.#setActive(result.entry);
       this.#changed();
@@ -157,27 +171,33 @@ export class TimeTracker {
       this.#broadcast();
       return result;
     } catch (error) {
-      if (!this.#captureWall(error)) this.#workspace.report('save', error);
+      if (gen === this.#mountGen && !this.#captureWall(error)) {
+        this.#workspace.report('save', error);
+      }
       return undefined;
     } finally {
-      this.busy = false;
+      if (gen === this.#mountGen) this.busy = false;
     }
   }
 
   /** Stops the currently running timer. */
   async stopTimer(): Promise<TimeEntry | undefined> {
     if (this.busy) return undefined;
+    const gen = this.#mountGen;
     this.busy = true;
     this.#refreshSeq += 1;
     try {
       const stopped = await this.#api.stopTimeEntry();
+      if (!this.#isLive(gen)) return undefined;
       this.#refreshSeq += 1;
       this.#setActive(null);
       this.#changed();
       this.#broadcast();
       return stopped;
     } catch (error) {
+      if (gen !== this.#mountGen) return undefined;
       if (isBackendError(error) && error.status === 404) {
+        if (!this.#isLive(gen)) return undefined;
         this.#refreshSeq += 1;
         this.#setActive(null);
         this.#changed();
@@ -187,7 +207,7 @@ export class TimeTracker {
       if (!this.#captureWall(error)) this.#workspace.report('save', error);
       return undefined;
     } finally {
-      this.busy = false;
+      if (gen === this.#mountGen) this.busy = false;
     }
   }
 
@@ -216,8 +236,10 @@ export class TimeTracker {
 
   /** Updates an existing time entry. Re-throws validation errors for forms. */
   async patchEntry(entryId: string, patch: TimeEntryPatch): Promise<TimeEntry> {
+    const gen = this.#mountGen;
     try {
       const updated = await this.#api.patchTimeEntry(entryId, patch);
+      if (!this.#isLive(gen)) return updated;
       if (this.active?.id === entryId) {
         this.#refreshSeq += 1;
         this.#setActive(updated.endedAt === null ? updated : null);
@@ -226,15 +248,19 @@ export class TimeTracker {
       this.#broadcast();
       return updated;
     } catch (error) {
-      if (!this.#captureWall(error) && isSignedOut(error)) this.#workspace.report('save', error);
+      if (gen === this.#mountGen && !this.#captureWall(error) && isSignedOut(error)) {
+        this.#workspace.report('save', error);
+      }
       throw error;
     }
   }
 
   /** Deletes an existing time entry. Returns true on success, false on failure. */
   async deleteEntry(entryId: string): Promise<boolean> {
+    const gen = this.#mountGen;
     try {
       await this.#api.deleteTimeEntry(entryId);
+      if (gen !== this.#mountGen) return true;
       if (this.active?.id === entryId) {
         this.#refreshSeq += 1;
         this.#setActive(null);
@@ -243,7 +269,9 @@ export class TimeTracker {
       this.#broadcast();
       return true;
     } catch (error) {
-      if (!this.#captureWall(error)) this.#workspace.report('save', error);
+      if (gen === this.#mountGen && !this.#captureWall(error)) {
+        this.#workspace.report('save', error);
+      }
       return false;
     }
   }
@@ -280,7 +308,7 @@ export class TimeTracker {
   #setActive(entry: TimeEntry | null): void {
     this.active = entry;
     this.now = Date.now();
-    if (entry !== null) this.#startTick();
+    if (entry !== null && this.#started) this.#startTick();
     else this.#stopTick();
   }
 
@@ -297,12 +325,13 @@ export class TimeTracker {
     this.#tickHandle = undefined;
   }
 
-  #openChannel(): void {
+  #openChannel(gen: number): void {
     if (typeof BroadcastChannel === 'undefined') return;
     const userId = this.#workspace.me?.id ?? 'self';
     try {
       const channel = new BroadcastChannel(`fvoci:time:${userId}`);
       channel.onmessage = (event: MessageEvent<unknown>) => {
+        if (!this.#isLive(gen)) return;
         const data = event.data as Partial<SyncMessage> | null;
         if (data?.type !== 'sync') return;
         this.#setActive(data.active ?? null);

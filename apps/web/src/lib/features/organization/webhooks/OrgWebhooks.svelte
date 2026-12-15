@@ -38,11 +38,19 @@
      * the trash still names those of it.
      */
     workspaces: readonly { id: string; name: string; inTrash?: boolean }[];
+    /** Runs a privileged mutation through session step-up retry when required. */
+    guard?: <T>(action: () => Promise<T>) => Promise<T>;
     /** Takes the focus to its heading as it opens, in place of the button that opened it. */
     focusOnMount?: boolean;
   }
 
-  let { api, orgId, workspaces, focusOnMount = false }: Props = $props();
+  let {
+    api,
+    orgId,
+    workspaces,
+    guard = <T,>(action: () => Promise<T>) => action(),
+    focusOnMount = false,
+  }: Props = $props();
 
   const uid = $props.id();
   let endpoints = $state.raw<WebhookEndpoint[] | undefined>(undefined);
@@ -122,7 +130,7 @@
   function create(value: NewWebhookEndpoint): void {
     if (secretShown) return;
     void run(async () => {
-      const issued = await api.create(orgId, value);
+      const issued = await guard(() => api.create(orgId, value));
       secret = { url: issued.endpoint.url, secret: issued.secret };
       editing = undefined;
     });
@@ -161,7 +169,7 @@
       ...(value.payloadFormat === undefined ? {} : { payloadFormat: value.payloadFormat }),
     };
     const changed = await run(async () => {
-      await api.change(orgId, endpoint.id, patch);
+      await guard(() => api.change(orgId, endpoint.id, patch));
       editing = undefined;
     });
     if (changed) await focusBack(() => editButtons.get(endpoint.id));
@@ -170,7 +178,7 @@
   function rotate(endpoint: WebhookEndpoint): void {
     if (secretShown) return;
     void run(async () => {
-      const issued = await api.rotateSecret(orgId, endpoint.id);
+      const issued = await guard(() => api.rotateSecret(orgId, endpoint.id));
       secret = { url: issued.endpoint.url, secret: issued.secret };
     });
   }
@@ -295,7 +303,9 @@
                 disabled={busy}
                 onclick={() =>
                   void run(async () => {
-                    await api.change(orgId, endpoint.id, { enabled: !endpoint.enabled });
+                    await guard(() =>
+                      api.change(orgId, endpoint.id, { enabled: !endpoint.enabled }),
+                    );
                   })}
                 data-testid="org-webhook-toggle"
               >
@@ -415,7 +425,7 @@
     const doomed = deleting;
     if (doomed) {
       void run(async () => {
-        await api.remove(orgId, doomed.id);
+        await guard(() => api.remove(orgId, doomed.id));
         if (logOf === doomed.id) logOf = undefined;
       });
     }

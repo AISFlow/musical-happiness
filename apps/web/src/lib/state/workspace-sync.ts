@@ -97,23 +97,94 @@ export function applyWorkspaceChange<B extends CacheableBoard>(
   }
 }
 
-export async function changeWorkspaceSettings(
-  current: AccountSettings,
-  backend: Backend,
-  takeSettings: (settings: AccountSettings) => void,
-  report: (action: ProblemAction, error: unknown) => void,
-  patch: AccountSettingsPatch,
-): Promise<void> {
-  const optimistic: Record<string, unknown> = { ...current };
+function applySettingsPatch(base: AccountSettings, patch: AccountSettingsPatch): AccountSettings {
+  const next: Record<string, unknown> = { ...base };
   for (const [name, value] of Object.entries(patch)) {
-    optimistic[name] = value ?? DEFAULT_ACCOUNT_SETTINGS[name as keyof AccountSettings];
+    next[name] = value ?? DEFAULT_ACCOUNT_SETTINGS[name as keyof AccountSettings];
   }
-  takeSettings(optimistic as unknown as AccountSettings);
-  try {
-    takeSettings(await backend.patchSettings(patch));
-  } catch (error) {
-    takeSettings(current);
-    report('save', error);
+  return next as unknown as AccountSettings;
+}
+
+/**
+ * Serializes account-settings patches within the active session while keeping
+ * confirmed server settings separate from pending optimistic patches, so a
+ * failed patch reverts only its own unconfirmed fields and completions from a
+ * replaced or closed session are discarded.
+ */
+export class SettingsWrites {
+  readonly #backend: Backend;
+  readonly #current: () => AccountSettings;
+  readonly #apply: (settings: AccountSettings) => void;
+  readonly #report: (action: ProblemAction, error: unknown) => void;
+
+  #confirmed: AccountSettings = DEFAULT_ACCOUNT_SETTINGS;
+  #pending: { id: number; patch: AccountSettingsPatch }[] = [];
+  #nextId = 0;
+  #session = 0;
+  #tail: Promise<void> = Promise.resolve();
+
+  constructor(
+    backend: Backend,
+    current: () => AccountSettings,
+    apply: (settings: AccountSettings) => void,
+    report: (action: ProblemAction, error: unknown) => void,
+  ) {
+    this.#backend = backend;
+    this.#current = current;
+    this.#apply = apply;
+    this.#report = report;
+  }
+
+  /** Accepts authoritative server settings while preserving any in-flight optimistic patches. */
+  takeServer(settings: AccountSettings): void {
+    this.#confirmed = settings;
+    this.#apply(this.#displayed());
+  }
+
+  /** Invalidates any in-flight or queued writes when a session closes or reloads. */
+  reset(): void {
+    this.#session += 1;
+    this.#pending = [];
+    this.#tail = Promise.resolve();
+  }
+
+  /** Applies `patch` optimistically, serializes its write, and reverts only its fields on failure. */
+  change(patch: AccountSettingsPatch): Promise<void> {
+    if (this.#pending.length === 0) this.#confirmed = this.#current();
+    const session = this.#session;
+    const id = ++this.#nextId;
+    this.#pending = [...this.#pending, { id, patch }];
+    this.#apply(this.#displayed());
+
+    const run = async (): Promise<void> => {
+      if (session !== this.#session) return;
+      try {
+        const saved = await this.#backend.patchSettings(patch);
+        if (session !== this.#session) return;
+        this.#confirmed = saved;
+        this.#dropPending(id);
+        this.#apply(this.#displayed());
+      } catch (error) {
+        if (session !== this.#session) return;
+        this.#dropPending(id);
+        this.#apply(this.#displayed());
+        this.#report('save', error);
+      }
+    };
+    const next = this.#tail.then(run);
+    this.#tail = next;
+    return next;
+  }
+
+  #dropPending(id: number): void {
+    this.#pending = this.#pending.filter((entry) => entry.id !== id);
+  }
+
+  #displayed(): AccountSettings {
+    if (this.#pending.length === 0) return this.#confirmed;
+    let shown = this.#confirmed;
+    for (const entry of this.#pending) shown = applySettingsPatch(shown, entry.patch);
+    return shown;
   }
 }
 

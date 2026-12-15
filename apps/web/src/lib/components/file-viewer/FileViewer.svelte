@@ -127,6 +127,7 @@
   $effect(() => watch?.watch(untrack(() => released)));
   /** "Edit" is under way: its lease is asked for. */
   let taking = $state(false);
+  let editGen = 0;
   /** What came of the last "Edit", where it is to be said. */
   let editNote = $state<'failed' | 'newer' | 'plan'>();
   /** The viewer is closed: what ends after shows nothing. */
@@ -259,14 +260,21 @@
   async function edit(): Promise<void> {
     const edited = editable;
     if (!edited || !versions || !list || taking || watch?.editing) return;
+    const [startSession, startFile, gen] = [session, file, ++editGen];
     taking = true;
     editNote = undefined;
     const { format, blob, version } = edited;
     const newest = () => list.newest();
     const started = await startEditing(versions, version, newest, () => blob.arrayBuffer());
-    taking = false;
+    const stale =
+      closed ||
+      gen !== editGen ||
+      session !== startSession ||
+      file !== startFile ||
+      shownVersion !== version;
+    if (gen === editGen) taking = false;
     if (started.as !== 'held') {
-      if (closed) return;
+      if (stale) return;
       if (started.as === 'newer' && list.current) view(list.current);
       if (started.as === 'plan' && watch) watch.markPlanRefused();
       else if (started.as !== 'editing') editNote = started.as;
@@ -274,7 +282,7 @@
       return;
     }
     const { bytes, lease } = started;
-    if (closed) void lease.release();
+    if (stale) void lease.release();
     else onEdit?.({ name: file.name, format, bytes, version }, lease);
   }
 
@@ -283,6 +291,7 @@
     const source = versions;
     // A write that ended after the viewer was closed has nowhere to be shown.
     if (!source || closed) return;
+    [editGen, taking, editNote] = [editGen + 1, false, undefined];
     shownVersion = version.version;
     session = sessionOf({
       name: file.name,

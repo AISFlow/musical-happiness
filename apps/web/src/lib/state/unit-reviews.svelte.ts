@@ -12,6 +12,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 
 import type { CourseStore } from './course.svelte.ts';
+import { isSignedOut } from './problems.ts';
 import {
   courseReviewIntervals,
   type CompletedUnitReview,
@@ -54,6 +55,9 @@ export class TodayReviewsStore {
   readonly busyIds = new SvelteSet<string>();
 
   #loadSeq = 0;
+  #completeSeq = 0;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- completion sequence map, never rendered
+  readonly #completedAt = new Map<string, number>();
 
   constructor(workspace: Workspace) {
     this.#workspace = workspace;
@@ -75,12 +79,14 @@ export class TodayReviewsStore {
   async load(workspaceId = this.#workspace.info?.id): Promise<void> {
     const api = this.#api;
     if (!api || !workspaceId) {
+      this.#loadSeq += 1;
       this.items = [];
       this.loadedWorkspaceId = workspaceId;
       this.status = 'ready';
       return;
     }
     const seq = ++this.#loadSeq;
+    const completedBefore = this.#completeSeq;
     if (this.loadedWorkspaceId !== workspaceId) {
       this.items = [];
       this.loadedWorkspaceId = workspaceId;
@@ -89,7 +95,7 @@ export class TodayReviewsStore {
     try {
       const rows = await api.getWorkspaceTodayReviews(workspaceId);
       if (seq !== this.#loadSeq) return;
-      this.items = rows;
+      this.items = rows.filter((row) => (this.#completedAt.get(row.id) ?? 0) <= completedBefore);
       this.status = 'ready';
     } catch (error) {
       if (seq !== this.#loadSeq) return;
@@ -104,19 +110,30 @@ export class TodayReviewsStore {
   ): Promise<CompletedUnitReview | undefined> {
     const api = this.#api;
     if (!api || this.busyIds.has(item.id)) return undefined;
+    const targetWorkspaceId = this.loadedWorkspaceId ?? this.#workspace.info?.id;
+    const startSeq = this.#loadSeq;
     this.busyIds.add(item.id);
     try {
       const result = await api.completeUnitReview(
         item.containerId,
         item.id,
         request,
-        this.loadedWorkspaceId ?? this.#workspace.info?.id,
+        targetWorkspaceId,
       );
-      this.#loadSeq += 1;
-      this.items = this.items.filter((row) => row.id !== item.id);
+      this.#completeSeq += 1;
+      this.#completedAt.set(item.id, this.#completeSeq);
+      if (this.loadedWorkspaceId === targetWorkspaceId) {
+        this.items = this.items.filter((row) => row.id !== item.id);
+        if (this.#loadSeq === startSeq && this.status !== 'loading') {
+          this.#loadSeq += 1;
+        }
+      }
       return result;
     } catch (error) {
-      this.#workspace.report('save', error);
+      const sameWorkspace =
+        this.loadedWorkspaceId === targetWorkspaceId &&
+        (this.#workspace.info === undefined || this.#workspace.info.id === targetWorkspaceId);
+      if (sameWorkspace || isSignedOut(error)) this.#workspace.report('save', error);
       return undefined;
     } finally {
       this.busyIds.delete(item.id);
