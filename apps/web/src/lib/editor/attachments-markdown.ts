@@ -81,8 +81,22 @@ export function buildAttachmentLookup(files: readonly AttachmentInput[]): Attach
 }
 
 const ANGLE_WRAPPED = /^\s*<([^>\r\n]*)>\s*$/;
-const PERCENT_HEX = /%(?=[0-9a-fA-F]{2})/g;
-const EDGE_SPACES = /^ +| +$/g;
+const TARGET_ESCAPES: Readonly<Record<string, string>> = {
+  '\\': '%5C',
+  '&': '%26',
+  '<': '%3C',
+  '>': '%3E',
+  '\r': '%0D',
+  '\n': '%0A',
+};
+
+function isHexDigit(code: number): boolean {
+  return (
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x46) ||
+    (code >= 0x61 && code <= 0x66)
+  );
+}
 
 /**
  * Formats a `displayName` as a CommonMark link destination under `attachments/`,
@@ -91,15 +105,26 @@ const EDGE_SPACES = /^ +| +$/g;
  * `marked` and `withReferencesRead` preserve exact server filenames without colliding.
  */
 export function formatAttachmentTarget(displayName: string): string {
-  const encoded = displayName
-    .replace(PERCENT_HEX, '%25')
-    .replaceAll('\\', '%5C')
-    .replaceAll('&', '%26')
-    .replaceAll('<', '%3C')
-    .replaceAll('>', '%3E')
-    .replaceAll('\r', '%0D')
-    .replaceAll('\n', '%0A')
-    .replace(EDGE_SPACES, (spaces) => '%20'.repeat(spaces.length));
+  let start = 0;
+  while (start < displayName.length && displayName.charCodeAt(start) === 0x20) start += 1;
+  let end = displayName.length;
+  while (end > start && displayName.charCodeAt(end - 1) === 0x20) end -= 1;
+
+  let encoded = '%20'.repeat(start);
+  for (let i = start; i < end; i += 1) {
+    const ch = displayName[i] ?? '';
+    if (
+      ch === '%' &&
+      i + 2 < displayName.length &&
+      isHexDigit(displayName.charCodeAt(i + 1)) &&
+      isHexDigit(displayName.charCodeAt(i + 2))
+    ) {
+      encoded += '%25';
+    } else {
+      encoded += TARGET_ESCAPES[ch] ?? ch;
+    }
+  }
+  encoded += '%20'.repeat(displayName.length - end);
   const path = `attachments/${encoded}`;
   return NEEDS_ANGLE_BRACKETS.test(displayName) ? `<${path}>` : path;
 }
