@@ -9,11 +9,14 @@
  */
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip, zstdCompress } from 'node:zlib';
 
 import type { Plugin } from 'vite';
+
+import { testCpus } from '../test-cpus.ts';
 
 import { ENCODINGS, type Encoding } from './encodings.ts';
 
@@ -154,11 +157,14 @@ export function zstdWindowSize(frame: Uint8Array): number {
   }
 }
 
+const toError = (reason: unknown): Error =>
+  reason instanceof Error ? reason : new Error(String(reason));
+
 /** The compressed forms of one file's bytes, by the extension each is written with. */
 export async function compressedForms(
   source: Buffer,
 ): Promise<Record<Encoding['extension'], Buffer>> {
-  const [br, zst, gz] = await Promise.all([
+  const [brResult, zstResult, gzResult] = await Promise.allSettled([
     brotli(source, {
       params: {
         [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
@@ -173,6 +179,12 @@ export async function compressedForms(
     }),
     gzipAsync(source, { level: constants.Z_BEST_COMPRESSION }),
   ]);
+  if (brResult.status === 'rejected') throw toError(brResult.reason);
+  if (zstResult.status === 'rejected') throw toError(zstResult.reason);
+  if (gzResult.status === 'rejected') throw toError(gzResult.reason);
+  const br = brResult.value;
+  const zst = zstResult.value;
+  const gz = gzResult.value;
   if (zstdWindowSize(zst) > MAX_ZSTD_WINDOW) {
     throw new Error(
       `the zstd frame asks for a window of ${zstdWindowSize(zst)} bytes; a browser accepts ${MAX_ZSTD_WINDOW} at most`,
@@ -181,24 +193,96 @@ export async function compressedForms(
   return { '.br': br, '.zst': zst, '.gz': gz };
 }
 
+export const MAX_PRECOMPRESS_CONCURRENCY = 8;
+
+/**
+ * Bounded file concurrency for `precompressDirectory`: respects `FVOCI_TEST_CPUS`
+ * via `testCpus()` when valid (falling back to `os.availableParallelism()` on
+ * unset or invalid values so a bad test variable never stops a build), capped at
+ * `MAX_PRECOMPRESS_CONCURRENCY` so large builds saturate compression workers
+ * without unbounded memory growth.
+ */
+export function precompressConcurrency(env: NodeJS.ProcessEnv = process.env): number {
+  let cpus: number | undefined;
+  try {
+    cpus = testCpus(env);
+  } catch {
+    cpus = undefined;
+  }
+  return Math.max(1, Math.min(cpus ?? availableParallelism(), MAX_PRECOMPRESS_CONCURRENCY));
+}
+
 /**
  * Writes `<file>.br`, `<file>.zst` and `<file>.gz` next to every compressible
  * file under a directory, each unless the compressed form is not smaller.
- * Returns the paths written.
+ * Compresses largest files first across a bounded worker pool and returns the
+ * written paths in deterministic sorted order. On any read/compression/write
+ * error, stops queuing new files and drains all already-started writes and
+ * active workers before rethrowing the first error.
  */
-export async function precompressDirectory(directory: string): Promise<string[]> {
-  const written: string[] = [];
-  for (const file of await walk(directory)) {
-    if (!COMPRESSIBLE.has(path.extname(file))) continue;
-    const source = await readFile(file);
-    const forms = await compressedForms(source);
-    for (const { extension } of ENCODINGS) {
-      if (forms[extension].length >= source.length) continue;
-      await writeFile(file + extension, forms[extension]);
-      written.push(file + extension);
-    }
+export async function precompressDirectory(
+  directory: string,
+  concurrency = precompressConcurrency(),
+): Promise<string[]> {
+  const candidates = (await walk(directory)).filter((file) => COMPRESSIBLE.has(path.extname(file)));
+  if (candidates.length === 0) return [];
+
+  // Longest-processing-time-first ordering starts large WASM/JS assets immediately
+  // so they compress in parallel with smaller chunks instead of creating a long tail.
+  const statResults = await Promise.allSettled(
+    candidates.map(async (file) => ({ file, size: (await stat(file)).size })),
+  );
+  const sized: { file: string; size: number }[] = [];
+  for (const result of statResults) {
+    if (result.status === 'rejected') throw toError(result.reason);
+    sized.push(result.value);
   }
-  return written;
+  sized.sort((a, b) => b.size - a.size || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+
+  const written: string[] = [];
+  let next = 0;
+  let firstError: Error | undefined;
+  const hasFailed = (): boolean => firstError !== undefined;
+  const recordError = (error: unknown): void => {
+    firstError ??= toError(error);
+  };
+  const limit = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1;
+
+  const worker = async (): Promise<void> => {
+    while (!hasFailed() && next < sized.length) {
+      const entry = sized[next];
+      next += 1;
+      if (!entry) break;
+      try {
+        const source = await readFile(entry.file);
+        if (hasFailed()) break;
+        const forms = await compressedForms(source);
+        if (hasFailed()) break;
+        const writes: Promise<void>[] = [];
+        for (const { extension } of ENCODINGS) {
+          if (forms[extension].length >= source.length) continue;
+          const target = entry.file + extension;
+          writes.push(
+            writeFile(target, forms[extension]).then(
+              () => {
+                written.push(target);
+              },
+              (error: unknown) => {
+                recordError(error);
+              },
+            ),
+          );
+        }
+        await Promise.allSettled(writes);
+      } catch (error) {
+        recordError(error);
+      }
+    }
+  };
+
+  await Promise.allSettled(Array.from({ length: Math.min(limit, sized.length) }, () => worker()));
+  if (firstError !== undefined) throw firstError;
+  return written.sort();
 }
 
 export interface AppChunkRecord {

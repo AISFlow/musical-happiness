@@ -1,7 +1,17 @@
 /**
  * The build's compressed files and the choice between them.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { brotliDecompressSync, constants, gunzipSync, zstdDecompressSync } from 'node:zlib';
 
@@ -10,9 +20,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { acceptsEncoding, chooseEncoding, ENCODINGS } from '../../tools/build/encodings.ts';
 import {
   compressedForms,
+  MAX_PRECOMPRESS_CONCURRENCY,
   MAX_ZSTD_WINDOW,
   missingAppChunkEncodings,
   outputSizes,
+  precompressConcurrency,
   precompressDirectory,
   ZSTD_LEVEL,
   zstdWindowSize,
@@ -77,8 +89,96 @@ describe('the compressed forms of a build', () => {
 
   it('are the same bytes when the build runs again', async () => {
     const before = written.map((file) => readFileSync(file));
-    expect(await precompressDirectory(root)).toEqual(written);
+    expect(written).toEqual([...written].sort());
+    expect(await precompressDirectory(root, 1)).toEqual(written);
     expect(written.map((file) => readFileSync(file))).toEqual(before);
+    expect(await precompressDirectory(root, 4)).toEqual(written);
+    expect(written.map((file) => readFileSync(file))).toEqual(before);
+  });
+
+  it('bounds precompress concurrency and reuses testCpus safely', () => {
+    const fallback = Math.max(1, Math.min(availableParallelism(), MAX_PRECOMPRESS_CONCURRENCY));
+    expect(MAX_PRECOMPRESS_CONCURRENCY).toBe(8);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '1' })).toBe(1);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: ' 4 ' })).toBe(4);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '8' })).toBe(8);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '32' })).toBe(MAX_PRECOMPRESS_CONCURRENCY);
+    for (const env of [
+      {},
+      { FVOCI_TEST_CPUS: '' },
+      { FVOCI_TEST_CPUS: '0' },
+      { FVOCI_TEST_CPUS: '-2' },
+      { FVOCI_TEST_CPUS: 'invalid' },
+    ]) {
+      expect(precompressConcurrency(env)).toBe(fallback);
+    }
+  });
+
+  it('clamps non-positive, non-finite, and oversized pool bounds cleanly', async () => {
+    for (const bound of [0, -3, Number.NaN, 100]) {
+      expect(await precompressDirectory(root, bound), String(bound)).toEqual(written);
+    }
+  });
+
+  it('stops queuing new files and drains all in-flight writes and workers on failure with zero lingering writes', async () => {
+    const cache = path.join(WEB_ROOT, 'node_modules/.cache');
+    mkdirSync(cache, { recursive: true });
+    const variedSheet = (rules: number): string =>
+      Array.from(
+        { length: rules },
+        (_, i) =>
+          `.r-${i}-${((i * 2654435761) >>> 0).toString(36)}{color:var(--t-${i % 97});padding:${i % 31}px ${(i * 7) % 29}px}`,
+      ).join('\n');
+    const snapshot = (dir: string): Record<string, number> =>
+      Object.fromEntries(
+        readdirSync(dir)
+          .sort()
+          .map((name) => {
+            const st = statSync(path.join(dir, name));
+            return [name, st.isDirectory() ? -1 : st.size];
+          }),
+      );
+
+    // 1. Deterministic stop-queuing check: with concurrency = 1, the larger failing file always
+    //    runs first and hits EISDIR before the smaller queued file can ever be picked up.
+    const queueRoot = mkdtempSync(path.join(cache, 'build-precompress-queue-'));
+    try {
+      writeFileSync(path.join(queueRoot, 'fail.css'), variedSheet(200));
+      writeFileSync(path.join(queueRoot, 'queued.css'), variedSheet(20));
+      // A directory at the target `.br` path triggers EISDIR on every platform (including root).
+      mkdirSync(path.join(queueRoot, 'fail.css.br'));
+
+      await expect(precompressDirectory(queueRoot, 1)).rejects.toMatchObject({ code: 'EISDIR' });
+
+      const afterQueueFail = snapshot(queueRoot);
+      expect(existsSync(path.join(queueRoot, 'queued.css.br'))).toBe(false);
+      expect(existsSync(path.join(queueRoot, 'queued.css.zst'))).toBe(false);
+      expect(existsSync(path.join(queueRoot, 'queued.css.gz'))).toBe(false);
+
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(snapshot(queueRoot)).toEqual(afterQueueFail);
+    } finally {
+      rmSync(queueRoot, { recursive: true, force: true });
+    }
+
+    // 2. Deterministic concurrent-worker drain check: with concurrency = 2 and exactly 2 files,
+    //    both start in batch 1 with no queued file to race; `fail.css` hits EISDIR while worker 1
+    //    compresses `slow.css`, and zero disk writes may land after rejection.
+    const drainRoot = mkdtempSync(path.join(cache, 'build-precompress-drain-'));
+    try {
+      writeFileSync(path.join(drainRoot, 'slow.css'), variedSheet(2000));
+      writeFileSync(path.join(drainRoot, 'fail.css'), variedSheet(60));
+      mkdirSync(path.join(drainRoot, 'fail.css.br'));
+
+      await expect(precompressDirectory(drainRoot, 2)).rejects.toMatchObject({ code: 'EISDIR' });
+
+      const immediatelyAfter = snapshot(drainRoot);
+      // Give any leaked background compression/write plenty of time to land on disk.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(snapshot(drainRoot)).toEqual(immediatelyAfter);
+    } finally {
+      rmSync(drainRoot, { recursive: true, force: true });
+    }
   });
 
   it('are listed with their sizes, each file once', async () => {
