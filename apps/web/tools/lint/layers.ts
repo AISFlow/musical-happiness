@@ -243,9 +243,10 @@ const noDeviceTime: Rule.RuleModule = {
  * and from layers of a lower level; nothing else. The name of a layer is the
  * first folder under src/lib, or the name of a file there without its extension.
  *
- * `components` sits above `state` in the stack but is kept from it all the
- * same (`NEVER`): a shared component takes values and callbacks, so that it
- * can be drawn in a story or a test without a store behind it.
+ * `components` and `state` share level 4, and `NEVER` keeps `components` from
+ * `state`, `state` from `ui`, and `api` from `components` and `ui`: a shared
+ * component takes values and callbacks, so that it can be drawn in a story or
+ * a test without a store behind it.
  */
 export const LAYERS: Readonly<Record<string, number>> = {
   logic: 0,

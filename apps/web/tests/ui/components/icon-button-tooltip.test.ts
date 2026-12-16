@@ -28,12 +28,15 @@ describe('IconButton styled bottom tooltips', () => {
     const button = screen.getByRole('button', { name: 'Undo' });
 
     expect(button).not.toHaveAttribute('title');
+    expect(button).toHaveAttribute('data-slot', 'button');
+    expect(button).toHaveAttribute('data-tooltip-trigger', '');
     await fireEvent.pointerEnter(button);
     await vi.advanceTimersByTimeAsync(200);
 
     const tip = document.querySelector('[data-slot="tooltip-content"]');
     expect(tip).not.toBeNull();
     expect(tip).toHaveAttribute('data-side', 'bottom');
+    expect(tip).toHaveClass('z-[70]');
     expect(tip).toHaveTextContent('실행 취소 (⌘Z)');
 
     await fireEvent.pointerLeave(button);
@@ -104,6 +107,60 @@ describe('IconButton styled bottom tooltips', () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
   });
+
+  it('resets pointerDown on pointercancel so subsequent keyboard focus still opens the tooltip', async () => {
+    render(IconButton, { props: { label: 'Cancelable' } });
+    const button = screen.getByRole('button', { name: 'Cancelable' });
+    vi.spyOn(button, 'matches').mockImplementation(
+      (selector: string) => selector === ':focus-visible',
+    );
+
+    await fireEvent.pointerDown(button, { pointerType: 'mouse' });
+    // While pointer is still down, focus does not pop a tooltip.
+    await fireEvent.focus(button);
+    await Promise.resolve();
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+
+    // pointercancel clears pointerDown so subsequent keyboard focus opens the tooltip.
+    await fireEvent.pointerCancel(document);
+    await fireEvent.blur(button);
+    await fireEvent.focus(button);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const tip = document.querySelector('[data-slot="tooltip-content"]');
+    expect(tip).toHaveAttribute('data-side', 'bottom');
+    expect(tip).toHaveTextContent('Cancelable');
+  });
+
+  it('suppresses touch-tap focus without poisoning later hardware-keyboard focus-visible tooltips', async () => {
+    render(IconButton, { props: { label: 'Touch then Tab' } });
+    const button = screen.getByRole('button', { name: 'Touch then Tab' });
+    vi.spyOn(button, 'matches').mockImplementation(
+      (selector: string) => selector === ':focus-visible',
+    );
+
+    const touchDown = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(touchDown, 'pointerType', { value: 'touch' });
+    const touchUp = new Event('pointerup', { bubbles: true });
+    Object.defineProperty(touchUp, 'pointerType', { value: 'touch' });
+
+    // Touch tap: pointerdown -> pointerup -> immediate tap focus does NOT pop a tooltip,
+    // even after microtasks flush (before the post-tap macrotask clears lastPointerType).
+    await fireEvent(button, touchDown);
+    await fireEvent(button, touchUp);
+    await fireEvent.focus(button);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+
+    // After the post-tap macrotask clears lastPointerType, hardware-keyboard focus opens it cleanly.
+    await vi.advanceTimersByTimeAsync(0);
+    await fireEvent.focus(button);
+    await vi.advanceTimersByTimeAsync(0);
+    const tip = document.querySelector('[data-slot="tooltip-content"]');
+    expect(tip).toHaveAttribute('data-side', 'bottom');
+    expect(tip).toHaveTextContent('Touch then Tab');
+  });
 });
 
 describe('mergeTipProps', () => {
@@ -132,5 +189,13 @@ describe('mergeTipProps', () => {
     expect(merged['aria-describedby']).toBe('tooltip-desc field-hint');
     (merged.onclick as (event: MouseEvent) => void)(new MouseEvent('click'));
     expect(order).toEqual(['tip', 'caller']);
+  });
+
+  it('preserves tooltip aria-describedby when caller supplies an empty string', () => {
+    const merged = mergeTipProps(
+      { 'aria-describedby': 'tooltip-desc' },
+      { 'aria-describedby': '' },
+    );
+    expect(merged['aria-describedby']).toBe('tooltip-desc');
   });
 });

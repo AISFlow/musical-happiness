@@ -126,7 +126,7 @@
     open: () => {
       const workspaceId = workspace.info?.id;
       if (!workspaceId || !workspace.backend.migrations || isGuest(workspace)) return;
-      settingsOpen = false;
+      closeSettings(false);
       router.go({ kind: 'migrate', workspaceId });
     },
   });
@@ -270,7 +270,7 @@
       },
     );
   }
-  const closeSettings = (open: boolean): void => {
+  function closeSettings(open: boolean): void {
     const wasOpen = settingsOpen;
     settingsOpen = open;
     if (!open) {
@@ -278,7 +278,7 @@
       emailAsked = false;
       if (wasOpen) davNoticeRefreshKey += 1;
     }
-  };
+  }
   let emailAsked = $state(false);
   let shortcutsOpen = $state(false);
   let davTokensRefreshKey = $state(0);

@@ -42,6 +42,8 @@
 	let openedViaFocus = false;
 	let pointerDown = false;
 	let lastPointerType: string | null = null;
+	let pointerDownAbort: AbortController | undefined;
+	let clearTouchTimer: ReturnType<typeof setTimeout> | undefined;
 	let ignoreFocusScroll = false;
 
 	function cancelTimer(): void {
@@ -49,6 +51,32 @@
 		if (hoverTimer !== undefined) {
 			clearTimeout(hoverTimer);
 			hoverTimer = undefined;
+		}
+	}
+
+	function clearTouchResetTimer(): void {
+		if (clearTouchTimer !== undefined) {
+			clearTimeout(clearTouchTimer);
+			clearTouchTimer = undefined;
+		}
+	}
+
+	function clearPointerDownListeners(): void {
+		pointerDownAbort?.abort();
+		pointerDownAbort = undefined;
+	}
+
+	function finishPointerDown(): void {
+		pointerDown = false;
+		clearPointerDownListeners();
+		if (lastPointerType === "touch") {
+			clearTouchResetTimer();
+			clearTouchTimer = setTimeout(() => {
+				clearTouchTimer = undefined;
+				if (!pointerDown && lastPointerType === "touch") {
+					lastPointerType = null;
+				}
+			}, 0);
 		}
 	}
 
@@ -71,6 +99,10 @@
 	}
 
 	function onpointerenter(event: PointerEvent): void {
+		if (event.pointerType !== "touch") {
+			clearTouchResetTimer();
+			lastPointerType = null;
+		}
 		if (event.pointerType === "touch" || disabled || suppressed || !text) return;
 		if (open) return;
 		cancelTimer();
@@ -92,21 +124,26 @@
 	}
 
 	function onpointerdown(event: PointerEvent): void {
+		clearTouchResetTimer();
+		clearPointerDownListeners();
 		lastPointerType = event.pointerType;
 		pointerDown = true;
 		closeSelf();
 		const doc = triggerEl?.ownerDocument ?? document;
-		doc.addEventListener(
-			"pointerup",
-			() => {
-				pointerDown = false;
-			},
-			{ once: true }
-		);
+		const win = triggerEl?.ownerDocument.defaultView ?? window;
+		const controller = new AbortController();
+		pointerDownAbort = controller;
+		doc.addEventListener("pointerup", finishPointerDown, { signal: controller.signal });
+		doc.addEventListener("pointercancel", finishPointerDown, { signal: controller.signal });
+		win.addEventListener("blur", finishPointerDown, { signal: controller.signal });
 	}
 
 	function onpointerup(): void {
-		pointerDown = false;
+		finishPointerDown();
+	}
+
+	function onpointercancel(): void {
+		finishPointerDown();
 	}
 
 	function onfocus(event: FocusEvent): void {
@@ -124,6 +161,7 @@
 			if (
 				destroyed ||
 				pointerDown ||
+				lastPointerType === "touch" ||
 				!triggerEl?.isConnected ||
 				triggerEl !== target ||
 				disabled ||
@@ -136,7 +174,8 @@
 			}
 			openedViaFocus = true;
 			ignoreFocusScroll = true;
-			requestAnimationFrame(() => {
+			const win = triggerEl.ownerDocument.defaultView ?? window;
+			win.requestAnimationFrame(() => {
 				ignoreFocusScroll = false;
 			});
 			openNow();
@@ -144,6 +183,7 @@
 	}
 
 	function onblur(): void {
+		clearTouchResetTimer();
 		lastPointerType = null;
 		closeSelf();
 	}
@@ -157,8 +197,9 @@
 	// Only listen to window scroll while this tooltip is actively open (0 idle listeners).
 	$effect(() => {
 		if (!isOpen) return;
+		const win = triggerEl?.ownerDocument.defaultView ?? window;
 		return on(
-			window,
+			win,
 			"scroll",
 			(event: Event) => {
 				if (ignoreFocusScroll || !triggerEl) return;
@@ -182,6 +223,8 @@
 	onDestroy(() => {
 		destroyed = true;
 		cancelTimer();
+		clearTouchResetTimer();
+		clearPointerDownListeners();
 		group?.onClose(closeSelf);
 	});
 
@@ -196,13 +239,13 @@
 	// caller label expressions during ancestor `{#if}` / `{#key}` teardowns.
 	const tipProps = $derived<Record<string, unknown>>({
 		"aria-describedby": isOpen ? contentId : undefined,
-		"data-slot": "tooltip-trigger",
 		"data-state": isOpen ? "open" : "closed",
 		"data-tooltip-trigger": "",
 		onpointerenter,
 		onpointerleave,
 		onpointerdown,
 		onpointerup,
+		onpointercancel,
 		onfocus,
 		onblur,
 		onclick,

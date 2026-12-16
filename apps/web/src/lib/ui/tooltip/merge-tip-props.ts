@@ -18,7 +18,7 @@ export function mergeTipProps(
 			describedBy.push(value.trim());
 		}
 	}
-	if (describedBy.length > 1) {
+	if (describedBy.length > 0) {
 		merged['aria-describedby'] = describedBy.join(' ');
 	}
 	return merged;

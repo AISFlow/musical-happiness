@@ -77,16 +77,6 @@ export function provideTooltipGroup(opts: TooltipGroupOptions): TooltipGroup {
 	return group;
 }
 
-export function markTooltipProvider(): void {
-	if (!hasContext(TOOLTIP_PROVIDER_KEY)) {
-		provideTooltipGroup({
-			delayDuration: () => 200,
-			skipDelayDuration: () => 300,
-			ignoreNonKeyboardFocus: () => true,
-		});
-	}
-}
-
 export function hasTooltipProvider(): boolean {
 	return hasContext(TOOLTIP_PROVIDER_KEY);
 }

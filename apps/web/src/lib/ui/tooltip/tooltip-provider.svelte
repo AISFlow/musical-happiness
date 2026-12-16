@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export { hasTooltipProvider, markTooltipProvider } from "./tooltip-group.js";
+	export { hasTooltipProvider } from "./tooltip-group.js";
 </script>
 
 <script lang="ts">
