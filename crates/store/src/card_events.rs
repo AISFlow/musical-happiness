@@ -25,7 +25,6 @@ use fvoci_model::{
     Block, BlockType, CardChange, CardEvent, CardEventAutomation, CardEventKind, PropertyValue,
     card_changes, new_id,
 };
-use serde_json::Value;
 
 use crate::Store;
 use crate::blocks::Paging;
@@ -366,8 +365,8 @@ fn push_line(sql: &mut Sql, block: &Block, actor: &Actor, kind: CardEventKind, a
 }
 
 /// A value of a line as it is stored: SQL `NULL` for none.
-fn json_param(value: &Value) -> Result<Param, StoreError> {
-    Param::opt_jsonb((!value.is_null()).then_some(value))
+fn json_param(value: &PropertyValue) -> Result<Param, StoreError> {
+    Param::opt_jsonb((!value.0.is_null()).then_some(value))
 }
 
 /// Takes away the lines of the card past the [`KEPT_PER_CARD`] newest.

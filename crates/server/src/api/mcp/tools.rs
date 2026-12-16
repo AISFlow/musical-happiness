@@ -10,6 +10,7 @@ mod catalog;
 use std::sync::OnceLock;
 
 use fvoci_model::{ApiTokenScope, ContainerKinds, OrgKind};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -192,6 +193,15 @@ pub(super) enum ToolError {
     Partly(Box<Partly>),
 }
 
+/// What a tool wrote before a later step refused or failed.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct WrittenItem {
+    /// Identifier of the item written.
+    pub(super) id: String,
+    /// Whether it was `"made"` or `"changed"`.
+    pub(super) was: &'static str,
+}
+
 /// A refusal, or a failure, after a tool wrote something.
 #[derive(Debug)]
 pub(super) struct Partly {
@@ -199,7 +209,7 @@ pub(super) struct Partly {
     pub(super) error: AppError,
     /// What was written: its identifier and whether it was made or changed, told of
     /// with the problem.
-    pub(super) written: Value,
+    pub(super) written: WrittenItem,
 }
 
 impl From<AppError> for ToolError {
@@ -284,7 +294,7 @@ pub(super) async fn call(
         )))),
         Err(ToolError::App(error)) => refused(error).map(McpPayload),
         Err(ToolError::Partly(partly)) => {
-            Ok(McpPayload(refused_after(&partly.error, partly.written)))
+            Ok(McpPayload(refused_after(&partly.error, &partly.written)))
         }
     }
 }
@@ -293,11 +303,14 @@ pub(super) async fn call(
 /// problem with what was written (`written`), marked `isError`, whatever the error,
 /// for the agent to change what is there rather than make it again. A failure of the
 /// server is the server's problem, its reason in its log.
-fn refused_after(error: &AppError, written: Value) -> Value {
+fn refused_after(error: &AppError, written: &WrittenItem) -> Value {
     error.log();
     let mut problem = serde_json::to_value(error.body()).expect("a problem is JSON");
     if let Value::Object(members) = &mut problem {
-        members.insert("written".to_owned(), written);
+        members.insert(
+            "written".to_owned(),
+            serde_json::to_value(written).expect("written item is JSON"),
+        );
     }
     refused_with(&problem)
 }

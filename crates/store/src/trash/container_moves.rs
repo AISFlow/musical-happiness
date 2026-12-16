@@ -115,7 +115,7 @@ pub(crate) async fn undelete_container(
     let mut trip_snapshot = decode_trip_snapshot(&row, 5)?;
     // With the turn of its workspace's synced blocks, before anything of the board is
     // written: see `taken`.
-    let kept: KeptSyncedBlocks = from_json(&row, 6, "synced_blocks")?;
+    let kept: KeptSyncedBlocks = row.opt_json_as(6, "synced_blocks")?.unwrap_or_default();
     let synced_blocks = KeptSyncedBlocks::taken(scope, kept, &container.workspace_id).await?;
 
     let now = scope.now_millis();

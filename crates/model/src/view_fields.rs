@@ -299,7 +299,7 @@ fn check_view_member(name: &str, value: &Value) -> Result<(), ViewFieldsError> {
             Some(order) if order.is_empty() || is_order(order) => Ok(()),
             _ => bad("order", "an order the server made"),
         },
-        CANVAS_POSITIONS_FIELD if is_canvas_positions(value) => Ok(()),
+        CANVAS_POSITIONS_FIELD if value.as_object().is_some_and(is_canvas_positions) => Ok(()),
         CANVAS_POSITIONS_FIELD => bad(
             CANVAS_POSITIONS_FIELD,
             "an object of at most 5000 {x, y} points by card ID, each coordinate a finite \
@@ -418,21 +418,15 @@ pub fn validate_view_filter_values(
     let Some(filter) = fields.view_filter() else {
         return Ok(());
     };
-    if filter.is_null() {
-        return Ok(());
-    }
     check_filter_values_node(filter, definitions)
 }
 
 fn check_filter_values_node(
-    node: &Value,
+    map: &JsonMap,
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), ViewFieldsError> {
-    let Some(map) = node.as_object() else {
-        return Ok(());
-    };
     if let Some(filters) = map.get("filters").and_then(Value::as_array) {
-        for child in filters {
+        for child in filters.iter().filter_map(Value::as_object) {
             check_filter_values_node(child, definitions)?;
         }
         return Ok(());

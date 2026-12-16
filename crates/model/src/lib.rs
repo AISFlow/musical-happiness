@@ -1,4 +1,5 @@
 //! Wire types of the fvoci server and web client: no I/O, times in ms, [`new_id`] the clock.
+#![forbid(unsafe_code)]
 #[macro_use]
 mod words;
 mod account_deletion;
@@ -169,7 +170,7 @@ pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
     CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, COMMENT_AUTOMATION_FIELD, CONTENT_ORDER_FIELD,
-    DEFAULT_TEMPLATE_FIELD, ParseBlockTypeError, PropertyChanges, TEMPLATE_FIELD,
+    ContentOrder, DEFAULT_TEMPLATE_FIELD, ParseBlockTypeError, PropertyChanges, TEMPLATE_FIELD,
     VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
@@ -330,7 +331,7 @@ pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
-pub use json_types::{BodyDocument, BodyDocumentMut, BodyDocumentRef, BodyNode, BodyNodeRef};
+pub use json_types::{BodyDocument, BodyNode, PropertyValue};
 pub use mail_outbox::{MailClass, MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
@@ -487,11 +488,10 @@ pub use {board_snapshot::SNAPSHOT_USERS_MAX, body::TaskCount, body_markdown::Com
 pub use {body_markdown::ComplexBlockReason, card_event::card_changes, id::is_id, id::new_id};
 pub use {client_config::ClientConfig, client_config::ClientLimits, digest::lower_hex};
 pub use {comment_version::CommentVersion, container_copy::move_copied_days, geo::is_geo_api_key};
-pub use {container_teams::ContainerTeam, container_teams::ContainerTeamRole, name::Named};
-pub use {diary::is_empty_entry, digest::sha256_hex, edu::ParseDomainError, org_kind::OrgKind};
-pub use {edu::RequestEduVerification, filename::split_extension, handle::random_handle};
-pub use {hidden::is_invisible_or_control, json_types::PropertyValue, linked::LinkedBlock};
-pub use {json_types::PropertyValueRef, linked::LinkedKind, name::required_name};
+pub use {container_teams::ContainerTeam, container_teams::ContainerTeamRole, org_kind::OrgKind};
+pub use {diary::is_empty_entry, digest::sha256_hex, edu::ParseDomainError, handle::random_handle};
+pub use {edu::RequestEduVerification, filename::split_extension, hidden::is_invisible_or_control};
+pub use {linked::LinkedBlock, linked::LinkedKind, name::Named, name::required_name};
 pub use {notification::classify_due_reminder, org_kind::UnknownOrgKind, page_tree::spread_orders};
 pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
 pub use {public_containers::PublicContainers, refusal::Refusal, refusal::RefusalReason};

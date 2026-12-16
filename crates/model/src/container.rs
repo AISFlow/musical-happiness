@@ -28,7 +28,7 @@ pub use role::{ContainerRole, MinimumRole};
 pub use search::{ContainerSearchField, ParseContainerSearchFieldError};
 
 use crate::JsonMap;
-use crate::allowlist::holds_nul;
+use crate::allowlist::map_holds_nul;
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
     CardPropertyDefinition, CardPropertyError, PersonProperties, PropertyType,
@@ -328,12 +328,7 @@ impl Container {
             ("title", self.title.contains('\0')),
             ("description", self.description.contains('\0')),
             ("icon", self.icon.contains('\0')),
-            (
-                "properties",
-                self.properties
-                    .iter()
-                    .any(|(name, value)| name.contains('\0') || holds_nul(value)),
-            ),
+            ("properties", map_holds_nul(&self.properties)),
             (
                 "cardProperties",
                 self.card_properties

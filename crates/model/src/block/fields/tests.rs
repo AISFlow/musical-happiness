@@ -83,8 +83,8 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
     assert_eq!(view.fields.view_type(), Some("gantt"));
     assert_eq!(view.fields.default_template_id(), Some("t"));
     assert_eq!(
-        view.fields.view_filter().map(|v| &v.0),
-        Some(&json!({"operation": "and", "filters": []}))
+        view.fields.view_filter(),
+        json!({"operation": "and", "filters": []}).as_object()
     );
     let odd = block(
         "v",

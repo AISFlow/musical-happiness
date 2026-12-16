@@ -159,17 +159,18 @@ pub fn handle(raw: &str) -> Result<String, AuthParamError> {
     Ok(trimmed.to_owned())
 }
 
-/// Reads the `username` member of a change of account (`patchMe`): a string that
-/// [`handle`] reads.
+/// Reads the `username` member of a change of account (`patchMe`), if present: a string
+/// that [`handle`] reads.
 ///
 /// # Errors
 ///
 /// Returns an [`AuthParamError`] for `username`: [`RefusalReason::Invalid`] for what is no
 /// string, and what [`handle`] returns for a string it refuses.
-pub fn handle_member(value: &impl crate::PropertyValueRef) -> Result<String, AuthParamError> {
-    match &value.as_property_value().0 {
-        serde_json::Value::String(raw) => handle(raw),
-        _ => Err(AuthParamError::new(
+pub fn handle_member(members: &crate::JsonMap) -> Result<Option<String>, AuthParamError> {
+    match members.get("username") {
+        None => Ok(None),
+        Some(serde_json::Value::String(raw)) => handle(raw).map(Some),
+        Some(_) => Err(AuthParamError::new(
             "username",
             RefusalReason::Invalid,
             "username must be a string",
@@ -260,9 +261,15 @@ mod tests {
 
     #[test]
     fn a_handle_member_is_a_string() {
+        let with_username = |value: serde_json::Value| {
+            let mut members = crate::JsonMap::new();
+            members.insert("username".to_owned(), value);
+            members
+        };
+        assert_eq!(handle_member(&crate::JsonMap::new()), Ok(None));
         assert_eq!(
-            handle_member(&serde_json::json!(" ada ")),
-            Ok("ada".to_owned())
+            handle_member(&with_username(serde_json::json!(" ada "))),
+            Ok(Some("ada".to_owned()))
         );
         for other in [
             serde_json::json!(null),
@@ -270,7 +277,7 @@ mod tests {
             serde_json::json!([]),
         ] {
             assert_eq!(
-                handle_member(&other).map_err(|error| error.reason()),
+                handle_member(&with_username(other.clone())).map_err(|error| error.reason()),
                 Err(RefusalReason::Invalid),
                 "{other}"
             );

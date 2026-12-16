@@ -102,16 +102,16 @@ pub(super) struct ListedComment {
     markdown: String,
 }
 
+type McpResult = Result<McpPayload, ToolError>;
+
 /// `value` as JSON.
 ///
 /// # Errors
 ///
 /// Returns a failure of the server if it cannot be written as JSON.
-type McpResult = Result<McpPayload, ToolError>;
-
-pub(super) fn to_json<R: From<McpPayload>>(value: &impl Serialize) -> Result<R, AppError> {
+pub(super) fn to_json(value: &impl Serialize) -> Result<McpPayload, AppError> {
     serde_json::to_value(value)
-        .map(|value| R::from(McpPayload(value)))
+        .map(McpPayload)
         .map_err(|error| AppError::internal(format_args!("an answer as JSON: {error}")))
 }
 
@@ -222,33 +222,33 @@ fn in_markdown(mut item: Value, written: BodyInMarkdown) -> Result<McpPayload, A
         );
         members.insert(
             "complexBlocks".to_owned(),
-            to_json::<Value>(&written.complex_blocks)?,
+            to_json(&written.complex_blocks)?.0,
         );
     }
     Ok(McpPayload(item))
 }
 
 /// `item` of the container `container_id` as JSON, with `body` in Markdown.
-async fn written<R: From<McpPayload>>(
+async fn written(
     ws: &InWorkspace,
     container_id: &str,
     item: &impl Serialize,
     body: Option<&Body>,
-) -> Result<R, AppError> {
+) -> Result<McpPayload, AppError> {
     let markdown = ws
         .app
         .body_in_markdown(ws.markdown_reader(), container_id, body)
         .await?;
-    in_markdown(to_json::<Value>(item)?, markdown).map(R::from)
+    in_markdown(to_json(item)?.0, markdown)
 }
 
 /// A card as JSON, its body in Markdown (`getCard` with `format=markdown`).
-fn card_json<R: From<McpPayload>>(card: &Card) -> Result<R, AppError> {
-    let mut item = to_json::<Value>(card)?;
+fn card_json(card: &Card) -> Result<McpPayload, AppError> {
+    let mut item = to_json(card)?.0;
     if let Value::Object(members) = &mut item {
         members.remove("body");
     }
-    Ok(R::from(McpPayload(item)))
+    Ok(McpPayload(item))
 }
 
 /// The card `card_id` as `getCard` with `format=markdown` answers with it, without the
@@ -257,11 +257,11 @@ fn card_json<R: From<McpPayload>>(card: &Card) -> Result<R, AppError> {
 /// # Errors
 ///
 /// As `getCard` answers.
-pub(super) async fn card_in_markdown<R: From<McpPayload>>(
+pub(super) async fn card_in_markdown(
     ws: &InWorkspace,
-    id: &str,
-) -> Result<R, AppError> {
-    card_json(&card_read(ws, id, BodyFormatValue::Markdown).await?)
+    card_id: &str,
+) -> Result<McpPayload, AppError> {
+    card_json(&card_read(ws, card_id, BodyFormatValue::Markdown).await?)
 }
 
 /// The page `page_id` of the wiki `wiki_id`, as `getPage` reads it, without its body,
@@ -289,13 +289,13 @@ async fn page_read(
 /// # Errors
 ///
 /// As `getPage` answers.
-pub(super) async fn page_in_markdown<R: From<McpPayload>>(
+pub(super) async fn page_in_markdown(
     ws: &InWorkspace,
-    wiki: &str,
-    id: &str,
-) -> Result<R, AppError> {
-    let (page, body) = page_read(ws, wiki, id).await?;
-    written(ws, wiki, &page, body.as_ref()).await
+    wiki_id: &str,
+    page_id: &str,
+) -> Result<McpPayload, AppError> {
+    let (page, body) = page_read(ws, wiki_id, page_id).await?;
+    written(ws, wiki_id, &page, body.as_ref()).await
 }
 
 /// The unit `unit_id` of the course `course_id`, as `getUnit` reads it, without its
@@ -323,13 +323,13 @@ async fn unit_read(
 /// # Errors
 ///
 /// As `getUnit` answers.
-pub(super) async fn unit_in_markdown<R: From<McpPayload>>(
+pub(super) async fn unit_in_markdown(
     ws: &InWorkspace,
-    cid: &str,
-    id: &str,
-) -> Result<R, AppError> {
-    let (unit, body) = unit_read(ws, cid, id).await?;
-    written(ws, cid, &unit, body.as_ref()).await
+    course_id: &str,
+    unit_id: &str,
+) -> Result<McpPayload, AppError> {
+    let (unit, body) = unit_read(ws, course_id, unit_id).await?;
+    written(ws, course_id, &unit, body.as_ref()).await
 }
 
 /// The files of the container `container_id` that `body` names, oldest first.
@@ -389,7 +389,7 @@ pub(super) async fn get_item(
                 .collect();
             Ok(McpPayload(json!({
                 "kind": "page",
-                "item": written::<Value>(&ws, wiki_id, &page, body.as_ref()).await?,
+                "item": written(&ws, wiki_id, &page, body.as_ref()).await?.0,
                 "children": children,
                 "files": files,
             })))
@@ -409,7 +409,7 @@ pub(super) async fn get_item(
             };
             Ok(McpPayload(json!({
                 "kind": "unit",
-                "item": written::<Value>(&ws, course_id, &unit, body.as_ref()).await?,
+                "item": written(&ws, course_id, &unit, body.as_ref()).await?.0,
                 "children": children,
                 "files": files,
             })))
@@ -459,7 +459,7 @@ async fn card_item(ws: &InWorkspace, arguments: &GetItemArguments) -> McpResult 
     let files = files_of_card(ws, &card.board_id, &card.id).await?;
     Ok(McpPayload(json!({
         "kind": "card",
-        "item": card_json::<Value>(&card)?,
+        "item": card_json(&card)?.0,
         "children": children,
         "hasMoreChildren": has_more,
         "files": files,
@@ -537,6 +537,11 @@ pub(super) async fn list_comments(
     Ok(McpPayload(json!({ "comments": listed })))
 }
 
+#[derive(Serialize)]
+struct ActivityAnswer<'a> {
+    lines: &'a [fvoci_model::CardEvent],
+}
+
 pub(super) async fn list_activity(
     app: &App,
     caller: &Caller,
@@ -555,8 +560,7 @@ pub(super) async fn list_activity(
         per_page: text(arguments.per_page),
     };
     let lines = card_activity_of(&ws, &arguments.card_id, query).await?;
-    let lines = to_json::<Value>(&lines)?;
-    Ok(McpPayload(json!({ "lines": lines })))
+    Ok(to_json(&ActivityAnswer { lines: &lines })?)
 }
 
 /// `comment`, of the container `container_id`, as `list_comments` lists it.

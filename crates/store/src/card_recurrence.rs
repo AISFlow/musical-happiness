@@ -196,7 +196,7 @@ pub(crate) async fn settle_change(
     };
     block
         .fields
-        .insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
+        .insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value().0);
     if block.is_template() || !repeats_on(&board) {
         return Ok(None);
     }
@@ -237,6 +237,10 @@ pub(crate) async fn moves_off_chain(
     Ok(!stays_on_chain(scope, had.as_ref(), block, due_prop, user_id).await?)
 }
 
+fn due_of(values: &JsonMap, prop: Option<&str>) -> Option<PropertyValue> {
+    values.get(prop?).cloned().map(PropertyValue)
+}
+
 /// Whether `block`, whose due date (`due_prop`) a write changed, is now due on a date of
 /// the chain it had (`had`): its first date or a step of it, in the days of `user_id`'s
 /// time zone for a due time.
@@ -250,10 +254,9 @@ async fn stays_on_chain(
     let Some(had) = had.filter(|had| had.from.is_some()) else {
         return Ok(false);
     };
-    let values = values_of(block);
-    let due = due_prop.and_then(|due| values.get(due)).map(Into::into);
+    let due = due_of(&values_of(block), due_prop);
     let time_zone = time_zone_of(scope, user_id).await?;
-    Ok(had.is_on_chain(due, &time_zone))
+    Ok(had.is_on_chain(due.as_ref(), &time_zone))
 }
 
 /// Applies completion to a repeating card: stops the series if `until` (or year 9999) is
@@ -270,26 +273,24 @@ async fn complete_repeating_card(
     let time_zone = time_zone_of(scope, user_id).await?;
     let mut values = values_of(block);
     let due_prop = board.effective_due_date_property_id();
-    let current_due = due_prop.and_then(|due| values.get(due)).map(Into::into);
-    let Some(next_due) = recurrence.next_due(current_due, scope.now_millis(), &time_zone) else {
+    let current_due = due_of(&values, due_prop);
+    let Some(next_due) = recurrence.next_due(current_due.as_ref(), scope.now_millis(), &time_zone)
+    else {
         // Past `until` or calendar limit: finish the series cleanly without spawning.
         block.fields.remove(RECURRENCE_FIELD);
         return Ok(None);
     };
-    let handed = recurrence.handed_on(current_due, &time_zone);
+    let handed = recurrence.handed_on(current_due.as_ref(), &time_zone);
     match recurrence.mode {
         RecurrenceMode::AdvanceDue => {
             reset_done_property(&board, &mut values, None);
             if let Some(due) = due_prop {
                 values.insert(due.to_owned(), next_due.0);
             }
-            block
-                .fields
-                .insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+            let fields = &mut block.fields;
+            fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+            fields.insert(RECURRENCE_FIELD.to_owned(), handed.to_value().0);
             block.body = block.body.as_ref().map(with_tasks_unchecked);
-            block
-                .fields
-                .insert(RECURRENCE_FIELD.to_owned(), handed.to_value());
             forget_next(block);
             Ok(None)
         }
@@ -300,11 +301,10 @@ async fn complete_repeating_card(
                 .and_then(|rule| values_of(existing).remove(&rule.property_id))
                 .map(PropertyValue);
             let id = new_id();
-            block.fields.remove(RECURRENCE_FIELD);
-            block.fields.remove(RECURRED_TO_NUMBER_FIELD);
-            block
-                .fields
-                .insert(RECURRED_TO_FIELD.to_owned(), Value::from(id.as_str()));
+            let fields = &mut block.fields;
+            fields.remove(RECURRENCE_FIELD);
+            fields.remove(RECURRED_TO_NUMBER_FIELD);
+            fields.insert(RECURRED_TO_FIELD.to_owned(), Value::from(id.as_str()));
             Ok(Some(NextCard {
                 id,
                 handed,
@@ -324,8 +324,8 @@ fn reset_done_property(board: &Container, values: &mut JsonMap, before: Option<&
             .iter()
             .find(|definition| definition.id == rule.property_id)
     {
-        let current = values.get(&rule.property_id).map(Into::into);
-        match not_done_value(definition, rule, current, before) {
+        let current = values.get(&rule.property_id).cloned().map(PropertyValue);
+        match not_done_value(definition, rule, current.as_ref(), before) {
             Some(value) => values.insert(rule.property_id.clone(), value.0),
             None => values.remove(&rule.property_id),
         };
@@ -389,7 +389,7 @@ pub(crate) async fn make_next(
         fields.insert(CARD_ICON_FIELD.to_owned(), icon.clone());
     }
     fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
-    fields.insert(RECURRENCE_FIELD.to_owned(), handed.to_value());
+    fields.insert(RECURRENCE_FIELD.to_owned(), handed.to_value().0);
     let mut cards = [Block {
         id,
         container_id: completed.container_id.clone(),

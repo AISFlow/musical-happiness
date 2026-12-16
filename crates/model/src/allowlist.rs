@@ -14,9 +14,9 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
-use self::rules::{Attribute, Rule, check_attributes, optional, required};
-pub(crate) use self::rules::{holds_nul, utf16_len};
+use self::rules::{Attribute, Rule, check_attributes, check_member_attrs, optional, required};
 pub use self::rules::{is_allowed_href, is_bookmark_url, is_file_id};
+pub(crate) use self::rules::{map_holds_nul, property_holds_nul, utf16_len};
 pub use self::suggestion::{is_suggested_insertion, is_suggestion_meta};
 pub(crate) use self::text::plain_text;
 use crate::action_button::{ACTION_BUTTON_ICONS, ACTION_BUTTON_LABEL_MAX};
@@ -25,7 +25,7 @@ use crate::body::{
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BodyError,
 };
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
-use crate::{BodyDocumentRef, BodyNode, BodyNodeRef};
+use crate::{BodyDocument, BodyNode, JsonMap};
 
 /// The members a node may have. Any other, and any member that is `null`, is refused.
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
@@ -288,17 +288,17 @@ fn mark_spec(name: &str) -> Option<&'static [Attribute]> {
 ///
 /// Returns [`BodyError::NotADocument`] if the value is not a node of type `doc` with
 /// content, and otherwise the first thing that is wrong.
-pub(crate) fn check(document: &impl BodyDocumentRef) -> Result<(), BodyError> {
-    let document = document.as_body_document();
+pub(crate) fn check(document: &BodyDocument) -> Result<(), BodyError> {
     let has_content = document
+        .0
         .get("content")
         .and_then(Value::as_array)
         .is_some_and(|c| !c.is_empty());
-    if document.get("type").and_then(Value::as_str) != Some("doc") || !has_content {
+    if document.0.get("type").and_then(Value::as_str) != Some("doc") || !has_content {
         return Err(BodyError::NotADocument);
     }
     let mut walk = Walk::default();
-    walk.node(document, 1, &["doc"])?;
+    walk.node(&document.0, 1, &["doc"])?;
     // Counted over the whole document, after all else: a document refused for its nodes,
     // its depth or a node is refused for that first, as the rooms of the server count.
     if walk.board_views > BODY_MAX_BOARD_VIEWS {
@@ -410,9 +410,9 @@ fn check_alone<'v>(
         if member.is_null() {
             return Err("node has a member that is null");
         }
-        if name != "content" && holds_nul(member) {
-            return Err("node holds the character U+0000");
-        }
+    }
+    if rules::node_members_hold_nul(members) {
+        return Err("node holds the character U+0000");
     }
     let name = members.get("type").and_then(Value::as_str).unwrap_or("");
     let Some(spec) = node_spec(name) else {
@@ -421,7 +421,7 @@ fn check_alone<'v>(
     if !allowed.contains(&name) {
         return Err("node may not stand here");
     }
-    check_attributes(members.get("attrs").map(Into::into), spec.attrs)?;
+    check_member_attrs(members, spec.attrs)?;
     if name == "text" {
         check_text(members)?;
     } else if members.contains_key("text") || members.contains_key("marks") {
@@ -495,11 +495,11 @@ pub fn node_rule(name: &str) -> Option<NodeRule> {
 ///
 /// Returns what is wrong, as a refused document says it
 /// ([`BodyError::InvalidNode`]'s problem).
-pub fn check_node_attributes(name: &str, attrs: Option<&BodyNode>) -> Result<(), &'static str> {
+pub fn check_node_attributes(name: &str, attrs: Option<&JsonMap>) -> Result<(), &'static str> {
     let Some(spec) = node_spec(name) else {
         return Err("node type is not on the allowlist");
     };
-    if attrs.is_some_and(|attrs| holds_nul(&attrs.0)) {
+    if attrs.is_some_and(map_holds_nul) {
         return Err("node holds the character U+0000");
     }
     check_attributes(attrs, spec.attrs)
@@ -512,8 +512,8 @@ pub fn check_node_attributes(name: &str, attrs: Option<&BodyNode>) -> Result<(),
 ///
 /// Returns what is wrong, as a refused document says it
 /// ([`BodyError::InvalidNode`]'s problem).
-pub fn check_text_node(node: &impl BodyNodeRef) -> Result<(), &'static str> {
-    let (name, spec, children) = check_alone(node.as_body_node(), &["text"])?;
+pub fn check_text_node(node: &BodyNode) -> Result<(), &'static str> {
+    let (name, spec, children) = check_alone(&node.0, &["text"])?;
     check_children(name, spec, children)
 }
 
@@ -552,7 +552,7 @@ fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
         let Some(specs) = mark_spec(name) else {
             return Err("mark type is not on the allowlist");
         };
-        check_attributes(mark.get("attrs").map(Into::into), specs)?;
+        check_member_attrs(mark, specs)?;
         if seen.contains(&name) {
             return Err("mark is given twice");
         }

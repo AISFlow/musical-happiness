@@ -141,9 +141,9 @@ pub fn cited_keys(body: &Body) -> Vec<Citekey> {
 /// reference or a line break comes. The tree is walked with a stack of its own, so a
 /// document of any depth costs no recursion.
 #[must_use]
-pub fn text_segments(document: &impl crate::BodyDocumentRef) -> Vec<String> {
+pub fn text_segments(document: &Value) -> Vec<String> {
     let mut segments = Vec::new();
-    let mut stack: Vec<&Value> = vec![&document.as_body_document().0];
+    let mut stack: Vec<&Value> = vec![document];
     while let Some(node) = stack.pop() {
         let Some(children) = node.get("content").and_then(Value::as_array) else {
             continue;
@@ -176,11 +176,8 @@ fn push_inline_segments(children: &[Value], segments: &mut Vec<String>) {
 /// whose text runs over several text nodes (a mark in the middle of it) is written in
 /// the first of them and taken out of the others. Code and formulas are left as they
 /// are, as [`text_segments`] leaves them. Used to export a body, never to store one.
-pub fn rewrite_citations(
-    document: &mut impl crate::BodyDocumentMut,
-    with: &mut impl FnMut(&CitationGroup) -> String,
-) {
-    let mut stack: Vec<&mut Value> = vec![&mut document.as_body_document_mut().0];
+pub fn rewrite_citations(document: &mut Value, with: &mut impl FnMut(&CitationGroup) -> String) {
+    let mut stack: Vec<&mut Value> = vec![document];
     while let Some(node) = stack.pop() {
         let kind = node
             .get("type")
@@ -261,7 +258,7 @@ fn rewrite_run(run: &mut [Value], with: &mut impl FnMut(&CitationGroup) -> Strin
 
 /// The text of an inline node a citation may be written in: a text node without the
 /// code mark.
-fn readable_text(node: &Value) -> Option<&str> {
+pub(crate) fn readable_text(node: &Value) -> Option<&str> {
     if node.get("type").and_then(Value::as_str) != Some("text") {
         return None;
     }

@@ -161,10 +161,10 @@ pub fn collect_block_references<S: BuildHasher>(
         insert(id);
     }
     if let Some(content_order) = block.fields.content_order() {
-        let Some(items) = content_order.as_array() else {
+        let crate::ContentOrder::Ids(ids) = content_order else {
             return;
         };
-        for id in order_ids(items) {
+        for id in ids {
             insert(id);
         }
     }
@@ -290,12 +290,12 @@ fn referenced_ids<'b>(blocks: &'b [Block], relations: &RelationProperties) -> Ha
         }
         referenced.extend(placed_ids(block));
         if let Some(content_order) = block.fields.content_order() {
-            let Some(items) = content_order.as_array() else {
+            let crate::ContentOrder::Ids(ids) = content_order else {
                 // Non-array `contentOrder` stops scanning the rest of this block, including
                 // `defaultTemplateId`.
                 continue;
             };
-            referenced.extend(order_ids(items));
+            referenced.extend(ids);
         }
         if let Some(template_id) = block.fields.default_template_id() {
             referenced.insert(template_id);
@@ -395,15 +395,4 @@ fn rename_relations(
         });
         items.truncate(keep_at_most);
     }
-}
-
-/// Yields the identifiers in an order list, which holds strings and lists of strings.
-fn order_ids(items: &[Value]) -> impl Iterator<Item = &str> {
-    items.iter().flat_map(|item| -> Vec<&str> {
-        match item {
-            Value::String(id) => vec![id.as_str()],
-            Value::Array(column) => column.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        }
-    })
 }

@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
-use crate::Block;
 use crate::body::Body;
 use crate::refusal::{RefusalReason, Refusals};
+use crate::{Block, JsonMap};
 
 /// Field holding the entry's recorded timestamp (ms since Unix epoch).
 pub const JOURNAL_RECORDED_AT_FIELD: &str = "recordedAt";
@@ -145,17 +145,22 @@ fn check_tags(refused: &mut Refusals, raw: &[String]) -> Vec<String> {
     normalized
 }
 
-/// Whether `value` is a valid `recordedAt` timestamp in `Block::fields`.
-pub(crate) fn is_recorded_at_value(value: &impl crate::PropertyValueRef) -> bool {
-    value
-        .as_property_value()
-        .as_i64()
+/// Whether `field` in `fields` is a valid `recordedAt` timestamp in `Block::fields`.
+pub(crate) fn is_recorded_at_field(fields: &JsonMap, field: &str) -> bool {
+    fields
+        .get(field)
+        .and_then(Value::as_i64)
         .is_some_and(is_valid_recorded_at)
 }
 
+/// Whether `field` in `fields` is a valid normalized `tags` array in `Block::fields`.
+pub(crate) fn is_tags_field(fields: &JsonMap, field: &str) -> bool {
+    fields.get(field).is_some_and(is_tags_value)
+}
+
 /// Whether `value` is a valid normalized `tags` array in `Block::fields`.
-pub(crate) fn is_tags_value(value: &impl crate::PropertyValueRef) -> bool {
-    let Some(items) = value.as_property_value().as_array() else {
+fn is_tags_value(value: &Value) -> bool {
+    let Some(items) = value.as_array() else {
         return false;
     };
     if items.len() > JOURNAL_ENTRY_MAX_TAGS {

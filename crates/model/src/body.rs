@@ -11,8 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::BlockError;
-use crate::allowlist;
+use crate::{BlockError, BodyDocument, allowlist};
 
 mod change;
 mod links;
@@ -135,12 +134,13 @@ impl Body {
         if value.is_null() {
             return Ok(None);
         }
-        allowlist::check(&value)?;
-        if is_empty_document(&value) {
+        let document = BodyDocument(value);
+        allowlist::check(&document)?;
+        if is_empty_document(&document.0) {
             return Ok(None);
         }
-        check_size(&value)?;
-        Ok(Some(Self { document: value }))
+        check_size(&document.0)?;
+        Ok(Some(Self::from_stored(document.0)))
     }
 
     /// A body as it was stored, which was checked when it was.
@@ -159,7 +159,7 @@ impl Body {
     /// heading, code block and formula block. A mention and a reference give nothing.
     #[must_use]
     pub fn text(&self) -> String {
-        allowlist::plain_text(&self.document)
+        allowlist::plain_text(self)
     }
 
     /// What a list says about the body.

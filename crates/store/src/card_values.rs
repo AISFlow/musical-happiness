@@ -12,12 +12,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::BlockFields;
 use fvoci_model::{
-    Block, BlockError, BlockType, CardPropertyDefinition, JsonMap, RelationError, RelationProblem,
-    check_relation_value, closes_relation_cycle, gantt_dependency_property_ids, relation_link_card,
-    relation_links_to_value, relation_property_ids, tidy_copied_relations,
-    validate_card_property_kinds, validate_view_filter_values,
+    Block, BlockError, BlockFields, BlockType, CardPropertyDefinition, JsonMap, PropertyValue,
+    RelationError, RelationProblem, check_relation_value, closes_relation_cycle,
+    gantt_dependency_property_ids, relation_link_card, relation_links_to_value,
+    relation_property_ids, tidy_copied_relations, validate_card_property_kinds,
+    validate_view_filter_values,
 };
 use serde_json::Value;
 
@@ -151,8 +151,8 @@ async fn check_written_view(
     existing: Option<&Block>,
 ) -> Result<(), StoreError> {
     let filter = block.fields.view_filter();
-    let filter_changed = filter.is_some_and(|v| !v.is_null())
-        && existing.and_then(|e| e.fields.view_filter()) != filter;
+    let filter_changed =
+        filter.is_some() && existing.and_then(|e| e.fields.view_filter()) != filter;
     let gantt_dep = gantt_dep_of(&block.fields);
     let prev_gantt_dep = existing.and_then(|e| gantt_dep_of(&e.fields));
     let dep_changed = gantt_dep.is_some() && gantt_dep != prev_gantt_dep;
@@ -219,8 +219,9 @@ fn collect_written_relations(
             .and_then(|before| before.get(property))
             .and_then(Value::as_array)
             .map_or_default(|items| items.iter().filter_map(relation_link_card).collect());
-        let Some(links) = check_relation_value(&block.id, property, value, &had)
-            .map_err(|error| invalid(&block.id, error.into()))?
+        let Some(links) =
+            check_relation_value(&block.id, property, &PropertyValue(value.clone()), &had)
+                .map_err(|error| invalid(&block.id, error.into()))?
         else {
             continue;
         };
@@ -242,13 +243,9 @@ fn collect_written_relations(
     }
     if !normalized.is_empty() {
         if let Some(values) = block.card_values_mut() {
-            for (property, value) in normalized {
-                values.insert(property, value.0);
-            }
+            values.extend(normalized.into_iter().map(|(k, v)| (k, v.0)));
         }
-        block
-            .validate()
-            .map_err(|source| invalid(&block.id, source))?;
+        block.validate().map_err(|s| invalid(&block.id, s))?;
     }
     Ok(named)
 }

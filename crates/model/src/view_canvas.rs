@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::PropertyValueRef;
+use crate::JsonMap;
 use crate::id::is_id;
 
 /// The member of a canvas view that holds the positions of its cards, by card.
@@ -52,19 +52,14 @@ fn is_point(value: &Value) -> bool {
     })
 }
 
-/// Whether `value` is what `canvasPositions` holds: an object of at most
+/// Whether `positions` is what `canvasPositions` holds: an object of at most
 /// [`CANVAS_POSITIONS_MAX`] members, each named by the identifier of a card, whose
 /// values are [`CanvasPoint`]s.
-pub(crate) fn is_canvas_positions(value: &impl PropertyValueRef) -> bool {
-    value
-        .as_property_value()
-        .as_object()
-        .is_some_and(|positions| {
-            positions.len() <= CANVAS_POSITIONS_MAX
-                && positions
-                    .iter()
-                    .all(|(card, point)| is_id(card) && is_point(point))
-        })
+pub(crate) fn is_canvas_positions(positions: &JsonMap) -> bool {
+    positions.len() <= CANVAS_POSITIONS_MAX
+        && positions
+            .iter()
+            .all(|(card, point)| is_id(card) && is_point(point))
 }
 
 #[cfg(test)]
@@ -78,12 +73,10 @@ mod tests {
     #[test]
     fn positions_name_cards_by_identifier_and_hold_points() {
         let card = new_id();
-        assert!(is_canvas_positions(&json!({})));
-        assert!(is_canvas_positions(
-            &json!({ card.clone(): { "x": -40.5, "y": 1_000_000 } })
-        ));
+        assert!(is_canvas_positions(&JsonMap::new()));
+        let valid = json!({ card.clone(): { "x": -40.5, "y": 1_000_000 } });
+        assert!(is_canvas_positions(valid.as_object().expect("object")));
         for refused in [
-            json!([]),
             json!({ "not an id": { "x": 0, "y": 0 } }),
             json!({ card.clone(): { "x": 0 } }),
             json!({ card.clone(): { "x": 0, "y": 0, "z": 0 } }),
@@ -92,7 +85,10 @@ mod tests {
             json!({ card.clone(): { "x": 0, "y": -1e300 } }),
             json!({ card: [0, 0] }),
         ] {
-            assert!(!is_canvas_positions(&refused), "{refused}");
+            assert!(
+                !is_canvas_positions(refused.as_object().expect("object")),
+                "{refused}"
+            );
         }
     }
 
@@ -102,11 +98,9 @@ mod tests {
         let mut positions: Map<String, serde_json::Value> = (0..CANVAS_POSITIONS_MAX)
             .map(|_| (new_id(), point.clone()))
             .collect();
-        assert!(is_canvas_positions(&serde_json::Value::Object(
-            positions.clone()
-        )));
+        assert!(is_canvas_positions(&positions));
         positions.insert(new_id(), point);
-        assert!(!is_canvas_positions(&serde_json::Value::Object(positions)));
+        assert!(!is_canvas_positions(&positions));
     }
 
     /// Where a reader looks at a canvas from is their device's, no member of the view: a

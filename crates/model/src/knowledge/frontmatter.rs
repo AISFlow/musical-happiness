@@ -12,12 +12,11 @@ mod check;
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
 use serde_json::Value;
 
 use super::NoteRefusal;
 use crate::refusal::RefusalReason::{Duplicate, TooLong};
-use crate::{JsonMap, PropertyValue, PropertyValueRef};
+use crate::{JsonMap, PropertyValue};
 
 pub use check::{check_alias, check_property, check_tag, is_address};
 
@@ -364,8 +363,8 @@ pub fn frontmatter_of(fields: &JsonMap) -> PageFrontmatter {
 /// Whether `value` is front matter as a page keeps it: of the form, held to the limits,
 /// and not empty (a page without any has no such field).
 #[must_use]
-pub fn is_frontmatter_value(value: &impl PropertyValueRef) -> bool {
-    PageFrontmatter::deserialize(&value.as_property_value().0)
+pub fn is_frontmatter_value(value: &Value) -> bool {
+    PageFrontmatter::deserialize(value)
         .is_ok_and(|frontmatter| !frontmatter.is_empty() && frontmatter.check().is_ok())
 }
 

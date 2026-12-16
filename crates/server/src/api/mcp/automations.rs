@@ -2,9 +2,8 @@
 //! what the routes under `/w/{workspaceId}/boards/{boardId}/automations` do, for the
 //! board's admins, through the same functions.
 
-use fvoci_model::{ApiTokenScope, AutomationPatch, ContainerKinds};
-use serde::Deserialize;
-use serde_json::json;
+use fvoci_model::{ApiTokenScope, Automation, AutomationPatch, ContainerKinds};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::reads::to_json;
@@ -37,6 +36,16 @@ pub(super) struct SetAutomationEnabledArguments {
     pub(super) enabled: bool,
 }
 
+#[derive(Serialize)]
+struct AutomationsAnswer<'a> {
+    automations: &'a [Automation],
+}
+
+#[derive(Serialize)]
+struct AutomationAnswer<'a> {
+    automation: &'a Automation,
+}
+
 pub(super) async fn list_automations(
     app: &App,
     caller: &Caller,
@@ -52,9 +61,9 @@ pub(super) async fn list_automations(
     .await?;
     admin_of(&ws, &arguments.board_id).await?;
     let rules = ws.app.board_automations(&arguments.board_id).await?;
-    Ok(McpPayload(
-        json!({ "automations": to_json::<McpPayload>(&rules)? }),
-    ))
+    Ok(to_json(&AutomationsAnswer {
+        automations: &rules,
+    })?)
 }
 
 pub(super) async fn set_automation_enabled(
@@ -84,7 +93,5 @@ pub(super) async fn set_automation_enabled(
             &ws.caller.user_id,
         )
         .await?;
-    Ok(McpPayload(
-        json!({ "automation": to_json::<McpPayload>(&rule)? }),
-    ))
+    Ok(to_json(&AutomationAnswer { automation: &rule })?)
 }

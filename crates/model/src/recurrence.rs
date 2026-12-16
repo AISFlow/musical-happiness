@@ -351,7 +351,7 @@ impl Recurrence {
 
     /// The recurrence as a card's fields hold it.
     #[must_use]
-    pub fn to_value<T: From<PropertyValue>>(&self) -> T {
+    pub fn to_value(&self) -> PropertyValue {
         let mut value = json!({
             "every": self.every,
             "unit": self.unit,
@@ -374,7 +374,7 @@ impl Recurrence {
         if !self.mode.is_default() {
             value["mode"] = Value::from(self.mode.as_str());
         }
-        T::from(PropertyValue(value))
+        PropertyValue(value)
     }
 
     /// Whether `other` repeats with the exact same rule, wherever its chain is counted from.
@@ -760,7 +760,7 @@ impl Recurrence {
             }?;
             self.within_until(candidate)
         };
-        let due = due.and_then(|v| v.as_object());
+        let due = due.and_then(|v| v.0.as_object());
         let from = due.and_then(|value| value.get("from"));
         if let Some(day) = from.and_then(Value::as_str) {
             let old: Date = day.parse().ok()?;
@@ -825,7 +825,7 @@ fn zone_of(time_zone: &TimeZone) -> jiff::tz::TimeZone {
 
 /// The day a due value begins on in `zone`: its first date, or the day of its time.
 fn day_of(due: Option<&PropertyValue>, zone: &jiff::tz::TimeZone) -> Option<Date> {
-    let from = due.and_then(|v| v.as_object())?.get("from")?;
+    let from = due.and_then(|v| v.0.as_object())?.get("from")?;
     if let Some(day) = from.as_str() {
         return day.parse().ok();
     }
@@ -847,22 +847,21 @@ fn time_value(millis: i64) -> Option<i64> {
     (0..=LAST_MILLISECOND).contains(&millis).then_some(millis)
 }
 
-/// Whether `value` is how a card repeats, as a card's fields hold it.
-pub(crate) fn is_recurrence_value(value: &PropertyValue) -> bool {
-    Recurrence::deserialize(&value.0).is_ok()
+/// Whether `field` in `fields` is how a card repeats, as a card's fields hold it.
+pub(crate) fn is_recurrence_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(v) if Recurrence::deserialize(v).is_ok())
 }
 
-/// Whether `value` may name the card made after a completed one.
-pub(crate) fn is_recurred_to_value(value: &PropertyValue) -> bool {
-    value.as_str().is_some_and(crate::id::is_id)
+/// Whether `field` in `fields` may name the card made after a completed one.
+pub(crate) fn is_recurred_to_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if crate::id::is_id(s))
 }
 
-/// Whether `value` may be the number of the card made after a completed one: a card
-/// number, from 1.
-pub(crate) fn is_recurred_to_number_value(value: &PropertyValue) -> bool {
-    value
-        .as_u64()
-        .is_some_and(|number| number >= 1 && u32::try_from(number).is_ok())
+/// Whether `field` in `fields` may be the number of the card made after a completed one:
+/// a card number, from 1.
+pub(crate) fn is_recurred_to_number_field(fields: &JsonMap, field: &str) -> bool {
+    let number = fields.get(field).and_then(Value::as_u64);
+    number.is_some_and(|n| n >= 1 && u32::try_from(n).is_ok())
 }
 
 /// The value of the property of the rule of done (`definition`) that the next card
@@ -882,7 +881,7 @@ pub fn not_done_value(
     let open = |id: &str| !is_done(id) && definition.options.iter().any(|option| option.id == id);
     match definition.property_type {
         PropertyType::Select => before
-            .and_then(|v| v.as_str())
+            .and_then(|v| v.0.as_str())
             .filter(|id| open(id))
             .or_else(|| {
                 definition
@@ -894,7 +893,7 @@ pub fn not_done_value(
             .map(|id| PropertyValue(Value::from(id))),
         PropertyType::MultiSelect => {
             let kept: Vec<Value> = current
-                .and_then(|v| v.as_array())
+                .and_then(|v| v.0.as_array())
                 .into_iter()
                 .flatten()
                 .filter(|item| item.as_str().is_some_and(|id| !is_done(id)))

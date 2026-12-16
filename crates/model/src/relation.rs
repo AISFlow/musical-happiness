@@ -20,7 +20,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::card_property::{CardPropertyDefinition, PropertyType};
-use crate::{JsonMap, PropertyValue, PropertyValueRef};
+use crate::{JsonMap, PropertyValue};
 
 /// The most cards one relation value names.
 pub const RELATION_LIMIT: usize = 50;
@@ -154,10 +154,8 @@ pub enum RelationLinkError {
 /// # Errors
 ///
 /// Returns the [`RelationLinkError`] describing the first violation.
-pub fn parse_relation_link(
-    value: &impl PropertyValueRef,
-) -> Result<RelationLink, RelationLinkError> {
-    let Some(map) = value.as_property_value().as_object() else {
+pub fn parse_relation_link(value: &Value) -> Result<RelationLink, RelationLinkError> {
+    let Some(map) = value.as_object() else {
         return Err(RelationLinkError::NotAnObject);
     };
     for key in map.keys() {
@@ -200,8 +198,8 @@ pub fn parse_relation_link(
 
 /// Extracts the `card` identifier string from a stored relation link JSON object, if present.
 #[must_use]
-pub fn relation_link_card(item: &impl PropertyValueRef) -> Option<&str> {
-    item.as_property_value().as_object()?.get("card")?.as_str()
+pub fn relation_link_card(item: &Value) -> Option<&str> {
+    item.as_object()?.get("card")?.as_str()
 }
 
 /// Converts a slice of [`RelationLink`] values into a normalized JSON array.
@@ -301,11 +299,11 @@ pub fn relation_property_ids(definitions: &[CardPropertyDefinition]) -> HashSet<
 pub fn check_relation_value<S: BuildHasher>(
     card_id: &str,
     property: &str,
-    value: &impl PropertyValueRef,
+    value: &PropertyValue,
     had: &HashSet<&str, S>,
 ) -> Result<Option<Vec<RelationLink>>, RelationError> {
     let refuse = |problem| Err(RelationError::new(property, problem));
-    let items = match &value.as_property_value().0 {
+    let items = match &value.0 {
         Value::Null => return Ok(None),
         Value::Array(items) => items,
         Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
@@ -451,10 +449,17 @@ mod tests {
         }
     }
 
+    fn check_rel(
+        value: Value,
+        had: &HashSet<&str>,
+    ) -> Result<Option<Vec<RelationLink>>, RelationError> {
+        check_relation_value("me", "rel", &PropertyValue(value), had)
+    }
+
     fn problem_of(value: &Value) -> Option<RelationProblem> {
-        check_relation_value("me", "rel", value, &HashSet::new())
+        check_rel(value.clone(), &HashSet::new())
             .err()
-            .map(|error| error.problem)
+            .map(|e| e.problem)
     }
 
     fn link_json(card: &str) -> Value {
@@ -554,16 +559,12 @@ mod tests {
 
     #[test]
     fn a_value_is_null_or_a_list_of_other_cards_each_once() {
+        let none = HashSet::new();
+        assert_eq!(check_rel(json!(null), &none), Ok(None));
         assert_eq!(
-            check_relation_value("me", "rel", &json!(null), &HashSet::new()),
-            Ok(None)
-        );
-        assert_eq!(
-            check_relation_value(
-                "me",
-                "rel",
-                &json!([{"card": "a"}, {"card": "b", "kind": "ss", "lagDays": -2}]),
-                &HashSet::new(),
+            check_rel(
+                json!([{"card": "a"}, {"card": "b", "kind": "ss", "lagDays": -2}]),
+                &none
             ),
             Ok(Some(vec![
                 RelationLink::new("a"),
@@ -605,36 +606,28 @@ mod tests {
 
     #[test]
     fn a_value_names_at_most_the_limit() {
-        let links = |count: usize| -> Value {
-            Value::Array(
-                (0..count)
-                    .map(|index| link_json(&format!("c{index}")))
-                    .collect(),
-            )
-        };
-        assert!(check_relation_value("me", "rel", &links(RELATION_LIMIT), &HashSet::new()).is_ok());
+        let links = |n: usize| Value::Array((0..n).map(|i| link_json(&format!("c{i}"))).collect());
+        assert!(check_rel(links(RELATION_LIMIT), &HashSet::new()).is_ok());
         assert_eq!(
             problem_of(&links(RELATION_LIMIT + 1)),
             Some(RelationProblem::TooMany)
         );
-        let stored: Vec<String> = (0..RELATION_LIMIT + 2)
-            .map(|index| format!("c{index}"))
-            .collect();
+        let stored: Vec<String> = (0..RELATION_LIMIT + 2).map(|i| format!("c{i}")).collect();
         let had: HashSet<&str> = stored.iter().map(String::as_str).collect();
         let fewer = Value::Array(stored[1..].iter().map(|id| link_json(id)).collect());
         assert!(
-            check_relation_value("me", "rel", &fewer, &had).is_ok(),
+            check_rel(fewer, &had).is_ok(),
             "a value over the limit from before the rules may lose cards"
         );
         let other = Value::Array(
             stored[2..]
                 .iter()
                 .map(|id| link_json(id))
-                .chain(std::iter::once(link_json("new")))
+                .chain([link_json("new")])
                 .collect(),
         );
         assert_eq!(
-            check_relation_value("me", "rel", &other, &had).map_err(|error| error.problem),
+            check_rel(other, &had).map_err(|error| error.problem),
             Err(RelationProblem::TooMany),
             "and may not take in another"
         );
@@ -642,7 +635,7 @@ mod tests {
 
     #[test]
     fn the_refusal_names_the_property_and_not_the_cards() {
-        let error = check_relation_value("me", "rel", &json!([{"card": "me"}]), &HashSet::new())
+        let error = check_rel(json!([{"card": "me"}]), &HashSet::new())
             .expect_err("the card itself is refused");
         assert_eq!(error.property, "rel");
         assert!(error.to_string().contains("\"rel\""), "{error}");

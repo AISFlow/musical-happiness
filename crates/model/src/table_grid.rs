@@ -8,8 +8,6 @@
 //! [`TableGrid`] says: the spans that fit, and how many cells each row lacks.
 
 use serde_json::Value;
-
-use crate::BodyNodeRef;
 use thiserror::Error;
 
 /// The most rows a table of a body has.
@@ -74,8 +72,8 @@ impl TableGrid {
     ///
     /// Returns [`TableTooLarge`] for a table of more than [`TABLE_MAX_ROWS`] rows, or one
     /// a row of which reaches past [`TABLE_MAX_COLUMNS`] columns.
-    pub fn of(table: &impl BodyNodeRef) -> Result<Self, TableTooLarge> {
-        let rows = content_of(table.as_body_node());
+    pub fn of(table: &Value) -> Result<Self, TableTooLarge> {
+        let rows = content_of(table);
         if rows.len() > usize::from(TABLE_MAX_ROWS) {
             return Err(TableTooLarge);
         }

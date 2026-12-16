@@ -120,13 +120,17 @@ fn a_node_alone_passes_as_it_passes_in_a_document() {
     for node in nodes {
         let name = node["type"].as_str().expect("a type");
         let alone = if name == "text" {
-            check_text_node(&node).is_ok()
+            check_text_node(&BodyNode(node.clone())).is_ok()
         } else {
-            check_node_attributes(name, node.get("attrs").map(Into::into)).is_ok()
+            match node.get("attrs") {
+                None => check_node_attributes(name, None).is_ok(),
+                Some(Value::Object(attrs)) => check_node_attributes(name, Some(attrs)).is_ok(),
+                Some(_) => false,
+            }
         };
         assert_eq!(alone, parses(&node), "{node}");
     }
-    assert!(check_text_node(&serde_json::json!({"type": "hardBreak"})).is_err());
+    assert!(check_text_node(&BodyNode(serde_json::json!({"type": "hardBreak"}))).is_err());
     assert!(check_node_attributes("sparkle", None).is_err());
 }
 

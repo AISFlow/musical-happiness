@@ -149,7 +149,7 @@ pub(super) fn sanitize_view_people(
     if person_ids.is_empty() {
         return;
     }
-    if let Some(Value::Object(filter)) = fields.view_filter_mut().map(|value| &mut value.0) {
+    if let Some(filter) = fields.view_filter_mut() {
         retain_present_people(filter, &person_ids, present_users);
     }
     let grouped_by_person = fields
