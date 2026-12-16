@@ -17,17 +17,19 @@ use crate::error::AppError;
 pub(super) const GUIDE_SHEET: &str = "00_안내";
 
 /// What the sheet of help says, a row a line.
-const GUIDE_LINES: [&str; 12] = [
-    "fvoci 여행 양식 · fvoci trip workbook",
+const GUIDE_LINES: [&str; 14] = [
+    "FVOCI 여행 양식 · FVOCI trip workbook",
     "",
     "1_일정_노트: 첫 칸(구분/날짜)에 개요, 날짜(2026-07-10), Day, 후보를 쓴 줄이 노트를 시작합니다. 그 줄의 '장소 또는 내용'이 노트 제목입니다.",
     "  그 아래 첫 칸이 빈 줄 하나가 노트의 한 줄입니다: 시각(09:00), 장소 또는 내용, 지도 링크나 좌표(35.6586, 139.7454), 체크(Y/N이면 체크리스트), 메모.",
     "2_경비_정산: 위의 설정(여행 이름, 시작일, 종료일, 기준 통화, 여행 통화, 환율 JPY=9.1, 예산), '동행자' 아래 동행자, '날짜 | 내역 | …' 아래 경비.",
     "  금액은 그 통화의 단위로(1234.50), 결제자와 분담 상세는 동행자 이름으로 씁니다: 균등은 'A; B', 금액 지정은 'A=10.00; B=5.00'.",
+    "  빈칸 규칙: 빈 줄과 구조화 칸(날짜·통화·분류·결제자·분담·지도·체크)의 '-'는 비워 둔 것으로 처리합니다. 새 여행은 빈 시작일·종료일을 일정 날짜에서 추론하고, 기존 여행 덮어쓰기에서 빈칸/'-'는 해당 설정을 비우며 행을 빼면 기존 값을 유지합니다. 경비의 날짜·통화·분류·분담은 비워 둘 수 있고, 내역을 비우면 분류·메모로 채워 안내합니다.",
     "",
     "1_일정_노트: a row whose first cell is 개요/overview, a date, Day or 후보/Plan B starts a note; its third cell is the note's title.",
     "  Each row below it with an empty first cell is a line of the note: time, place or text, map link or coordinates, check (Y/N makes a checklist), memo.",
     "2_경비_정산: the settings first, travelers under '동행자', expenses under the '날짜 | 내역 | …' header; amounts in the currency's units.",
+    "  Blank cells: empty rows and '-' in structured cells (date, currency, category, payer, split, map, check) act as blank. New trips infer blank dates from dated notes; on replace, blank/'-' clears that setting row while omitting the row keeps it. Expense date/currency/category/split have defaults, and a blank title uses category or memo with a notice.",
     "",
     "가져오기는 이 안내 시트를 읽지 않습니다 · Importing never reads this sheet.",
 ];

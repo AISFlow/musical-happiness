@@ -82,6 +82,20 @@ pub(super) fn matches_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| haystack.contains(n))
 }
 
+/// Whether `raw` is empty or a human placeholder (`-`, `—`, `–`, `N/A`, `해당없음`)
+/// meaning "left blank" in a structured cell.
+pub(super) fn is_blank_placeholder(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    matches!(trimmed, "" | "-" | "—" | "–" | "해당없음" | "해당 없음")
+        || trimmed.eq_ignore_ascii_case("n/a")
+}
+
+/// Whether every cell in `row` is empty or a blank placeholder.
+pub(super) fn is_blank_row(row: &[XlsxCell]) -> bool {
+    row.iter()
+        .all(|cell| is_blank_placeholder(writer::unescape_formula(&cell.text)))
+}
+
 pub(super) fn header_map(row: &[XlsxCell]) -> HashMap<String, usize> {
     row.iter()
         .enumerate()

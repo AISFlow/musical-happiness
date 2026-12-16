@@ -5,11 +5,11 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
-    TRIP_MAX_CURRENCY_CHARS, TripExpenseCategory, TripExpenseSplitInput, TripExpenseSplitMode,
-    TripTraveler, currency_minor_exponent,
+    TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_TITLE_CHARS, TripExpenseCategory, TripExpenseSplitInput,
+    TripExpenseSplitMode, TripTraveler, currency_minor_exponent,
 };
 
-use super::{Warnings, matches_any};
+use super::{Warnings, is_blank_placeholder, matches_any};
 
 /// An ASCII currency code (`2..=TRIP_MAX_CURRENCY_CHARS` letters), upper-cased, if `text` is one.
 pub(super) fn currency_code(text: &str) -> Option<String> {
@@ -30,7 +30,7 @@ pub(super) fn expense_currency(
     if let Some(code) = currency_code(raw) {
         return code;
     }
-    if !raw.trim().is_empty() {
+    if !is_blank_placeholder(raw) {
         w.push(format!(
             "{sheet} row {row_number}: unrecognized currency {:?}, using {fallback}",
             raw.trim()
@@ -168,7 +168,10 @@ pub(super) fn splits_of(
     currency: &str,
     travelers: &[TripTraveler],
 ) -> Result<Vec<TripExpenseSplitInput>, String> {
-    if mode == TripExpenseSplitMode::AllActiveOnDate || raw.trim().is_empty() {
+    if mode == TripExpenseSplitMode::AllActiveOnDate
+        || raw.trim().is_empty()
+        || (is_blank_placeholder(raw) && traveler_named(travelers, raw).is_none())
+    {
         return Ok(Vec::new());
     }
     let parts = if mode == TripExpenseSplitMode::ExactAmounts {
@@ -248,6 +251,9 @@ pub(super) fn parse_minor(raw: &str, currency: &str) -> Option<i64> {
 
 /// The category a cell names, in either language.
 pub(super) fn category_of(raw: &str) -> TripExpenseCategory {
+    if is_blank_placeholder(raw) {
+        return TripExpenseCategory::Other;
+    }
     let s = raw.trim().to_lowercase();
     if matches_any(&s, &["숙", "호텔", "lodging", "hotel"]) {
         TripExpenseCategory::Lodging
@@ -291,6 +297,9 @@ pub(super) fn category_label(category: TripExpenseCategory) -> &'static str {
 }
 
 pub(super) fn split_mode_of(raw: &str) -> TripExpenseSplitMode {
+    if is_blank_placeholder(raw) {
+        return TripExpenseSplitMode::AllActiveOnDate;
+    }
     let s = raw.trim().to_lowercase();
     if matches_any(&s, &["금액", "exact"]) {
         TripExpenseSplitMode::ExactAmounts
@@ -307,4 +316,53 @@ pub(super) fn split_mode_label(mode: TripExpenseSplitMode) -> &'static str {
         TripExpenseSplitMode::EqualSelected => "균등",
         TripExpenseSplitMode::ExactAmounts => "금액 지정",
     }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    text.chars()
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Synthesizes a non-empty expense title when `내역` was left blank on a priced row:
+/// raw category if given, else first non-empty memo line, else the default `기타` label.
+pub(super) fn synthesize_expense_title(raw_category: &str, raw_notes: &str) -> String {
+    if !is_blank_placeholder(raw_category) {
+        let cat = truncate_chars(raw_category.trim(), TRIP_MAX_TITLE_CHARS);
+        if !cat.is_empty() {
+            return cat;
+        }
+    }
+    if let Some(line) = raw_notes
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    {
+        let note = truncate_chars(line, TRIP_MAX_TITLE_CHARS);
+        if !note.is_empty() {
+            return note;
+        }
+    }
+    category_label(TripExpenseCategory::Other).to_owned()
+}
+
+/// Resolves an expense's split mode and participant list, falling back `균등` with a blank
+/// or placeholder detail cell to `전원` (`AllActiveOnDate`).
+pub(super) fn resolve_expense_splits(
+    raw_mode: &str,
+    detail: &str,
+    currency: &str,
+    travelers: &[TripTraveler],
+) -> Result<(TripExpenseSplitMode, Vec<TripExpenseSplitInput>), String> {
+    let split_mode = split_mode_of(raw_mode);
+    if split_mode == TripExpenseSplitMode::EqualSelected
+        && traveler_named(travelers, detail).is_none()
+        && is_blank_placeholder(detail)
+    {
+        return Ok((TripExpenseSplitMode::AllActiveOnDate, Vec::new()));
+    }
+    let splits = splits_of(detail, split_mode, currency, travelers)?;
+    Ok((split_mode, splits))
 }

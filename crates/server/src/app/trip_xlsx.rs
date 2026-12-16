@@ -12,6 +12,8 @@
 //! the warnings are bounded.
 
 #[cfg(test)]
+mod blank_cells;
+#[cfg(test)]
 mod link_tests;
 mod money_rows;
 mod money_settings;
@@ -28,15 +30,15 @@ mod writer;
 use std::sync::Arc;
 
 use fvoci_model::{
-    Block, Container, ContainerKind, TripImportResult, TripSeedLanguage, TripSettings,
-    seed_trip_notes,
+    Block, Container, ContainerKind, TripImportResult, TripSectionKind, TripSeedLanguage,
+    TripSettings, seed_trip_notes,
 };
 use fvoci_store::{Standing, StoreError, TripImportBundle};
 
 use self::ooxml::{Workbook, read_workbook_sheets};
 use self::rows::{
     InferBounds, Warnings, cell_at, find_col, header_map, infer_dates, infer_update_dates,
-    matches_any, shown_sheet, text_at,
+    is_blank_placeholder, is_blank_row, matches_any, shown_sheet, text_at,
 };
 pub use self::writer::trip_template_xlsx;
 use self::writer::workbook_of;
@@ -399,8 +401,14 @@ fn parse_workbook(
         // Over a trip, a note without its body would empty the note it is written over.
         return Err(AppError::unprocessable_entity(why));
     }
+    let first_note_day = read_notes
+        .notes
+        .iter()
+        .filter(|note| note.section_kind == TripSectionKind::Day)
+        .filter_map(|note| note.day_date.as_deref())
+        .min();
     let money = match money_sheet {
-        Some(sheet) => money_rows::import_money(sheet, defaults, &mut w),
+        Some(sheet) => money_rows::import_money(sheet, defaults, reading, first_note_day, &mut w),
         None => money_rows::SheetMoney::of_settings(defaults),
     };
     warn_skipped(&book, &mut w);
@@ -426,11 +434,7 @@ fn parse_workbook(
         .unwrap_or_else(|| fallback_title.trim().to_owned());
     Ok(ParsedWorkbook {
         bundle: TripImportBundle {
-            title: if title.is_empty() {
-                "Imported Trip".to_owned()
-            } else {
-                title
-            },
+            title,
             settings,
             settings_update,
             travelers: money.travelers,

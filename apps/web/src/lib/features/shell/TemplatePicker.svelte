@@ -10,6 +10,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import DownloadIcon from '@lucide/svelte/icons/download';
+  import UploadIcon from '@lucide/svelte/icons/upload';
   import XIcon from '@lucide/svelte/icons/x';
 
   import { CONTAINERS } from '$lib/api/contract-bounds.ts';
@@ -100,6 +102,23 @@
   let kindsArea = $state<HTMLElement>();
   /** Picks a workbook to read a trip from. */
   let xlsxInput = $state<HTMLInputElement>();
+  let downloadingTemplate = $state(false);
+
+  async function downloadTripTemplate(): Promise<void> {
+    const shown = workspace.info;
+    const trips = workspace.backend.trips;
+    if (!shown || !trips || downloadingTemplate) return;
+    downloadingTemplate = true;
+    try {
+      const [{ saveBlob }, api] = await Promise.all([import('$lib/save.ts'), trips()]);
+      const file = await api.templateXlsx(shown.id);
+      saveBlob(file.bytes, file.name);
+    } catch (error) {
+      workspace.report('load', error);
+    } finally {
+      downloadingTemplate = false;
+    }
+  }
 
   /**
    * Enter in the title is done with it: on to the cards of the kinds, one of which makes the
@@ -240,14 +259,28 @@
               onCreate('trip', asked);
             }}
           />
-          <button
-            type="button"
-            data-testid="new-trip-xlsx"
-            class="flex min-h-touch flex-col items-start gap-1 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-            onclick={() => xlsxInput?.click()}
-          >
-            <span class="text-xs text-muted-foreground">{m.new_kind_trip_xlsx()}</span>
-          </button>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              data-testid="new-trip-template-xlsx"
+              aria-disabled={downloadingTemplate}
+              aria-busy={downloadingTemplate}
+              class="flex min-h-touch min-w-0 items-center gap-2 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none aria-disabled:opacity-50"
+              onclick={downloadTripTemplate}
+            >
+              <DownloadIcon class="size-4 shrink-0 text-muted-foreground" />
+              <span class="min-w-0 text-xs text-muted-foreground">{m.trip_template_xlsx()}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="new-trip-xlsx"
+              class="flex min-h-touch min-w-0 items-center gap-2 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+              onclick={() => xlsxInput?.click()}
+            >
+              <UploadIcon class="size-4 shrink-0 text-muted-foreground" />
+              <span class="min-w-0 text-xs text-muted-foreground">{m.new_kind_trip_xlsx()}</span>
+            </button>
+          </div>
         {/if}
       </div>
       {#if !hasInitialMembers}

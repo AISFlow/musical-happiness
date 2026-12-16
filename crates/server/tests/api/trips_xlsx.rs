@@ -635,3 +635,46 @@ async fn an_import_refused_for_one_running_is_answered_before_its_workbook_is_re
     .check_status(StatusCode::CREATED);
     ts.teardown().await;
 }
+
+/// Uploading the blank template under its default download filename (`trip-template.xlsx`
+/// or `trip-template (1).xlsx`) with an empty title creates an untitled trip (`""`), while
+/// a renamed file keeps its filename stem.
+#[tokio::test]
+async fn uploading_unrenamed_template_creates_untitled_trip() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let template = ts
+        .client
+        .get(&format!("{ROOT_WS}/trips/template.xlsx"))
+        .await;
+    template.check_ok();
+    let import = format!("{ROOT_WS}/trips/import-xlsx");
+    for (filename, expected_title) in [
+        ("trip-template.xlsx", ""),
+        ("trip-template (1).xlsx", ""),
+        ("jeju-family.xlsx", "jeju-family"),
+    ] {
+        let form = Form::new()
+            .part(
+                "file",
+                Part::bytes(template.body.clone()).file_name(filename),
+            )
+            .text("title", "");
+        let imported: TripImportResult = Client::send(
+            ts.client
+                .request(reqwest::Method::POST, &import)
+                .multipart(form),
+        )
+        .await
+        .created_json();
+        assert_eq!(
+            imported.container.title, expected_title,
+            "filename {filename:?}"
+        );
+        assert!(
+            imported.warnings.is_empty(),
+            "filename {filename:?}: {:?}",
+            imported.warnings
+        );
+    }
+    ts.teardown().await;
+}
