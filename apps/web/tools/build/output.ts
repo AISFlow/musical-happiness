@@ -16,6 +16,8 @@ import { brotliCompress, constants, gzip, zstdCompress } from 'node:zlib';
 
 import type { Plugin } from 'vite';
 
+import { testCpus } from '../test-cpus.ts';
+
 import { ENCODINGS, type Encoding } from './encodings.ts';
 
 const brotli = promisify(brotliCompress);
@@ -182,24 +184,32 @@ export async function compressedForms(
   return { '.br': br, '.zst': zst, '.gz': gz };
 }
 
-const MAX_PRECOMPRESS_CONCURRENCY = 8;
+export const MAX_PRECOMPRESS_CONCURRENCY = 8;
 
 /**
  * Bounded file concurrency for `precompressDirectory`: respects `FVOCI_TEST_CPUS`
- * when given a valid positive integer, otherwise caps `os.availableParallelism()`
- * at 8 so large builds saturate compression workers without unbounded memory growth.
+ * via `testCpus()` when valid (falling back to `os.availableParallelism()` on
+ * unset or invalid values so a bad test variable never stops a build), capped at
+ * `MAX_PRECOMPRESS_CONCURRENCY` so large builds saturate compression workers
+ * without unbounded memory growth.
  */
 export function precompressConcurrency(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.FVOCI_TEST_CPUS?.trim();
-  const cpus = raw && /^\d+$/.test(raw) && Number(raw) >= 1 ? Number(raw) : availableParallelism();
-  return Math.max(1, Math.min(cpus, MAX_PRECOMPRESS_CONCURRENCY));
+  let cpus: number | undefined;
+  try {
+    cpus = testCpus(env);
+  } catch {
+    cpus = undefined;
+  }
+  return Math.max(1, Math.min(cpus ?? availableParallelism(), MAX_PRECOMPRESS_CONCURRENCY));
 }
 
 /**
  * Writes `<file>.br`, `<file>.zst` and `<file>.gz` next to every compressible
  * file under a directory, each unless the compressed form is not smaller.
  * Compresses largest files first across a bounded worker pool and returns the
- * written paths in deterministic sorted order.
+ * written paths in deterministic sorted order. On any read/compression/write
+ * error, stops queuing new files and drains all already-started writes and
+ * active workers before rethrowing the first error.
  */
 export async function precompressDirectory(
   directory: string,
@@ -210,43 +220,61 @@ export async function precompressDirectory(
 
   // Longest-processing-time-first ordering starts large WASM/JS assets immediately
   // so they compress in parallel with smaller chunks instead of creating a long tail.
-  const sized = await Promise.all(
+  const statResults = await Promise.allSettled(
     candidates.map(async (file) => ({ file, size: (await stat(file)).size })),
   );
+  const sized: { file: string; size: number }[] = [];
+  for (const result of statResults) {
+    if (result.status === 'rejected') {
+      throw result.reason instanceof Error ? result.reason : new Error(String(result.reason));
+    }
+    sized.push(result.value);
+  }
   sized.sort((a, b) => b.size - a.size || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 
   const written: string[] = [];
   let next = 0;
-  let failed = false;
-  const limit = Math.max(1, Math.floor(concurrency));
+  let firstError: Error | undefined;
+  const hasFailed = (): boolean => firstError !== undefined;
+  const recordError = (error: unknown): void => {
+    firstError ??= error instanceof Error ? error : new Error(String(error));
+  };
+  const limit = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1;
 
   const worker = async (): Promise<void> => {
-    while (!failed && next < sized.length) {
+    while (!hasFailed() && next < sized.length) {
       const entry = sized[next];
       next += 1;
       if (!entry) break;
       try {
         const source = await readFile(entry.file);
+        if (hasFailed()) break;
         const forms = await compressedForms(source);
+        if (hasFailed()) break;
         const writes: Promise<void>[] = [];
         for (const { extension } of ENCODINGS) {
           if (forms[extension].length >= source.length) continue;
           const target = entry.file + extension;
           writes.push(
-            writeFile(target, forms[extension]).then(() => {
-              written.push(target);
-            }),
+            writeFile(target, forms[extension]).then(
+              () => {
+                written.push(target);
+              },
+              (error: unknown) => {
+                recordError(error);
+              },
+            ),
           );
         }
-        await Promise.all(writes);
+        await Promise.allSettled(writes);
       } catch (error) {
-        failed = true;
-        throw error;
+        recordError(error);
       }
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(limit, sized.length) }, () => worker()));
+  await Promise.allSettled(Array.from({ length: Math.min(limit, sized.length) }, () => worker()));
+  if (firstError !== undefined) throw firstError;
   return written.sort();
 }
 

@@ -60,6 +60,43 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     }
   });
 
+  it('keeps tailwindcss and every production build plugin under command=build even when VITEST is set', () => {
+    expect(process.env.VITEST).toBeTruthy();
+    const flattenNames = (plugins: unknown): string[] => {
+      if (Array.isArray(plugins)) return plugins.flatMap(flattenNames);
+      if (
+        plugins &&
+        typeof plugins === 'object' &&
+        'name' in plugins &&
+        typeof plugins.name === 'string'
+      ) {
+        return [plugins.name];
+      }
+      return [];
+    };
+    const resolve = (command: 'build' | 'serve', mode: string) =>
+      typeof configFactory === 'function' ? configFactory({ command, mode }) : configFactory;
+
+    const prodPlugins = flattenNames(resolve('build', 'production').plugins);
+    expect(prodPlugins.some((name) => name.startsWith('@tailwindcss/vite:'))).toBe(true);
+    for (const required of [
+      'fvoci:third-party-notices',
+      'fvoci:build-version',
+      'fvoci:check-chunk-isolation',
+      'fvoci:check-hashed-names',
+      'fvoci:precompress',
+      'fvoci:csp-hashes',
+    ]) {
+      expect(prodPlugins, required).toContain(required);
+    }
+    expect(prodPlugins).not.toContain('fvoci:vitest-paraglide-messages');
+
+    const vitestPlugins = flattenNames(resolve('serve', 'test').plugins);
+    expect(vitestPlugins).toContain('fvoci:vitest-paraglide-messages');
+    expect(vitestPlugins.some((name) => name.startsWith('@tailwindcss/vite:'))).toBe(false);
+    expect(vitestPlugins).not.toContain('fvoci:precompress');
+  });
+
   it('keeps heavy shell, header, search, notification, and org subtrees behind LazyChunk or dynamic import()', () => {
     const checkLazy = (relFile: string, forbiddenStatic: readonly string[]): void => {
       const source = readFileSync(path.join(WEB_ROOT, relFile), 'utf8');

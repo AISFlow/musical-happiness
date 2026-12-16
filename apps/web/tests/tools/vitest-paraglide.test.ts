@@ -1,18 +1,29 @@
 /**
  * Vitest-only Paraglide barrel bundler (`tools/build/vitest-paraglide.ts`):
  * collapses `messages/_index.js` into one module with full export parity,
- * preserves literal text, falls back on non-standard files, and invalidates
- * Vitest's persistent `fsModuleCache` when source translations change.
+ * preserves literal text and ESM star-export ambiguity semantics on colliding
+ * leaves, registers watch dependencies, and invalidates both `fsModuleCache`
+ * and the in-memory cache when generated leaf files change.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   bundleParaglideIndex,
-  paraglideSourceDigest,
+  paraglideMessagesDigest,
   vitestParaglideMessages,
 } from '../../tools/build/vitest-paraglide.ts';
 import { m } from '../../src/lib/i18n/paraglide/messages.js';
@@ -70,16 +81,25 @@ describe('vitestParaglideMessages', () => {
     expect(m['BoardComponent.add-a-group']()).toBe('+ 그룹 추가');
   });
 
-  it('preserves comment-like text inside string literals and falls back on non-standard files', () => {
+  it('preserves comment-like text inside string literals and keeps colliding or non-standard leaves as export *', () => {
     const dir = tempDir('vitest-paraglide-');
     writeFileSync(
       path.join(dir, '_index.js'),
       [
         '/* eslint-disable */',
+        "export * from './simple.js'",
         "export * from './plain.js'",
         "export * from './comment_text.js'",
         "export * from './other_import.js'",
         "export * from './dup_decl.js'",
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(dir, 'simple.js'),
+      [
+        '/* eslint-disable */',
+        "import { getLocale } from '../runtime.js';",
+        'export const simple = () => getLocale();',
       ].join('\n'),
     );
     writeFileSync(
@@ -119,58 +139,166 @@ describe('vitestParaglideMessages', () => {
     );
 
     const bundled = bundleParaglideIndex(dir);
+    expect(bundled).toContain('export const simple = () => getLocale();');
     expect(bundled).toContain('"use /* block */ and /** @type {LocalizedString} */ here"');
     expect(bundled).toContain('export { comment_text as "Comment.text" }');
-    expect(bundled).toContain("export * from './other_import.js'");
-    expect(bundled).toContain("export * from './dup_decl.js'");
-    expect(bundled).not.toContain("export * from './plain.js'");
+    expect(bundled).not.toContain("export * from './simple.js'");
     expect(bundled).not.toContain("export * from './comment_text.js'");
+    expect(bundled).toContain("export * from './other_import.js'");
+    // Both colliding leaves must stay `export * from` so ESM ambiguity resolution is unchanged.
+    expect(bundled).toContain("export * from './plain.js'");
+    expect(bundled).toContain("export * from './dup_decl.js'");
   });
 
-  it('hashes source message JSONs and invalidates when translations change', () => {
+  it('preserves exact ESM namespace resolution when leaves export colliding identifiers or aliases', () => {
+    const root = tempDir('vitest-paraglide-esm-');
+    const messagesDir = path.join(root, 'messages');
+    mkdirSync(messagesDir, { recursive: true });
+
+    writeFileSync(path.join(root, 'package.json'), '{"type":"module"}\n');
+    writeFileSync(path.join(root, 'runtime.js'), "export const getLocale = () => 'en';\n");
+    writeFileSync(
+      path.join(messagesDir, 'helper.js'),
+      "export const helper = () => 'from-helper';\n",
+    );
+    writeFileSync(
+      path.join(messagesDir, '_index.js'),
+      [
+        "export * from './unique.js'",
+        "export * from './clash_a.js'",
+        "export * from './clash_b.js'",
+        "export * from './alias_a.js'",
+        "export * from './alias_b.js'",
+        "export * from './fallback_clash_a.js'",
+        "export * from './fallback_clash_b.js'",
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(messagesDir, 'unique.js'),
+      "import { getLocale } from '../runtime.js';\nexport const unique = () => `u:${getLocale()}`;\n",
+    );
+    writeFileSync(
+      path.join(messagesDir, 'clash_a.js'),
+      [
+        "import { getLocale } from '../runtime.js';",
+        'export const shared = () => `a:${getLocale()}`;',
+        "export const onlyA = () => 'from-a';",
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(messagesDir, 'clash_b.js'),
+      [
+        "import { getLocale } from '../runtime.js';",
+        'export const shared = () => `b:${getLocale()}`;',
+        "export const onlyB = () => 'from-b';",
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(messagesDir, 'alias_a.js'),
+      [
+        "import { getLocale } from '../runtime.js';",
+        'const alias_a = () => `aa:${getLocale()}`;',
+        'export { alias_a as "Clash.key" };',
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(messagesDir, 'alias_b.js'),
+      [
+        "import { getLocale } from '../runtime.js';",
+        'const alias_b = () => `bb:${getLocale()}`;',
+        'export { alias_b as "Clash.key" };',
+      ].join('\n'),
+    );
+    writeFileSync(
+      path.join(messagesDir, 'fallback_clash_a.js'),
+      "import { getLocale } from '../runtime.js';\nexport const fallbackClash = () => getLocale();\n",
+    );
+    writeFileSync(
+      path.join(messagesDir, 'fallback_clash_b.js'),
+      [
+        "import { helper } from './helper.js';",
+        'export const fallbackClash = () => helper();',
+        'export const onlyFallback = () => helper();',
+      ].join('\n'),
+    );
+
+    const bundledPath = path.join(messagesDir, '_bundled.js');
+    writeFileSync(bundledPath, bundleParaglideIndex(messagesDir));
+
+    // Evaluate under Node's real ESM loader (Vitest's SSR runner rewrites `export *`).
+    const probe = [
+      'const [origUrl, bundledUrl] = process.argv.slice(1);',
+      'const inspect = async (url) => {',
+      '  const ns = await import(url);',
+      '  const keys = Object.keys(ns).sort();',
+      '  return { keys, values: Object.fromEntries(keys.map((k) => [k, ns[k]()])) };',
+      '};',
+      'const [original, bundled] = await Promise.all([inspect(origUrl), inspect(bundledUrl)]);',
+      'console.log(JSON.stringify({ original, bundled }));',
+    ].join('\n');
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        probe,
+        pathToFileURL(path.join(messagesDir, '_index.js')).href,
+        pathToFileURL(bundledPath).href,
+      ],
+      { encoding: 'utf8', timeout: 15_000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const parsed = JSON.parse(result.stdout) as {
+      original: { keys: string[]; values: Record<string, string> };
+      bundled: { keys: string[]; values: Record<string, string> };
+    };
+
+    const expectedKeys = ['onlyA', 'onlyB', 'onlyFallback', 'unique'];
+    expect(parsed.original.keys).toEqual(expectedKeys);
+    expect(parsed.bundled.keys).toEqual(expectedKeys);
+    expect(parsed.bundled.values).toEqual(parsed.original.values);
+  });
+
+  it('invalidates both fsModuleCache key and in-memory load cache on value-only leaf regeneration', () => {
     const root = tempDir('vitest-paraglide-digest-');
-    expect(paraglideSourceDigest(root)).toBe(false);
-
-    mkdirSync(path.join(root, 'messages'), { recursive: true });
-    mkdirSync(path.join(root, 'project.inlang'), { recursive: true });
-    writeFileSync(path.join(root, 'messages/en.json'), '{"hello":"Hello"}\n');
-    writeFileSync(path.join(root, 'messages/ko.json'), '{"hello":"안녕"}\n');
-    writeFileSync(path.join(root, 'project.inlang/settings.json'), '{"baseLocale":"en"}\n');
-
-    const first = paraglideSourceDigest(root);
-    expect(first).toMatch(/^[0-9a-f]{64}$/);
-    expect(paraglideSourceDigest(root)).toBe(first);
-
-    writeFileSync(path.join(root, 'messages/ko.json'), '{"hello":"안녕하세요"}\n');
-    const second = paraglideSourceDigest(root);
-    expect(second).toMatch(/^[0-9a-f]{64}$/);
-    expect(second).not.toBe(first);
-
-    // Plugin only intercepts the bare `_index.js` path and wires cache key invalidation.
     const messagesDir = path.join(root, 'src/lib/i18n/paraglide/messages');
+    expect(paraglideMessagesDigest(messagesDir)).toBe(false);
+
+    // Simulate a user who edited source JSON before regenerating generated leaf files.
+    mkdirSync(path.join(root, 'messages'), { recursive: true });
+    writeFileSync(path.join(root, 'messages/en.json'), '{"hello":"Hello v2"}\n');
+
     mkdirSync(messagesDir, { recursive: true });
     const indexPath = path.join(messagesDir, '_index.js');
-    writeFileSync(indexPath, "export * from './hello.js'\n");
+    const helloPath = path.join(messagesDir, 'hello.js');
+    const fallbackPath = path.join(messagesDir, 'other_import.js');
+    writeFileSync(indexPath, "export * from './hello.js'\nexport * from './other_import.js'\n");
     writeFileSync(
-      path.join(messagesDir, 'hello.js'),
-      "import { getLocale } from '../runtime.js';\nexport const hello = () => getLocale();\n",
+      helloPath,
+      "import { getLocale } from '../runtime.js';\nexport const hello = () => `${getLocale()}:Hello v1`;\n",
     );
+    writeFileSync(
+      fallbackPath,
+      "import { helper } from './helper.js';\nexport const other = () => helper();\n",
+    );
+
+    const indexBytesBefore = readFileSync(indexPath, 'utf8');
+    const indexMtimeBefore = statSync(indexPath).mtimeMs;
+
+    const firstDigest = paraglideMessagesDigest(messagesDir);
+    expect(firstDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(paraglideMessagesDigest(messagesDir)).toBe(firstDigest);
 
     const plugin = vitestParaglideMessages(root);
     const load = typeof plugin.load === 'function' ? plugin.load : plugin.load?.handler;
     if (!load) throw new Error('expected load hook');
-    const loadAt = (id: string): unknown =>
-      load.call({} as never, id, { rawId: id, attributes: {} });
-    expect(loadAt(`${indexPath}?raw`)).toBeUndefined();
-    expect(loadAt(path.join(messagesDir, 'hello.js'))).toBeUndefined();
-    const loaded = loadAt(indexPath) as { code: string } | undefined;
-    expect(loaded?.code).toContain('export const hello = () => getLocale();');
-
     const configureVitest =
       typeof plugin.configureVitest === 'function'
         ? plugin.configureVitest
         : (plugin.configureVitest as { handler?: (ctx: unknown) => void } | undefined)?.handler;
     if (!configureVitest) throw new Error('expected configureVitest hook');
+
     type KeyGen = (ctx: { id: string }) => string | false | null | undefined;
     let generator: KeyGen | undefined;
     configureVitest({
@@ -178,8 +306,56 @@ describe('vitestParaglideMessages', () => {
         generator = cb;
       },
     } as never);
-    expect(generator?.({ id: path.join(messagesDir, 'hello.js') })).toBeUndefined();
+
+    expect(generator?.({ id: helloPath })).toBeUndefined();
     expect(generator?.({ id: `${indexPath}?raw` })).toBeUndefined();
-    expect(generator?.({ id: indexPath })).toBe(second);
+    expect(generator?.({ id: indexPath })).toBe(firstDigest);
+
+    const watched: string[] = [];
+    const loadAt = (id: string): { code: string } | undefined => {
+      watched.length = 0;
+      const ctx = {
+        addWatchFile(file: string) {
+          watched.push(file);
+        },
+      };
+      return load.call(ctx as never, id, { rawId: id, attributes: {} }) as
+        { code: string } | undefined;
+    };
+
+    expect(loadAt(`${indexPath}?raw`)).toBeUndefined();
+    expect(loadAt(helloPath)).toBeUndefined();
+
+    const firstLoad = loadAt(indexPath);
+    expect(firstLoad?.code).toContain('Hello v1');
+    expect(watched).toEqual([helloPath]);
+
+    // Repeat load with no changes: still registers watched leaf files.
+    const cachedLoad = loadAt(indexPath);
+    expect(cachedLoad?.code).toBe(firstLoad?.code);
+    expect(watched).toEqual([helloPath]);
+
+    // Regenerate only the leaf value; `_index.js` bytes & mtime and `messages/en.json` stay untouched.
+    writeFileSync(
+      helloPath,
+      "import { getLocale } from '../runtime.js';\nexport const hello = () => `${getLocale()}:Hello v2`;\n",
+    );
+    expect(readFileSync(indexPath, 'utf8')).toBe(indexBytesBefore);
+    expect(statSync(indexPath).mtimeMs).toBe(indexMtimeBefore);
+
+    const secondDigest = paraglideMessagesDigest(messagesDir);
+    expect(secondDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(secondDigest).not.toBe(firstDigest);
+    expect(generator?.({ id: indexPath })).toBe(secondDigest);
+
+    const secondLoad = loadAt(indexPath);
+    expect(secondLoad?.code).toContain('Hello v2');
+    expect(secondLoad?.code).not.toContain('Hello v1');
+    expect(watched).toEqual([helloPath]);
+
+    // Missing leaf disables fsModuleCache rather than caching a broken barrel.
+    rmSync(helloPath);
+    expect(paraglideMessagesDigest(messagesDir)).toBe(false);
+    expect(generator?.({ id: indexPath })).toBe(false);
   });
 });

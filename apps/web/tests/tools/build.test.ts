@@ -1,7 +1,17 @@
 /**
  * The build's compressed files and the choice between them.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { brotliDecompressSync, constants, gunzipSync, zstdDecompressSync } from 'node:zlib';
 
@@ -10,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { acceptsEncoding, chooseEncoding, ENCODINGS } from '../../tools/build/encodings.ts';
 import {
   compressedForms,
+  MAX_PRECOMPRESS_CONCURRENCY,
   MAX_ZSTD_WINDOW,
   missingAppChunkEncodings,
   outputSizes,
@@ -85,12 +96,75 @@ describe('the compressed forms of a build', () => {
     expect(written.map((file) => readFileSync(file))).toEqual(before);
   });
 
-  it('bounds precompress concurrency and respects FVOCI_TEST_CPUS when valid', () => {
+  it('bounds precompress concurrency and reuses testCpus safely', () => {
+    const fallback = Math.max(1, Math.min(availableParallelism(), MAX_PRECOMPRESS_CONCURRENCY));
+    expect(MAX_PRECOMPRESS_CONCURRENCY).toBe(8);
     expect(precompressConcurrency({ FVOCI_TEST_CPUS: '1' })).toBe(1);
-    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '4' })).toBe(4);
-    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '32' })).toBe(8);
-    expect(precompressConcurrency({ FVOCI_TEST_CPUS: 'invalid' })).toBeGreaterThanOrEqual(1);
-    expect(precompressConcurrency({ FVOCI_TEST_CPUS: 'invalid' })).toBeLessThanOrEqual(8);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: ' 4 ' })).toBe(4);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '8' })).toBe(8);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '32' })).toBe(MAX_PRECOMPRESS_CONCURRENCY);
+    for (const env of [
+      {},
+      { FVOCI_TEST_CPUS: '' },
+      { FVOCI_TEST_CPUS: '0' },
+      { FVOCI_TEST_CPUS: '-2' },
+      { FVOCI_TEST_CPUS: 'invalid' },
+    ]) {
+      expect(precompressConcurrency(env)).toBe(fallback);
+    }
+  });
+
+  it('clamps non-positive, non-finite, and oversized pool bounds cleanly', async () => {
+    for (const bound of [0, -3, Number.NaN, 100]) {
+      expect(await precompressDirectory(root, bound), String(bound)).toEqual(written);
+    }
+  });
+
+  it('drains all in-flight writes and workers on failure with zero lingering writes after rejection', async () => {
+    const cache = path.join(WEB_ROOT, 'node_modules/.cache');
+    mkdirSync(cache, { recursive: true });
+    const failRoot = mkdtempSync(path.join(cache, 'build-precompress-fail-'));
+    try {
+      const variedSheet = (rules: number): string =>
+        Array.from(
+          { length: rules },
+          (_, i) =>
+            `.r-${i}-${((i * 2654435761) >>> 0).toString(36)}{color:var(--t-${i % 97});padding:${i % 31}px ${(i * 7) % 29}px}`,
+        ).join('\n');
+
+      // Three large files occupy workers 1–3 (~100 ms each) while a smaller 4th file hits EISDIR
+      // immediately on worker 4, and a 5th smaller file waits in the queue.
+      writeFileSync(path.join(failRoot, 'slow-1.css'), variedSheet(2000));
+      writeFileSync(path.join(failRoot, 'slow-2.css'), variedSheet(2000));
+      writeFileSync(path.join(failRoot, 'slow-3.css'), variedSheet(2000));
+      writeFileSync(path.join(failRoot, 'fail.css'), variedSheet(60));
+      writeFileSync(path.join(failRoot, 'queued.css'), variedSheet(20));
+      // A directory at the target `.br` path triggers EISDIR on every platform (including root).
+      mkdirSync(path.join(failRoot, 'fail.css.br'));
+
+      await expect(precompressDirectory(failRoot, 4)).rejects.toMatchObject({ code: 'EISDIR' });
+
+      const snapshot = (): Record<string, number> =>
+        Object.fromEntries(
+          readdirSync(failRoot)
+            .sort()
+            .map((name) => {
+              const st = statSync(path.join(failRoot, name));
+              return [name, st.isDirectory() ? -1 : st.size];
+            }),
+        );
+
+      const immediatelyAfter = snapshot();
+      expect(existsSync(path.join(failRoot, 'queued.css.br'))).toBe(false);
+      expect(existsSync(path.join(failRoot, 'queued.css.zst'))).toBe(false);
+      expect(existsSync(path.join(failRoot, 'queued.css.gz'))).toBe(false);
+
+      // Give any leaked background compression/write plenty of time to land on disk.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(snapshot()).toEqual(immediatelyAfter);
+    } finally {
+      rmSync(failRoot, { recursive: true, force: true });
+    }
   });
 
   it('are listed with their sizes, each file once', async () => {

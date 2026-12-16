@@ -13,7 +13,9 @@
  * unknown zone fails closed.
  */
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const ZONES = ['UTC', 'Asia/Seoul', 'Pacific/Kiritimati'] as const;
 export type TestZone = (typeof ZONES)[number];
@@ -133,4 +135,21 @@ function main(): void {
   console.log(`\ntests passed under: ${options.zones.join(', ')}`);
 }
 
-if (import.meta.main) main();
+/**
+ * Whether `entryPath` (`process.argv[1]`) directly executes `moduleUrl`.
+ * Uses `realpathSync` instead of `import.meta.main`, which is `undefined` on Node 24.0–24.1.
+ */
+export function isDirectEntry(
+  entryPath: string | undefined,
+  moduleUrl: string = import.meta.url,
+): boolean {
+  if (!entryPath) return false;
+  const modulePath = fileURLToPath(moduleUrl);
+  try {
+    return realpathSync(entryPath) === realpathSync(modulePath);
+  } catch {
+    return path.resolve(entryPath) === path.resolve(modulePath);
+  }
+}
+
+if (isDirectEntry(process.argv[1])) main();
