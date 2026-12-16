@@ -2,5 +2,15 @@
    a desktop picker switch to the short-screen sheet while it is opening. */
 html,
 body {
-  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Full-screen assembled screen stories fill the viewport cleanly without extra outer scrollbars. */
+body.sb-main-fullscreen {
+  margin: 0;
+  padding: 0;
+}
+
+body.sb-main-fullscreen #storybook-root {
+  min-height: 100dvh;
 }

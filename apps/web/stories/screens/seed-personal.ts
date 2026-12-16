@@ -1,0 +1,308 @@
+/**
+ * Deterministic synthetic personal space, 3-Year Diary, unread notifications,
+ * personal time entries, and async domain seeding (daily routines & FSRS deck).
+ * 100% fictional data only.
+ */
+import { createBoard, type Container } from '$lib/logic/wire.ts';
+import type { MemoryBackend } from '$lib/state/memory/backend.ts';
+import { memberOf } from '$lib/state/memory/backend.ts';
+import type { StoredBlock, World } from '$lib/state/memory/world.ts';
+
+import { STORY_NOW } from '../fixtures.ts';
+import {
+  bi,
+  doc,
+  paragraph,
+  STORY_BOARD_ID,
+  STORY_CARD_IDS,
+  STORY_COURSE_ID,
+  STORY_COURSE_NODE_IDS,
+  STORY_DIARY_ID,
+  STORY_MEETING_ID,
+  STORY_MEMBER_MINJUN_ID,
+  STORY_PERSONAL_WS_ID,
+  STORY_READER_ID,
+  STORY_TEAM_WS_ID,
+  type StoryLocaleCode,
+} from './ids.ts';
+
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+export interface PersonalSeedOptions {
+  readonly locale: StoryLocaleCode;
+  readonly personalLocked?: boolean;
+  /** Whether `2026-11-13` already has an entry in the 3-Year Diary (set false on Today Hub to show write prompt). */
+  readonly diaryWrittenToday?: boolean;
+}
+
+export function seedPersonalAndActivity(world: World, options: PersonalSeedOptions): void {
+  const { locale, personalLocked = false, diaryWrittenToday = true } = options;
+
+  world.ownSpaces.set(STORY_READER_ID, {
+    id: STORY_PERSONAL_WS_ID,
+    title: '',
+    kind: 'personal',
+    ...(personalLocked ? { passwordRequired: true } : {}),
+  });
+  world.passwords.set(STORY_READER_ID, 'story-pass-1234');
+
+  // Personal 3-Year Diary inside `ws-personal`.
+  const diary: Container = {
+    ...createBoard(),
+    id: STORY_DIARY_ID,
+    workspaceId: STORY_PERSONAL_WS_ID,
+    kind: 'diary',
+    createdBy: STORY_READER_ID,
+    modifiedBy: STORY_READER_ID,
+    visibility: 'private',
+    minimumRole: 'admin',
+    title: bi(locale, '3-Year Reflection Diary', '3년 회고 일기'),
+    description: '',
+    icon: '📓',
+    cardProperties: [],
+    createdAt: STORY_NOW - 750 * DAY,
+    updatedAt: STORY_NOW - HOUR,
+  };
+  world.containers.set(diary.id, diary);
+  world.members.set(diary.id, [memberOf(diary.id, STORY_READER_ID, 'admin')]);
+
+  const diaryEntries: {
+    id: string;
+    date: string;
+    mood: 'great' | 'good' | 'okay' | 'bad' | 'awful';
+    weather: string;
+    place: string;
+    text: string;
+    at: number;
+  }[] = [
+    {
+      id: 'diary-entry-2024-11-13',
+      date: '2024-11-13',
+      mood: 'good',
+      weather: bi(locale, 'Crisp autumn sun', '맑고 선선한 가을'),
+      place: bi(locale, 'Seoul', '서울'),
+      text: bi(
+        locale,
+        'Sketched the first calm note-taking layout on paper over morning pour-over coffee.',
+        '아침 드립 커피를 마시며 차분한 노트 레이아웃의 첫 스케치를 종이에 그렸다.',
+      ),
+      at: Date.UTC(2024, 10, 13, 12),
+    },
+    {
+      id: 'diary-entry-2025-11-13',
+      date: '2025-11-13',
+      mood: 'great',
+      weather: bi(locale, 'Partly cloudy', '구름 조금'),
+      place: bi(locale, 'Busan', '부산'),
+      text: bi(
+        locale,
+        'Walked along the harbor after wrapping up the prototype calendar view.',
+        '프로토타입 캘린더 뷰를 마무리하고 항구 산책로를 걸었다.',
+      ),
+      at: Date.UTC(2025, 10, 13, 12),
+    },
+    {
+      id: 'diary-entry-2026-11-11',
+      date: '2026-11-11',
+      mood: 'good',
+      weather: bi(locale, 'Clear sky', '맑음'),
+      place: bi(locale, 'Seoul', '서울'),
+      text: bi(
+        locale,
+        'Tidied study notes and reviewed two tricky borrow checker snippets.',
+        '학습 노트를 정리하고 까다로운 빌림 검사기 예제 두 개를 복습했다.',
+      ),
+      at: STORY_NOW - 2 * DAY,
+    },
+    {
+      id: 'diary-entry-2026-11-12',
+      date: '2026-11-12',
+      mood: 'great',
+      weather: bi(locale, 'Breezy', '선선한 바람'),
+      place: bi(locale, 'Seoul', '서울'),
+      text: bi(
+        locale,
+        'Great pair session polishing responsive spacing for small mobile screens.',
+        '작은 모바일 화면의 반응형 여백을 다듬는 즐거운 페어 세션이었다.',
+      ),
+      at: STORY_NOW - DAY,
+    },
+    ...(diaryWrittenToday
+      ? [
+          {
+            id: 'diary-entry-2026-11-13',
+            date: '2026-11-13',
+            mood: 'great' as const,
+            weather: bi(locale, 'Sunny 14°C', '맑음 14°C'),
+            place: bi(locale, 'Jeju', '제주'),
+            text: bi(
+              locale,
+              'Reading entries from 2024 and 2025 side by side makes steady progress feel tangible.',
+              '2024년과 2025년 같은 날의 기록을 나란히 읽으니 꾸준한 성장이 실감 난다.',
+            ),
+            at: STORY_NOW - HOUR,
+          },
+        ]
+      : []),
+  ];
+
+  for (const item of diaryEntries) {
+    const block: StoredBlock = {
+      id: item.id,
+      type: 'entry',
+      containerId: STORY_DIARY_ID,
+      parentId: '',
+      createdBy: STORY_READER_ID,
+      modifiedBy: STORY_READER_ID,
+      title: item.date,
+      fields: {
+        date: item.date,
+        mood: item.mood,
+        weather: item.weather,
+        place: item.place,
+      },
+      body: doc(paragraph(item.text)),
+      bodyUpdatedAt: item.at,
+      createdAt: item.at,
+      updatedAt: item.at,
+    };
+    world.blocks.set(block.id, block);
+  }
+
+  // Unread notifications in the shared team workspace.
+  world.notifications.set(STORY_READER_ID, [
+    {
+      id: 'notif-comment-1',
+      recipientId: STORY_READER_ID,
+      kind: 'comment',
+      blockId: STORY_CARD_IDS.releaseChecklist,
+      containerId: STORY_BOARD_ID,
+      commentId: 'comment-roadmap-1',
+      actorId: STORY_MEMBER_MINJUN_ID,
+      doers: [STORY_MEMBER_MINJUN_ID],
+      times: 1,
+      createdAt: STORY_NOW - 2 * HOUR,
+      updatedAt: STORY_NOW - 2 * HOUR,
+      readAt: 0,
+    },
+    {
+      id: 'notif-meeting-1',
+      recipientId: STORY_READER_ID,
+      kind: 'meeting_upcoming',
+      blockId: STORY_MEETING_ID,
+      containerId: STORY_COURSE_ID,
+      commentId: '',
+      actorId: '',
+      doers: [],
+      times: 1,
+      createdAt: STORY_NOW - 30 * MINUTE,
+      updatedAt: STORY_NOW - 30 * MINUTE,
+      readAt: 0,
+    },
+  ]);
+
+  // Active running timer (fixed at 42m before STORY_NOW) + recent completed time entries.
+  world.timeEntries.set(STORY_READER_ID, [
+    {
+      id: 'time-entry-active',
+      workspaceId: STORY_TEAM_WS_ID,
+      containerId: STORY_BOARD_ID,
+      blockId: STORY_CARD_IDS.releaseChecklist,
+      targetKind: 'card',
+      targetTitle: bi(locale, 'Finalize Q4 release checklist', '4분기 출시 체크리스트 최종 점검'),
+      kind: 'work',
+      startedAt: STORY_NOW - 42 * MINUTE,
+      endedAt: null,
+      note: bi(locale, 'Inspecting 6-viewport responsive polish', '6-뷰포트 반응형 마감 점검'),
+      createdAt: STORY_NOW - 42 * MINUTE,
+      updatedAt: STORY_NOW - 42 * MINUTE,
+    },
+    {
+      id: 'time-entry-study',
+      workspaceId: STORY_TEAM_WS_ID,
+      containerId: STORY_COURSE_ID,
+      blockId: STORY_COURSE_NODE_IDS.unitTokio,
+      targetKind: 'unit',
+      targetTitle: bi(locale, 'Cancellation safety in Tokio tasks', 'Tokio 태스크의 취소 안전성'),
+      kind: 'study',
+      startedAt: STORY_NOW - 3 * HOUR,
+      endedAt: STORY_NOW - 2 * HOUR,
+      note: bi(locale, 'Reviewed select! cancellation examples', 'select! 취소 예제 복습'),
+      createdAt: STORY_NOW - 3 * HOUR,
+      updatedAt: STORY_NOW - 2 * HOUR,
+    },
+  ]);
+}
+
+/** Seeds WeakMap-backed memory domains (routines & FSRS flashcards) deterministically. */
+export async function seedStoryAsyncDomains(
+  backend: MemoryBackend,
+  locale: StoryLocaleCode,
+): Promise<void> {
+  const [routinesApi, fsrsApi] = await Promise.all([backend.routines(), backend.fsrs()]);
+
+  const focusHabit = await routinesApi.create(STORY_TEAM_WS_ID, {
+    title: bi(locale, 'Morning Deep Work', '오전 딥워크'),
+    icon: '🎯',
+    color: 'green',
+    kind: 'check',
+    targetDaysPerWeek: 5,
+  });
+  const readingMetric = await routinesApi.create(STORY_TEAM_WS_ID, {
+    title: bi(locale, 'Technical Reading', '기술 문서 읽기'),
+    icon: '📖',
+    color: 'blue',
+    kind: 'metric',
+    unit: bi(locale, 'min', '분'),
+    targetValue: 30,
+    targetDaysPerWeek: 5,
+  });
+
+  // Seed recent days for streaks + partial today check-in.
+  for (const date of ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']) {
+    await routinesApi.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
+  }
+  for (const date of ['2026-11-11', '2026-11-12']) {
+    await routinesApi.putLog(STORY_TEAM_WS_ID, readingMetric.id, date, { value: 35 });
+  }
+  await routinesApi.putLog(STORY_TEAM_WS_ID, readingMetric.id, '2026-11-13', { value: 15 });
+
+  // Seed due personal FSRS flashcards linked to the course units.
+  await fsrsApi.createCard(STORY_TEAM_WS_ID, {
+    deckContainerId: STORY_COURSE_ID,
+    cardKind: 'qa',
+    front: bi(
+      locale,
+      'When is a Tokio `select!` branch cancellation-safe?',
+      'Tokio `select!` 분기가 취소 안전(cancellation-safe)한 조건은 무엇인가요?',
+    ),
+    back: bi(
+      locale,
+      'When dropping the future before completion loses no partially read data or ownership state.',
+      '완료 전에 Future가 드롭되더라도 부분적으로 읽은 데이터나 상태가 유실되지 않을 때입니다.',
+    ),
+    tags: ['rust', 'async'],
+    source: {
+      kind: 'unit',
+      containerId: STORY_COURSE_ID,
+      targetId: STORY_COURSE_NODE_IDS.unitTokio,
+    },
+  });
+  await fsrsApi.createCard(STORY_TEAM_WS_ID, {
+    deckContainerId: STORY_COURSE_ID,
+    cardKind: 'cloze',
+    front: bi(
+      locale,
+      'In Rust, {{c1::RefCell<T>}} enforces borrowing rules dynamically at runtime for single-threaded interior mutability.',
+      'Rust에서 {{c1::RefCell<T>}}은 단일 스레드 내부 가변성의 빌림 규칙을 런타임에 검사합니다.',
+    ),
+    tags: ['rust', 'ownership'],
+    source: {
+      kind: 'unit',
+      containerId: STORY_COURSE_ID,
+      targetId: STORY_COURSE_NODE_IDS.unitBorrowing,
+    },
+  });
+}

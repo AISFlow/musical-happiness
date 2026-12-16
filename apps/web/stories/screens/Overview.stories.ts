@@ -1,0 +1,52 @@
+import type { Meta, StoryObj } from '@storybook/svelte';
+import { expect, waitFor } from 'storybook/test';
+
+import ViewportOverview from './ViewportOverview.svelte';
+import { STORY_VIEWPORTS } from './viewports.ts';
+
+const SCREEN_STORY_OPTIONS = [
+  'workspace-switcher--current-workspace',
+  'activity-audit-list--every-action',
+] as const;
+
+const meta = {
+  title: 'Screens/00 Overview (6 Viewports)',
+  component: ViewportOverview,
+  tags: ['overview'],
+  parameters: { layout: 'fullscreen' },
+  argTypes: {
+    storyId: {
+      control: { type: 'select' },
+      options: [...SCREEN_STORY_OPTIONS],
+      description: 'Story ID framed inside all 6 FVOCI viewports',
+    },
+  },
+  args: {
+    storyId: SCREEN_STORY_OPTIONS[0],
+  },
+} satisfies Meta<typeof ViewportOverview>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const SixViewports: Story = {
+  play: async ({ canvasElement }) => {
+    await waitFor(
+      async () => {
+        const frames = canvasElement.querySelectorAll<HTMLIFrameElement>(
+          'iframe[data-overview-viewport]',
+        );
+        await expect(frames.length).toBe(STORY_VIEWPORTS.length);
+        for (const frame of frames) {
+          const doc = frame.contentDocument;
+          await expect(doc).not.toBeNull();
+          if (doc?.body.classList.contains('sb-show-errordisplay')) {
+            throw new Error(`Overview frame ${frame.dataset.overviewViewport} hit error display`);
+          }
+          await expect(doc?.documentElement.dataset.storyResult).toBe('success');
+        }
+      },
+      { timeout: 20_000 },
+    );
+  },
+};

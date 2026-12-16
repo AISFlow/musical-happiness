@@ -2,11 +2,13 @@ import type { Preview } from '@storybook/svelte';
 import { STORY_FINISHED } from 'storybook/internal/core-events';
 import { addons } from 'storybook/preview-api';
 
+import { display, setDisplaySettings } from '$lib/display.svelte.ts';
 import { loadFontFaces } from '$lib/fonts.js';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { page } from '$lib/layout/room.svelte.ts';
 import { applyTheme } from '$lib/theme.svelte.js';
 
+import { STORYBOOK_VIEWPORT_OPTIONS } from '../stories/screens/viewports.ts';
 import '../src/styles/app.css';
 import './preview.css';
 import './clock.ts';
@@ -25,7 +27,12 @@ const preview: Preview = {
   decorators: [
     (_story, context) => ({
       Component: StoryLocale,
-      props: { locale: context.globals.locale === 'ko' ? 'ko' : 'en' },
+      props: {
+        locale: context.globals.locale === 'ko' ? 'ko' : 'en',
+        theme: context.globals.theme === 'dark' ? 'dark' : 'light',
+        density: context.globals.density === 'comfortable' ? 'comfortable' : 'compact',
+        textSize: String(Number(context.globals.textSize) || 100),
+      },
     }),
   ],
   globalTypes: {
@@ -51,6 +58,17 @@ const preview: Preview = {
         dynamicTitle: true,
       },
     },
+    density: {
+      description: 'Density',
+      toolbar: {
+        icon: 'unfold',
+        items: [
+          { value: 'compact', title: 'Compact · 촘촘하게' },
+          { value: 'comfortable', title: 'Comfortable · 넉넉하게' },
+        ],
+        dynamicTitle: true,
+      },
+    },
     textSize: {
       description: 'Root text size',
       toolbar: {
@@ -60,18 +78,31 @@ const preview: Preview = {
       },
     },
   },
-  initialGlobals: { locale: 'en', theme: 'light', textSize: '100' },
-  parameters: { layout: 'padded' },
+  initialGlobals: { locale: 'en', theme: 'light', density: 'compact', textSize: '100' },
+  parameters: {
+    layout: 'padded',
+    viewport: {
+      options: STORYBOOK_VIEWPORT_OPTIONS,
+    },
+  },
   async beforeEach({ globals }) {
     delete document.documentElement.dataset.storyFinished;
     delete document.documentElement.dataset.storyResult;
     const locale = globals.locale === 'ko' ? 'ko' : 'en';
+    const dark = globals.theme === 'dark';
+    const density = globals.density === 'comfortable' ? 'comfortable' : 'compact';
     await setLocale(locale, { reload: false });
     document.documentElement.lang = locale;
     // The app's own fonts, as in the product: the family of the language first.
     loadFontFaces(locale);
     document.documentElement.style.fontSize = `${Number(globals.textSize) || 100}%`;
-    applyTheme(globals.theme === 'dark' ? 'dark' : 'light');
+    document.documentElement.dataset.density = density;
+    setDisplaySettings({
+      ...display.settings,
+      theme: dark ? 'dark' : 'light',
+      density,
+    });
+    applyTheme(dark ? 'dark' : 'light');
   },
 };
 
