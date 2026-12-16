@@ -1,16 +1,31 @@
 /**
- * What the page asks the real server once and no more: the reader's
- * workspaces as the app starts (the organization they administer is found
- * among those, not by reading them again), the workspace it enters, read in
- * one request with its people, sidebar and lists (`getWorkspaceEntry`) and
- * not list by list, a board it opens, read in one request with the people it
- * names (`getBoardSnapshot`) and not read by read with a lookup of the names
- * after, and the visit of a wiki that the reader goes to without a page in the
- * address, told with the page it opens on rather than first without it.
+ * What the page asks the real server once and no more: the session bootstrap
+ * snapshot (`getBootstrap`, one request instead of four on signed-in boot and a
+ * single 401 with zero fan-out when signed out), the organization the reader
+ * administers found among those workspaces, the workspace it enters read in one
+ * request with its people, sidebar and lists (`getWorkspaceEntry`) and not list
+ * by list, a board it opens read in one request with the people it names
+ * (`getBoardSnapshot`) and not read by read with a lookup of the names after,
+ * and the visit of a wiki that the reader goes to without a page in the address,
+ * told with the page it opens on rather than first without it.
  */
 import { expect, test } from '@playwright/test';
 
-import { boardPath, makeBoard, person, register, signedIn, watchErrors } from './support.ts';
+import {
+  boardPath,
+  makeBoard,
+  person,
+  register,
+  signInOnPage,
+  signedIn,
+  watchErrors,
+} from './support.ts';
+
+const LEGACY_BOOT_PATHS = new Set([
+  '/api/v1/users/me',
+  '/api/v1/users/me/workspaces',
+  '/api/v1/users/me/settings',
+]);
 
 test.use({ locale: 'en-US' });
 
@@ -63,7 +78,8 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   });
   const page = await context.newPage();
   const errors = watchErrors(page);
-  const lists: string[] = [];
+  const bootstraps: string[] = [];
+  const legacyBoot: string[] = [];
   const entered: string[] = [];
   /** What the workspace was read with before its entry, a list each. */
   const listByList = ['users', 'categories', 'boards', 'wikis', 'diaries', 'courses', 'trips'].map(
@@ -89,8 +105,9 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   ];
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
-    if (pathname === '/api/v1/users/me/workspaces') lists.push(request.url());
     const read = request.method() === 'GET';
+    if (read && pathname === '/api/v1/users/me/bootstrap') bootstraps.push(request.url());
+    if (read && LEGACY_BOOT_PATHS.has(pathname)) legacyBoot.push(pathname);
     if (read && (pathname === `${inWorkspace}/entry` || listByList.includes(pathname)))
       entered.push(pathname);
     const snapshot = pathname === `${inWorkspace}/boards/${board.boardId}/snapshot`;
@@ -137,7 +154,8 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   expect(ofBoard).toEqual([opened]);
   await expect(page.getByTestId('board-page')).toBeVisible();
   await administered;
-  expect(lists).toHaveLength(1);
+  expect(bootstraps).toHaveLength(1);
+  expect(legacyBoot).toEqual([]);
   // Read again, at most, as the live connection opens (a resync): by its entry still.
   expect(entered).toContain(`${inWorkspace}/entry`);
   expect(entered.filter((path) => path !== `${inWorkspace}/entry`)).toEqual([]);
@@ -150,7 +168,8 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   const ofWiki = visits.filter((visit) => visit.containerId === wiki.id);
   expect(ofWiki).toEqual([expect.objectContaining({ cardId: firstPage.id })]);
 
-  expect(lists).toHaveLength(1);
+  expect(bootstraps).toHaveLength(1);
+  expect(legacyBoot).toEqual([]);
   // Read again, at most, as the live connection opens (a resync): by its snapshot still.
   expect(ofBoard.filter((asked) => asked !== opened)).toEqual([]);
   // A lookup asks only for whom the visit does not hold, so for nobody an entry brought;
@@ -160,6 +179,58 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   expect(lookups).toEqual([]);
   // The helper, on the board, came with its snapshot alone: no entry brought them.
   expect(brought).not.toContain(helperId);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test('logged-out root issues only bootstrap 401 and signed-in reload boots in one bootstrap request', async ({
+  browser,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  const reader = person('boot-once');
+  await register(base, reader);
+
+  const context = await browser.newContext({ baseURL: base, locale: 'en-US' });
+  const page = await context.newPage();
+  const errors = watchErrors(page);
+  const bootResponses: { path: string; status: number }[] = [];
+  const unauthorizedPaths: string[] = [];
+
+  page.on('response', (response) => {
+    const { pathname } = new URL(response.url());
+    const method = response.request().method();
+    if (response.status() === 401) unauthorizedPaths.push(`${method} ${pathname}`);
+    if (
+      method === 'GET' &&
+      (pathname === '/api/v1/users/me/bootstrap' || LEGACY_BOOT_PATHS.has(pathname))
+    ) {
+      bootResponses.push({ path: pathname, status: response.status() });
+    }
+  });
+
+  // 1. Logged-out root: only GET /api/v1/users/me/bootstrap returns 401; zero legacy fan-out.
+  const optionsReady = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/login-options',
+  );
+  await page.goto('/');
+  await expect(page.getByTestId('sign-in-form')).toBeVisible();
+  await optionsReady;
+
+  expect(bootResponses).toEqual([{ path: '/api/v1/users/me/bootstrap', status: 401 }]);
+  expect(unauthorizedPaths).toEqual(['GET /api/v1/users/me/bootstrap']);
+
+  // 2. Sign in, then reload: single 200 GET /api/v1/users/me/bootstrap and zero legacy boot calls.
+  await signInOnPage(page, reader);
+  bootResponses.length = 0;
+  unauthorizedPaths.length = 0;
+
+  await page.reload();
+  await expect(page.getByTestId('app-shell')).toBeVisible();
+  await expect(page.getByTestId('sidebar')).toBeVisible();
+
+  expect(bootResponses).toEqual([{ path: '/api/v1/users/me/bootstrap', status: 200 }]);
+  expect(unauthorizedPaths).toEqual([]);
   expect(errors).toEqual([]);
   await context.close();
 });

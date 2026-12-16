@@ -245,6 +245,8 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   readonly deletePublicSite: Backend['deletePublicSite'] = (id) =>
     this.#containers.deletePublicSite(id);
   async trashRetentionDays(): Promise<number> {
+    const cached = this.cachedTrashRetentionDays();
+    if (cached !== undefined) return cached;
     return (await this.#config.read()).trashRetentionDays;
   }
   async maxImportBytes(): Promise<number> {
@@ -257,6 +259,7 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     return legalPolicyOf(await this.#config.read());
   }
   invalidateConfig(): void {
+    this.forgetCachedTrashRetentionDays();
     this.#config.invalidate();
   }
   /** Whether Hangul documents are opened (`allowHwpViewer`). */

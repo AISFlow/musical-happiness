@@ -143,6 +143,18 @@ export interface BoardSnapshot {
   users: User[];
 }
 
+/**
+ * What a signed-in client reads once on boot (`getBootstrap`): the reader,
+ * their workspaces, their settings, and the server's default trash retention
+ * period, read in one consistent snapshot.
+ */
+export interface SessionBootstrap {
+  me: User;
+  workspaces: WorkspaceInfo[];
+  settings: AccountSettings;
+  trashRetentionDays: number;
+}
+
 export interface Backend
   extends
     DocRooms,
@@ -189,6 +201,12 @@ export interface Backend
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;
+  /**
+   * The signed-in session snapshot read once on boot (`getBootstrap`). A
+   * backend without it is read by `me`, `workspaces`, `settings` and
+   * `trashRetentionDays`.
+   */
+  bootstrap?(): Promise<SessionBootstrap>;
   /**
    * Changes what the patch names of the reader's name and handle, as the server
    * reads it (`patchMe`); the user as they are now, `displayName` made anew.
