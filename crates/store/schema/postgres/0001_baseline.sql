@@ -1649,10 +1649,8 @@ CREATE TABLE containers (
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
 CREATE INDEX containers_created_by_idx ON containers (created_by);
-CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id, is_template);
 CREATE INDEX containers_workspace_kind_idx
-    ON containers (workspace_id, kind, id)
-    WHERE is_template = false;
+    ON containers (workspace_id, is_template, kind, id);
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id, org_id);
 CREATE INDEX containers_modified_by_idx ON containers (modified_by)
     WHERE modified_by IS NOT NULL;
@@ -7103,7 +7101,6 @@ CREATE INDEX unit_reviews_container_user_unit_idx
 CREATE INDEX unit_reviews_due_notify_idx ON unit_reviews (scheduled_date, created_at, id)
     WHERE completed_at IS NULL AND notified_at IS NULL;
 CREATE INDEX unit_reviews_user_idx ON unit_reviews (user_id);
-CREATE INDEX unit_reviews_user_scheduled_idx ON unit_reviews (org_id, user_id, scheduled_date);
 CREATE INDEX unit_reviews_user_pending_scheduled_idx
     ON unit_reviews (org_id, user_id, scheduled_date, created_at, id)
     WHERE completed_at IS NULL;

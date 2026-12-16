@@ -25,10 +25,12 @@ use crate::http_credentials::{self, bearer_token};
 #[derive(Debug)]
 pub(crate) struct RequiredSession(pub(crate) Session);
 
-/// The session of a data subject rights route (`getMe`, `getMyPersonalData`,
+/// The session of a data subject rights route (`getMe`, `getBootstrap`, `getMyPersonalData`,
 /// `exportMyPersonalData`, `confirmPassword` as its step-up, `reconsent`,
 /// `requestAccountDeletion`) that remains reachable while the account's personal data
-/// processing is suspended (`processing_suspended_at IS NOT NULL`).
+/// processing is suspended (`processing_suspended_at IS NOT NULL`). `getBootstrap` uses it
+/// so a suspended account can load its shell (`me.processingSuspendedAt` plus empty
+/// workspaces and default settings) and exercise PIPA rights without 403 boot retries.
 #[derive(Debug)]
 pub(crate) struct RightsSession(pub(crate) Session);
 
@@ -166,8 +168,8 @@ pub(crate) async fn session_of(
 }
 
 /// The session of a request without enforcing processing suspension: used for PIPA data
-/// subject rights routes (`getMe`, `getMyPersonalData`, `reconsent`, account deletion,
-/// and `logout`).
+/// subject rights routes (`getMe`, `getBootstrap`, `getMyPersonalData`, `reconsent`,
+/// account deletion, and `logout`).
 async fn raw_session_of(
     app: &App,
     headers: &HeaderMap,

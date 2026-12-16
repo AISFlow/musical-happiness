@@ -210,17 +210,13 @@ impl Store {
     }
 }
 
-/// Due goal check-ins for `user_id` inside `workspace_id`, read on an existing `scope`.
-pub(crate) async fn due_goal_checkins_in(
-    scope: &mut Scope<'_>,
+/// Builds the query loading active goals owned by `user_id` in `workspace_id` with their
+/// latest check-in timestamp.
+pub(crate) fn due_goal_checkins_sql(
+    scope: &Scope<'_>,
     workspace_id: &str,
-    workspace: &TodayWorkspaceMeta,
     user_id: &str,
-    now: i64,
-) -> Result<(Vec<TodayGoalCheckin>, bool), StoreError> {
-    if !is_id(workspace_id) || !is_id(user_id) {
-        return Ok((Vec::new(), false));
-    }
+) -> Result<Sql, StoreError> {
     let mut sql = scope.sql([
         "SELECT ",
         GOAL_COLUMNS,
@@ -233,6 +229,21 @@ pub(crate) async fn due_goal_checkins_in(
         .push_bind(" AND g.workspace_id = ", Id(workspace_id))
         .push_bind(" AND g.owner_user_id = ", Id(user_id))
         .push(" ORDER BY last_checkin_at ASC NULLS FIRST, g.id");
+    Ok(sql)
+}
+
+/// Due goal check-ins for `user_id` inside `workspace_id`, read on an existing `scope`.
+pub(crate) async fn due_goal_checkins_in(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    workspace: &TodayWorkspaceMeta,
+    user_id: &str,
+    now: i64,
+) -> Result<(Vec<TodayGoalCheckin>, bool), StoreError> {
+    if !is_id(workspace_id) || !is_id(user_id) {
+        return Ok((Vec::new(), false));
+    }
+    let sql = due_goal_checkins_sql(scope, workspace_id, user_id)?;
     let rows = scope.fetch_all(sql).await?;
     let mut due = Vec::new();
     for row in &rows {

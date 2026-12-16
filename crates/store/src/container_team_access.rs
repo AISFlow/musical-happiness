@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use fvoci_model::{Container, ContainerMember, ContainerRole, MinimumRole};
 
 use crate::db::{Id, Ids, Scope, Sql, SqlFragment};
+use crate::directory::WorkspaceAccess;
 use crate::{Store, StoreError, containers};
 
 mod batch;
+pub use batch::RefResolutionChunk;
 
 /// All container-level facts needed to resolve container access (`containers` row,
 /// direct `container_members` row, and highest inherited `container_teams` role), read
@@ -42,20 +44,59 @@ impl Store {
             .await
     }
 
-    /// Batched [`Store::container_access_facts`] for many `container_ids` on one
-    /// connection checkout. Returns an entry for each container present in this handle's
-    /// organization.
+    /// Reads container access facts and the caller's current workspace membership together
+    /// inside one `REPEATABLE READ READ ONLY` snapshot so authorization never combines a
+    /// stale workspace role with a newer container state.
     ///
     /// # Errors
     ///
     /// Returns what [`Store::container_access_facts`] returns.
-    pub async fn container_access_facts_many(
+    pub async fn container_access_facts_with_workspace(
         &self,
-        container_ids: &[&str],
+        container_id: &str,
+        workspace_id: &str,
         user_id: &str,
-    ) -> Result<HashMap<String, ContainerAccessFacts>, StoreError> {
-        self.with_conn(async |scope| batch::access_facts_many(scope, container_ids, user_id).await)
+    ) -> Result<(ContainerAccessFacts, Option<WorkspaceAccess>), StoreError> {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
+            let facts = access_facts(scope, container_id, user_id).await?;
+            let ws_access =
+                crate::directory::workspace_access_in(scope, user_id, workspace_id).await?;
+            Ok((facts, ws_access))
+        })
+        .await
+    }
+
+    /// Reads one chunk of named blocks, the caller's current workspace membership, and
+    /// batched container access facts for every referenced container inside one
+    /// `REPEATABLE READ READ ONLY` snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Store::container_access_facts`] returns.
+    pub async fn named_blocks_with_access_facts(
+        &self,
+        block_ids: &[&str],
+        workspace_id: &str,
+        user_id: &str,
+    ) -> Result<RefResolutionChunk, StoreError> {
+        if block_ids.is_empty() {
+            return Ok(RefResolutionChunk {
+                workspace_access: None,
+                blocks: Vec::new(),
+                containers: HashMap::new(),
+            });
+        }
+        self.read_snapshot(async |snapshot| {
+            batch::named_blocks_with_access_facts_in(
+                snapshot.scope(),
+                block_ids,
+                workspace_id,
+                user_id,
+            )
             .await
+        })
+        .await
     }
     /// The highest team role of a current nonguest member on this board.
     ///

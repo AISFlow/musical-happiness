@@ -1,7 +1,12 @@
-//! `EXPLAIN (ANALYZE, BUFFERS)` audit for PostgreSQL 18 hot-path queries under real
-//! `org_wall` RLS (`fvoci` non-superuser role) on populated, analyzed tables.
+//! `EXPLAIN (ANALYZE, BUFFERS)` audit for PostgreSQL 17–19 hot-path queries running the
+//! **exact production SQL builders** under `SET LOCAL plan_cache_mode = force_generic_plan`
+//! (`PREPARE` + `EXPLAIN (ANALYZE, BUFFERS) EXECUTE`) with real `org_wall` RLS (`fvoci`
+//! non-superuser role) on populated, analyzed tables.
 
-use fvoci_model::{OrgRole, WorkspaceRole, new_id};
+use std::num::NonZeroU32;
+
+use fvoci_model::{NotificationFilter, OrgRole, WorkspaceRole, new_id};
+use fvoci_store::{Making, NotificationReader, Paging};
 use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
 
@@ -11,21 +16,6 @@ struct SeededHotpaths {
     test: TestStore,
     user_id: String,
     trip_ids: Vec<String>,
-}
-
-async fn run_explain(conn: &mut PgConnection, setting_sql: &str, query: &str) -> Vec<String> {
-    let mut tx = conn.begin().await.expect("begin explain tx");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(setting_sql.to_owned()))
-        .execute(&mut *tx)
-        .await
-        .expect("set tenant guc");
-    let explained = format!("EXPLAIN (ANALYZE, BUFFERS) {query}");
-    let rows: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(explained))
-        .fetch_all(&mut *tx)
-        .await
-        .expect("explain query");
-    tx.rollback().await.expect("rollback explain tx");
-    rows.into_iter().map(|(line,)| line).collect()
 }
 
 async fn seed_hotpaths() -> SeededHotpaths {
@@ -248,204 +238,235 @@ async fn seed_goals_and_notifications(
     common::execute_raw(admin_url, &sql).await;
 }
 
-fn assert_uses_index(name: &str, lines: &[String], index: &str, no_seq_scan_table: &str) {
+/// Extracts total shared buffers (`hit + read`) from the root node's `Buffers:` line.
+fn root_shared_buffers(lines: &[String]) -> u64 {
+    let Some(line) = lines
+        .iter()
+        .find(|line| line.trim_start().starts_with("Buffers: shared "))
+    else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for token in line.split_whitespace() {
+        for prefix in ["hit=", "read="] {
+            if let Some(val) = token.strip_prefix(prefix)
+                && let Ok(n) = val.parse::<u64>()
+            {
+                total = total.saturating_add(n);
+            }
+        }
+    }
+    total
+}
+
+/// Extracts actual rows from the root node line (handles both PG17 integer `rows=20` and
+/// PG18+ fractional `rows=20.00`).
+fn root_actual_rows(lines: &[String]) -> u64 {
+    let Some(root) = lines.first() else {
+        return 0;
+    };
+    let Some((_, after_actual)) = root.split_once("actual time=") else {
+        return 0;
+    };
+    for token in after_actual.split_whitespace() {
+        if let Some(val) = token.strip_prefix("rows=") {
+            let trimmed = val.trim_end_matches(')');
+            if let Some(whole) = trimmed.split('.').next()
+                && let Ok(n) = whole.parse::<u64>()
+            {
+                return n;
+            }
+        }
+    }
+    0
+}
+
+fn assert_generic_plan(
+    name: &str,
+    lines: &[String],
+    expected_index: &str,
+    no_seq_scan_table: &str,
+    max_buffers: u64,
+    expected_rows: std::ops::RangeInclusive<u64>,
+) {
     let plan = lines.join("\n");
     assert!(
-        plan.contains(index),
-        "{name}: expected plan to use `{index}`, got:\n{plan}"
+        plan.contains(expected_index),
+        "{name}: expected generic plan to use `{expected_index}`, got:\n{plan}"
     );
     let seq = format!("Seq Scan on {no_seq_scan_table}");
     assert!(
         !plan.contains(&seq),
-        "{name}: unexpected `{seq}` in plan:\n{plan}"
+        "{name}: unexpected `{seq}` in generic plan:\n{plan}"
+    );
+    let buffers = root_shared_buffers(lines);
+    assert!(
+        buffers > 0 && buffers <= max_buffers,
+        "{name}: expected 1..={max_buffers} shared buffers, got {buffers}:\n{plan}"
+    );
+    let rows = root_actual_rows(lines);
+    assert!(
+        expected_rows.contains(&rows),
+        "{name}: expected rows in {expected_rows:?}, got {rows}:\n{plan}"
     );
 }
 
-async fn check_today_and_goal_plans(conn: &mut PgConnection, s: &SeededHotpaths, org_set: &str) {
-    let reviews_sql = format!(
-        "SELECT ur.id, ur.unit_id, ur.container_id, c.title, b.title, ur.scheduled_date \
-         FROM unit_reviews AS ur \
-         JOIN blocks AS b ON b.id = ur.unit_id \
-         JOIN containers AS c ON c.id = b.container_id \
-         JOIN workspaces AS w ON w.id = c.workspace_id \
-         JOIN organizations AS o ON o.id = w.org_id \
-         JOIN workspace_members AS wm ON wm.workspace_id = w.id AND wm.user_id = ur.user_id \
-         WHERE ur.user_id = '{}'::uuid AND ur.org_id = '{}'::uuid \
-           AND ur.completed_at IS NULL AND ur.scheduled_date <= '2026-12-16' \
-           AND b.container_id = ur.container_id AND b.type = 'unit' \
-           AND c.workspace_id = '{}'::uuid AND c.kind = 'course' AND c.is_template = false \
-           AND w.org_id = '{}'::uuid AND w.deleted_at IS NULL AND o.deleted_at IS NULL \
-           AND ur.org_id = b.org_id AND b.org_id = c.org_id AND c.org_id = w.org_id AND wm.org_id = w.org_id \
-           AND EXISTS (SELECT 1 FROM container_members AS cm WHERE cm.container_id = c.id AND cm.user_id = ur.user_id AND cm.org_id = c.org_id) \
-         ORDER BY ur.scheduled_date ASC, ur.created_at ASC, ur.id ASC",
-        s.user_id, s.test.org_id, s.test.workspace_id, s.test.org_id
-    );
-    let p1 = run_explain(conn, org_set, &reviews_sql).await;
-    assert_uses_index(
+async fn audit_org_today_plans(s: &SeededHotpaths) {
+    let org_store = &s.test.store;
+    let ws = &s.test.workspace_id;
+    let uid = &s.user_id;
+
+    // 1. Pending unit reviews due today (production SQL + inherited-membership joins)
+    let p_reviews = org_store
+        .explain_workspace_today_reviews_generic(ws, uid, "2026-12-16")
+        .await
+        .expect("explain reviews");
+    assert_generic_plan(
         "1_unit_reviews_today",
-        &p1,
+        &p_reviews,
         "unit_reviews_user_pending_scheduled_idx",
         "unit_reviews",
-    );
-    assert_uses_index(
-        "1_unit_reviews_today",
-        &p1,
-        "containers_workspace_kind_idx",
-        "containers",
+        500,
+        20..=20,
     );
 
-    let meetings_sql = format!(
-        "SELECT m.id, m.container_id, c.title, m.title, m.starts_at, m.location \
-         FROM course_meetings AS m \
-         JOIN containers AS c ON c.id = m.container_id \
-         JOIN workspaces AS w ON w.id = c.workspace_id \
-         JOIN organizations AS o ON o.id = w.org_id \
-         JOIN workspace_members AS wm ON wm.workspace_id = w.id AND wm.user_id = '{}'::uuid \
-         WHERE m.org_id = '{}'::uuid AND c.workspace_id = '{}'::uuid \
-           AND c.kind = 'course' AND c.is_template = false \
-           AND m.starts_at >= timestamptz '2026-12-16 00:00:00+00' \
-           AND m.starts_at <= timestamptz '2026-12-18 00:00:00+00' \
-           AND w.org_id = '{}'::uuid AND w.deleted_at IS NULL AND o.deleted_at IS NULL \
-           AND m.org_id = c.org_id AND c.org_id = w.org_id AND wm.org_id = w.org_id \
-           AND EXISTS (SELECT 1 FROM container_members AS cm WHERE cm.container_id = c.id AND cm.user_id = wm.user_id AND cm.org_id = c.org_id) \
-         ORDER BY m.starts_at ASC, m.id ASC LIMIT 101",
-        s.user_id, s.test.org_id, s.test.workspace_id, s.test.org_id
-    );
-    let p2 = run_explain(conn, org_set, &meetings_sql).await;
-    assert_uses_index(
+    // 2. Upcoming course meetings (production SQL + inherited-membership joins)
+    // 2026-12-16T00:00:00Z .. 2026-12-18T00:00:00Z
+    let p_meetings = org_store
+        .explain_workspace_today_meetings_generic(ws, uid, 1_797_379_200_000, 1_797_552_000_000)
+        .await
+        .expect("explain meetings");
+    assert_generic_plan(
         "2_course_meetings_today",
-        &p2,
+        &p_meetings,
         "course_meetings_org_starts_at_idx",
         "course_meetings",
+        300,
+        10..=10,
     );
 
-    let cards_sql = format!(
-        "SELECT b.id, b.number, b.title, c.id, b.due_date \
-         FROM card_assignees AS ca \
-         JOIN blocks AS b ON b.id = ca.card_id AND b.container_id = ca.container_id \
-         JOIN containers AS c ON c.id = ca.container_id \
-         JOIN workspaces AS w ON w.id = c.workspace_id \
-         JOIN organizations AS o ON o.id = w.org_id \
-         JOIN workspace_members AS wm ON wm.workspace_id = w.id AND wm.user_id = ca.user_id \
-         WHERE ca.org_id = '{}'::uuid AND ca.user_id = '{}'::uuid \
-           AND c.workspace_id = '{}'::uuid AND c.kind = 'board' AND c.is_template = false \
-           AND b.type = 'card' AND b.is_done = false AND b.due_date IS NOT NULL \
-           AND b.due_date <= '2026-12-18' AND w.org_id = '{}'::uuid \
-           AND w.deleted_at IS NULL AND o.deleted_at IS NULL \
-           AND ca.org_id = b.org_id AND b.org_id = c.org_id AND c.org_id = w.org_id AND wm.org_id = w.org_id \
-         ORDER BY b.due_date ASC, b.created_at ASC, b.id ASC LIMIT 132",
-        s.test.org_id, s.user_id, s.test.workspace_id, s.test.org_id
+    // 3. Assigned due cards (production SQL + literal is_done=false & is_template=false)
+    let p_cards = org_store
+        .explain_workspace_today_cards_generic(ws, uid, "2026-12-18")
+        .await
+        .expect("explain cards");
+    assert_generic_plan(
+        "3_cards_today",
+        &p_cards,
+        "blocks_due_date_idx",
+        "blocks",
+        2500,
+        1..=20,
     );
-    let p3 = run_explain(conn, org_set, &cards_sql).await;
-    assert_uses_index("3_cards_today", &p3, "blocks_due_date_idx", "blocks");
 
-    let goals_sql = format!(
-        "SELECT g.id, g.title, \
-           (SELECT max(c.created_at) FROM goal_checkins AS c \
-            WHERE c.org_id = g.org_id AND c.goal_id = g.id) AS last_checkin_at \
-         FROM goals AS g \
-         WHERE g.archived_at IS NULL \
-           AND g.status IN ('on_track', 'at_risk', 'off_track') \
-           AND g.org_id = '{}'::uuid AND g.workspace_id = '{}'::uuid \
-           AND g.owner_user_id = '{}'::uuid \
-         ORDER BY last_checkin_at ASC NULLS FIRST, g.id",
-        s.test.org_id, s.test.workspace_id, s.user_id
+    // 4. Enrolled courses for workspace learning today (production SQL)
+    let p_courses = org_store
+        .explain_enrolled_courses_generic(ws, uid)
+        .await
+        .expect("explain enrolled courses");
+    assert_generic_plan(
+        "4_enrolled_courses_today",
+        &p_courses,
+        "containers_workspace_kind_idx",
+        "containers",
+        400,
+        10..=30,
     );
-    let p4 = run_explain(conn, org_set, &goals_sql).await;
-    assert_uses_index(
-        "4_goals_due_checkins",
-        &p4,
+
+    // 5. Due goal check-ins (production SQL + partial active-goal index)
+    let p_goals = org_store
+        .explain_due_goal_checkins_generic(ws, uid)
+        .await
+        .expect("explain goals");
+    assert_generic_plan(
+        "5_goals_due_checkins",
+        &p_goals,
         "goals_owner_active_idx",
         "goals",
+        150,
+        10..=20,
+    );
+}
+
+async fn audit_notification_and_trip_plans(s: &SeededHotpaths) {
+    let org_store = &s.test.store;
+    let sys_store = s.test.system();
+    let ws = &s.test.workspace_id;
+    let uid = &s.user_id;
+
+    // 6. Unread notification count (production SQL + open-org wall EXISTS)
+    let reader = NotificationReader {
+        user_id: uid,
+        making: Making::with_password(),
+    };
+    let p_unread = sys_store
+        .explain_unread_notifications_generic(reader)
+        .await
+        .expect("explain unread notifications");
+    assert_generic_plan(
+        "6_notifications_unread_count",
+        &p_unread,
+        "notifications_unread_idx",
+        "notifications",
+        40,
+        1..=1,
+    );
+
+    // 7. Notification inbox page (production SQL + open-org wall EXISTS)
+    let p_inbox = sys_store
+        .explain_notifications_found_generic(
+            reader,
+            NotificationFilter::INBOX,
+            Paging {
+                page: 0,
+                per_page: NonZeroU32::new(30).expect("page size"),
+            },
+        )
+        .await
+        .expect("explain notifications inbox");
+    assert_generic_plan(
+        "7_notifications_inbox",
+        &p_inbox,
+        "notifications_inbox_idx",
+        "notifications",
+        60,
+        1..=30,
+    );
+
+    // 8. Readable trips for today (production SQL + inherited-membership joins)
+    let p_trips = org_store
+        .explain_readable_trips_generic(ws, uid)
+        .await
+        .expect("explain readable trips");
+    assert_generic_plan(
+        "8_containers_readable_trips",
+        &p_trips,
+        "containers_workspace_kind_idx",
+        "containers",
+        250,
+        10..=30,
+    );
+
+    // 9. Trip note checklist tasks (production SQL)
+    let trip_refs: Vec<&str> = s.trip_ids.iter().map(String::as_str).collect();
+    let p_trip_notes = org_store
+        .explain_trip_note_tasks_generic(&trip_refs)
+        .await
+        .expect("explain trip notes");
+    assert_generic_plan(
+        "9_blocks_trip_notes",
+        &p_trip_notes,
+        "blocks_container_type_created_at_idx",
+        "blocks",
+        300,
+        150..=150,
     );
 }
 
 #[tokio::test]
-async fn audit_hotpath_explain_plans() {
+async fn audit_hotpath_generic_explain_plans() {
     let s = seed_hotpaths().await;
-    let mut conn = PgConnection::connect(&s.test.database_connection())
-        .await
-        .expect("connect as fvoci role");
-    let org_set = format!("SELECT set_config('fvoci.org', '{}', true)", s.test.org_id);
-    let sys_set = "SELECT set_config('fvoci.system', 'on', true)";
-
-    check_today_and_goal_plans(&mut conn, &s, &org_set).await;
-
-    let notif_unread_sql = format!(
-        "SELECT COUNT(*) FROM notifications \
-         WHERE read_at IS NULL AND recipient_id = '{}'::uuid \
-           AND EXISTS (SELECT 1 FROM organizations AS live_org \
-             WHERE live_org.id = notifications.org_id AND live_org.deleted_at IS NULL \
-               AND (live_org.kind = 'personal' OR (live_org.kind = 'shared' \
-                 AND NOT EXISTS (SELECT 1 FROM oidc_providers AS p \
-                   WHERE p.org_id = live_org.id AND p.sso_required = true))))",
-        s.user_id
-    );
-    let p5b = run_explain(&mut conn, sys_set, &notif_unread_sql).await;
-    assert_uses_index(
-        "5b_notifications_unread_count",
-        &p5b,
-        "Index Only Scan using notifications_unread_idx",
-        "notifications",
-    );
-
-    let notif_inbox_sql = format!(
-        "SELECT id, org_id, kind, updated_at FROM notifications \
-         WHERE recipient_id = '{}'::uuid AND archived_at IS NULL \
-           AND EXISTS (SELECT 1 FROM organizations AS live_org \
-             WHERE live_org.id = notifications.org_id AND live_org.deleted_at IS NULL \
-               AND (live_org.kind = 'personal' OR (live_org.kind = 'shared' \
-                 AND NOT EXISTS (SELECT 1 FROM oidc_providers AS p \
-                   WHERE p.org_id = live_org.id AND p.sso_required = true)))) \
-         ORDER BY updated_at DESC, id DESC LIMIT 30",
-        s.user_id
-    );
-    let p5c = run_explain(&mut conn, sys_set, &notif_inbox_sql).await;
-    assert_uses_index(
-        "5c_notifications_inbox",
-        &p5c,
-        "notifications_inbox_idx",
-        "notifications",
-    );
-
-    let trips_sql = format!(
-        "SELECT c.id, c.title, c.icon, s.start_date, s.end_date \
-         FROM containers AS c \
-         LEFT JOIN trip_settings AS s ON s.container_id = c.id AND s.org_id = c.org_id \
-         LEFT JOIN container_members AS cm ON cm.container_id = c.id AND cm.user_id = '{}'::uuid AND cm.org_id = c.org_id \
-         WHERE c.workspace_id = '{}'::uuid AND c.kind = 'trip' AND c.is_template = false \
-         ORDER BY c.id ASC",
-        s.user_id, s.test.workspace_id
-    );
-    let p6 = run_explain(&mut conn, &org_set, &trips_sql).await;
-    assert_uses_index(
-        "6_containers_readable_trips",
-        &p6,
-        "containers_workspace_kind_idx",
-        "containers",
-    );
-
-    let trip_list = s
-        .trip_ids
-        .iter()
-        .map(|id| format!("'{id}'::uuid"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let trip_notes_sql = format!(
-        "SELECT container_id, id, title, fields ->> 'tripSectionKind', fields ->> 'dayDate', \
-           body_tasks_total, body_tasks_done \
-         FROM blocks WHERE org_id = '{}'::uuid AND type = 'page' AND parent_id IS NULL \
-           AND container_id IN ({trip_list}) ORDER BY container_id ASC, id ASC",
-        s.test.org_id
-    );
-    let p7 = run_explain(&mut conn, &org_set, &trip_notes_sql).await;
-    assert_uses_index(
-        "7_blocks_trip_notes",
-        &p7,
-        "blocks_container_type_created_at_idx",
-        "blocks",
-    );
-
-    conn.close().await.expect("close");
+    audit_org_today_plans(&s).await;
+    audit_notification_and_trip_plans(&s).await;
     s.test.teardown().await;
 }

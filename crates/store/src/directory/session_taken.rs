@@ -95,8 +95,10 @@ impl Making<&str> {
                 .push(" AND u.password_hash = ''))");
         }
         sql.push_bind(" OR (live_org.kind = ", OrgKind::Shared.as_str())
-            .push(" AND NOT EXISTS (SELECT 1 FROM oidc_providers AS p WHERE p.org_id = live_org.id")
-            .push_bind(" AND p.sso_required = ", true);
+            .push(
+                " AND NOT EXISTS (SELECT 1 FROM oidc_providers AS p \
+                 WHERE p.org_id = live_org.id AND p.sso_required = true",
+            );
         if let Some(provider_id) = self.through
             && fvoci_model::is_id(provider_id)
         {
@@ -256,15 +258,12 @@ pub(crate) async fn memberships_of(
          JOIN organizations AS o ON o.id = t.org_id",
     );
     push_org_retention_joins(&mut sql);
-    sql.push_bind(
-        " LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = ",
-        true,
-    )
-    .push_bind(" WHERE wm.user_id = ", Id(user_id))
-    .push(IN_USE)
-    .push(&scope.same_organization(&[("wm", "t")]))
-    .push_bind(" ORDER BY CASE WHEN o.kind = ", OrgKind::Personal.as_str())
-    .push(" THEN 1 ELSE 0 END, o.created_at, o.id, t.created_at, t.id");
+    sql.push(" LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = true")
+        .push_bind(" WHERE wm.user_id = ", Id(user_id))
+        .push(IN_USE)
+        .push(&scope.same_organization(&[("wm", "t")]))
+        .push_bind(" ORDER BY CASE WHEN o.kind = ", OrgKind::Personal.as_str())
+        .push(" THEN 1 ELSE 0 END, o.created_at, o.id, t.created_at, t.id");
     scope
         .fetch_all(sql)
         .await?

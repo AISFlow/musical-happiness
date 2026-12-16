@@ -24,7 +24,7 @@ use crate::{block_derived, card_numbers, container_kinds, members, subscriptions
 pub(crate) const OLDEST_CONTAINER_FIRST: &str = " ORDER BY b.created_at, b.id";
 
 pub use crate::container_membership::{MemberAdded, MemberUpdated};
-pub use crate::container_team_access::ContainerAccessFacts;
+pub use crate::container_team_access::{ContainerAccessFacts, RefResolutionChunk};
 
 /// The name of every board column, in the order rows are read and written.
 pub(crate) const CONTAINER_COLUMNS: &str = "id, workspace_id, created_by, modified_by, \
@@ -470,8 +470,7 @@ pub(crate) fn select_containers_of_user(
         " FROM containers AS b LEFT JOIN container_members AS bm ON b.id = bm.container_id \
          AND bm.user_id = ",
     ]);
-    sql.bind(Id(user_id))
-        .push_bind(" WHERE b.is_template = ", false);
+    sql.bind(Id(user_id)).push(" WHERE b.is_template = false");
     container_kinds::push_kinds(&mut sql, "b.kind", kinds);
     match public_containers {
         PublicContainers::Include => {

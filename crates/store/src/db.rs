@@ -19,6 +19,8 @@ use crate::error::StoreError;
 
 mod checked;
 mod execute;
+#[cfg(feature = "test-util")]
+mod explain;
 mod locks;
 mod params;
 mod scope;

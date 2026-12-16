@@ -543,6 +543,13 @@ async fn account(case: &mut Case) {
     case.present("getMe", &[], &user).await;
     let workspace = case.workspace.clone();
     case.present("getMyWorkspaces", &[], &workspace).await;
+    let bootstrap = case.present("getBootstrap", &[], &user).await.value();
+    assert!(
+        bootstrap["workspaces"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|w| w["id"] == workspace)),
+        "bootstrap lists the founder's workspace: {bootstrap}"
+    );
     let org = case.org.clone();
     case.present("getMyOrganizations", &[], &org).await;
     case.run(

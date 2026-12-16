@@ -14,7 +14,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{FromRow, Id, Row, Sql, Time};
+use crate::db::{FromRow, Id, Row, Scope, Sql, Time};
 use crate::directory::{HAS_PASSWORD, Making, org_kind, taken};
 use crate::error::StoreError;
 use crate::search_docs::select_documents;
@@ -121,6 +121,14 @@ pub(crate) const NOTIFICATION_COLUMNS: &str = "id, org_id, kind, source_id, bloc
      jsonb_array_length(doers)::bigint, \
      read_at, actor_token_name, archived_at, automation_name";
 
+/// Builds the unread notification count query for `reader` across session-opened orgs.
+pub(crate) fn unread_notifications_sql(scope: &Scope<'_>, reader: NotificationReader<'_>) -> Sql {
+    let mut sql =
+        scope.sql("SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND recipient_id = ");
+    reader.push_theirs(&mut sql);
+    sql
+}
+
 impl Store {
     /// A page of the notifications of a reader's inbox (those not put away), of every
     /// organization their session opens, the newest first. What each is about is named
@@ -152,10 +160,7 @@ impl Store {
     ) -> Result<i64, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND recipient_id = ",
-                );
-                reader.push_theirs(&mut sql);
+                let sql = unread_notifications_sql(scope, reader);
                 Ok(scope.first(sql).await?.unwrap_or(0))
             })
             .await
@@ -229,24 +234,30 @@ impl Store {
     ) -> Result<Option<String>, StoreError> {
         self.system()
             .transaction(async |scope| {
-                let mut sql =
-                    scope.sql("SELECT org_id, read_at FROM notifications WHERE recipient_id = ");
-                reader.push_theirs(&mut sql);
-                sql.push_bind(" AND id = ", Id(notification_id));
-                let Some(row) = scope.fetch_optional(sql).await? else {
-                    return Ok(None);
-                };
-                if row.opt_time(1)?.is_none() {
-                    let mut sql = scope.sql("UPDATE notifications SET read_at = ");
-                    sql.push(&scope.greatest_open())
-                        .bind(Time(now))
-                        .push(", updated_at) WHERE recipient_id = ");
-                    reader.push_theirs(&mut sql);
-                    sql.push_bind(" AND id = ", Id(notification_id))
-                        .push(" AND read_at IS NULL");
-                    scope.execute(sql).await?;
+                let mut update = scope.sql("UPDATE notifications SET read_at = ");
+                update
+                    .push(&scope.greatest_open())
+                    .bind(Time(now))
+                    .push(", updated_at) WHERE recipient_id = ");
+                reader.push_theirs(&mut update);
+                update
+                    .push_bind(" AND id = ", Id(notification_id))
+                    .push(" AND read_at IS NULL RETURNING org_id");
+                if let Some(row) = scope.fetch_optional(update).await? {
+                    return Ok(Some(row.id(0)?));
                 }
-                Ok(Some(row.id(0)?))
+                // Guarded idempotence: only return `Some(org_id)` if the row is already
+                // read AND its organization is currently opened by this session.
+                let mut already_read =
+                    scope.sql("SELECT org_id FROM notifications WHERE recipient_id = ");
+                reader.push_theirs(&mut already_read);
+                already_read
+                    .push_bind(" AND id = ", Id(notification_id))
+                    .push(" AND read_at IS NOT NULL");
+                match scope.fetch_optional(already_read).await? {
+                    Some(row) => Ok(Some(row.id(0)?)),
+                    None => Ok(None),
+                }
             })
             .await
     }
@@ -379,10 +390,9 @@ impl Store {
                      FROM containers AS c \
                      JOIN workspaces AS w ON w.id = c.workspace_id \
                      JOIN organizations AS o ON o.id = w.org_id \
-                     WHERE c.is_template = ",
+                     WHERE c.is_template = false",
                 );
-                sql.bind(false)
-                    .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
+                sql.push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
                     .push(&scope.same_organization(&[("c", "w")]))
                     .push(" AND c.id IN (")
                     .bind_list(batch.iter().map(|id| Id(id)))

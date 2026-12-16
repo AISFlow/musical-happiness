@@ -36,6 +36,11 @@ pub const PUT_PROPERTIES_DENIED: &str = "access denied to change the properties 
 /// The most pages a link by title is made a reference in when its page is made.
 const STUB_SOURCES_LINKED_MAX: usize = 50;
 
+/// Maximum source pages preloaded together when rewriting `[[title]]` stubs, keeping
+/// peak in-memory body buffers bounded (`4 * 6 MiB <= 24 MiB`) while still amortizing
+/// database pool checkouts across batches.
+const STUB_PRELOAD_BATCH: usize = 4;
+
 /// A refusal of front matter, a canvas or a question, as the request's error: a 400
 /// whose entry of `errors` names the member and the reason.
 pub(crate) fn refused(refusal: NoteRefusal) -> AppError {
@@ -141,33 +146,9 @@ impl App {
                 (page, true, sources)
             }
         };
-        let mut linked = 0;
-        let to_link: Vec<&str> = sources
-            .iter()
-            .take(STUB_SOURCES_LINKED_MAX)
-            .map(String::as_str)
-            .collect();
-        let mut preloaded = if to_link.is_empty() {
-            HashMap::new()
-        } else {
-            self.store().pages_of_wiki(&wiki.id, &to_link).await?
-        };
-        for source_id in to_link {
-            let initial = preloaded.remove(source_id);
-            if self
-                .link_title_in(
-                    on.user_id(),
-                    wiki,
-                    source_id,
-                    initial,
-                    (&new.title, &page.id),
-                    agent,
-                )
-                .await?
-            {
-                linked += 1;
-            }
-        }
+        let linked = self
+            .link_stub_sources(on.user_id(), wiki, &sources, (&new.title, &page.id), agent)
+            .await;
         Ok(StubPageMade {
             page: Page::from(page),
             created,
@@ -176,12 +157,87 @@ impl App {
         })
     }
 
+    /// Rewrites `[[title]]` links in up to [`STUB_SOURCES_LINKED_MAX`] candidate source
+    /// pages in bounded batches of [`STUB_PRELOAD_BATCH`], releasing each batch's page
+    /// bodies before fetching the next. Because the target page is already committed,
+    /// batch-read and per-source errors are logged and skipped rather than failing the
+    /// response.
+    async fn link_stub_sources(
+        &self,
+        user_id: &str,
+        wiki: &Container,
+        sources: &[String],
+        (title, target_id): (&str, &str),
+        agent: Option<ByAgent<'_>>,
+    ) -> u32 {
+        let mut linked = 0;
+        let to_link: Vec<&str> = sources
+            .iter()
+            .take(STUB_SOURCES_LINKED_MAX)
+            .map(String::as_str)
+            .collect();
+        for chunk in to_link.chunks(STUB_PRELOAD_BATCH) {
+            let mut preloaded = match self.store().pages_of_wiki(&wiki.id, chunk).await {
+                Ok(pages) => pages,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        wiki_id = %wiki.id,
+                        batch_len = chunk.len(),
+                        "batch preload of stub sources failed; falling back to per-source reads"
+                    );
+                    HashMap::new()
+                }
+            };
+            for &source_id in chunk {
+                let initial = preloaded.remove(source_id);
+                match self
+                    .link_title_in(user_id, wiki, source_id, initial, (title, target_id), agent)
+                    .await
+                {
+                    Ok(true) => linked += 1,
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            source_id,
+                            target_id,
+                            "a link by title stayed text: rewriting source page failed after target page committed"
+                        );
+                    }
+                }
+            }
+        }
+        linked
+    }
+
+    /// Exposes [`Self::link_title_in`] to integration tests for exercising stale-preload
+    /// conflict retry, stale-empty recheck, and batch-preload fallback paths directly.
+    ///
+    /// # Errors
+    ///
+    /// Propagates unexpected write errors from `patch_loaded_block_as`.
+    #[cfg(any(test, feature = "test-util"))]
+    pub async fn link_title_in_with_preload(
+        &self,
+        user_id: &str,
+        wiki: &Container,
+        source_id: &str,
+        initial: Option<Block>,
+        (title, target_id): (&str, &str),
+        agent: Option<ByAgent<'_>>,
+    ) -> Result<bool, AppError> {
+        self.link_title_in(user_id, wiki, source_id, initial, (title, target_id), agent)
+            .await
+    }
+
     /// Makes the links by `title` of the page `source_id` of `wiki` references to
-    /// `target_id`, as `user_id` writes; whether it did. Attempt 1 reuses the batch-read
-    /// `initial` page (and known `wiki.workspace_id`) to avoid per-page re-reads; only a
-    /// concurrent `Conflict` triggers a single fresh reload via [`App::page_of`]. A page
-    /// gone, one with active human editors when an agent writes, or one changed twice
-    /// while it was read, keeps its links by title, which name the page.
+    /// `target_id`, as `user_id` writes; whether it did. Reuses the batch-read `initial`
+    /// page when present to avoid per-page re-reads; a stale-empty preload (missing from
+    /// the batch or lacking a matching link) triggers one fresh [`App::page_of`] check
+    /// before skipping, and a concurrent `Conflict` reloads once via [`App::page_of`].
+    /// A page gone, an unreadable source page, one with active human editors when an
+    /// agent writes, or one changed twice while it was read keeps its links by title.
     async fn link_title_in(
         &self,
         user_id: &str,
@@ -191,25 +247,37 @@ impl App {
         (title, target_id): (&str, &str),
         agent: Option<ByAgent<'_>>,
     ) -> Result<bool, AppError> {
-        for attempt in 0..2 {
-            let source = if attempt == 0 {
-                let Some(page) = initial.take() else {
-                    return Ok(false);
-                };
-                page
-            } else {
-                let Ok(page) = self.page_of(&wiki.id, source_id).await else {
-                    return Ok(false);
-                };
-                page
+        let mut attempts = 0;
+        while attempts < 2 {
+            let (source, from_preload) = match initial.take() {
+                Some(page) => (page, true),
+                None => match self.page_of(&wiki.id, source_id).await {
+                    Ok(page) => (page, false),
+                    Err(error) => {
+                        if error.kind() != ErrorKind::NotFound {
+                            tracing::warn!(
+                                %error,
+                                source_id,
+                                target_id,
+                                "a link by title stayed text: failed to load source page"
+                            );
+                        }
+                        return Ok(false);
+                    }
+                },
             };
             let Some(body) = source
                 .body
                 .as_ref()
                 .and_then(|body| link_titled(body, title, target_id))
             else {
+                if from_preload {
+                    // Preloaded snapshot lacked the link; do one fresh read before skipping.
+                    continue;
+                }
                 return Ok(false);
             };
+            attempts += 1;
             let patch = BlockPatch {
                 body: BodyChange::Set(body),
                 read_at: Some(source.updated_at),

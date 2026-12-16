@@ -10,7 +10,7 @@ use fvoci_model::{
 
 use super::notes::days::DayPlaces;
 use crate::containers::inherited_members_source;
-use crate::db::{Id, Scope};
+use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
 
 /// Output of [`workspace_today_trips_in`].
@@ -60,11 +60,8 @@ struct ReadableTripRow {
     end_date: Option<String>,
 }
 
-async fn list_readable_trips(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-) -> Result<Vec<ReadableTripRow>, StoreError> {
+/// Builds the query listing readable non-template trips in `workspace_id` for `user_id`.
+pub(crate) fn readable_trips_sql(scope: &Scope<'_>, workspace_id: &str, user_id: &str) -> Sql {
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(["SELECT c.id, c.title, c.icon, s.start_date, s.end_date \
          FROM containers AS c \
@@ -83,13 +80,21 @@ async fn list_readable_trips(
         .push(&scope.same_organization(&[("wm", "c")]))
         .push_bind(" WHERE c.workspace_id = ", Id(workspace_id))
         .push_bind(" AND c.kind = ", ContainerKind::Trip.as_str())
-        .push_bind(" AND c.is_template = ", false)
+        .push(" AND c.is_template = false")
         .push(" AND (cm.user_id IS NOT NULL OR im.user_id IS NOT NULL OR (c.visibility = ")
         .bind(ContainerVisibility::Open.as_str())
         .push_bind(" AND wm.role IN (", WorkspaceRole::Admin.as_str())
         .push_bind(", ", WorkspaceRole::Member.as_str())
         .push("))) ORDER BY c.id ASC");
+    sql
+}
 
+async fn list_readable_trips(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<Vec<ReadableTripRow>, StoreError> {
+    let sql = readable_trips_sql(scope, workspace_id, user_id);
     let mut out = Vec::new();
     for row in scope.fetch_all(sql).await? {
         out.push(ReadableTripRow {
@@ -111,11 +116,8 @@ struct NoteTasks {
     today: Option<TodayTripNote>,
 }
 
-async fn load_note_tasks(
-    scope: &mut Scope<'_>,
-    trip_ids: &[&str],
-    today_str: &str,
-) -> Result<BTreeMap<String, NoteTasks>, StoreError> {
+/// Builds the query loading top-level trip note checklist counts for `trip_ids`.
+pub(crate) fn note_tasks_sql(scope: &Scope<'_>, trip_ids: &[&str]) -> Result<Sql, StoreError> {
     let mut sql = scope.sql(
         "SELECT container_id, id, title, fields ->> 'tripSectionKind', fields ->> 'dayDate', \
          body_tasks_total, body_tasks_done, fields -> 'order' FROM blocks WHERE org_id = ",
@@ -124,6 +126,15 @@ async fn load_note_tasks(
         .push(" AND type = 'page' AND parent_id IS NULL AND container_id IN (")
         .bind_list(trip_ids.iter().copied().map(Id))
         .push(") ORDER BY container_id ASC, id ASC");
+    Ok(sql)
+}
+
+async fn load_note_tasks(
+    scope: &mut Scope<'_>,
+    trip_ids: &[&str],
+    today_str: &str,
+) -> Result<BTreeMap<String, NoteTasks>, StoreError> {
+    let sql = note_tasks_sql(scope, trip_ids)?;
     let mut map: BTreeMap<String, NoteTasks> = BTreeMap::new();
     let mut days = DayPlaces::default();
     for row in scope.fetch_all(sql).await? {

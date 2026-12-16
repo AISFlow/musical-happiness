@@ -533,6 +533,133 @@ async fn a_session_its_organization_does_not_take_reaches_nothing_it_was_told_th
     fake.stop();
 }
 
+/// Asserts that `client` receives 404 and the store returns `None` for reading `ids`
+/// with a password session after SSO is enforced on the organization.
+async fn assert_walled_reads_refused(th: &TestServer, user_id: &str, ids: &[&str]) {
+    let pw_reader = NotificationReader {
+        user_id,
+        making: Making::with_password(),
+    };
+    for &id in ids {
+        th.client2
+            .post(&format!("/notifications/{id}/read"), &Value::Null)
+            .await
+            .check_error(reqwest::StatusCode::NOT_FOUND, "notification not found");
+        assert_eq!(
+            th.app
+                .store()
+                .read_notification(pw_reader, id, fvoci_server::auth::now_millis())
+                .await
+                .expect("store read_notification"),
+            None,
+            "notification {id} in SSO-walled org must return None"
+        );
+    }
+}
+
+/// Guarded `read_notification` preserves idempotent 204 when already read in an open org,
+/// and returns 404 (and `Ok(None)` in the store) once the org enforces SSO — for both
+/// unread and already-read notifications — leaving unread rows untouched.
+#[tokio::test]
+async fn read_notification_refuses_newly_sso_walled_org_and_stays_idempotent_when_open() {
+    use crate::common::ROOT_WORKSPACE_ID;
+    use crate::fake_oidc::FakeProvider;
+    use crate::oidc::{org_of, set_provider, with_key_and_private_addresses};
+    use crate::sso::{Passwords, admin_through_provider, require_sso, through_provider, tie};
+
+    let fake = FakeProvider::start().await;
+    let th = Setup::local_mode()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .configure(with_key_and_private_addresses)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&th).await;
+    set_provider(&th, &org_id, &fake).await;
+    let b = th.client2.me().await.id;
+    tie(&th, &th.client2, &fake, "subject-of-user2").await;
+
+    let board: Container = th
+        .client
+        .create_board(&new_board(
+            ROOT_WORKSPACE_ID,
+            ContainerVisibility::Private,
+            "Read Guarded",
+        ))
+        .await
+        .created_json();
+    give_in(&th, ROOT_WORKSPACE_ID, &board.id, &b, "viewer").await;
+
+    for title in ["First Mention", "Second Mention"] {
+        th.client
+            .post(
+                &format!("/w/{ROOT_WORKSPACE_ID}/boards/{}/cards", board.id),
+                &json!({"title": title, "body": mentioning(&[&b])}),
+            )
+            .await
+            .check_created();
+    }
+    let items = told(&th, &th.client2).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    let read_id = items[0].id.clone();
+    let unread_id = items[1].id.clone();
+
+    // Open org: marking read succeeds and repeated reads stay idempotent (keeping read_at).
+    th.client2
+        .post(&format!("/notifications/{read_id}/read"), &Value::Null)
+        .await
+        .check_no_content();
+    let first_read_at = told(&th, &th.client2)
+        .await
+        .into_iter()
+        .find(|n| n.id == read_id)
+        .expect("read item")
+        .read_at;
+    assert!(first_read_at > 0);
+    th.client2
+        .post(&format!("/notifications/{read_id}/read"), &Value::Null)
+        .await
+        .check_no_content();
+    let second_read_at = told(&th, &th.client2)
+        .await
+        .into_iter()
+        .find(|n| n.id == read_id)
+        .expect("read item")
+        .read_at;
+    assert_eq!(
+        second_read_at, first_read_at,
+        "idempotent read keeps timestamp"
+    );
+
+    // Org turns on SSO: password session gets 404 (and store returns None) for BOTH rows.
+    let admin = admin_through_provider(&th, &fake, &org_id).await;
+    require_sso(&admin, &org_id, &fake, Passwords::Refused)
+        .await
+        .check_ok();
+    assert_walled_reads_refused(&th, &b, &[&unread_id, &read_id]).await;
+
+    // Through the provider, the unread notification is still unread and can be marked read.
+    let through = through_provider(&th, &fake, &org_id, "subject-of-user2").await;
+    let visible = told(&th, &through).await;
+    let still_unread = visible
+        .iter()
+        .find(|n| n.id == unread_id)
+        .expect("unread notification visible through provider");
+    assert_eq!(
+        still_unread.read_at, 0,
+        "password session did not mark it read"
+    );
+    through
+        .post(&format!("/notifications/{unread_id}/read"), &Value::Null)
+        .await
+        .check_no_content();
+    assert_eq!(unread(&through).await, 0);
+
+    th.teardown().await;
+    fake.stop();
+}
+
 /// What is left out is what the organization behind its provider told, and no more:
 /// with two organizations, one of which takes only its provider's sessions, a
 /// password session lists, counts and marks what the other told; a session made

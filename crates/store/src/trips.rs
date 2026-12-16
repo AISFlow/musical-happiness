@@ -11,7 +11,7 @@ mod links;
 pub(crate) mod notes;
 mod search;
 mod snapshot;
-mod today;
+pub(crate) mod today;
 
 use std::collections::BTreeMap;
 

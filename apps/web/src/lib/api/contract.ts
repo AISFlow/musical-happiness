@@ -3736,6 +3736,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session bootstrap snapshot
+         * @description What a signed-in client reads once on boot, in one consistent snapshot of the
+         *     database: the user (`me`, as `getMe`), their workspaces (`workspaces`, as
+         *     `getMyWorkspaces`), their settings (`settings`, as `getUserSettings`), and the
+         *     server's default trash retention period (`trashRetentionDays`, as
+         *     `getClientConfig`). Remains accessible while the account's processing is suspended
+         *     (`processingSuspendedAt` present), answering empty `workspaces` and default
+         *     `settings` without 403 retries.
+         */
+        get: operations["getBootstrap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/calendar-feed": {
         parameters: {
             query?: never;
@@ -27560,6 +27586,27 @@ export interface components {
             /** @description The handle. */
             username: string;
         };
+        /** @description What a signed-in client reads once on boot, in one consistent snapshot of the database. */
+        UserBootstrap: {
+            /** @description The signed-in user's account, as `getMe` answers it. */
+            me: components["schemas"]["Me"];
+            /**
+             * @description The user's display and notification settings, as `getUserSettings` answers them;
+             *     defaults while processing is suspended.
+             */
+            settings: components["schemas"]["UserSettings"];
+            /**
+             * Format: int32
+             * @description How many whole days deleted items stay in the trash by default
+             *     (`trash_retention_days`, matching `ClientConfig.trashRetentionDays`).
+             */
+            trashRetentionDays: number;
+            /**
+             * @description The workspaces the user is a member of, as `getMyWorkspaces` lists them; empty
+             *     while processing is suspended (`me.processingSuspendedAt` present).
+             */
+            workspaces: components["schemas"]["UserWorkspace"][];
+        };
         /** @description The identifiers of the users asked for: at least one, at most 200. */
         UserIds: string[];
         /**
@@ -33764,6 +33811,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getBootstrap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session bootstrap snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserBootstrap"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {

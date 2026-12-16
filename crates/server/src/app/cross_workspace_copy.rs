@@ -21,12 +21,11 @@ use super::{App, Changes};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use crate::metrics::{ContainerWork, CourseSource};
-use crate::permissions::Actor;
 
 mod public_site;
 mod references;
 mod sanitize;
-use references::{collect_external_ref_ids, resolve_external_titles};
+use references::{authorize_source_copy, collect_external_ref_ids, resolve_external_titles};
 use sanitize::{build_member_name_map, sanitize_copied_blocks};
 
 const COPY_STREAM_BATCH: usize = 64;
@@ -43,8 +42,6 @@ struct SourceSnapshot {
 struct AuthorizedCopy {
     source_org_app: App,
     source_app: App,
-    source_actor: Actor,
-    source_read_after: fvoci_store::Fence,
     source_org_id: String,
     source_kind: OrgKind,
     target_app: App,
@@ -74,7 +71,7 @@ impl App {
             .authorize_workspace_copy(session, source_ws_id, container_id, request)
             .await?;
         let snapshot = self
-            .read_source_snapshot(&auth, source_ws_id, container_id, &session.user_id)
+            .read_source_snapshot(&auth, session, source_ws_id, container_id)
             .await?;
         // Record copies out of a shared org beforehand: failure stops the copy, and a
         // later copy error leaves the entry (the safer error). The destination org or
@@ -122,30 +119,11 @@ impl App {
             .union(ContainerKinds::WIKIS)
             .union(ContainerKinds::COURSES)
             .union(ContainerKinds::JOURNALS);
-        let source_actor = Actor {
-            org: source_entered.org_role,
-            workspace: Some(source_entered.role),
-        };
         let source_app = source_entered
             .app
-            .in_workspace_with_actor(
-                source_ws_id,
-                &session.user_id,
-                (source_actor, source_entered.read_after),
-            )
+            .in_workspace(source_ws_id)
             .reaching(copyable_kinds);
-        let access = source_app
-            .container_access(&session.user_id, container_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("board"))?;
-        if !access.grant.sees() || access.grant.manages_only() {
-            return Err(AppError::not_found("board"));
-        }
-        if !access.actor.works_there()
-            || (!access.container.is_template && !access.has_membership())
-        {
-            return Err(AppError::forbidden("access denied to copy board"));
-        }
+        authorize_source_copy(&source_app, session, source_ws_id, container_id).await?;
         let target_entered = self
             .enter_workspace(session, target_ws_id)
             .await?
@@ -173,24 +151,14 @@ impl App {
                 .with_reason(Reason::CopyOutDisabled));
             }
         }
-        let target_actor = Actor {
-            org: target_entered.org_role,
-            workspace: Some(target_entered.role),
-        };
         Ok(AuthorizedCopy {
             source_org_app: source_entered.app,
             source_app,
-            source_actor,
-            source_read_after: source_entered.read_after,
             source_org_id,
             source_kind: source_entered.kind,
             target_app: target_entered
                 .app
-                .in_workspace_with_actor(
-                    target_ws_id,
-                    &session.user_id,
-                    (target_actor, target_entered.read_after),
-                )
+                .in_workspace(target_ws_id)
                 .reaching(copyable_kinds),
             target_org_id,
             target_ws_id: target_ws_id.to_owned(),
@@ -200,9 +168,9 @@ impl App {
     async fn read_source_snapshot(
         &self,
         auth: &AuthorizedCopy,
+        session: &Session,
         source_ws_id: &str,
         container_id: &str,
-        user_id: &str,
     ) -> Result<SourceSnapshot, AppError> {
         auth.source_app.write_container_bodies(container_id).await?;
         let container = auth.source_app.container(container_id).await?;
@@ -227,15 +195,10 @@ impl App {
         // copies out (never of a diary, nor of an open board they only read).
         let ref_app = auth
             .source_org_app
-            .in_workspace_with_actor(
-                source_ws_id,
-                user_id,
-                (auth.source_actor, auth.source_read_after),
-            )
+            .in_workspace(source_ws_id)
             .reaching(ContainerKinds::SHARED);
         let external_titles =
-            resolve_external_titles(&ref_app, user_id, auth.source_actor, &external_ref_ids)
-                .await?;
+            resolve_external_titles(&ref_app, source_ws_id, session, &external_ref_ids).await?;
 
         let members = auth.source_org_app.workspace_members(source_ws_id).await?;
         let member_names = build_member_name_map(&members);

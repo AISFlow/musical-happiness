@@ -188,9 +188,6 @@ pub use calendar_feed::{
     CalendarFeedReview, CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken,
     NewCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
-pub use category_containers::ContainerPlace;
-pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use container_membership::{InitialMembersError, Standing};
 pub use containers::{ContainerAccessFacts, Joined, MemberAdded, MemberChange, MemberUpdated};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
 pub use course_exams::{
@@ -261,9 +258,7 @@ pub use passkeys::{
 pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
 #[cfg(feature = "test-util")]
 pub use revisions::HeldWrite;
-pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_text::{NumberSearch, TextFound, TextHit, TextSearch};
-pub use server_lock::{ServerFence, ServerLock};
 pub use sessions::{ConfirmedPassword, EndedSessionScope, PasswordSet, ProviderPut, SessionsEnded};
 pub use signups::{
     Confirmed, Proof, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS, Signup, SignupLookup,
@@ -277,7 +272,6 @@ pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, EmptyWorkspaceTrash, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
-pub use visibility::{VisibilityScope, VisibilityVersion};
 pub use webhook_deliveries::{
     Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, NotedTest, PREVIOUS_SECRET_SIGNS_MILLIS,
     Redelivery, Settled,
@@ -285,15 +279,21 @@ pub use webhook_deliveries::{
 pub use webhook_endpoints::{
     EndpointChange, EndpointChanged, EndpointDeleted, EndpointMade, NewEndpointRow,
 };
-pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
-pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
-pub use {diaries::DiaryMade, diaries::EntryMade, workspace_membership::MembershipChange};
-pub use {entitlements::OrgPlanEduSnapshot, file_refs::NewBodyFiles, users::AdminChange};
-pub use {error::StoreError, error::Taken, favorites::FavoriteAdded, favorites::StoredFavorite};
-pub use {password_reset::PASSWORD_RESET_LIFETIME_MILLIS, person_names::ChangedName};
-pub use {reactions::Reacted, revisions::Fence, revisions::ReadSet, revisions::Stamp};
-pub use {schema::SchemaCheck, subscriptions::WatchedBlock, unit_reviews::DueReviewCandidate};
+pub use {
+    audit_export::AuditExportCutoff, category_containers::ContainerPlace, clock::Clock,
+    comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT, connect::PoolStatus,
+    container_membership::InitialMembersError, container_membership::Standing,
+    containers::RefResolutionChunk, diaries::DiaryMade, diaries::EntryMade,
+    entitlements::OrgPlanEduSnapshot, error::StoreError, error::Taken, favorites::FavoriteAdded,
+    favorites::StoredFavorite, file_refs::NewBodyFiles,
+    password_reset::PASSWORD_RESET_LIFETIME_MILLIS, person_names::ChangedName, reactions::Reacted,
+    revisions::Fence, revisions::ReadSet, revisions::Stamp, schema::SchemaCheck,
+    search_docs::SearchAttachmentRange, search_docs::SearchDocument, server_lock::ServerFence,
+    server_lock::ServerLock, subscriptions::WatchedBlock, unit_reviews::DueReviewCandidate,
+    users::AdminChange, visibility::VisibilityScope, visibility::VisibilityVersion,
+    workspace_entry::Entering, workspace_entry::EntryRead, workspace_membership::MembershipChange,
+};
 
 use db::Scope;
 use observe::Watch;

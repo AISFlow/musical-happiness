@@ -18,6 +18,7 @@
 
 mod automations;
 mod databases;
+mod hotpaths;
 mod notes;
 mod personal_export;
 mod trips;

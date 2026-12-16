@@ -9,7 +9,7 @@
 
 mod cleanup;
 mod notes;
-mod today;
+pub(crate) mod today;
 
 use std::collections::HashMap;
 
@@ -343,7 +343,7 @@ impl Store {
                 .push(" AND ur.org_id = w.org_id AND b.container_id = ur.container_id")
                 .push_bind(" AND b.type = ", BlockType::Unit.as_str())
                 .push_bind(" AND c.kind = ", ContainerKind::Course.as_str())
-                .push_bind(" AND c.is_template = ", false)
+                .push(" AND c.is_template = false")
                 .push(" AND w.deleted_at IS NULL")
                 .push(" AND o.deleted_at IS NULL")
                 .push(" AND u.deleted_at IS NULL")

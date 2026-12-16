@@ -2,10 +2,52 @@
 
 use fvoci_model::{OrgKind, User, UserSettings, UserWorkspace, WorkspaceRole};
 
-use super::session_taken::{Making, memberships_of};
+use super::session_taken::{HAS_PASSWORD, Making, memberships_of, taken};
+use super::{IN_USE, WorkspaceAccess, org_kind, role};
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 use crate::users;
+
+/// Resolves a user's workspace and organization membership together with the
+/// workspace's session-opening rule inside an existing `scope` (either system-scoped or
+/// scoped to the workspace's own organization).
+pub(crate) async fn workspace_access_in(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    workspace_id: &str,
+) -> Result<Option<WorkspaceAccess>, StoreError> {
+    let mut sql = scope.sql([
+        "SELECT t.org_id, wm.role, om.role, p.id, o.kind, ",
+        HAS_PASSWORD,
+        " FROM workspace_members AS wm \
+         JOIN users AS u ON u.id = wm.user_id \
+         JOIN workspaces AS t ON t.id = wm.workspace_id \
+         JOIN organizations AS o ON o.id = t.org_id \
+         LEFT JOIN organization_members AS om \
+         ON om.org_id = t.org_id AND om.user_id = wm.user_id \
+         LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = true",
+    ]);
+    sql.push_bind(" WHERE wm.user_id = ", Id(user_id))
+        .push_bind(" AND wm.workspace_id = ", Id(workspace_id))
+        .push(IN_USE)
+        .push(&scope.same_organization(&[("wm", "t")]));
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(None);
+    };
+    let org_role = row.text(2)?;
+    let kind = org_kind(&row, 4)?;
+    Ok(Some(WorkspaceAccess {
+        org_id: row.id(0)?,
+        workspace_role: role(&row, 1)?,
+        org_role: if kind == OrgKind::Personal || org_role.is_empty() {
+            None
+        } else {
+            Some(role(&row, 2)?)
+        },
+        takes: taken(kind, row.id(3)?, &row.text(5)?),
+        kind,
+    }))
+}
 
 /// Pending email change address for `user_id` still valid at `now`, read inside `scope`.
 pub(crate) async fn email_change_of_in(

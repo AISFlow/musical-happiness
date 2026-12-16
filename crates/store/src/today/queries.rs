@@ -10,7 +10,7 @@ use fvoci_model::{
 use super::rows::today_card_from_row;
 use super::{TodayWindow, push_board_read_filter};
 use crate::containers::inherited_members_source;
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// Loads workspace & organization metadata for `workspace_id` within `scope`'s org.
@@ -159,17 +159,14 @@ where
     })
 }
 
-async fn workspace_today_cards_in<F>(
-    scope: &mut Scope<'_>,
+/// Builds the workspace `'Today'` due-cards query (literal `is_template = false` and
+/// `is_done = false` so PostgreSQL generic prepared plans prove partial index predicates).
+pub(crate) fn workspace_today_cards_sql(
+    scope: &Scope<'_>,
     workspace_id: &str,
-    workspace: &TodayWorkspaceMeta,
     user_id: &str,
-    today_str: &str,
-    window: &TodayWindow<'_, F>,
-) -> Result<(Vec<TodayCardItem>, bool), StoreError>
-where
-    F: Fn(i64) -> Option<String>,
-{
+    sql_max_due_date: &str,
+) -> Result<Sql, StoreError> {
     let fetch_limit = i64::try_from(TODAY_SECTION_LIMIT + 32).unwrap_or(132);
     let org = scope.org()?;
     let inherited = inherited_members_source(scope);
@@ -189,11 +186,11 @@ where
         .push_bind(" AND ca.user_id = ", Id(user_id))
         .push_bind(" AND c.workspace_id = ", Id(workspace_id))
         .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
-        .push_bind(" AND c.is_template = ", false)
+        .push(" AND c.is_template = false")
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
-        .push_bind(" AND b.is_done = ", false)
+        .push(" AND b.is_done = false")
         .push(" AND b.due_date IS NOT NULL")
-        .push_bind(" AND b.due_date <= ", window.sql_max_due_date)
+        .push_bind(" AND b.due_date <= ", sql_max_due_date)
         .push_bind(" AND w.org_id = ", org.clone())
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
@@ -203,6 +200,21 @@ where
         " ORDER BY b.due_date ASC, b.created_at ASC, b.id ASC LIMIT ",
         fetch_limit,
     );
+    Ok(sql)
+}
+
+async fn workspace_today_cards_in<F>(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    workspace: &TodayWorkspaceMeta,
+    user_id: &str,
+    today_str: &str,
+    window: &TodayWindow<'_, F>,
+) -> Result<(Vec<TodayCardItem>, bool), StoreError>
+where
+    F: Fn(i64) -> Option<String>,
+{
+    let sql = workspace_today_cards_sql(scope, workspace_id, user_id, window.sql_max_due_date)?;
 
     let mut matched = Vec::new();
     for row in scope.fetch_all(sql).await? {
@@ -226,14 +238,14 @@ where
     Ok((matched, has_more))
 }
 
-async fn workspace_today_meetings_in(
-    scope: &mut Scope<'_>,
+/// Builds the workspace `'Today'` upcoming study-meetings query.
+pub(crate) fn workspace_today_meetings_sql(
+    scope: &Scope<'_>,
     workspace_id: &str,
-    workspace: &TodayWorkspaceMeta,
     user_id: &str,
     now_millis: i64,
     until_millis: i64,
-) -> Result<(Vec<TodayMeetingItem>, bool), StoreError> {
+) -> Result<Sql, StoreError> {
     let fetch_limit = i64::try_from(TODAY_SECTION_LIMIT + 1).unwrap_or(101);
     let org = scope.org()?;
     let inherited = inherited_members_source(scope);
@@ -250,7 +262,7 @@ async fn workspace_today_meetings_in(
         .push_bind(" WHERE m.org_id = ", org.clone())
         .push_bind(" AND c.workspace_id = ", Id(workspace_id))
         .push_bind(" AND c.kind = ", ContainerKind::Course.as_str())
-        .push_bind(" AND c.is_template = ", false)
+        .push(" AND c.is_template = false")
         .push_bind(" AND m.starts_at >= ", Time(now_millis))
         .push_bind(" AND m.starts_at <= ", Time(until_millis))
         .push_bind(" AND w.org_id = ", org.clone())
@@ -271,6 +283,18 @@ async fn workspace_today_meetings_in(
         .push(&scope.same_organization(&[("im", "c")]))
         .push("))) ORDER BY m.starts_at ASC, m.id ASC LIMIT ")
         .bind(fetch_limit);
+    Ok(sql)
+}
+
+async fn workspace_today_meetings_in(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    workspace: &TodayWorkspaceMeta,
+    user_id: &str,
+    now_millis: i64,
+    until_millis: i64,
+) -> Result<(Vec<TodayMeetingItem>, bool), StoreError> {
+    let sql = workspace_today_meetings_sql(scope, workspace_id, user_id, now_millis, until_millis)?;
 
     let mut meetings = Vec::new();
     for row in scope.fetch_all(sql).await? {

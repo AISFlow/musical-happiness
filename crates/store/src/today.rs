@@ -15,7 +15,7 @@ use crate::error::StoreError;
 use crate::mail_outbox::{self, NewMail};
 use crate::notification_outbox::keep_newest;
 
-mod queries;
+pub(crate) mod queries;
 mod rows;
 
 use rows::candidate_from_row;
@@ -229,14 +229,14 @@ impl Store {
                    AND b.type = ",
             );
             sql.bind(BlockType::Card.as_str())
-                .push_bind(" AND b.is_done = ", false)
+                .push(" AND b.is_done = false")
                 .push(" AND b.due_date IS NOT NULL");
             if let Some(min_date) = min_due_date {
                 sql.push_bind(" AND b.due_date >= ", min_date);
             }
             sql.push_bind(" AND b.due_date <= ", max_due_date)
                 .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
-                .push_bind(" AND c.is_template = ", false)
+                .push(" AND c.is_template = false")
                 .push(" AND w.deleted_at IS NULL")
                 .push(" AND o.deleted_at IS NULL")
                 .push(" AND u.deleted_at IS NULL")
@@ -525,7 +525,7 @@ async fn card_still_eligible(
     sql.bind(Id(&candidate.card_id))
         .push_bind(" AND b.container_id = ", Id(&candidate.board_id))
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
-        .push_bind(" AND b.is_done = ", false)
+        .push(" AND b.is_done = false")
         .push_bind(" AND b.due_date = ", &candidate.due_date);
     match candidate.due_millis {
         Some(millis) => {
@@ -538,7 +538,7 @@ async fn card_still_eligible(
     sql.push_bind(" AND ca.user_id = ", Id(&candidate.user_id))
         .push_bind(" AND ca.org_id = ", Id(&candidate.org_id))
         .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
-        .push_bind(" AND c.is_template = ", false)
+        .push(" AND c.is_template = false")
         .push_bind(" AND w.org_id = ", Id(&candidate.org_id))
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")

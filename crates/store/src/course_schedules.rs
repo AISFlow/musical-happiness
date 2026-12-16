@@ -16,7 +16,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-mod today;
+pub(crate) mod today;
 pub(crate) use today::workspace_learning_today_in;
 
 use crate::Store;

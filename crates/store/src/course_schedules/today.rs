@@ -9,7 +9,7 @@ use fvoci_model::{
 
 use super::NodeRow;
 use crate::containers::{fetch_containers, select_containers_of_user};
-use crate::db::{FromRow, Id, Param, Scope};
+use crate::db::{FromRow, Id, Param, Scope, Sql};
 use crate::error::StoreError;
 
 /// Computes learning `'Today'` for `user_id` inside `workspace_id` on an existing `scope`.
@@ -45,14 +45,13 @@ pub(crate) async fn workspace_learning_today_in(
     Ok(build_workspace_learning_today(&assembled, &progress, today))
 }
 
-/// Fetches `(course_id, course_title)` for live courses in `workspace_id` where `user_id`
-/// holds an enrolled membership (direct role or inherited group role), oldest first.
-async fn fetch_enrolled_courses(
-    scope: &mut Scope<'_>,
+/// Builds the query fetching enrolled live courses in `workspace_id` for `user_id`.
+pub(crate) fn enrolled_courses_sql(
+    scope: &Scope<'_>,
     workspace_id: &str,
     user_id: &str,
     org: Param,
-) -> Result<Vec<(String, String)>, StoreError> {
+) -> Sql {
     let mut sql = select_containers_of_user(
         scope,
         user_id,
@@ -69,6 +68,18 @@ async fn fetch_enrolled_courses(
         .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("w", "b")]))
         .push(") ORDER BY b.created_at, b.id");
+    sql
+}
+
+/// Fetches `(course_id, course_title)` for live courses in `workspace_id` where `user_id`
+/// holds an enrolled membership (direct role or inherited group role), oldest first.
+async fn fetch_enrolled_courses(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+    org: Param,
+) -> Result<Vec<(String, String)>, StoreError> {
+    let sql = enrolled_courses_sql(scope, workspace_id, user_id, org);
     let containers = fetch_containers(scope, sql).await?;
     Ok(containers.into_iter().map(|c| (c.id, c.title)).collect())
 }

@@ -7,16 +7,16 @@ use fvoci_model::{
 
 use super::positive_u32;
 use crate::containers::inherited_members_source;
-use crate::db::{Id, Row, Scope};
+use crate::db::{Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
-/// Lists pending reviews due on or before `today` across enrolled courses of `workspace_id`.
-pub(crate) async fn workspace_today_reviews_in(
-    scope: &mut Scope<'_>,
+/// Builds the query listing pending reviews due on or before `today` in `workspace_id`.
+pub(crate) fn workspace_today_reviews_sql(
+    scope: &Scope<'_>,
     workspace_id: &str,
     user_id: &str,
     today: &str,
-) -> Result<Vec<TodayReviewItem>, StoreError> {
+) -> Result<Sql, StoreError> {
     let org = scope.org()?;
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
@@ -40,7 +40,7 @@ pub(crate) async fn workspace_today_reviews_in(
         .push_bind(" AND b.type = ", BlockType::Unit.as_str())
         .push_bind(" AND c.workspace_id = ", Id(workspace_id))
         .push_bind(" AND c.kind = ", ContainerKind::Course.as_str())
-        .push_bind(" AND c.is_template = ", false)
+        .push(" AND c.is_template = false")
         .push_bind(" AND w.org_id = ", org.clone())
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
@@ -59,6 +59,17 @@ pub(crate) async fn workspace_today_reviews_in(
         .push_bind(" AND im.org_id = ", org)
         .push(&scope.same_organization(&[("im", "c")]))
         .push("))) ORDER BY ur.scheduled_date ASC, ur.created_at ASC, ur.id ASC");
+    Ok(sql)
+}
+
+/// Lists pending reviews due on or before `today` across enrolled courses of `workspace_id`.
+pub(crate) async fn workspace_today_reviews_in(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+    today: &str,
+) -> Result<Vec<TodayReviewItem>, StoreError> {
+    let sql = workspace_today_reviews_sql(scope, workspace_id, user_id, today)?;
     scope
         .fetch_all(sql)
         .await?

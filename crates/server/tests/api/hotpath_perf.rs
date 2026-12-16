@@ -2,11 +2,17 @@
 //! session bootstrap, `account_today` / `workspace_today`, `board_snapshot`,
 //! `board_computed`, `cross_workspace_copy`, and `page_from_stub`.
 
-use fvoci_model::{Container, ContainerVisibility, OrgKind, UserWorkspace};
-use serde_json::json;
+use fvoci_model::{
+    AccountToday, Container, ContainerVisibility, OrgKind, UserWorkspace, WorkspaceToday, new_id,
+};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
 
+use crate::boards::new_board;
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::content_search::set_role;
 use crate::obsidian_vault::{page_of, says, text, wiki_of};
+use crate::oidc::org_of;
 use crate::request_wall_perf::{install_counter, settle};
 
 struct HotpathFixtures {
@@ -135,20 +141,7 @@ async fn verify_copied_external_titles(ts: &TestServer, personal_ws: &str, copie
     );
 }
 
-#[tokio::test]
-async fn measure_hotpath_db_checkouts() {
-    let ts = Setup::local_mode()
-        .configure(|config| config.allow_public_links = true)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let fx = seed_hotpath_fixtures(&ts).await;
-
-    settle(&ts).await;
-    let counter = install_counter(&ts);
-
-    // Warm session, workspace, and board caches once to measure steady-state checkouts.
+async fn warm_hotpath_caches(ts: &TestServer, fx: &HotpathFixtures) {
     ts.client.get("/users/me").await.check_ok();
     ts.client
         .get(&format!("{TEST_WS}/boards/{}/snapshot", fx.snap_board_id))
@@ -164,6 +157,21 @@ async fn measure_hotpath_db_checkouts() {
             .await
             .check_ok();
     }
+}
+
+#[tokio::test]
+async fn measure_hotpath_db_checkouts() {
+    let ts = Setup::local_mode()
+        .configure(|config| config.allow_public_links = true)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let fx = seed_hotpath_fixtures(&ts).await;
+
+    settle(&ts).await;
+    let counter = install_counter(&ts);
+    warm_hotpath_caches(&ts, &fx).await;
 
     // 1a. Legacy 4-request boot (warm)
     counter.reset();
@@ -205,6 +213,7 @@ async fn measure_hotpath_db_checkouts() {
     let board_computed_warm = (counter.reads(), counter.writes(), counter.total());
 
     // 5. POST copy-to-workspace with 10 member external boards + 1 non-member open board
+    settle(&ts).await;
     counter.reset();
     let copied: serde_json::Value = ts
         .client
@@ -223,7 +232,8 @@ async fn measure_hotpath_db_checkouts() {
         .expect("copied container id");
     verify_copied_external_titles(&ts, &fx.personal_ws, copied_board_id).await;
 
-    // 6. POST from-stub with 15 linking source pages
+    // 6. POST from-stub with 15 linking source pages (bounded batches of 4)
+    settle(&ts).await;
     counter.reset();
     let stub = ts
         .client
@@ -255,7 +265,259 @@ async fn measure_hotpath_db_checkouts() {
         "board_computed_warm={board_computed_warm:?}"
     );
     assert!(copy_10refs.0 <= 35, "copy_10refs={copy_10refs:?}");
-    assert!(stub_15sources.0 <= 32, "stub_15sources={stub_15sources:?}");
+    assert!(stub_15sources.0 <= 36, "stub_15sources={stub_15sources:?}");
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn today_pins_org_and_workspace_names_for_shared_and_personal() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let org_id = org_of(&ts).await;
+    let org_name = "Acme Research Lab";
+    ts.client
+        .patch(&format!("/org/{org_id}"), &json!({"name": org_name}))
+        .await
+        .check_ok();
+    let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();
+    let shared_ws = workspaces
+        .iter()
+        .find(|w| w.id == TEST_WORKSPACE_ID)
+        .expect("test workspace");
+    let ws_name = shared_ws.name.clone();
+    let personal_ws = workspaces
+        .iter()
+        .find(|w| w.kind == OrgKind::Personal)
+        .expect("personal workspace")
+        .id
+        .clone();
+    let user1_id = ts.client.me().await.id;
+
+    let ws_today_probe: WorkspaceToday = ts.client.get(&format!("{TEST_WS}/today")).await.ok_json();
+    let today_iso = ws_today_probe.today.clone();
+
+    let add_due_card = async |ws_id: &str, title: &str| {
+        let board: Container = ts
+            .client
+            .post(
+                &format!("/w/{ws_id}/boards"),
+                &json!({"visibility": "private", "title": format!("{title} Board"), "scaffold": true}),
+            )
+            .await
+            .created_json();
+        let due_prop = board.due_date_property_id.clone().expect("due prop");
+        let assignee_prop = board
+            .card_properties
+            .iter()
+            .find(|p| p.property_type == fvoci_model::PropertyType::Person)
+            .expect("person prop")
+            .id
+            .clone();
+        let card: Value = ts
+            .client
+            .post(
+                &format!("/w/{ws_id}/boards/{}/cards", board.id),
+                &json!({
+                    "title": title,
+                    "properties": {
+                        due_prop: {"from": today_iso},
+                        assignee_prop: user1_id,
+                    }
+                }),
+            )
+            .await
+            .created_json();
+        card["id"].as_str().expect("card id").to_owned()
+    };
+
+    let shared_card_id = add_due_card(TEST_WORKSPACE_ID, "Shared Due").await;
+    let personal_card_id = add_due_card(&personal_ws, "Personal Due").await;
+
+    let ws_today: WorkspaceToday = ts.client.get(&format!("{TEST_WS}/today")).await.ok_json();
+    assert_eq!(ws_today.workspace.org_name, org_name);
+    assert_eq!(ws_today.workspace.workspace_name, ws_name);
+    assert!(!ws_today.workspace.is_personal);
+    let ws_card = ws_today
+        .cards
+        .iter()
+        .find(|c| c.card_id == shared_card_id)
+        .expect("shared card in workspace today");
+    assert_eq!(ws_card.workspace.org_name, org_name);
+    assert_eq!(ws_card.workspace.workspace_name, ws_name);
+
+    let acct_today: AccountToday = ts.client.get("/users/me/today").await.ok_json();
+    let acct_shared = acct_today
+        .cards
+        .iter()
+        .find(|c| c.card_id == shared_card_id)
+        .expect("shared card in account today");
+    assert_eq!(acct_shared.workspace.org_name, org_name);
+    assert_eq!(acct_shared.workspace.workspace_name, ws_name);
+    assert!(!acct_shared.workspace.is_personal);
+
+    let acct_personal = acct_today
+        .cards
+        .iter()
+        .find(|c| c.card_id == personal_card_id)
+        .expect("personal card in account today");
+    assert_eq!(acct_personal.workspace.org_name, "");
+    assert_eq!(acct_personal.workspace.workspace_name, "");
+    assert!(acct_personal.workspace.is_personal);
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn demoted_or_removed_workspace_member_cannot_copy_open_template() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let user2_id = ts.client2.me().await.id;
+    let user2_personal = ts
+        .client2
+        .get("/users/me/workspaces")
+        .await
+        .ok_json::<Vec<UserWorkspace>>()
+        .into_iter()
+        .find(|w| w.kind == OrgKind::Personal)
+        .expect("user2 personal workspace")
+        .id;
+
+    let template: Container = ts
+        .client
+        .create_board(&Container {
+            is_template: true,
+            ..new_board(
+                TEST_WORKSPACE_ID,
+                ContainerVisibility::Open,
+                "Open Template",
+            )
+        })
+        .await
+        .created_json();
+    let copy_path = format!("{TEST_WS}/containers/{}/copy-to-workspace", template.id);
+    let body = json!({"targetWorkspaceId": user2_personal});
+
+    // While user2 is a workspace Member, copying an OpenTemplate is allowed.
+    ts.client2.post(&copy_path, &body).await.check_created();
+
+    // Demoting user2 to Guest revokes OpenTemplate access immediately.
+    set_role(&ts, &user2_id, "guest").await;
+    let as_guest = ts.client2.post(&copy_path, &body).await;
+    assert_eq!(
+        as_guest.status,
+        StatusCode::NOT_FOUND,
+        "demoted guest must not copy open template: {}",
+        as_guest.text()
+    );
+
+    // Removing user2 from the workspace also revokes OpenTemplate access.
+    ts.app
+        .store()
+        .remove_workspace_member(TEST_WORKSPACE_ID, &user2_id, "")
+        .await
+        .expect("remove user2 from workspace");
+    let removed = ts.client2.post(&copy_path, &body).await;
+    assert_eq!(
+        removed.status,
+        StatusCode::NOT_FOUND,
+        "removed member must not copy open template: {}",
+        removed.text()
+    );
+
+    ts.teardown().await;
+}
+
+async fn assert_stub_source_linked(ts: &TestServer, path: &str, target_id: &str, label: &str) {
+    let body = ts.client.get(path).await.value().to_string();
+    assert!(
+        body.contains(target_id) && !body.contains("[[Target]]"),
+        "{label}: {body}"
+    );
+}
+
+#[tokio::test]
+async fn stub_link_retries_stale_preload_conflict_rechecks_empty_and_falls_back() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let user1_id = ts.client.me().await.id;
+    let org_id = org_of(&ts).await;
+    let wiki_id = wiki_of(&ts.client, TEST_WS, "RetryWiki").await;
+    let target_id = page_of(&ts.client, TEST_WS, &wiki_id, "Target").await;
+
+    let s_conflict = page_of(&ts.client, TEST_WS, &wiki_id, "ConflictSrc").await;
+    let conflict_path = format!("{TEST_WS}/wikis/{wiki_id}/pages/{s_conflict}");
+    says(&ts.client, &conflict_path, json!([text("ref [[Target]]")])).await;
+
+    let s_stale_empty = page_of(&ts.client, TEST_WS, &wiki_id, "StaleEmptySrc").await;
+    let stale_empty_path = format!("{TEST_WS}/wikis/{wiki_id}/pages/{s_stale_empty}");
+    says(&ts.client, &stale_empty_path, json!([text("no link yet")])).await;
+
+    let s_fallback = page_of(&ts.client, TEST_WS, &wiki_id, "FallbackSrc").await;
+    let fallback_path = format!("{TEST_WS}/wikis/{wiki_id}/pages/{s_fallback}");
+    says(&ts.client, &fallback_path, json!([text("via [[Target]]")])).await;
+
+    let org_app = ts
+        .app
+        .scoped(fvoci_store::Tenant::org(&org_id).expect("org tenant"))
+        .in_workspace(TEST_WORKSPACE_ID);
+    let wiki = org_app.container(&wiki_id).await.expect("wiki container");
+    let preloaded_conflict = org_app
+        .page_of(&wiki_id, &s_conflict)
+        .await
+        .expect("preload conflict source");
+    let preloaded_empty = org_app
+        .page_of(&wiki_id, &s_stale_empty)
+        .await
+        .expect("preload stale-empty source");
+
+    // Advance DB rows after preload: conflict page gets a concurrent edit keeping [[Target]],
+    // and stale-empty page gains [[Target]] after the batch snapshot.
+    says(
+        &ts.client,
+        &conflict_path,
+        json!([text("edited concurrently, still [[Target]]")]),
+    )
+    .await;
+    says(
+        &ts.client,
+        &stale_empty_path,
+        json!([text("added [[Target]] after batch")]),
+    )
+    .await;
+
+    let target = ("Target", target_id.as_str());
+    for (source_id, path, preload, label) in [
+        (
+            s_conflict.as_str(),
+            conflict_path.as_str(),
+            Some(preloaded_conflict),
+            "stale-preload conflict",
+        ),
+        (
+            s_stale_empty.as_str(),
+            stale_empty_path.as_str(),
+            Some(preloaded_empty),
+            "stale-empty recheck",
+        ),
+        (
+            s_fallback.as_str(),
+            fallback_path.as_str(),
+            None,
+            "None preload fallback",
+        ),
+    ] {
+        let linked = org_app
+            .link_title_in_with_preload(&user1_id, &wiki, source_id, preload, target, None)
+            .await
+            .expect(label);
+        assert!(linked, "{label}");
+        assert_stub_source_linked(&ts, path, &target_id, label).await;
+    }
+
+    let missing_id = new_id();
+    let linked_missing = org_app
+        .link_title_in_with_preload(&user1_id, &wiki, &missing_id, None, target, None)
+        .await
+        .expect("missing page is skipped best-effort");
+    assert!(!linked_missing, "missing page returns false");
 
     ts.teardown().await;
 }

@@ -35,8 +35,8 @@ mod session_taken;
 mod sign_in;
 
 pub use board_forms::OpenForm;
-pub(crate) use bootstrap::email_change_of_in;
 pub use bootstrap::{AccountTodayWorkspace, AccountTodayWorkspaces, BootstrapRead};
+pub(crate) use bootstrap::{email_change_of_in, workspace_access_in};
 pub(crate) use every_organization::{
     HeldOidcProviders, OpenedWall, close_wall, has_active_oidc_identity,
     hold_active_oidc_providers, is_the_instances_organization, of_people, open_wall,
@@ -447,40 +447,7 @@ impl Store {
         workspace_id: &str,
     ) -> Result<Option<WorkspaceAccess>, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql([
-                    "SELECT t.org_id, wm.role, om.role, p.id, o.kind, ",
-                    HAS_PASSWORD,
-                    " FROM workspace_members AS wm \
-                     JOIN users AS u ON u.id = wm.user_id \
-                     JOIN workspaces AS t ON t.id = wm.workspace_id \
-                     JOIN organizations AS o ON o.id = t.org_id \
-                     LEFT JOIN organization_members AS om \
-                     ON om.org_id = t.org_id AND om.user_id = wm.user_id \
-                     LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = ",
-                ]);
-                sql.bind(true)
-                    .push_bind(" WHERE wm.user_id = ", Id(user_id))
-                    .push_bind(" AND wm.workspace_id = ", Id(workspace_id))
-                    .push(IN_USE)
-                    .push(&scope.same_organization(&[("wm", "t")]));
-                let Some(row) = scope.fetch_optional(sql).await? else {
-                    return Ok(None);
-                };
-                let org_role = row.text(2)?;
-                let kind = org_kind(&row, 4)?;
-                Ok(Some(WorkspaceAccess {
-                    org_id: row.id(0)?,
-                    workspace_role: role(&row, 1)?,
-                    org_role: if kind == OrgKind::Personal || org_role.is_empty() {
-                        None
-                    } else {
-                        Some(role(&row, 2)?)
-                    },
-                    takes: taken(kind, row.id(3)?, &row.text(5)?),
-                    kind,
-                }))
-            })
+            .with_conn(async |scope| workspace_access_in(scope, user_id, workspace_id).await)
             .await
     }
 

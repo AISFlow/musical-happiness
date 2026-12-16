@@ -15,7 +15,7 @@ use fvoci_model::NotificationFilter;
 
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::notifications::{NOTIFICATION_COLUMNS, NotificationReader, StoredNotification};
 
@@ -26,6 +26,35 @@ const ARCHIVE: &str = "archived_at = COALESCE(archived_at, {now}), \
      read_at = CASE WHEN read_at IS NOT NULL THEN read_at WHEN updated_at > {now} \
      THEN updated_at ELSE {now} END";
 const UNARCHIVE: &str = "archived_at = NULL";
+
+/// Builds the filtered inbox/archive notification list query for `reader`.
+pub(crate) fn notifications_found_sql(
+    scope: &Scope<'_>,
+    reader: NotificationReader<'_>,
+    filter: NotificationFilter,
+    paging: Paging,
+) -> Sql {
+    let mut sql = scope.sql([
+        "SELECT ",
+        NOTIFICATION_COLUMNS,
+        " FROM notifications WHERE recipient_id = ",
+    ]);
+    reader.push_theirs(&mut sql);
+    sql.push(if filter.archived {
+        " AND archived_at IS NOT NULL"
+    } else {
+        " AND archived_at IS NULL"
+    });
+    if filter.unread {
+        sql.push(" AND read_at IS NULL");
+    }
+    if let Some(kind) = filter.kind {
+        sql.push_bind(" AND kind = ", kind.as_str());
+    }
+    sql.push(" ORDER BY updated_at DESC, id DESC")
+        .push_page(paging);
+    sql
+}
 
 impl Store {
     /// A page of the notifications of a reader that `filter` takes, of every organization
@@ -46,25 +75,7 @@ impl Store {
     ) -> Result<Vec<StoredNotification>, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let mut sql = scope.sql([
-                    "SELECT ",
-                    NOTIFICATION_COLUMNS,
-                    " FROM notifications WHERE recipient_id = ",
-                ]);
-                reader.push_theirs(&mut sql);
-                sql.push(if filter.archived {
-                    " AND archived_at IS NOT NULL"
-                } else {
-                    " AND archived_at IS NULL"
-                });
-                if filter.unread {
-                    sql.push(" AND read_at IS NULL");
-                }
-                if let Some(kind) = filter.kind {
-                    sql.push_bind(" AND kind = ", kind.as_str());
-                }
-                sql.push(" ORDER BY updated_at DESC, id DESC")
-                    .push_page(paging);
+                let sql = notifications_found_sql(scope, reader, filter, paging);
                 scope.all(sql).await
             })
             .await

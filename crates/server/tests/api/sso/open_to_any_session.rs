@@ -57,6 +57,10 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getAccountToday",
     "getActiveTimeEntry",
     "getApiTokens",
+    // Session bootstrap is the account's own (`getMe`, `getMyWorkspaces`, `getUserSettings`,
+    // `getClientConfig` in one snapshot): workspaces of an organization the session does not
+    // open are still listed with `ssoRequired: true` and leak nothing else of it.
+    "getBootstrap",
     "getCalendarFeed",
     "getCalendarFeedIcs",
     "getClientState",

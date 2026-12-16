@@ -2,14 +2,62 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::{ContainerMember, ContainerRole, is_id};
+use fvoci_model::{Block, ContainerMember, ContainerRole, is_id};
 
 use super::{ContainerAccessFacts, role_from_rank};
 use crate::db::{Id, Ids, Scope};
+use crate::directory::WorkspaceAccess;
 use crate::{StoreError, containers};
 
 /// Maximum containers bound per batched `ANY(...)` statement.
 const BATCH_MAX: usize = 500;
+
+/// One snapshot-consistent chunk of external reference blocks, the caller's current
+/// workspace membership, and access facts for every container referenced in the chunk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefResolutionChunk {
+    /// Current workspace membership and session-opening rule for the caller in the source
+    /// workspace at this snapshot; `None` if removed or if the workspace/org was deleted.
+    pub workspace_access: Option<WorkspaceAccess>,
+    /// Named blocks (without bodies) found in the source organization for this chunk.
+    pub blocks: Vec<Block>,
+    /// Container access facts for each unique container referenced by `blocks`.
+    pub containers: HashMap<String, ContainerAccessFacts>,
+}
+
+/// Reads `named_blocks`, the caller's current `WorkspaceAccess` in `workspace_id`, and
+/// `access_facts_many` for all unique containers of those blocks inside one shared `scope`.
+pub(super) async fn named_blocks_with_access_facts_in(
+    scope: &mut Scope<'_>,
+    block_ids: &[&str],
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<RefResolutionChunk, StoreError> {
+    let blocks = crate::linked_blocks::named_blocks_in(scope, block_ids).await?;
+    if blocks.is_empty() || !is_id(user_id) {
+        return Ok(RefResolutionChunk {
+            workspace_access: None,
+            blocks: Vec::new(),
+            containers: HashMap::new(),
+        });
+    }
+    let workspace_access =
+        crate::directory::workspace_access_in(scope, user_id, workspace_id).await?;
+    if workspace_access.is_none() {
+        return Ok(RefResolutionChunk {
+            workspace_access: None,
+            blocks: Vec::new(),
+            containers: HashMap::new(),
+        });
+    }
+    let container_ids: Vec<&str> = blocks.iter().map(|b| b.container_id.as_str()).collect();
+    let containers = access_facts_many(scope, &container_ids, user_id).await?;
+    Ok(RefResolutionChunk {
+        workspace_access,
+        blocks,
+        containers,
+    })
+}
 
 /// Reads containers, direct memberships, and highest active inherited team roles for
 /// `container_ids` and `user_id` on one shared connection scope.
