@@ -23,7 +23,7 @@ async function startup({ id, version, rootURI }) {
   Zotero.ftl?.addResourceIds?.(["fvoci.ftl"]);
   for (const w of Zotero.getMainWindows()) attachFtl(w);
   const paneID = await Zotero.PreferencePanes.register({
-    pluginID: id, id: "fvoci-prefpane", label: "fvoci",
+    pluginID: id, id: "fvoci-prefpane", label: "FVOCI",
     src: `${rootURI}preferences.xhtml`, scripts: [`${rootURI}preferences.js`], stylesheets: [`${rootURI}preferences.css`],
   });
   state = { paneID, menuIDs: actions.registerMenus(runtime), readerHandler: actions.registerReaderAnnotationMenu(runtime) };

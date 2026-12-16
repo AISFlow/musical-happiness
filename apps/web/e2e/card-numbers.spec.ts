@@ -13,7 +13,7 @@ import { boardPage, dialog, openView } from './kanban.support.ts';
 import { screensDir } from './screens.ts';
 import { newWiki } from './wiki.support.ts';
 
-const WELCOME = 'Getting started with fvoci';
+const WELCOME = 'Getting started with FVOCI';
 
 interface DevCard {
   id: string;

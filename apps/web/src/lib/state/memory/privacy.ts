@@ -33,7 +33,7 @@ export function sharedOrgsOf(
     return [
       {
         id: world.workspace.orgId ?? MEMORY_SHARED_ORG_ID,
-        name: world.workspace.title || 'fvoci',
+        name: world.workspace.title || 'FVOCI',
         role: user?.isAdmin ? 'admin' : 'member',
       },
     ];
@@ -55,7 +55,7 @@ export function buildPersonalDataPackage(world: World, userId: string): Personal
           {
             id: world.workspace.id,
             orgId: sharedOrgId,
-            name: world.workspace.title || 'fvoci',
+            name: world.workspace.title || 'FVOCI',
             role,
             joinedAt: user.createdAt,
           },

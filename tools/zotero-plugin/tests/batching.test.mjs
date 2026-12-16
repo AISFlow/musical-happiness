@@ -120,7 +120,7 @@ describe("sync batches stay under the request body limit", () => {
     const { z, server } = await longHighlights(3, { slowBytes: 1024, unsettled });
     await assert.rejects(syncMod.syncLibrary(z.env), (err) => err?.status === 408);
     assert.deepEqual(server.batches.map((b) => b.items.map((i) => i.itemKey)), [["PARENT01"]], "the paper alone got through");
-    const told = z.alerts.filter((a) => a.title === "fvoci Citation Keys");
+    const told = z.alerts.filter((a) => a.title === "FVOCI Citation Keys");
     assert.equal(told.length, 1, `the paper with no key is told: ${JSON.stringify(z.alerts)}`);
     assert.match(told[0].msg, /no key/);
   });

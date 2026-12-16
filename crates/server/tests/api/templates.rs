@@ -51,7 +51,7 @@ async fn get_templates_returns_the_built_in_templates() {
     assert!(
         boards
             .iter()
-            .any(|board| board.title == "Getting started with fvoci"),
+            .any(|board| board.title == "Getting started with FVOCI"),
         "the welcome board is present"
     );
 
@@ -124,10 +124,10 @@ async fn the_templates_are_listed_in_the_language_of_the_settings_or_else_of_the
     assert_eq!(english.len(), TEMPLATES, "{english:?}");
     assert_eq!(korean.len(), TEMPLATES, "{korean:?}");
     assert_eq!(
-        english[0], "Getting started with fvoci",
+        english[0], "Getting started with FVOCI",
         "the first in English"
     );
-    assert_eq!(korean[0], "fvoci 시작하기", "the first in Korean");
+    assert_eq!(korean[0], "FVOCI 시작하기", "the first in Korean");
     assert!(
         english.iter().all(|title| !korean.contains(title)),
         "no template is in both lists: {english:?} {korean:?}"

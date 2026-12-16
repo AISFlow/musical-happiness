@@ -239,7 +239,7 @@ test('selects Slack and Discord payload presets and delivers signed formatted te
       embeds: { title: string; timestamp?: string }[];
     };
     expect(discordBody.allowed_mentions.parse).toEqual([]);
-    expect(discordBody.embeds[0]?.title).toBe('fvoci: Webhook test');
+    expect(discordBody.embeds[0]?.title).toBe('FVOCI: Webhook test');
     expect(discordBody.embeds[0]?.timestamp).toBeTruthy();
 
     await endpoint.getByRole('button', { name: 'Delete' }).click();

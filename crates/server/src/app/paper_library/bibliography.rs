@@ -125,7 +125,7 @@ fn cite_command(group: &CitationGroup) -> String {
 /// The `main.tex` of a bundle titled `title`.
 fn main_tex(title: &str) -> String {
     format!(
-        "% Exported from fvoci for Overleaf: the page is {PAGE_FILE}, every character of its\n\
+        "% Exported from FVOCI for Overleaf: the page is {PAGE_FILE}, every character of its\n\
          % text escaped for LaTeX; its sources are references.bib.\n\
          \\documentclass{{article}}\n\\usepackage{{kotex}}\n\\usepackage[normalem]{{ulem}}\n\
          \\title{{{}}}\n\\date{{}}\n\\begin{{document}}\n\\maketitle\n\

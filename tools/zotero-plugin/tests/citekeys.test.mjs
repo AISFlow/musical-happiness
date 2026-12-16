@@ -33,7 +33,7 @@ describe("papers the server could give no citation key", () => {
     assert.deepEqual(res.unsettled.map((u) => u.itemKey).sort(), ["KEPT0001", "NOKEY001"]);
     assert.equal(z.alerts.length, 1, "one notice for the sync");
     const [{ title, msg }] = z.alerts;
-    assert.equal(title, "fvoci Citation Keys");
+    assert.equal(title, "FVOCI Citation Keys");
     assert.match(msg, /Deep costs: no key/);
     assert.match(msg, /Graphs of old: still lee2025old/);
     assert.doesNotMatch(msg, /Keyed at once/, "a paper keyed as it asked is not named");

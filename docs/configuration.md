@@ -29,7 +29,7 @@
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `server_url` | `FVOCI_SERVER_URL` | 문자열 | `"http://localhost:8000"` | 사용자가 서버에 닿는 주소입니다. 경로가 있으면 웹앱이 그 경로를 자기 주소의 기준으로 씁니다. 서버가 실제로 그 경로 아래에서 답하게 하는 것은 `FVOCI_BASE_PATH`(아래 "그 밖의 환경 변수")이므로 둘을 같게 줍니다. 경로를 떼어 넘기는 프록시 뒤라면 그 변수는 비워 둡니다. 출처 루트에서만 읽히는 `/robots.txt`(공개한 사이트 `/s/`와 그 페이지가 읽는 `/api/v1/public/sites/`·`/static/`만 `Allow`, 나머지는 `Disallow: /`)와 `/.well-known/security.txt`는 `FVOCI_BASE_PATH`가 있어도 언제나 서버의 출처 루트에서 답합니다(다른 앱과 한 출처를 나누는 프록시 뒤라면 프록시가 출처 루트를 맡고, fvoci가 내주는 페이지의 `X-Robots-Tag: noindex, nofollow`가 색인을 막습니다. 색인을 허락한 사이트의 페이지만 `index, follow`입니다). 바꾸는 요청과 WebSocket이 받아들이는 출처(`Origin`)가 이 주소에서 나옵니다. `https://`로 시작하면 세션 쿠키가 `Secure`가 되고 이름이 `__Host-fvoci_session`이 됩니다. 출처로 읽을 수 없는 주소면 시작하지 않습니다 |
+| `server_url` | `FVOCI_SERVER_URL` | 문자열 | `"http://localhost:8000"` | 사용자가 서버에 닿는 주소입니다. 경로가 있으면 웹앱이 그 경로를 자기 주소의 기준으로 씁니다. 서버가 실제로 그 경로 아래에서 답하게 하는 것은 `FVOCI_BASE_PATH`(아래 "그 밖의 환경 변수")이므로 둘을 같게 줍니다. 경로를 떼어 넘기는 프록시 뒤라면 그 변수는 비워 둡니다. 출처 루트에서만 읽히는 `/robots.txt`(공개한 사이트 `/s/`와 그 페이지가 읽는 `/api/v1/public/sites/`·`/static/`만 `Allow`, 나머지는 `Disallow: /`)와 `/.well-known/security.txt`는 `FVOCI_BASE_PATH`가 있어도 언제나 서버의 출처 루트에서 답합니다(다른 앱과 한 출처를 나누는 프록시 뒤라면 프록시가 출처 루트를 맡고, FVOCI가 내주는 페이지의 `X-Robots-Tag: noindex, nofollow`가 색인을 막습니다. 색인을 허락한 사이트의 페이지만 `index, follow`입니다). 바꾸는 요청과 WebSocket이 받아들이는 출처(`Origin`)가 이 주소에서 나옵니다. `https://`로 시작하면 세션 쿠키가 `Secure`가 되고 이름이 `__Host-fvoci_session`이 됩니다. 출처로 읽을 수 없는 주소면 시작하지 않습니다 |
 | `port` | `FVOCI_PORT` | 정수(1–65535) | `8000` | 들을 포트. 0이면 시작하지 않습니다 |
 | `listen_loopback_only` | `FVOCI_LISTEN_LOOPBACK_ONLY` | 참·거짓 | `false` | 참이면 루프백(`localhost`)에서만 듣습니다. 거짓이면 모든 인터페이스(IPv6, 안 되면 IPv4)에서 듣습니다 |
 | `serve_https` | `FVOCI_SERVE_HTTPS` | 참·거짓 | `false` | 참이면 서버가 직접 HTTPS를 엽니다. 인증서는 작업 디렉터리의 `./cert/cert.pem`과 `./cert/key.pem`입니다 |
@@ -502,7 +502,7 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 | `edu_domains_allow` | `FVOCI_EDU_DOMAINS_ALLOW` | 문자열 목록 | `[]` | EDU 셀프 인증에서 학술 도메인으로 추가 허용할 DNS 접미사 목록(환경 변수에서는 쉼표 구분). 서버 시작 시 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로만 일치합니다. 올바르지 않은 도메인 이름은 시작 오류입니다 |
 | `edu_domains_deny` | `FVOCI_EDU_DOMAINS_DENY` | 문자열 목록 | `[]` | 기본 학술 도메인 규칙이나 `edu_domains_allow`에 맞더라도 EDU 셀프 인증에서 거절할 DNS 접미사 목록(환경 변수에서는 쉼표 구분). 온전한 레이블 단위로 일치하며 항상 허용보다 우선합니다 |
 | `edu_orgs_per_user` | `FVOCI_EDU_ORGS_PER_USER` | 정수(1–100) | `2` | 인증된 사용자 한 명 또는 학술 이메일 주소 하나가 동시에 유지할 수 있는 활성 EDU 조직의 최대 수. 0이거나 100 초과면 시작 오류입니다 |
-| `form_badge_url` | `FVOCI_FORM_BADGE_URL` | 문자열 | `"https://fvoci.com"` | 공개 입력 양식(`/forms/{token}`) 하단의 "Powered by fvoci" 링크 대상. 사용자 정보(`@`)·질의 문자열(`?`)·조각(`#`)·공백이 없는 `https://` URL이어야 하며, 어긋나면 시작 오류입니다 |
+| `form_badge_url` | `FVOCI_FORM_BADGE_URL` | 문자열 | `"https://fvoci.com"` | 공개 입력 양식(`/forms/{token}`) 하단의 "Powered by FVOCI" 링크 대상. 사용자 정보(`@`)·질의 문자열(`?`)·조각(`#`)·공백이 없는 `https://` URL이어야 하며, 어긋나면 시작 오류입니다 |
 
 요금제는 데이터로 관리합니다.
 6개 등급(`free`, `edu`, `edu_pro`, `team`, `team_pro`, `enterprise`)의 정액(flat) 값과 좌석당(per-seat) 증분 및 손익분기 좌석 수는 `entitlement_tiers` 표에 저장하며, 조직마다 `org_entitlements` 행 하나가 등급·과금 방식(`billing_mode`: `flat` | `per_seat`)·계약 좌석 수(`licensed_seats`)·재정의를 보관합니다.

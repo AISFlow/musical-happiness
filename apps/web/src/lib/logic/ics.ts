@@ -118,7 +118,7 @@ export function icsCalendar(name: string, events: readonly IcsEvent[], now: numb
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//fvoci//fvoci//EN',
+    'PRODID:-//FVOCI//FVOCI//EN',
     'CALSCALE:GREGORIAN',
     `X-WR-CALNAME:${icsText(name)}`,
   ];

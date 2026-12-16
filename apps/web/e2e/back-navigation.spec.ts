@@ -131,8 +131,8 @@ test('2. stacked card navigation (Board -> Card A -> Subcard B) preserves Back/F
 
   // Navigate to a second board so a final goBack() after Close proves neither Card A nor B resurrects.
   await showSidebar(page);
-  await boardLink(page, 'Getting started with fvoci').click();
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with fvoci');
+  await boardLink(page, 'Getting started with FVOCI').click();
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
   await expect(page).toHaveURL(ON_A_VIEW);
   const secondBoardUrl = page.url();
 
@@ -188,8 +188,8 @@ test('3. board view search query and filtered cards restore on goBack() from ano
 }) => {
   await openApp(page);
   await showSidebar(page);
-  await boardLink(page, 'Getting started with fvoci').click();
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with fvoci');
+  await boardLink(page, 'Getting started with FVOCI').click();
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
   await expect(page).toHaveURL(ON_A_VIEW);
   const kanbanUrl = page.url();
 
@@ -215,7 +215,7 @@ test('3. board view search query and filtered cards restore on goBack() from ano
   // Browser Back returns to the Kanban board with the search query and filtered list intact.
   await page.goBack();
   await expect(page).toHaveURL(kanbanUrl);
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with fvoci');
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
   await expect(page.getByTestId('view-search').locator('input')).toHaveValue('Write in the body');
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('Write in the body');
@@ -317,8 +317,8 @@ test('5. nested overlays over stacked cards peel one layer per goBack() while pr
 }) => {
   await openApp(page);
   await showSidebar(page);
-  await boardLink(page, 'Getting started with fvoci').click();
-  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with fvoci');
+  await boardLink(page, 'Getting started with FVOCI').click();
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Getting started with FVOCI');
   await expect(page).toHaveURL(ON_A_VIEW);
   const boardUrl = page.url();
 

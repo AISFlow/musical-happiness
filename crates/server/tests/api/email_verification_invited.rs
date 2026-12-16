@@ -341,7 +341,7 @@ async fn a_confirmed_registration_by_a_link_for_members_has_a_welcome_board() {
             .expect("the boards are read");
         titles.push(boards);
     }
-    let welcome = vec!["fvoci 시작하기".to_owned()];
+    let welcome = vec!["FVOCI 시작하기".to_owned()];
     assert_eq!(titles, [welcome.clone(), Vec::new(), welcome]);
     scene.stop().await;
 }

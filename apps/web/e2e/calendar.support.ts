@@ -12,7 +12,7 @@ import { tabKey } from './keyboard.support.ts';
 /** The page's time zone and language: Seoul, and English, whose weeks start on Sunday. */
 export const CALENDAR_PAGE = { timezoneId: 'Asia/Seoul', locale: 'en-US' } as const;
 
-export const WELCOME = ['Getting started with fvoci', 'Calendar'] as const;
+export const WELCOME = ['Getting started with FVOCI', 'Calendar'] as const;
 export const NOW = new Date('2026-11-09T16:00:00Z'); // 01:00 on the 10th in Seoul
 
 export const calendar = (page: Page): Locator => page.getByTestId('calendar');

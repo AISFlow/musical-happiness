@@ -16,7 +16,7 @@ import { storedFields } from './gantt.support.ts';
 import { dialog, openView, undo } from './kanban.support.ts';
 import { openApp, showSidebar } from './shell.support.ts';
 
-const WELCOME = ['Getting started with fvoci', 'Board'] as const;
+const WELCOME = ['Getting started with FVOCI', 'Board'] as const;
 const GRAPH = new RegExp(`/w/${WORKSPACE}/graph$`);
 
 const nodes = (page: Page) => page.getByTestId('graph-node');

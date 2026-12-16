@@ -9,7 +9,7 @@ import { ON_A_CARD, placeOf, viewIdOf } from './address.ts';
 import { boardPage, card, choose, dialog, fitPane, openView, undo } from './kanban.support.ts';
 import { screensDir } from './screens.ts';
 
-const WELCOME = ['Getting started with fvoci', 'Gallery'] as const;
+const WELCOME = ['Getting started with FVOCI', 'Gallery'] as const;
 
 const cards = (page: Page) => page.getByTestId('gallery-grid').locator('[data-card]');
 

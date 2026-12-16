@@ -173,12 +173,12 @@ test('the welcome board shows its five views, its pictures and its document, in 
   const api = await signedIn(base, owner);
   const { workspaceId } = await makeBoard(api, { title: 'Before the welcome' });
   // A member has the board from the moment a link let them in; nothing asks for it.
-  const english = await givenWelcomeBoard(api, workspaceId, 'Getting started with fvoci');
+  const english = await givenWelcomeBoard(api, workspaceId, 'Getting started with FVOCI');
 
   const errors = watchErrors(page);
   await page.goto(boardPath(english));
   await signInOnPage(page, owner);
-  await expect(boardLink(page, 'Getting started with fvoci')).toHaveAttribute(
+  await expect(boardLink(page, 'Getting started with FVOCI')).toHaveAttribute(
     'aria-current',
     'page',
   );
@@ -255,7 +255,7 @@ test('the welcome board shows its five views, its pictures and its document, in 
   const koreanPage = await context.newPage();
   const koreanErrors = watchErrors(koreanPage);
   await koreanPage.goto(boardPath(korean));
-  await expect(boardLink(koreanPage, 'fvoci 시작하기')).toHaveAttribute('aria-current', 'page');
+  await expect(boardLink(koreanPage, 'FVOCI 시작하기')).toHaveAttribute('aria-current', 'page');
   await koreanPage.getByTestId('view-header').locator('[data-tool="views"]').click();
   await expect(
     koreanPage.getByRole('menu', { name: '뷰' }).locator('a[role="menuitem"]'),

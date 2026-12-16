@@ -269,9 +269,9 @@ describe('the message files', () => {
 
   it('name the product where the English text named it "Boards", and only there', () => {
     const id = 'BoardPage.newVersion';
-    expect(messages('en')[id]).toContain('fvoci');
+    expect(messages('en')[id]).toContain('FVOCI');
     expect(messages('en')[id]).not.toContain('Boards');
-    expect(messages('ko')[id]).toContain('fvoci');
+    expect(messages('ko')[id]).toContain('FVOCI');
     // The default category of the sidebar holds boards and wikis: it is shown as "General".
     expect(messages('en')['SidebarCategories.CategoryMenu.DeleteModal.Body']).toContain(
       'the General category',

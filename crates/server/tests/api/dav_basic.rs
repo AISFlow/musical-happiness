@@ -35,7 +35,7 @@ async fn dav_tokens_lifecycle_basic_auth_isolation_and_rate_limit() {
     assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
     assert_eq!(
         unauth.header("www-authenticate"),
-        Some(r#"Basic realm="fvoci WebDAV", charset="UTF-8""#)
+        Some(r#"Basic realm="FVOCI WebDAV", charset="UTF-8""#)
     );
     let cookie_header = format!("fvoci_session={}", ts.client.token);
     let with_cookie = dav_send(

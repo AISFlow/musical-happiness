@@ -325,7 +325,7 @@ test.describe('a course in a shared workspace', () => {
     await nameTheUnit(page, 'Quokka Orientation');
     const unitId = coursePlaceOf(page.url()).unitId;
     // The window is named by the unit before its course.
-    await expect(page).toHaveTitle('Quokka Orientation · Searchable Course — fvoci');
+    await expect(page).toHaveTitle('Quokka Orientation · Searchable Course — FVOCI');
 
     // Leave the course so navigation from search is observable.
     await showSidebar(page);
@@ -403,7 +403,7 @@ test.describe('a course in the reader’s own space', () => {
 
     // Switch to shared workspace and back to My space: course, order and body remain.
     await hideTree(page);
-    await switchWorkspace(page, 'fvoci');
+    await switchWorkspace(page, 'FVOCI');
     await expect(page.getByTestId('board-page')).toBeVisible();
     await switchWorkspace(page, 'My space');
     await showSidebar(page);

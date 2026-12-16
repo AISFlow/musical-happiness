@@ -100,7 +100,7 @@ pub(crate) fn render_calendar(
     let mut out = String::with_capacity(256 + events.len() * 256);
     push_folded_line(&mut out, "BEGIN:VCALENDAR");
     push_folded_line(&mut out, "VERSION:2.0");
-    push_folded_line(&mut out, "PRODID:-//fvoci//Calendar Feed//EN");
+    push_folded_line(&mut out, "PRODID:-//FVOCI//Calendar Feed//EN");
     push_folded_line(&mut out, "CALSCALE:GREGORIAN");
     push_folded_line(&mut out, "METHOD:PUBLISH");
     let escaped_name = escape_text(calendar_name);
@@ -283,13 +283,13 @@ mod tests {
 
     #[test]
     fn renders_empty_calendar_with_required_headers_and_crlf() {
-        let ics = render_calendar("fvoci", 1_764_633_600_000, &[]);
+        let ics = render_calendar("FVOCI", 1_764_633_600_000, &[]);
         assert_strict_rfc5545_lines(&ics);
         let lines = unfold(&ics);
         assert_eq!(lines.first().map(String::as_str), Some("BEGIN:VCALENDAR"));
         assert_eq!(lines.last().map(String::as_str), Some("END:VCALENDAR"));
         assert!(lines.contains(&"VERSION:2.0".to_owned()));
-        assert!(lines.contains(&"PRODID:-//fvoci//Calendar Feed//EN".to_owned()));
+        assert!(lines.contains(&"PRODID:-//FVOCI//Calendar Feed//EN".to_owned()));
         assert!(lines.contains(&"CALSCALE:GREGORIAN".to_owned()));
         assert!(lines.contains(&"METHOD:PUBLISH".to_owned()));
     }
@@ -314,7 +314,7 @@ mod tests {
             updated_at: 1_764_633_600_000,
             sort_key_millis: 1_764_633_600_000,
         };
-        let ics = render_calendar("fvoci (테스트사용자)", 1_764_633_600_000, &[event]);
+        let ics = render_calendar("FVOCI (테스트사용자)", 1_764_633_600_000, &[event]);
         assert_strict_rfc5545_lines(&ics);
         let lines = unfold(&ics);
         assert!(lines.contains(&format!("SUMMARY:{}", escape_text(&summary))));
@@ -339,7 +339,7 @@ mod tests {
             updated_at: 1_764_633_600_000,
             sort_key_millis: 1_764_633_600_000,
         };
-        let ics = render_calendar("fvoci\r\nBEGIN:VEVENT", 1_764_633_600_000, &[event]);
+        let ics = render_calendar("FVOCI\r\nBEGIN:VEVENT", 1_764_633_600_000, &[event]);
         assert_strict_rfc5545_lines(&ics);
         let lines = unfold(&ics);
         let begin_events = lines
@@ -496,7 +496,7 @@ mod tests {
             updated_at: 1_764_633_600_000,
             sort_key_millis: 1_764_633_600_000,
         };
-        let ics = render_calendar("fvoci", 1_764_633_600_000, &[event]);
+        let ics = render_calendar("FVOCI", 1_764_633_600_000, &[event]);
         assert_strict_rfc5545_lines(&ics);
         let lines = unfold(&ics);
         assert!(

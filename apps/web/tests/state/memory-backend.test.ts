@@ -647,7 +647,7 @@ describe('the seed made of the boards of `seed/`', () => {
       ]);
       const enWelcomeId = await backend.onboard(workspaceId);
       const enWelcome = await backend.container(enWelcomeId);
-      expect(enWelcome.title).toBe('Getting started with fvoci');
+      expect(enWelcome.title).toBe('Getting started with FVOCI');
       expect(enWelcome.isTemplate).toBe(false);
       expect(enWelcome.isBuiltin).toBe(false);
       expect(enWelcome.properties.onboarding).toBeUndefined();
@@ -659,7 +659,7 @@ describe('the seed made of the boards of `seed/`', () => {
       const autoKoTemplates = await backend.templates(workspaceId);
       expect(autoKoTemplates).toHaveLength(8);
       expect(autoKoTemplates.every((t) => t.properties.templateLanguage === 'ko')).toBe(true);
-      expect(autoKoTemplates[0]?.title).toBe('fvoci 시작하기');
+      expect(autoKoTemplates[0]?.title).toBe('FVOCI 시작하기');
 
       // Explicit unsupported language ('de') falls back to the browser list ('ko-KR' -> 'ko').
       await backend.patchSettings({ language: 'de' });
@@ -677,11 +677,11 @@ describe('the seed made of the boards of `seed/`', () => {
       expect(
         koTemplates.every((t) => t.isBuiltin === true && t.properties.templateLanguage === 'ko'),
       ).toBe(true);
-      expect(koTemplates[0]?.title).toBe('fvoci 시작하기');
+      expect(koTemplates[0]?.title).toBe('FVOCI 시작하기');
       expect(koTemplates.at(-1)?.title).toBe('2주 집중 학습 계획');
       const koWelcomeId = await backend.onboard(workspaceId);
       const koWelcome = await backend.container(koWelcomeId);
-      expect(koWelcome.title).toBe('fvoci 시작하기');
+      expect(koWelcome.title).toBe('FVOCI 시작하기');
       expect(koWelcome.isTemplate).toBe(false);
       expect(koWelcome.isBuiltin).toBe(false);
     } finally {

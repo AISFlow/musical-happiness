@@ -24,7 +24,7 @@ pub struct MigrationFormatDescriptor {
 pub const MIGRATION_REGISTRY: &[MigrationFormatDescriptor] = &[
     MigrationFormatDescriptor {
         format: MigrationFormat::Fvoci,
-        source_product: "fvoci Archive",
+        source_product: "FVOCI Archive",
         concept_bridge_key: ConceptBridgeKey::Fvoci,
         extensions: &["fvoci", "zip"],
         default_target_modules: &[MigrationTargetModule::Board, MigrationTargetModule::Wiki],

@@ -340,13 +340,13 @@ fn edu_request_error(refusal: EduRequestRefusal) -> AppError {
 /// Builds the localized EDU verification email carrying the single-use confirmation link.
 fn edu_verification_content(link: &SecretLink, org_name: &str, language: Language) -> Content {
     let label = if org_name.trim().is_empty() {
-        "fvoci"
+        "FVOCI"
     } else {
         org_name.trim()
     };
     let (subject, intro, ending) = match language {
         Language::Korean => (
-            "fvoci 교육(EDU) 플랜 인증",
+            "FVOCI 교육(EDU) 플랜 인증",
             format!(
                 "“{label}” 조직의 교육(EDU) 플랜 적용을 완료하려면 아래 링크를 열어 주세요. \
                  이 링크는 24시간 동안 한 번만 사용할 수 있습니다."
@@ -354,7 +354,7 @@ fn edu_verification_content(link: &SecretLink, org_name: &str, language: Languag
             "이 요청을 하지 않으셨다면 이 메일을 무시하셔도 됩니다.",
         ),
         Language::English => (
-            "Verify your academic email for fvoci EDU",
+            "Verify your academic email for FVOCI EDU",
             format!(
                 "Open the link below to activate the EDU plan for “{label}”. \
                  This link works once and expires after 24 hours."

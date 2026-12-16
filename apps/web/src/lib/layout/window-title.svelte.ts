@@ -1,6 +1,6 @@
 /**
  * The window's title, which names what is shown before what holds it:
- * `Item · Container — fvoci`, or `Volume · Date — fvoci` for a diary. The page
+ * `Item · Container — FVOCI`, or `Volume · Date — FVOCI` for a diary. The page
  * that shows them names the window while it is shown, and the app's name
  * alone is the title again once it goes.
  *
@@ -8,7 +8,7 @@
  * outer screen that also names the window, the innermost mounted screen wins
  * until it leaves, and the outer screen's title is restored automatically.
  */
-export const APP_TITLE = 'fvoci';
+export const APP_TITLE = 'FVOCI';
 
 interface TitleEntry {
   readonly order: number;

@@ -497,7 +497,7 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
           },
           createdContainers: [],
           detectedFormat: 'fvoci',
-          sourceProduct: 'fvoci Archive',
+          sourceProduct: 'FVOCI Archive',
           conceptBridgeKey: 'fvoci',
         },
         containerHref: () => '/',

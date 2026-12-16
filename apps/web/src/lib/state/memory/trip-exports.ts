@@ -40,7 +40,7 @@ export function exportText(trip: TripSnapshot, format: Exclude<TripExportFormat,
           `<wpt lat="${String(place.lat)}" lon="${String(place.lng)}"><name>${xml(place.label)}</name></wpt>`,
       )
       .join('');
-    return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="fvoci" xmlns="http://www.topografix.com/GPX/1/1">${points}</gpx>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="FVOCI" xmlns="http://www.topografix.com/GPX/1/1">${points}</gpx>`;
   }
   // RFC 5545: every event has its stamp (UTC); a place has a time to start, and no end.
   const now = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
@@ -56,7 +56,7 @@ export function exportText(trip: TripSnapshot, format: Exclude<TripExportFormat,
         'END:VEVENT',
       ].join('\r\n'),
     );
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fvoci//trip//EN', ...events, 'END:VCALENDAR']
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FVOCI//trip//EN', ...events, 'END:VCALENDAR']
     .join('\r\n')
     .concat('\r\n');
 }

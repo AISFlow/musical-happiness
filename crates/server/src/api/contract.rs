@@ -43,7 +43,7 @@ const BEARER_TOKEN: &str = "bearerToken";
 
 /// What the head of the document says about the API as a whole.
 const DESCRIPTION: &str = "\
-The API of an fvoci server.
+The API of an FVOCI server.
 
 ## Signing in
 
@@ -305,7 +305,7 @@ pub fn document() -> Result<String, ContractError> {
 /// shows who sends it, and the groups of its operations.
 fn write_head(document: &mut Value) {
     document["info"] = json!({
-        "title": "fvoci",
+        "title": "FVOCI",
         "version": env!("CARGO_PKG_VERSION"),
         "description": DESCRIPTION,
         "license": { "name": env!("CARGO_PKG_LICENSE"), "identifier": env!("CARGO_PKG_LICENSE") },

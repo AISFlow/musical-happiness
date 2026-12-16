@@ -371,7 +371,7 @@
         ],
         "createdAt": "<ts>",
         "createdBy": "<id:2>",
-        "description": "One card for each thing fvoci does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
+        "description": "One card for each thing FVOCI does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
         "doneWhen": {
           "optionIds": [
             "<id:9>"
@@ -389,7 +389,7 @@
         "properties": {},
         "showDescription": true,
         "templateVersion": 13,
-        "title": "Getting started with fvoci",
+        "title": "Getting started with FVOCI",
         "updatedAt": "<ts>",
         "visibility": "private",
         "workspaceId": "<id:1>"
@@ -548,7 +548,7 @@
         ],
         "createdAt": "<ts>",
         "createdBy": "<id:20>",
-        "description": "One card for each thing fvoci does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
+        "description": "One card for each thing FVOCI does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
         "doneWhen": {
           "optionIds": [
             "<id:9>"
@@ -566,7 +566,7 @@
         "properties": {},
         "showDescription": true,
         "templateVersion": 13,
-        "title": "Getting started with fvoci",
+        "title": "Getting started with FVOCI",
         "updatedAt": "<ts>",
         "visibility": "private",
         "workspaceId": "<id:1>"
@@ -1342,7 +1342,7 @@
         ],
         "createdAt": "<ts>",
         "createdBy": "<id:2>",
-        "description": "One card for each thing fvoci does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
+        "description": "One card for each thing FVOCI does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
         "doneWhen": {
           "optionIds": [
             "<id:9>"
@@ -1360,7 +1360,7 @@
         "properties": {},
         "showDescription": true,
         "templateVersion": 13,
-        "title": "Getting started with fvoci",
+        "title": "Getting started with FVOCI",
         "updatedAt": "<ts>",
         "visibility": "private",
         "workspaceId": "<id:1>"

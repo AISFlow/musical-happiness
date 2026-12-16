@@ -1,9 +1,9 @@
-# fvoci
+# FVOCI
 
-fvoci is a multi-tenant collaborative workspace platform in one repository.
+FVOCI is a multi-tenant collaborative workspace platform in one repository.
 The repository contains a Rust server (`axum` and `sqlx`), a Svelte 5 web app, one OpenAPI contract, and a PostgreSQL 17–19 schema.
 
-We distribute fvoci under the [MIT License](LICENSE).
+We distribute FVOCI under the [MIT License](LICENSE).
 All shipped server and web dependencies use permissive licenses.
 `cargo deny`, `about.toml` / [NOTICE](NOTICE), and `apps/web/tools/licenses/policy.ts` make sure that distributed artifacts contain no AGPL, GPL, or LGPL code.
 

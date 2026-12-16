@@ -189,9 +189,9 @@ impl App {
         let mut events = self.collect_calendar_events(&live.user_id, &window).await?;
         prioritize_and_cap(&mut events, now, &today_str, CALENDAR_FEED_MAX_ITEMS);
         let cal_name = if live.owner_name.is_empty() {
-            "fvoci".to_owned()
+            "FVOCI".to_owned()
         } else {
-            format!("fvoci ({})", live.owner_name)
+            format!("FVOCI ({})", live.owner_name)
         };
         Ok(Some(render_calendar(&cal_name, now, &events)))
     }

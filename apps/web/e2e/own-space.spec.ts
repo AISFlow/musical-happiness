@@ -43,14 +43,14 @@ test('the switcher puts the own space first and says which is shown', async ({ p
   // The app opens on the workspace the reader shares with others.
   expect(placeOf(page.url()).workspaceId).toBe(WORKSPACE);
   await showSidebar(page);
-  await expect(switcher(page)).toHaveAccessibleName('Switch workspace: fvoci');
+  await expect(switcher(page)).toHaveAccessibleName('Switch workspace: FVOCI');
   await expect(switcher(page)).not.toHaveAttribute('data-own-space');
 
   await switcher(page).click();
   const items = workspacesMenu(page).getByRole('menuitem');
-  await expect(items).toHaveText(['My space', 'fvoci']);
+  await expect(items).toHaveText(['My space', 'FVOCI']);
   await expect(items.nth(0)).toHaveAccessibleName('My space');
-  await expect(items.nth(1)).toHaveAccessibleName('fvoci, current');
+  await expect(items.nth(1)).toHaveAccessibleName('FVOCI, current');
   // Its mark is not that of the others.
   const markOf = (item: Locator): Promise<string | null> =>
     item.locator('svg').first().getAttribute('class');
@@ -99,7 +99,7 @@ test('the own space starts empty, keeps what is made in it, and shows nothing of
   await showSidebar(page);
   await expect(sidebar(page).getByRole('link')).toHaveCount(2);
 
-  await switchTo(page, 'fvoci');
+  await switchTo(page, 'FVOCI');
   await expect(page.getByTestId('board-page')).toBeVisible();
   expect(placeOf(page.url()).workspaceId).toBe(WORKSPACE);
   await showSidebar(page);
@@ -203,7 +203,7 @@ test('the own space that takes the password opens where it is once the password 
   await showSidebar(page);
   await expect(switcher(page)).toHaveAccessibleName('Switch workspace: My space');
   // The workspace shared with others opens as before, and the own space after it.
-  await switchTo(page, 'fvoci');
+  await switchTo(page, 'FVOCI');
   await expect(page.getByTestId('own-space-locked')).toHaveCount(0);
   expect(placeOf(page.url()).workspaceId).toBe(WORKSPACE);
   await switchTo(page, 'My space');

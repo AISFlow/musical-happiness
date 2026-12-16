@@ -63,7 +63,7 @@ const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
 
 /// What the agent is told of the server when it starts.
 const INSTRUCTIONS: &str = "\
-fvoci keeps the boards of cards, wikis of pages, journals of chronological entries and courses of \
+FVOCI keeps the boards of cards, wikis of pages, journals of chronological entries and courses of \
 units that people use in their workspaces. This server acts \
 for the person who made the token, and reaches only the workspaces the token was given, never \
 a diary. Start with list_workspaces, then get_workspace_overview for the boards, wikis, journals \
