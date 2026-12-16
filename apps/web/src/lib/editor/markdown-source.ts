@@ -21,6 +21,7 @@
 import type { Editor as TiptapEditor } from '@tiptap/core';
 
 import {
+  collectAttachmentFileIds,
   formatAttachmentTarget,
   resolveAttachmentTarget,
   resolveAttachmentsForBlocks,
@@ -31,7 +32,7 @@ import { toStoredDoc, validateDoc, type DocMark, type DocNode } from './schema.t
 import { isBlockId, isTransclusionHeading } from './schema-rules.ts';
 import { SUGGEST_META } from './suggestion-actions.ts';
 
-export { resolveAttachmentsForBlocks };
+export { collectAttachmentFileIds, resolveAttachmentsForBlocks };
 
 /** The line that stands for a block that is not written as Markdown. */
 const TOKEN = /^%%fvoci:(\d+)%%$/;

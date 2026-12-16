@@ -4493,7 +4493,7 @@
   "account_dav_tokens_no_expiry": "만료 없음",
   "account_dav_tokens_url": "파일 드라이브 주소 (WebDAV)",
   "account_dav_tokens_vault_url": "마크다운 볼트 주소 (WebDAV)",
-  "account_dav_tokens_vault_hint": "FVOCI 위키·저널·여행·보드의 노트를 .md 파일과 attachments/ 폴더로 동기화합니다(일기 제외).",
+  "account_dav_tokens_vault_hint": "FVOCI 위키·저널·여행·보드·학습의 노트를 .md 파일과 attachments/ 폴더로 동기화합니다(일기 제외).",
   "account_dav_tokens_copy_url": "주소 복사",
   "account_dav_tokens_secret": "기기 비밀번호 (한 번만 표시)",
   "account_dav_tokens_basic_hint": "HTTP Basic 인증에서 사용자 이름은 아무 값이나 넣고 비밀번호에 이 토큰을 넣으세요.",

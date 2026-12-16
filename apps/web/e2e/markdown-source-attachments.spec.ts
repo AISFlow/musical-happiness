@@ -47,6 +47,16 @@ test('uploads image and PDF, edits alt and adds bare-filename image in Markdown 
   await expect(pageBodyEl.locator('[data-file-block]')).toHaveCount(1);
   await expect(pageBodyEl.locator('[data-file-block] .doc-file-name')).toHaveText('itinerary.pdf');
 
+  // Blur the editor so the Transfers toast is visible on narrow viewports too, then dismiss it
+  // before clicking `body-mode-source` so it cannot intercept the click on mobile WebKit.
+  await body.evaluate((el) => {
+    (el as HTMLElement).blur();
+  });
+  const closeTransfers = page.getByTestId('transfers').locator('[data-close]').first();
+  await expect(closeTransfers).toBeVisible();
+  await closeTransfers.click();
+  await expect(page.getByTestId('transfers').locator('[data-transfer-group]')).toHaveCount(0);
+
   // Switch to Markdown source and verify standard CommonMark attachment syntax with zero placeholder tokens.
   await pageBodyEl.getByTestId('body-mode-source').click();
   const area = pageBodyEl.getByTestId('markdown-source');

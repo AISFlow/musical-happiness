@@ -87,6 +87,15 @@ describe('formatAttachmentTarget', () => {
     expect(formatAttachmentTarget('a(1).png')).toBe('<attachments/a(1).png>');
     expect(formatAttachmentTarget('tab\tname.png')).toBe('<attachments/tab\tname.png>');
     expect(formatAttachmentTarget('a<b>.png')).toBe('<attachments/a%3Cb%3E.png>');
+    expect(formatAttachmentTarget('100% done.pdf')).toBe('<attachments/100% done.pdf>');
+    expect(formatAttachmentTarget('a%2Fb.png')).toBe('attachments/a%252Fb.png');
+    expect(formatAttachmentTarget('a%20b.png')).toBe('attachments/a%2520b.png');
+    expect(formatAttachmentTarget('a&b.pdf')).toBe('attachments/a%26b.pdf');
+    expect(formatAttachmentTarget('a&amp;b.pdf')).toBe('attachments/a%26amp;b.pdf');
+    expect(formatAttachmentTarget('foo\\bar.png')).toBe('attachments/foo%5Cbar.png');
+    expect(formatAttachmentTarget('foo bar\\')).toBe('<attachments/foo bar%5C>');
+    expect(formatAttachmentTarget('photo.jpg ')).toBe('<attachments/photo.jpg%20>');
+    expect(formatAttachmentTarget(' photo.jpg')).toBe('<attachments/%20photo.jpg>');
   });
 });
 
@@ -94,9 +103,18 @@ describe('resolveAttachmentTarget', () => {
   const lookup = buildAttachmentLookup([
     { id: 'p1', name: 'photo.jpg' },
     { id: 'p2', name: 'photo.jpg' },
+    { id: 'p-trail', name: 'photo.jpg ' },
+    { id: 'p-lead', name: ' photo.jpg' },
     { id: 'ko', name: '오사카 첫날.jpg' },
     { id: 'pct', name: '100% done.pdf' },
     { id: 'ang', name: 'a<b>.png' },
+    { id: 'sp', name: 'a b.png' },
+    { id: 'lit20', name: 'a%20b.png' },
+    { id: 'lit2f', name: 'a%2Fb.png' },
+    { id: 'amp', name: 'a&b.pdf' },
+    { id: 'amp-ent', name: 'a&amp;b.pdf' },
+    { id: 'bs1', name: 'foo\\bar.png' },
+    { id: 'bs2', name: 'foo bar\\' },
   ]);
 
   it('resolves relative attachments/ paths, bare filenames, angle brackets, percent encoding, and Korean NFC/NFD', () => {
@@ -118,6 +136,24 @@ describe('resolveAttachmentTarget', () => {
     expect(resolveAttachmentTarget('<attachments/100% done.pdf>', lookup)).toBe('pct');
     expect(resolveAttachmentTarget('attachments/100%%20done.pdf', lookup)).toBe('pct');
     expect(resolveAttachmentTarget('<attachments/a%3Cb%3E.png>', lookup)).toBe('ang');
+  });
+
+  it('disambiguates trailing/leading spaces, literal %20/%2F, HTML entities, and backslashes', () => {
+    expect(resolveAttachmentTarget(formatAttachmentTarget('photo.jpg'), lookup)).toBe('p1');
+    expect(resolveAttachmentTarget(formatAttachmentTarget('photo.jpg '), lookup)).toBe('p-trail');
+    expect(resolveAttachmentTarget('attachments/photo.jpg ', lookup)).toBe('p-trail');
+    expect(resolveAttachmentTarget('<attachments/photo.jpg >', lookup)).toBe('p-trail');
+    expect(resolveAttachmentTarget(formatAttachmentTarget(' photo.jpg'), lookup)).toBe('p-lead');
+
+    expect(resolveAttachmentTarget(formatAttachmentTarget('a b.png'), lookup)).toBe('sp');
+    expect(resolveAttachmentTarget(formatAttachmentTarget('a%20b.png'), lookup)).toBe('lit20');
+    expect(resolveAttachmentTarget(formatAttachmentTarget('a%2Fb.png'), lookup)).toBe('lit2f');
+
+    expect(resolveAttachmentTarget(formatAttachmentTarget('a&b.pdf'), lookup)).toBe('amp');
+    expect(resolveAttachmentTarget(formatAttachmentTarget('a&amp;b.pdf'), lookup)).toBe('amp-ent');
+
+    expect(resolveAttachmentTarget(formatAttachmentTarget('foo\\bar.png'), lookup)).toBe('bs1');
+    expect(resolveAttachmentTarget(formatAttachmentTarget('foo bar\\'), lookup)).toBe('bs2');
   });
 
   it('rejects URI schemes, absolute paths, fragments, and nested non-attachment paths', () => {

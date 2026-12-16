@@ -34,6 +34,7 @@ const made = (over: Partial<DavToken> = {}): DavToken => ({
 function renderSection(
   options: {
     tokens?: DavToken[];
+    hasOwnSpace?: boolean;
     read?: () => Promise<DavToken[]>;
     issue?: (token: NewDavToken) => Promise<IssuedDavToken>;
     revoke?: (tokenId: string) => Promise<void>;
@@ -61,7 +62,7 @@ function renderSection(
       issue,
       revoke,
       workspaces: [{ id: 'ws-1', name: 'Studio' }],
-      hasOwnSpace: true,
+      hasOwnSpace: options.hasOwnSpace ?? true,
       origin: 'https://fvoci.example',
     },
   });
@@ -163,6 +164,30 @@ describe('DavTokensSection', () => {
     expect(screen.getByTestId('dav-token-vault-url').textContent.trim()).toBe(
       'https://fvoci.example/dav/vault/w/ws-1/',
     );
+  });
+
+  it('hides personal URLs when hasOwnSpace is false and hides issued WebDAV URLs for library_sync-only tokens', async () => {
+    renderSection({ hasOwnSpace: false });
+    expect(screen.queryByTestId('dav-personal-url')).toBeNull();
+    expect(screen.queryByTestId('dav-personal-vault-url')).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('dav-token-new'));
+    const form = screen.getByTestId('dav-token-form');
+    await fireEvent.input(within(form).getByRole('textbox'), {
+      target: { value: 'Zotero Metadata Only' },
+    });
+    const checkboxes = within(form).getAllByRole('checkbox');
+    // Uncheck WebDAV files, check Library sync.
+    if (checkboxes[0]) await fireEvent.click(checkboxes[0]);
+    if (checkboxes[1]) await fireEvent.click(checkboxes[1]);
+    await fireEvent.click(screen.getByTestId('dav-token-submit'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dav-token-issued')).toBeTruthy();
+    });
+    expect(screen.getByTestId('dav-token-raw').textContent.trim()).toBe('fvoci_dav_secret_value');
+    expect(screen.queryByTestId('dav-token-url')).toBeNull();
+    expect(screen.queryByTestId('dav-token-vault-url')).toBeNull();
   });
 
   it('defaults expiry to 365 days and supports choosing 90 days or no expiration', async () => {

@@ -42,7 +42,8 @@ export function isImageTargetAt(editor: Editor, pos: number, fileId: string): bo
   return (typeof currentId === 'string' ? currentId : '') === fileId;
 }
 
-function clipAlt(raw: string): string {
+/** Clips `raw` to `MAX_IMAGE_ALT` UTF-16 code units without splitting a surrogate pair. */
+export function clipAlt(raw: string): string {
   if (raw.length <= MAX_IMAGE_ALT) return raw;
   const last = raw.charCodeAt(MAX_IMAGE_ALT - 1);
   const end = last >= 0xd800 && last <= 0xdbff ? MAX_IMAGE_ALT - 1 : MAX_IMAGE_ALT;

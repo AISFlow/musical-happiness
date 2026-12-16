@@ -236,13 +236,12 @@ function choiceWarnings(
   if (long) warn(warnings, { code: 'choiceCut', row, column, limit: MAX_OPTION_LABEL_CHARS });
 }
 
-/** A Markdown image or link (`(...)`, including `<...>` destinations with spaces or parens). */
-const MD_TARGET =
-  /(!?)\[(?:\\.|[^\]\\])*\]\(\s*(?:<([^>\r\n]*)>|([^\s)]+))(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?\s*\)/g;
+/** Sentinel `fileId` used to mark unbundled local attachments while parsing Markdown cells. */
+const DROPPED_ATTACHMENT_ID = '__fvoci_dropped_attachment__';
 const ATTACHMENT_PATH = /^(?:(?:\.\.\/)+|\.\/)?attachments\/.+/;
 const URI_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
-function isUnbundledLocalAttachment(isImage: boolean, rawTarget: string): boolean {
+function isUnbundledLocalAttachment(kind: 'image' | 'link', rawTarget: string): boolean {
   const target = rawTarget.trim();
   if (
     target === '' ||
@@ -252,7 +251,66 @@ function isUnbundledLocalAttachment(isImage: boolean, rawTarget: string): boolea
   ) {
     return false;
   }
-  return ATTACHMENT_PATH.test(target) || isImage;
+  return ATTACHMENT_PATH.test(target) || kind === 'image';
+}
+
+function isDroppedLinkText(node: DocNode): boolean {
+  if (node.type !== 'text' || !node.marks?.length) return false;
+  return node.marks.some(
+    (mark) =>
+      mark.type === 'link' &&
+      typeof mark.attrs?.href === 'string' &&
+      isUnbundledLocalAttachment('link', mark.attrs.href),
+  );
+}
+
+/**
+ * Strips sentinel `image`/`file` nodes and inline `attachments/...` links from a parsed
+ * document tree while keeping container invariants valid for `validateDoc`.
+ */
+function stripDroppedNodes(nodes: readonly DocNode[], hit: { dropped: boolean }): DocNode[] {
+  const kept: DocNode[] = [];
+  for (const node of nodes) {
+    if (
+      (node.type === 'image' || node.type === 'file') &&
+      node.attrs?.fileId === DROPPED_ATTACHMENT_ID
+    ) {
+      hit.dropped = true;
+      continue;
+    }
+    if (isDroppedLinkText(node)) {
+      hit.dropped = true;
+      continue;
+    }
+    if (!node.content) {
+      kept.push(node);
+      continue;
+    }
+    const content = stripDroppedNodes(node.content, hit);
+    if (content.length === 0) {
+      if (
+        node.type === 'detailsContent' ||
+        node.type === 'columnItem' ||
+        node.type === 'tableCell' ||
+        node.type === 'tableHeader'
+      ) {
+        kept.push({ ...node, content: [{ type: 'paragraph' }] });
+      } else if (node.type === 'detailsSummary' || node.type === 'heading') {
+        const { content: _, ...rest } = node;
+        kept.push(rest);
+      }
+      continue;
+    }
+    if (
+      (node.type === 'listItem' || node.type === 'taskItem') &&
+      content[0]?.type !== 'paragraph'
+    ) {
+      kept.push({ ...node, content: [{ type: 'paragraph' }, ...content] });
+      continue;
+    }
+    kept.push({ ...node, content });
+  }
+  return kept;
 }
 
 /**
@@ -267,19 +325,21 @@ function bodyOf(
   column: number | undefined,
   warnings: SpreadsheetWarning[],
 ): DocNode | null {
-  const kept = markdown.replace(
-    MD_TARGET,
-    (match, bang: string, angle: string | undefined, bare: string | undefined) =>
-      isUnbundledLocalAttachment(bang === '!', angle ?? bare ?? '') ? '' : match,
-  );
-  if (kept !== markdown)
+  const { content } = markdownToBlocks(markdown, {
+    resolveAttachment: (href, kind) =>
+      isUnbundledLocalAttachment(kind, href)
+        ? { kind: kind === 'image' ? 'image' : 'file', fileId: DROPPED_ATTACHMENT_ID }
+        : undefined,
+  });
+  const hit = { dropped: false };
+  const kept = stripDroppedNodes(content, hit);
+  if (hit.dropped)
     warn(warnings, {
       code: 'bodyFilesDropped',
       row,
       ...(column === undefined ? {} : { column }),
     });
-  const { content } = markdownToBlocks(kept);
-  return content.length === 0 ? null : { type: 'doc', content };
+  return kept.length === 0 ? null : { type: 'doc', content: kept };
 }
 
 function valueOf(property: PropertyTemplate, cell: string, keys: Map<string, string>): unknown {

@@ -80,19 +80,28 @@ export function buildAttachmentLookup(files: readonly AttachmentInput[]): Attach
   return { byId, byDisplayName, byOriginalName };
 }
 
+const ANGLE_WRAPPED = /^\s*<([^>\r\n]*)>\s*$/;
+const PERCENT_HEX = /%(?=[0-9a-fA-F]{2})/g;
+const EDGE_SPACES = /^ +| +$/g;
+
 /**
  * Formats a `displayName` as a CommonMark link destination under `attachments/`,
  * wrapping in `<...>` whenever whitespace, control characters, or `<`, `>`, `(`, `)` appear.
+ * Encodes literal `%XX`, `\`, `&`, `<`, `>`, `\r`, `\n`, and leading/trailing spaces so
+ * `marked` and `withReferencesRead` preserve exact server filenames without colliding.
  */
 export function formatAttachmentTarget(displayName: string): string {
-  const path = `attachments/${displayName}`;
-  if (!NEEDS_ANGLE_BRACKETS.test(displayName)) return path;
-  const safe = path
+  const encoded = displayName
+    .replace(PERCENT_HEX, '%25')
+    .replaceAll('\\', '%5C')
+    .replaceAll('&', '%26')
     .replaceAll('<', '%3C')
     .replaceAll('>', '%3E')
     .replaceAll('\r', '%0D')
-    .replaceAll('\n', '%0A');
-  return `<${safe}>`;
+    .replaceAll('\n', '%0A')
+    .replace(EDGE_SPACES, (spaces) => '%20'.repeat(spaces.length));
+  const path = `attachments/${encoded}`;
+  return NEEDS_ANGLE_BRACKETS.test(displayName) ? `<${path}>` : path;
 }
 
 /** Percent-decodes valid UTF-8 `%XX` sequences while leaving malformed percent runs literal. */
@@ -112,7 +121,8 @@ function safePercentDecode(text: string): string {
 }
 
 function matchAttachmentName(path: string): string | undefined {
-  if (path === '' || URI_SCHEME.test(path) || path.startsWith('/') || path.startsWith('#')) {
+  const lead = path.trimStart();
+  if (lead === '' || URI_SCHEME.test(lead) || lead.startsWith('/') || lead.startsWith('#')) {
     return undefined;
   }
   const matched = ATTACHMENTS_PATH.exec(path)?.[1] ?? BARE_FILENAME.exec(path)?.[1];
@@ -130,11 +140,10 @@ export function resolveAttachmentTarget(
   rawHref: string,
   lookup: AttachmentLookup,
 ): string | undefined {
-  let href = rawHref.trim();
-  if (href.startsWith('<') && href.endsWith('>') && href.length >= 2) {
-    href = href.slice(1, -1);
-  }
-  if (href === '' || URI_SCHEME.test(href) || href.startsWith('/') || href.startsWith('#')) {
+  const wrapped = ANGLE_WRAPPED.exec(rawHref);
+  const href = wrapped?.[1] ?? rawHref;
+  const lead = href.trimStart();
+  if (lead === '' || URI_SCHEME.test(lead) || lead.startsWith('/') || lead.startsWith('#')) {
     return undefined;
   }
 

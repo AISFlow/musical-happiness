@@ -7,7 +7,7 @@
  * editor to the text and back.
  */
 import { Editor } from '@tiptap/core';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet, tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -523,5 +523,130 @@ describe('CommonMark image and file attachments in Markdown source', () => {
     } finally {
       setFileSource(previous);
     }
+  });
+
+  it('round-trips tricky filenames with spaces, %XX, HTML entities, and backslashes without %%fvoci:N%%', () => {
+    const names = [
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000010', name: 'photo.jpg' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000011', name: 'photo.jpg ' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000012', name: 'a b.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000013', name: 'a%20b.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000014', name: 'a%2Fb.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000015', name: 'a&b.pdf' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000016', name: 'a&amp;b.pdf' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000017', name: 'foo\\bar.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000018', name: 'foo bar\\' },
+    ];
+    const editor = create({
+      type: 'doc',
+      content: names.map((f) =>
+        f.name.endsWith('.pdf')
+          ? { type: 'file', attrs: { fileId: f.id } }
+          : { type: 'image', attrs: { fileId: f.id } },
+      ),
+    });
+    const sourceNames = { ...namesOf(editor), attachments: buildAttachmentLookup(names) };
+    const blocks = editor.getJSON().content as DocNode[];
+    const source = sourceOf(blocks, sourceNames);
+    expect(source.text).not.toContain('%%fvoci:');
+    expect(readSource(source.text, source).map(sourceNames.canonical)).toEqual(
+      blocks.map(sourceNames.canonical),
+    );
+  });
+
+  it('preserves dirty edits when clicking body-mode-source while already in source mode', async () => {
+    const editor = create({ type: 'doc', content: [paragraph(text('Initial'))] });
+    render(MarkdownSourceEditor, {
+      props: {
+        editor,
+        enabled: true,
+        loadAttachments: () => Promise.resolve([{ id: PHOTO_1, name: 'photo.jpg' }]),
+        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      },
+    });
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    await fireEvent.input(area, { target: { value: 'Unsaved local draft' } });
+
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    await tick();
+    expect(area.value).toBe('Unsaved local draft');
+  });
+
+  it('refreshes attachments on conflict reread and Ctrl+S when a collaborator adds a new file, and cancels pending open when disabled', async () => {
+    const REMOTE = '0190a5b4-4f8b-7c3d-9e2f-000000000055';
+    let files = [{ id: PHOTO_1, name: 'photo.jpg' }];
+    const editor = create({
+      type: 'doc',
+      content: [paragraph(text('Line one')), paragraph(text('Line two'))],
+    });
+    render(MarkdownSourceEditor, {
+      props: {
+        editor,
+        enabled: true,
+        loadAttachments: () => Promise.resolve([...files]),
+        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+
+    // Collaborator uploads a new file and appends it while we edit the first paragraph (non-conflicting).
+    files = [...files, { id: REMOTE, name: 'collab.png' }];
+    editor.commands.setContent({
+      type: 'doc',
+      content: [
+        paragraph(text('Line one')),
+        paragraph(text('Line two')),
+        { type: 'image', attrs: { fileId: REMOTE } },
+      ],
+    });
+    await fireEvent.input(area, { target: { value: 'Line one edited\n\nLine two' } });
+    await fireEvent.keyDown(area, { key: 's', code: 'KeyS', ctrlKey: true });
+    await waitFor(() => {
+      expect(area.value).toContain('![](attachments/collab.png)');
+    });
+    expect(area.value).not.toContain('%%fvoci:');
+
+    // Now simulate a conflict with another collaborator upload and verify reread refreshes attachments.
+    const REMOTE_2 = '0190a5b4-4f8b-7c3d-9e2f-000000000056';
+    files = [...files, { id: REMOTE_2, name: 'conflict.pdf' }];
+    editor.commands.setContent({
+      type: 'doc',
+      content: [paragraph(text('Remote rewrite')), { type: 'file', attrs: { fileId: REMOTE_2 } }],
+    });
+    await fireEvent.input(area, { target: { value: 'My conflicting edit' } });
+    await fireEvent.keyDown(area, { key: 's', code: 'KeyS', ctrlKey: true });
+    const rereadBtn = await screen.findByTestId('markdown-source-reread');
+    await fireEvent.click(rereadBtn);
+    await waitFor(() => {
+      expect(area.value).toContain('[conflict.pdf](attachments/conflict.pdf)');
+    });
+    expect(area.value).not.toContain('%%fvoci:');
+
+    // Transient disconnect while toSource() awaits loadAttachments cancels the stale open.
+    cleanup();
+    let releaseList: ((rows: { id: string; name: string }[]) => void) | undefined;
+    const editor2 = create({ type: 'doc', content: [paragraph(text('Stale check'))] });
+    const props2 = {
+      editor: editor2,
+      enabled: true,
+      loadAttachments: () =>
+        new Promise<{ id: string; name: string }[]>((resolve) => {
+          releaseList = resolve;
+        }),
+      children: createRawSnippet(() => ({ render: () => '<div data-testid="rich2">rich</div>' })),
+    };
+    const { rerender } = render(MarkdownSourceEditor, { props: props2 });
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    await waitFor(() => {
+      expect(releaseList).toBeDefined();
+    });
+    await rerender({ ...props2, enabled: false });
+    await rerender({ ...props2, enabled: true });
+    releaseList?.([]);
+    await tick();
+    expect(screen.queryByTestId('markdown-source')).toBeNull();
   });
 });

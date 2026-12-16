@@ -7,7 +7,7 @@ import type { Token, Tokens } from 'marked';
 
 import { withReferencesRead } from '../logic/markdown-html.ts';
 
-import { MAX_IMAGE_ALT } from './image-alt.ts';
+import { clipAlt } from './image-alt.ts';
 import type { DocNode } from './schema.ts';
 
 /** Result of resolving a relative Markdown image or link destination to an uploaded file. */
@@ -74,13 +74,6 @@ function tokensPlainText(tokens: readonly Token[]): string {
     }
   }
   return out;
-}
-
-function clipAlt(raw: string): string {
-  if (raw.length <= MAX_IMAGE_ALT) return raw;
-  const last = raw.charCodeAt(MAX_IMAGE_ALT - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? MAX_IMAGE_ALT - 1 : MAX_IMAGE_ALT;
-  return raw.slice(0, end);
 }
 
 /** Plain alt text of a `marked` image token, resolving escapes and character references within `MAX_IMAGE_ALT`. */

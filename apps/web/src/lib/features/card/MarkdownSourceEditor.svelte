@@ -13,10 +13,7 @@
   function fetchMarkdownSource(): Promise<MarkdownSourceModule> {
     if (markdownSourceMod) return Promise.resolve(markdownSourceMod);
     markdownSourceInflight ??= import('$lib/editor/markdown-source.ts')
-      .then((mod) => {
-        markdownSourceMod = mod;
-        return mod;
-      })
+      .then((mod) => (markdownSourceMod = mod))
       .finally(() => {
         markdownSourceInflight = undefined;
       });
@@ -48,19 +45,14 @@
   import type { FooterHost } from './inline-review-bridge.svelte.ts';
 
   interface Props {
-    /** The body's editor, once made. */
     editor: TiptapEditor | undefined;
     references?: ReferenceDrawing | undefined;
     /** Loads the container's uploaded files (oldest first) for CommonMark `attachments/` links. */
     loadAttachments?: (() => Promise<readonly AttachmentInput[]>) | undefined;
-    /** The body may be written in: the switch is offered. */
     enabled: boolean;
-    /** Edits are suggested (제안 mode): the switch is not offered. */
     suggesting?: boolean;
-    /** Runs `flush` just before the body's room is left or settled; optional `hasDraft` tells whether uncommitted text awaits. */
     leaving?:
       ((flush: () => void, hasDraft?: () => boolean) => (() => void) | undefined) | undefined;
-    /** Optional enclosing review bar host so both share one aligned footer row. */
     footerHost?: FooterHost | undefined;
     children: Snippet;
   }
@@ -106,22 +98,19 @@
     return liveEditor()?.view.dom.contains(node) ?? false;
   }
 
-  function namesOf(shown: TiptapEditor): MarkdownSource.SourceNames {
-    return {
-      titleOf: (id) => references?.shown(id)?.title,
-      canonical: (node) => shown.schema.nodeFromJSON(node).toJSON() as DocNode,
-      attachments,
-    };
-  }
-
-  function blocksOf(shown: TiptapEditor): DocNode[] {
-    return shown.getJSON().content as DocNode[];
-  }
-
+  const namesOf = (shown: TiptapEditor): MarkdownSource.SourceNames => ({
+    titleOf: (id) => references?.shown(id)?.title,
+    canonical: (node) => shown.schema.nodeFromJSON(node).toJSON() as DocNode,
+    attachments,
+  });
+  const blocksOf = (shown: TiptapEditor): DocNode[] => shown.getJSON().content as DocNode[];
   const liveEditor = (): TiptapEditor | undefined =>
     editor && !editor.isDestroyed ? editor : undefined;
+  const loadBodyAttachments = (md: MarkdownSourceModule, shown: TiptapEditor) =>
+    md.resolveAttachmentsForBlocks(loadAttachments, blocksOf(shown), fileDetails);
 
   async function toSource(trigger?: EventTarget | null): Promise<void> {
+    if (mode === 'source') return;
     const shown = liveEditor();
     if (!shown) return;
     const token = ++openingSource;
@@ -130,12 +119,17 @@
     const hadOwnedFocus = ownsFocus(startedActive);
     const startedHere = hadOwnedFocus || (trigger instanceof Element && ownsFocus(trigger));
     const focusWatch = { left: false };
-    const onFocusIn = (event: FocusEvent): void => {
-      if (!ownsFocus(event.target instanceof Element ? event.target : null)) focusWatch.left = true;
-    };
-    document.addEventListener('focusin', onFocusIn, true);
+    const offFocus = on(
+      document,
+      'focusin',
+      (event) => {
+        if (!ownsFocus(event.target instanceof Element ? event.target : null))
+          focusWatch.left = true;
+      },
+      { capture: true },
+    );
     const release = (): void => {
-      document.removeEventListener('focusin', onFocusIn, true);
+      offFocus();
       if (stopFocusWatch === release) stopFocusWatch = undefined;
     };
     stopFocusWatch = release;
@@ -146,11 +140,7 @@
         if (token === openingSource) loadFailed = true;
       });
       if (md && token === openingSource && liveEditor() === shown && offered) {
-        loadedAttachments = await md.resolveAttachmentsForBlocks(
-          loadAttachments,
-          blocksOf(shown),
-          fileDetails,
-        );
+        loadedAttachments = await loadBodyAttachments(md, shown);
       }
     } finally {
       release();
@@ -172,10 +162,6 @@
     mode = 'source';
   }
 
-  /**
-   * Puts what the text changed into the body; says whether it could. `edited`: as the
-   * edit it was written as, which suggesting does not track.
-   */
   function commit(edited = false): boolean {
     const shown = editor;
     const md = markdownSourceMod;
@@ -190,14 +176,27 @@
     return true;
   }
 
-  /** Reads the body anew as text, what the text held not put in. */
-  function reread(): void {
-    const md = markdownSourceMod;
-    if (!editor || editor.isDestroyed || !md) return;
-    source = md.sourceOf(blocksOf(editor), namesOf(editor));
+  /** Refreshes container attachments and re-renders Markdown source unless `ifUnchangedText` diverged. */
+  async function refreshSource(
+    shown: TiptapEditor,
+    md: MarkdownSourceModule,
+    ifUnchangedText?: string,
+  ): Promise<void> {
+    const token = ++openingSource;
+    const loaded = await loadBodyAttachments(md, shown);
+    if (token !== openingSource || mode !== 'source' || liveEditor() !== shown) return;
+    attachments = loaded;
+    if (ifUnchangedText !== undefined && text !== ifUnchangedText) return;
+    source = md.sourceOf(blocksOf(shown), namesOf(shown));
     text = source.text;
     problem = undefined;
-    area?.focus();
+    if (ifUnchangedText === undefined) area?.focus();
+  }
+
+  function reread(): void {
+    const shown = liveEditor();
+    if (shown && markdownSourceMod && mode === 'source')
+      void refreshSource(shown, markdownSourceMod);
   }
 
   function leaveSource(): void {
@@ -232,21 +231,23 @@
     const field = area;
     if (!field) return;
     const { selectionStart: start, selectionEnd: end } = field;
-    const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    let nextStart = start + INDENT.length;
+    let nextEnd = nextStart;
     if (!outdent && start === end) {
       text = `${text.slice(0, start)}${INDENT}${text.slice(end)}`;
-      void tick().then(() => {
-        field.setSelectionRange(start + INDENT.length, start + INDENT.length);
-      });
-      return;
+    } else {
+      const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+      const lines = text.slice(lineStart, end).split('\n');
+      const moved = lines.map((line) =>
+        outdent ? line.replace(/^ {1,2}/, '') : `${INDENT}${line}`,
+      );
+      const block = moved.join('\n');
+      text = `${text.slice(0, lineStart)}${block}${text.slice(end)}`;
+      nextStart = Math.max(lineStart, start + (moved[0]?.length ?? 0) - (lines[0]?.length ?? 0));
+      nextEnd = lineStart + block.length;
     }
-    const lines = text.slice(lineStart, end).split('\n');
-    const moved = lines.map((line) => (outdent ? line.replace(/^ {1,2}/, '') : `${INDENT}${line}`));
-    const block = moved.join('\n');
-    text = `${text.slice(0, lineStart)}${block}${text.slice(end)}`;
-    const shift = (moved[0]?.length ?? 0) - (lines[0]?.length ?? 0);
     void tick().then(() => {
-      field.setSelectionRange(Math.max(lineStart, start + shift), lineStart + block.length);
+      field.setSelectionRange(nextStart, nextEnd);
     });
   }
 
@@ -261,7 +262,14 @@
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 's') {
       event.preventDefault();
       event.stopPropagation();
-      if (commit() && source) text = source.text;
+      if (!commit() || !source) return;
+      text = source.text;
+      const shown = liveEditor();
+      const md = markdownSourceMod;
+      const missing =
+        shown &&
+        md?.collectAttachmentFileIds(blocksOf(shown)).some((id) => !attachments?.byId.has(id));
+      if (missing && md) void refreshSource(shown, md, text);
       return;
     }
     if (event.key === 'Tab' && !tabMoves && !event.altKey && !event.metaKey && !event.ctrlKey) {
@@ -272,34 +280,33 @@
     if (event.key !== 'Shift') tabMoves = false;
   }
 
-  // Closing the window with text not yet in the body asks first.
   $effect(() => {
     if (!dirty) return;
     return on(window, 'beforeunload', (event: BeforeUnloadEvent) => {
       event.preventDefault();
     });
   });
-
-  // If editing is revoked while in source mode, return cleanly to rich view so focus is never trapped.
+  // Revoking edit permission cancels any in-flight open and exits source mode.
   $effect(() => {
     if (!enabled) {
+      openingSource += 1;
       loadFailed = false;
       if (mode === 'source') leaveSource();
     }
   });
-
   // Suggesting starts with the text shown: commit pending edits as direct edits, or keep invalid text to fix.
   $effect(() => {
     if (!suggesting) return;
     loadFailed = false;
-    if (mode !== 'source') return;
+    if (mode !== 'source') {
+      openingSource += 1;
+      return;
+    }
     untrack(() => {
       if (commit(true)) leaveSource();
     });
   });
-
-  // Leaving the page or the card with text not yet in the body puts it in first: the
-  // store leaves the room before this goes away (another page shown, the card closed).
+  // Flush uncommitted source edits before leaving the room or unmounting.
   $effect(() => {
     if (mode !== 'source' || !leaving) return;
     return leaving(
@@ -309,16 +316,11 @@
       () => dirty,
     );
   });
-
-  // Where this goes and the room stays, the same: a pre-effect is torn down before the
-  // editor it holds (`children`), which is made after it.
   $effect.pre(() => () => {
     openingSource += 1;
     stopFocusWatch?.();
     if (dirty) commit();
   });
-
-  // Hand the mode switch to the enclosing review bar when one is mounted so both share one row.
   $effect(() => footerHost?.mount(modeSwitch));
 </script>
 
@@ -368,13 +370,14 @@
       aria-describedby="{uid}-hint"
       data-testid="markdown-source"
       {@attach (element: HTMLTextAreaElement) => {
-        if (focusAreaOnMount) {
+        untrack(() => {
+          if (!focusAreaOnMount) return;
           focusAreaOnMount = false;
           const activeAfter = document.activeElement;
           if (ownsFocus(activeAfter) || activeAfter === null || activeAfter === document.body) {
             element.focus();
           }
-        }
+        });
         return on(element, 'keydown', keyed);
       }}
       onfocus={() => {

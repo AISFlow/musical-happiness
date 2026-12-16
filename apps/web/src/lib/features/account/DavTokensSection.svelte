@@ -285,21 +285,23 @@
       class="grid gap-2 rounded-md border p-3 outline-none"
       data-testid="dav-token-issued"
     >
-      {@render davUrlRow(
-        `${uid}-issued-url`,
-        m.account_dav_tokens_url(),
-        issuedUrl,
-        'dav-token-url',
-        'dav-token-copy-url',
-      )}
-      {@render davUrlRow(
-        `${uid}-issued-vault-url`,
-        m.account_dav_tokens_vault_url(),
-        issuedVaultUrl,
-        'dav-token-vault-url',
-        'dav-token-copy-vault-url',
-        m.account_dav_tokens_vault_hint(),
-      )}
+      {#if issued.davToken.scopes.includes('dav')}
+        {@render davUrlRow(
+          `${uid}-issued-url`,
+          m.account_dav_tokens_url(),
+          issuedUrl,
+          'dav-token-url',
+          'dav-token-copy-url',
+        )}
+        {@render davUrlRow(
+          `${uid}-issued-vault-url`,
+          m.account_dav_tokens_vault_url(),
+          issuedVaultUrl,
+          'dav-token-vault-url',
+          'dav-token-copy-vault-url',
+          m.account_dav_tokens_vault_hint(),
+        )}
+      {/if}
       <p id="{uid}-secret" class="text-sm font-medium">{m.account_dav_tokens_secret()}</p>
       <div
         role="group"
