@@ -1,10 +1,11 @@
 //! Attribute rules and string predicates for [`super`] (`BODY_VERSION = 10`).
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::suggestion::is_suggestion_meta;
 use crate::action_button::is_valid_action_button_actions;
 use crate::id::is_id;
+use crate::{JsonMap, PropertyValue};
 
 /// The longest link or bookmark URL, in UTF-16 code units.
 pub(super) const HREF_MAX: usize = 2048;
@@ -169,7 +170,7 @@ pub fn is_file_id(name: &str) -> bool {
 }
 
 impl Rule {
-    pub(super) fn allows(self, value: &Value) -> bool {
+    fn allows(self, value: &Value) -> bool {
         match self {
             Self::Text(max) => value.as_str().is_some_and(|text| utf16_len(text) <= max),
             Self::NonEmptyText(max) => value
@@ -189,17 +190,26 @@ impl Rule {
     }
 }
 
-/// Checks the attributes of a node or a mark against what its kind has.
-pub(super) fn check_attributes(
-    attrs: Option<&Value>,
+/// Checks the `attrs` member of a node or mark object against what its kind has.
+pub(super) fn check_member_attrs(
+    members: &JsonMap,
     specs: &[Attribute],
 ) -> Result<(), &'static str> {
-    let empty = Map::new();
-    let given = match attrs {
-        None => &empty,
-        Some(Value::Object(given)) => given,
+    let attrs = match members.get("attrs") {
+        None => None,
+        Some(Value::Object(attrs)) => Some(attrs),
         Some(_) => return Err("attrs is not an object"),
     };
+    check_attributes(attrs, specs)
+}
+
+/// Checks the attributes of a node or a mark against what its kind has.
+pub(super) fn check_attributes(
+    attrs: Option<&JsonMap>,
+    specs: &[Attribute],
+) -> Result<(), &'static str> {
+    let empty = JsonMap::new();
+    let given = attrs.unwrap_or(&empty);
     for (name, value) in given {
         let Some(spec) = specs.iter().find(|spec| spec.name == name) else {
             return Err("attribute is not on the allowlist");
@@ -217,15 +227,33 @@ pub(super) fn check_attributes(
     Ok(())
 }
 
-/// Whether a string or a member name in the value holds U+0000, which PostgreSQL cannot
-/// store in `jsonb`.
-pub(crate) fn holds_nul(value: &Value) -> bool {
+/// Whether any key or value in `members` holds U+0000, which PostgreSQL cannot store in
+/// `jsonb`.
+pub(crate) fn map_holds_nul(members: &JsonMap) -> bool {
+    members
+        .iter()
+        .any(|(name, value)| name.contains('\0') || holds_nul_value(value))
+}
+
+/// Whether any non-`content` member of a node object holds U+0000.
+pub(super) fn node_members_hold_nul(members: &JsonMap) -> bool {
+    members
+        .iter()
+        .any(|(name, value)| name != "content" && (name.contains('\0') || holds_nul_value(value)))
+}
+
+/// Whether a property value holds U+0000, which PostgreSQL cannot store in `jsonb`.
+pub(crate) fn property_holds_nul(value: &PropertyValue) -> bool {
+    holds_nul_value(&value.0)
+}
+
+fn holds_nul_value(value: &Value) -> bool {
     match value {
         Value::String(text) => text.contains('\0'),
-        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Array(items) => items.iter().any(holds_nul_value),
         Value::Object(members) => members
             .iter()
-            .any(|(name, member)| name.contains('\0') || holds_nul(member)),
+            .any(|(name, member)| name.contains('\0') || holds_nul_value(member)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }

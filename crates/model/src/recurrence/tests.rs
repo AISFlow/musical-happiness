@@ -28,10 +28,15 @@ fn utc() -> TimeZone {
     TimeZone::default()
 }
 
+fn pv(value: Value) -> PropertyValue {
+    PropertyValue(value)
+}
+
 fn next(recurrence: &Recurrence, due: &Value, today: &str) -> Value {
     recurrence
-        .next_due(Some(due), noon_of(today), &utc())
+        .next_due(Some(&pv(due.clone())), noon_of(today), &utc())
         .expect("a next due date")
+        .0
 }
 
 #[test]
@@ -96,7 +101,7 @@ fn chain(recurrence: Recurrence, first: &str, count: usize, early: i64) -> Vec<S
             .parse()
             .expect("a date");
         let today = day.checked_sub(Span::new().days(early)).expect("a day");
-        let following = recurrence.handed_on(Some(&due), &utc());
+        let following = recurrence.handed_on(Some(&pv(due.clone())), &utc());
         due = next(&recurrence, &due, &today.to_string());
         recurrence = following;
         dues.push(due["from"].as_str().expect("a date").to_owned());
@@ -126,16 +131,16 @@ fn a_chain_keeps_the_end_of_the_month_and_the_29th_of_february() {
         );
     }
     let monthly = every(1, Month, Due);
-    let second = monthly.handed_on(Some(&json!({"from": "2026-01-31"})), &utc());
+    let second = monthly.handed_on(Some(&pv(json!({"from": "2026-01-31"}))), &utc());
     assert_eq!(second.from, Some(jiff::civil::date(2026, 1, 31)));
     assert_eq!(
-        second.handed_on(Some(&json!({"from": "2026-02-28"})), &utc()),
+        second.handed_on(Some(&pv(json!({"from": "2026-02-28"}))), &utc()),
         second,
         "the first date of the chain stays"
     );
     assert_eq!(
         every(1, Month, RecurrenceAnchor::Done)
-            .handed_on(Some(&json!({"from": "2026-01-31"})), &utc())
+            .handed_on(Some(&pv(json!({"from": "2026-01-31"}))), &utc())
             .from,
         None,
         "counted from the day it is done, a chain counts from nothing"
@@ -150,7 +155,7 @@ fn a_chain_keeps_the_end_of_the_month_and_the_29th_of_february() {
         next(&ahead, &due, "2026-01-31"),
         json!({"from": "2026-02-28"})
     );
-    assert_eq!(ahead.handed_on(Some(&due), &utc()), second);
+    assert_eq!(ahead.handed_on(Some(&pv(due)), &utc()), second);
 }
 
 #[test]
@@ -283,21 +288,15 @@ fn until_stops_recurrence_when_next_occurrence_exceeds_end_date() {
         ..every(1, Week, Due)
     };
     // 2026-03-09 -> 2026-03-16 (exact boundary, allowed)
+    let d9 = pv(json!({"from": "2026-03-09"}));
     assert_eq!(
-        rule.next_due(
-            Some(&json!({"from": "2026-03-09"})),
-            noon_of("2026-03-09"),
-            &utc()
-        ),
-        Some(json!({"from": "2026-03-16"}))
+        rule.next_due(Some(&d9), noon_of("2026-03-09"), &utc()),
+        Some(pv(json!({"from": "2026-03-16"})))
     );
     // 2026-03-16 -> 2026-03-23 (> until, stops)
+    let d16 = pv(json!({"from": "2026-03-16"}));
     assert_eq!(
-        rule.next_due(
-            Some(&json!({"from": "2026-03-16"})),
-            noon_of("2026-03-16"),
-            &utc()
-        ),
+        rule.next_due(Some(&d16), noon_of("2026-03-16"), &utc()),
         None
     );
     // No due date, next would be past until -> stops
@@ -307,13 +306,10 @@ fn until_stops_recurrence_when_next_occurrence_exceeds_end_date() {
         until: Some(jiff::civil::date(2026, 2, 28)),
         ..every(1, Month, Due)
     };
+    let jan_range = pv(json!({"from": "2026-01-31", "to": "2026-02-02"}));
     assert_eq!(
-        monthly.next_due(
-            Some(&json!({"from": "2026-01-31", "to": "2026-02-02"})),
-            noon_of("2026-01-31"),
-            &utc(),
-        ),
-        Some(json!({"from": "2026-02-28", "to": "2026-03-02"}))
+        monthly.next_due(Some(&jan_range), noon_of("2026-01-31"), &utc()),
+        Some(pv(json!({"from": "2026-02-28", "to": "2026-03-02"})))
     );
 }
 
@@ -335,7 +331,7 @@ fn a_range_keeps_its_length_and_a_time_its_hour() {
     let seoul: TimeZone = "Asia/Seoul".parse().expect("a zone");
     // 09:00 in Seoul on the 31st of January is 00:00 UTC.
     let nine: i64 = 1_769_817_600_000;
-    let timed = json!({"from": nine, "to": nine + 3_600_000});
+    let timed = pv(json!({"from": nine, "to": nine + 3_600_000}));
     let moved = every(1, Month, Due)
         .next_due(Some(&timed), nine, &seoul)
         .expect("a next due time");
@@ -353,19 +349,19 @@ fn today_is_the_completers_day() {
     let seoul: TimeZone = "Asia/Seoul".parse().expect("a zone");
     let los_angeles: TimeZone = "America/Los_Angeles".parse().expect("a zone");
     let daily = every(1, Day, Done);
-    let due = json!({"from": "2026-02-20"});
+    let due = pv(json!({"from": "2026-02-20"}));
     assert_eq!(
         daily.next_due(Some(&due), late, &seoul),
-        Some(json!({"from": "2026-03-03"}))
+        Some(pv(json!({"from": "2026-03-03"})))
     );
     assert_eq!(
         daily.next_due(Some(&due), late, &los_angeles),
-        Some(json!({"from": "2026-03-02"}))
+        Some(pv(json!({"from": "2026-03-02"})))
     );
     // The device's zone, unknown to the server, is UTC.
     assert_eq!(
         daily.next_due(Some(&due), late, &utc()),
-        Some(json!({"from": "2026-03-02"}))
+        Some(pv(json!({"from": "2026-03-02"})))
     );
 }
 
@@ -374,7 +370,7 @@ fn a_card_without_a_due_date_is_due_one_step_after_today() {
     let weekly = every(1, RecurrenceUnit::Week, RecurrenceAnchor::Due);
     assert_eq!(
         weekly.next_due(None, noon_of("2026-03-05"), &utc()),
-        Some(json!({"from": "2026-03-12"}))
+        Some(pv(json!({"from": "2026-03-12"})))
     );
 }
 
@@ -412,9 +408,9 @@ fn a_recurrence_is_read_within_its_range_and_validates_extended_fields() {
     assert_eq!(extended.mode, RecurrenceMode::AdvanceDue);
     assert_eq!(
         serde_json::to_value(&extended).ok(),
-        Some(extended.to_value())
+        Some(extended.to_value().0)
     );
-    assert_eq!(read(extended.to_value()), Some(extended));
+    assert_eq!(read(extended.to_value().0), Some(extended));
     // `null` for the optional members, as the input schema of `save_card` allows.
     assert_eq!(
         read(json!({"every": 1, "unit": "week", "anchor": "due",
@@ -439,7 +435,7 @@ fn a_recurrence_is_read_within_its_range_and_validates_extended_fields() {
     }
 
     let weekly = every(1, RecurrenceUnit::Week, RecurrenceAnchor::Due);
-    assert_eq!(read(weekly.to_value()), Some(weekly.clone()));
+    assert_eq!(read(weekly.to_value().0), Some(weekly.clone()));
     let chained = Recurrence {
         from: Some(jiff::civil::date(2026, 1, 31)),
         ..weekly.clone()
@@ -448,7 +444,10 @@ fn a_recurrence_is_read_within_its_range_and_validates_extended_fields() {
     assert_eq!(chained.to_value(), written);
     assert_eq!(serde_json::to_value(&chained).ok(), Some(written.clone()));
     assert_eq!(read(written), Some(chained.clone()));
-    assert_eq!(serde_json::to_value(&weekly).ok(), Some(weekly.to_value()));
+    assert_eq!(
+        serde_json::to_value(&weekly).ok(),
+        Some(weekly.to_value().0)
+    );
     for refused in ["2026-02-30", "0000-01-01", "2026-1-31", "yesterday"] {
         let value = json!({"every": 1, "unit": "week", "anchor": "due", "from": refused});
         assert_eq!(read(value), None, "{refused}");
@@ -647,7 +646,7 @@ fn an_rrule_clamps_to_the_ends_of_months_as_the_chain_does() {
             dues,
             "{rule} from {first}"
         );
-        let mut handed = recurrence.handed_on(Some(&json!({"from": first})), &utc());
+        let mut handed = recurrence.handed_on(Some(&pv(json!({"from": first}))), &utc());
         for due in &dues {
             let day: Date = due.parse().expect("a date");
             assert_eq!(
@@ -655,7 +654,7 @@ fn an_rrule_clamps_to_the_ends_of_months_as_the_chain_does() {
                 Some(rule),
                 "the card due {due} of the chain from {first}"
             );
-            handed = handed.handed_on(Some(&json!({"from": due})), &utc());
+            handed = handed.handed_on(Some(&pv(json!({"from": due}))), &utc());
         }
     }
 }
@@ -705,11 +704,12 @@ fn range_chain(recurrence: Recurrence, first: &str, last: &str, count: usize) ->
     let mut deadlines = Vec::new();
     for _ in 0..count {
         let today = due["from"].as_str().expect("a date").to_owned();
-        let Some(moved) = recurrence.next_due(Some(&due), noon_of(&today), &utc()) else {
+        let due_pv = pv(due.clone());
+        let Some(moved) = recurrence.next_due(Some(&due_pv), noon_of(&today), &utc()) else {
             break;
         };
-        recurrence = recurrence.handed_on(Some(&due), &utc());
-        due = moved;
+        recurrence = recurrence.handed_on(Some(&due_pv), &utc());
+        due = moved.0;
         deadlines.push(due["to"].as_str().expect("a date").to_owned());
     }
     deadlines
@@ -909,7 +909,7 @@ fn a_rule_given_to_a_range_gives_the_deadlines_of_its_chain() {
                     let (last, case) = (end.to_string(), format!("{ics_rule} from {first}..{end}"));
                     let deadlines = range_chain(rule.clone(), first, &last, 26);
                     assert_eq!(rule_days(&ics_rule, end, 26), deadlines, "{case}");
-                    let mut handed = rule.handed_on(Some(&json!({"from": first})), &utc());
+                    let mut handed = rule.handed_on(Some(&pv(json!({"from": first}))), &utc());
                     for deadline in deadlines.iter().take(4) {
                         let to: Date = deadline.parse().expect("a date");
                         let from = to.checked_sub(Span::new().days(span)).expect("a day");
@@ -918,7 +918,7 @@ fn a_rule_given_to_a_range_gives_the_deadlines_of_its_chain() {
                             Some(ics_rule.as_str()),
                             "the card due {from}..{to} of {case}"
                         );
-                        let due = json!({"from": from.to_string()});
+                        let due = pv(json!({"from": from.to_string()}));
                         handed = handed.handed_on(Some(&due), &utc());
                     }
                 }
@@ -943,20 +943,21 @@ fn the_next_card_starts_not_done() {
         property_id: "status".to_owned(),
         option_ids: vec![done.to_owned()],
     };
+    let (done_v, doing_v, todo_v) = (pv(json!(done)), pv(json!(doing)), pv(json!(todo)));
     assert_eq!(
-        not_done_value(&status, &rule, Some(&json!(done)), None),
-        Some(json!(todo)),
+        not_done_value(&status, &rule, Some(&done_v), None),
+        Some(todo_v.clone()),
         "the first option that is not done"
     );
     assert_eq!(
-        not_done_value(&status, &rule, Some(&json!(done)), Some(&json!(doing))),
-        Some(json!(doing)),
+        not_done_value(&status, &rule, Some(&done_v), Some(&doing_v)),
+        Some(doing_v),
         "the option it was in before it was done"
     );
     for gone in [json!("o-gone"), json!(done), json!(7)] {
         assert_eq!(
-            not_done_value(&status, &rule, Some(&json!(done)), Some(&gone)),
-            Some(json!(todo)),
+            not_done_value(&status, &rule, Some(&done_v), Some(&pv(gone.clone()))),
+            Some(todo_v.clone()),
             "{gone} is no option to go back to"
         );
     }
@@ -965,16 +966,16 @@ fn the_next_card_starts_not_done() {
         ..status
     };
     assert_eq!(
-        not_done_value(&tags, &rule, Some(&json!([doing, done])), None),
-        Some(json!([doing]))
+        not_done_value(&tags, &rule, Some(&pv(json!([doing, done]))), None),
+        Some(pv(json!([doing])))
     );
     assert_eq!(
-        not_done_value(&tags, &rule, Some(&json!([done])), None),
+        not_done_value(&tags, &rule, Some(&pv(json!([done]))), None),
         None
     );
     let check = CardPropertyDefinition::new("check", "Done", PropertyType::Checkbox);
     assert_eq!(
-        not_done_value(&check, &rule, Some(&json!("true")), None),
+        not_done_value(&check, &rule, Some(&pv(json!("true"))), None),
         None
     );
 }

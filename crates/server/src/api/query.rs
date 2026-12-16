@@ -1,5 +1,6 @@
 //! Strict query-string extraction (`#[serde(deny_unknown_fields)]`) for HTTP handlers.
 
+use std::collections::BTreeMap;
 use std::num::IntErrorKind;
 use std::ops::RangeInclusive;
 
@@ -31,7 +32,10 @@ where
         parts: &mut Parts,
         _app: &App,
     ) -> impl std::future::Future<Output = Result<Self, Self::Rejection>> + Send {
-        let map = parse_query_map(parts.uri.query());
+        let map: Map<String, Value> = parse_query_map(parts.uri.query())
+            .into_iter()
+            .map(|(k, v)| (k, Value::String(v)))
+            .collect();
         std::future::ready(
             serde_json::from_value::<T>(Value::Object(map))
                 .map(Self)
@@ -55,14 +59,14 @@ fn extract_unknown_field(message: &str) -> Option<&str> {
 }
 
 /// Decodes a raw URI query string into a map of first-seen percent-decoded string values.
-pub(crate) fn parse_query_map(query: Option<&str>) -> Map<String, Value> {
-    let mut map = Map::new();
+pub(crate) fn parse_query_map(query: Option<&str>) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
     let Some(query) = query.filter(|q| !q.is_empty()) else {
         return map;
     };
     for (key, value) in form_urlencoded::parse(query.as_bytes()) {
         if !key.is_empty() && !map.contains_key(key.as_ref()) {
-            map.insert(key.into_owned(), Value::String(value.into_owned()));
+            map.insert(key.into_owned(), value.into_owned());
         }
     }
     map
@@ -188,7 +192,7 @@ mod tests {
         let map = parse_query_map(Some("a+b=c%20d&a+b=again&=no-key&%+a=1&%E2%9C%93=%zz"));
         let pairs: Vec<(&str, &str)> = map
             .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str().expect("text")))
+            .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
         // `%+a` is no escape: its `%` stays and its `+` is a space (`u8::from_str_radix`
         // once read `+a` as 10, a line break).

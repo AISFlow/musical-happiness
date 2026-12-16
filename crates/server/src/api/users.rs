@@ -178,10 +178,8 @@ async fn handle_patch_me(
     body: Bytes,
 ) -> ApiResult {
     let mut members = json_object(decode_json(&body)?)?;
-    let handle = members
-        .remove("username")
-        .map(|value| fvoci_model::handle_member(&value))
-        .transpose();
+    let handle = fvoci_model::handle_member(&members);
+    members.remove("username");
     let (handle, change) = match (handle, PersonNameChange::from_members(&members)) {
         (Ok(handle), Ok(change)) => (handle, change),
         (handle, change) => {

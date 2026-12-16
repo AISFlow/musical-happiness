@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::NoteRefusal;
-use crate::JsonMap;
 use crate::refusal::RefusalReason::{Duplicate, TooLong};
+use crate::{JsonMap, PropertyValue};
 
 pub use check::{check_alias, check_property, check_tag, is_address};
 
@@ -127,20 +127,6 @@ pub enum PropertyScalar {
     Number(f64),
     /// A text.
     Text(String),
-}
-
-impl PropertyScalar {
-    /// The value as JSON, as the tables of the notes keep it.
-    #[must_use]
-    pub fn to_json(&self) -> Value {
-        match self {
-            Self::Bool(yes) => Value::Bool(*yes),
-            Self::Number(number) => {
-                serde_json::Number::from_f64(*number).map_or(Value::Null, Value::Number)
-            }
-            Self::Text(text) => Value::String(text.clone()),
-        }
-    }
 }
 
 struct IndexedFrontmatter {
@@ -319,11 +305,11 @@ impl PageFrontmatter {
     /// The field that keeps the front matter among a page's fields: `None` where it is
     /// empty, as a page without any has no such field.
     #[must_use]
-    pub fn to_field(&self) -> Option<Value> {
+    pub fn to_field(&self) -> Option<PropertyValue> {
         (!self.is_empty()).then(|| {
-            serde_json::to_value(self).unwrap_or_else(|error| {
+            PropertyValue(serde_json::to_value(self).unwrap_or_else(|error| {
                 unreachable!("front matter of strings, numbers and booleans is JSON: {error}")
-            })
+            }))
         })
     }
 

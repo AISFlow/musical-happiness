@@ -268,30 +268,26 @@ impl FromStr for Mood {
     }
 }
 
-/// Whether `value` is the day of an entry: a string [`DiaryDate`] reads.
-pub(crate) fn is_date_value(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| text.parse::<DiaryDate>().is_ok())
+/// Whether `field` in `fields` is the day of an entry: a string [`DiaryDate`] reads.
+pub(crate) fn is_date_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if s.parse::<DiaryDate>().is_ok())
 }
 
-/// Whether `value` is the mood of an entry: a string that names one.
-pub(crate) fn is_mood_value(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| text.parse::<Mood>().is_ok())
+/// Whether `field` in `fields` is the mood of an entry: a string that names one.
+pub(crate) fn is_mood_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if s.parse::<Mood>().is_ok())
 }
 
-/// Whether `value` is the weather or the place of an entry: a string of at most
-/// [`ENTRY_NOTE_MAX_CHARS`] characters, none of them U+0000.
-pub(crate) fn is_note_value(value: &Value) -> bool {
-    value.as_str().is_some_and(is_note)
+/// Whether `field` in `fields` is the weather or the place of an entry: a string of at
+/// most [`ENTRY_NOTE_MAX_CHARS`] characters, none of them U+0000.
+pub(crate) fn is_note_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if is_note(s))
 }
 
-/// Whether `value` is the body-change timestamp of an entry: a non-negative integer in
-/// milliseconds since the Unix epoch.
-pub(crate) fn is_body_updated_at_value(value: &Value) -> bool {
-    value.as_i64().is_some_and(|time| time >= 0)
+/// Whether `field` in `fields` is the body-change timestamp of an entry: a non-negative
+/// integer in milliseconds since the Unix epoch.
+pub(crate) fn is_body_updated_at_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::Number(n)) if n.as_i64().is_some_and(|t| t >= 0))
 }
 
 fn is_note(text: &str) -> bool {

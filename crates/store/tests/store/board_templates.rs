@@ -834,7 +834,7 @@ async fn run_concurrent_bidirectional_writes(
             let mut props = JsonMap::new();
             props.insert(
                 p_ab,
-                Value::Array(vec![RelationLink::new(&task_card_id).to_value()]),
+                Value::Array(vec![RelationLink::new(&task_card_id).to_value().0]),
             );
             let patch = BlockPatch {
                 property_changes: fvoci_model::PropertyChanges {
@@ -858,7 +858,7 @@ async fn run_concurrent_bidirectional_writes(
             let mut props = JsonMap::new();
             props.insert(
                 p_ba,
-                Value::Array(vec![RelationLink::new(&next_project_id).to_value()]),
+                Value::Array(vec![RelationLink::new(&next_project_id).to_value().0]),
             );
             let patch = BlockPatch {
                 property_changes: fvoci_model::PropertyChanges {

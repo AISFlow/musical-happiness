@@ -16,7 +16,7 @@ use crate::block::{
 use crate::body::{Body, BodyChange, BodySummary};
 use crate::body_markdown::ComplexBlock;
 use crate::card_order::card_order_of;
-use crate::card_property::{PersonProperties, check_card_property_values};
+use crate::card_property::{PersonProperties, check_card_property_values_except};
 use crate::id::new_id;
 use crate::page::PAGE_ORDER_FIELD;
 use crate::recurrence::{
@@ -288,6 +288,7 @@ impl Card {
             &mut refused,
             Some(&self.icon),
             &self.properties,
+            &[],
             "properties",
         );
         refused.into_result()
@@ -417,7 +418,7 @@ impl From<Card> for Block {
         fields.insert(TEMPLATE_FIELD.to_owned(), Value::from(card.is_template));
         fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(card.properties));
         if let Some(recurrence) = card.recurrence {
-            fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
+            fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value().0);
         }
         if let Some(next) = card.recurred_to {
             fields.insert(RECURRED_TO_FIELD.to_owned(), Value::from(next));
@@ -528,14 +529,11 @@ impl CardPatch {
                 CardError::ReadAtMissing.to_string(),
             );
         }
-        let kept = self
-            .updated_properties
-            .iter()
-            .filter(|(id, _)| !self.deleted_properties.contains(id));
         refuse_icon_and_values(
             &mut refused,
             self.icon.as_deref(),
-            kept,
+            &self.updated_properties,
+            &self.deleted_properties,
             "updatedProperties",
         );
         refused.into_result()
@@ -602,7 +600,7 @@ impl CardPatch {
         let mut deleted_fields = Vec::new();
         match &self.recurrence {
             Some(Some(recurrence)) => {
-                updated_fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
+                updated_fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value().0);
             }
             Some(None) => deleted_fields.push(RECURRENCE_FIELD.to_owned()),
             None => {}
@@ -667,16 +665,17 @@ fn check_icon(icon: &str) -> Result<(), CardError> {
 
 /// Gathers what [`check_icon`] and the check of property values refuse of a request
 /// whose values are its member `values_member`.
-fn refuse_icon_and_values<'v>(
+fn refuse_icon_and_values(
     refused: &mut Refusals,
     icon: Option<&str>,
-    values: impl IntoIterator<Item = (&'v String, &'v Value)>,
+    values: &JsonMap,
+    skipped: &[String],
     values_member: &str,
 ) {
     if let Some(Err(error)) = icon.map(check_icon) {
         refused.refuse("icon", RefusalReason::Invalid, error.to_string());
     }
-    if let Err(of_values) = check_card_property_values(values, values_member) {
+    if let Err(of_values) = check_card_property_values_except(values, skipped, values_member) {
         refused.extend(of_values);
     }
 }

@@ -39,7 +39,7 @@ use serde_json::{Map, Value, json};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use self::rpc::{Incoming, METHOD_NOT_FOUND, RpcError};
+use self::rpc::{Incoming, METHOD_NOT_FOUND, McpPayload, RpcError};
 use self::tools::Failure;
 use super::contract::tag;
 use crate::app::{App, Caller};
@@ -181,8 +181,8 @@ async fn handle_mcp(
         Err(error) => return rpc::unread(&error),
     };
     match method.as_str() {
-        "initialize" => rpc::result(id, initialized(&params)),
-        "ping" => rpc::result(id, json!({})),
+        "initialize" => rpc::result(id, McpPayload(initialized(&params.0))),
+        "ping" => rpc::result(id, McpPayload::empty_object()),
         "tools/list" => rpc::result(id, tools::listed_for(scope_of(&caller))),
         "tools/call" => match tools::call(&app, &caller, params).await {
             Ok(result) => rpc::result(id, result),

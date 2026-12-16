@@ -3,18 +3,17 @@
 
 use std::path::Path;
 
-use fvoci_model::{Recurrence, TimeZone};
+use fvoci_model::{PropertyValue, Recurrence, TimeZone};
 use jiff::civil::Date;
 use serde::Deserialize;
-use serde_json::Value;
 
 #[derive(Deserialize)]
 struct Case {
     name: String,
     recurrence: Recurrence,
-    due: Option<Value>,
+    due: Option<PropertyValue>,
     today: String,
-    next: Value,
+    next: PropertyValue,
 }
 
 #[derive(Deserialize)]

@@ -118,8 +118,8 @@ fn said(lines: &[CardEvent]) -> Vec<(CardEventKind, Option<&str>, &Value, &Value
             (
                 line.kind,
                 line.property_id.as_deref(),
-                &line.before,
-                &line.after,
+                &line.before.0,
+                &line.after.0,
             )
         })
         .collect()
@@ -226,7 +226,7 @@ async fn one_persons_changes_of_one_thing_within_five_minutes_are_one_line() {
     let one = property_lines().await;
     assert_eq!(one.len(), 1, "joined within five minutes of the last");
     assert_eq!(
-        (&one[0].before, &one[0].after),
+        (&one[0].before.0, &one[0].after.0),
         (&Value::Null, &json!("abc"))
     );
     assert_eq!(one[0].created_at, T0 + MINUTE, "when it began");
@@ -250,7 +250,7 @@ async fn one_persons_changes_of_one_thing_within_five_minutes_are_one_line() {
     let later = property_lines().await;
     assert_eq!(later.len(), 4);
     assert_eq!(
-        (&later[0].before, &later[0].after),
+        (&later[0].before.0, &later[0].after.0),
         (&json!("mine again"), &json!("later"))
     );
 
@@ -555,7 +555,7 @@ async fn a_card_moved_to_another_column_has_one_line_of_its_property() {
         &CardMovesRequest {
             card_ids: vec![card.id.clone()],
             group_property_id: Some("status".to_owned()),
-            group_value: Some(json!(done)),
+            group_value: Some(json!(done).into()),
             ..CardMovesRequest::default()
         },
         &mover,

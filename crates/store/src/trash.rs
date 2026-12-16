@@ -444,7 +444,8 @@ fn container_not_in_trash() -> StoreError {
 /// it was written, against the allowlist of that time, which a later one may not
 /// accept.
 pub(crate) fn block_from_json(row: &Row, index: usize) -> Result<Block, StoreError> {
-    block_from_value(row.json(index, "block")?)
+    let raw: watchers::TrashedBlockJson = row.json_as(index, "block")?;
+    block_from_value(raw.0)
 }
 
 /// What a block of the trash keeps beside itself, to make again when it comes back.
@@ -455,12 +456,12 @@ struct KeptWith {
 
 /// Reads a block and what it kept in the trash beside it from one JSON parse.
 fn block_and_kept_from_json(row: &Row, index: usize) -> Result<(Block, KeptWith), StoreError> {
-    let mut value = row.json(index, "block")?;
+    let mut value: watchers::TrashedBlockJson = row.json_as(index, "block")?;
     let kept = KeptWith {
         watchers: watchers::take_kept(&mut value)?,
         reactions: reactions::take_kept(&mut value)?,
     };
-    Ok((block_from_value(value)?, kept))
+    Ok((block_from_value(value.0)?, kept))
 }
 
 /// Decodes a stored trash block JSON value, keeping its body as stored.
@@ -484,8 +485,5 @@ pub(crate) fn from_json<T: DeserializeOwned>(
     index: usize,
     column: &'static str,
 ) -> Result<T, StoreError> {
-    serde_json::from_value(row.json(index, column)?).map_err(|error| StoreError::Corrupt {
-        column,
-        reason: error.to_string(),
-    })
+    row.json_as(index, column)
 }

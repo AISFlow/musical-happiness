@@ -4,10 +4,9 @@
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{AutomationAction, AutomationCondition, AutomationSettings, AutomationTrigger};
-use crate::JsonMap;
+use crate::{JsonMap, PropertyValue};
 
 /// Why a rule that is on does not run: it waits for an admin to save it or turn it on
 /// again, which makes them its owner.
@@ -124,9 +123,11 @@ pub enum AutomationEffect {
         /// The property.
         property_id: String,
         /// The value it had.
-        before: Value,
+        #[schema(value_type = Value)]
+        before: PropertyValue,
         /// The value it took.
-        after: Value,
+        #[schema(value_type = Value)]
+        after: PropertyValue,
     },
     /// A comment was written.
     #[serde(rename_all = "camelCase")]

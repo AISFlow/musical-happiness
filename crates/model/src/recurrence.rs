@@ -26,12 +26,12 @@ use jiff::{Span, Timestamp, Unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::JsonMap;
 use crate::board_ops::DoneWhen;
 use crate::body::Body;
 use crate::card_property::{CardPropertyDefinition, PropertyType};
 use crate::date_value::{LAST_MILLISECOND, is_calendar_date};
 use crate::settings::TimeZone;
+use crate::{JsonMap, PropertyValue};
 
 /// The member of a card's fields that says how it repeats.
 pub const RECURRENCE_FIELD: &str = "recurrence";
@@ -351,7 +351,7 @@ impl Recurrence {
 
     /// The recurrence as a card's fields hold it.
     #[must_use]
-    pub fn to_value(&self) -> Value {
+    pub fn to_value(&self) -> PropertyValue {
         let mut value = json!({
             "every": self.every,
             "unit": self.unit,
@@ -374,7 +374,7 @@ impl Recurrence {
         if !self.mode.is_default() {
             value["mode"] = Value::from(self.mode.as_str());
         }
-        value
+        PropertyValue(value)
     }
 
     /// Whether `other` repeats with the exact same rule, wherever its chain is counted from.
@@ -426,7 +426,7 @@ impl Recurrence {
     /// counted from the due date, from the first date of the chain, which is `due`'s
     /// own for the first card of one; counted from the day it is done, from nothing.
     #[must_use]
-    pub fn handed_on(&self, due: Option<&Value>, time_zone: &TimeZone) -> Self {
+    pub fn handed_on(&self, due: Option<&PropertyValue>, time_zone: &TimeZone) -> Self {
         let from = match self.anchor {
             RecurrenceAnchor::Due => day_of(due, &zone_of(time_zone)).map(|old| self.origin(old)),
             RecurrenceAnchor::Done => None,
@@ -444,7 +444,7 @@ impl Recurrence {
     /// chain; any other starts it anew. Never for a rule counted from the day it is
     /// done, whose chain is none.
     #[must_use]
-    pub fn is_on_chain(&self, due: Option<&Value>, time_zone: &TimeZone) -> bool {
+    pub fn is_on_chain(&self, due: Option<&PropertyValue>, time_zone: &TimeZone) -> bool {
         let (Some(from), RecurrenceAnchor::Due) = (self.from, self.anchor) else {
             return false;
         };
@@ -745,10 +745,10 @@ impl Recurrence {
     #[must_use]
     pub fn next_due(
         &self,
-        due: Option<&Value>,
+        due: Option<&PropertyValue>,
         now_millis: i64,
         time_zone: &TimeZone,
-    ) -> Option<Value> {
+    ) -> Option<PropertyValue> {
         let zone = zone_of(time_zone);
         let today = zone
             .to_datetime(Timestamp::from_millisecond(now_millis).ok()?)
@@ -760,7 +760,7 @@ impl Recurrence {
             }?;
             self.within_until(candidate)
         };
-        let due = due.and_then(Value::as_object);
+        let due = due.and_then(|v| v.0.as_object());
         let from = due.and_then(|value| value.get("from"));
         if let Some(day) = from.and_then(Value::as_str) {
             let old: Date = day.parse().ok()?;
@@ -777,7 +777,7 @@ impl Recurrence {
                     .ok()?;
                 next["to"] = Value::from(date_text(moved)?);
             }
-            return Some(next);
+            return Some(PropertyValue(next));
         }
         if let Some(millis) = from.and_then(Value::as_i64) {
             let old = zone.to_datetime(Timestamp::from_millisecond(millis).ok()?);
@@ -791,7 +791,7 @@ impl Recurrence {
             {
                 next["to"] = Value::from(time_value(to.checked_add(moved_by)?)?);
             }
-            return Some(next);
+            return Some(PropertyValue(next));
         }
         // Without a due date, counted from the day it is done as with one, and counted
         // from the due date from today's week.
@@ -805,7 +805,7 @@ impl Recurrence {
             RecurrenceAnchor::Due => today.checked_add(self.periods(1)?).ok()?,
         };
         let first = self.within_until(first)?;
-        Some(json!({"from": date_text(first)?}))
+        Some(PropertyValue(json!({"from": date_text(first)?})))
     }
 }
 
@@ -824,8 +824,8 @@ fn zone_of(time_zone: &TimeZone) -> jiff::tz::TimeZone {
 }
 
 /// The day a due value begins on in `zone`: its first date, or the day of its time.
-fn day_of(due: Option<&Value>, zone: &jiff::tz::TimeZone) -> Option<Date> {
-    let from = due.and_then(Value::as_object)?.get("from")?;
+fn day_of(due: Option<&PropertyValue>, zone: &jiff::tz::TimeZone) -> Option<Date> {
+    let from = due.and_then(|v| v.0.as_object())?.get("from")?;
     if let Some(day) = from.as_str() {
         return day.parse().ok();
     }
@@ -847,22 +847,21 @@ fn time_value(millis: i64) -> Option<i64> {
     (0..=LAST_MILLISECOND).contains(&millis).then_some(millis)
 }
 
-/// Whether `value` is how a card repeats, as a card's fields hold it.
-pub(crate) fn is_recurrence_value(value: &Value) -> bool {
-    Recurrence::deserialize(value).is_ok()
+/// Whether `field` in `fields` is how a card repeats, as a card's fields hold it.
+pub(crate) fn is_recurrence_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(v) if Recurrence::deserialize(v).is_ok())
 }
 
-/// Whether `value` may name the card made after a completed one.
-pub(crate) fn is_recurred_to_value(value: &Value) -> bool {
-    value.as_str().is_some_and(crate::id::is_id)
+/// Whether `field` in `fields` may name the card made after a completed one.
+pub(crate) fn is_recurred_to_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if crate::id::is_id(s))
 }
 
-/// Whether `value` may be the number of the card made after a completed one: a card
-/// number, from 1.
-pub(crate) fn is_recurred_to_number_value(value: &Value) -> bool {
-    value
-        .as_u64()
-        .is_some_and(|number| number >= 1 && u32::try_from(number).is_ok())
+/// Whether `field` in `fields` may be the number of the card made after a completed one:
+/// a card number, from 1.
+pub(crate) fn is_recurred_to_number_field(fields: &JsonMap, field: &str) -> bool {
+    let number = fields.get(field).and_then(Value::as_u64);
+    number.is_some_and(|n| n >= 1 && u32::try_from(n).is_ok())
 }
 
 /// The value of the property of the rule of done (`definition`) that the next card
@@ -875,14 +874,14 @@ pub(crate) fn is_recurred_to_number_value(value: &Value) -> bool {
 pub fn not_done_value(
     definition: &CardPropertyDefinition,
     done_when: &DoneWhen,
-    current: Option<&Value>,
-    before: Option<&Value>,
-) -> Option<Value> {
+    current: Option<&PropertyValue>,
+    before: Option<&PropertyValue>,
+) -> Option<PropertyValue> {
     let is_done = |id: &str| done_when.option_ids.iter().any(|done| done == id);
     let open = |id: &str| !is_done(id) && definition.options.iter().any(|option| option.id == id);
     match definition.property_type {
         PropertyType::Select => before
-            .and_then(Value::as_str)
+            .and_then(|v| v.0.as_str())
             .filter(|id| open(id))
             .or_else(|| {
                 definition
@@ -891,16 +890,16 @@ pub fn not_done_value(
                     .map(|option| option.id.as_str())
                     .find(|id| !is_done(id))
             })
-            .map(Value::from),
+            .map(|id| PropertyValue(Value::from(id))),
         PropertyType::MultiSelect => {
             let kept: Vec<Value> = current
-                .and_then(Value::as_array)
+                .and_then(|v| v.0.as_array())
                 .into_iter()
                 .flatten()
                 .filter(|item| item.as_str().is_some_and(|id| !is_done(id)))
                 .cloned()
                 .collect();
-            (!kept.is_empty()).then_some(Value::Array(kept))
+            (!kept.is_empty()).then_some(PropertyValue(Value::Array(kept)))
         }
         PropertyType::Checkbox => None,
         _ => current.cloned(),

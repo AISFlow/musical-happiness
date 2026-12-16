@@ -10,11 +10,11 @@ use fvoci_model::{
     ApiTokenScope, CompleteUnitReview, ContainerKinds, ReviewStatusFilter, ScheduleUnitReview,
     course_review_intervals, is_id,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::arguments::{ListUnitReviewsArguments, RecordUnitReviewArguments};
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::unit_progress::course_view_access;
 use crate::api::unit_reviews::require_enrolled_member;
 use crate::app::{App, Caller, Device};
@@ -24,7 +24,7 @@ pub(super) async fn list_unit_reviews(
     app: &App,
     caller: &Caller,
     arguments: ListUnitReviewsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if arguments.course_id.is_none() && (arguments.unit_id.is_some() || arguments.status.is_some())
     {
         return Err(ToolError::arguments(
@@ -49,7 +49,7 @@ pub(super) async fn list_unit_reviews(
         )
         .await?;
         if !access.has_membership() || arguments.unit_id.as_deref().is_some_and(|id| !is_id(id)) {
-            return Ok(json!({ "reviews": [] }));
+            return Ok(McpPayload(json!({ "reviews": [] })));
         }
         let status = arguments
             .status
@@ -58,7 +58,7 @@ pub(super) async fn list_unit_reviews(
             .app
             .list_my_course_reviews(&course_id, user_id, status, arguments.unit_id.as_deref())
             .await?;
-        Ok(json!({ "reviews": reviews }))
+        Ok(McpPayload(json!({ "reviews": reviews })))
     } else {
         let now = ws.app.schedule_now_millis();
         let today = ws.app.user_today(user_id, now, &Device::default()).await?;
@@ -66,7 +66,7 @@ pub(super) async fn list_unit_reviews(
             .app
             .workspace_today_reviews(&ws.workspace_id, user_id, &today)
             .await?;
-        Ok(json!({ "today": today, "reviews": reviews }))
+        Ok(McpPayload(json!({ "today": today, "reviews": reviews })))
     }
 }
 
@@ -74,7 +74,7 @@ pub(super) async fn record_unit_review(
     app: &App,
     caller: &Caller,
     arguments: RecordUnitReviewArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     match (arguments.review_id, arguments.unit_id) {
         (Some(review_id), None) => {
             if arguments.interval_days.is_some() || arguments.scheduled_date.is_some() {
@@ -124,7 +124,7 @@ async fn complete_review(
     course_id: &str,
     review_id: &str,
     schedule_next_interval_days: Option<u32>,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -175,7 +175,7 @@ async fn schedule_review(
     unit_id: &str,
     interval_days: Option<u32>,
     scheduled_date: Option<String>,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -204,5 +204,5 @@ async fn schedule_review(
         .app
         .schedule_unit_review(course_id, unit_id, user_id, &new, Some(now))
         .await?;
-    Ok(json!({ "review": review }))
+    Ok(McpPayload(json!({ "review": review })))
 }

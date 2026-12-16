@@ -8,13 +8,13 @@
 use fvoci_model::{
     ApiTokenScope, ContainerKinds, CreateTimeEntryRequest, MAX_TIME_MILLIS, TimeEntryPatch,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::arguments::{
     DeleteTimeEntryArguments, ListTimeEntriesArguments, SaveTimeEntryArguments,
 };
 use super::reads::{from_one, text, to_json};
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::query::PagingQuery;
 use crate::app::{App, Caller, TimeEntryQuery};
 use crate::error::AppError;
@@ -23,7 +23,7 @@ pub(super) async fn list_time_entries(
     app: &App,
     caller: &Caller,
     arguments: ListTimeEntriesArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -56,7 +56,7 @@ pub(super) async fn save_time_entry(
     app: &App,
     caller: &Caller,
     mut arguments: SaveTimeEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     match arguments.entry_id.take() {
         None => create_time_entry(app, caller, arguments).await,
         Some(entry_id) => edit_time_entry(app, caller, &entry_id, arguments).await,
@@ -67,7 +67,7 @@ async fn create_time_entry(
     app: &App,
     caller: &Caller,
     arguments: SaveTimeEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let (Some(kind), Some(started_at), Some(ended_at)) =
         (arguments.kind, arguments.started_at, arguments.ended_at)
     else {
@@ -104,7 +104,7 @@ async fn edit_time_entry(
     caller: &Caller,
     entry_id: &str,
     arguments: SaveTimeEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if arguments.container_id.is_some() || arguments.block_id.is_some() {
         return Err(ToolError::arguments(
             "containerId and blockId are set when creating a time entry; an existing entry keeps \
@@ -139,7 +139,7 @@ pub(super) async fn delete_time_entry(
     app: &App,
     caller: &Caller,
     arguments: DeleteTimeEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -151,7 +151,9 @@ pub(super) async fn delete_time_entry(
     ws.app
         .delete_workspace_time_entry(&ws.caller.user_id, &ws.workspace_id, &arguments.entry_id)
         .await?;
-    Ok(json!({ "deleted": true, "id": arguments.entry_id }))
+    Ok(McpPayload(
+        json!({ "deleted": true, "id": arguments.entry_id }),
+    ))
 }
 
 fn check_window(from: Option<i64>, to: Option<i64>) -> Result<(), AppError> {

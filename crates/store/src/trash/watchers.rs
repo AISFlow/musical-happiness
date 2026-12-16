@@ -56,11 +56,17 @@ pub(super) async fn watchers_of(
     Ok(watchers)
 }
 
+/// The JSON payload of a block kept in `deleted_blocks`, carrying optional sidecar
+/// `watchedBy` and `reactedWith` arrays alongside the block itself.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(super) struct TrashedBlockJson(pub(super) Value);
+
 /// The JSON of a block of the trash, `in_trash` as it is, with `watchers` beside it.
 pub(super) fn with_watchers(
     in_trash: &impl serde::Serialize,
     watchers: Option<Vec<StoredWatcher>>,
-) -> Result<Value, StoreError> {
+) -> Result<TrashedBlockJson, StoreError> {
     let corrupt = |error: serde_json::Error| StoreError::Corrupt {
         column: "block",
         reason: error.to_string(),
@@ -72,13 +78,13 @@ pub(super) fn with_watchers(
             serde_json::to_value(watchers).map_err(corrupt)?,
         );
     }
-    Ok(value)
+    Ok(TrashedBlockJson(value))
 }
 
 /// Takes the subscriptions kept in a parsed block JSON of the trash: none for one that
 /// kept none, as what went into the trash before they were kept.
-pub(super) fn take_kept(block: &mut Value) -> Result<Vec<StoredWatcher>, StoreError> {
-    match block.get_mut(KEY).map(Value::take) {
+pub(super) fn take_kept(block: &mut TrashedBlockJson) -> Result<Vec<StoredWatcher>, StoreError> {
+    match block.0.get_mut(KEY).map(Value::take) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(kept) => serde_json::from_value(kept).map_err(|error| StoreError::Corrupt {
             column: "block",

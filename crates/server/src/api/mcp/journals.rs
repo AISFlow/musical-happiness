@@ -165,7 +165,7 @@ pub(super) async fn list_journals(
             updated_at: c.updated_at,
         })
         .collect();
-    Ok(to_json(&journals)?)
+    Ok(to_json(&journals)?.0)
 }
 
 /// Lists keyset-paginated timeline entries of a readable journal.
@@ -237,7 +237,7 @@ pub(super) async fn list_journal_entries(
         .app
         .list_journal_entries(&args.journal_id, &filter)
         .await?;
-    Ok(to_json(&page)?)
+    Ok(to_json(&page)?.0)
 }
 
 /// Reads a single journal entry with its body rendered as Markdown.
@@ -266,7 +266,7 @@ pub(super) async fn get_journal_entry(
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;
-    Ok(to_json(&entry)?)
+    Ok(to_json(&entry)?.0)
 }
 
 /// Creates a new timestamped journal entry from Markdown.
@@ -313,7 +313,7 @@ pub(super) async fn create_journal_entry(
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;
-    Ok(to_json(&entry)?)
+    Ok(to_json(&entry)?.0)
 }
 
 /// Updates an existing journal entry's metadata or Markdown body.
@@ -403,5 +403,5 @@ pub(super) async fn update_journal_entry(
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;
-    Ok(to_json(&entry)?)
+    Ok(to_json(&entry)?.0)
 }

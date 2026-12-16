@@ -8,15 +8,14 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::fsrs::{
-    CreateFsrsCard, FsrsCardFilter, FsrsCardKind, FsrsSourceAnchor, FsrsSourceKind,
+    CreateFsrsCard, FsrsCardFilter, FsrsCardKind, FsrsCardView, FsrsSourceAnchor, FsrsSourceKind,
 };
-use fvoci_model::{ApiTokenScope, BlockType, ContainerKind, ContainerKinds, is_id};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use fvoci_model::{ApiTokenScope, BlockType, ContainerKind, ContainerKinds, LinkedBlock, is_id};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::app::{App, Caller, DEFAULT_PER_PAGE, ListPage};
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -106,11 +105,43 @@ pub(super) struct GetStudyUnitLinksArguments {
     pub(super) unit_id: String,
 }
 
+#[derive(Serialize)]
+struct ReviewCardAnswer<'a> {
+    card: &'a FsrsCardView,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StudyUnitHeader<'a> {
+    id: &'a str,
+    course_id: &'a str,
+    course_title: &'a str,
+    title: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UnitAttachment {
+    file_id: String,
+    name: String,
+    size: i64,
+    extension: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StudyUnitLinksAnswer<'a> {
+    unit: StudyUnitHeader<'a>,
+    backlinks: &'a [LinkedBlock],
+    attachments: &'a [UnitAttachment],
+    review_cards: &'a [FsrsCardView],
+}
+
 pub(super) async fn list_due_review_cards(
     app: &App,
     caller: &Caller,
     arguments: ListDueReviewCardsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -155,7 +186,7 @@ pub(super) async fn create_review_card(
     app: &App,
     caller: &Caller,
     arguments: CreateReviewCardArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -183,14 +214,14 @@ pub(super) async fn create_review_card(
         .app
         .create_fsrs_card(&ws.workspace_id, &ws.caller.user_id, &new, now_millis())
         .await?;
-    Ok(json!({ "card": to_json(&card)? }))
+    Ok(to_json(&ReviewCardAnswer { card: &card })?)
 }
 
 pub(super) async fn get_study_unit_links(
     app: &App,
     caller: &Caller,
     arguments: GetStudyUnitLinksArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -258,17 +289,17 @@ pub(super) async fn get_study_unit_links(
         }
     }
 
-    Ok(json!({
-        "unit": {
-            "id": unit.id,
-            "courseId": course.id,
-            "courseTitle": course.title,
-            "title": unit.title,
+    Ok(to_json(&StudyUnitLinksAnswer {
+        unit: StudyUnitHeader {
+            id: &unit.id,
+            course_id: &course.id,
+            course_title: &course.title,
+            title: &unit.title,
         },
-        "backlinks": to_json(&backlinks)?,
-        "attachments": attachments,
-        "reviewCards": to_json(&review_cards)?,
-    }))
+        backlinks: &backlinks,
+        attachments: &attachments,
+        review_cards: &review_cards,
+    })?)
 }
 
 fn build_source_anchor(
@@ -310,7 +341,7 @@ async fn collect_unit_files(
     app: &App,
     course_id: &str,
     unit: &fvoci_model::Block,
-) -> Result<(Vec<Value>, Vec<String>), AppError> {
+) -> Result<(Vec<UnitAttachment>, Vec<String>), AppError> {
     let mut file_ids = BTreeSet::new();
     let attachment_blocks = app
         .blocks(course_id, Some(&unit.id), Some(&BlockType::Attachment))
@@ -330,12 +361,12 @@ async fn collect_unit_files(
     let mut ids = Vec::new();
     for file_id in file_ids {
         if let Some(record) = app.file_record(course_id, &file_id).await? {
-            attachments.push(json!({
-                "fileId": file_id,
-                "name": record.name,
-                "size": record.size,
-                "extension": record.extension,
-            }));
+            attachments.push(UnitAttachment {
+                file_id: file_id.clone(),
+                name: record.name,
+                size: record.size,
+                extension: record.extension,
+            });
             ids.push(file_id);
         }
     }

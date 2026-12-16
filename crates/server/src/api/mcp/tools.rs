@@ -10,12 +10,14 @@ mod catalog;
 use std::sync::OnceLock;
 
 use fvoci_model::{ApiTokenScope, ContainerKinds, OrgKind};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 pub(super) use self::catalog::listed_for;
 use super::arguments::NoArguments;
-use super::rpc::{INTERNAL_ERROR, RpcError};
+pub(super) use super::rpc::McpPayload;
+use super::rpc::{INTERNAL_ERROR, RpcError, RpcParams};
 use super::{automations, fsrs, journals, papers, reads, reviews, time, writes};
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
@@ -191,6 +193,15 @@ pub(super) enum ToolError {
     Partly(Box<Partly>),
 }
 
+/// What a tool wrote before a later step refused or failed.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct WrittenItem {
+    /// Identifier of the item written.
+    pub(super) id: String,
+    /// Whether it was `"made"` or `"changed"`.
+    pub(super) was: &'static str,
+}
+
 /// A refusal, or a failure, after a tool wrote something.
 #[derive(Debug)]
 pub(super) struct Partly {
@@ -198,7 +209,7 @@ pub(super) struct Partly {
     pub(super) error: AppError,
     /// What was written: its identifier and whether it was made or changed, told of
     /// with the problem.
-    pub(super) written: Value,
+    pub(super) written: WrittenItem,
 }
 
 impl From<AppError> for ToolError {
@@ -237,8 +248,8 @@ pub(super) enum Failure {
 pub(super) async fn call(
     app: &App,
     caller: &Caller,
-    mut params: Map<String, Value>,
-) -> Result<Value, Failure> {
+    RpcParams(mut params): RpcParams,
+) -> Result<McpPayload, Failure> {
     let Some(Value::String(name)) = params.remove("name") else {
         return Err(Failure::Rpc(RpcError::invalid_params(
             "tools/call names the tool (name)",
@@ -276,13 +287,15 @@ pub(super) async fn call(
             if let Some(org_app) = entered_shared_org {
                 org_app.record_mcp_daily_activity().await;
             }
-            Ok(answered(&value))
+            Ok(McpPayload(answered(&value.0)))
         }
         Err(ToolError::Arguments(why)) => Err(Failure::Rpc(RpcError::invalid_params(format!(
             "{name}: {why}"
         )))),
-        Err(ToolError::App(error)) => refused(error),
-        Err(ToolError::Partly(partly)) => Ok(refused_after(&partly.error, partly.written)),
+        Err(ToolError::App(error)) => refused(error).map(McpPayload),
+        Err(ToolError::Partly(partly)) => {
+            Ok(McpPayload(refused_after(&partly.error, &partly.written)))
+        }
     }
 }
 
@@ -290,11 +303,14 @@ pub(super) async fn call(
 /// problem with what was written (`written`), marked `isError`, whatever the error,
 /// for the agent to change what is there rather than make it again. A failure of the
 /// server is the server's problem, its reason in its log.
-fn refused_after(error: &AppError, written: Value) -> Value {
+fn refused_after(error: &AppError, written: &WrittenItem) -> Value {
     error.log();
     let mut problem = serde_json::to_value(error.body()).expect("a problem is JSON");
     if let Value::Object(members) = &mut problem {
-        members.insert("written".to_owned(), written);
+        members.insert(
+            "written".to_owned(),
+            serde_json::to_value(written).expect("written item is JSON"),
+        );
     }
     refused_with(&problem)
 }
@@ -335,7 +351,12 @@ fn refused_with(problem: &Value) -> Value {
     })
 }
 
-async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result<Value, ToolError> {
+async fn run(
+    tool: Tool,
+    app: &App,
+    caller: &Caller,
+    arguments: Value,
+) -> Result<McpPayload, ToolError> {
     match tool {
         Tool::ListWorkspaces => {
             let NoArguments {} = decode(arguments)?;
@@ -372,15 +393,27 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::PaperExportBibliography => {
             papers::paper_export_bibliography(app, caller, decode(arguments)?).await
         }
-        Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?).await,
-        Tool::ListJournalEntries => {
-            journals::list_journal_entries(app, caller, decode(arguments)?).await
-        }
-        Tool::GetJournalEntry => journals::get_journal_entry(app, caller, decode(arguments)?).await,
-        Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?).await,
-        Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?).await,
-        Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?).await,
-        Tool::PostComment => writes::post_comment(app, caller, decode(arguments)?).await,
+        Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::ListJournalEntries => journals::list_journal_entries(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::GetJournalEntry => journals::get_journal_entry(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::PostComment => writes::post_comment(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
         Tool::SaveTimeEntry => time::save_time_entry(app, caller, decode(arguments)?).await,
         Tool::DeleteTimeEntry => time::delete_time_entry(app, caller, decode(arguments)?).await,
         Tool::RecordUnitReview => {
@@ -393,12 +426,12 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::PaperIngestIdentifier => {
             papers::paper_ingest_identifier(app, caller, decode(arguments)?).await
         }
-        Tool::CreateJournalEntry => {
-            journals::create_journal_entry(app, caller, decode(arguments)?).await
-        }
-        Tool::UpdateJournalEntry => {
-            journals::update_journal_entry(app, caller, decode(arguments)?).await
-        }
+        Tool::CreateJournalEntry => journals::create_journal_entry(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
+        Tool::UpdateJournalEntry => journals::update_journal_entry(app, caller, decode(arguments)?)
+            .await
+            .map(McpPayload),
     }
 }
 

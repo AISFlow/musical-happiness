@@ -6,8 +6,8 @@
 use std::collections::HashSet;
 
 use fvoci_model::{
-    BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BodyError, NodeRule, TABLE_MAX_COLUMNS,
-    check_node_attributes, check_text_node, node_rule,
+    BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BodyError, BodyNode, NodeRule,
+    TABLE_MAX_COLUMNS, check_node_attributes, check_text_node, node_rule,
 };
 use serde_json::Value;
 
@@ -180,20 +180,18 @@ pub(super) fn dedup_strings(mut ids: Vec<String>) -> Vec<String> {
 /// as `Body::parse` of the runs one by one would.
 pub(super) fn judge_text_nodes(nodes: Vec<Value>) -> Result<Option<Vec<TextRun>>, BodyError> {
     let mut runs = Vec::with_capacity(nodes.len());
-    for mut node in nodes {
+    for node in nodes {
+        let mut node = BodyNode(node);
         if check_text_node(&node).is_err() {
             return Ok(None);
         }
-        let full_json_bytes = json_size_of(&node);
+        let full_json_bytes = json_size_of(&node.0);
         if LINE_WRAPPER_BYTES.saturating_add(full_json_bytes) > BODY_MAX_BYTES {
             return Err(BodyError::TooLarge);
         }
-        let text_content_bytes = node
-            .get("text")
-            .map_or(0, |text| json_size_of(text).saturating_sub(2));
-        let marks = node
-            .as_object_mut()
-            .and_then(|members| members.remove("marks"));
+        let text = node.0.get("text");
+        let text_content_bytes = text.map_or(0, |t| json_size_of(t).saturating_sub(2));
+        let marks = node.0.as_object_mut().and_then(|m| m.remove("marks"));
         runs.push(TextRun {
             full_json_bytes,
             text_content_bytes,
@@ -373,10 +371,12 @@ pub(super) fn is_valid_root_block(summary: &NodeSummary) -> bool {
 
 /// Whether the attributes of a shell of the kind `name` pass the allowlist where it stands.
 fn shell_attributes_pass(name: &str, place: Place, shell: &Value) -> bool {
+    let ok = |a| check_node_attributes(name, a).is_ok();
     matches!(
         place,
         Place::DetailsPart | Place::ColumnItem | Place::TableCell
-    ) || check_node_attributes(name, shell.get("attrs")).is_ok()
+    ) || (shell.get("attrs").is_none() && ok(None))
+        || matches!(shell.get("attrs"), Some(Value::Object(a)) if ok(Some(a)))
 }
 
 /// Whether a node of the kind `kind` may stand in `place`.

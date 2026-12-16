@@ -201,7 +201,7 @@ async fn write_back(
         .cloned();
     let due = board.effective_due_date_property_id();
     if moves_off_chain(scope, existing, &after, due, user_id).await? {
-        rule = Recurrence::of_fields(&after.fields).map(|given| given.anew().to_value());
+        rule = Recurrence::of_fields(&after.fields).map(|given| given.anew().to_value().0);
     }
     let mut without_rule = patch.clone();
     without_rule.updated_fields.remove(RECURRENCE_FIELD);
@@ -354,7 +354,7 @@ async fn take_back_next(
                 && !next.is_template()
         });
     let Some(next) = next else {
-        return Ok(Some(take.recurrence.to_value()));
+        return Ok(Some(take.recurrence.to_value().0));
     };
     if next.fields.contains_key(RECURRED_TO_FIELD) {
         return Ok(None);
@@ -377,14 +377,14 @@ async fn take_back_next(
         .deleted
         .extend(trash::delete_block(scope, &next.id, user_id).await?);
     reverted.deleted_next_ids.push(next.id);
-    Ok(Some(take.recurrence.to_value()))
+    Ok(Some(take.recurrence.to_value().0))
 }
 
 /// The patch that sets `item` back: its values, and how it `repeats` where it repeats
 /// again, as its next card taken back says or as the rule given back
 /// (`CardRevertItem::recurrence`) does.
 fn patch_of(item: &CardRevertItem, repeats: Option<Value>) -> BlockPatch {
-    let repeats = repeats.or_else(|| item.recurrence.as_ref().map(Recurrence::to_value));
+    let repeats = repeats.or_else(|| item.recurrence.as_ref().map(|rule| rule.to_value().0));
     let mut patch = BlockPatch {
         property_changes: PropertyChanges {
             updated: item.updated_properties.clone(),

@@ -200,19 +200,18 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for FieldChange<T> {
     }
 }
 
-/// Whether `value` is a valid stored unit amount (`1..=100_000`).
-pub(crate) fn is_unit_amount_value(value: &Value) -> bool {
-    value
-        .as_u64()
+/// Whether `field` in `fields` is a valid stored unit amount (`1..=100_000`).
+pub(crate) fn is_unit_amount_field(fields: &JsonMap, field: &str) -> bool {
+    fields
+        .get(field)
+        .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .is_some_and(|n| (UNIT_AMOUNT_MIN..=UNIT_AMOUNT_MAX).contains(&n))
 }
 
-/// Whether `value` is a valid stored [`AmountUnit`] string.
-pub(crate) fn is_amount_unit_value(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| text.parse::<AmountUnit>().is_ok())
+/// Whether `field` in `fields` is a valid stored [`AmountUnit`] string.
+pub(crate) fn is_amount_unit_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if s.parse::<AmountUnit>().is_ok())
 }
 
 /// Reads the optional study amount from a block's `fields`.

@@ -10,7 +10,7 @@ use crate::body::{Body, BodyChange};
 use crate::card_property::{PersonProperties, validate_block_properties};
 use crate::diary::ENTRY_DATE_FIELD;
 use crate::journal::{
-    JOURNAL_ENTRY_TITLE_MAX_CHARS, JOURNAL_RECORDED_AT_FIELD, is_recorded_at_value,
+    JOURNAL_ENTRY_TITLE_MAX_CHARS, JOURNAL_RECORDED_AT_FIELD, is_recorded_at_field,
 };
 use crate::view_fields::{drop_malformed_view_fields, validate_view_fields};
 use crate::{CleanFilename, JsonMap};
@@ -25,7 +25,7 @@ pub use error::BlockError;
 
 pub use fields::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_VALUES_FIELD,
-    CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD, TEMPLATE_FIELD, VIEW_FILTER_FIELD,
+    CONTENT_ORDER_FIELD, ContentOrder, DEFAULT_TEMPLATE_FIELD, TEMPLATE_FIELD, VIEW_FILTER_FIELD,
     VIEW_TYPE_FIELD, drop_attachments,
 };
 
@@ -213,8 +213,9 @@ impl Block {
         }
         let of_another_kind = |kinds: &[FieldKind]| {
             kinds.iter().copied().find(|(field, _, is_of_kind)| {
-                let value = self.fields.get(*field);
-                value.is_some_and(|value| !value.is_null() && !is_of_kind(value))
+                self.fields
+                    .get(*field)
+                    .is_some_and(|value| !value.is_null() && !is_of_kind(&self.fields, field))
             })
         };
         match self.block_type {
@@ -258,11 +259,7 @@ impl Block {
                 if let Some((field, expected, _)) = of_another_kind(&JOURNAL_ENTRY_FIELD_KINDS) {
                     return Err(BlockError::InvalidJournalEntryField { field, expected });
                 }
-                if !self
-                    .fields
-                    .get(JOURNAL_RECORDED_AT_FIELD)
-                    .is_some_and(is_recorded_at_value)
-                {
+                if !is_recorded_at_field(&self.fields, JOURNAL_RECORDED_AT_FIELD) {
                     return Err(BlockError::InvalidJournalEntryField {
                         field: JOURNAL_RECORDED_AT_FIELD,
                         expected: "a timestamp in milliseconds between years 0001 and 9999",
@@ -292,11 +289,7 @@ impl Block {
                 if fields_json.chars().count() <= self.block_type.fields_max_chars() => {}
             _ => return Err(BlockError::FieldsSizeLimitExceeded),
         }
-        if self
-            .fields
-            .iter()
-            .any(|(name, value)| name.contains('\0') || crate::allowlist::holds_nul(value))
-        {
+        if crate::allowlist::map_holds_nul(&self.fields) {
             return Err(BlockError::NulInFields);
         }
         if self.block_type == BlockType::View {
@@ -348,7 +341,10 @@ impl Block {
     fn is_malformed(&self, field: &str, value: &Value) -> bool {
         match field {
             CARD_VALUES_FIELD => !value.is_object(),
-            field => self.block_type == BlockType::Card && !is_card_field_of_its_kind(field, value),
+            field => {
+                self.block_type == BlockType::Card
+                    && !is_card_field_of_its_kind(&self.fields, field)
+            }
         }
     }
 

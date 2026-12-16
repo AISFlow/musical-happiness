@@ -1,14 +1,22 @@
 //! Bound-carrying schemas and static client limit values attached to the OpenAPI contract.
 
 use fvoci_model::{CANVAS_POSITIONS_MAX, CanvasPoint, ClientLimits, RELATION_LIMIT, RelationLink};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use utoipa::PartialSchema as _;
 
 use super::ContractError;
+use super::finish::ContractDoc;
 
 /// Attaches bound-carrying structural schemas (`CanvasPoint`, `CanvasPositions`, `RelationLink`,
 /// `RelationLinks`) and `ClientLimits.x-values` to `/components/schemas`.
-pub(super) fn attach_bound_schemas(schemas: &mut Map<String, Value>) -> Result<(), ContractError> {
+pub(super) fn attach_bound_schemas(document: &mut ContractDoc) -> Result<(), ContractError> {
+    let schemas = document
+        .0
+        .pointer_mut("/components/schemas")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| {
+            ContractError("the document has no object at /components/schemas".to_owned())
+        })?;
     for (name, schema) in [
         ("CanvasPoint", CanvasPoint::schema()),
         ("RelationLink", RelationLink::schema()),

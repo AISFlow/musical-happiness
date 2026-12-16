@@ -256,29 +256,24 @@ impl CardPropertyDefinition {
 pub fn validate_card_property_values(values: &JsonMap) -> Result<(), CardPropertyError> {
     values
         .iter()
-        .try_for_each(|(id, value)| check_property_value(id, value))
+        .try_for_each(|(id, v)| check_property_value(id, v))
 }
 
 /// Checks the value of one property of a card.
 fn check_property_value(id: &str, value: &Value) -> Result<(), CardPropertyError> {
     match value {
         Value::Null | Value::String(_) => Ok(()),
-        Value::Array(items) => {
-            if items.iter().all(Value::is_string) {
-                return Ok(());
+        Value::Array(items) if items.iter().all(Value::is_string) => Ok(()),
+        Value::Array(items) if items.iter().all(Value::is_object) => {
+            for item in items {
+                parse_relation_link(item).map_err(|reason| {
+                    CardPropertyError::InvalidRelationLink {
+                        id: id.to_owned(),
+                        reason,
+                    }
+                })?;
             }
-            if items.iter().all(Value::is_object) {
-                for item in items {
-                    parse_relation_link(item).map_err(|reason| {
-                        CardPropertyError::InvalidRelationLink {
-                            id: id.to_owned(),
-                            reason,
-                        }
-                    })?;
-                }
-                return Ok(());
-            }
-            Err(CardPropertyError::InvalidValue { id: id.to_owned() })
+            Ok(())
         }
         Value::Object(date) => {
             check_date_value(date).map_err(|reason| CardPropertyError::InvalidDateValue {
@@ -286,9 +281,7 @@ fn check_property_value(id: &str, value: &Value) -> Result<(), CardPropertyError
                 reason,
             })
         }
-        Value::Bool(_) | Value::Number(_) => {
-            Err(CardPropertyError::InvalidValue { id: id.to_owned() })
-        }
+        _ => Err(CardPropertyError::InvalidValue { id: id.to_owned() }),
     }
 }
 
@@ -299,12 +292,17 @@ fn check_property_value(id: &str, value: &Value) -> Result<(), CardPropertyError
 /// # Errors
 ///
 /// Returns every value of another shape, each at `/<member>/<property>`.
-pub(crate) fn check_card_property_values<'v>(
-    values: impl IntoIterator<Item = (&'v String, &'v Value)>,
+pub(crate) fn check_card_property_values(values: &JsonMap, member: &str) -> Result<(), Refusals> {
+    check_card_property_values_except(values, &[], member)
+}
+
+pub(crate) fn check_card_property_values_except(
+    values: &JsonMap,
+    skipped: &[String],
     member: &str,
 ) -> Result<(), Refusals> {
     let mut refused = Refusals::new();
-    for (id, value) in values {
+    for (id, value) in values.iter().filter(|(id, _)| !skipped.contains(id)) {
         if let Err(error) = check_property_value(id, value) {
             refused.refuse_within(member, id, RefusalReason::Invalid, error.to_string());
         }
@@ -730,10 +728,10 @@ impl PersonProperties {
     }
 
     /// See [`Self::hide_view_fields`].
-    fn hide_filter_values(&self, filter: &mut Value) {
+    fn hide_filter_values(&self, filter: &mut JsonMap) {
         if let Some(filters) = filter.get_mut("filters").and_then(Value::as_array_mut) {
-            for filter in filters {
-                self.hide_filter_values(filter);
+            for child in filters.iter_mut().filter_map(Value::as_object_mut) {
+                self.hide_filter_values(child);
             }
             return;
         }

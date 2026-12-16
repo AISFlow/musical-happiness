@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::watchers::forget_kept;
+use super::watchers::{TrashedBlockJson, forget_kept};
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 use crate::users;
@@ -61,10 +61,10 @@ pub(super) async fn reactions_of(
 
 /// Puts `reactions` beside the block in its JSON of the trash, `value`.
 pub(super) fn keep(
-    value: &mut Value,
+    value: &mut TrashedBlockJson,
     reactions: Option<Vec<StoredReaction>>,
 ) -> Result<(), StoreError> {
-    if let (Some(reactions), Some(members)) = (reactions, value.as_object_mut()) {
+    if let (Some(reactions), Some(members)) = (reactions, value.0.as_object_mut()) {
         let kept = serde_json::to_value(reactions).map_err(|error| StoreError::Corrupt {
             column: "block",
             reason: error.to_string(),
@@ -76,8 +76,8 @@ pub(super) fn keep(
 
 /// Takes the reactions kept in a parsed block JSON of the trash: none for one that kept
 /// none, as what went into the trash before they were kept.
-pub(super) fn take_kept(block: &mut Value) -> Result<Vec<StoredReaction>, StoreError> {
-    match block.get_mut(KEY).map(Value::take) {
+pub(super) fn take_kept(block: &mut TrashedBlockJson) -> Result<Vec<StoredReaction>, StoreError> {
+    match block.0.get_mut(KEY).map(Value::take) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(kept) => serde_json::from_value(kept).map_err(|error| StoreError::Corrupt {
             column: "block",

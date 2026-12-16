@@ -19,7 +19,6 @@ use axum::middleware;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use fvoci_model::ContainerKind;
-use serde_json::Value;
 
 use super::ApiResult;
 use super::etag::if_none_match_matches;
@@ -270,7 +269,7 @@ async fn authorize_basemap(app: &App, parts: &Parts) -> Result<CacheScope, AppEr
         return Ok(CacheScope::Private);
     }
     let query = parse_query_map(parts.uri.query());
-    let param = |key| query.get(key).and_then(Value::as_str).unwrap_or_default();
+    let param = |key| query.get(key).map_or_default(String::as_str);
     let (share, token) = (param("share"), param("readToken"));
     if !share.is_empty() && !token.is_empty() {
         let address = parts.extensions.get::<ClientAddress>().and_then(|c| c.0);

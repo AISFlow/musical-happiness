@@ -33,9 +33,12 @@ pub fn is_card_order(order: &str) -> bool {
     order.len() <= CARD_ORDER_STORED_MAX_CHARS && is_order(order)
 }
 
-/// Whether a value may be the `order` of a card ([`is_card_order`]).
-pub(crate) fn is_card_order_value(value: &Value) -> bool {
-    value.as_str().is_some_and(is_card_order)
+/// Whether `field` in `fields` may be the `order` of a card ([`is_card_order`]).
+pub(crate) fn is_card_order_field(fields: &JsonMap, field: &str) -> bool {
+    fields
+        .get(field)
+        .and_then(Value::as_str)
+        .is_some_and(is_card_order)
 }
 
 /// The place of a card among the cards of its board (`order`), where its fields hold

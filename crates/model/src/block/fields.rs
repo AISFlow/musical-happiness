@@ -37,6 +37,15 @@ pub const VIEW_TYPE_FIELD: &str = "viewType";
 /// The member of a view that holds its filter group.
 pub const VIEW_FILTER_FIELD: &str = "filter";
 
+/// How `contentOrder` stands on a block's fields when present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentOrder<'a> {
+    /// An array of block identifiers (flat strings and strings inside column arrays).
+    Ids(Vec<&'a str>),
+    /// Present, but not an array.
+    Malformed,
+}
+
 mod sealed {
     pub trait Sealed {}
     impl Sealed for crate::JsonMap {}
@@ -64,11 +73,13 @@ pub trait BlockFields: sealed::Sealed {
     /// Names `stored_name` as the file of an attachment, by `fileId`.
     fn set_attachment_file(&mut self, stored_name: String);
 
-    /// What `contentOrder` holds, of whatever kind.
-    fn content_order(&self) -> Option<&Value>;
+    /// What `contentOrder` holds when present: its block identifiers, or [`ContentOrder::Malformed`]
+    /// if the member is not an array.
+    fn content_order(&self) -> Option<ContentOrder<'_>>;
 
-    /// The blocks a card lists, in its order, where `contentOrder` is an array.
-    fn content_order_mut(&mut self) -> Option<&mut Vec<Value>>;
+    /// Keeps only entries of `contentOrder` (when it is an array) that are not string
+    /// identifiers or satisfy `keep`.
+    fn retain_content_order(&mut self, keep: impl FnMut(&str) -> bool);
 
     /// The card template a view makes its new cards from, where `defaultTemplateId` is
     /// a text.
@@ -80,11 +91,11 @@ pub trait BlockFields: sealed::Sealed {
     /// How a view shows its cards, where `viewType` is a text.
     fn view_type(&self) -> Option<&str>;
 
-    /// The filter of a view, of whatever kind.
-    fn view_filter(&self) -> Option<&Value>;
+    /// The filter group of a view, where `filter` is an object.
+    fn view_filter(&self) -> Option<&JsonMap>;
 
-    /// The filter of a view to change, of whatever kind.
-    fn view_filter_mut(&mut self) -> Option<&mut Value>;
+    /// The filter group of a view to change, where `filter` is an object.
+    fn view_filter_mut(&mut self) -> Option<&mut JsonMap>;
 }
 
 impl BlockFields for JsonMap {
@@ -111,13 +122,26 @@ impl BlockFields for JsonMap {
         self.insert(ATTACHMENT_FILE_FIELD.to_owned(), Value::String(stored_name));
     }
 
-    fn content_order(&self) -> Option<&Value> {
-        self.get(CONTENT_ORDER_FIELD)
+    fn content_order(&self) -> Option<ContentOrder<'_>> {
+        let value = self.get(CONTENT_ORDER_FIELD)?;
+        let Some(items) = value.as_array() else {
+            return Some(ContentOrder::Malformed);
+        };
+        let mut ids = Vec::new();
+        for item in items {
+            match item {
+                Value::String(id) => ids.push(id.as_str()),
+                Value::Array(column) => ids.extend(column.iter().filter_map(Value::as_str)),
+                _ => {}
+            }
+        }
+        Some(ContentOrder::Ids(ids))
     }
 
-    fn content_order_mut(&mut self) -> Option<&mut Vec<Value>> {
-        self.get_mut(CONTENT_ORDER_FIELD)
-            .and_then(Value::as_array_mut)
+    fn retain_content_order(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        if let Some(Value::Array(order)) = self.get_mut(CONTENT_ORDER_FIELD) {
+            order.retain(|item| item.as_str().is_none_or(&mut keep));
+        }
     }
 
     fn default_template_id(&self) -> Option<&str> {
@@ -135,12 +159,13 @@ impl BlockFields for JsonMap {
         self.get(VIEW_TYPE_FIELD).and_then(Value::as_str)
     }
 
-    fn view_filter(&self) -> Option<&Value> {
-        self.get(VIEW_FILTER_FIELD)
+    fn view_filter(&self) -> Option<&JsonMap> {
+        self.get(VIEW_FILTER_FIELD).and_then(Value::as_object)
     }
 
-    fn view_filter_mut(&mut self) -> Option<&mut Value> {
+    fn view_filter_mut(&mut self) -> Option<&mut JsonMap> {
         self.get_mut(VIEW_FILTER_FIELD)
+            .and_then(Value::as_object_mut)
     }
 }
 
@@ -192,9 +217,7 @@ impl Block {
         if ids.is_empty() {
             return;
         }
-        if let Some(order) = self.fields.content_order_mut() {
-            order.retain(|item| item.as_str().is_none_or(|id| !ids.contains(id)));
-        }
+        self.fields.retain_content_order(|id| !ids.contains(id));
     }
 }
 

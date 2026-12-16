@@ -107,7 +107,7 @@ async fn snapshot(th: &TestServer, table: &Table, operation: &str) -> Option<Val
             .lines()
             .map(|line| serde_json::from_str::<fvoci_model::ArchiveLine>(line).expect("a line"))
             .filter(|line| line.line_type == "block")
-            .map(|line| serde_json::from_value(line.data).expect("a block"))
+            .map(|line| serde_json::from_value(line.data.0).expect("a block"))
             .collect()
     };
     blocks

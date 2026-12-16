@@ -292,8 +292,8 @@ fn clearing_an_absent_property_plans_no_change() {
         planned.effects,
         [AutomationEffect::Set {
             property_id: "owner".to_owned(),
-            before: json!(ANN),
-            after: Value::Null,
+            before: json!(ANN).into(),
+            after: Value::Null.into(),
         }]
     );
 }
@@ -355,8 +355,8 @@ fn plan_effects_follow_rule_action_order_and_oversized_notify_users_short_circui
             },
             AutomationEffect::Set {
                 property_id: "status".to_owned(),
-                before: json!("todo"),
-                after: json!("doing"),
+                before: json!("todo").into(),
+                after: json!("doing").into(),
             },
         ]
     );

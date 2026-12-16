@@ -85,7 +85,7 @@ impl App {
             Some(field) => {
                 patch
                     .updated_fields
-                    .insert(PAGE_FRONTMATTER_FIELD.to_owned(), field);
+                    .insert(PAGE_FRONTMATTER_FIELD.to_owned(), field.0);
             }
             None => patch.deleted_fields.push(PAGE_FRONTMATTER_FIELD.to_owned()),
         }

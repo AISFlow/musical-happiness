@@ -2,13 +2,12 @@
 //! what the routes under `/w/{workspaceId}/boards/{boardId}/automations` do, for the
 //! board's admins, through the same functions.
 
-use fvoci_model::{ApiTokenScope, AutomationPatch, ContainerKinds};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use fvoci_model::{ApiTokenScope, Automation, AutomationPatch, ContainerKinds};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::automations::admin_of;
 use crate::app::{App, Caller};
 
@@ -37,11 +36,21 @@ pub(super) struct SetAutomationEnabledArguments {
     pub(super) enabled: bool,
 }
 
+#[derive(Serialize)]
+struct AutomationsAnswer<'a> {
+    automations: &'a [Automation],
+}
+
+#[derive(Serialize)]
+struct AutomationAnswer<'a> {
+    automation: &'a Automation,
+}
+
 pub(super) async fn list_automations(
     app: &App,
     caller: &Caller,
     arguments: ListAutomationsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -52,14 +61,16 @@ pub(super) async fn list_automations(
     .await?;
     admin_of(&ws, &arguments.board_id).await?;
     let rules = ws.app.board_automations(&arguments.board_id).await?;
-    Ok(json!({ "automations": to_json(&rules)? }))
+    Ok(to_json(&AutomationsAnswer {
+        automations: &rules,
+    })?)
 }
 
 pub(super) async fn set_automation_enabled(
     app: &App,
     caller: &Caller,
     arguments: SetAutomationEnabledArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -82,5 +93,5 @@ pub(super) async fn set_automation_enabled(
             &ws.caller.user_id,
         )
         .await?;
-    Ok(json!({ "automation": to_json(&rule)? }))
+    Ok(to_json(&AutomationAnswer { automation: &rule })?)
 }

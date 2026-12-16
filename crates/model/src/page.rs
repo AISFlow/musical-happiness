@@ -126,9 +126,9 @@ fn halfway(low: &[usize], high: &[usize]) -> Vec<usize> {
     made
 }
 
-/// Whether a value is an order: a string [`order_between`] takes as a bound.
-pub(crate) fn is_order_value(value: &Value) -> bool {
-    value.as_str().is_some_and(|order| digits_of(order).is_ok())
+/// Whether `field` in `fields` is an order: a string [`order_between`] takes as a bound.
+pub(crate) fn is_order_field(fields: &JsonMap, field: &str) -> bool {
+    matches!(fields.get(field), Some(Value::String(s)) if is_order(s))
 }
 
 /// Whether `order` is an order [`order_between`] takes as a bound: one it made.

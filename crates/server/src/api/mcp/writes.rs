@@ -15,7 +15,7 @@ use super::arguments::{
     SaveCardsArguments, SavePageOrUnitArguments,
 };
 use super::reads::{card_in_markdown, listed_comment, page_in_markdown, to_json, unit_in_markdown};
-use super::tools::{Partly, ToolError, enter};
+use super::tools::{McpPayload, Partly, ToolError, WrittenItem, enter};
 use crate::api::access::require_container_permission;
 use crate::api::board_ops::batch_patch_cards_with;
 use crate::api::card_markdown::append_to_card;
@@ -95,10 +95,15 @@ impl Done {
             return error.into();
         }
         let was = if self.made { "made" } else { "changed" };
-        ToolError::Partly(Box::new(Partly {
-            error,
-            written: json!({ "id": self.id, "was": was }),
-        }))
+        let written = WrittenItem {
+            id: self.id.clone(),
+            was,
+        };
+        ToolError::Partly(Box::new(Partly { error, written }))
+    }
+
+    fn finish(&self, result: Result<McpPayload, AppError>) -> Result<Value, ToolError> {
+        result.map(|p| p.0).map_err(|e| self.told(e))
     }
 }
 
@@ -233,9 +238,7 @@ async fn new_card(
             .await
             .map_err(|error| done.told(error))?;
     }
-    card_in_markdown(ws, &card.id)
-        .await
-        .map_err(|error| done.told(error))
+    done.finish(card_in_markdown(ws, &card.id).await)
 }
 
 /// Changes the card `card_id`: the fields first, then what is added to the body.
@@ -285,9 +288,7 @@ async fn change_card(
             .map_err(|error| done.told(error))?;
         done.wrote();
     }
-    card_in_markdown(ws, card_id)
-        .await
-        .map_err(|error| done.told(error))
+    done.finish(card_in_markdown(ws, card_id).await)
 }
 
 pub(super) async fn save_page_or_unit(
@@ -489,9 +490,7 @@ async fn save_page(
             .map_err(|error| done.told(error))?;
         done.wrote();
     }
-    page_in_markdown(&ws, wiki_id, &done.id)
-        .await
-        .map_err(|error| done.told(error))
+    done.finish(page_in_markdown(&ws, wiki_id, &done.id).await)
 }
 
 async fn save_unit(
@@ -564,18 +563,13 @@ async fn save_unit(
         read_at: arguments.read_at,
     };
     let done = unit_written(&ws, course_id, current, kind, entry, writes).await?;
-    let mut saved = unit_in_markdown(&ws, course_id, &done.id)
-        .await
-        .map_err(|error| done.told(error))?;
+    let mut saved = done.finish(unit_in_markdown(&ws, course_id, &done.id).await)?;
     if let Some(progress) = &progress {
         let recorded = record_progress(&ws, &done.id, progress)
             .await
             .map_err(|error| done.told(error))?;
         if let Value::Object(members) = &mut saved {
-            members.insert(
-                "myProgress".to_owned(),
-                to_json(&recorded).map_err(|error| done.told(error))?,
-            );
+            members.insert("myProgress".to_owned(), done.finish(to_json(&recorded))?);
         }
     }
     Ok(saved)
@@ -717,7 +711,7 @@ async fn comment_on<K: CommentParentKind>(
     let listed = listed_comment(&commenter.ws, commenter.on.container_id(), comment)
         .await
         .map_err(|error| done.told(error))?;
-    to_json(&listed).map_err(|error| done.told(error))
+    done.finish(to_json(&listed))
 }
 
 #[cfg(test)]
@@ -735,12 +729,18 @@ mod tests {
         let ToolError::Partly(partly) = done.told(AppError::not_found("card")) else {
             panic!("a refusal after a change is told of with it");
         };
-        assert_eq!(partly.written, json!({ "id": "card-1", "was": "changed" }));
+        assert_eq!(
+            (partly.written.id.as_str(), partly.written.was),
+            ("card-1", "changed")
+        );
         let ToolError::Partly(partly) = Done::made("page-1").told(AppError::conflict("late"))
         else {
             panic!("a refusal after a page is made is told of with it");
         };
-        assert_eq!(partly.written, json!({ "id": "page-1", "was": "made" }));
+        assert_eq!(
+            (partly.written.id.as_str(), partly.written.was),
+            ("page-1", "made")
+        );
     }
 
     #[test]

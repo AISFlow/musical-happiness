@@ -7,10 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use fvoci_model::knowledge::{PageFrontmatter, frontmatter_of, name_key, tag_key};
+use fvoci_model::knowledge::{PageFrontmatter, PropertyScalar, frontmatter_of, name_key, tag_key};
 use fvoci_model::{Block, BlockType, ContainerKind};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::block_derived::{Before, Refreshing};
 use crate::container_kinds;
@@ -47,7 +46,7 @@ struct StoredProperty {
     key: String,
     #[serde(rename = "type")]
     kind: String,
-    value: Value,
+    value: PropertyScalar,
 }
 
 /// What the rows of a page say of its front matter, as they are compared.
@@ -68,7 +67,7 @@ impl Held {
                 StoredProperty {
                     key: property.key.clone(),
                     kind: property.kind.as_str().to_owned(),
-                    value: property.value.to_json(),
+                    value: property.value.clone(),
                 },
             );
         }

@@ -220,15 +220,15 @@ pub fn move_dates<S: BuildHasher>(fields: &mut JsonMap, dates: &HashSet<String, 
 
 /// Moves the days that a view's filter group, and the groups within it, filter date
 /// properties by.
-fn move_filter<S: BuildHasher>(group: &mut Value, dates: &HashSet<String, S>, days: i64) {
+fn move_filter<S: BuildHasher>(group: &mut JsonMap, dates: &HashSet<String, S>, days: i64) {
     let Some(filters) = group.get_mut("filters").and_then(Value::as_array_mut) else {
         return;
     };
     for filter in filters {
-        move_filter(filter, dates, days);
         let Some(filter) = filter.as_object_mut() else {
             continue;
         };
+        move_filter(filter, dates, days);
         if !is_date_filter(filter, dates) {
             continue;
         }
