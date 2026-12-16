@@ -68,6 +68,8 @@
     onUnlink: (identity: LinkedIdentity, password: string) => Promise<void>;
     /** A sign-in was connected just now. */
     justLinked: boolean;
+    /** The email change part was asked for by name (e.g. from the email notice shortcut). */
+    emailAsked?: boolean;
     /** The connected sign-ins were asked for by name. */
     linkedAsked: boolean;
     /** The privacy part was asked for by name (the yearly privacy notice's link). */
@@ -92,6 +94,7 @@
     onProvider,
     onUnlink,
     justLinked,
+    emailAsked = false,
     linkedAsked,
     privacyAsked = false,
     securityAsked = false,
@@ -200,6 +203,15 @@
       type="button"
       class="account-ia-link min-h-8 roomy:min-h-touch"
       onclick={() => {
+        jumpTo('account-sec-email');
+      }}
+    >
+      {m.email_change_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
         jumpTo('account-sec-linked');
       }}
     >
@@ -256,7 +268,9 @@
       </button>
     {/if}
   </nav>
-  <EmailChangeHost {workspace} account={currentAccount} />
+  <div id="account-sec-email" class="account-ia-group">
+    <EmailChangeHost {workspace} account={currentAccount} reveal={emailAsked} />
+  </div>
   <div id="account-sec-linked" class="account-ia-group">
     <LinkedSignIns
       read={() => signedIn(() => currentAccount.identities())}

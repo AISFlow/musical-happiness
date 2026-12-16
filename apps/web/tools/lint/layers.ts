@@ -243,9 +243,10 @@ const noDeviceTime: Rule.RuleModule = {
  * and from layers of a lower level; nothing else. The name of a layer is the
  * first folder under src/lib, or the name of a file there without its extension.
  *
- * `components` sits above `state` in the stack but is kept from it all the
- * same (`NEVER`): a shared component takes values and callbacks, so that it
- * can be drawn in a story or a test without a store behind it.
+ * `components` and `state` share level 4, and `NEVER` keeps `components` from
+ * `state`, `state` from `ui`, and `api` from `components` and `ui`: a shared
+ * component takes values and callbacks, so that it can be drawn in a story or
+ * a test without a store behind it.
  */
 export const LAYERS: Readonly<Record<string, number>> = {
   logic: 0,
@@ -264,18 +265,20 @@ export const LAYERS: Readonly<Record<string, number>> = {
   fonts: 1,
   layout: 1,
   drag: 1,
-  editor: 1,
   'file-viewer': 1,
-  state: 2,
   ui: 2,
-  components: 3,
-  api: 3,
-  features: 4,
+  editor: 3,
+  state: 4,
+  components: 4,
+  api: 5,
+  features: 6,
 };
 
 /** Imports the levels would allow and the design does not. */
 const NEVER: Readonly<Record<string, readonly string[]>> = {
   components: ['state'],
+  state: ['ui'],
+  api: ['components', 'ui'],
 };
 
 const layerOrder: Rule.RuleModule = {

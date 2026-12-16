@@ -534,7 +534,14 @@ describe('the sign-in page and who may make an account', () => {
       expect(loginPw).toHaveAttribute('type', 'text');
       expect(loginToggle).toHaveAttribute('aria-label', '비밀번호 보기');
       expect(loginToggle).toHaveAttribute('aria-pressed', 'true');
-      expect(loginToggle).toHaveAttribute('title', '비밀번호 숨기기');
+      expect(loginToggle).not.toHaveAttribute('title');
+      await fireEvent.pointerEnter(loginToggle);
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(
+          '비밀번호 숨기기',
+        );
+      });
+      await fireEvent.pointerLeave(loginToggle);
 
       // Switch to register mode.
       await fireEvent.click(await screen.findByRole('button', { name: '처음인가요? 계정 만들기' }));

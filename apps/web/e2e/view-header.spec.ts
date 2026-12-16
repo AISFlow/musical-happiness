@@ -458,7 +458,11 @@ test.describe('in Korean', () => {
     ).length;
     expect(shownCount).toBeGreaterThan(0);
     await expect(tool(page, 'properties')).toHaveAccessibleName(`속성 (${String(shownCount)})`);
-    await expect(tool(page, 'properties')).toHaveAttribute('title', `속성 (${String(shownCount)})`);
+    await expect(tool(page, 'properties')).not.toHaveAttribute('title');
+    await tool(page, 'properties').hover();
+    await expect(page.locator('[data-slot="tooltip-content"][data-side="bottom"]')).toContainText(
+      `속성 (${String(shownCount)})`,
+    );
     await expect(tool(page, 'group')).toHaveAccessibleName(/그룹화 기준: Status/);
     await expect(tool(page, 'filter')).toHaveAccessibleName('필터');
     await expect(tool(page, 'sort')).toHaveAccessibleName('정렬');

@@ -4,6 +4,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { useDialogFocus } from "$lib/layout/dialog-focus.svelte.ts";
 	import { Button } from "$lib/ui/button/index.js";
+	import * as Tooltip from "$lib/ui/tooltip/index.js";
 	import { cn, type WithoutChildrenOrChild } from "$lib/utils.js";
 	import DialogOverlay from "./dialog-overlay.svelte";
 	import DialogPortal from "./dialog-portal.svelte";
@@ -57,11 +58,20 @@
 		{@render children?.()}
 		{#if showCloseButton}
 			<DialogPrimitive.Close data-slot="dialog-close">
-				{#snippet child({ props })}
-					<Button variant="ghost" class="absolute top-2 right-2 roomy:size-touch" size="icon-sm" {...props}>
-						<XIcon aria-hidden="true" />
-						<span class="sr-only">{m.ui_close()}</span>
-					</Button>
+				{#snippet child({ props: closeProps })}
+					<Tooltip.Tip text={m.ui_close()}>
+						{#snippet child({ props: tipProps })}
+							<Button
+								variant="ghost"
+								class="absolute top-2 right-2 roomy:size-touch"
+								size="icon-sm"
+								{...Tooltip.mergeTipProps(tipProps, closeProps)}
+							>
+								<XIcon aria-hidden="true" />
+								<span class="sr-only">{m.ui_close()}</span>
+							</Button>
+						{/snippet}
+					</Tooltip.Tip>
 				{/snippet}
 			</DialogPrimitive.Close>
 		{/if}

@@ -17,7 +17,7 @@
 @source not '../lib/i18n/paraglide';
 @source not '../lib/api/contract*.ts';
 @source not '../{viewer-frame,editor-frame}';
-@source not '../lib/ui/{sidebar,command,input-group,separator,tooltip}';
+@source not '../lib/ui/{sidebar,command,input-group,separator}';
 @source not inline('ordinal drop-shadow filter blur transform ring');
 
 @custom-variant dark (&:is(.dark *));

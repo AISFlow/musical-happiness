@@ -10,12 +10,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AccountSettings from '../../src/app/AccountSettings.svelte';
+import PasswordNoticeHost from '../../src/app/PasswordNoticeHost.svelte';
 import { Router } from '../../src/app/router.svelte.ts';
 import LinkedSignIns from '$lib/features/account/LinkedSignIns.svelte';
 import OrgPage from '$lib/features/organization/OrgPage.svelte';
 import SettingsDialog from '$lib/features/shell/SettingsDialog.svelte';
 import { overlayDepth, releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
 import type { Account, PersonalPrivacy } from '$lib/state/backend.ts';
+import { firstKanban } from '$lib/state/workspace-entry.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { Organizations, OrgMember } from '$lib/state/organization.ts';
 import type { Security } from '$lib/state/security.ts';
@@ -150,6 +152,100 @@ describe('AccountSettings jump buttons inside SettingsDialog', () => {
     expect(overlayDepth(history.state)).toBe(0);
   });
 
+  it('opens Settings directly to the expanded email-change input when clicked from EmailNotice', async () => {
+    const made = setup();
+    const { world, backend, workspace } = made;
+    const reader = world.users.get(backend.userId);
+    if (!reader) throw new Error('no reader');
+    world.users.set(reader.id, { ...reader, hasPassword: true, email: 'ada@work.example' });
+    const personal = (await backend.workspaces()).find((one) => one.kind === 'personal');
+    if (!personal) throw new Error('no personal workspace');
+    await backend.createBoard(personal.id, { title: 'Mine' }, firstKanban([], 'Board'));
+    await workspace.load(personal.id);
+
+    const router = new Router('');
+    const scrollSpy = vi.fn();
+    const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      'scrollIntoView',
+    );
+    Element.prototype.scrollIntoView = scrollSpy;
+    const account = makeMockAccount();
+    (account.loginOptions as ReturnType<typeof vi.fn>).mockResolvedValue({
+      mailEnabled: true,
+      sso: [],
+    });
+    const privacy = {
+      personalData: vi.fn().mockResolvedValue({
+        collectionNotice: { sources: [], suspensionRight: { privacyUrl: null } },
+      }),
+      legalPolicy: vi.fn().mockResolvedValue({}),
+    } as unknown as PersonalPrivacy;
+
+    let unmountSettings: (() => void) | undefined;
+    const accountSnippet = createRawSnippet(() => ({
+      render: () => '<div></div>',
+      setup: (node) => {
+        const mounted = mount(AccountSettings, {
+          target: node,
+          props: {
+            workspace,
+            account,
+            privacy,
+            router,
+            signedIn: <T>(fn: () => Promise<T>) => fn(),
+            onLink: vi.fn().mockResolvedValue(undefined),
+            onUnlink: vi.fn().mockResolvedValue(undefined),
+            justLinked: false,
+            emailAsked: true,
+            linkedAsked: false,
+            onDelete: vi.fn().mockResolvedValue(undefined),
+            onLeft: vi.fn(),
+          },
+        });
+        return () => {
+          void unmount(mounted);
+        };
+      },
+    }));
+
+    try {
+      render(PasswordNoticeHost, {
+        props: {
+          workspace,
+          account,
+          onProvider: vi.fn(),
+          onOpenEmailSettings: () => {
+            const rendered = render(SettingsDialog, {
+              props: { open: true, workspace, account: accountSnippet },
+            });
+            unmountSettings = () => {
+              rendered.unmount();
+            };
+          },
+        },
+      });
+
+      const openEmail = await screen.findByTestId('email-notice-settings');
+      await fireEvent.click(openEmail);
+
+      expect(screen.queryByTestId('email-notice')).toBeNull();
+      const dialog = await screen.findByTestId('settings-dialog');
+      const emailSection = within(dialog).getByTestId('email-change');
+      await waitFor(() => {
+        expect(within(emailSection).getByLabelText('New email address')).toHaveFocus();
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'start' });
+    } finally {
+      unmountSettings?.();
+      if (originalScrollIntoView) {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoView);
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      }
+    }
+  });
+
   it('keeps a single unique status region in LinkedSignIns while identities load after OIDC link', () => {
     render(LinkedSignIns, {
       props: {
@@ -260,100 +356,112 @@ function stubIntersectionObserver(): ObserverRecord[] {
 describe('OrgPage Settings IA nav buttons, lazy Danger gating, and IntersectionObserver tracking', () => {
   it('gates Danger nav on both lazy chunk readiness and security prop, tracks observer entries, and keeps Danger active on click', async () => {
     const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
-    const observers = stubIntersectionObserver();
-
-    const admin = makeOrgAdmin();
-    await admin.load();
-    const security = makeMockSecurity();
-
-    render(OrgPage, {
-      admin,
-      locale: 'en',
-      meId: 'u1',
-      homeHref: '/',
-      workspaceHref: (id: string) => `/w/${id}`,
-      onSsoSignIn: vi.fn().mockResolvedValue(undefined),
-      security,
-    });
-
-    const nav = screen.getByTestId('org-settings-nav');
-    expect(nav.querySelectorAll('a')).toHaveLength(0);
-    // Before the lazy OrgDangerZone chunk finishes loading, neither the section nor the nav item exists.
-    expect(document.getElementById('org-sec-danger')).toBeNull();
-    expect(nav.querySelector('[data-section-id="org-sec-danger"]')).toBeNull();
-    expect(within(nav).getAllByRole('button')).toHaveLength(11);
-
-    // Once the lazy chunk resolves with security configured, both section and nav button mount.
-    await waitFor(() => {
-      expect(nav.querySelector('[data-section-id="org-sec-danger"]')).not.toBeNull();
-      expect(document.getElementById('org-sec-danger')).not.toBeNull();
-    });
-    expect(within(nav).getAllByRole('button')).toHaveLength(12);
-
-    const activeObserver = observers[observers.length - 1];
-    expect(activeObserver).toBeDefined();
-    const aiSection = document.getElementById('org-sec-ai');
-    const recordsSection = document.getElementById('org-sec-records');
-    const dangerSection = document.getElementById('org-sec-danger');
-    if (!activeObserver || !aiSection || !recordsSection || !dangerSection) {
-      throw new Error('missing observed organization sections');
-    }
-
-    // Observer entry updates aria-current="location" cleanly on scroll.
-    activeObserver.callback(
-      [{ target: aiSection, isIntersecting: true } as unknown as IntersectionObserverEntry],
-      {} as IntersectionObserver,
+    const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+      Element.prototype,
+      'scrollIntoView',
     );
-    await waitFor(() => {
-      expect(nav.querySelector('[data-section-id="org-sec-ai"]')).toHaveAttribute(
+    Element.prototype.scrollIntoView = scrollSpy;
+    try {
+      const observers = stubIntersectionObserver();
+
+      const admin = makeOrgAdmin();
+      await admin.load();
+      const security = makeMockSecurity();
+
+      render(OrgPage, {
+        admin,
+        locale: 'en',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: vi.fn().mockResolvedValue(undefined),
+        security,
+      });
+
+      const nav = screen.getByTestId('org-settings-nav');
+      expect(nav.querySelectorAll('a')).toHaveLength(0);
+      // Before the lazy OrgDangerZone chunk finishes loading, neither the section nor the nav item exists.
+      expect(document.getElementById('org-sec-danger')).toBeNull();
+      expect(nav.querySelector('[data-section-id="org-sec-danger"]')).toBeNull();
+      expect(within(nav).getAllByRole('button')).toHaveLength(11);
+
+      // Once the lazy chunk resolves with security configured, both section and nav button mount.
+      await waitFor(() => {
+        expect(nav.querySelector('[data-section-id="org-sec-danger"]')).not.toBeNull();
+        expect(document.getElementById('org-sec-danger')).not.toBeNull();
+      });
+      expect(within(nav).getAllByRole('button')).toHaveLength(12);
+
+      const activeObserver = observers[observers.length - 1];
+      expect(activeObserver).toBeDefined();
+      const aiSection = document.getElementById('org-sec-ai');
+      const recordsSection = document.getElementById('org-sec-records');
+      const dangerSection = document.getElementById('org-sec-danger');
+      if (!activeObserver || !aiSection || !recordsSection || !dangerSection) {
+        throw new Error('missing observed organization sections');
+      }
+
+      // Observer entry updates aria-current="location" cleanly on scroll.
+      activeObserver.callback(
+        [{ target: aiSection, isIntersecting: true } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      await waitFor(() => {
+        expect(nav.querySelector('[data-section-id="org-sec-ai"]')).toHaveAttribute(
+          'aria-current',
+          'location',
+        );
+      });
+
+      // Clicking a short last section (Danger Zone) keeps aria-current="location" even when
+      // the observer reports an earlier section intersecting the top band while scroll settles.
+      const lenBefore = history.length;
+      const dangerBtn = nav.querySelector<HTMLButtonElement>('[data-section-id="org-sec-danger"]');
+      expect(dangerBtn).not.toBeNull();
+      if (dangerBtn) {
+        await fireEvent.click(dangerBtn);
+        expect(dangerBtn).toHaveAttribute('aria-current', 'location');
+      }
+      expect(history.length).toBe(lenBefore);
+      expect(location.hash).toBe('');
+      expect(scrollSpy).toHaveBeenCalled();
+
+      activeObserver.callback(
+        [
+          { target: aiSection, isIntersecting: false } as unknown as IntersectionObserverEntry,
+          { target: recordsSection, isIntersecting: true } as unknown as IntersectionObserverEntry,
+          { target: dangerSection, isIntersecting: false } as unknown as IntersectionObserverEntry,
+        ],
+        {} as IntersectionObserver,
+      );
+      expect(nav.querySelector('[data-section-id="org-sec-danger"]')).toHaveAttribute(
         'aria-current',
         'location',
       );
-    });
+      expect(nav.querySelector('[data-section-id="org-sec-records"]')).not.toHaveAttribute(
+        'aria-current',
+      );
 
-    // Clicking a short last section (Danger Zone) keeps aria-current="location" even when
-    // the observer reports an earlier section intersecting the top band while scroll settles.
-    const lenBefore = history.length;
-    const dangerBtn = nav.querySelector<HTMLButtonElement>('[data-section-id="org-sec-danger"]');
-    expect(dangerBtn).not.toBeNull();
-    if (dangerBtn) {
-      await fireEvent.click(dangerBtn);
-      expect(dangerBtn).toHaveAttribute('aria-current', 'location');
+      // Without security (even after dangerChunk is loaded in module cache), Danger nav is omitted.
+      cleanup();
+      render(OrgPage, {
+        admin,
+        locale: 'en',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: vi.fn().mockResolvedValue(undefined),
+      });
+      const navNoSecurity = await screen.findByTestId('org-settings-nav');
+      expect(within(navNoSecurity).getAllByRole('button')).toHaveLength(11);
+      expect(navNoSecurity.querySelector('[data-section-id="org-sec-danger"]')).toBeNull();
+      expect(document.getElementById('org-sec-danger')).toBeNull();
+    } finally {
+      if (originalScrollIntoView) {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoView);
+      } else {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      }
     }
-    expect(history.length).toBe(lenBefore);
-    expect(location.hash).toBe('');
-    expect(scrollSpy).toHaveBeenCalled();
-
-    activeObserver.callback(
-      [
-        { target: aiSection, isIntersecting: false } as unknown as IntersectionObserverEntry,
-        { target: recordsSection, isIntersecting: true } as unknown as IntersectionObserverEntry,
-        { target: dangerSection, isIntersecting: false } as unknown as IntersectionObserverEntry,
-      ],
-      {} as IntersectionObserver,
-    );
-    expect(nav.querySelector('[data-section-id="org-sec-danger"]')).toHaveAttribute(
-      'aria-current',
-      'location',
-    );
-    expect(nav.querySelector('[data-section-id="org-sec-records"]')).not.toHaveAttribute(
-      'aria-current',
-    );
-
-    // Without security (even after dangerChunk is loaded in module cache), Danger nav is omitted.
-    cleanup();
-    render(OrgPage, {
-      admin,
-      locale: 'en',
-      meId: 'u1',
-      homeHref: '/',
-      workspaceHref: (id: string) => `/w/${id}`,
-      onSsoSignIn: vi.fn().mockResolvedValue(undefined),
-    });
-    const navNoSecurity = await screen.findByTestId('org-settings-nav');
-    expect(within(navNoSecurity).getAllByRole('button')).toHaveLength(11);
-    expect(navNoSecurity.querySelector('[data-section-id="org-sec-danger"]')).toBeNull();
-    expect(document.getElementById('org-sec-danger')).toBeNull();
   });
 });

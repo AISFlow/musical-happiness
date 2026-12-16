@@ -20,6 +20,7 @@
   import { pane } from '$lib/layout/room.svelte.ts';
   import { boardPresence } from '$lib/state/board-presence.svelte.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   let { board, onMembers }: { board: BoardStore; onMembers: () => void } = $props();
   const presence = $derived(boardPresence(board));
@@ -77,45 +78,48 @@
     presentation={presentation.current}
     title={label}
   >
-    {#snippet trigger({ props })}
-      <button
-        {...props}
-        type="button"
-        data-testid="board-presence"
-        aria-label={label}
-        class={[
-          'flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch roomy:min-w-touch',
-          // Nobody else here, there is no face to show: the button is away, but for while
-          // its list is open (it stays where it is when the last one left); the group says it.
-          presence.count === 0 && !listOpen && 'hidden',
-        ]}
-      >
-        <!-- Overlapping margins on each item instead of Tailwind space utilities, whose
-             `:where(... > :not(:last-child))` triggers full-document sibling invalidation in WebKit
-             whenever a portal mounts or unmounts on body. -->
-        <span class="flex">
-          {#each faces as person, index (person.userId)}
-            <Avatar
-              name={workspace.userName(person.userId) ?? m['centerPanel.unknown-user']()}
-              colorKey={person.userId}
-              locale={workspace.locale}
-              decorative
-              class={[
-                'size-5 ring-2 ring-background @columns/pane:size-6',
-                index > 0 && '-ms-1',
-                index >= NARROW_FACES && '@max-columns/pane:hidden',
-              ]}
-            />
-          {/each}
-        </span>
-        {#if narrowMore > 0}<span class="@columns/pane:hidden">+{narrowMore}</span>{/if}
-        {#if more > 0}<span class="hidden @columns/pane:inline">+{more}</span>{/if}
-        {#if presence.snapshot.anonymousCount > 0}
-          <span class="hidden @columns/pane:inline">
-            {m.presence_anonymous({ count: presence.snapshot.anonymousCount })}
-          </span>
-        {/if}
-      </button>
+    {#snippet trigger({ props }: { props: Record<string, unknown> })}
+      <Tooltip.Tip text={label} suppressed={listOpen}>
+        {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+          <button
+            {...Tooltip.mergeTipProps(tipProps, props, { type: 'button' })}
+            data-testid="board-presence"
+            aria-label={label}
+            class={[
+              'flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch roomy:min-w-touch',
+              // Nobody else here, there is no face to show: the button is away, but for while
+              // its list is open (it stays where it is when the last one left); the group says it.
+              presence.count === 0 && !listOpen && 'hidden',
+            ]}
+          >
+            <!-- Overlapping margins on each item instead of Tailwind space utilities, whose
+                 `:where(... > :not(:last-child))` triggers full-document sibling invalidation in WebKit
+                 whenever a portal mounts or unmounts on body. -->
+            <span class="flex">
+              {#each faces as person, index (person.userId)}
+                <Avatar
+                  name={workspace.userName(person.userId) ?? m['centerPanel.unknown-user']()}
+                  colorKey={person.userId}
+                  locale={workspace.locale}
+                  decorative
+                  class={[
+                    'size-5 ring-2 ring-background @columns/pane:size-6',
+                    index > 0 && '-ms-1',
+                    index >= NARROW_FACES && '@max-columns/pane:hidden',
+                  ]}
+                />
+              {/each}
+            </span>
+            {#if narrowMore > 0}<span class="@columns/pane:hidden">+{narrowMore}</span>{/if}
+            {#if more > 0}<span class="hidden @columns/pane:inline">+{more}</span>{/if}
+            {#if presence.snapshot.anonymousCount > 0}
+              <span class="hidden @columns/pane:inline">
+                {m.presence_anonymous({ count: presence.snapshot.anonymousCount })}
+              </span>
+            {/if}
+          </button>
+        {/snippet}
+      </Tooltip.Tip>
     {/snippet}
     <ul class="flex max-w-80 flex-col gap-2 p-2" data-testid="presence-list">
       {#each presence.others as person (person.userId)}
@@ -165,20 +169,22 @@
       {/if}
     </ul>
   </PickerSurface>
-  <button
-    type="button"
-    data-testid="board-members-count"
-    aria-haspopup="dialog"
-    aria-label={membersLabel}
-    title={membersLabel}
-    class={[
-      'flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch roomy:min-w-touch',
-      presence.count > 0 && '@max-columns/pane:hidden',
-    ]}
-    onclick={onMembers}
-  >
-    <UsersIcon class="size-4 @columns/pane:hidden" aria-hidden="true" />
-    <span class="@columns/pane:hidden" aria-hidden="true">{members}</span>
-    <span class="hidden @columns/pane:inline" aria-hidden="true">{membersLabel}</span>
-  </button>
+  <Tooltip.Tip text={membersLabel}>
+    {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+      <button
+        data-testid="board-members-count"
+        aria-haspopup="dialog"
+        aria-label={membersLabel}
+        class={[
+          'flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch roomy:min-w-touch',
+          presence.count > 0 && '@max-columns/pane:hidden',
+        ]}
+        {...Tooltip.mergeTipProps(tipProps, { type: 'button', onclick: onMembers })}
+      >
+        <UsersIcon class="size-4 @columns/pane:hidden" aria-hidden="true" />
+        <span class="@columns/pane:hidden" aria-hidden="true">{members}</span>
+        <span class="hidden @columns/pane:inline" aria-hidden="true">{membersLabel}</span>
+      </button>
+    {/snippet}
+  </Tooltip.Tip>
 </div>

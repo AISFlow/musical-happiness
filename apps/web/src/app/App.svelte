@@ -41,6 +41,7 @@
   import type { Organizations } from '$lib/state/organization.ts';
   import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   import { acceptedRoute } from './accepted-route.ts';
   import { followAddress, restorableWorkspace } from './address.svelte.ts';
@@ -308,168 +309,171 @@
   }}
 />
 
-{#if !workspace || workspace.status === 'idle' || workspace.status === 'loading'}
-  <main class="grid min-h-dvh place-items-center p-4">
-    <div class="text-center">
-      <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
-      <p class="mt-2 text-muted-foreground" role="status">{m.app_loading()}</p>
-    </div>
-  </main>
-{:else if workspace.status === 'leaving' && account}
-  {@const waiting = account}
-  <LazyView chunk={accountLeavingChunk} fullPage>
-    {#snippet children(AccountLeaving)}
-      <AccountLeaving
-        read={() => waiting.deletion()}
-        onCancel={async () => {
-          await waiting.cancelDeletion();
-          location.reload();
-        }}
-        onStale={() => void retryLoad()}
-        onSignOut={() => void signOut()}
-        locale={currentLocale()}
-      />
-    {/snippet}
-  </LazyView>
-  <Problems {workspace} />
-{:else if invitation !== undefined && account}
-  {@const signedInAs = workspace.status === 'ready' ? workspace.me : undefined}
-  {@const accounts = account}
-  <LazyView chunk={invitePageChunk} fullPage>
-    {#snippet children(InvitePage)}
-      <InvitePage
-        token={invitation}
-        signedInAs={signedInAs && userDisplayName(signedInAs)}
-        preview={(token: string) => accounts.previewInvitation(token)}
-        accept={(token: string, made?: NewAccount) =>
-          accounts.acceptInvitation(token, made, currentLocale())}
-        onResend={resendLink}
-        onSignIn={async (login: string, password: string) => {
-          await accounts.signIn(login, password);
-          forgetUnscoped();
-          viewing.forget();
-        }}
-        onSso={(orgId: string) => toProvider(orgId)}
-        onJoined={(accepted: AcceptedInvitation) => {
-          viewing.forget();
-          router.restart(acceptedRoute(accepted), { replace: true });
-        }}
-        onSessionEnded={() => {
-          location.reload();
-        }}
-        homeHref={router.href({})}
-        legalOf={() => accounts.legalLinks()}
-        optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
-        forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-      />
-    {/snippet}
-  </LazyView>
-{:else if workspace.status === 'signedOut' && account}
-  {@const accounts = account}
-  <LazyView chunk={signInPageChunk} fullPage>
-    {#snippet children(SignInPage)}
-      <SignInPage
-        leavingDays={Number(cameBack.get('account_leaving')) || undefined}
-        onSignIn={(email: string, password: string) =>
-          completePasswordSignIn(signInFlow(accounts), email, password)}
-        onPasskeySignIn={() => completePasskeySignIn(signInFlow(accounts))}
-        onRegister={async (registration: Registration) => {
-          const made = await accounts.register(registration, currentLocale());
-          if (made === 'made') registered = { email: registration.email };
-          return made;
-        }}
-        onResend={resendLink}
-        onJoinWaitlist={accounts.joinWaitlist
-          ? (request: JoinWaitlistRequest) =>
-              accounts.joinWaitlist?.(request) ?? Promise.reject(new Error('Waitlist unavailable'))
-          : undefined}
-        forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-        {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
-      />
-    {/snippet}
-  </LazyView>
-{:else if workspace.status !== 'ready'}
-  <main class="grid min-h-dvh place-items-center p-4">
-    <div class="text-center">
-      <p class="text-lg font-medium" role="alert">{m.app_load_failed()}</p>
-      <Button class="mt-4 roomy:min-h-touch" onclick={() => void retryLoad()}>
-        {m.app_retry()}
-      </Button>
-    </div>
-  </main>
-{:else if router.route.kind === 'operatorAdmin' && workspace.me?.isAdmin === true && loadOperatorAdmin}
-  {@const shownWorkspace = workspace}
-  {@const loadApi = loadOperatorAdmin}
-  {@const accounts = account}
-  <LazyView chunk={operatorAdminChunk} fullPage>
-    {#snippet children(OperatorAdminHost)}
-      <OperatorAdminHost
-        workspace={shownWorkspace}
-        {loadApi}
-        security={accounts && (() => accounts.security())}
-        {router}
-        onPoliciesUpdated={() => {
-          onPoliciesUpdated?.();
-          policyRevision += 1;
-        }}
-      />
-    {/snippet}
-  </LazyView>
-  <Problems {workspace} />
-{:else if router.route.kind === 'org'}
-  {@const orgId = router.route.orgId}
-  {@const shownWorkspace = workspace}
-  <LazyView chunk={orgHostChunk} fullPage>
-    {#snippet children(OrgHost)}
-      <OrgHost
-        workspace={shownWorkspace}
-        {account}
-        {organizations}
-        {orgId}
-        {router}
-        {openWorkspaces}
-        onSso={toProvider}
-        onOpenLinked={openLinked}
-      />
-    {/snippet}
-  </LazyView>
-  <Problems {workspace} />
-{:else}
-  {@const shownWorkspace = workspace}
-  <LazyView chunk={workspaceShellChunk} fullPage>
-    {#snippet children(WorkspaceShellHost)}
-      <WorkspaceShellHost
-        workspace={shownWorkspace}
-        {account}
-        {organizations}
-        {administered}
-        {router}
-        {initialSearch}
-        {openWorkspaces}
-        {refused}
-        onClearRefusal={() => {
-          refusal = null;
-        }}
-        {justLinked}
-        {linkedAsked}
-        onOpenLinked={openLinked}
-        bind:settingsOpen={
-          () => settingsOpen,
-          (open: boolean) => {
-            settingsOpen = open;
-            // Said once, and asked for once: the next opening is the reader's own.
-            if (!open) [justLinked, linkedAsked] = [false, false];
-          }
-        }
-        {signedIn}
-        onProvider={toProvider}
-        onSignOut={() => void signOut()}
-        onLeaveAccount={leaveAccount}
-        {policyRevision}
-      />
-    {/snippet}
-  </LazyView>
-  {#if !workspaceShellChunk.value}
+<Tooltip.Provider>
+  {#if !workspace || workspace.status === 'idle' || workspace.status === 'loading'}
+    <main class="grid min-h-dvh place-items-center p-4">
+      <div class="text-center">
+        <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
+        <p class="mt-2 text-muted-foreground" role="status">{m.app_loading()}</p>
+      </div>
+    </main>
+  {:else if workspace.status === 'leaving' && account}
+    {@const waiting = account}
+    <LazyView chunk={accountLeavingChunk} fullPage>
+      {#snippet children(AccountLeaving)}
+        <AccountLeaving
+          read={() => waiting.deletion()}
+          onCancel={async () => {
+            await waiting.cancelDeletion();
+            location.reload();
+          }}
+          onStale={() => void retryLoad()}
+          onSignOut={() => void signOut()}
+          locale={currentLocale()}
+        />
+      {/snippet}
+    </LazyView>
     <Problems {workspace} />
+  {:else if invitation !== undefined && account}
+    {@const signedInAs = workspace.status === 'ready' ? workspace.me : undefined}
+    {@const accounts = account}
+    <LazyView chunk={invitePageChunk} fullPage>
+      {#snippet children(InvitePage)}
+        <InvitePage
+          token={invitation}
+          signedInAs={signedInAs && userDisplayName(signedInAs)}
+          preview={(token: string) => accounts.previewInvitation(token)}
+          accept={(token: string, made?: NewAccount) =>
+            accounts.acceptInvitation(token, made, currentLocale())}
+          onResend={resendLink}
+          onSignIn={async (login: string, password: string) => {
+            await accounts.signIn(login, password);
+            forgetUnscoped();
+            viewing.forget();
+          }}
+          onSso={(orgId: string) => toProvider(orgId)}
+          onJoined={(accepted: AcceptedInvitation) => {
+            viewing.forget();
+            router.restart(acceptedRoute(accepted), { replace: true });
+          }}
+          onSessionEnded={() => {
+            location.reload();
+          }}
+          homeHref={router.href({})}
+          legalOf={() => accounts.legalLinks()}
+          optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
+          forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
+        />
+      {/snippet}
+    </LazyView>
+  {:else if workspace.status === 'signedOut' && account}
+    {@const accounts = account}
+    <LazyView chunk={signInPageChunk} fullPage>
+      {#snippet children(SignInPage)}
+        <SignInPage
+          leavingDays={Number(cameBack.get('account_leaving')) || undefined}
+          onSignIn={(email: string, password: string) =>
+            completePasswordSignIn(signInFlow(accounts), email, password)}
+          onPasskeySignIn={() => completePasskeySignIn(signInFlow(accounts))}
+          onRegister={async (registration: Registration) => {
+            const made = await accounts.register(registration, currentLocale());
+            if (made === 'made') registered = { email: registration.email };
+            return made;
+          }}
+          onResend={resendLink}
+          onJoinWaitlist={accounts.joinWaitlist
+            ? (request: JoinWaitlistRequest) =>
+                accounts.joinWaitlist?.(request) ??
+                Promise.reject(new Error('Waitlist unavailable'))
+            : undefined}
+          forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
+          {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
+        />
+      {/snippet}
+    </LazyView>
+  {:else if workspace.status !== 'ready'}
+    <main class="grid min-h-dvh place-items-center p-4">
+      <div class="text-center">
+        <p class="text-lg font-medium" role="alert">{m.app_load_failed()}</p>
+        <Button class="mt-4 roomy:min-h-touch" onclick={() => void retryLoad()}>
+          {m.app_retry()}
+        </Button>
+      </div>
+    </main>
+  {:else if router.route.kind === 'operatorAdmin' && workspace.me?.isAdmin === true && loadOperatorAdmin}
+    {@const shownWorkspace = workspace}
+    {@const loadApi = loadOperatorAdmin}
+    {@const accounts = account}
+    <LazyView chunk={operatorAdminChunk} fullPage>
+      {#snippet children(OperatorAdminHost)}
+        <OperatorAdminHost
+          workspace={shownWorkspace}
+          {loadApi}
+          security={accounts && (() => accounts.security())}
+          {router}
+          onPoliciesUpdated={() => {
+            onPoliciesUpdated?.();
+            policyRevision += 1;
+          }}
+        />
+      {/snippet}
+    </LazyView>
+    <Problems {workspace} />
+  {:else if router.route.kind === 'org'}
+    {@const orgId = router.route.orgId}
+    {@const shownWorkspace = workspace}
+    <LazyView chunk={orgHostChunk} fullPage>
+      {#snippet children(OrgHost)}
+        <OrgHost
+          workspace={shownWorkspace}
+          {account}
+          {organizations}
+          {orgId}
+          {router}
+          {openWorkspaces}
+          onSso={toProvider}
+          onOpenLinked={openLinked}
+        />
+      {/snippet}
+    </LazyView>
+    <Problems {workspace} />
+  {:else}
+    {@const shownWorkspace = workspace}
+    <LazyView chunk={workspaceShellChunk} fullPage>
+      {#snippet children(WorkspaceShellHost)}
+        <WorkspaceShellHost
+          workspace={shownWorkspace}
+          {account}
+          {organizations}
+          {administered}
+          {router}
+          {initialSearch}
+          {openWorkspaces}
+          {refused}
+          onClearRefusal={() => {
+            refusal = null;
+          }}
+          {justLinked}
+          {linkedAsked}
+          onOpenLinked={openLinked}
+          bind:settingsOpen={
+            () => settingsOpen,
+            (open: boolean) => {
+              settingsOpen = open;
+              // Said once, and asked for once: the next opening is the reader's own.
+              if (!open) [justLinked, linkedAsked] = [false, false];
+            }
+          }
+          {signedIn}
+          onProvider={toProvider}
+          onSignOut={() => void signOut()}
+          onLeaveAccount={leaveAccount}
+          {policyRevision}
+        />
+      {/snippet}
+    </LazyView>
+    {#if !workspaceShellChunk.value}
+      <Problems {workspace} />
+    {/if}
   {/if}
-{/if}
+</Tooltip.Provider>

@@ -25,6 +25,7 @@
   import { isBackendError, type Backend } from '$lib/state/backend.ts';
   import { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   import { startShared } from './backend.ts';
   import LazyView from './LazyView.svelte';
@@ -161,100 +162,102 @@
   });
 </script>
 
-<div
-  class="flex h-[calc(100dvh-var(--safe-top))] min-h-0 flex-col overflow-hidden bg-background"
-  data-testid="shared-board"
->
-  <header class="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-    <p class="shrink-0 font-semibold tracking-tight" translate="no">{m.app_name()}</p>
-    {#if container}
-      <h1 class="min-w-0 truncate text-muted-foreground" data-testid="shared-title">
-        {container.icon ? `${container.icon} ` : ''}{containerTitle}
-      </h1>
-    {/if}
-  </header>
-  <main class="@container/pane flex min-h-0 min-w-0 flex-1 flex-col" {@attach pane.attach}>
-    {#if !sharedContainerId || !sharedReadToken}
-      <NotFound {router} />
-    {:else if unstarted}
-      <div class="grid h-full place-items-center p-6 text-center">
-        <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-      </div>
-    {:else if !workspace || !kind || workspace.status === 'idle' || workspace.status === 'loading'}
-      <div class="grid h-full place-items-center p-6">
-        <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-      </div>
-    {:else if workspace.status !== 'ready'}
-      <div class="grid h-full place-items-center p-6 text-center">
-        <div>
+<Tooltip.Provider>
+  <div
+    class="flex h-[calc(100dvh-var(--safe-top))] min-h-0 flex-col overflow-hidden bg-background"
+    data-testid="shared-board"
+  >
+    <header class="flex h-12 shrink-0 items-center gap-3 border-b px-4">
+      <p class="shrink-0 font-semibold tracking-tight" translate="no">{m.app_name()}</p>
+      {#if container}
+        <h1 class="min-w-0 truncate text-muted-foreground" data-testid="shared-title">
+          {container.icon ? `${container.icon} ` : ''}{containerTitle}
+        </h1>
+      {/if}
+    </header>
+    <main class="@container/pane flex min-h-0 min-w-0 flex-1 flex-col" {@attach pane.attach}>
+      {#if !sharedContainerId || !sharedReadToken}
+        <NotFound {router} />
+      {:else if unstarted}
+        <div class="grid h-full place-items-center p-6 text-center">
           <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-          <Button class="mt-4 roomy:min-h-touch" onclick={() => void workspace?.load(place)}>
-            {m.app_retry()}
-          </Button>
         </div>
-      </div>
-    {:else if kind === 'missing'}
-      <NotFound {router} />
-    {:else if kind === 'failed'}
-      <div class="grid h-full place-items-center p-6 text-center">
-        <div>
-          <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-          <Button class="mt-4 roomy:min-h-touch" onclick={() => void readKind?.()}>
-            {m.app_retry()}
-          </Button>
+      {:else if !workspace || !kind || workspace.status === 'idle' || workspace.status === 'loading'}
+        <div class="grid h-full place-items-center p-6">
+          <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
         </div>
-      </div>
-    {:else if (kind === 'wiki' || kind === 'course') && backend}
-      {@const treeKind = kind}
-      {@const treeBackend = backend}
-      <LazyView chunk={sharedTreeChunk}>
-        {#snippet children(SharedTreeReader)}
-          <SharedTreeReader
-            kind={treeKind}
-            backend={treeBackend}
-            containerId={sharedContainerId}
-            containerTitle={container ? containerTitle : undefined}
-            {router}
-          />
-        {/snippet}
-      </LazyView>
-    {:else if kind === 'trip' && backend}
-      {@const tripBackend = backend}
-      <LazyView chunk={sharedTripChunk}>
-        {#snippet children(SharedTripPage)}
-          <SharedTripPage
-            backend={tripBackend}
-            containerId={sharedContainerId}
-            locale={currentLocale()}
-            {router}
-          />
-        {/snippet}
-      </LazyView>
-    {:else if kind === 'journal' && backend}
-      {@const journalBackend = backend}
-      <LazyView chunk={sharedJournalChunk}>
-        {#snippet children(SharedJournalPage)}
-          <SharedJournalPage
-            backend={journalBackend}
-            containerId={sharedContainerId}
-            locale={currentLocale()}
-            {router}
-          />
-        {/snippet}
-      </LazyView>
-    {:else if kind === 'diary'}
-      <NotFound {router} />
-    {:else}
-      {@const shownWorkspace = workspace}
-      <LazyView chunk={sharedBoardChunk}>
-        {#snippet children(BoardPage)}
-          <BoardPage workspace={shownWorkspace} {router} />
-        {/snippet}
-      </LazyView>
-    {/if}
-  </main>
-</div>
-<FileViewerHost regional={workspace?.regional} />
-{#if workspace}
-  <Problems {workspace} />
-{/if}
+      {:else if workspace.status !== 'ready'}
+        <div class="grid h-full place-items-center p-6 text-center">
+          <div>
+            <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+            <Button class="mt-4 roomy:min-h-touch" onclick={() => void workspace?.load(place)}>
+              {m.app_retry()}
+            </Button>
+          </div>
+        </div>
+      {:else if kind === 'missing'}
+        <NotFound {router} />
+      {:else if kind === 'failed'}
+        <div class="grid h-full place-items-center p-6 text-center">
+          <div>
+            <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+            <Button class="mt-4 roomy:min-h-touch" onclick={() => void readKind?.()}>
+              {m.app_retry()}
+            </Button>
+          </div>
+        </div>
+      {:else if (kind === 'wiki' || kind === 'course') && backend}
+        {@const treeKind = kind}
+        {@const treeBackend = backend}
+        <LazyView chunk={sharedTreeChunk}>
+          {#snippet children(SharedTreeReader)}
+            <SharedTreeReader
+              kind={treeKind}
+              backend={treeBackend}
+              containerId={sharedContainerId}
+              containerTitle={container ? containerTitle : undefined}
+              {router}
+            />
+          {/snippet}
+        </LazyView>
+      {:else if kind === 'trip' && backend}
+        {@const tripBackend = backend}
+        <LazyView chunk={sharedTripChunk}>
+          {#snippet children(SharedTripPage)}
+            <SharedTripPage
+              backend={tripBackend}
+              containerId={sharedContainerId}
+              locale={currentLocale()}
+              {router}
+            />
+          {/snippet}
+        </LazyView>
+      {:else if kind === 'journal' && backend}
+        {@const journalBackend = backend}
+        <LazyView chunk={sharedJournalChunk}>
+          {#snippet children(SharedJournalPage)}
+            <SharedJournalPage
+              backend={journalBackend}
+              containerId={sharedContainerId}
+              locale={currentLocale()}
+              {router}
+            />
+          {/snippet}
+        </LazyView>
+      {:else if kind === 'diary'}
+        <NotFound {router} />
+      {:else}
+        {@const shownWorkspace = workspace}
+        <LazyView chunk={sharedBoardChunk}>
+          {#snippet children(BoardPage)}
+            <BoardPage workspace={shownWorkspace} {router} />
+          {/snippet}
+        </LazyView>
+      {/if}
+    </main>
+  </div>
+  <FileViewerHost regional={workspace?.regional} />
+  {#if workspace}
+    <Problems {workspace} />
+  {/if}
+</Tooltip.Provider>

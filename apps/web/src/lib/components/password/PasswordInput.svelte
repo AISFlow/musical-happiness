@@ -17,6 +17,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   interface Props {
     id: string;
@@ -104,26 +105,31 @@
     }}
     class={['pr-9 roomy:h-touch roomy:pr-11 roomy:text-base', className]}
   />
-  <Button
-    type="button"
-    variant="ghost"
-    size="icon"
-    {disabled}
-    aria-label={m.account_password_show()}
-    title={toggleLabel}
-    aria-pressed={revealed}
-    data-testid={toggleTestid ?? `${id}-toggle`}
-    class="absolute inset-y-0 right-0 size-8 text-muted-foreground hover:text-foreground roomy:size-touch"
-    onclick={() => {
-      revealed = !revealed;
-    }}
-  >
-    {#if revealed}
-      <EyeOffIcon class="size-4" aria-hidden="true" />
-    {:else}
-      <EyeIcon class="size-4" aria-hidden="true" />
-    {/if}
-  </Button>
+  <Tooltip.Tip text={toggleLabel} disabled={Boolean(disabled)}>
+    {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        {disabled}
+        aria-label={m.account_password_show()}
+        aria-pressed={revealed}
+        data-testid={toggleTestid ?? `${id}-toggle`}
+        class="absolute inset-y-0 right-0 size-8 text-muted-foreground hover:text-foreground roomy:size-touch"
+        {...Tooltip.mergeTipProps(tipProps, {
+          onclick: () => {
+            revealed = !revealed;
+          },
+        })}
+      >
+        {#if revealed}
+          <EyeOffIcon class="size-4" aria-hidden="true" />
+        {:else}
+          <EyeIcon class="size-4" aria-hidden="true" />
+        {/if}
+      </Button>
+    {/snippet}
+  </Tooltip.Tip>
 </div>
 <p
   id={capsId}

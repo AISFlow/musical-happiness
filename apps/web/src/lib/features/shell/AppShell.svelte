@@ -285,7 +285,7 @@
   });
 
   function onkeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && handoff.pending && !event.defaultPrevented) {
+    if (event.key === 'Escape' && handoff.pending) {
       event.preventDefault();
       handoff.cancel();
       return;

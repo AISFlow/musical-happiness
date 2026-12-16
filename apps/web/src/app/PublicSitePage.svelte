@@ -31,6 +31,7 @@
   import { entriesOf, SiteView } from '$lib/features/public-site/site-view.svelte.ts';
   import { display } from '$lib/display.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   import { startPublicSites } from './backend.ts';
   import LazyView from './LazyView.svelte';
@@ -107,6 +108,8 @@
   }
 
   const dark = $derived(display.resolved.theme === 'dark');
+  const contentsLabel = $derived(contentsVisible ? m.site_contents_hide() : m.site_contents_show());
+  const themeLabel = $derived(dark ? m.site_theme_to_light() : m.site_theme_to_dark());
 
   /**
    * The other of light and dark, for this visit alone: `watchDisplay` applies it as it
@@ -128,118 +131,146 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="site" data-testid="public-site">
-  <header class="bar">
-    <Button
-      variant="ghost"
-      size="icon"
-      class="bar-button"
-      bind:ref={contentsButton}
-      aria-label={contentsVisible ? m.site_contents_hide() : m.site_contents_show()}
-      aria-expanded={contentsVisible}
-      aria-controls="site-contents"
-      data-testid="site-contents-toggle"
-      onclick={() => {
-        if (wide.current) contentsOpen = !contentsOpen;
-        else drawerOpen = !drawerOpen;
-      }}
-    >
-      <ListIcon />
-    </Button>
-    <a class="site-title" href={router.href({ kind: 'site', slug })} data-testid="site-title">
-      {#if shell?.icon}<span aria-hidden="true">{shell.icon}</span>{/if}
-      <span>{title}</span>
-    </a>
-    <div class="tools">
-      {#if shell?.allowSearch}
-        <Button
-          variant="ghost"
-          class="bar-button search-button"
-          aria-label={m.site_search()}
-          aria-keyshortcuts="Meta+K Control+K"
-          data-testid="site-search"
-          onclick={() => (searchOpen = true)}
-        >
-          <SearchIcon />
-          <span class="search-label">{m.site_search()}</span>
-          <kbd class="search-label">⌘K</kbd>
-        </Button>
-      {/if}
-      <Button
-        variant="ghost"
-        size="icon"
-        class="bar-button"
-        aria-label={dark ? m.site_theme_to_light() : m.site_theme_to_dark()}
-        data-testid="site-theme"
-        onclick={toggleTheme}
-      >
-        {#if dark}<MoonIcon />{:else}<SunIcon />{/if}
-      </Button>
-      {#if shell?.allowTemplateClone}
-        <Button
-          class="bar-button"
-          aria-label={wide.current ? undefined : m.site_clone()}
-          data-testid="site-clone"
-          onclick={() => (cloneOpen = true)}
-        >
-          <CopyIcon />
-          <span class="clone-label">{m.site_clone()}</span>
-        </Button>
-      {/if}
-    </div>
-  </header>
-
-  {#if view.status === 'ready' && shell}
-    <div class={['body', !contentsOpen && 'folded']}>
-      <nav
-        id="site-contents"
-        class="site-nav"
-        aria-label={m.site_contents()}
-        hidden={!contentsVisible}
-      >
-        <SiteContents tree={view.tree} {current} {hrefOf} onopen={openPage} />
-      </nav>
-      <main class="main" inert={drawerOpen && !wide.current}>
-        <LazyView chunk={articleChunk}>
-          {#snippet children(SiteArticle)}
-            <SiteArticle {view} {slug} {shell} {entries} {current} {hrefOf} onopen={openPage} />
+<Tooltip.Provider>
+  <div class="site" data-testid="public-site">
+    <header class="bar">
+      <Tooltip.Tip text={contentsLabel}>
+        {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+          <Button
+            variant="ghost"
+            size="icon"
+            class="bar-button"
+            bind:ref={contentsButton}
+            aria-label={contentsLabel}
+            aria-expanded={contentsVisible}
+            aria-controls="site-contents"
+            data-testid="site-contents-toggle"
+            {...Tooltip.mergeTipProps(tipProps, {
+              onclick: () => {
+                if (wide.current) contentsOpen = !contentsOpen;
+                else drawerOpen = !drawerOpen;
+              },
+            })}
+          >
+            <ListIcon />
+          </Button>
+        {/snippet}
+      </Tooltip.Tip>
+      <a class="site-title" href={router.href({ kind: 'site', slug })} data-testid="site-title">
+        {#if shell?.icon}<span aria-hidden="true">{shell.icon}</span>{/if}
+        <span>{title}</span>
+      </a>
+      <div class="tools">
+        {#if shell?.allowSearch}
+          <Tooltip.Tip text={wide.current ? undefined : m.site_search()}>
+            {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+              <Button
+                variant="ghost"
+                class="bar-button search-button"
+                aria-label={m.site_search()}
+                aria-keyshortcuts="Meta+K Control+K"
+                data-testid="site-search"
+                {...Tooltip.mergeTipProps(tipProps, {
+                  onclick: () => {
+                    searchOpen = true;
+                  },
+                })}
+              >
+                <SearchIcon />
+                <span class="search-label">{m.site_search()}</span>
+                <kbd class="search-label">⌘K</kbd>
+              </Button>
+            {/snippet}
+          </Tooltip.Tip>
+        {/if}
+        <Tooltip.Tip text={themeLabel}>
+          {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+            <Button
+              variant="ghost"
+              size="icon"
+              class="bar-button"
+              aria-label={themeLabel}
+              data-testid="site-theme"
+              {...Tooltip.mergeTipProps(tipProps, { onclick: toggleTheme })}
+            >
+              {#if dark}<MoonIcon />{:else}<SunIcon />{/if}
+            </Button>
           {/snippet}
-        </LazyView>
-      </main>
-    </div>
-  {:else}
-    <main class="state" aria-live="polite">
-      {#if view.status === 'loading'}
-        <div class="site-skeleton" data-testid="site-skeleton">
-          <span class="sr-only">{m.site_loading()}</span>
-          <div class="site-skel-bar site-skel-title" aria-hidden="true"></div>
-          <div class="site-skel-bar" aria-hidden="true"></div>
-          <div class="site-skel-bar site-skel-short" aria-hidden="true"></div>
-        </div>
-      {:else if view.status === 'missing'}
-        <h1 class="state-title">{m.site_missing_title()}</h1>
-        <p>{m.site_missing_body()}</p>
-      {:else}
-        <p role="alert">{m.site_failed()}</p>
-        <Button variant="outline" onclick={() => void view.open(slug)}>{m.site_retry()}</Button>
-      {/if}
-    </main>
-  {/if}
-</div>
+        </Tooltip.Tip>
+        {#if shell?.allowTemplateClone}
+          <Tooltip.Tip text={wide.current ? undefined : m.site_clone()}>
+            {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+              <Button
+                class="bar-button"
+                aria-label={wide.current ? undefined : m.site_clone()}
+                data-testid="site-clone"
+                {...Tooltip.mergeTipProps(tipProps, {
+                  onclick: () => {
+                    cloneOpen = true;
+                  },
+                })}
+              >
+                <CopyIcon />
+                <span class="clone-label">{m.site_clone()}</span>
+              </Button>
+            {/snippet}
+          </Tooltip.Tip>
+        {/if}
+      </div>
+    </header>
 
-{#if shell?.allowSearch}
-  <SiteSearchDialog bind:open={searchOpen} {view} {slug} {hrefOf} onpick={openPage} />
-{/if}
-{#if shell?.allowTemplateClone}
-  <SiteCloneDialog
-    bind:open={cloneOpen}
-    {view}
-    {slug}
-    siteTitle={title}
-    {copyHref}
-    onsignin={signIn}
-  />
-{/if}
+    {#if view.status === 'ready' && shell}
+      <div class={['body', !contentsOpen && 'folded']}>
+        <nav
+          id="site-contents"
+          class="site-nav"
+          aria-label={m.site_contents()}
+          hidden={!contentsVisible}
+        >
+          <SiteContents tree={view.tree} {current} {hrefOf} onopen={openPage} />
+        </nav>
+        <main class="main" inert={drawerOpen && !wide.current}>
+          <LazyView chunk={articleChunk}>
+            {#snippet children(SiteArticle)}
+              <SiteArticle {view} {slug} {shell} {entries} {current} {hrefOf} onopen={openPage} />
+            {/snippet}
+          </LazyView>
+        </main>
+      </div>
+    {:else}
+      <main class="state" aria-live="polite">
+        {#if view.status === 'loading'}
+          <div class="site-skeleton" data-testid="site-skeleton">
+            <span class="sr-only">{m.site_loading()}</span>
+            <div class="site-skel-bar site-skel-title" aria-hidden="true"></div>
+            <div class="site-skel-bar" aria-hidden="true"></div>
+            <div class="site-skel-bar site-skel-short" aria-hidden="true"></div>
+          </div>
+        {:else if view.status === 'missing'}
+          <h1 class="state-title">{m.site_missing_title()}</h1>
+          <p>{m.site_missing_body()}</p>
+        {:else}
+          <p role="alert">{m.site_failed()}</p>
+          <Button variant="outline" onclick={() => void view.open(slug)}>{m.site_retry()}</Button>
+        {/if}
+      </main>
+    {/if}
+  </div>
+
+  {#if shell?.allowSearch}
+    <SiteSearchDialog bind:open={searchOpen} {view} {slug} {hrefOf} onpick={openPage} />
+  {/if}
+  {#if shell?.allowTemplateClone}
+    <SiteCloneDialog
+      bind:open={cloneOpen}
+      {view}
+      {slug}
+      siteTitle={title}
+      {copyHref}
+      onsignin={signIn}
+    />
+  {/if}
+</Tooltip.Provider>
 
 <style>
   .site {

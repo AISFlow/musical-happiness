@@ -6,6 +6,7 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { isBackendError } from '$lib/state/backend.ts';
   import { emailOfForgotPassword } from '$lib/logic/recovery-links.ts';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
   import type { Router } from './router.svelte.ts';
 
   const SCOPE = 'reset-password';
@@ -51,10 +52,12 @@
 </script>
 
 <svelte:window {onhashchange} />
-{#if isForgot}
-  <RequestPasswordPage {available} {request} email={forgotEmail} homeHref={router.href({})} />
-{:else}
-  {#key router.fragment}
-    <ResetPasswordPage token={router.fragment.token} homeHref={router.href({})} {complete} />
-  {/key}
-{/if}
+<Tooltip.Provider>
+  {#if isForgot}
+    <RequestPasswordPage {available} {request} email={forgotEmail} homeHref={router.href({})} />
+  {:else}
+    {#key router.fragment}
+      <ResetPasswordPage token={router.fragment.token} homeHref={router.href({})} {complete} />
+    {/key}
+  {/if}
+</Tooltip.Provider>

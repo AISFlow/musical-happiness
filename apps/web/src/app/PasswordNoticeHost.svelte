@@ -35,9 +35,12 @@
     onProvider: (orgId: string) => Promise<void>;
     /** Bumped when Settings closes so live device token count stays current. */
     davTokensRefreshKey?: number | undefined;
+    /** Opens Account Settings directly to the email change section. */
+    onOpenEmailSettings?: (() => void) | undefined;
   }
 
-  let { workspace, account, onProvider, davTokensRefreshKey }: Props = $props();
+  let { workspace, account, onProvider, davTokensRefreshKey, onOpenEmailSettings }: Props =
+    $props();
 
   /** The entry of the client state that says the notice was closed for good. */
   const DISMISSED = 'passwordNoticeDismissed';
@@ -138,9 +141,18 @@
           {:else}
             <EmailNotice
               hasAddress={workspace.me?.email !== ''}
+              onClose={() => {
+                closed = true;
+              }}
               onDismiss={() => {
                 dismiss(EMAIL_DISMISSED);
               }}
+              onOpenSettings={onOpenEmailSettings
+                ? () => {
+                    closed = true;
+                    onOpenEmailSettings();
+                  }
+                : undefined}
             />
           {/if}
         </div>

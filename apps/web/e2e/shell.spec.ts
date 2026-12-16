@@ -319,7 +319,9 @@ test.describe('the top bar', () => {
     await expect(boardLink(page, 'Launch plan')).toHaveCount(0);
   });
 
-  test('undo and redo: the buttons, the keys, and a field keeps its own', async ({ page }) => {
+  test('undo and redo: the buttons, the keys, and a field keeps its own', async ({
+    page,
+  }, testInfo) => {
     await openApp(page);
     const title = topBar(page).getByTestId('board-title');
     const undo = topBar(page).getByTestId('undo');
@@ -354,6 +356,15 @@ test.describe('the top bar', () => {
     await page.keyboard.press(await primaryKey(page, 'z'));
     await expect(title).toHaveValue('One');
     await expect(redo).toBeEnabled();
+    const openTooltip = page.locator(
+      '[data-slot="tooltip-content"][data-side="bottom"]:not([data-state="closed"])',
+    );
+    if (testInfo.project.name === 'desktop') {
+      await redo.hover();
+      await expect(openTooltip).toHaveText(
+        modifier === 'Meta' ? 'Redo (⇧⌘Z)' : 'Redo (Ctrl+Shift+Z)',
+      );
+    }
     await page.keyboard.press(`${other}+Shift+z`);
     await page.keyboard.press(await primaryKey(page, 'z'));
     await expect(title).toHaveValue(FIRST_BOARD);
@@ -362,15 +373,14 @@ test.describe('the top bar', () => {
     await page.keyboard.press(await primaryKey(page, 'Shift+z'));
     await expect(title).toHaveValue('Two');
     await expect(redo).toBeDisabled();
-    await expect(undo).toHaveAttribute(
-      'title',
-      modifier === 'Meta' ? 'Undo (⌘Z)' : 'Undo (Ctrl+Z)',
-    );
-    await expect(redo).toHaveAttribute(
-      'title',
-      modifier === 'Meta' ? 'Redo (⇧⌘Z)' : 'Redo (Ctrl+Shift+Z)',
-    );
+    await expect(undo).not.toHaveAttribute('title');
+    await expect(redo).not.toHaveAttribute('title');
+    if (testInfo.project.name === 'desktop') {
+      await undo.hover();
+      await expect(openTooltip).toHaveText(modifier === 'Meta' ? 'Undo (⌘Z)' : 'Undo (Ctrl+Z)');
+    }
     await expect(undo).toHaveAttribute('aria-keyshortcuts', `${modifier}+Z`);
+    await expect(redo).toHaveAttribute('aria-keyshortcuts', `${modifier}+Shift+Z`);
 
     // In a field they are the field's: what was typed is undone, not the board.
     await title.focus();

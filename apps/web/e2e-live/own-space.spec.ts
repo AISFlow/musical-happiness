@@ -97,6 +97,31 @@ async function pictures(page: Page, name: string, show: (seen: Page) => Promise<
   await page.goto(address);
 }
 
+/** Verifies EmailNotice temporary close, settings shortcut, and permanent dismissal. */
+async function checkEmailNotice(page: Page): Promise<void> {
+  const told = page.getByTestId('email-notice');
+  await expect(told).toContainText('Switch to a personal email in Settings');
+  // Temporary close hides for this visit only; reload brings it back.
+  await told.getByTestId('email-notice-close').click();
+  await expect(told).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId('board-page')).toBeVisible();
+  await expect(told).toBeVisible();
+  // Shortcut opens Account Settings directly at the expanded, focused email-change input.
+  await told.getByTestId('email-notice-settings').click();
+  await expect(told).toHaveCount(0);
+  const dialog = page.getByTestId('settings-dialog');
+  await expect(dialog.getByTestId('email-change').getByLabel('New email address')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  // Reloading returns the notice until explicitly dismissed permanently.
+  await page.reload();
+  await expect(page.getByTestId('board-page')).toBeVisible();
+  await expect(told).toBeVisible();
+  await told.getByTestId('email-notice-dismiss').click();
+  await expect(told).toHaveCount(0);
+}
+
 test('an invited member works alone in their own space, shares by link, and is told it goes with the account', async ({
   page,
   baseURL,
@@ -130,10 +155,7 @@ test('an invited member works alone in their own space, shares by link, and is t
   const boardAddress = page.url();
   await expect(page.getByTestId('board-people')).toHaveCount(0);
   // Something is made here: the account, which has a password, is told once where its reset mail goes.
-  const told = page.getByTestId('email-notice');
-  await expect(told).toContainText('If that is a company address, change it to a personal one');
-  await told.getByTestId('email-notice-dismiss').click();
-  await expect(told).toHaveCount(0);
+  await checkEmailNotice(page);
   // Sharing is a button of the bar from two columns, and a line of its "…" on a phone.
   const openShare = async (seen: Page): Promise<void> => {
     const button = seen.getByTestId('share-board');
