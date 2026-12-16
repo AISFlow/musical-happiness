@@ -70,8 +70,13 @@ const WORKER_OUTPUT_NAMES = {
 const config: StorybookConfig = {
   framework: '@storybook/svelte-vite',
   stories: ['../stories/**/*.stories.ts'],
-  // Do not copy the product app's `public/static/` directory into `storybook-static/`.
-  staticDirs: () => [],
+  // Keep Storybook's internal `sb-common-assets` from `node_modules`, but do not copy
+  // the product app's `public/static/` directory into `storybook-static/`.
+  staticDirs: (dirs = []) =>
+    dirs.filter((entry) => {
+      const from = typeof entry === 'string' ? entry : entry.from;
+      return from.includes('node_modules');
+    }),
   addons: [],
   core: {
     // Nothing leaves the machine: no usage statistics, crash reports or news.
