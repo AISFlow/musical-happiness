@@ -144,7 +144,7 @@ async fn cards_moved_to_another_group_of_a_view_are_noted_in_one_statement() {
     let moves = CardMovesRequest {
         card_ids: ids,
         group_property_id: Some("status".to_owned()),
-        group_value: Some(json!("done")),
+        group_value: Some(json!("done").into()),
         ..CardMovesRequest::default()
     };
     test.move_cards_in_view(&board_id, &view_id, &moves, &alice)

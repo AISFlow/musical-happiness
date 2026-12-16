@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use crate::body::{Body, BodyChange};
 use crate::refusal::{RefusalReason, Refusals};
-use crate::{Block, BlockPatch, JsonMap};
+use crate::{Block, BlockPatch, JsonMap, PropertyValue};
 
 /// The field of an entry that holds its day ([`DiaryDate`]): a string, `2026-11-21`.
 pub const ENTRY_DATE_FIELD: &str = "date";
@@ -269,14 +269,14 @@ impl FromStr for Mood {
 }
 
 /// Whether `value` is the day of an entry: a string [`DiaryDate`] reads.
-pub(crate) fn is_date_value(value: &Value) -> bool {
+pub(crate) fn is_date_value(value: &PropertyValue) -> bool {
     value
         .as_str()
         .is_some_and(|text| text.parse::<DiaryDate>().is_ok())
 }
 
 /// Whether `value` is the mood of an entry: a string that names one.
-pub(crate) fn is_mood_value(value: &Value) -> bool {
+pub(crate) fn is_mood_value(value: &PropertyValue) -> bool {
     value
         .as_str()
         .is_some_and(|text| text.parse::<Mood>().is_ok())
@@ -284,13 +284,13 @@ pub(crate) fn is_mood_value(value: &Value) -> bool {
 
 /// Whether `value` is the weather or the place of an entry: a string of at most
 /// [`ENTRY_NOTE_MAX_CHARS`] characters, none of them U+0000.
-pub(crate) fn is_note_value(value: &Value) -> bool {
+pub(crate) fn is_note_value(value: &PropertyValue) -> bool {
     value.as_str().is_some_and(is_note)
 }
 
 /// Whether `value` is the body-change timestamp of an entry: a non-negative integer in
 /// milliseconds since the Unix epoch.
-pub(crate) fn is_body_updated_at_value(value: &Value) -> bool {
+pub(crate) fn is_body_updated_at_value(value: &PropertyValue) -> bool {
     value.as_i64().is_some_and(|time| time >= 0)
 }
 

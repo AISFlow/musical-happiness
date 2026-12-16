@@ -14,8 +14,8 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::JsonMap;
 use crate::block::Block;
+use crate::{JsonMap, PropertyValue};
 
 /// What was done to a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
@@ -97,9 +97,11 @@ pub struct CardEvent {
     /// What it was: the title, the value of the property as the card held it (`null`
     /// for none), the parent card's identifier (`null` for the top of the board), or
     /// whether the card was a template. `null` for `created` and `restored`.
-    pub before: Value,
+    #[schema(value_type = Value)]
+    pub before: PropertyValue,
     /// What it became, as `before` says it.
-    pub after: Value,
+    #[schema(value_type = Value)]
+    pub after: PropertyValue,
     /// Who did it; `null` for nobody the server names: a copy made by the server, or
     /// an account erased since.
     pub actor_id: Option<String>,
@@ -137,9 +139,9 @@ pub struct CardChange {
     /// The property, for [`CardEventKind::Property`].
     pub property_id: Option<String>,
     /// What it was.
-    pub before: Value,
+    pub before: PropertyValue,
     /// What it became.
-    pub after: Value,
+    pub after: PropertyValue,
 }
 
 /// The changes of a card from `before` to `after` that its activity records: its title,
@@ -155,8 +157,8 @@ pub fn card_changes(before: &Block, after: &Block) -> Vec<CardChange> {
             changes.push(CardChange {
                 kind,
                 property_id: property_id.map(str::to_owned),
-                before: was,
-                after: is,
+                before: PropertyValue(was),
+                after: PropertyValue(is),
             });
         }
     };
@@ -263,10 +265,8 @@ mod tests {
         assert_eq!(changes[0].before, json!("Plan"));
         assert_eq!(changes[1].before, Value::Null, "the top of the board");
         assert_eq!(changes[1].after, json!("parent"));
-        assert_eq!(
-            (&changes[2].before, &changes[2].after),
-            (&json!(false), &json!(true))
-        );
+        assert_eq!(changes[2].before, json!(false));
+        assert_eq!(changes[2].after, json!(true));
         assert_eq!(
             changes[3].after,
             json!(["u1", "u2"]),

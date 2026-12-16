@@ -22,8 +22,8 @@
 //! ([`forget_actor`]).
 
 use fvoci_model::{
-    Block, BlockType, CardChange, CardEvent, CardEventAutomation, CardEventKind, card_changes,
-    new_id,
+    Block, BlockType, CardChange, CardEvent, CardEventAutomation, CardEventKind, PropertyValue,
+    card_changes, new_id,
 };
 use serde_json::Value;
 
@@ -191,7 +191,7 @@ struct LastLine {
     actor_id: String,
     token_name: Option<String>,
     rule_id: String,
-    before: Value,
+    before: PropertyValue,
     updated_at: i64,
 }
 
@@ -251,7 +251,7 @@ async fn last_lines(
                 id: row.id(2)?,
                 actor_id: row.id(3)?,
                 token_name: row.opt_text(4)?,
-                before: row.json(5, "before_value")?,
+                before: row.json_as(5, "before_value")?,
                 updated_at: row.time(6)?,
                 rule_id: row.id(7)?,
             })
@@ -435,8 +435,8 @@ fn event_of(row: &Row) -> Result<CardEvent, StoreError> {
         id: row.id(0)?,
         kind,
         property_id: row.opt_text(2)?,
-        before: row.json(3, "card_events.before_value")?,
-        after: row.json(4, "card_events.after_value")?,
+        before: row.json_as(3, "card_events.before_value")?,
+        after: row.json_as(4, "card_events.after_value")?,
         actor_id: nonempty(row.id(5)?),
         actor_token_name: row.opt_text(6)?,
         automation: match (row.opt_id(9)?, row.opt_text(10)?) {

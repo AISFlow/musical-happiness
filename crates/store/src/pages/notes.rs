@@ -308,7 +308,7 @@ fn push_filter(sql: &mut Sql, filter: &PropertyFilter) -> Result<(), StoreError>
                 other => sql
                     .push_bind("p.properties -> ", key)
                     .push(" -> 'value' = ")
-                    .bind(Param::jsonb(&other.to_json())?),
+                    .bind(Param::jsonb(other)?),
             };
             sql.push(", false)");
         }
@@ -331,7 +331,7 @@ fn push_filter(sql: &mut Sql, filter: &PropertyFilter) -> Result<(), StoreError>
                     .bind(key)
                     .push(" -> 'value'")
                     .push(compare)
-                    .bind(Param::jsonb(&value.to_json())?),
+                    .bind(Param::jsonb(value)?),
                 _ => sql
                     .push_bind(" AND jsonb_typeof(p.properties -> ", key.clone())
                     .push(" -> 'value') = 'string' AND (p.properties -> ")

@@ -157,10 +157,15 @@ enum CollectionType {
     Features,
 }
 
+/// A borrowed unparsed JSON slice held while streaming `GeoJSON` features.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct RawJsonSlice<'a>(#[serde(borrow)] &'a RawValue);
+
 /// The features of a collection: the first [`IMPORT_MAX_PLACES`], each as written, and
 /// how many more there are, passed over.
 struct Features<'a> {
-    kept: Vec<&'a RawValue>,
+    kept: Vec<RawJsonSlice<'a>>,
     past: u32,
 }
 
@@ -177,7 +182,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Features<'a> {
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut kept = Vec::new();
                 while kept.len() < IMPORT_MAX_PLACES {
-                    match seq.next_element::<&'a RawValue>()? {
+                    match seq.next_element::<RawJsonSlice<'a>>()? {
                         Some(raw) => kept.push(raw),
                         None => return Ok(Features { kept, past: 0 }),
                     }
@@ -205,7 +210,7 @@ struct Feature<'a> {
 #[serde(default)]
 struct Geometry<'a> {
     #[serde(borrow)]
-    coordinates: Option<&'a RawValue>,
+    coordinates: Option<RawJsonSlice<'a>>,
 }
 
 /// A position as `GeoJSON` writes it, `[lng, lat, …]`: its first two numbers, the rest
@@ -338,7 +343,7 @@ fn read_geojson(bytes: &[u8]) -> Result<Places, NotPlaces> {
         read.report.notice(ColdStartWarningCode::LeftOut);
     }
     for raw in kept {
-        match serde_json::from_str::<Feature<'_>>(raw.get()) {
+        match serde_json::from_str::<Feature<'_>>(raw.0.get()) {
             Ok(feature) => keep(&place_of(feature), &mut read),
             Err(_) => read.report.skip(ColdStartWarningCode::RefusedEntry, ""),
         }
@@ -354,7 +359,7 @@ fn place_of(feature: Feature<'_>) -> Place {
     let point = feature
         .geometry
         .and_then(|geometry| geometry.coordinates)
-        .and_then(|raw| serde_json::from_str::<Position>(raw.get()).ok())
+        .and_then(|raw| serde_json::from_str::<Position>(raw.0.get()).ok())
         .map(|Position { lng, lat }| (lat, lng));
     let old_point = old
         .coordinates

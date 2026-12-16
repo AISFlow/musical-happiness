@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use fvoci_model::{DiaryDate, ENTRY_DAYS_AHEAD, ENTRY_NOTE_MAX_CHARS};
+use fvoci_model::{BodyNode, DiaryDate, ENTRY_DAYS_AHEAD, ENTRY_NOTE_MAX_CHARS};
 use fvoci_store::personal_imports::DiaryDayImport;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
@@ -40,7 +40,7 @@ struct DayEntryPiece {
     timestamp_ms: i64,
     seq: usize,
     hh_mm: String,
-    nodes: Vec<Value>,
+    nodes: Vec<BodyNode>,
     weather: String,
     place: String,
 }
@@ -139,7 +139,7 @@ pub(super) fn build_day_imports(
             timestamp_ms: ts_ms,
             seq,
             hh_mm,
-            nodes,
+            nodes: nodes.into_iter().map(BodyNode).collect(),
             weather,
             place,
         });
@@ -342,7 +342,7 @@ fn assemble_single_day(
     for (idx, piece) in pieces.into_iter().enumerate() {
         append_nodes.push(json!({"type": "horizontalRule"}));
         append_nodes.push(text_heading(3, &piece.hh_mm));
-        append_nodes.extend(piece.nodes.iter().cloned());
+        append_nodes.extend(piece.nodes.iter().map(|node| node.0.clone()));
 
         if multi {
             if idx > 0 {
@@ -350,7 +350,7 @@ fn assemble_single_day(
             }
             fresh_nodes.push(text_heading(3, &piece.hh_mm));
         }
-        fresh_nodes.extend(piece.nodes);
+        fresh_nodes.extend(piece.nodes.into_iter().map(|node| node.0));
     }
 
     let fresh_body = blocks_to_body(fresh_nodes)?

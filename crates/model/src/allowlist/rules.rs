@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use super::suggestion::is_suggestion_meta;
 use crate::action_button::is_valid_action_button_actions;
 use crate::id::is_id;
+use crate::{BodyNode, PropertyValueRef};
 
 /// The longest link or bookmark URL, in UTF-16 code units.
 pub(super) const HREF_MAX: usize = 2048;
@@ -169,7 +170,7 @@ pub fn is_file_id(name: &str) -> bool {
 }
 
 impl Rule {
-    pub(super) fn allows(self, value: &Value) -> bool {
+    fn allows(self, value: &Value) -> bool {
         match self {
             Self::Text(max) => value.as_str().is_some_and(|text| utf16_len(text) <= max),
             Self::NonEmptyText(max) => value
@@ -191,11 +192,11 @@ impl Rule {
 
 /// Checks the attributes of a node or a mark against what its kind has.
 pub(super) fn check_attributes(
-    attrs: Option<&Value>,
+    attrs: Option<&BodyNode>,
     specs: &[Attribute],
 ) -> Result<(), &'static str> {
     let empty = Map::new();
-    let given = match attrs {
+    let given = match attrs.map(|node| &node.0) {
         None => &empty,
         Some(Value::Object(given)) => given,
         Some(_) => return Err("attrs is not an object"),
@@ -219,13 +220,17 @@ pub(super) fn check_attributes(
 
 /// Whether a string or a member name in the value holds U+0000, which PostgreSQL cannot
 /// store in `jsonb`.
-pub(crate) fn holds_nul(value: &Value) -> bool {
+pub(crate) fn holds_nul(value: &impl PropertyValueRef) -> bool {
+    holds_nul_value(&value.as_property_value().0)
+}
+
+fn holds_nul_value(value: &Value) -> bool {
     match value {
         Value::String(text) => text.contains('\0'),
-        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Array(items) => items.iter().any(holds_nul_value),
         Value::Object(members) => members
             .iter()
-            .any(|(name, member)| name.contains('\0') || holds_nul(member)),
+            .any(|(name, member)| name.contains('\0') || holds_nul_value(member)),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }

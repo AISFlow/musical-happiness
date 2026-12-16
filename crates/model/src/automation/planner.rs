@@ -313,8 +313,8 @@ pub fn plan(
                 if let Some((was, after)) = changed.remove(property_id) {
                     plan.effects.push(AutomationEffect::Set {
                         property_id: property_id.clone(),
-                        before: was,
-                        after,
+                        before: crate::PropertyValue(was),
+                        after: crate::PropertyValue(after),
                     });
                 }
             }

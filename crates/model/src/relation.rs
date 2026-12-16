@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::JsonMap;
 use crate::card_property::{CardPropertyDefinition, PropertyType};
+use crate::{JsonMap, PropertyValue, PropertyValueRef};
 
 /// The most cards one relation value names.
 pub const RELATION_LIMIT: usize = 50;
@@ -114,15 +114,12 @@ impl RelationLink {
 
     /// Serializes the link to its canonical 3-field JSON object (`card`, `kind`, `lagDays`).
     #[must_use]
-    pub fn to_value(&self) -> Value {
-        let mut map = JsonMap::with_capacity(3);
-        map.insert("card".to_owned(), Value::String(self.card.clone()));
-        map.insert(
-            "kind".to_owned(),
-            Value::String(self.kind.as_str().to_owned()),
-        );
-        map.insert("lagDays".to_owned(), Value::from(self.lag_days));
-        Value::Object(map)
+    pub fn to_value(&self) -> PropertyValue {
+        PropertyValue(serde_json::json!({
+            "card": self.card,
+            "kind": self.kind.as_str(),
+            "lagDays": self.lag_days,
+        }))
     }
 }
 
@@ -157,8 +154,10 @@ pub enum RelationLinkError {
 /// # Errors
 ///
 /// Returns the [`RelationLinkError`] describing the first violation.
-pub fn parse_relation_link(value: &Value) -> Result<RelationLink, RelationLinkError> {
-    let Some(map) = value.as_object() else {
+pub fn parse_relation_link(
+    value: &impl PropertyValueRef,
+) -> Result<RelationLink, RelationLinkError> {
+    let Some(map) = value.as_property_value().as_object() else {
         return Err(RelationLinkError::NotAnObject);
     };
     for key in map.keys() {
@@ -201,14 +200,14 @@ pub fn parse_relation_link(value: &Value) -> Result<RelationLink, RelationLinkEr
 
 /// Extracts the `card` identifier string from a stored relation link JSON object, if present.
 #[must_use]
-pub fn relation_link_card(item: &Value) -> Option<&str> {
-    item.as_object()?.get("card")?.as_str()
+pub fn relation_link_card(item: &impl PropertyValueRef) -> Option<&str> {
+    item.as_property_value().as_object()?.get("card")?.as_str()
 }
 
 /// Converts a slice of [`RelationLink`] values into a normalized JSON array.
 #[must_use]
-pub fn relation_links_to_value(links: &[RelationLink]) -> Value {
-    Value::Array(links.iter().map(RelationLink::to_value).collect())
+pub fn relation_links_to_value(links: &[RelationLink]) -> PropertyValue {
+    PropertyValue(links.iter().map(|link| link.to_value().0).collect())
 }
 
 /// What is wrong with a relation value.
@@ -302,11 +301,11 @@ pub fn relation_property_ids(definitions: &[CardPropertyDefinition]) -> HashSet<
 pub fn check_relation_value<S: BuildHasher>(
     card_id: &str,
     property: &str,
-    value: &Value,
+    value: &impl PropertyValueRef,
     had: &HashSet<&str, S>,
 ) -> Result<Option<Vec<RelationLink>>, RelationError> {
     let refuse = |problem| Err(RelationError::new(property, problem));
-    let items = match value {
+    let items = match &value.as_property_value().0 {
         Value::Null => return Ok(None),
         Value::Array(items) => items,
         Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
@@ -362,7 +361,7 @@ pub fn tidy_copied_relations(
                 && link.card != card_id
                 && seen.insert(link.card.clone())
             {
-                cleaned.push(link.to_value());
+                cleaned.push(link.to_value().0);
             }
         }
         *items = cleaned;

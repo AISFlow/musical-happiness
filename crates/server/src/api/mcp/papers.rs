@@ -13,11 +13,10 @@ use fvoci_model::paper::{
 };
 use fvoci_model::{ApiTokenScope, ContainerKinds, is_id};
 use serde::Deserialize;
-use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::app::bibliography::write_bibliography;
 use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
 
@@ -98,7 +97,7 @@ pub(super) async fn paper_search(
     app: &App,
     caller: &Caller,
     args: PaperSearchArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -143,7 +142,7 @@ pub(super) async fn paper_read_pages(
     app: &App,
     caller: &Caller,
     args: PaperReadPagesArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -190,7 +189,7 @@ pub(super) async fn paper_similar(
     app: &App,
     caller: &Caller,
     args: PaperSimilarArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -250,7 +249,7 @@ pub(super) async fn paper_ingest_identifier(
     app: &App,
     caller: &Caller,
     args: PaperIngestIdentifierArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -318,7 +317,7 @@ pub(super) async fn paper_resolve_citations(
     app: &App,
     caller: &Caller,
     args: PaperResolveCitationsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -345,7 +344,7 @@ pub(super) async fn paper_export_bibliography(
     app: &App,
     caller: &Caller,
     args: PaperExportBibliographyArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -390,7 +389,7 @@ pub(super) async fn paper_export_bibliography(
     };
     let written = write_bibliography(&rows, format);
     let (text, count, truncated) = within_answer(written.text, format);
-    Ok(serde_json::json!({
+    Ok(McpPayload(serde_json::json!({
         "format": written.extension,
         "count": count,
         "total": rows.len(),
@@ -400,7 +399,7 @@ pub(super) async fn paper_export_bibliography(
             .iter()
             .map(|(key, yours)| serde_json::json!({"key": key, "yours": yours}))
             .collect::<Vec<_>>(),
-    }))
+    })))
 }
 
 #[cfg(test)]

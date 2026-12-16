@@ -122,7 +122,7 @@ fn a_node_alone_passes_as_it_passes_in_a_document() {
         let alone = if name == "text" {
             check_text_node(&node).is_ok()
         } else {
-            check_node_attributes(name, node.get("attrs")).is_ok()
+            check_node_attributes(name, node.get("attrs").map(Into::into)).is_ok()
         };
         assert_eq!(alone, parses(&node), "{node}");
     }

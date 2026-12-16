@@ -4,9 +4,11 @@
 use std::path::Path;
 
 use fvoci_model::ApiTokenScope;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::rpc::{self, INVALID_PARAMS, INVALID_REQUEST, Incoming, PARSE_ERROR};
+use super::rpc::{
+    self, INVALID_PARAMS, INVALID_REQUEST, Incoming, PARSE_ERROR, RequestId, RpcParams,
+};
 use super::tools::{TOOLS, Tool, listed_for};
 use super::{PROTOCOL_VERSIONS, initialized};
 
@@ -45,8 +47,8 @@ fn the_tools_are_as_the_snapshot_says() {
 
 #[test]
 fn a_token_that_reads_is_told_of_every_tool_but_those_that_write() {
-    let all = names(&listed_for(ApiTokenScope::Write));
-    let read = names(&listed_for(ApiTokenScope::Read));
+    let all = names(&listed_for(ApiTokenScope::Write).0);
+    let read = names(&listed_for(ApiTokenScope::Read).0);
     let writes: Vec<&str> = all
         .iter()
         .map(String::as_str)
@@ -103,7 +105,7 @@ fn has(value: &Value, member: &str) -> bool {
 #[test]
 fn each_input_schema_is_an_object_that_takes_nothing_else_and_refers_nowhere() {
     for tool in TOOLS {
-        let schema = tool.input_schema();
+        let schema = tool.input_schema().0;
         assert_eq!(schema["type"], "object", "{}", tool.name());
         assert_eq!(
             schema["additionalProperties"],
@@ -158,7 +160,7 @@ fn a_batch_is_refused_before_it_is_read_and_a_request_with_wrong_params_by_its_i
     let wrong = br#"{"jsonrpc":"2.0","id":4,"method":"ping","params":[1]}"#;
     match rpc::read(wrong) {
         Ok(Incoming::Refused { id, error }) => {
-            assert_eq!(id, json!(4));
+            assert_eq!(id, RequestId::Number(4.into()));
             assert_eq!(error.code, INVALID_PARAMS);
         }
         other => panic!("a request with params that are no object: {other:?}"),
@@ -176,9 +178,9 @@ fn a_request_is_read_with_its_id_and_a_notification_is_taken() {
     assert_eq!(
         rpc::read(request),
         Ok(Incoming::Request {
-            id: json!("a"),
+            id: RequestId::String("a".to_owned()),
             method: "tools/list".to_owned(),
-            params: Map::new(),
+            params: RpcParams::default(),
         })
     );
     for taken in [

@@ -113,7 +113,7 @@ impl BoardFormSettings {
         defaults.retain(|id, value| {
             !value.is_null()
                 && asked_definition(definitions, id)
-                    .is_some_and(|definition| check_value(definition, value).is_ok())
+                    .is_some_and(|definition| check_value(definition, &*value).is_ok())
         });
         let set = |id: &str| asked.contains(id) || self.default_properties.contains_key(id);
         self.random_assignment = self
@@ -285,9 +285,10 @@ fn check_defaults(
 /// Returns what is wrong with it, in English.
 pub(super) fn check_value(
     definition: &CardPropertyDefinition,
-    value: &Value,
+    value: &impl crate::PropertyValueRef,
 ) -> Result<(), String> {
-    let texts: Vec<&str> = match value {
+    let value = value.as_property_value();
+    let texts: Vec<&str> = match &value.0 {
         Value::String(text) => vec![text],
         Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
@@ -315,7 +316,7 @@ pub(super) fn check_value(
         _ => {}
     }
     let mut one = JsonMap::new();
-    one.insert(definition.id.clone(), value.clone());
+    one.insert(definition.id.clone(), value.0.clone());
     validate_card_property_values(&one)
         .and_then(|()| validate_card_property_kinds(&one, std::slice::from_ref(definition)))
         .map_err(|error| error.to_string())

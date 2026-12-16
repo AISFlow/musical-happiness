@@ -16,6 +16,11 @@ pub struct ArchiveHeader {
     pub date: i64,
 }
 
+/// The raw JSON entity payload carried by an [`ArchiveLine`], decoded according to `line_type`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ArchivePayload(pub Value);
+
 /// One line of a container's `container.jsonl`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,5 +29,5 @@ pub struct ArchiveLine {
     #[serde(rename = "type")]
     pub line_type: String,
     /// The entity itself, decoded according to `line_type`.
-    pub data: Value,
+    pub data: ArchivePayload,
 }

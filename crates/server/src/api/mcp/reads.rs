@@ -14,7 +14,7 @@ use super::arguments::{
     GetOutlineArguments, ItemKind, ListActivityArguments, ListCardsArguments,
     ListCommentsArguments, ListFilesArguments, SearchArguments, WorkspaceArguments,
 };
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::board_snapshot::computed_of_cards;
 use crate::api::card_activity::card_activity_of;
 use crate::api::cards::{
@@ -107,8 +107,11 @@ pub(super) struct ListedComment {
 /// # Errors
 ///
 /// Returns a failure of the server if it cannot be written as JSON.
-pub(super) fn to_json(value: &impl Serialize) -> Result<Value, AppError> {
+type McpResult = Result<McpPayload, ToolError>;
+
+pub(super) fn to_json<R: From<McpPayload>>(value: &impl Serialize) -> Result<R, AppError> {
     serde_json::to_value(value)
+        .map(|value| R::from(McpPayload(value)))
         .map_err(|error| AppError::internal(format_args!("an answer as JSON: {error}")))
 }
 
@@ -126,7 +129,16 @@ pub(super) fn from_one(page: Option<u32>) -> Result<Option<u32>, ToolError> {
     .transpose()
 }
 
-pub(super) async fn list_workspaces(app: &App, caller: &Caller) -> Result<Value, ToolError> {
+async fn enter_read(
+    app: &App,
+    caller: &Caller,
+    workspace_id: &str,
+    kinds: ContainerKinds,
+) -> Result<InWorkspace, AppError> {
+    enter(app, caller, workspace_id, ApiTokenScope::Read, kinds).await
+}
+
+pub(super) async fn list_workspaces(app: &App, caller: &Caller) -> McpResult {
     caller.require_scope(ApiTokenScope::Read)?;
     let workspaces: Vec<ListedWorkspace> = app
         .workspaces_let_in(caller.asker())
@@ -134,22 +146,15 @@ pub(super) async fn list_workspaces(app: &App, caller: &Caller) -> Result<Value,
         .into_iter()
         .map(ListedWorkspace::from)
         .collect();
-    Ok(json!({ "workspaces": workspaces }))
+    Ok(McpPayload(json!({ "workspaces": workspaces })))
 }
 
 pub(super) async fn overview(
     app: &App,
     caller: &Caller,
     arguments: WorkspaceArguments,
-) -> Result<Value, ToolError> {
-    let ws = enter(
-        app,
-        caller,
-        &arguments.workspace_id,
-        ApiTokenScope::Read,
-        ContainerKinds::EVERY,
-    )
-    .await?;
+) -> McpResult {
+    let ws = enter_read(app, caller, &arguments.workspace_id, ContainerKinds::EVERY).await?;
     Ok(to_json(&overview_of(&ws).await?)?)
 }
 
@@ -157,15 +162,8 @@ pub(super) async fn find_people(
     app: &App,
     caller: &Caller,
     arguments: FindPeopleArguments,
-) -> Result<Value, ToolError> {
-    let ws = enter(
-        app,
-        caller,
-        &arguments.workspace_id,
-        ApiTokenScope::Read,
-        ContainerKinds::BOARDS,
-    )
-    .await?;
+) -> McpResult {
+    let ws = enter_read(app, caller, &arguments.workspace_id, ContainerKinds::BOARDS).await?;
     let people: Vec<Person> = ws
         .app
         .search_users_in_workspace(
@@ -178,41 +176,23 @@ pub(super) async fn find_people(
         .into_iter()
         .map(Person::from)
         .collect();
-    Ok(json!({ "people": people }))
+    Ok(McpPayload(json!({ "people": people })))
 }
 
-pub(super) async fn search(
-    app: &App,
-    caller: &Caller,
-    arguments: SearchArguments,
-) -> Result<Value, ToolError> {
-    let ws = enter(
-        app,
-        caller,
-        &arguments.workspace_id,
-        ApiTokenScope::Read,
-        ContainerKinds::EVERY,
-    )
-    .await?;
+pub(super) async fn search(app: &App, caller: &Caller, arguments: SearchArguments) -> McpResult {
+    let ws = enter_read(app, caller, &arguments.workspace_id, ContainerKinds::EVERY).await?;
     let kind = text(arguments.kind.map(ContentKind::as_str));
     let within = arguments.container_id.as_deref();
     let hits = search_blocks(&ws, arguments.q, kind, text(arguments.limit), within).await?;
-    Ok(json!({ "hits": hits }))
+    Ok(McpPayload(json!({ "hits": hits })))
 }
 
 pub(super) async fn list_cards(
     app: &App,
     caller: &Caller,
     arguments: ListCardsArguments,
-) -> Result<Value, ToolError> {
-    let ws = enter(
-        app,
-        caller,
-        &arguments.workspace_id,
-        ApiTokenScope::Read,
-        ContainerKinds::BOARDS,
-    )
-    .await?;
+) -> McpResult {
+    let ws = enter_read(app, caller, &arguments.workspace_id, ContainerKinds::BOARDS).await?;
     let query = CardsListQuery {
         page: text(from_one(arguments.page)?),
         per_page: text(arguments.per_page),
@@ -228,11 +208,11 @@ pub(super) async fn list_cards(
     let cards = cards_of_board(&ws, &arguments.board_id, &query).await?;
     let computed = computed_of_cards(&ws, &arguments.board_id, &cards).await?;
     let cards: Vec<CompactCard> = cards.into_iter().map(CompactCard::from).collect();
-    Ok(json!({ "cards": cards, "computed": computed }))
+    Ok(McpPayload(json!({ "cards": cards, "computed": computed })))
 }
 
 /// `item`, a card, page or unit as JSON, with its body in Markdown in place of it.
-fn in_markdown(mut item: Value, written: BodyInMarkdown) -> Result<Value, AppError> {
+fn in_markdown(mut item: Value, written: BodyInMarkdown) -> Result<McpPayload, AppError> {
     if let Value::Object(members) = &mut item {
         members.remove("body");
         members.insert("bodyMarkdown".to_owned(), Value::String(written.markdown));
@@ -242,33 +222,33 @@ fn in_markdown(mut item: Value, written: BodyInMarkdown) -> Result<Value, AppErr
         );
         members.insert(
             "complexBlocks".to_owned(),
-            to_json(&written.complex_blocks)?,
+            to_json::<Value>(&written.complex_blocks)?,
         );
     }
-    Ok(item)
+    Ok(McpPayload(item))
 }
 
 /// `item` of the container `container_id` as JSON, with `body` in Markdown.
-async fn written(
+async fn written<R: From<McpPayload>>(
     ws: &InWorkspace,
     container_id: &str,
     item: &impl Serialize,
     body: Option<&Body>,
-) -> Result<Value, AppError> {
+) -> Result<R, AppError> {
     let markdown = ws
         .app
         .body_in_markdown(ws.markdown_reader(), container_id, body)
         .await?;
-    in_markdown(to_json(item)?, markdown)
+    in_markdown(to_json::<Value>(item)?, markdown).map(R::from)
 }
 
 /// A card as JSON, its body in Markdown (`getCard` with `format=markdown`).
-fn card_json(card: &Card) -> Result<Value, AppError> {
-    let mut item = to_json(card)?;
+fn card_json<R: From<McpPayload>>(card: &Card) -> Result<R, AppError> {
+    let mut item = to_json::<Value>(card)?;
     if let Value::Object(members) = &mut item {
         members.remove("body");
     }
-    Ok(item)
+    Ok(R::from(McpPayload(item)))
 }
 
 /// The card `card_id` as `getCard` with `format=markdown` answers with it, without the
@@ -277,8 +257,11 @@ fn card_json(card: &Card) -> Result<Value, AppError> {
 /// # Errors
 ///
 /// As `getCard` answers.
-pub(super) async fn card_in_markdown(ws: &InWorkspace, card_id: &str) -> Result<Value, AppError> {
-    card_json(&card_read(ws, card_id, BodyFormatValue::Markdown).await?)
+pub(super) async fn card_in_markdown<R: From<McpPayload>>(
+    ws: &InWorkspace,
+    id: &str,
+) -> Result<R, AppError> {
+    card_json(&card_read(ws, id, BodyFormatValue::Markdown).await?)
 }
 
 /// The page `page_id` of the wiki `wiki_id`, as `getPage` reads it, without its body,
@@ -306,13 +289,13 @@ async fn page_read(
 /// # Errors
 ///
 /// As `getPage` answers.
-pub(super) async fn page_in_markdown(
+pub(super) async fn page_in_markdown<R: From<McpPayload>>(
     ws: &InWorkspace,
-    wiki_id: &str,
-    page_id: &str,
-) -> Result<Value, AppError> {
-    let (page, body) = page_read(ws, wiki_id, page_id).await?;
-    written(ws, wiki_id, &page, body.as_ref()).await
+    wiki: &str,
+    id: &str,
+) -> Result<R, AppError> {
+    let (page, body) = page_read(ws, wiki, id).await?;
+    written(ws, wiki, &page, body.as_ref()).await
 }
 
 /// The unit `unit_id` of the course `course_id`, as `getUnit` reads it, without its
@@ -340,13 +323,13 @@ async fn unit_read(
 /// # Errors
 ///
 /// As `getUnit` answers.
-pub(super) async fn unit_in_markdown(
+pub(super) async fn unit_in_markdown<R: From<McpPayload>>(
     ws: &InWorkspace,
-    course_id: &str,
-    unit_id: &str,
-) -> Result<Value, AppError> {
-    let (unit, body) = unit_read(ws, course_id, unit_id).await?;
-    written(ws, course_id, &unit, body.as_ref()).await
+    cid: &str,
+    id: &str,
+) -> Result<R, AppError> {
+    let (unit, body) = unit_read(ws, cid, id).await?;
+    written(ws, cid, &unit, body.as_ref()).await
 }
 
 /// The files of the container `container_id` that `body` names, oldest first.
@@ -379,7 +362,7 @@ pub(super) async fn get_item(
     app: &App,
     caller: &Caller,
     arguments: GetItemArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let kinds = match arguments.kind {
         ItemKind::Card => ContainerKinds::BOARDS,
         ItemKind::Page => ContainerKinds::WIKIS,
@@ -404,12 +387,12 @@ pub(super) async fn get_item(
                 .into_iter()
                 .filter(|node| node.parent_id == page.id)
                 .collect();
-            Ok(json!({
+            Ok(McpPayload(json!({
                 "kind": "page",
-                "item": written(&ws, wiki_id, &page, body.as_ref()).await?,
+                "item": written::<Value>(&ws, wiki_id, &page, body.as_ref()).await?,
                 "children": children,
                 "files": files,
-            }))
+            })))
         }
         ItemKind::Unit => {
             let (course_id, unit_id) = page_or_unit_named(&arguments)?;
@@ -424,18 +407,18 @@ pub(super) async fn get_item(
             } else {
                 Vec::new()
             };
-            Ok(json!({
+            Ok(McpPayload(json!({
                 "kind": "unit",
-                "item": written(&ws, course_id, &unit, body.as_ref()).await?,
+                "item": written::<Value>(&ws, course_id, &unit, body.as_ref()).await?,
                 "children": children,
                 "files": files,
-            }))
+            })))
         }
     }
 }
 
 /// A card of `get_item`: by its identifier, or by its board and number.
-async fn card_item(ws: &InWorkspace, arguments: &GetItemArguments) -> Result<Value, ToolError> {
+async fn card_item(ws: &InWorkspace, arguments: &GetItemArguments) -> McpResult {
     let card = match (&arguments.id, &arguments.container_id, arguments.number) {
         (Some(card_id), board_id, None) => {
             let card = card_read(ws, card_id, BodyFormatValue::Markdown).await?;
@@ -474,20 +457,20 @@ async fn card_item(ws: &InWorkspace, arguments: &GetItemArguments) -> Result<Val
     let has_more = children.len() > CHILDREN_GIVEN;
     children.truncate(CHILDREN_GIVEN);
     let files = files_of_card(ws, &card.board_id, &card.id).await?;
-    Ok(json!({
+    Ok(McpPayload(json!({
         "kind": "card",
-        "item": card_json(&card)?,
+        "item": card_json::<Value>(&card)?,
         "children": children,
         "hasMoreChildren": has_more,
         "files": files,
-    }))
+    })))
 }
 
 pub(super) async fn get_outline(
     app: &App,
     caller: &Caller,
     arguments: GetOutlineArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -509,13 +492,14 @@ pub(super) async fn get_outline(
         Some(ContainerKind::Wiki) => {
             let ws = ws.reaching(ContainerKinds::WIKIS);
             let pages = page_tree_read(&ws, container_id).await?;
-            Ok(json!({ "kind": "wiki", "pages": pages }))
+            Ok(McpPayload(json!({ "kind": "wiki", "pages": pages })))
         }
         Some(ContainerKind::Course) => {
             let ws = ws.reaching(ContainerKinds::COURSES);
             let units = unit_tree_read(&ws, container_id).await?;
             let progress = my_progress_in(&ws, container_id).await?;
-            Ok(json!({ "kind": "course", "units": units, "myProgress": progress }))
+            let body = json!({ "kind": "course", "units": units, "myProgress": progress });
+            Ok(McpPayload(body))
         }
         _ => Err(AppError::not_found("board").into()),
     }
@@ -525,7 +509,7 @@ pub(super) async fn list_comments(
     app: &App,
     caller: &Caller,
     arguments: ListCommentsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let kinds = match arguments.kind {
         ItemKind::Card => ContainerKinds::BOARDS,
         ItemKind::Page => ContainerKinds::WIKIS,
@@ -550,14 +534,14 @@ pub(super) async fn list_comments(
     for comment in comments {
         listed.push(listed_comment(&ws, container_id, comment).await?);
     }
-    Ok(json!({ "comments": listed }))
+    Ok(McpPayload(json!({ "comments": listed })))
 }
 
 pub(super) async fn list_activity(
     app: &App,
     caller: &Caller,
     arguments: ListActivityArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -571,7 +555,8 @@ pub(super) async fn list_activity(
         per_page: text(arguments.per_page),
     };
     let lines = card_activity_of(&ws, &arguments.card_id, query).await?;
-    Ok(json!({ "lines": to_json(&lines)? }))
+    let lines = to_json::<Value>(&lines)?;
+    Ok(McpPayload(json!({ "lines": lines })))
 }
 
 /// `comment`, of the container `container_id`, as `list_comments` lists it.
@@ -607,32 +592,20 @@ pub(super) async fn list_files(
     app: &App,
     caller: &Caller,
     arguments: ListFilesArguments,
-) -> Result<Value, ToolError> {
+) -> McpResult {
     let files = match &arguments.card {
         None => {
-            let ws = enter(
-                app,
-                caller,
-                &arguments.workspace_id,
-                ApiTokenScope::Read,
-                ContainerKinds::EVERY,
-            )
-            .await?;
+            let ws =
+                enter_read(app, caller, &arguments.workspace_id, ContainerKinds::EVERY).await?;
             files_of_container(&ws, &arguments.container_id).await?
         }
         Some(card_id) => {
-            let ws = enter(
-                app,
-                caller,
-                &arguments.workspace_id,
-                ApiTokenScope::Read,
-                ContainerKinds::BOARDS,
-            )
-            .await?;
+            let ws =
+                enter_read(app, caller, &arguments.workspace_id, ContainerKinds::BOARDS).await?;
             files_of_card(&ws, &arguments.container_id, card_id).await?
         }
     };
-    Ok(json!({ "files": files }))
+    Ok(McpPayload(json!({ "files": files })))
 }
 
 /// Extracted text of a file as `get_file_text` answers with it.
@@ -660,7 +633,7 @@ pub(super) async fn get_file_text(
     app: &App,
     caller: &Caller,
     arguments: GetFileTextArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -689,7 +662,7 @@ pub(super) async fn today(
     app: &App,
     caller: &Caller,
     arguments: WorkspaceArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,

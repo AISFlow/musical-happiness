@@ -1,10 +1,13 @@
 //! JSON-RPC 2.0 as the MCP server speaks it: one message a request, never a batch, and
 //! the errors of the protocol apart from what a tool refuses (`isError` of its result).
 
+use std::fmt;
+
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Map, Number, Value, json};
 
 use crate::error_response::SpokenInItsProtocol;
 
@@ -42,23 +45,65 @@ impl RpcError {
     }
 }
 
+/// The identifier of a JSON-RPC 2.0 request: a string or a number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub(super) enum RequestId {
+    String(String),
+    Number(Number),
+}
+
+/// The JSON object carried by a JSON-RPC `params` field.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct RpcParams(pub(super) Map<String, Value>);
+
+/// A JSON payload returned as a JSON-RPC result or an MCP tool answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(transparent)]
+pub(super) struct McpPayload(pub(super) Value);
+
+impl McpPayload {
+    /// An empty JSON object payload (`{}`).
+    pub(super) fn empty_object() -> Self {
+        Self(Value::Object(Map::new()))
+    }
+}
+
+impl From<Value> for McpPayload {
+    fn from(value: Value) -> Self {
+        Self(value)
+    }
+}
+
+impl From<McpPayload> for Value {
+    fn from(payload: McpPayload) -> Self {
+        payload.0
+    }
+}
+
+impl fmt::Display for McpPayload {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 /// A message an agent sent, as read.
 #[derive(Debug, PartialEq)]
 pub(super) enum Incoming {
     /// A request, answered with its `id`.
     Request {
         /// The identifier to answer with: a string or a number.
-        id: Value,
+        id: RequestId,
         /// The method it calls, such as `tools/call`.
         method: String,
         /// Its parameters; an empty object if it sent none.
-        params: Map<String, Value>,
+        params: RpcParams,
     },
     /// A notification, or the answer to a request of the server's: nothing to answer.
     Accepted,
     /// A request, by its `id`, that is refused before it is done: answered with the
     /// error and the `id`, for the client to know which of its requests it was.
-    Refused { id: Value, error: RpcError },
+    Refused { id: RequestId, error: RpcError },
 }
 
 /// What a request whose params are no object is refused for.
@@ -104,7 +149,8 @@ pub(super) fn read(body: &[u8]) -> Result<Incoming, RpcError> {
     };
     let id = match message.remove("id") {
         None => None,
-        Some(id @ (Value::String(_) | Value::Number(_))) => Some(id),
+        Some(Value::String(id)) => Some(RequestId::String(id)),
+        Some(Value::Number(id)) => Some(RequestId::Number(id)),
         Some(_) => {
             return Err(RpcError::new(
                 INVALID_REQUEST,
@@ -113,8 +159,8 @@ pub(super) fn read(body: &[u8]) -> Result<Incoming, RpcError> {
         }
     };
     let params = match (message.remove("params"), id) {
-        (None, id) => (Map::new(), id),
-        (Some(Value::Object(params)), id) => (params, id),
+        (None, id) => (RpcParams::default(), id),
+        (Some(Value::Object(params)), id) => (RpcParams(params), id),
         (Some(_), Some(id)) => {
             let error = RpcError::invalid_params(NOT_AN_OBJECT);
             return Ok(Incoming::Refused { id, error });
@@ -128,33 +174,38 @@ pub(super) fn read(body: &[u8]) -> Result<Incoming, RpcError> {
 }
 
 /// The answer to the request `id`: its result.
-pub(super) fn result(id: Value, result: Value) -> Response {
+pub(super) fn result(id: RequestId, result: McpPayload) -> Response {
     let mut message = Map::new();
     message.insert("jsonrpc".to_owned(), Value::String("2.0".to_owned()));
-    message.insert("id".to_owned(), id);
-    message.insert("result".to_owned(), result);
+    message.insert("id".to_owned(), id.into_value());
+    message.insert("result".to_owned(), result.0);
     Json(Value::Object(message)).into_response()
+}
+
+impl RequestId {
+    fn into_value(self) -> Value {
+        match self {
+            Self::String(text) => Value::String(text),
+            Self::Number(number) => Value::Number(number),
+        }
+    }
 }
 
 /// The answer to the request `id`: an error of the protocol. A request that was read
 /// is answered with 200, as any of its answers.
-pub(super) fn error(id: &Value, error: &RpcError) -> Response {
-    Json(error_message(id, error)).into_response()
+pub(super) fn error(id: &RequestId, error: &RpcError) -> Response {
+    Json(error_message(Some(id), error)).into_response()
 }
 
 /// The answer to a body that was no request: 400, and the error without an `id`, in
 /// JSON-RPC and not as a problem.
 pub(super) fn unread(error: &RpcError) -> Response {
-    let mut response = (
-        StatusCode::BAD_REQUEST,
-        Json(error_message(&Value::Null, error)),
-    )
-        .into_response();
+    let mut response = (StatusCode::BAD_REQUEST, Json(error_message(None, error))).into_response();
     response.extensions_mut().insert(SpokenInItsProtocol);
     response
 }
 
-fn error_message(id: &Value, error: &RpcError) -> Value {
+fn error_message(id: Option<&RequestId>, error: &RpcError) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,

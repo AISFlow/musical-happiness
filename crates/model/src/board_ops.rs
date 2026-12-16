@@ -5,9 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use crate::JsonMap;
 use crate::block::BlockPatch;
 use crate::card::{Card, CardPatch};
 use crate::card_property::{CardPropertyDefinition, PropertyColor, PropertyOption, PropertyType};
@@ -15,6 +13,7 @@ use crate::container::Container;
 use crate::date_value::{check_date_value, is_calendar_date, utc_date};
 use crate::id::new_id;
 use crate::refusal::{RefusalReason, Refusals};
+use crate::{JsonMap, PropertyValue};
 
 /// Maximum number of card identifiers accepted in one multi-card move, delete, or restore.
 pub const MAX_CARD_BATCH: usize = 200;
@@ -242,7 +241,8 @@ pub struct CardMovesRequest {
     pub group_property_id: Option<String>,
     /// Value to assign to `groupPropertyId` (`null` or empty clears the property).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub group_value: Option<Value>,
+    #[schema(value_type = Option<Value>)]
+    pub group_value: Option<PropertyValue>,
     /// Optional live card on the same board after which `cardIds` are placed in the
     /// board's manual order (`Card.order`), in the order they are listed in: `""` places
     /// them at the start, omitted or `null` leaves every card where it is.

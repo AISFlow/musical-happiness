@@ -187,7 +187,7 @@ async fn verify_card_moves_and_batch_ops(
             &CardMovesRequest {
                 card_ids: vec![c2_id.to_owned()],
                 group_property_id: Some(status_id.clone()),
-                group_value: Some(json!(done_id)),
+                group_value: Some(json!(done_id).into()),
                 after_card_id: Some(String::new()),
                 ..CardMovesRequest::default()
             },

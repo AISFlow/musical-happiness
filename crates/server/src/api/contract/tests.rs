@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::finish::path_parameters;
+use super::finish::{ContractDoc, path_parameters};
 use super::{
     Members, document, finish_inline_schemas, finish_operations, open_free_objects, rename_paths,
     require_members, sorted, strip_defaults,
@@ -497,11 +497,11 @@ fn a_closed_set_of_words_lists_the_words_as_they_are_written() {
 }
 
 /// A document with one operation, for what [`finish_operations`] refuses.
-fn with_operation(path: &str, operation: &Value) -> Value {
-    json!({
+fn with_operation(path: &str, operation: &Value) -> ContractDoc {
+    ContractDoc(json!({
         "paths": { path: { "get": operation } },
         "components": { "securitySchemes": { "sessionCookie": {} } },
-    })
+    }))
 }
 
 #[test]
@@ -556,9 +556,9 @@ fn an_operation_that_is_not_fit_for_the_contract_is_refused_with_the_reason() {
         assert!(error.contains(reason), "{error}");
     }
 
-    let mut twice = json!({
+    let mut twice = ContractDoc(json!({
         "paths": { "/things": { "get": without("parameters"), "post": without("parameters") } },
-    });
+    }));
     let error = finish_operations(&mut twice)
         .expect_err("one name for two")
         .to_string();
@@ -707,7 +707,7 @@ fn a_member_that_is_not_there_cannot_be_required() {
 
 #[test]
 fn members_are_written_in_the_order_of_their_names() {
-    let value = sorted(json!({ "b": [{ "d": 1, "c": 2 }], "a": 0 }));
+    let value = sorted(ContractDoc(json!({ "b": [{ "d": 1, "c": 2 }], "a": 0 })));
     assert_eq!(
         serde_json::to_string(&value).expect("JSON"),
         r#"{"a":0,"b":[{"c":2,"d":1}]}"#,

@@ -149,7 +149,7 @@ pub(super) fn sanitize_view_people(
     if person_ids.is_empty() {
         return;
     }
-    if let Some(Value::Object(filter)) = fields.view_filter_mut() {
+    if let Some(Value::Object(filter)) = fields.view_filter_mut().map(|value| &mut value.0) {
         retain_present_people(filter, &person_ids, present_users);
     }
     let grouped_by_person = fields
@@ -225,7 +225,7 @@ pub(super) fn sanitize_copied_body(
     Body::parse(doc).map_err(|error| AppError::from_body_error("body", error))
 }
 
-pub(super) fn rewrite_body_nodes(
+fn rewrite_body_nodes(
     node: &mut Value,
     copies: &HashSet<String>,
     external_titles: &HashMap<String, String>,
@@ -326,7 +326,7 @@ pub(super) fn rewrite_body_nodes(
     }
 }
 
-pub(super) fn coalesce_adjacent_plain_text(children: &mut Vec<Value>) {
+fn coalesce_adjacent_plain_text(children: &mut Vec<Value>) {
     let mut merged: Vec<Value> = Vec::with_capacity(children.len());
     for child in children.drain(..) {
         let plain_text = if child.get("type").and_then(Value::as_str) == Some("text")

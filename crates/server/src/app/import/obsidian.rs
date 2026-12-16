@@ -304,7 +304,7 @@ fn page_block(
         fields.insert(PAGE_ICON_FIELD.to_owned(), Value::String(icon));
     }
     if let Some(value) = meta.frontmatter.to_field() {
-        fields.insert(PAGE_FRONTMATTER_FIELD.to_owned(), value);
+        fields.insert(PAGE_FRONTMATTER_FIELD.to_owned(), value.0);
     }
     let title = meta.title.unwrap_or_else(|| page.title.clone());
     Block {

@@ -8,7 +8,7 @@
 //! item of a checklist. The export reads a line back the same way, so a sheet read and
 //! written again is the same sheet.
 
-use fvoci_model::{Body, NewTripNote, TripList, TripNote, TripNoteSeed, TripSectionKind};
+use fvoci_model::{Body, BodyNode, NewTripNote, TripList, TripNote, TripNoteSeed, TripSectionKind};
 use serde_json::{Value, json};
 
 use super::ooxml::{ParsedSheet, XlsxCell, parse_cell_date, parse_cell_time};
@@ -44,7 +44,7 @@ pub(super) struct SheetNotes {
 /// A note being read: its seed and its lines, as the body's blocks.
 struct Reading {
     seed: TripNoteSeed,
-    lines: Vec<(Option<bool>, Vec<Value>)>,
+    lines: Vec<(Option<bool>, Vec<BodyNode>)>,
 }
 
 /// The columns of the sheet, by its header, or in their places.
@@ -132,7 +132,7 @@ fn text_node(text: &str, mark: Option<Value>) -> Value {
 
 /// The inline content of a line of `time`, `content`, `map` and `memo`, as the module
 /// says; empty for a line of nothing.
-fn line_content(time: &str, content: &str, map: &str, memo: &str) -> Vec<Value> {
+fn line_content(time: &str, content: &str, map: &str, memo: &str) -> Vec<BodyNode> {
     let mut nodes = Vec::new();
     let mut plain = String::new();
     let link = is_web_link(map).then(|| map.trim());
@@ -172,13 +172,13 @@ fn line_content(time: &str, content: &str, map: &str, memo: &str) -> Vec<Value> 
         nodes.push(text_node(&plain, None));
     }
     nodes.retain(|node| node["text"].as_str().is_some_and(|text| !text.is_empty()));
-    nodes
+    nodes.into_iter().map(BodyNode).collect()
 }
 
 /// A note's body of its lines: checked or unchecked lines next to each other are one
 /// checklist.
-fn body_of(lines: Vec<(Option<bool>, Vec<Value>)>) -> Value {
-    let paragraph = |content: Vec<Value>| {
+fn body_of(lines: Vec<(Option<bool>, Vec<BodyNode>)>) -> Value {
+    let paragraph = |content: Vec<BodyNode>| {
         if content.is_empty() {
             json!({ "type": "paragraph" })
         } else {

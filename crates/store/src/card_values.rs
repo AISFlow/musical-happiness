@@ -243,7 +243,7 @@ fn collect_written_relations(
     if !normalized.is_empty() {
         if let Some(values) = block.card_values_mut() {
             for (property, value) in normalized {
-                values.insert(property, value);
+                values.insert(property, value.0);
             }
         }
         block

@@ -31,7 +31,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::app::App;
 use crate::problems::Basis;
 
-use finish::{finish_operations, plain_descriptions, sorted};
+use finish::{ContractDoc, finish_operations, plain_descriptions, sorted};
 use schemas::{Members, listed_schemas};
 use tags::TAGS;
 pub(crate) use tags::tag;
@@ -287,16 +287,15 @@ pub fn document() -> Result<String, ContractError> {
     let (_, openapi) = OpenApiRouter::<App>::new()
         .nest(super::PREFIX, api)
         .split_for_parts();
-    let mut document = serde_json::to_value(&openapi)
-        .map_err(|error| ContractError(format!("the document is no JSON: {error}")))?;
-    write_head(&mut document);
+    let map_json = |error| ContractError(format!("the document is no JSON: {error}"));
+    let mut document = ContractDoc(serde_json::to_value(&openapi).map_err(map_json)?);
+    write_head(&mut document.0);
     finish_schemas(&mut document)?;
-    finish_inline_schemas(object_at(&mut document, "/paths")?);
+    finish_inline_schemas(object_at(&mut document.0, "/paths")?);
     plain_descriptions(&mut document);
-    rename_paths(&mut document)?;
+    rename_paths(&mut document.0)?;
     finish_operations(&mut document)?;
-    let mut text = serde_json::to_string_pretty(&sorted(document))
-        .map_err(|error| ContractError(format!("the document is no JSON: {error}")))?;
+    let mut text = serde_json::to_string_pretty(&sorted(document)).map_err(map_json)?;
     text.push('\n');
     Ok(text)
 }
@@ -347,8 +346,9 @@ fn object_at<'v>(
 /// Brings the schemas to what the contract says: `Problem` is among them, none
 /// carries the defaults of the decoding, each has the members [`SCHEMAS`] says are
 /// always there, and no part of one is closed to the members of its other parts.
-fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
-    let schemas = object_at(document, "/components/schemas")?;
+fn finish_schemas(document: &mut ContractDoc) -> Result<(), ContractError> {
+    bounds::attach_bound_schemas(document)?;
+    let schemas = object_at(&mut document.0, "/components/schemas")?;
     for (name, schema) in [
         ("Problem", Problem::schema()),
         ("InvalidInput", InvalidInput::schema()),
@@ -358,7 +358,6 @@ fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
         schemas.insert(name.to_owned(), schema);
     }
     schemas["Problem"]["x-problem-types"] = problem_types();
-    bounds::attach_bound_schemas(schemas)?;
     let listed: BTreeSet<&str> = listed_schemas().map(|(name, _)| *name).collect();
     if let Some(unlisted) = schemas.keys().find(|name| !listed.contains(name.as_str())) {
         return Err(ContractError(format!(

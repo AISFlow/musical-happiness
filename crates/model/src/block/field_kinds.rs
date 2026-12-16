@@ -2,8 +2,6 @@
 //! [`Block::validate`](super::Block::validate) asks of the fields of a card, a page, an
 //! entry, a unit and a chapter, and what a card's reading drops.
 
-use serde_json::Value;
-
 use crate::card_order::is_card_order_value;
 use crate::course_schedule::{
     UNIT_AMOUNT_FIELD, UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, is_amount_unit_value,
@@ -23,6 +21,7 @@ use crate::recurrence::{
     RECURRED_TO_NUMBER_FIELD, is_recurred_to_number_value, is_recurred_to_value,
     is_recurrence_value,
 };
+use crate::{PropertyValue, PropertyValueRef};
 
 /// The fields of a unit whose value has one kind.
 pub(super) const UNIT_FIELD_KINDS: [FieldKind; 4] = [
@@ -100,7 +99,7 @@ pub(super) const JOURNAL_ENTRY_FIELD_KINDS: [FieldKind; 7] = [
 
 /// The fields of a page whose value has one kind, as [`CARD_FIELD_KINDS`] has a card's.
 pub(super) const PAGE_FIELD_KINDS: [FieldKind; 3] = [
-    (PAGE_ICON_FIELD, "a string", Value::is_string),
+    (PAGE_ICON_FIELD, "a string", |v| v.is_string()),
     (PAGE_ORDER_FIELD, "an order the server made", is_order_value),
     (
         PAGE_FRONTMATTER_FIELD,
@@ -111,14 +110,14 @@ pub(super) const PAGE_FIELD_KINDS: [FieldKind; 3] = [
 
 /// One rule of [`CARD_FIELD_KINDS`] or [`PAGE_FIELD_KINDS`]: the field, its kind as a
 /// message names it, and whether a value is of that kind.
-pub(super) type FieldKind = (&'static str, &'static str, fn(&Value) -> bool);
+pub(super) type FieldKind = (&'static str, &'static str, fn(&PropertyValue) -> bool);
 
 /// The fields of a card whose value has one kind. Anything else breaks the reading of
 /// the card ([`crate::Card::from_block`]). `null` is taken as absent and is of every
 /// kind.
 pub(super) const CARD_FIELD_KINDS: [FieldKind; 6] = [
-    ("icon", "a string", Value::is_string),
-    (super::TEMPLATE_FIELD, "a boolean", Value::is_boolean),
+    ("icon", "a string", |v| v.is_string()),
+    (super::TEMPLATE_FIELD, "a boolean", |v| v.is_boolean()),
     ("recurrence", "a recurrence", is_recurrence_value),
     ("recurredTo", "a card identifier", is_recurred_to_value),
     (
@@ -134,7 +133,8 @@ pub(super) const CARD_FIELD_KINDS: [FieldKind; 6] = [
 ];
 
 /// Whether `value` may be the value of the card field `field` ([`CARD_FIELD_KINDS`]).
-pub(super) fn is_card_field_of_its_kind(field: &str, value: &Value) -> bool {
+pub(super) fn is_card_field_of_its_kind(field: &str, value: &impl PropertyValueRef) -> bool {
+    let value = value.as_property_value();
     value.is_null()
         || CARD_FIELD_KINDS
             .iter()

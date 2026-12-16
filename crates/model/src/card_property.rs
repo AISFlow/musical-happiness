@@ -299,13 +299,13 @@ fn check_property_value(id: &str, value: &Value) -> Result<(), CardPropertyError
 /// # Errors
 ///
 /// Returns every value of another shape, each at `/<member>/<property>`.
-pub(crate) fn check_card_property_values<'v>(
-    values: impl IntoIterator<Item = (&'v String, &'v Value)>,
+pub(crate) fn check_card_property_values<'v, V: crate::PropertyValueRef + 'v>(
+    values: impl IntoIterator<Item = (&'v String, &'v V)>,
     member: &str,
 ) -> Result<(), Refusals> {
     let mut refused = Refusals::new();
     for (id, value) in values {
-        if let Err(error) = check_property_value(id, value) {
+        if let Err(error) = check_property_value(id, &value.as_property_value().0) {
             refused.refuse_within(member, id, RefusalReason::Invalid, error.to_string());
         }
     }

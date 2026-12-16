@@ -3,13 +3,23 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{ApiTokenScope, PROBLEM_MEDIA_TYPE};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::{ContractError, METHODS, REFUSAL, object_at};
 
+/// The generated OpenAPI JSON document during contract post-processing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(super) struct ContractDoc(pub(super) Value);
+
 /// Takes the brackets off the names that the descriptions link to in the Rust
 /// documentation they are also: ``[`Container`]`` reads `` `Container` `` in the contract.
-pub(super) fn plain_descriptions(value: &mut Value) {
+pub(super) fn plain_descriptions(document: &mut ContractDoc) {
+    plain_descriptions_value(&mut document.0);
+}
+
+fn plain_descriptions_value(value: &mut Value) {
     match value {
         Value::Object(members) => {
             for (name, member) in members {
@@ -17,11 +27,11 @@ pub(super) fn plain_descriptions(value: &mut Value) {
                     Value::String(text) if name == "description" => {
                         *text = text.replace("[`", "`").replace("`]", "`");
                     }
-                    other => plain_descriptions(other),
+                    other => plain_descriptions_value(other),
                 }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(plain_descriptions),
+        Value::Array(items) => items.iter_mut().for_each(plain_descriptions_value),
         _ => {}
     }
 }
@@ -39,7 +49,8 @@ pub(super) fn path_parameters(path: &str) -> impl Iterator<Item = &str> {
 /// summary and a group, that every parameter of its path is described and every path
 /// parameter it describes is in its path, and that what it says a request needs is one
 /// of the security schemes of the document.
-pub(super) fn finish_operations(document: &mut Value) -> Result<(), ContractError> {
+pub(super) fn finish_operations(document: &mut ContractDoc) -> Result<(), ContractError> {
+    let document = &mut document.0;
     let schemes: BTreeSet<String> = document
         .pointer("/components/securitySchemes")
         .and_then(Value::as_object)
@@ -169,7 +180,11 @@ fn say_whether_a_token_is_taken(operation: &mut Map<String, Value>, name: &str) 
 /// itself, and this changes nothing. It is here for the day a dependency turns on the
 /// feature that keeps them in the order they were put in: the file would then change
 /// from top to bottom without the API having changed at all.
-pub(super) fn sorted(value: Value) -> Value {
+pub(super) fn sorted(document: ContractDoc) -> ContractDoc {
+    ContractDoc(sorted_value(document.0))
+}
+
+fn sorted_value(value: Value) -> Value {
     match value {
         Value::Object(members) => {
             let mut members: Vec<(String, Value)> = members.into_iter().collect();
@@ -177,11 +192,11 @@ pub(super) fn sorted(value: Value) -> Value {
             Value::Object(
                 members
                     .into_iter()
-                    .map(|(name, value)| (name, sorted(value)))
+                    .map(|(name, value)| (name, sorted_value(value)))
                     .collect(),
             )
         }
-        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted_value).collect()),
         other => other,
     }
 }

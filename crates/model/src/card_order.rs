@@ -12,9 +12,9 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
-use crate::JsonMap;
 use crate::page::{OrderError, PAGE_ORDER_FIELD, is_order, order_between};
 use crate::view_fields::spread_view_orders;
+use crate::{JsonMap, PropertyValue};
 
 /// The longest `order` the server gives a card where it places one between two others,
 /// or after the last: longer, the cards of the board are numbered anew, evenly.
@@ -34,7 +34,7 @@ pub fn is_card_order(order: &str) -> bool {
 }
 
 /// Whether a value may be the `order` of a card ([`is_card_order`]).
-pub(crate) fn is_card_order_value(value: &Value) -> bool {
+pub(crate) fn is_card_order_value(value: &PropertyValue) -> bool {
     value.as_str().is_some_and(is_card_order)
 }
 

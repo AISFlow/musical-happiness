@@ -63,7 +63,7 @@ pub(crate) fn build_board(
         {
             let links = before[at]
                 .iter()
-                .map(|&pred| RelationLink::new(card_ids[pred].clone()).to_value())
+                .map(|&pred| RelationLink::new(card_ids[pred].clone()).to_value().0)
                 .collect();
             values.insert(relation.clone(), Value::Array(links));
         }

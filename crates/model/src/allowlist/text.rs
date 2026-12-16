@@ -3,14 +3,15 @@
 use serde_json::Value;
 
 use super::is_suggested_insertion;
+use crate::BodyDocumentRef;
 
 /// The words of a document without its structure, for searching: a line per paragraph,
 /// heading, code block, formula block and toggle summary; empty lines left out. Mentions,
 /// references, transclusions, bookmark cards, synced blocks, action buttons and file
 /// blocks give nothing, nor does a suggested insertion nobody accepted yet.
-pub(crate) fn plain_text(document: &Value) -> String {
+pub(crate) fn plain_text(document: &impl BodyDocumentRef) -> String {
     let mut lines = Vec::new();
-    collect_lines(document, &mut lines);
+    collect_lines(document.as_body_document(), &mut lines);
     lines.retain(|line| !line.is_empty());
     lines.join("\n")
 }

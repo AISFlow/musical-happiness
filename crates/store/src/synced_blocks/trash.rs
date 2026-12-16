@@ -14,6 +14,11 @@ use crate::error::StoreError;
 /// How many embedding blocks one statement brings back.
 const BATCH: usize = 300;
 
+/// Stored `ProseMirror` body JSON kept inside a trashed synced block snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+struct KeptSyncedBlockBody(Value);
+
 /// A synced block as the trash keeps it: its own type, so that what is stored does not
 /// change with the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,7 +27,7 @@ struct KeptSyncedBlock {
     id: String,
     title: String,
     #[serde(default)]
-    body: Value,
+    body: KeptSyncedBlockBody,
     version: i64,
     #[serde(default)]
     created_by: String,
@@ -51,23 +56,20 @@ impl KeptSyncedBlocks {
         (!self.0.is_empty()).then_some(self)
     }
 
-    /// Reads what the column holds, as [`Self::from_stored`] does, and takes the turn of
-    /// the synced blocks of `workspace_id` ([`take_turn`]), as a restore of a board of it
-    /// does before it writes anything: `Alone` if the board kept some, so that a body
-    /// written meanwhile that embeds one is committed before the restore reads the
-    /// bodies, or reads the synced block back after; and otherwise `Shared`, for the
-    /// bodies it brings back that embed those of other boards.
+    /// Takes the turn of the synced blocks of `workspace_id` ([`take_turn`]) for these kept
+    /// blocks, as a restore of a board does before it writes anything: `Alone` if the board
+    /// kept some, so that a body written meanwhile that embeds one is committed before the
+    /// restore reads the bodies, or reads the synced block back after; and otherwise `Shared`,
+    /// for the bodies it brings back that embed those of other boards.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::from_stored`], and [`StoreError::Database`] if a
-    /// statement fails.
+    /// Returns [`StoreError::Database`] if a statement fails.
     pub(crate) async fn taken(
         scope: &mut Scope<'_>,
-        value: Value,
+        kept: Self,
         workspace_id: &str,
     ) -> Result<Self, StoreError> {
-        let kept = Self::from_stored(value)?;
         let turn = if kept.0.is_empty() {
             Turn::Shared
         } else {
@@ -75,17 +77,6 @@ impl KeptSyncedBlocks {
         };
         take_turn(scope, workspace_id, turn).await?;
         Ok(kept)
-    }
-
-    /// Reads what the column holds: `null` for none.
-    fn from_stored(value: Value) -> Result<Self, StoreError> {
-        if value.is_null() {
-            return Ok(Self::default());
-        }
-        serde_json::from_value(value).map_err(|error| StoreError::Corrupt {
-            column: "synced_blocks",
-            reason: error.to_string(),
-        })
     }
 }
 
@@ -105,7 +96,7 @@ pub(crate) async fn keep_for_trash(
         kept.push(KeptSyncedBlock {
             id: row.id(0)?,
             title: row.text(1)?,
-            body: row.json(2, "synced_blocks.body_json")?,
+            body: row.json_as(2, "synced_blocks.body_json")?,
             version: row.int(3)?,
             created_by: row.opt_id(4)?.unwrap_or_default(),
             created_at: row.time(5)?,
@@ -255,7 +246,7 @@ pub(crate) async fn bring_back(
             "INSERT INTO synced_blocks (id, workspace_id, source_container_id, title, \
              body_json, version, created_by, created_at, updated_at) VALUES (",
         );
-        let body = (!synced.body.is_null()).then_some(&synced.body);
+        let body = (!synced.body.0.is_null()).then_some(&synced.body);
         sql.bind(Id(&synced.id))
             .push_bind(", ", Id(&container.workspace_id))
             .push_bind(", ", Id(&container.id))

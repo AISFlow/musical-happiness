@@ -146,13 +146,16 @@ fn check_tags(refused: &mut Refusals, raw: &[String]) -> Vec<String> {
 }
 
 /// Whether `value` is a valid `recordedAt` timestamp in `Block::fields`.
-pub(crate) fn is_recorded_at_value(value: &Value) -> bool {
-    value.as_i64().is_some_and(is_valid_recorded_at)
+pub(crate) fn is_recorded_at_value(value: &impl crate::PropertyValueRef) -> bool {
+    value
+        .as_property_value()
+        .as_i64()
+        .is_some_and(is_valid_recorded_at)
 }
 
 /// Whether `value` is a valid normalized `tags` array in `Block::fields`.
-pub(crate) fn is_tags_value(value: &Value) -> bool {
-    let Some(items) = value.as_array() else {
+pub(crate) fn is_tags_value(value: &impl crate::PropertyValueRef) -> bool {
+    let Some(items) = value.as_property_value().as_array() else {
         return false;
     };
     if items.len() > JOURNAL_ENTRY_MAX_TAGS {

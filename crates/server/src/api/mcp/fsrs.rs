@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::app::{App, Caller, DEFAULT_PER_PAGE, ListPage};
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -110,7 +110,7 @@ pub(super) async fn list_due_review_cards(
     app: &App,
     caller: &Caller,
     arguments: ListDueReviewCardsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -155,7 +155,7 @@ pub(super) async fn create_review_card(
     app: &App,
     caller: &Caller,
     arguments: CreateReviewCardArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -183,14 +183,14 @@ pub(super) async fn create_review_card(
         .app
         .create_fsrs_card(&ws.workspace_id, &ws.caller.user_id, &new, now_millis())
         .await?;
-    Ok(json!({ "card": to_json(&card)? }))
+    Ok(McpPayload(json!({ "card": to_json::<McpPayload>(&card)? })))
 }
 
 pub(super) async fn get_study_unit_links(
     app: &App,
     caller: &Caller,
     arguments: GetStudyUnitLinksArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -258,17 +258,17 @@ pub(super) async fn get_study_unit_links(
         }
     }
 
-    Ok(json!({
+    Ok(McpPayload(json!({
         "unit": {
             "id": unit.id,
             "courseId": course.id,
             "courseTitle": course.title,
             "title": unit.title,
         },
-        "backlinks": to_json(&backlinks)?,
+        "backlinks": to_json::<McpPayload>(&backlinks)?,
         "attachments": attachments,
-        "reviewCards": to_json(&review_cards)?,
-    }))
+        "reviewCards": to_json::<McpPayload>(&review_cards)?,
+    })))
 }
 
 fn build_source_anchor(

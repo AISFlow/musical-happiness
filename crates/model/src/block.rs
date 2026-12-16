@@ -214,7 +214,7 @@ impl Block {
         let of_another_kind = |kinds: &[FieldKind]| {
             kinds.iter().copied().find(|(field, _, is_of_kind)| {
                 let value = self.fields.get(*field);
-                value.is_some_and(|value| !value.is_null() && !is_of_kind(value))
+                value.is_some_and(|value| !value.is_null() && !is_of_kind(value.into()))
             })
         };
         match self.block_type {

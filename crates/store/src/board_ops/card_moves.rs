@@ -298,7 +298,7 @@ async fn update_moved_cards_group(
         return Err(refused.into());
     }
     let mut prop_changes = PropertyChanges::default();
-    match group_value {
+    match group_value.map(|value| &value.0) {
         None | Some(Value::Null) => {
             prop_changes.deleted.push(prop_id.to_owned());
         }

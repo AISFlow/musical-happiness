@@ -6,7 +6,7 @@ use fvoci_model::ApiTokenScope;
 use serde_json::{Value, json};
 use utoipa::PartialSchema;
 
-use super::{TOOLS, Tool};
+use super::{McpPayload, TOOLS, Tool};
 use crate::api::mcp::arguments::{
     DeleteTimeEntryArguments, FindPeopleArguments, GetFileTextArguments, GetItemArguments,
     GetOutlineArguments, ListActivityArguments, ListCardsArguments, ListCommentsArguments,
@@ -298,7 +298,7 @@ impl Tool {
     }
 
     /// The schema of what it takes, made from the type its arguments are read into.
-    pub(in crate::api::mcp) fn input_schema(self) -> Value {
+    pub(in crate::api::mcp) fn input_schema(self) -> McpPayload {
         let schema = match self {
             Self::ListWorkspaces => NoArguments::schema(),
             Self::GetWorkspaceOverview | Self::GetToday => WorkspaceArguments::schema(),
@@ -337,7 +337,7 @@ impl Tool {
             Self::CreateJournalEntry => CreateJournalEntryArguments::schema(),
             Self::UpdateJournalEntry => UpdateJournalEntryArguments::schema(),
         };
-        serde_json::to_value(schema).expect("a schema is JSON")
+        McpPayload(serde_json::to_value(schema).expect("a schema is JSON"))
     }
 
     /// What a client is told of how it behaves.
@@ -374,12 +374,12 @@ impl Tool {
 
 /// The answers to `tools/list`, made once: for a token that reads, and for one that
 /// writes.
-static LISTED: LazyLock<[Value; 2]> =
+static LISTED: LazyLock<[McpPayload; 2]> =
     LazyLock::new(|| [listing(ApiTokenScope::Read), listing(ApiTokenScope::Write)]);
 
 /// The answer to `tools/list` for a token of `scope`: the tools it covers, and no
 /// other, so that an agent that may only read is not told of what it may not do.
-pub(in crate::api::mcp) fn listed_for(scope: ApiTokenScope) -> Value {
+pub(in crate::api::mcp) fn listed_for(scope: ApiTokenScope) -> McpPayload {
     let [read, write] = &*LISTED;
     match scope {
         ApiTokenScope::Read => read.clone(),
@@ -388,11 +388,11 @@ pub(in crate::api::mcp) fn listed_for(scope: ApiTokenScope) -> Value {
 }
 
 /// The tools a token of `scope` covers, as `tools/list` lists them.
-fn listing(scope: ApiTokenScope) -> Value {
+fn listing(scope: ApiTokenScope) -> McpPayload {
     let tools: Vec<Value> = TOOLS
         .into_iter()
         .filter(|tool| scope.covers(tool.scope()))
         .map(Tool::listed)
         .collect();
-    json!({ "tools": tools })
+    McpPayload(json!({ "tools": tools }))
 }

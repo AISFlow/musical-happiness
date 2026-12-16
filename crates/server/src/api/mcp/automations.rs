@@ -4,11 +4,11 @@
 
 use fvoci_model::{ApiTokenScope, AutomationPatch, ContainerKinds};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use utoipa::ToSchema;
 
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::automations::admin_of;
 use crate::app::{App, Caller};
 
@@ -41,7 +41,7 @@ pub(super) async fn list_automations(
     app: &App,
     caller: &Caller,
     arguments: ListAutomationsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -52,14 +52,16 @@ pub(super) async fn list_automations(
     .await?;
     admin_of(&ws, &arguments.board_id).await?;
     let rules = ws.app.board_automations(&arguments.board_id).await?;
-    Ok(json!({ "automations": to_json(&rules)? }))
+    Ok(McpPayload(
+        json!({ "automations": to_json::<McpPayload>(&rules)? }),
+    ))
 }
 
 pub(super) async fn set_automation_enabled(
     app: &App,
     caller: &Caller,
     arguments: SetAutomationEnabledArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -82,5 +84,7 @@ pub(super) async fn set_automation_enabled(
             &ws.caller.user_id,
         )
         .await?;
-    Ok(json!({ "automation": to_json(&rule)? }))
+    Ok(McpPayload(
+        json!({ "automation": to_json::<McpPayload>(&rule)? }),
+    ))
 }

@@ -19,13 +19,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::JsonMap;
 use crate::date_value::day_at;
 use crate::diary::DiaryDate;
 use crate::refusal::{RefusalReason, Refusals};
 use crate::settings::TimeZone;
 use crate::unit::{UnitKind, UnitNode};
 use crate::unit_progress::UnitProgress;
+use crate::{JsonMap, PropertyValue};
 
 /// The field of a unit block that holds its study amount (`1..=100_000`).
 pub const UNIT_AMOUNT_FIELD: &str = "amount";
@@ -201,7 +201,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for FieldChange<T> {
 }
 
 /// Whether `value` is a valid stored unit amount (`1..=100_000`).
-pub(crate) fn is_unit_amount_value(value: &Value) -> bool {
+pub(crate) fn is_unit_amount_value(value: &PropertyValue) -> bool {
     value
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
@@ -209,7 +209,7 @@ pub(crate) fn is_unit_amount_value(value: &Value) -> bool {
 }
 
 /// Whether `value` is a valid stored [`AmountUnit`] string.
-pub(crate) fn is_amount_unit_value(value: &Value) -> bool {
+pub(crate) fn is_amount_unit_value(value: &PropertyValue) -> bool {
     value
         .as_str()
         .is_some_and(|text| text.parse::<AmountUnit>().is_ok())

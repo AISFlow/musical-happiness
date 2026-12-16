@@ -14,7 +14,7 @@ use crate::body::{Body, BodyChange};
 use crate::body_markdown::ComplexBlock;
 use crate::card::{ICON_OF_SEVERAL, is_icon};
 use crate::refusal::{RefusalReason, Refusals};
-use crate::{BLOCK_TITLE_MAX_CHARS, Block, BlockPatch, JsonMap};
+use crate::{BLOCK_TITLE_MAX_CHARS, Block, BlockPatch, JsonMap, PropertyValue};
 
 /// The field of a page that holds its icon, usually one emoji: a string.
 pub const PAGE_ICON_FIELD: &str = "icon";
@@ -127,7 +127,7 @@ fn halfway(low: &[usize], high: &[usize]) -> Vec<usize> {
 }
 
 /// Whether a value is an order: a string [`order_between`] takes as a bound.
-pub(crate) fn is_order_value(value: &Value) -> bool {
+pub(crate) fn is_order_value(value: &PropertyValue) -> bool {
     value.as_str().is_some_and(|order| digits_of(order).is_ok())
 }
 

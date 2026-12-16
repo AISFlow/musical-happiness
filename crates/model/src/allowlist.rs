@@ -25,6 +25,7 @@ use crate::body::{
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BodyError,
 };
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
+use crate::{BodyDocumentRef, BodyNode, BodyNodeRef};
 
 /// The members a node may have. Any other, and any member that is `null`, is refused.
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
@@ -287,11 +288,12 @@ fn mark_spec(name: &str) -> Option<&'static [Attribute]> {
 ///
 /// Returns [`BodyError::NotADocument`] if the value is not a node of type `doc` with
 /// content, and otherwise the first thing that is wrong.
-pub(crate) fn check(document: &Value) -> Result<(), BodyError> {
+pub(crate) fn check(document: &impl BodyDocumentRef) -> Result<(), BodyError> {
+    let document = document.as_body_document();
     let has_content = document
         .get("content")
         .and_then(Value::as_array)
-        .is_some_and(|content| !content.is_empty());
+        .is_some_and(|c| !c.is_empty());
     if document.get("type").and_then(Value::as_str) != Some("doc") || !has_content {
         return Err(BodyError::NotADocument);
     }
@@ -419,7 +421,7 @@ fn check_alone<'v>(
     if !allowed.contains(&name) {
         return Err("node may not stand here");
     }
-    check_attributes(members.get("attrs"), spec.attrs)?;
+    check_attributes(members.get("attrs").map(Into::into), spec.attrs)?;
     if name == "text" {
         check_text(members)?;
     } else if members.contains_key("text") || members.contains_key("marks") {
@@ -493,11 +495,11 @@ pub fn node_rule(name: &str) -> Option<NodeRule> {
 ///
 /// Returns what is wrong, as a refused document says it
 /// ([`BodyError::InvalidNode`]'s problem).
-pub fn check_node_attributes(name: &str, attrs: Option<&Value>) -> Result<(), &'static str> {
+pub fn check_node_attributes(name: &str, attrs: Option<&BodyNode>) -> Result<(), &'static str> {
     let Some(spec) = node_spec(name) else {
         return Err("node type is not on the allowlist");
     };
-    if attrs.is_some_and(holds_nul) {
+    if attrs.is_some_and(|attrs| holds_nul(&attrs.0)) {
         return Err("node holds the character U+0000");
     }
     check_attributes(attrs, spec.attrs)
@@ -510,8 +512,8 @@ pub fn check_node_attributes(name: &str, attrs: Option<&Value>) -> Result<(), &'
 ///
 /// Returns what is wrong, as a refused document says it
 /// ([`BodyError::InvalidNode`]'s problem).
-pub fn check_text_node(node: &Value) -> Result<(), &'static str> {
-    let (name, spec, children) = check_alone(node, &["text"])?;
+pub fn check_text_node(node: &impl BodyNodeRef) -> Result<(), &'static str> {
+    let (name, spec, children) = check_alone(node.as_body_node(), &["text"])?;
     check_children(name, spec, children)
 }
 
@@ -526,11 +528,8 @@ fn is_details_pair(children: &[Value]) -> bool {
 
 /// Checks the text and the marks of a text node.
 fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
-    if members
-        .get("text")
-        .and_then(Value::as_str)
-        .is_none_or(str::is_empty)
-    {
+    let text = members.get("text").and_then(Value::as_str).unwrap_or("");
+    if text.is_empty() {
         return Err("text is empty or not a string");
     }
     let marks = match members.get("marks") {
@@ -553,7 +552,7 @@ fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
         let Some(specs) = mark_spec(name) else {
             return Err("mark type is not on the allowlist");
         };
-        check_attributes(mark.get("attrs"), specs)?;
+        check_attributes(mark.get("attrs").map(Into::into), specs)?;
         if seen.contains(&name) {
             return Err("mark is given twice");
         }

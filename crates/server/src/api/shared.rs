@@ -13,7 +13,6 @@ use fvoci_model::{
     PersonProperties, SharedTripSnapshot, Unit, UnitNode,
 };
 use serde::Deserialize;
-use serde_json::Value;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -116,10 +115,7 @@ impl FromRequestParts<App> for InSharedContainer {
             Err(_) => return Err(AppError::internal("the route has no path parameters")),
         };
         let query_map = parse_query_map(parts.uri.query());
-        let token = query_map
-            .get(READ_TOKEN)
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let token = query_map.get(READ_TOKEN).map_or_default(String::as_str);
         let Some(app) = super::session::reading(app, &parts.extensions)
             .enter_shared_container(&container_id, token)
             .await?

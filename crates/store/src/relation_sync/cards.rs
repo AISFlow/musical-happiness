@@ -452,7 +452,7 @@ fn mutate_link_list(
                         )),
                     });
                 }
-                links.push(RelationLink::new(*source).to_value());
+                links.push(RelationLink::new(*source).to_value().0);
             }
         }
         LinkMutation::Remove => links

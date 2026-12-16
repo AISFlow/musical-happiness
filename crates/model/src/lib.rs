@@ -67,6 +67,7 @@ mod id;
 pub mod inline_comment;
 mod invitation;
 pub mod journal;
+mod json_types;
 pub mod knowledge;
 mod linked;
 mod mail_outbox;
@@ -144,6 +145,7 @@ pub use api_token::{
     API_TOKEN_NAME_MAX_CHARS, API_TOKEN_PREFIX, API_TOKEN_SHOWN_CHARS, ApiToken, ApiTokenScope,
     ApiTokenWorkspace, IssuedApiToken, MemberApiToken, NewApiToken, ParseApiTokenScopeError,
 };
+pub use archive::{ARCHIVE_MAX_ENTRIES, ArchiveHeader, ArchiveLine, ArchivePayload};
 pub use auth::{
     AuthParamError, ChangePasswordRequest, CheckedAccount, ConfirmPasswordRequest,
     DISPLAY_NAME_MAX_LENGTH, EMAIL_LOCAL_PART_MIN_CHARS, LoginRequest,
@@ -187,12 +189,10 @@ pub use board_ops::{
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
     extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
-pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
     BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES,
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BODY_VERSION, Body, BodyChange, BodyError,
 };
-pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
     BodyVersion, BodyVersionCause, BodyVersionContent, KeptBodyVersion, KeptOutcome,
     ParseBodyVersionCauseError,
@@ -248,7 +248,6 @@ pub use container::{
     ParseContainerVisibilityError, due_date_property_of,
 };
 pub use container_copy::{ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote};
-pub use container_teams::{ContainerTeam, ContainerTeamRole};
 pub use containers_and_blocks::{
     ContainersAndBlocks, ContainersAndBlocksError, DeleteContainersAndBlocks, Renewed,
     generate_containers_and_blocks_ids, renew_containers_and_blocks_ids,
@@ -331,6 +330,7 @@ pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
+pub use json_types::{BodyDocument, BodyDocumentMut, BodyDocumentRef, BodyNode, BodyNodeRef};
 pub use mail_outbox::{MailClass, MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
@@ -382,7 +382,6 @@ pub use recurrence::{
     Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit, RecurrenceWeekday,
     not_done_value, with_tasks_unchecked,
 };
-pub use refusal::{Refusal, RefusalReason, Refusals};
 pub use relation::{
     ParseRelationKindError, RELATION_LAG_MAX, RELATION_LAG_MIN, RELATION_LIMIT, RelationError,
     RelationKind, RelationLink, RelationLinkError, RelationProblem, RelationProperties,
@@ -409,7 +408,6 @@ pub use spreadsheet_import::{
     infer_column, is_email_address, is_importable_type, is_web_address, json_bytes, parse_checkbox,
     parse_day, parse_number, plan_cards, split_choices,
 };
-pub use subscription::{Subscriber, Subscription, SubscriptionError};
 pub use table_grid::{CellFit, Reach, RowFit, TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
 pub use team::{Team, TeamMember, TeamName, team_name, team_name_key};
 pub use text_cut::{MAX_ATTACHMENT_NAME_BYTES, attachment_name, ellipsized, first_chars};
@@ -483,17 +481,20 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
-pub use {allowlist::LATEX_MAX_CHARS, allowlist::node_rule, archive::ARCHIVE_MAX_ENTRIES};
-pub use {archive::ArchiveHeader, archive::ArchiveLine, block_ids::renew_block_ids};
-pub use {block_ids::rewrite_block_ids, body::BodySummary, body::TaskCount, id::is_id, id::new_id};
-pub use {card_event::card_changes, client_config::ClientConfig, client_config::ClientLimits};
-pub use {comment_version::CommentVersion, container_copy::move_copied_days, digest::lower_hex};
-pub use {diary::is_empty_entry, digest::sha256_hex, edu::ParseDomainError};
-pub use {edu::RequestEduVerification, filename::split_extension, geo::is_geo_api_key};
-pub use {handle::random_handle, hidden::is_invisible_or_control, linked::LinkedBlock};
-pub use {linked::LinkedKind, name::Named, name::required_name, org_kind::OrgKind};
+pub use {allowlist::LATEX_MAX_CHARS, allowlist::node_rule, block_ids::renew_block_ids};
+pub use {block_ids::rewrite_block_ids, board_snapshot::BoardSnapshot, body::BodySummary};
+pub use {board_snapshot::SNAPSHOT_USERS_MAX, body::TaskCount, body_markdown::ComplexBlock};
+pub use {body_markdown::ComplexBlockReason, card_event::card_changes, id::is_id, id::new_id};
+pub use {client_config::ClientConfig, client_config::ClientLimits, digest::lower_hex};
+pub use {comment_version::CommentVersion, container_copy::move_copied_days, geo::is_geo_api_key};
+pub use {container_teams::ContainerTeam, container_teams::ContainerTeamRole, name::Named};
+pub use {diary::is_empty_entry, digest::sha256_hex, edu::ParseDomainError, org_kind::OrgKind};
+pub use {edu::RequestEduVerification, filename::split_extension, handle::random_handle};
+pub use {hidden::is_invisible_or_control, json_types::PropertyValue, linked::LinkedBlock};
+pub use {json_types::PropertyValueRef, linked::LinkedKind, name::required_name};
 pub use {notification::classify_due_reminder, org_kind::UnknownOrgKind, page_tree::spread_orders};
 pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
-pub use {public_containers::PublicContainers, serde_util::JsonMap, serde_util::non_null};
-pub use {table_grid::TableTooLarge, time_entry::TimeTargetKind};
-pub use {trip_geo::parse_location_text, view_canvas::CanvasPoint};
+pub use {public_containers::PublicContainers, refusal::Refusal, refusal::RefusalReason};
+pub use {refusal::Refusals, serde_util::JsonMap, serde_util::non_null, subscription::Subscriber};
+pub use {subscription::Subscription, subscription::SubscriptionError, table_grid::TableTooLarge};
+pub use {time_entry::TimeTargetKind, trip_geo::parse_location_text, view_canvas::CanvasPoint};

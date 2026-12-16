@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::{Block, BlockType};
-use crate::JsonMap;
+use crate::{JsonMap, PropertyValue};
 
 /// The member that says whether a block is a template (for a card, a template of its
 /// board's cards): only the JSON `true` says so.
@@ -65,10 +65,10 @@ pub trait BlockFields: sealed::Sealed {
     fn set_attachment_file(&mut self, stored_name: String);
 
     /// What `contentOrder` holds, of whatever kind.
-    fn content_order(&self) -> Option<&Value>;
+    fn content_order(&self) -> Option<&PropertyValue>;
 
-    /// The blocks a card lists, in its order, where `contentOrder` is an array.
-    fn content_order_mut(&mut self) -> Option<&mut Vec<Value>>;
+    /// What `contentOrder` holds to change, of whatever kind.
+    fn content_order_mut(&mut self) -> Option<&mut PropertyValue>;
 
     /// The card template a view makes its new cards from, where `defaultTemplateId` is
     /// a text.
@@ -81,10 +81,10 @@ pub trait BlockFields: sealed::Sealed {
     fn view_type(&self) -> Option<&str>;
 
     /// The filter of a view, of whatever kind.
-    fn view_filter(&self) -> Option<&Value>;
+    fn view_filter(&self) -> Option<&PropertyValue>;
 
     /// The filter of a view to change, of whatever kind.
-    fn view_filter_mut(&mut self) -> Option<&mut Value>;
+    fn view_filter_mut(&mut self) -> Option<&mut PropertyValue>;
 }
 
 impl BlockFields for JsonMap {
@@ -111,13 +111,12 @@ impl BlockFields for JsonMap {
         self.insert(ATTACHMENT_FILE_FIELD.to_owned(), Value::String(stored_name));
     }
 
-    fn content_order(&self) -> Option<&Value> {
-        self.get(CONTENT_ORDER_FIELD)
+    fn content_order(&self) -> Option<&PropertyValue> {
+        self.get(CONTENT_ORDER_FIELD).map(Into::into)
     }
 
-    fn content_order_mut(&mut self) -> Option<&mut Vec<Value>> {
-        self.get_mut(CONTENT_ORDER_FIELD)
-            .and_then(Value::as_array_mut)
+    fn content_order_mut(&mut self) -> Option<&mut PropertyValue> {
+        self.get_mut(CONTENT_ORDER_FIELD).map(Into::into)
     }
 
     fn default_template_id(&self) -> Option<&str> {
@@ -135,12 +134,12 @@ impl BlockFields for JsonMap {
         self.get(VIEW_TYPE_FIELD).and_then(Value::as_str)
     }
 
-    fn view_filter(&self) -> Option<&Value> {
-        self.get(VIEW_FILTER_FIELD)
+    fn view_filter(&self) -> Option<&PropertyValue> {
+        self.get(VIEW_FILTER_FIELD).map(Into::into)
     }
 
-    fn view_filter_mut(&mut self) -> Option<&mut Value> {
-        self.get_mut(VIEW_FILTER_FIELD)
+    fn view_filter_mut(&mut self) -> Option<&mut PropertyValue> {
+        self.get_mut(VIEW_FILTER_FIELD).map(Into::into)
     }
 }
 
@@ -192,7 +191,11 @@ impl Block {
         if ids.is_empty() {
             return;
         }
-        if let Some(order) = self.fields.content_order_mut() {
+        if let Some(order) = self
+            .fields
+            .content_order_mut()
+            .and_then(|value| value.as_array_mut())
+        {
             order.retain(|item| item.as_str().is_none_or(|id| !ids.contains(id)));
         }
     }

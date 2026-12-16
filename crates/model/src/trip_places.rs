@@ -14,6 +14,7 @@ mod scan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::BodyDocumentRef;
 use crate::geo::{GeoPoint, TripLocationSource};
 use crate::trip::{TripNote, TripSectionKind, TripTransitMode};
 use crate::trip_geo::estimate_route_haversine;
@@ -117,9 +118,9 @@ pub struct TripPlan {
 
 /// The places a note's body names, in reading order.
 #[must_use]
-pub fn extract_note_places(document: &Value) -> Vec<NotePlace> {
+pub fn extract_note_places(document: &impl BodyDocumentRef) -> Vec<NotePlace> {
     let mut lines = Vec::new();
-    collect_lines(document, &mut lines);
+    collect_lines(document.as_body_document(), &mut lines);
     let mut places = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let Some(segments) = line else {

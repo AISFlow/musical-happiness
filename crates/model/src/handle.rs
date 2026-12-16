@@ -166,8 +166,8 @@ pub fn handle(raw: &str) -> Result<String, AuthParamError> {
 ///
 /// Returns an [`AuthParamError`] for `username`: [`RefusalReason::Invalid`] for what is no
 /// string, and what [`handle`] returns for a string it refuses.
-pub fn handle_member(value: &serde_json::Value) -> Result<String, AuthParamError> {
-    match value {
+pub fn handle_member(value: &impl crate::PropertyValueRef) -> Result<String, AuthParamError> {
+    match &value.as_property_value().0 {
         serde_json::Value::String(raw) => handle(raw),
         _ => Err(AuthParamError::new(
             "username",

@@ -376,7 +376,7 @@ fn shell_attributes_pass(name: &str, place: Place, shell: &Value) -> bool {
     matches!(
         place,
         Place::DetailsPart | Place::ColumnItem | Place::TableCell
-    ) || check_node_attributes(name, shell.get("attrs")).is_ok()
+    ) || check_node_attributes(name, shell.get("attrs").map(Into::into)).is_ok()
 }
 
 /// Whether a node of the kind `kind` may stand in `place`.
