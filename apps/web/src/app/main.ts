@@ -100,25 +100,4 @@ async function mountEntry(appTarget: HTMLElement): Promise<Record<string, unknow
   return mount(Entry, { target: appTarget, props: { router } });
 }
 
-/**
- * Loads `@media print` rules out of the render-blocking boot stylesheet while
- * keeping them attached before synchronous `print` media emulation or `Cmd+P`;
- * clears the cached promise on failure so print events retry cleanly.
- */
-let printStyles: Promise<unknown> | undefined;
-function ensurePrintStyles(): void {
-  printStyles ??= import('../styles/print.css').catch(() => {
-    printStyles = undefined;
-  });
-}
-
-const mounted = mountEntry(target);
-ensurePrintStyles();
-if (typeof matchMedia === 'function') {
-  matchMedia('print').addEventListener('change', (event) => {
-    if (event.matches) ensurePrintStyles();
-  });
-}
-window.addEventListener('beforeprint', ensurePrintStyles);
-
-export default mounted;
+export default mountEntry(target);

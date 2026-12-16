@@ -21,6 +21,7 @@
   import SearchIcon from '@lucide/svelte/icons/search';
   import XIcon from '@lucide/svelte/icons/x';
 
+  import { loadModule } from '$lib/chunk-reload.svelte.ts';
   import Avatar from '$lib/components/avatar/Avatar.svelte';
   import BrandMark from '$lib/components/brand/BrandMark.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
@@ -167,10 +168,26 @@
       !workspace.containers.some((one) => one.kind === 'diary'),
   );
 
+  let openingFirstDiary = false;
+
   async function openFirstDiary(): Promise<void> {
-    const { firstDiary } = await import('$lib/state/diary.svelte.ts');
-    const made = await whileHere(workspace, () => firstDiary(workspace));
-    if (made) onOpenContainer(made);
+    const into = workspace.info;
+    if (!into || openingFirstDiary) return;
+    openingFirstDiary = true;
+    try {
+      const made = await whileHere(workspace, async () => {
+        const mod = await loadModule(
+          () => import('$lib/state/diary.svelte.ts'),
+          (error) => {
+            workspace.report('load', error);
+          },
+        );
+        return mod?.firstDiary(workspace, into);
+      });
+      if (made) onOpenContainer(made);
+    } finally {
+      openingFirstDiary = false;
+    }
   }
 
   let naming = $state.raw<{ mode: 'create' } | { mode: 'rename'; category: Category }>({

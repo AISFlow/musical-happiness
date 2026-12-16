@@ -1,27 +1,33 @@
 /**
  * Makes what the window of new things asked for in the workspace shown: a
  * board (with its first view and columns, or the review-and-response board of
- * the `academic-rnr` template), a wiki, a course, a diary or a trip. The code
- * of the review board and of the trip comes when one is first made.
+ * the `academic-rnr` template), a wiki, a course, a diary or a trip. Captures
+ * the destination workspace before any dynamic import so switching workspaces
+ * while a chunk loads never writes into the newly entered workspace.
  */
+import { loadModule } from '$lib/chunk-reload.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
 import type { ContainerDraft, NewKind } from '$lib/state/new-container.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-export function makeNew(
+export async function makeNew(
   workspace: Workspace,
   kind: NewKind,
   draft: ContainerDraft,
 ): Promise<Container | undefined> {
+  // The space is the one shown now, not when a lazy chunk finishes loading.
+  const into = workspace.info;
+  if (!into) return undefined;
   const privateMembers = draft.visibility === 'private' ? draft.members : undefined;
+  const reportLoad = (error: unknown): void => {
+    workspace.report('load', error);
+  };
   switch (kind) {
     case 'board': {
       if (draft.template === 'academic-rnr') {
-        const into = workspace.info;
-        return import('$lib/state/rnr-board.ts').then(({ newRnrBoard }) =>
-          newRnrBoard(workspace, { ...draft, members: privateMembers }, into),
-        );
+        const mod = await loadModule(() => import('$lib/state/rnr-board.ts'), reportLoad);
+        return mod?.newRnrBoard(workspace, { ...draft, members: privateMembers }, into);
       }
       return workspace.createBoard(
         { ...draft, members: privateMembers, scaffold: true },
@@ -29,30 +35,25 @@ export function makeNew(
         m.shell_new_board_status(),
       );
     }
-    case 'wiki':
-      return import('$lib/state/wiki-parts.ts').then(({ createWiki }) =>
-        createWiki(workspace, { ...draft, members: privateMembers }),
-      );
-    case 'journal': {
-      const into = workspace.info;
-      return import('$lib/state/journal-create.ts').then(({ newJournal }) =>
-        newJournal(workspace, draft, into),
-      );
+    case 'wiki': {
+      const mod = await loadModule(() => import('$lib/state/wiki-parts.ts'), reportLoad);
+      return mod?.createWiki(workspace, { ...draft, members: privateMembers }, into);
     }
-    case 'course':
-      return import('$lib/state/course-parts.ts').then(({ createCourse }) =>
-        createCourse(workspace, { ...draft, minimumRole: 'commenter' }),
-      );
-    case 'diary':
-      return import('$lib/state/diary.svelte.ts').then(({ newDiary }) =>
-        newDiary(workspace, draft.title),
-      );
+    case 'journal': {
+      const mod = await loadModule(() => import('$lib/state/journal-create.ts'), reportLoad);
+      return mod?.newJournal(workspace, draft, into);
+    }
+    case 'course': {
+      const mod = await loadModule(() => import('$lib/state/course-parts.ts'), reportLoad);
+      return mod?.createCourse(workspace, { ...draft, minimumRole: 'commenter' }, into);
+    }
+    case 'diary': {
+      const mod = await loadModule(() => import('$lib/state/diary.svelte.ts'), reportLoad);
+      return mod?.newDiary(workspace, draft.title, into);
+    }
     case 'trip': {
-      // The space is the one shown now, not when the chunk has come.
-      const into = workspace.info;
-      return import('$lib/state/trip-create.ts').then(({ newTrip }) =>
-        newTrip(workspace, draft, into),
-      );
+      const mod = await loadModule(() => import('$lib/state/trip-create.ts'), reportLoad);
+      return mod?.newTrip(workspace, draft, into);
     }
   }
 }

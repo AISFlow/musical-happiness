@@ -1,5 +1,5 @@
 /**
- * Regression invariants for Lane 3 rendering & WebKit layout-thrashing fixes:
+ * Rendering and layout invariants for drag scrolling, editor chrome, comment reveal, and wiki trees:
  * - `AutoScroller.step` batches DOM geometry/scroll reads before writes and reuses `measured` rects.
  * - `selectionRect` reads `view.dom.getBoundingClientRect()` at most once on multi-line selections,
  *   and `placeBubble` skips redundant style writes when geometry is unchanged.

@@ -244,13 +244,15 @@ export class DiaryStore implements EntryHost {
   }
 }
 
-export async function firstDiary(workspace: Workspace): Promise<Container | undefined> {
+export async function firstDiary(
+  workspace: Workspace,
+  into: Workspace['info'] = workspace.info,
+): Promise<Container | undefined> {
   const diaries = workspace.backend.diary;
-  const shown = workspace.info;
-  if (!diaries || !shown) return undefined;
+  if (!diaries || !into) return undefined;
   try {
-    const diary = await diaries.createDiary(shown.id, { ifNone: true });
-    workspace.receiveContainer(diary);
+    const diary = await diaries.createDiary(into.id, { ifNone: true });
+    if (workspace.info?.id === into.id) workspace.receiveContainer(diary);
     return diary;
   } catch (error) {
     workspace.report('save', error);
@@ -262,13 +264,13 @@ export async function firstDiary(workspace: Workspace): Promise<Container | unde
 export async function newDiary(
   workspace: Workspace,
   title: string,
+  into: Workspace['info'] = workspace.info,
 ): Promise<Container | undefined> {
   const diaries = workspace.backend.diary;
-  const shown = workspace.info;
-  if (!diaries || !shown) return undefined;
+  if (!diaries || !into) return undefined;
   try {
-    const diary = await diaries.createDiary(shown.id, title ? { title } : {});
-    workspace.receiveContainer(diary);
+    const diary = await diaries.createDiary(into.id, title ? { title } : {});
+    if (workspace.info?.id === into.id) workspace.receiveContainer(diary);
     return diary;
   } catch (error) {
     workspace.report('save', error);

@@ -18,9 +18,12 @@
  * and after the first and last that changed are left as they are in the
  * document, others' edits to them too.
  */
+import type { Editor as TiptapEditor } from '@tiptap/core';
+
 import { markdownToBlocks } from './markdown.ts';
-import type { DocMark, DocNode } from './schema.ts';
+import { toStoredDoc, validateDoc, type DocMark, type DocNode } from './schema.ts';
 import { isBlockId, isTransclusionHeading } from './schema-rules.ts';
+import { SUGGEST_META } from './suggestion-actions.ts';
 
 /** The line that stands for a block that is not written as Markdown. */
 const TOKEN = /^%%fvoci:(\d+)%%$/;
@@ -380,4 +383,57 @@ export function changedRange(
     return { start: from + shift, end: to + shift, blocks };
   }
   return 'conflict';
+}
+
+export type CommitMarkdownResult =
+  { ok: true; source: Source } | { ok: false; problem: 'invalid' | 'conflict' };
+
+/**
+ * Applies edits from Markdown `text` relative to `source` back into `shown`.
+ * `edited` marks the transaction as a direct edit (ignored by suggestion tracking).
+ */
+export function commitMarkdownSource(
+  shown: TiptapEditor,
+  source: Source,
+  text: string,
+  names: SourceNames,
+  edited = false,
+): CommitMarkdownResult {
+  const blocks = (): DocNode[] => shown.getJSON().content as DocNode[];
+  const range = changedRange(source.blocks, readSource(text, source), blocks(), names.canonical);
+  if (range === 'conflict') return { ok: false, problem: 'conflict' };
+  if (range) {
+    try {
+      const nodes = range.blocks.map((block) => {
+        const node = shown.schema.nodeFromJSON(block);
+        node.check();
+        return node;
+      });
+      const { doc } = shown.state;
+      const starts: number[] = [];
+      doc.forEach((_, offset) => {
+        starts.push(offset);
+      });
+      starts.push(doc.content.size);
+      const end = doc.content.size;
+      const tr = shown.state.tr.replaceWith(
+        starts[range.start] ?? end,
+        starts[range.end] ?? end,
+        nodes,
+      );
+      const paragraph = shown.schema.nodes.paragraph;
+      if (tr.doc.childCount === 0 && paragraph) tr.insert(0, paragraph.create());
+      tr.doc.check();
+      if (validateDoc(toStoredDoc(tr.doc.toJSON() as DocNode)).length > 0) {
+        return { ok: false, problem: 'invalid' };
+      }
+      if (edited) tr.setMeta(SUGGEST_META, true);
+      shown.view.dispatch(tr);
+      // Not taken (while suggesting, what takes no suggestion mark): the text stays here.
+      if (shown.state.doc === doc) return { ok: false, problem: 'invalid' };
+    } catch {
+      return { ok: false, problem: 'invalid' };
+    }
+  }
+  return { ok: true, source: sourceOf(blocks(), names) };
 }

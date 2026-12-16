@@ -103,4 +103,57 @@ describe('cold-mount quiet LazyView hosts', () => {
     );
     expect(unnamedStatuses).toEqual([]);
   });
+
+  it('renders ReconsentBanner eagerly when policy re-consent is required', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace } = made;
+    const router = new Router('');
+    if (workspace.info) router.go({ workspaceId: workspace.info.id }, { replace: true });
+
+    const account = {
+      changePassword: () => Promise.resolve(),
+      linkedIdentities: () => Promise.resolve({ hasPassword: true, identities: [] }),
+      legalPolicy: () =>
+        Promise.resolve({
+          terms: 'https://example.test/terms',
+          privacy: 'https://example.test/privacy',
+          termsVersion: '2026-12',
+          privacyVersion: '2026-12',
+        }),
+      orgDeletionsWaiting: () => Promise.resolve([]),
+    } as unknown as Account;
+    const administered = {
+      orgId: undefined,
+      started: () => undefined,
+      left: () => undefined,
+    } as unknown as Administered;
+
+    render(WorkspaceShellHost, {
+      workspace,
+      account,
+      organizations: undefined,
+      administered,
+      router,
+      initialSearch: '',
+      openWorkspaces: [],
+      refused: null,
+      onClearRefusal: () => undefined,
+      justLinked: false,
+      linkedAsked: false,
+      onOpenLinked: () => undefined,
+      settingsOpen: false,
+      signedIn: <T>(doing: () => Promise<T>) => doing(),
+      onProvider: () => Promise.resolve(),
+      onSignOut: () => undefined,
+      onLeaveAccount: () => undefined,
+    });
+
+    // Flush the mount effect so `legalPolicy()` runs, settle microtasks, then flush DOM:
+    // `ReconsentBanner` is static/eager, so it renders immediately without any lazy chunk boundary.
+    flushSync();
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync();
+    expect(screen.getByTestId('reconsent-banner')).toBeInTheDocument();
+  });
 });

@@ -204,16 +204,11 @@
     }
   }
 
-  // Measure the scroller's left edge once when a pointer row drag starts instead of
-  // forcing a layout read on every pointer-move frame during overlay rendering.
+  const pointerDragging = $derived(rowDrag?.mode === 'pointer');
+  // Measure once per pointer drag and re-measure on scroller or viewport resize.
   const dragScrollerLeft = $derived(
-    rowDrag?.mode === 'pointer' ? table.scroller?.getBoundingClientRect().left : undefined,
+    pointerDragging && win.resized >= 0 ? table.scroller?.getBoundingClientRect().left : undefined,
   );
-
-  /** The row dragged by a pointer is drawn at the pointer, but never left of the table. */
-  function overlayX(x: number): number {
-    return Math.max(x, dragScrollerLeft ?? x);
-  }
 </script>
 
 {#snippet addRow(list: RowList | undefined, rowIndex: number)}
@@ -473,7 +468,8 @@
       ROW_HEIGHT,
       rowDrag.outside && 'opacity-50',
     ]}
-    style:translate="{overlayX(rows.overlay.x)}px {rows.overlay.y}px"
+    style:translate="{Math.max(rows.overlay.x, dragScrollerLeft ?? rows.overlay.x)}px {rows.overlay
+      .y}px"
   >
     {#if draggedCard?.fields.icon}<span class="shrink-0">{draggedCard.fields.icon}</span>{/if}
     <span class="truncate">{draggedCard?.title || m['KanbanCard.untitled']()}</span>

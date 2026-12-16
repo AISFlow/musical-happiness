@@ -7,13 +7,13 @@ import type { Workspace } from './workspace.svelte.ts';
 export async function createCourse(
   workspace: Workspace,
   draft: CourseDraft,
+  into: Workspace['info'] = workspace.info,
 ): Promise<Container | undefined> {
   const courses = workspace.backend.course;
-  const shown = workspace.info;
-  if (!courses || !shown) return undefined;
+  if (!courses || !into) return undefined;
   try {
-    const made = await courses.createCourse(shown.id, draft);
-    workspace.receiveContainer(made);
+    const made = await courses.createCourse(into.id, draft);
+    if (workspace.info?.id === into.id) workspace.receiveContainer(made);
     return made;
   } catch (error) {
     workspace.report('save', error);

@@ -11,6 +11,7 @@ import FileTextIcon from '@lucide/svelte/icons/file-text';
 import GemIcon from '@lucide/svelte/icons/gem';
 import UploadIcon from '@lucide/svelte/icons/upload';
 
+import { loadModule } from '$lib/chunk-reload.svelte.ts';
 import type { MenuAction } from '$lib/components/menu/actions.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
@@ -19,19 +20,28 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** Saves an archive of the container, once it has all arrived. */
 async function exportContainer(workspace: Workspace, containerId: string): Promise<void> {
+  const save = await loadModule(
+    () => import('$lib/save.ts'),
+    (error) => {
+      workspace.report('load', error);
+    },
+  );
+  if (!save) return;
   const archive = await workspace.exportContainer(containerId);
-  if (!archive) return;
-  const { saveBlob } = await import('$lib/save.ts');
-  saveBlob(archive.bytes, archive.name);
+  if (archive) save.saveBlob(archive.bytes, archive.name);
 }
 
 /** Saves the container's Markdown files, once they have all arrived. */
 async function exportMarkdown(workspace: Workspace, containerId: string): Promise<void> {
   const { transfers, backend, containers } = workspace;
-  const [{ exportContainerMarkdown }, { saveBlob }] = await Promise.all([
-    import('$lib/state/workspace-sync.ts'),
-    import('$lib/save.ts'),
-  ]);
+  const loaded = await loadModule(
+    () => Promise.all([import('$lib/state/workspace-sync.ts'), import('$lib/save.ts')]),
+    (error) => {
+      workspace.report('load', error);
+    },
+  );
+  if (!loaded) return;
+  const [{ exportContainerMarkdown }, { saveBlob }] = loaded;
   const zip = await exportContainerMarkdown(transfers, backend, containers, containerId);
   if (zip) saveBlob(zip.bytes, zip.name);
 }
@@ -42,12 +52,17 @@ async function exportVault(workspace: Workspace, wikiId: string): Promise<void> 
   const vault = backend.knowledge?.exportVault;
   if (!vault) return;
   const title = containers.find((one) => one.id === wikiId)?.title ?? '';
+  const save = await loadModule(
+    () => import('$lib/save.ts'),
+    (error) => {
+      workspace.report('load', error);
+    },
+  );
+  if (!save) return;
   const zip = await transfers.run('export', `vault ${wikiId}`, title, (options) =>
     vault(wikiId, options),
   );
-  if (!zip) return;
-  const { saveBlob } = await import('$lib/save.ts');
-  saveBlob(zip.bytes, zip.name);
+  if (zip) save.saveBlob(zip.bytes, zip.name);
 }
 
 /** Asks for a vault's ZIP, and brings it in as a wiki of its own. */

@@ -10,28 +10,14 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn-svelte/tailwind.css';
+@import './print.css';
 
-@source not '../../docs';
-/* Tools, tests and message files are not screens: a word in them is not a class in use. */
-@source not '../../tools';
-@source not '../../tests';
-@source not '../../e2e';
-@source not '../../e2e-live';
-@source not '../../messages';
+/* Non-screen files, generated schema/i18n modules, iframe sheets, and unused UI primitives. */
+@source not '../../{docs,tools,tests,e2e,e2e-live,messages}';
 @source not '../lib/i18n/paraglide';
-/* Generated OpenAPI types and bounds carry schema names, never CSS classes. */
-@source not '../lib/api/contract.ts';
-@source not '../lib/api/contract-bounds.ts';
-/* Standalone iframe pages draw with their own style sheets (`frame.css`, `rhwp-studio:style`). */
-@source not '../viewer-frame';
-@source not '../editor-frame';
-/* Unused shadcn-svelte primitives (0 callers in src/ or stories/): never ship their utilities. */
-@source not '../lib/ui/sidebar';
-@source not '../lib/ui/command';
-@source not '../lib/ui/input-group';
-@source not '../lib/ui/separator';
-@source not '../lib/ui/tooltip';
-/* Words in domain code/comments/SVG allowlists that are not Tailwind utilities in use. */
+@source not '../lib/api/contract*.ts';
+@source not '../{viewer-frame,editor-frame}';
+@source not '../lib/ui/{sidebar,command,input-group,separator,tooltip}';
 @source not inline('ordinal drop-shadow filter blur transform ring');
 
 @custom-variant dark (&:is(.dark *));
