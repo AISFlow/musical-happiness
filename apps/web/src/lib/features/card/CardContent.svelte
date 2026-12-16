@@ -24,6 +24,7 @@
   import { untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
   import { COVER_LOADING, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
@@ -41,7 +42,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { bodyReferences } from './body-references.ts';
-  import BodyVersions from './BodyVersions.svelte';
+  import { bodyVersionsChunk } from './body-versions-chunk.ts';
   import { cardVersions, keepVersion, VersionsReading } from './body-versions.svelte.ts';
   import CardActivity from './CardActivity.svelte';
   import CardAttachments from './CardAttachments.svelte';
@@ -212,7 +213,11 @@
   cover={cardBannerHost && coverEditable ? (cardBanner?.coverMenu() ?? COVER_LOADING) : undefined}
   extraActions={headerActions}
 />
-<BodyVersions bind:open={versionsOpen} reading={versions} container={board} />
+<LazyDialog chunk={bodyVersionsChunk} bind:open={versionsOpen}>
+  {#snippet children(BodyVersions)}
+    <BodyVersions bind:open={versionsOpen} reading={versions} container={board} />
+  {/snippet}
+</LazyDialog>
 
 {#if deleting}
   <div class="flex-1"></div>

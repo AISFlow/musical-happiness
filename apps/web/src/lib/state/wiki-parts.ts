@@ -73,19 +73,20 @@ export async function unlessGone(step: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Makes a wiki in the workspace shown, in the sidebar at once; undefined when
- * it was refused (told) or the backend has no wikis.
+ * Makes a wiki in `into` (the workspace shown when it was asked for), in the
+ * sidebar at once when still there; undefined when refused (told) or the
+ * backend has no wikis.
  */
 export async function createWiki(
   workspace: Workspace,
   draft: WikiDraft,
+  into: Workspace['info'] = workspace.info,
 ): Promise<Container | undefined> {
   const wikis = workspace.backend.wiki;
-  const shown = workspace.info;
-  if (!wikis || !shown) return undefined;
+  if (!wikis || !into) return undefined;
   try {
-    const made = await wikis.createWiki(shown.id, draft);
-    workspace.receiveContainer(made);
+    const made = await wikis.createWiki(into.id, draft);
+    if (workspace.info?.id === into.id) workspace.receiveContainer(made);
     return made;
   } catch (error) {
     workspace.report('save', error);

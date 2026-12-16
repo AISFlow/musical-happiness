@@ -26,7 +26,7 @@
 
   import { focusedFormat, keepEditorFocus, moveAlongBar, tabStop } from './bar-keys.ts';
   import type { InlineCommentSelection } from './body-editor.ts';
-  import { placeBubble, selectionRect } from './bubble-place.ts';
+  import { placeBubble, scrollingBox, selectionRect } from './bubble-place.ts';
   import { commentSelectionOf } from './inline-comment-mark.ts';
   import { FORMULA_ACTION, MARK_ACTIONS, type FormatAction } from './format-actions.ts';
   import { selectedImageOf } from './image-alt.ts';
@@ -156,9 +156,23 @@
    * as the bubble does (a refused address is said in it).
    */
   function placed(bubble: HTMLElement, ..._moved: unknown[]): () => void {
+    const frame = bubble.offsetParent;
+    const cachedBox = frame instanceof HTMLElement ? (scrollingBox(frame) ?? null) : undefined;
+    let frameId: number | undefined;
     const place = (): void => {
       const target = selectionRect(editor) ?? domSelectionRect();
-      if (target) placeBubble(bubble, target, below);
+      if (target) placeBubble(bubble, target, below, cachedBox);
+    };
+    const schedulePlace = (): void => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        place();
+        return;
+      }
+      if (frameId !== undefined) return;
+      frameId = requestAnimationFrame(() => {
+        frameId = undefined;
+        place();
+      });
     };
     function domSelectionRect(): DOMRect | undefined {
       const sel = editor.view.dom.ownerDocument.getSelection();
@@ -168,11 +182,14 @@
     }
     place();
     const page = bubble.ownerDocument.defaultView ?? window;
-    const scrolled = on(page, 'scroll', place, { capture: true, passive: true });
-    const resized = on(page, 'resize', place);
-    const sized = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
+    const scrolled = on(page, 'scroll', schedulePlace, { capture: true, passive: true });
+    const resized = on(page, 'resize', schedulePlace);
+    const sized =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedulePlace);
     sized?.observe(bubble);
     return () => {
+      if (frameId !== undefined) cancelAnimationFrame(frameId);
+      frameId = undefined;
       scrolled();
       resized();
       sized?.disconnect();

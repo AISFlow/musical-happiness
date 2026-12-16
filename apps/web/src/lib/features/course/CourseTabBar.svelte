@@ -12,6 +12,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
 
+  import { courseExamsTabChunk, courseMeetingsTabChunk } from './course-chunks.ts';
   import type { CourseSectionTab } from './course-meeting-labels.ts';
 
   interface Props {
@@ -45,6 +46,11 @@
     all.filter((tab) => tab.id === 'units' || tab.count > 0 || tab.id === active),
   );
   const order = $derived(tabs.map((tab) => tab.id));
+
+  function warmTab(id: CourseSectionTab): void {
+    if (id === 'meetings') courseMeetingsTabChunk.prefetch();
+    else if (id === 'exams') courseExamsTabChunk.prefetch();
+  }
 
   function focusAndSelect(next: CourseSectionTab): void {
     onSelect(next);
@@ -94,6 +100,12 @@
           ? 'border border-border bg-accent text-accent-foreground'
           : 'border border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
       ]}
+      onpointerenter={() => {
+        warmTab(tab.id);
+      }}
+      onfocus={() => {
+        warmTab(tab.id);
+      }}
       onclick={() => {
         onSelect(tab.id);
       }}

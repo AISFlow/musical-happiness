@@ -30,7 +30,7 @@
   import FavoriteToggle from '$lib/components/favorite-toggle/FavoriteToggle.svelte';
   import WatchToggle from '$lib/features/card/WatchToggle.svelte';
   import PageMenu from '$lib/features/wiki/PageMenu.svelte';
-  import WikiSettingsDialog from '$lib/features/wiki/WikiSettingsDialog.svelte';
+  import { wikiSettingsDialogChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import WikiLoadingSkeleton from '$lib/features/wiki/WikiLoadingSkeleton.svelte';
   import WikiScreen from '$lib/features/wiki/WikiScreen.svelte';
@@ -53,8 +53,9 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import LazyView from './LazyView.svelte';
   import LocalGraphAside from './LocalGraphAside.svelte';
-  import ManagedContainer from './ManagedContainer.svelte';
+  import { managedContainerChunk } from './managed-container-chunk.ts';
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
@@ -250,18 +251,19 @@
 {#if !wiki || wiki.status === 'idle' || wiki.status === 'loading'}
   <WikiLoadingSkeleton />
 {:else if wiki.missing}
-  <!-- Not there, or there to be managed only: ManagedContainer tells which. -->
   {@const store = wiki}
-  <ManagedContainer
-    {workspace}
-    {store}
-    kind="wiki"
-    shown={() => workspace.activeContainer === store}
-    {router}
-    onJoined={() => {
-      joined = true;
-    }}
-  />
+  <LazyView chunk={managedContainerChunk}>
+    {#snippet children(ManagedContainer)}
+      <ManagedContainer
+        {workspace}
+        {store}
+        kind="wiki"
+        shown={() => workspace.activeContainer === store}
+        {router}
+        onJoined={() => (joined = true)}
+      />
+    {/snippet}
+  </LazyView>
 {:else if wiki.status === 'failed'}
   {@const failedWiki = wiki}
   <WikiLoadingSkeleton onRetry={() => void loadWiki(failedWiki)} />
@@ -272,19 +274,18 @@
       <WikiJoin
         joining={wiki.joining}
         role={wiki.joinRole}
-        onJoin={() => {
-          void store.join().then((done) => {
-            joined = done;
-          });
-        }}
+        onJoin={() => void store.join().then((done) => (joined = done))}
       />
     {/if}
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {store.wiki?.title || m.wiki_untitled()}
     </div>
-    {#snippet localGraphAside(page: PageStore)}
-      <LocalGraphAside {workspace} {router} {wiki} pageId={page.pageId} />
-    {/snippet}
+    {#snippet localGraphAside(page: PageStore)}<LocalGraphAside
+        {workspace}
+        {router}
+        {wiki}
+        pageId={page.pageId}
+      />{/snippet}
     <WikiWorkbench {workspace} {wiki} {router}>
       <WikiScreen
         {wiki}
@@ -292,9 +293,7 @@
         {notice}
         takeFocus={joined}
         aside={hasGraph ? localGraphAside : undefined}
-        onDismissNotice={() => {
-          notice = undefined;
-        }}
+        onDismissNotice={() => (notice = undefined)}
         pageHref={(id: string) => router.href({ ...router.route, pageId: id })}
         onDelete={(page: WikiPage) => {
           deleting = page;
@@ -304,9 +303,7 @@
           router.openPage(id);
         }}
       >
-        {#snippet missingPage()}
-          <NotFound {router} />
-        {/snippet}
+        {#snippet missingPage()}<NotFound {router} />{/snippet}
         {#snippet body(page: PageStore, outlined: Attachment<HTMLElement>)}
           <!-- Its front matter: tags, other names and properties, read for the page it is drawn for. -->
           {#key page.pageId}
@@ -474,11 +471,16 @@
         />
       {/snippet}
     </LazyDialog>
-    <WikiSettingsDialog
-      bind:open={settingsOpen}
-      wiki={store.wiki}
-      onSave={(looks: WikiLooks) => void store.changeWiki(looks)}
-    />
+    {@const shownWiki = store.wiki}
+    <LazyDialog chunk={wikiSettingsDialogChunk} bind:open={settingsOpen}>
+      {#snippet children(WikiSettingsDialog)}
+        <WikiSettingsDialog
+          bind:open={settingsOpen}
+          wiki={shownWiki}
+          onSave={(looks: WikiLooks) => void store.changeWiki(looks)}
+        />
+      {/snippet}
+    </LazyDialog>
   {/if}
   <ConfirmDialog
     bind:open={deleteWikiOpen}

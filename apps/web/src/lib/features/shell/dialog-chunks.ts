@@ -22,3 +22,6 @@ export const newOrganizationDialogChunk = new LazyChunk(
 export const devReadoutChunk = new LazyChunk(() => import('./DevReadout.svelte'));
 export const shortcutsDialogBodyChunk = new LazyChunk(() => import('./ShortcutsDialogBody.svelte'));
 export const feedbackDialogChunk = new LazyChunk(() => import('./FeedbackDialog.svelte'));
+export const leaveContainerDialogChunk = new LazyChunk(
+  () => import('./LeaveContainerDialog.svelte'),
+);

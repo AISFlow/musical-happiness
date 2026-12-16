@@ -29,9 +29,15 @@ export const NEAR = 3;
 /** How high a card is taken to be before it has been drawn: its frame and title, its lines, its badges. */
 export function guessHeight(
   card: Card,
-  face: Pick<FaceContext, 'templates' | 'shownProperties'>,
+  face: Pick<FaceContext, 'templates' | 'shownProperties'> &
+    Partial<Pick<FaceContext, 'shownTemplates'>>,
 ): number {
-  const rows = faceProperties(card, face.templates, face.shownProperties).length;
+  const rows = faceProperties(
+    card,
+    face.templates,
+    face.shownProperties,
+    face.shownTemplates,
+  ).length;
   const badges = badgesOf(card);
   const hasBadges = badges.hasBody || badges.tasksTotal > 0;
   // Conservative per-property upper bound: CardFace wraps chips horizontally and reports exact

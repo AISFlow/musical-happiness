@@ -45,6 +45,7 @@ async function openTab(wrap: (api: OperatorAdminApi) => OperatorAdminApi = (api)
     },
   });
   await fireEvent.click(screen.getByTestId('operator-tab-mail'));
+  await screen.findByTestId('operator-mail-tab');
   await waitFor(() => {
     expect(store.mail.loaded).toBe(true);
   });

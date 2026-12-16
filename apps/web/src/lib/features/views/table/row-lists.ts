@@ -11,6 +11,8 @@ import { moveItems, type ListOrder } from '$lib/logic/drop-target.ts';
 import type { BoardGroup } from '$lib/logic/group.ts';
 import type { Card } from '$lib/logic/wire.ts';
 
+import type { TableColumn } from './columns.ts';
+
 /** The rows between two headings: all of them, or those of one group. */
 export interface RowList {
   /** Names the list for the row sorter. */
@@ -44,8 +46,9 @@ export function buildTableRowLists(
       },
     ];
   }
+  const collapsedSet = new Set(collapsedGroups);
   return groups.map((group) => {
-    const collapsed = collapsedGroups.includes(group.option.id);
+    const collapsed = collapsedSet.has(group.option.id);
     const rows = collapsed ? [] : hierarchicalRows(group.cards, collapsedParents);
     return {
       id: `group:${group.option.id}`,
@@ -102,4 +105,27 @@ export function itemLeftAt(
     left += 1;
   }
   return undefined;
+}
+
+/** Orders `columns` by `ids` in O(N) using a single lookup map. */
+export function orderColumnsByIds(
+  columns: readonly TableColumn[],
+  ids: readonly string[],
+): TableColumn[] {
+  const byId = new Map(columns.map((column) => [column.id, column]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
+/** Finds which header a pointer-dragged column will land beside. */
+export function columnDropMarker(
+  columns: readonly TableColumn[],
+  draggedIds: readonly string[],
+  index: number,
+): { id: string; side: 'before' | 'after' } | undefined {
+  const dragged = new Set(draggedIds);
+  const rest = columns.map((column) => column.id).filter((id) => !dragged.has(id));
+  const before = rest[index];
+  if (before !== undefined) return { id: before, side: 'before' };
+  const last = rest.at(-1);
+  return last === undefined ? undefined : { id: last, side: 'after' };
 }

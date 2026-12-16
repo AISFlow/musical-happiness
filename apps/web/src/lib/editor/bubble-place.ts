@@ -28,10 +28,9 @@ export function selectionRect(editor: Editor): DOMRect | undefined {
     const end = view.coordsAtPos(selection.to);
     // On two lines the ends are far apart: the whole width of the lines, then.
     const oneLine = Math.abs(start.top - end.top) < 2;
-    const left = oneLine ? Math.min(start.left, end.left) : view.dom.getBoundingClientRect().left;
-    const right = oneLine
-      ? Math.max(start.right, end.right)
-      : view.dom.getBoundingClientRect().right;
+    const domRect = oneLine ? undefined : view.dom.getBoundingClientRect();
+    const left = domRect ? domRect.left : Math.min(start.left, end.left);
+    const right = domRect ? domRect.right : Math.max(start.right, end.right);
     return new DOMRect(left, start.top, right - left, end.bottom - start.top);
   } catch {
     // A position the view has not drawn (it is being made anew).
@@ -53,15 +52,24 @@ export function scrollingBox(element: HTMLElement): HTMLElement | undefined {
  * scrolls the body as well as the window: that box cuts off what is past its sides (a
  * card's dialog), and a press there would land on what is under it.
  */
-export function placeBubble(bubble: HTMLElement, target: DOMRect, below: boolean): void {
+export function placeBubble(
+  bubble: HTMLElement,
+  target: DOMRect,
+  below: boolean,
+  cachedBox?: HTMLElement | null,
+): void {
   const frame = bubble.offsetParent;
   if (!(frame instanceof HTMLElement)) return;
+  // Batch all geometry reads before mutating styles; only update `maxWidth` when it actually
+  // changed so steady-state scroll frames never force a synchronous reflow before reading size.
+  const scroller = cachedBox === undefined ? scrollingBox(frame) : (cachedBox ?? undefined);
   const origin = frame.getBoundingClientRect();
-  const box = scrollingBox(frame)?.getBoundingClientRect();
+  const box = scroller?.getBoundingClientRect();
   const page = bubble.ownerDocument.defaultView;
   const leftmost = Math.max(0, box?.left ?? 0) + EDGE;
   const rightmost = Math.min(page?.innerWidth ?? origin.right, box?.right ?? Infinity) - EDGE;
-  bubble.style.maxWidth = `${String(Math.max(0, rightmost - leftmost))}px`;
+  const nextMaxWidth = `${String(Math.max(0, rightmost - leftmost))}px`;
+  if (bubble.style.maxWidth !== nextMaxWidth) bubble.style.maxWidth = nextMaxWidth;
   const width = bubble.offsetWidth;
   const height = bubble.offsetHeight;
   const left = Math.max(
@@ -71,7 +79,10 @@ export function placeBubble(bubble: HTMLElement, target: DOMRect, below: boolean
   const above = target.top - GAP - height;
   const under = below || above < Math.max(EDGE, box?.top ?? 0);
   const top = under ? target.bottom + GAP : above;
-  bubble.style.left = `${String(left - origin.left)}px`;
-  bubble.style.top = `${String(top - origin.top)}px`;
-  bubble.dataset.side = under ? 'bottom' : 'top';
+  const nextLeft = `${String(left - origin.left)}px`;
+  const nextTop = `${String(top - origin.top)}px`;
+  const nextSide = under ? 'bottom' : 'top';
+  if (bubble.style.left !== nextLeft) bubble.style.left = nextLeft;
+  if (bubble.style.top !== nextTop) bubble.style.top = nextTop;
+  if (bubble.dataset.side !== nextSide) bubble.dataset.side = nextSide;
 }

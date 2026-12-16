@@ -25,7 +25,7 @@
   import JournalScreen from '$lib/features/journal/JournalScreen.svelte';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
-  import WikiSettingsDialog from '$lib/features/wiki/WikiSettingsDialog.svelte';
+  import { wikiSettingsDialogChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { offersAssistant } from '$lib/state/assistant.ts';
@@ -50,7 +50,8 @@
     journalTrashCopy,
     offerJournalTools,
   } from './journal-page-tools.ts';
-  import ManagedContainer from './ManagedContainer.svelte';
+  import LazyView from './LazyView.svelte';
+  import { managedContainerChunk } from './managed-container-chunk.ts';
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
@@ -206,16 +207,20 @@
   <JournalLoadingSkeleton />
 {:else if journal.missing}
   {@const store = journal}
-  <ManagedContainer
-    {workspace}
-    {store}
-    kind="journal"
-    shown={() => workspace.activeContainer === store}
-    {router}
-    onJoined={() => {
-      if (entryId) store.showEntry(entryId);
-    }}
-  />
+  <LazyView chunk={managedContainerChunk}>
+    {#snippet children(ManagedContainer)}
+      <ManagedContainer
+        {workspace}
+        {store}
+        kind="journal"
+        shown={() => workspace.activeContainer === store}
+        {router}
+        onJoined={() => {
+          if (entryId) store.showEntry(entryId);
+        }}
+      />
+    {/snippet}
+  </LazyView>
 {:else if journal.status === 'failed'}
   {@const failedJournal = journal}
   <JournalLoadingSkeleton onRetry={() => void failedJournal.load(entryId)} />
@@ -368,12 +373,17 @@
   {/if}
 
   {#if store.journal && store.canManage}
-    <WikiSettingsDialog
-      bind:open={settingsOpen}
-      wiki={store.journal}
-      dialogTitle={m.journal_settings_title()}
-      onSave={(looks: ContainerLooks) => void store.changeJournal(looks)}
-    />
+    {@const shownJournal = store.journal}
+    <LazyDialog chunk={wikiSettingsDialogChunk} bind:open={settingsOpen}>
+      {#snippet children(WikiSettingsDialog)}
+        <WikiSettingsDialog
+          bind:open={settingsOpen}
+          wiki={shownJournal}
+          dialogTitle={m.journal_settings_title()}
+          onSave={(looks: ContainerLooks) => void store.changeJournal(looks)}
+        />
+      {/snippet}
+    </LazyDialog>
   {/if}
 
   <ConfirmDialog

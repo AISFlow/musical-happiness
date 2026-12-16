@@ -321,9 +321,11 @@
     });
   }
 
+  const containersById = $derived(new Map(workspace.containers.map((one) => [one.id, one])));
+
   function containerOf(hit: SearchHit): string {
     if (hit.kind === 'paper') return m.library_title();
-    const container = workspace.containers.find((one) => one.id === hit.containerId);
+    const container = containersById.get(hit.containerId);
     if (container) return shownTitle(container);
     if (hit.containerTitle !== undefined) {
       return shownTitle({ title: hit.containerTitle, kind: hit.containerKind });

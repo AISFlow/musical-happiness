@@ -48,6 +48,7 @@ async function openTab(wrap: (api: OperatorAdminApi) => OperatorAdminApi = (api)
     },
   });
   await fireEvent.click(screen.getByTestId('operator-tab-plans'));
+  await screen.findByTestId('operator-plans-org');
   return { readerId, orgId: org.id };
 }
 

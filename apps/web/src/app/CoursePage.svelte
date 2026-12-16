@@ -13,10 +13,11 @@
 
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
-  import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import { unitVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
-  import CourseExamsTab from '$lib/features/course/CourseExamsTab.svelte';
-  import CourseMeetingsTab from '$lib/features/course/CourseMeetingsTab.svelte';
+  import {
+    courseExamsTabChunk,
+    courseMeetingsTabChunk,
+  } from '$lib/features/course/course-chunks.ts';
   import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
   import { hasCourseScheduleSummary } from '$lib/features/course/course-schedule-labels.ts';
   import CourseSchedulePanel from '$lib/features/course/CourseSchedulePanel.svelte';
@@ -52,7 +53,8 @@
   import CourseDialogs from './CourseDialogs.svelte';
   import CourseUnitContent from './CourseUnitContent.svelte';
   import CourseUnitTree from './CourseUnitTree.svelte';
-  import ManagedContainer from './ManagedContainer.svelte';
+  import LazyView from './LazyView.svelte';
+  import { managedContainerChunk } from './managed-container-chunk.ts';
   import NotFound from './NotFound.svelte';
   import QuickImportLink from './QuickImportLink.svelte';
   import { referencePlaces } from './reference-places.ts';
@@ -125,6 +127,9 @@
     reading: undefined,
     open: false,
   });
+  const setVersionsOpen = (next: boolean): void => {
+    versions = { ...versions, open: next };
+  };
 
   $effect(() => {
     const store = course;
@@ -290,16 +295,20 @@
   </div>
 {:else if course.missing}
   {@const store = course}
-  <ManagedContainer
-    {workspace}
-    {store}
-    kind="course"
-    shown={() => workspace.activeContainer === store}
-    {router}
-    onJoined={() => {
-      page.joined = true;
-    }}
-  />
+  <LazyView chunk={managedContainerChunk}>
+    {#snippet children(ManagedContainer)}
+      <ManagedContainer
+        {workspace}
+        {store}
+        kind="course"
+        shown={() => workspace.activeContainer === store}
+        {router}
+        onJoined={() => {
+          page.joined = true;
+        }}
+      />
+    {/snippet}
+  </LazyView>
 {:else if course.status === 'failed'}
   <div class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
     <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
@@ -359,10 +368,18 @@
           : undefined}
       >
         {#snippet meetingsTab()}
-          <CourseMeetingsTab course={store} {focusMeetingId} onOpenUnit={page.openUnit} />
+          <LazyView chunk={courseMeetingsTabChunk}>
+            {#snippet children(CourseMeetingsTab)}
+              <CourseMeetingsTab course={store} {focusMeetingId} onOpenUnit={page.openUnit} />
+            {/snippet}
+          </LazyView>
         {/snippet}
         {#snippet examsTab()}
-          <CourseExamsTab course={store} />
+          <LazyView chunk={courseExamsTabChunk}>
+            {#snippet children(CourseExamsTab)}
+              <CourseExamsTab course={store} />
+            {/snippet}
+          </LazyView>
         {/snippet}
         {#snippet quickImport()}<QuickImportLink format="common_cartridge" />{/snippet}
         {#snippet tree({ closeDrawer }: { closeDrawer: (restoreFocus?: boolean) => void })}
@@ -428,9 +445,7 @@
               {openings}
               onVersions={() => {
                 versions = {
-                  courseId: versions.courseId,
-                  unitId: versions.unitId,
-                  tab: versions.tab,
+                  ...versions,
                   reading: new VersionsReading(unitVersions(unit)),
                   open: true,
                 };
@@ -438,9 +453,7 @@
             />
           {/if}
         {/snippet}
-        {#snippet missingUnit()}
-          <NotFound {router} />
-        {/snippet}
+        {#snippet missingUnit()}<NotFound {router} />{/snippet}
         {#snippet body(unit: UnitStore)}
           <CourseUnitContent
             {workspace}
@@ -458,20 +471,6 @@
       </CourseScreen>
     </div>
   </div>
-
-  {#if versions.reading && activeTab === 'units'}
-    <BodyVersions
-      bind:open={
-        () => versions.open,
-        (next: boolean) => {
-          versions = { ...versions, open: next };
-        }
-      }
-      reading={versions.reading}
-      container={store}
-      of="unit"
-    />
-  {/if}
 
   <CourseDialogs
     {workspace}
@@ -492,5 +491,7 @@
     bind:settingsOpen={page.settingsOpen}
     bind:deleteCourseOpen={page.deleteCourseOpen}
     onDeleteCourse={() => void page.deleteCourse(store)}
+    versionsReading={activeTab === 'units' ? versions.reading : undefined}
+    bind:versionsOpen={() => versions.open, setVersionsOpen}
   />
 {/if}

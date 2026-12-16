@@ -29,6 +29,19 @@ export interface ScrollBox {
   axis: Axis;
 }
 
+/** Empty non-reactive id set reused between drags. */
+export const EMPTY_IDS: ReadonlySet<string> = new Set();
+
+/** Non-reactive id lookup set built once per drag. */
+export function idSet(ids: readonly string[]): ReadonlySet<string> {
+  return ids.length === 0 ? EMPTY_IDS : new Set(ids);
+}
+
+/** Non-reactive same-frame DOMRect cache shared between retargeting and auto-scroll. */
+export function rectMap(): Map<HTMLElement, DOMRect> {
+  return new Map();
+}
+
 export class AutoScroller {
   readonly #options: AutoScrollOptions;
   /** Scroll offsets at the first time a box was moved. */
@@ -45,12 +58,21 @@ export class AutoScroller {
 
   /**
    * Scrolls each box as far as the pointer asks for in a frame of `elapsed`
-   * milliseconds. Returns whether anything moved.
+   * milliseconds. Batches all geometry/scroll reads before writes so nested
+   * scroll boxes never trigger interleaved forced reflows. Returns whether
+   * anything moved.
    */
-  step(point: Point, boxes: readonly ScrollBox[], elapsed: number): boolean {
-    let moved = false;
+  step(
+    point: Point,
+    boxes: readonly ScrollBox[],
+    elapsed: number,
+    measured?: ReadonlyMap<HTMLElement, DOMRect>,
+  ): boolean {
+    // Phase 1: read geometry and scroll offsets for all boxes before any mutation.
+    const writes: { element: HTMLElement; axis: Axis; left: number; top: number; whole: number }[] =
+      [];
     for (const { element, axis } of boxes) {
-      const rect = element.getBoundingClientRect();
+      const rect = measured?.get(element) ?? element.getBoundingClientRect();
       const factor =
         axis === 'y'
           ? edgeScrollFactor(point.y, rect.top, rect.height, this.#options.edge)
@@ -64,12 +86,20 @@ export class AutoScroller {
       const whole = Math.trunc(distance);
       this.#owed.set(element, distance - whole);
       if (whole === 0) continue;
+      writes.push({ element, axis, left: element.scrollLeft, top: element.scrollTop, whole });
+    }
+    if (writes.length === 0) return false;
 
-      const left = element.scrollLeft;
-      const top = element.scrollTop;
+    // Phase 2: apply all scroll mutations together.
+    for (const { element, axis, left, top, whole } of writes) {
       if (!this.#before.has(element)) this.#before.set(element, { left, top });
       if (axis === 'y') element.scrollTop = top + whole;
       else element.scrollLeft = left + whole;
+    }
+
+    // Phase 3: verify whether any scroll box actually advanced past its clamp.
+    let moved = false;
+    for (const { element, left, top } of writes) {
       if (element.scrollLeft !== left || element.scrollTop !== top) moved = true;
     }
     return moved;

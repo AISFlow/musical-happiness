@@ -147,7 +147,9 @@
       {card}
       templates={face.templates}
       dueDatePropertyId={face.dueDatePropertyId}
+      resolvedDueId={face.dueDateId}
       shownProperties={face.shownProperties}
+      shownTemplates={face.shownTemplates}
       hasBody={badges.hasBody}
       tasksTotal={badges.tasksTotal}
       tasksDone={badges.tasksDone}

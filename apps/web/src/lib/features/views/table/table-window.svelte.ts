@@ -43,6 +43,8 @@ const FIRST_GUESS = 37;
 
 export class TableWindow {
   readonly #source: WindowSource;
+  /** Increments when the scroller box resizes so drag clamping re-measures its left edge. */
+  resized = $state(0);
   #band = $state.raw<{ from: number; to: number } | undefined>(undefined);
   /**
    * How high a row not drawn yet is taken to be: as the lowest row of a card
@@ -157,14 +159,39 @@ export class TableWindow {
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('focusin', onFocusIn);
+    let resizeFrame: number | undefined;
+    const scheduleResize = (): void => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        onScroll();
+        return;
+      }
+      if (resizeFrame !== undefined) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined;
+        onScroll();
+      });
+    };
+    // Defer resize-driven window changes to the next frame so mounting rows inside
+    // the observed scroller never trips WebKit's ResizeObserver undelivered loop.
+    const onResize = (): void => {
+      this.resized += 1;
+      scheduleResize();
+    };
+    const onWindowResize = (): void => {
+      this.resized += 1;
+    };
     const resized =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(onScroll);
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(onResize);
     resized?.observe(scroller);
+    window.addEventListener('resize', onWindowResize);
     const unwatch = this.#heights.watch(scroller);
     untrack(onScroll);
     return () => {
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
+      resizeFrame = undefined;
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('focusin', onFocusIn);
+      window.removeEventListener('resize', onWindowResize);
       resized?.disconnect();
       unwatch();
       this.#scroller = undefined;

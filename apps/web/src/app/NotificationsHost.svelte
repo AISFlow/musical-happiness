@@ -43,11 +43,14 @@
     orgNames.follow(workspace.workspaces);
   });
 
+  const containersById = $derived(new Map(workspace.containers.map((one) => [one.id, one])));
+  const workspacesById = $derived(new Map(workspace.workspaces.map((one) => [one.id, one])));
+
   /** "Board · organization", of what this session knows: the boards of the workspace shown. */
   function sourceOf({ subject }: Notification): string {
     if (!subject) return '';
-    const container = workspace.containers.find((one) => one.id === subject.containerId);
-    const space = workspace.workspaces.find((one) => one.id === subject.workspaceId);
+    const container = containersById.get(subject.containerId);
+    const space = workspacesById.get(subject.workspaceId);
     const where = isOwnSpace(space)
       ? m.own_space_name()
       : orgNames.of(space?.orgId) || space?.title;

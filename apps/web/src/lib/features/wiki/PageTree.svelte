@@ -10,6 +10,7 @@
 -->
 <script lang="ts" generics="P extends TreeItem">
   import { tick, type Snippet } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
 
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -21,15 +22,21 @@
   import type { MenuAction } from '$lib/components/menu/actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isApplePlatform } from '$lib/keys.ts';
-  import { fingerPointer, pane } from '$lib/layout/room.svelte.ts';
+  import { overlayPresentation } from '$lib/layout/presentation.ts';
+  import { fingerPointer, page as roomPage, pane } from '$lib/layout/room.svelte.ts';
   import { stepped, type MoveStep, type PagePlace, type TreeRules } from '$lib/logic/page-moves.ts';
   import { pageRows, type PageRow } from '$lib/logic/page-tree.ts';
   import type { TreeItem, TreeSource } from '$lib/state/tree-source.ts';
   import type { PageDraft } from '$lib/state/wiki-types.ts';
 
-  import { viewersOf } from './page-viewers.ts';
+  import { viewersByPageOf } from './page-viewers.ts';
   import PageViewers from './PageViewers.svelte';
-  import { buildTreeActions, WIKI_TREE_LABELS, type TreeLabels } from './tree-actions.ts';
+  import {
+    buildTreeActions,
+    handleTreeKeydown,
+    WIKI_TREE_LABELS,
+    type TreeLabels,
+  } from './tree-actions.ts';
   import { NARROW_INDENT_MAX, TreeDrag } from './tree-drag.svelte.ts';
   import type { TreeOpen } from './tree-open.svelte.ts';
 
@@ -95,28 +102,40 @@
     busy = false,
   }: Props = $props();
 
-  const ALT_STEPS: Partial<Record<string, MoveStep>> = {
-    ArrowUp: 'up',
-    ArrowDown: 'down',
-    ArrowRight: 'in',
-    ArrowLeft: 'out',
-  };
   const alt = isApplePlatform() ? '⌥' : 'Alt+';
   const keys = $derived(!fingerPointer.current);
   const narrow = $derived(pane.measured && !pane.columns);
+  const menuPopup = $derived(overlayPresentation(roomPage.stage) === 'sheet' ? 'dialog' : 'menu');
   const indentRem = (depth: number): string =>
     `${0.25 + (narrow ? Math.min(depth, NARROW_INDENT_MAX) : depth) * 0.75}rem`;
   let said = $state('');
 
+  const ROW_MENU_CLASS =
+    'absolute top-0 right-0 text-muted-foreground can-hover:opacity-0 can-hover:group-focus-within/page:opacity-100 can-hover:group-hover/page:opacity-100 can-hover:aria-expanded:opacity-100';
   const uid = $props.id();
   const rows = $derived(pageRows(wiki.tree, (pageId) => open.has(pageId)));
+  const rowIndexById = $derived(new Map(rows.map((row, index) => [row.page.id, index])));
+  const viewersByPage = $derived(viewersByPageOf(wiki));
   let moved = $derived<string | undefined>(currentId);
   const active = $derived(
     [moved, currentId, rows[0]?.page.id].find(
-      (pageId) => pageId !== undefined && rows.some((row) => row.page.id === pageId),
+      (pageId) => pageId !== undefined && rowIndexById.has(pageId),
     ),
   );
+  // Mount each row's `ActionMenu` only when first opened so large trees render plain icon buttons.
+  const menusMade = new SvelteSet<string>();
   let menuOf = $state<string | undefined>(undefined);
+  async function openRowMenu(pageId: string, focusButton = false): Promise<void> {
+    menusMade.add(pageId);
+    await tick();
+    if (focusButton) {
+      document
+        .getElementById(rowId(pageId))
+        ?.querySelector<HTMLElement>('[data-page-menu]')
+        ?.focus({ preventScroll: true });
+    }
+    menuOf = pageId;
+  }
   const mayMove = $derived(wiki.canEdit && onMove !== undefined);
   const drag = new TreeDrag<P>({
     rows: () => rows,
@@ -144,11 +163,12 @@
     const to = stepped(wiki.pages, pageId, step, rules);
     if (!onMove || !to) return false;
     if (to.parentId !== '') open.set([to.parentId]);
-    const at = rows.findIndex((row) => row.page.id === pageId);
+    const at = rowIndexById.get(pageId) ?? -1;
     const moving = onMove(pageId, to);
     void focusOn(pageId);
     void moving.then(() => {
-      const row = rows.find((one) => one.page.id === pageId);
+      const idx = rowIndexById.get(pageId);
+      const row = idx === undefined ? undefined : rows[idx];
       const here = row ? pageId : (rows[at] ?? rows.at(-1))?.page.id;
       if (document.activeElement === document.body) void focusOn(here);
       if (row) {
@@ -171,66 +191,26 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
-    if (event.target.getAttribute('role') !== 'treeitem') return;
-    const at = rows.findIndex((row) => row.page.id === active);
-    const row = rows[at];
-    if (!row) return;
-    const altStep = ALT_STEPS[event.key];
-    if (mayMove && altStep && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      event.preventDefault();
-      moveBy(row.page.id, altStep);
-      return;
-    }
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const step = (to: PageRow<P> | undefined): void => {
-      event.preventDefault();
-      void focusOn(to?.page.id);
-    };
-    if (wiki.canEdit && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
-      event.preventDefault();
-      menuOf = row.page.id;
-      return;
-    }
-    if (event.shiftKey) return;
-    switch (event.key) {
-      case 'ArrowDown':
-        step(rows[at + 1]);
-        break;
-      case 'ArrowUp':
-        step(rows[at - 1]);
-        break;
-      case 'Home':
-        step(rows[0]);
-        break;
-      case 'End':
-        step(rows.at(-1));
-        break;
-      case 'ArrowRight':
-        if (!row.hasChildren) break;
-        if (row.open) step(rows[at + 1]);
-        else {
-          event.preventDefault();
-          open.set([row.page.id]);
-        }
-        break;
-      case 'ArrowLeft':
-        if (row.open) {
-          event.preventDefault();
-          open.set([row.page.id], false);
-        } else step(rows.find((one) => one.page.id === row.parentId));
-        break;
-      case 'Enter':
-        event.preventDefault();
-        if (row.page.kind === 'chapter') {
-          if (row.hasChildren) open.set([row.page.id], !row.open);
-        } else {
-          onOpenPage(row.page.id);
-        }
-        break;
-      default:
-        break;
-    }
+    handleTreeKeydown(event, {
+      rows,
+      rowIndexById,
+      active,
+      canEdit: wiki.canEdit,
+      mayMove,
+      onMoveBy: (id, step) => {
+        moveBy(id, step);
+      },
+      onOpenMenu: (id) => {
+        void openRowMenu(id);
+      },
+      onFocus: (id) => {
+        void focusOn(id);
+      },
+      onSetOpen: (id, expanded) => {
+        open.set([id], expanded);
+      },
+      onOpenPage,
+    });
   }
 
   function onclick(event: MouseEvent, pageId: string): void {
@@ -242,8 +222,8 @@
     onOpenPage(pageId);
   }
 
-  function actionsOf(row: PageRow<P>): MenuAction[] {
-    return buildTreeActions({
+  const actionsOf = (row: PageRow<P>): MenuAction[] =>
+    buildTreeActions({
       row,
       labels,
       rules,
@@ -262,13 +242,10 @@
       },
       onMoveTo,
       onDuplicate,
-      onCopied: (title) => {
-        said = m.wiki_page_copied({ title });
-      },
+      onCopied: (title) => (said = m.wiki_page_copied({ title })),
       onDelete,
       onOpenBeside,
     });
-  }
 </script>
 
 <div
@@ -326,12 +303,13 @@
         {@const page = row.page}
         {@const title = titleOf(page)}
         {@const isChapter = page.kind === 'chapter'}
+        {@const rowViewers = isChapter ? undefined : viewersByPage.get(page.id)}
         {@const mark = drag.mark?.pageId === page.id ? drag.mark : undefined}
         <li
           id={rowId(page.id)}
           role="treeitem"
           aria-label={title}
-          aria-describedby={!isChapter && viewersOf(wiki, page.id).length > 0
+          aria-describedby={rowViewers && rowViewers.length > 0
             ? `${rowId(page.id)}-viewers`
             : undefined}
           aria-level={row.depth + 1}
@@ -429,6 +407,7 @@
               <PageViewers
                 {wiki}
                 pageId={page.id}
+                viewers={rowViewers ?? []}
                 of={labels.viewersOf ?? 'page'}
                 id="{rowId(page.id)}-viewers"
               />
@@ -446,28 +425,43 @@
             ></div>
           {/if}
           {#if wiki.canEdit}
-            <ActionMenu
-              bind:open={
-                () => menuOf === page.id,
-                (shown: boolean) => {
-                  menuOf = shown ? page.id : undefined;
-                  if (!shown) void focusOn(page.id);
+            {#if menusMade.has(page.id)}
+              <ActionMenu
+                bind:open={
+                  () => menuOf === page.id,
+                  (shown: boolean) => {
+                    menuOf = shown ? page.id : undefined;
+                    if (!shown) void focusOn(page.id);
+                  }
                 }
-              }
-              {title}
-              actions={actionsOf(row)}
-            >
-              {#snippet trigger(props: Record<string, unknown>)}
-                <IconButton
-                  {...props}
-                  tabindex={-1}
-                  label={labels.menuLabel(page, title)}
-                  class="absolute top-0 right-0 text-muted-foreground can-hover:opacity-0 can-hover:group-focus-within/page:opacity-100 can-hover:group-hover/page:opacity-100 can-hover:aria-expanded:opacity-100"
-                >
-                  <EllipsisIcon />
-                </IconButton>
-              {/snippet}
-            </ActionMenu>
+                {title}
+                actions={actionsOf(row)}
+              >
+                {#snippet trigger(props: Record<string, unknown>)}
+                  <IconButton
+                    {...props}
+                    tabindex={-1}
+                    data-page-menu
+                    label={labels.menuLabel(page, title)}
+                    class={ROW_MENU_CLASS}
+                  >
+                    <EllipsisIcon />
+                  </IconButton>
+                {/snippet}
+              </ActionMenu>
+            {:else}
+              <IconButton
+                tabindex={-1}
+                data-page-menu
+                aria-haspopup={menuPopup}
+                aria-expanded="false"
+                label={labels.menuLabel(page, title)}
+                class={ROW_MENU_CLASS}
+                onclick={() => void openRowMenu(page.id, true)}
+              >
+                <EllipsisIcon />
+              </IconButton>
+            {/if}
           {/if}
         </li>
       {/each}

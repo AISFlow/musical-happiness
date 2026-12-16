@@ -25,7 +25,7 @@
   import type { Regional } from '$lib/logic/regional.ts';
   import { cardRecurrence, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 
-  import { faceProperties } from './face.ts';
+  import { dueDateIdOf, faceProperties } from './face.ts';
 
   interface Props {
     card: Card;
@@ -35,8 +35,12 @@
     templates: readonly PropertyTemplate[];
     /** The date property the board's cards are due by; its first date property where it names none. */
     dueDatePropertyId?: string | null;
+    /** Optional pre-resolved due-date property id shared across all cards in a view. */
+    resolvedDueId?: string | undefined;
     /** The properties the view shows on its cards, in its order. */
     shownProperties: readonly string[];
+    /** Optional pre-filtered templates enabled by `shownProperties` (avoids per-card filtering). */
+    shownTemplates?: readonly PropertyTemplate[] | undefined;
     /** The card has a body. */
     hasBody?: boolean;
     /** The tasks in the body: how many, and how many are done. */
@@ -81,7 +85,9 @@
     readers,
     templates,
     dueDatePropertyId,
+    resolvedDueId,
     shownProperties,
+    shownTemplates,
     hasBody = false,
     tasksTotal = 0,
     tasksDone = 0,
@@ -104,12 +110,9 @@
     class: className,
   }: Props = $props();
 
-  const shown = $derived(faceProperties(card, templates, shownProperties));
+  const shown = $derived(faceProperties(card, templates, shownProperties, shownTemplates));
   const repeats = $derived(cardRecurrence(card));
-  const dueId = $derived.by(() => {
-    const dates = templates.filter((tpl) => tpl.type === 'date' && tpl.id !== '');
-    return (dates.find((tpl) => tpl.id === dueDatePropertyId) ?? dates[0])?.id;
-  });
+  const dueId = $derived(resolvedDueId ?? dueDateIdOf(templates, dueDatePropertyId));
   const dueDate = $derived(
     dueId ? dueDateOf(card.fields.properties[dueId], regional.timeZone) : undefined,
   );

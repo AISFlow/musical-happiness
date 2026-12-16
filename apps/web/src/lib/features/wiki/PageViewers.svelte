@@ -12,6 +12,7 @@
   let {
     wiki,
     pageId,
+    viewers,
     of = 'page',
     large = false,
     id,
@@ -19,13 +20,15 @@
   }: {
     wiki: PresenceSource;
     pageId: string;
+    /** Pre-indexed viewer ids for `pageId`; falls back to scanning `wiki.presence.others`. */
+    viewers?: readonly string[] | undefined;
     of?: 'page' | 'unit';
     large?: boolean;
     id?: string;
     class?: string;
   } = $props();
 
-  const people = $derived(viewersOf(wiki, pageId));
+  const people = $derived(viewers ?? viewersOf(wiki, pageId));
   const label = $derived(viewersLabel(wiki, people, of));
 </script>
 

@@ -21,15 +21,16 @@
   import SearchIcon from '@lucide/svelte/icons/search';
   import XIcon from '@lucide/svelte/icons/x';
 
+  import { loadModule } from '$lib/chunk-reload.svelte.ts';
   import Avatar from '$lib/components/avatar/Avatar.svelte';
   import BrandMark from '$lib/components/brand/BrandMark.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import type { Container } from '$lib/logic/wire.ts';
   import { isOwnSpace, type Category } from '$lib/state/backend.ts';
-  import { firstDiary } from '$lib/state/diary.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
   import { organizationNames } from '$lib/state/organization-names.svelte.ts';
   import { isGuest, peopleOf } from '$lib/state/people.ts';
@@ -42,12 +43,12 @@
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import { leaveContainerDialogChunk } from './dialog-chunks.ts';
   import { openContainerOf } from './open-container.ts';
   import type { SidebarAsked } from './sidebar-actions.ts';
   import { PeopleOpener, peopleOpener } from './people-opener.svelte.ts';
   import SidebarDialogs from './SidebarDialogs.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
-  import LeaveContainerDialog from './LeaveContainerDialog.svelte';
   import SidebarList from './SidebarList.svelte';
   import SidebarPages, { type NavPage } from './SidebarPages.svelte';
   import SidebarTools from './SidebarTools.svelte';
@@ -167,9 +168,26 @@
       !workspace.containers.some((one) => one.kind === 'diary'),
   );
 
+  let openingFirstDiary = false;
+
   async function openFirstDiary(): Promise<void> {
-    const made = await whileHere(workspace, () => firstDiary(workspace));
-    if (made) onOpenContainer(made);
+    const into = workspace.info;
+    if (!into || openingFirstDiary) return;
+    openingFirstDiary = true;
+    try {
+      const made = await whileHere(workspace, async () => {
+        const mod = await loadModule(
+          () => import('$lib/state/diary.svelte.ts'),
+          (error) => {
+            workspace.report('load', error);
+          },
+        );
+        return mod?.firstDiary(workspace, into);
+      });
+      if (made) onOpenContainer(made);
+    } finally {
+      openingFirstDiary = false;
+    }
   }
 
   let naming = $state.raw<{ mode: 'create' } | { mode: 'rename'; category: Category }>({
@@ -464,4 +482,8 @@
   onCopiedToWorkspace={onOpenContainer}
 />
 
-<LeaveContainerDialog bind:open={leaveOpen} {workspace} container={leaving} onLeft={left} />
+<LazyDialog chunk={leaveContainerDialogChunk} bind:open={leaveOpen}>
+  {#snippet children(LeaveContainerDialog)}
+    <LeaveContainerDialog bind:open={leaveOpen} {workspace} container={leaving} onLeft={left} />
+  {/snippet}
+</LazyDialog>

@@ -124,13 +124,37 @@
 
   /** Keeps `width` the workbench's own while the two are side by side, and only then. */
   function measured(element: HTMLElement): () => void {
-    const watch = new ResizeObserver(() => {
-      width = element.clientWidth;
+    let last = element.clientWidth;
+    width = last;
+    let frameId: number | undefined;
+    let pending: number | undefined;
+    const deliver = (next: number): void => {
+      if (Math.abs(next - last) < 1) return;
+      last = next;
+      width = next;
+    };
+    const watch = new ResizeObserver((entries) => {
+      const next = entries.at(-1)?.contentBoxSize[0]?.inlineSize ?? element.clientWidth;
+      if (frameId === undefined && Math.abs(next - last) < 1) return;
+      if (typeof requestAnimationFrame === 'undefined') {
+        deliver(next);
+        return;
+      }
+      pending = next;
+      if (frameId !== undefined) return;
+      frameId = requestAnimationFrame(() => {
+        frameId = undefined;
+        const measuredWidth = pending;
+        pending = undefined;
+        if (measuredWidth !== undefined) deliver(measuredWidth);
+      });
     });
-    width = element.clientWidth;
     watch.observe(element);
     return () => {
       watch.disconnect();
+      if (frameId !== undefined) cancelAnimationFrame(frameId);
+      frameId = undefined;
+      pending = undefined;
     };
   }
 

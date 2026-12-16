@@ -12,15 +12,12 @@
 @import 'shadcn-svelte/tailwind.css';
 @import './print.css';
 
-@source not '../../docs';
-/* Tools, tests and message files are not screens: a word in them is not a class in use. */
-@source not '../../tools';
-@source not '../../tests';
-@source not '../../e2e';
-@source not '../../messages';
-/* The viewer's frame is a page of its own, drawn by its own style sheet (frame.css). */
-@source not '../viewer-frame';
-/* Words in domain code/comments/SVG allowlists that are not Tailwind utilities in use. */
+/* Non-screen files, generated schema/i18n modules, iframe sheets, and unused UI primitives. */
+@source not '../../{docs,tools,tests,e2e,e2e-live,messages}';
+@source not '../lib/i18n/paraglide';
+@source not '../lib/api/contract*.ts';
+@source not '../{viewer-frame,editor-frame}';
+@source not '../lib/ui/{sidebar,command,input-group,separator,tooltip}';
 @source not inline('ordinal drop-shadow filter blur transform ring');
 
 @custom-variant dark (&:is(.dark *));

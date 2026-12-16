@@ -52,8 +52,10 @@ import { headerMenu } from './menus.ts';
 import { rowActionsOf, type RowActionsHost } from './row-actions.ts';
 import {
   buildTableRowLists,
+  columnDropMarker,
   itemLeftAt,
   listsHaveHierarchy,
+  orderColumnsByIds,
   previewMovedRowLists,
   type RowList,
 } from './row-lists.ts';
@@ -158,7 +160,7 @@ export class TableController {
     const drag = this.columnSort.active;
     if (drag?.mode !== 'keyboard' || !drag.gap) return this.columns;
     const ids = moveItems(this.#columnOrder, drag.itemIds, drag.gap)[0]?.items ?? [];
-    return ids.flatMap((id) => this.columns.find((column) => column.id === id) ?? []);
+    return orderColumnsByIds(this.columns, ids);
   });
 
   readonly #columnOrder = $derived.by<ListOrder[]>(() => [
@@ -169,11 +171,7 @@ export class TableController {
   readonly columnMarker = $derived.by<{ id: string; side: 'before' | 'after' } | undefined>(() => {
     const drag = this.columnSort.active;
     if (drag?.mode !== 'pointer' || !drag.gap || drag.outside) return undefined;
-    const rest = this.columns.map((column) => column.id).filter((id) => !drag.itemIds.includes(id));
-    const before = rest[drag.gap.index];
-    if (before !== undefined) return { id: before, side: 'before' };
-    const last = rest.at(-1);
-    return last === undefined ? undefined : { id: last, side: 'after' };
+    return columnDropMarker(this.columns, drag.itemIds, drag.gap.index);
   });
 
   #setVisible(ids: string[] | undefined, description: string): void {

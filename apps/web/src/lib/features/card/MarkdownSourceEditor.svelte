@@ -17,15 +17,48 @@
   suggestion of all of it; text shown when suggesting starts goes in as the
   edit it was written as.
 -->
+<script lang="ts" module>
+  import { loadModule, reloadForNewVersion, updated } from '$lib/chunk-reload.svelte.ts';
+  import type { commitMarkdownSource, Source, sourceOf } from '$lib/editor/markdown-source.ts';
+
+  interface MarkdownSourceModule {
+    sourceOf: typeof sourceOf;
+    commitMarkdownSource: typeof commitMarkdownSource;
+  }
+  let markdownSourceMod: MarkdownSourceModule | undefined;
+  let markdownSourceInflight: Promise<MarkdownSourceModule> | undefined;
+
+  function fetchMarkdownSource(): Promise<MarkdownSourceModule> {
+    if (markdownSourceMod) return Promise.resolve(markdownSourceMod);
+    markdownSourceInflight ??= import('$lib/editor/markdown-source.ts')
+      .then((mod) => {
+        markdownSourceMod = mod;
+        return mod;
+      })
+      .finally(() => {
+        markdownSourceInflight = undefined;
+      });
+    return markdownSourceInflight;
+  }
+
+  async function prefetchMarkdownSource(): Promise<boolean> {
+    if (markdownSourceMod || markdownSourceInflight) return true;
+    try {
+      await fetchMarkdownSource();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+</script>
+
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
   import { tick, untrack, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
 
-  import { changedRange, readSource, sourceOf, type Source } from '$lib/editor/markdown-source.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
-  import { SUGGEST_META } from '$lib/editor/suggestion-actions.ts';
-  import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
+  import type { DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   import type { FooterHost } from './inline-review-bridge.svelte.ts';
@@ -66,11 +99,23 @@
   /** Why the text could not go into the body: Markdown it cannot hold, or others' edits to the same blocks. */
   let problem = $state<'invalid' | 'conflict' | undefined>();
   let area = $state<HTMLTextAreaElement>();
+  let hostEl = $state<HTMLDivElement>();
+  let switchEl = $state<HTMLDivElement>();
+  let loadFailed = $state(false);
   /** After Escape, Tab moves the focus on. */
   let tabMoves = false;
 
   const dirty = $derived(mode === 'source' && source !== undefined && text !== source.text);
   const offered = $derived(enabled && !suggesting);
+
+  let openingSource = 0;
+  let stopFocusWatch: (() => void) | undefined;
+
+  function ownsFocus(node: Element | null): boolean {
+    if (!node) return false;
+    if (hostEl?.contains(node) || switchEl?.contains(node)) return true;
+    return liveEditor()?.view.dom.contains(node) ?? false;
+  }
 
   function namesOf(shown: TiptapEditor): Parameters<typeof sourceOf>[1] {
     return {
@@ -83,14 +128,56 @@
     return shown.getJSON().content as DocNode[];
   }
 
-  async function toSource(): Promise<void> {
-    if (!editor || editor.isDestroyed) return;
-    source = sourceOf(blocksOf(editor), namesOf(editor));
+  const liveEditor = (): TiptapEditor | undefined =>
+    editor && !editor.isDestroyed ? editor : undefined;
+
+  async function toSource(trigger?: EventTarget | null): Promise<void> {
+    const shown = liveEditor();
+    if (!shown) return;
+    const token = ++openingSource;
+    stopFocusWatch?.();
+    const startedActive = document.activeElement;
+    const hadOwnedFocus = ownsFocus(startedActive);
+    const startedHere = hadOwnedFocus || (trigger instanceof Element && ownsFocus(trigger));
+    const focusWatch = { left: false };
+    const onFocusIn = (event: FocusEvent): void => {
+      if (!ownsFocus(event.target instanceof Element ? event.target : null)) focusWatch.left = true;
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+    const release = (): void => {
+      document.removeEventListener('focusin', onFocusIn, true);
+      if (stopFocusWatch === release) stopFocusWatch = undefined;
+    };
+    stopFocusWatch = release;
+    let md: MarkdownSourceModule | undefined;
+    try {
+      md = await loadModule(fetchMarkdownSource, () => {
+        if (token === openingSource) loadFailed = true;
+      });
+    } finally {
+      release();
+    }
+    if (!md || token !== openingSource || liveEditor() !== shown || !offered) return;
+    const activeNow = document.activeElement;
+    const handoff =
+      !focusWatch.left &&
+      (hadOwnedFocus
+        ? ownsFocus(activeNow)
+        : startedHere && (ownsFocus(activeNow) || activeNow === startedActive));
+    loadFailed = false;
+    source = md.sourceOf(blocksOf(shown), namesOf(shown));
     text = source.text;
     problem = undefined;
     mode = 'source';
     await tick();
-    area?.focus();
+    const activeAfter = document.activeElement;
+    if (
+      token === openingSource &&
+      handoff &&
+      (ownsFocus(activeAfter) || activeAfter === null || activeAfter === document.body)
+    ) {
+      area?.focus();
+    }
   }
 
   /**
@@ -99,71 +186,31 @@
    */
   function commit(edited = false): boolean {
     const shown = editor;
-    if (!shown || shown.isDestroyed || !source || text === source.text) return true;
-    const names = namesOf(shown);
-    const range = changedRange(
-      source.blocks,
-      readSource(text, source),
-      blocksOf(shown),
-      names.canonical,
-    );
-    if (range === 'conflict') {
-      problem = 'conflict';
+    const md = markdownSourceMod;
+    if (!shown || shown.isDestroyed || !source || !md || text === source.text) return true;
+    const result = md.commitMarkdownSource(shown, source, text, namesOf(shown), edited);
+    if (!result.ok) {
+      problem = result.problem;
       return false;
     }
-    if (range) {
-      try {
-        const nodes = range.blocks.map((block) => {
-          const node = shown.schema.nodeFromJSON(block);
-          node.check();
-          return node;
-        });
-        const { doc } = shown.state;
-        const starts: number[] = [];
-        doc.forEach((_, offset) => {
-          starts.push(offset);
-        });
-        starts.push(doc.content.size);
-        const end = doc.content.size;
-        const tr = shown.state.tr.replaceWith(
-          starts[range.start] ?? end,
-          starts[range.end] ?? end,
-          nodes,
-        );
-        const paragraph = shown.schema.nodes.paragraph;
-        if (tr.doc.childCount === 0 && paragraph) tr.insert(0, paragraph.create());
-        tr.doc.check();
-        if (validateDoc(toStoredDoc(tr.doc.toJSON() as DocNode)).length > 0) {
-          problem = 'invalid';
-          return false;
-        }
-        if (edited) tr.setMeta(SUGGEST_META, true);
-        shown.view.dispatch(tr);
-        // Not taken (while suggesting, what takes no suggestion mark): the text stays here.
-        if (shown.state.doc === doc) {
-          problem = 'invalid';
-          return false;
-        }
-      } catch {
-        problem = 'invalid';
-        return false;
-      }
-    }
     problem = undefined;
-    source = sourceOf(blocksOf(shown), names);
+    source = result.source;
     return true;
   }
 
   /** Reads the body anew as text, what the text held not put in. */
   function reread(): void {
-    if (!editor || editor.isDestroyed) return;
-    source = sourceOf(blocksOf(editor), namesOf(editor));
+    const md = markdownSourceMod;
+    if (!editor || editor.isDestroyed || !md) return;
+    source = md.sourceOf(blocksOf(editor), namesOf(editor));
     text = source.text;
     problem = undefined;
     area?.focus();
   }
 
   async function toRich(): Promise<void> {
+    openingSource += 1;
+    loadFailed = false;
     if (!commit()) return;
     mode = 'rich';
     source = undefined;
@@ -176,7 +223,7 @@
       return;
     }
     event.preventDefault();
-    void (mode === 'rich' ? toSource() : toRich());
+    void (mode === 'rich' ? toSource(event.target) : toRich());
   }
 
   /** Indents or outdents the lines the selection is on. */
@@ -234,20 +281,27 @@
 
   // If editing is revoked while in source mode, return cleanly to rich view so focus is never trapped.
   $effect(() => {
-    if (!enabled && mode === 'source') {
-      mode = 'rich';
-      source = undefined;
-      problem = undefined;
-      tabMoves = false;
+    if (!enabled) {
+      loadFailed = false;
+      if (mode === 'source') {
+        openingSource += 1;
+        mode = 'rich';
+        source = undefined;
+        problem = undefined;
+        tabMoves = false;
+      }
     }
   });
 
   // Suggesting starts with the text shown: what it changed was written while editing, and
   // goes in as that edit; where it cannot, it stays to be fixed, and goes in suggested.
   $effect(() => {
-    if (!suggesting || mode !== 'source') return;
+    if (!suggesting) return;
+    loadFailed = false;
+    if (mode !== 'source') return;
     untrack(() => {
       if (!commit(true)) return;
+      openingSource += 1;
       mode = 'rich';
       source = undefined;
     });
@@ -268,6 +322,8 @@
   // Where this goes and the room stays, the same: a pre-effect is torn down before the
   // editor it holds (`children`), which is made after it.
   $effect.pre(() => () => {
+    openingSource += 1;
+    stopFocusWatch?.();
     if (dirty) commit();
   });
 
@@ -278,6 +334,7 @@
 {#snippet modeSwitch()}
   {#if offered && editor}
     <div
+      bind:this={switchEl}
       class={['switch', hosted && 'inline-switch']}
       role="group"
       aria-label={m.editor_source_mode()}
@@ -289,8 +346,10 @@
           aria-pressed={mode === name}
           aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
           data-testid="body-mode-{name}"
+          onpointerenter={name === 'source' ? () => void prefetchMarkdownSource() : undefined}
+          onfocus={name === 'source' ? () => void prefetchMarkdownSource() : undefined}
           onkeydown={hosted ? switched : undefined}
-          onclick={() => void (name === 'source' ? toSource() : toRich())}
+          onclick={(event) => void (name === 'source' ? toSource(event.currentTarget) : toRich())}
         >
           {label}
         </button>
@@ -299,7 +358,7 @@
   {/if}
 {/snippet}
 
-<div class="source-host" role="presentation" onkeydowncapture={switched}>
+<div bind:this={hostEl} class="source-host" role="presentation" onkeydowncapture={switched}>
   {#if mode === 'source'}
     {#if problem}
       <p class="problem" role="alert">
@@ -327,6 +386,22 @@
   <div hidden={mode === 'source'}>
     {@render children()}
   </div>
+  {#if loadFailed && mode === 'rich'}
+    <p class="problem" role="alert" data-testid="markdown-source-load-error">
+      {updated.current ? m.app_new_version() : m.app_problem_load()}
+      <button
+        type="button"
+        class="reread"
+        data-testid="markdown-source-retry"
+        onclick={(event) => {
+          if (updated.current) void reloadForNewVersion();
+          else void toSource(event.currentTarget);
+        }}
+      >
+        {updated.current ? m.app_reload() : m.app_retry()}
+      </button>
+    </p>
+  {/if}
   <!-- Below the body: the body starts where it does without the switch, and nothing moves when the editor arrives. -->
   {#if !hosted}
     {@render modeSwitch()}

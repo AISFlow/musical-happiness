@@ -11,7 +11,6 @@
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
-  const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
   const importChunk = new LazyChunk(
     () => import('$lib/features/board-import/ImportSpreadsheetDialog.svelte'),
@@ -58,6 +57,7 @@
 
   import BoardViews from './BoardViews.svelte';
   import LazyView from './LazyView.svelte';
+  import { managedContainerChunk } from './managed-container-chunk.ts';
   import { referencePlaces } from './reference-places.ts';
   import { cardIdOf, isSharedRoute, workspaceIdOf, type Router } from './router.svelte.ts';
 

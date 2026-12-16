@@ -56,7 +56,7 @@ import {
   type WindowSize,
 } from '$lib/logic/drop-target.ts';
 
-import { AutoScroller, type ScrollBox } from './auto-scroll.ts';
+import { AutoScroller, EMPTY_IDS, idSet, rectMap, type ScrollBox } from './auto-scroll.ts';
 import { DropFocus } from './drop-focus.ts';
 import { pointerDrag, type PointerDragHandle, type PointerDragSession } from './pointer-drag.ts';
 import { DRAG_SETTINGS } from './settings.ts';
@@ -98,6 +98,8 @@ export class Sortable {
 
   /** Where the pointer is, and where on the item it took hold. */
   #point: Point = { x: 0, y: 0 };
+  #carriedSet: ReadonlySet<string> = EMPTY_IDS;
+  #rtl = false;
   #grab: Point = { x: 0, y: 0 };
   /** The pointer or something under it moved since the destination was last worked out. */
   #stale = false;
@@ -196,6 +198,7 @@ export class Sortable {
     itemId: string,
     mode: SortableActive['mode'],
     item: HTMLElement,
+    measured?: DOMRect,
   ): SortableActive | undefined {
     const order = this.#options.order();
     if (!locateItem(order, itemId)) return undefined;
@@ -205,7 +208,9 @@ export class Sortable {
     const placement = this.#options.placement?.() ?? 'free';
     const to: Destination =
       placement === 'list' ? { kind: 'list', listId: from.listId } : { kind: 'index', ...from };
-    const { width, height } = item.getBoundingClientRect();
+    const { width, height } = measured ?? item.getBoundingClientRect();
+    this.#carriedSet = idSet(itemIds);
+    this.#rtl = this.#options.axis === 'x' && this.#page.rtl();
     this.#resumeIndex = from.index;
     return { itemId, itemIds, mode, placement, from, to, gap: from, outside: false, width, height };
   }
@@ -238,7 +243,7 @@ export class Sortable {
     const grab = { x: event.clientX - pressed.left, y: event.clientY - pressed.top };
     return {
       start: (point) => {
-        const active = this.#pickUp(itemId, 'pointer', item);
+        const active = this.#pickUp(itemId, 'pointer', item, pressed);
         if (!active) return;
         this.#dropFocus.stop();
         this.#focused = this.#page.focusOn(item);
@@ -290,33 +295,37 @@ export class Sortable {
     if (this.#active?.mode !== 'pointer') return;
     const elapsed = Math.min(now - this.#frameTime, DRAG_SETTINGS.longestFrame);
     this.#frameTime = now;
-    if (this.#stale) this.#retarget();
-    if (this.#scroller.step(this.#point, this.#scrollBoxes(), elapsed)) this.#retarget();
+    const measured = this.#stale ? this.#retarget() : undefined;
+    if (this.#scroller.step(this.#point, this.#scrollBoxes(), elapsed, measured)) this.#retarget();
     this.#frame = requestAnimationFrame(this.#onFrame);
   };
 
   /** Works out the destination from where the pointer and the items are now. */
-  #retarget(): void {
+  #retarget(): Map<HTMLElement, DOMRect> | undefined {
     const root = this.#page.root;
     const active = this.#active;
-    if (!root || !active) return;
+    if (!root || !active) return undefined;
     this.#stale = false;
 
     // The boxes of the lists and zones first, and then the items of the one
     // list the pointer picks: the cost of a frame does not grow with the
-    // other lists.
-    const bounds = intersectRect(root.getBoundingClientRect(), viewport());
+    // other lists. Reuse the measured rects for same-frame auto-scroll.
+    const measured = rectMap();
+    const rootRect = root.getBoundingClientRect();
+    measured.set(root, rootRect);
+    const bounds = intersectRect(rootRect, viewport());
     const axis = this.#options.axis;
     const lists: { element: HTMLElement; id: string; rect: DOMRect }[] = [];
     const zones: { id: string; rect: DOMRect }[] = [];
     for (const element of this.#page.all(LIST, ZONE)) {
       const rect = element.getBoundingClientRect();
+      measured.set(element, rect);
       const listId = element.getAttribute(LIST);
       if (listId === null) zones.push({ id: element.getAttribute(ZONE) ?? '', rect });
       else lists.push({ element, id: listId, rect });
     }
     const region = dropRegion(this.#point, { bounds, zones, lists, axis });
-    if (!region) return;
+    if (!region) return measured;
 
     if (region.kind === 'outside') {
       this.#aim(undefined);
@@ -331,12 +340,16 @@ export class Sortable {
       );
       const staying = this.#page
         .itemsOf(element, nested)
-        .filter((item) => !active.itemIds.includes(item.getAttribute(ITEM) ?? ''));
+        .filter((item) => !this.#carriedSet.has(item.getAttribute(ITEM) ?? ''));
       const items = staying.map((item) => item.getBoundingClientRect());
-      const reversed = axis === 'x' && this.#page.rtl();
-      const place = dropTarget(this.#point, [{ id, rect, items }], { axis, bounds, reversed });
+      const place = dropTarget(this.#point, [{ id, rect, items }], {
+        axis,
+        bounds,
+        reversed: this.#rtl,
+      });
       if (place) this.#aim({ kind: 'index', ...place, index: placeAmong(staying, place.index) });
     }
+    return measured;
   }
 
   // ------------------------------------------------------------ keyboard
@@ -454,6 +467,8 @@ export class Sortable {
     this.#say(this.#words(to ? 'dropped' : 'cancelled', active));
     this.#active = undefined;
     this.#overlay = undefined;
+    this.#carriedSet = EMPTY_IDS;
+    this.#rtl = false;
     if (to && dropChanges(this.#options.order(), active.itemIds, to)) {
       this.#options.onDrop({
         itemId: active.itemId,

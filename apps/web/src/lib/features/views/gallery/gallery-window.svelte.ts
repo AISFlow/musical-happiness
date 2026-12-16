@@ -135,18 +135,32 @@ export class GalleryWindow {
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('focusin', onFocusIn);
-    // The box changes size with the pane, and the grid's columns, gap and padding with it.
+    let resizeFrame: number | undefined;
+    const onResize = (): void => {
+      this.#readGrid();
+      onScroll();
+    };
+    const scheduleResize = (): void => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        onResize();
+        return;
+      }
+      if (resizeFrame !== undefined) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined;
+        onResize();
+      });
+    };
+    // The box changes size with the pane, and the grid's columns, gap and padding with it;
+    // coalesce via rAF so WebKit never trips ResizeObserver loops when mounting rows.
     const resized =
-      typeof ResizeObserver === 'undefined'
-        ? undefined
-        : new ResizeObserver(() => {
-            this.#readGrid();
-            onScroll();
-          });
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleResize);
     resized?.observe(scroller);
     const unwatch = this.#heights.watch(scroller);
     untrack(onScroll);
     return () => {
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
+      resizeFrame = undefined;
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('focusin', onFocusIn);
       resized?.disconnect();

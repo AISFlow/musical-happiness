@@ -14,8 +14,7 @@
   import { getAllContexts, mount, unmount } from 'svelte';
 
   import { MAX_TRANSCLUSIONS } from '$lib/editor/schema-rules.ts';
-  import { transclusionVerdict } from '$lib/editor/transclusion-parts.ts';
-  import { transclusionChoices } from '$lib/features/card/body-transclusions.ts';
+  import { transclusionVerdict } from '$lib/editor/transclusion-verdict.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     embeddedTransclusions,
@@ -91,7 +90,10 @@
           else place.replaceChildren();
         };
       },
-      choices: (query, ownerId) => transclusionChoices(shown, query, ownerId),
+      choices: (query, ownerId) =>
+        import('$lib/features/card/body-transclusions.ts').then(({ transclusionChoices }) =>
+          transclusionChoices(shown, query, ownerId),
+        ),
     };
     return drawing;
   }
