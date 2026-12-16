@@ -20,10 +20,19 @@
  */
 import type { Editor as TiptapEditor } from '@tiptap/core';
 
+import {
+  collectAttachmentFileIds,
+  formatAttachmentTarget,
+  resolveAttachmentTarget,
+  resolveAttachmentsForBlocks,
+  type AttachmentLookup,
+} from './attachments-markdown.ts';
 import { markdownToBlocks } from './markdown.ts';
 import { toStoredDoc, validateDoc, type DocMark, type DocNode } from './schema.ts';
 import { isBlockId, isTransclusionHeading } from './schema-rules.ts';
 import { SUGGEST_META } from './suggestion-actions.ts';
+
+export { collectAttachmentFileIds, resolveAttachmentsForBlocks };
 
 /** The line that stands for a block that is not written as Markdown. */
 const TOKEN = /^%%fvoci:(\d+)%%$/;
@@ -43,6 +52,8 @@ export interface SourceNames {
   titleOf: (id: string) => string | undefined;
   /** A block as the editor holds it, its attributes' defaults filled in; as it is, without. */
   canonical?: ((node: DocNode) => DocNode) | undefined;
+  /** Container attachment filenames, so `image` and `file` blocks round-trip as CommonMark. */
+  attachments?: AttachmentLookup | undefined;
 }
 
 type Canonical = SourceNames['canonical'];
@@ -54,6 +65,8 @@ export interface Source {
   blocks: readonly DocNode[];
   /** The title each label written stands for: `label → id`. */
   labels: ReadonlyMap<string, string>;
+  /** Container attachment lookup used when this source was written. */
+  attachments?: AttachmentLookup | undefined;
 }
 
 class Unwritable extends Error {}
@@ -194,6 +207,16 @@ class Writer {
         const label = this.label(attr(node, 'id'), true);
         return `![[${label}${heading === '' ? '' : `#${heading}`}]]`;
       }
+      case 'image': {
+        const entry = this.#names.attachments?.byId.get(attr(node, 'fileId'));
+        if (!entry) throw new Unwritable();
+        return `![${escaped(attr(node, 'alt'))}](${formatAttachmentTarget(entry.displayName)})`;
+      }
+      case 'file': {
+        const entry = this.#names.attachments?.byId.get(attr(node, 'fileId'));
+        if (!entry) throw new Unwritable();
+        return `[${escaped(entry.originalName)}](${formatAttachmentTarget(entry.displayName)})`;
+      }
       case 'columnList': {
         const cols = (node.content ?? []).map((col) => this.blocks(col.content ?? []));
         if (cols.length < 2 || cols.length > 3 || cols.some((c) => c.trim() === '')) {
@@ -277,7 +300,11 @@ export function sourceOf(blocks: readonly DocNode[], names: SourceNames): Source
     const kept = new Map(writer.labels);
     try {
       const text = writer.block(block);
-      const back = readSource(text, { blocks: [], labels: writer.labels });
+      const back = readSource(text, {
+        blocks: [],
+        labels: writer.labels,
+        attachments: names.attachments,
+      });
       if (back.length === 1 && same(back[0], block, names.canonical)) return text;
     } catch (error) {
       if (!(error instanceof Unwritable)) throw error;
@@ -286,7 +313,12 @@ export function sourceOf(blocks: readonly DocNode[], names: SourceNames): Source
     for (const [label, id] of kept) writer.labels.set(label, id);
     return `%%fvoci:${String(index)}%%`;
   });
-  return { text: parts.join('\n\n'), blocks, labels: writer.labels };
+  return {
+    text: parts.join('\n\n'),
+    blocks,
+    labels: writer.labels,
+    ...(names.attachments ? { attachments: names.attachments } : {}),
+  };
 }
 
 /** Whether two blocks are the same, as the document holds them (no attribute left empty). */
@@ -304,7 +336,12 @@ function same(a: DocNode | undefined, b: DocNode | undefined, canonical: Canonic
 /** A node without its attributes that are empty, and its keys in order, to compare. */
 function trimmed(node: DocNode): unknown {
   const attrs = Object.entries(node.attrs ?? {})
-    .filter(([, value]) => value !== null && value !== undefined)
+    .filter(
+      ([name, value]) =>
+        value !== null &&
+        value !== undefined &&
+        !(node.type === 'image' && name === 'alt' && value === ''),
+    )
     .sort(([a], [b]) => (a < b ? -1 : 1));
   return {
     type: node.type,
@@ -316,10 +353,22 @@ function trimmed(node: DocNode): unknown {
 }
 
 /** The blocks a text in source stands for, the blocks it was written from put back by their lines. */
-export function readSource(text: string, from: Pick<Source, 'blocks' | 'labels'>): DocNode[] {
+export function readSource(
+  text: string,
+  from: Pick<Source, 'blocks' | 'labels' | 'attachments'>,
+): DocNode[] {
   const resolve = (label: string): string | undefined =>
     isBlockId(label) ? label : from.labels.get(label);
-  const { content } = markdownToBlocks(text);
+  const { attachments } = from;
+  const resolveAttachment = attachments
+    ? (href: string, kind: 'image' | 'link') => {
+        const fileId = resolveAttachmentTarget(href, attachments);
+        return fileId === undefined
+          ? undefined
+          : { kind: kind === 'image' ? ('image' as const) : ('file' as const), fileId };
+      }
+    : undefined;
+  const { content } = markdownToBlocks(text, resolveAttachment ? { resolveAttachment } : undefined);
   return content.map((node) => {
     const only =
       node.type === 'paragraph' && node.content?.length === 1 ? node.content[0] : undefined;
@@ -400,7 +449,13 @@ export function commitMarkdownSource(
   edited = false,
 ): CommitMarkdownResult {
   const blocks = (): DocNode[] => shown.getJSON().content as DocNode[];
-  const range = changedRange(source.blocks, readSource(text, source), blocks(), names.canonical);
+  const attachments = names.attachments ?? source.attachments;
+  const range = changedRange(
+    source.blocks,
+    readSource(text, { blocks: source.blocks, labels: source.labels, attachments }),
+    blocks(),
+    names.canonical,
+  );
   if (range === 'conflict') return { ok: false, problem: 'conflict' };
   if (range) {
     try {

@@ -15,6 +15,14 @@ export function davRootUrl(origin: string, workspaceId: string | undefined): str
     : `${base}/dav/personal/`;
 }
 
+/** Canonical WebDAV Markdown Vault URL for either the personal space or a single workspace. */
+export function davVaultUrl(origin: string, workspaceId: string | undefined): string {
+  const base = origin.replace(/\/+$/, '');
+  return workspaceId
+    ? `${base}/dav/vault/w/${encodeURIComponent(workspaceId)}/`
+    : `${base}/dav/vault/personal/`;
+}
+
 /** Localized capability summary for a device token's granted scopes and access mode. */
 export function davScopesLabel(
   scopes: readonly DavTokenScope[],

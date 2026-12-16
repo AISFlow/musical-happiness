@@ -34,6 +34,7 @@
     const workspace = note.workspace;
     return {
       workspace,
+      containerId: trip.tripId,
       canEdit: trip.canEdit,
       orderedMembers: orderMembers(
         trip.members,

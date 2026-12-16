@@ -199,7 +199,7 @@ describe('the memory backend, as the server', () => {
     const made = await backend.spreadsheets.importSpreadsheetBoard(
       world.workspace.id,
       csv(
-        'Task,Note\nA,see ![moon](fvoci-file://moon.png) and [r](fvoci-file://r.pdf)\nB,![only](fvoci-file://only.png)\n',
+        'Task,Note\nA,see ![moon](attachments/moon.png) and [r](attachments/r.pdf)\nB,![only](only.png)\n',
       ),
       {
         columns: [
@@ -213,8 +213,36 @@ describe('the memory backend, as the server', () => {
     expect(dropped.map((warning) => warning.row)).toEqual([2, 3]);
     const cards = made.createdCardIds.map((id) => world.blocks.get(id));
     expect(JSON.stringify(cards[0]?.body)).toContain('see');
-    expect(JSON.stringify(cards[0]?.body)).not.toContain('fvoci-file');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('attachments/');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('moon.png');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('r.pdf');
     expect(cards[1]?.body ?? null).toBeNull();
+  });
+
+  it('keeps inline code spans intact, strips balanced-paren attachments, and runs in linear time on repeated brackets', async () => {
+    const { backend, world } = await openFirstBoard();
+    const brackets = '['.repeat(20_000);
+    const started = performance.now();
+    const made = await backend.spreadsheets.importSpreadsheetBoard(
+      world.workspace.id,
+      csv(
+        `Task,Note\nCode,"keep \`![a](attachments/x.png)\` intact"\nParens,"![chart](chart_(1).png)"\nBrackets,"${brackets}"\n`,
+      ),
+      {
+        columns: [
+          { column: 0, target: 'title' },
+          { column: 1, target: 'body' },
+        ],
+      },
+    );
+    expect(performance.now() - started).toBeLessThan(3000);
+    expect(made.importedCount).toBe(3);
+    const dropped = made.warnings.filter((warning) => warning.code === 'bodyFilesDropped');
+    expect(dropped.map((warning) => warning.row)).toEqual([3]);
+    const cards = made.createdCardIds.map((id) => world.blocks.get(id));
+    expect(JSON.stringify(cards[0]?.body)).toContain('![a](attachments/x.png)');
+    expect(cards[1]?.body ?? null).toBeNull();
+    expect(JSON.stringify(cards[2]?.body)).toContain(brackets);
   });
 
   it('refuses rows whose cards hold more than 32 MiB together', async () => {

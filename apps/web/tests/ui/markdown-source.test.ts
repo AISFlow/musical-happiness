@@ -7,12 +7,19 @@
  * editor to the text and back.
  */
 import { Editor } from '@tiptap/core';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet, tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { buildAttachmentLookup } from '$lib/editor/attachments-markdown.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
-import { changedRange, readSource, sourceOf } from '$lib/editor/markdown-source.ts';
+import { setFileSource } from '$lib/editor/files.ts';
+import {
+  changedRange,
+  commitMarkdownSource,
+  readSource,
+  sourceOf,
+} from '$lib/editor/markdown-source.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
 import MarkdownSourceEditor from '$lib/features/card/MarkdownSourceEditor.svelte';
 
@@ -397,5 +404,249 @@ describe('the switch between rich text and Markdown', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(area.value).toBe('Mind it');
     expect(editor.state.doc.child(1).type.name).toBe('image');
+  });
+});
+
+describe('CommonMark image and file attachments in Markdown source', () => {
+  const PHOTO_1 = '0190a5b4-4f8b-7c3d-9e2f-000000000001';
+  const PHOTO_2 = '0190a5b4-4f8b-7c3d-9e2f-000000000002';
+  const OSAKA = '0190a5b4-4f8b-7c3d-9e2f-000000000003';
+  const SPEC = '0190a5b4-4f8b-7c3d-9e2f-000000000004';
+  const UNKNOWN = '0190a5b4-4f8b-7c3d-9e2f-000000000099';
+
+  const lookup = buildAttachmentLookup([
+    { id: PHOTO_1, name: 'photo.jpg' },
+    { id: PHOTO_2, name: 'photo.jpg' },
+    { id: OSAKA, name: '오사카 첫날.jpg' },
+    { id: SPEC, name: 'spec_v1.pdf' },
+  ]);
+
+  it('round-trips images and files without %%fvoci:N%% and supports editing alt, reordering, deleting, and bare inputs', () => {
+    const editor = create({
+      type: 'doc',
+      content: [
+        { type: 'image', attrs: { fileId: PHOTO_1, alt: 'First *shot*' } },
+        { type: 'image', attrs: { fileId: PHOTO_2 } },
+        { type: 'image', attrs: { fileId: OSAKA, alt: '도톤보리' } },
+        { type: 'file', attrs: { fileId: SPEC } },
+        { type: 'image', attrs: { fileId: UNKNOWN } },
+      ],
+    });
+    const names = { ...namesOf(editor), attachments: lookup };
+    const blocks = editor.getJSON().content as DocNode[];
+    const source = sourceOf(blocks, names);
+
+    expect(source.text).toContain('![First \\*shot\\*](attachments/photo.jpg)');
+    expect(source.text).toContain('![](<attachments/photo (2).jpg>)');
+    expect(source.text).toContain('![도톤보리](<attachments/오사카 첫날.jpg>)');
+    expect(source.text).toContain('[spec\\_v1.pdf](attachments/spec_v1.pdf)');
+    // Known attachments emit zero tokens; only the unknown fileId falls back.
+    expect(source.text).not.toContain('%%fvoci:0%%');
+    expect(source.text).not.toContain('%%fvoci:1%%');
+    expect(source.text).not.toContain('%%fvoci:2%%');
+    expect(source.text).not.toContain('%%fvoci:3%%');
+    expect(source.text).toContain('%%fvoci:4%%');
+
+    expect(readSource(source.text, source).map(names.canonical)).toEqual(
+      blocks.map(names.canonical),
+    );
+
+    // Edit alt, delete the second photo, reorder spec above osaka, and add a bare filename image.
+    const edited = [
+      '[spec_v1.pdf](attachments/spec_v1.pdf)',
+      '![오사카](<attachments/오사카 첫날.jpg>)',
+      '![짧은 입력](photo.jpg)',
+    ].join('\n\n');
+    const committed = commitMarkdownSource(editor, source, edited, names);
+    expect(committed.ok).toBe(true);
+    const nextBlocks = editor.getJSON().content as DocNode[];
+    expect(nextBlocks).toEqual([
+      { type: 'file', attrs: { fileId: SPEC } },
+      { type: 'image', attrs: { fileId: OSAKA, alt: '오사카' } },
+      { type: 'image', attrs: { fileId: PHOTO_1, alt: '짧은 입력' } },
+    ]);
+  });
+
+  it('loads attachments via loadAttachments and fileDetails fallback in MarkdownSourceEditor', async () => {
+    const previous = setFileSource({
+      url: (id) => `/files/${id}`,
+      details: (id) => Promise.resolve(id === SPEC ? { name: 'spec_v1.pdf', size: 128 } : null),
+    });
+    try {
+      const editor = create({
+        type: 'doc',
+        content: [
+          { type: 'image', attrs: { fileId: OSAKA, alt: '오사카' } },
+          { type: 'file', attrs: { fileId: SPEC } },
+        ],
+      });
+      render(MarkdownSourceEditor, {
+        props: {
+          editor,
+          enabled: true,
+          loadAttachments: () =>
+            Promise.resolve([
+              { id: PHOTO_1, name: 'photo.jpg' },
+              { id: OSAKA, name: '오사카 첫날.jpg' },
+            ]),
+          children: createRawSnippet(() => ({
+            render: () => '<div data-testid="rich">rich</div>',
+          })),
+        },
+      });
+
+      await fireEvent.click(screen.getByTestId('body-mode-source'));
+      const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+      expect(area.value).toBe(
+        '![오사카](<attachments/오사카 첫날.jpg>)\n\n[spec\\_v1.pdf](attachments/spec_v1.pdf)',
+      );
+      expect(area.value).not.toContain('%%fvoci:');
+
+      await fireEvent.input(area, {
+        target: {
+          value: [
+            '![야경](<attachments/오사카 첫날.jpg>)',
+            '[spec_v1.pdf](attachments/spec_v1.pdf)',
+            '![짧은 입력](photo.jpg)',
+          ].join('\n\n'),
+        },
+      });
+      await fireEvent.click(screen.getByTestId('body-mode-rich'));
+      await tick();
+
+      expect(screen.queryByTestId('markdown-source')).toBeNull();
+      expect(editor.getJSON().content).toEqual([
+        { type: 'image', attrs: { fileId: OSAKA, alt: '야경' } },
+        { type: 'file', attrs: { fileId: SPEC } },
+        { type: 'image', attrs: { fileId: PHOTO_1, alt: '짧은 입력' } },
+      ]);
+    } finally {
+      setFileSource(previous);
+    }
+  });
+
+  it('round-trips tricky filenames with spaces, %XX, HTML entities, and backslashes without %%fvoci:N%%', () => {
+    const names = [
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000010', name: 'photo.jpg' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000011', name: 'photo.jpg ' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000012', name: 'a b.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000013', name: 'a%20b.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000014', name: 'a%2Fb.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000015', name: 'a&b.pdf' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000016', name: 'a&amp;b.pdf' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000017', name: 'foo\\bar.png' },
+      { id: '0190a5b4-4f8b-7c3d-9e2f-000000000018', name: 'foo bar\\' },
+    ];
+    const editor = create({
+      type: 'doc',
+      content: names.map((f) =>
+        f.name.endsWith('.pdf')
+          ? { type: 'file', attrs: { fileId: f.id } }
+          : { type: 'image', attrs: { fileId: f.id } },
+      ),
+    });
+    const sourceNames = { ...namesOf(editor), attachments: buildAttachmentLookup(names) };
+    const blocks = editor.getJSON().content as DocNode[];
+    const source = sourceOf(blocks, sourceNames);
+    expect(source.text).not.toContain('%%fvoci:');
+    expect(readSource(source.text, source).map(sourceNames.canonical)).toEqual(
+      blocks.map(sourceNames.canonical),
+    );
+  });
+
+  it('preserves dirty edits when clicking body-mode-source while already in source mode', async () => {
+    const editor = create({ type: 'doc', content: [paragraph(text('Initial'))] });
+    render(MarkdownSourceEditor, {
+      props: {
+        editor,
+        enabled: true,
+        loadAttachments: () => Promise.resolve([{ id: PHOTO_1, name: 'photo.jpg' }]),
+        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      },
+    });
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+    await fireEvent.input(area, { target: { value: 'Unsaved local draft' } });
+
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    await tick();
+    expect(area.value).toBe('Unsaved local draft');
+  });
+
+  it('refreshes attachments on conflict reread and Ctrl+S when a collaborator adds a new file, and cancels pending open when disabled', async () => {
+    const REMOTE = '0190a5b4-4f8b-7c3d-9e2f-000000000055';
+    let files = [{ id: PHOTO_1, name: 'photo.jpg' }];
+    const editor = create({
+      type: 'doc',
+      content: [paragraph(text('Line one')), paragraph(text('Line two'))],
+    });
+    render(MarkdownSourceEditor, {
+      props: {
+        editor,
+        enabled: true,
+        loadAttachments: () => Promise.resolve([...files]),
+        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+
+    // Collaborator uploads a new file and appends it while we edit the first paragraph (non-conflicting).
+    files = [...files, { id: REMOTE, name: 'collab.png' }];
+    editor.commands.setContent({
+      type: 'doc',
+      content: [
+        paragraph(text('Line one')),
+        paragraph(text('Line two')),
+        { type: 'image', attrs: { fileId: REMOTE } },
+      ],
+    });
+    await fireEvent.input(area, { target: { value: 'Line one edited\n\nLine two' } });
+    await fireEvent.keyDown(area, { key: 's', code: 'KeyS', ctrlKey: true });
+    await waitFor(() => {
+      expect(area.value).toContain('![](attachments/collab.png)');
+    });
+    expect(area.value).not.toContain('%%fvoci:');
+
+    // Now simulate a conflict with another collaborator upload and verify reread refreshes attachments.
+    const REMOTE_2 = '0190a5b4-4f8b-7c3d-9e2f-000000000056';
+    files = [...files, { id: REMOTE_2, name: 'conflict.pdf' }];
+    editor.commands.setContent({
+      type: 'doc',
+      content: [paragraph(text('Remote rewrite')), { type: 'file', attrs: { fileId: REMOTE_2 } }],
+    });
+    await fireEvent.input(area, { target: { value: 'My conflicting edit' } });
+    await fireEvent.keyDown(area, { key: 's', code: 'KeyS', ctrlKey: true });
+    const rereadBtn = await screen.findByTestId('markdown-source-reread');
+    await fireEvent.click(rereadBtn);
+    await waitFor(() => {
+      expect(area.value).toContain('[conflict.pdf](attachments/conflict.pdf)');
+    });
+    expect(area.value).not.toContain('%%fvoci:');
+
+    // Transient disconnect while toSource() awaits loadAttachments cancels the stale open.
+    cleanup();
+    let releaseList: ((rows: { id: string; name: string }[]) => void) | undefined;
+    const editor2 = create({ type: 'doc', content: [paragraph(text('Stale check'))] });
+    const props2 = {
+      editor: editor2,
+      enabled: true,
+      loadAttachments: () =>
+        new Promise<{ id: string; name: string }[]>((resolve) => {
+          releaseList = resolve;
+        }),
+      children: createRawSnippet(() => ({ render: () => '<div data-testid="rich2">rich</div>' })),
+    };
+    const { rerender } = render(MarkdownSourceEditor, { props: props2 });
+    await fireEvent.click(screen.getByTestId('body-mode-source'));
+    await waitFor(() => {
+      expect(releaseList).toBeDefined();
+    });
+    await rerender({ ...props2, enabled: false });
+    await rerender({ ...props2, enabled: true });
+    releaseList?.([]);
+    await tick();
+    expect(screen.queryByTestId('markdown-source')).toBeNull();
   });
 });
