@@ -158,7 +158,7 @@ fn spawn_propfind_stream(
     let (tx, rx) =
         tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(PROPFIND_STREAM_BUFFER);
     let stream_ctx = ctx.clone();
-    tokio::spawn(async move {
+    crate::scheduler::spawn_inheriting_scope(async move {
         let _ = tx.send(Ok(Bytes::from_static(MULTISTATUS_OPEN))).await;
         if tx.send(Ok(Bytes::from(first_chunk))).await.is_err() {
             return;

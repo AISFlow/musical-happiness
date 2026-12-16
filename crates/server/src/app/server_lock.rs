@@ -174,7 +174,10 @@ impl App {
             .0
             .send_replace(Holding::Held(lock.fence()));
         let lock = Arc::new(lock);
-        let watching = tokio::spawn(watch_lock(self.clone(), Arc::downgrade(&lock)));
+        let watching = tokio::spawn(crate::scheduler::scope_background_upkeep(watch_lock(
+            self.clone(),
+            Arc::downgrade(&lock),
+        )));
         HeldLock {
             app: self.clone(),
             lock: Some(lock),

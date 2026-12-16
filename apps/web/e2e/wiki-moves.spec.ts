@@ -227,4 +227,57 @@ test.describe('a page moved at a phone’s width', () => {
       .toEqual(['Welcome', '  Getting started', '  Policies', 'Travel']);
     await hideTree(page);
   });
+
+  test('opens another page menu immediately while the previous sheet is still exiting', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('console', (message) => {
+      // WebKit logs this error for Chromium's on-screen keyboard viewport key.
+      if (message.text().startsWith('Viewport argument key "interactive-widget" not recognized'))
+        return;
+      if (message.type() === 'error' || message.text().includes('Blocked aria-hidden')) {
+        errors.push(message.text());
+      }
+    });
+    page.on('pageerror', (error) => errors.push(error.message));
+
+    await openApp(page);
+    await wikiWithPages(page);
+    await pageAction(page, 'Travel', 'move-up');
+    await showTree(page);
+    await expect
+      .poll(() => treeShape(page))
+      .toEqual(['Welcome', '  Getting started', 'Travel', 'Policies']);
+    await expect(page.getByTestId('bottom-sheet')).toHaveCount(0);
+
+    // Freeze closing sheet animations so Travel's exiting sheet stays mounted.
+    await page.addStyleTag({
+      content: `
+        [data-slot="sheet-content"][data-state="closed"],
+        [data-slot="sheet-overlay"][data-state="closed"] {
+          animation-duration: 60s !important;
+        }
+      `,
+    });
+
+    await pageAction(page, 'Travel', 'move-down');
+    await expect(page.locator('[data-slot="sheet-content"][data-state="closed"]')).toHaveCount(1);
+    await expect
+      .poll(() => treeShape(page))
+      .toEqual(['Welcome', '  Getting started', 'Policies', 'Travel']);
+
+    // Immediately open "Welcome"'s menu while "Travel"'s closing sheet is still mounted.
+    await pageTree(page).getByRole('button', { name: 'Menu of the page Welcome' }).click();
+    await expect(page.getByTestId('bottom-sheet')).toHaveCount(2);
+    await expect(page.getByRole('menu')).toHaveCount(1);
+    const moveAction = page.locator('[data-action="move"]');
+    await expect(moveAction).toHaveCount(1);
+
+    await moveAction.click();
+    const dialog = page.getByTestId('move-page');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Move “Welcome”');
+    expect(errors).toEqual([]);
+  });
 });

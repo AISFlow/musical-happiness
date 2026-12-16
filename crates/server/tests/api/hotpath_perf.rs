@@ -552,6 +552,9 @@ impl AccessLog {
 
 impl Observer for AccessLog {
     fn called(&self, call: Call) {
+        if !fvoci_server::scheduler::in_http_request() {
+            return;
+        }
         self.0.lock().expect("access log").push(call.access);
     }
 

@@ -118,7 +118,11 @@ export async function changedInDiary(
 
 /** The dialogs open over the page. */
 export const openDialogs = (page: Page): Promise<number> =>
-  page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').count();
+  page
+    .locator(
+      '[role="dialog"]:not([data-state="closed"], [aria-hidden="true"]):visible, [role="alertdialog"]:not([data-state="closed"], [aria-hidden="true"]):visible',
+    )
+    .count();
 
 /** Opens the panel, if it is not open, on one of its tabs. */
 export async function panel(page: Page, tab: 'outline' | 'versions'): Promise<void> {

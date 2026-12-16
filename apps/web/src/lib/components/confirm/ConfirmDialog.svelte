@@ -42,7 +42,21 @@
   }: Props = $props();
 
   let confirming = $state(false);
+  let content = $state<HTMLElement | null>(null);
   const busy = $derived(working || confirming);
+
+  // Release focus before marking the exiting surface `aria-hidden` so it leaves
+  // role queries immediately without triggering Chromium's `Blocked aria-hidden` warning.
+  $effect(() => {
+    if (!content) return;
+    if (open) {
+      content.removeAttribute('aria-hidden');
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && content.contains(active)) active.blur();
+    content.setAttribute('aria-hidden', 'true');
+  });
 
   async function confirm(): Promise<void> {
     if (busy) return;
@@ -71,7 +85,9 @@
   }
 >
   <AlertDialog.Content
-    data-testid="confirm-dialog"
+    bind:ref={content}
+    data-testid={open ? 'confirm-dialog' : undefined}
+    inert={!open || undefined}
     escapeKeydownBehavior={busy ? 'ignore' : 'close'}
     interactOutsideBehavior="ignore"
     onCloseAutoFocus={(event: Event) => {

@@ -133,7 +133,8 @@ pub(crate) async fn log_request(
     // log shows.
     request.extensions_mut().insert(address);
 
-    let response = next.run(request).instrument(span.clone()).await;
+    let response =
+        crate::scheduler::scope_http_request(next.run(request).instrument(span.clone())).await;
     let response = identify(response, &request_id.to_string(), &served.base_path);
 
     // Whole microseconds, shown as milliseconds.

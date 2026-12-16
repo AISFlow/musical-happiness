@@ -511,8 +511,8 @@ impl Collab {
         // Subscribed before anyone is in the room: whatever happens to the document
         // from its first opening on is heard.
         let events = self.subscribe();
-        tokio::spawn(self.clone().watch(Arc::clone(&room), events));
-        tokio::spawn(self.clone().ask_again(Arc::clone(&room)));
+        crate::scheduler::spawn_background_upkeep(self.clone().watch(Arc::clone(&room), events));
+        crate::scheduler::spawn_background_upkeep(self.clone().ask_again(Arc::clone(&room)));
         room
     }
 
@@ -634,7 +634,7 @@ impl Collab {
                 // Closing writes the body to the card, and so does keeping what one
                 // who was put out typed: not for the request to wait on.
                 let collab = self.clone();
-                tokio::spawn(async move {
+                crate::scheduler::spawn_background_upkeep(async move {
                     let mut turn = room.turn.lock().await;
                     collab.shut_if_empty(&room, &mut turn).await;
                 });

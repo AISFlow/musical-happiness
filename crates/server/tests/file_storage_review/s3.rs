@@ -18,6 +18,10 @@ use tokio::sync::oneshot;
 
 use crate::common::{Setup, TEST_WORKSPACE_ID};
 
+tokio::task_local! {
+    static IN_OBSERVED_COMPLETION: ();
+}
+
 fn configure(config: &mut Configuration) {
     let var = |key: &str, default: &str| std::env::var(key).unwrap_or_else(|_| default.to_owned());
     "s3".clone_into(&mut config.file_storage);
@@ -44,9 +48,16 @@ impl Observer for BeforeFileRecord {
     fn called(&self, _: Call) {}
 
     fn waited_for_connection(&self, _: Duration) {
-        // The first three calls read the parts, close the session, and reread parts.
-        // The fourth records the file, after S3 has made the completed object.
-        if self.connections.fetch_add(1, Ordering::SeqCst) != 3 {
+        if IN_OBSERVED_COMPLETION.try_with(|()| ()).is_err() {
+            return;
+        }
+        // `patch_tus_upload` acquires five connections in order:
+        // 0: `begin_tus_patch`
+        // 1: `commit_short_blob_hit`
+        // 2: `forget_doomed_object`
+        // 3: `mark_writing` (before S3 `put_bytes`)
+        // 4: `commit_uploaded_blob` (after S3 `put_bytes`, recording the file)
+        if self.connections.fetch_add(1, Ordering::SeqCst) != 4 {
             return;
         }
         if let Some(entered) = self.entered.lock().expect("gate lock").take() {
@@ -92,6 +103,10 @@ async fn with_s3_a_completion_cannot_record_an_object_another_cleaner_removed() 
     let digest = Sha256Digest::from(<[u8; 32]>::from(Sha256::digest(&bytes)));
 
     // The completion of the server pauses before its file is recorded.
+    assert!(
+        ts.app.finish_background(Duration::from_secs(15)).await,
+        "startup background work finishes"
+    );
     let (entered, reached) = oneshot::channel();
     let (resume, wait) = mpsc::channel();
     assert!(ts.app.store().observe(Box::new(BeforeFileRecord {
@@ -104,7 +119,7 @@ async fn with_s3_a_completion_cannot_record_an_object_another_cleaner_removed() 
     let completing_user = user_id.clone();
     let runtime = tokio::runtime::Handle::current();
     let completion = tokio::task::spawn_blocking(move || {
-        runtime.block_on(async move {
+        runtime.block_on(IN_OBSERVED_COMPLETION.scope((), async move {
             completing
                 .patch_tus_upload(
                     &completing_id,
@@ -115,7 +130,7 @@ async fn with_s3_a_completion_cannot_record_an_object_another_cleaner_removed() 
                     futures_util::stream::iter([Ok::<_, std::io::Error>(bytes)]),
                 )
                 .await
-        })
+        }))
     });
     tokio::time::timeout(Duration::from_secs(20), reached)
         .await

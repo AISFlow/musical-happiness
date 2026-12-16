@@ -48,6 +48,9 @@ impl CallCounter {
 
 impl Observer for CallCounter {
     fn called(&self, call: Call) {
+        if !fvoci_server::scheduler::in_http_request() {
+            return;
+        }
         match call.access {
             Access::Read => self.reads.fetch_add(1, Ordering::SeqCst),
             Access::Write => self.writes.fetch_add(1, Ordering::SeqCst),

@@ -143,7 +143,7 @@ struct ReadCalls(Arc<AtomicU64>);
 
 impl Observer for ReadCalls {
     fn called(&self, call: Call) {
-        if call.access == Access::Read {
+        if call.access == Access::Read && fvoci_server::scheduler::in_http_request() {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -168,6 +168,11 @@ async fn hidden_resource_identifiers_do_not_add_database_reads() {
         .await
         .created_json();
     let card_id = card["id"].as_str().expect("a card identifier");
+    ts.app.set_cached_reads_max_age(Duration::from_secs(3600));
+    assert!(
+        ts.app.finish_background(Duration::from_secs(15)).await,
+        "startup and fixture background work finishes"
+    );
     let reads = Arc::new(AtomicU64::new(0));
     assert!(
         ts.app

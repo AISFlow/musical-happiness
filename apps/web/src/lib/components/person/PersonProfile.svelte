@@ -34,6 +34,8 @@
   let { userId, username, displayName, name, locale, goneName = '' }: Props = $props();
 
   const uid = $props.id();
+  let open = $state<boolean>(false);
+  let content = $state<HTMLElement | null>(null);
   const shown = $derived(displayName || username);
   const titled = $derived(titledName(shown, name));
   /** The rows of the card: those the person has filled. */
@@ -55,12 +57,25 @@
         ].filter((row) => row.value !== '')
       : [],
   );
+
+  // Release focus before marking the exiting card `aria-hidden` so it leaves
+  // role queries immediately without triggering Chromium's `Blocked aria-hidden` warning.
+  $effect(() => {
+    if (!content) return;
+    if (open) {
+      content.removeAttribute('aria-hidden');
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && content.contains(active)) active.blur();
+    content.setAttribute('aria-hidden', 'true');
+  });
 </script>
 
 {#if username === ''}
   <span class="min-w-0 truncate text-muted-foreground">{goneName}</span>
 {:else}
-  <Popover.Root>
+  <Popover.Root bind:open>
     <Popover.Trigger
       class="grid max-w-full min-w-0 auto-cols-[minmax(0,auto)] grid-flow-col items-baseline gap-1.5 rounded-sm text-start outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
       data-testid="person-profile"
@@ -74,11 +89,13 @@
       {/if}
     </Popover.Trigger>
     <Popover.Content
+      bind:ref={content}
       class="w-80 max-w-[calc(100vw-2rem)]"
       align="start"
       role="dialog"
       aria-labelledby="{uid}-name"
-      data-testid="profile-card"
+      data-testid={open ? 'profile-card' : undefined}
+      inert={!open || undefined}
     >
       <div class="flex items-center gap-3">
         <Avatar name={shown} colorKey={userId} {locale} decorative class="size-10 text-base" />

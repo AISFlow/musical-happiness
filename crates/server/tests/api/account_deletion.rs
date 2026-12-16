@@ -526,7 +526,7 @@ async fn requesting_account_deletion_does_not_reread_deletion_standing() {
     struct ReadCount(Arc<AtomicUsize>);
     impl Observer for ReadCount {
         fn called(&self, call: Call) {
-            if call.access == Access::Read {
+            if call.access == Access::Read && !fvoci_server::scheduler::in_background_upkeep() {
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -535,6 +535,10 @@ async fn requesting_account_deletion_does_not_reread_deletion_standing() {
 
     let th = Setup::native().start().await.init_basic().await;
     let user2 = th.client2.me().await;
+    assert!(
+        th.app.finish_background(Duration::from_secs(15)).await,
+        "startup background work finishes"
+    );
     let reads = ReadCount::default();
     assert!(
         th.app.store().observe(Box::new(reads.clone())),

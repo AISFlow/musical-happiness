@@ -131,7 +131,7 @@ impl Asking {
         let workspace_id = self.workspace_id.clone();
         let containers = self.containers.clone();
         let target = self.target.clone();
-        let page = tokio::spawn(async move {
+        let page = crate::scheduler::spawn_inheriting_scope(async move {
             let _turn = turn;
             match target {
                 AskingFor::Words {

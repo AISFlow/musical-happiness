@@ -194,7 +194,7 @@ impl Kept {
         };
         let shared = Arc::clone(&self.shared);
         let checks = make();
-        tokio::spawn(async move {
+        crate::scheduler::spawn_inheriting_scope(async move {
             let _making = making;
             shared.keep(checks.await, s3_epoch);
         });

@@ -151,18 +151,66 @@ export const ticks = (page: Page): Promise<number[]> =>
 /**
  * Whether the viewer's frame runs on the app's page's thread, as the freeze
  * tests take it to (a browser may give a sandboxed frame a process of its
- * own, and then they would show nothing): the frame keeps its thread for
- * 300 ms while a timer of the page's is due.
+ * own, and then they would show nothing): a 15 ms interval on the page
+ * brackets a 350 ms busy hold inside the frame, and the largest gap between
+ * consecutive ticks overlapping the frame's spin window tells whether the
+ * frame stalled the page's thread without IPC-transit stalls skewing OOP frames.
  */
 export async function sharesThread(page: Page): Promise<boolean> {
-  const late = timerLateness(page);
-  await viewerFrame(page).evaluate(() => {
-    const until = performance.now() + 300;
-    while (performance.now() < until) {
-      // Holding the thread.
-    }
+  interface ProbeHost {
+    fvociThreadProbe?: { samples: number[]; id: ReturnType<typeof setInterval> };
+  }
+  await page.evaluate(() => {
+    const host = window as unknown as ProbeHost;
+    if (host.fvociThreadProbe) clearInterval(host.fvociThreadProbe.id);
+    const now = (): number => performance.timeOrigin + performance.now();
+    const samples = [now()];
+    const id = setInterval(() => {
+      samples.push(now());
+    }, 15);
+    host.fvociThreadProbe = { samples, id };
   });
-  return (await late) > 200;
+  let spinWindow: { start: number; end: number } | undefined;
+  let maxGap = 0;
+  let cleanupError: { error: unknown } | undefined;
+  try {
+    spinWindow = await viewerFrame(page).evaluate(() => {
+      const now = (): number => performance.timeOrigin + performance.now();
+      const start = now();
+      const until = performance.now() + 350;
+      while (performance.now() < until) {
+        // Holding the thread.
+      }
+      const end = now();
+      return { start, end };
+    });
+  } finally {
+    if (!page.isClosed()) {
+      try {
+        maxGap = await page.evaluate((windowRange) => {
+          const host = window as unknown as ProbeHost;
+          const probe = host.fvociThreadProbe;
+          delete host.fvociThreadProbe;
+          if (!probe) return 0;
+          clearInterval(probe.id);
+          const samples = [...probe.samples, performance.timeOrigin + performance.now()];
+          let longest = 0;
+          for (let i = 0; i + 1 < samples.length; i += 1) {
+            const from = samples[i];
+            const to = samples[i + 1];
+            if (from === undefined || to === undefined) continue;
+            if (windowRange && !(to >= windowRange.start && from <= windowRange.end)) continue;
+            longest = Math.max(longest, to - from);
+          }
+          return longest;
+        }, spinWindow);
+      } catch (error) {
+        cleanupError = { error };
+      }
+    }
+  }
+  if (cleanupError) throw cleanupError.error;
+  return maxGap > 200;
 }
 
 /** How late a timer of 100 ms on the app's page fires, in milliseconds. */
