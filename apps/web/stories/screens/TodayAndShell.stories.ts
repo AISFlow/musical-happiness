@@ -37,7 +37,7 @@ const meta = {
   title: 'Screens/01 Today & Shell',
   component: ScreenShell,
   tags: ['screen'],
-  parameters: { layout: 'fullscreen' },
+  parameters: { layout: 'fullscreen', controls: { disable: true } },
 } satisfies Meta<typeof ScreenShell>;
 
 export default meta;
