@@ -6,6 +6,7 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{Block, BlockType, ContainerVisibility, OrgRole, WorkspaceRole, new_id};
 use fvoci_server::realtime::SubscriptionPause;
+use fvoci_server::scheduler;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
@@ -525,11 +526,10 @@ struct Reads(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 impl fvoci_store::Observer for Reads {
     fn called(&self, call: fvoci_store::Call) {
-        if call.access == fvoci_store::Access::Read {
+        if call.access == fvoci_store::Access::Read && !scheduler::in_background_upkeep() {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
-
     fn waited_for_connection(&self, _: Duration) {}
 }
 

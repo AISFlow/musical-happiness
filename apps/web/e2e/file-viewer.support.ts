@@ -151,18 +151,46 @@ export const ticks = (page: Page): Promise<number[]> =>
 /**
  * Whether the viewer's frame runs on the app's page's thread, as the freeze
  * tests take it to (a browser may give a sandboxed frame a process of its
- * own, and then they would show nothing): the frame keeps its thread for
- * 300 ms while a timer of the page's is due.
+ * own, and then they would show nothing): a 15 ms interval on the page
+ * brackets a 350 ms busy hold inside the frame so IPC transit cannot race a
+ * one-shot timer, and the largest gap between consecutive ticks tells whether
+ * the frame stalled the page's thread.
  */
 export async function sharesThread(page: Page): Promise<boolean> {
-  const late = timerLateness(page);
-  await viewerFrame(page).evaluate(() => {
-    const until = performance.now() + 300;
-    while (performance.now() < until) {
-      // Holding the thread.
-    }
+  interface ProbeHost {
+    fvociThreadProbe?: { samples: number[]; id: ReturnType<typeof setInterval> };
+  }
+  await page.evaluate(() => {
+    const host = window as unknown as ProbeHost;
+    if (host.fvociThreadProbe) clearInterval(host.fvociThreadProbe.id);
+    const samples = [performance.now()];
+    const id = setInterval(() => {
+      samples.push(performance.now());
+    }, 15);
+    host.fvociThreadProbe = { samples, id };
   });
-  return (await late) > 200;
+  let maxGap = 0;
+  try {
+    await viewerFrame(page).evaluate(() => {
+      const until = performance.now() + 350;
+      while (performance.now() < until) {
+        // Holding the thread.
+      }
+    });
+  } finally {
+    if (!page.isClosed()) {
+      maxGap = await page.evaluate(() => {
+        const host = window as unknown as ProbeHost;
+        const probe = host.fvociThreadProbe;
+        delete host.fvociThreadProbe;
+        if (!probe) return 0;
+        clearInterval(probe.id);
+        const samples = [...probe.samples, performance.now()];
+        return Math.max(0, ...samples.slice(1).map((t, i) => t - (samples[i] ?? t)));
+      });
+    }
+  }
+  return maxGap > 200;
 }
 
 /** How late a timer of 100 ms on the app's page fires, in milliseconds. */

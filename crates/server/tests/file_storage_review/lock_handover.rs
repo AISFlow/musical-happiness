@@ -16,6 +16,10 @@ use tokio::sync::oneshot;
 use crate::common::{Setup, TEST_WORKSPACE_ID};
 use crate::recorded;
 
+tokio::task_local! {
+    static IN_OBSERVED_REMOVAL: ();
+}
+
 /// Pauses a removal run after its second read: the list of due objects is the first,
 /// `held_objects` the second. Called on a blocking task of its own, so that the server
 /// and the watcher of its lock go on meanwhile.
@@ -28,6 +32,9 @@ struct AfterHoldQuery {
 
 impl Observer for AfterHoldQuery {
     fn called(&self, call: Call) {
+        if IN_OBSERVED_REMOVAL.try_with(|()| ()).is_err() {
+            return;
+        }
         if !matches!(call.access, Access::Read) || self.reads.fetch_add(1, Ordering::SeqCst) != 1 {
             return;
         }
@@ -92,6 +99,10 @@ async fn a_worker_that_observed_lock_loss_cannot_delete_the_new_holders_file() {
     let independent = Store::connect(&ts.app.config().database_connection)
         .await
         .expect("a separate pool controls the handover");
+    assert!(
+        ts.app.finish_background(Duration::from_secs(15)).await,
+        "startup background work finishes"
+    );
     let (reached, paused) = oneshot::channel();
     let (resume, wait) = mpsc::channel();
     assert!(
@@ -105,7 +116,7 @@ async fn a_worker_that_observed_lock_loss_cannot_delete_the_new_holders_file() {
     let old = ts.app.housekeeping();
     let runtime = tokio::runtime::Handle::current();
     let removing = tokio::task::spawn_blocking(move || {
-        runtime.block_on(old.remove_doomed_objects(now_millis()))
+        runtime.block_on(IN_OBSERVED_REMOVAL.scope((), old.remove_doomed_objects(now_millis())))
     });
     tokio::time::timeout(Duration::from_secs(10), paused)
         .await

@@ -53,13 +53,13 @@ pub(crate) fn start(app: &App) -> MailUpkeep {
         let enabled = app.inner.mail.is_enabled();
         (
             stop,
-            tokio::spawn(async move {
+            tokio::spawn(crate::scheduler::scope_background_upkeep(async move {
                 if enabled {
                     app.drain_mail(fence, stopping).await;
                 } else {
                     app.prune_mail_loop(fence, stopping).await;
                 }
-            }),
+            })),
         )
     });
     MailUpkeep {

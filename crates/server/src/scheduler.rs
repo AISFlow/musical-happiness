@@ -6,6 +6,35 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+tokio::task_local! {
+    static IN_HTTP_REQUEST: ();
+    static IN_BACKGROUND_UPKEEP: ();
+}
+
+/// Runs `future` inside the HTTP request task scope so [`in_http_request`] returns `true`
+/// across `.await` points on this task.
+pub(crate) async fn scope_http_request<F: Future>(future: F) -> F::Output {
+    IN_HTTP_REQUEST.scope((), future).await
+}
+
+/// Runs `future` inside the background upkeep task scope so [`in_background_upkeep`]
+/// returns `true` across `.await` points on this task.
+pub(crate) async fn scope_background_upkeep<F: Future>(future: F) -> F::Output {
+    IN_BACKGROUND_UPKEEP.scope((), future).await
+}
+
+/// Whether the current Tokio task is running inside an HTTP request scope.
+#[must_use]
+pub fn in_http_request() -> bool {
+    IN_HTTP_REQUEST.try_with(|()| ()).is_ok()
+}
+
+/// Whether the current Tokio task is running inside a background upkeep scope.
+#[must_use]
+pub fn in_background_upkeep() -> bool {
+    IN_BACKGROUND_UPKEEP.try_with(|()| ()).is_ok()
+}
+
 /// A piece of work that runs again and again, one interval apart, in a task of its own.
 ///
 /// Dropping the handle stops the task after the run that is under way;
@@ -70,7 +99,7 @@ impl RecurringTask {
                 tokio::select! {
                     biased;
                     () = stopped.cancelled() => return,
-                    _ = ticker.tick() => work().await,
+                    _ = ticker.tick() => scope_background_upkeep(work()).await,
                 }
             }
         });
@@ -220,5 +249,72 @@ mod tests {
         task.cancel().await;
 
         assert_eq!(finished.load(Ordering::SeqCst), 1, "the run finished");
+    }
+
+    /// Task-local scopes stay `true` across `.await` points on the scoped task and stay
+    /// `false` by default and on sibling spawned tasks.
+    #[tokio::test]
+    async fn task_scopes_track_await_points_and_isolate_sibling_tasks() {
+        assert!(!in_http_request(), "default outside HTTP scope");
+        assert!(!in_background_upkeep(), "default outside upkeep scope");
+
+        scope_http_request(async {
+            assert!(in_http_request(), "inside HTTP scope before await");
+            assert!(!in_background_upkeep(), "HTTP scope is not upkeep");
+            tokio::task::yield_now().await;
+            assert!(in_http_request(), "inside HTTP scope after await");
+            let sibling = tokio::spawn(async { (in_http_request(), in_background_upkeep()) })
+                .await
+                .expect("sibling joins");
+            assert_eq!(
+                sibling,
+                (false, false),
+                "sibling does not inherit HTTP scope"
+            );
+        })
+        .await;
+
+        assert!(!in_http_request(), "cleared after HTTP scope");
+
+        scope_background_upkeep(async {
+            assert!(in_background_upkeep(), "inside upkeep scope before await");
+            assert!(!in_http_request(), "upkeep scope is not HTTP");
+            tokio::task::yield_now().await;
+            assert!(in_background_upkeep(), "inside upkeep scope after await");
+            let sibling = tokio::spawn(async { (in_http_request(), in_background_upkeep()) })
+                .await
+                .expect("sibling joins");
+            assert_eq!(
+                sibling,
+                (false, false),
+                "sibling does not inherit upkeep scope"
+            );
+        })
+        .await;
+
+        assert!(!in_background_upkeep(), "cleared after upkeep scope");
+    }
+
+    /// Recurring tasks run each tick inside the background upkeep task scope.
+    #[tokio::test(start_paused = true)]
+    async fn recurring_task_runs_inside_background_upkeep_scope() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
+        let task =
+            RecurringTask::spawn_starting_now("Scoped Task", Duration::from_secs(1), move || {
+                let tx = Arc::clone(&tx);
+                async move {
+                    let before = (in_http_request(), in_background_upkeep());
+                    tokio::task::yield_now().await;
+                    let after = (in_http_request(), in_background_upkeep());
+                    if let Some(tx) = tx.lock().expect("oneshot lock").take() {
+                        let _ = tx.send((before, after));
+                    }
+                }
+            });
+        let (before, after) = rx.await.expect("scoped tick observed");
+        assert_eq!(before, (false, true), "upkeep scope set before await");
+        assert_eq!(after, (false, true), "upkeep scope kept after await");
+        task.cancel().await;
     }
 }

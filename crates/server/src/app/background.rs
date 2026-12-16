@@ -14,19 +14,34 @@ impl App {
     /// caller's span: what a request leaves behind (its mail, its notifications) logs
     /// with its `request_id`, after the line of its answer.
     pub fn spawn_background(&self, work: impl Future<Output = ()> + Send + 'static) {
-        self.inner.background.spawn(work.in_current_span());
+        self.inner
+            .background
+            .spawn(crate::scheduler::scope_background_upkeep(
+                work.in_current_span(),
+            ));
     }
 
     /// Runs `work` as a task of its own and returns its handle. Used to let a request
     /// handler finish what it started when its client goes away; shutdown waits for these
-    /// tasks as it does for background work. The task goes on in the caller's span: what
-    /// a request's handler logs there, and an organization it names on the span, are of
-    /// its request (`request_log::log_request`), as every API handler runs in such a task.
+    /// tasks as it does for background work. The task goes on in the caller's span and
+    /// request/upkeep task scope: what a request's handler logs or queries there is of its
+    /// request (`request_log::log_request`), as every API handler runs in such a task.
     pub(crate) fn spawn_tracked<T: Send + 'static>(
         &self,
         work: impl Future<Output = T> + Send + 'static,
     ) -> tokio::task::JoinHandle<T> {
-        self.inner.background.spawn(work.in_current_span())
+        let work = work.in_current_span();
+        if crate::scheduler::in_http_request() {
+            self.inner
+                .background
+                .spawn(crate::scheduler::scope_http_request(work))
+        } else if crate::scheduler::in_background_upkeep() {
+            self.inner
+                .background
+                .spawn(crate::scheduler::scope_background_upkeep(work))
+        } else {
+            self.inner.background.spawn(work)
+        }
     }
 
     /// Waits until all background work has finished, or `timeout` has passed. Returns
