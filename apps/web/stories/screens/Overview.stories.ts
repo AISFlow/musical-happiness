@@ -5,8 +5,11 @@ import ViewportOverview from './ViewportOverview.svelte';
 import { STORY_VIEWPORTS } from './viewports.ts';
 
 const SCREEN_STORY_OPTIONS = [
-  'workspace-switcher--current-workspace',
-  'activity-audit-list--every-action',
+  'screens-01-today-shell--today-all',
+  'screens-01-today-shell--today-learning',
+  'screens-01-today-shell--today-reviews',
+  'screens-01-today-shell--shell-sidebar-collapsed',
+  'screens-01-today-shell--shell-mobile-drawer-open',
 ] as const;
 
 const meta = {
