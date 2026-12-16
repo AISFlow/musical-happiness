@@ -14,7 +14,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{FromRow, Id, Row, Scope, Sql, Time};
+use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope, Sql, Time};
 use crate::directory::{HAS_PASSWORD, Making, org_kind, taken};
 use crate::error::StoreError;
 use crate::search_docs::select_documents;
@@ -234,30 +234,37 @@ impl Store {
     ) -> Result<Option<String>, StoreError> {
         self.system()
             .transaction(async |scope| {
-                let mut update = scope.sql("UPDATE notifications SET read_at = ");
-                update
+                // Single observation under a ranked row lock: an already-read row returns
+                // its org_id without writing a dead tuple and cannot race with a
+                // concurrent mark-unread into a spurious 404, while SSO-walled rows yield
+                // empty.
+                let lock = scope.row_lock(LockRank::Notification, notification_id, RowLock::Update);
+                let mut sql = scope.sql(
+                    "WITH current AS MATERIALIZED (\
+                     SELECT id, org_id, read_at FROM notifications WHERE recipient_id = ",
+                );
+                reader.push_theirs(&mut sql);
+                sql.push_bind(" AND id = ", Id(notification_id))
+                    .push_lock(lock)
+                    .push(
+                        "), updated AS (\
+                         UPDATE notifications AS n SET read_at = ",
+                    )
                     .push(&scope.greatest_open())
                     .bind(Time(now))
-                    .push(", updated_at) WHERE recipient_id = ");
-                reader.push_theirs(&mut update);
-                update
-                    .push_bind(" AND id = ", Id(notification_id))
-                    .push(" AND read_at IS NULL RETURNING org_id");
-                if let Some(row) = scope.fetch_optional(update).await? {
-                    return Ok(Some(row.id(0)?));
-                }
-                // Guarded idempotence: only return `Some(org_id)` if the row is already
-                // read AND its organization is currently opened by this session.
-                let mut already_read =
-                    scope.sql("SELECT org_id FROM notifications WHERE recipient_id = ");
-                reader.push_theirs(&mut already_read);
-                already_read
-                    .push_bind(" AND id = ", Id(notification_id))
-                    .push(" AND read_at IS NOT NULL");
-                match scope.fetch_optional(already_read).await? {
-                    Some(row) => Ok(Some(row.id(0)?)),
-                    None => Ok(None),
-                }
+                    .push(
+                        ", n.updated_at) FROM current AS c \
+                         WHERE n.org_id = c.org_id AND n.id = c.id AND c.read_at IS NULL \
+                         RETURNING n.org_id) \
+                         SELECT org_id FROM updated \
+                         UNION ALL \
+                         SELECT org_id FROM current WHERE read_at IS NOT NULL",
+                    );
+                scope
+                    .fetch_optional(sql)
+                    .await?
+                    .map(|row| row.id(0))
+                    .transpose()
             })
             .await
     }

@@ -131,7 +131,11 @@ async fn seed_containers_and_blocks(
          JOIN boards b ON b.rn = ((g - 1) % 20) + 1; \
          INSERT INTO card_assignees (org_id, container_id, card_id, user_id) \
          SELECT org_id, container_id, id, \
-           CASE WHEN row_number() OVER (ORDER BY id) <= 1500 THEN '{user_id}'::uuid \
+           CASE WHEN (due_date = '2026-12-15' AND NOT is_done \
+                      AND row_number() OVER (PARTITION BY (due_date = '2026-12-15' AND NOT is_done) ORDER BY id) <= 10) \
+                  OR (NOT (due_date = '2026-12-15' AND NOT is_done) \
+                      AND row_number() OVER (PARTITION BY (due_date = '2026-12-15' AND NOT is_done) ORDER BY id) <= 1490) \
+                THEN '{user_id}'::uuid \
                 ELSE '{other_user}'::uuid END \
          FROM blocks WHERE org_id = '{org_id}'::uuid AND type = 'card'; \
          INSERT INTO blocks (id, container_id, parent_id, created_by, modified_by, type, title, \
@@ -356,7 +360,7 @@ async fn audit_org_today_plans(s: &SeededHotpaths) {
         "blocks_due_date_idx",
         "blocks",
         2500,
-        1..=20,
+        10..=10,
     );
 
     // 4. Enrolled courses for workspace learning today (production SQL)

@@ -41,6 +41,13 @@ const STUB_SOURCES_LINKED_MAX: usize = 50;
 /// database pool checkouts across batches.
 const STUB_PRELOAD_BATCH: usize = 4;
 
+/// Slices candidate stub source IDs into bounded preload batches, capping total rewritten
+/// sources at [`STUB_SOURCES_LINKED_MAX`] and each batch at [`STUB_PRELOAD_BATCH`].
+fn stub_preload_batches(sources: &[String]) -> impl Iterator<Item = &[String]> {
+    let capped = &sources[..sources.len().min(STUB_SOURCES_LINKED_MAX)];
+    capped.chunks(STUB_PRELOAD_BATCH)
+}
+
 /// A refusal of front matter, a canvas or a question, as the request's error: a 400
 /// whose entry of `errors` names the member and the reason.
 pub(crate) fn refused(refusal: NoteRefusal) -> AppError {
@@ -171,25 +178,23 @@ impl App {
         agent: Option<ByAgent<'_>>,
     ) -> u32 {
         let mut linked = 0;
-        let to_link: Vec<&str> = sources
-            .iter()
-            .take(STUB_SOURCES_LINKED_MAX)
-            .map(String::as_str)
-            .collect();
-        for chunk in to_link.chunks(STUB_PRELOAD_BATCH) {
-            let mut preloaded = match self.store().pages_of_wiki(&wiki.id, chunk).await {
+        let mut chunk_ids = Vec::with_capacity(STUB_PRELOAD_BATCH);
+        for chunk in stub_preload_batches(sources) {
+            chunk_ids.clear();
+            chunk_ids.extend(chunk.iter().map(String::as_str));
+            let mut preloaded = match self.store().pages_of_wiki(&wiki.id, &chunk_ids).await {
                 Ok(pages) => pages,
                 Err(error) => {
                     tracing::warn!(
                         %error,
                         wiki_id = %wiki.id,
-                        batch_len = chunk.len(),
+                        batch_len = chunk_ids.len(),
                         "batch preload of stub sources failed; falling back to per-source reads"
                     );
                     HashMap::new()
                 }
             };
-            for &source_id in chunk {
+            for &source_id in &chunk_ids {
                 let initial = preloaded.remove(source_id);
                 match self
                     .link_title_in(user_id, wiki, source_id, initial, (title, target_id), agent)
@@ -372,5 +377,44 @@ impl App {
             })
             .collect();
         Ok(NotesFound { notes, truncated })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STUB_PRELOAD_BATCH, STUB_SOURCES_LINKED_MAX, stub_preload_batches};
+
+    #[test]
+    fn stub_preload_batches_bound_batch_size_and_total_sources() {
+        assert!(
+            (1..=4).contains(&STUB_PRELOAD_BATCH),
+            "STUB_PRELOAD_BATCH must stay <= 4 to cap peak body buffers at <= 24 MiB"
+        );
+
+        let fifteen: Vec<String> = (0..15).map(|i| format!("src-{i}")).collect();
+        let batches_15: Vec<usize> = stub_preload_batches(&fifteen)
+            .map(<[String]>::len)
+            .collect();
+        assert!(
+            batches_15.len() >= 4,
+            "15 stub sources must span >= 4 bounded batches, got {batches_15:?}"
+        );
+        assert!(
+            batches_15.iter().all(|&len| (1..=4).contains(&len)),
+            "every preload batch must stay within 1..=4, got {batches_15:?}"
+        );
+        assert_eq!(batches_15.iter().sum::<usize>(), 15);
+
+        let sixty: Vec<String> = (0..60).map(|i| format!("src-{i}")).collect();
+        let batches_60: Vec<usize> = stub_preload_batches(&sixty).map(<[String]>::len).collect();
+        assert_eq!(
+            batches_60.iter().sum::<usize>(),
+            STUB_SOURCES_LINKED_MAX,
+            "total preloaded sources must cap at STUB_SOURCES_LINKED_MAX"
+        );
+        assert!(
+            batches_60.len() >= 13 && batches_60.iter().all(|&len| (1..=4).contains(&len)),
+            "50 stub sources must split into >= 13 bounded batches (<= 4), got {batches_60:?}"
+        );
     }
 }

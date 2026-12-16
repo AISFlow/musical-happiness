@@ -325,6 +325,8 @@ pub(crate) enum LockRank {
     Session,
     /// An API token, under its account and its session.
     ApiToken,
+    /// A recipient's notification row (`notifications`), locked by its identifier.
+    Notification,
     /// The turn of an address of the suppression list ([`Scope::take_address_turn`]),
     /// taken for each recipient of an event in the order of their digests.
     MailAddress,

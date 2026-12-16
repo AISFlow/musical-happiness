@@ -2,11 +2,17 @@
 //! session bootstrap, `account_today` / `workspace_today`, `board_snapshot`,
 //! `board_computed`, `cross_workspace_copy`, and `page_from_stub`.
 
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use fvoci_model::{
     AccountToday, Container, ContainerVisibility, OrgKind, UserWorkspace, WorkspaceToday, new_id,
 };
+use fvoci_store::{Access, Call, Observer};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use sqlx::Connection as _;
+use sqlx::postgres::PgConnection;
 
 use crate::boards::new_board;
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
@@ -426,11 +432,17 @@ async fn demoted_or_removed_workspace_member_cannot_copy_open_template() {
     ts.teardown().await;
 }
 
-async fn assert_stub_source_linked(ts: &TestServer, path: &str, target_id: &str, label: &str) {
+async fn assert_stub_source_linked(
+    ts: &TestServer,
+    path: &str,
+    target_id: &str,
+    preserved_text: &str,
+    label: &str,
+) {
     let body = ts.client.get(path).await.value().to_string();
     assert!(
-        body.contains(target_id) && !body.contains("[[Target]]"),
-        "{label}: {body}"
+        body.contains(target_id) && !body.contains("[[Target]]") && body.contains(preserved_text),
+        "{label} (expected preserved text `{preserved_text}`): {body}"
     );
 }
 
@@ -484,23 +496,26 @@ async fn stub_link_retries_stale_preload_conflict_rechecks_empty_and_falls_back(
     .await;
 
     let target = ("Target", target_id.as_str());
-    for (source_id, path, preload, label) in [
+    for (source_id, path, preload, preserved_text, label) in [
         (
             s_conflict.as_str(),
             conflict_path.as_str(),
             Some(preloaded_conflict),
+            "edited concurrently, still ",
             "stale-preload conflict",
         ),
         (
             s_stale_empty.as_str(),
             stale_empty_path.as_str(),
             Some(preloaded_empty),
+            "added ",
             "stale-empty recheck",
         ),
         (
             s_fallback.as_str(),
             fallback_path.as_str(),
             None,
+            "via ",
             "None preload fallback",
         ),
     ] {
@@ -509,7 +524,7 @@ async fn stub_link_retries_stale_preload_conflict_rechecks_empty_and_falls_back(
             .await
             .expect(label);
         assert!(linked, "{label}");
-        assert_stub_source_linked(&ts, path, &target_id, label).await;
+        assert_stub_source_linked(&ts, path, &target_id, preserved_text, label).await;
     }
 
     let missing_id = new_id();
@@ -518,6 +533,189 @@ async fn stub_link_retries_stale_preload_conflict_rechecks_empty_and_falls_back(
         .await
         .expect("missing page is skipped best-effort");
     assert!(!linked_missing, "missing page returns false");
+
+    ts.teardown().await;
+}
+
+#[derive(Debug, Clone, Default)]
+struct AccessLog(Arc<Mutex<Vec<Access>>>);
+
+impl AccessLog {
+    fn clear(&self) {
+        self.0.lock().expect("access log").clear();
+    }
+
+    fn snapshot(&self) -> Vec<Access> {
+        self.0.lock().expect("access log").clone()
+    }
+}
+
+impl Observer for AccessLog {
+    fn called(&self, call: Call) {
+        self.0.lock().expect("access log").push(call.access);
+    }
+
+    fn waited_for_connection(&self, _waited: Duration) {}
+}
+
+/// Resolving 15 stub source pages issues >= 4 bounded preload batches interleaved with
+/// page rewrites (rather than 1 unbounded preload batch before all 15 rewrites).
+#[tokio::test]
+async fn stub_preload_issues_bounded_batches_for_15_sources() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let wiki_id = wiki_of(&ts.client, TEST_WS, "BoundedBatchWiki").await;
+    for i in 0..15 {
+        let p = page_of(&ts.client, TEST_WS, &wiki_id, &format!("BatchSrc {i}")).await;
+        let path = format!("{TEST_WS}/wikis/{wiki_id}/pages/{p}");
+        says(&ts.client, &path, json!([text("link [[BoundedTarget]]")])).await;
+    }
+    settle(&ts).await;
+
+    let log = AccessLog::default();
+    assert!(
+        ts.app.store().observe(Box::new(log.clone())),
+        "access log observer installed"
+    );
+    log.clear();
+
+    let stub = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/wikis/{wiki_id}/pages/from-stub"),
+            &json!({"title": "BoundedTarget"}),
+        )
+        .await;
+    stub.check_created();
+    assert_eq!(stub.value()["linkedSources"], 15);
+
+    let events = log.snapshot();
+    // Skip writes before `page_for_stub` (none), then count reads preceding each of the
+    // 15 source page rewrites after `page_for_stub`: each batch boundary issues a
+    // `pages_of_wiki` read plus the page's `has_unwritten_body` check (>= 2 reads),
+    // whereas an unbounded single preload has only 1 such boundary.
+    let mut after_first_write = events.iter().skip_while(|&&access| access != Access::Write);
+    assert_eq!(after_first_write.next(), Some(&Access::Write));
+    let mut reads_before_rewrite = Vec::new();
+    let mut reads = 0_usize;
+    for &access in after_first_write {
+        match access {
+            Access::Read => reads += 1,
+            Access::Write => {
+                reads_before_rewrite.push(reads);
+                reads = 0;
+            }
+        }
+    }
+    assert_eq!(
+        reads_before_rewrite.len(),
+        15,
+        "expected 15 source rewrite transactions, got {reads_before_rewrite:?}"
+    );
+    let batch_boundaries = reads_before_rewrite
+        .iter()
+        .filter(|&&count| count >= 2)
+        .count();
+    assert!(
+        batch_boundaries >= 4,
+        "15 stub sources must trigger >= 4 bounded preload batches, got reads_before_rewrite={reads_before_rewrite:?}"
+    );
+
+    ts.teardown().await;
+}
+
+/// Holding `ACCESS EXCLUSIVE` on `container_members` lets `enter_workspace` finish with
+/// the copier's initial `Member` role and blocks `access_facts`. Demoting the copier to
+/// `Guest` and flipping the private template to `Open` while blocked must yield `404`
+/// once the lock releases (never combining the stale `Member` role with the newly `Open`
+/// template).
+#[tokio::test]
+async fn mid_request_copy_role_revocation_race_returns_not_found() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let user2_id = ts.client2.me().await.id;
+    let user2_personal = ts
+        .client2
+        .get("/users/me/workspaces")
+        .await
+        .ok_json::<Vec<UserWorkspace>>()
+        .into_iter()
+        .find(|w| w.kind == OrgKind::Personal)
+        .expect("user2 personal workspace")
+        .id;
+
+    let template: Container = ts
+        .client
+        .create_board(&Container {
+            is_template: true,
+            ..new_board(
+                TEST_WORKSPACE_ID,
+                ContainerVisibility::Private,
+                "Private Template Race",
+            )
+        })
+        .await
+        .created_json();
+    let copy_path = format!("{TEST_WS}/containers/{}/copy-to-workspace", template.id);
+    let body = json!({"targetWorkspaceId": user2_personal});
+
+    let mut lock_conn = PgConnection::connect(&ts.config.database_connection)
+        .await
+        .expect("lock connection");
+    let mut held = lock_conn.begin().await.expect("lock transaction");
+    sqlx::query("LOCK TABLE container_members IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .expect("hold ACCESS EXCLUSIVE lock on container_members");
+
+    let copier = ts.client2.clone();
+    let copy_task = tokio::spawn(async move { copier.post(&copy_path, &body).await });
+
+    let waiting = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks \
+                 WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+                 AND relation = 'container_members'::regclass \
+                 AND mode = 'AccessShareLock' AND NOT granted",
+            )
+            .fetch_one(&mut *held)
+            .await
+            .expect("observe waiting access_facts");
+            if count >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        waiting.is_ok(),
+        "copy request must finish enter_workspace and block on container_members"
+    );
+
+    // While copy_task is blocked after enter_workspace, demote user2 to Guest and flip
+    // the private template to Open (neither touches container_members).
+    set_role(&ts, &user2_id, "guest").await;
+    let flipped = ts
+        .app
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE containers SET visibility = 'open' WHERE id = '{}'",
+            template.id
+        ))
+        .await
+        .expect("flip private template to open");
+    assert_eq!(flipped, 1, "private template flipped to open");
+
+    held.commit().await.expect("release container_members lock");
+    lock_conn.close().await.expect("close lock connection");
+
+    let response = copy_task.await.expect("copy task finishes");
+    assert_eq!(
+        response.status,
+        StatusCode::NOT_FOUND,
+        "mid-request demoted guest must not copy newly opened template: {}",
+        response.text()
+    );
 
     ts.teardown().await;
 }
