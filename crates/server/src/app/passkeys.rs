@@ -22,7 +22,7 @@ use crate::auth::webauthn::{self, ALGORITHMS, ClientData, RelyingParty};
 use crate::error::{AppError, Reason};
 
 /// What the browser shows of the server as the relying party.
-const RELYING_PARTY_NAME: &str = "fvoci";
+const RELYING_PARTY_NAME: &str = "FVOCI";
 
 impl App {
     /// The server as the relying party of WebAuthn, if browsers make passkeys for its

@@ -5,8 +5,8 @@
   "onboarding": true,
   "board": {
     "id": "b4b96ed2-37eb-5214-80d4-0fc05fc5ecad",
-    "title": "Getting started with fvoci",
-    "description": "One card for each thing fvoci does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
+    "title": "Getting started with FVOCI",
+    "description": "One card for each thing FVOCI does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
     "icon": "👋",
     "showDescription": true,
     "dueDatePropertyId": "0181ce69-589b-5981-9166-9a7340b53a48",
@@ -1681,7 +1681,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "“Add board, wiki, or course” in the sidebar offers an empty board alongside built-in templates. Each template shows another side of fvoci."
+                "text": "“Add board, wiki, or course” in the sidebar offers an empty board alongside built-in templates. Each template shows another side of FVOCI."
               }
             ]
           },

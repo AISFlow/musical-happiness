@@ -191,7 +191,7 @@ describe('BoardViewHost chunk vs mount errors and stale-build reload', () => {
     chunkReload.staleBuild.detected = true;
     flushSync();
     expect(place.querySelector('[role="alert"]')).toHaveTextContent(
-      'A new version of fvoci is available.',
+      'A new version of FVOCI is available.',
     );
     const button = place.querySelector('button');
     expect(button?.textContent).toBe('Reload');

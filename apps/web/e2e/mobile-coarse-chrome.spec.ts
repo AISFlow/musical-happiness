@@ -98,7 +98,7 @@ for (const vp of VIEWPORTS) {
     }) => {
       await openApp(page);
 
-      // Instantiate the Korean welcome template (`fvoci 시작하기`), which includes `걸리는 시간(분)` and `달력`.
+      // Instantiate the Korean welcome template (`FVOCI 시작하기`), which includes `걸리는 시간(분)` and `달력`.
       const place = await page.evaluate(async () => {
         type Backend = {
           workspaces(): Promise<{ id: string }[]>;
@@ -114,7 +114,7 @@ for (const vp of VIEWPORTS) {
         const [workspace] = await backend.workspaces();
         if (!workspace) throw new Error('no workspace');
         const templates = await backend.templates(workspace.id);
-        const koWelcome = templates.find((tpl) => tpl.title === 'fvoci 시작하기');
+        const koWelcome = templates.find((tpl) => tpl.title === 'FVOCI 시작하기');
         if (!koWelcome) throw new Error('no Korean welcome template');
         const board = await backend.duplicateContainer(koWelcome.id, false, workspace.id);
         const views = await backend.views(board.id);

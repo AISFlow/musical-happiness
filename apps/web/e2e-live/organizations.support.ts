@@ -76,7 +76,7 @@ export async function startOrganization(page: Page, owner: Person): Promise<void
   await form.getByLabel(/^confirm password$/i).fill(owner.password);
   await form.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
-  await expect(boardLink(page, 'Getting started with fvoci')).toHaveAttribute(
+  await expect(boardLink(page, 'Getting started with FVOCI')).toHaveAttribute(
     'aria-current',
     'page',
   );

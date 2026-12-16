@@ -132,8 +132,8 @@ export function syncLibrary(env, options = {}) {
 
 export async function buildClientFromStored(env) {
   const serverUrl = getSavedServerUrl(env);
-  if (!serverUrl) throw new Error("fvoci server URL is not configured in Zotero Settings");
+  if (!serverUrl) throw new Error("FVOCI server URL is not configured in Zotero Settings");
   const token = await loadStoredToken(env, serverUrl);
-  if (!token) throw new Error("fvoci device token is missing from Zotero Login Manager");
+  if (!token) throw new Error("FVOCI device token is missing from Zotero Login Manager");
   return createClient(env, { serverUrl, token });
 }

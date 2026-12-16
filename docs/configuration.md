@@ -502,7 +502,7 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 | `edu_domains_allow` | `FVOCI_EDU_DOMAINS_ALLOW` | 문자열 목록 | `[]` | EDU 셀프 인증에서 학술 도메인으로 추가 허용할 DNS 접미사 목록(환경 변수에서는 쉼표 구분). 서버 시작 시 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로만 일치합니다. 올바르지 않은 도메인 이름은 시작 오류입니다 |
 | `edu_domains_deny` | `FVOCI_EDU_DOMAINS_DENY` | 문자열 목록 | `[]` | 기본 학술 도메인 규칙이나 `edu_domains_allow`에 맞더라도 EDU 셀프 인증에서 거절할 DNS 접미사 목록(환경 변수에서는 쉼표 구분). 온전한 레이블 단위로 일치하며 항상 허용보다 우선합니다 |
 | `edu_orgs_per_user` | `FVOCI_EDU_ORGS_PER_USER` | 정수(1–100) | `2` | 인증된 사용자 한 명 또는 학술 이메일 주소 하나가 동시에 유지할 수 있는 활성 EDU 조직의 최대 수. 0이거나 100 초과면 시작 오류입니다 |
-| `form_badge_url` | `FVOCI_FORM_BADGE_URL` | 문자열 | `"https://fvoci.com"` | 공개 입력 양식(`/forms/{token}`) 하단의 "Powered by fvoci" 링크 대상. 사용자 정보(`@`)·질의 문자열(`?`)·조각(`#`)·공백이 없는 `https://` URL이어야 하며, 어긋나면 시작 오류입니다 |
+| `form_badge_url` | `FVOCI_FORM_BADGE_URL` | 문자열 | `"https://fvoci.com"` | 공개 입력 양식(`/forms/{token}`) 하단의 "Powered by FVOCI" 링크 대상. 사용자 정보(`@`)·질의 문자열(`?`)·조각(`#`)·공백이 없는 `https://` URL이어야 하며, 어긋나면 시작 오류입니다 |
 
 요금제는 데이터로 관리합니다.
 6개 등급(`free`, `edu`, `edu_pro`, `team`, `team_pro`, `enterprise`)의 정액(flat) 값과 좌석당(per-seat) 증분 및 손익분기 좌석 수는 `entitlement_tiers` 표에 저장하며, 조직마다 `org_entitlements` 행 하나가 등급·과금 방식(`billing_mode`: `flat` | `per_seat`)·계약 좌석 수(`licensed_seats`)·재정의를 보관합니다.

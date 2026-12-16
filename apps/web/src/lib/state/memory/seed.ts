@@ -187,7 +187,7 @@ export function seedWorld(templates: readonly SeedTemplate[]): SeededWorld {
   let tick = 0;
   const clock = (): number => SEED_EPOCH + (tick += 1) * MINUTE;
   const world = new World(clock);
-  world.workspace = { id: world.newId(), title: 'fvoci', kind: 'shared' };
+  world.workspace = { id: world.newId(), title: 'FVOCI', kind: 'shared' };
 
   const users: User[] = PEOPLE.map((person, index) => {
     const at = world.now();

@@ -807,7 +807,7 @@ test('the window changes size under an open card: the text, the caret, the focus
   const [start, ...rest] = SIZES;
 
   await page.setViewportSize(start);
-  await openCard(page, 'Getting started with fvoci', 'Write in the body');
+  await openCard(page, 'Getting started with FVOCI', 'Write in the body');
   await expect(dialog(page)).toHaveAttribute('data-frame', 'full');
   const editor = await bodyEditor(page);
 

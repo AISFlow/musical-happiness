@@ -200,7 +200,7 @@ describe("fvoci Zotero plugin", () => {
     await assert.rejects(() => syncMod.syncLibrary(mock.env), (error) => error.message === detail);
     assert.equal(mock.errors[0].message, detail, "the log keeps what the server said");
     assert.equal(mock.alerts.length, 1);
-    assert.equal(mock.alerts[0].msg, "That did not work with fvoci.");
+    assert.equal(mock.alerts[0].msg, "That did not work with FVOCI.");
     assert.ok(!mock.alerts[0].msg.includes(detail));
   });
 
@@ -218,7 +218,7 @@ describe("fvoci Zotero plugin", () => {
       mock.alerts.map((alert) => alert.title),
       [sharing, citation, citation],
     );
-    assert.ok(mock.alerts.every((alert) => alert.msg === "That did not work with fvoci."));
+    assert.ok(mock.alerts.every((alert) => alert.msg === "That did not work with FVOCI."));
   });
 
   it("toggles collection sharing via collectionTreeRows and cites via card search picker", async () => {

@@ -2,7 +2,7 @@
  * Wave 24C UI tests:
  * - OrgUsage meters, timezone reset text, API-driven tier table, EDU self-service errors & success
  * - OrgPolicy hideFormBadge toggle visibility gated by `canHideFormBadge`
- * - FormApp "Powered by fvoci" link (`rel="noopener"`, `referrerpolicy="no-referrer"`, hidden when `showBadge: false`)
+ * - FormApp "Powered by FVOCI" link (`rel="noopener"`, `referrerpolicy="no-referrer"`, hidden when `showBadge: false`)
  * - ConfirmEmailPage EDU confirmation mode (`?edu=1`)
  * - AuditList export button (success and 403 `plan_limit`)
  * - ProductStatsTab 30-day de-identified stats table and `k >= 5` suppression display
@@ -526,7 +526,7 @@ describe('OrgPolicy hideFormBadge capability gate', () => {
   });
 });
 
-describe('FormApp Powered by fvoci badge', () => {
+describe('FormApp Powered by FVOCI badge', () => {
   const baseForm: PublicForm = {
     title: 'Feedback',
     description: '',
@@ -550,7 +550,7 @@ describe('FormApp Powered by fvoci badge', () => {
     expect(link).toHaveAttribute('href', 'https://fvoci.com/');
     expect(link).toHaveAttribute('rel', 'noopener');
     expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
-    expect(link).toHaveTextContent('Powered by fvoci');
+    expect(link).toHaveTextContent('Powered by FVOCI');
 
     cleanup();
     const hiddenForms: PublicForms = {

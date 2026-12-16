@@ -41,7 +41,7 @@ test('a calendar view is made from the list of kinds, placed by the first date',
   page,
 }, info) => {
   await page.clock.setFixedTime(NOW);
-  await openView(page, info, 'Getting started with fvoci', 'Board');
+  await openView(page, info, 'Getting started with FVOCI', 'Board');
   const header = page.getByTestId('view-header');
   await header.locator('[data-tool="views"]').click();
   await page.getByRole('menuitem', { name: 'Add calendar view' }).click();

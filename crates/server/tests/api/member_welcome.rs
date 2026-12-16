@@ -14,8 +14,8 @@ use crate::fake_oidc::{FakeProvider, Person};
 use crate::oidc::{Browser, org_of, set_provider, with_key_and_private_addresses};
 
 /// The title of the built-in welcome board, in English and in Korean.
-const WELCOME_TITLE: &str = "Getting started with fvoci";
-const WELCOME_TITLE_KO: &str = "fvoci 시작하기";
+const WELCOME_TITLE: &str = "Getting started with FVOCI";
+const WELCOME_TITLE_KO: &str = "FVOCI 시작하기";
 
 /// A server that holds the built-in templates, with its first user and a second one
 /// whom a link for members let in.

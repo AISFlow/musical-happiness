@@ -25,44 +25,44 @@ import { mountTitleHost } from './window-title-host.svelte.ts';
 
 afterEach(() => {
   cleanup();
-  document.title = 'fvoci';
+  document.title = 'FVOCI';
 });
 
 describe('the window title', () => {
   it('names the item, then what holds it, then the app', () => {
     expect(windowTitle(['Book the venue', 'Launch plan'])).toBe(
-      'Book the venue · Launch plan — fvoci',
+      'Book the venue · Launch plan — FVOCI',
     );
-    expect(windowTitle(['Getting started', 'Handbook'])).toBe('Getting started · Handbook — fvoci');
-    expect(windowTitle(['일기', '11월 26일'])).toBe('일기 · 11월 26일 — fvoci');
+    expect(windowTitle(['Getting started', 'Handbook'])).toBe('Getting started · Handbook — FVOCI');
+    expect(windowTitle(['일기', '11월 26일'])).toBe('일기 · 11월 26일 — FVOCI');
   });
 
   it('leaves out what is not there, and is the app alone for nothing', () => {
-    expect(windowTitle([undefined, 'Launch plan'])).toBe('Launch plan — fvoci');
-    expect(windowTitle([undefined, 'Handbook'])).toBe('Handbook — fvoci');
-    expect(windowTitle([' ', undefined])).toBe('fvoci');
+    expect(windowTitle([undefined, 'Launch plan'])).toBe('Launch plan — FVOCI');
+    expect(windowTitle([undefined, 'Handbook'])).toBe('Handbook — FVOCI');
+    expect(windowTitle([' ', undefined])).toBe('FVOCI');
   });
 
   it('updates document.title reactively, lets inner screens override outer ones, and restores on unmount', async () => {
     const outer = mountTitleHost([undefined, 'Launch plan']);
     await tick();
-    expect(document.title).toBe('Launch plan — fvoci');
+    expect(document.title).toBe('Launch plan — FVOCI');
 
     outer.parts = ['Ship a11y', 'Launch plan'];
     await tick();
-    expect(document.title).toBe('Ship a11y · Launch plan — fvoci');
+    expect(document.title).toBe('Ship a11y · Launch plan — FVOCI');
 
     const inner = mountTitleHost(['Page not found']);
     await tick();
-    expect(document.title).toBe('Page not found — fvoci');
+    expect(document.title).toBe('Page not found — FVOCI');
 
     inner.destroy();
     await tick();
-    expect(document.title).toBe('Ship a11y · Launch plan — fvoci');
+    expect(document.title).toBe('Ship a11y · Launch plan — FVOCI');
 
     outer.destroy();
     await tick();
-    expect(document.title).toBe('fvoci');
+    expect(document.title).toBe('FVOCI');
   });
 
   it('lets a child screen win when parent and child mount in the same flush, and restores the parent when the child unmounts', async () => {
@@ -76,16 +76,16 @@ describe('the window title', () => {
       // Before `workspace.load()`, `workspace.me` is undefined so `MyTimePage` mounts `<NotFound>` in the same flush.
       const view = render(MyTimePage, { props: { workspace, router } });
       await tick();
-      expect(document.title).toBe('Page not found — fvoci');
+      expect(document.title).toBe('Page not found — FVOCI');
 
       // Loading the workspace unmounts `<NotFound>` and reveals `MyTimeScreen`, restoring `MyTimePage`'s title.
       await workspace.load();
       await waitFor(() => {
-        expect(document.title).toBe(`${m.time_title()} — fvoci`);
+        expect(document.title).toBe(`${m.time_title()} — FVOCI`);
       });
 
       view.unmount();
-      expect(document.title).toBe('fvoci');
+      expect(document.title).toBe('FVOCI');
     } finally {
       workspace.close();
     }
@@ -99,9 +99,9 @@ describe('the window title', () => {
 
     const notFound = render(NotFound, { props: { router } });
     await tick();
-    expect(document.title).toBe('Page not found — fvoci');
+    expect(document.title).toBe('Page not found — FVOCI');
     notFound.unmount();
-    expect(document.title).toBe('fvoci');
+    expect(document.title).toBe('FVOCI');
 
     const signIn = render(SignInPage, {
       props: {
@@ -111,12 +111,12 @@ describe('the window title', () => {
       },
     });
     await tick();
-    expect(document.title).toBe('Sign in — fvoci');
+    expect(document.title).toBe('Sign in — FVOCI');
     await fireEvent.click(await screen.findByRole('button', { name: /Create an account/ }));
     await tick();
-    expect(document.title).toBe('Create an account — fvoci');
+    expect(document.title).toBe('Create an account — FVOCI');
     signIn.unmount();
-    expect(document.title).toBe('fvoci');
+    expect(document.title).toBe('FVOCI');
 
     const secretToken = 'secret-invite-token-999';
     const invite = render(InvitePage, {
@@ -140,12 +140,12 @@ describe('the window title', () => {
       },
     });
     await waitFor(() => {
-      expect(document.title).toBe('Invitation — fvoci');
+      expect(document.title).toBe('Invitation — FVOCI');
     });
     expect(document.title).not.toContain(secretToken);
     expect(document.title).not.toContain('Confidential Project');
     invite.unmount();
-    expect(document.title).toBe('fvoci');
+    expect(document.title).toBe('FVOCI');
 
     const unavailableInvite = render(InvitePage, {
       props: {
@@ -161,10 +161,10 @@ describe('the window title', () => {
       },
     });
     await waitFor(() => {
-      expect(document.title).toBe(`${m.invite_unavailable_title()} — fvoci`);
+      expect(document.title).toBe(`${m.invite_unavailable_title()} — FVOCI`);
     });
     unavailableInvite.unmount();
-    expect(document.title).toBe('fvoci');
+    expect(document.title).toBe('FVOCI');
 
     const orgApi = {
       organization: () =>
@@ -192,9 +192,9 @@ describe('the window title', () => {
       },
     });
     await tick();
-    expect(document.title).toBe('Acme · Organization — fvoci');
+    expect(document.title).toBe('Acme · Organization — FVOCI');
     org.unmount();
-    expect(document.title).toBe('fvoci');
+    expect(document.title).toBe('FVOCI');
   });
 
   it('ignores out-of-order InvitePage preview completions when token changes', async () => {
@@ -249,14 +249,14 @@ describe('the window title', () => {
       homeHref: '/',
     });
     await waitFor(() => {
-      expect(document.title).toBe(`${m.invite_page_title()} — fvoci`);
+      expect(document.title).toBe(`${m.invite_page_title()} — FVOCI`);
     });
 
     // Stale `tok-a` fails with `invitation_unavailable` AFTER `tok-b` succeeded — title stays `Invitation`.
     rejectA?.(new BackendError(404, { reason: 'invitation_unavailable' }));
     await Promise.resolve();
     await tick();
-    expect(document.title).toBe(`${m.invite_page_title()} — fvoci`);
+    expect(document.title).toBe(`${m.invite_page_title()} — FVOCI`);
 
     // Reverse race: slow valid `tok-c` followed by fast unavailable `tok-d`.
     await view.rerender({
@@ -282,14 +282,14 @@ describe('the window title', () => {
       homeHref: '/',
     });
     await waitFor(() => {
-      expect(document.title).toBe(`${m.invite_unavailable_title()} — fvoci`);
+      expect(document.title).toBe(`${m.invite_unavailable_title()} — FVOCI`);
     });
 
     // Stale `tok-c` resolves AFTER `tok-d` failed — title stays unavailable.
     resolveC?.({ inviterName: 'Ada', workspaceName: 'Acme', ssoRequired: false });
     await Promise.resolve();
     await tick();
-    expect(document.title).toBe(`${m.invite_unavailable_title()} — fvoci`);
+    expect(document.title).toBe(`${m.invite_unavailable_title()} — FVOCI`);
 
     view.unmount();
   });

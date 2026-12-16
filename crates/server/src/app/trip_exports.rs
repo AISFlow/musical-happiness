@@ -187,7 +187,7 @@ fn day_routes(source: &ExportSource) -> Vec<(&TripNote, Vec<&TripNotePlace>)> {
 pub(crate) fn render_gpx(source: &ExportSource) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <gpx version=\"1.1\" creator=\"fvoci\" \
+         <gpx version=\"1.1\" creator=\"FVOCI\" \
          xmlns=\"http://www.topografix.com/GPX/1/1\">\n  <metadata>\n    <name>",
     );
     push_xml_escaped(&mut xml, &source.title);
@@ -285,7 +285,7 @@ pub(crate) fn render_ics(source: &ExportSource, dtstamp: &str) -> String {
     for line in [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//fvoci//trip//EN",
+        "PRODID:-//FVOCI//trip//EN",
     ] {
         push_ics_line(&mut out, line);
     }

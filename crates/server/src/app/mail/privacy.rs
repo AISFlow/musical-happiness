@@ -238,10 +238,10 @@ impl AnnualNotice<'_> {
     fn subject(&self, language: Language) -> String {
         match language {
             Language::English => format!(
-                "Your {} notice of how fvoci uses your personal data",
+                "Your {} notice of how FVOCI uses your personal data",
                 self.year
             ),
-            Language::Korean => format!("{}년 fvoci 개인정보 이용·제공 내역 안내", self.year),
+            Language::Korean => format!("{}년 FVOCI 개인정보 이용·제공 내역 안내", self.year),
         }
     }
 

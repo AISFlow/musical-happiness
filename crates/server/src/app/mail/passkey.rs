@@ -55,28 +55,28 @@ impl Content {
         let (subject, said, ending) = match language {
             Language::English => {
                 let said = if shown_label.is_empty() {
-                    format!("A new passkey was added to your fvoci account {username}.")
+                    format!("A new passkey was added to your FVOCI account {username}.")
                 } else {
                     format!(
-                        "A new passkey “{shown_label}” was added to your fvoci account {username}."
+                        "A new passkey “{shown_label}” was added to your FVOCI account {username}."
                     )
                 };
                 (
-                    "A new passkey was added to your fvoci account",
+                    "A new passkey was added to your FVOCI account",
                     said,
                     "If you did not add this passkey, remove it in your account security settings and change your password right away.",
                 )
             }
             Language::Korean => {
                 let said = if shown_label.is_empty() {
-                    format!("fvoci 계정 {username}에 새 패스키가 추가되었습니다.")
+                    format!("FVOCI 계정 {username}에 새 패스키가 추가되었습니다.")
                 } else {
                     format!(
-                        "fvoci 계정 {username}에 새 패스키 “{shown_label}”이(가) 추가되었습니다."
+                        "FVOCI 계정 {username}에 새 패스키 “{shown_label}”이(가) 추가되었습니다."
                     )
                 };
                 (
-                    "fvoci 계정에 새 패스키가 추가되었습니다",
+                    "FVOCI 계정에 새 패스키가 추가되었습니다",
                     said,
                     "직접 추가하지 않았다면 계정 보안 설정에서 해당 패스키를 삭제하고 즉시 비밀번호를 변경하세요.",
                 )

@@ -48,7 +48,7 @@ use crate::request_log::Peer;
 pub(crate) const PREFIX: &str = "/dav";
 
 /// RFC 7617 Basic auth challenge returned on missing/invalid `/dav/**` credentials.
-const BASIC_CHALLENGE: &str = r#"Basic realm="fvoci WebDAV", charset="UTF-8""#;
+const BASIC_CHALLENGE: &str = r#"Basic realm="FVOCI WebDAV", charset="UTF-8""#;
 
 /// Router mounted at [`PREFIX`] (`/dav`), outside `/api/v1` (no JSON/CSRF middleware).
 pub(crate) fn router() -> Router<App> {

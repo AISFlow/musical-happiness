@@ -3,7 +3,7 @@
  * - Organization usage view: meters, API-driven tier table, member isolation (404)
  * - EDU self-service: verified owner submits academic address -> fake SMTP `/confirm-email?edu=1#...`
  *   -> browser confirmation upgrades FREE -> EDU (restored to FREE in `finally`)
- * - "Powered by fvoci" badge on `/forms/{token}`: `Referrer-Policy: no-referrer` header,
+ * - "Powered by FVOCI" badge on `/forms/{token}`: `Referrer-Policy: no-referrer` header,
  *   plain `rel="noopener"` + `referrerpolicy="no-referrer"` link, no `tier` in public JSON,
  *   and org `hideFormBadge` toggle hides/restores it
  * - Org audit-log NDJSON export button downloads valid JSON Lines and records `org_audit_exported`
@@ -103,7 +103,7 @@ test('Wave 24C: usage, EDU self-service, form badge, audit export, and operator 
   const madeForm = await api.post(`/api/v1/w/${sharedWs.id}/boards/${board.id}/forms`, {
     data: {
       title: 'Badge Check Form',
-      description: 'Testing Powered by fvoci',
+      description: 'Testing Powered by FVOCI',
       fields: [{ propertyId: 'notes', label: 'Notes', helpText: '', required: false }],
     },
   });
@@ -173,7 +173,7 @@ test('Wave 24C: usage, EDU self-service, form badge, audit export, and operator 
     expect(docResp?.headers()['referrer-policy']).toBe('no-referrer');
     const badge = formPage.getByTestId('form-powered-by');
     await expect(badge).toBeVisible();
-    await expect(badge).toHaveText('Powered by fvoci');
+    await expect(badge).toHaveText('Powered by FVOCI');
     await expect(badge).toHaveAttribute('rel', 'noopener');
     await expect(badge).toHaveAttribute('referrerpolicy', 'no-referrer');
     const badgeHref = await badge.getAttribute('href');

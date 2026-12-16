@@ -88,7 +88,7 @@ test('a chunk still gone after that: the reader is told, and nothing is loaded a
   for (const attempt of [1, 2]) {
     await openSearch(page);
     await expect(fallback(page), `attempt ${attempt}`).toContainText(
-      'A new version of fvoci is available.',
+      'A new version of FVOCI is available.',
     );
     await expect(banner(page)).toBeVisible();
     await fallback(page).getByRole('button', { name: 'Close' }).click();
@@ -174,9 +174,9 @@ test('under a newer build a step from the open search takes the place of its ent
   await searchFromSidebar(page, 'Study');
   await searchPlace(page, 'jumps', READ_ONLY_BOARD).click();
   await expect.poll(() => asked).toHaveLength(2);
-  await expect(page).toHaveTitle(`${READ_ONLY_BOARD} — fvoci`);
+  await expect(page).toHaveTitle(`${READ_ONLY_BOARD} — FVOCI`);
 
   await page.goBack();
   await expect(page).toHaveURL(first);
-  await expect(page).toHaveTitle(`${FIRST_BOARD} — fvoci`);
+  await expect(page).toHaveTitle(`${FIRST_BOARD} — FVOCI`);
 });

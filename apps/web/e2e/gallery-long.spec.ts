@@ -1,5 +1,5 @@
 /**
- * A gallery of 252 cards (the twelve of "Getting started with fvoci" and 240
+ * A gallery of 252 cards (the twelve of "Getting started with FVOCI" and 240
  * more), which draws a window of the rows of its grid (gallery-window.ts):
  * those near what is in sight, the focus, the open menu and the card opened
  * last, and a blank across the grid for every run of the others. A card
@@ -54,7 +54,7 @@ async function openLong(page: Page): Promise<string[]> {
     const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
     const [workspace] = await backend.workspaces();
     const boards = await backend.boards(workspace?.id ?? '');
-    const boardId = boards.find((board) => board.title === 'Getting started with fvoci')?.id ?? '';
+    const boardId = boards.find((board) => board.title === 'Getting started with FVOCI')?.id ?? '';
     const views = await backend.views(boardId);
     return {
       boardId,

@@ -8,8 +8,8 @@ use crate::common::TEST_WS;
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
 
 /// The title of the built-in welcome board, in English and in Korean.
-const WELCOME_TITLE: &str = "Getting started with fvoci";
-const WELCOME_TITLE_KO: &str = "fvoci 시작하기";
+const WELCOME_TITLE: &str = "Getting started with FVOCI";
+const WELCOME_TITLE_KO: &str = "FVOCI 시작하기";
 
 /// Makes an open template in the global workspace, as any signed-in user can, that looks as
 /// much like the built-in welcome board as a client can make it: the same title and the

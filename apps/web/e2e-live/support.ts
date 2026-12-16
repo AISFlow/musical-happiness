@@ -145,7 +145,7 @@ export async function register(baseURL: string, who: Person): Promise<void> {
 }
 
 /** The title of the welcome board a member is given as a link lets them in: English, as these requests name no language. */
-export const WELCOME_TITLE = 'Getting started with fvoci';
+export const WELCOME_TITLE = 'Getting started with FVOCI';
 
 /**
  * Deletes the welcome board whoever `api` is signed in as was given as a link

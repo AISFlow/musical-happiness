@@ -99,7 +99,7 @@ function bridgeOf(format: MigrationFormat): {
       };
     case 'fvoci':
       return {
-        sourceProduct: 'fvoci Archive',
+        sourceProduct: 'FVOCI Archive',
         conceptBridgeKey: 'fvoci',
         targetModules: ['board', 'wiki'],
       };

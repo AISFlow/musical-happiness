@@ -25,7 +25,7 @@ async function chooseWorkspaceId(env, client, win) {
   const sel = { value: 0 };
   const promptText = await formatMessage(env, "fvoci-prompt-select-workspace", null, win);
   const personalLabel = await formatMessage(env, "fvoci-prompt-personal-space", null, win);
-  if (!env.Services.prompt.select(win, "fvoci", promptText, list.map((w) => w.title || personalLabel), sel)) return null;
+  if (!env.Services.prompt.select(win, "FVOCI", promptText, list.map((w) => w.title || personalLabel), sel)) return null;
   const picked = list[sel.value];
   if (picked) env.Zotero.Prefs.set(PREF_WORKSPACE_ID, picked.id, true);
   return picked?.id ?? null;
@@ -85,7 +85,7 @@ export async function citeTargetOnCard(env, target, { apiClient, win = null } = 
     const resp = await client.searchCards(workspaceId, qBox.value.trim(), 20);
     const cards = Array.isArray(resp?.cards) ? resp.cards : [];
     if (!cards.length) {
-      env.Services.prompt.alert(win, "fvoci", await formatMessage(env, "fvoci-prompt-no-cards", null, win));
+      env.Services.prompt.alert(win, "FVOCI", await formatMessage(env, "fvoci-prompt-no-cards", null, win));
       return null;
     }
     const idx = { value: 0 };

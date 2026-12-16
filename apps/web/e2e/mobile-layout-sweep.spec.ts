@@ -442,7 +442,7 @@ async function crowdedWorkspace(page: Page): Promise<number> {
     }
   });
   await switchTo(page, 'My space');
-  await switchTo(page, 'fvoci');
+  await switchTo(page, 'FVOCI');
   await showSidebar(page);
   return before;
 }

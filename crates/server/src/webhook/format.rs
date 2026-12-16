@@ -150,11 +150,11 @@ struct SlackMrkdwnText {
 
 fn build_slack_message(event: &WebhookEvent) -> SlackMessage {
     let summary = summarize(event);
-    let fallback = format!("[fvoci] {} ({})", summary.title, summary.event_type);
+    let fallback = format!("[FVOCI] {} ({})", summary.title, summary.event_type);
     let header = SlackBlock::Header {
         text: SlackPlainText {
             kind: "plain_text",
-            text: format!("fvoci: {}", summary.title),
+            text: format!("FVOCI: {}", summary.title),
             emoji: false,
         },
     };
@@ -236,15 +236,15 @@ fn build_discord_message(event: &WebhookEvent) -> DiscordMessage {
         })
         .collect();
     DiscordMessage {
-        content: format!("[fvoci] {} (`{}`)", summary.title, summary.event_type),
+        content: format!("[FVOCI] {} (`{}`)", summary.title, summary.event_type),
         allowed_mentions: DiscordAllowedMentions { parse: Vec::new() },
         embeds: vec![DiscordEmbed {
-            title: format!("fvoci: {}", summary.title),
+            title: format!("FVOCI: {}", summary.title),
             description: format!("Event `{}`", summary.event_type),
             color: summary.color,
             fields,
             footer: DiscordEmbedFooter {
-                text: format!("fvoci · event {}", event.id),
+                text: format!("FVOCI · event {}", event.id),
             },
             timestamp: iso_timestamp(event.created_at),
         }],
@@ -327,7 +327,7 @@ mod tests {
             assert!(
                 doc["text"]
                     .as_str()
-                    .is_some_and(|t| t.starts_with("[fvoci]"))
+                    .is_some_and(|t| t.starts_with("[FVOCI]"))
             );
             let blocks = doc["blocks"].as_array().expect("blocks array");
             assert_eq!(blocks.len(), 3);
@@ -356,7 +356,7 @@ mod tests {
             assert!(
                 doc["content"]
                     .as_str()
-                    .is_some_and(|c| c.starts_with("[fvoci] "))
+                    .is_some_and(|c| c.starts_with("[FVOCI] "))
             );
             assert_eq!(doc["allowed_mentions"]["parse"], serde_json::json!([]));
             let embeds = doc["embeds"].as_array().expect("embeds array");
@@ -364,18 +364,18 @@ mod tests {
             assert!(
                 embeds[0]["title"]
                     .as_str()
-                    .is_some_and(|t| t.starts_with("fvoci: "))
+                    .is_some_and(|t| t.starts_with("FVOCI: "))
             );
             assert_eq!(embeds[0]["timestamp"], "2026-01-01T00:00:00Z");
-            assert_eq!(embeds[0]["footer"]["text"], "fvoci · event evt-1");
+            assert_eq!(embeds[0]["footer"]["text"], "FVOCI · event evt-1");
             let fields = embeds[0]["fields"].as_array().expect("fields");
             assert!(
                 !fields.is_empty() && fields.len() <= 25,
                 "discord embed field bounds"
             );
             if is_comment {
-                assert_eq!(doc["content"], "[fvoci] Comment added (`comment.added`)");
-                assert_eq!(embeds[0]["title"], "fvoci: Comment added");
+                assert_eq!(doc["content"], "[FVOCI] Comment added (`comment.added`)");
+                assert_eq!(embeds[0]["title"], "FVOCI: Comment added");
                 assert_eq!(embeds[0]["color"], COLOR_UPDATED);
                 assert!(
                     fields

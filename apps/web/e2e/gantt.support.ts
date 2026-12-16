@@ -13,7 +13,7 @@ import { expect, type Locator, type Page, type TestInfo } from '@playwright/test
 import { viewIdOf } from './address.ts';
 import { openView } from './kanban.support.ts';
 
-export const WELCOME = ['Getting started with fvoci', 'Board'] as const;
+export const WELCOME = ['Getting started with FVOCI', 'Board'] as const;
 export const NOW = new Date('2026-11-09T16:00:00Z'); // 01:00 on the 10th in Seoul
 export const gantt = (page: Page): Locator => page.getByTestId('gantt');
 export const scroller = (page: Page): Locator => page.getByTestId('gantt-scroller');

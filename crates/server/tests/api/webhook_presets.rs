@@ -152,7 +152,7 @@ fn assert_slack_posts(posts: &[Heard], secret: &str, comment_id: &str) {
         assert!(
             body["text"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("[fvoci]")),
+                .is_some_and(|s| s.starts_with("[FVOCI]")),
             "slack fallback text"
         );
         let blocks = body["blocks"].as_array().expect("slack blocks");
@@ -195,7 +195,7 @@ fn assert_discord_posts(posts: &[Heard], secret: &str, card_id: &str) {
         assert!(
             embeds[0]["title"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("fvoci:")),
+                .is_some_and(|s| s.starts_with("FVOCI:")),
             "discord embed title"
         );
         assert!(
@@ -292,7 +292,7 @@ async fn slack_and_discord_presets_deliver_signed_formatted_events_without_conte
     let body: Value = serde_json::from_slice(&after[0].raw).expect("discord json after patch");
     assert_eq!(
         body["embeds"][0]["title"],
-        json!("fvoci: Webhook test"),
+        json!("FVOCI: Webhook test"),
         "discord test embed"
     );
     th.teardown().await;
