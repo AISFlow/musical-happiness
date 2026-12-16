@@ -262,3 +262,80 @@ test('processing-suspended user sees suspension notice and can still download th
   ]);
   expect(download.suggestedFilename()).toMatch(/^fvoci-my-data-\d{4}-\d{2}-\d{2}\.zip$/);
 });
+
+test('opens a sibling confirmation dialog cleanly while the previous one is still exiting', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (message) => {
+    // WebKit logs this error for Chromium's on-screen keyboard viewport key.
+    if (message.text().startsWith('Viewport argument key "interactive-widget" not recognized'))
+      return;
+    if (message.type() === 'error' || message.text().includes('Blocked aria-hidden')) {
+      errors.push(message.text());
+    }
+  });
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  await page.goto('/admin');
+  await expect(page.getByTestId('operator-step-up-inline')).toBeVisible();
+  await page.getByTestId('operator-step-up-password').fill('operator-pass-1234');
+  await page.getByTestId('operator-step-up-submit').click();
+  await expect(page.getByTestId('operator-overview-tab')).toBeVisible();
+
+  await page.getByTestId('operator-tab-subjects').click();
+  await expect(page.getByTestId('operator-subjects-tab')).toBeVisible();
+
+  await page.getByTestId('operator-search-query').fill('minjun');
+  await page.getByTestId('operator-search-reason').fill('PIPA mid-exit dialog check');
+  await page.getByTestId('operator-search-submit').click();
+  await expect(page.getByTestId('operator-subject-card')).toContainText('@minjun');
+
+  // First suspend processing and wait for its dialog to finish unmounting.
+  await page.getByTestId('operator-action-reason').fill('PIPA Art. 37 suspension');
+  await page.getByTestId('operator-action-suspension').click();
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible();
+  await page
+    .getByTestId('confirm-dialog')
+    .getByRole('button', { name: 'Suspend processing' })
+    .click();
+  await expect(page.getByTestId('subject-suspended-badge')).toBeVisible();
+  await expect(page.locator('[data-slot="alert-dialog-content"]')).toHaveCount(0);
+
+  // Freeze closing alert-dialog animations so Resume processing stays mounted on exit.
+  await page.addStyleTag({
+    content: `
+      [data-slot="alert-dialog-content"][data-state="closed"],
+      [data-slot="alert-dialog-overlay"][data-state="closed"] {
+        animation-duration: 60s !important;
+      }
+    `,
+  });
+
+  await page.getByTestId('operator-action-reason').fill('User withdrew suspension');
+  await page.getByTestId('operator-action-suspension').click();
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible();
+  await page
+    .getByTestId('confirm-dialog')
+    .getByRole('button', { name: 'Resume processing' })
+    .click();
+  await expect(page.getByTestId('subject-suspended-badge')).toHaveCount(0);
+  await expect(page.locator('[data-slot="alert-dialog-content"][data-state="closed"]')).toHaveCount(
+    1,
+  );
+
+  // Immediately open Release emergency SSO while the previous ConfirmDialog is still exiting.
+  await page.getByTestId('operator-action-reason').fill('IdP emergency release');
+  await page.getByTestId('operator-action-release-sso').click();
+  const dialog = page.getByTestId('confirm-dialog');
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Release emergency SSO');
+  await expect(page.getByRole('alertdialog')).toHaveCount(1);
+
+  await dialog.getByRole('button', { name: 'Release SSO lockout' }).click();
+  await expect(page.getByTestId('operator-action-status')).toContainText(
+    'SSO enforcement released',
+  );
+  expect(errors).toEqual([]);
+});
