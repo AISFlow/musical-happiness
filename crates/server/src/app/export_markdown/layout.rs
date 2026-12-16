@@ -45,6 +45,7 @@ impl Placed<'_> {
 /// board's templates and a chapter (a folder) have none.
 pub(super) fn layout<'a>(
     kind: ContainerKind,
+    container_title: &str,
     root: &[String],
     blocks: &'a [Block],
     files_folder: &str,
@@ -60,13 +61,18 @@ pub(super) fn layout<'a>(
         ),
         ContainerKind::Diary => entries(root, blocks),
         ContainerKind::Journal => journal_entries(root, blocks),
-        ContainerKind::Trip => trip_notes(root, blocks, files_folder),
+        ContainerKind::Trip => trip_notes(container_title, root, blocks, files_folder),
     }
 }
 
 /// A trip's top-level notes (`BlockType::Page` with empty `parent_id`), ordered by
 /// `(order, id)`, with deterministic names reserving `files_folder`.
-fn trip_notes<'a>(root: &[String], blocks: &'a [Block], files_folder: &str) -> Vec<Placed<'a>> {
+fn trip_notes<'a>(
+    trip_title: &str,
+    root: &[String],
+    blocks: &'a [Block],
+    files_folder: &str,
+) -> Vec<Placed<'a>> {
     let mut notes: Vec<&Block> = blocks
         .iter()
         .filter(|block| block.block_type == BlockType::Page && block.parent_id.is_empty())
@@ -75,7 +81,6 @@ fn trip_notes<'a>(root: &[String], blocks: &'a [Block], files_folder: &str) -> V
         (text(one, PAGE_ORDER_FIELD), one.id.as_str())
             .cmp(&(text(other, PAGE_ORDER_FIELD), other.id.as_str()))
     });
-    let trip_title = root.last().map_or("", String::as_str);
     let mut names = Folder::reserving(&[files_folder]);
     let mut days = 0_u32;
     notes
@@ -350,7 +355,7 @@ mod tests {
     }
 
     fn paths(kind: ContainerKind, blocks: &[Block]) -> Vec<String> {
-        layout(kind, &["Root".to_owned()], blocks, FILES_FOLDER)
+        layout(kind, "Root", &["Root".to_owned()], blocks, FILES_FOLDER)
             .iter()
             .map(|placed| placed.path().join("/"))
             .collect()
@@ -442,6 +447,16 @@ mod tests {
                 "Root/Root · _2.md",
             ]
         );
+        // Unsanitized container title is preserved in `Placed::title` while sanitized in `name`.
+        let placed = layout(
+            ContainerKind::Trip,
+            "Osaka: 2026 / #1",
+            &["Osaka_ 2026 _ _1".to_owned()],
+            &blocks,
+            FILES_FOLDER,
+        );
+        assert_eq!(placed[1].title, "Osaka: 2026 / #1 · 2026-07-10");
+        assert_eq!(placed[1].name, "Osaka_ 2026 _ _1 · 2026-07-10.md");
     }
 
     #[test]

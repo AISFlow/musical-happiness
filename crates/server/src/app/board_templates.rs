@@ -7,7 +7,7 @@ use fvoci_model::{Body, Card, Container};
 
 use super::cards::card_from_stored_block;
 use super::changes::Changes;
-use super::{App, Reached, body_of_markdown};
+use super::{App, Reached};
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
@@ -160,7 +160,9 @@ impl App {
         }
         self.check_card_relation_permissions(on.user_id(), board, &merged_props, &[])
             .await?;
-        let body = template_body(&template.body_markdown)?;
+        let body = self
+            .template_body(&board.id, &template.body_markdown)
+            .await?;
         self.check_body_files(&board.id, body.as_ref()).await?;
 
         let now = now_millis();
@@ -191,20 +193,28 @@ impl App {
     /// Refuses a template body that a card made of it would be refused for: Markdown that
     /// is none, or that names a file that is not of `board`.
     async fn check_template_body(&self, board: &Container, markdown: &str) -> Result<(), AppError> {
-        let body = template_body(markdown)?;
+        let body = self.template_body(&board.id, markdown).await?;
         self.check_body_files(&board.id, body.as_ref()).await
     }
-}
 
-/// The body of a card made of a template whose body is `markdown`: none for one that is
-/// blank.
-///
-/// # Errors
-///
-/// Returns 400 for Markdown that does not parse.
-pub(super) fn template_body(markdown: &str) -> Result<Option<Body>, AppError> {
-    if markdown.trim().is_empty() {
-        return Ok(None);
+    /// The body of a card made of a template on `board_id` whose body is `markdown`: none
+    /// for one that is blank.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 for Markdown that does not parse, or the store's error if board files
+    /// cannot be listed.
+    pub(super) async fn template_body(
+        &self,
+        board_id: &str,
+        markdown: &str,
+    ) -> Result<Option<Body>, AppError> {
+        if markdown.trim().is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .body_of_markdown_in_container(board_id, None, markdown)
+            .await?
+            .into_body())
     }
-    Ok(body_of_markdown(None, markdown)?.into_body())
 }

@@ -1,6 +1,8 @@
 //! A body written in Markdown and read back is the same body, for each kind of node
 //! and mark; what Markdown does not hold is named.
 
+mod attachments;
+
 use fvoci_model::{Body, ComplexBlockReason, FileRecord};
 use serde_json::{Value, json};
 

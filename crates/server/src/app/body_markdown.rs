@@ -194,6 +194,7 @@ impl App {
         reader: MarkdownReader<'_>,
         container_id: &str,
         document: &Value,
+        preloaded: Option<&ContainerAttachments>,
     ) -> Result<Names, AppError> {
         let mut asked = Named::default();
         named_in(document, &mut asked);
@@ -204,7 +205,10 @@ impl App {
         } = asked;
         let mut names = Names::default();
         if !files.is_empty() {
-            names.attachments = self.container_attachments(container_id).await?;
+            names.attachments = match preloaded {
+                Some(attachments) => attachments.clone(),
+                None => self.container_attachments(container_id).await?,
+            };
         }
         let users: Vec<String> = users.into_iter().collect();
         names.users = self.names_seen_by(reader, &users).await?;
@@ -271,7 +275,9 @@ impl App {
     ) -> Result<BodyInMarkdown, AppError> {
         let written = match body {
             Some(body) => {
-                let names = self.names_in(reader, container_id, body.document()).await?;
+                let names = self
+                    .names_in(reader, container_id, body.document(), None)
+                    .await?;
                 body_to_markdown(body.document(), &names)
             }
             None => body_to_markdown(&Value::Null, &Names::default()),
@@ -295,11 +301,14 @@ impl App {
         container_id: &str,
         body: Option<&Body>,
         exported: Exported,
+        attachments: Option<&ContainerAttachments>,
     ) -> Result<String, AppError> {
         let Some(body) = body else {
             return Ok(String::new());
         };
-        let mut names = self.names_in(reader, container_id, body.document()).await?;
+        let mut names = self
+            .names_in(reader, container_id, body.document(), attachments)
+            .await?;
         names.export = Some(exported);
         Ok(body_to_markdown(body.document(), &names).markdown)
     }

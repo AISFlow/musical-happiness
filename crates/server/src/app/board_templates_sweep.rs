@@ -15,7 +15,7 @@ use fvoci_model::board_template::BoardCardTemplate;
 use fvoci_store::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
 
 use super::App;
-use super::board_templates::{INSTANTIATE_CARD_TEMPLATE_DENIED, template_body};
+use super::board_templates::INSTANTIATE_CARD_TEMPLATE_DENIED;
 use super::changes::Changes;
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -135,7 +135,9 @@ impl App {
             .container;
         self.check_card_relation_permissions(author, &board, &template.default_properties, &[])
             .await?;
-        let body = template_body(&template.body_markdown)?;
+        let body = self
+            .template_body(&board.id, &template.body_markdown)
+            .await?;
         self.check_body_files(&board.id, body.as_ref()).await?;
         Ok(body)
     }

@@ -17,7 +17,7 @@ use fvoci_model::{Block, Container, ContainerKind, PAGE_ICON_FIELD};
 use super::layout::{Placed, layout};
 use super::names::{name_of, yaml_text};
 use super::{file_places, kind_name};
-use crate::app::body_markdown::{Exported, MarkdownReader};
+use crate::app::body_markdown::{ContainerAttachments, Exported, MarkdownReader};
 use crate::app::export::{ExportedArchive, utc};
 use crate::app::{App, Slot};
 use crate::error::AppError;
@@ -47,8 +47,15 @@ impl App {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
-        let entries = layout(container.kind, &root, &blocks, VAULT_FILES_FOLDER);
+        let entries = layout(
+            container.kind,
+            &container.title,
+            &root,
+            &blocks,
+            VAULT_FILES_FOLDER,
+        );
         let records = self.store().get_files_of_container(&container.id).await?;
+        let container_attachments = ContainerAttachments::from_records(&records);
         let files = file_places(
             &root,
             &entries,
@@ -69,7 +76,13 @@ impl App {
                 places: Arc::clone(&places),
             };
             let body = self
-                .body_in_exported_markdown(reader, &container.id, one.block.body.as_ref(), exported)
+                .body_in_exported_markdown(
+                    reader,
+                    &container.id,
+                    one.block.body.as_ref(),
+                    exported,
+                    Some(&container_attachments),
+                )
                 .await?;
             let text = note_text(one, &body);
             writer.start_entry(&one.path().join("/")).await?;

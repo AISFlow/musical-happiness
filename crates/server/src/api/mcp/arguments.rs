@@ -472,8 +472,7 @@ pub(super) struct GetFileTextArguments {
     pub(super) workspace_id: String,
     /// The board, wiki or course the file belongs to.
     pub(super) container_id: String,
-    /// The file's stored identifier (`fileId` from `list_files` or `get_item`, as in
-    /// `fvoci-file://<fileId>`).
+    /// The file's stored identifier (`fileId` from `list_files` or `get_item`).
     #[serde(rename = "fileId")]
     pub(super) file: String,
 }

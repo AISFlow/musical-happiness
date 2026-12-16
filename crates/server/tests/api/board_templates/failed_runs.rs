@@ -8,7 +8,8 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use super::DAY_MILLIS;
-use crate::common::{Client, Setup, TEST_WS, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::files::{upload_in, uploaded_id};
 
 /// The links a card's relation value holds at most ([`fvoci_model::RELATION_LIMIT`]).
 const RELATION_LIMIT: usize = fvoci_model::RELATION_LIMIT;
@@ -181,6 +182,100 @@ async fn a_template_body_names_only_files_of_its_board() {
         updated.status,
         StatusCode::BAD_REQUEST,
         "nor may an update name one"
+    );
+    ts.teardown().await;
+}
+
+/// Creating, instantiating, and sweeping a board card template whose `bodyMarkdown`
+/// references real uploaded board images and files resolves their canonical `fileId`s.
+#[tokio::test]
+async fn a_template_body_resolves_uploaded_board_attachments() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let ops = board(&ts, "Ops").await;
+    let image_id = uploaded_id(
+        &upload_in(
+            &ts.client,
+            TEST_WORKSPACE_ID,
+            &ops.id,
+            "diagram (v1).png",
+            b"png",
+        )
+        .await,
+    );
+    let doc_id = uploaded_id(
+        &upload_in(
+            &ts.client,
+            TEST_WORKSPACE_ID,
+            &ops.id,
+            "checklist.pdf",
+            b"pdf",
+        )
+        .await,
+    );
+    let expected = json!([
+        {"type": "image", "attrs": {"fileId": image_id, "alt": "arch"}},
+        {"type": "file", "attrs": {"fileId": doc_id}},
+    ]);
+    let markdown =
+        "![arch](<attachments/diagram (v1).png>)\n\n[checklist](attachments/checklist.pdf)";
+    let base = format!("{TEST_WS}/boards/{}/card-templates", ops.id);
+    let created: Value = ts
+        .client
+        .post(
+            &base,
+            &json!({
+                "name": "With Files",
+                "titlePattern": "Run {{date}}",
+                "bodyMarkdown": markdown,
+                "recurrence": {"kind": "daily", "time": "09:00", "tz": "Asia/Seoul"},
+            }),
+        )
+        .await
+        .created_json();
+    let tpl_id = created["id"].as_str().expect("template id");
+    let due_at = created["nextRunAt"].as_i64().expect("nextRunAt");
+
+    let instantiated: Value = ts
+        .client
+        .post(
+            &format!("{base}/{tpl_id}/instantiate"),
+            &json!({"timeZone": "Asia/Seoul"}),
+        )
+        .await
+        .created_json();
+    assert_eq!(
+        instantiated["body"]["content"], expected,
+        "instantiated template body resolves board attachments: {instantiated}"
+    );
+
+    assert_eq!(
+        ts.app
+            .sweep_due_card_templates(due_at)
+            .await
+            .expect("sweep runs"),
+        1,
+        "due template with board attachments materializes"
+    );
+    let cards: Vec<Value> = ts
+        .client
+        .get(&format!("{TEST_WS}/boards/{}/cards", ops.id))
+        .await
+        .ok_json();
+    let swept = cards
+        .iter()
+        .find(|card| card["id"] != instantiated["id"])
+        .expect("swept card");
+    let swept_detail: Value = ts
+        .client
+        .get(&format!(
+            "{TEST_WS}/cards/{}",
+            swept["id"].as_str().expect("swept card id")
+        ))
+        .await
+        .ok_json();
+    assert_eq!(
+        swept_detail["body"]["content"], expected,
+        "swept card body resolves board attachments: {swept_detail}"
     );
     ts.teardown().await;
 }
