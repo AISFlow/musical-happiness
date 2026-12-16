@@ -21,6 +21,7 @@ import type {
   PersonalDataPackage,
   ReconsentRequest,
   Registration,
+  SessionBootstrap,
   User,
   UserOrganization,
   WorkspaceInfo,
@@ -31,7 +32,7 @@ import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
 import type { OrgDeletion } from '../state/security.ts';
 import type { SyncedBlocks } from '../state/synced-block-types.ts';
 
-import { userOf, workspacesOf, type Schemas } from './convert.ts';
+import { settingsOf, userOf, workspacesOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { lazyClient } from './lazy-client.ts';
 import { orgDeletionsWaiting } from './org-deletions.ts';
@@ -94,6 +95,9 @@ export class AccountRequests {
     ),
   );
   #userId: string | undefined;
+  #userCacheGen = 0;
+  #trashRetentionDays: number | undefined;
+  #retentionCacheGen = 0;
 
   constructor(http: Http) {
     this.#http = http;
@@ -101,9 +105,23 @@ export class AccountRequests {
     http.account = () => this.#userId;
   }
 
-  /** Clears the cached signed-in user ID on sign-in or sign-out (§1.3.5). */
+  /** Clears the cached signed-in user ID and boot retention on sign-in or sign-out (§1.3.5). */
   protected forgetCachedUser(): void {
+    this.#userCacheGen += 1;
+    this.#retentionCacheGen += 1;
     this.#userId = undefined;
+    this.#trashRetentionDays = undefined;
+  }
+
+  /** Returns the cached default trash retention primed by `bootstrap()`, if any. */
+  protected cachedTrashRetentionDays(): number | undefined {
+    return this.#trashRetentionDays;
+  }
+
+  /** Clears the cached default trash retention when client config is invalidated. */
+  protected forgetCachedTrashRetentionDays(): void {
+    this.#retentionCacheGen += 1;
+    this.#trashRetentionDays = undefined;
   }
 
   /** Returns the signed-in user's ID, reusing the last `me()` result when known (§1.3.5). */
@@ -219,11 +237,13 @@ export class AccountRequests {
   }
 
   async finishHeldSignIn(orgId: string): Promise<void> {
+    this.forgetCachedUser();
     await this.#http.request(
       '/api/v1/auth/oidc/held/sign-in',
       {},
       { method: 'POST', query: { org: orgId } },
     );
+    this.forgetCachedUser();
   }
 
   async identities(): Promise<LinkedIdentity[]> {
@@ -245,6 +265,7 @@ export class AccountRequests {
       {},
       { method: 'POST', json: request },
     );
+    this.forgetCachedUser();
     return asked.deleteAfter;
   }
 
@@ -271,9 +292,31 @@ export class AccountRequests {
 
   /** The reader, with what only they are told of their account: its address, whether it has a password. */
   async me(): Promise<User> {
+    const userGen = this.#userCacheGen;
     const me = await this.#http.request<Schemas['Me']>('/api/v1/users/me');
-    this.#userId = me.id;
+    if (userGen === this.#userCacheGen) this.#userId = me.id;
     return meOf(me);
+  }
+
+  /**
+   * Reads the signed-in user, their workspaces, settings, and default trash
+   * retention in one snapshot (`getBootstrap`), priming the cached user ID
+   * and default retention period so follow-up calls avoid extra round-trips.
+   */
+  async bootstrap(): Promise<SessionBootstrap> {
+    const userGen = this.#userCacheGen;
+    const retentionGen = this.#retentionCacheGen;
+    const boot = await this.#http.request<Schemas['UserBootstrap']>('/api/v1/users/me/bootstrap');
+    if (userGen === this.#userCacheGen) this.#userId = boot.me.id;
+    if (retentionGen === this.#retentionCacheGen) {
+      this.#trashRetentionDays = boot.trashRetentionDays;
+    }
+    return {
+      me: meOf(boot.me),
+      workspaces: workspacesOf(boot.workspaces),
+      settings: settingsOf(boot.settings),
+      trashRetentionDays: boot.trashRetentionDays,
+    };
   }
 
   /** Exports the caller's PIPA Article 35 personal data package. */
@@ -307,6 +350,7 @@ export class AccountRequests {
 
   /** Records explicit re-consent to active policies and returns the updated `Me`. */
   async reconsent(request: ReconsentRequest): Promise<User> {
+    const userGen = this.#userCacheGen;
     const json: Schemas['ReconsentRequest'] = {
       acceptedTerms: request.acceptedTerms,
       acceptedPrivacy: request.acceptedPrivacy,
@@ -317,7 +361,7 @@ export class AccountRequests {
       {},
       { method: 'POST', json },
     );
-    this.#userId = me.id;
+    if (userGen === this.#userCacheGen) this.#userId = me.id;
     return meOf(me);
   }
 

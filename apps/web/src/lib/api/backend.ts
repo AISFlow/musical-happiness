@@ -138,10 +138,12 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     this.forgetCachedUser();
     const request: Schemas['LoginRequest'] = { email, password };
     await this.#http.request('/api/v1/login', {}, { method: 'POST', json: request });
+    this.forgetCachedUser();
     this.#live.restart();
   }
 
   async signInWithPasskey(): Promise<void> {
+    this.forgetCachedUser();
     await (await this.security()).signInWithPasskey();
     this.forgetCachedUser();
     this.#live.restart();
@@ -149,7 +151,11 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
 
   async signOut(): Promise<void> {
     this.forgetCachedUser();
-    await this.#http.request('/api/v1/logout', {}, { method: 'POST' });
+    try {
+      await this.#http.request('/api/v1/logout', {}, { method: 'POST' });
+    } finally {
+      this.forgetCachedUser();
+    }
   }
 
   async users(workspaceId: string): Promise<User[]> {
@@ -245,6 +251,8 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   readonly deletePublicSite: Backend['deletePublicSite'] = (id) =>
     this.#containers.deletePublicSite(id);
   async trashRetentionDays(): Promise<number> {
+    const cached = this.cachedTrashRetentionDays();
+    if (cached !== undefined) return cached;
     return (await this.#config.read()).trashRetentionDays;
   }
   async maxImportBytes(): Promise<number> {
@@ -257,6 +265,7 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     return legalPolicyOf(await this.#config.read());
   }
   invalidateConfig(): void {
+    this.forgetCachedTrashRetentionDays();
     this.#config.invalidate();
   }
   /** Whether Hangul documents are opened (`allowHwpViewer`). */

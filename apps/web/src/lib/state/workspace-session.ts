@@ -177,6 +177,17 @@ export class WorkspaceSession {
     | undefined
   > {
     const { backend } = this.#store;
+    if (typeof backend.bootstrap === 'function') {
+      const boot = await backend.bootstrap();
+      if (session !== this.#sessionGen) return undefined;
+      const suspended = Boolean(boot.me.processingSuspendedAt);
+      return {
+        me: boot.me,
+        workspaces: suspended ? [] : boot.workspaces,
+        settings: suspended ? { ...DEFAULT_ACCOUNT_SETTINGS } : boot.settings,
+        retentionDays: boot.trashRetentionDays,
+      };
+    }
     let [me, workspacesRes, settingsRes, retentionRes] = await Promise.all([
       backend.me(),
       readBootstrapWorkspaces(backend),
