@@ -204,40 +204,65 @@ impl Store {
             return Ok((Vec::new(), false));
         }
         self.with_conn(async |scope| {
-            let mut sql = scope.sql([
-                "SELECT ",
-                GOAL_COLUMNS,
-                ", (SELECT max(c.created_at) FROM goal_checkins AS c \
-                 WHERE c.org_id = g.org_id AND c.goal_id = g.id) AS last_checkin_at \
-                 FROM goals AS g WHERE g.archived_at IS NULL \
-                 AND g.status IN ('on_track', 'at_risk', 'off_track') AND g.org_id = ",
-            ]);
-            sql.bind(scope.org()?)
-                .push_bind(" AND g.workspace_id = ", Id(workspace_id))
-                .push_bind(" AND g.owner_user_id = ", Id(user_id))
-                .push(" ORDER BY last_checkin_at ASC NULLS FIRST, g.id");
-            let rows = scope.fetch_all(sql).await?;
-            let mut due = Vec::new();
-            for row in &rows {
-                let goal: Goal = crate::db::FromRow::from_row(row)?;
-                let last_checkin_at = row.opt_time(15)?;
-                if goal.needs_checkin(last_checkin_at, now) {
-                    due.push(TodayGoalCheckin {
-                        goal_id: goal.id,
-                        title: goal.title,
-                        period_label: goal.period_label,
-                        status: goal.status,
-                        last_checkin_at,
-                        workspace: workspace.clone(),
-                    });
-                }
-            }
-            let more = due.len() > TODAY_GOALS_MAX;
-            due.truncate(TODAY_GOALS_MAX);
-            Ok((due, more))
+            due_goal_checkins_in(scope, workspace_id, workspace, user_id, now).await
         })
         .await
     }
+}
+
+/// Builds the query loading active goals owned by `user_id` in `workspace_id` with their
+/// latest check-in timestamp.
+pub(crate) fn due_goal_checkins_sql(
+    scope: &Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<Sql, StoreError> {
+    let mut sql = scope.sql([
+        "SELECT ",
+        GOAL_COLUMNS,
+        ", (SELECT max(c.created_at) FROM goal_checkins AS c \
+         WHERE c.org_id = g.org_id AND c.goal_id = g.id) AS last_checkin_at \
+         FROM goals AS g WHERE g.archived_at IS NULL \
+         AND g.status IN ('on_track', 'at_risk', 'off_track') AND g.org_id = ",
+    ]);
+    sql.bind(scope.org()?)
+        .push_bind(" AND g.workspace_id = ", Id(workspace_id))
+        .push_bind(" AND g.owner_user_id = ", Id(user_id))
+        .push(" ORDER BY last_checkin_at ASC NULLS FIRST, g.id");
+    Ok(sql)
+}
+
+/// Due goal check-ins for `user_id` inside `workspace_id`, read on an existing `scope`.
+pub(crate) async fn due_goal_checkins_in(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    workspace: &TodayWorkspaceMeta,
+    user_id: &str,
+    now: i64,
+) -> Result<(Vec<TodayGoalCheckin>, bool), StoreError> {
+    if !is_id(workspace_id) || !is_id(user_id) {
+        return Ok((Vec::new(), false));
+    }
+    let sql = due_goal_checkins_sql(scope, workspace_id, user_id)?;
+    let rows = scope.fetch_all(sql).await?;
+    let mut due = Vec::new();
+    for row in &rows {
+        let goal: Goal = crate::db::FromRow::from_row(row)?;
+        let last_checkin_at = row.opt_time(15)?;
+        if goal.needs_checkin(last_checkin_at, now) {
+            due.push(TodayGoalCheckin {
+                goal_id: goal.id,
+                title: goal.title,
+                period_label: goal.period_label,
+                status: goal.status,
+                last_checkin_at,
+                workspace: workspace.clone(),
+            });
+        }
+    }
+    let more = due.len() > TODAY_GOALS_MAX;
+    due.truncate(TODAY_GOALS_MAX);
+    Ok((due, more))
 }
 
 /// The start of a statement that reads the goals of `workspace_id`, as `g`.

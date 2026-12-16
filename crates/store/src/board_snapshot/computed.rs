@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use fvoci_model::computed::{BoardSource, CardSource};
-use fvoci_model::{BlockType, CARDS_PER_BOARD, JsonMap, TEMPLATE_FIELD, is_id};
+use fvoci_model::{BlockType, CARDS_PER_BOARD, JsonMap, TEMPLATE_FIELD, UserSettings, is_id};
 use serde_json::Value;
 
 use crate::Store;
@@ -41,7 +41,7 @@ impl Store {
         &self,
         board_id: &str,
         user_id: &str,
-    ) -> Result<BoardSource, StoreError> {
+    ) -> Result<(BoardSource, UserSettings), StoreError> {
         self.computed_source(board_id, user_id, Reading::IfComputing)
             .await
     }
@@ -57,7 +57,7 @@ impl Store {
         &self,
         board_id: &str,
         user_id: &str,
-    ) -> Result<BoardSource, StoreError> {
+    ) -> Result<(BoardSource, UserSettings), StoreError> {
         self.computed_source(board_id, user_id, Reading::Always)
             .await
     }
@@ -87,24 +87,25 @@ impl Store {
         board_id: &str,
         user_id: &str,
         reading: Reading,
-    ) -> Result<BoardSource, StoreError> {
+    ) -> Result<(BoardSource, UserSettings), StoreError> {
         if !is_id(board_id) || !is_id(user_id) {
-            return Ok(BoardSource::default());
+            return Ok((BoardSource::default(), UserSettings::default()));
         }
         self.read_snapshot(async |snapshot| {
             let scope = snapshot.scope();
             let Some(board) = containers::find_container(scope, board_id).await? else {
-                return Ok(BoardSource::default());
+                return Ok((BoardSource::default(), UserSettings::default()));
             };
-            // A board that computes nothing reads no cards for it, but for a preview.
+            // A board that computes nothing reads no cards or settings for it, but for a preview.
             if reading == Reading::IfComputing
                 && !board
                     .card_properties
                     .iter()
                     .any(|definition| definition.property_type.is_computed())
             {
-                return Ok(BoardSource::default());
+                return Ok((BoardSource::default(), UserSettings::default()));
             }
+            let settings = crate::users::stored_settings(scope, user_id).await?;
             let mut sql = scope
                 .sql(["SELECT id, parent_id, fields, created_at, updated_at FROM blocks WHERE "]);
             sql.push_bind("container_id = ", Id(board_id))
@@ -115,9 +116,9 @@ impl Store {
                 .push_bind(" LIMIT ", i64::from(CARDS_PER_BOARD));
             let mut cards = Vec::new();
             for row in scope.fetch_all(sql).await? {
-                let fields = row.json_map(2, "fields")?;
-                let properties = match fields.get("properties") {
-                    Some(Value::Object(properties)) => properties.clone(),
+                let mut fields = row.json_map(2, "fields")?;
+                let properties = match fields.remove("properties") {
+                    Some(Value::Object(properties)) => properties,
                     _ => JsonMap::new(),
                 };
                 cards.push(CardSource {
@@ -128,12 +129,13 @@ impl Store {
                     updated_at: row.time(4)?,
                 });
             }
-            Ok(BoardSource {
+            let source = BoardSource {
                 definitions: board.card_properties,
                 done_when: board.done_when,
                 cards,
                 logged: logged_time(scope, board_id, user_id).await?,
-            })
+            };
+            Ok((source, settings))
         })
         .await
     }

@@ -461,7 +461,10 @@ pub use unit_review::{
     suggested_next_interval_days,
 };
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
-pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
+pub use user::{
+    ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User,
+    UserBootstrap,
+};
 pub use view_canvas::{CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX};
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,

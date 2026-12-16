@@ -300,7 +300,10 @@ const CACHED_READS: [CachedRead; 6] = [
     ),
     (
         "a workspace entry",
-        &[("directory.rs", "resolve_workspace")],
+        &[
+            ("directory.rs", "resolve_workspace"),
+            ("directory/bootstrap.rs", "workspace_access_in"),
+        ],
         &[Revision::Access, Revision::Account],
     ),
     (

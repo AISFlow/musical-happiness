@@ -46,6 +46,22 @@ pub struct Opening<'a> {
     pub cards: Paging,
 }
 
+/// Decision produced by `let_in` in [`Store::board_snapshot`] when the reader is admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Admitted<D> {
+    /// Caller-defined access decision returned alongside [`BoardRead`].
+    pub decision: D,
+    /// Whether to also read `organizations.public_links` inside the same snapshot transaction.
+    pub read_org_public_links: bool,
+}
+
+/// Whether [`board_contents`] should also query `organizations.public_links`.
+#[derive(Clone, Copy)]
+enum OrgPublicLinks {
+    Skip,
+    Read,
+}
+
 /// What [`Store::board_snapshot`] read of a board its reader was let into.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoardRead {
@@ -66,6 +82,9 @@ pub struct BoardRead {
     /// Whether the board names no more than [`SNAPSHOT_USERS_MAX`] people, all of whom
     /// `users` answers for.
     pub users_complete: bool,
+    /// Whether the organization allows public links, read in the same snapshot when
+    /// [`Admitted::read_org_public_links`] is true (`false` otherwise).
+    pub org_public_links: bool,
 }
 
 impl Store {
@@ -83,22 +102,27 @@ impl Store {
     pub async fn board_snapshot<D, R>(
         &self,
         opening: Opening<'_>,
-        let_in: impl FnOnce(&ContainerAccessFacts) -> Result<D, R>,
+        let_in: impl FnOnce(&ContainerAccessFacts) -> Result<Admitted<D>, R>,
     ) -> Result<Result<(D, BoardRead), R>, StoreError> {
         self.read_snapshot(async |snapshot| {
             let scope = snapshot.scope();
             let facts =
                 container_team_access::access_facts(scope, opening.board_id, opening.user_id)
                     .await?;
-            let decided = match let_in(&facts) {
-                Ok(decided) => decided,
+            let admitted = match let_in(&facts) {
+                Ok(admitted) => admitted,
                 Err(refusal) => return Ok(Err(refusal)),
             };
             let board = facts
                 .container
                 .ok_or_else(|| StoreError::not_found("board"))?;
-            let read = board_contents(scope, opening, board).await?;
-            Ok(Ok((decided, read)))
+            let org_public_links = if admitted.read_org_public_links {
+                OrgPublicLinks::Read
+            } else {
+                OrgPublicLinks::Skip
+            };
+            let read = board_contents(scope, opening, board, org_public_links).await?;
+            Ok(Ok((admitted.decision, read)))
         })
         .await
     }
@@ -109,6 +133,7 @@ async fn board_contents(
     scope: &mut Scope<'_>,
     opening: Opening<'_>,
     board: Container,
+    org_public_links: OrgPublicLinks,
 ) -> Result<BoardRead, StoreError> {
     let of_board = || BlockFilter::container(opening.board_id);
     let views = blocks::get_blocks(scope, &of_board().with_type(BlockType::View)).await?;
@@ -120,6 +145,19 @@ async fn board_contents(
     let users_complete = named.len() <= SNAPSHOT_USERS_MAX;
     let told = &named[..named.len().min(SNAPSHOT_USERS_MAX)];
     let users = seen_by_name(scope, opening, told).await?;
+    let org_public_links = match org_public_links {
+        OrgPublicLinks::Read => {
+            let mut sql = scope.sql("SELECT public_links FROM organizations WHERE id = ");
+            sql.bind(scope.org()?)
+                .push(" AND deleted_at IS NULL AND is_system = false");
+            let row = scope
+                .fetch_optional(sql)
+                .await?
+                .ok_or_else(|| StoreError::not_found("organization"))?;
+            row.bool(0)?
+        }
+        OrgPublicLinks::Skip => false,
+    };
     Ok(BoardRead {
         board,
         views,
@@ -127,6 +165,7 @@ async fn board_contents(
         members,
         users,
         users_complete,
+        org_public_links,
     })
 }
 
@@ -174,8 +213,7 @@ async fn seen_by_name(
     };
     let mut users = Vec::with_capacity(named.len());
     for part in named.chunks(PEOPLE_AT_ONCE) {
-        let ids: Vec<String> = part.iter().map(|id| (*id).to_owned()).collect();
-        let found = found_users_by_ids(scope, &ids, |sql, scope| push_seen(sql, scope, sight));
+        let found = found_users_by_ids(scope, part, |sql, scope| push_seen(sql, scope, sight));
         users.extend(found.await?);
     }
     // Each statement answers in this order; the parts together are put in it too.

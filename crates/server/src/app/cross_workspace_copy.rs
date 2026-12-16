@@ -17,13 +17,15 @@ use super::loose_objects::{Written, WrittenPlace, finish_failed_places};
 use super::pages::refused_without_member;
 use super::plans::StorageReservationGuard;
 use super::templates::{TEMPLATE_MARKS, changes_of_copy};
-use super::{App, Changes, MAX_REFERENCE_IDS};
+use super::{App, Changes};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use crate::metrics::{ContainerWork, CourseSource};
 
 mod public_site;
+mod references;
 mod sanitize;
+use references::{authorize_source_copy, collect_external_ref_ids, resolve_external_titles};
 use sanitize::{build_member_name_map, sanitize_copied_blocks};
 
 const COPY_STREAM_BATCH: usize = 64;
@@ -69,13 +71,7 @@ impl App {
             .authorize_workspace_copy(session, source_ws_id, container_id, request)
             .await?;
         let snapshot = self
-            .read_source_snapshot(
-                &auth.source_org_app,
-                &auth.source_app,
-                source_ws_id,
-                container_id,
-                &session.user_id,
-            )
+            .read_source_snapshot(&auth, session, source_ws_id, container_id)
             .await?;
         // Record copies out of a shared org beforehand: failure stops the copy, and a
         // later copy error leaves the entry (the safer error). The destination org or
@@ -125,21 +121,9 @@ impl App {
             .union(ContainerKinds::JOURNALS);
         let source_app = source_entered
             .app
-            .clone()
             .in_workspace(source_ws_id)
             .reaching(copyable_kinds);
-        let access = source_app
-            .container_access(&session.user_id, container_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("board"))?;
-        if !access.grant.sees() || access.grant.manages_only() {
-            return Err(AppError::not_found("board"));
-        }
-        if !access.actor.works_there()
-            || (!access.container.is_template && !access.has_membership())
-        {
-            return Err(AppError::forbidden("access denied to copy board"));
-        }
+        authorize_source_copy(&source_app, session, source_ws_id, container_id).await?;
         let target_entered = self
             .enter_workspace(session, target_ws_id)
             .await?
@@ -183,72 +167,40 @@ impl App {
 
     async fn read_source_snapshot(
         &self,
-        source_org_app: &Self,
-        source_app: &Self,
+        auth: &AuthorizedCopy,
+        session: &Session,
         source_ws_id: &str,
         container_id: &str,
-        user_id: &str,
     ) -> Result<SourceSnapshot, AppError> {
-        source_app.write_container_bodies(container_id).await?;
-        let container = source_app.container(container_id).await?;
+        auth.source_app.write_container_bodies(container_id).await?;
+        let container = auth.source_app.container(container_id).await?;
         if container.kind == ContainerKind::Diary {
             return Err(AppError::not_found("board"));
         }
-        let mut blocks = source_app.blocks_for_container(container_id).await?;
+        let mut blocks = auth.source_app.blocks_for_container(container_id).await?;
         blocks.retain(|b| b.block_type != BlockType::Comment && b.deleted_at.is_none());
         blocks.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
 
         let schedule = if container.kind == ContainerKind::Course {
-            source_app
+            auth.source_app
                 .store()
                 .get_course_schedule(&container.id)
                 .await?
         } else {
             None
         };
-        let internal_ids: HashSet<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
-        let mut external_ref_ids = Vec::new();
-        let mut seen_refs = HashSet::new();
-        for block in &blocks {
-            if let Some(body) = &block.body {
-                for ref_id in body.reference_ids() {
-                    if !internal_ids.contains(ref_id)
-                        && is_id(ref_id)
-                        && seen_refs.insert(ref_id.to_owned())
-                    {
-                        external_ref_ids.push(ref_id.to_owned());
-                    }
-                }
-            }
-        }
+        let external_ref_ids = collect_external_ref_ids(&blocks);
         // A reference to something outside the copy becomes its title, as the copier is
         // told it: of a board, wiki or course they are a member of, as only a member
         // copies out (never of a diary, nor of an open board they only read).
-        let ref_app = source_org_app
-            .clone()
+        let ref_app = auth
+            .source_org_app
             .in_workspace(source_ws_id)
             .reaching(ContainerKinds::SHARED);
-        let mut membership: HashMap<String, bool> = HashMap::new();
-        let mut external_titles = HashMap::new();
-        for chunk in external_ref_ids.chunks(MAX_REFERENCE_IDS) {
-            for linked in ref_app.resolve_references(user_id, chunk).await? {
-                let member = if let Some(member) = membership.get(&linked.container_id) {
-                    *member
-                } else {
-                    let member = ref_app
-                        .container_access(user_id, &linked.container_id)
-                        .await?
-                        .is_some_and(|access| access.has_membership());
-                    membership.insert(linked.container_id.clone(), member);
-                    member
-                };
-                if member {
-                    external_titles.insert(linked.id, linked.title);
-                }
-            }
-        }
+        let external_titles =
+            resolve_external_titles(&ref_app, source_ws_id, session, &external_ref_ids).await?;
 
-        let members = source_org_app.workspace_members(source_ws_id).await?;
+        let members = auth.source_org_app.workspace_members(source_ws_id).await?;
         let member_names = build_member_name_map(&members);
 
         Ok(SourceSnapshot {

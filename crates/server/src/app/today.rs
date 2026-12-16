@@ -1,14 +1,13 @@
 //! Account-wide (`GET /users/me/today`) and single-workspace (`GET /w/{ws}/today`)
 //! `'Today'` hub logic.
 
-use std::collections::HashMap;
-
 use fvoci_model::{
     AccountToday, DiaryDate, OrgKind, Session, TODAY_SECTION_LIMIT, TimeZone, TodayWorkspaceMeta,
     WorkspaceRole, WorkspaceToday, add_days, day_at,
 };
-use fvoci_store::{Making, TodayWindow};
+use fvoci_store::TodayWindow;
 
+use super::accept_language::time_zone_of;
 use super::unit_reviews::day_in;
 use super::{App, Device};
 use crate::auth::now_millis;
@@ -33,48 +32,23 @@ impl App {
         device: &Device,
     ) -> Result<WorkspaceToday, AppError> {
         let now = now_millis();
-        let tz = self.user_time_zone(user_id, device).await?;
-        let today_str = day_in(now, &tz)?;
-        let today: DiaryDate = today_str
-            .parse()
-            .map_err(|_| AppError::internal("computed today date is invalid"))?;
-        let soon_date = add_days(&today_str, 1).unwrap_or_else(|| today_str.clone());
-        let sql_max_due_date = add_days(&soon_date, 1).unwrap_or_else(|| soon_date.clone());
-        let window = TodayWindow {
-            today,
-            soon_date: &soon_date,
-            sql_max_due_date: &sql_max_due_date,
-            now_millis: now,
-            meetings_until_millis: now.saturating_add(MEETINGS_LOOKAHEAD_MILLIS),
-            day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),
-        };
-
-        let is_personal = self.store().is_own_space().await?;
-        let ws = self.workspace(workspace_id).await?;
-        let (org_id, org_name) = if is_personal {
-            let own_org_id = self
-                .store()
-                .workspaces_of_user(user_id, Making::with_password())
-                .await?
-                .into_iter()
-                .find(|entry| entry.id == workspace_id)
-                .map_or_default(|entry| entry.org_id);
-            (own_org_id, String::new())
-        } else {
-            let org = self.organization().await?;
-            (org.id, org.name)
-        };
-        let meta = TodayWorkspaceMeta {
-            workspace_id: workspace_id.to_owned(),
-            workspace_name: if is_personal { String::new() } else { ws.title },
-            org_id,
-            org_name,
-            is_personal,
-        };
-        Ok(self
-            .store()
-            .workspace_today(workspace_id, meta, user_id, &window, self.allowed_kinds())
-            .await?)
+        self.store()
+            .workspace_today_for_user(
+                workspace_id,
+                user_id,
+                now,
+                now.saturating_add(MEETINGS_LOOKAHEAD_MILLIS),
+                self.allowed_kinds(),
+                |settings| {
+                    let tz = time_zone_of(settings, device);
+                    let today_str = day_in(now, &tz)?;
+                    let today: DiaryDate = today_str
+                        .parse()
+                        .map_err(|_| AppError::internal("computed today date is invalid"))?;
+                    Ok::<_, AppError>((tz, today))
+                },
+            )
+            .await?
     }
 
     /// Returns the account-wide `'Today'` hub summary across every workspace `session`
@@ -92,7 +66,11 @@ impl App {
     ) -> Result<AccountToday, AppError> {
         let user_id = session.user_id.as_str();
         let now = now_millis();
-        let tz = self.user_time_zone(user_id, device).await?;
+        let initial = self
+            .store()
+            .account_today_workspaces(user_id, session.into())
+            .await?;
+        let tz = time_zone_of(&initial.settings, device);
         let today_str = day_in(now, &tz)?;
         let today: DiaryDate = today_str
             .parse()
@@ -108,11 +86,9 @@ impl App {
             day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),
         };
 
-        let workspaces = self.workspaces_of_user(session).await?;
         let mut acc = AccountToday::default();
-        let mut org_names: HashMap<String, String> = HashMap::new();
 
-        for ws in workspaces {
+        for ws in initial.workspaces {
             if ws.role == WorkspaceRole::Guest {
                 continue;
             }
@@ -125,23 +101,25 @@ impl App {
                 continue;
             };
             let is_personal = ws.kind == OrgKind::Personal;
-            let org_name =
-                resolve_org_name(&entered.app, &ws.org_id, ws.kind, &mut org_names).await;
             let meta = TodayWorkspaceMeta {
                 workspace_id: ws.id.clone(),
                 workspace_name: if is_personal { String::new() } else { ws.name },
                 org_id: ws.org_id,
-                org_name,
+                org_name: if is_personal {
+                    String::new()
+                } else {
+                    ws.org_name
+                },
                 is_personal,
             };
             let kinds = entered.app.allowed_kinds();
-            let store = entered.app.store();
-            let (goals, more_goals) = store.due_goal_checkins(&ws.id, &meta, user_id, now).await?;
+            let (part, goals, more_goals) = entered
+                .app
+                .store()
+                .workspace_today_with_goals(&ws.id, meta, user_id, &window, kinds)
+                .await?;
             acc.due_goal_checkins.extend(goals);
             acc.has_more_due_goal_checkins |= more_goals;
-            let part = store
-                .workspace_today(&ws.id, meta, user_id, &window, kinds)
-                .await?;
             extend_account_today(&mut acc, part);
         }
 
@@ -202,23 +180,6 @@ fn finish_account_today(mut acc: AccountToday, today: String) -> AccountToday {
         },
     );
     acc
-}
-
-async fn resolve_org_name(
-    org_app: &App,
-    org_id: &str,
-    kind: OrgKind,
-    cache: &mut HashMap<String, String>,
-) -> String {
-    if kind == OrgKind::Personal {
-        return String::new();
-    }
-    if let Some(cached) = cache.get(org_id) {
-        return cached.clone();
-    }
-    let fetched = org_app.organization().await.map_or_default(|org| org.name);
-    cache.insert(org_id.to_owned(), fetched.clone());
-    fetched
 }
 
 fn sort_and_cap<T>(

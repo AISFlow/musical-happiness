@@ -72,6 +72,22 @@ fn title_has(title: &str, words: &[String]) -> bool {
     words.iter().all(|word| title.contains(word.as_str()))
 }
 
+/// Reads the blocks named by `ids` (without bodies) inside an existing `scope`.
+pub(crate) async fn named_blocks_in(
+    scope: &mut Scope<'_>,
+    ids: &[&str],
+) -> Result<Vec<Block>, StoreError> {
+    let mut found = Vec::new();
+    for some in ids.chunks(ASKED_AT_ONCE) {
+        let mut sql = scope.sql(["SELECT ", SHOWN_COLUMNS, " FROM blocks WHERE id IN ("]);
+        sql.bind_list(some.iter().map(|id| Id(id))).push(")");
+        for row in scope.fetch_all(sql).await? {
+            found.push(shown_block(&row)?);
+        }
+    }
+    Ok(found)
+}
+
 impl Store {
     /// The blocks the identifiers name that are on a board now, of whatever type, each
     /// without its body and in no order: what a reference is resolved from. An
@@ -86,18 +102,8 @@ impl Store {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.with_conn(async |scope| {
-            let mut found = Vec::new();
-            for some in ids.chunks(ASKED_AT_ONCE) {
-                let mut sql = scope.sql(["SELECT ", SHOWN_COLUMNS, " FROM blocks WHERE id IN ("]);
-                sql.bind_list(some.iter().map(|id| Id(id))).push(")");
-                for row in scope.fetch_all(sql).await? {
-                    found.push(shown_block(&row)?);
-                }
-            }
-            Ok(found)
-        })
-        .await
+        self.with_conn(async |scope| named_blocks_in(scope, ids).await)
+            .await
     }
 
     /// Which of the identifiers name a block of the type that is on the board now (in

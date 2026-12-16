@@ -5,8 +5,10 @@ use fvoci_store::{BlockFilter, ByAgent, DeletedBlock};
 
 use super::changes::Changes;
 use super::{App, ListPage};
-use crate::collab::{Deletion, OverEditors};
+use crate::collab::Deletion;
 use crate::error::{AppError, OrMissing};
+
+mod patch;
 
 /// Whether the people a change to a block newly names (those its body mentions, those
 /// a card is given to) are told of it. A client that writes again what was said before
@@ -357,72 +359,15 @@ impl App {
     ) -> Result<Block, AppError> {
         let old_block = self.store().get_block(block_id).await?;
         let container = self.store().get_container(&old_block.container_id).await?;
-        // A whole body is written around the document of a body edited together: one
-        // the patch sets, and one a completion that advances the card in place unchecks.
-        let whole_body_cards = if crate::collab::writes_body_whole(&old_block, patch) {
-            vec![(block_id.to_owned(), old_block.container_id.clone())]
-        } else {
-            Vec::new()
-        };
-        // An agent that sets no body writes nothing over what people type: they are
-        // sent the body the server unchecked, after what they typed was written to it.
-        let over = match agent {
-            Some(_) if !patch.body.is_keep() => OverEditors::Refuse,
-            _ => OverEditors::Replace,
-        };
-        let read = (!whole_body_cards.is_empty()).then(|| old_block.clone());
-        let agent = agent.map(|agent| {
-            (
-                agent.token_id.to_owned(),
-                agent.token_name.to_owned(),
-                agent.notify_self,
-            )
-        });
-        let (block_id, patch, modified_by) =
-            (block_id.to_owned(), patch.clone(), modified_by.to_owned());
-        let write = async move |app: Self| {
-            let agent = agent
-                .as_ref()
-                .map(|(token_id, token_name, notify_self)| ByAgent {
-                    token_id,
-                    token_name,
-                    notify_self: *notify_self,
-                });
-            let patch = match read {
-                Some(read) => app.read_past_body_writes(&read, patch).await?,
-                None => patch,
-            };
-            Ok(app
-                .store_telling(notification)
-                .patch_block_renumbering(&block_id, &patch, &modified_by, agent)
-                .await?)
-        };
-        let (block, renumbered) = if whole_body_cards.is_empty() {
-            self.write_blocks(
-                vec![old_block.container_id.clone()],
-                whole_body_cards,
-                write,
-            )
-            .await?
-        } else {
-            self.collab()
-                .write_whole_over(self, whole_body_cards, over, write)
-                .await?
-        };
-        log_notification(notification, ChangeAction::Update, &block.id);
-        // The next card completing it made, told after it.
-        let made = cards_made_after(
-            std::slice::from_ref(&old_block),
-            std::slice::from_ref(&block),
-        );
-        let renumbered = besides(renumbered, &made);
-        self.tell(
-            Changes::in_workspace(&container.workspace_id)
-                .changed([block.clone()])
-                .reread(made)
-                .changed(renumbered),
-        );
-        Ok(block)
+        self.patch_loaded_block_as(
+            old_block,
+            &container.workspace_id,
+            patch,
+            modified_by,
+            notification,
+            agent,
+        )
+        .await
     }
 
     /// `patch`, which sets no body, with its `readAt` moved past what was written of the

@@ -29744,6 +29744,39 @@
         ],
         "description": "A user account.\n\nThe JSON form carries only the public members. The email address, password hash and\nthe other authentication members are never serialized and are ignored when decoding."
       },
+      "UserBootstrap": {
+        "description": "What a signed-in client reads once on boot, in one consistent snapshot of the database.",
+        "properties": {
+          "me": {
+            "$ref": "#/components/schemas/Me",
+            "description": "The signed-in user's account, as `getMe` answers it."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/UserSettings",
+            "description": "The user's display and notification settings, as `getUserSettings` answers them;\ndefaults while processing is suspended."
+          },
+          "trashRetentionDays": {
+            "description": "How many whole days deleted items stay in the trash by default\n(`trash_retention_days`, matching `ClientConfig.trashRetentionDays`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "workspaces": {
+            "description": "The workspaces the user is a member of, as `getMyWorkspaces` lists them; empty\nwhile processing is suspended (`me.processingSuspendedAt` present).",
+            "items": {
+              "$ref": "#/components/schemas/UserWorkspace"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "me",
+          "settings",
+          "trashRetentionDays",
+          "workspaces"
+        ],
+        "type": "object"
+      },
       "UserIds": {
         "description": "The identifiers of the users asked for: at least one, at most 200.",
         "items": {
@@ -39473,6 +39506,38 @@
         "summary": "Take back a personal API token",
         "tags": [
           "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/users/me/bootstrap": {
+      "get": {
+        "description": "What a signed-in client reads once on boot, in one consistent snapshot of the\ndatabase: the user (`me`, as `getMe`), their workspaces (`workspaces`, as\n`getMyWorkspaces`), their settings (`settings`, as `getUserSettings`), and the\nserver's default trash retention period (`trashRetentionDays`, as\n`getClientConfig`). Remains accessible while the account's processing is suspended\n(`processingSuspendedAt` present), answering empty `workspaces` and default\n`settings` without 403 retries.",
+        "operationId": "getBootstrap",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserBootstrap"
+                }
+              }
+            },
+            "description": "The session bootstrap snapshot."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Session bootstrap snapshot",
+        "tags": [
+          "users"
         ]
       }
     },

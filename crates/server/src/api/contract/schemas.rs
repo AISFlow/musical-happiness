@@ -13,6 +13,7 @@ mod passkeys;
 mod sites;
 mod tables;
 mod today;
+mod users;
 mod words;
 pub(super) use self::tables::listed_schemas;
 
@@ -304,19 +305,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("TripImportCounts", Members::All),
     ("TripImportResult", Members::All),
     ("UploadedFile", Members::AsWritten),
-    ("User", Members::AllBut(&["deletedAt"])),
-    (
-        "Me",
-        Members::AllBut(&[
-            "pendingEmail",
-            "termsVersion",
-            "termsAcceptedAt",
-            "privacyVersion",
-            "privacyAcceptedAt",
-            "ageConfirmedAt",
-            "processingSuspendedAt",
-        ]),
-    ),
     ("ReconsentRequest", Members::Only(&[])),
     ("ConsentSource", Members::AsWritten),
     ("ConsentRecord", Members::All),
@@ -383,13 +371,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("PrivacyDestructionEntry", Members::AllBut(&["actorUserId"])),
     ("PrivacyDestructionPage", Members::AllBut(&["nextBefore"])),
     ("PersonName", Members::All),
-    ("UserSettings", Members::AsWritten),
     ("UnreadNotifications", Members::All),
-    ("UserOrganization", Members::All),
-    (
-        "UserWorkspace",
-        Members::AllBut(&["secretAccountingEnabled"]),
-    ),
     ("WorkspaceMember", Members::All),
     ("Page", Members::All),
     ("PageWithReactions", Members::AllBut(&["reactions"])),

@@ -5,10 +5,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::organization::UserWorkspace;
 use crate::person_name::PersonName;
 use crate::refusal::{RefusalReason, Refusals};
 use crate::settings::{
-    CLIENT_STATE_MAX_NAME_LENGTH, ClientStateError, check_client_state_name,
+    CLIENT_STATE_MAX_NAME_LENGTH, ClientStateError, UserSettings, check_client_state_name,
     check_client_state_value,
 };
 
@@ -89,6 +90,23 @@ impl Me {
             processing_suspended_at,
         }
     }
+}
+
+/// What a signed-in client reads once on boot, in one consistent snapshot of the database.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserBootstrap {
+    /// The signed-in user's account, as `getMe` answers it.
+    pub me: Me,
+    /// The workspaces the user is a member of, as `getMyWorkspaces` lists them; empty
+    /// while processing is suspended (`me.processingSuspendedAt` present).
+    pub workspaces: Vec<UserWorkspace>,
+    /// The user's display and notification settings, as `getUserSettings` answers them;
+    /// defaults while processing is suspended.
+    pub settings: UserSettings,
+    /// How many whole days deleted items stay in the trash by default
+    /// (`trash_retention_days`, matching `ClientConfig.trashRetentionDays`).
+    pub trash_retention_days: u32,
 }
 
 /// A user account.

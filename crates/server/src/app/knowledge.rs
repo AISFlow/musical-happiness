@@ -8,12 +8,15 @@
 mod canvas;
 mod mentions;
 
+use std::collections::HashMap;
+
 use fvoci_model::knowledge::{
     NoteQuery, NoteQueryRow, NoteRefusal, NotesFound, PAGE_FRONTMATTER_FIELD, PageFrontmatter,
     StubPage, StubPageMade, frontmatter_of, link_titled,
 };
 use fvoci_model::{
-    Block, BlockPatch, BodyChange, ContainerKind, NewPage, PAGE_ICON_FIELD, Page, Refusal, Refusals,
+    Block, BlockPatch, BodyChange, Container, ContainerKind, NewPage, PAGE_ICON_FIELD, Page,
+    Refusal, Refusals,
 };
 use fvoci_store::{ByAgent, StubOutcome};
 
@@ -32,6 +35,18 @@ pub const PUT_PROPERTIES_DENIED: &str = "access denied to change the properties 
 
 /// The most pages a link by title is made a reference in when its page is made.
 const STUB_SOURCES_LINKED_MAX: usize = 50;
+
+/// Maximum source pages preloaded together when rewriting `[[title]]` stubs, keeping
+/// peak in-memory body buffers bounded (`4 * 6 MiB <= 24 MiB`) while still amortizing
+/// database pool checkouts across batches.
+const STUB_PRELOAD_BATCH: usize = 4;
+
+/// Slices candidate stub source IDs into bounded preload batches, capping total rewritten
+/// sources at [`STUB_SOURCES_LINKED_MAX`] and each batch at [`STUB_PRELOAD_BATCH`].
+fn stub_preload_batches(sources: &[String]) -> impl Iterator<Item = &[String]> {
+    let capped = &sources[..sources.len().min(STUB_SOURCES_LINKED_MAX)];
+    capped.chunks(STUB_PRELOAD_BATCH)
+}
 
 /// A refusal of front matter, a canvas or a question, as the request's error: a 400
 /// whose entry of `errors` names the member and the reason.
@@ -138,15 +153,9 @@ impl App {
                 (page, true, sources)
             }
         };
-        let mut linked = 0;
-        for source in sources.iter().take(STUB_SOURCES_LINKED_MAX) {
-            if self
-                .link_title_in(on, source, &new.title, &page.id, agent)
-                .await?
-            {
-                linked += 1;
-            }
-        }
+        let linked = self
+            .link_stub_sources(on.user_id(), wiki, &sources, (&new.title, &page.id), agent)
+            .await;
         Ok(StubPageMade {
             page: Page::from(page),
             created,
@@ -155,39 +164,136 @@ impl App {
         })
     }
 
-    /// Makes the links by `title` of the page `source_id` of the wiki references to
-    /// `target_id`, as the editor of `on` writes; whether it did. A page gone, one with
-    /// active human editors when an agent writes, or one changed twice while it was read,
-    /// keeps its links by title, which name the page.
-    async fn link_title_in(
+    /// Rewrites `[[title]]` links in up to [`STUB_SOURCES_LINKED_MAX`] candidate source
+    /// pages in bounded batches of [`STUB_PRELOAD_BATCH`], releasing each batch's page
+    /// bodies before fetching the next. Because the target page is already committed,
+    /// batch-read and per-source errors are logged and skipped rather than failing the
+    /// response.
+    async fn link_stub_sources(
         &self,
-        on: &Reached,
+        user_id: &str,
+        wiki: &Container,
+        sources: &[String],
+        (title, target_id): (&str, &str),
+        agent: Option<ByAgent<'_>>,
+    ) -> u32 {
+        let mut linked = 0;
+        let mut chunk_ids = Vec::with_capacity(STUB_PRELOAD_BATCH);
+        for chunk in stub_preload_batches(sources) {
+            chunk_ids.clear();
+            chunk_ids.extend(chunk.iter().map(String::as_str));
+            let mut preloaded = match self.store().pages_of_wiki(&wiki.id, &chunk_ids).await {
+                Ok(pages) => pages,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        wiki_id = %wiki.id,
+                        batch_len = chunk_ids.len(),
+                        "batch preload of stub sources failed; falling back to per-source reads"
+                    );
+                    HashMap::new()
+                }
+            };
+            for &source_id in &chunk_ids {
+                let initial = preloaded.remove(source_id);
+                match self
+                    .link_title_in(user_id, wiki, source_id, initial, (title, target_id), agent)
+                    .await
+                {
+                    Ok(true) => linked += 1,
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            source_id,
+                            target_id,
+                            "a link by title stayed text: rewriting source page failed after target page committed"
+                        );
+                    }
+                }
+            }
+        }
+        linked
+    }
+
+    /// Exposes [`Self::link_title_in`] to integration tests for exercising stale-preload
+    /// conflict retry, stale-empty recheck, and batch-preload fallback paths directly.
+    ///
+    /// # Errors
+    ///
+    /// Propagates unexpected write errors from `patch_loaded_block_as`.
+    #[cfg(any(test, feature = "test-util"))]
+    pub async fn link_title_in_with_preload(
+        &self,
+        user_id: &str,
+        wiki: &Container,
         source_id: &str,
-        title: &str,
-        target_id: &str,
+        initial: Option<Block>,
+        (title, target_id): (&str, &str),
         agent: Option<ByAgent<'_>>,
     ) -> Result<bool, AppError> {
-        for _ in 0..2 {
-            let Ok(source) = self.page_of(on.container_id(), source_id).await else {
-                return Ok(false);
+        self.link_title_in(user_id, wiki, source_id, initial, (title, target_id), agent)
+            .await
+    }
+
+    /// Makes the links by `title` of the page `source_id` of `wiki` references to
+    /// `target_id`, as `user_id` writes; whether it did. Reuses the batch-read `initial`
+    /// page when present to avoid per-page re-reads; a stale-empty preload (missing from
+    /// the batch or lacking a matching link) triggers one fresh [`App::page_of`] check
+    /// before skipping, and a concurrent `Conflict` reloads once via [`App::page_of`].
+    /// A page gone, an unreadable source page, one with active human editors when an
+    /// agent writes, or one changed twice while it was read keeps its links by title.
+    async fn link_title_in(
+        &self,
+        user_id: &str,
+        wiki: &Container,
+        source_id: &str,
+        mut initial: Option<Block>,
+        (title, target_id): (&str, &str),
+        agent: Option<ByAgent<'_>>,
+    ) -> Result<bool, AppError> {
+        let mut attempts = 0;
+        while attempts < 2 {
+            let (source, from_preload) = match initial.take() {
+                Some(page) => (page, true),
+                None => match self.page_of(&wiki.id, source_id).await {
+                    Ok(page) => (page, false),
+                    Err(error) => {
+                        if error.kind() != ErrorKind::NotFound {
+                            tracing::warn!(
+                                %error,
+                                source_id,
+                                target_id,
+                                "a link by title stayed text: failed to load source page"
+                            );
+                        }
+                        return Ok(false);
+                    }
+                },
             };
             let Some(body) = source
                 .body
                 .as_ref()
                 .and_then(|body| link_titled(body, title, target_id))
             else {
+                if from_preload {
+                    // Preloaded snapshot lacked the link; do one fresh read before skipping.
+                    continue;
+                }
                 return Ok(false);
             };
+            attempts += 1;
             let patch = BlockPatch {
                 body: BodyChange::Set(body),
                 read_at: Some(source.updated_at),
                 ..BlockPatch::default()
             };
             match self
-                .patch_block_as(
-                    source_id,
+                .patch_loaded_block_as(
+                    source,
+                    &wiki.workspace_id,
                     &patch,
-                    on.user_id(),
+                    user_id,
                     ChangeNotification::Send,
                     agent,
                 )
@@ -202,6 +308,7 @@ impl App {
                     );
                     return Ok(false);
                 }
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
                 Err(error) if error.kind() == ErrorKind::Conflict => {}
                 Err(error) => return Err(error),
             }
@@ -270,5 +377,44 @@ impl App {
             })
             .collect();
         Ok(NotesFound { notes, truncated })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STUB_PRELOAD_BATCH, STUB_SOURCES_LINKED_MAX, stub_preload_batches};
+
+    #[test]
+    fn stub_preload_batches_bound_batch_size_and_total_sources() {
+        assert!(
+            (1..=4).contains(&STUB_PRELOAD_BATCH),
+            "STUB_PRELOAD_BATCH must stay <= 4 to cap peak body buffers at <= 24 MiB"
+        );
+
+        let fifteen: Vec<String> = (0..15).map(|i| format!("src-{i}")).collect();
+        let batches_15: Vec<usize> = stub_preload_batches(&fifteen)
+            .map(<[String]>::len)
+            .collect();
+        assert!(
+            batches_15.len() >= 4,
+            "15 stub sources must span >= 4 bounded batches, got {batches_15:?}"
+        );
+        assert!(
+            batches_15.iter().all(|&len| (1..=4).contains(&len)),
+            "every preload batch must stay within 1..=4, got {batches_15:?}"
+        );
+        assert_eq!(batches_15.iter().sum::<usize>(), 15);
+
+        let sixty: Vec<String> = (0..60).map(|i| format!("src-{i}")).collect();
+        let batches_60: Vec<usize> = stub_preload_batches(&sixty).map(<[String]>::len).collect();
+        assert_eq!(
+            batches_60.iter().sum::<usize>(),
+            STUB_SOURCES_LINKED_MAX,
+            "total preloaded sources must cap at STUB_SOURCES_LINKED_MAX"
+        );
+        assert!(
+            batches_60.len() >= 13 && batches_60.iter().all(|&len| (1..=4).contains(&len)),
+            "50 stub sources must split into >= 13 bounded batches (<= 4), got {batches_60:?}"
+        );
     }
 }

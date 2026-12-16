@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use fvoci_model::InstanceRole;
 use fvoci_model::{
-    ClientStatePatch, PersonNameChange, User, UserOrganization, UserSettings, UserSettingsPatch,
-    WorkspaceRole,
+    ClientStatePatch, Me, PersonNameChange, Session, User, UserBootstrap, UserOrganization,
+    UserSettings, UserSettingsPatch, WorkspaceRole,
 };
 use fvoci_store::{AdminChange, Looking, Sight, StoreError, Taken};
 
@@ -288,6 +288,34 @@ impl App {
     /// Returns the store's error if the settings cannot be read.
     pub async fn user_settings(&self, user_id: &str) -> Result<UserSettings, AppError> {
         Ok(self.store().get_user_settings(user_id).await?)
+    }
+
+    /// Reads the signed-in user's session bootstrap payload (`me`, `workspaces`,
+    /// `settings`, and default `trash_retention_days`) in one consistent snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns a not-found error if the user does not exist, and the store's error.
+    pub async fn bootstrap(&self, session: &Session) -> Result<UserBootstrap, AppError> {
+        let read = self
+            .store()
+            .session_bootstrap(&session.user_id, session.into(), crate::auth::now_millis())
+            .await?;
+        let me = Me::of(read.user, read.pending_email);
+        let (workspaces, settings) = if me.processing_suspended_at.is_some() {
+            (Vec::new(), UserSettings::default())
+        } else {
+            (
+                self.apply_workspace_retention(read.workspaces),
+                read.settings,
+            )
+        };
+        Ok(UserBootstrap {
+            me,
+            workspaces,
+            settings,
+            trash_retention_days: self.config().trash_retention_days,
+        })
     }
 
     /// Changes some of a user's settings and returns all of them as they are afterwards.

@@ -8,6 +8,7 @@ use fvoci_model::computed::{
 use fvoci_model::formula::Clock;
 use fvoci_model::{CardPropertyError, Container, ContainerError};
 
+use super::super::accept_language::time_zone_of;
 use super::super::{App, Device};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
@@ -28,11 +29,11 @@ impl App {
         board_id: &str,
         device: &Device,
     ) -> Result<BoardComputed, AppError> {
-        let zone = zone_of(&self.user_time_zone(user_id, device).await?);
-        let source = self
+        let (source, settings) = self
             .store()
             .board_computed_source(board_id, user_id)
             .await?;
+        let zone = zone_of(&time_zone_of(&settings, device));
         evaluate_source(source, zone).await
     }
 
@@ -84,8 +85,8 @@ impl App {
         device: &Device,
         request: &FormulaPreviewRequest,
     ) -> Result<FormulaPreview, AppError> {
-        let zone = zone_of(&self.user_time_zone(user_id, device).await?);
-        let source = self.store().board_preview_source(board_id, user_id).await?;
+        let (source, settings) = self.store().board_preview_source(board_id, user_id).await?;
+        let zone = zone_of(&time_zone_of(&settings, device));
         let request = request.clone();
         let now = now_millis();
         tokio::task::spawn_blocking(move || source.preview(&request, Clock { now, zone: &zone }))

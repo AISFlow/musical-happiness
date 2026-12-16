@@ -1,10 +1,11 @@
 //! Workspace and account-wide `'Today'` queries (`workspace_today`) plus background
 //! `D-1` / due-day card reminder candidates and idempotent delivery (`due_reminder_sent`).
 
+use fvoci_model::goal::TodayGoalCheckin;
 use fvoci_model::{
     BlockType, ContainerKind, ContainerKinds, ContainerVisibility, DiaryDate, DueReminderKind,
-    OrgKind, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
-    TodayUnitEntry, TodayWorkspaceMeta, WorkspaceRole, WorkspaceToday, new_id,
+    OrgKind, TimeZone, TodayWorkspaceMeta, UserSettings, WorkspaceRole, WorkspaceToday, add_days,
+    day_at, new_id,
 };
 
 use crate::Store;
@@ -14,9 +15,10 @@ use crate::error::StoreError;
 use crate::mail_outbox::{self, NewMail};
 use crate::notification_outbox::keep_newest;
 
+pub(crate) mod queries;
 mod rows;
 
-use rows::{candidate_from_row, today_card_from_row};
+use rows::candidate_from_row;
 
 /// The titles and live recipient settings a reminder's message uses when it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,212 +114,82 @@ impl Store {
     where
         F: Fn(i64) -> Option<String>,
     {
-        let today_str = window.today.to_string();
-        let (cards, has_more_cards) = self
-            .workspace_today_cards(workspace_id, &workspace, user_id, &today_str, window)
-            .await?;
-
-        let learning = self
-            .get_workspace_learning_today(workspace_id, user_id, window.today)
-            .await?;
-        let mut all_units =
-            Vec::with_capacity(learning.today_units.len() + learning.overdue_units.len());
-        all_units.extend(learning.overdue_units);
-        all_units.extend(learning.today_units);
-        let has_more_units = all_units.len() > TODAY_SECTION_LIMIT;
-        all_units.truncate(TODAY_SECTION_LIMIT);
-        let units = all_units
-            .into_iter()
-            .map(|unit| TodayUnitEntry {
-                unit,
-                workspace: workspace.clone(),
-            })
-            .collect();
-
-        let mut all_reviews = self
-            .list_workspace_today_reviews(workspace_id, user_id, &today_str)
-            .await?;
-        let has_more_reviews = all_reviews.len() > TODAY_SECTION_LIMIT;
-        all_reviews.truncate(TODAY_SECTION_LIMIT);
-        let reviews = all_reviews
-            .into_iter()
-            .map(|review| TodayReviewEntry {
-                review,
-                workspace: workspace.clone(),
-            })
-            .collect();
-
-        let (meetings, has_more_meetings) = self
-            .workspace_today_meetings(
-                workspace_id,
-                &workspace,
-                user_id,
-                window.now_millis,
-                window.meetings_until_millis,
-            )
-            .await?;
-
-        let trip_today = if kinds.holds(ContainerKind::Trip) {
-            self.workspace_today_trips(workspace_id, &workspace, user_id, &today_str)
-                .await?
-        } else {
-            crate::trips::empty_today_trips()
-        };
-
-        Ok(WorkspaceToday {
-            today: today_str,
-            workspace,
-            cards,
-            has_more_cards,
-            units,
-            has_more_units,
-            reviews,
-            has_more_reviews,
-            meetings,
-            has_more_meetings,
-            trips: trip_today.trips,
-            has_more_trips: trip_today.has_more_trips,
-        })
-    }
-
-    async fn workspace_today_cards<F>(
-        &self,
-        workspace_id: &str,
-        workspace: &TodayWorkspaceMeta,
-        user_id: &str,
-        today_str: &str,
-        window: &TodayWindow<'_, F>,
-    ) -> Result<(Vec<TodayCardItem>, bool), StoreError>
-    where
-        F: Fn(i64) -> Option<String>,
-    {
-        let fetch_limit = i64::try_from(TODAY_SECTION_LIMIT + 32).unwrap_or(132);
         self.with_conn(async |scope| {
-            let org = scope.org()?;
-            let inherited = inherited_members_source(scope);
-            let mut sql = scope.sql(
-                "SELECT b.id, b.number, b.title, b.fields, c.id, c.title, c.icon, \
-                 b.due_date, b.due_at, b.updated_at, c.card_properties, c.due_date_property_id \
-                 FROM card_assignees AS ca \
-                 JOIN blocks AS b ON b.id = ca.card_id AND b.container_id = ca.container_id \
-                 JOIN containers AS c ON c.id = ca.container_id \
-                 JOIN workspaces AS w ON w.id = c.workspace_id \
-                 JOIN organizations AS o ON o.id = w.org_id \
-                 JOIN workspace_members AS wm \
-                   ON wm.workspace_id = w.id AND wm.user_id = ca.user_id \
-                 WHERE ca.org_id = ",
-            );
-            sql.bind(org.clone())
-                .push_bind(" AND ca.user_id = ", Id(user_id))
-                .push_bind(" AND c.workspace_id = ", Id(workspace_id))
-                .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
-                .push_bind(" AND c.is_template = ", false)
-                .push_bind(" AND b.type = ", BlockType::Card.as_str())
-                .push_bind(" AND b.is_done = ", false)
-                .push(" AND b.due_date IS NOT NULL")
-                .push_bind(" AND b.due_date <= ", window.sql_max_due_date)
-                .push_bind(" AND w.org_id = ", org.clone())
-                .push(" AND w.deleted_at IS NULL")
-                .push(" AND o.deleted_at IS NULL")
-                .push(&scope.same_organization(&[
-                    ("ca", "b"),
-                    ("b", "c"),
-                    ("c", "w"),
-                    ("wm", "w"),
-                ]));
-            push_board_read_filter(&mut sql, scope, Some(org), &inherited);
-            sql.push_bind(
-                " ORDER BY b.due_date ASC, b.created_at ASC, b.id ASC LIMIT ",
-                fetch_limit,
-            );
-
-            let mut matched = Vec::new();
-            for row in scope.fetch_all(sql).await? {
-                if let Some(item) = today_card_from_row(
-                    &row,
-                    workspace,
-                    today_str,
-                    window.soon_date,
-                    &window.day_of_millis,
-                )? {
-                    matched.push(item);
-                }
-            }
-            matched.sort_by(|a, b| {
-                a.due_date
-                    .cmp(&b.due_date)
-                    .then_with(|| a.card_id.cmp(&b.card_id))
-            });
-            let has_more = matched.len() > TODAY_SECTION_LIMIT;
-            matched.truncate(TODAY_SECTION_LIMIT);
-            Ok((matched, has_more))
+            queries::workspace_today_in(scope, workspace_id, workspace, user_id, window, kinds)
+                .await
         })
         .await
     }
 
-    async fn workspace_today_meetings(
+    /// Computes due goal check-ins and `'Today'` for `user_id` inside `workspace_id` on
+    /// one shared connection checkout and `org_wall` scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
+    /// [`StoreError::Database`] or [`StoreError::Corrupt`] if any query fails.
+    pub async fn workspace_today_with_goals<F>(
         &self,
         workspace_id: &str,
-        workspace: &TodayWorkspaceMeta,
+        workspace: TodayWorkspaceMeta,
+        user_id: &str,
+        window: &TodayWindow<'_, F>,
+        kinds: ContainerKinds,
+    ) -> Result<(WorkspaceToday, Vec<TodayGoalCheckin>, bool), StoreError>
+    where
+        F: Fn(i64) -> Option<String>,
+    {
+        self.with_conn(async |scope| {
+            queries::workspace_today_with_goals_in(
+                scope,
+                workspace_id,
+                workspace,
+                user_id,
+                window,
+                kinds,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// Reads the caller's time-zone settings, workspace/organization metadata, and every
+    /// `'Today'` section for `workspace_id` in one single connection checkout.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if `workspace_id` does not exist in this org,
+    /// [`StoreError::NoOrganization`] if unscoped, and [`StoreError::Database`] on failure.
+    pub async fn workspace_today_for_user<E>(
+        &self,
+        workspace_id: &str,
         user_id: &str,
         now_millis: i64,
-        until_millis: i64,
-    ) -> Result<(Vec<TodayMeetingItem>, bool), StoreError> {
-        let fetch_limit = i64::try_from(TODAY_SECTION_LIMIT + 1).unwrap_or(101);
+        meetings_until_millis: i64,
+        kinds: ContainerKinds,
+        resolve_tz: impl FnOnce(&UserSettings) -> Result<(TimeZone, DiaryDate), E>,
+    ) -> Result<Result<WorkspaceToday, E>, StoreError> {
         self.with_conn(async |scope| {
-            let org = scope.org()?;
-            let inherited = inherited_members_source(scope);
-            let mut sql = scope.sql(
-                "SELECT m.id, m.container_id, c.title, m.title, m.starts_at, m.location \
-                 FROM course_meetings AS m \
-                 JOIN containers AS c ON c.id = m.container_id \
-                 JOIN workspaces AS w ON w.id = c.workspace_id \
-                 JOIN organizations AS o ON o.id = w.org_id \
-                 JOIN workspace_members AS wm \
-                   ON wm.workspace_id = w.id AND wm.user_id = ",
-            );
-            sql.bind(Id(user_id))
-                .push_bind(" WHERE m.org_id = ", org.clone())
-                .push_bind(" AND c.workspace_id = ", Id(workspace_id))
-                .push_bind(" AND c.kind = ", ContainerKind::Course.as_str())
-                .push_bind(" AND c.is_template = ", false)
-                .push_bind(" AND m.starts_at >= ", Time(now_millis))
-                .push_bind(" AND m.starts_at <= ", Time(until_millis))
-                .push_bind(" AND w.org_id = ", org.clone())
-                .push(" AND w.deleted_at IS NULL")
-                .push(" AND o.deleted_at IS NULL")
-                .push(&scope.same_organization(&[("m", "c"), ("c", "w"), ("wm", "w")]))
-                .push(
-                    " AND (EXISTS (SELECT 1 FROM container_members AS cm \
-                     WHERE cm.container_id = c.id AND cm.user_id = wm.user_id",
-                )
-                .push(&scope.same_organization(&[("cm", "c")]))
-                .push(") OR (wm.role <> ")
-                .bind(WorkspaceRole::Guest.as_str())
-                .push(" AND EXISTS (SELECT 1 FROM ")
-                .push(&inherited)
-                .push(" AS im WHERE im.container_id = c.id AND im.user_id = wm.user_id")
-                .push_bind(" AND im.org_id = ", org)
-                .push(&scope.same_organization(&[("im", "c")]))
-                .push("))) ORDER BY m.starts_at ASC, m.id ASC LIMIT ")
-                .bind(fetch_limit);
-
-            let mut meetings = Vec::new();
-            for row in scope.fetch_all(sql).await? {
-                meetings.push(TodayMeetingItem {
-                    meeting_id: row.id(0)?,
-                    container_id: row.id(1)?,
-                    course_title: row.text(2)?,
-                    title: row.text(3)?,
-                    starts_at: row.time(4)?,
-                    ends_at: None,
-                    location: row.text(5)?,
-                    workspace: workspace.clone(),
-                });
-            }
-            let has_more = meetings.len() > TODAY_SECTION_LIMIT;
-            meetings.truncate(TODAY_SECTION_LIMIT);
-            Ok((meetings, has_more))
+            let settings = crate::users::stored_settings(scope, user_id).await?;
+            let (tz, today) = match resolve_tz(&settings) {
+                Ok(resolved) => resolved,
+                Err(error) => return Ok(Err(error)),
+            };
+            let meta = queries::workspace_meta_in(scope, workspace_id).await?;
+            let today_str = today.to_string();
+            let soon_date = add_days(&today_str, 1).unwrap_or_else(|| today_str.clone());
+            let sql_max_due_date = add_days(&soon_date, 1).unwrap_or_else(|| soon_date.clone());
+            let window = TodayWindow {
+                today,
+                soon_date: &soon_date,
+                sql_max_due_date: &sql_max_due_date,
+                now_millis,
+                meetings_until_millis,
+                day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),
+            };
+            queries::workspace_today_in(scope, workspace_id, meta, user_id, &window, kinds)
+                .await
+                .map(Ok)
         })
         .await
     }
@@ -357,14 +229,14 @@ impl Store {
                    AND b.type = ",
             );
             sql.bind(BlockType::Card.as_str())
-                .push_bind(" AND b.is_done = ", false)
+                .push(" AND b.is_done = false")
                 .push(" AND b.due_date IS NOT NULL");
             if let Some(min_date) = min_due_date {
                 sql.push_bind(" AND b.due_date >= ", min_date);
             }
             sql.push_bind(" AND b.due_date <= ", max_due_date)
                 .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
-                .push_bind(" AND c.is_template = ", false)
+                .push(" AND c.is_template = false")
                 .push(" AND w.deleted_at IS NULL")
                 .push(" AND o.deleted_at IS NULL")
                 .push(" AND u.deleted_at IS NULL")
@@ -653,7 +525,7 @@ async fn card_still_eligible(
     sql.bind(Id(&candidate.card_id))
         .push_bind(" AND b.container_id = ", Id(&candidate.board_id))
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
-        .push_bind(" AND b.is_done = ", false)
+        .push(" AND b.is_done = false")
         .push_bind(" AND b.due_date = ", &candidate.due_date);
     match candidate.due_millis {
         Some(millis) => {
@@ -666,7 +538,7 @@ async fn card_still_eligible(
     sql.push_bind(" AND ca.user_id = ", Id(&candidate.user_id))
         .push_bind(" AND ca.org_id = ", Id(&candidate.org_id))
         .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
-        .push_bind(" AND c.is_template = ", false)
+        .push(" AND c.is_template = false")
         .push_bind(" AND w.org_id = ", Id(&candidate.org_id))
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
@@ -697,7 +569,7 @@ async fn card_still_eligible(
 
 /// Appends the container-readability predicate for board `c`, assignee `ca`, and
 /// workspace member `wm`.
-fn push_board_read_filter(
+pub(super) fn push_board_read_filter(
     sql: &mut Sql,
     scope: &Scope<'_>,
     org_param: Option<crate::db::Param>,

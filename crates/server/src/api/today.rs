@@ -6,13 +6,14 @@
 mod routines;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{Extensions, HeaderMap};
 use fvoci_model::{AccountToday, WorkspaceToday};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::contract::params::{DeviceTimeZone, WorkspaceId};
 use super::contract::tag;
+use super::session;
 use super::workspace::InContainer;
 use super::{ApiResult, RequiredSession, device, json_response};
 use super::{Delegated, Read};
@@ -45,8 +46,10 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 async fn handle_get_account_today(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
+    extensions: Extensions,
     headers: HeaderMap,
 ) -> ApiResult {
+    let app = session::reading(&app, &extensions);
     let today = app.account_today(&session, &device(&headers)).await?;
     Ok(json_response(&today))
 }

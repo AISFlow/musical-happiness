@@ -1649,7 +1649,8 @@ CREATE TABLE containers (
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
 CREATE INDEX containers_created_by_idx ON containers (created_by);
-CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id, is_template);
+CREATE INDEX containers_workspace_kind_idx
+    ON containers (workspace_id, is_template, kind, id);
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id, org_id);
 CREATE INDEX containers_modified_by_idx ON containers (modified_by)
     WHERE modified_by IS NOT NULL;
@@ -3188,6 +3189,9 @@ CREATE INDEX goals_workspace_idx ON goals (org_id, workspace_id, sort_order, id)
 CREATE INDEX goals_parent_idx ON goals (org_id, parent_goal_id)
     WHERE parent_goal_id IS NOT NULL;
 CREATE INDEX goals_owner_idx ON goals (owner_user_id, workspace_id);
+CREATE INDEX goals_owner_active_idx
+    ON goals (org_id, workspace_id, owner_user_id, id)
+    WHERE archived_at IS NULL AND status IN ('on_track', 'at_risk', 'off_track');
 CREATE INDEX goals_created_by_idx ON goals (created_by);
 ALTER TABLE goals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE goals FORCE ROW LEVEL SECURITY;
@@ -6975,6 +6979,8 @@ CREATE TABLE course_meetings (
 );
 CREATE INDEX course_meetings_container_idx
     ON course_meetings (org_id, container_id, starts_at, id);
+CREATE INDEX course_meetings_org_starts_at_idx
+    ON course_meetings (org_id, starts_at, id);
 CREATE INDEX course_meetings_upcoming_idx ON course_meetings (starts_at)
     WHERE notified_at IS NULL;
 CREATE TRIGGER course_meetings_course_of_its_organization
@@ -7095,7 +7101,9 @@ CREATE INDEX unit_reviews_container_user_unit_idx
 CREATE INDEX unit_reviews_due_notify_idx ON unit_reviews (scheduled_date, created_at, id)
     WHERE completed_at IS NULL AND notified_at IS NULL;
 CREATE INDEX unit_reviews_user_idx ON unit_reviews (user_id);
-CREATE INDEX unit_reviews_user_scheduled_idx ON unit_reviews (org_id, user_id, scheduled_date);
+CREATE INDEX unit_reviews_user_pending_scheduled_idx
+    ON unit_reviews (org_id, user_id, scheduled_date, created_at, id)
+    WHERE completed_at IS NULL;
 CREATE TRIGGER unit_reviews_course_of_its_organization
     BEFORE INSERT OR UPDATE OF container_id, org_id ON unit_reviews
     FOR EACH ROW EXECUTE FUNCTION course_child_of_its_course();
@@ -7701,7 +7709,7 @@ CREATE INDEX notifications_read_at_idx ON notifications (read_at) WHERE read_at 
 CREATE INDEX notifications_recipient_idx
     ON notifications (recipient_id, updated_at DESC, id DESC);
 CREATE INDEX notifications_same_idx ON notifications (recipient_id, block_id, kind, created_at);
-CREATE INDEX notifications_unread_idx ON notifications (recipient_id) WHERE read_at IS NULL;
+CREATE INDEX notifications_unread_idx ON notifications (recipient_id, org_id) WHERE read_at IS NULL;
 ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE notifications FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON notifications USING (

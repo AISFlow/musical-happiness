@@ -15,14 +15,9 @@ use fvoci_model::NotificationFilter;
 
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::notifications::{NOTIFICATION_COLUMNS, NotificationReader, StoredNotification};
-
-/// Live-organization guard appended directly to final `notifications` statements so a
-/// concurrent outbox commit or org soft-delete cannot expose a deleted org's notification.
-pub(crate) const LIVE_ORG: &str = " AND EXISTS (SELECT 1 FROM organizations AS live_org \
-     WHERE live_org.id = notifications.org_id AND live_org.deleted_at IS NULL)";
 
 /// What a change of one notification sets: the text after `SET`, with `now` bound where
 /// it is written `{now}`.
@@ -31,6 +26,35 @@ const ARCHIVE: &str = "archived_at = COALESCE(archived_at, {now}), \
      read_at = CASE WHEN read_at IS NOT NULL THEN read_at WHEN updated_at > {now} \
      THEN updated_at ELSE {now} END";
 const UNARCHIVE: &str = "archived_at = NULL";
+
+/// Builds the filtered inbox/archive notification list query for `reader`.
+pub(crate) fn notifications_found_sql(
+    scope: &Scope<'_>,
+    reader: NotificationReader<'_>,
+    filter: NotificationFilter,
+    paging: Paging,
+) -> Sql {
+    let mut sql = scope.sql([
+        "SELECT ",
+        NOTIFICATION_COLUMNS,
+        " FROM notifications WHERE recipient_id = ",
+    ]);
+    reader.push_theirs(&mut sql);
+    sql.push(if filter.archived {
+        " AND archived_at IS NOT NULL"
+    } else {
+        " AND archived_at IS NULL"
+    });
+    if filter.unread {
+        sql.push(" AND read_at IS NULL");
+    }
+    if let Some(kind) = filter.kind {
+        sql.push_bind(" AND kind = ", kind.as_str());
+    }
+    sql.push(" ORDER BY updated_at DESC, id DESC")
+        .push_page(paging);
+    sql
+}
 
 impl Store {
     /// A page of the notifications of a reader that `filter` takes, of every organization
@@ -51,26 +75,7 @@ impl Store {
     ) -> Result<Vec<StoredNotification>, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let closed = reader.closed_organizations(scope).await?;
-                let mut sql = scope.sql([
-                    "SELECT ",
-                    NOTIFICATION_COLUMNS,
-                    " FROM notifications WHERE recipient_id = ",
-                ]);
-                reader.push_theirs(&closed, &mut sql);
-                sql.push(if filter.archived {
-                    " AND archived_at IS NOT NULL"
-                } else {
-                    " AND archived_at IS NULL"
-                });
-                if filter.unread {
-                    sql.push(" AND read_at IS NULL");
-                }
-                if let Some(kind) = filter.kind {
-                    sql.push_bind(" AND kind = ", kind.as_str());
-                }
-                sql.push(" ORDER BY updated_at DESC, id DESC")
-                    .push_page(paging);
+                let sql = notifications_found_sql(scope, reader, filter, paging);
                 scope.all(sql).await
             })
             .await
@@ -143,11 +148,10 @@ impl Store {
     ) -> Result<BTreeMap<String, u64>, StoreError> {
         self.system()
             .transaction(async |scope| {
-                let closed = reader.closed_organizations(scope).await?;
                 let mut sql = scope.sql("UPDATE notifications SET archived_at = ");
                 sql.bind(Time(now))
                     .push(" WHERE archived_at IS NULL AND read_at IS NOT NULL AND recipient_id = ");
-                reader.push_theirs(&closed, &mut sql);
+                reader.push_theirs(&mut sql);
                 sql.push(" RETURNING org_id");
                 let mut archived = BTreeMap::new();
                 for row in scope.fetch_all(sql).await? {
@@ -185,7 +189,6 @@ async fn change_one(
     set: &'static str,
     now: i64,
 ) -> Result<Option<String>, StoreError> {
-    let closed = reader.closed_organizations(scope).await?;
     let mut sql = scope.sql("UPDATE notifications SET ");
     for (at, part) in set.split("{now}").enumerate() {
         if at > 0 {
@@ -194,7 +197,7 @@ async fn change_one(
         sql.push(part);
     }
     sql.push(" WHERE recipient_id = ");
-    reader.push_theirs(&closed, &mut sql);
+    reader.push_theirs(&mut sql);
     sql.push_bind(" AND id = ", Id(notification_id))
         .push(" RETURNING org_id");
     match scope.fetch_optional(sql).await? {

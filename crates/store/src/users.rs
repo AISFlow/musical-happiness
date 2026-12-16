@@ -818,8 +818,8 @@ async fn update_password(
 }
 
 mod preferences;
-pub(crate) use preferences::{get_client_state, patch_client_state};
-use preferences::{stored_settings, upsert_user_settings};
+use preferences::upsert_user_settings;
+pub(crate) use preferences::{get_client_state, patch_client_state, stored_settings};
 
 /// Locks the password of the account at `now`, if it has one: it is taken nowhere, as
 /// the proof of a login or of anything a session asks, until a new one is set through a
