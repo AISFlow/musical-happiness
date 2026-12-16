@@ -96,6 +96,27 @@ describe('a built Storybook made a site', () => {
     }).toThrow(/nested\/logo\.svg/);
     expect(existsSync(path.join(folder, '_headers'))).toBe(false);
   });
+
+  it('refuses wasm binaries, stray static/ directories, and forbidden module artifacts', () => {
+    mkdirSync(path.join(folder, 'static'), { recursive: true });
+    writeFileSync(path.join(folder, 'static', 'worker-12345678.js'), '');
+    expect(() => {
+      writeSite(folder);
+    }).toThrow(/static\//);
+    rmSync(path.join(folder, 'static'), { recursive: true, force: true });
+
+    writeFileSync(path.join(folder, 'assets', 'engine-12345678.wasm'), '');
+    expect(() => {
+      writeSite(folder);
+    }).toThrow(/engine-12345678\.wasm/);
+    rmSync(path.join(folder, 'assets', 'engine-12345678.wasm'));
+
+    writeFileSync(path.join(folder, 'assets', 'iframe-DKX11vrD.js'), 'const x = "OLS regression";');
+    expect(() => {
+      writeSite(folder);
+    }).toThrow(/OLS regression/);
+    expect(existsSync(path.join(folder, '_headers'))).toBe(false);
+  });
 });
 
 describe('the Worker that serves the site (wrangler.jsonc)', () => {

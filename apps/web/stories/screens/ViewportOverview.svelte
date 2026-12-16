@@ -38,7 +38,7 @@
   function scaleFor(viewport: StoryViewport, availableWidth: number): number {
     // Keep narrow containers (such as 390px smoke checks) overflow-free while
     // presenting a spacious multi-column gallery on desktop screens.
-    const maxCardWidth = Math.max(240, Math.min(540, availableWidth - 48));
+    const maxCardWidth = Math.max(240, Math.min(540, availableWidth - 64));
     const maxCardHeight = 360;
     const widthScale = maxCardWidth / viewport.width;
     const heightScale = maxCardHeight / viewport.height;

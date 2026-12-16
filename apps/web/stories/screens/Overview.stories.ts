@@ -30,7 +30,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const SixViewports: Story = {
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, args }) => {
     await waitFor(
       async () => {
         const frames = canvasElement.querySelectorAll<HTMLIFrameElement>(
@@ -43,6 +43,7 @@ export const SixViewports: Story = {
           if (doc?.body.classList.contains('sb-show-errordisplay')) {
             throw new Error(`Overview frame ${frame.dataset.overviewViewport} hit error display`);
           }
+          await expect(doc?.documentElement.dataset.storyFinished).toBe(args.storyId);
           await expect(doc?.documentElement.dataset.storyResult).toBe('success');
         }
       },

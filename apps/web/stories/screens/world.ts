@@ -7,12 +7,11 @@
 import { display } from '$lib/display.svelte.ts';
 import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 import { DEFAULT_ACCOUNT_SETTINGS } from '$lib/logic/account-settings.ts';
-import type { Account, AccountToday, Category, OperatorAdminApi } from '$lib/state/backend.ts';
+import type { Account, AccountToday, Category } from '$lib/state/backend.ts';
 import type { CatalogsApi } from '$lib/state/catalog-types.ts';
 import type { GoalsApi } from '$lib/state/goal-types.ts';
 import type { LibraryApi } from '$lib/state/library-types.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
-import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
 import { MemoryOrganizations } from '$lib/state/memory/organizations.ts';
 import { seedUsers } from '$lib/state/memory/users.ts';
 import { World } from '$lib/state/memory/world.ts';
@@ -42,14 +41,13 @@ import {
 import { seedRoadmapBoard } from './seed-board.ts';
 import { seedTeamContainers } from './seed-containers.ts';
 import { seedPersonalAndActivity, seedStoryAsyncDomains } from './seed-personal.ts';
+import { createStoryAccount, createStoryPeople } from './story-account.ts';
 import {
-  createStoryAccount,
   createStoryCatalogsApi,
   createStoryGoalsApi,
   createStoryLibraryApi,
-  createStoryPeople,
   createStoryReaderApi,
-} from './story-account.ts';
+} from './story-domains.ts';
 
 export interface StoryWorldOptions {
   readonly locale?: StoryLocaleCode;
@@ -64,7 +62,6 @@ export interface StoryWorldBundle {
   readonly account: Account;
   readonly people: People;
   readonly organizations: Organizations;
-  readonly loadOperatorAdmin: () => Promise<OperatorAdminApi>;
   readonly seedAsync: () => Promise<void>;
 }
 
@@ -283,10 +280,6 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
   const account = createStoryAccount(world, backend, STORY_READER_ID, locale);
   const people = createStoryPeople(world);
   const organizations = new MemoryOrganizations(world, STORY_READER_ID);
-  const loadOperatorAdmin = (): Promise<OperatorAdminApi> => {
-    ensureSeedComplianceLogs(world, STORY_READER_ID);
-    return Promise.resolve(new MemoryOperatorAdmin(world, STORY_READER_ID));
-  };
 
   return {
     world,
@@ -294,7 +287,6 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
     account,
     people,
     organizations,
-    loadOperatorAdmin,
     seedAsync: () => (emptyWorkspace ? Promise.resolve() : seedStoryAsyncDomains(backend, locale)),
   };
 }

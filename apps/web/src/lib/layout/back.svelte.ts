@@ -146,6 +146,7 @@ function enqueueStepBack(steps: number, overlayStep = false): void {
  * Serialized behind any in-flight step so back-to-back calls never collapse in browsers.
  */
 export function stepBack(steps = 1): void {
+  if (import.meta.env.STORYBOOK) return;
   enqueueStepBack(steps, false);
 }
 
@@ -154,7 +155,7 @@ export function stepBack(steps = 1): void {
  * writes queued after this call.
  */
 export function stepBackThen(steps: number, write: () => void): void {
-  if (steps <= 0) {
+  if (import.meta.env.STORYBOOK || steps <= 0) {
     afterOwnSteps(write);
     return;
   }
@@ -209,9 +210,10 @@ function pushOpenEntry(close: () => void, stays?: StaysOnBack): Open {
 
 /** Puts `mine` on top of what is open, and its entry in the history once no step of ours is under way. */
 function enter(mine: Open): void {
-  ensureListening();
   mine.entered = false;
   opened.push(mine);
+  if (import.meta.env.STORYBOOK) return;
+  ensureListening();
   afterOwnSteps(() => {
     // Closed, or let go of by the router, before its turn came: there is nothing to add.
     const at = opened.indexOf(mine);
@@ -381,6 +383,7 @@ export function releaseOverlayEntries(): number {
  */
 export function loadAnew(address: string, replace = false): void {
   const released = releaseOverlayEntries();
+  if (import.meta.env.STORYBOOK) return;
   if (released > 1) {
     stepBack(released - 1);
     afterOwnSteps(() => {

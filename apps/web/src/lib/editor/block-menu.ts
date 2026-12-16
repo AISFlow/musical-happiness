@@ -293,8 +293,10 @@ export function slashEntries(
   const files = uploads ? [fileEntry()] : [];
   const views = boardViews?.(editor) ?? [];
   const studio = [
-    ...(academic && editor.isEditable ? [academicEntry(academic)] : []),
-    ...(filing && editor.isEditable ? [filingEntry(filing)] : []),
+    ...(!import.meta.env.STORYBOOK && academic && editor.isEditable
+      ? [academicEntry(academic)]
+      : []),
+    ...(!import.meta.env.STORYBOOK && filing && editor.isEditable ? [filingEntry(filing)] : []),
   ];
   const tidy = editor.isEditable ? [tidyEntry()] : [];
   // Outside a table its one entry makes one; inside, its entries change it, and come first.

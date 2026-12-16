@@ -14,7 +14,11 @@
   const orgDeletionBannerChunk = new LazyChunk(
     () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
   );
-  const secretNavChunk = new LazyChunk(() => import('./AccountingNavButton.svelte'));
+  const secretNavChunk = new LazyChunk(() =>
+    import.meta.env.STORYBOOK
+      ? Promise.reject(new Error('unavailable'))
+      : import('./AccountingNavButton.svelte'),
+  );
 
   /** The address of the page asked for a part of the settings, and they were opened: once a page. */
   let settingsPartTaken = false;
@@ -168,7 +172,6 @@
   $effect.pre(() => {
     if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
-
   /** The organizations the reader administers that wait to be deleted, read as the shell starts. */
   let deletionsWaiting = $state.raw<readonly OrgDeletion[]>([]);
   /** The part the settings were opened at by name (the yearly privacy notice's link, say). */

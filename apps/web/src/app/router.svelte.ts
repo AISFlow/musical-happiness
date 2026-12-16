@@ -316,6 +316,16 @@ export class Router {
     this.#cancelBoardSearchStamp();
     this.#deferredSearch.clear();
     if (this.#memory) {
+      this.#applySnapshot({
+        workspaceId: undefined,
+        workspaceUserId: undefined,
+        cardDepth: 0,
+        cardFromBoard: false,
+        boardSearch: '',
+        boardSearchUser: undefined,
+        diaryReach: undefined,
+        diaryOpenYear: undefined,
+      });
       this.route = this.#captureTokens(paths.settled(route));
       return;
     }

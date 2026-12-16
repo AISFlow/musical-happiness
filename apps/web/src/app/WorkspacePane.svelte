@@ -16,7 +16,11 @@
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
-  const accountingPageChunk = new LazyChunk(() => import('./AccountingDataPage.svelte'));
+  const accountingPageChunk = new LazyChunk(() =>
+    import.meta.env.STORYBOOK
+      ? Promise.reject(new Error('unavailable'))
+      : import('./AccountingDataPage.svelte'),
+  );
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
   const routinesPageChunk = new LazyChunk(() => import('./RoutinesPage.svelte'));
   const migrationHubChunk = new LazyChunk(() => import('./MigrationHubPage.svelte'));

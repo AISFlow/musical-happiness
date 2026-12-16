@@ -8,6 +8,12 @@
  */
 export type StorageArea = 'local' | 'session';
 
+/** Per-frame in-memory storage used under Storybook so overview iframes never race or touch `/app` storage. */
+const memoryStorage: Record<StorageArea, Map<string, string>> = {
+  local: new Map(),
+  session: new Map(),
+};
+
 function storageOf(area: StorageArea): Storage | undefined {
   try {
     return area === 'local' ? globalThis.localStorage : globalThis.sessionStorage;
@@ -18,6 +24,7 @@ function storageOf(area: StorageArea): Storage | undefined {
 
 /** The text kept under `key`: null when there is none, or the storage cannot be read. */
 export function readStored(key: string, area: StorageArea = 'local'): string | null {
+  if (import.meta.env.STORYBOOK) return memoryStorage[area].get(key) ?? null;
   try {
     return storageOf(area)?.getItem(key) ?? null;
   } catch {
@@ -42,6 +49,11 @@ export function writeStored(
   value: string | null,
   area: StorageArea = 'local',
 ): boolean {
+  if (import.meta.env.STORYBOOK) {
+    if (value === null) memoryStorage[area].delete(key);
+    else memoryStorage[area].set(key, value);
+    return true;
+  }
   const storage = storageOf(area);
   try {
     if (value === null) storage?.removeItem(key);
@@ -54,6 +66,7 @@ export function writeStored(
 
 /** The keys kept: none when the storage cannot be read. */
 export function storedKeys(area: StorageArea = 'local'): string[] {
+  if (import.meta.env.STORYBOOK) return [...memoryStorage[area].keys()];
   try {
     return Object.keys(storageOf(area) ?? {});
   } catch {

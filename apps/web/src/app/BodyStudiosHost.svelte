@@ -25,7 +25,7 @@
   });
 </script>
 
-{#if secret}
+{#if !import.meta.env.STORYBOOK && secret}
   <AcademicStudioHost opener={studios.academic} />
   <FilingCompareHost opener={studios.filing} />
 {/if}

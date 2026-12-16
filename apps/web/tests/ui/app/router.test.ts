@@ -990,8 +990,19 @@ describe('moving about', () => {
         boardId: 'board-1',
         viewId: 'view-1',
       });
+      router.go({ workspaceId: 'ws-personal', diaryId: 'd-1', monthDay: '11-13' });
+      router.setDiaryReach(2024);
+      router.setDiaryOpenYear('2024');
+      expect(router.diaryReach).toBe(2024);
+      expect(router.diaryOpenYear).toBe('2024');
       router.restart({ kind: 'todayHub' });
       expect(router.route).toEqual({ kind: 'todayHub' });
+      expect(router.historyWorkspaceId).toBeUndefined();
+      expect(router.historyWorkspaceUserId).toBeUndefined();
+      expect(router.boardSearch).toBe('');
+      expect(router.boardSearchUser).toBeUndefined();
+      expect(router.diaryReach).toBeUndefined();
+      expect(router.diaryOpenYear).toBeUndefined();
 
       stop();
       expect(`${location.pathname}${location.search}`).toBe(

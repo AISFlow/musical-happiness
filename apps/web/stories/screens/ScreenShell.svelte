@@ -6,13 +6,17 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
 
-  import { setViewedFileSource } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { setViewedFileSource, viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { writeStored } from '$lib/device-storage.ts';
+  import { setFileSource } from '$lib/editor/files.ts';
   import { SIDEBAR_STORAGE_KEY } from '$lib/features/shell/sidebar-state.svelte.ts';
+  import { setHangulSource } from '$lib/file-viewer/hangul.ts';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
+  import { DEFAULT_REGIONAL_SETTINGS } from '$lib/logic/regional.ts';
+  import { setRegionalSettings } from '$lib/regional.ts';
   import { fileSourceOf } from '$lib/state/file-source.ts';
   import { providePeople } from '$lib/state/people.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
@@ -162,6 +166,8 @@
       .then(() => made.load(targetWorkspaceId))
       .then(async () => {
         if (!isAlive()) return;
+        // Write sidebar state immediately before mounting `AppShell` so nothing can race it.
+        resetShellStorage(sidebarState);
         workspace = made;
         await tick();
         const currentRoot = rootEl;
@@ -183,6 +189,10 @@
     return () => {
       alive = false;
       releaseOverlayEntries();
+      viewing.forget();
+      setFileSource({ url: () => undefined });
+      setHangulSource(() => Promise.resolve(true));
+      setRegionalSettings(DEFAULT_REGIONAL_SETTINGS);
       made.close();
       writeStored(SIDEBAR_STORAGE_KEY, null);
       paneWidths.resetAll();
