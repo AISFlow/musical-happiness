@@ -6,33 +6,78 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
+/// Which server execution scope the current Tokio task belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TaskScope {
+    HttpRequest,
+    BackgroundUpkeep,
+}
+
 tokio::task_local! {
-    static IN_HTTP_REQUEST: ();
-    static IN_BACKGROUND_UPKEEP: ();
+    static TASK_SCOPE: TaskScope;
 }
 
 /// Runs `future` inside the HTTP request task scope so [`in_http_request`] returns `true`
 /// across `.await` points on this task.
 pub(crate) async fn scope_http_request<F: Future>(future: F) -> F::Output {
-    IN_HTTP_REQUEST.scope((), future).await
+    TASK_SCOPE.scope(TaskScope::HttpRequest, future).await
 }
 
 /// Runs `future` inside the background upkeep task scope so [`in_background_upkeep`]
 /// returns `true` across `.await` points on this task.
 pub(crate) async fn scope_background_upkeep<F: Future>(future: F) -> F::Output {
-    IN_BACKGROUND_UPKEEP.scope((), future).await
+    TASK_SCOPE.scope(TaskScope::BackgroundUpkeep, future).await
+}
+
+/// Captures the caller's current [`TaskScope`] synchronously and returns a future that runs
+/// `future` inside that same scope (if any) when polled on another task.
+pub(crate) fn inherit_scope<F>(future: F) -> impl Future<Output = F::Output> + Send + 'static
+where
+    F: Future + Send + 'static,
+{
+    let scope = TASK_SCOPE.try_with(|scope| *scope).ok();
+    async move {
+        match scope {
+            Some(scope) => TASK_SCOPE.scope(scope, future).await,
+            None => future.await,
+        }
+    }
+}
+
+/// Spawns `future` on Tokio inside the background upkeep task scope.
+pub(crate) fn spawn_background_upkeep<F>(future: F) -> JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(scope_background_upkeep(future))
+}
+
+/// Spawns `future` on Tokio, inheriting the caller's current [`TaskScope`] if one is active.
+pub(crate) fn spawn_inheriting_scope<F>(future: F) -> JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(inherit_scope(future))
 }
 
 /// Whether the current Tokio task is running inside an HTTP request scope.
 #[must_use]
 pub fn in_http_request() -> bool {
-    IN_HTTP_REQUEST.try_with(|()| ()).is_ok()
+    matches!(
+        TASK_SCOPE.try_with(|scope| *scope),
+        Ok(TaskScope::HttpRequest)
+    )
 }
 
 /// Whether the current Tokio task is running inside a background upkeep scope.
 #[must_use]
 pub fn in_background_upkeep() -> bool {
-    IN_BACKGROUND_UPKEEP.try_with(|()| ()).is_ok()
+    matches!(
+        TASK_SCOPE.try_with(|scope| *scope),
+        Ok(TaskScope::BackgroundUpkeep)
+    )
 }
 
 /// A piece of work that runs again and again, one interval apart, in a task of its own.
@@ -316,5 +361,122 @@ mod tests {
         assert_eq!(before, (false, true), "upkeep scope set before await");
         assert_eq!(after, (false, true), "upkeep scope kept after await");
         task.cancel().await;
+    }
+
+    /// `spawn_background_upkeep` always enters the upkeep scope even when launched from an
+    /// unscoped or HTTP-scoped task, and nested scopes switch without allowing both flags.
+    #[tokio::test]
+    async fn spawn_background_upkeep_and_nested_scope_switching() {
+        let from_unscoped = spawn_background_upkeep(async {
+            let before = (in_http_request(), in_background_upkeep());
+            tokio::task::yield_now().await;
+            let after = (in_http_request(), in_background_upkeep());
+            (before, after)
+        })
+        .await
+        .expect("upkeep task joins");
+        assert_eq!(
+            from_unscoped,
+            ((false, true), (false, true)),
+            "unscoped caller spawns upkeep task"
+        );
+
+        scope_http_request(async {
+            assert_eq!((in_http_request(), in_background_upkeep()), (true, false));
+            scope_background_upkeep(async {
+                assert_eq!(
+                    (in_http_request(), in_background_upkeep()),
+                    (false, true),
+                    "nested upkeep replaces HTTP scope"
+                );
+                scope_http_request(async {
+                    assert_eq!(
+                        (in_http_request(), in_background_upkeep()),
+                        (true, false),
+                        "nested HTTP replaces upkeep scope"
+                    );
+                })
+                .await;
+                assert_eq!(
+                    (in_http_request(), in_background_upkeep()),
+                    (false, true),
+                    "outer upkeep scope restored"
+                );
+            })
+            .await;
+            assert_eq!(
+                (in_http_request(), in_background_upkeep()),
+                (true, false),
+                "outer HTTP scope restored"
+            );
+
+            let from_http = spawn_background_upkeep(async {
+                let before = (in_http_request(), in_background_upkeep());
+                tokio::task::yield_now().await;
+                let after = (in_http_request(), in_background_upkeep());
+                (before, after)
+            })
+            .await
+            .expect("upkeep task from HTTP joins");
+            assert_eq!(
+                from_http,
+                ((false, true), (false, true)),
+                "HTTP caller spawning upkeep sees only upkeep scope"
+            );
+        })
+        .await;
+    }
+
+    /// `spawn_inheriting_scope` preserves the caller's HTTP scope, upkeep scope, or
+    /// absence of scope across the spawned task boundary and its `.await` points.
+    #[tokio::test]
+    async fn spawn_inheriting_scope_propagates_caller_scope() {
+        let unscoped = spawn_inheriting_scope(async {
+            let before = (in_http_request(), in_background_upkeep());
+            tokio::task::yield_now().await;
+            let after = (in_http_request(), in_background_upkeep());
+            (before, after)
+        })
+        .await
+        .expect("unscoped child joins");
+        assert_eq!(
+            unscoped,
+            ((false, false), (false, false)),
+            "unscoped caller inherits no scope"
+        );
+
+        let http_child = scope_http_request(async {
+            spawn_inheriting_scope(async {
+                let before = (in_http_request(), in_background_upkeep());
+                tokio::task::yield_now().await;
+                let after = (in_http_request(), in_background_upkeep());
+                (before, after)
+            })
+            .await
+            .expect("HTTP child joins")
+        })
+        .await;
+        assert_eq!(
+            http_child,
+            ((true, false), (true, false)),
+            "HTTP caller propagates HTTP scope"
+        );
+
+        let upkeep_child = scope_background_upkeep(async {
+            spawn_inheriting_scope(async {
+                let before = (in_http_request(), in_background_upkeep());
+                tokio::task::yield_now().await;
+                let after = (in_http_request(), in_background_upkeep());
+                (before, after)
+            })
+            .await
+            .expect("upkeep child joins")
+        })
+        .await;
+        assert_eq!(
+            upkeep_child,
+            ((false, true), (false, true)),
+            "upkeep caller propagates upkeep scope"
+        );
     }
 }

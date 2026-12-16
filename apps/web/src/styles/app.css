@@ -671,6 +671,33 @@ html[data-pane-resizing] * {
 }
 
 /*
+ * While a sheet, dialog, or menu is animating out, Bits UI keeps inline
+ * `pointer-events: none` on `<body>` until the closing element unmounts.
+ * Release it as soon as the exit starts unless another modal or menu is open,
+ * so presses on the page underneath land right away instead of hitting `<html>`.
+ */
+body:has(
+    [class~='data-closed:animate-out']:where(
+      [data-state='closed'],
+      [data-closed]:not([data-closed='false'])
+    )
+  ):not(
+    :has(
+      :is(
+        [data-slot='sheet-content'],
+        [data-slot='dialog-content'],
+        [data-slot='alert-dialog-content'],
+        [data-slot='dropdown-menu-content'],
+        [data-slot='select-content'],
+        [role='dialog'],
+        [role='alertdialog']
+      ):where([data-state='open'], [data-open]:not([data-open='false']))
+    )
+  ) {
+  pointer-events: auto !important;
+}
+
+/*
  * The reader's own switches, followed without asking again: less
  * transparency means no blur behind a sheet (a plain, darker layer instead),
  * less motion means nothing slides or fades.

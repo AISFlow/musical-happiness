@@ -51,9 +51,13 @@ impl Observer for BeforeFileRecord {
         if IN_OBSERVED_COMPLETION.try_with(|()| ()).is_err() {
             return;
         }
-        // The first three calls read the parts, close the session, and reread parts.
-        // The fourth records the file, after S3 has made the completed object.
-        if self.connections.fetch_add(1, Ordering::SeqCst) != 3 {
+        // `patch_tus_upload` acquires five connections in order:
+        // 0: `begin_tus_patch`
+        // 1: `commit_short_blob_hit`
+        // 2: `forget_doomed_object`
+        // 3: `mark_writing` (before S3 `put_bytes`)
+        // 4: `commit_uploaded_blob` (after S3 `put_bytes`, recording the file)
+        if self.connections.fetch_add(1, Ordering::SeqCst) != 4 {
             return;
         }
         if let Some(entered) = self.entered.lock().expect("gate lock").take() {

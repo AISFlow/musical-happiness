@@ -170,7 +170,7 @@ impl App {
             return Err(search::unavailable());
         };
         let store = self.store().clone();
-        let reading = tokio::spawn(async move {
+        let reading = crate::scheduler::spawn_inheriting_scope(async move {
             let _turn = turn;
             store
                 .retrieve_workspace_ai_snippets(&query, by.into_std())

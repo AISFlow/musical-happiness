@@ -77,7 +77,7 @@ impl Search {
         let Ok(Ok(turn)) = tokio::time::timeout_at(by.into(), turn.acquire_owned()).await else {
             return Err(late(Late::Turn));
         };
-        let asked = tokio::spawn(async move {
+        let asked = crate::scheduler::spawn_inheriting_scope(async move {
             let _turn = turn;
             ask.await
         });

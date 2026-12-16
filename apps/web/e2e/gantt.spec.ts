@@ -344,6 +344,78 @@ test('a bar that begins under the titles opens its card where it is pressed, and
   await expect.poll(under).toBeLessThan(0);
 });
 
+test('closing a bottom sheet releases body pointer-events immediately while its exit animation runs', async ({
+  page,
+}, info) => {
+  await openGantt(page, info);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const observer = new ResizeObserver(() => {
+          if (window.innerWidth !== 390) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.documentElement);
+      }),
+  );
+  const target = bar(page, 'Filter, sort and group');
+  const corner = gantt(page).locator('[data-gantt-corner]');
+  await expect(target).toBeVisible();
+
+  // Open the view switcher BottomSheet at compact width.
+  await page.getByTestId('view-header').locator('[data-tool="views"]').click();
+  const openSheet = page.locator('[data-slot="sheet-content"][data-state="open"]');
+  await expect(openSheet).toBeVisible();
+  expect(await page.evaluate(() => getComputedStyle(document.body).pointerEvents)).toBe('none');
+
+  // Keep the closing sheet mounted during its exit animation so Bits UI's inline
+  // `pointer-events: none` on `<body>` stays active throughout the check.
+  await page.addStyleTag({
+    content: `
+      [data-slot="sheet-content"][data-state="closed"],
+      [data-slot="sheet-overlay"][data-state="closed"] {
+        animation-duration: 60s !important;
+      }
+    `,
+  });
+
+  await openSheet.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('[data-slot="sheet-content"][data-state="closed"]')).toHaveCount(1);
+
+  const titles = await corner.boundingBox();
+  const box = await target.boundingBox();
+  if (!titles || !box) throw new Error('nothing to measure');
+  const hit = await target.evaluate((element, edge) => {
+    const rect = element.getBoundingClientRect();
+    const visibleLeft = Math.max(rect.left, edge + 2);
+    const visibleRight = Math.min(rect.right, window.innerWidth - 2);
+    if (visibleRight <= visibleLeft) throw new Error('bar has no visible point beside titles');
+    const x = (visibleLeft + visibleRight) / 2;
+    const y = rect.top + rect.height / 2;
+    const at = document.elementFromPoint(x, y);
+    return {
+      x,
+      inlineBodyPointerEvents: document.body.style.pointerEvents,
+      computedBodyPointerEvents: getComputedStyle(document.body).pointerEvents,
+      hitsBar: at !== null && element.contains(at),
+      hitTag: at?.tagName ?? null,
+    };
+  }, titles.x + titles.width);
+  expect(hit.inlineBodyPointerEvents).toBe('none');
+  expect(hit.computedBodyPointerEvents).toBe('auto');
+  expect(hit.hitsBar, `expected bar hit, got <${String(hit.hitTag)}>`).toBe(true);
+
+  // Pressing the underlying bar while the sheet is still exiting opens its card,
+  // and the newly open card dialog restores the body pointer-events lock.
+  const position = { x: hit.x - box.x, y: box.height / 2 };
+  if (info.project.use.hasTouch) await target.tap({ position });
+  else await target.click({ position });
+  await expect(dialog(page)).toBeVisible();
+  expect(await page.evaluate(() => getComputedStyle(document.body).pointerEvents)).toBe('none');
+});
+
 test('the focus stays in the chart when the card that has it leaves', async ({ page }, info) => {
   await openGantt(page, info);
   // The bar of the second row has the focus when its card is deleted: the

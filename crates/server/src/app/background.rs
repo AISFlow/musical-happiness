@@ -30,18 +30,9 @@ impl App {
         &self,
         work: impl Future<Output = T> + Send + 'static,
     ) -> tokio::task::JoinHandle<T> {
-        let work = work.in_current_span();
-        if crate::scheduler::in_http_request() {
-            self.inner
-                .background
-                .spawn(crate::scheduler::scope_http_request(work))
-        } else if crate::scheduler::in_background_upkeep() {
-            self.inner
-                .background
-                .spawn(crate::scheduler::scope_background_upkeep(work))
-        } else {
-            self.inner.background.spawn(work)
-        }
+        self.inner
+            .background
+            .spawn(crate::scheduler::inherit_scope(work.in_current_span()))
     }
 
     /// Waits until all background work has finished, or `timeout` has passed. Returns

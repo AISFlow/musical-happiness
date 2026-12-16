@@ -229,7 +229,7 @@ async fn alone<T: Send + 'static>(
     org_id: &str,
     work: impl Future<Output = Result<T, AppError>> + Send + 'static,
 ) -> Option<T> {
-    match tokio::spawn(work.in_current_span()).await {
+    match crate::scheduler::spawn_inheriting_scope(work.in_current_span()).await {
         Ok(Ok(done)) => Some(done),
         Ok(Err(error)) => {
             tracing::error!(%error, %org_id, "a turn of the embedding job failed");
