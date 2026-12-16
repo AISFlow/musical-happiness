@@ -264,18 +264,20 @@ export const LAYERS: Readonly<Record<string, number>> = {
   fonts: 1,
   layout: 1,
   drag: 1,
-  editor: 1,
   'file-viewer': 1,
-  state: 2,
   ui: 2,
-  components: 3,
-  api: 3,
-  features: 4,
+  editor: 3,
+  state: 4,
+  components: 4,
+  api: 5,
+  features: 6,
 };
 
 /** Imports the levels would allow and the design does not. */
 const NEVER: Readonly<Record<string, readonly string[]>> = {
   components: ['state'],
+  state: ['ui'],
+  api: ['components', 'ui'],
 };
 
 const layerOrder: Rule.RuleModule = {

@@ -131,7 +131,7 @@ test('an invited member works alone in their own space, shares by link, and is t
   await expect(page.getByTestId('board-people')).toHaveCount(0);
   // Something is made here: the account, which has a password, is told once where its reset mail goes.
   const told = page.getByTestId('email-notice');
-  await expect(told).toContainText('If that is a company address, change it to a personal one');
+  await expect(told).toContainText('Switch to a personal email in Settings');
   await told.getByTestId('email-notice-dismiss').click();
   await expect(told).toHaveCount(0);
   // Sharing is a button of the bar from two columns, and a line of its "…" on a phone.

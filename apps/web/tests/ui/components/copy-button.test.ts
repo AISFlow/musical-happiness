@@ -71,14 +71,24 @@ describe('a button that copies', () => {
     expect(button).toHaveTextContent('Copy');
   });
 
-  it('is named by its label as an icon, and by "Copied" once it copied', async () => {
+  it('is named by its label as an icon, shows a styled tooltip, and switches to "Copied" once copied', async () => {
     clipboard(() => Promise.resolve());
     render(CopyButton, { text: 'x', label: 'Copy link', iconOnly: true, testId: 'copy' });
     const button = screen.getByRole('button', { name: 'Copy link' });
-    expect(button).toHaveAttribute('title', 'Copy link');
+    expect(button).not.toHaveAttribute('title');
+    await fireEvent.pointerEnter(button);
+    await vi.advanceTimersByTimeAsync(250);
+    const tip = document.querySelector('[data-slot="tooltip-content"]');
+    expect(tip).toHaveAttribute('data-side', 'bottom');
+    expect(tip).toHaveTextContent('Copy link');
+
     await fireEvent.click(button);
     await vi.advanceTimersByTimeAsync(0);
     expect(button).toHaveAccessibleName('Copied');
+    await fireEvent.pointerLeave(button);
+    await fireEvent.pointerEnter(button);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent('Copied');
   });
 
   it('leaves a refusal, or a page with no clipboard, to the caller', async () => {

@@ -24,3 +24,22 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
     return list;
   };
 }
+
+// jsdom has no ResizeObserver. Bits UI floating layers (`Tooltip`, `Popover`) observe
+// their content element via `window.ResizeObserver`; a test that drives resize events
+// replaces `ResizeObserver` with its own stub.
+if (typeof window !== 'undefined' && typeof window.ResizeObserver !== 'function') {
+  class StubResizeObserver implements ResizeObserver {
+    observe(): void {
+      /* no-op in jsdom */
+    }
+    unobserve(): void {
+      /* no-op in jsdom */
+    }
+    disconnect(): void {
+      /* no-op in jsdom */
+    }
+  }
+  window.ResizeObserver = StubResizeObserver;
+  globalThis.ResizeObserver = StubResizeObserver;
+}

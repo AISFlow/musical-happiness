@@ -23,6 +23,7 @@
   import { on } from 'svelte/events';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   import { focusedFormat, keepEditorFocus, moveAlongBar, tabStop } from './bar-keys.ts';
   import type { InlineCommentSelection } from './body-editor.ts';
@@ -198,20 +199,25 @@
 </script>
 
 {#snippet button(state: { action: FormatAction; can: boolean; on: boolean })}
-  <button
-    type="button"
-    data-format={state.action.id}
-    aria-label={state.action.label()}
-    title={state.action.label()}
-    aria-pressed={state.action.active ? state.on : undefined}
-    disabled={!state.can}
-    tabindex={state.action.id === stop ? 0 : -1}
-    onclick={() => {
-      state.action.run(editor);
-    }}
-  >
-    <state.action.icon aria-hidden={true} />
-  </button>
+  <Tooltip.Tip text={state.action.label()} side="bottom" disabled={!state.can}>
+    {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+      <button
+        data-format={state.action.id}
+        aria-label={state.action.label()}
+        aria-pressed={state.action.active ? state.on : undefined}
+        {...Tooltip.mergeTipProps(tipProps, {
+          type: 'button',
+          disabled: !state.can,
+          tabindex: state.action.id === stop ? 0 : -1,
+          onclick: () => {
+            state.action.run(editor);
+          },
+        })}
+      >
+        <state.action.icon aria-hidden={true} />
+      </button>
+    {/snippet}
+  </Tooltip.Tip>
 {/snippet}
 
 {#if kind}
@@ -295,34 +301,46 @@
       {#each states.marks as state (state.action.id)}
         {@render button(state)}
       {/each}
-      <button
-        type="button"
-        data-format="link"
-        aria-label={m.editor_format_link()}
-        title={m.editor_format_link()}
-        aria-pressed={states.link}
-        tabindex={stop === 'link' ? 0 : -1}
-        onclick={() => (linking = true)}
-      >
-        <LinkIcon aria-hidden="true" />
-      </button>
+      <Tooltip.Tip text={m.editor_format_link()} side="bottom">
+        {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+          <button
+            data-format="link"
+            aria-label={m.editor_format_link()}
+            aria-pressed={states.link}
+            {...Tooltip.mergeTipProps(tipProps, {
+              type: 'button',
+              tabindex: stop === 'link' ? 0 : -1,
+              onclick: () => {
+                linking = true;
+              },
+            })}
+          >
+            <LinkIcon aria-hidden="true" />
+          </button>
+        {/snippet}
+      </Tooltip.Tip>
       {@render button(states.formula)}
       {#if onComment}
         <!-- An icon as the marks are: the bubble stays as narrow as they keep it. -->
-        <button
-          type="button"
-          data-format="inline-comment"
-          data-testid="bubble-inline-comment"
-          aria-label={m.inline_review_comment_add_label()}
-          title={m.inline_review_comment_add_label()}
-          tabindex={stop === 'inline-comment' ? 0 : -1}
-          onclick={() => {
-            const picked = commentSelectionOf(editor);
-            if (picked) onComment(picked);
-          }}
-        >
-          <MessageSquarePlusIcon aria-hidden="true" />
-        </button>
+        <Tooltip.Tip text={m.inline_review_comment_add_label()} side="bottom">
+          {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+            <button
+              data-format="inline-comment"
+              data-testid="bubble-inline-comment"
+              aria-label={m.inline_review_comment_add_label()}
+              {...Tooltip.mergeTipProps(tipProps, {
+                type: 'button',
+                tabindex: stop === 'inline-comment' ? 0 : -1,
+                onclick: () => {
+                  const picked = commentSelectionOf(editor);
+                  if (picked) onComment(picked);
+                },
+              })}
+            >
+              <MessageSquarePlusIcon aria-hidden="true" />
+            </button>
+          {/snippet}
+        </Tooltip.Tip>
       {/if}
     {/if}
   </div>

@@ -12,6 +12,8 @@
   An account without a password has nothing to ask with: it sets one first.
 -->
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -35,9 +37,20 @@
     onResend: () => Promise<void>;
     /** Takes the asking back; resolved, `pending` is as the server has it. */
     onCancel: () => Promise<void>;
+    /** Brings the section into view and opens the form when asked directly. */
+    reveal?: boolean;
   }
 
-  let { email, pending, hasPassword, mails, onRequest, onResend, onCancel }: Props = $props();
+  let {
+    email,
+    pending,
+    hasPassword,
+    mails,
+    onRequest,
+    onResend,
+    onCancel,
+    reveal = false,
+  }: Props = $props();
 
   const uid = $props.id();
   let open = $state(false);
@@ -47,9 +60,31 @@
   let problem = $state.raw<EmailChangeProblem | undefined>(undefined);
   /** What was done last, said once below the address. */
   let said = $state<'asked' | 'changed' | 'resent' | 'cancelled' | 'gone' | undefined>(undefined);
+  let root = $state<HTMLElement | null>(null);
   let toggle = $state<HTMLElement | null>(null);
   let nextField = $state<HTMLInputElement | null>(null);
   let passwordField = $state<HTMLInputElement | null>(null);
+
+  let revealed = false;
+  $effect(() => {
+    if (!reveal) {
+      revealed = false;
+      return;
+    }
+    if (revealed) return;
+    revealed = true;
+    let active = true;
+    untrack(() => {
+      if (hasPassword && pending === undefined) open = true;
+    });
+    root?.scrollIntoView({ block: 'start' });
+    void tick().then(() => {
+      if (active) (nextField ?? toggle)?.focus({ preventScroll: true });
+    });
+    return () => {
+      active = false;
+    };
+  });
 
   const status = $derived.by(() => {
     if (said === 'asked') return m.email_change_asked();
@@ -114,7 +149,7 @@
   }
 </script>
 
-<div class="grid gap-3 border-t pt-4" data-testid="email-change">
+<div bind:this={root} class="grid gap-3 border-t pt-4" data-testid="email-change">
   <div class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
     <div class="grid min-w-0 flex-1">
       <span class="font-medium">{m.email_change_title()}</span>

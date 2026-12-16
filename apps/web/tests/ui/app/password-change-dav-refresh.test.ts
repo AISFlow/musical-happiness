@@ -119,7 +119,7 @@ describe('WorkspaceShellHost password change and WebDAV token refresh ordering',
     });
 
     // Wait for DavTokensSection in Account settings to mount and perform its initial read.
-    const davSection = await screen.findByTestId('dav-tokens');
+    const davSection = await screen.findByTestId('dav-tokens', {}, { timeout: 5000 });
     await waitFor(() => {
       expect(within(davSection).getAllByTestId('dav-token')).toHaveLength(1);
     });

@@ -12,6 +12,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import type { ViewerSession } from '$lib/file-viewer/session.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   interface Props {
     session: ViewerSession;
@@ -23,6 +24,7 @@
   }
 
   let { session, where, previous, next }: Props = $props();
+  const zoomResetLabel = $derived(m.viewer_zoom_reset({ percent: Math.round(session.zoom * 100) }));
 </script>
 
 <footer class="flex min-h-12 flex-wrap items-center justify-center gap-1 border-t p-1">
@@ -58,17 +60,23 @@
   >
     <ZoomOutIcon aria-hidden="true" />
   </IconButton>
-  <button
-    type="button"
-    class="min-h-8 min-w-14 rounded-md text-sm tabular-nums hover:bg-accent roomy:min-h-touch"
-    aria-label={m.viewer_zoom_reset({ percent: Math.round(session.zoom * 100) })}
-    data-testid="file-viewer-zoom"
-    onclick={() => {
-      session.zoomBy(0);
-    }}
-  >
-    {Math.round(session.zoom * 100)}%
-  </button>
+  <Tooltip.Tip text={zoomResetLabel}>
+    {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+      <button
+        class="min-h-8 min-w-14 rounded-md text-sm tabular-nums hover:bg-accent roomy:min-h-touch"
+        aria-label={zoomResetLabel}
+        data-testid="file-viewer-zoom"
+        {...Tooltip.mergeTipProps(tipProps, {
+          type: 'button',
+          onclick: () => {
+            session.zoomBy(0);
+          },
+        })}
+      >
+        {Math.round(session.zoom * 100)}%
+      </button>
+    {/snippet}
+  </Tooltip.Tip>
   <IconButton
     label={m.viewer_zoom_in()}
     disabled={!session.canZoomIn}

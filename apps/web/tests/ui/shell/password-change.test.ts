@@ -105,7 +105,14 @@ describe('a refused change of the password', () => {
     expect(next).toHaveAttribute('type', 'text');
     expect(nextToggle).toHaveAttribute('aria-label', '비밀번호 보기');
     expect(nextToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(nextToggle).toHaveAttribute('title', '비밀번호 숨기기');
+    expect(nextToggle).not.toHaveAttribute('title');
+    await fireEvent.pointerEnter(nextToggle);
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(
+        '비밀번호 숨기기',
+      );
+    });
+    await fireEvent.pointerLeave(nextToggle);
 
     // Matching email marks the distinct checklist item unmet.
     await fireEvent.input(next, { target: { value: 'keyholder@example.test' } });

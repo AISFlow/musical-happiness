@@ -208,6 +208,39 @@ describe("the account's address in the settings", () => {
     expect(screen.queryByRole('button', { name: 'Change address' })).toBeNull();
     expect(screen.getByText(/Set one first/)).toBeInTheDocument();
   });
+
+  it('expands, scrolls into view, and focuses the new-email input when revealed', async () => {
+    const scrollSpy = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Element.prototype.scrollIntoView = scrollSpy;
+    try {
+      section({ reveal: true });
+      await waitFor(() => {
+        expect(screen.getByLabelText('New email address')).toHaveFocus();
+      });
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'start' });
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
+  });
+
+  it('focuses the toggle button instead of expanding when revealed with a pending email change', async () => {
+    const scrollSpy = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Element.prototype.scrollIntoView = scrollSpy;
+    try {
+      section({ reveal: true, pending: NEW });
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Change address' })).toHaveFocus();
+      });
+      expect(screen.queryByLabelText('New email address')).toBeNull();
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'start' });
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
+  });
 });
 
 describe("the account's address, in the app", () => {
@@ -324,6 +357,14 @@ describe("the line about the address, in the reader's own space", () => {
     kept = {},
     email = 'ada@work.example',
     mailEnabled = true,
+    onOpenEmailSettings,
+  }: {
+    own?: boolean;
+    hasPassword?: boolean;
+    kept?: Record<string, string>;
+    email?: string;
+    mailEnabled?: boolean;
+    onOpenEmailSettings?: () => void;
   } = {}) {
     const setUp = setup();
     const { world, backend, workspace } = setUp;
@@ -338,7 +379,9 @@ describe("the line about the address, in the reader's own space", () => {
     await workspace.load(at.id);
     const loginOptions = vi.fn(() => Promise.resolve({ registrationOpen: false, mailEnabled }));
     const account = { loginOptions } as Partial<Account> as Account;
-    render(PasswordNoticeHost, { props: { workspace, account, onProvider: vi.fn() } });
+    render(PasswordNoticeHost, {
+      props: { workspace, account, onProvider: vi.fn(), onOpenEmailSettings },
+    });
     await settle();
     return { ...setUp, readerId: reader.id };
   }
@@ -346,7 +389,7 @@ describe("the line about the address, in the reader's own space", () => {
   it('stands in the own space of an account with a password, and is closed for good', async () => {
     const { world, readerId } = await shown();
     expect(await screen.findByTestId('email-notice')).toHaveTextContent(
-      'If that is a company address, change it to a personal one in Settings',
+      'Switch to a personal email in Settings',
     );
     expect(screen.queryByTestId('password-notice')).toBeNull();
     await fireEvent.click(screen.getByTestId('email-notice-dismiss'));
@@ -357,13 +400,34 @@ describe("the line about the address, in the reader's own space", () => {
     expect(world.screenState.get(readerId)).not.toHaveProperty('passwordNoticeDismissed');
   });
 
+  it('closes for this visit via the close button without persisting dismissal', async () => {
+    const { world, readerId } = await shown();
+    expect(await screen.findByTestId('email-notice')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('email-notice-close'));
+    expect(screen.queryByTestId('email-notice')).toBeNull();
+    await settle();
+    expect(world.screenState.get(readerId)).not.toHaveProperty('emailNoticeDismissed');
+  });
+
+  it('opens email settings directly and closes the notice without persisting dismissal', async () => {
+    const onOpenEmailSettings = vi.fn();
+    const { world, readerId } = await shown({ onOpenEmailSettings });
+    const openSettings = await screen.findByTestId('email-notice-settings');
+    expect(openSettings).toHaveTextContent('Open email settings');
+    await fireEvent.click(openSettings);
+    expect(onOpenEmailSettings).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('email-notice')).toBeNull();
+    await settle();
+    expect(world.screenState.get(readerId)).not.toHaveProperty('emailNoticeDismissed');
+  });
+
   it('tells an account without an address that the mail has nowhere to go, and to add one', async () => {
     // As an account made through single sign-on is, once it has set a password.
     await shown({ email: '' });
     const line = await screen.findByTestId('email-notice');
-    expect(line).toHaveTextContent('Your account has no email address');
-    expect(line).toHaveTextContent('Add your own address in Settings');
-    expect(line).not.toHaveTextContent('company address');
+    expect(line).toHaveTextContent('No email address is registered on your account');
+    expect(line).toHaveTextContent('Add a personal email in Settings');
+    expect(line).not.toHaveTextContent('work or school email');
   });
 
   it('is not there in a shared workspace, once closed, beside the notice to set a password, or where the server sends no mail', async () => {

@@ -13,6 +13,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { createAsyncEngineLifecycle } from '$lib/logic/async-engine.ts';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   import { currentTheme } from './map-colors.ts';
   import {
@@ -295,24 +296,40 @@
   {/if}
 
   <div class="vm-tools">
-    <button
-      type="button"
-      class="vm-tool"
-      aria-label={m.trip_zoom_in()}
-      data-testid="vector-map-zoom-in"
-      onclick={() => mapInstance?.zoomIn({ duration: 200 })}
-    >
-      +
-    </button>
-    <button
-      type="button"
-      class="vm-tool"
-      aria-label={m.trip_zoom_out()}
-      data-testid="vector-map-zoom-out"
-      onclick={() => mapInstance?.zoomOut({ duration: 200 })}
-    >
-      −
-    </button>
+    <Tooltip.Tip text={m.trip_zoom_in()}>
+      {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+        <button
+          class="vm-tool"
+          aria-label={m.trip_zoom_in()}
+          data-testid="vector-map-zoom-in"
+          {...Tooltip.mergeTipProps(tipProps, {
+            type: 'button',
+            onclick: () => {
+              mapInstance?.zoomIn({ duration: 200 });
+            },
+          })}
+        >
+          +
+        </button>
+      {/snippet}
+    </Tooltip.Tip>
+    <Tooltip.Tip text={m.trip_zoom_out()}>
+      {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+        <button
+          class="vm-tool"
+          aria-label={m.trip_zoom_out()}
+          data-testid="vector-map-zoom-out"
+          {...Tooltip.mergeTipProps(tipProps, {
+            type: 'button',
+            onclick: () => {
+              mapInstance?.zoomOut({ duration: 200 });
+            },
+          })}
+        >
+          −
+        </button>
+      {/snippet}
+    </Tooltip.Tip>
     <button
       type="button"
       class="vm-tool vm-tool-wide"

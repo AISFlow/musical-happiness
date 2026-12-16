@@ -210,12 +210,26 @@ describe('the whole row', () => {
     // what it has on as a count: here the one property the cards show.
     expect(toolButton('properties')).toHaveTextContent('1');
     expect(toolButton('properties')).toHaveAccessibleName('Properties (1)');
-    expect(toolButton('properties')).toHaveAttribute('title', 'Properties (1)');
+    expect(toolButton('properties')).not.toHaveAttribute('title');
+    await fireEvent.pointerEnter(toolButton('properties'));
+    await waitFor(() => {
+      const tip = document.querySelector('[data-slot="tooltip-content"]');
+      expect(tip).toHaveAttribute('data-side', 'bottom');
+      expect(tip).toHaveTextContent('Properties (1)');
+    });
+    await fireEvent.pointerLeave(toolButton('properties'));
     expect(toolButton('filter')).toHaveTextContent('');
     expect(toolButton('filter')).toHaveAccessibleName('Filter');
     // Grouping has no count: it says what it is now.
     expect(toolButton('group')).toHaveAccessibleName('Group by: None');
-    expect(toolButton('group')).toHaveAttribute('title', 'Group by: None');
+    expect(toolButton('group')).not.toHaveAttribute('title');
+    await fireEvent.pointerEnter(toolButton('group'));
+    await waitFor(() => {
+      const tip = document.querySelector('[data-slot="tooltip-content"]');
+      expect(tip).toHaveAttribute('data-side', 'bottom');
+      expect(tip).toHaveTextContent('Group by: None');
+    });
+    await fireEvent.pointerLeave(toolButton('group'));
   });
 
   it('opens a view by its line, and leaves a click that asks for a new tab to the browser', async () => {

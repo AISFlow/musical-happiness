@@ -15,7 +15,11 @@
   import { isSignedOut, type Account } from '$lib/state/backend.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-  let { workspace, account }: { workspace: Workspace; account: Account } = $props();
+  let {
+    workspace,
+    account,
+    reveal = false,
+  }: { workspace: Workspace; account: Account; reveal?: boolean } = $props();
 
   let mails = $state(true);
 
@@ -49,6 +53,7 @@
     pending={workspace.me.pendingEmail}
     hasPassword={workspace.me.hasPassword !== false}
     {mails}
+    {reveal}
     onRequest={(email: string, password: string) =>
       then(account.emailChange.request(email, password, getLocale()))}
     onResend={() => then(account.emailChange.resend(getLocale()))}

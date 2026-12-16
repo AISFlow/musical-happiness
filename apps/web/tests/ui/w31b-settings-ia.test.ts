@@ -10,12 +10,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AccountSettings from '../../src/app/AccountSettings.svelte';
+import PasswordNoticeHost from '../../src/app/PasswordNoticeHost.svelte';
 import { Router } from '../../src/app/router.svelte.ts';
 import LinkedSignIns from '$lib/features/account/LinkedSignIns.svelte';
 import OrgPage from '$lib/features/organization/OrgPage.svelte';
 import SettingsDialog from '$lib/features/shell/SettingsDialog.svelte';
 import { overlayDepth, releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
 import type { Account, PersonalPrivacy } from '$lib/state/backend.ts';
+import { firstKanban } from '$lib/state/workspace-entry.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { Organizations, OrgMember } from '$lib/state/organization.ts';
 import type { Security } from '$lib/state/security.ts';
@@ -148,6 +150,88 @@ describe('AccountSettings jump buttons inside SettingsDialog', () => {
       expect(screen.queryByTestId('settings-dialog')).toBeNull();
     });
     expect(overlayDepth(history.state)).toBe(0);
+  });
+
+  it('opens Settings directly to the expanded email-change input when clicked from EmailNotice', async () => {
+    const made = setup();
+    const { world, backend, workspace } = made;
+    const reader = world.users.get(backend.userId);
+    if (!reader) throw new Error('no reader');
+    world.users.set(reader.id, { ...reader, hasPassword: true, email: 'ada@work.example' });
+    const personal = (await backend.workspaces()).find((one) => one.kind === 'personal');
+    if (!personal) throw new Error('no personal workspace');
+    await backend.createBoard(personal.id, { title: 'Mine' }, firstKanban([], 'Board'));
+    await workspace.load(personal.id);
+
+    const router = new Router('');
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const account = makeMockAccount();
+    (account.loginOptions as ReturnType<typeof vi.fn>).mockResolvedValue({
+      mailEnabled: true,
+      sso: [],
+    });
+    const privacy = {
+      personalData: vi.fn().mockResolvedValue({
+        collectionNotice: { sources: [], suspensionRight: { privacyUrl: null } },
+      }),
+      legalPolicy: vi.fn().mockResolvedValue({}),
+    } as unknown as PersonalPrivacy;
+
+    let unmountSettings: (() => void) | undefined;
+    const accountSnippet = createRawSnippet(() => ({
+      render: () => '<div></div>',
+      setup: (node) => {
+        const mounted = mount(AccountSettings, {
+          target: node,
+          props: {
+            workspace,
+            account,
+            privacy,
+            router,
+            signedIn: <T>(fn: () => Promise<T>) => fn(),
+            onLink: vi.fn().mockResolvedValue(undefined),
+            onUnlink: vi.fn().mockResolvedValue(undefined),
+            justLinked: false,
+            emailAsked: true,
+            linkedAsked: false,
+            onDelete: vi.fn().mockResolvedValue(undefined),
+            onLeft: vi.fn(),
+          },
+        });
+        return () => {
+          void unmount(mounted);
+        };
+      },
+    }));
+
+    render(PasswordNoticeHost, {
+      props: {
+        workspace,
+        account,
+        onProvider: vi.fn(),
+        onOpenEmailSettings: () => {
+          const rendered = render(SettingsDialog, {
+            props: { open: true, workspace, account: accountSnippet },
+          });
+          unmountSettings = () => {
+            rendered.unmount();
+          };
+        },
+      },
+    });
+
+    const openEmail = await screen.findByTestId('email-notice-settings');
+    await fireEvent.click(openEmail);
+
+    expect(screen.queryByTestId('email-notice')).toBeNull();
+    const dialog = await screen.findByTestId('settings-dialog');
+    const emailSection = within(dialog).getByTestId('email-change');
+    await waitFor(() => {
+      expect(within(emailSection).getByLabelText('New email address')).toHaveFocus();
+    });
+    expect(scrollSpy).toHaveBeenCalledWith({ block: 'start' });
+    unmountSettings?.();
   });
 
   it('keeps a single unique status region in LinkedSignIns while identities load after OIDC link', () => {

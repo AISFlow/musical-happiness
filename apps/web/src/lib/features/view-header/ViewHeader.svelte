@@ -35,6 +35,7 @@
   import type { BoardView, Card, PropertyTemplate } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   import CardTemplateMenu from './CardTemplateMenu.svelte';
   import ChoiceTool from './ChoiceTool.svelte';
@@ -163,17 +164,13 @@
     const id = shownId;
     return untrack(() => viewTitle(board.view(id) ?? view));
   });
-
   // ------------------------------------------------------------ search
-
   /** The view whose search field was opened (ViewSearch.svelte). Another view starts closed. */
   let searchOpenIn = $state<string | undefined>(undefined);
   const searchShown = $derived(searchOpenIn === view.id || search !== '');
   /** The folded row shows the search field in place of everything else. */
   const searchBar = $derived(!row && searchShown);
-
   // ---------------------------------------------------------- grouping
-
   function groupBy(template: PropertyTemplate | undefined): void {
     if ((template?.id ?? '') === (view.fields.groupBy ?? '')) return;
     // One change, so that one undo brings back the grouping and its columns.
@@ -205,7 +202,6 @@
   ]);
 
   // --------------------------------------- display by, and dependencies
-
   /** The lines of a list of choices: choosing one that changes the view writes it. */
   function choiceActions(
     choices: readonly DisplayByChoice[],
@@ -231,7 +227,6 @@
   );
 
   // ------------------------------------------------------------- "…"
-
   /** The lines of "…" for the tools that have no button of their own in the row as it is. */
   const asideActions = $derived(
     asideTools(
@@ -279,11 +274,7 @@
   const asideAt = $derived([ASIDE, row ? 'right-26' : 'right-1.5']);
 </script>
 
-<!--
-  The button of a tool: its icon and a count, its name as a tooltip; or
-  (`aside`) nothing to see in the folded row; `always`: nothing to see in
-  either row.
--->
+<!-- Tool icon + count button with bottom tooltip; hidden in the folded row when `aside`, or always when `aside === 'always'`. -->
 {#snippet tool(
   props: Record<string, unknown>,
   id: string,
@@ -292,27 +283,33 @@
   count: number,
   aside: boolean | 'always',
 )}
-  <Button
-    {...props}
-    variant="ghost"
-    data-tool={id}
-    aria-label={count > 0 ? `${label} (${count})` : label}
-    title={count > 0 ? `${label} (${count})` : label}
-    class={[
-      'shrink-0 roomy:h-touch',
-      aside === 'always' || (aside && !row) ? asideAt : 'gap-1 px-2 roomy:min-w-touch',
-    ]}
-  >
-    <ToolIcon />
-    {#if count > 0}
-      <span
-        class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-xs leading-none font-semibold text-primary-foreground"
-        data-count
+  {@const fullLabel = count > 0 ? `${label} (${count})` : label}
+  {@const hidden = aside === 'always' || (aside && !row)}
+  {@const open =
+    props['aria-expanded'] === true ||
+    props['aria-expanded'] === 'true' ||
+    props['data-state'] === 'open'}
+  <Tooltip.Tip text={hidden ? undefined : fullLabel} suppressed={open}>
+    {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+      <Button
+        {...Tooltip.mergeTipProps(tipProps, props)}
+        variant="ghost"
+        data-tool={id}
+        aria-label={fullLabel}
+        class={['shrink-0 roomy:h-touch', hidden ? asideAt : 'gap-1 px-2 roomy:min-w-touch']}
       >
-        {count}
-      </span>
-    {/if}
-  </Button>
+        <ToolIcon />
+        {#if count > 0}
+          <span
+            class="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-xs leading-none font-semibold text-primary-foreground"
+            data-count
+          >
+            {count}
+          </span>
+        {/if}
+      </Button>
+    {/snippet}
+  </Tooltip.Tip>
 {/snippet}
 
 <div
@@ -340,8 +337,14 @@
         title={m['ViewHeader.properties']()}
       >
         {#snippet trigger({ props }: { props: Record<string, unknown> })}
-          {@const word = m['ViewHeader.properties']()}
-          {@render tool(props, 'properties', EyeIcon, word, shownCount, true)}
+          {@render tool(
+            props,
+            'properties',
+            EyeIcon,
+            m['ViewHeader.properties'](),
+            shownCount,
+            true,
+          )}
         {/snippet}
         <LazySurface chunk={propertiesPanelChunk}>
           {#snippet children(PropertiesPanel)}
@@ -404,8 +407,14 @@
         title={m['ViewHeader.filter']()}
       >
         {#snippet trigger({ props }: { props: Record<string, unknown> })}
-          {@const word = m['ViewHeader.filter']()}
-          {@render tool(props, 'filter', ListFilterIcon, word, filterCount, false)}
+          {@render tool(
+            props,
+            'filter',
+            ListFilterIcon,
+            m['ViewHeader.filter'](),
+            filterCount,
+            false,
+          )}
         {/snippet}
         <LazySurface chunk={filterEditorChunk}>
           {#snippet children(FilterEditor)}
@@ -425,8 +434,7 @@
           title={m['ViewHeader.sort']()}
         >
           {#snippet trigger({ props }: { props: Record<string, unknown> })}
-            {@const word = m['ViewHeader.sort']()}
-            {@render tool(props, 'sort', ArrowUpDownIcon, word, sortCount, true)}
+            {@render tool(props, 'sort', ArrowUpDownIcon, m['ViewHeader.sort'](), sortCount, true)}
           {/snippet}
           <LazySurface chunk={sortEditorChunk}>
             {#snippet children(SortEditor)}

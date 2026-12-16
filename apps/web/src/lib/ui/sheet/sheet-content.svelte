@@ -9,6 +9,7 @@
 	import { Dialog as SheetPrimitive } from "bits-ui";
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from "$lib/ui/button/index.js";
+	import * as Tooltip from "$lib/ui/tooltip/index.js";
 	import { cn, type WithoutChildrenOrChild } from "$lib/utils.js";
 	import SheetOverlay from "./sheet-overlay.svelte";
 	import SheetPortal from "./sheet-portal.svelte";
@@ -60,11 +61,20 @@
 		{@render children?.()}
 		{#if showCloseButton}
 			<SheetPrimitive.Close data-slot="sheet-close">
-				{#snippet child({ props })}
-					<Button variant="ghost" class="absolute top-2.5 right-2.5 roomy:size-touch" size="icon-sm" {...props}>
-						<XIcon aria-hidden="true" />
-						<span class="sr-only">{m.ui_close()}</span>
-					</Button>
+				{#snippet child({ props: closeProps })}
+					<Tooltip.Tip text={m.ui_close()}>
+						{#snippet child({ props: tipProps })}
+							<Button
+								variant="ghost"
+								class="absolute top-2.5 right-2.5 roomy:size-touch"
+								size="icon-sm"
+								{...Tooltip.mergeTipProps(tipProps, closeProps)}
+							>
+								<XIcon aria-hidden="true" />
+								<span class="sr-only">{m.ui_close()}</span>
+							</Button>
+						{/snippet}
+					</Tooltip.Tip>
 				{/snippet}
 			</SheetPrimitive.Close>
 		{/if}

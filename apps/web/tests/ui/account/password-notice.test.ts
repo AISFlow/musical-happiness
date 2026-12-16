@@ -230,12 +230,25 @@ describe('the notice to set a password', () => {
     if (!primaryToggle) throw new Error('missing primary toggle');
 
     expect(primaryToggle).toHaveAttribute('aria-pressed', 'false');
-    expect(primaryToggle).toHaveAttribute('title', 'Show password');
+    expect(primaryToggle).not.toHaveAttribute('title');
+    await fireEvent.pointerEnter(primaryToggle);
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(
+        'Show password',
+      );
+    });
     await fireEvent.click(primaryToggle);
     expect(primary).toHaveAttribute('type', 'text');
     expect(primaryToggle).toHaveAttribute('aria-label', 'Show password');
     expect(primaryToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(primaryToggle).toHaveAttribute('title', 'Hide password');
+    expect(primaryToggle).not.toHaveAttribute('title');
+    await fireEvent.pointerLeave(primaryToggle);
+    await fireEvent.pointerEnter(primaryToggle);
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(
+        'Hide password',
+      );
+    });
 
     // Matching the account's email keeps the distinct rule unmet, with sr-only status text.
     expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('Not met:');

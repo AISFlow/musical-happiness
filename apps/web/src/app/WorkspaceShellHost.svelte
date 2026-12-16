@@ -165,15 +165,24 @@
   });
 
   const reconsentStatus = $derived(reconsentStatusOf(legalPolicy, workspace.me));
-
   $effect.pre(() => {
     if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
 
   /** The organizations the reader administers that wait to be deleted, read as the shell starts. */
   let deletionsWaiting = $state.raw<readonly OrgDeletion[]>([]);
-
+  /** The part the settings were opened at by name (the yearly privacy notice's link, say). */
+  let partAsked = $state<SettingsPart | undefined>(undefined);
   onMount(() => {
+    const asked = settingsPartAsked(initialSearch);
+    if (!settingsPartTaken && asked !== undefined) {
+      settingsPartTaken = true;
+      partAsked = asked;
+      settingsOpen = true;
+      // Told once: a reload does not open them again.
+      const address = withoutSettingsPartAsked(location.href);
+      if (address !== undefined) history.replaceState(history.state, '', address);
+    }
     if (!account || workspace.me?.processingSuspendedAt !== undefined) return;
     let alive = true;
     const currentAccount = account;
@@ -188,21 +197,6 @@
     return () => {
       alive = false;
     };
-  });
-
-  /** The part the settings were opened at by name (the yearly privacy notice's link, say). */
-  let partAsked = $state<SettingsPart | undefined>(undefined);
-
-  onMount(() => {
-    // The shell comes again after a sign-out and in: what the address asked is done.
-    const asked = settingsPartAsked(initialSearch);
-    if (settingsPartTaken || asked === undefined) return;
-    settingsPartTaken = true;
-    partAsked = asked;
-    settingsOpen = true;
-    // Told once: a reload does not open them again.
-    const address = withoutSettingsPartAsked(location.href);
-    if (address !== undefined) history.replaceState(history.state, '', address);
   });
 
   // Drops any open or in-flight file viewer/editor when the workspace locks or leaves its container.
@@ -248,9 +242,6 @@
     router.go({ workspaceId: made.id });
   }
 
-  const openContainer = (container: ContainerPlace): void => {
-    router.openContainer(container);
-  };
   const openRoute = (to: Parameters<Router['go']>[0]) => (): void => {
     router.go(to);
   };
@@ -266,10 +257,6 @@
           },
         }
       : undefined;
-  const openSecretModule = (slug: string): void => {
-    if (workspace.info?.id)
-      router.go({ kind: 'workspaceModule', workspaceId: workspace.info.id, slug });
-  };
   async function agreeToPolicies(): Promise<void> {
     if (!privacy || !legalPolicy) return;
     const activePrivacy = privacy;
@@ -288,12 +275,18 @@
     settingsOpen = open;
     if (!open) {
       partAsked = undefined;
+      emailAsked = false;
       if (wasOpen) davNoticeRefreshKey += 1;
     }
   };
+  let emailAsked = $state(false);
   let shortcutsOpen = $state(false);
   let davTokensRefreshKey = $state(0);
   let davNoticeRefreshKey = $state(0);
+  const openEmailSettings = (): void => {
+    emailAsked = true;
+    settingsOpen = true;
+  };
 </script>
 
 {#snippet accountSettings()}
@@ -310,6 +303,7 @@
           onProvider={(orgId: string) => onProvider(orgId)}
           onUnlink={unlink}
           {justLinked}
+          {emailAsked}
           {linkedAsked}
           privacyAsked={partAsked === 'privacy'}
           securityAsked={partAsked === 'security'}
@@ -374,7 +368,8 @@
       <SecretNavButton
         active={router.route.kind === 'workspaceModule'}
         onOpen={(slug: string) => {
-          openSecretModule(slug);
+          if (workspace.info?.id)
+            router.go({ kind: 'workspaceModule', workspaceId: workspace.info.id, slug });
           afterOpen();
         }}
       />
@@ -393,10 +388,8 @@
     router.go({ workspaceId });
   }}
   onCreateOrganization={organizations ? createOrganization : undefined}
-  readRecords={organizations
-    ? (workspaceId: string) => organizations.workspaceRecords(workspaceId)
-    : undefined}
-  containerId={shownContainerId(router.route)}
+  readRecords={organizations ? (id: string) => organizations.workspaceRecords(id) : undefined}
+  containerId={activeContainerId}
   meTime={router.route.kind === 'meTime'}
   timeHref={workspace.backend.time ? router.href({ meTime: true }) : undefined}
   onOpenTime={openRoute({ meTime: true })}
@@ -420,9 +413,10 @@
   favoritePlaces={workspace.backend.favorites
     ? favoritePlaces(router, () => workspace.info?.id)
     : undefined}
-  sharedHref={(containerId: string, readToken: string) =>
-    router.href({ boardId: containerId, readToken })}
-  onOpenContainer={openContainer}
+  sharedHref={(boardId: string, readToken: string) => router.href({ boardId, readToken })}
+  onOpenContainer={(container: ContainerPlace) => {
+    router.openContainer(container);
+  }}
   {locales}
   language={shownLanguage(workspace.settings.language)}
   autoLocale={browserLocale()}
@@ -484,6 +478,7 @@
             account={currentAccount}
             {onProvider}
             davTokensRefreshKey={davNoticeRefreshKey}
+            onOpenEmailSettings={openEmailSettings}
           />
         {/snippet}
       </LazyView>

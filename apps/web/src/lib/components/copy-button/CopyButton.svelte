@@ -21,6 +21,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
+  import * as Tooltip from '$lib/ui/tooltip/index.js';
 
   interface Props {
     /** What is copied, read at the press. */
@@ -93,22 +94,25 @@
   });
 </script>
 
-<Button
-  {variant}
-  size={size ?? (iconOnly ? 'icon' : 'default')}
-  {disabled}
-  aria-label={iconOnly ? name : undefined}
-  title={iconOnly ? name : undefined}
-  data-testid={testId}
-  data-copied={shown ? '' : undefined}
-  class={[iconOnly ? 'roomy:size-touch' : 'roomy:min-h-touch', className]}
-  onclick={copy}
->
-  {#if shown}
-    <CheckIcon aria-hidden="true" />
-  {:else}
-    <CopyIcon aria-hidden="true" />
-  {/if}
-  {#if !iconOnly}{name}{/if}
-</Button>
+<Tooltip.Tip text={iconOnly ? name : undefined} disabled={Boolean(disabled)}>
+  {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
+    <Button
+      {variant}
+      size={size ?? (iconOnly ? 'icon' : 'default')}
+      {disabled}
+      aria-label={iconOnly ? name : undefined}
+      data-testid={testId}
+      data-copied={shown ? '' : undefined}
+      class={[iconOnly ? 'roomy:size-touch' : 'roomy:min-h-touch', className]}
+      {...Tooltip.mergeTipProps(tipProps, { onclick: copy })}
+    >
+      {#if shown}
+        <CheckIcon aria-hidden="true" />
+      {:else}
+        <CopyIcon aria-hidden="true" />
+      {/if}
+      {#if !iconOnly}{name}{/if}
+    </Button>
+  {/snippet}
+</Tooltip.Tip>
 <span class="sr-only empty:hidden" role="status">{shown ? m.ui_copied() : ''}</span>

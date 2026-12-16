@@ -188,6 +188,12 @@ describe('the order of the layers', () => {
     expect(order('src/lib/state/board.ts', "import { a } from '$lib/editor/schema.ts';")).toEqual(
       [],
     );
+    expect(
+      order(
+        'src/lib/editor/SelectionBubbleBar.ts',
+        "import { a } from '$lib/ui/tooltip/index.js';",
+      ),
+    ).toEqual([]);
   });
 
   it('refuses an import from a layer that is not below', () => {
