@@ -241,12 +241,17 @@ fn guide_sheet_uses_uppercase_fvoci_and_documents_blank_cell_rules() {
             .any(|text| text.contains("예산(기준 통화)")),
         "Budget label '예산(기준 통화)' expected in guide sheet: {all_cells:?}"
     );
+    assert!(
+        all_cells.iter().any(|text| text.contains("금액 지정")),
+        "Exact split mode keyword '금액 지정' expected in guide sheet: {all_cells:?}"
+    );
     for (row_idx, row) in guide_rows.iter().enumerate() {
         for (col_idx, cell) in row.iter().enumerate() {
             let width = display_width(cell.text.as_ref());
+            let limit = if row_idx > 0 && col_idx == 0 { 24 } else { 105 };
             assert!(
-                width <= 105,
-                "00_안내 row {} col {} exceeds 105 display columns ({width}): {:?}",
+                width <= limit,
+                "00_안내 row {} col {} exceeds {limit} display columns ({width}): {:?}",
                 row_idx + 1,
                 col_idx + 1,
                 cell.text
@@ -294,13 +299,26 @@ fn template_workbook_includes_ooxml_styles_workbook_pr_merges_and_header_styles(
             "styles.xml missing {expected:?}: {styles_xml}"
         );
     }
+    let none_pos = styles_xml
+        .find("patternType=\"none\"")
+        .expect("missing mandatory none fill");
+    let gray_pos = styles_xml
+        .find("patternType=\"gray125\"")
+        .expect("missing mandatory gray125 fill");
+    let solid_pos = styles_xml
+        .find("patternType=\"solid\"")
+        .expect("missing solid header fill");
+    assert!(
+        none_pos < gray_pos && gray_pos < solid_pos,
+        "ECMA-376 requires none and gray125 fills before solid fill: {styles_xml}"
+    );
     let sheet1 = zip_part(&mut archive, "xl/worksheets/sheet1.xml");
     for expected in [
-        "width=\"24\"",
+        "width=\"28\"",
         "width=\"108\"",
         "ht=\"28\" customHeight=\"1\"",
         "ht=\"24\" customHeight=\"1\"",
-        "ht=\"22\" customHeight=\"1\"",
+        "ht=\"34\" customHeight=\"1\"",
         "<mergeCells count=\"1\"><mergeCell ref=\"A1:B1\"/></mergeCells>",
         "s=\"1\"",
         "s=\"2\"",

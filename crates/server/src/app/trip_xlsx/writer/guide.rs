@@ -6,8 +6,9 @@ use super::{Cell, StyledCell, StyledRow, StyledSheet};
 /// The sheet of help, which the importer does not read.
 pub(in super::super) const GUIDE_SHEET: &str = "00_안내";
 
-/// Column widths (characters) for `00_안내`: fits a 1024px+ viewport without horizontal scroll.
-const GUIDE_WIDTHS: [u16; 2] = [24, 108];
+/// Column widths (characters) for `00_안내`: wide enough for bold Column A labels and
+/// single-line desktop instructions without horizontal clipping.
+const GUIDE_WIDTHS: [u16; 2] = [28, 108];
 
 /// Row height for the merged title row (`A1:B1`).
 const TITLE_ROW_HEIGHT: u16 = 28;
@@ -15,8 +16,9 @@ const TITLE_ROW_HEIGHT: u16 = 28;
 /// Row height for the table header row (`A2:B2`).
 const HEADER_ROW_HEIGHT: u16 = 24;
 
-/// Row height for each single-sentence guidance row.
-const GUIDE_ROW_HEIGHT: u16 = 22;
+/// Row height (points) for each wrapped guidance row, leaving room for two wrapped lines
+/// without vertical clipping across desktop spreadsheets and the viewer.
+const GUIDE_ROW_HEIGHT: u16 = 34;
 
 /// Title banner shown in merged `A1:B1`.
 const GUIDE_TITLE: &str = "FVOCI 여행 양식 · FVOCI trip workbook";
@@ -35,7 +37,7 @@ const KOREAN_GUIDE_ROWS: [(&str, &str); 7] = [
     ),
     (
         "1_일정_노트 (노트 줄)",
-        "첫 칸을 비운 아래 줄은 노트의 한 줄입니다: 시각(09:00), 장소 또는 내용, 지도 링크/좌표, 체크(Y/N), 메모.",
+        "첫 칸을 비운 줄은 노트의 한 줄입니다: 시각(09:00), 장소 또는 내용, 지도 링크/좌표, 체크(Y/N), 메모.",
     ),
     (
         "2_경비_정산 (구성)",
@@ -43,7 +45,7 @@ const KOREAN_GUIDE_ROWS: [(&str, &str); 7] = [
     ),
     (
         "2_경비_정산 (금액·분담)",
-        "금액은 통화 단위(1234.50), 결제자·분담 상세는 동행자 이름으로 적습니다(균등 'A; B', 지정 'A=10; B=5').",
+        "금액은 통화 단위(12.50), 결제자·분담 상세는 동행자 이름으로 씁니다(균등 'A; B', 금액 지정 'A=10; B=5').",
     ),
     (
         "빈칸 규칙: 공통",
@@ -51,7 +53,7 @@ const KOREAN_GUIDE_ROWS: [(&str, &str); 7] = [
     ),
     (
         "빈칸 규칙: 날짜·덮어쓰기",
-        "새 여행은 빈 시작·종료일을 일정 날짜에서 추론합니다. 덮어쓰기 시 빈칸/'-'는 비우고 행을 빼면 유지합니다.",
+        "새 여행은 빈 시작·종료일을 일정 날짜에서 추론합니다. 덮어쓰기는 빈칸/'-'로 비우고 행을 빼면 유지합니다.",
     ),
     (
         "빈칸 규칙: 경비 기본값",
@@ -75,11 +77,11 @@ const ENGLISH_GUIDE_ROWS: [(&str, &str); 6] = [
     ),
     (
         "Blank cells: general",
-        "Empty rows and '-' in structured cells (date, currency, category, payer, split, map, check) act as blank.",
+        "Empty rows and '-' in date/currency/category/payer/split/map/check cells act as blank.",
     ),
     (
         "Blank cells: dates",
-        "New trips infer blank dates from dated notes; on replace, blank/'-' clears a row while omitting keeps it.",
+        "New trips infer blank dates from notes; on replace, blank/'-' clears a row and omitting keeps it.",
     ),
     (
         "Blank cells: expenses",

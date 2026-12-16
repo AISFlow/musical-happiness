@@ -39,8 +39,11 @@ pub(super) const EXPENSE_HEADER: [&str; 9] = [
     "메모",
 ];
 
+/// The header of the settings block.
+pub(super) const SETTINGS_HEADER: [&str; 2] = ["여행 설정", "값"];
+
 /// The header of the travelers' block.
-const TRAVELER_HEADER: [&str; 4] = ["동행자", "역할", "합류일", "종료일"];
+pub(super) const TRAVELER_HEADER: [&str; 4] = ["동행자", "역할", "합류일", "종료일"];
 
 /// What the sheet gives.
 #[derive(Debug, Default)]
@@ -403,7 +406,10 @@ pub(super) fn export_rows(
         Cell::Number(format_minor(minor, &settings.home_currency))
     });
     let mut rows = vec![
-        vec![Cell::text("여행 설정"), Cell::text("값")],
+        SETTINGS_HEADER
+            .iter()
+            .map(|title| Cell::text(*title))
+            .collect(),
         vec![Cell::text("여행 이름"), Cell::text(title)],
         vec![
             Cell::text("시작일"),

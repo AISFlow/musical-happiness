@@ -6,12 +6,6 @@ use super::{Cell, StyledCell, StyledRow};
 /// Row height for table headers on `1_일정_노트` and `2_경비_정산`.
 const HEADER_ROW_HEIGHT: u16 = 24;
 
-/// Settings header row on `2_경비_정산`.
-const SETTINGS_HEADER: [&str; 2] = ["여행 설정", "값"];
-
-/// Travelers header row on `2_경비_정산`.
-const TRAVELER_HEADER: [&str; 4] = ["동행자", "역할", "합류일", "종료일"];
-
 /// Style index into `xl/styles.xml`'s `<cellXfs>` table.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Style {
@@ -129,8 +123,8 @@ pub(super) fn styled_notes_rows(rows: Vec<Vec<Cell>>) -> Vec<StyledRow> {
 pub(super) fn styled_money_rows(rows: Vec<Vec<Cell>>) -> Vec<StyledRow> {
     rows.into_iter()
         .map(|row| {
-            let is_header = row_matches_labels(&row, &SETTINGS_HEADER)
-                || row_matches_labels(&row, &TRAVELER_HEADER)
+            let is_header = row_matches_labels(&row, &money_rows::SETTINGS_HEADER)
+                || row_matches_labels(&row, &money_rows::TRAVELER_HEADER)
                 || row_matches_labels(&row, &money_rows::EXPENSE_HEADER);
             if is_header {
                 header_row(row)

@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import TemplatePicker from '$lib/features/shell/TemplatePicker.svelte';
+import { examine } from '$lib/file-viewer/formats.ts';
 import { storedPart, zipEntries } from '$lib/file-viewer/zip-directory.ts';
 import * as saveModule from '$lib/save.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -14,6 +15,17 @@ import { providePeople } from '$lib/state/people.ts';
 import type { People, WorkspaceMember } from '$lib/state/people-types.ts';
 import type { Teams } from '$lib/state/team-types.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
+
+import { readWorkbook } from '../../../src/viewer-frame/xlsx-read.ts';
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 afterEach(() => {
   cleanup();
@@ -202,7 +214,7 @@ describe('MemoryTrips.importXlsx filename title fallback', () => {
     ).toBe('Kyoto');
   });
 
-  it('returns a non-empty valid ZIP .xlsx archive from templateXlsx in preview mode', async () => {
+  it('returns a non-empty valid ZIP .xlsx archive from templateXlsx and exportFile in preview mode', async () => {
     const { world, backend } = await makeWorkspace();
     const trips = await backend.trips();
     const { bytes, name } = await trips.templateXlsx(world.workspace.id);
@@ -211,6 +223,7 @@ describe('MemoryTrips.importXlsx filename title fallback', () => {
 
     const raw = new Uint8Array(await bytes.arrayBuffer());
     expect(raw.slice(0, 4)).toEqual(new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+    expect(examine(raw)).toEqual({ kind: 'format', format: 'xlsx' });
 
     const entries = zipEntries(raw);
     expect(entries?.map((entry) => entry.name)).toEqual([
@@ -224,17 +237,49 @@ describe('MemoryTrips.importXlsx filename title fallback', () => {
       'xl/worksheets/sheet3.xml',
     ]);
 
+    const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    for (const entry of entries ?? []) {
+      const data = storedPart(raw, entry, 64 * 1024);
+      expect(data, entry.name).toBeDefined();
+      expect(crc32(data ?? new Uint8Array()), `crc32 ${entry.name}`).toBe(entry.crc);
+      expect(view.getUint16(entry.offset + 12, true), `dos date ${entry.name}`).toBe(0x0021);
+    }
+
+    const book = await readWorkbook(raw.buffer);
+    expect(book.sheets.map((sheet) => sheet.name)).toEqual([
+      '00_안내',
+      '1_일정_노트',
+      '2_경비_정산',
+    ]);
+    expect(book.fonts[0]?.family).toBe('맑은 고딕');
+    expect(book.styles).toHaveLength(4);
+    expect(book.styles[3]?.wrap).toBe(true);
+    expect(book.sheets[0]?.merges).toEqual(new Uint32Array([0, 0, 0, 1]));
+
     const decode = (part: string): string => {
       const entry = entries?.find((item) => item.name === part);
       const data = entry ? storedPart(raw, entry, 64 * 1024) : undefined;
       return data ? new TextDecoder().decode(data) : '';
     };
-    const workbookXml = decode('xl/workbook.xml');
-    expect(workbookXml).toContain('<workbookPr/>');
-    expect(workbookXml).toContain('00_안내');
-    expect(workbookXml).toContain('1_일정_노트');
-    expect(workbookXml).toContain('2_경비_정산');
+    expect(decode('xl/workbook.xml')).toContain('<workbookPr/>');
     expect(decode('xl/styles.xml')).toContain('wrapText="1"');
     expect(decode('xl/worksheets/sheet1.xml')).toContain('FVOCI 여행 양식 · FVOCI trip workbook');
+    expect(decode('xl/worksheets/sheet1.xml')).toContain('width="28"');
+
+    const created = await trips.createTrip(world.workspace.id, {
+      title: 'Kyoto',
+      visibility: 'open',
+    });
+    const exported = await trips.exportFile(world.workspace.id, created.id, 'xlsx');
+    expect(exported.name).toBe('Kyoto.xlsx');
+    expect(exported.bytes.size).toBeGreaterThan(0);
+    const exportRaw = new Uint8Array(await exported.bytes.arrayBuffer());
+    expect(examine(exportRaw)).toEqual({ kind: 'format', format: 'xlsx' });
+    const exportBook = await readWorkbook(exportRaw.buffer);
+    expect(exportBook.sheets.map((sheet) => sheet.name)).toEqual([
+      '00_안내',
+      '1_일정_노트',
+      '2_경비_정산',
+    ]);
   });
 });
