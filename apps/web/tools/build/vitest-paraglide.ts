@@ -98,6 +98,126 @@ function parseExportSpecifiers(raw: string, allowDefault: boolean): string[] | u
   return names;
 }
 
+const OPAQUE_FALLBACK: FallbackExportScan = { exports: [], opaque: true };
+const EXPORT_KEYWORD = /\bexport\b/g;
+
+interface TopLevelView {
+  /** Top-level JS source with comments, strings, templates, and nested groups collapsed. */
+  readonly text: string;
+  /** Raw inner text of each top-level `{ ... }` block, referenced as `{0}`, `{1}`, ... */
+  readonly braceBodies: readonly string[];
+}
+
+/**
+ * Collapses comments, strings, template literals, and nested `(...)`/`[...]`/`{...}`
+ * groups so only depth-0 tokens remain. Returns `undefined` on unterminated
+ * literals/comments, unbalanced brackets, or bare `/` (regex ambiguity).
+ */
+function collapseToTopLevel(source: string): TopLevelView | undefined {
+  const out: string[] = [];
+  const braceBodies: string[] = [];
+  const stack: string[] = [];
+  const len = source.length;
+  let i = 0;
+  let topBraceStart = -1;
+
+  const scanTemplate = (): boolean => {
+    while (i < len) {
+      const ch = source.charAt(i);
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        i += 1;
+        return true;
+      }
+      if (ch === '$' && source.charAt(i + 1) === '{') {
+        i += 2;
+        stack.push('t');
+        return true;
+      }
+      i += 1;
+    }
+    return false;
+  };
+
+  while (i < len) {
+    const ch = source.charAt(i);
+    if (ch === '/' && source.charAt(i + 1) === '/') {
+      i += 2;
+      while (i < len && source.charAt(i) !== '\n' && source.charAt(i) !== '\r') i += 1;
+      if (stack.length === 0) out.push(' ');
+      continue;
+    }
+    if (ch === '/' && source.charAt(i + 1) === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) return undefined;
+      if (stack.length === 0) out.push(/[\r\n]/.test(source.slice(i + 2, end)) ? '\n' : ' ');
+      i = end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      i += 1;
+      while (i < len && source.charAt(i) !== ch) {
+        const c = source.charAt(i);
+        if (c === '\n' || c === '\r') return undefined;
+        i += c === '\\' ? 2 : 1;
+      }
+      if (i >= len) return undefined;
+      i += 1;
+      if (stack.length === 0) out.push('""');
+      continue;
+    }
+    if (ch === '`') {
+      const atTop = stack.length === 0;
+      i += 1;
+      if (!scanTemplate()) return undefined;
+      if (atTop) out.push('""');
+      continue;
+    }
+    if (ch === '/') return undefined;
+    if (ch === '(' || ch === '[' || ch === '{') {
+      if (stack.length === 0) {
+        if (ch === '{') {
+          topBraceStart = i + 1;
+          out.push(`{${braceBodies.length}}`);
+        } else {
+          out.push(ch);
+        }
+      }
+      stack.push(ch === '(' ? ')' : ch === '[' ? ']' : '}');
+      i += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      const expected = stack.pop();
+      if (ch === '}' && expected === 't') {
+        i += 1;
+        if (!scanTemplate()) return undefined;
+        continue;
+      }
+      if (expected !== ch) return undefined;
+      if (stack.length === 0) {
+        if (ch === '}') {
+          if (topBraceStart === -1) return undefined;
+          braceBodies.push(source.slice(topBraceStart, i));
+          topBraceStart = -1;
+        } else {
+          out.push(ch);
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (stack.length === 0) out.push(ch);
+    i += 1;
+  }
+
+  if (stack.length !== 0) return undefined;
+  return { text: out.join(''), braceBodies };
+}
+
 /**
  * Extracts a generated Paraglide message file's runtime imports, declarations,
  * exported names, and body. Returns `undefined` when the file uses another import
@@ -110,6 +230,7 @@ function parseMessageFile(source: string): ParsedMessageFile | undefined {
   const kept: string[] = [];
   let inLeadBlock = false;
   let startedCode = false;
+  let exportStmts = 0;
 
   for (const line of source.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -140,43 +261,87 @@ function parseMessageFile(source: string): ParsedMessageFile | undefined {
     const decl = TOP_LEVEL_DECL.exec(line);
     if (decl?.[2]) {
       decls.push(decl[2]);
-      if (decl[1]) exports.push(decl[2]);
+      if (decl[1]) {
+        exports.push(decl[2]);
+        exportStmts += 1;
+      }
     } else if (/^\s*export\b/.test(line)) {
       const named = NAMED_EXPORT_LIST.exec(line);
       const specifiers = named?.[1] ? parseExportSpecifiers(named[1], false) : undefined;
       if (!specifiers || specifiers.length === 0) return undefined;
       exports.push(...specifiers);
+      exportStmts += 1;
     }
     kept.push(stripGeneratedTypeCast(line));
   }
 
   if (decls.length === 0 || exports.length === 0) return undefined;
-  return { imports, decls, exports, body: kept.join('\n') };
+  const body = kept.join('\n');
+  const view = collapseToTopLevel(body);
+  // Reject multi-binding declarations (top-level `,`) or extra statements sharing a line.
+  if (!view || view.text.includes(',')) return undefined;
+  const topDecls = view.text.match(/\b(?:const|let|var|function|class)\b/g);
+  const topExports = view.text.match(/\bexport\b/g);
+  if ((topDecls?.length ?? 0) !== decls.length || (topExports?.length ?? 0) !== exportStmts) {
+    return undefined;
+  }
+  return { imports, decls, exports, body };
 }
 
-/** Extracts direct exported names from a non-inlined leaf or marks it opaque if it re-exports. */
+/**
+ * Extracts direct exported names from a non-inlined leaf when every export is a
+ * simple single-binding declaration or local `export { ... }` list. Marks the
+ * leaf opaque on re-exports, destructuring, multi-binding declarations, or any
+ * syntax whose exported bindings could be ambiguous so ESM star-export
+ * resolution never diverges.
+ */
 function scanFallbackExports(source: string): FallbackExportScan {
+  const view = collapseToTopLevel(source);
+  if (!view) return OPAQUE_FALLBACK;
+  const { text, braceBodies } = view;
   const exports: string[] = [];
-  for (const line of source.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!/^export\b/.test(trimmed)) continue;
-    if (/^export\s+default\b/.test(trimmed)) continue;
-    if (/^export\s+\*/.test(trimmed) || /^export\s*\{[^}]*\}\s*from\b/.test(trimmed)) {
-      return { exports: [], opaque: true };
-    }
-    const decl =
-      /^export\s+(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(
-        trimmed,
-      );
-    if (decl?.[1]) {
-      exports.push(decl[1]);
+
+  EXPORT_KEYWORD.lastIndex = 0;
+  for (let match = EXPORT_KEYWORD.exec(text); match !== null; match = EXPORT_KEYWORD.exec(text)) {
+    const before = text.slice(0, match.index).trimEnd();
+    if (before.endsWith('.')) continue;
+
+    const rest = text.slice(match.index + match[0].length);
+    if (/^\s*\*/.test(rest)) return OPAQUE_FALLBACK;
+    if (/^\s+default\b/.test(rest)) continue;
+
+    const listMatch = /^\s*\{(\d+)\}/.exec(rest);
+    if (listMatch?.[1]) {
+      if (/^\s*from\b/.test(rest.slice(listMatch[0].length))) return OPAQUE_FALLBACK;
+      const body = braceBodies[Number(listMatch[1])];
+      const specifiers = body !== undefined ? parseExportSpecifiers(body, true) : undefined;
+      if (!specifiers) return OPAQUE_FALLBACK;
+      exports.push(...specifiers);
       continue;
     }
-    const named = NAMED_EXPORT_LIST.exec(trimmed);
-    const specifiers = named?.[1] ? parseExportSpecifiers(named[1], true) : undefined;
-    if (!specifiers) return { exports: [], opaque: true };
-    exports.push(...specifiers);
+
+    const fnOrClass =
+      /^\s+(?:async[ \t]+function|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/.exec(rest);
+    if (fnOrClass?.[1]) {
+      exports.push(fnOrClass[1]);
+      continue;
+    }
+
+    const varDecl = /^\s+(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/.exec(rest);
+    if (!varDecl?.[1] || !varDecl[2]) return OPAQUE_FALLBACK;
+
+    const afterIdent = rest.slice(varDecl[0].length);
+    const stmtEnd = afterIdent.search(/;|[\r\n][ \t]*export\b/);
+    const tail = stmtEnd === -1 ? afterIdent : afterIdent.slice(0, stmtEnd);
+    if (tail.includes(',')) return OPAQUE_FALLBACK;
+    if (varDecl[1] === 'const') {
+      if (!/^\s*=\s*\S/.test(tail)) return OPAQUE_FALLBACK;
+    } else if (!/^\s*(?:=\s*\S[\s\S]*)?$/.test(tail)) {
+      return OPAQUE_FALLBACK;
+    }
+    exports.push(varDecl[2]);
   }
+
   return { exports, opaque: false };
 }
 
@@ -333,10 +498,16 @@ export function paraglideMessagesDigest(messagesDirectory: string): string | fal
   return readParaglideSnapshot(messagesDirectory)?.digest ?? false;
 }
 
+const isWatchMode = (vitest: { config?: { watch?: boolean } } | undefined): boolean =>
+  Boolean(vitest?.config?.watch);
+
 /** Vite plugin that collapses Paraglide's message barrel into one module during Vitest runs. */
 export function vitestParaglideMessages(webRoot: string): Plugin {
   const messagesDirectory = path.resolve(webRoot, 'src/lib/i18n/paraglide/messages');
   const indexFile = path.join(messagesDirectory, '_index.js');
+  const defaultEnvironmentKey = {};
+  const keyedSnapshots = new WeakMap<object, ParaglideSnapshot>();
+  const snapshotKey = (environment?: object): object => environment ?? defaultEnvironmentKey;
   let cachedDigest: string | undefined;
   let cachedCode: string | undefined;
   let cachedInlinedFiles: readonly string[] = [];
@@ -344,15 +515,29 @@ export function vitestParaglideMessages(webRoot: string): Plugin {
   return {
     name: 'fvoci:vitest-paraglide-messages',
     enforce: 'pre',
-    configureVitest({ defineCacheKeyGenerator }) {
-      defineCacheKeyGenerator(({ id }) => {
+    configureVitest({ vitest, defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator(({ environment, id }) => {
         if (id.includes('?') || path.resolve(id) !== indexFile) return undefined;
-        return paraglideMessagesDigest(messagesDirectory);
+        const envKey = snapshotKey(environment);
+        if (isWatchMode(vitest)) {
+          keyedSnapshots.delete(envKey);
+          return false;
+        }
+        const snapshot = readParaglideSnapshot(messagesDirectory);
+        if (!snapshot || snapshot.digest === false) {
+          keyedSnapshots.delete(envKey);
+          return false;
+        }
+        keyedSnapshots.set(envKey, snapshot);
+        return snapshot.digest;
       });
     },
     load(id) {
       if (id.includes('?') || path.resolve(id) !== indexFile) return undefined;
-      const snapshot = readParaglideSnapshot(messagesDirectory);
+      const envKey = snapshotKey((this as { environment?: object }).environment);
+      const captured = keyedSnapshots.get(envKey);
+      if (captured) keyedSnapshots.delete(envKey);
+      const snapshot = captured ?? readParaglideSnapshot(messagesDirectory);
       if (!snapshot) return undefined;
       const addWatchFile = (this as { addWatchFile?: (file: string) => void }).addWatchFile;
       if (

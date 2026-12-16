@@ -157,11 +157,14 @@ export function zstdWindowSize(frame: Uint8Array): number {
   }
 }
 
+const toError = (reason: unknown): Error =>
+  reason instanceof Error ? reason : new Error(String(reason));
+
 /** The compressed forms of one file's bytes, by the extension each is written with. */
 export async function compressedForms(
   source: Buffer,
 ): Promise<Record<Encoding['extension'], Buffer>> {
-  const [br, zst, gz] = await Promise.all([
+  const [brResult, zstResult, gzResult] = await Promise.allSettled([
     brotli(source, {
       params: {
         [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
@@ -176,6 +179,12 @@ export async function compressedForms(
     }),
     gzipAsync(source, { level: constants.Z_BEST_COMPRESSION }),
   ]);
+  if (brResult.status === 'rejected') throw toError(brResult.reason);
+  if (zstResult.status === 'rejected') throw toError(zstResult.reason);
+  if (gzResult.status === 'rejected') throw toError(gzResult.reason);
+  const br = brResult.value;
+  const zst = zstResult.value;
+  const gz = gzResult.value;
   if (zstdWindowSize(zst) > MAX_ZSTD_WINDOW) {
     throw new Error(
       `the zstd frame asks for a window of ${zstdWindowSize(zst)} bytes; a browser accepts ${MAX_ZSTD_WINDOW} at most`,
@@ -225,9 +234,7 @@ export async function precompressDirectory(
   );
   const sized: { file: string; size: number }[] = [];
   for (const result of statResults) {
-    if (result.status === 'rejected') {
-      throw result.reason instanceof Error ? result.reason : new Error(String(result.reason));
-    }
+    if (result.status === 'rejected') throw toError(result.reason);
     sized.push(result.value);
   }
   sized.sort((a, b) => b.size - a.size || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
@@ -237,7 +244,7 @@ export async function precompressDirectory(
   let firstError: Error | undefined;
   const hasFailed = (): boolean => firstError !== undefined;
   const recordError = (error: unknown): void => {
-    firstError ??= error instanceof Error ? error : new Error(String(error));
+    firstError ??= toError(error);
   };
   const limit = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1;
 
