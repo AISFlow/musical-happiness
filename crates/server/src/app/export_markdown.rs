@@ -2,7 +2,7 @@
 //! (`exportContainerMarkdown`), for another tool to read: a folder of the container's
 //! name, a `.md` file for each page, card, unit or entry where [`layout`] puts it, a
 //! board's cards also as a table (`board.csv`), and the files their bodies and a card's
-//! attachments show in `files/`.
+//! attachments show in `attachments/`.
 //!
 //! A file starts with its front matter (its title, when it was made and last changed,
 //! and what else it is: a card's number and attachments, a unit's amount and day, an
@@ -15,7 +15,7 @@
 
 mod board_csv;
 pub(super) mod layout;
-mod names;
+pub(super) mod names;
 mod vault;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -35,7 +35,9 @@ use unicode_normalization::UnicodeNormalization as _;
 use self::board_csv::{CellNames, board_csv, computed_cell, related_cards};
 use self::layout::{FILES_FOLDER, Placed, layout};
 use self::names::{Folder, file_name_of, front_matter, name_of};
-use super::body_markdown::{ExportPlaces, Exported, MarkdownReader, relative};
+use super::body_markdown::{
+    ContainerAttachments, ExportPlaces, Exported, MarkdownReader, relative,
+};
 use super::export::{ExportedArchive, is_stored_name, utc};
 use super::references::MAX_REFERENCE_IDS;
 use super::{App, Slot};
@@ -60,9 +62,16 @@ impl App {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
-        let entries = layout(container.kind, &root, &blocks, FILES_FOLDER);
+        let entries = layout(
+            container.kind,
+            &container.title,
+            &root,
+            &blocks,
+            FILES_FOLDER,
+        );
         let attachments = attachments_of(&entries, &blocks);
         let records = self.store().get_files_of_container(&container.id).await?;
+        let container_attachments = ContainerAttachments::from_records(&records);
         let files = file_places(&root, &entries, &attachments, &records, FILES_FOLDER);
         let relations = relation_property_ids(&container.card_properties);
         let places = Arc::new(
@@ -73,7 +82,14 @@ impl App {
         let mut writer = self.new_archive("zip", slot).await?;
         for one in &entries {
             let text = self
-                .exported_file(reader, container, one, &attachments, &places)
+                .exported_file(
+                    reader,
+                    container,
+                    one,
+                    &attachments,
+                    &container_attachments,
+                    &places,
+                )
                 .await?;
             writer.start_entry(&one.path().join("/")).await?;
             writer.write(text.as_bytes()).await?;
@@ -151,6 +167,7 @@ impl App {
         container: &Container,
         one: &Placed<'_>,
         attachments: &HashMap<&str, Vec<&Block>>,
+        container_attachments: &ContainerAttachments,
         places: &Arc<ExportPlaces>,
     ) -> Result<String, AppError> {
         let block = one.block;
@@ -183,7 +200,13 @@ impl App {
             let _ = write!(text, "# {}\n\n", heading.trim());
         }
         let body = self
-            .body_in_exported_markdown(reader, &container.id, block.body.as_ref(), exported)
+            .body_in_exported_markdown(
+                reader,
+                &container.id,
+                block.body.as_ref(),
+                exported,
+                Some(container_attachments),
+            )
             .await?;
         text.push_str(&body);
         if !text.ends_with('\n') {

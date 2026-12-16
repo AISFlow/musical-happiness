@@ -19,12 +19,22 @@ IMAGE="${LITMUS_IMAGE:-fvoci-litmus:0.18}"
 SUITES="${TESTS:-basic copymove props locks http}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
+if command -v flock >/dev/null 2>&1; then
+  (
+    flock 9
+    if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
+      docker build -t "${IMAGE}" "${SCRIPT_DIR}"
+    fi
+  ) 9>/tmp/fvoci-litmus-build.lock
+elif ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
   docker build -t "${IMAGE}" "${SCRIPT_DIR}"
 fi
 
-DOCKER_ARGS=(--rm)
-if docker info --format '{{.OperatingSystem}}' 2>/dev/null | grep -qi 'docker desktop'; then
+CONTAINER_NAME="fvoci-litmus-$$-${RANDOM}"
+trap 'docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true' EXIT INT TERM
+
+DOCKER_ARGS=(--rm --name "${CONTAINER_NAME}")
+if [[ "$(uname -s)" == "Darwin" ]] || docker info --format '{{.OperatingSystem}}' 2>/dev/null | grep -qi 'docker desktop'; then
   URL="${URL/http:\/\/127.0.0.1:/http:\/\/host.docker.internal:}"
   URL="${URL/http:\/\/localhost:/http:\/\/host.docker.internal:}"
   DOCKER_ARGS+=(--add-host=host.docker.internal:host-gateway)

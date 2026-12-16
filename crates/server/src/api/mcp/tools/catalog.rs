@@ -129,8 +129,10 @@ impl Tool {
                  line. Its body's changes are not in it."
             }
             Self::ListFiles => {
-                "The files uploaded to a board or wiki, or those one card shows: their ids \
-                 (fvoci-file://<fileId> in Markdown), names, types and sizes."
+                "The files uploaded to a board or wiki, or those one card shows: their ids, names \
+                 (referenced in Markdown as ![alt](attachments/<name>) for images and \
+                 [<name>](attachments/<name>) for files, wrapped in <...> when <name> contains \
+                 spaces or parentheses), types and sizes."
             }
             Self::GetFileText => {
                 "Read the original filename and extracted searchable text (up to 32 KiB, cut at a \

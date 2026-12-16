@@ -446,7 +446,7 @@
         "readOnlyHint": true,
         "title": "List files"
       },
-      "description": "The files uploaded to a board or wiki, or those one card shows: their ids (fvoci-file://<fileId> in Markdown), names, types and sizes.",
+      "description": "The files uploaded to a board or wiki, or those one card shows: their ids, names (referenced in Markdown as ![alt](attachments/<name>) for images and [<name>](attachments/<name>) for files, wrapped in <...> when <name> contains spaces or parentheses), types and sizes.",
       "inputSchema": {
         "additionalProperties": false,
         "description": "The files of a board or wiki, or of one card.",
@@ -494,7 +494,7 @@
             "type": "string"
           },
           "fileId": {
-            "description": "The file's stored identifier (`fileId` from `list_files` or `get_item`, as in\n`fvoci-file://<fileId>`).",
+            "description": "The file's stored identifier (`fileId` from `list_files` or `get_item`).",
             "type": "string"
           },
           "workspaceId": {

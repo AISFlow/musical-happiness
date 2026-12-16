@@ -6,13 +6,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::{Block, BlockType, ContainerKind, ENTRY_DATE_FIELD, PAGE_ORDER_FIELD};
+use fvoci_model::{
+    Block, BlockType, ContainerKind, ENTRY_DATE_FIELD, PAGE_ORDER_FIELD, TripSectionKind,
+    note_fields,
+};
 use serde_json::Value;
 
 use super::names::{Folder, name_of};
+use crate::app::body_markdown::ATTACHMENTS_FOLDER;
+use crate::app::trip_exports::file_label;
 
 /// The folder at the top of an export that holds the files its bodies show.
-pub(super) const FILES_FOLDER: &str = "files";
+pub(super) const FILES_FOLDER: &str = ATTACHMENTS_FOLDER;
 
 /// A file of the export: what it is of, and where it goes.
 #[derive(Debug)]
@@ -40,6 +45,7 @@ impl Placed<'_> {
 /// board's templates and a chapter (a folder) have none.
 pub(super) fn layout<'a>(
     kind: ContainerKind,
+    container_title: &str,
     root: &[String],
     blocks: &'a [Block],
     files_folder: &str,
@@ -55,8 +61,45 @@ pub(super) fn layout<'a>(
         ),
         ContainerKind::Diary => entries(root, blocks),
         ContainerKind::Journal => journal_entries(root, blocks),
-        ContainerKind::Trip => Vec::new(),
+        ContainerKind::Trip => trip_notes(container_title, root, blocks, files_folder),
     }
+}
+
+/// A trip's top-level notes (`BlockType::Page` with empty `parent_id`), ordered by
+/// `(order, id)`, with deterministic names reserving `files_folder`.
+fn trip_notes<'a>(
+    trip_title: &str,
+    root: &[String],
+    blocks: &'a [Block],
+    files_folder: &str,
+) -> Vec<Placed<'a>> {
+    let mut notes: Vec<&Block> = blocks
+        .iter()
+        .filter(|block| block.block_type == BlockType::Page && block.parent_id.is_empty())
+        .collect();
+    notes.sort_by(|one, other| {
+        (text(one, PAGE_ORDER_FIELD), one.id.as_str())
+            .cmp(&(text(other, PAGE_ORDER_FIELD), other.id.as_str()))
+    });
+    let mut names = Folder::reserving(&[files_folder]);
+    let mut days = 0_u32;
+    notes
+        .into_iter()
+        .map(|note| {
+            let (section, day) = note_fields(&note.fields);
+            if section == TripSectionKind::Day {
+                days += 1;
+            }
+            let label = file_label(trip_title, &note.title, section, day.as_deref(), days);
+            let stem = name_of(&label, "note");
+            Placed {
+                block: note,
+                folder: root.to_vec(),
+                name: names.take(&stem, ".md"),
+                title: label,
+            }
+        })
+        .collect()
 }
 
 /// A board's cards, templates aside, in `cards/` by number: `12-Title.md`.
@@ -312,7 +355,7 @@ mod tests {
     }
 
     fn paths(kind: ContainerKind, blocks: &[Block]) -> Vec<String> {
-        layout(kind, &["Root".to_owned()], blocks, FILES_FOLDER)
+        layout(kind, "Root", &["Root".to_owned()], blocks, FILES_FOLDER)
             .iter()
             .map(|placed| placed.path().join("/"))
             .collect()
@@ -349,9 +392,9 @@ mod tests {
             block("b", BlockType::Page, "a", "Step", "a"),
             block("c", BlockType::Page, "", "Plan.md", "b"),
             block("d", BlockType::Page, "c", "Sub", "a"),
-            block("e", BlockType::Page, "", "Files", "c"),
+            block("e", BlockType::Page, "", "Attachments", "c"),
             block("f", BlockType::Page, "e", "notes", "a"),
-            block("g", BlockType::Page, "", "files", "d"),
+            block("g", BlockType::Page, "", "attachments", "d"),
         ];
         assert_eq!(
             paths(ContainerKind::Wiki, &blocks),
@@ -360,43 +403,60 @@ mod tests {
                 "Root/Plan/Step.md",
                 "Root/Plan.md (2).md",
                 "Root/Plan.md (2)/Sub.md",
-                "Root/Files (2).md",
-                "Root/Files (2)/notes.md",
-                "Root/files.md",
+                "Root/Attachments (2).md",
+                "Root/Attachments (2)/notes.md",
+                "Root/attachments.md",
             ]
         );
         let course = [
-            block("ch", BlockType::Chapter, "", "files", "a"),
+            block("ch", BlockType::Chapter, "", "attachments", "a"),
             block("u", BlockType::Unit, "ch", "One", "a"),
         ];
         assert_eq!(
             paths(ContainerKind::Course, &course),
-            ["Root/files (2)/One.md"]
+            ["Root/attachments (2)/One.md"]
         );
-        let vault_blocks = [
-            block("a", BlockType::Page, "", "Attachments", "a"),
-            block("b", BlockType::Page, "a", "spec", "a"),
-            block("c", BlockType::Page, "", "Files", "b"),
-            block("d", BlockType::Page, "c", "notes", "a"),
+    }
+
+    #[test]
+    fn a_trip_places_top_level_notes_in_order() {
+        use fvoci_model::{TRIP_DAY_DATE_FIELD, TRIP_SECTION_FIELD};
+        let mut day_one = block("d1", BlockType::Page, "", "", "b");
+        day_one
+            .fields
+            .insert(TRIP_SECTION_FIELD.into(), json!("day"));
+        day_one
+            .fields
+            .insert(TRIP_DAY_DATE_FIELD.into(), json!("2026-07-10"));
+        let mut day_two = block("d2", BlockType::Page, "", "", "c");
+        day_two
+            .fields
+            .insert(TRIP_SECTION_FIELD.into(), json!("day"));
+        let blocks = [
+            block("n2", BlockType::Page, "", "Flights", "a"),
+            day_one,
+            day_two,
+            block("nested", BlockType::Page, "n2", "Ignored child", "a"),
+            block("c1", BlockType::Comment, "n2", "", ""),
         ];
-        let vault_paths: Vec<String> = layout(
-            ContainerKind::Wiki,
-            &["Root".to_owned()],
-            &vault_blocks,
-            "attachments",
-        )
-        .iter()
-        .map(|placed| placed.path().join("/"))
-        .collect();
         assert_eq!(
-            vault_paths,
+            paths(ContainerKind::Trip, &blocks),
             [
-                "Root/Attachments (2).md",
-                "Root/Attachments (2)/spec.md",
-                "Root/Files.md",
-                "Root/Files/notes.md",
+                "Root/Flights.md",
+                "Root/Root · 2026-07-10.md",
+                "Root/Root · _2.md",
             ]
         );
+        // Unsanitized container title is preserved in `Placed::title` while sanitized in `name`.
+        let placed = layout(
+            ContainerKind::Trip,
+            "Osaka: 2026 / #1",
+            &["Osaka_ 2026 _ _1".to_owned()],
+            &blocks,
+            FILES_FOLDER,
+        );
+        assert_eq!(placed[1].title, "Osaka: 2026 / #1 · 2026-07-10");
+        assert_eq!(placed[1].name, "Osaka_ 2026 _ _1 · 2026-07-10.md");
     }
 
     #[test]

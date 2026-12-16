@@ -68,8 +68,10 @@ units that people use in their workspaces. This server acts \
 for the person who made the token, and reaches only the workspaces the token was given, never \
 a diary. Start with list_workspaces, then get_workspace_overview for the boards, wikis, journals \
 and courses of a workspace and the properties a board's cards take. Bodies and comments are \
-read and written in Markdown; a person is named @[name](fvoci-user://<id>) and a file \
-[name](fvoci-file://<fileId>). To add to a body that people may be typing in, use \
+read and written in Markdown; a person is named @[name](fvoci-user://<id>), an uploaded image \
+![alt](attachments/<name>), and any other uploaded file [<name>](attachments/<name>) (wrap the \
+destination in <...> when <name> contains spaces or parentheses). To add to a body that people \
+may be typing in, use \
 appendMarkdown: it keeps what they type, where bodyMarkdown writes the body whole and is \
 refused while they do. What a token may not do is refused in the tool's result (isError), \
 with the reason, as the HTTP API refuses it; a refusal that came after the tool wrote \

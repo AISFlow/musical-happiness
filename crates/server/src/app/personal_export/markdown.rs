@@ -207,6 +207,7 @@ impl App {
                     from: Vec::new(),
                     places: Arc::clone(places),
                 },
+                None,
             )
             .await?;
         text.push_str(&body);

@@ -8,7 +8,7 @@ use fvoci_model::{
 };
 use fvoci_store::ByAgent;
 
-use super::{App, ChangeNotification, Reached, body_of_markdown};
+use super::{App, ChangeNotification, Reached};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -89,7 +89,9 @@ impl App {
         card.body = match card.body_markdown.take() {
             Some(markdown) => {
                 refuse_both_bodies(&document)?;
-                body_of_markdown(None, &markdown)?.into_body()
+                self.body_of_markdown_in_container(board_id, None, &markdown)
+                    .await?
+                    .into_body()
             }
             None => document.into_body(),
         };
@@ -134,7 +136,9 @@ impl App {
         let body_at = body_member(patch.body_markdown.as_ref());
         if let Some(markdown) = patch.body_markdown.take() {
             refuse_both_bodies(&patch.body)?;
-            patch.body = body_of_markdown(card.body.as_ref(), &markdown)?;
+            patch.body = self
+                .body_of_markdown_in_container(on.container_id(), card.body.as_ref(), &markdown)
+                .await?;
         }
         // Everything of the request's shape that is refused, before the store is asked.
         patch.check_request()?;

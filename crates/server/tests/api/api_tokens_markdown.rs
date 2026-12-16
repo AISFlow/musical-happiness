@@ -51,7 +51,7 @@ fn check_refused(response: &ApiResponse, status: StatusCode, reason: &str) {
 
 /// An open board of the test workspace with a moon's picture, a report, and a card
 /// the agent made of Markdown that shows them and names the user.
-async fn a_card_of_markdown(th: &TestServer) -> (String, String, Value) {
+async fn a_card_of_markdown(th: &TestServer) -> (String, String, String, Value) {
     let board = th
         .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Open)
         .await;
@@ -79,7 +79,7 @@ async fn a_card_of_markdown(th: &TestServer) -> (String, String, Value) {
     let agent = agent_writing(th, &th.client).await;
     let markdown = format!(
         "#### Findings\n\n- one for @[me](fvoci-user://{me})\n- two with $x^2$\n\n\
-         ![the moon](fvoci-file://{image})\n\n[the report](fvoci-file://{report})"
+         ![the moon](attachments/moon.png)\n\n[the report](attachments/report.pdf)"
     );
     let card: Value = agent
         .post(
@@ -88,16 +88,25 @@ async fn a_card_of_markdown(th: &TestServer) -> (String, String, Value) {
         )
         .await
         .created_json();
-    (board.id, image, card)
+    (board.id, image, report, card)
 }
 
 #[tokio::test]
 async fn an_agent_makes_reads_and_writes_a_card_in_markdown() {
     let th = Setup::native().start().await.init_basic().await;
-    let (_, image, card) = a_card_of_markdown(&th).await;
+    let (_, image, report, card) = a_card_of_markdown(&th).await;
     let card_id = card["id"].as_str().expect("an id").to_owned();
     assert_eq!(card["body"]["content"][0]["attrs"]["level"], 3, "{card}");
     assert_eq!(card["body"]["content"][2]["type"], "image", "{card}");
+    assert_eq!(
+        card["body"]["content"][2]["attrs"]["fileId"], image,
+        "{card}"
+    );
+    assert_eq!(card["body"]["content"][3]["type"], "file", "{card}");
+    assert_eq!(
+        card["body"]["content"][3]["attrs"]["fileId"], report,
+        "{card}"
+    );
     let agent = agent_writing(&th, &th.client).await;
 
     let read = in_markdown(&agent, &card_id).await;
@@ -110,8 +119,8 @@ async fn an_agent_makes_reads_and_writes_a_card_in_markdown() {
         "### Findings".to_owned(),
         format!("@[{shown_as}](fvoci-user://"),
         "$x^2$".to_owned(),
-        format!("![the moon](fvoci-file://{image})"),
-        "[report.pdf](fvoci-file://".to_owned(),
+        "![the moon](attachments/moon.png)".to_owned(),
+        "[report.pdf](attachments/report.pdf)".to_owned(),
     ] {
         assert!(markdown.contains(&said), "{said} in {markdown}");
     }
@@ -208,7 +217,7 @@ async fn a_body_markdown_does_not_hold_is_added_to_and_not_written_over() {
         "{added}"
     );
 
-    let not_the_boards = append(&agent, &card_id, "![x](fvoci-file://elsewhere.png)").await;
+    let not_the_boards = append(&agent, &card_id, "![x](attachments/elsewhere.png)").await;
     not_the_boards.check_status(StatusCode::BAD_REQUEST);
     assert_eq!(
         not_the_boards.refused_at(),
@@ -302,6 +311,102 @@ async fn an_agent_writing_whole_between_two_editors_is_answered_and_they_go_on()
         "the editors' writing goes on: {:?}",
         two.lines()
     );
+
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn markdown_attachments_resolve_bare_relative_korean_and_duplicate_names() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Open)
+        .await;
+    let first =
+        uploaded_id(&upload_in(&th.client, TEST_WORKSPACE_ID, &board.id, "photo.png", b"p1").await);
+    let second =
+        uploaded_id(&upload_in(&th.client, TEST_WORKSPACE_ID, &board.id, "photo.png", b"p2").await);
+    let korean = uploaded_id(
+        &upload_in(
+            &th.client,
+            TEST_WORKSPACE_ID,
+            &board.id,
+            "오사카 첫날.png",
+            b"kr",
+        )
+        .await,
+    );
+    let doc = uploaded_id(
+        &upload_in(
+            &th.client,
+            TEST_WORKSPACE_ID,
+            &board.id,
+            "notes.pdf",
+            b"pdf",
+        )
+        .await,
+    );
+    let agent = agent_writing(&th, &th.client).await;
+
+    let input = concat!(
+        "![bare](photo.png)\n\n",
+        "![dot](./attachments/photo.png)\n\n",
+        "![dup](<../attachments/photo (2).png>)\n\n",
+        "![kr](<attachments/오사카 첫날.png>)\n\n",
+        "[notes](../attachments/notes.pdf)",
+    );
+    let card: Value = agent
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "attachments", "bodyMarkdown": input}),
+        )
+        .await
+        .created_json();
+    let content = card["body"]["content"].as_array().expect("content");
+    let file_ids: Vec<&str> = content
+        .iter()
+        .filter_map(|n| n["attrs"]["fileId"].as_str())
+        .collect();
+    assert_eq!(
+        file_ids,
+        [
+            first.as_str(),
+            first.as_str(),
+            second.as_str(),
+            korean.as_str(),
+            doc.as_str()
+        ]
+    );
+
+    let card_id = card["id"].as_str().expect("card id");
+    let read = in_markdown(&agent, card_id).await;
+    let md = read["bodyMarkdown"].as_str().expect("markdown");
+    for expected in [
+        "![bare](attachments/photo.png)",
+        "![dup](<attachments/photo (2).png>)",
+        "![kr](<attachments/오사카 첫날.png>)",
+        "[notes.pdf](attachments/notes.pdf)",
+    ] {
+        assert!(md.contains(expected), "{expected} in {md}");
+    }
+
+    // Round-trip via PATCH preserves exact stored fileIds.
+    let plain: Value = agent.get(&card_path(card_id)).await.ok_json();
+    let round_trip: Value = write_markdown(&agent, &plain, md).await.ok_json();
+    assert_eq!(round_trip["body"], plain["body"], "{md}");
+
+    // Missing attachments/ targets are refused with 400.
+    for bad in [
+        "![x](attachments/elsewhere.png)",
+        "[x](attachments/elsewhere.pdf)",
+    ] {
+        let missing = agent
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards", board.id),
+                &json!({"title": "bad", "bodyMarkdown": bad}),
+            )
+            .await;
+        missing.check_status(StatusCode::BAD_REQUEST);
+    }
 
     th.teardown().await;
 }

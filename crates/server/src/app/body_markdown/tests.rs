@@ -1,14 +1,36 @@
 //! A body written in Markdown and read back is the same body, for each kind of node
 //! and mark; what Markdown does not hold is named.
 
-use fvoci_model::{Body, ComplexBlockReason};
+mod attachments;
+
+use fvoci_model::{Body, ComplexBlockReason, FileRecord};
 use serde_json::{Value, json};
 
+use super::attachments::{ContainerAttachments, ContainerTargets, format_relative_link};
 use super::write::{Names, body_to_markdown};
 use super::{markdown_body, markdown_nodes};
+use crate::app::import::markdown::{AssetResolver, ResolvedTarget};
 
 const PERSON: &str = "0190a5b4-0000-7000-8000-000000000001";
 const CARD: &str = "0190a5b4-0000-7000-8000-000000000002";
+
+fn file_record(stored_name: &str, name: &str) -> FileRecord {
+    FileRecord {
+        stored_name: stored_name.to_owned(),
+        name: name.to_owned(),
+        ..FileRecord::default()
+    }
+}
+
+fn read_body(markdown: &str) -> Option<Body> {
+    markdown_body(&ContainerAttachments::default(), markdown, "markdown")
+        .expect("the Markdown reads")
+}
+
+fn read_nodes(markdown: &str) -> Vec<Value> {
+    markdown_nodes(&ContainerAttachments::default(), markdown, "markdown")
+        .expect("the Markdown reads")
+}
 
 fn doc(content: &Value) -> Body {
     Body::parse(json!({"type": "doc", "content": content}))
@@ -62,9 +84,18 @@ fn normalized(node: &Value) -> Value {
 /// that the Markdown holds all of it; the Markdown, for the test to look at.
 #[track_caller]
 fn check_round_trip(body: &Body) -> String {
-    let written = body_to_markdown(body.document(), &Names::default());
+    check_round_trip_with(body, &ContainerAttachments::default())
+}
+
+#[track_caller]
+fn check_round_trip_with(body: &Body, attachments: &ContainerAttachments) -> String {
+    let names = Names {
+        attachments: attachments.clone(),
+        ..Names::default()
+    };
+    let written = body_to_markdown(body.document(), &names);
     assert_eq!(written.complex, [], "all is held: {}", written.markdown);
-    let read = markdown_body(&written.markdown, "markdown")
+    let read = markdown_body(attachments, &written.markdown, "markdown")
         .expect("the Markdown reads")
         .expect("a body");
     assert_eq!(
@@ -117,13 +148,17 @@ fn each_block_comes_back_the_same() {
             ]},
         ]},
     ]));
-    let markdown = check_round_trip(&body);
+    let attachments = ContainerAttachments::from_records(&[
+        file_record("moon.png", "moon.png"),
+        file_record("report.pdf", "report.pdf"),
+    ]);
+    let markdown = check_round_trip_with(&body, &attachments);
     assert!(
-        markdown.contains("![the \\[full\\] moon](fvoci-file://moon.png)"),
+        markdown.contains("![the \\[full\\] moon](attachments/moon.png)"),
         "{markdown}"
     );
     assert!(
-        markdown.contains("[report.pdf](fvoci-file://report.pdf)"),
+        markdown.contains("[report.pdf](attachments/report.pdf)"),
         "{markdown}"
     );
 }
@@ -176,9 +211,7 @@ fn the_spaces_at_the_edge_of_bold_text_lose_only_the_bold() {
     ])]));
     let written = body_to_markdown(body.document(), &Names::default());
     assert_eq!(written.markdown, "a **bold** b");
-    let read = markdown_body(&written.markdown, "markdown")
-        .expect("read")
-        .expect("a body");
+    let read = read_body(&written.markdown).expect("a body");
     assert_eq!(
         read.document()["content"][0]["content"],
         json!([text("a "), marked("bold", &json!([bold])), text(" b")])
@@ -245,7 +278,7 @@ fn what_markdown_does_not_hold_is_named() {
 
 #[test]
 fn headings_deeper_than_three_are_read_as_three_and_formulas_on_their_own_lines() {
-    let nodes = markdown_nodes("#### deep\n\n$$\n\\sum_i i\n$$", "markdown").expect("read");
+    let nodes = read_nodes("#### deep\n\n$$\n\\sum_i i\n$$");
     assert_eq!(
         nodes,
         [
@@ -270,9 +303,7 @@ fn a_mention_is_written_by_the_name_it_is_shown_by() {
         written.markdown,
         format!("mail@@[Kim \\[Lab\\]](fvoci-user://{PERSON})")
     );
-    let read = markdown_body(&written.markdown, "markdown")
-        .expect("read")
-        .expect("a body");
+    let read = read_body(&written.markdown).expect("a body");
     assert_eq!(read.document(), body.document(), "{}", written.markdown);
 }
 
@@ -291,9 +322,7 @@ fn a_mention_of_whom_the_reader_does_not_see_is_written_by_no_name() {
         format!("ask @[](fvoci-user://{PERSON}) and @[](fvoci-user://{CARD})")
     );
     assert!(written.complex.is_empty(), "{:?}", written.complex);
-    let read = markdown_body(&written.markdown, "markdown")
-        .expect("read")
-        .expect("a body");
+    let read = read_body(&written.markdown).expect("a body");
     assert_eq!(read.document(), body.document(), "{}", written.markdown);
 }
 
@@ -317,9 +346,7 @@ fn a_heading_with_a_line_break_is_written_on_one_line_and_named() {
         [("/content/0", ComplexBlockReason::HeadingWithBreak)]
     );
     // Read back, the heading is one, and what follows it is as it was.
-    let read = markdown_body(&written.markdown, "markdown")
-        .expect("read")
-        .expect("a body");
+    let read = read_body(&written.markdown).expect("a body");
     assert_eq!(
         read.document()["content"],
         json!([
@@ -388,16 +415,14 @@ fn toggles_and_callouts_come_back_the_same() {
 
 #[test]
 fn markdown_from_elsewhere_reads_alerts_and_toggles_where_they_may_stand() {
-    let nodes = markdown_nodes(
+    let nodes = read_nodes(
         "> [!IMPORTANT]\n> heads up\n\n> [!tip]\n\n\
          <details open><summary>Q</summary>\n\nA\n</details>\n\n\
          - item\n\n  <details>\n  <summary>S</summary>\n\n  hidden\n\n  </details>\n\n\
          > [!NOTE]\n> > [!TIP]\n> > inner\n\n\
          </details>\n\n\
          <details>\n<summary>left open</summary>\n\n| a |\n| - |\n| 1 |",
-        "markdown",
-    )
-    .expect("read");
+    );
     let cell =
         |kind: &str, words: &str| json!({"type": kind, "content": [paragraph(&[text(words)])]});
     assert_eq!(
@@ -430,11 +455,9 @@ fn markdown_from_elsewhere_reads_alerts_and_toggles_where_they_may_stand() {
 
 #[test]
 fn a_toggle_or_a_table_in_a_callout_is_read_as_its_parts() {
-    let nodes = markdown_nodes(
+    let nodes = read_nodes(
         "> [!WARNING]\n> <details>\n> <summary>S</summary>\n>\n> x\n>\n> </details>\n>\n> | a |\n> | - |\n> | 1 |",
-        "markdown",
-    )
-    .expect("read");
+    );
     assert_eq!(
         nodes,
         [callout(
@@ -488,9 +511,10 @@ fn an_export_links_what_it_holds_and_names_the_rest_in_plain_text() {
             .collect::<Vec<_>>()
     };
     let mut places = ExportPlaces::default();
-    places
-        .files
-        .insert("f1.png".to_owned(), folder(&["Wiki", "files", "moon.png"]));
+    places.files.insert(
+        "f1.png".to_owned(),
+        folder(&["Wiki", "attachments", "moon.png"]),
+    );
     places.blocks.insert(
         PAGE.to_owned(),
         (
@@ -520,11 +544,12 @@ fn an_export_links_what_it_holds_and_names_the_rest_in_plain_text() {
         {"type": "image", "attrs": {"fileId": "f1.png", "alt": "moon"}},
     ]));
     let written = body_to_markdown(body.document(), &names).markdown;
+    let page_link = ["Guide", "Setup.md"].join("/");
     assert_eq!(
         written,
         format!(
-            "[Setup \\[one\\]](<Guide/Setup.md>) A card \\*elsewhere\\* [[{UNSEEN}]] @Kim\n\n\
-             ![moon](<files/moon.png>)"
+            "[Setup \\[one\\]]({page_link}) A card \\*elsewhere\\* [[{UNSEEN}]] @Kim\n\n\
+             ![moon](attachments/moon.png)"
         )
     );
 }
@@ -595,7 +620,7 @@ fn the_markup_of_a_summary_is_written_as_character_references() {
         let summary = summary_line(&written.markdown);
         assert!(!summary.contains(['<', '>']), "{reason}: {summary}");
         // What it hides stays hidden: the summary ends where it was written to.
-        let read = markdown_nodes(&written.markdown, "markdown").expect("read");
+        let read = read_nodes(&written.markdown);
         assert_eq!(read.len(), 1, "{reason}: {read:?}");
         assert_eq!(
             read[0]["content"][1],
@@ -670,13 +695,12 @@ fn a_transclusion_comes_back_the_same_and_is_a_reference_where_none_stands() {
     );
 
     let reference = json!({"type": "reference", "attrs": {"id": CARD}});
-    let read = markdown_nodes(&format!("- ![[{CARD}#Plan]]\n\n> ![[{CARD}]]"), "markdown")
-        .expect("the Markdown reads");
+    let read = read_nodes(&format!("- ![[{CARD}#Plan]]\n\n> ![[{CARD}]]"));
     assert_eq!(read[0]["content"][0]["content"][0]["content"][0], reference);
     assert_eq!(read[1]["content"][0]["content"][0], reference);
 
     for unread in ["![[not-a-block]]", "![[]]"] {
-        let read = markdown_nodes(unread, "markdown").expect("the Markdown reads");
+        let read = read_nodes(unread);
         assert_eq!(read[0]["content"][0]["text"], json!(unread), "{unread}");
     }
 }
@@ -726,7 +750,7 @@ fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
         "> <details>\n> <summary>More</summary>\n>\n> ![[{CARD}]]\n>\n> </details>\n\n\
          - <details>\n  <summary>Item</summary>\n\n  ![[{CARD}#Plan]]\n\n  </details>"
     );
-    let nodes = markdown_nodes(&md, "markdown").expect("the Markdown reads");
+    let nodes = read_nodes(&md);
     let body = Body::parse(json!({"type": "doc", "content": nodes}))
         .expect("Body::parse accepts degraded references")
         .expect("non-empty body");
@@ -801,4 +825,112 @@ fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
         ]
     );
     assert!(super::body_of_markdown(Some(&body), &written.markdown).is_err());
+}
+
+#[test]
+fn format_relative_link_and_container_attachments_follow_commonmark() {
+    assert_eq!(
+        format_relative_link("attachments/photo.jpg"),
+        "attachments/photo.jpg"
+    );
+    assert_eq!(
+        format_relative_link("../attachments/회의록.pdf"),
+        "../attachments/회의록.pdf"
+    );
+    assert_eq!(
+        format_relative_link("attachments/오사카 첫날.jpg"),
+        "<attachments/오사카 첫날.jpg>"
+    );
+    assert_eq!(
+        format_relative_link("attachments/photo (2).jpg"),
+        "<attachments/photo (2).jpg>"
+    );
+
+    let records = [
+        file_record("s1.jpg", "photo.jpg"),
+        file_record("s2.jpg", "photo.jpg"),
+        file_record("s3.png", "오사카 첫날.png"),
+        file_record("s4.pdf", "report.pdf"),
+    ];
+    let attachments = ContainerAttachments::from_records(&records);
+    assert_eq!(attachments.len(), 4);
+    assert!(!attachments.is_empty());
+    assert_eq!(attachments.relative_link("s1.jpg"), "attachments/photo.jpg");
+    assert_eq!(
+        attachments.relative_link("s2.jpg"),
+        "<attachments/photo (2).jpg>"
+    );
+    assert_eq!(
+        attachments.relative_link("s3.png"),
+        "<attachments/오사카 첫날.png>"
+    );
+
+    let mut targets = ContainerTargets::new(&attachments);
+    // NFD Korean percent-encoded and plain paths resolve to NFC keys.
+    let nfd = "\u{110B}\u{1169}\u{1109}\u{1161}\u{110F}\u{1161} \u{110E}\u{1165}\u{11BA}\u{1102}\u{1161}\u{11AF}.png";
+    for (input, expected) in [
+        ("attachments/photo.jpg", "s1.jpg"),
+        ("./attachments/photo.jpg", "s1.jpg"),
+        ("../attachments/photo.jpg", "s1.jpg"),
+        ("../../attachments/photo.jpg", "s1.jpg"),
+        ("photo.jpg", "s1.jpg"),
+        ("./photo.jpg", "s1.jpg"),
+        ("<attachments/photo (2).jpg>", "s2.jpg"),
+        ("attachments/photo%20(2).jpg", "s2.jpg"),
+        ("<attachments/오사카 첫날.png>", "s3.png"),
+        (
+            "attachments/%EC%98%A4%EC%82%AC%EC%B9%B4%20%EC%B2%AB%EB%82%A0.png",
+            "s3.png",
+        ),
+        (&format!("attachments/{nfd}"), "s3.png"),
+    ] {
+        assert_eq!(
+            targets.resolve_image(input),
+            ResolvedTarget::LocalImage {
+                file_id: expected.to_owned()
+            },
+            "{input}"
+        );
+    }
+    assert_eq!(
+        targets.resolve_link("attachments/report.pdf"),
+        ResolvedTarget::LocalFile {
+            file_id: "s4.pdf".to_owned()
+        }
+    );
+    assert_eq!(
+        targets.resolve_link("report.pdf"),
+        ResolvedTarget::LocalFile {
+            file_id: "s4.pdf".to_owned()
+        }
+    );
+    assert_eq!(
+        targets.resolve_link("attachments/elsewhere.pdf"),
+        ResolvedTarget::LocalFile {
+            file_id: "__missing__".to_owned()
+        }
+    );
+    assert_eq!(
+        targets.resolve_image("elsewhere.png"),
+        ResolvedTarget::LocalImage {
+            file_id: "__missing__".to_owned()
+        }
+    );
+    assert_eq!(
+        targets.resolve_link("missing.md"),
+        ResolvedTarget::MissingLocal
+    );
+    assert_eq!(
+        targets.resolve_link("#section"),
+        ResolvedTarget::MissingLocal
+    );
+    // Proprietary fvoci-file:// scheme is retired.
+    assert_eq!(
+        targets.resolve_image("fvoci-file://s1.jpg"),
+        ResolvedTarget::ExternalUrl
+    );
+    assert_eq!(
+        targets.resolve_link("fvoci-file://s4.pdf"),
+        ResolvedTarget::ExternalUrl
+    );
 }

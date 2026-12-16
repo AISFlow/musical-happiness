@@ -5,7 +5,7 @@
 use fvoci_model::{ComplexBlock, ComplexBlockReason, inline_comment::is_suggested_insertion};
 use serde_json::Value;
 
-use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME, longest_run};
+use super::{USER_SCHEME, VIEW_SCHEME, longest_run};
 
 mod names;
 mod vault_links;
@@ -169,7 +169,7 @@ impl Writer<'_> {
             }
             "file" => {
                 let id = attr_text(node, "fileId");
-                let name = self.names.files.get(id).map_or(id, String::as_str);
+                let name = self.names.file_label(id);
                 format!(
                     "[{}]({})",
                     escape(name, Line::Inside, Within::Paragraph),
@@ -405,13 +405,13 @@ impl Writer<'_> {
         out
     }
 
-    /// Where a file is linked: where the export puts it, or by its identifier.
+    /// Where a file is linked: where the export puts it, or in `attachments/`.
     fn file_link(&self, id: &str) -> String {
         self.names
             .export
             .as_ref()
             .and_then(|exported| exported.file(id))
-            .unwrap_or_else(|| format!("{FILE_SCHEME}{id}"))
+            .unwrap_or_else(|| self.names.attachments.relative_link(id))
     }
 
     /// A reference: `[[id]]`, or in an export a link to what it names where the export

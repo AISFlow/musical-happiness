@@ -26,9 +26,7 @@ use crate::api::items::{CardItem, ItemPath, PageItem, UnitItem};
 use crate::api::unit_progress::{ProgressToRecord, progress_update_to_record, record_progress};
 use crate::api::wikis::{create_page_with, page_with_permission, patch_page_with};
 use crate::api::workspace::InWorkspace;
-use crate::app::{
-    App, Caller, ChangeNotification, NewCardRequest, body_of_markdown, comment_text_of_markdown,
-};
+use crate::app::{App, Caller, ChangeNotification, NewCardRequest};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -115,7 +113,10 @@ async fn body_checked(
     current: Option<&Body>,
     markdown: &str,
 ) -> Result<BodyChange, AppError> {
-    let change = body_of_markdown(current, markdown)?;
+    let change = ws
+        .app
+        .body_of_markdown_in_container(container_id, current, markdown)
+        .await?;
     ws.app
         .check_body_files(container_id, change.new_body())
         .await
@@ -663,42 +664,37 @@ pub(super) async fn post_comment(
     caller: &Caller,
     arguments: PostCommentArguments,
 ) -> Result<Value, ToolError> {
-    let text = comment_text_of_markdown(&arguments.markdown, "markdown")?;
-    let PostCommentArguments {
-        workspace_id,
-        kind,
-        container_id,
-        item_id,
-        ..
-    } = arguments;
     let ws = enter(
         app,
         caller,
-        &workspace_id,
+        &arguments.workspace_id,
         ApiTokenScope::Write,
         ContainerKinds::EVERY,
     )
     .await?;
-    let item = ItemPath::named(&container_id, &item_id);
-    match kind {
-        ItemKind::Card => comment_on::<CardItem>(ws, item, text).await,
-        ItemKind::Page => comment_on::<PageItem>(ws, item, text).await,
-        ItemKind::Unit => comment_on::<UnitItem>(ws, item, text).await,
+    let item = ItemPath::named(&arguments.container_id, &arguments.item_id);
+    match arguments.kind {
+        ItemKind::Card => comment_on::<CardItem>(ws, item, &arguments.markdown).await,
+        ItemKind::Page => comment_on::<PageItem>(ws, item, &arguments.markdown).await,
+        ItemKind::Unit => comment_on::<UnitItem>(ws, item, &arguments.markdown).await,
     }
 }
 
-/// Writes the comment saying `text` on the item `item` names, as the route that comments
-/// on a `K` does, and answers with it as `list_comments` lists it.
+/// Writes the comment saying `markdown` on `item`, as the route that comments on a `K`
+/// does, and answers with it as `list_comments` lists it.
 async fn comment_on<K: CommentParentKind>(
     ws: InWorkspace,
     item: ItemPath,
-    text: Body,
+    markdown: &str,
 ) -> Result<Value, ToolError> {
     let commenter = CommenterOf::<K>::admit(ws, item).await?;
+    let app = &commenter.ws.app;
+    let cid = commenter.on.container_id();
+    let text = app
+        .comment_text_of_markdown_in_container(cid, markdown, "markdown")
+        .await?;
     let asked = (K::WHAT, K::CREATE_DENIED);
-    let comment = commenter
-        .ws
-        .app
+    let comment = app
         .create_comment(
             &commenter.on,
             &commenter.parent,
@@ -708,7 +704,7 @@ async fn comment_on<K: CommentParentKind>(
         )
         .await?;
     let done = Done::made(&comment.id);
-    let listed = listed_comment(&commenter.ws, commenter.on.container_id(), comment)
+    let listed = listed_comment(&commenter.ws, cid, comment)
         .await
         .map_err(|error| done.told(error))?;
     done.finish(to_json(&listed))

@@ -283,7 +283,7 @@ fn rows_are_mapped_and_empty_ones_skipped() {
 
 #[test]
 fn files_a_body_names_are_left_out_with_a_warning() {
-    let text = "Task,Note\nA,\"see ![moon](fvoci-file://moon.png) and [r](fvoci-file://r.pdf)\"\nB,![only](fvoci-file://only.png)\n";
+    let text = "Task,Note\nA,\"see ![moon](attachments/moon.png) and [r](attachments/r.pdf)\"\nB,![only](only.png)\n";
     let grid = read_grid("t.csv", text.as_bytes(), None).expect("read");
     let columns = [
         ColumnMapping {
