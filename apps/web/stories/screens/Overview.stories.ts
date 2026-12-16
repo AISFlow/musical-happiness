@@ -10,6 +10,14 @@ const SCREEN_STORY_OPTIONS = [
   'screens-01-today-shell--today-reviews',
   'screens-01-today-shell--shell-sidebar-collapsed',
   'screens-01-today-shell--shell-mobile-drawer-open',
+  'screens-02-board-views-card--kanban',
+  'screens-02-board-views-card--table',
+  'screens-02-board-views-card--calendar',
+  'screens-02-board-views-card--gallery',
+  'screens-02-board-views-card--gantt',
+  'screens-02-board-views-card--canvas',
+  'screens-02-board-views-card--map',
+  'screens-02-board-views-card--open-card',
 ] as const;
 
 const meta = {

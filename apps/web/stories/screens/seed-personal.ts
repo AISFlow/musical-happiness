@@ -241,7 +241,16 @@ export async function seedStoryAsyncDomains(
   backend: MemoryBackend,
   locale: StoryLocaleCode,
 ): Promise<void> {
-  const [routinesApi, fsrsApi] = await Promise.all([backend.routines(), backend.fsrs()]);
+  const [routinesApi, fsrsApi, appearancesApi] = await Promise.all([
+    backend.routines(),
+    backend.fsrs(),
+    backend.pageAppearances(),
+  ]);
+
+  await appearancesApi.put(STORY_TEAM_WS_ID, 'block', STORY_CARD_IDS.releaseChecklist, {
+    coverKind: 'gradient',
+    coverPreset: 'ocean',
+  });
 
   const focusHabit = await routinesApi.create(STORY_TEAM_WS_ID, {
     title: bi(locale, 'Morning Deep Work', '오전 딥워크'),
