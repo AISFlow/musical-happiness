@@ -1,15 +1,16 @@
 //! Blank-cell and human-placeholder (`-`, `—`, `–`, `N/A`, `해당없음`) handling across
 //! both workbook sheets (`1_일정_노트` and `2_경비_정산`) and the `00_안내` guide sheet.
 
-use std::collections::BTreeMap;
+mod notes;
+mod settings;
 
 use fvoci_model::{
-    TRIP_MAX_TITLE_CHARS, TripExpenseCategory, TripExpenseSplitMode, TripSeedLanguage, TripSettings,
+    TRIP_MAX_TITLE_CHARS, TripExpense, TripExpenseCategory, TripExpenseSplit, TripExpenseSplitMode,
+    TripSeedLanguage, TripSettings, TripTraveler, new_id,
 };
 
-use super::ooxml::read_workbook_sheets;
 use super::writer::Cell;
-use super::{Reading, money_rows, note_rows, parse_workbook, trip_template_xlsx, workbook_of};
+use super::{Reading, money_rows, note_rows, parse_workbook, workbook_of};
 
 fn row(values: &[&str]) -> Vec<Cell> {
     values.iter().map(|v| Cell::text(*v)).collect()
@@ -29,6 +30,23 @@ fn parse_new(notes: &[&[&str]], money: &[&[&str]], fallback_title: &str) -> supe
         Reading::New,
     )
     .expect("parsed")
+}
+
+fn parse_over(
+    notes: &[&[&str]],
+    money: &[&[&str]],
+    fallback_title: &str,
+    existing: TripSettings,
+) -> super::ParsedWorkbook {
+    let bytes = workbook_of(rows(notes), rows(money)).expect("workbook");
+    parse_workbook(
+        &bytes,
+        fallback_title,
+        existing,
+        TripSeedLanguage::Korean,
+        Reading::Over,
+    )
+    .expect("over")
 }
 
 #[test]
@@ -111,19 +129,11 @@ fn undated_expense_does_not_infer_inverted_or_explicitly_cleared_start_date() {
         &money_rows::EXPENSE_HEADER,
         &["", "Taxi", "교통", "", "1000", "KRW", "", "", ""],
     ];
-    let bytes = workbook_of(rows(notes), rows(over_money)).expect("workbook");
     let existing = TripSettings {
         start_date: Some("2026-07-01".to_owned()),
         ..TripSettings::default()
     };
-    let over = parse_workbook(
-        &bytes,
-        "T",
-        existing,
-        TripSeedLanguage::Korean,
-        Reading::Over,
-    )
-    .expect("over");
+    let over = parse_over(notes, over_money, "T", existing);
     assert_eq!(over.bundle.settings_update.start_date, Some(None));
     assert_eq!(over.bundle.expenses.len(), 0, "{:?}", over.bundle.expenses);
     assert!(
@@ -164,6 +174,7 @@ fn blank_expense_titles_synthesize_sensibly_and_blank_rows_stay_quiet() {
         &["", "", "-", "Alice", "3000", "", "", "", long_memo.as_str()],
         &["", "", "", "", "5000", "", "", "", ""],
         &["", "", "", "Alice", "", "", "", "", ""],
+        &["not-a-date", "", "식비", "Alice", "2000", "", "", "", ""],
         &["", "", "", "", "", "", "", "", ""],
         &["-", "—", "–", "N/A", "-", "해당없음", "해당 없음", "-", "-"],
     ];
@@ -190,11 +201,16 @@ fn blank_expense_titles_synthesize_sensibly_and_blank_rows_stay_quiet() {
     assert_eq!(titles[3], "기타");
     assert_eq!(parsed.bundle.expenses[3].amount_minor, 500_000);
     assert_eq!(parsed.bundle.expenses[3].currency, "USD");
-    assert_eq!(parsed.warnings.len(), 1, "{:?}", parsed.warnings);
-    assert!(
-        parsed.warnings[0].contains("skipped (no title or amount)"),
-        "{:?}",
-        parsed.warnings
+    assert_eq!(
+        parsed.warnings,
+        vec![
+            "2_경비_정산 row 7: no title, imported as \"식비\"".to_owned(),
+            "2_경비_정산 row 8: no title, imported as \"편의점 간식\"".to_owned(),
+            format!("2_경비_정산 row 9: no title, imported as {:?}", titles[2]),
+            "2_경비_정산 row 10: no title, imported as \"기타\"".to_owned(),
+            "2_경비_정산 row 11: skipped (no title or amount)".to_owned(),
+            "2_경비_정산 row 12: skipped (invalid date \"not-a-date\")".to_owned(),
+        ]
     );
 }
 
@@ -307,12 +323,72 @@ fn traveler_named_dash_matches_payer_and_split_before_placeholder_fallback() {
 }
 
 #[test]
+fn traveler_named_dash_with_empty_role_and_dates_round_trips_export_to_import() {
+    let dash_id = new_id();
+    let travelers = vec![TripTraveler {
+        id: dash_id.clone(),
+        name: "-".to_owned(),
+        role: String::new(),
+        active_from: None,
+        active_until: None,
+        ..TripTraveler::default()
+    }];
+    let expenses = vec![TripExpense {
+        id: new_id(),
+        expense_date: "2026-07-10".to_owned(),
+        category: TripExpenseCategory::Transport,
+        title: "Bus".to_owned(),
+        paid_by_traveler_id: Some(dash_id.clone()),
+        amount_minor: 3_000,
+        currency: "KRW".to_owned(),
+        split_mode: TripExpenseSplitMode::EqualSelected,
+        splits: vec![TripExpenseSplit {
+            traveler_id: dash_id,
+            share_minor: 0,
+            weight: 1,
+        }],
+        ..TripExpense::default()
+    }];
+    let settings = TripSettings {
+        start_date: Some("2026-07-10".to_owned()),
+        ..TripSettings::default()
+    };
+    let exported = money_rows::export_rows("Dash Round-Trip", &settings, &travelers, &expenses);
+    let bytes = workbook_of(Vec::new(), exported).expect("workbook");
+    let parsed = parse_workbook(
+        &bytes,
+        "",
+        TripSettings::default(),
+        TripSeedLanguage::Korean,
+        Reading::New,
+    )
+    .expect("parsed");
+    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+    assert_eq!(parsed.bundle.travelers.len(), 1);
+    let traveler = &parsed.bundle.travelers[0];
+    assert_eq!(traveler.name, "-");
+    assert_eq!(traveler.role, "");
+    assert_eq!(traveler.active_from, None);
+    assert_eq!(traveler.active_until, None);
+    assert_eq!(parsed.bundle.expenses.len(), 1);
+    let bus = &parsed.bundle.expenses[0];
+    assert_eq!(
+        bus.paid_by_traveler_id.as_deref(),
+        Some(traveler.id.as_str())
+    );
+    assert_eq!(bus.split_mode, TripExpenseSplitMode::EqualSelected);
+    assert_eq!(bus.splits.len(), 1);
+    assert_eq!(bus.splits[0].traveler_id, traveler.id);
+}
+
+#[test]
 fn traveler_rows_handle_blanks_placeholders_and_invalid_dates() {
     let money: &[&[&str]] = &[
         &["여행 설정", "값"],
         &["시작일", "2026-07-10"],
         &["동행자", "역할", "합류일", "종료일"],
-        &["-", "-", "N/A", "해당없음"],
+        &["", "", "", ""],
+        &["", "-", "N/A", "해당없음"],
         &["", "driver", "", ""],
         &["Alice", "-", "-", "N/A"],
         &["Bob", "planner", "not-a-date", "2026-07-15"],
@@ -345,148 +421,5 @@ fn traveler_rows_handle_blanks_placeholders_and_invalid_dates() {
             .any(|w| w.contains("invalid traveler date \"not-a-date\"")),
         "{:?}",
         parsed.warnings
-    );
-}
-
-#[test]
-fn note_rows_ignore_map_and_check_placeholders_keep_negative_coords_and_skip_dragged_checks() {
-    let notes: &[&[&str]] = &[
-        &note_rows::HEADER,
-        &["2026-07-10", "", "Sydney"],
-        &["", "09:00", "Coffee", "-", "-", ""],
-        &["-", "10:00", "Walk", "N/A", "해당없음", "—"],
-        &["", "12:00", "Opera House", "-33.8688, 151.2093", "—", ""],
-        &["", "", "Check-in", "", "Y", ""],
-        &["", "", "Buy SIM", "", "N", ""],
-        &["", "", "", "", "N", ""],
-        &["", "", "", "-", "N", ""],
-    ];
-    let parsed = parse_new(notes, &[], "Sydney");
-    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
-    assert_eq!(parsed.bundle.notes.len(), 1);
-    assert_eq!(parsed.lines, 5, "3 plain lines + 2 real checklist items");
-
-    let doc = parsed.bundle.notes[0]
-        .body
-        .as_ref()
-        .expect("note body")
-        .document();
-    let blocks = doc["content"].as_array().expect("doc content");
-    assert_eq!(blocks.len(), 4, "3 paragraphs + 1 taskList: {doc}");
-
-    let line1 = blocks[0]["content"].as_array().expect("line 1 content");
-    assert_eq!(blocks[0]["type"], "paragraph");
-    assert_eq!(line1.len(), 1);
-    assert_eq!(line1[0]["text"], "09:00 Coffee");
-    assert!(line1[0].get("marks").is_none());
-
-    let line2_json = blocks[1].to_string();
-    assert_eq!(blocks[1]["type"], "paragraph");
-    assert!(!line2_json.contains("\"code\""), "{line2_json}");
-    assert!(line2_json.contains("10:00 Walk"), "{line2_json}");
-    assert!(line2_json.contains("\"italic\""), "{line2_json}");
-
-    let line3 = blocks[2]["content"].as_array().expect("line 3 content");
-    assert_eq!(blocks[2]["type"], "paragraph");
-    assert_eq!(line3[1]["text"], "-33.8688, 151.2093");
-    assert_eq!(line3[1]["marks"][0]["type"], "code");
-
-    let tasks = blocks[3]["content"].as_array().expect("task items");
-    assert_eq!(blocks[3]["type"], "taskList");
-    assert_eq!(tasks.len(), 2);
-    assert_eq!(tasks[0]["attrs"]["checked"], true);
-    assert_eq!(tasks[1]["attrs"]["checked"], false);
-}
-
-#[test]
-fn settings_placeholders_produce_zero_false_warnings_and_clear_on_replace() {
-    let notes: &[&[&str]] = &[&note_rows::HEADER, &["2026-07-10", "", "Day 1"]];
-    let money: &[&[&str]] = &[
-        &["여행 설정", "값"],
-        &["여행 이름", "-"],
-        &["시작일", "-"],
-        &["종료일", "N/A"],
-        &["기준 통화", "해당없음"],
-        &["여행 통화", "—"],
-        &["환율", "-"],
-        &["예산(기준 통화)", "해당 없음"],
-        &money_rows::EXPENSE_HEADER,
-        &[
-            "2026-07-10",
-            "Water",
-            "식비",
-            "-",
-            "1500",
-            "-",
-            "-",
-            "-",
-            "",
-        ],
-    ];
-    let fresh = parse_new(notes, money, "");
-    assert!(fresh.warnings.is_empty(), "{:?}", fresh.warnings);
-    assert_eq!(fresh.bundle.title, "-", "free-text '-' title is kept");
-    assert_eq!(fresh.bundle.settings.home_currency, "KRW");
-    assert_eq!(fresh.bundle.settings.default_trip_currency, "USD");
-    assert_eq!(fresh.bundle.settings.budget_home_minor, None);
-    assert!(
-        fresh.bundle.settings.exchange_rates.is_empty(),
-        "{:?}",
-        fresh.bundle.settings.exchange_rates
-    );
-    assert_eq!(fresh.bundle.expenses.len(), 1);
-    assert_eq!(fresh.bundle.expenses[0].paid_by_traveler_id, None);
-
-    let bytes = workbook_of(rows(notes), rows(money)).expect("workbook");
-    let existing = TripSettings {
-        start_date: Some("2026-07-01".to_owned()),
-        end_date: Some("2026-07-05".to_owned()),
-        budget_home_minor: Some(200_000),
-        exchange_rates: BTreeMap::from([("JPY".to_owned(), 9.1)]),
-        ..TripSettings::default()
-    };
-    let replaced = parse_workbook(
-        &bytes,
-        "Existing",
-        existing,
-        TripSeedLanguage::Korean,
-        Reading::Over,
-    )
-    .expect("over");
-    assert!(replaced.warnings.is_empty(), "{:?}", replaced.warnings);
-    assert_eq!(replaced.bundle.settings_update.start_date, Some(None));
-    assert_eq!(replaced.bundle.settings_update.end_date, Some(None));
-    assert_eq!(
-        replaced.bundle.settings_update.budget_home_minor,
-        Some(None)
-    );
-    assert_eq!(
-        replaced.bundle.settings_update.exchange_rates,
-        Some(BTreeMap::new())
-    );
-}
-
-#[test]
-fn guide_sheet_uses_uppercase_fvoci_and_documents_blank_cell_rules() {
-    let bytes = trip_template_xlsx().expect("template");
-    let book = read_workbook_sheets(&bytes, |name| name == "00_안내").expect("guide");
-    assert_eq!(book.sheets.len(), 1);
-    let lines: Vec<&str> = book.sheets[0]
-        .rows
-        .iter()
-        .filter_map(|row| row.first().map(|cell| cell.text.as_ref()))
-        .collect();
-    assert_eq!(lines[0], "FVOCI 여행 양식 · FVOCI trip workbook");
-    assert!(
-        lines.iter().all(|line| !line.contains("fvoci")),
-        "guide sheet must not contain lowercase 'fvoci': {lines:?}"
-    );
-    assert!(
-        lines.iter().any(|line| line.contains("빈칸 규칙:")),
-        "Korean blank-cell guidance expected: {lines:?}"
-    );
-    assert!(
-        lines.iter().any(|line| line.contains("Blank cells:")),
-        "English blank-cell guidance expected: {lines:?}"
     );
 }

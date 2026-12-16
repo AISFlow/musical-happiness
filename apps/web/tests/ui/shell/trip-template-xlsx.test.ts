@@ -67,7 +67,18 @@ describe('TemplatePicker blank trip .xlsx download', () => {
     const { world, backend, workspace, otherId } = await makeWorkspace();
     const saveBlobSpy = vi.spyOn(saveModule, 'saveBlob').mockImplementation(() => undefined);
     const tripsApi = await backend.trips();
-    const templateSpy = vi.spyOn(tripsApi, 'templateXlsx');
+    const realTemplateXlsx = tripsApi.templateXlsx.bind(tripsApi);
+    let releaseTemplate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseTemplate = resolve;
+    });
+    const templateSpy = vi
+      .spyOn(tripsApi, 'templateXlsx')
+      .mockImplementation(async (workspaceId) => {
+        const result = await realTemplateXlsx(workspaceId);
+        await gate;
+        return result;
+      });
     vi.spyOn(backend, 'trips').mockResolvedValue(tripsApi);
 
     render(TemplatePicker, {
@@ -93,14 +104,31 @@ describe('TemplatePicker blank trip .xlsx download', () => {
     await fireEvent.keyDown(titleInput, { key: 'Enter' });
     expect(document.activeElement).toBe(screen.getByTestId('empty-board'));
 
-    // Clicking download calls templateXlsx + saveBlob and keeps the dialog open.
+    // Clicking download preserves keyboard focus with aria-disabled/aria-busy while in flight,
+    // blocks duplicate downloads, calls templateXlsx + saveBlob, and keeps the dialog open.
+    downloadButton.focus();
+    expect(document.activeElement).toBe(downloadButton);
     await fireEvent.click(downloadButton);
+    await vi.waitFor(() => {
+      expect(templateSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(downloadButton).not.toBeDisabled();
+    expect(downloadButton).toHaveAttribute('aria-disabled', 'true');
+    expect(downloadButton).toHaveAttribute('aria-busy', 'true');
+    expect(document.activeElement).toBe(downloadButton);
+    await fireEvent.click(downloadButton);
+    expect(templateSpy).toHaveBeenCalledTimes(1);
+
+    releaseTemplate();
     await vi.waitFor(() => {
       expect(templateSpy).toHaveBeenCalledWith(world.workspace.id);
       expect(saveBlobSpy).toHaveBeenCalledWith(expect.any(Blob), 'trip-template.xlsx');
+      expect(downloadButton).toHaveAttribute('aria-busy', 'false');
     });
     expect(screen.getByTestId('template-picker')).toBeInTheDocument();
     expect(downloadButton).not.toBeDisabled();
+    expect(downloadButton).toHaveAttribute('aria-disabled', 'false');
+    expect(document.activeElement).toBe(downloadButton);
 
     // Picking an initial private collaborator hides both workbook buttons.
     await fireEvent.click(screen.getByTestId('new-visibility-private'));
@@ -138,9 +166,11 @@ describe('TemplatePicker blank trip .xlsx download', () => {
     await fireEvent.click(downloadButton);
     await vi.waitFor(() => {
       expect(reportSpy).toHaveBeenCalledWith('load', boom);
+      expect(downloadButton).toHaveAttribute('aria-busy', 'false');
     });
     expect(screen.getByTestId('template-picker')).toBeInTheDocument();
     expect(downloadButton).not.toBeDisabled();
+    expect(downloadButton).toHaveAttribute('aria-disabled', 'false');
   });
 });
 

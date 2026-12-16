@@ -108,9 +108,8 @@ fn check_of(raw: &str) -> Option<bool> {
         return None;
     }
     match raw.trim().to_lowercase().as_str() {
-        "y" | "yes" | "o" | "✓" | "✔" | "☑" | "[x]" | "true" | "1" | "완료" | "예" => {
-            Some(true)
-        }
+        "y" | "yes" | "o" | "v" | "✓" | "✔" | "☑" | "☒" | "✅" | "[x]" | "true" | "1" | "done"
+        | "checked" | "완료" | "예" => Some(true),
         "n" | "no" | "x" | "✗" | "✘" | "☐" | "[]" | "[ ]" | "false" | "0" | "미완료" | "아니오" => {
             Some(false)
         }
@@ -432,12 +431,7 @@ fn push_line_rows(node: &Value, check: Option<bool>, rows: &mut Vec<Vec<Cell>>) 
     let children = node["content"].as_array().map_or_default(Vec::as_slice);
     if fvoci_model::TRIP_NOTE_LINE_TYPES.contains(&kind) {
         let [time, content, map, memo] = line_cells(children);
-        if time.is_empty()
-            && content.is_empty()
-            && map.is_empty()
-            && memo.is_empty()
-            && check.is_none()
-        {
+        if time.is_empty() && content.is_empty() && map.is_empty() && memo.is_empty() {
             return;
         }
         let check = check.map_or(Cell::Empty, |done| Cell::text(if done { "Y" } else { "N" }));

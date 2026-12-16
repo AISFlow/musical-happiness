@@ -263,8 +263,9 @@
             <button
               type="button"
               data-testid="new-trip-template-xlsx"
-              disabled={downloadingTemplate}
-              class="flex min-h-touch min-w-0 items-center gap-2 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50"
+              aria-disabled={downloadingTemplate}
+              aria-busy={downloadingTemplate}
+              class="flex min-h-touch min-w-0 items-center gap-2 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none aria-disabled:opacity-50"
               onclick={downloadTripTemplate}
             >
               <DownloadIcon class="size-4 shrink-0 text-muted-foreground" />

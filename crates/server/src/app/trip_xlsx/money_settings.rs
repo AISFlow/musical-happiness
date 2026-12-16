@@ -77,9 +77,7 @@ pub(super) fn read_setting(
         update.default_trip_currency = (!blank).then(|| currency_code(text)).flatten();
     } else if matches_any(&key, &["환율", "rate"]) {
         rows.saw_rates = true;
-        if blank {
-            rows.rates.clear();
-        } else {
+        if !blank {
             for pair in text.split([';', ',']) {
                 if let Some((code, number)) = pair.split_once(['=', ':'])
                     && let Some(code) = currency_code(code)

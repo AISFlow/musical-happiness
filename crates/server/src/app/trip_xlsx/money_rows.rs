@@ -145,11 +145,11 @@ fn read_traveler(
     out: &mut SheetMoney,
     w: &mut Warnings,
 ) {
-    if is_blank_row(row) {
+    let name = text_at(row, Some(0));
+    if name.trim().is_empty() && is_blank_row(row) {
         return;
     }
     let row_number = index + 1;
-    let name = text_at(row, Some(0));
     if name.trim().is_empty() {
         w.push(format!(
             "{SHEET_NAME} row {row_number}: skipped (no traveler name)"
@@ -224,7 +224,8 @@ fn read_expense(
         w.push(format!("{SHEET_NAME} row {row_number}: skipped ({reason})"));
         return;
     };
-    let title = if raw_title.trim().is_empty() {
+    let synthesized_title = raw_title.trim().is_empty();
+    let title = if synthesized_title {
         synthesize_expense_title(&raw_category, &raw_notes)
     } else {
         raw_title.trim().to_owned()
@@ -275,6 +276,12 @@ fn read_expense(
         input.validate(),
     ) {
         return;
+    }
+    if synthesized_title {
+        w.push(format!(
+            "{SHEET_NAME} row {row_number}: no title, imported as {:?}",
+            input.title
+        ));
     }
     out.expenses.push(expense_from_input(input));
 }
