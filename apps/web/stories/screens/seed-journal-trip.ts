@@ -69,35 +69,8 @@ function todayJournalBody(locale: StoryLocaleCode): ReturnType<typeof doc> {
   );
 }
 
-export function seedTeamJournal(world: World, locale: StoryLocaleCode): void {
-  const journal: Container = {
-    ...createBoard(),
-    id: STORY_JOURNAL_ID,
-    workspaceId: STORY_TEAM_WS_ID,
-    kind: 'journal',
-    createdBy: STORY_READER_ID,
-    modifiedBy: STORY_READER_ID,
-    visibility: 'open',
-    minimumRole: 'editor',
-    title: bi(locale, 'Product Dev Log', '제품 개발 로그'),
-    description: bi(
-      locale,
-      'Chronological engineering notes and weekly architecture decisions.',
-      '시간순 개발 기록 및 주간 아키텍처 결정 로그.',
-    ),
-    icon: '📝',
-    showDescription: false,
-    cardProperties: [],
-    createdAt: STORY_NOW - 14 * DAY,
-    updatedAt: STORY_NOW - HOUR,
-  };
-  world.containers.set(journal.id, journal);
-  world.members.set(journal.id, [
-    memberOf(journal.id, STORY_READER_ID, 'admin'),
-    memberOf(journal.id, STORY_MEMBER_MINJUN_ID, 'editor'),
-  ]);
-
-  const entries: StoredBlock[] = [
+function buildJournalEntries(locale: StoryLocaleCode): StoredBlock[] {
+  return [
     {
       id: STORY_JOURNAL_ENTRY_IDS.today,
       type: 'journal_entry',
@@ -175,7 +148,37 @@ export function seedTeamJournal(world: World, locale: StoryLocaleCode): void {
       updatedAt: STORY_NOW - 5 * DAY,
     },
   ];
-  for (const entry of entries) world.blocks.set(entry.id, entry);
+}
+
+export function seedTeamJournal(world: World, locale: StoryLocaleCode): void {
+  const journal: Container = {
+    ...createBoard(),
+    id: STORY_JOURNAL_ID,
+    workspaceId: STORY_TEAM_WS_ID,
+    kind: 'journal',
+    createdBy: STORY_READER_ID,
+    modifiedBy: STORY_READER_ID,
+    visibility: 'open',
+    minimumRole: 'editor',
+    title: bi(locale, 'Product Dev Log', '제품 개발 로그'),
+    description: bi(
+      locale,
+      'Chronological engineering notes and weekly architecture decisions.',
+      '시간순 개발 기록 및 주간 아키텍처 결정 로그.',
+    ),
+    icon: '📝',
+    showDescription: false,
+    cardProperties: [],
+    createdAt: STORY_NOW - 14 * DAY,
+    updatedAt: STORY_NOW - HOUR,
+  };
+  world.containers.set(journal.id, journal);
+  world.members.set(journal.id, [
+    memberOf(journal.id, STORY_READER_ID, 'admin'),
+    memberOf(journal.id, STORY_MEMBER_MINJUN_ID, 'editor'),
+  ]);
+
+  for (const entry of buildJournalEntries(locale)) world.blocks.set(entry.id, entry);
 }
 
 function seedTripExpensesAndTravelers(
@@ -270,8 +273,11 @@ function seedTripExpensesAndTravelers(
   ];
 }
 
-function buildJejuTripNotes(tripId: string, locale: StoryLocaleCode): StoredBlock[] {
-  const noteOrders = spreadOrders(4);
+function buildTripOpeningNotes(
+  tripId: string,
+  locale: StoryLocaleCode,
+  noteOrders: readonly string[],
+): StoredBlock[] {
   return [
     {
       id: STORY_TRIP_NOTE_IDS.overview,
@@ -356,6 +362,15 @@ function buildJejuTripNotes(tripId: string, locale: StoryLocaleCode): StoredBloc
       createdAt: STORY_NOW - 12 * DAY + 1000,
       updatedAt: STORY_NOW - HOUR,
     },
+  ];
+}
+
+function buildTripLaterNotes(
+  tripId: string,
+  locale: StoryLocaleCode,
+  noteOrders: readonly string[],
+): StoredBlock[] {
+  return [
     {
       id: STORY_TRIP_NOTE_IDS.day2,
       type: 'page',
@@ -405,6 +420,14 @@ function buildJejuTripNotes(tripId: string, locale: StoryLocaleCode): StoredBloc
       createdAt: STORY_NOW - 12 * DAY + 3000,
       updatedAt: STORY_NOW - DAY,
     },
+  ];
+}
+
+function buildJejuTripNotes(tripId: string, locale: StoryLocaleCode): StoredBlock[] {
+  const noteOrders = spreadOrders(4);
+  return [
+    ...buildTripOpeningNotes(tripId, locale, noteOrders),
+    ...buildTripLaterNotes(tripId, locale, noteOrders),
   ];
 }
 

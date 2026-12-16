@@ -81,9 +81,11 @@ function tokioUnitBody(locale: StoryLocaleCode): ReturnType<typeof doc> {
   );
 }
 
-function courseNodes(locale: StoryLocaleCode): StoredBlock[] {
-  const chapterOrders = spreadOrders(2);
-  const unitOrders = spreadOrders(2);
+function ownershipChapterNodes(
+  locale: StoryLocaleCode,
+  chapterOrder: string,
+  unitOrders: readonly string[],
+): StoredBlock[] {
   return [
     {
       id: STORY_COURSE_NODE_IDS.chOwnership,
@@ -93,7 +95,7 @@ function courseNodes(locale: StoryLocaleCode): StoredBlock[] {
       createdBy: STORY_READER_ID,
       modifiedBy: STORY_READER_ID,
       title: bi(locale, 'Chapter 1. Ownership & Lifetimes', '1장. 소유권과 라이프타임'),
-      fields: { order: chapterOrders[0] },
+      fields: { order: chapterOrder },
       body: null,
       createdAt: STORY_NOW - 21 * DAY,
       updatedAt: STORY_NOW - 21 * DAY,
@@ -154,6 +156,15 @@ function courseNodes(locale: StoryLocaleCode): StoredBlock[] {
       createdAt: STORY_NOW - 19 * DAY,
       updatedAt: STORY_NOW - 3 * DAY,
     },
+  ];
+}
+
+function asyncChapterNodes(
+  locale: StoryLocaleCode,
+  chapterOrder: string,
+  unitOrders: readonly string[],
+): StoredBlock[] {
+  return [
     {
       id: STORY_COURSE_NODE_IDS.chAsync,
       type: 'chapter',
@@ -162,7 +173,7 @@ function courseNodes(locale: StoryLocaleCode): StoredBlock[] {
       createdBy: STORY_READER_ID,
       modifiedBy: STORY_READER_ID,
       title: bi(locale, 'Chapter 2. Async & Database Stores', '2장. 비동기와 데이터베이스 스토어'),
-      fields: { order: chapterOrders[1] },
+      fields: { order: chapterOrder },
       body: null,
       createdAt: STORY_NOW - 18 * DAY,
       updatedAt: STORY_NOW - 18 * DAY,
@@ -211,6 +222,15 @@ function courseNodes(locale: StoryLocaleCode): StoredBlock[] {
       createdAt: STORY_NOW - 16 * DAY,
       updatedAt: STORY_NOW - DAY,
     },
+  ];
+}
+
+function courseNodes(locale: StoryLocaleCode): StoredBlock[] {
+  const [ch1Order = 'a0', ch2Order = 'a1'] = spreadOrders(2);
+  const unitOrders = spreadOrders(2);
+  return [
+    ...ownershipChapterNodes(locale, ch1Order, unitOrders),
+    ...asyncChapterNodes(locale, ch2Order, unitOrders),
   ];
 }
 
