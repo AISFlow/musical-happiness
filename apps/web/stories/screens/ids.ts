@@ -10,10 +10,10 @@ export const STORY_ORG_ID = '01930000-0000-7000-8000-00000000f001';
 export const STORY_TEAM_WS_ID = 'ws-team';
 export const STORY_PERSONAL_WS_ID = 'ws-personal';
 
-export const STORY_READER_ID = 'story-user-hana';
-export const STORY_MEMBER_MINJUN_ID = 'story-user-minjun';
-export const STORY_MEMBER_SEOYEON_ID = 'story-user-seoyeon';
-export const STORY_MEMBER_ALEX_ID = 'story-user-alex';
+export const STORY_READER_ID = '01930000-0000-7000-8000-000000000001';
+export const STORY_MEMBER_MINJUN_ID = '01930000-0000-7000-8000-000000000002';
+export const STORY_MEMBER_SEOYEON_ID = '01930000-0000-7000-8000-000000000003';
+export const STORY_MEMBER_ALEX_ID = '01930000-0000-7000-8000-000000000004';
 
 export const STORY_BOARD_ID = 'board-roadmap';
 export const STORY_WIKI_ID = 'wiki-handbook';
@@ -33,37 +33,39 @@ export const STORY_VIEW_IDS = {
 } as const;
 
 export const STORY_CARD_IDS = {
-  releaseChecklist: 'card-release-checklist',
-  mobileDrawer: 'card-mobile-drawer',
-  offlineSync: 'card-offline-sync',
-  searchIndex: 'card-search-index',
-  designTokens: 'card-design-tokens',
-  fieldAudit: 'card-field-audit',
-  undatedBacklog: 'card-undated-backlog',
-  trashedDraft: 'card-trashed-draft',
+  releaseChecklist: '01930000-0000-7000-8000-00000000c001',
+  mobileDrawer: '01930000-0000-7000-8000-00000000c002',
+  offlineSync: '01930000-0000-7000-8000-00000000c003',
+  searchIndex: '01930000-0000-7000-8000-00000000c004',
+  designTokens: '01930000-0000-7000-8000-00000000c005',
+  fieldAudit: '01930000-0000-7000-8000-00000000c006',
+  undatedBacklog: '01930000-0000-7000-8000-00000000c007',
+  trashedDraft: '01930000-0000-7000-8000-00000000c008',
 } as const;
 
 export const STORY_WIKI_PAGE_IDS = {
-  overview: 'page-handbook-overview',
-  architecture: 'page-handbook-architecture',
-  conventions: 'page-handbook-conventions',
-  releaseRunbook: 'page-handbook-release-runbook',
+  overview: '01930000-0000-7000-8000-00000000a001',
+  architecture: '01930000-0000-7000-8000-00000000a002',
+  syncProtocol: '01930000-0000-7000-8000-00000000a003',
+  conventions: '01930000-0000-7000-8000-00000000a004',
+  releaseRunbook: '01930000-0000-7000-8000-00000000a005',
 } as const;
 
 export const STORY_COURSE_NODE_IDS = {
-  chOwnership: 'chapter-rust-ownership',
-  unitBorrowing: 'unit-rust-borrowing',
-  unitLifetimes: 'unit-rust-lifetimes',
-  chAsync: 'chapter-rust-async',
-  unitTokio: 'unit-rust-tokio',
-  unitSqlx: 'unit-rust-sqlx',
+  chOwnership: '01930000-0000-7000-8000-00000000d001',
+  unitBorrowing: '01930000-0000-7000-8000-00000000d002',
+  unitLifetimes: '01930000-0000-7000-8000-00000000d003',
+  chAsync: '01930000-0000-7000-8000-00000000d004',
+  unitTokio: '01930000-0000-7000-8000-00000000d005',
+  unitSqlx: '01930000-0000-7000-8000-00000000d006',
 } as const;
 
-export const STORY_MEETING_ID = 'meeting-rust-weekly';
+export const STORY_MEETING_ID = '01930000-0000-7000-8000-00000000b001';
 export const STORY_JOURNAL_ENTRY_IDS = {
-  today: 'journal-entry-2026-11-13',
-  yesterday: 'journal-entry-2026-11-12',
-  earlier: 'journal-entry-2026-11-10',
+  today: '01930000-0000-7000-8000-00000000e001',
+  yesterday: '01930000-0000-7000-8000-00000000e002',
+  earlier: '01930000-0000-7000-8000-00000000e003',
+  sprintStart: '01930000-0000-7000-8000-00000000e004',
 } as const;
 
 export const STORY_TRIP_NOTE_IDS = {
@@ -110,6 +112,14 @@ export function bulletList(items: readonly string[]): DocNode {
       content: [paragraph(item)],
     })),
   };
+}
+
+export function codeBlock(language: string, code: string): DocNode {
+  return { type: 'codeBlock', attrs: { language }, content: [text(code)] };
+}
+
+export function callout(tone: 'info' | 'tip' | 'warn' | 'danger', ...content: DocNode[]): DocNode {
+  return { type: 'callout', attrs: { tone }, content };
 }
 
 export function doc(...content: DocNode[]): DocNode {
