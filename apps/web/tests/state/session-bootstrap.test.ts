@@ -10,11 +10,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ServerBackend } from '$lib/api/backend.ts';
+import type { Schemas } from '$lib/api/convert.ts';
 import { Http } from '$lib/api/http.ts';
 import { DEFAULT_ACCOUNT_SETTINGS } from '$lib/logic/account-settings.ts';
 import {
   BackendError,
   isBackendError,
+  sessionOver,
   type Backend,
   type SessionBootstrap,
 } from '$lib/state/backend.ts';
@@ -36,9 +38,9 @@ const WIRE_ME = {
   latinFirstName: '',
   latinLastName: '',
   customName: '',
-  nameShown: 'full',
-  title: 'Dr',
-  credentials: 'PhD',
+  nameShown: 'name',
+  title: 'dr',
+  credentials: ['phd'],
   isAdmin: true,
   createdAt: 100,
   updatedAt: 200,
@@ -51,7 +53,7 @@ const WIRE_ME = {
   privacyAcceptedAt: 151,
   ageConfirmedAt: 152,
   processingSuspendedAt: null,
-};
+} satisfies Schemas['Me'];
 
 const WIRE_WORKSPACES = [
   {
@@ -75,7 +77,7 @@ const WIRE_WORKSPACES = [
     trashRetentionDays: 14,
     secretAccountingEnabled: true,
   },
-];
+] satisfies Schemas['UserWorkspace'][];
 
 const WIRE_SETTINGS = {
   theme: 'dark',
@@ -86,19 +88,19 @@ const WIRE_SETTINGS = {
   timeZone: 'Asia/Seoul',
   weekStart: 'monday',
   hourCycle: 'h23',
-  dateOrder: 'ymd',
   notifyMentions: false,
-  notifyAssigned: true,
+  notifyAssignments: false,
   notifyComments: false,
-  notifyDueDates: true,
-};
+  notifyDue: false,
+  notifyAutomations: false,
+} satisfies Schemas['UserSettings'];
 
 const WIRE_BOOTSTRAP = {
   me: WIRE_ME,
   workspaces: WIRE_WORKSPACES,
   settings: WIRE_SETTINGS,
   trashRetentionDays: 45,
-};
+} satisfies Schemas['UserBootstrap'];
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -191,7 +193,6 @@ describe('ServerBackend.bootstrap()', () => {
   });
 
   it('clears cached retention on invalidateConfig and signOut, and ignores stale in-flight bootstrap writes', async () => {
-    let configRetention = 60;
     const inflight = deferred<Response>();
     const asked: string[] = [];
 
@@ -202,7 +203,7 @@ describe('ServerBackend.bootstrap()', () => {
       if (key === 'POST /api/v1/logout')
         return Promise.resolve(new Response(null, { status: 204 }));
       if (key === 'GET /api/v1/client-config') {
-        return Promise.resolve(Response.json({ trashRetentionDays: configRetention }));
+        return Promise.resolve(Response.json({ trashRetentionDays: 60 }));
       }
       throw new Error(`unexpected ${key}`);
     });
@@ -228,7 +229,6 @@ describe('ServerBackend.bootstrap()', () => {
       'GET /api/v1/users/me/bootstrap': { body: WIRE_BOOTSTRAP },
       'GET /api/v1/client-config': { body: { trashRetentionDays: 90 } },
     });
-    configRetention = 90;
     await backend.bootstrap();
     expect(await backend.trashRetentionDays()).toBe(45);
     backend.invalidateConfig();
@@ -239,24 +239,176 @@ describe('ServerBackend.bootstrap()', () => {
     ]);
   });
 
-  it('propagates 401 unauthorized and leaving errors cleanly without extra calls', async () => {
-    const sent = serveRoutes({
-      'GET /api/v1/users/me/bootstrap': {
-        status: 401,
-        body: {
-          type: '/problems/unauthorized',
-          title: 'Unauthorized',
-          status: 401,
-          detail: 'no valid session',
-        },
-      },
+  it('does not poison userId or retention when bootstrap()/me()/reconsent() starts during in-flight POST /api/v1/login', async () => {
+    const loginRes = deferred<Response>();
+    const bootRes = deferred<Response>();
+    const meRes = deferred<Response>();
+    const consentRes = deferred<Response>();
+    const asked: string[] = [];
+
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      const key = `${init.method ?? 'GET'} ${url}`;
+      asked.push(key);
+      if (key === 'POST /api/v1/login') return loginRes.promise;
+      if (key === 'GET /api/v1/users/me/bootstrap') return bootRes.promise;
+      if (key === 'GET /api/v1/users/me') return meRes.promise;
+      if (key === 'POST /api/v1/users/me/consent') return consentRes.promise;
+      if (key === 'GET /api/v1/client-config') {
+        return Promise.resolve(Response.json({ trashRetentionDays: 60 }));
+      }
+      throw new Error(`unexpected ${key}`);
     });
+
     const http = new Http('');
     const backend = new ServerBackend('', http);
-    const err = await backend.bootstrap().catch((error: unknown) => error);
-    expect(isBackendError(err) && err.status === 401).toBe(true);
+    const signingIn = backend.signIn('bob@example.test', 'secret');
+    // Concurrent reads start while POST /login is in flight (after pre-request clear, under old cookie).
+    const inflightBoot = backend.bootstrap();
+    const inflightMe = backend.me();
+    const inflightConsent = backend.reconsent({
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+
+    loginRes.resolve(new Response(null, { status: 204 }));
+    await signingIn;
+
+    bootRes.resolve(Response.json(WIRE_BOOTSTRAP));
+    meRes.resolve(Response.json(WIRE_ME));
+    consentRes.resolve(Response.json(WIRE_ME));
+    await Promise.all([inflightBoot, inflightMe, inflightConsent]);
+
     expect(http.account()).toBeUndefined();
-    expect(sent).toHaveLength(1);
+    expect(await backend.trashRetentionDays()).toBe(60);
+    expect(asked).toEqual([
+      'POST /api/v1/login',
+      'GET /api/v1/users/me/bootstrap',
+      'GET /api/v1/users/me',
+      'POST /api/v1/users/me/consent',
+      'GET /api/v1/client-config',
+    ]);
+  });
+
+  it('invalidates cached userId and retention across finishHeldSignIn and requestDeletion', async () => {
+    for (const flow of ['held', 'delete'] as const) {
+      const authRes = deferred<Response>();
+      const bootRes = deferred<Response>();
+
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        const key = `${init.method ?? 'GET'} ${url}`;
+        if (key === 'POST /api/v1/auth/oidc/held/sign-in?org=org-1') return authRes.promise;
+        if (key === 'POST /api/v1/users/me/deletion') return authRes.promise;
+        if (key === 'GET /api/v1/users/me/bootstrap') return bootRes.promise;
+        if (key === 'GET /api/v1/client-config') {
+          return Promise.resolve(Response.json({ trashRetentionDays: 60 }));
+        }
+        throw new Error(`unexpected ${key}`);
+      });
+
+      const http = new Http('');
+      const backend = new ServerBackend('', http);
+      const auth =
+        flow === 'held'
+          ? backend.finishHeldSignIn('org-1')
+          : backend.requestDeletion('ada', 'secret');
+      const inflightBoot = backend.bootstrap();
+
+      authRes.resolve(
+        flow === 'held'
+          ? new Response(null, { status: 204 })
+          : Response.json({ deleteAfter: 1770000000000 }),
+      );
+      await auth;
+
+      bootRes.resolve(Response.json(WIRE_BOOTSTRAP));
+      await inflightBoot;
+
+      expect(http.account()).toBeUndefined();
+      expect(await backend.trashRetentionDays()).toBe(60);
+    }
+  });
+
+  it('does not poison userId or retention when bootstrap()/me() starts during in-flight POST /api/v1/logout', async () => {
+    for (const outcome of ['ok', 'error'] as const) {
+      const logoutRes = deferred<Response>();
+      const bootRes = deferred<Response>();
+      const meRes = deferred<Response>();
+      const asked: string[] = [];
+
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        const key = `${init.method ?? 'GET'} ${url}`;
+        asked.push(key);
+        if (key === 'POST /api/v1/logout') return logoutRes.promise;
+        if (key === 'GET /api/v1/users/me/bootstrap') return bootRes.promise;
+        if (key === 'GET /api/v1/users/me') return meRes.promise;
+        if (key === 'GET /api/v1/client-config') {
+          return Promise.resolve(Response.json({ trashRetentionDays: 60 }));
+        }
+        throw new Error(`unexpected ${key}`);
+      });
+
+      const http = new Http('');
+      const backend = new ServerBackend('', http);
+      const signingOut = backend.signOut();
+      // Concurrent reads start while POST /logout is in flight (under the outgoing cookie).
+      const inflightBoot = backend.bootstrap();
+      const inflightMe = backend.me();
+
+      if (outcome === 'ok') {
+        logoutRes.resolve(new Response(null, { status: 204 }));
+        await signingOut;
+      } else {
+        logoutRes.resolve(
+          new Response(JSON.stringify({ status: 500, detail: 'logout failed' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/problem+json' },
+          }),
+        );
+        const err = await signingOut.catch((error: unknown) => error);
+        expect(isBackendError(err) && err.status === 500).toBe(true);
+      }
+
+      bootRes.resolve(Response.json(WIRE_BOOTSTRAP));
+      meRes.resolve(Response.json(WIRE_ME));
+      await Promise.all([inflightBoot, inflightMe]);
+
+      expect(http.account()).toBeUndefined();
+      expect(await backend.trashRetentionDays()).toBe(60);
+      expect(asked).toEqual([
+        'POST /api/v1/logout',
+        'GET /api/v1/users/me/bootstrap',
+        'GET /api/v1/users/me',
+        'GET /api/v1/client-config',
+      ]);
+    }
+  });
+
+  it('propagates 401 unauthorized and leaving errors cleanly without extra calls', async () => {
+    for (const [reason, expectedSessionOver] of [
+      [undefined, 'signedOut'],
+      ['account_deletion_pending', 'leaving'],
+    ] as const) {
+      const sent = serveRoutes({
+        'GET /api/v1/users/me/bootstrap': {
+          status: 401,
+          body: {
+            type: '/problems/unauthorized',
+            title: 'Unauthorized',
+            status: 401,
+            detail: reason ? 'account deletion pending' : 'no valid session',
+            ...(reason ? { reason } : {}),
+          },
+        },
+      });
+      const http = new Http('');
+      const backend = new ServerBackend('', http);
+      const err = await backend.bootstrap().catch((error: unknown) => error);
+      expect(isBackendError(err) && err.status === 401 && err.reason === reason).toBe(true);
+      expect(sessionOver(err)).toBe(expectedSessionOver);
+      expect(http.account()).toBeUndefined();
+      expect(sent).toHaveLength(1);
+    }
   });
 });
 

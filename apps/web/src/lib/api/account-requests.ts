@@ -237,11 +237,13 @@ export class AccountRequests {
   }
 
   async finishHeldSignIn(orgId: string): Promise<void> {
+    this.forgetCachedUser();
     await this.#http.request(
       '/api/v1/auth/oidc/held/sign-in',
       {},
       { method: 'POST', query: { org: orgId } },
     );
+    this.forgetCachedUser();
   }
 
   async identities(): Promise<LinkedIdentity[]> {
@@ -263,6 +265,7 @@ export class AccountRequests {
       {},
       { method: 'POST', json: request },
     );
+    this.forgetCachedUser();
     return asked.deleteAfter;
   }
 

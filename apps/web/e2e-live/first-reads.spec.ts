@@ -194,9 +194,19 @@ test('logged-out root issues only bootstrap 401 and signed-in reload boots in on
   const context = await browser.newContext({ baseURL: base, locale: 'en-US' });
   const page = await context.newPage();
   const errors = watchErrors(page);
+  const bootRequests: string[] = [];
   const bootResponses: { path: string; status: number }[] = [];
   const unauthorizedPaths: string[] = [];
 
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      request.method() === 'GET' &&
+      (pathname === '/api/v1/users/me/bootstrap' || LEGACY_BOOT_PATHS.has(pathname))
+    ) {
+      bootRequests.push(pathname);
+    }
+  });
   page.on('response', (response) => {
     const { pathname } = new URL(response.url());
     const method = response.request().method();
@@ -217,18 +227,29 @@ test('logged-out root issues only bootstrap 401 and signed-in reload boots in on
   await expect(page.getByTestId('sign-in-form')).toBeVisible();
   await optionsReady;
 
+  expect(bootRequests).toEqual(['/api/v1/users/me/bootstrap']);
   expect(bootResponses).toEqual([{ path: '/api/v1/users/me/bootstrap', status: 401 }]);
   expect(unauthorizedPaths).toEqual(['GET /api/v1/users/me/bootstrap']);
 
   // 2. Sign in, then reload: single 200 GET /api/v1/users/me/bootstrap and zero legacy boot calls.
+  const signedInOrganizations = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/users/me/organizations',
+  );
   await signInOnPage(page, reader);
+  await signedInOrganizations;
+  bootRequests.length = 0;
   bootResponses.length = 0;
   unauthorizedPaths.length = 0;
 
+  const organizationsReady = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/v1/users/me/organizations',
+  );
   await page.reload();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   await expect(page.getByTestId('sidebar')).toBeVisible();
+  await organizationsReady;
 
+  expect(bootRequests).toEqual(['/api/v1/users/me/bootstrap']);
   expect(bootResponses).toEqual([{ path: '/api/v1/users/me/bootstrap', status: 200 }]);
   expect(unauthorizedPaths).toEqual([]);
   expect(errors).toEqual([]);
