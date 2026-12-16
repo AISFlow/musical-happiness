@@ -2,7 +2,7 @@
 //! (`exportContainerMarkdown`), for another tool to read: a folder of the container's
 //! name, a `.md` file for each page, card, unit or entry where [`layout`] puts it, a
 //! board's cards also as a table (`board.csv`), and the files their bodies and a card's
-//! attachments show in `files/`.
+//! attachments show in `attachments/`.
 //!
 //! A file starts with its front matter (its title, when it was made and last changed,
 //! and what else it is: a card's number and attachments, a unit's amount and day, an
@@ -15,7 +15,7 @@
 
 mod board_csv;
 pub(super) mod layout;
-mod names;
+pub(super) mod names;
 mod vault;
 
 use std::collections::{BTreeSet, HashMap, HashSet};

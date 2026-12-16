@@ -4,10 +4,12 @@
 //! importers, in fvoci's dialect ([`fvoci_markdown_to_blocks`]), and written by
 //! [`write`], so that what one gives the other takes back the same.
 
+mod attachments;
 #[cfg(test)]
 mod tests;
 mod write;
 
+pub(crate) use attachments::{ATTACHMENTS_FOLDER, ContainerAttachments};
 pub(super) use write::{ExportPlaces, Exported, relative};
 
 use std::collections::{BTreeSet, HashMap};
@@ -20,12 +22,11 @@ use serde_json::Value;
 
 use super::App;
 use super::caller::Caller;
-use super::import::markdown::{
-    AssetResolver, ExternalOnlyResolver, ResolvedTarget, blocks_to_body, fvoci_markdown_to_blocks,
-};
+use super::import::markdown::{blocks_to_body, fvoci_markdown_to_blocks};
 use super::references::MAX_REFERENCE_IDS;
 use crate::collab::Appender;
 use crate::error::{AppError, Reason};
+use attachments::ContainerTargets;
 pub(crate) use write::{Names, body_to_markdown};
 
 /// The longest run of `of` in `text`: a fence or code span of more is not closed by any
@@ -39,9 +40,6 @@ pub(crate) fn longest_run(text: &str, of: char) -> usize {
     longest
 }
 
-/// The scheme a file of the body's board is named by.
-const FILE_SCHEME: &str = "fvoci-file://";
-
 /// The scheme a person is named by, in a mention.
 const USER_SCHEME: &str = "fvoci-user://";
 
@@ -51,50 +49,14 @@ const VIEW_SCHEME: &str = "fvoci-view://";
 /// How deep Markdown may nest.
 const MAX_DEPTH: usize = 16;
 
-/// Names files, people and blocks by their identifiers, as [`write`] does; any other
-/// target is a link, or text where its scheme is not one a link may have.
-struct Targets;
-
-impl Targets {
-    fn named<'d>(dest: &'d str, scheme: &str) -> Option<&'d str> {
-        let id = dest.trim().strip_prefix(scheme)?;
-        (!id.is_empty() && !id.contains(['/', '?', '#'])).then_some(id)
-    }
-}
-
-impl AssetResolver for Targets {
-    fn resolve_image(&mut self, dest: &str) -> ResolvedTarget {
-        match Self::named(dest, FILE_SCHEME) {
-            Some(id) => ResolvedTarget::LocalImage {
-                file_id: id.to_owned(),
-            },
-            None => ExternalOnlyResolver.resolve_image(dest),
-        }
-    }
-
-    fn resolve_link(&mut self, dest: &str) -> ResolvedTarget {
-        if let Some(id) = Self::named(dest, FILE_SCHEME) {
-            return ResolvedTarget::LocalFile {
-                file_id: id.to_owned(),
-            };
-        }
-        if let Some(id) = Self::named(dest, USER_SCHEME).filter(|id| is_id(id)) {
-            return ResolvedTarget::Mention {
-                user_id: id.to_owned(),
-            };
-        }
-        if is_id(dest) {
-            return ResolvedTarget::InternalReference {
-                block_id: dest.to_owned(),
-            };
-        }
-        ExternalOnlyResolver.resolve_link(dest)
-    }
-}
-
 /// Reads Markdown into the top-level nodes of a body; 400 or 413 at `field`.
-fn markdown_nodes(markdown: &str, field: &str) -> Result<Vec<Value>, AppError> {
-    Ok(fvoci_markdown_to_blocks(markdown, MAX_DEPTH, &mut Targets)
+fn markdown_nodes(
+    attachments: &ContainerAttachments,
+    markdown: &str,
+    field: &str,
+) -> Result<Vec<Value>, AppError> {
+    let mut targets = ContainerTargets::new(attachments);
+    Ok(fvoci_markdown_to_blocks(markdown, MAX_DEPTH, &mut targets)
         .map_err(|error| error.with_field(field))?
         .nodes)
 }
@@ -111,8 +73,6 @@ pub struct BodyInMarkdown {
 }
 
 impl BodyInMarkdown {
-    /// `bodyMarkdown`, `hasComplexBlocks` and `complexBlocks` of what is read with
-    /// `format=markdown`.
     fn into_members(self) -> (Option<String>, Option<bool>, Option<Vec<ComplexBlock>>) {
         (
             Some(self.markdown),
@@ -123,27 +83,13 @@ impl BodyInMarkdown {
 }
 
 /// Reads Markdown into a body, `None` for Markdown that says nothing.
-///
-/// # Errors
-///
-/// As [`markdown_nodes`], and 400 or 413 at `field` for a body that is none.
-fn markdown_body(markdown: &str, field: &str) -> Result<Option<Body>, AppError> {
-    let nodes = markdown_nodes(markdown, field)?;
+fn markdown_body(
+    attachments: &ContainerAttachments,
+    markdown: &str,
+    field: &str,
+) -> Result<Option<Body>, AppError> {
+    let nodes = markdown_nodes(attachments, markdown, field)?;
     blocks_to_body(nodes).map_err(|error| error.with_field(field))
-}
-
-/// The text of a comment, read of `markdown`, as a comment's body is written.
-///
-/// # Errors
-///
-/// Returns 400 or 413 at `field` for Markdown that is no body, and 400 at `field` for
-/// Markdown that says nothing, as for a comment sent without its text.
-pub(crate) fn comment_text_of_markdown(markdown: &str, field: &str) -> Result<Body, AppError> {
-    markdown_body(markdown, field)?.ok_or_else(|| {
-        let mut refusals = Refusals::new();
-        refusals.refuse(field, RefusalReason::Required, "a comment has a text");
-        refusals.into()
-    })
 }
 
 /// The identifiers a document names, of files and of people.
@@ -156,7 +102,7 @@ fn named_in(document: &Value, named: &mut Named) {
             .map(str::to_owned)
     };
     match document.get("type").and_then(Value::as_str) {
-        Some("file") => named.files.extend(attr("fileId")),
+        Some("file" | "image") => named.files.extend(attr("fileId")),
         Some("mention") => named.users.extend(attr("userId")),
         Some("boardView") => named.views.extend(attr("viewId")),
         _ => {}
@@ -179,15 +125,19 @@ struct Named {
     views: BTreeSet<String>,
 }
 
-/// The body `markdown` writes whole over `current`, the body of a card: Markdown
-/// that says nothing takes the body away.
+/// The body `markdown` writes whole over `current`, resolving local attachment paths
+/// against `attachments`: Markdown that says nothing takes the body away.
 ///
 /// # Errors
 ///
 /// Returns 409 `complex_blocks_use_append` if `current` has blocks its Markdown
 /// does not hold as they are, which the new body would lose, and 400 or 413 at
 /// `/bodyMarkdown` for Markdown that is no body.
-pub fn body_of_markdown(current: Option<&Body>, markdown: &str) -> Result<BodyChange, AppError> {
+pub(crate) fn body_of_markdown_with_attachments(
+    current: Option<&Body>,
+    markdown: &str,
+    attachments: &ContainerAttachments,
+) -> Result<BodyChange, AppError> {
     if let Some(current) = current {
         // What the Markdown does not hold is the same whatever it names things by.
         if !body_to_markdown(current.document(), &Names::default())
@@ -200,10 +150,23 @@ pub fn body_of_markdown(current: Option<&Body>, markdown: &str) -> Result<BodyCh
             .with_reason(Reason::ComplexBlocksUseAppend));
         }
     }
-    Ok(match markdown_body(markdown, "bodyMarkdown")? {
-        Some(body) => BodyChange::Set(body),
-        None => BodyChange::Clear,
-    })
+    Ok(
+        match markdown_body(attachments, markdown, "bodyMarkdown")? {
+            Some(body) => BodyChange::Set(body),
+            None => BodyChange::Clear,
+        },
+    )
+}
+
+/// The body `markdown` writes whole over `current` without container files (e.g.
+/// spreadsheet imports or card templates without uploaded files).
+///
+/// # Errors
+///
+/// Returns 409 `complex_blocks_use_append` if `current` has blocks its Markdown does not
+/// hold as they are, and 400 or 413 at `/bodyMarkdown` for invalid Markdown.
+pub fn body_of_markdown(current: Option<&Body>, markdown: &str) -> Result<BodyChange, AppError> {
+    body_of_markdown_with_attachments(current, markdown, &ContainerAttachments::default())
 }
 
 /// Who reads a body in Markdown: the people it names are named as they see them in the
@@ -240,10 +203,8 @@ impl App {
             views,
         } = asked;
         let mut names = Names::default();
-        for file_id in files {
-            if let Some(record) = self.file_record(container_id, &file_id).await? {
-                names.files.insert(file_id, record.name);
-            }
+        if !files.is_empty() {
+            names.attachments = self.container_attachments(container_id).await?;
         }
         let users: Vec<String> = users.into_iter().collect();
         names.users = self.names_seen_by(reader, &users).await?;
@@ -455,6 +416,46 @@ impl App {
         self.collab().append(self, block_id, by, &nodes).await
     }
 
+    /// Loads the deterministic attachment mapping for `container_id`.
+    pub(crate) async fn container_attachments(
+        &self,
+        container_id: &str,
+    ) -> Result<ContainerAttachments, AppError> {
+        let records = self.store().get_files_of_container(container_id).await?;
+        Ok(ContainerAttachments::from_records(&records))
+    }
+
+    /// Parses `markdown` into a whole-body change over `current`, resolving local
+    /// attachment links against `container_id`'s uploaded files.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if files cannot be listed, or as [`body_of_markdown`].
+    pub async fn body_of_markdown_in_container(
+        &self,
+        container_id: &str,
+        current: Option<&Body>,
+        markdown: &str,
+    ) -> Result<BodyChange, AppError> {
+        let attachments = self.container_attachments(container_id).await?;
+        body_of_markdown_with_attachments(current, markdown, &attachments)
+    }
+
+    /// Parses comment `markdown` against `container_id`'s uploaded files.
+    pub(crate) async fn comment_text_of_markdown_in_container(
+        &self,
+        container_id: &str,
+        markdown: &str,
+        field: &str,
+    ) -> Result<Body, AppError> {
+        let attachments = self.container_attachments(container_id).await?;
+        markdown_body(&attachments, markdown, field)?.ok_or_else(|| {
+            let mut refusals = Refusals::new();
+            refusals.refuse(field, RefusalReason::Required, "a comment has a text");
+            refusals.into()
+        })
+    }
+
     /// The nodes `markdown` adds after the last of a body of the container
     /// `container_id`, checked as [`Self::append_markdown`] checks them before it
     /// writes: so that what is to be added after other changes is refused before them.
@@ -469,7 +470,8 @@ impl App {
         container_id: &str,
         markdown: &str,
     ) -> Result<Vec<Value>, AppError> {
-        let nodes = markdown_nodes(markdown, "markdown")?;
+        let attachments = self.container_attachments(container_id).await?;
+        let nodes = markdown_nodes(&attachments, markdown, "markdown")?;
         let Some(added) =
             blocks_to_body(nodes.clone()).map_err(|error| error.with_field("markdown"))?
         else {

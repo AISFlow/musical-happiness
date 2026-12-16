@@ -325,7 +325,7 @@ pub(super) fn map_rows(
 }
 
 /// The body a row's Markdown makes, if any. An image or a file it names
-/// (`fvoci-file://`) is a file of the board the Markdown was written of, which an import
+/// (`attachments/…`) is a file of the board the Markdown was written of, which an import
 /// brings no file of: its place is left empty, with a warning.
 fn body_of_row(
     markdown: &str,

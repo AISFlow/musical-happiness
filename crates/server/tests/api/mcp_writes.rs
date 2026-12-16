@@ -303,7 +303,7 @@ async fn what_a_tool_refuses_it_writes_nothing_of() {
         &agent,
         "save_page_or_unit",
         &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "page", "containerId": wiki,
-                "title": "half", "bodyMarkdown": format!("[gone](fvoci-file://{UNKNOWN_ID})")}),
+                "title": "half", "bodyMarkdown": format!("[gone](attachments/{UNKNOWN_ID})")}),
     )
     .await;
     assert_eq!(problem["status"], 400, "{problem}");

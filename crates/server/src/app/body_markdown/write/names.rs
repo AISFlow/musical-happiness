@@ -4,14 +4,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::super::attachments::{ContainerAttachments, format_relative_link};
 use super::{as_references, destination};
 
 /// What the Markdown of a body calls what the body names by identifier; one not here is
 /// called by its identifier.
 #[derive(Debug, Default)]
 pub(crate) struct Names {
-    /// The names of files, by their identifiers.
-    pub(crate) files: HashMap<String, String>,
+    /// Deterministic attachment display/original names for the container's files.
+    pub(crate) attachments: ContainerAttachments,
     /// The names people are shown by, by their identifiers.
     pub(crate) users: HashMap<String, String>,
     /// The names of the views board views show (their board's title and theirs), by
@@ -22,6 +23,16 @@ pub(crate) struct Names {
     /// linked where the export puts them, a person is named in plain text, and what
     /// else a reference names is called by its title where the reader reads it.
     pub(crate) export: Option<Exported>,
+}
+
+impl Names {
+    /// Label text for a file block: its original uploaded name, display name, or ID.
+    pub(super) fn file_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.attachments
+            .original_name(id)
+            .or_else(|| self.attachments.display_name(id))
+            .unwrap_or(id)
+    }
 }
 
 /// The path from a file in the folder `from` to the file `to`, both from the root of an
@@ -66,10 +77,10 @@ pub(crate) struct ExportPlaces {
 }
 
 impl Exported {
-    /// The link from the body's file to `to`, in `<…>` so that a space or a parenthesis
-    /// of a name ends no link.
+    /// The link from the body's file to `to`, using `CommonMark` angle brackets only when
+    /// required by whitespace, parentheses, angle brackets, or control characters.
     pub(super) fn link(&self, to: &[String]) -> String {
-        format!("<{}>", relative(&self.from, to))
+        format_relative_link(&relative(&self.from, to))
     }
 
     /// The link to `to` in a toggle's summary, a block of HTML: without `<…>`, its

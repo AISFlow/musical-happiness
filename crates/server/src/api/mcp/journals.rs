@@ -15,7 +15,7 @@ use super::reads::to_json;
 use super::tools::{ToolError, enter};
 use crate::api::journals::{READ_DENIED, journal_entry_reached, journal_entry_with_permission};
 use crate::app::journals::{CREATE_JOURNAL_ENTRY_DENIED, PATCH_JOURNAL_ENTRY_DENIED};
-use crate::app::{App, Caller, ChangeNotification, body_of_markdown};
+use crate::app::{App, Caller, ChangeNotification};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -289,7 +289,11 @@ pub(super) async fn create_journal_entry(
         CREATE_JOURNAL_ENTRY_DENIED,
     )?;
     let body = match args.body_markdown.as_deref() {
-        Some(md) => match body_of_markdown(None, md)? {
+        Some(md) => match ws
+            .app
+            .body_of_markdown_in_container(&args.journal_id, None, md)
+            .await?
+        {
             BodyChange::Set(doc) => Some(doc),
             BodyChange::Clear | BodyChange::Keep => None,
         },
@@ -350,7 +354,10 @@ pub(super) async fn update_journal_entry(
     .await?;
     let body = match args.body_markdown.as_deref() {
         Some(md) => {
-            let change = body_of_markdown(existing.body.as_ref(), md)?;
+            let change = ws
+                .app
+                .body_of_markdown_in_container(&args.journal_id, existing.body.as_ref(), md)
+                .await?;
             ws.app
                 .check_body_files(&args.journal_id, change.new_body())
                 .await

@@ -203,7 +203,6 @@ pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
 pub(crate) use blob_sink::cover::CoverPlace;
 pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
-pub(crate) use body_markdown::comment_text_of_markdown;
 pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
 pub use caller::{Caller, CallerAuth};
 pub use card_filters::{CardsFilter, CardsOrder, CardsUnder};

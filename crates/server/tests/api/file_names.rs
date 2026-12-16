@@ -183,7 +183,7 @@ async fn a_name_comes_back_as_every_system_takes_it() {
             assert_eq!(marked, !name.is_ascii(), "{way:?}: bit 11 of {name}");
         }
         for named in &NAMES {
-            let wanted = format!("/files/{}", named.in_zip);
+            let wanted = format!("/attachments/{}", named.in_zip);
             let found = names.iter().any(|(flags, bytes)| {
                 bytes.ends_with(wanted.as_bytes())
                     && (named.in_zip.is_ascii() || flags & UTF8_NAME != 0)

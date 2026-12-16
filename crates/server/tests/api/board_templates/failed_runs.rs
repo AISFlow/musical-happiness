@@ -154,7 +154,7 @@ async fn a_template_body_names_only_files_of_its_board() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let ops = board(&ts, "Ops").await;
     let base = format!("{TEST_WS}/boards/{}/card-templates", ops.id);
-    let stranger = format!("![plan](fvoci-file://{}.png)", new_id());
+    let stranger = format!("![plan](attachments/{}.png)", new_id());
     let created = ts
         .client
         .post(&base, &json!({"name": "Plan", "bodyMarkdown": stranger}))

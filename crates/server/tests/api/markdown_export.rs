@@ -112,11 +112,11 @@ async fn a_wiki_is_exported_as_the_folders_of_its_tree() {
             "Handbook/Policies.md",
             "Handbook/Welcome.md",
             "Handbook/Welcome/Getting started_ day one.md",
-            "Handbook/files/minutes.pdf",
-            "Handbook/files/moon pic.png",
+            "Handbook/attachments/minutes.pdf",
+            "Handbook/attachments/moon pic.png",
         ]
     );
-    assert_eq!(files["Handbook/files/moon pic.png"], "a picture\n");
+    assert_eq!(files["Handbook/attachments/moon pic.png"], "a picture\n");
     let welcome_md = &files["Handbook/Welcome.md"];
     assert!(
         welcome_md.starts_with("---\ntitle: \"Welcome\"\n"),
@@ -140,8 +140,8 @@ async fn a_wiki_is_exported_as_the_folders_of_its_tree() {
     );
     let started_md = &files["Handbook/Welcome/Getting started_ day one.md"];
     assert!(
-        started_md.contains("](<../files/moon pic.png>)")
-            && started_md.contains("[minutes.pdf](<../files/minutes.pdf>)"),
+        started_md.contains("](<../attachments/moon pic.png>)")
+            && started_md.contains("[minutes.pdf](../attachments/minutes.pdf)"),
         "{started_md}"
     );
     ts.teardown().await;
@@ -198,10 +198,10 @@ async fn a_board_is_exported_as_its_cards_and_their_table() {
     assert_eq!(
         files.keys().map(String::as_str).collect::<Vec<_>>(),
         [
+            "Road map/attachments/plan.txt",
             "Road map/board.csv",
             "Road map/cards/1-First.md",
             "Road map/cards/2-=Second, with a comma.md",
-            "Road map/files/plan.txt",
         ]
     );
     let first_md = &files["Road map/cards/1-First.md"];
@@ -210,7 +210,7 @@ async fn a_board_is_exported_as_its_cards_and_their_table() {
         "{first_md}"
     );
     assert!(
-        first_md.contains("\nattachments: [\"../files/plan.txt\"]\n"),
+        first_md.contains("\nattachments: [\"../attachments/plan.txt\"]\n"),
         "{first_md}"
     );
     assert_eq!(

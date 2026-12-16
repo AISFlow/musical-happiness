@@ -1723,7 +1723,7 @@ async fn exports_normalize_nfd_entries_and_avoid_storage_head_calls() {
         .map(|name| name.expect("zip entry name").into_owned())
         .collect();
     assert!(
-        entries.iter().any(|e| e == "회의록/files/회의록.hwp"),
+        entries.iter().any(|e| e == "회의록/attachments/회의록.hwp"),
         "markdown ZIP carries NFC attachment entry: {entries:?}"
     );
     assert!(

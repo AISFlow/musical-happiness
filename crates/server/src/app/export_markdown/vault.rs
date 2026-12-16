@@ -24,7 +24,7 @@ use crate::error::AppError;
 use crate::metrics::ContainerWork;
 
 /// The folder of a vault that holds the files its notes show.
-pub(crate) const VAULT_FILES_FOLDER: &str = "attachments";
+pub(crate) const VAULT_FILES_FOLDER: &str = crate::app::body_markdown::ATTACHMENTS_FOLDER;
 
 impl App {
     /// Builds the export of the wiki `container` as a vault of notes, as `reader` reads

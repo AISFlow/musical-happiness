@@ -790,12 +790,12 @@ fn calls_on_a_diary(
         (
             "save_page_or_unit",
             json!({"workspaceId": own, "kind": "page", "containerId": diary_id, "title": "in",
-               "bodyMarkdown": format!("[x](fvoci-file://{file_id})")}),
+               "bodyMarkdown": format!("[x](attachments/{file_id})")}),
         ),
         (
             "save_page_or_unit",
             json!({"workspaceId": own, "kind": "page", "containerId": diary_id, "title": "in",
-               "bodyMarkdown": format!("[x](fvoci-file://{UNKNOWN_ID})")}),
+               "bodyMarkdown": format!("[x](attachments/{UNKNOWN_ID})")}),
         ),
     ]
 }

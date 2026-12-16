@@ -19,8 +19,9 @@ use fvoci_store::PlannedAppend;
 use serde_json::{Value, json};
 
 use super::super::blocks::ChangeNotification;
+use super::super::body_markdown::{ContainerAttachments, body_of_markdown_with_attachments};
 use super::super::changes::Changes;
-use super::super::{App, MarkdownReader, Reached, body_of_markdown};
+use super::super::{App, MarkdownReader, Reached};
 use super::refused;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -133,8 +134,9 @@ impl App {
                 ));
             }
         }
+        let attachments = self.container_attachments(&board.id).await?;
         let mut imported = CanvasImported::default();
-        let (cards, places) = cards_of_canvas(&board, &canvas, &mut imported)?;
+        let (cards, places) = cards_of_canvas(&board, &canvas, &attachments, &mut imported)?;
         if cards.is_empty() {
             return Ok(imported);
         }
@@ -255,6 +257,7 @@ fn board_of<'on>(
 fn cards_of_canvas(
     board: &Container,
     canvas: &JsonCanvas,
+    attachments: &ContainerAttachments,
     imported: &mut CanvasImported,
 ) -> Result<(Vec<Block>, Vec<NodePlace>), AppError> {
     let mut cards = Vec::new();
@@ -265,7 +268,7 @@ fn cards_of_canvas(
             continue;
         };
         card_of.insert(node.id.as_str(), cards.len());
-        cards.push(card_of_text(&board.id, text)?);
+        cards.push(card_of_text(&board.id, text, attachments)?);
     }
     let relation = board
         .card_properties
@@ -314,12 +317,20 @@ fn node_text(title: &str, body: &str) -> String {
 }
 
 /// The card a node's text makes, of the board `board_id`.
-fn card_of_text(board_id: &str, text: &str) -> Result<Block, AppError> {
+fn card_of_text(
+    board_id: &str,
+    text: &str,
+    attachments: &ContainerAttachments,
+) -> Result<Block, AppError> {
     let text = text.trim_start_matches(['\n', '\r']);
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     let title = first.trim().trim_start_matches('#').trim();
     let title = first_chars(title, BLOCK_TITLE_MAX_CHARS).to_owned();
-    let body = match body_of_markdown(None, rest.trim_start_matches(['\n', '\r']))? {
+    let body = match body_of_markdown_with_attachments(
+        None,
+        rest.trim_start_matches(['\n', '\r']),
+        attachments,
+    )? {
         BodyChange::Set(body) => Some(body),
         BodyChange::Keep | BodyChange::Clear => None,
     };
@@ -404,10 +415,11 @@ mod tests {
     fn a_node_text_is_the_title_then_the_body() {
         assert_eq!(node_text("Plan", ""), "# Plan");
         assert_eq!(node_text("Plan", "Body\n"), "# Plan\n\nBody");
-        let card = card_of_text("b", "# Plan\n\nBody *now*").expect("a card");
+        let none = ContainerAttachments::default();
+        let card = card_of_text("b", "# Plan\n\nBody *now*", &none).expect("a card");
         assert_eq!(card.title, "Plan");
         assert!(card.body.is_some());
-        let titled = card_of_text("b", "Just a line").expect("a card");
+        let titled = card_of_text("b", "Just a line", &none).expect("a card");
         assert_eq!(
             (titled.title.as_str(), titled.body.is_none()),
             ("Just a line", true)
@@ -416,7 +428,7 @@ mod tests {
 
     #[test]
     fn a_card_relates_to_a_card_once() {
-        let mut card = card_of_text("b", "A").expect("a card");
+        let mut card = card_of_text("b", "A", &ContainerAttachments::default()).expect("a card");
         assert!(relate(&mut card, "p", "x".into()));
         assert!(!relate(&mut card, "p", "x".into()));
         assert_eq!(card.card_values().expect("values")["p"][0]["card"], "x");

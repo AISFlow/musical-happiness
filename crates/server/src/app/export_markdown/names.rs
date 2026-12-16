@@ -59,7 +59,7 @@ pub(super) fn name_of(title: &str, fallback: &str) -> String {
 /// uploaded with: its extension where it is a plain one (`.pdf`: a dot and 1 to 16 ASCII
 /// letters or digits), else none; the stem is what [`name_of`] makes of the rest, `file`
 /// where nothing is left.
-pub(super) fn file_name_of(uploaded: &str) -> (String, &str) {
+pub(in crate::app) fn file_name_of(uploaded: &str) -> (String, &str) {
     let split = uploaded.rsplit_once('.').filter(|(stem, extension)| {
         !stem.is_empty()
             && (1..=16).contains(&extension.len())
@@ -80,7 +80,7 @@ fn is_blank_or_dot(character: char) -> bool {
 /// The names given in one folder: each one of its own, whatever the case of its
 /// letters (as a system that does not tell them apart reads them).
 #[derive(Debug, Default)]
-pub(super) struct Folder {
+pub(in crate::app) struct Folder {
     taken: HashSet<String>,
 }
 
@@ -95,7 +95,7 @@ impl Folder {
 
     /// `stem` with `extension` (`.md`, or empty for a folder), made its own in the
     /// folder: ` (2)`, ` (3)` after the stem of one taken.
-    pub(super) fn take(&mut self, stem: &str, extension: &str) -> String {
+    pub(in crate::app) fn take(&mut self, stem: &str, extension: &str) -> String {
         let stem = self.take_stem(stem, &[extension]);
         format!("{stem}{extension}")
     }
