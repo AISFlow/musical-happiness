@@ -1,6 +1,6 @@
 fvoci-server: third-party notices
 
-The fvoci server is distributed under the MIT license (see LICENSE). The binary contains
+The FVOCI server is distributed under the MIT license (see LICENSE). The binary contains
 the third-party Rust crates listed below, each under its own license. This file is
 generated; see about.toml.
 

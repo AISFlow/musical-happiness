@@ -74,7 +74,7 @@ function section(title: string, identifier: string, text: string): string {
 
 export function renderNotices(packages: PackageLicense[], fonts: FontLicense[]): string {
   const parts = [
-    'fvoci web app: third-party notices',
+    'FVOCI web app: third-party notices',
     '',
     'The web app contains code and fonts from the projects below.',
     '',
