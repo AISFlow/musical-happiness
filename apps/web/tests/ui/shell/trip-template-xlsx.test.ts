@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import TemplatePicker from '$lib/features/shell/TemplatePicker.svelte';
+import { storedPart, zipEntries } from '$lib/file-viewer/zip-directory.ts';
 import * as saveModule from '$lib/save.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
@@ -199,5 +200,41 @@ describe('MemoryTrips.importXlsx filename title fallback', () => {
     expect(
       (await trips.importXlsx(world.workspace.id, explicit, '  Kyoto  ')).container.title,
     ).toBe('Kyoto');
+  });
+
+  it('returns a non-empty valid ZIP .xlsx archive from templateXlsx in preview mode', async () => {
+    const { world, backend } = await makeWorkspace();
+    const trips = await backend.trips();
+    const { bytes, name } = await trips.templateXlsx(world.workspace.id);
+    expect(name).toBe('trip-template.xlsx');
+    expect(bytes.size).toBeGreaterThan(0);
+
+    const raw = new Uint8Array(await bytes.arrayBuffer());
+    expect(raw.slice(0, 4)).toEqual(new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+
+    const entries = zipEntries(raw);
+    expect(entries?.map((entry) => entry.name)).toEqual([
+      '[Content_Types].xml',
+      '_rels/.rels',
+      'xl/workbook.xml',
+      'xl/_rels/workbook.xml.rels',
+      'xl/styles.xml',
+      'xl/worksheets/sheet1.xml',
+      'xl/worksheets/sheet2.xml',
+      'xl/worksheets/sheet3.xml',
+    ]);
+
+    const decode = (part: string): string => {
+      const entry = entries?.find((item) => item.name === part);
+      const data = entry ? storedPart(raw, entry, 64 * 1024) : undefined;
+      return data ? new TextDecoder().decode(data) : '';
+    };
+    const workbookXml = decode('xl/workbook.xml');
+    expect(workbookXml).toContain('<workbookPr/>');
+    expect(workbookXml).toContain('00_안내');
+    expect(workbookXml).toContain('1_일정_노트');
+    expect(workbookXml).toContain('2_경비_정산');
+    expect(decode('xl/styles.xml')).toContain('wrapText="1"');
+    expect(decode('xl/worksheets/sheet1.xml')).toContain('FVOCI 여행 양식 · FVOCI trip workbook');
   });
 });
