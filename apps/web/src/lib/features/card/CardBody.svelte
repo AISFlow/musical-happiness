@@ -1,38 +1,8 @@
 <!--
-  The body of a card, edited together with whoever else has it open.
-
-  The body is opened in its room (`CardStore.openBody`) and left when this
-  goes away. The editor is bound to the room's document: what the reader
-  types goes to the others as it is typed, and theirs comes in; where each of
-  them is shows as a caret with their name. The document
-  is the server's; until it has arrived (and the editor, which is not part
-  of what the app loads first: editor-chunk.svelte.ts) the body is shown as
-  the card was read, with the read-only view, so that a card can be read at
-  once. Where there is no room (a reader by a public link) that view stays.
-
-  The editor is read-only, with a line that says why, while the reader may
-  only read the board, while the connection is away (it comes back by
-  itself), while the document is being sent again, and when the room cannot
-  be joined. When changes of the reader were dropped with their document,
-  a notice says so until it is dismissed. Another document (the server made
-  it anew) is another editor: the caret is put back where it was.
-
-  A wiki's page has a body of the same kind, in a room of its own: it is
-  shown by this too (`of="page"`), with the wiki in place of the board and
-  the page in place of the card, and says so in its own words; an empty page
-  says it is empty to whoever may only read it, also in the editor. So is the
-  entry of a day of a diary (`of="entry"`), whose page may show, in place of
-  the body as it was read, an editor of its own (`waiting`: the draft of an
-  entry still being made) until the room's editor may take over (`holding`).
-
-  ⌘S or Ctrl+S in the body keeps a version of it now (`keep`), and a line
-  says what came of it for a while, aloud too. The browser's dialog to save
-  the page never opens there, also in a body that only reads (which takes no
-  focus: the keys count when what is selected is in it). Who only reads is
-  told nothing; who edits a body that cannot be written for now is told that
-  no version can be kept then.
-
-  A card's, a page's or a unit's body is reviewed too (ReviewedBody.svelte).
+  Collaborative body of a card, wiki page (`of="page"`), diary entry (`of="entry"`),
+  or course unit (`of="unit"`). Renders read-only `BodyView` until the room and lazy
+  editor chunk arrive, supports ⌘S / Ctrl+S manual version checkpoints (`keep`),
+  inline review (`ReviewedBody`), and Markdown source editing (`MarkdownSourceEditor`).
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -152,9 +122,14 @@
   const words = $derived(WORDS_OF[of]);
 
   const workspace = $derived(container.workspace);
-  const unfurlBookmark = $derived(
-    bookmarkUnfurlerOf(workspace, of, container.containerId ?? container.boardId),
-  );
+  const containerId = $derived(container.containerId ?? container.boardId);
+  const unfurlBookmark = $derived(bookmarkUnfurlerOf(workspace, of, containerId));
+  const loadAttachments = $derived.by(() => {
+    const versions = workspace.backend.fileVersions;
+    if (!containerId || !versions) return undefined;
+    return async () =>
+      (await versions.listFiles(containerId)).map((file) => ({ id: file.fileId, name: file.name }));
+  });
   const room = $derived(card.room);
   const doc = $derived(room?.doc);
   /** The carets of the room's document, each in the colour its person's picture has. */
@@ -374,6 +349,7 @@
         <MarkdownSourceEditor
           editor={currentEditor}
           {references}
+          {loadAttachments}
           {footerHost}
           enabled={writable && of !== 'entry'}
           suggesting={reviewEnabled && review.mode === 'suggest'}

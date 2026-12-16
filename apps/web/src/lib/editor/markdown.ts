@@ -11,19 +11,30 @@
  */
 import { marked, type Token, type Tokens } from 'marked';
 
+import { withReferencesRead } from '../logic/markdown-html.ts';
 import { parseMathTokens } from '../logic/math-tokens.ts';
+import { paragraphAttachments, type AttachmentResolver } from './markdown-attachments.ts';
 import { blocksOfRow, columnClosers, columnSlices } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
-import {
+import type { Conversion, ConversionNotes, NoteKind } from './markdown-notes.ts';
+import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
+import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
+
+export { withReferencesRead } from '../logic/markdown-html.ts';
+export type { AttachmentResolution, AttachmentResolver } from './markdown-attachments.ts';
+export {
+  addNotes,
   NOTE_KINDS,
   type Conversion,
   type ConversionNotes,
   type NoteKind,
 } from './markdown-notes.ts';
-import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
-import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
 
-export { NOTE_KINDS, type Conversion, type ConversionNotes, type NoteKind };
+/** Options for `markdownToBlocks`. */
+export interface MarkdownOptions {
+  /** Resolves local attachment image/link destinations to container `image` or `file` blocks. */
+  readonly resolveAttachment?: AttachmentResolver | undefined;
+}
 
 /** How the text is read: GitHub's Markdown, a single line break a line break. */
 const READING = { gfm: true, breaks: true } as const;
@@ -35,41 +46,19 @@ const READING = { gfm: true, breaks: true } as const;
  */
 export const MAX_TOGGLES = 28;
 
-/** The letters the named character references Markdown is written with stand for. */
-const NAMED: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: '\u00a0',
-};
-
-/**
- * Text with its character references read (`&lt;`, `&#32;`, `&#x3C;`), as
- * Markdown reads them outside code: the server writes a summary's `<` so. A
- * reference that names no letter stays as it is.
- */
-export function withReferencesRead(text: string): string {
-  return text.replace(/&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, (whole, name: string) => {
-    if (!name.startsWith('#')) return NAMED[name] ?? whole;
-    const code =
-      name[1] === 'x' || name[1] === 'X'
-        ? Number.parseInt(name.slice(2), 16)
-        : Number(name.slice(1));
-    const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
-    return valid ? String.fromCodePoint(code) : '\ufffd';
-  });
-}
-
 class Converter {
   readonly notes: ConversionNotes = {};
+  readonly #resolveAttachment: AttachmentResolver | undefined;
   /** How many quotes, list entries and callouts the blocks read now are in. */
   #inside = 0;
   /** How many toggles the blocks read now are in. */
   #toggles = 0;
   /** Whether the blocks read now are inside a `columnItem`. */
   #inColumn = false;
+
+  constructor(resolveAttachment?: AttachmentResolver) {
+    this.#resolveAttachment = resolveAttachment;
+  }
 
   /** What `read` gives, read as inside one more quote or list entry. */
   #within<T>(read: () => T): T {
@@ -189,6 +178,17 @@ class Converter {
       if (only?.kind === 'display' && only.latex.length <= MAX_LATEX) {
         return [{ type: 'blockMath', attrs: { latex: only.latex } }];
       }
+    }
+    if (this.#resolveAttachment && tokens && tokens.length > 0) {
+      const blocks = paragraphAttachments(
+        tokens,
+        this.#resolveAttachment,
+        (slice) => this.inline(slice, []),
+        () => {
+          this.note('link-title-dropped');
+        },
+      );
+      if (blocks !== undefined) return blocks;
     }
     const content = this.inline(tokens, []);
     return content.length > 0 ? [{ type: 'paragraph', content }] : [];
@@ -482,13 +482,8 @@ function mergeText(nodes: DocNode[]): DocNode[] {
 }
 
 /** The block nodes a Markdown text stands for, and what could not be kept. */
-export function markdownToBlocks(markdown: string): Conversion {
-  const converter = new Converter();
+export function markdownToBlocks(markdown: string, options?: MarkdownOptions): Conversion {
+  const converter = new Converter(options?.resolveAttachment);
   const tokens = marked.lexer(markdown, READING);
   return { content: converter.blocks(tokens), notes: converter.notes };
-}
-
-/** Adds the counts of `more` into `total`. */
-export function addNotes(total: ConversionNotes, more: ConversionNotes): void {
-  for (const [kind, count] of Object.entries(more)) total[kind] = (total[kind] ?? 0) + count;
 }

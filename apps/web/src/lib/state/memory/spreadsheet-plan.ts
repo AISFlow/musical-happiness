@@ -236,14 +236,30 @@ function choiceWarnings(
   if (long) warn(warnings, { code: 'choiceCut', row, column, limit: MAX_OPTION_LABEL_CHARS });
 }
 
-/** The body a row's Markdown makes, read as the server reads it; none for none. */
-/** An image or a link that names a file of a board (`fvoci-file://`), in Markdown. */
-const FILE_TARGET = /!?\[(?:\\.|[^\]\\])*\]\(\s*fvoci-file:\/\/[^)]*\)/g;
+/** A Markdown image or link (`(...)`, including `<...>` destinations with spaces or parens). */
+const MD_TARGET =
+  /(!?)\[(?:\\.|[^\]\\])*\]\(\s*(?:<([^>\r\n]*)>|([^\s)]+))(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?\s*\)/g;
+const ATTACHMENT_PATH = /^(?:(?:\.\.\/)+|\.\/)?attachments\/.+/;
+const URI_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+function isUnbundledLocalAttachment(isImage: boolean, rawTarget: string): boolean {
+  const target = rawTarget.trim();
+  if (
+    target === '' ||
+    URI_SCHEME.test(target) ||
+    target.startsWith('/') ||
+    target.startsWith('#')
+  ) {
+    return false;
+  }
+  return ATTACHMENT_PATH.test(target) || isImage;
+}
 
 /**
- * The body a row's Markdown makes, if any. An image or a file it names
- * (`fvoci-file://`) is a file of the board the Markdown was written of, which an
- * import brings no file of: it is left out, with a warning.
+ * The body a row's Markdown makes, if any. Relative attachment references
+ * (`attachments/...`, `./attachments/...`, `../attachments/...`, or scheme-less
+ * local images) name files that a spreadsheet import does not bundle: they are
+ * left out, with a warning.
  */
 function bodyOf(
   markdown: string,
@@ -251,7 +267,11 @@ function bodyOf(
   column: number | undefined,
   warnings: SpreadsheetWarning[],
 ): DocNode | null {
-  const kept = markdown.replace(FILE_TARGET, '');
+  const kept = markdown.replace(
+    MD_TARGET,
+    (match, bang: string, angle: string | undefined, bare: string | undefined) =>
+      isUnbundledLocalAttachment(bang === '!', angle ?? bare ?? '') ? '' : match,
+  );
   if (kept !== markdown)
     warn(warnings, {
       code: 'bodyFilesDropped',

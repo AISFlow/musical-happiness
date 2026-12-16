@@ -1,30 +1,12 @@
 <!--
-  A body edited as rich text (`children`, the editor) or as its Markdown
-  (markdown-source.ts): a switch below it, `리치 편집 | 마크다운 원문`, or
-  ⌘⇧M / Ctrl+Shift+M, goes from one to the other. The editor stays where it
-  is while the Markdown is shown, hidden, so that the body is still edited
-  together; what the text changed goes into it on the way back, or with ⌘S /
-  Ctrl+S, and nothing else: others' edits to the blocks the text left as
-  they were stay, and where others changed the same blocks meanwhile nothing
-  goes in and it says so, the body to be read again as text.
-
-  In the text, Tab indents and Shift+Tab takes the indent away; after Escape
-  the next Tab moves the focus on, as it does anywhere. Text not yet put in
-  the body is not lost: leaving the page or the card puts it in, before its
-  room is left, and closing the window asks first. Markdown the body cannot
-  hold says so, and stays to be fixed. While edits are suggested (제안 mode) the
-  switch is not offered: a block written back from the text would be one
-  suggestion of all of it; text shown when suggesting starts goes in as the
-  edit it was written as.
+  Switches a collaborative body between rich text (`children`) and Markdown source (`markdown-source.ts`).
+  Commits only changed blocks (`changedRange`) on switch-back, ⌘S / Ctrl+S, or leave; hidden while suggesting.
 -->
 <script lang="ts" module>
   import { loadModule, reloadForNewVersion, updated } from '$lib/chunk-reload.svelte.ts';
-  import type { commitMarkdownSource, Source, sourceOf } from '$lib/editor/markdown-source.ts';
+  import type * as MarkdownSource from '$lib/editor/markdown-source.ts';
 
-  interface MarkdownSourceModule {
-    sourceOf: typeof sourceOf;
-    commitMarkdownSource: typeof commitMarkdownSource;
-  }
+  type MarkdownSourceModule = typeof MarkdownSource;
   let markdownSourceMod: MarkdownSourceModule | undefined;
   let markdownSourceInflight: Promise<MarkdownSourceModule> | undefined;
 
@@ -57,6 +39,8 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
 
+  import type { AttachmentInput, AttachmentLookup } from '$lib/editor/attachments-markdown.ts';
+  import { fileDetails } from '$lib/editor/files.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
   import type { DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -67,6 +51,8 @@
     /** The body's editor, once made. */
     editor: TiptapEditor | undefined;
     references?: ReferenceDrawing | undefined;
+    /** Loads the container's uploaded files (oldest first) for CommonMark `attachments/` links. */
+    loadAttachments?: (() => Promise<readonly AttachmentInput[]>) | undefined;
     /** The body may be written in: the switch is offered. */
     enabled: boolean;
     /** Edits are suggested (제안 mode): the switch is not offered. */
@@ -82,6 +68,7 @@
   let {
     editor,
     references,
+    loadAttachments,
     enabled,
     suggesting = false,
     leaving,
@@ -94,7 +81,7 @@
   const hosted = $derived(footerHost?.active === true);
 
   let mode = $state<'rich' | 'source'>('rich');
-  let source = $state.raw<Source | undefined>();
+  let source = $state.raw<MarkdownSource.Source | undefined>();
   let text = $state('');
   /** Why the text could not go into the body: Markdown it cannot hold, or others' edits to the same blocks. */
   let problem = $state<'invalid' | 'conflict' | undefined>();
@@ -104,6 +91,8 @@
   let loadFailed = $state(false);
   /** After Escape, Tab moves the focus on. */
   let tabMoves = false;
+  let focusAreaOnMount = false;
+  let attachments: AttachmentLookup | undefined;
 
   const dirty = $derived(mode === 'source' && source !== undefined && text !== source.text);
   const offered = $derived(enabled && !suggesting);
@@ -117,10 +106,11 @@
     return liveEditor()?.view.dom.contains(node) ?? false;
   }
 
-  function namesOf(shown: TiptapEditor): Parameters<typeof sourceOf>[1] {
+  function namesOf(shown: TiptapEditor): MarkdownSource.SourceNames {
     return {
       titleOf: (id) => references?.shown(id)?.title,
       canonical: (node) => shown.schema.nodeFromJSON(node).toJSON() as DocNode,
+      attachments,
     };
   }
 
@@ -150,10 +140,18 @@
     };
     stopFocusWatch = release;
     let md: MarkdownSourceModule | undefined;
+    let loadedAttachments: AttachmentLookup | undefined;
     try {
       md = await loadModule(fetchMarkdownSource, () => {
         if (token === openingSource) loadFailed = true;
       });
+      if (md && token === openingSource && liveEditor() === shown && offered) {
+        loadedAttachments = await md.resolveAttachmentsForBlocks(
+          loadAttachments,
+          blocksOf(shown),
+          fileDetails,
+        );
+      }
     } finally {
       release();
     }
@@ -165,19 +163,13 @@
         ? ownsFocus(activeNow)
         : startedHere && (ownsFocus(activeNow) || activeNow === startedActive));
     loadFailed = false;
+    attachments = loadedAttachments;
     source = md.sourceOf(blocksOf(shown), namesOf(shown));
     text = source.text;
     problem = undefined;
+    tabMoves = false;
+    focusAreaOnMount = handoff;
     mode = 'source';
-    await tick();
-    const activeAfter = document.activeElement;
-    if (
-      token === openingSource &&
-      handoff &&
-      (ownsFocus(activeAfter) || activeAfter === null || activeAfter === document.body)
-    ) {
-      area?.focus();
-    }
   }
 
   /**
@@ -208,12 +200,21 @@
     area?.focus();
   }
 
+  function leaveSource(): void {
+    openingSource += 1;
+    mode = 'rich';
+    source = undefined;
+    attachments = undefined;
+    problem = undefined;
+    tabMoves = false;
+    focusAreaOnMount = false;
+  }
+
   async function toRich(): Promise<void> {
     openingSource += 1;
     loadFailed = false;
     if (!commit()) return;
-    mode = 'rich';
-    source = undefined;
+    leaveSource();
     await tick();
     editor?.commands.focus();
   }
@@ -283,27 +284,17 @@
   $effect(() => {
     if (!enabled) {
       loadFailed = false;
-      if (mode === 'source') {
-        openingSource += 1;
-        mode = 'rich';
-        source = undefined;
-        problem = undefined;
-        tabMoves = false;
-      }
+      if (mode === 'source') leaveSource();
     }
   });
 
-  // Suggesting starts with the text shown: what it changed was written while editing, and
-  // goes in as that edit; where it cannot, it stays to be fixed, and goes in suggested.
+  // Suggesting starts with the text shown: commit pending edits as direct edits, or keep invalid text to fix.
   $effect(() => {
     if (!suggesting) return;
     loadFailed = false;
     if (mode !== 'source') return;
     untrack(() => {
-      if (!commit(true)) return;
-      openingSource += 1;
-      mode = 'rich';
-      source = undefined;
+      if (commit(true)) leaveSource();
     });
   });
 
@@ -376,7 +367,16 @@
       aria-label={m.editor_source_label()}
       aria-describedby="{uid}-hint"
       data-testid="markdown-source"
-      {@attach (element: HTMLTextAreaElement) => on(element, 'keydown', keyed)}
+      {@attach (element: HTMLTextAreaElement) => {
+        if (focusAreaOnMount) {
+          focusAreaOnMount = false;
+          const activeAfter = document.activeElement;
+          if (ownsFocus(activeAfter) || activeAfter === null || activeAfter === document.body) {
+            element.focus();
+          }
+        }
+        return on(element, 'keydown', keyed);
+      }}
       onfocus={() => {
         tabMoves = false;
       }}

@@ -17,7 +17,7 @@
 
   import type { TokenWorkspace } from './api-tokens.ts';
   import DavTokenForm from './DavTokenForm.svelte';
-  import { davRootUrl, davScopesLabel, davTokenProblemOf } from './dav-tokens.ts';
+  import { davRootUrl, davScopesLabel, davTokenProblemOf, davVaultUrl } from './dav-tokens.ts';
 
   interface Props {
     read: () => Promise<DavToken[]>;
@@ -45,7 +45,9 @@
   let asking = $state(false);
 
   const issuedUrl = $derived(issued ? davRootUrl(origin, issued.davToken.workspaceId) : '');
+  const issuedVaultUrl = $derived(issued ? davVaultUrl(origin, issued.davToken.workspaceId) : '');
   const personalUrl = $derived(davRootUrl(origin, undefined));
+  const personalVaultUrl = $derived(davVaultUrl(origin, undefined));
   holdClose(() => (issued && !copied ? 'secret' : undefined));
   const dates = $derived(new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }));
 
@@ -194,6 +196,40 @@
   }
 </script>
 
+{#snippet davUrlRow(
+  id: string,
+  label: string,
+  url: string,
+  urlTestId: string,
+  copyTestId: string,
+  hint?: string,
+)}
+  <div class="grid gap-1">
+    <p {id} class="text-xs font-medium">{label}</p>
+    <div role="group" aria-labelledby={id} class="flex min-w-0 flex-wrap items-center gap-2">
+      <code
+        class="min-w-0 flex-1 overflow-x-auto rounded bg-muted px-2 py-1.5 font-mono text-xs break-all"
+        translate="no"
+        data-testid={urlTestId}
+      >
+        {url}
+      </code>
+      <CopyButton
+        text={url}
+        label={m.account_dav_tokens_copy_url()}
+        testId={copyTestId}
+        onCopied={() => {
+          problem = '';
+        }}
+        onFailed={copyFailed}
+      />
+    </div>
+    {#if hint}
+      <p class="text-xs text-muted-foreground">{hint}</p>
+    {/if}
+  </div>
+{/snippet}
+
 <section class="grid gap-3 border-t pt-4" aria-labelledby="{uid}-title" data-testid="dav-tokens">
   <div class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
     <div class="grid min-w-0 flex-1 gap-0.5">
@@ -216,23 +252,22 @@
   </div>
 
   {#if hasOwnSpace}
-    <div class="flex min-w-0 flex-wrap items-center gap-2">
-      <code
-        class="min-w-0 flex-1 overflow-x-auto rounded bg-muted px-2 py-1.5 font-mono text-xs break-all"
-        translate="no"
-        data-testid="dav-personal-url"
-      >
-        {personalUrl}
-      </code>
-      <CopyButton
-        text={personalUrl}
-        label={m.account_dav_tokens_copy_url()}
-        testId="dav-personal-url-copy"
-        onCopied={() => {
-          problem = '';
-        }}
-        onFailed={copyFailed}
-      />
+    <div class="grid gap-2">
+      {@render davUrlRow(
+        `${uid}-personal-url`,
+        m.account_dav_tokens_url(),
+        personalUrl,
+        'dav-personal-url',
+        'dav-personal-url-copy',
+      )}
+      {@render davUrlRow(
+        `${uid}-personal-vault-url`,
+        m.account_dav_tokens_vault_url(),
+        personalVaultUrl,
+        'dav-personal-vault-url',
+        'dav-personal-vault-url-copy',
+        m.account_dav_tokens_vault_hint(),
+      )}
     </div>
   {/if}
 
@@ -250,25 +285,21 @@
       class="grid gap-2 rounded-md border p-3 outline-none"
       data-testid="dav-token-issued"
     >
-      <p class="text-sm font-medium">{m.account_dav_tokens_url()}</p>
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <code
-          class="min-w-0 flex-1 overflow-x-auto rounded bg-muted p-2 font-mono text-xs break-all"
-          translate="no"
-          data-testid="dav-token-url"
-        >
-          {issuedUrl}
-        </code>
-        <CopyButton
-          text={issuedUrl}
-          label={m.account_dav_tokens_copy_url()}
-          testId="dav-token-copy-url"
-          onCopied={() => {
-            problem = '';
-          }}
-          onFailed={copyFailed}
-        />
-      </div>
+      {@render davUrlRow(
+        `${uid}-issued-url`,
+        m.account_dav_tokens_url(),
+        issuedUrl,
+        'dav-token-url',
+        'dav-token-copy-url',
+      )}
+      {@render davUrlRow(
+        `${uid}-issued-vault-url`,
+        m.account_dav_tokens_vault_url(),
+        issuedVaultUrl,
+        'dav-token-vault-url',
+        'dav-token-copy-vault-url',
+        m.account_dav_tokens_vault_hint(),
+      )}
       <p id="{uid}-secret" class="text-sm font-medium">{m.account_dav_tokens_secret()}</p>
       <div
         role="group"

@@ -11,8 +11,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { createRawSnippet, tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { buildAttachmentLookup } from '$lib/editor/attachments-markdown.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
-import { changedRange, readSource, sourceOf } from '$lib/editor/markdown-source.ts';
+import { setFileSource } from '$lib/editor/files.ts';
+import {
+  changedRange,
+  commitMarkdownSource,
+  readSource,
+  sourceOf,
+} from '$lib/editor/markdown-source.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
 import MarkdownSourceEditor from '$lib/features/card/MarkdownSourceEditor.svelte';
 
@@ -397,5 +404,124 @@ describe('the switch between rich text and Markdown', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(area.value).toBe('Mind it');
     expect(editor.state.doc.child(1).type.name).toBe('image');
+  });
+});
+
+describe('CommonMark image and file attachments in Markdown source', () => {
+  const PHOTO_1 = '0190a5b4-4f8b-7c3d-9e2f-000000000001';
+  const PHOTO_2 = '0190a5b4-4f8b-7c3d-9e2f-000000000002';
+  const OSAKA = '0190a5b4-4f8b-7c3d-9e2f-000000000003';
+  const SPEC = '0190a5b4-4f8b-7c3d-9e2f-000000000004';
+  const UNKNOWN = '0190a5b4-4f8b-7c3d-9e2f-000000000099';
+
+  const lookup = buildAttachmentLookup([
+    { id: PHOTO_1, name: 'photo.jpg' },
+    { id: PHOTO_2, name: 'photo.jpg' },
+    { id: OSAKA, name: '오사카 첫날.jpg' },
+    { id: SPEC, name: 'spec_v1.pdf' },
+  ]);
+
+  it('round-trips images and files without %%fvoci:N%% and supports editing alt, reordering, deleting, and bare inputs', () => {
+    const editor = create({
+      type: 'doc',
+      content: [
+        { type: 'image', attrs: { fileId: PHOTO_1, alt: 'First *shot*' } },
+        { type: 'image', attrs: { fileId: PHOTO_2 } },
+        { type: 'image', attrs: { fileId: OSAKA, alt: '도톤보리' } },
+        { type: 'file', attrs: { fileId: SPEC } },
+        { type: 'image', attrs: { fileId: UNKNOWN } },
+      ],
+    });
+    const names = { ...namesOf(editor), attachments: lookup };
+    const blocks = editor.getJSON().content as DocNode[];
+    const source = sourceOf(blocks, names);
+
+    expect(source.text).toContain('![First \\*shot\\*](attachments/photo.jpg)');
+    expect(source.text).toContain('![](<attachments/photo (2).jpg>)');
+    expect(source.text).toContain('![도톤보리](<attachments/오사카 첫날.jpg>)');
+    expect(source.text).toContain('[spec\\_v1.pdf](attachments/spec_v1.pdf)');
+    // Known attachments emit zero tokens; only the unknown fileId falls back.
+    expect(source.text).not.toContain('%%fvoci:0%%');
+    expect(source.text).not.toContain('%%fvoci:1%%');
+    expect(source.text).not.toContain('%%fvoci:2%%');
+    expect(source.text).not.toContain('%%fvoci:3%%');
+    expect(source.text).toContain('%%fvoci:4%%');
+
+    expect(readSource(source.text, source).map(names.canonical)).toEqual(
+      blocks.map(names.canonical),
+    );
+
+    // Edit alt, delete the second photo, reorder spec above osaka, and add a bare filename image.
+    const edited = [
+      '[spec_v1.pdf](attachments/spec_v1.pdf)',
+      '![오사카](<attachments/오사카 첫날.jpg>)',
+      '![짧은 입력](photo.jpg)',
+    ].join('\n\n');
+    const committed = commitMarkdownSource(editor, source, edited, names);
+    expect(committed.ok).toBe(true);
+    const nextBlocks = editor.getJSON().content as DocNode[];
+    expect(nextBlocks).toEqual([
+      { type: 'file', attrs: { fileId: SPEC } },
+      { type: 'image', attrs: { fileId: OSAKA, alt: '오사카' } },
+      { type: 'image', attrs: { fileId: PHOTO_1, alt: '짧은 입력' } },
+    ]);
+  });
+
+  it('loads attachments via loadAttachments and fileDetails fallback in MarkdownSourceEditor', async () => {
+    const previous = setFileSource({
+      url: (id) => `/files/${id}`,
+      details: (id) => Promise.resolve(id === SPEC ? { name: 'spec_v1.pdf', size: 128 } : null),
+    });
+    try {
+      const editor = create({
+        type: 'doc',
+        content: [
+          { type: 'image', attrs: { fileId: OSAKA, alt: '오사카' } },
+          { type: 'file', attrs: { fileId: SPEC } },
+        ],
+      });
+      render(MarkdownSourceEditor, {
+        props: {
+          editor,
+          enabled: true,
+          loadAttachments: () =>
+            Promise.resolve([
+              { id: PHOTO_1, name: 'photo.jpg' },
+              { id: OSAKA, name: '오사카 첫날.jpg' },
+            ]),
+          children: createRawSnippet(() => ({
+            render: () => '<div data-testid="rich">rich</div>',
+          })),
+        },
+      });
+
+      await fireEvent.click(screen.getByTestId('body-mode-source'));
+      const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
+      expect(area.value).toBe(
+        '![오사카](<attachments/오사카 첫날.jpg>)\n\n[spec\\_v1.pdf](attachments/spec_v1.pdf)',
+      );
+      expect(area.value).not.toContain('%%fvoci:');
+
+      await fireEvent.input(area, {
+        target: {
+          value: [
+            '![야경](<attachments/오사카 첫날.jpg>)',
+            '[spec_v1.pdf](attachments/spec_v1.pdf)',
+            '![짧은 입력](photo.jpg)',
+          ].join('\n\n'),
+        },
+      });
+      await fireEvent.click(screen.getByTestId('body-mode-rich'));
+      await tick();
+
+      expect(screen.queryByTestId('markdown-source')).toBeNull();
+      expect(editor.getJSON().content).toEqual([
+        { type: 'image', attrs: { fileId: OSAKA, alt: '야경' } },
+        { type: 'file', attrs: { fileId: SPEC } },
+        { type: 'image', attrs: { fileId: PHOTO_1, alt: '짧은 입력' } },
+      ]);
+    } finally {
+      setFileSource(previous);
+    }
   });
 });

@@ -199,7 +199,7 @@ describe('the memory backend, as the server', () => {
     const made = await backend.spreadsheets.importSpreadsheetBoard(
       world.workspace.id,
       csv(
-        'Task,Note\nA,see ![moon](fvoci-file://moon.png) and [r](fvoci-file://r.pdf)\nB,![only](fvoci-file://only.png)\n',
+        'Task,Note\nA,see ![moon](attachments/moon.png) and [r](attachments/r.pdf)\nB,![only](only.png)\n',
       ),
       {
         columns: [
@@ -213,7 +213,9 @@ describe('the memory backend, as the server', () => {
     expect(dropped.map((warning) => warning.row)).toEqual([2, 3]);
     const cards = made.createdCardIds.map((id) => world.blocks.get(id));
     expect(JSON.stringify(cards[0]?.body)).toContain('see');
-    expect(JSON.stringify(cards[0]?.body)).not.toContain('fvoci-file');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('attachments/');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('moon.png');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('r.pdf');
     expect(cards[1]?.body ?? null).toBeNull();
   });
 

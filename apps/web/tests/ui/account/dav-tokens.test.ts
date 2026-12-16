@@ -7,7 +7,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import DavTokensSection from '$lib/features/account/DavTokensSection.svelte';
-import { davRootUrl, davScopesLabel, davTokenProblemOf } from '$lib/features/account/dav-tokens.ts';
+import {
+  davRootUrl,
+  davScopesLabel,
+  davTokenProblemOf,
+  davVaultUrl,
+} from '$lib/features/account/dav-tokens.ts';
 import { BackendError, refusedMember } from '$lib/state/backend.ts';
 import type { DavToken, IssuedDavToken, NewDavToken } from '$lib/state/dav-tokens.ts';
 
@@ -64,11 +69,20 @@ function renderSection(
 }
 
 describe('dav-tokens helpers', () => {
-  it('formats canonical personal and workspace WebDAV URLs', () => {
+  it('formats canonical personal and workspace WebDAV file and vault URLs', () => {
     expect(davRootUrl('https://fvoci.example/', undefined)).toBe(
       'https://fvoci.example/dav/personal/',
     );
     expect(davRootUrl('https://fvoci.example', 'ws-1')).toBe('https://fvoci.example/dav/w/ws-1/');
+    expect(davVaultUrl('https://fvoci.example/', undefined)).toBe(
+      'https://fvoci.example/dav/vault/personal/',
+    );
+    expect(davVaultUrl('https://fvoci.example', 'ws-1')).toBe(
+      'https://fvoci.example/dav/vault/w/ws-1/',
+    );
+    expect(davVaultUrl('https://fvoci.example///', 'ws/a b')).toBe(
+      'https://fvoci.example/dav/vault/w/ws%2Fa%20b/',
+    );
   });
 
   it('maps backend refusals to field-targeted localized errors', () => {
@@ -98,6 +112,9 @@ describe('DavTokensSection', () => {
     expect(screen.getByTestId('dav-personal-url').textContent.trim()).toBe(
       'https://fvoci.example/dav/personal/',
     );
+    expect(screen.getByTestId('dav-personal-vault-url').textContent.trim()).toBe(
+      'https://fvoci.example/dav/vault/personal/',
+    );
 
     await fireEvent.click(screen.getByTestId('dav-token-new'));
     const form = screen.getByTestId('dav-token-form');
@@ -119,7 +136,33 @@ describe('DavTokensSection', () => {
     expect(screen.getByTestId('dav-token-url').textContent.trim()).toBe(
       'https://fvoci.example/dav/personal/',
     );
+    expect(screen.getByTestId('dav-token-vault-url').textContent.trim()).toBe(
+      'https://fvoci.example/dav/vault/personal/',
+    );
     expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
+  });
+
+  it('shows workspace file drive and Markdown vault URLs when issuing a workspace token', async () => {
+    renderSection();
+    await fireEvent.click(screen.getByTestId('dav-token-new'));
+    const form = screen.getByTestId('dav-token-form');
+    await fireEvent.input(within(form).getByRole('textbox'), {
+      target: { value: 'Studio Obsidian' },
+    });
+    await fireEvent.change(within(form).getByLabelText('Access scope'), {
+      target: { value: 'ws-1' },
+    });
+    await fireEvent.click(screen.getByTestId('dav-token-submit'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dav-token-issued')).toBeTruthy();
+    });
+    expect(screen.getByTestId('dav-token-url').textContent.trim()).toBe(
+      'https://fvoci.example/dav/w/ws-1/',
+    );
+    expect(screen.getByTestId('dav-token-vault-url').textContent.trim()).toBe(
+      'https://fvoci.example/dav/vault/w/ws-1/',
+    );
   });
 
   it('defaults expiry to 365 days and supports choosing 90 days or no expiration', async () => {

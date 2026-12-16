@@ -145,3 +145,30 @@ export const opensDetailsLine = (line: string): boolean =>
 /** Whether a line of Markdown is a toggle's `</details>` and nothing after it, at most three spaces in. */
 export const closesDetailsLine = (line: string): boolean =>
   tagNamedAt(line, indentOf(line), 'details', true)?.end === line.length;
+
+/** The letters the named character references Markdown is written with stand for. */
+const NAMED_REFERENCES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+};
+
+/**
+ * Text with its character references read (`&lt;`, `&#32;`, `&#x3C;`), as
+ * Markdown reads them outside code: the server writes a summary's `<` so. A
+ * reference that names no letter stays as it is.
+ */
+export function withReferencesRead(text: string): string {
+  return text.replace(/&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);/g, (whole, name: string) => {
+    if (!name.startsWith('#')) return NAMED_REFERENCES[name] ?? whole;
+    const code =
+      name[1] === 'x' || name[1] === 'X'
+        ? Number.parseInt(name.slice(2), 16)
+        : Number(name.slice(1));
+    const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+    return valid ? String.fromCodePoint(code) : '\ufffd';
+  });
+}

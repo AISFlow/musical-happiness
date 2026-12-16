@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  buildAttachmentLookup,
+  resolveAttachmentTarget,
+} from '$lib/editor/attachments-markdown.ts';
 import { addNotes, markdownToBlocks, NOTE_KINDS } from '$lib/editor/markdown.ts';
 import { readMarkdown } from '$lib/editor/markdown-paste.ts';
 import { validateDoc, type DocNode } from '$lib/editor/schema.ts';
@@ -495,5 +499,83 @@ describe('toggles and callouts', () => {
       callout('warn', line(text('S')), line(text('x')), line(text('a')), line(text('1'))),
     ]);
     expect(notes(markdown)).toEqual({ toggle: 1, table: 1 });
+  });
+});
+
+describe('local attachment resolution', () => {
+  const lookup = buildAttachmentLookup([
+    { id: 'img-1', name: 'photo.jpg' },
+    { id: 'img-2', name: '오사카 첫날.jpg' },
+    { id: 'pdf-1', name: 'report_2026.pdf' },
+  ]);
+  const resolveAttachment = (href: string, kind: 'image' | 'link') => {
+    const fileId = resolveAttachmentTarget(href, lookup);
+    return fileId
+      ? { kind: kind === 'image' ? ('image' as const) : ('file' as const), fileId }
+      : undefined;
+  };
+
+  it('turns resolved local images into image blocks without image-by-address notes and splits inline paragraphs', () => {
+    const standalone = markdownToBlocks('![첫날](<attachments/오사카 첫날.jpg>)', {
+      resolveAttachment,
+    });
+    expect(standalone.content).toEqual([
+      { type: 'image', attrs: { fileId: 'img-2', alt: '첫날' } },
+    ]);
+    expect(standalone.notes).toEqual({});
+    expect(valid(standalone.content)).toEqual([]);
+
+    const split = markdownToBlocks(
+      'Before ![a \\*b\\*](photo.jpg) after\n![](attachments/photo.jpg)',
+      {
+        resolveAttachment,
+      },
+    );
+    expect(split.content).toEqual([
+      { type: 'paragraph', content: [{ type: 'text', text: 'Before' }] },
+      { type: 'image', attrs: { fileId: 'img-1', alt: 'a *b*' } },
+      { type: 'paragraph', content: [{ type: 'text', text: 'after' }] },
+      { type: 'image', attrs: { fileId: 'img-1' } },
+    ]);
+    expect(split.notes).toEqual({});
+    expect(valid(split.content)).toEqual([]);
+  });
+
+  it('turns a standalone unstyled attachment link into a file block, keeping styled or inline links as paragraphs', () => {
+    const standalone = markdownToBlocks('[report\\_2026.pdf](attachments/report_2026.pdf)', {
+      resolveAttachment,
+    });
+    expect(standalone.content).toEqual([{ type: 'file', attrs: { fileId: 'pdf-1' } }]);
+    expect(standalone.notes).toEqual({});
+    expect(valid(standalone.content)).toEqual([]);
+
+    const styled = markdownToBlocks('[**report_2026.pdf**](attachments/report_2026.pdf)', {
+      resolveAttachment,
+    });
+    expect(styled.content[0]?.type).toBe('paragraph');
+
+    const inline = markdownToBlocks('See [report_2026.pdf](attachments/report_2026.pdf) here', {
+      resolveAttachment,
+    });
+    expect(inline.content[0]?.type).toBe('paragraph');
+    expect(valid(inline.content)).toEqual([]);
+  });
+
+  it('emits valid documents for attachments inside toggles, callouts, lists, and columns, and keeps external images as links', () => {
+    const nested = [
+      '<details>\n<summary>Media</summary>\n\n![one](attachments/photo.jpg)\n\n[report_2026.pdf](attachments/report_2026.pdf)\n\n</details>',
+      '> [!NOTE]\n> ![in callout](attachments/photo.jpg)',
+      '- ![in list](attachments/photo.jpg)',
+      ':::columns\n\n![left](attachments/photo.jpg)\n\n:::column\n\n[report_2026.pdf](attachments/report_2026.pdf)\n\n:::',
+      `![${'x'.repeat(1200)}](attachments/photo.jpg)`,
+      '![remote](https://example.com/r.png)',
+    ].join('\n\n');
+    const converted = markdownToBlocks(nested, { resolveAttachment });
+    expect(valid(converted.content)).toEqual([]);
+    expect(converted.notes).toEqual({ 'image-by-address': 1 });
+    expect(converted.content[4]).toEqual({
+      type: 'image',
+      attrs: { fileId: 'img-1', alt: 'x'.repeat(1000) },
+    });
   });
 });

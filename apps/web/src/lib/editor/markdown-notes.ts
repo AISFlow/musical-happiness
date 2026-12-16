@@ -60,3 +60,8 @@ export const NOTE_KINDS = [
 ] as const;
 
 export type NoteKind = (typeof NOTE_KINDS)[number];
+
+/** Adds the counts of `more` into `total`. */
+export function addNotes(total: ConversionNotes, more: ConversionNotes): void {
+  for (const [kind, count] of Object.entries(more)) total[kind] = (total[kind] ?? 0) + count;
+}
