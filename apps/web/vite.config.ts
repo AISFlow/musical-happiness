@@ -16,6 +16,7 @@ import { studioVersion } from './tools/build/rhwp-studio.ts';
 import { pptxRenderer } from './tools/build/pptx-renderer.ts';
 import { tidyWasm } from './tools/build/tidy-wasm.ts';
 import { buildVersion } from './tools/build/version.ts';
+import { vitestParaglideMessages } from './tools/build/vitest-paraglide.ts';
 import { thirdPartyNotices } from './tools/licenses/notices.ts';
 import { workerPackages } from './tools/licenses/worker-packages.ts';
 import { vitestWorkers } from './tools/test-cpus.ts';
@@ -84,22 +85,34 @@ const OUTPUT_NAMES = {
   assetFileNames: 'static/[name]-[hash:16][extname]',
 } as const;
 
+/**
+ * Unit tests skip Tailwind CSS scanning and build-only plugins, and collapse
+ * Paraglide's 6,000+ message files into one module. Checking `command !== 'build'`
+ * keeps `configFactory({ command: 'build', ... })` tests on the exact production config.
+ */
+const isVitestRun = (command: string): boolean =>
+  Boolean(process.env.VITEST) && command !== 'build';
+
 export default defineConfig(({ command }) => ({
   define: STUDIO_CONSTANTS,
   plugins: [
-    tailwindcss(),
+    ...(isVitestRun(command) ? [vitestParaglideMessages(import.meta.dirname)] : [tailwindcss()]),
     svelte(),
     svelteTesting(),
     pdfjsData(),
     rhwpWasm(),
     tidyWasm(),
     pptxRenderer(),
-    thirdPartyNotices(),
-    buildVersion(),
-    checkChunkIsolation(import.meta.dirname),
-    checkHashedNames(),
-    precompress(),
-    cspHashes(),
+    ...(isVitestRun(command)
+      ? []
+      : [
+          thirdPartyNotices(),
+          buildVersion(),
+          checkChunkIsolation(import.meta.dirname),
+          checkHashedNames(),
+          precompress(),
+          cspHashes(),
+        ]),
   ],
   resolve: {
     alias: [

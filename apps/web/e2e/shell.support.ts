@@ -69,11 +69,73 @@ export async function sidebarState(page: Page): Promise<string | null> {
   return shell(page).getAttribute('data-sidebar');
 }
 
+/**
+ * Waits until `app-shell`'s `data-stage` and `data-sidebar` match `#app`'s live
+ * layout dimensions (e.g. after `page.setViewportSize`, before `ResizeObserver`
+ * updates Svelte state). Uses the same CSS custom properties as `PageRoom`.
+ */
+async function settledSidebar(page: Page): Promise<{ stage: Stage; state: string }> {
+  let settled: { stage: Stage; state: string } = { stage: 'expanded', state: 'fixed' };
+  await expect
+    .poll(async () => {
+      const snapshot = await page.evaluate(() => {
+        const shellEl = document.querySelector('[data-testid="app-shell"]');
+        const target = document.getElementById('app');
+        if (!shellEl || !target) return null;
+        const actualStage = shellEl.getAttribute('data-stage');
+        const actualSidebar = shellEl.getAttribute('data-sidebar');
+        if (!actualStage || !actualSidebar) return null;
+
+        const rootStyle = getComputedStyle(document.documentElement);
+        const fontSize = parseFloat(rootStyle.fontSize) || 16;
+        const boundary = (name: string): number => {
+          const value = rootStyle.getPropertyValue(name).trim();
+          return value.endsWith('rem') ? parseFloat(value) * fontSize : 0;
+        };
+        const expanded = boundary('--container-expanded');
+        const medium = boundary('--container-medium');
+        const minHeight = boundary('--stage-min-height');
+        if (expanded <= 0 || medium <= 0) return null;
+
+        const style = getComputedStyle(target);
+        const px = (value: string): number => parseFloat(value) || 0;
+        const rect = target.getBoundingClientRect();
+        const width =
+          rect.width -
+          px(style.borderLeftWidth) -
+          px(style.borderRightWidth) -
+          px(style.paddingLeft) -
+          px(style.paddingRight);
+        const height =
+          rect.height -
+          px(style.borderTopWidth) -
+          px(style.borderBottomWidth) -
+          px(style.paddingTop) -
+          px(style.paddingBottom);
+        if (width <= 0) return null;
+
+        let expected: 'compact' | 'medium' | 'expanded';
+        if (height > 0 && height < minHeight) expected = 'compact';
+        else if (width >= expanded) expected = 'expanded';
+        else expected = width >= medium ? 'medium' : 'compact';
+
+        const sidebarValid =
+          expected === 'expanded' ? actualSidebar !== 'drawer' : actualSidebar !== 'fixed';
+        if (actualStage !== expected || !sidebarValid) return null;
+        return { stage: expected, state: actualSidebar };
+      });
+      if (!snapshot) return false;
+      settled = snapshot;
+      return true;
+    })
+    .toBe(true);
+  return settled;
+}
+
 /** Brings the list of boards into view: nothing to do where it is fixed, the drawer elsewhere. */
 export async function showSidebar(page: Page): Promise<void> {
-  const state = await sidebarState(page);
+  const { stage, state } = await settledSidebar(page);
   if (state === 'closed') {
-    const stage = await stageOf(page);
     await page.getByTestId(stage === 'compact' ? 'open-sidebar' : 'expand-sidebar').click();
   }
   await expect(shell(page)).not.toHaveAttribute('data-sidebar', 'closed');
@@ -84,7 +146,8 @@ export async function showSidebar(page: Page): Promise<void> {
 
 /** Closes the drawer, if the list is one. */
 export async function hideSidebar(page: Page): Promise<void> {
-  if ((await sidebarState(page)) !== 'drawer') return;
+  const { state } = await settledSidebar(page);
+  if (state !== 'drawer') return;
   await sidebar(page).getByTestId('close-sidebar').click();
   await expect(shell(page)).toHaveAttribute('data-sidebar', 'closed');
 }

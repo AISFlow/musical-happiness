@@ -44,6 +44,8 @@ function table(folder: string, names: readonly string[]): string {
 }
 
 export function pdfjsData(): Plugin {
+  let rootDirectory: string | undefined;
+  const rootOf = (): string => (rootDirectory ??= packageDirectory());
   return {
     name: 'fvoci:pdfjs-data',
     resolveId(id) {
@@ -51,7 +53,8 @@ export function pdfjsData(): Plugin {
       return id.startsWith(`${ID}/`) ? `\0${id}` : undefined;
     },
     load(id) {
-      const root = packageDirectory();
+      if (id !== RESOLVED && !id.startsWith(FILE_PREFIX)) return undefined;
+      const root = rootOf();
       if (id === RESOLVED) {
         const cMaps = readdirSync(path.join(root, 'cmaps'))
           .filter((name) => name.endsWith('.bcmap'))
@@ -61,7 +64,6 @@ export function pdfjsData(): Plugin {
           `export const decoders = ${table('wasm', DECODERS)};`,
         ].join('\n');
       }
-      if (!id.startsWith(FILE_PREFIX)) return undefined;
       const [folder = '', module = ''] = id.slice(FILE_PREFIX.length).split('/');
       const name = module.replace(/\.js$/, '');
       if (!FOLDERS.includes(folder) || name !== path.basename(name)) return undefined;

@@ -13,6 +13,7 @@ import {
   MAX_ZSTD_WINDOW,
   missingAppChunkEncodings,
   outputSizes,
+  precompressConcurrency,
   precompressDirectory,
   ZSTD_LEVEL,
   zstdWindowSize,
@@ -77,8 +78,19 @@ describe('the compressed forms of a build', () => {
 
   it('are the same bytes when the build runs again', async () => {
     const before = written.map((file) => readFileSync(file));
-    expect(await precompressDirectory(root)).toEqual(written);
+    expect(written).toEqual([...written].sort());
+    expect(await precompressDirectory(root, 1)).toEqual(written);
     expect(written.map((file) => readFileSync(file))).toEqual(before);
+    expect(await precompressDirectory(root, 4)).toEqual(written);
+    expect(written.map((file) => readFileSync(file))).toEqual(before);
+  });
+
+  it('bounds precompress concurrency and respects FVOCI_TEST_CPUS when valid', () => {
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '1' })).toBe(1);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '4' })).toBe(4);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: '32' })).toBe(8);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: 'invalid' })).toBeGreaterThanOrEqual(1);
+    expect(precompressConcurrency({ FVOCI_TEST_CPUS: 'invalid' })).toBeLessThanOrEqual(8);
   });
 
   it('are listed with their sizes, each file once', async () => {

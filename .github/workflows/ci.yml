@@ -1,8 +1,8 @@
 # The whole verification of a change: what `cargo xtask check`, `cargo xtask test` and
-# the web app's `check`, `test:storybook`, `test` (its three time zones in one run),
+# the web app's `check`, `test:storybook`, `test` (its three time zones, one per shard),
 # `build`, `e2e`, `e2e:apple` and `e2e:live` do on a developer's machine, by the same
 # commands, and the store's tests on the other majors of PostgreSQL the server supports,
-# cut into 26 jobs for runners of four processors. At most 23 run at once (`plan` and
+# cut into 28 jobs for runners of four processors. At most 25 run at once (`plan` and
 # `web build` end before the end-to-end jobs start, `ci-done` starts after all): one run
 # fits cleanly in the 40 concurrent jobs the Pro account runs, and concurrent runs contend
 # less for runners. `plan` says which jobs a run may skip, from what it changes
@@ -256,7 +256,7 @@ jobs:
 
   # The commands that read the source: `check` and `test:storybook` share one runner
   # (both need the fonts and Chromium, and `web-check` saves the web app's caches),
-  # and `test` runs all three time zones sequentially (`tools/test-zones.ts`) on another.
+  # and `test` shards its three time zones (`tools/test-zones.ts`) across three runners.
   web-check:
     name: web check and storybook
     needs: plan
@@ -286,11 +286,15 @@ jobs:
           retention-days: 3
 
   web-unit:
-    name: web test
+    name: web test (${{ matrix.tz }})
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-unit"') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [UTC, Asia/Seoul, Pacific/Kiritimati]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -298,7 +302,9 @@ jobs:
       - uses: $/.github/actions/web
         with:
           fonts: 'true'
-      - run: pnpm --filter web run test
+      - env:
+          FVOCI_TEST_ZONES: ${{ matrix.tz }}
+        run: pnpm --filter web run test
 
   # Built once: every end-to-end job tests this build.
   web-build:

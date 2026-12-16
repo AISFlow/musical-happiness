@@ -16,12 +16,12 @@ import {
   verifyChunkIsolation,
   type ChunkGraphNode,
 } from '../../tools/build/chunk-isolation.ts';
+import configFactory from '../../vite.config.ts';
 
 import { linkPageBundle, linkPageChunks, WEB_ROOT } from './link-pages.ts';
 
 describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
-  it('pins the exact ordered codeSplitting groups with includeDependenciesRecursively: false and minShareCount >= 2', async () => {
-    const { default: configFactory } = await import('../../vite.config.ts');
+  it('pins the exact ordered codeSplitting groups with includeDependenciesRecursively: false and minShareCount >= 2', () => {
     const resolved =
       typeof configFactory === 'function'
         ? configFactory({ command: 'build', mode: 'production' })
