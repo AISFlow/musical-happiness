@@ -1,10 +1,13 @@
 //! Blank-cell, placeholder, checklist parity, and guide-sheet tests for `1_일정_노트`
 //! and `00_안내`.
 
+use std::io::{Cursor, Read as _};
+
 use fvoci_model::{
     Block, Body, TripNote, TripSectionKind, TripSeedLanguage, TripSettings, new_id, note_field_map,
 };
 use serde_json::json;
+use zip::ZipArchive;
 
 use super::super::ooxml::read_workbook_sheets;
 use super::super::{
@@ -172,27 +175,172 @@ fn check_column_recognizes_v_emoji_and_english_done_markers() {
     }
 }
 
+fn is_wide_char(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3041..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+    )
+}
+
+fn display_width(text: &str) -> usize {
+    text.chars()
+        .map(|ch| if is_wide_char(ch) { 2 } else { 1 })
+        .sum()
+}
+
+fn zip_part(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> String {
+    let mut entry = archive
+        .by_name(path)
+        .unwrap_or_else(|err| panic!("missing zip part {path}: {err}"));
+    let mut text = String::new();
+    entry
+        .read_to_string(&mut text)
+        .unwrap_or_else(|err| panic!("unreadable zip part {path}: {err}"));
+    text
+}
+
 #[test]
 fn guide_sheet_uses_uppercase_fvoci_and_documents_blank_cell_rules() {
     let bytes = trip_template_xlsx().expect("template");
     let book = read_workbook_sheets(&bytes, |name| name == "00_안내").expect("guide");
     assert_eq!(book.sheets.len(), 1);
-    let lines: Vec<&str> = book.sheets[0]
-        .rows
+    let guide_rows = &book.sheets[0].rows;
+    assert_eq!(
+        guide_rows[0][0].text.as_ref(),
+        "FVOCI 여행 양식 · FVOCI trip workbook"
+    );
+
+    let all_cells: Vec<&str> = guide_rows
         .iter()
-        .filter_map(|row| row.first().map(|cell| cell.text.as_ref()))
+        .flat_map(|row| row.iter().map(|cell| cell.text.as_ref()))
         .collect();
-    assert_eq!(lines[0], "FVOCI 여행 양식 · FVOCI trip workbook");
     assert!(
-        lines.iter().all(|line| !line.contains("fvoci")),
-        "guide sheet must not contain lowercase 'fvoci': {lines:?}"
+        all_cells.iter().all(|text| !text.contains("fvoci")),
+        "guide sheet must not contain lowercase 'fvoci': {all_cells:?}"
     );
     assert!(
-        lines.iter().any(|line| line.contains("빈칸 규칙:")),
-        "Korean blank-cell guidance expected: {lines:?}"
+        all_cells.iter().any(|text| text.contains("빈칸 규칙:")),
+        "Korean blank-cell guidance expected: {all_cells:?}"
     );
     assert!(
-        lines.iter().any(|line| line.contains("Blank cells:")),
-        "English blank-cell guidance expected: {lines:?}"
+        all_cells.iter().any(|text| text.contains("Blank cells:")),
+        "English blank-cell guidance expected: {all_cells:?}"
+    );
+    assert!(
+        all_cells
+            .iter()
+            .any(|text| text.contains("예산(기준 통화)")),
+        "Budget label '예산(기준 통화)' expected in guide sheet: {all_cells:?}"
+    );
+    assert!(
+        all_cells.iter().any(|text| text.contains("금액 지정")),
+        "Exact split mode keyword '금액 지정' expected in guide sheet: {all_cells:?}"
+    );
+    for (row_idx, row) in guide_rows.iter().enumerate() {
+        for (col_idx, cell) in row.iter().enumerate() {
+            let width = display_width(cell.text.as_ref());
+            let limit = if row_idx > 0 && col_idx == 0 { 24 } else { 105 };
+            assert!(
+                width <= limit,
+                "00_안내 row {} col {} exceeds {limit} display columns ({width}): {:?}",
+                row_idx + 1,
+                col_idx + 1,
+                cell.text
+            );
+        }
+    }
+}
+
+#[test]
+fn template_workbook_includes_ooxml_styles_workbook_pr_merges_and_header_styles() {
+    let bytes = trip_template_xlsx().expect("template");
+    let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).expect("valid xlsx zip");
+    let content_types = zip_part(&mut archive, "[Content_Types].xml");
+    assert!(
+        content_types.contains(
+            "PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\""
+        ),
+        "missing styles content-type override: {content_types}"
+    );
+    let rels = zip_part(&mut archive, "xl/_rels/workbook.xml.rels");
+    assert!(
+        rels.contains("Id=\"rIdStyles\"")
+            && rels.contains(
+                "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\""
+            )
+            && rels.contains("Target=\"styles.xml\""),
+        "missing styles relationship: {rels}"
+    );
+    let workbook_xml = zip_part(&mut archive, "xl/workbook.xml");
+    assert!(
+        workbook_xml.contains("<workbookPr/><sheets>"),
+        "missing <workbookPr/> before <sheets>: {workbook_xml}"
+    );
+    let styles_xml = zip_part(&mut archive, "xl/styles.xml");
+    for expected in [
+        "<fonts count=\"3\">",
+        "<fills count=\"3\">",
+        "<borders count=\"2\">",
+        "<cellXfs count=\"4\">",
+        "name val=\"맑은 고딕\"",
+        "wrapText=\"1\"",
+    ] {
+        assert!(
+            styles_xml.contains(expected),
+            "styles.xml missing {expected:?}: {styles_xml}"
+        );
+    }
+    let none_pos = styles_xml
+        .find("patternType=\"none\"")
+        .expect("missing mandatory none fill");
+    let gray_pos = styles_xml
+        .find("patternType=\"gray125\"")
+        .expect("missing mandatory gray125 fill");
+    let solid_pos = styles_xml
+        .find("patternType=\"solid\"")
+        .expect("missing solid header fill");
+    assert!(
+        none_pos < gray_pos && gray_pos < solid_pos,
+        "ECMA-376 requires none and gray125 fills before solid fill: {styles_xml}"
+    );
+    let sheet1 = zip_part(&mut archive, "xl/worksheets/sheet1.xml");
+    for expected in [
+        "width=\"28\"",
+        "width=\"108\"",
+        "ht=\"28\" customHeight=\"1\"",
+        "ht=\"24\" customHeight=\"1\"",
+        "ht=\"34\" customHeight=\"1\"",
+        "<mergeCells count=\"1\"><mergeCell ref=\"A1:B1\"/></mergeCells>",
+        "s=\"1\"",
+        "s=\"2\"",
+        "s=\"3\"",
+    ] {
+        assert!(
+            sheet1.contains(expected),
+            "sheet1.xml missing {expected:?}: {sheet1}"
+        );
+    }
+    let sheet2 = zip_part(&mut archive, "xl/worksheets/sheet2.xml");
+    assert!(
+        sheet2.contains("<row r=\"1\" ht=\"24\" customHeight=\"1\">")
+            && sheet2.contains("<c r=\"A1\" s=\"2\""),
+        "1_일정_노트 row 1 header must be styled: {sheet2}"
+    );
+    let sheet3 = zip_part(&mut archive, "xl/worksheets/sheet3.xml");
+    assert!(
+        sheet3.contains("<row r=\"1\" ht=\"24\" customHeight=\"1\">")
+            && sheet3.contains("<c r=\"A1\" s=\"2\"")
+            && sheet3.contains("<c r=\"A10\" s=\"2\"")
+            && sheet3.contains("<c r=\"A12\" s=\"2\""),
+        "2_경비_정산 section headers must be styled: {sheet3}"
     );
 }

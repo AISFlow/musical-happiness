@@ -3,6 +3,9 @@
 //! of one (`=`, `+`, `-`, `@`, a tab, a carriage return), is written after an apostrophe
 //! ([`escape_formula`]), which the importer takes away again ([`unescape_formula`]).
 
+mod guide;
+mod styles;
+
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
@@ -10,29 +13,13 @@ use zip::write::{SimpleFileOptions, ZipWriter};
 
 use fvoci_model::{Block, TripNote, TripSeedLanguage, TripSettings, seed_trip_notes};
 
+#[cfg(test)]
+pub(super) use self::guide::GUIDE_SHEET;
+#[cfg(test)]
+use self::styles::plain_row;
+use self::styles::{Style, styled_money_rows, styled_notes_rows};
 use super::{money_rows, note_rows};
 use crate::error::AppError;
-
-/// The sheet of help, which the importer does not read.
-pub(super) const GUIDE_SHEET: &str = "00_안내";
-
-/// What the sheet of help says, a row a line.
-const GUIDE_LINES: [&str; 14] = [
-    "FVOCI 여행 양식 · FVOCI trip workbook",
-    "",
-    "1_일정_노트: 첫 칸(구분/날짜)에 개요, 날짜(2026-07-10), Day, 후보를 쓴 줄이 노트를 시작합니다. 그 줄의 '장소 또는 내용'이 노트 제목입니다.",
-    "  그 아래 첫 칸이 빈 줄 하나가 노트의 한 줄입니다: 시각(09:00), 장소 또는 내용, 지도 링크나 좌표(35.6586, 139.7454), 체크(Y/N이면 체크리스트), 메모.",
-    "2_경비_정산: 위의 설정(여행 이름, 시작일, 종료일, 기준 통화, 여행 통화, 환율 JPY=9.1, 예산), '동행자' 아래 동행자, '날짜 | 내역 | …' 아래 경비.",
-    "  금액은 그 통화의 단위로(1234.50), 결제자와 분담 상세는 동행자 이름으로 씁니다: 균등은 'A; B', 금액 지정은 'A=10.00; B=5.00'.",
-    "  빈칸 규칙: 빈 줄과 구조화 칸(날짜·통화·분류·결제자·분담·지도·체크)의 '-'는 비워 둔 것으로 처리합니다. 새 여행은 빈 시작일·종료일을 일정 날짜에서 추론하고, 기존 여행 덮어쓰기에서 빈칸/'-'는 해당 설정을 비우며 행을 빼면 기존 값을 유지합니다. 경비의 날짜·통화·분류·분담은 비워 둘 수 있고, 내역을 비우면 분류·메모로 채워 안내합니다.",
-    "",
-    "1_일정_노트: a row whose first cell is 개요/overview, a date, Day or 후보/Plan B starts a note; its third cell is the note's title.",
-    "  Each row below it with an empty first cell is a line of the note: time, place or text, map link or coordinates, check (Y/N makes a checklist), memo.",
-    "2_경비_정산: the settings first, travelers under '동행자', expenses under the '날짜 | 내역 | …' header; amounts in the currency's units.",
-    "  Blank cells: empty rows and '-' in structured cells (date, currency, category, payer, split, map, check) act as blank. New trips infer blank dates from dated notes; on replace, blank/'-' clears that setting row while omitting the row keeps it. Expense date/currency/category/split have defaults, and a blank title uses category or memo with a notice.",
-    "",
-    "가져오기는 이 안내 시트를 읽지 않습니다 · Importing never reads this sheet.",
-];
 
 /// The template: the sheet of help, an overview, one day and the Plan B, and the money
 /// sheet's settings, travelers and expenses headers.
@@ -79,25 +66,19 @@ pub(super) fn workbook_of(
     notes: Vec<Vec<Cell>>,
     money: Vec<Vec<Cell>>,
 ) -> Result<Vec<u8>, AppError> {
-    let guide = GUIDE_LINES
-        .iter()
-        .map(|line| vec![Cell::text(*line)])
-        .collect();
-    write_workbook(&[
-        Sheet {
-            name: GUIDE_SHEET.to_owned(),
-            widths: vec![120],
-            rows: guide,
-        },
-        Sheet {
+    write_styled_workbook(&[
+        guide::guide_sheet(),
+        StyledSheet {
             name: note_rows::SHEET_NAME.to_owned(),
             widths: vec![14, 8, 36, 32, 10, 30],
-            rows: notes,
+            rows: styled_notes_rows(notes),
+            merges: Vec::new(),
         },
-        Sheet {
+        StyledSheet {
             name: money_rows::SHEET_NAME.to_owned(),
             widths: vec![16, 24, 10, 12, 14, 8, 12, 28, 30],
-            rows: money,
+            rows: styled_money_rows(money),
+            merges: Vec::new(),
         },
     ])
 }
@@ -126,11 +107,39 @@ impl Cell {
 }
 
 /// One sheet: its name, the widths of its columns (in characters) and its rows.
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
 pub(super) struct Sheet {
     pub(super) name: String,
     pub(super) widths: Vec<u16>,
     pub(super) rows: Vec<Vec<Cell>>,
+}
+
+/// A cell paired with its `<cellXfs>` style index.
+struct StyledCell {
+    cell: Cell,
+    style: Style,
+}
+
+impl StyledCell {
+    const fn new(cell: Cell, style: Style) -> Self {
+        Self { cell, style }
+    }
+}
+
+/// A row of styled cells and an optional explicit row height (`ht`).
+#[derive(Default)]
+struct StyledRow {
+    cells: Vec<StyledCell>,
+    height: Option<u16>,
+}
+
+/// A worksheet with column widths, styled rows, and optional merged cell ranges.
+struct StyledSheet {
+    name: String,
+    widths: Vec<u16>,
+    rows: Vec<StyledRow>,
+    merges: Vec<String>,
 }
 
 /// The characters a text may not start with as a spreadsheet reads it.
@@ -187,7 +196,46 @@ fn push_xml_text(out: &mut String, text: &str) {
     }
 }
 
-fn sheet_xml(sheet: &Sheet) -> String {
+fn write_cell_xml(xml: &mut String, reference: &str, styled: &StyledCell) {
+    match &styled.cell {
+        Cell::Empty => {
+            if styled.style != Style::Normal {
+                let _ = write!(xml, "<c r=\"{reference}\" s=\"{}\"/>", styled.style.index());
+            }
+        }
+        Cell::Text(text) => {
+            if styled.style == Style::Normal {
+                let _ = write!(
+                    xml,
+                    "<c r=\"{reference}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">"
+                );
+            } else {
+                let _ = write!(
+                    xml,
+                    "<c r=\"{reference}\" s=\"{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">",
+                    styled.style.index()
+                );
+            }
+            push_xml_text(xml, &escape_formula(text));
+            xml.push_str("</t></is></c>");
+        }
+        Cell::Number(value) => {
+            if styled.style == Style::Normal {
+                let _ = write!(xml, "<c r=\"{reference}\"><v>");
+            } else {
+                let _ = write!(
+                    xml,
+                    "<c r=\"{reference}\" s=\"{}\"><v>",
+                    styled.style.index()
+                );
+            }
+            push_xml_text(xml, value);
+            xml.push_str("</v></c>");
+        }
+    }
+}
+
+fn sheet_xml(sheet: &StyledSheet) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet \
          xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
@@ -206,51 +254,55 @@ fn sheet_xml(sheet: &Sheet) -> String {
     xml.push_str("<sheetData>");
     for (row_index, row) in sheet.rows.iter().enumerate() {
         let number = row_index + 1;
-        let _ = write!(xml, "<row r=\"{number}\">");
-        for (col_index, cell) in row.iter().enumerate() {
+        if let Some(height) = row.height {
+            let _ = write!(
+                xml,
+                "<row r=\"{number}\" ht=\"{height}\" customHeight=\"1\">"
+            );
+        } else {
+            let _ = write!(xml, "<row r=\"{number}\">");
+        }
+        for (col_index, cell) in row.cells.iter().enumerate() {
             let reference = format!("{}{number}", column_name(col_index));
-            match cell {
-                Cell::Empty => {}
-                Cell::Text(text) => {
-                    let _ = write!(
-                        xml,
-                        "<c r=\"{reference}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">"
-                    );
-                    push_xml_text(&mut xml, &escape_formula(text));
-                    xml.push_str("</t></is></c>");
-                }
-                Cell::Number(value) => {
-                    let _ = write!(xml, "<c r=\"{reference}\"><v>");
-                    push_xml_text(&mut xml, value);
-                    xml.push_str("</v></c>");
-                }
-            }
+            write_cell_xml(&mut xml, &reference, cell);
         }
         xml.push_str("</row>");
     }
-    xml.push_str("</sheetData></worksheet>");
+    xml.push_str("</sheetData>");
+    if !sheet.merges.is_empty() {
+        let _ = write!(xml, "<mergeCells count=\"{}\">", sheet.merges.len());
+        for range in &sheet.merges {
+            xml.push_str("<mergeCell ref=\"");
+            push_xml_text(&mut xml, range);
+            xml.push_str("\"/>");
+        }
+        xml.push_str("</mergeCells>");
+    }
+    xml.push_str("</worksheet>");
     xml
 }
 
 /// The parts of a workbook of `sheets`, by their paths in the archive.
-fn parts(sheets: &[Sheet]) -> Vec<(String, String)> {
+fn parts(sheets: &[StyledSheet]) -> Vec<(String, String)> {
     let mut types = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types \
          xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
          <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
          <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-         <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>",
+         <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
+         <Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>",
     );
     let mut book = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook \
          xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
-         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>",
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+         <workbookPr/><sheets>",
     );
     let mut rels = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships \
          xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
     );
-    let mut out = Vec::with_capacity(sheets.len() + 4);
+    let mut out = Vec::with_capacity(sheets.len() + 5);
     for (index, sheet) in sheets.iter().enumerate() {
         let number = index + 1;
         let _ = write!(
@@ -269,6 +321,11 @@ fn parts(sheets: &[Sheet]) -> Vec<(String, String)> {
         );
         out.push((format!("xl/worksheets/sheet{number}.xml"), sheet_xml(sheet)));
     }
+    rels.push_str(
+        "<Relationship Id=\"rIdStyles\" \
+         Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" \
+         Target=\"styles.xml\"/>",
+    );
     types.push_str("</Types>");
     book.push_str("</sheets></workbook>");
     rels.push_str("</Relationships>");
@@ -284,17 +341,32 @@ fn parts(sheets: &[Sheet]) -> Vec<(String, String)> {
             ("_rels/.rels".to_owned(), root.to_owned()),
             ("xl/workbook.xml".to_owned(), book),
             ("xl/_rels/workbook.xml.rels".to_owned(), rels),
+            ("xl/styles.xml".to_owned(), styles::STYLES_XML.to_owned()),
         ],
     );
     out
 }
 
-/// The `.xlsx` archive of `sheets`.
+/// The `.xlsx` archive of plain `sheets`.
 ///
 /// # Errors
 ///
 /// Returns an internal error if the archive cannot be written.
+#[cfg(test)]
 pub(super) fn write_workbook(sheets: &[Sheet]) -> Result<Vec<u8>, AppError> {
+    let styled: Vec<StyledSheet> = sheets
+        .iter()
+        .map(|sheet| StyledSheet {
+            name: sheet.name.clone(),
+            widths: sheet.widths.clone(),
+            rows: sheet.rows.iter().cloned().map(plain_row).collect(),
+            merges: Vec::new(),
+        })
+        .collect();
+    write_styled_workbook(&styled)
+}
+
+fn write_styled_workbook(sheets: &[StyledSheet]) -> Result<Vec<u8>, AppError> {
     let mut cursor = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(&mut cursor);
     let options = SimpleFileOptions::default();

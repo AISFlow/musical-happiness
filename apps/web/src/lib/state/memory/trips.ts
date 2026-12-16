@@ -40,6 +40,93 @@ import { emptyTrip, newRow, patched, snapshotOf, type MemoryTripData } from './t
 import type { World } from './world.ts';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const SS_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const DOC_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const UTF8 = new TextEncoder();
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function storedZip(entries: readonly (readonly [string, string])[]): Uint8Array<ArrayBuffer> {
+  let local = 0;
+  let central = 0;
+  const parts = entries.map(([path, body]) => {
+    const name = UTF8.encode(path);
+    const data = UTF8.encode(body);
+    const offset = local;
+    local += 30 + name.length + data.length;
+    central += 46 + name.length;
+    return { name, data, crc: crc32(data), offset };
+  });
+  const out = new Uint8Array(local + central + 22);
+  const v = new DataView(out.buffer);
+  const meta = (off: number, crc: number, size: number, nameLen: number) => {
+    v.setUint16(off, 20, true);
+    v.setUint16(off + 2, 0x0800, true);
+    v.setUint16(off + 8, 0x0021, true);
+    v.setUint32(off + 10, crc, true);
+    v.setUint32(off + 14, size, true);
+    v.setUint32(off + 18, size, true);
+    v.setUint16(off + 22, nameLen, true);
+  };
+  let at = 0;
+  for (const p of parts) {
+    v.setUint32(at, 0x04034b50, true);
+    meta(at + 4, p.crc, p.data.length, p.name.length);
+    out.set(p.name, at + 30);
+    out.set(p.data, at + 30 + p.name.length);
+    at += 30 + p.name.length + p.data.length;
+  }
+  for (const p of parts) {
+    v.setUint32(at, 0x02014b50, true);
+    v.setUint16(at + 4, 20, true);
+    meta(at + 6, p.crc, p.data.length, p.name.length);
+    v.setUint32(at + 42, p.offset, true);
+    out.set(p.name, at + 46);
+    at += 46 + p.name.length;
+  }
+  v.setUint32(at, 0x06054b50, true);
+  v.setUint16(at + 8, parts.length, true);
+  v.setUint16(at + 10, parts.length, true);
+  v.setUint32(at + 12, central, true);
+  v.setUint32(at + 16, local, true);
+  return out;
+}
+
+const headerXml = (row: number, cells: readonly string[]) =>
+  `<row r="${row}" ht="24" customHeight="1">${cells.map((t, i) => `<c r="${String.fromCharCode(65 + i)}${row}" s="2" t="inlineStr"><is><t>${t}</t></is></c>`).join('')}</row>`;
+
+/** Minimal valid OOXML workbook for in-memory preview/demo downloads. */
+function minimalTripXlsx(): Blob {
+  const styles = `${XML}<styleSheet xmlns="${SS_NS}"><fonts count="3"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="13"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3F4F6"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFD1D5DB"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const guide = `${XML}<worksheet xmlns="${SS_NS}"><cols><col min="1" max="1" width="28" customWidth="1"/><col min="2" max="2" width="108" customWidth="1"/></cols><sheetData><row r="1" ht="28" customHeight="1"><c r="A1" s="1" t="inlineStr"><is><t>FVOCI 여행 양식 · FVOCI trip workbook</t></is></c></row>${headerXml(2, ['항목 · Section', '작성 방법 (가져오기는 이 시트를 읽지 않습니다 · Importing never reads this sheet)'])}</sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>`;
+  const notes = `${XML}<worksheet xmlns="${SS_NS}"><sheetData>${headerXml(1, ['구분/날짜', '시각', '장소 또는 내용', '지도 링크/좌표', '체크(Y/N)', '메모'])}</sheetData></worksheet>`;
+  const money = `${XML}<worksheet xmlns="${SS_NS}"><sheetData>${headerXml(1, ['여행 설정', '값'])}${headerXml(3, ['동행자', '역할', '합류일', '종료일'])}${headerXml(5, ['날짜', '내역', '분류', '결제자', '금액', '통화', '분담 방식', '분담 상세', '메모'])}</sheetData></worksheet>`;
+  const sheetCt = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+  const types = `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${sheetCt}"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="${sheetCt}"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="${sheetCt}"/></Types>`;
+  const rootRels = `${XML}<Relationships xmlns="${REL_NS}"><Relationship Id="rId1" Type="${DOC_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  const workbook = `${XML}<workbook xmlns="${SS_NS}" xmlns:r="${DOC_REL}"><workbookPr/><sheets><sheet name="00_안내" sheetId="1" r:id="rId1"/><sheet name="1_일정_노트" sheetId="2" r:id="rId2"/><sheet name="2_경비_정산" sheetId="3" r:id="rId3"/></sheets></workbook>`;
+  const wbRels = `${XML}<Relationships xmlns="${REL_NS}"><Relationship Id="rId1" Type="${DOC_REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${DOC_REL}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="${DOC_REL}/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rIdStyles" Type="${DOC_REL}/styles" Target="styles.xml"/></Relationships>`;
+  const entries: (readonly [string, string])[] = [
+    ['[Content_Types].xml', types],
+    ['_rels/.rels', rootRels],
+    ['xl/workbook.xml', workbook],
+    ['xl/_rels/workbook.xml.rels', wbRels],
+    ['xl/styles.xml', styles],
+    ['xl/worksheets/sheet1.xml', guide],
+    ['xl/worksheets/sheet2.xml', notes],
+    ['xl/worksheets/sheet3.xml', money],
+  ];
+  return new Blob([storedZip(entries)], { type: XLSX });
+}
 
 function isUnrenamedTripTemplateFilename(name: string): boolean {
   return /^trip-template(?:\s*\(\d+\))?(?:\.xlsx)?$/i.test(name.trim());
@@ -169,7 +256,7 @@ export class MemoryTrips implements Trips {
 
   async templateXlsx(): Promise<DownloadedFile> {
     await this.#gate();
-    return { bytes: new Blob([], { type: XLSX }), name: 'trip-template.xlsx' };
+    return { bytes: minimalTripXlsx(), name: 'trip-template.xlsx' };
   }
 
   async snapshot(workspaceId: string, tripId: string): Promise<TripSnapshot> {
@@ -293,7 +380,7 @@ export class MemoryTrips implements Trips {
   ): Promise<DownloadedFile> {
     const read = await this.snapshot(workspaceId, tripId);
     const name = `${read.container.title || 'trip'}.${format}`;
-    if (format === 'xlsx') return { bytes: new Blob([], { type: XLSX }), name };
+    if (format === 'xlsx') return { bytes: minimalTripXlsx(), name };
     const type = {
       gpx: 'application/gpx+xml',
       geojson: 'application/geo+json',
