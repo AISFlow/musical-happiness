@@ -131,10 +131,15 @@
   );
 
   const titleOf = shownTitle;
-  const listedContainer = (id: string): Container | undefined =>
-    workspace.containers.find((container) => container.id === id);
+  const containersById = $derived(
+    new Map(workspace.containers.map((container) => [container.id, container])),
+  );
+  const categoriesById = $derived(
+    new Map(workspace.categories.map((category) => [category.id, category])),
+  );
+  const listedContainer = (id: string): Container | undefined => containersById.get(id);
   const categoryName = (id: string): string => {
-    const category = workspace.categories.find((one) => one.id === id);
+    const category = categoriesById.get(id);
     return category ? categoryLabel(category) : id;
   };
 
@@ -177,6 +182,7 @@
   });
 
   const drag = $derived(sortable.active);
+  const draggedIds = $derived(drag ? new Set(drag.itemIds) : undefined);
   const lifted = $derived(drag ? listedContainer(drag.itemId) : undefined);
 
   type Row = { kind: 'container'; container: Container } | { kind: 'gap' };
@@ -187,7 +193,7 @@
     const rows: Row[] = [];
     let staying = 0;
     for (const container of entry.containers) {
-      if (!drag?.itemIds.includes(container.id)) {
+      if (!draggedIds?.has(container.id)) {
         if (staying === gapAt) rows.push({ kind: 'gap' });
         staying += 1;
       }
@@ -281,7 +287,7 @@
                 href={containerHref(row.container)}
                 current={row.container.id === containerId}
                 locale={workspace.locale}
-                lifted={drag?.itemIds.includes(row.container.id) ?? false}
+                lifted={draggedIds?.has(row.container.id) ?? false}
                 describedBy={instructionsId}
                 actions={containerActions(menus, row.container, category)}
                 onOpen={() => {

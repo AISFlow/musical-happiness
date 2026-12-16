@@ -153,6 +153,7 @@
 
   const templates = $derived(face.templates);
   const shownProperties = $derived(face.shownProperties);
+  const shownTemplates = $derived(face.shownTemplates);
   const heightKey = $derived(`${viewId}\u0000${shownProperties.join('\u0000')}`);
   let lastHeightKey = untrack(() => heightKey);
   $effect(() => {
@@ -171,7 +172,10 @@
   const guesses = $derived(
     windowed
       ? new Map(
-          group.cards.map((card) => [card.id, guessHeight(card, { templates, shownProperties })]),
+          group.cards.map((card) => [
+            card.id,
+            guessHeight(card, { templates, shownProperties, shownTemplates }),
+          ]),
         )
       : undefined,
   );
@@ -446,7 +450,9 @@
             card={carried}
             templates={face.templates}
             dueDatePropertyId={face.dueDatePropertyId}
+            resolvedDueId={face.dueDateId}
             shownProperties={face.shownProperties}
+            shownTemplates={face.shownTemplates}
             hasBody={badges.hasBody}
             tasksTotal={badges.tasksTotal}
             tasksDone={badges.tasksDone}

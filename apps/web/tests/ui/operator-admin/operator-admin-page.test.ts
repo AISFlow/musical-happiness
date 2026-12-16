@@ -194,7 +194,7 @@ describe('OperatorAdminPage', () => {
     expect(listPrivilegesSpy).toHaveBeenCalledTimes(privilegeCallsBeforeDismiss);
 
     // Re-trigger via Refresh and confirm password: Tab 3 reloads cleanly.
-    await fireEvent.click(screen.getByTestId('operator-audit-refresh'));
+    await fireEvent.click(await screen.findByTestId('operator-audit-refresh'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-step-up-dialog')).toBeInTheDocument();
     });
@@ -234,7 +234,7 @@ describe('OperatorAdminPage', () => {
     expect(listDestructionsSpy).toHaveBeenCalledTimes(1);
 
     // Confirming reloads Tab 4 cleanly.
-    await fireEvent.click(screen.getByTestId('operator-destruction-refresh'));
+    await fireEvent.click(await screen.findByTestId('operator-destruction-refresh'));
     await waitFor(() => {
       expect(screen.getByTestId('operator-step-up-dialog')).toBeInTheDocument();
     });
@@ -324,7 +324,7 @@ describe('OperatorAdminPage', () => {
     });
 
     await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
-    await fireEvent.input(screen.getByTestId('operator-search-query'), {
+    await fireEvent.input(await screen.findByTestId('operator-search-query'), {
       target: { value: 'example.com' },
     });
     await fireEvent.input(screen.getByTestId('operator-search-reason'), {
@@ -490,7 +490,7 @@ describe('OperatorAdminPage', () => {
     });
 
     await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
-    await fireEvent.input(screen.getByTestId('operator-search-query'), {
+    await fireEvent.input(await screen.findByTestId('operator-search-query'), {
       target: { value: otherUsername },
     });
     await fireEvent.input(screen.getByTestId('operator-search-reason'), {
@@ -572,7 +572,7 @@ describe('OperatorAdminPage', () => {
     expect(subjectsPanel).not.toHaveAttribute('hidden');
     expect(registersPanel).toHaveAttribute('hidden');
 
-    await fireEvent.input(screen.getByTestId('operator-search-query'), {
+    await fireEvent.input(await screen.findByTestId('operator-search-query'), {
       target: { value: 'minjun@example.com' },
     });
     await fireEvent.input(screen.getByTestId('operator-search-reason'), {

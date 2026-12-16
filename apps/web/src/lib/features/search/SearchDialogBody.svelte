@@ -83,7 +83,7 @@
       : [],
   );
   const sections = $derived(placeSections(places));
-  const rows = $derived(searchRows(places, hits));
+  const rows = $derived(searchRows(places, hits, sections));
   const activeIndex = $derived(activeRow(rows, chosen));
   const listed = $derived(rows.length > 0);
   const compact = $derived(page.stage === 'compact');

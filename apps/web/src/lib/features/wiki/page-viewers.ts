@@ -13,6 +13,25 @@ export function viewersOf(source: PresenceSource, pageId: string): string[] {
     .map((person) => person.userId);
 }
 
+/**
+ * Indexes live viewers by page/unit id in a single pass over `presence.others`
+ * so large trees look up each row's viewers in O(1) instead of O(rows * viewers).
+ */
+export function viewersByPageOf(source: PresenceSource): ReadonlyMap<string, readonly string[]> {
+  const byPage = new Map<string, string[]>();
+  for (const person of source.presence.others) {
+    for (const cardId of person.cardIds) {
+      let list = byPage.get(cardId);
+      if (!list) {
+        list = [];
+        byPage.set(cardId, list);
+      }
+      list.push(person.userId);
+    }
+  }
+  return byPage;
+}
+
 export function nameOf(source: PresenceSource, userId: string): string {
   return source.workspace.userName(userId) ?? m['centerPanel.unknown-user']();
 }

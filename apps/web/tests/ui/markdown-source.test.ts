@@ -212,7 +212,7 @@ describe('the switch between rich text and Markdown', () => {
     const host = screen.getByTestId('rich');
     await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
     await tick();
-    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
     expect(area.value).toContain('![[Plan#Steps]]');
     expect(host.parentElement?.hidden).toBe(true);
 
@@ -253,7 +253,7 @@ describe('the switch between rich text and Markdown', () => {
       shiftKey: true,
     });
     await tick();
-    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
     await fireEvent.input(area, {
       target: { value: area.value.replace('Mind it', 'Mind it now') },
     });
@@ -286,7 +286,7 @@ describe('the switch between rich text and Markdown', () => {
     });
     await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
     await tick();
-    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
 
     // First Escape unlocks Tab without closing an enclosing dialog; second Escape bubbles.
     await fireEvent.keyDown(area, { key: 'Escape', code: 'Escape' });
@@ -332,7 +332,7 @@ describe('the switch between rich text and Markdown', () => {
     const host = screen.getByTestId('rich');
     await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
     await tick();
-    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
     await fireEvent.input(area, { target: { value: 'Mind it well' } });
 
     // Suggesting starts with the text shown: it was written while editing.
@@ -381,7 +381,7 @@ describe('the switch between rich text and Markdown', () => {
       shiftKey: true,
     });
     await tick();
-    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
     // Text that cannot go in (21 transclusions) stays to be fixed when suggesting starts.
     const tooMany = Array.from({ length: 21 }, () => `![[${PLAN}]]`).join('\n\n');
     await fireEvent.input(area, { target: { value: tooMany } });

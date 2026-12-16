@@ -118,21 +118,45 @@
     const viewport = bar.ownerDocument.defaultView?.visualViewport;
     if (!viewport) return undefined;
     const box = scrollingBox(bar);
+    let appliedBottom = 0;
+    let frameId: number | undefined;
     const lift = (): void => {
-      // At the frame's bottom first, to read where that bottom is.
-      bar.style.bottom = '0px';
-      const frame = bar.getBoundingClientRect().bottom;
+      // Read both rects before writing `bottom` so Safari/WebKit never hits a write-then-read
+      // forced synchronous layout. Because `.doc-keyboard-bar` is `position: fixed; bottom: <px>`,
+      // adding the currently applied bottom recovers the frame's resting bottom without resetting.
+      const barRect = bar.getBoundingClientRect();
+      const boxRect = box?.getBoundingClientRect();
+      const frame = barRect.bottom + appliedBottom;
       const seen = viewport.scale > ZOOMED ? frame : viewport.offsetTop + viewport.height;
-      const floor = Math.min(box?.getBoundingClientRect().bottom ?? frame, seen);
-      bar.style.bottom = `${String(Math.max(0, Math.round(frame - floor)))}px`;
+      const floor = Math.min(boxRect?.bottom ?? frame, seen);
+      const nextBottom = Math.max(0, Math.round(frame - floor));
+      if (nextBottom !== appliedBottom) {
+        appliedBottom = nextBottom;
+        bar.style.bottom = `${String(nextBottom)}px`;
+      }
     };
+    const scheduleLift = (): void => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        lift();
+        return;
+      }
+      if (frameId !== undefined) return;
+      frameId = requestAnimationFrame(() => {
+        frameId = undefined;
+        lift();
+      });
+    };
+    bar.style.bottom = '0px';
     lift();
-    const resized = on(viewport, 'resize', lift);
-    const scrolled = on(viewport, 'scroll', lift);
+    const resized = on(viewport, 'resize', scheduleLift);
+    const scrolled = on(viewport, 'scroll', scheduleLift);
     // What is pinned under the box (a comment being written) may grow.
-    const sized = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(lift);
+    const sized =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleLift);
     if (box) sized?.observe(box);
     return () => {
+      if (frameId !== undefined) cancelAnimationFrame(frameId);
+      frameId = undefined;
       resized();
       scrolled();
       sized?.disconnect();

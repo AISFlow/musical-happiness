@@ -24,20 +24,25 @@
   const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
   const libraryPageChunk = new LazyChunk(() => import('./LibraryPage.svelte'));
+  const referencePreviewHostChunk = new LazyChunk(
+    () => import('./embedded/ReferencePreviewHost.svelte'),
+  );
+  const signInNoticeChunk = new LazyChunk(
+    () => import('$lib/features/account/SignInNotice.svelte'),
+  );
+  const ssoRequiredChunk = new LazyChunk(() => import('$lib/features/account/SsoRequired.svelte'));
 </script>
 
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import OwnSpaceLocked from '$lib/features/account/OwnSpaceLocked.svelte';
-  import SignInNotice from '$lib/features/account/SignInNotice.svelte';
-  import SsoRequired from '$lib/features/account/SsoRequired.svelte';
   import {
     EmptyState,
     PageLoadingSkeleton,
     ProblemAlert,
   } from '$lib/components/page-chrome/index.ts';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
+  import OwnSpaceLocked from '$lib/features/account/OwnSpaceLocked.svelte';
   import { invitesPeople, peopleOpener } from '$lib/features/shell/people-opener.svelte.ts';
   import WorkspaceStart from '$lib/features/shell/WorkspaceStart.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -52,7 +57,6 @@
 
   import ActionButtonHost from './embedded/ActionButtonHost.svelte';
   import BoardViewHost from './embedded/BoardViewHost.svelte';
-  import ReferencePreviewHost from './embedded/ReferencePreviewHost.svelte';
   import SyncedBlockHost from './embedded/SyncedBlockHost.svelte';
   import TransclusionHost from './embedded/TransclusionHost.svelte';
   import { lastPlace, rememberPlace, TODAY_PLACE } from './last-workspace.ts';
@@ -178,11 +182,20 @@
   <TransclusionHost {workspace} />
   <SyncedBlockHost {workspace} {router} />
   <ActionButtonHost {workspace} {router} />
-  <ReferencePreviewHost {workspace} />
+  <LazyView chunk={referencePreviewHostChunk} quiet>
+    {#snippet children(ReferencePreviewHost)}
+      <ReferencePreviewHost {workspace} />
+    {/snippet}
+  </LazyView>
 {/if}
 
 {#if refused}
-  <SignInNotice problem={refused} {onGoOn} {onOpenLinked} />
+  {@const problem = refused}
+  <LazyView chunk={signInNoticeChunk}>
+    {#snippet children(SignInNotice)}
+      <SignInNotice {problem} {onGoOn} {onOpenLinked} />
+    {/snippet}
+  </LazyView>
 {:else if router.route.kind === 'operatorAdmin'}
   <NotFound {router} />
 {:else if processingSuspended}
@@ -221,16 +234,21 @@
   <NotFound {router} />
 {:else if here && workspace.entered === 'sso' && workspace.closed?.orgId}
   {@const orgId = workspace.closed.orgId}
+  {@const closedTitle = workspace.closed.title}
   {#key orgId}
-    <SsoRequired
-      name={workspace.closed.title}
-      others={openWorkspaces}
-      onContinue={() => onSso(orgId)}
-      {onOpenLinked}
-      onGo={(workspaceId: string) => {
-        router.go({ workspaceId });
-      }}
-    />
+    <LazyView chunk={ssoRequiredChunk}>
+      {#snippet children(SsoRequired)}
+        <SsoRequired
+          name={closedTitle}
+          others={openWorkspaces}
+          onContinue={() => onSso(orgId)}
+          {onOpenLinked}
+          onGo={(workspaceId: string) => {
+            router.go({ workspaceId });
+          }}
+        />
+      {/snippet}
+    </LazyView>
   {/key}
 {:else if here && workspace.entered === 'password'}
   <OwnSpaceLocked

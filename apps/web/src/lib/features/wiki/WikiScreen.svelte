@@ -19,12 +19,6 @@
   as a second heading is written and taken out; it stays at the head as the
   page scrolls only with something in it.
 -->
-<script module lang="ts">
-  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
-
-  const importDocumentDialogChunk = new LazyChunk(() => import('./ImportDocumentDialog.svelte'));
-</script>
-
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
@@ -51,7 +45,7 @@
   import type { WikiStore } from '$lib/state/wiki.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import MovePageDialog from './MovePageDialog.svelte';
+  import { importDocumentDialogChunk, movePageDialogChunk } from './dialog-chunks.ts';
   import OutlineButton from './OutlineButton.svelte';
   import OutlineColumns from './OutlineColumns.svelte';
   import { PageOutline } from './page-outline.svelte.ts';
@@ -479,12 +473,16 @@
   {@render body(store, outline.source)}
 {/snippet}
 
-<MovePageDialog
-  bind:open={movingOpen}
-  {wiki}
-  pageId={moving}
-  onMove={(pageId: string, to: PagePlace) => void move(pageId, to)}
-/>
+<LazyDialog chunk={movePageDialogChunk} bind:open={movingOpen}>
+  {#snippet children(MovePageDialog)}
+    <MovePageDialog
+      bind:open={movingOpen}
+      {wiki}
+      pageId={moving}
+      onMove={(pageId: string, to: PagePlace) => void move(pageId, to)}
+    />
+  {/snippet}
+</LazyDialog>
 
 <LazyDialog chunk={importDocumentDialogChunk} bind:open={importOpen}>
   {#snippet children(Dialog)}

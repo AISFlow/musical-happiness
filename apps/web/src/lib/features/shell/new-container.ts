@@ -6,10 +6,7 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
-import { createCourse } from '$lib/state/course-parts.ts';
-import { newDiary } from '$lib/state/diary.svelte.ts';
 import type { ContainerDraft, NewKind } from '$lib/state/new-container.ts';
-import { createWiki } from '$lib/state/wiki-parts.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 export function makeNew(
@@ -33,7 +30,9 @@ export function makeNew(
       );
     }
     case 'wiki':
-      return createWiki(workspace, { ...draft, members: privateMembers });
+      return import('$lib/state/wiki-parts.ts').then(({ createWiki }) =>
+        createWiki(workspace, { ...draft, members: privateMembers }),
+      );
     case 'journal': {
       const into = workspace.info;
       return import('$lib/state/journal-create.ts').then(({ newJournal }) =>
@@ -41,9 +40,13 @@ export function makeNew(
       );
     }
     case 'course':
-      return createCourse(workspace, { ...draft, minimumRole: 'commenter' });
+      return import('$lib/state/course-parts.ts').then(({ createCourse }) =>
+        createCourse(workspace, { ...draft, minimumRole: 'commenter' }),
+      );
     case 'diary':
-      return newDiary(workspace, draft.title);
+      return import('$lib/state/diary.svelte.ts').then(({ newDiary }) =>
+        newDiary(workspace, draft.title),
+      );
     case 'trip': {
       // The space is the one shown now, not when the chunk has come.
       const into = workspace.info;

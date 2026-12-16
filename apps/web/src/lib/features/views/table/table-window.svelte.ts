@@ -157,12 +157,28 @@ export class TableWindow {
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('focusin', onFocusIn);
+    let resizeFrame: number | undefined;
+    const scheduleResize = (): void => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        onScroll();
+        return;
+      }
+      if (resizeFrame !== undefined) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined;
+        onScroll();
+      });
+    };
+    // Defer resize-driven window changes to the next frame so mounting rows inside
+    // the observed scroller never trips WebKit's ResizeObserver undelivered loop.
     const resized =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(onScroll);
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scheduleResize);
     resized?.observe(scroller);
     const unwatch = this.#heights.watch(scroller);
     untrack(onScroll);
     return () => {
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
+      resizeFrame = undefined;
       scroller.removeEventListener('scroll', onScroll);
       scroller.removeEventListener('focusin', onFocusIn);
       resized?.disconnect();

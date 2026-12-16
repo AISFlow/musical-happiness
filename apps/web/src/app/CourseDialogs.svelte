@@ -6,10 +6,12 @@
 <script lang="ts">
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { bodyVersionsChunk } from '$lib/features/card/body-versions-chunk.ts';
+  import type { VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import ChapterNameDialog from '$lib/features/course/ChapterNameDialog.svelte';
-  import CourseSettingsDialog from '$lib/features/course/CourseSettingsDialog.svelte';
+  import { courseSettingsDialogChunk } from '$lib/features/course/course-chunks.ts';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
-  import MovePageDialog from '$lib/features/wiki/MovePageDialog.svelte';
+  import { movePageDialogChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import { COURSE_MOVE_LABELS } from '$lib/features/wiki/tree-actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PagePlace, TreeRules } from '$lib/logic/page-moves.ts';
@@ -41,6 +43,8 @@
     settingsOpen: boolean;
     deleteCourseOpen: boolean;
     onDeleteCourse: () => void;
+    versionsReading?: VersionsReading | undefined;
+    versionsOpen?: boolean;
   }
 
   let {
@@ -62,6 +66,8 @@
     settingsOpen = $bindable(),
     deleteCourseOpen = $bindable(),
     onDeleteCourse,
+    versionsReading,
+    versionsOpen = $bindable(false),
   }: Props = $props();
 
   const below = $derived(deleting ? withDescendants(store.units, deleting.id).size - 1 : 0);
@@ -91,14 +97,18 @@
   }
 </script>
 
-<MovePageDialog
-  bind:open={movingOpen}
-  wiki={store}
-  pageId={moving}
-  {rules}
-  labels={COURSE_MOVE_LABELS}
-  onMove={onMoveUnit}
-/>
+<LazyDialog chunk={movePageDialogChunk} bind:open={movingOpen}>
+  {#snippet children(MovePageDialog)}
+    <MovePageDialog
+      bind:open={movingOpen}
+      wiki={store}
+      pageId={moving}
+      {rules}
+      labels={COURSE_MOVE_LABELS}
+      onMove={onMoveUnit}
+    />
+  {/snippet}
+</LazyDialog>
 
 <ChapterNameDialog
   bind:open={chapterOpen}
@@ -164,6 +174,7 @@
 {/if}
 
 {#if store.course}
+  {@const shownCourse = store.course}
   <LazyDialog chunk={shareDialogChunk} bind:open={sharing}>
     {#snippet children(ShareDialog)}
       <ShareDialog
@@ -179,11 +190,15 @@
       />
     {/snippet}
   </LazyDialog>
-  <CourseSettingsDialog
-    bind:open={settingsOpen}
-    course={store.course}
-    onSave={(looks: CourseLooks) => void store.changeCourse(looks)}
-  />
+  <LazyDialog chunk={courseSettingsDialogChunk} bind:open={settingsOpen}>
+    {#snippet children(CourseSettingsDialog)}
+      <CourseSettingsDialog
+        bind:open={settingsOpen}
+        course={shownCourse}
+        onSave={(looks: CourseLooks) => void store.changeCourse(looks)}
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}
 
 <ConfirmDialog
@@ -200,3 +215,12 @@
   destructive
   onConfirm={onDeleteCourse}
 />
+
+{#if versionsReading}
+  {@const reading = versionsReading}
+  <LazyDialog chunk={bodyVersionsChunk} bind:open={versionsOpen}>
+    {#snippet children(BodyVersions)}
+      <BodyVersions bind:open={versionsOpen} {reading} container={store} of="unit" />
+    {/snippet}
+  </LazyDialog>
+{/if}

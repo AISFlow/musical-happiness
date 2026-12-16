@@ -7,13 +7,6 @@
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
   const accountSettingsChunk = new LazyChunk(() => import('./AccountSettings.svelte'));
-  const passwordNoticeChunk = new LazyChunk(() => import('./PasswordNoticeHost.svelte'));
-  const boardFormsChunk = new LazyChunk(
-    () => import('$lib/features/forms/BoardFormsSection.svelte'),
-  );
-  const orgDeletionBannerChunk = new LazyChunk(
-    () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
-  );
   const secretNavChunk = new LazyChunk(() => import('./AccountingNavButton.svelte'));
 
   /** The address of the page asked for a part of the settings, and they were opened: once a page. */
@@ -32,7 +25,6 @@
     withoutSettingsPartAsked,
     type SettingsPart,
   } from '$lib/features/account/collection-sources.ts';
-  import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
   import {
@@ -68,6 +60,7 @@
   import { warmPage } from './preload.ts';
   import Problems from './Problems.svelte';
   import { placeRoute, shownContainerId, type Router } from './router.svelte.ts';
+  import { shellChunks } from './shell-chunks.ts';
   import TopBarTools from './TopBarTools.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
 
@@ -326,7 +319,7 @@
 
 {#snippet boardForms({ workspace: shown, board, forms, bookings }: BoardShareSection)}
   {#if forms && shown.backend.boardForms}
-    <LazyView chunk={boardFormsChunk} quiet>
+    <LazyView chunk={shellChunks.boardForms} quiet>
       {#snippet children(BoardFormsSection)}
         <BoardFormsSection workspace={shown} {board} {formUrl} />
       {/snippet}
@@ -340,7 +333,7 @@
 {#snippet banners()}
   {#if account && deletionsWaiting.length > 0}
     {@const accounts = account}
-    <LazyView chunk={orgDeletionBannerChunk} quiet>
+    <LazyView chunk={shellChunks.orgDeletionBanner} quiet>
       {#snippet children(OrgDeletionBanner)}
         <OrgDeletionBanner
           waiting={deletionsWaiting}
@@ -359,12 +352,17 @@
     </LazyView>
   {/if}
   {#if legalPolicy && privacy && reconsentStatus.required}
-    <ReconsentBanner
-      policy={legalPolicy}
-      status={reconsentStatus}
-      onAgree={agreeToPolicies}
-      inert={paneCovered()}
-    />
+    {@const policy = legalPolicy}
+    <LazyView chunk={shellChunks.reconsentBanner} quiet>
+      {#snippet children(ReconsentBanner)}
+        <ReconsentBanner
+          {policy}
+          status={reconsentStatus}
+          onAgree={agreeToPolicies}
+          inert={paneCovered()}
+        />
+      {/snippet}
+    </LazyView>
   {/if}
 {/snippet}
 
@@ -475,9 +473,9 @@
       onSso={(orgId: string) => onProvider(orgId)}
     />
     <!-- After the pane: drawn at its foot, it comes after it when tabbing too. -->
-    {#if account && (isOwnSpace(workspace.info) || passwordNoticeChunk.value)}
+    {#if account && (isOwnSpace(workspace.info) || shellChunks.passwordNotice.value)}
       {@const currentAccount = account}
-      <LazyView chunk={passwordNoticeChunk} quiet>
+      <LazyView chunk={shellChunks.passwordNotice} quiet>
         {#snippet children(PasswordNoticeHost)}
           <PasswordNoticeHost
             workspace={shown}

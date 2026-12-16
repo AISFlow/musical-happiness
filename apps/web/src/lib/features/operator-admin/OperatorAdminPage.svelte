@@ -4,29 +4,46 @@
   download any operator UI code. Always shows the statutory metadata-only notice
   banner at the top and requires step-up password confirmation.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const subjectRightsTabChunk = new LazyChunk(() => import('./SubjectRightsTab.svelte'));
+  const registersTabChunk = new LazyChunk(() => import('./RegistersTab.svelte'));
+  const destructionsTabChunk = new LazyChunk(() => import('./DestructionsTab.svelte'));
+  const mailSuppressionsTabChunk = new LazyChunk(() => import('./MailSuppressionsTab.svelte'));
+  const plansTabChunk = new LazyChunk(() => import('./PlansTab.svelte'));
+  const productStatsTabChunk = new LazyChunk(() => import('./ProductStatsTab.svelte'));
+  const growthTabChunk = new LazyChunk(() => import('./GrowthTab.svelte'));
+
+  const TAB_CHUNKS: Partial<Record<OperatorTabId, LazyChunk<unknown>>> = {
+    subjects: subjectRightsTabChunk,
+    registers: registersTabChunk,
+    destructions: destructionsTabChunk,
+    mail: mailSuppressionsTabChunk,
+    plans: plansTabChunk,
+    stats: productStatsTabChunk,
+    growth: growthTabChunk,
+  };
+</script>
+
 <script lang="ts">
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
 
+  import LazySurface from '$lib/components/lazy-dialog/LazySurface.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import DestructionsTab from './DestructionsTab.svelte';
-  import GrowthTab from './GrowthTab.svelte';
-  import MailSuppressionsTab from './MailSuppressionsTab.svelte';
   import OperatorLoadingSkeleton from './OperatorLoadingSkeleton.svelte';
   import OperatorNav from './OperatorNav.svelte';
   import type { OperatorTabId } from './operator-nav.ts';
   import OperatorStepUpGate from './OperatorStepUpGate.svelte';
   import OverviewTab from './OverviewTab.svelte';
-  import PlansTab from './PlansTab.svelte';
-  import ProductStatsTab from './ProductStatsTab.svelte';
-  import RegistersTab from './RegistersTab.svelte';
-  import SubjectRightsTab from './SubjectRightsTab.svelte';
   import './operator-admin.css';
 
   interface Props {
@@ -57,6 +74,18 @@
   nameWindow(() => [m.operator_title()]);
 
   let activeTab = $state<OperatorTabId>('overview');
+  // Keep each visited tab mounted behind `hidden` so typed statutory drafts survive tab switches.
+  const visitedTabs = new SvelteSet<OperatorTabId>(['overview']);
+
+  function selectTab(tab: OperatorTabId): void {
+    activeTab = tab;
+    visitedTabs.add(tab);
+    TAB_CHUNKS[tab]?.ensure();
+  }
+
+  function warmTab(tab: OperatorTabId): void {
+    TAB_CHUNKS[tab]?.prefetch();
+  }
 
   $effect(() => {
     const ready = store.status === 'ready';
@@ -170,12 +199,7 @@
     </div>
   {:else if store.status === 'ready'}
     <div class="operator-shell">
-      <OperatorNav
-        {activeTab}
-        onSelect={(tab: OperatorTabId) => {
-          activeTab = tab;
-        }}
-      />
+      <OperatorNav {activeTab} onSelect={selectTab} onWarm={warmTab} />
       <div class="min-w-0">
         <div
           id="operator-panel-overview"
@@ -195,7 +219,13 @@
           hidden={activeTab !== 'subjects'}
           class="min-w-0"
         >
-          <SubjectRightsTab {store} {locale} {timeZone} />
+          {#if visitedTabs.has('subjects')}
+            <LazySurface chunk={subjectRightsTabChunk}>
+              {#snippet children(SubjectRightsTab)}
+                <SubjectRightsTab {store} {locale} {timeZone} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
         <div
           id="operator-panel-registers"
@@ -205,7 +235,13 @@
           hidden={activeTab !== 'registers'}
           class="min-w-0"
         >
-          <RegistersTab {store} {locale} {timeZone} />
+          {#if visitedTabs.has('registers')}
+            <LazySurface chunk={registersTabChunk}>
+              {#snippet children(RegistersTab)}
+                <RegistersTab {store} {locale} {timeZone} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
         <div
           id="operator-panel-destructions"
@@ -215,7 +251,13 @@
           hidden={activeTab !== 'destructions'}
           class="min-w-0"
         >
-          <DestructionsTab {store} {locale} {timeZone} />
+          {#if visitedTabs.has('destructions')}
+            <LazySurface chunk={destructionsTabChunk}>
+              {#snippet children(DestructionsTab)}
+                <DestructionsTab {store} {locale} {timeZone} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
         <div
           id="operator-panel-mail"
@@ -225,7 +267,13 @@
           hidden={activeTab !== 'mail'}
           class="min-w-0"
         >
-          <MailSuppressionsTab {store} {locale} {timeZone} />
+          {#if visitedTabs.has('mail')}
+            <LazySurface chunk={mailSuppressionsTabChunk}>
+              {#snippet children(MailSuppressionsTab)}
+                <MailSuppressionsTab {store} {locale} {timeZone} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
         <div
           id="operator-panel-plans"
@@ -235,7 +283,13 @@
           hidden={activeTab !== 'plans'}
           class="min-w-0"
         >
-          <PlansTab {store} {locale} {timeZone} />
+          {#if visitedTabs.has('plans')}
+            <LazySurface chunk={plansTabChunk}>
+              {#snippet children(PlansTab)}
+                <PlansTab {store} {locale} {timeZone} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
         <div
           id="operator-panel-stats"
@@ -245,7 +299,13 @@
           hidden={activeTab !== 'stats'}
           class="min-w-0"
         >
-          <ProductStatsTab {store} {locale} />
+          {#if visitedTabs.has('stats')}
+            <LazySurface chunk={productStatsTabChunk}>
+              {#snippet children(ProductStatsTab)}
+                <ProductStatsTab {store} {locale} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
         <div
           id="operator-panel-growth"
@@ -255,7 +315,13 @@
           hidden={activeTab !== 'growth'}
           class="min-w-0"
         >
-          <GrowthTab {store} {locale} {timeZone} />
+          {#if visitedTabs.has('growth')}
+            <LazySurface chunk={growthTabChunk}>
+              {#snippet children(GrowthTab)}
+                <GrowthTab {store} {locale} {timeZone} />
+              {/snippet}
+            </LazySurface>
+          {/if}
         </div>
       </div>
     </div>

@@ -204,9 +204,15 @@
     }
   }
 
+  // Measure the scroller's left edge once when a pointer row drag starts instead of
+  // forcing a layout read on every pointer-move frame during overlay rendering.
+  const dragScrollerLeft = $derived(
+    rowDrag?.mode === 'pointer' ? table.scroller?.getBoundingClientRect().left : undefined,
+  );
+
   /** The row dragged by a pointer is drawn at the pointer, but never left of the table. */
   function overlayX(x: number): number {
-    return Math.max(x, table.scroller?.getBoundingClientRect().left ?? x);
+    return Math.max(x, dragScrollerLeft ?? x);
   }
 </script>
 

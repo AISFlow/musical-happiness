@@ -29,7 +29,7 @@
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
-  import BodyVersions from '$lib/features/card/BodyVersions.svelte';
+  import { bodyVersionsChunk } from '$lib/features/card/body-versions-chunk.ts';
   import { entryVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import EntryBody from '$lib/features/card/EntryBody.svelte';
   import '$lib/features/diary/diary-wide.css';
@@ -292,13 +292,9 @@
   /** The versions of the open entry, read anew each time their dialog opens; resets when the open entry changes. */
   let versions = $derived<{
     entryId: string | undefined;
-    reading: VersionsReading | undefined;
+    reading?: VersionsReading | undefined;
     open: boolean;
-  }>({
-    entryId: openEntryId,
-    reading: undefined,
-    open: false,
-  });
+  }>({ entryId: openEntryId, open: false });
   const title = $derived(diary?.diary?.title || m.diary_untitled());
   nameWindow(() => [diary?.diary && title, monthDay && displayDay(inLeapYear(monthDay), locale)]);
 
@@ -324,6 +320,9 @@
     if (next) router.openContainer(next);
     else router.go({ workspaceId: workspace.info?.id }, { replace: true });
   }
+  const setVersionsOpen = (open: boolean): void => {
+    versions = { ...versions, open };
+  };
 </script>
 
 <!-- An open day shown, the keys that keep a version of its body save no page anywhere on it. -->
@@ -459,17 +458,17 @@
   </div>
   <!-- Another day or entry shown, the dialog of the one before goes with it. -->
   {#if versions.reading}
-    <BodyVersions
-      bind:open={
-        () => versions.open,
-        (next: boolean) => {
-          versions = { ...versions, open: next };
-        }
-      }
-      reading={versions.reading}
-      container={{ workspace, canEdit: true }}
-      of="entry"
-    />
+    {@const reading = versions.reading}
+    <LazyDialog chunk={bodyVersionsChunk} bind:open={() => versions.open, setVersionsOpen}>
+      {#snippet children(BodyVersions)}
+        <BodyVersions
+          bind:open={() => versions.open, setVersionsOpen}
+          {reading}
+          container={{ workspace, canEdit: true }}
+          of="entry"
+        />
+      {/snippet}
+    </LazyDialog>
   {/if}
   <DiaryTrash bind:open={trashOpen} {trash} {workspace} />
   <LazyDialog chunk={dayOneImportChunk} bind:open={importingDayOne}>

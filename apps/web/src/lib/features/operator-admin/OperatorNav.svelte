@@ -15,9 +15,10 @@
   interface Props {
     activeTab: OperatorTabId;
     onSelect: (tab: OperatorTabId) => void;
+    onWarm?: ((tab: OperatorTabId) => void) | undefined;
   }
 
-  let { activeTab, onSelect }: Props = $props();
+  let { activeTab, onSelect, onWarm }: Props = $props();
 
   interface NavItem {
     id: OperatorTabId;
@@ -98,6 +99,12 @@
           aria-controls="operator-panel-{item.id}"
           tabindex={selected ? 0 : -1}
           data-testid="operator-tab-{item.id}"
+          onpointerenter={() => {
+            onWarm?.(item.id);
+          }}
+          onfocus={() => {
+            onWarm?.(item.id);
+          }}
           onclick={() => {
             onSelect(item.id);
           }}

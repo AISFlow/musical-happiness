@@ -17,12 +17,39 @@
   suggestion of all of it; text shown when suggesting starts goes in as the
   edit it was written as.
 -->
+<script lang="ts" module>
+  import { noteChunkFailure } from '$lib/chunk-reload.svelte.ts';
+  import type { changedRange, readSource, Source, sourceOf } from '$lib/editor/markdown-source.ts';
+
+  interface MarkdownSourceModule {
+    sourceOf: typeof sourceOf;
+    readSource: typeof readSource;
+    changedRange: typeof changedRange;
+  }
+  let markdownSourceMod: MarkdownSourceModule | undefined;
+  let markdownSourcePromise: Promise<MarkdownSourceModule | undefined> | undefined;
+
+  function loadMarkdownSource(): Promise<MarkdownSourceModule | undefined> {
+    if (markdownSourceMod) return Promise.resolve(markdownSourceMod);
+    return (markdownSourcePromise ??= import('$lib/editor/markdown-source.ts').then(
+      (mod) => {
+        markdownSourceMod = mod;
+        return mod;
+      },
+      () => {
+        markdownSourcePromise = undefined;
+        void noteChunkFailure();
+        return undefined;
+      },
+    ));
+  }
+</script>
+
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
   import { tick, untrack, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
 
-  import { changedRange, readSource, sourceOf, type Source } from '$lib/editor/markdown-source.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
   import { SUGGEST_META } from '$lib/editor/suggestion-actions.ts';
   import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
@@ -72,6 +99,8 @@
   const dirty = $derived(mode === 'source' && source !== undefined && text !== source.text);
   const offered = $derived(enabled && !suggesting);
 
+  let openingSource = 0;
+
   function namesOf(shown: TiptapEditor): Parameters<typeof sourceOf>[1] {
     return {
       titleOf: (id) => references?.shown(id)?.title,
@@ -83,14 +112,21 @@
     return shown.getJSON().content as DocNode[];
   }
 
+  const liveEditor = (): TiptapEditor | undefined =>
+    editor && !editor.isDestroyed ? editor : undefined;
+
   async function toSource(): Promise<void> {
-    if (!editor || editor.isDestroyed) return;
-    source = sourceOf(blocksOf(editor), namesOf(editor));
+    const shown = liveEditor();
+    if (!shown) return;
+    const token = ++openingSource;
+    const md = await loadMarkdownSource();
+    if (!md || token !== openingSource || liveEditor() !== shown || !offered) return;
+    source = md.sourceOf(blocksOf(shown), namesOf(shown));
     text = source.text;
     problem = undefined;
     mode = 'source';
     await tick();
-    area?.focus();
+    if (token === openingSource) area?.focus();
   }
 
   /**
@@ -99,11 +135,12 @@
    */
   function commit(edited = false): boolean {
     const shown = editor;
-    if (!shown || shown.isDestroyed || !source || text === source.text) return true;
+    const md = markdownSourceMod;
+    if (!shown || shown.isDestroyed || !source || !md || text === source.text) return true;
     const names = namesOf(shown);
-    const range = changedRange(
+    const range = md.changedRange(
       source.blocks,
-      readSource(text, source),
+      md.readSource(text, source),
       blocksOf(shown),
       names.canonical,
     );
@@ -150,20 +187,22 @@
       }
     }
     problem = undefined;
-    source = sourceOf(blocksOf(shown), names);
+    source = md.sourceOf(blocksOf(shown), names);
     return true;
   }
 
   /** Reads the body anew as text, what the text held not put in. */
   function reread(): void {
-    if (!editor || editor.isDestroyed) return;
-    source = sourceOf(blocksOf(editor), namesOf(editor));
+    const md = markdownSourceMod;
+    if (!editor || editor.isDestroyed || !md) return;
+    source = md.sourceOf(blocksOf(editor), namesOf(editor));
     text = source.text;
     problem = undefined;
     area?.focus();
   }
 
   async function toRich(): Promise<void> {
+    openingSource += 1;
     if (!commit()) return;
     mode = 'rich';
     source = undefined;
@@ -235,6 +274,7 @@
   // If editing is revoked while in source mode, return cleanly to rich view so focus is never trapped.
   $effect(() => {
     if (!enabled && mode === 'source') {
+      openingSource += 1;
       mode = 'rich';
       source = undefined;
       problem = undefined;
@@ -248,6 +288,7 @@
     if (!suggesting || mode !== 'source') return;
     untrack(() => {
       if (!commit(true)) return;
+      openingSource += 1;
       mode = 'rich';
       source = undefined;
     });
@@ -289,6 +330,8 @@
           aria-pressed={mode === name}
           aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
           data-testid="body-mode-{name}"
+          onpointerenter={name === 'source' ? () => void loadMarkdownSource() : undefined}
+          onfocus={name === 'source' ? () => void loadMarkdownSource() : undefined}
           onkeydown={hosted ? switched : undefined}
           onclick={() => void (name === 'source' ? toSource() : toRich())}
         >

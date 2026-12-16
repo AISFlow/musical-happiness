@@ -28,6 +28,9 @@
 
   const webhooksChunk = new LazyChunk(() => import('./webhooks/OrgWebhooks.svelte'));
   const dangerChunk = new LazyChunk(() => import('./OrgDangerZone.svelte'));
+  const stepUpDialogChunk = new LazyChunk(
+    () => import('$lib/components/step-up/StepUpDialog.svelte'),
+  );
 </script>
 
 <script lang="ts">
@@ -49,7 +52,7 @@
   import type { PlanQuoteRequest } from '$lib/state/plan-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
-  import StepUpDialog from '$lib/components/step-up/StepUpDialog.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { StepUpPrompt } from '$lib/components/step-up/step-up-prompt.svelte.ts';
   import type { Security } from '$lib/state/security.ts';
   import { securityProblem, stepUpAsked } from '$lib/state/security-words.ts';
@@ -429,13 +432,26 @@
 
 {#if security && confirmPassword}
   {@const calls = security}
-  <StepUpDialog
-    prompt={stepUp}
-    ways={async () => (await calls()).stepUpState()}
-    onPassword={confirmPassword}
-    onPasskey={async () => (await calls()).stepUpWithPasskey()}
-    describe={securityProblem}
-  />
+  {@const confirm = confirmPassword}
+  <LazyDialog
+    chunk={stepUpDialogChunk}
+    bind:open={
+      () => stepUp.open,
+      (now: boolean) => {
+        if (!now) stepUp.closed();
+      }
+    }
+  >
+    {#snippet children(StepUpDialog)}
+      <StepUpDialog
+        prompt={stepUp}
+        ways={async () => (await calls()).stepUpState()}
+        onPassword={confirm}
+        onPasskey={async () => (await calls()).stepUpWithPasskey()}
+        describe={securityProblem}
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}
 
 <ConfirmDialog

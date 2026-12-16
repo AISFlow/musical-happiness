@@ -11,12 +11,13 @@
   import CalendarIcon from '@lucide/svelte/icons/calendar';
   import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { courseScheduleDialogChunk } from './course-chunks.ts';
   import { hasCourseScheduleSummary } from './course-schedule-labels.ts';
-  import CourseScheduleDialog from './CourseScheduleDialog.svelte';
 
   interface Props {
     course: CourseStore;
@@ -66,6 +67,12 @@
           class="h-6 shrink-0 px-2 text-xs roomy:min-h-touch"
           aria-haspopup="dialog"
           data-testid="open-course-schedule"
+          onpointerenter={() => {
+            courseScheduleDialogChunk.prefetch();
+          }}
+          onfocus={() => {
+            courseScheduleDialogChunk.prefetch();
+          }}
           onclick={() => {
             dialogOpen = true;
           }}
@@ -103,6 +110,10 @@
   </div>
 
   {#if canOpenDialog}
-    <CourseScheduleDialog bind:open={dialogOpen} {course} />
+    <LazyDialog chunk={courseScheduleDialogChunk} bind:open={dialogOpen}>
+      {#snippet children(CourseScheduleDialog)}
+        <CourseScheduleDialog bind:open={dialogOpen} {course} />
+      {/snippet}
+    </LazyDialog>
   {/if}
 {/if}

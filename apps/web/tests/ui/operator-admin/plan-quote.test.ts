@@ -50,7 +50,9 @@ async function openPlansTab(wrap: (api: OperatorAdminApi) => OperatorAdminApi) {
     },
   });
   await fireEvent.click(screen.getByTestId('operator-tab-plans'));
-  await fireEvent.input(screen.getByTestId('operator-plans-org'), { target: { value: org.id } });
+  await fireEvent.input(await screen.findByTestId('operator-plans-org'), {
+    target: { value: org.id },
+  });
   await fireEvent.click(screen.getByTestId('operator-plans-read'));
   await waitFor(() => {
     expect(screen.getByTestId('operator-plan-form')).toBeInTheDocument();

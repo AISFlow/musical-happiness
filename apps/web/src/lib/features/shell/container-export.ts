@@ -13,21 +13,25 @@ import UploadIcon from '@lucide/svelte/icons/upload';
 
 import type { MenuAction } from '$lib/components/menu/actions.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { saveBlob } from '$lib/save.ts';
 import type { Container } from '$lib/logic/wire.ts';
 import { isGuest } from '$lib/state/people.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
-import { exportContainerMarkdown } from '$lib/state/workspace-sync.ts';
 
 /** Saves an archive of the container, once it has all arrived. */
 async function exportContainer(workspace: Workspace, containerId: string): Promise<void> {
   const archive = await workspace.exportContainer(containerId);
-  if (archive) saveBlob(archive.bytes, archive.name);
+  if (!archive) return;
+  const { saveBlob } = await import('$lib/save.ts');
+  saveBlob(archive.bytes, archive.name);
 }
 
 /** Saves the container's Markdown files, once they have all arrived. */
 async function exportMarkdown(workspace: Workspace, containerId: string): Promise<void> {
   const { transfers, backend, containers } = workspace;
+  const [{ exportContainerMarkdown }, { saveBlob }] = await Promise.all([
+    import('$lib/state/workspace-sync.ts'),
+    import('$lib/save.ts'),
+  ]);
   const zip = await exportContainerMarkdown(transfers, backend, containers, containerId);
   if (zip) saveBlob(zip.bytes, zip.name);
 }
@@ -41,7 +45,9 @@ async function exportVault(workspace: Workspace, wikiId: string): Promise<void> 
   const zip = await transfers.run('export', `vault ${wikiId}`, title, (options) =>
     vault(wikiId, options),
   );
-  if (zip) saveBlob(zip.bytes, zip.name);
+  if (!zip) return;
+  const { saveBlob } = await import('$lib/save.ts');
+  saveBlob(zip.bytes, zip.name);
 }
 
 /** Asks for a vault's ZIP, and brings it in as a wiki of its own. */

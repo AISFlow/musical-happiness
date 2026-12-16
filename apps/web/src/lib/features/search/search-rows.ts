@@ -44,8 +44,9 @@ export function rowKey(row: SearchRow): string {
 export function searchRows(
   places: readonly SearchPlace[],
   hits: readonly SearchHit[],
+  grouped?: readonly { section: PlaceSection; places: SearchPlace[]; start: number }[],
 ): SearchRow[] {
-  const ordered = placeSections(places).flatMap((section) => section.places);
+  const ordered = (grouped ?? placeSections(places)).flatMap((section) => section.places);
   return [...ordered.map((place) => ({ place })), ...hits.map((hit) => ({ hit }))];
 }
 

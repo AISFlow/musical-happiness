@@ -147,8 +147,7 @@ describe('unified 1-row editor footer', () => {
 
       // Switching to Markdown source and back works from the unified bar.
       await fireEvent.click(row.getByTestId('body-mode-source'));
-      await tick();
-      expect(screen.getByTestId('markdown-source')).toBeInTheDocument();
+      expect(await screen.findByTestId('markdown-source')).toBeInTheDocument();
       expect(row.getByTestId('body-mode-source')).toHaveAttribute('aria-pressed', 'true');
 
       await fireEvent.click(row.getByTestId('body-mode-rich'));

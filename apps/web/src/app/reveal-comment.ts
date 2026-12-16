@@ -37,7 +37,10 @@ export function revealComment(commentId: string, wait = 10_000): () => void {
     comment.setAttribute('data-revealed', '');
 
     let resizer: ResizeObserver | undefined;
+    let frameId: number | undefined;
     const stopFollowing = (): void => {
+      if (frameId !== undefined) cancelAnimationFrame(frameId);
+      frameId = undefined;
       resizer?.disconnect();
       resizer = undefined;
       for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const) {
@@ -47,15 +50,24 @@ export function revealComment(commentId: string, wait = 10_000): () => void {
     const flow = flowOf(comment);
     if (flow && typeof ResizeObserver === 'function') {
       let lastHeight = flow.getBoundingClientRect().height;
-      resizer = new ResizeObserver(() => {
+      resizer = new ResizeObserver((entries) => {
         if (!comment.isConnected) {
           stopFollowing();
           return;
         }
-        const height = flow.getBoundingClientRect().height;
+        const height =
+          entries.at(-1)?.borderBoxSize[0]?.blockSize ?? flow.getBoundingClientRect().height;
         if (Math.abs(height - lastHeight) < 1) return;
         lastHeight = height;
-        comment.scrollIntoView({ block: 'center', behavior: 'auto' });
+        if (typeof requestAnimationFrame === 'undefined') {
+          comment.scrollIntoView({ block: 'center', behavior: 'auto' });
+          return;
+        }
+        if (frameId !== undefined) return;
+        frameId = requestAnimationFrame(() => {
+          frameId = undefined;
+          if (comment.isConnected) comment.scrollIntoView({ block: 'center', behavior: 'auto' });
+        });
       });
       resizer.observe(flow);
       for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const) {

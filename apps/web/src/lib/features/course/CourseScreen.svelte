@@ -15,6 +15,7 @@
   import XIcon from '@lucide/svelte/icons/x';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { focusRevealed } from '$lib/focus.ts';
@@ -26,9 +27,8 @@
   import type { UnitStore } from '$lib/state/unit.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { courseExamDialogChunk, courseMeetingDialogChunk } from './course-chunks.ts';
   import CourseHeader from './CourseHeader.svelte';
-  import CourseExamDialog from './CourseExamDialog.svelte';
-  import CourseMeetingDialog from './CourseMeetingDialog.svelte';
   import CourseTabBar from './CourseTabBar.svelte';
   import type { CourseSectionTab } from './course-meeting-labels.ts';
   import type { UnitOpenings } from './unit-openings.svelte.ts';
@@ -395,8 +395,16 @@
 </div>
 
 {#if onSelectTab && course.canEdit}
-  <CourseMeetingDialog bind:open={makingMeeting} {course} />
-  <CourseExamDialog bind:open={makingExam} {course} />
+  <LazyDialog chunk={courseMeetingDialogChunk} bind:open={makingMeeting}>
+    {#snippet children(CourseMeetingDialog)}
+      <CourseMeetingDialog bind:open={makingMeeting} {course} />
+    {/snippet}
+  </LazyDialog>
+  <LazyDialog chunk={courseExamDialogChunk} bind:open={makingExam}>
+    {#snippet children(CourseExamDialog)}
+      <CourseExamDialog bind:open={makingExam} {course} />
+    {/snippet}
+  </LazyDialog>
 {/if}
 
 {#snippet told(text: string)}

@@ -239,3 +239,101 @@ export function buildTreeActions<P extends TreeItem>(ctx: RowActionContext<P>): 
   }
   return actions;
 }
+
+const ALT_STEPS: Partial<Record<string, MoveStep>> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowRight: 'in',
+  ArrowLeft: 'out',
+};
+
+export interface TreeKeyContext<P extends TreeItem> {
+  rows: readonly PageRow<P>[];
+  rowIndexById: ReadonlyMap<string, number>;
+  active: string | undefined;
+  canEdit: boolean;
+  mayMove: boolean;
+  onMoveBy: (pageId: string, step: MoveStep) => void;
+  onOpenMenu: (pageId: string) => void;
+  onFocus: (pageId: string | undefined) => void;
+  onSetOpen: (pageId: string, expanded: boolean) => void;
+  onOpenPage: (pageId: string) => void;
+}
+
+/** Handles ARIA tree keyboard navigation, Alt+Arrow moves, and context menu shortcuts. */
+export function handleTreeKeydown<P extends TreeItem>(
+  event: KeyboardEvent,
+  ctx: TreeKeyContext<P>,
+): void {
+  if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+  if (event.target.getAttribute('role') !== 'treeitem') return;
+  const at = ctx.active === undefined ? -1 : (ctx.rowIndexById.get(ctx.active) ?? -1);
+  const row = ctx.rows[at];
+  if (!row) return;
+  const altStep = ALT_STEPS[event.key];
+  if (
+    ctx.mayMove &&
+    altStep &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    event.preventDefault();
+    ctx.onMoveBy(row.page.id, altStep);
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const step = (to: PageRow<P> | undefined): void => {
+    event.preventDefault();
+    ctx.onFocus(to?.page.id);
+  };
+  if (ctx.canEdit && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+    event.preventDefault();
+    ctx.onOpenMenu(row.page.id);
+    return;
+  }
+  if (event.shiftKey) return;
+  switch (event.key) {
+    case 'ArrowDown':
+      step(ctx.rows[at + 1]);
+      break;
+    case 'ArrowUp':
+      step(ctx.rows[at - 1]);
+      break;
+    case 'Home':
+      step(ctx.rows[0]);
+      break;
+    case 'End':
+      step(ctx.rows.at(-1));
+      break;
+    case 'ArrowRight':
+      if (!row.hasChildren) break;
+      if (row.open) step(ctx.rows[at + 1]);
+      else {
+        event.preventDefault();
+        ctx.onSetOpen(row.page.id, true);
+      }
+      break;
+    case 'ArrowLeft':
+      if (row.open) {
+        event.preventDefault();
+        ctx.onSetOpen(row.page.id, false);
+      } else {
+        const parentAt =
+          row.parentId === undefined ? undefined : ctx.rowIndexById.get(row.parentId);
+        step(parentAt === undefined ? undefined : ctx.rows[parentAt]);
+      }
+      break;
+    case 'Enter':
+      event.preventDefault();
+      if (row.page.kind === 'chapter') {
+        if (row.hasChildren) ctx.onSetOpen(row.page.id, !row.open);
+      } else {
+        ctx.onOpenPage(row.page.id);
+      }
+      break;
+    default:
+      break;
+  }
+}

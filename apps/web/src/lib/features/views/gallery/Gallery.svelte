@@ -53,7 +53,8 @@
   const face = $derived(faceContextOf(board, view));
   const previews = $derived(board.previews);
 
-  const selection = new Selection(() => cards.map((card) => card.id));
+  const cardIds = $derived(cards.map((card) => card.id));
+  const selection = new Selection(() => cardIds);
   const selecting = $derived(selection.ids.length > 0 || selection.selecting);
 
   // Each card's menu is mounted only when asked for, so a large gallery builds plain buttons.
@@ -61,7 +62,7 @@
   let openMenuId = $state<string | undefined>(undefined);
 
   const win = new GalleryWindow({
-    ids: () => cards.map((card) => card.id),
+    ids: () => cardIds,
     adds: () => board.canEdit,
     opened: () => board.openCard?.cardId,
     menu: () => openMenuId,
@@ -197,7 +198,9 @@
                 {card}
                 templates={face.templates}
                 dueDatePropertyId={face.dueDatePropertyId}
+                resolvedDueId={face.dueDateId}
                 shownProperties={face.shownProperties}
+                shownTemplates={face.shownTemplates}
                 hasBody={badges.hasBody}
                 tasksTotal={badges.tasksTotal}
                 tasksDone={badges.tasksDone}

@@ -165,7 +165,7 @@ describe('[P1-N1] JournalEntryStore.beforeBodyCloses flushes dirty Markdown sour
       shiftKey: true,
     });
     await tick();
-    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    const area = await screen.findByTestId<HTMLTextAreaElement>('markdown-source');
     await fireEvent.input(area, { target: { value: 'Initial observation\n\nFlushed on settle' } });
 
     // 1. Version save / pagehide calls store.settleBody(): flush MUST precede room:settled.

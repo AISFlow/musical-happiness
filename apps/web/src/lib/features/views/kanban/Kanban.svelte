@@ -95,8 +95,9 @@
   const visible = $derived.by((): BoardGroup[] => {
     const after = settling;
     if (!after) return groups.visible;
+    const afterById = new Map(after.map((candidate) => [candidate.id, candidate]));
     return groups.visible.map((group) => {
-      const list = after.find((candidate) => candidate.id === columnIdOf(group.option.id));
+      const list = afterById.get(columnIdOf(group.option.id));
       if (!list) return group;
       return { ...group, cards: list.items.flatMap((id) => cardById.get(id) ?? []) };
     });
@@ -104,6 +105,8 @@
 
   const shownIds = $derived(visible.map((group) => group.option.id));
   const lists = $derived(cardLists(visible));
+  const listsById = $derived(new Map(lists.map((list) => [list.id, list])));
+  const allListItems = $derived(lists.flatMap((list) => list.items));
   const row = $derived<ListOrder[]>([{ id: ROW, items: shownIds.map(columnIdOf) }]);
 
   /** The name a column shows: of its option, or of the person it stands for. */
@@ -125,7 +128,7 @@
 
   // ------------------------------------------------------------ selection
 
-  const selection = new Selection(() => lists.flatMap((list) => list.items));
+  const selection = new Selection(() => allListItems);
   const selectedIds = $derived(selection.ids);
 
   function activate(cardId: string, how: Activation): void {
@@ -142,7 +145,7 @@
     changeColumn: boolean,
   ): Promise<void> {
     if (!groupBy) return;
-    const target = lists.find((list) => list.id === columnIdOf(optionId))?.items ?? [];
+    const target = listsById.get(columnIdOf(optionId))?.items ?? [];
     const drop: CardDrop = { viewId: view.id, cardIds };
     if (changeColumn) drop.optionId = optionId;
     if (index !== undefined) {

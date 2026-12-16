@@ -3,6 +3,7 @@
  * a card, and the changes the kanban makes to the options a board is
  * grouped by.
  */
+import { dueDateIdOf, shownTemplatesOf } from '$lib/components/card-face/face.ts';
 import { DEFAULT_OPTION_COLOR } from '$lib/components/option-chip/colors.ts';
 import type { PropertyUser } from '$lib/components/properties/index.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -36,7 +37,11 @@ export interface FaceContext {
   templates: readonly PropertyTemplate[];
   /** The date property the board's cards are due by, where it names one. */
   dueDatePropertyId?: string | null;
+  /** Pre-resolved due-date property id (shared across every card face in the view). */
+  dueDateId?: string | undefined;
   shownProperties: readonly string[];
+  /** Pre-filtered `templates` enabled by `shownProperties`, in board order. */
+  shownTemplates: readonly PropertyTemplate[];
   locale: string;
   regional: Regional;
   users: readonly PropertyUser[];
@@ -47,13 +52,17 @@ const NO_TEMPLATES: readonly PropertyTemplate[] = [];
 
 export function faceContextOf(board: BoardStore, view: BoardView): FaceContext {
   const templates = board.board?.cardProperties ?? NO_TEMPLATES;
+  const dueDatePropertyId = board.board?.dueDatePropertyId ?? null;
+  const shownProperties = view.fields.shownProperties;
   const { byId, childrenMap } = board.hierarchy;
   const statusProp = board.statusProperty;
   const untitled = m['KanbanCard.untitled']();
   return {
     templates,
-    dueDatePropertyId: board.board?.dueDatePropertyId ?? null,
-    shownProperties: view.fields.shownProperties,
+    dueDatePropertyId,
+    dueDateId: dueDateIdOf(templates, dueDatePropertyId),
+    shownProperties,
+    shownTemplates: shownTemplatesOf(templates, shownProperties),
     locale: board.workspace.locale,
     regional: board.workspace.regional,
     users: board.workspace.users,
