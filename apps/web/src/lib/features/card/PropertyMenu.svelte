@@ -254,7 +254,7 @@
       </LazySurface>
     </div>
   {:else}
-    <div class="flex flex-col gap-1 p-1" data-testid="property-menu">
+    <div class="flex flex-col gap-1 p-1" data-testid={open ? 'property-menu' : undefined}>
       <Input
         bind:value={nameDraft}
         aria-label={m.card_property_name()}
@@ -278,7 +278,7 @@
       />
       <button
         type="button"
-        data-action="type"
+        data-action={open ? 'type' : undefined}
         class={ROW}
         onclick={() => {
           listingTypes = true;
@@ -301,7 +301,7 @@
       {#if settingsLabel}
         <button
           type="button"
-          data-action="settings"
+          data-action={open ? 'settings' : undefined}
           class={ROW}
           onpointerenter={() => {
             settingsChunk.prefetch();
@@ -318,7 +318,7 @@
       {/if}
       <button
         type="button"
-        data-action="move-up"
+        data-action={open ? 'move-up' : undefined}
         bind:this={moveUp}
         class={[ROW, 'disabled:opacity-50']}
         disabled={place <= 0}
@@ -331,7 +331,7 @@
       </button>
       <button
         type="button"
-        data-action="move-down"
+        data-action={open ? 'move-down' : undefined}
         bind:this={moveDown}
         class={[ROW, 'disabled:opacity-50']}
         disabled={place < 0 || place >= order.length - 1}
@@ -344,7 +344,7 @@
       </button>
       <button
         type="button"
-        data-action="delete"
+        data-action={open ? 'delete' : undefined}
         class={[ROW, 'text-destructive']}
         onclick={() => {
           open = false;

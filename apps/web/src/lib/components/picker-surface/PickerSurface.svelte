@@ -118,7 +118,11 @@
         back.focus({ preventScroll: true });
       }}
     >
-      <div data-presentation="popover" class={cn('group/surface', className)}>
+      <div
+        data-presentation="popover"
+        inert={!open || undefined}
+        class={cn('group/surface', className)}
+      >
         {@render children()}
       </div>
     </Popover.Content>

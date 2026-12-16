@@ -109,6 +109,7 @@
     </Sheet.Header>
     <div
       data-presentation="sheet"
+      inert={!open || undefined}
       class="group/surface min-h-0 flex-1 overflow-y-auto overscroll-contain"
     >
       {@render children()}

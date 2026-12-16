@@ -250,7 +250,7 @@
       disabled={action.disabled}
       aria-label={action.ariaLabel}
       aria-keyshortcuts={lineKeys(action)}
-      data-action={action.id}
+      data-action={open ? action.id : undefined}
       class="roomy:min-h-touch roomy:gap-2.5 roomy:px-2.5 {row}"
       onkeydown={(event: KeyboardEvent) => {
         toolKeys(event, action);
@@ -271,7 +271,7 @@
          carries the key, and goes to the browser as a click of the mouse does. -->
     <DropdownMenu.Item
       aria-label={action.ariaLabel}
-      data-action={action.id}
+      data-action={open ? action.id : undefined}
       class="roomy:min-h-touch roomy:gap-2.5 roomy:px-2.5 {row}"
     >
       {#snippet child({ props }: { props: Record<string, unknown> })}
@@ -329,7 +329,7 @@
     <ul
       bind:this={sheetList}
       class="px-2 pb-2"
-      role="menu"
+      role={open ? 'menu' : undefined}
       aria-label={title}
       data-menu={uid}
       onkeydown={moveSheetFocus}
@@ -355,7 +355,7 @@
               tabindex={!action.disabled && action.id === sheetFocusId ? 0 : -1}
               aria-label={action.ariaLabel}
               aria-keyshortcuts={lineKeys(action)}
-              data-action={action.id}
+              data-action={open ? action.id : undefined}
               disabled={action.disabled}
               class={[
                 SHEET_LINE_BASE,
@@ -381,7 +381,7 @@
               aria-label={action.ariaLabel}
               aria-current={action.checked ? 'page' : undefined}
               aria-keyshortcuts={lineKeys(action)}
-              data-action={action.id}
+              data-action={open ? action.id : undefined}
               class={[SHEET_LINE_BASE, SHEET_LINE_TONE]}
               onfocus={() => {
                 activeSheetActionId = action.id;
@@ -404,7 +404,7 @@
               role="menuitem"
               aria-label={tool.label}
               title="{tool.label} ({keysLabel(tool.keys)})"
-              data-action={tool.id}
+              data-action={open ? tool.id : undefined}
               data-line-tool
               disabled={tool.disabled}
               class="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted active:bg-muted disabled:opacity-50 roomy:size-12"
@@ -434,6 +434,7 @@
       aria-label={title}
       data-menu={uid}
       data-testid="dropdown"
+      inert={!open || undefined}
       onCloseAutoFocus={closedDropdown}
       class={[
         withTools ? 'w-72' : 'w-60',
@@ -460,7 +461,7 @@
                 tabindex="-1"
                 aria-label={tool.label}
                 title="{tool.label} ({keysLabel(tool.keys)})"
-                data-action={tool.id}
+                data-action={open ? tool.id : undefined}
                 data-line-tool
                 disabled={tool.disabled}
                 class="grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 roomy:size-touch [&_svg]:size-4"
