@@ -14,7 +14,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{FromRow, Id, Row, Scope, Sql, Time};
+use crate::db::{FromRow, Id, Row, Sql, Time};
 use crate::directory::{HAS_PASSWORD, Making, org_kind, taken};
 use crate::error::StoreError;
 use crate::search_docs::select_documents;
@@ -34,56 +34,18 @@ pub struct NotificationReader<'a> {
 }
 
 impl NotificationReader<'_> {
-    /// The organizations the reader was told something in that their session does not
-    /// open, by the one rule of it ([`crate::directory::SessionTaken::opened_by`]):
-    /// organizations that people work in that require their SSO provider, and personal
-    /// spaces whose account has a password that this session has not confirmed.
-    pub(crate) async fn closed_organizations(
-        self,
-        scope: &mut Scope<'_>,
-    ) -> Result<Vec<String>, StoreError> {
-        let mut sql = scope.sql([
-            "SELECT DISTINCT n.org_id, o.kind, o.deleted_at, p.id, ",
-            HAS_PASSWORD,
-            " FROM notifications AS n \
-             LEFT JOIN organizations AS o ON o.id = n.org_id \
-             JOIN users AS u ON u.id = n.recipient_id \
-             LEFT JOIN oidc_providers AS p ON p.org_id = n.org_id AND p.sso_required = ",
-        ]);
-        sql.bind(true)
-            .push_bind(" WHERE n.recipient_id = ", Id(self.user_id));
-        let mut closed = Vec::new();
-        for row in scope.fetch_all(sql).await? {
-            let (Some(kind_text), None) = (row.opt_text(1)?, row.opt_time(2)?) else {
-                closed.push(row.id(0)?);
-                continue;
-            };
-            let kind = kind_text
-                .parse()
-                .map_err(|error: fvoci_model::UnknownOrgKind| StoreError::Corrupt {
-                    column: "kind",
-                    reason: error.to_string(),
-                })?;
-            let takes = taken(kind, row.id(3)?, &row.text(4)?);
-            if !takes.opened_by(self.making) {
-                closed.push(row.id(0)?);
-            }
-        }
-        Ok(closed)
-    }
-
-    /// Binds the reader as the recipient and leaves out the organizations of `closed`
-    /// ([`NotificationReader::closed_organizations`]): for a statement on
-    /// `notifications`, with no other name for the table, whose text ends at
-    /// `recipient_id = `.
-    pub(crate) fn push_theirs(self, closed: &[String], sql: &mut Sql) {
-        sql.bind(Id(self.user_id));
-        if !closed.is_empty() {
-            sql.push(" AND org_id NOT IN (")
-                .bind_list(closed.iter().map(|org_id| Id(org_id)))
-                .push(")");
-        }
-        sql.push(crate::notification_triage::LIVE_ORG);
+    /// Binds the reader as the recipient and restricts `notifications` to live
+    /// organizations this session opens ([`crate::directory::SessionTaken::opened_by`]):
+    /// for a statement on `notifications`, with no other name for the table, whose text
+    /// ends at `recipient_id = `.
+    pub(crate) fn push_theirs(self, sql: &mut Sql) {
+        sql.bind(Id(self.user_id)).push(
+            " AND EXISTS (SELECT 1 FROM organizations AS live_org \
+             WHERE live_org.id = notifications.org_id AND live_org.deleted_at IS NULL",
+        );
+        self.making
+            .push_org_opened_sql(sql, "notifications.recipient_id");
+        sql.push(")");
     }
 }
 
@@ -190,11 +152,10 @@ impl Store {
     ) -> Result<i64, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let closed = reader.closed_organizations(scope).await?;
                 let mut sql = scope.sql(
                     "SELECT COUNT(*) FROM notifications WHERE read_at IS NULL AND recipient_id = ",
                 );
-                reader.push_theirs(&closed, &mut sql);
+                reader.push_theirs(&mut sql);
                 Ok(scope.first(sql).await?.unwrap_or(0))
             })
             .await
@@ -268,10 +229,9 @@ impl Store {
     ) -> Result<Option<String>, StoreError> {
         self.system()
             .transaction(async |scope| {
-                let closed = reader.closed_organizations(scope).await?;
                 let mut sql =
                     scope.sql("SELECT org_id, read_at FROM notifications WHERE recipient_id = ");
-                reader.push_theirs(&closed, &mut sql);
+                reader.push_theirs(&mut sql);
                 sql.push_bind(" AND id = ", Id(notification_id));
                 let Some(row) = scope.fetch_optional(sql).await? else {
                     return Ok(None);
@@ -280,11 +240,10 @@ impl Store {
                     let mut sql = scope.sql("UPDATE notifications SET read_at = ");
                     sql.push(&scope.greatest_open())
                         .bind(Time(now))
-                        .push(", updated_at)")
-                        .push_bind(" WHERE recipient_id = ", Id(reader.user_id))
-                        .push_bind(" AND id = ", Id(notification_id))
-                        .push(" AND read_at IS NULL")
-                        .push(crate::notification_triage::LIVE_ORG);
+                        .push(", updated_at) WHERE recipient_id = ");
+                    reader.push_theirs(&mut sql);
+                    sql.push_bind(" AND id = ", Id(notification_id))
+                        .push(" AND read_at IS NULL");
                     scope.execute(sql).await?;
                 }
                 Ok(Some(row.id(0)?))
@@ -308,12 +267,11 @@ impl Store {
     ) -> Result<BTreeMap<String, u64>, StoreError> {
         self.system()
             .transaction(async |scope| {
-                let closed = reader.closed_organizations(scope).await?;
                 let mut sql = scope.sql("UPDATE notifications SET read_at = ");
                 sql.push(&scope.greatest_open())
                     .bind(Time(now))
                     .push(", updated_at) WHERE read_at IS NULL AND recipient_id = ");
-                reader.push_theirs(&closed, &mut sql);
+                reader.push_theirs(&mut sql);
                 sql.push_bind(" AND updated_at <= ", Time(through))
                     .push(" RETURNING org_id");
                 let mut read = BTreeMap::new();

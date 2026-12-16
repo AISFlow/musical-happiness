@@ -9,46 +9,40 @@ use fvoci_model::{
 };
 
 use super::notes::days::DayPlaces;
-use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 
-/// Output of [`Store::workspace_today_trips`].
+/// Output of [`workspace_today_trips_in`].
 pub(crate) struct WorkspaceTodayTrips {
     pub trips: Vec<TodayTripItem>,
     pub has_more_trips: bool,
 }
 
-impl Store {
-    /// Reads the active and upcoming (`D-7`..`end_date`) trips `user_id` reads inside
-    /// `workspace_id`, with their notes' checklists.
-    pub(crate) async fn workspace_today_trips(
-        &self,
-        workspace_id: &str,
-        workspace: &TodayWorkspaceMeta,
-        user_id: &str,
-        today_str: &str,
-    ) -> Result<WorkspaceTodayTrips, StoreError> {
-        let Some(upcoming_until) = add_days(today_str, 7) else {
-            return Ok(empty_today_trips());
-        };
-        self.with_conn(async |scope| {
-            let visible = list_readable_trips(scope, workspace_id, user_id).await?;
-            if visible.is_empty() {
-                return Ok(empty_today_trips());
-            }
-            let trip_ids: Vec<&str> = visible.iter().map(|t| t.id.as_str()).collect();
-            let tasks = load_note_tasks(scope, &trip_ids, today_str).await?;
-            let (trips, has_more_trips) =
-                assemble_today_trips(&visible, workspace, today_str, &upcoming_until, tasks);
-            Ok(WorkspaceTodayTrips {
-                trips,
-                has_more_trips,
-            })
-        })
-        .await
+/// Reads the active and upcoming (`D-7`..`end_date`) trips `user_id` reads inside
+/// `workspace_id`, with their notes' checklists, on an existing `scope`.
+pub(crate) async fn workspace_today_trips_in(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    workspace: &TodayWorkspaceMeta,
+    user_id: &str,
+    today_str: &str,
+) -> Result<WorkspaceTodayTrips, StoreError> {
+    let Some(upcoming_until) = add_days(today_str, 7) else {
+        return Ok(empty_today_trips());
+    };
+    let visible = list_readable_trips(scope, workspace_id, user_id).await?;
+    if visible.is_empty() {
+        return Ok(empty_today_trips());
     }
+    let trip_ids: Vec<&str> = visible.iter().map(|t| t.id.as_str()).collect();
+    let tasks = load_note_tasks(scope, &trip_ids, today_str).await?;
+    let (trips, has_more_trips) =
+        assemble_today_trips(&visible, workspace, today_str, &upcoming_until, tasks);
+    Ok(WorkspaceTodayTrips {
+        trips,
+        has_more_trips,
+    })
 }
 
 pub(crate) fn empty_today_trips() -> WorkspaceTodayTrips {

@@ -5,7 +5,8 @@ use axum::extract::{Extension, Path, State};
 use fvoci_model::InstanceRole;
 use fvoci_model::{
     ClientStatePatch, LinkedIdentity, Me, PersonNameChange, PersonalDataPackage, Problem,
-    ReconsentRequest, UnlinkRequest, User, UserOrganization, UserSettings, UserSettingsPatch,
+    ReconsentRequest, UnlinkRequest, User, UserBootstrap, UserOrganization, UserSettings,
+    UserSettingsPatch,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -27,6 +28,7 @@ use crate::error::AppError;
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_me, handle_patch_me))
+        .routes(routes!(handle_get_bootstrap))
         .routes(routes!(handle_reconsent))
         .routes(routes!(handle_get_my_personal_data))
         .routes(routes!(handle_get_my_organizations))
@@ -69,6 +71,30 @@ fn user_not_found(error: AppError) -> AppError {
 async fn handle_get_me(State(app): State<App>, RightsSession(session): RightsSession) -> ApiResult {
     let me = app.me(&session.user_id).await.map_err(user_not_found)?;
     Ok(json_response(&me))
+}
+
+/// Session bootstrap snapshot
+///
+/// What a signed-in client reads once on boot, in one consistent snapshot of the
+/// database: the user (`me`, as `getMe`), their workspaces (`workspaces`, as
+/// `getMyWorkspaces`), their settings (`settings`, as `getUserSettings`), and the
+/// server's default trash retention period (`trashRetentionDays`, as
+/// `getClientConfig`). Remains accessible while the account's processing is suspended
+/// (`processingSuspendedAt` present), answering empty `workspaces` and default
+/// `settings` without 403 retries.
+#[utoipa::path(
+    get,
+    path = "/users/me/bootstrap",
+    operation_id = "getBootstrap",
+    tag = tag::USERS,
+    responses((status = 200, description = "The session bootstrap snapshot.", body = UserBootstrap)),
+)]
+async fn handle_get_bootstrap(
+    State(app): State<App>,
+    RightsSession(session): RightsSession,
+) -> ApiResult {
+    let bootstrap = app.bootstrap(&session).await.map_err(user_not_found)?;
+    Ok(json_response(&bootstrap))
 }
 
 /// Record re-consent to active policies

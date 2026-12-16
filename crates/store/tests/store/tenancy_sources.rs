@@ -801,10 +801,9 @@ fn few_tests_connect_as_a_superuser() {
 /// migrations, and never to read or write rows past the wall.
 #[test]
 fn few_tests_act_as_the_administrator_of_the_tables() {
-    // The harnesses that hand the owner's connection out, the tests named in
-    // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
-    // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 36] = [
+    // Harnesses handing out the owner connection, `few_tests_connect_as_a_superuser`, and
+    // tests that fail/wait, analyze tables, or inspect catalogs past the wall; and this file.
+    const ALLOWED: [&str; 37] = [
         "server/tests/api/administered_apart.rs",
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
@@ -838,6 +837,7 @@ fn few_tests_act_as_the_administrator_of_the_tables() {
         "store/tests/store/embeddings/nearest.rs",
         // The plans of the vector search's reads, and the scans the search makes, at scale.
         "store/tests/store/embeddings/nearest/past_cap.rs",
+        "store/tests/store/hotpath_explain.rs",
         "store/tests/store/lock_gate.rs",
         "store/tests/store/oidc_audit.rs",
         // 10k-paper GIN index EXPLAIN benchmark analyzes seeded tables and inspects inner plan as owner.

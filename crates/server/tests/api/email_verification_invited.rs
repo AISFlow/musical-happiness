@@ -315,7 +315,11 @@ async fn a_confirmed_registration_by_a_link_for_members_has_a_welcome_board() {
             .check_status(StatusCode::ACCEPTED);
     }
     let messages = scene.smtp.received(4).await;
-    for mail in &messages[1..3] {
+    for recipient in ["pat@example.test", "gil@example.test"] {
+        let mail = messages
+            .iter()
+            .find(|mail| mail.recipient == recipient)
+            .unwrap_or_else(|| panic!("verification email for {recipient}"));
         confirm(&scene.th, mail).await.check_status(StatusCode::OK);
     }
     let target = "/api/v1/admin/users/uma/email-verification";

@@ -89,6 +89,7 @@ const PLAN_QUOTES_AND_MEMBERS: &[(&str, Members)] = &[
 /// Bound-carrying schemas and static client limits exposed in `/components/schemas`.
 const CONTRACT_BOUNDS: &[(&str, Members)] = &[
     ("ClientLimits", Members::All),
+    ("UserBootstrap", Members::All),
     ("CanvasPoint", Members::All),
     ("CanvasPositions", Members::AsWritten),
     ("RelationLink", Members::AllBut(&["kind", "lagDays"])),

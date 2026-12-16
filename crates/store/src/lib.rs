@@ -174,7 +174,7 @@ pub use blocks::{
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{BookingTaken, FormCard, FormTaken, HostPage, OpenBooking, SlotClaim};
 pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
-pub use board_snapshot::{BoardRead, Opening};
+pub use board_snapshot::{Admitted, BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend, personal_imports};
 pub use board_templates::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
 pub use body_digest::body_digest;
@@ -198,10 +198,10 @@ pub use course_exams::{
     MIN_SCORERS_TO_PUBLISH,
 };
 pub use course_meetings::{MeetingNotificationPlace, MeetingNotified};
-pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
-    Looking, Making, OpenForm, OpenSite, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
-    SharedContainer, Sight, WorkspaceAccess,
+    AccountTodayWorkspace, AccountTodayWorkspaces, BootstrapRead, Looking, Making, OpenForm,
+    OpenSite, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken, SharedContainer, Sight,
+    WorkspaceAccess,
 };
 pub use edu::{
     EDU_LINK_LIFETIME_MILLIS, EDU_REQUEST_LIFETIME_MILLIS, EduConfirmOutcome, EduRequestOutcome,
@@ -287,8 +287,8 @@ pub use webhook_endpoints::{
 };
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
-pub use workspace_membership::MembershipChange;
 pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
+pub use {diaries::DiaryMade, diaries::EntryMade, workspace_membership::MembershipChange};
 pub use {entitlements::OrgPlanEduSnapshot, file_refs::NewBodyFiles, users::AdminChange};
 pub use {error::StoreError, error::Taken, favorites::FavoriteAdded, favorites::StoredFavorite};
 pub use {password_reset::PASSWORD_RESET_LIFETIME_MILLIS, person_names::ChangedName};

@@ -5,7 +5,7 @@ use super::{
     USER_SETTINGS_COLUMNS, UserSettings, UserSettingsPatch, lock_user,
 };
 
-pub(super) async fn stored_settings(
+pub(crate) async fn stored_settings(
     scope: &mut Scope<'_>,
     user_id: &str,
 ) -> Result<UserSettings, StoreError> {

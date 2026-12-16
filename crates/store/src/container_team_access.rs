@@ -7,6 +7,8 @@ use fvoci_model::{Container, ContainerMember, ContainerRole, MinimumRole};
 use crate::db::{Id, Ids, Scope, Sql, SqlFragment};
 use crate::{Store, StoreError, containers};
 
+mod batch;
+
 /// All container-level facts needed to resolve container access (`containers` row,
 /// direct `container_members` row, and highest inherited `container_teams` role), read
 /// in a single roundtrip on one database connection.
@@ -37,6 +39,22 @@ impl Store {
         user_id: &str,
     ) -> Result<ContainerAccessFacts, StoreError> {
         self.with_conn(async |scope| access_facts(scope, container_id, user_id).await)
+            .await
+    }
+
+    /// Batched [`Store::container_access_facts`] for many `container_ids` on one
+    /// connection checkout. Returns an entry for each container present in this handle's
+    /// organization.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Store::container_access_facts`] returns.
+    pub async fn container_access_facts_many(
+        &self,
+        container_ids: &[&str],
+        user_id: &str,
+    ) -> Result<HashMap<String, ContainerAccessFacts>, StoreError> {
+        self.with_conn(async |scope| batch::access_facts_many(scope, container_ids, user_id).await)
             .await
     }
     /// The highest team role of a current nonguest member on this board.

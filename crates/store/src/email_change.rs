@@ -90,10 +90,7 @@ impl Store {
         now: i64,
     ) -> Result<Option<String>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT new_email FROM email_changes WHERE user_id = ");
-            sql.bind(Id(user_id))
-                .push_bind(" AND expires_at > ", Time(now));
-            scope.first(sql).await
+            crate::directory::email_change_of_in(scope, user_id, now).await
         })
         .await
     }

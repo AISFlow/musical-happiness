@@ -8,12 +8,15 @@
 mod canvas;
 mod mentions;
 
+use std::collections::HashMap;
+
 use fvoci_model::knowledge::{
     NoteQuery, NoteQueryRow, NoteRefusal, NotesFound, PAGE_FRONTMATTER_FIELD, PageFrontmatter,
     StubPage, StubPageMade, frontmatter_of, link_titled,
 };
 use fvoci_model::{
-    Block, BlockPatch, BodyChange, ContainerKind, NewPage, PAGE_ICON_FIELD, Page, Refusal, Refusals,
+    Block, BlockPatch, BodyChange, Container, ContainerKind, NewPage, PAGE_ICON_FIELD, Page,
+    Refusal, Refusals,
 };
 use fvoci_store::{ByAgent, StubOutcome};
 
@@ -139,9 +142,27 @@ impl App {
             }
         };
         let mut linked = 0;
-        for source in sources.iter().take(STUB_SOURCES_LINKED_MAX) {
+        let to_link: Vec<&str> = sources
+            .iter()
+            .take(STUB_SOURCES_LINKED_MAX)
+            .map(String::as_str)
+            .collect();
+        let mut preloaded = if to_link.is_empty() {
+            HashMap::new()
+        } else {
+            self.store().pages_of_wiki(&wiki.id, &to_link).await?
+        };
+        for source_id in to_link {
+            let initial = preloaded.remove(source_id);
             if self
-                .link_title_in(on, source, &new.title, &page.id, agent)
+                .link_title_in(
+                    on.user_id(),
+                    wiki,
+                    source_id,
+                    initial,
+                    (&new.title, &page.id),
+                    agent,
+                )
                 .await?
             {
                 linked += 1;
@@ -155,21 +176,32 @@ impl App {
         })
     }
 
-    /// Makes the links by `title` of the page `source_id` of the wiki references to
-    /// `target_id`, as the editor of `on` writes; whether it did. A page gone, one with
-    /// active human editors when an agent writes, or one changed twice while it was read,
-    /// keeps its links by title, which name the page.
+    /// Makes the links by `title` of the page `source_id` of `wiki` references to
+    /// `target_id`, as `user_id` writes; whether it did. Attempt 1 reuses the batch-read
+    /// `initial` page (and known `wiki.workspace_id`) to avoid per-page re-reads; only a
+    /// concurrent `Conflict` triggers a single fresh reload via [`App::page_of`]. A page
+    /// gone, one with active human editors when an agent writes, or one changed twice
+    /// while it was read, keeps its links by title, which name the page.
     async fn link_title_in(
         &self,
-        on: &Reached,
+        user_id: &str,
+        wiki: &Container,
         source_id: &str,
-        title: &str,
-        target_id: &str,
+        mut initial: Option<Block>,
+        (title, target_id): (&str, &str),
         agent: Option<ByAgent<'_>>,
     ) -> Result<bool, AppError> {
-        for _ in 0..2 {
-            let Ok(source) = self.page_of(on.container_id(), source_id).await else {
-                return Ok(false);
+        for attempt in 0..2 {
+            let source = if attempt == 0 {
+                let Some(page) = initial.take() else {
+                    return Ok(false);
+                };
+                page
+            } else {
+                let Ok(page) = self.page_of(&wiki.id, source_id).await else {
+                    return Ok(false);
+                };
+                page
             };
             let Some(body) = source
                 .body
@@ -184,10 +216,11 @@ impl App {
                 ..BlockPatch::default()
             };
             match self
-                .patch_block_as(
-                    source_id,
+                .patch_loaded_block_as(
+                    source,
+                    &wiki.workspace_id,
                     &patch,
-                    on.user_id(),
+                    user_id,
                     ChangeNotification::Send,
                     agent,
                 )
@@ -202,6 +235,7 @@ impl App {
                     );
                     return Ok(false);
                 }
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
                 Err(error) if error.kind() == ErrorKind::Conflict => {}
                 Err(error) => return Err(error),
             }

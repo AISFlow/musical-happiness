@@ -24,18 +24,19 @@ use crate::entitlements::TrashCutoff;
 use crate::error::StoreError;
 use crate::loose_objects::LooseState;
 use crate::uploads::{OPEN_SESSIONS_AT, OpenUploads, UploadUsage};
-use crate::{
-    body_versions, container_kinds, container_team_access, invitations, users, users_by_id,
-};
+use crate::{body_versions, container_kinds, container_team_access, users, users_by_id};
 
 mod board_automations;
 mod board_forms;
+mod bootstrap;
 mod every_organization;
 mod public_sites;
 mod session_taken;
 mod sign_in;
 
 pub use board_forms::OpenForm;
+pub(crate) use bootstrap::email_change_of_in;
+pub use bootstrap::{AccountTodayWorkspace, AccountTodayWorkspaces, BootstrapRead};
 pub(crate) use every_organization::{
     HeldOidcProviders, OpenedWall, close_wall, has_active_oidc_identity,
     hold_active_oidc_providers, is_the_instances_organization, of_people, open_wall,
@@ -512,6 +513,48 @@ impl Store {
             .await
     }
 
+    /// Reads the user, pending email change, workspaces, and settings in one consistent
+    /// snapshot (`REPEATABLE READ READ ONLY`), skipping workspaces and settings while
+    /// processing is suspended.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the user is absent, and [`StoreError::Database`]
+    /// or [`StoreError::Corrupt`] if a read fails.
+    #[expect(clippy::disallowed_methods, reason = "session bootstrap snapshot")]
+    pub async fn session_bootstrap(
+        &self,
+        user_id: &str,
+        making: Making<&str>,
+        now: i64,
+    ) -> Result<BootstrapRead, StoreError> {
+        self.system()
+            .read_snapshot(async |s| {
+                bootstrap::read_bootstrap(s.scope(), user_id, making, now).await
+            })
+            .await
+    }
+
+    /// Reads user settings and workspaces with organization names in one connection checkout
+    /// for account-wide `'Today'`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if a query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lists today workspaces and settings"
+    )]
+    pub async fn account_today_workspaces(
+        &self,
+        user_id: &str,
+        making: Making<&str>,
+    ) -> Result<AccountTodayWorkspaces, StoreError> {
+        self.system()
+            .with_conn(async |s| bootstrap::read_account_today_workspaces(s, user_id, making).await)
+            .await
+    }
+
     /// The provider a session of the user must be made through to open what is the
     /// organization's: `Some` if the organization takes no other session and the user
     /// has a place in it, as a member of it or of one of its workspaces in use. `None`
@@ -529,27 +572,8 @@ impl Store {
         org_id: &str,
     ) -> Result<Option<String>, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT p.id FROM oidc_providers AS p \
-                     JOIN organizations AS o ON o.id = p.org_id WHERE p.org_id = ",
-                );
-                sql.bind(Id(org_id))
-                    .push_bind(" AND p.sso_required = ", true)
-                    .push(
-                        " AND o.deleted_at IS NULL AND o.is_system = false \
-                         AND (EXISTS (SELECT 1 FROM organization_members AS om \
-                         WHERE om.org_id = p.org_id AND om.user_id = ",
-                    )
-                    .bind(Id(user_id))
-                    .push(
-                        ") OR EXISTS (SELECT 1 FROM workspace_members AS wm \
-                         JOIN workspaces AS t ON t.id = wm.workspace_id \
-                         WHERE t.org_id = p.org_id AND t.deleted_at IS NULL AND wm.user_id = ",
-                    )
-                    .bind(Id(user_id))
-                    .push("))");
-                scope.first(sql).await
+            .with_conn(async |s| {
+                every_organization::required_provider_for(s, user_id, org_id).await
             })
             .await
     }
@@ -803,18 +827,8 @@ impl Store {
         replacing: Option<&str>,
     ) -> Result<Option<String>, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT i.org_id FROM invitations AS i \
-                     JOIN workspaces AS t ON t.id = i.workspace_id \
-                     JOIN organizations AS o ON o.id = t.org_id WHERE i.token_hash = ",
-                );
-                sql.bind(token_hash);
-                invitations::push_live_but_for(&mut sql, now, replacing);
-                invitations::push_maker_in_use(&mut sql);
-                sql.push(IN_USE)
-                    .push(&scope.same_organization(&[("i", "t")]));
-                scope.first(sql).await
+            .with_conn(async |s| {
+                every_organization::org_of_live_invitation(s, token_hash, now, replacing).await
             })
             .await
     }
@@ -855,15 +869,7 @@ impl Store {
         cutoff: TrashCutoff,
     ) -> Result<Vec<(String, String)>, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT org_id, id FROM workspaces WHERE is_system = false \
-                     AND deleted_at IS NOT NULL AND ",
-                );
-                cutoff.push_expired(&mut sql, "workspaces.org_id", "workspaces.deleted_at");
-                sql.push(" ORDER BY org_id, id");
-                scope.all(sql).await
-            })
+            .with_conn(async |s| every_organization::workspaces_to_purge_in(s, &cutoff).await)
             .await
     }
 
@@ -883,41 +889,23 @@ impl Store {
         org_id: &str,
     ) -> Result<Option<OrgRole>, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT om.role FROM organization_members AS om \
-                     JOIN organizations AS o ON o.id = om.org_id WHERE om.user_id = ",
-                );
-                sql.bind(Id(user_id))
-                    .push_bind(" AND om.org_id = ", Id(org_id))
-                    .push(" AND o.deleted_at IS NULL AND o.is_system = false")
-                    .push_bind(" AND o.kind = ", OrgKind::Shared.as_str());
-                match scope.fetch_optional(sql).await? {
-                    Some(row) => role(&row, 0).map(Some),
-                    None => Ok(None),
-                }
-            })
+            .with_conn(async |s| every_organization::org_role_of_user(s, user_id, org_id).await)
             .await
     }
 
     /// Every organization in use that people work in together of which `user_id` is a
-    /// member, oldest first: includes organizations where the account is in no
-    /// workspace, and leaves out personal spaces and organizations where it is only a
-    /// workspace guest.
+    /// member, oldest first.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
-    /// if a stored role is none.
+    /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if the query fails.
     #[expect(clippy::disallowed_methods, reason = "lists organizations of caller")]
     pub async fn organizations_of_user(
         &self,
         user_id: &str,
     ) -> Result<Vec<UserOrganization>, StoreError> {
         self.system()
-            .with_conn(async |scope| {
-                every_organization::organizations_of_user(scope, user_id).await
-            })
+            .with_conn(async |s| every_organization::organizations_of_user(s, user_id).await)
             .await
     }
 }

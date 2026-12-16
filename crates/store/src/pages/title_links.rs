@@ -8,15 +8,15 @@
 //! the database does not fold (`lower()` folds ASCII letters under the collation `C`)
 //! is compared with every title of the wiki, which only such a title asks for.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fvoci_model::knowledge::{frontmatter_of, name_key, wiki_link_titles};
-use fvoci_model::{Block, BlockType};
+use fvoci_model::{Block, BlockType, is_id};
 
 use super::front_matter::{push_org, wiki_workspace};
 use crate::Store;
 use crate::block_derived::{Before, Refreshing};
-use crate::db::{Id, Scope};
+use crate::db::{Id, Ids, Scope};
 use crate::error::StoreError;
 
 /// The names a page is called by, as links by title look them up: its title and its
@@ -302,6 +302,44 @@ impl Store {
             let written =
                 super::make_page(scope, wiki_id, kind, new, None, limits, user_id).await?;
             Ok(StubOutcome::Made { written, sources })
+        })
+        .await
+    }
+
+    /// Reads the live pages of `wiki_id` among `page_ids` in one connection checkout,
+    /// keyed by block identifier. Missing, deleted, or non-page identifiers are omitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn pages_of_wiki(
+        &self,
+        wiki_id: &str,
+        page_ids: &[&str],
+    ) -> Result<HashMap<String, Block>, StoreError> {
+        const PAGE_BATCH_MAX: usize = 500;
+        let mut seen = HashSet::with_capacity(page_ids.len());
+        let unique: Vec<&str> = page_ids
+            .iter()
+            .copied()
+            .filter(|id| is_id(id) && seen.insert(*id))
+            .collect();
+        if unique.is_empty() || !is_id(wiki_id) {
+            return Ok(HashMap::new());
+        }
+        self.with_conn(async |scope| {
+            let mut found = HashMap::with_capacity(unique.len());
+            for chunk in unique.chunks(PAGE_BATCH_MAX) {
+                let mut sql = crate::blocks::select_blocks(scope);
+                sql.push_bind(" WHERE container_id = ", Id(wiki_id))
+                    .push_bind(" AND type = ", BlockType::Page.as_str())
+                    .push_bind(" AND id = ANY(", Ids(chunk))
+                    .push(")");
+                for block in crate::blocks::fetch_blocks(scope, sql).await? {
+                    found.insert(block.id.clone(), block);
+                }
+            }
+            Ok(found)
         })
         .await
     }

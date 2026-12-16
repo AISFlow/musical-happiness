@@ -4,7 +4,7 @@
 use fvoci_model::{OrgKind, Session, UserWorkspace, WorkspaceRole};
 
 use super::{IN_USE, org_kind, role};
-use crate::db::{Id, Scope};
+use crate::db::{Id, Scope, Sql};
 use crate::entitlements::{push_org_retention_days, push_org_retention_joins};
 use crate::error::StoreError;
 
@@ -78,6 +78,31 @@ impl Making<&str> {
             through: self.through.map(str::to_owned),
             confirmed_password: self.confirmed_password,
         }
+    }
+
+    /// Appends the SQL predicate matching [`SessionTaken::opened_by`] for live organization
+    /// alias `live_org` and recipient column `recipient_col` (without trailing `)`).
+    pub(crate) fn push_org_opened_sql(self, sql: &mut Sql, recipient_col: &'static str) {
+        sql.push(" AND (");
+        if self.through.is_none() || self.confirmed_password {
+            sql.push_bind("live_org.kind = ", OrgKind::Personal.as_str());
+        } else {
+            sql.push_bind("(live_org.kind = ", OrgKind::Personal.as_str())
+                .push([
+                    " AND EXISTS (SELECT 1 FROM users AS u WHERE u.id = ",
+                    recipient_col,
+                ])
+                .push(" AND u.password_hash = ''))");
+        }
+        sql.push_bind(" OR (live_org.kind = ", OrgKind::Shared.as_str())
+            .push(" AND NOT EXISTS (SELECT 1 FROM oidc_providers AS p WHERE p.org_id = live_org.id")
+            .push_bind(" AND p.sso_required = ", true);
+        if let Some(provider_id) = self.through
+            && fvoci_model::is_id(provider_id)
+        {
+            sql.push_bind(" AND p.id <> ", Id(provider_id));
+        }
+        sql.push(")))");
     }
 }
 
@@ -177,6 +202,7 @@ pub(crate) fn taken(kind: OrgKind, required_provider: String, password: &str) ->
 pub(crate) struct Membership {
     pub(crate) id: String,
     org_id: String,
+    pub(crate) org_name: String,
     kind: OrgKind,
     name: String,
     role: WorkspaceRole,
@@ -224,7 +250,7 @@ pub(crate) async fn memberships_of(
     ]);
     push_org_retention_days(&mut sql, "o");
     sql.push(
-        ")::bigint, o.secret_accounting_enabled FROM workspace_members AS wm \
+        ")::bigint, o.secret_accounting_enabled, o.name FROM workspace_members AS wm \
          JOIN users AS u ON u.id = wm.user_id \
          JOIN workspaces AS t ON t.id = wm.workspace_id \
          JOIN organizations AS o ON o.id = t.org_id",
@@ -256,6 +282,7 @@ pub(crate) async fn memberships_of(
             Ok(Membership {
                 id: row.id(0)?,
                 org_id: row.id(1)?,
+                org_name: row.text(9)?,
                 kind,
                 name: row.text(2)?,
                 role: role(row, 3)?,

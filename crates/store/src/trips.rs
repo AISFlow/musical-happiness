@@ -30,7 +30,7 @@ pub use self::notes::is_note as is_trip_note;
 pub use self::snapshot::{TripRead, TripRecords};
 #[cfg(feature = "test-util")]
 pub(crate) use self::snapshot::{notes_sql, read_trip_sql};
-pub(crate) use self::today::empty_today_trips;
+pub(crate) use self::today::{empty_today_trips, workspace_today_trips_in};
 use crate::Store;
 use crate::blocks::{CopyChanges, CopyTitles};
 use crate::containers_and_blocks::duplicate_container;

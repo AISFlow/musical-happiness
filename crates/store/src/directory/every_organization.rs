@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use fvoci_model::{OrgKind, UserOrganization, Workspace, new_id};
+use fvoci_model::{OrgKind, OrgRole, UserOrganization, Workspace, new_id};
 
 use crate::db::{Id, LockRank, Row, RowLock, Scope, Sql};
 use crate::error::StoreError;
@@ -379,4 +379,86 @@ pub(crate) async fn passkey_in_org_cooldown(
         scope.exists(sql).await
     })
     .await
+}
+
+/// The role of `user_id` in shared active organization `org_id`, if any.
+pub(crate) async fn org_role_of_user(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    org_id: &str,
+) -> Result<Option<OrgRole>, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT om.role FROM organization_members AS om \
+         JOIN organizations AS o ON o.id = om.org_id WHERE om.user_id = ",
+    );
+    sql.bind(Id(user_id))
+        .push_bind(" AND om.org_id = ", Id(org_id))
+        .push(" AND o.deleted_at IS NULL AND o.is_system = false")
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str());
+    match scope.fetch_optional(sql).await? {
+        Some(row) => role(&row, 0).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Organization of a live invitation matching `token_hash` at `now`.
+pub(super) async fn org_of_live_invitation(
+    scope: &mut Scope<'_>,
+    token_hash: &str,
+    now: i64,
+    replacing: Option<&str>,
+) -> Result<Option<String>, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT i.org_id FROM invitations AS i \
+         JOIN workspaces AS t ON t.id = i.workspace_id \
+         JOIN organizations AS o ON o.id = t.org_id WHERE i.token_hash = ",
+    );
+    sql.bind(token_hash);
+    crate::invitations::push_live_but_for(&mut sql, now, replacing);
+    crate::invitations::push_maker_in_use(&mut sql);
+    sql.push(super::IN_USE)
+        .push(&scope.same_organization(&[("i", "t")]));
+    scope.first(sql).await
+}
+
+/// Trashed non-system workspaces whose deletion expired under `cutoff`.
+pub(super) async fn workspaces_to_purge_in(
+    scope: &mut Scope<'_>,
+    cutoff: &crate::entitlements::TrashCutoff,
+) -> Result<Vec<(String, String)>, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT org_id, id FROM workspaces WHERE is_system = false \
+         AND deleted_at IS NOT NULL AND ",
+    );
+    cutoff.push_expired(&mut sql, "workspaces.org_id", "workspaces.deleted_at");
+    sql.push(" ORDER BY org_id, id");
+    scope.all(sql).await
+}
+
+/// Required OIDC provider identifier for `user_id` in `org_id`, if any.
+pub(super) async fn required_provider_for(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    org_id: &str,
+) -> Result<Option<String>, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT p.id FROM oidc_providers AS p \
+         JOIN organizations AS o ON o.id = p.org_id WHERE p.org_id = ",
+    );
+    sql.bind(Id(org_id))
+        .push_bind(" AND p.sso_required = ", true)
+        .push(
+            " AND o.deleted_at IS NULL AND o.is_system = false \
+             AND (EXISTS (SELECT 1 FROM organization_members AS om \
+             WHERE om.org_id = p.org_id AND om.user_id = ",
+        )
+        .bind(Id(user_id))
+        .push(
+            ") OR EXISTS (SELECT 1 FROM workspace_members AS wm \
+             JOIN workspaces AS t ON t.id = wm.workspace_id \
+             WHERE t.org_id = p.org_id AND t.deleted_at IS NULL AND wm.user_id = ",
+        )
+        .bind(Id(user_id))
+        .push("))");
+    scope.first(sql).await
 }

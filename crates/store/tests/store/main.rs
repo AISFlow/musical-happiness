@@ -85,6 +85,7 @@ mod goal_lists;
 mod goal_sources;
 mod goals;
 mod handles;
+mod hotpath_explain;
 mod image_files;
 mod initial_members;
 mod inline_comments;

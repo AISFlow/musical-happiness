@@ -1,13 +1,15 @@
 //! Opening a board: what the web reads of it at once ([`App::board_snapshot`]).
 
-use fvoci_model::{Block, BoardSnapshot, Card, WorkspaceRole};
-use fvoci_store::{BoardRead, ContainerAccessFacts, Opening, Paging};
+use fvoci_model::{Block, BoardSnapshot, Card, ContainerKinds, WorkspaceRole};
+use fvoci_store::{Admitted, BoardRead, ContainerAccessFacts, Opening, Paging};
 
 use super::reached::require_granted;
 use super::{App, MAX_PER_PAGE, members_as_told};
 use crate::auth::now_millis;
 use crate::error::AppError;
-use crate::permissions::{self, Actor, ContainerFacts, ContainerPermission, ContainerScope, Grant};
+use crate::permissions::{
+    self, Actor, ContainerFacts, ContainerPermission, ContainerScope, Grant, PublicLinksPolicy,
+};
 
 mod computed;
 
@@ -72,6 +74,7 @@ impl App {
             mut members,
             users,
             users_complete,
+            org_public_links,
         } = read;
         let now = now_millis();
         let prefix = board.card_id_prefix.as_deref();
@@ -81,7 +84,11 @@ impl App {
             .collect::<Result<Vec<Card>, AppError>>()?;
         members_as_told(role, &mut members);
         tracing::debug!(board_id, user_id, cards = cards.len(), "GetBoardSnapshot");
-        let public_links = self.can_share_container(grant, board.kind).await?;
+        let public_links = if org_public_links {
+            PublicLinksPolicy::Allowed
+        } else {
+            PublicLinksPolicy::Disabled
+        };
         let permissions = permissions::container_permissions(grant, board.kind, public_links);
         let join = container_facts.and_then(|facts| {
             permissions::join_offer_for_grant(
@@ -119,7 +126,7 @@ impl App {
         user_id: &str,
         actor: Actor,
         facts: &ContainerAccessFacts,
-    ) -> Result<(Grant, Option<ContainerFacts>), AppError> {
+    ) -> Result<Admitted<(Grant, Option<ContainerFacts>)>, AppError> {
         let (grant, container_facts) = facts
             .container
             .as_ref()
@@ -135,6 +142,15 @@ impl App {
             });
         require_granted(grant, ContainerPermission::View, VIEW_DENIED)?;
         require_granted(grant, ContainerPermission::ListMembers, MEMBERS_DENIED)?;
-        Ok((grant, container_facts))
+        let read_org_public_links = self.config().allow_public_links
+            && grant.allows(ContainerPermission::Share)
+            && facts
+                .container
+                .as_ref()
+                .is_some_and(|board| ContainerKinds::LINKED.holds(board.kind));
+        Ok(Admitted {
+            decision: (grant, container_facts),
+            read_org_public_links,
+        })
     }
 }

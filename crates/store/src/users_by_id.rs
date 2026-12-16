@@ -65,19 +65,20 @@ pub(crate) async fn users_by_ids(
 /// # Errors
 ///
 /// Returns [`StoreError::Database`] if the query fails.
-pub(crate) async fn found_users_by_ids(
+pub(crate) async fn found_users_by_ids<S: AsRef<str>>(
     scope: &mut Scope<'_>,
-    user_ids: &[String],
+    user_ids: &[S],
     narrow: impl Fn(&mut Sql, &Scope<'_>),
 ) -> Result<Vec<User>, StoreError> {
     if user_ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut sql = scope.sql(["SELECT ", ERASED_AS_NOBODY, " FROM users WHERE id IN ("]);
-    sql.bind_list(user_ids.iter().map(|id| Id(id))).push(
-        ") AND (erased_at IS NOT NULL OR ((deleted_at IS NULL OR delete_after IS NOT NULL \
+    sql.bind_list(user_ids.iter().map(|id| Id(id.as_ref())))
+        .push(
+            ") AND (erased_at IS NOT NULL OR ((deleted_at IS NULL OR delete_after IS NOT NULL \
          OR erase_started_at IS NOT NULL)",
-    );
+        );
     narrow(&mut sql, scope);
     // Oldest first by the times answered, so that the order tells no more than they do:
     // an erased account, with none, first.
