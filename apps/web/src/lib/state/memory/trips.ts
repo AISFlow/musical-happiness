@@ -41,6 +41,10 @@ import type { World } from './world.ts';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+function isUnrenamedTripTemplateFilename(name: string): boolean {
+  return /^trip-template(?:\s*\(\d+\))?(?:\.xlsx)?$/i.test(name.trim());
+}
+
 export class MemoryTrips implements Trips {
   readonly #world: World;
   readonly #userId: string;
@@ -136,7 +140,10 @@ export class MemoryTrips implements Trips {
   }
 
   async importXlsx(workspaceId: string, file: File, title: string) {
-    const name = title.trim() || file.name.replace(/\.xlsx$/i, '');
+    const trimmed = title.trim();
+    const name =
+      trimmed ||
+      (isUnrenamedTripTemplateFilename(file.name) ? '' : file.name.replace(/\.xlsx$/i, '').trim());
     const container = await this.createTrip(workspaceId, { title: name, visibility: 'open' });
     const counts = {
       notes: notesOf(this.#world, container.id).length,

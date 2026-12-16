@@ -12,8 +12,8 @@ use fvoci_model::{Body, NewTripNote, TripList, TripNote, TripNoteSeed, TripSecti
 use serde_json::{Value, json};
 
 use super::ooxml::{ParsedSheet, XlsxCell, parse_cell_date, parse_cell_time};
-use super::writer::Cell;
-use super::{Warnings, cell_at, find_col, header_map, text_at};
+use super::writer::{Cell, unescape_formula};
+use super::{Warnings, cell_at, find_col, header_map, is_blank_placeholder, text_at};
 
 /// The sheet's name.
 pub(super) const SHEET_NAME: &str = "1_일정_노트";
@@ -104,10 +104,17 @@ fn section_of(cell: &XlsxCell) -> (TripSectionKind, Option<String>) {
 
 /// What a check cell says: checked, unchecked, or no checklist item.
 fn check_of(raw: &str) -> Option<bool> {
+    if is_blank_placeholder(raw) {
+        return None;
+    }
     match raw.trim().to_lowercase().as_str() {
-        "" => None,
-        "y" | "yes" | "o" | "✓" | "✔" | "true" | "1" | "완료" | "예" => Some(true),
-        _ => Some(false),
+        "y" | "yes" | "o" | "✓" | "✔" | "☑" | "[x]" | "true" | "1" | "완료" | "예" => {
+            Some(true)
+        }
+        "n" | "no" | "x" | "✗" | "✘" | "☐" | "[]" | "[ ]" | "false" | "0" | "미완료" | "아니오" => {
+            Some(false)
+        }
+        _ => None,
     }
 }
 
@@ -244,7 +251,9 @@ pub(super) fn import_notes(sheet: &ParsedSheet, w: &mut Warnings) -> SheetNotes 
     let mut skipping = false;
     for (index, row) in data.iter().enumerate() {
         let at = |col| cell_at(row, col);
-        if let Some(cell) = at(cols.section).filter(|cell| !cell.text.trim().is_empty()) {
+        if let Some(cell) =
+            at(cols.section).filter(|cell| !is_blank_placeholder(unescape_formula(&cell.text)))
+        {
             if let Some(done) = reading.take() {
                 finish(done, &mut out, w);
             }
@@ -289,13 +298,13 @@ pub(super) fn import_notes(sheet: &ParsedSheet, w: &mut Warnings) -> SheetNotes 
                 .map(str::to_owned)
         };
         let map = link_of(cols.map)
-            .or_else(|| Some(text_at(row, cols.map)).filter(|text| !text.trim().is_empty()))
+            .or_else(|| Some(text_at(row, cols.map)).filter(|text| !is_blank_placeholder(text)))
             .or_else(|| link_of(cols.content))
             .unwrap_or_default();
         let memo = text_at(row, cols.memo);
         let check = check_of(&text_at(row, cols.check));
         let nodes = line_content(&time, content.trim(), map.trim(), memo.trim());
-        if nodes.is_empty() && check.is_none() {
+        if nodes.is_empty() {
             continue;
         }
         match reading.as_mut() {

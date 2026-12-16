@@ -142,7 +142,7 @@ async fn handle_import_trip_xlsx(
     let (filename, bytes, title) = read_upload(&headers, multipart).await?;
     let fallback_title = title
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| filename.trim_end_matches(".xlsx").to_owned());
+        .unwrap_or_else(|| fallback_title_from_filename(&filename));
     let result = ws
         .app
         .import_trip_xlsx(
@@ -298,6 +298,39 @@ async fn read_xlsx_form(
     Ok((filename, bytes, title))
 }
 
+/// Default trip title derived from an uploaded `.xlsx` filename, returning empty for
+/// unrenamed downloads of the blank template (`trip-template.xlsx`, `trip-template (1).xlsx`).
+fn fallback_title_from_filename(filename: &str) -> String {
+    let trimmed = filename.trim();
+    let stem = trimmed
+        .len()
+        .checked_sub(5)
+        .filter(|&at| trimmed.is_char_boundary(at) && trimmed[at..].eq_ignore_ascii_case(".xlsx"))
+        .map_or(trimmed, |at| trimmed[..at].trim());
+    if is_unrenamed_trip_template_stem(stem) {
+        String::new()
+    } else {
+        stem.to_owned()
+    }
+}
+
+fn is_unrenamed_trip_template_stem(stem: &str) -> bool {
+    const TEMPLATE_STEM: &str = "trip-template";
+    let Some(head) = stem.get(..TEMPLATE_STEM.len()) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case(TEMPLATE_STEM) {
+        return false;
+    }
+    let rest = stem[TEMPLATE_STEM.len()..].trim_start();
+    if rest.is_empty() {
+        return true;
+    }
+    rest.strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 async fn read_bounded_bytes(
     mut field: Field<'_>,
     max_bytes: u64,
@@ -318,4 +351,31 @@ async fn read_bounded_bytes(
         out.extend_from_slice(&chunk);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fallback_title_from_filename;
+
+    #[test]
+    fn unrenamed_template_filenames_fall_back_to_empty_title() {
+        for name in [
+            "trip-template.xlsx",
+            "TRIP-TEMPLATE.XLSX",
+            "trip-template (1).xlsx",
+            "trip-template(2).xlsx",
+            "  trip-template (12).XLSX  ",
+            "trip-template",
+        ] {
+            assert_eq!(fallback_title_from_filename(name), "", "{name:?}");
+        }
+        for (name, want) in [
+            ("jeju-plan.xlsx", "jeju-plan"),
+            ("제주 여행.xlsx", "제주 여행"),
+            ("trip-template-jeju.xlsx", "trip-template-jeju"),
+            ("trip-template (jeju).xlsx", "trip-template (jeju)"),
+        ] {
+            assert_eq!(fallback_title_from_filename(name), want, "{name:?}");
+        }
+    }
 }

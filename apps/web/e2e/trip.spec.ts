@@ -65,14 +65,17 @@ test('a trip read from a workbook says what it read and what it left out', async
   await openApp(page);
   await showSidebar(page);
   await sidebar(page).getByTestId('add-board').click();
-  await page
-    .getByTestId('template-picker')
-    .getByTestId('new-trip-xlsx-input')
-    .setInputFiles({
-      name: 'synthetic-trip.xlsx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: Buffer.from('PK synthetic workbook'),
-    });
+  const picker = page.getByTestId('template-picker');
+  const templateButton = picker.getByTestId('new-trip-template-xlsx');
+  await expect(templateButton).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), templateButton.click()]);
+  expect(download.suggestedFilename()).toBe('trip-template.xlsx');
+  await expect(picker).toBeVisible();
+  await picker.getByTestId('new-trip-xlsx-input').setInputFiles({
+    name: 'synthetic-trip.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from('PK synthetic workbook'),
+  });
   await expect(page).toHaveURL(/\/w\/[^/]+\/trips\/[^/?]+$/);
   await expect(page.getByTestId('trip-title')).toContainText('synthetic-trip');
   const notice = page.getByTestId('trip-notice');

@@ -10,7 +10,7 @@ use fvoci_model::{TRIP_MAX_TITLE_CHARS, TripSettingsUpdate};
 use super::money_rows::{SHEET_NAME, SheetMoney};
 use super::money_values::{currency_code, parse_minor};
 use super::ooxml::{XlsxCell, parse_cell_date};
-use super::{Warnings, matches_any};
+use super::{Warnings, is_blank_placeholder, matches_any};
 
 /// The settings rows read so far, checked when the sheet ends.
 #[derive(Default)]
@@ -33,6 +33,7 @@ pub(super) fn read_setting(
     let key = key.text.trim().to_lowercase();
     let value = row.get(1);
     let text = value.map_or("", |cell| super::writer::unescape_formula(cell.text.trim()));
+    let blank = is_blank_placeholder(text);
     let update = &mut rows.update;
     if matches_any(&key, &["여행 이름", "여행명", "제목", "title", "trip name"]) {
         if text.chars().count() > TRIP_MAX_TITLE_CHARS {
@@ -43,26 +44,26 @@ pub(super) fn read_setting(
             out.title = Some(text.to_owned());
         }
     } else if matches_any(&key, &["예산", "budget"]) {
-        rows.budget = (!text.is_empty()).then(|| text.to_owned());
-        if text.is_empty() {
+        rows.budget = (!blank).then(|| text.to_owned());
+        if blank {
             update.budget_home_minor = Some(None);
         }
     } else if matches_any(&key, &["시작", "출발", "start"]) {
         out.explicit_start = true;
-        update.start_date = if text.is_empty() {
+        update.start_date = if blank {
             Some(None)
         } else {
             read_date_cell("start", value, text, w).map(Some)
         };
     } else if matches_any(&key, &["종료", "귀국", "end"]) {
         out.explicit_end = true;
-        update.end_date = if text.is_empty() {
+        update.end_date = if blank {
             Some(None)
         } else {
             read_date_cell("end", value, text, w).map(Some)
         };
     } else if matches_any(&key, &["기준 통화", "기준통화", "home"]) {
-        update.home_currency = currency_code(text);
+        update.home_currency = (!blank).then(|| currency_code(text)).flatten();
     } else if matches_any(
         &key,
         &[
@@ -73,17 +74,21 @@ pub(super) fn read_setting(
             "default",
         ],
     ) {
-        update.default_trip_currency = currency_code(text);
+        update.default_trip_currency = (!blank).then(|| currency_code(text)).flatten();
     } else if matches_any(&key, &["환율", "rate"]) {
         rows.saw_rates = true;
-        for pair in text.split([';', ',']) {
-            if let Some((code, number)) = pair.split_once(['=', ':'])
-                && let Some(code) = currency_code(code)
-                && let Ok(rate) = number.trim().parse::<f64>()
-                && rate.is_finite()
-                && rate > 0.0
-            {
-                rows.rates.insert(code, rate);
+        if blank {
+            rows.rates.clear();
+        } else {
+            for pair in text.split([';', ',']) {
+                if let Some((code, number)) = pair.split_once(['=', ':'])
+                    && let Some(code) = currency_code(code)
+                    && let Ok(rate) = number.trim().parse::<f64>()
+                    && rate.is_finite()
+                    && rate > 0.0
+                {
+                    rows.rates.insert(code, rate);
+                }
             }
         }
     }
