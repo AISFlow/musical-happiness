@@ -69,6 +69,8 @@
   let initialTeams = $state.raw<InitialContainerTeam[]>([]);
   let templates = $state.raw<Container[] | undefined>(undefined);
   let activeTab = $state<PickerTab>('blank');
+  let kitsVisited = $state(false);
+  let kitsSession = $state(0);
   let kindFilter = $state<TemplateKindFilter>('all');
   /** Readings of the templates begun: only the latest is shown. */
   let readings = 0;
@@ -149,6 +151,11 @@
     },
   );
 
+  function selectTab(next: PickerTab): void {
+    activeTab = next;
+    if (next === 'kits') kitsVisited = true;
+  }
+
   function syncKitsTab(
     nextVisibility: ContainerVisibility,
     nextUsers: readonly InitialContainerMember[],
@@ -156,7 +163,10 @@
   ): void {
     const hasMembers =
       !alone && nextVisibility === 'private' && (nextUsers.length > 0 || nextTeams.length > 0);
-    if (hasMembers && activeTab === 'kits') activeTab = 'blank';
+    if (!hasMembers) return;
+    kitsVisited = false;
+    kitsSession += 1;
+    if (activeTab === 'kits') activeTab = 'blank';
   }
 
   function setVisibility(next: ContainerVisibility): void {
@@ -174,7 +184,7 @@
     syncKitsTab(visibility, initialUsers, next);
   }
 
-  /** Each time the window opens (its content is made): fresh inputs, blank tab, and templates read anew. */
+  /** Each time the window opens: fresh inputs, blank tab, and templates read anew. */
   function opened(): void {
     untrack(() => {
       title = '';
@@ -182,6 +192,8 @@
       initialUsers = [];
       initialTeams = [];
       activeTab = 'blank';
+      kitsVisited = false;
+      kitsSession += 1;
       kindFilter = 'all';
       templates = undefined;
       readings += 1;
@@ -192,10 +204,19 @@
     });
   }
 
+  let wasOpen = false;
+  $effect.pre(() => {
+    const now = open;
+    if (now && !wasOpen) opened();
+    wasOpen = now;
+  });
+
   /** Where the blank kind cards sit: Enter in the title moves focus to the first one. */
   let kindsArea = $state<HTMLElement>();
-  /** The mounted non-blank tab panel (`templates` or `kits`), for Enter-from-title focus. */
-  let activePanel = $state<HTMLElement>();
+  /** The mounted `templates` tab panel, for Enter-from-title focus. */
+  let templatesPanel = $state<HTMLElement>();
+  /** The `kits` tab panel, kept mounted once visited so in-flight kit state survives tab switches. */
+  let kitsPanel = $state<HTMLElement>();
 
   /**
    * Enter in the title moves focus to the first primary action of the active tab
@@ -210,10 +231,10 @@
     }
     const target =
       effectiveTab === 'templates'
-        ? (activePanel?.querySelector<HTMLElement>(
+        ? (templatesPanel?.querySelector<HTMLElement>(
             '[data-testid^="use-template-"]:not(:disabled)',
-          ) ?? activePanel?.querySelector<HTMLElement>('button:not(:disabled)'))
-        : activePanel?.querySelector<HTMLElement>('button:not(:disabled)');
+          ) ?? templatesPanel?.querySelector<HTMLElement>('button:not(:disabled)'))
+        : kitsPanel?.querySelector<HTMLElement>('button:not(:disabled)');
     target?.focus();
   }
 
@@ -231,9 +252,17 @@
     const next = at === undefined ? undefined : order[at];
     if (!next) return;
     event.preventDefault();
-    activeTab = next;
+    selectTab(next);
     const parent = (event.currentTarget as HTMLElement | null)?.parentElement;
     parent?.querySelector<HTMLButtonElement>(`[data-testid="new-tab-${next}"]`)?.focus();
+  }
+
+  function kitCreatedFor(session: number): (primary: Container) => void {
+    return (primary: Container) => {
+      if (!open || session !== kitsSession) return;
+      open = false;
+      onEditTemplate(primary);
+    };
   }
 
   function draft(): ContainerDraft {
@@ -259,7 +288,6 @@
 
 <Dialog.Root bind:open>
   <Dialog.Content
-    {@attach opened}
     data-testid="template-picker"
     showCloseButton={false}
     class={[
@@ -335,7 +363,7 @@
       <div
         role="tablist"
         aria-label={m.new_mode_tabs()}
-        class="flex min-w-0 items-center gap-1 overflow-x-auto border-b"
+        class="flex min-w-0 items-center gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)]"
       >
         {#each tabs as one (one.id)}
           {@const selected = effectiveTab === one.id}
@@ -344,17 +372,19 @@
             role="tab"
             id="{uid}-tab-{one.id}"
             aria-selected={selected}
-            aria-controls="{uid}-panel-{one.id}"
+            aria-controls={selected || (one.id === 'kits' && showKitsTab && kitsVisited)
+              ? `${uid}-panel-${one.id}`
+              : undefined}
             tabindex={selected ? 0 : -1}
             data-testid="new-tab-{one.id}"
             class={[
-              'relative -mb-px inline-flex min-h-8 shrink-0 items-center border-b-2 px-3 py-1.5 text-sm transition-colors focus-visible:rounded-t-md focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset roomy:min-h-touch',
+              'relative inline-flex min-h-8 shrink-0 items-center border-b-2 px-3 py-1.5 text-sm transition-colors focus-visible:rounded-t-md focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset roomy:min-h-touch',
               selected
                 ? 'border-primary font-semibold text-foreground'
                 : 'border-transparent font-medium text-muted-foreground hover:text-foreground',
             ]}
             onclick={() => {
-              activeTab = one.id;
+              selectTab(one.id);
             }}
             onkeydown={onTabKey}
           >
@@ -382,7 +412,7 @@
         </div>
       {:else if effectiveTab === 'templates'}
         <div
-          bind:this={activePanel}
+          bind:this={templatesPanel}
           role="tabpanel"
           id="{uid}-panel-templates"
           aria-labelledby="{uid}-tab-templates"
@@ -439,23 +469,25 @@
             />
           {/if}
         </div>
-      {:else}
+      {/if}
+
+      {#if showKitsTab && kitsVisited}
         <div
-          bind:this={activePanel}
+          bind:this={kitsPanel}
           role="tabpanel"
           id="{uid}-panel-kits"
           aria-labelledby="{uid}-tab-kits"
+          hidden={effectiveTab !== 'kits' || undefined}
           class="min-w-0"
         >
-          <StarterTemplatesSection
-            {workspace}
-            {alone}
-            {visibility}
-            onCreated={(primary: Container) => {
-              open = false;
-              onEditTemplate(primary);
-            }}
-          />
+          {#key kitsSession}
+            <StarterTemplatesSection
+              {workspace}
+              {alone}
+              {visibility}
+              onCreated={kitCreatedFor(kitsSession)}
+            />
+          {/key}
         </div>
       {/if}
     </div>

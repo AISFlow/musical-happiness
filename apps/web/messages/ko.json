@@ -1425,7 +1425,7 @@
   "BoardMember.roleEditor": "편집자",
   "BoardMember.roleViewer": "열람자",
   "BoardPage.newVersion": "FVOCI의 새 버전이 있습니다. 여기를 눌러 다시 불러오세요.",
-  "BoardTemplateSelector.description": "제목을 적고(비워도 됩니다) 만들 종류를 누르세요. 아래 템플릿에서 시작할 수도 있습니다.",
+  "BoardTemplateSelector.description": "제목을 적고(비워도 됩니다) 만들 종류를 고르세요. 템플릿이나 스타터 키트 탭에서 시작할 수도 있습니다.",
   "BoardTemplateSelector.title": "새로 만들기",
   "BoardTemplateSelector.use-this-template": "이 템플릿 사용",
   "Calculations.Options.average.displayName": "평균",

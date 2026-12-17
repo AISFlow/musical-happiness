@@ -32,6 +32,7 @@ import type { ContainerDraft, NewKind } from '$lib/state/new-container.ts';
 import { providePeople } from '$lib/state/people.ts';
 import type { People, WorkspaceMember } from '$lib/state/people-types.ts';
 import type { Team, Teams } from '$lib/state/team-types.ts';
+import type { StarterTemplateCreated, StarterTemplates } from '$lib/state/wiki-revisions-types.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -297,7 +298,7 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       teams,
     } as Partial<People> as People;
     providePeople(workspace, { people, inviteLink: (t) => t });
-    return { world, workspace, readerId, otherId, guestId };
+    return { world, backend, workspace, readerId, otherId, guestId };
   }
 
   it('shows scope picker only for private shared creation, excludes creator, caps guest roles, and passes members on create', async () => {
@@ -675,6 +676,116 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
     expect(screen.getByTestId('use-template-course-blueprint')).toBeInTheDocument();
     expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
     expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+  });
+
+  it('preserves starter-kit in-flight guard and error state across tab switches', async () => {
+    const { backend, workspace } = await makeSharedWorkspace();
+    let rejectCreate: ((reason?: unknown) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((_resolve, reject) => {
+          rejectCreate = reject;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    // Only mounted panels are referenced by aria-controls.
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-controls');
+    expect(screen.getByTestId('new-tab-templates')).not.toHaveAttribute('aria-controls');
+    expect(screen.getByTestId('new-tab-kits')).not.toHaveAttribute('aria-controls');
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    const eduButton = screen.getByTestId('create-starter-edu_lab_seminar');
+    await fireEvent.click(eduButton);
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+    expect(eduButton).toBeDisabled();
+
+    // Switching away and back keeps StarterTemplatesSection mounted so the in-flight guard holds.
+    await fireEvent.click(screen.getByTestId('new-tab-blank'));
+    expect(screen.getByTestId('new-tab-kits')).toHaveAttribute('aria-controls');
+    expect(screen.getByTestId('new-tab-templates')).not.toHaveAttribute('aria-controls');
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    const eduButtonAgain = screen.getByTestId('create-starter-edu_lab_seminar');
+    expect(eduButtonAgain).toBeDisabled();
+    await fireEvent.click(eduButtonAgain);
+    expect(create).toHaveBeenCalledTimes(1);
+
+    // A rejection settling while on another tab surfaces its error once returning to Starter kits.
+    await fireEvent.click(screen.getByTestId('new-tab-blank'));
+    if (!rejectCreate) throw new Error('expected deferred starterTemplates.create rejecter');
+    rejectCreate(new Error('network down'));
+    await Promise.resolve();
+    await tick();
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    expect(await screen.findByTestId('starter-template-error')).toBeVisible();
+  });
+
+  it('resets active tab and template kind filter when the dialog closes and reopens', async () => {
+    const { world, workspace } = await makeSharedWorkspace();
+    const now = Date.now();
+    world.containers.set('tpl-course-reopen', {
+      id: 'tpl-course-reopen',
+      workspaceId: world.workspace.id,
+      kind: 'course',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Study Blueprint',
+      description: 'Weekly spaced study plan',
+      icon: '📚',
+      createdBy: 'system',
+      modifiedBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+      isTemplate: true,
+      isBuiltin: true,
+      showDescription: false,
+      templateVersion: 14,
+      cardProperties: [],
+      properties: { templateKey: 'course-blueprint' },
+    });
+
+    const view = render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: true,
+        workspaceName: 'My space',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    const courseFilter = await screen.findByTestId('template-filter-course');
+    await fireEvent.click(courseFilter);
+    expect(courseFilter).toHaveAttribute('aria-pressed', 'true');
+
+    await view.rerender({ open: false });
+    await view.rerender({ open: true });
+
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-selected', 'true');
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    expect(await screen.findByTestId('template-filter-all')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('template-filter-course')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('enforces the 200-entry cap on initial users and teams in NewInitialMembersPicker', async () => {
