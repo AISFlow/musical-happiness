@@ -244,7 +244,8 @@ const DIALOG_COVERAGE: readonly CoverageRef[] = [
 /** Discovers internal Storybook-excluded route components dynamically from shell lazy chunks. */
 function storybookGatedAppFiles(): Set<string> {
   const gated = new Set<string>();
-  const pattern = /import\.meta\.env\.STORYBOOK[\s\S]*?import\(['"]\.\/([^'"]+\.svelte)['"]\)/g;
+  const pattern =
+    /import\.meta\.env\.STORYBOOK\s*\?[^;]*?:\s*import\(['"]\.\/([^'"]+\.svelte)['"]\)/g;
   for (const host of ['WorkspacePane.svelte', 'WorkspaceShellHost.svelte']) {
     const source = readFileSync(path.join(APP_DIR, host), 'utf8');
     for (const match of source.matchAll(pattern)) {
@@ -280,6 +281,34 @@ interface ParsedStoryFile {
   readonly text: string;
 }
 
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (
+    ts.isSatisfiesExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isParenthesizedExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function titleFromMetaObject(expr: ts.Expression): string {
+  const unwrapped = unwrapExpression(expr);
+  if (!ts.isObjectLiteralExpression(unwrapped)) return '';
+  for (const prop of unwrapped.properties) {
+    if (
+      ts.isPropertyAssignment(prop) &&
+      ts.isIdentifier(prop.name) &&
+      prop.name.text === 'title' &&
+      ts.isStringLiteral(prop.initializer)
+    ) {
+      return prop.initializer.text;
+    }
+  }
+  return '';
+}
+
 function parseStoryFile(fileName: string): ParsedStoryFile {
   const fullPath = path.join(SCREENS_DIR, fileName);
   const text = readFileSync(fullPath, 'utf8');
@@ -297,12 +326,16 @@ function parseStoryFile(fileName: string): ParsedStoryFile {
       }
     }
     if (
-      ts.isPropertyAssignment(node) &&
+      !title &&
+      ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      node.name.text === 'title' &&
-      ts.isStringLiteral(node.initializer)
+      node.name.text === 'meta' &&
+      node.initializer
     ) {
-      title = node.initializer.text;
+      title = titleFromMetaObject(node.initializer);
+    }
+    if (!title && ts.isExportAssignment(node)) {
+      title = titleFromMetaObject(node.expression);
     }
     ts.forEachChild(node, visit);
   };

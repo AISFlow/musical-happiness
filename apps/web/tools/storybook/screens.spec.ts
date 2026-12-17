@@ -151,10 +151,15 @@ for (const story of screenStories) {
         );
       }
 
-      const overflowX = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(overflowX, `${story.id} @ ${vp.id}: horizontal overflow`).toBeLessThanOrEqual(0);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            ),
+          { message: `${story.id} @ ${vp.id}: horizontal overflow` },
+        )
+        .toBeLessThanOrEqual(0);
     }
 
     await expect(page.locator('.doc-diagram[data-state="pending"]')).toHaveCount(0);
