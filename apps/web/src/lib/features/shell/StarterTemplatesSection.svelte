@@ -74,7 +74,7 @@
 </script>
 
 {#if workspace.backend.starterTemplates}
-  <section class="grid gap-2 border-t pt-3" data-testid="starter-templates">
+  <section class="grid gap-2" data-testid="starter-templates">
     <div>
       <h3 class="text-xs font-semibold text-foreground">{m.starter_tpl_heading()}</h3>
       <p class="text-xs text-muted-foreground">{m.starter_tpl_description()}</p>

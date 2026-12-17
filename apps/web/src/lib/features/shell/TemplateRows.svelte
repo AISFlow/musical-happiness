@@ -66,12 +66,15 @@
       <ul class="grid gap-1">
         {#each group.list as template (template.id)}
           {@const title = titleOf(template)}
-          <li class="flex items-start gap-2 rounded-md p-2 hover:bg-accent" data-template={title}>
+          <li
+            class="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-accent"
+            data-template={title}
+          >
             <ContainerIcon icon={template.icon} kind={template.kind} {title} {locale} />
             <div class="min-w-0 flex-1">
-              <p class="truncate font-medium">{title}</p>
+              <p class="truncate text-sm font-medium">{title}</p>
               {#if template.description}
-                <p class="line-clamp-2 text-xs text-muted-foreground">{template.description}</p>
+                <p class="line-clamp-1 text-xs text-muted-foreground">{template.description}</p>
               {/if}
             </div>
             {#if !template.isBuiltin}
@@ -101,7 +104,7 @@
         {/each}
         {#each group.own as template (template.key)}
           <li
-            class="flex items-start gap-2 rounded-md p-2 hover:bg-accent"
+            class="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-accent"
             data-template={template.title}
           >
             <ContainerIcon
@@ -111,8 +114,8 @@
               {locale}
             />
             <div class="min-w-0 flex-1">
-              <p class="truncate font-medium">{template.title}</p>
-              <p class="line-clamp-2 text-xs text-muted-foreground">{template.description}</p>
+              <p class="truncate text-sm font-medium">{template.title}</p>
+              <p class="line-clamp-1 text-xs text-muted-foreground">{template.description}</p>
             </div>
             <Button
               variant="outline"

@@ -62,6 +62,7 @@ test('built-in course template -> duplicate -> export/import preserves amounts &
   const picker = page.getByTestId('template-picker');
   await expect(picker).toBeVisible();
   await picker.getByTestId('new-title').fill('Live L6 Study');
+  await picker.getByTestId('new-tab-templates').click();
   const tplButton = picker.getByTestId('use-template-course-study-plan');
   await expect(tplButton).toBeVisible();
   await tplButton.click();

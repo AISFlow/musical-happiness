@@ -50,6 +50,7 @@ test('creates a course from built-in template, duplicates, and exports/imports w
   const picker = page.getByTestId('template-picker');
   await expect(picker).toBeVisible();
   await picker.getByTestId('new-title').fill('L6 Study Plan');
+  await picker.getByTestId('new-tab-templates').click();
   const tplButton = picker.getByTestId('use-template-course-study-plan');
   await expect(tplButton).toBeVisible();
   await tplButton.click();

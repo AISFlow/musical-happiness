@@ -446,35 +446,235 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       },
     });
 
-    // Both starter kits and saved workspace template rows show before any collaborator is chosen.
-    expect(await screen.findByTestId(savedTemplateTestId)).toBeInTheDocument();
+    // Mode tabs exist, blank tab is active by default, and switching to Kits/Templates shows each panel.
+    expect(screen.getByTestId('new-tab-kits')).toBeInTheDocument();
+    expect(screen.getByTestId('new-tab-templates')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
     expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    expect(await screen.findByTestId(savedTemplateTestId)).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
 
-    // Switching to private with zero selected collaborators still shows both sections.
+    // Switching to private with zero selected collaborators still offers Kits and saved templates.
     await fireEvent.click(screen.getByTestId('new-visibility-private'));
     const picker = await screen.findByTestId('new-private-members');
-    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    expect(screen.getByTestId('new-tab-kits')).toBeInTheDocument();
     expect(screen.getByTestId(savedTemplateTestId)).toBeInTheDocument();
 
-    // Picking an initial collaborator hides both starter templates and saved workspace templates,
-    // while keeping the local R&R board template that forwards initial members.
+    // Switch to Kits, then pick an initial collaborator: Kits tab disappears immediately and active tab resets to Blank.
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
     const addOther = picker.querySelector<HTMLButtonElement>(
       `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
     );
     if (!addOther) throw new Error('expected add button for regular teammate');
     await fireEvent.click(addOther);
+    expect(screen.queryByTestId('new-tab-kits')).toBeNull();
     expect(screen.queryByTestId('starter-templates')).toBeNull();
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('empty-board')).toBeInTheDocument();
+
+    // In Templates tab, saved workspace templates hide while the local R&R board template remains.
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
     expect(screen.queryByTestId(savedTemplateTestId)).toBeNull();
     expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
 
-    // Removing the last selected collaborator restores both starter kits and saved workspace templates.
+    // Removing the last selected collaborator restores the Kits tab and saved workspace templates.
     const otherRow = picker.querySelector<HTMLElement>(
       `[data-testid="new-private-member-row"][data-user-id="${otherId}"]`,
     );
     if (!otherRow) throw new Error('expected selected row for regular teammate');
     await fireEvent.click(within(otherRow).getByRole('button'));
-    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    expect(screen.getByTestId('new-tab-kits')).toBeInTheDocument();
     expect(screen.getByTestId(savedTemplateTestId)).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+  });
+
+  it('defaults to the Blank tab with templates and starter kits unmounted and routes Enter focus per active tab', async () => {
+    const { workspace } = await makeSharedWorkspace();
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('empty-board')).toBeInTheDocument();
+    expect(screen.queryByTestId('templates')).toBeNull();
+    expect(screen.queryByTestId('starter-templates')).toBeNull();
+
+    const titleInput = screen.getByTestId('new-title');
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(screen.getByTestId('empty-board'));
+
+    // Switching to Templates routes Enter from title to the first template action button.
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    const firstTemplateUse = await screen.findByTestId('use-template-academic-rnr');
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(firstTemplateUse);
+
+    // Switching to Starter kits routes Enter from title to the first starter kit button.
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    const firstKitButton = screen.getByTestId('create-starter-edu_lab_seminar');
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(firstKitButton);
+  });
+
+  it('supports roving ArrowRight, ArrowLeft, Home, and End keyboard navigation across mode tabs', async () => {
+    const { workspace } = await makeSharedWorkspace();
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    const blankTab = screen.getByTestId('new-tab-blank');
+    const templatesTab = screen.getByTestId('new-tab-templates');
+    const kitsTab = screen.getByTestId('new-tab-kits');
+
+    expect(blankTab).toHaveAttribute('tabindex', '0');
+    expect(templatesTab).toHaveAttribute('tabindex', '-1');
+    expect(kitsTab).toHaveAttribute('tabindex', '-1');
+
+    blankTab.focus();
+    await fireEvent.keyDown(blankTab, { key: 'ArrowRight' });
+    expect(templatesTab).toHaveAttribute('aria-selected', 'true');
+    expect(templatesTab).toHaveAttribute('tabindex', '0');
+    expect(document.activeElement).toBe(templatesTab);
+
+    await fireEvent.keyDown(templatesTab, { key: 'ArrowRight' });
+    expect(kitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(kitsTab);
+
+    await fireEvent.keyDown(kitsTab, { key: 'ArrowRight' });
+    expect(blankTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(blankTab);
+
+    await fireEvent.keyDown(blankTab, { key: 'ArrowLeft' });
+    expect(kitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(kitsTab);
+
+    await fireEvent.keyDown(kitsTab, { key: 'Home' });
+    expect(blankTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(blankTab);
+
+    await fireEvent.keyDown(blankTab, { key: 'End' });
+    expect(kitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(kitsTab);
+  });
+
+  it('filters templates by kind using aria-pressed pills without adding radio controls', async () => {
+    const { world, workspace } = await makeSharedWorkspace();
+    const now = Date.now();
+    world.containers.set('tpl-course-1', {
+      id: 'tpl-course-1',
+      workspaceId: world.workspace.id,
+      kind: 'course',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Study Blueprint',
+      description: 'Weekly spaced study plan',
+      icon: '📚',
+      createdBy: 'system',
+      modifiedBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+      isTemplate: true,
+      isBuiltin: true,
+      showDescription: false,
+      templateVersion: 14,
+      cardProperties: [],
+      properties: { templateKey: 'course-blueprint' },
+    });
+    world.containers.set('tpl-wiki-1', {
+      id: 'tpl-wiki-1',
+      workspaceId: world.workspace.id,
+      kind: 'wiki',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Team Handbook',
+      description: 'Operating manual',
+      icon: '📘',
+      createdBy: 'system',
+      modifiedBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+      isTemplate: true,
+      isBuiltin: true,
+      showDescription: false,
+      templateVersion: 14,
+      cardProperties: [],
+      properties: { templateKey: 'wiki-handbook' },
+    });
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: true,
+        workspaceName: 'My space',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    const dialog = screen.getByTestId('template-picker');
+    expect(within(dialog).queryAllByRole('radio')).toHaveLength(0);
+
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    expect(await screen.findByTestId('use-template-course-blueprint')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+
+    const allFilter = screen.getByTestId('template-filter-all');
+    const boardFilter = screen.getByTestId('template-filter-board');
+    const wikiFilter = screen.getByTestId('template-filter-wiki');
+    const courseFilter = screen.getByTestId('template-filter-course');
+    expect(allFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(boardFilter).toHaveAttribute('aria-pressed', 'false');
+    // Filter pills are pressed buttons, never radios.
+    expect(within(dialog).queryAllByRole('radio')).toHaveLength(0);
+
+    await fireEvent.click(courseFilter);
+    expect(courseFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(allFilter).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('use-template-course-blueprint')).toBeInTheDocument();
+    expect(screen.queryByTestId('use-template-academic-rnr')).toBeNull();
+    expect(screen.queryByTestId('use-template-wiki-handbook')).toBeNull();
+
+    await fireEvent.click(boardFilter);
+    expect(boardFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+    expect(screen.queryByTestId('use-template-course-blueprint')).toBeNull();
+    expect(screen.queryByTestId('use-template-wiki-handbook')).toBeNull();
+
+    await fireEvent.click(wikiFilter);
+    expect(wikiFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
+    expect(screen.queryByTestId('use-template-academic-rnr')).toBeNull();
+
+    await fireEvent.click(allFilter);
+    expect(allFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('use-template-course-blueprint')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
   });
 
   it('enforces the 200-entry cap on initial users and teams in NewInitialMembersPicker', async () => {

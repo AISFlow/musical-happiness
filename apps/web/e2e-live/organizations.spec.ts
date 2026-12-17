@@ -52,10 +52,9 @@ test('a second organization goes from signup through the full app to a shared li
 
   await sidebar(page).getByTestId('add-board').click();
   await observation.screen();
-  await page
-    .getByTestId('template-picker')
-    .getByRole('button', { name: 'Use this template: Issue tracker' })
-    .click();
+  const picker = page.getByTestId('template-picker');
+  await picker.getByTestId('new-tab-templates').click();
+  await picker.getByRole('button', { name: 'Use this template: Issue tracker' }).click();
   await expect(boardLink(page, 'Issue tracker')).toHaveAttribute('aria-current', 'page');
   const title = 'Second planning board';
   await page.getByTestId('top-bar').getByTestId('board-title').fill(title);
