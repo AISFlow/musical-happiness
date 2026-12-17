@@ -20,6 +20,7 @@ import {
   STORY_DIARY_ID,
   STORY_MEETING_ID,
   STORY_MEMBER_MINJUN_ID,
+  STORY_MEMBER_SEOYEON_ID,
   STORY_PERSONAL_WS_ID,
   STORY_READER_ID,
   STORY_TEAM_WS_ID,
@@ -37,46 +38,18 @@ export interface PersonalSeedOptions {
   readonly diaryWrittenToday?: boolean;
 }
 
-export function seedPersonalAndActivity(world: World, options: PersonalSeedOptions): void {
-  const { locale, personalLocked = false, diaryWrittenToday = true } = options;
+interface DiarySeedEntry {
+  readonly id: string;
+  readonly date: string;
+  readonly mood: 'great' | 'good' | 'okay' | 'bad' | 'awful';
+  readonly weather: string;
+  readonly place: string;
+  readonly text: string;
+  readonly at: number;
+}
 
-  world.ownSpaces.set(STORY_READER_ID, {
-    id: STORY_PERSONAL_WS_ID,
-    title: '',
-    kind: 'personal',
-    ...(personalLocked ? { passwordRequired: true } : {}),
-  });
-  world.passwords.set(STORY_READER_ID, 'story-pass-1234');
-
-  // Personal 3-Year Diary inside `ws-personal`.
-  const diary: Container = {
-    ...createBoard(),
-    id: STORY_DIARY_ID,
-    workspaceId: STORY_PERSONAL_WS_ID,
-    kind: 'diary',
-    createdBy: STORY_READER_ID,
-    modifiedBy: STORY_READER_ID,
-    visibility: 'private',
-    minimumRole: 'admin',
-    title: bi(locale, '3-Year Reflection Diary', '3년 회고 일기'),
-    description: '',
-    icon: '📓',
-    cardProperties: [],
-    createdAt: STORY_NOW - 750 * DAY,
-    updatedAt: STORY_NOW - HOUR,
-  };
-  world.containers.set(diary.id, diary);
-  world.members.set(diary.id, [memberOf(diary.id, STORY_READER_ID, 'admin')]);
-
-  const diaryEntries: {
-    id: string;
-    date: string;
-    mood: 'great' | 'good' | 'okay' | 'bad' | 'awful';
-    weather: string;
-    place: string;
-    text: string;
-    at: number;
-  }[] = [
+function buildDiaryEntries(locale: StoryLocaleCode, diaryWrittenToday: boolean): DiarySeedEntry[] {
+  const entries: DiarySeedEntry[] = [
     {
       id: 'diary-entry-2024-11-13',
       date: '2024-11-13',
@@ -129,26 +102,47 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
       ),
       at: STORY_NOW - DAY,
     },
-    ...(diaryWrittenToday
-      ? [
-          {
-            id: 'diary-entry-2026-11-13',
-            date: '2026-11-13',
-            mood: 'great' as const,
-            weather: bi(locale, 'Sunny 14°C', '맑음 14°C'),
-            place: bi(locale, 'Jeju', '제주'),
-            text: bi(
-              locale,
-              'Reading entries from 2024 and 2025 side by side makes steady progress feel tangible.',
-              '2024년과 2025년 같은 날의 기록을 나란히 읽으니 꾸준한 성장이 실감 난다.',
-            ),
-            at: STORY_NOW - HOUR,
-          },
-        ]
-      : []),
   ];
+  if (diaryWrittenToday) {
+    entries.push({
+      id: 'diary-entry-2026-11-13',
+      date: '2026-11-13',
+      mood: 'great',
+      weather: bi(locale, 'Sunny 14°C', '맑음 14°C'),
+      place: bi(locale, 'Jeju', '제주'),
+      text: bi(
+        locale,
+        'Reading entries from 2024 and 2025 side by side makes steady progress feel tangible.',
+        '2024년과 2025년 같은 날의 기록을 나란히 읽으니 꾸준한 성장이 실감 난다.',
+      ),
+      at: STORY_NOW - HOUR,
+    });
+  }
+  return entries;
+}
 
-  for (const item of diaryEntries) {
+function seedPersonalDiary(world: World, options: PersonalSeedOptions): void {
+  const { locale, diaryWrittenToday = true } = options;
+  const diary: Container = {
+    ...createBoard(),
+    id: STORY_DIARY_ID,
+    workspaceId: STORY_PERSONAL_WS_ID,
+    kind: 'diary',
+    createdBy: STORY_READER_ID,
+    modifiedBy: STORY_READER_ID,
+    visibility: 'private',
+    minimumRole: 'admin',
+    title: bi(locale, '3-Year Reflection Diary', '3년 회고 일기'),
+    description: '',
+    icon: '📓',
+    cardProperties: [],
+    createdAt: STORY_NOW - 750 * DAY,
+    updatedAt: STORY_NOW - HOUR,
+  };
+  world.containers.set(diary.id, diary);
+  world.members.set(diary.id, [memberOf(diary.id, STORY_READER_ID, 'admin')]);
+
+  for (const item of buildDiaryEntries(locale, diaryWrittenToday)) {
     const block: StoredBlock = {
       id: item.id,
       type: 'entry',
@@ -157,12 +151,7 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
       createdBy: STORY_READER_ID,
       modifiedBy: STORY_READER_ID,
       title: item.date,
-      fields: {
-        date: item.date,
-        mood: item.mood,
-        weather: item.weather,
-        place: item.place,
-      },
+      fields: { date: item.date, mood: item.mood, weather: item.weather, place: item.place },
       body: doc(paragraph(item.text)),
       bodyUpdatedAt: item.at,
       createdAt: item.at,
@@ -170,8 +159,9 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
     };
     world.blocks.set(block.id, block);
   }
+}
 
-  // Unread notifications in the shared team workspace.
+function seedNotificationsAndTime(world: World, locale: StoryLocaleCode): void {
   world.notifications.set(STORY_READER_ID, [
     {
       id: 'notif-comment-1',
@@ -203,7 +193,6 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
     },
   ]);
 
-  // Active running timer (fixed at 42m before STORY_NOW) + recent completed time entries.
   world.timeEntries.set(STORY_READER_ID, [
     {
       id: 'time-entry-active',
@@ -233,24 +222,66 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
       createdAt: STORY_NOW - 3 * HOUR,
       updatedAt: STORY_NOW - 2 * HOUR,
     },
+    {
+      id: 'time-entry-lecture',
+      workspaceId: STORY_TEAM_WS_ID,
+      containerId: STORY_COURSE_ID,
+      blockId: STORY_COURSE_NODE_IDS.unitSqlx,
+      targetKind: 'unit',
+      targetTitle: bi(locale, 'Transactional RLS queries with SQLx', 'SQLx 트랜잭션과 RLS 쿼리'),
+      kind: 'lecture',
+      startedAt: STORY_NOW - 4 * HOUR - 30 * MINUTE,
+      endedAt: STORY_NOW - 3 * HOUR - 45 * MINUTE,
+      note: bi(locale, 'Watched SQLx transaction walkthrough', 'SQLx 트랜잭션 강의 시청'),
+      createdAt: STORY_NOW - 4 * HOUR - 30 * MINUTE,
+      updatedAt: STORY_NOW - 3 * HOUR - 45 * MINUTE,
+    },
+    {
+      id: 'time-entry-yesterday',
+      workspaceId: STORY_TEAM_WS_ID,
+      containerId: STORY_BOARD_ID,
+      blockId: STORY_CARD_IDS.mobileDrawer,
+      targetKind: 'card',
+      targetTitle: bi(
+        locale,
+        'Refine landscape phone header spacing',
+        '가로 모드 모바일 상단 바 간격 조정',
+      ),
+      kind: 'work',
+      startedAt: STORY_NOW - DAY - 2 * HOUR,
+      endedAt: STORY_NOW - DAY - 35 * MINUTE,
+      note: bi(locale, 'Verified 844×390 top bar wrap rules', '844×390 상단 바 줄바꿈 규칙 확인'),
+      createdAt: STORY_NOW - DAY - 2 * HOUR,
+      updatedAt: STORY_NOW - DAY - 35 * MINUTE,
+    },
   ]);
 }
 
-/** Seeds WeakMap-backed memory domains (routines & FSRS flashcards) deterministically. */
-export async function seedStoryAsyncDomains(
-  backend: MemoryBackend,
-  locale: StoryLocaleCode,
-): Promise<void> {
-  const [routinesApi, fsrsApi, appearancesApi] = await Promise.all([
-    backend.routines(),
-    backend.fsrs(),
-    backend.pageAppearances(),
-  ]);
+export function seedPersonalAndActivity(world: World, options: PersonalSeedOptions): void {
+  const { locale, personalLocked = false } = options;
 
-  await appearancesApi.put(STORY_TEAM_WS_ID, 'block', STORY_CARD_IDS.releaseChecklist, {
-    coverKind: 'gradient',
-    coverPreset: 'ocean',
+  world.ownSpaces.set(STORY_READER_ID, {
+    id: STORY_PERSONAL_WS_ID,
+    title: '',
+    kind: 'personal',
+    ...(personalLocked ? { passwordRequired: true } : {}),
   });
+  world.passwords.set(STORY_READER_ID, 'story-pass-1234');
+
+  seedPersonalDiary(world, options);
+  seedNotificationsAndTime(world, locale);
+}
+
+async function seedStoryRoutines(backend: MemoryBackend, locale: StoryLocaleCode): Promise<void> {
+  const minjun = backend.as(STORY_MEMBER_MINJUN_ID);
+  minjun.latency = 0;
+  const seoyeon = backend.as(STORY_MEMBER_SEOYEON_ID);
+  seoyeon.latency = 0;
+  const [routinesApi, minjunRoutines, seoyeonRoutines] = await Promise.all([
+    backend.routines(),
+    minjun.routines(),
+    seoyeon.routines(),
+  ]);
 
   const focusHabit = await routinesApi.create(STORY_TEAM_WS_ID, {
     title: bi(locale, 'Morning Deep Work', '오전 딥워크'),
@@ -268,15 +299,57 @@ export async function seedStoryAsyncDomains(
     targetValue: 30,
     targetDaysPerWeek: 5,
   });
+  const weeklyReview = await routinesApi.create(STORY_TEAM_WS_ID, {
+    title: bi(locale, 'Weekly Design Critique', '주간 디자인 점검'),
+    icon: '✨',
+    color: 'violet',
+    kind: 'check',
+    targetDaysPerWeek: 3,
+  });
 
-  // Seed recent days for streaks + partial today check-in.
-  for (const date of ['2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']) {
+  // Seed recent days for streaks, today check-ins, and multi-member team rows.
+  for (const date of [
+    '2026-11-08',
+    '2026-11-09',
+    '2026-11-10',
+    '2026-11-11',
+    '2026-11-12',
+    '2026-11-13',
+  ]) {
     await routinesApi.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
   }
-  for (const date of ['2026-11-11', '2026-11-12']) {
+  for (const date of ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-13']) {
+    await minjunRoutines.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
+  }
+  for (const date of ['2026-11-08', '2026-11-10', '2026-11-12', '2026-11-13']) {
+    await seoyeonRoutines.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
+  }
+  for (const date of ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12']) {
     await routinesApi.putLog(STORY_TEAM_WS_ID, readingMetric.id, date, { value: 35 });
   }
   await routinesApi.putLog(STORY_TEAM_WS_ID, readingMetric.id, '2026-11-13', { value: 15 });
+  for (const date of ['2026-11-10', '2026-11-12', '2026-11-13']) {
+    await minjunRoutines.putLog(STORY_TEAM_WS_ID, readingMetric.id, date, { value: 40 });
+  }
+  for (const date of ['2026-11-09', '2026-11-11', '2026-11-13']) {
+    await routinesApi.putLog(STORY_TEAM_WS_ID, weeklyReview.id, date, { value: 1 });
+    await seoyeonRoutines.putLog(STORY_TEAM_WS_ID, weeklyReview.id, date, { value: 1 });
+  }
+}
+
+/** Seeds WeakMap-backed memory domains (routines & FSRS flashcards) deterministically. */
+export async function seedStoryAsyncDomains(
+  backend: MemoryBackend,
+  locale: StoryLocaleCode,
+): Promise<void> {
+  const [fsrsApi, appearancesApi] = await Promise.all([backend.fsrs(), backend.pageAppearances()]);
+
+  await appearancesApi.put(STORY_TEAM_WS_ID, 'block', STORY_CARD_IDS.releaseChecklist, {
+    coverKind: 'gradient',
+    coverPreset: 'ocean',
+  });
+
+  await seedStoryRoutines(backend, locale);
 
   // Seed due personal FSRS flashcards linked to the course units.
   await fsrsApi.createCard(STORY_TEAM_WS_ID, {

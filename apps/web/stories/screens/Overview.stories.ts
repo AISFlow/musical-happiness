@@ -24,6 +24,13 @@ const SCREEN_STORY_OPTIONS = [
   'screens-03-wiki-course-journal-diary-trip--journal',
   'screens-03-wiki-course-journal-diary-trip--three-year-diary',
   'screens-03-wiki-course-journal-diary-trip--trip',
+  'screens-04-workspace-personal-pages--knowledge-graph',
+  'screens-04-workspace-personal-pages--routines',
+  'screens-04-workspace-personal-pages--goals',
+  'screens-04-workspace-personal-pages--my-time',
+  'screens-04-workspace-personal-pages--paper-library',
+  'screens-04-workspace-personal-pages--catalog',
+  'screens-04-workspace-personal-pages--reader',
 ] as const;
 
 const meta = {
