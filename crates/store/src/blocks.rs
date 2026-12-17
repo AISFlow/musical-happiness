@@ -29,8 +29,8 @@ use crate::notification_noting::{self, Telling};
 pub(crate) const BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type, title, \
                              fields, created_at, updated_at, container_id, number, body";
 
-/// The column of a block read with [`BLOCK_COLUMNS`] + [`EDITED_AT_COLUMN`] that says
-/// when its body was last changed.
+/// The column of a block read with [`BLOCK_COLUMNS`] + [`crate::comment_versions::EDITED_AT_COLUMN`]
+/// that says when its body was last changed.
 const EDITED_AT: usize = 12;
 
 /// The columns that [`BLOCK_COLUMNS`] does not read: what is worked out from the body

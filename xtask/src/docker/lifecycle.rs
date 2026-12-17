@@ -287,15 +287,8 @@ pub(super) fn free_port() -> Result<u16> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::secrets::TempDir;
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn curl_places_disable_first() {

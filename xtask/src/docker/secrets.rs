@@ -175,18 +175,21 @@ pub(super) fn base64(bytes: &[u8]) -> String {
     text
 }
 
+/// A temporary test directory removed on drop.
+#[cfg(test)]
+pub(super) struct TempDir(pub(super) PathBuf);
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::mail;
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn base64_is_the_standard_alphabet_with_padding() {
@@ -198,13 +201,13 @@ mod tests {
         assert_eq!(base64(&[0; 32]).len(), 44);
     }
 
-    /// The variables the secrets of `docker/compose.yaml` are read from: compose refuses
-    /// to start while one is not set, naming it.
-    fn secret_variables(compose: &str) -> Vec<&str> {
-        let (_, secrets) = compose
+    /// The environment variable names that `docker/compose.yaml` reads under `secrets:`:
+    /// compose refuses to start while one is not set, naming it.
+    fn compose_env_keys(compose: &str) -> Vec<&str> {
+        let (_, section) = compose
             .rsplit_once("\nsecrets:\n")
             .expect("the compose file ends with its secrets");
-        secrets
+        section
             .lines()
             .filter_map(|line| line.trim().strip_prefix("environment:"))
             .map(str::trim)
@@ -217,22 +220,22 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../docker/compose.yaml"),
         )
         .expect("the compose file of the installation");
-        let variables = secret_variables(&compose);
+        let keys = compose_env_keys(&compose);
         assert!(
-            variables.len() >= 12,
-            "secrets read from the compose file: {variables:?}"
+            keys.len() >= 12,
+            "expected at least 12 compose env entries, got {}",
+            keys.len()
         );
         let secrets = Secrets::new().expect("random secrets");
         // As `run` writes it: the secrets' lines, then the mail providers'.
         let mut env = secrets.env_file(&images::Names::for_tests(), 18080);
         env.push_str(&mail::Keys::for_tests().env_lines());
-        for variable in variables {
+        for (idx, key) in keys.iter().enumerate() {
             // The tunnel's token is read by its profile alone.
-            if variable != "FVOCI_TUNNEL_TOKEN" {
+            if *key != "FVOCI_TUNNEL_TOKEN" {
                 assert!(
-                    env.lines()
-                        .any(|line| line.starts_with(&format!("{variable}="))),
-                    "{variable} is read by compose and not set by the trial's .env"
+                    env.lines().any(|line| line.starts_with(&format!("{key}="))),
+                    "compose env entry #{idx} is missing from the trial's .env"
                 );
             }
         }
