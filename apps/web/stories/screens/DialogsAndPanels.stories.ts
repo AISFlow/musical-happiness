@@ -30,41 +30,27 @@ const DIARY_ROUTE: Route = {
   diaryId: STORY_DIARY_ID,
 };
 
-async function waitForDom<T extends Element = HTMLElement>(
-  root: ParentNode,
-  selector: string,
-  timeout = 10_000,
-): Promise<T> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const found = root.querySelector<T>(selector);
-    if (found) return found;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error(`Timed out waiting for ${selector}`);
-}
-
 async function clickTrigger(root: ParentNode, selector: string): Promise<void> {
-  const trigger = await waitForDom(root, selector);
+  const trigger = await waitForSelector(root, selector);
   trigger.click();
 }
 
 async function openViewMoreAction(root: HTMLElement, actionId: string): Promise<void> {
-  await waitForDom(root, '[data-testid="board-page"]');
-  const more = await waitForDom(root, '[data-testid="view-header"] [data-tool="more"]');
-  more.dispatchEvent(
-    new PointerEvent('pointerdown', {
-      button: 0,
-      ctrlKey: false,
-      pointerType: 'mouse',
-      bubbles: true,
-    }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  if (!document.querySelector(`[data-action="${actionId}"]`)) {
+  await waitForSelector(root, '[data-testid="board-page"]');
+  const more = await waitForSelector(root, '[data-testid="view-header"] [data-tool="more"]');
+  if (more.getAttribute('aria-haspopup') === 'dialog') {
     more.click();
+  } else {
+    more.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        button: 0,
+        ctrlKey: false,
+        pointerType: 'mouse',
+        bubbles: true,
+      }),
+    );
   }
-  const item = await waitForDom(document, `[data-action="${actionId}"]`);
+  const item = await waitForSelector(document, `[data-action="${actionId}"]`);
   item.click();
 }
 
@@ -94,7 +80,7 @@ export const Search: Story = {
         kind: 'page',
       });
       await clickTrigger(root, '[data-testid="open-search"]');
-      await waitForDom(document, '[data-testid="search-dialog"]');
+      await waitForSelector(document, '[data-testid="search-dialog"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -109,10 +95,13 @@ export const SearchResults: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
       await clickTrigger(root, '[data-testid="open-search"]');
-      const field = await waitForDom<HTMLInputElement>(document, '[data-testid="search-field"]');
+      const field = await waitForSelector<HTMLInputElement>(
+        document,
+        '[data-testid="search-field"]',
+      );
       field.value = 'FVOCI';
       field.dispatchEvent(new Event('input', { bubbles: true }));
-      await waitForDom(document, '[data-testid="search-hits"]');
+      await waitForSelector(document, '[data-testid="search-hits"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -126,19 +115,24 @@ export const SearchResults: Story = {
 export const Settings: Story = {
   args: {
     settingsOpen: true,
+    onReady: async () => {
+      await waitForTestId(document, 'settings-dialog');
+      await waitForTestId(document, 'account-settings-nav');
+    },
   },
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(document, 'settings-dialog');
+    await waitForTestId(document, 'account-settings-nav');
   },
 };
 
 export const BoardShare: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
-      await waitForDom(root, '[data-testid="board-page"]');
+      await waitForSelector(root, '[data-testid="board-page"]');
       await clickTrigger(root, '[data-testid="share-board"]');
-      await waitForDom(document, '[data-testid="share-dialog"]');
+      await waitForSelector(document, '[data-testid="share-dialog"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -152,9 +146,9 @@ export const BoardShare: Story = {
 export const Trash: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
-      await waitForDom(root, '[data-testid="board-page"]');
+      await waitForSelector(root, '[data-testid="board-page"]');
       await clickTrigger(root, '[data-testid="open-card-trash"]');
-      await waitForDom(document, '[data-testid="card-trash"]');
+      await waitForSelector(document, '[data-testid="card-trash"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -168,7 +162,7 @@ export const Members: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
       await clickTrigger(root, '[data-testid="open-people"]');
-      await waitForDom(document, '[data-testid="people-dialog"]');
+      await waitForSelector(document, '[data-testid="people-dialog"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -181,7 +175,7 @@ export const AddContainer: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
       await clickTrigger(root, '[data-testid="add-board"]');
-      await waitForDom(document, '[data-testid="template-picker"]');
+      await waitForSelector(document, '[data-testid="template-picker"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -199,7 +193,7 @@ export const AddContainerPrivate: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
       await clickTrigger(root, '[data-testid="add-board"]');
-      const radio = await waitForDom<HTMLInputElement>(
+      const radio = await waitForSelector<HTMLInputElement>(
         document,
         '[data-testid="new-visibility-private"]',
       );
@@ -223,7 +217,7 @@ export const AddContainerPersonal: Story = {
     workspaceId: STORY_PERSONAL_WS_ID,
     onReady: async (root: HTMLElement) => {
       await clickTrigger(root, '[data-testid="add-board"]');
-      await waitForDom(document, '[data-testid="template-picker"]');
+      await waitForSelector(document, '[data-testid="template-picker"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -246,13 +240,13 @@ export const KeyboardShortcuts: Story = {
 export const BoardInsights: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
-      await waitForDom(root, '[data-testid="board-page"]');
+      await waitForSelector(root, '[data-testid="board-page"]');
       const direct = root.querySelector<HTMLElement>(
         '[data-testid="view-header"] [data-tool="insights"]',
       );
       if (direct) direct.click();
       else await openViewMoreAction(root, 'insights');
-      await waitForDom(document, '[data-testid="board-insights"]');
+      await waitForSelector(document, '[data-testid="board-insights"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -266,7 +260,7 @@ export const BoardAutomations: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
       await openViewMoreAction(root, 'automations');
-      await waitForDom(document, '[data-testid="automations"]');
+      await waitForSelector(document, '[data-testid="automations"]');
     },
   },
   play: async ({ canvasElement }) => {
@@ -286,7 +280,7 @@ export const Notifications: Story = {
   args: {
     onReady: async (root: HTMLElement) => {
       await clickTrigger(root, '[data-testid="open-notifications"]');
-      await waitForDom(document, '[data-testid="notifications"]');
+      await waitForSelector(document, '[data-testid="notifications"]');
     },
   },
   play: async ({ canvasElement }) => {
