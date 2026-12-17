@@ -14,6 +14,8 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import SearchIcon from '@lucide/svelte/icons/search';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -130,7 +132,11 @@
   const switchSecret = (request: OperatorSecretModulesRequest) => plans.switchSecret(request);
 
   $effect.pre(() => {
-    if (!import.meta.env.STORYBOOK && plans.secret) secretModulesChunk.ensure();
+    if (!import.meta.env.STORYBOOK && plans.secret) {
+      untrack(() => {
+        secretModulesChunk.ensure();
+      });
+    }
   });
 </script>
 
@@ -236,5 +242,20 @@
     {#key plans.secret.orgId}
       <SecretModules modules={plans.secret} {switchSecret} />
     {/key}
+  {:else if !import.meta.env.STORYBOOK && plans.secret && secretModulesChunk.failed}
+    <div class="flex items-center gap-3 rounded-lg border bg-card p-5">
+      <p class="min-w-0 flex-1 text-sm text-muted-foreground" role="alert">
+        {m.app_problem_load()}
+      </p>
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        onclick={() => {
+          secretModulesChunk.retry();
+        }}
+      >
+        {m.app_retry()}
+      </Button>
+    </div>
   {/if}
 </div>

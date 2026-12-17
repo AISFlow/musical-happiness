@@ -115,6 +115,8 @@ export const OrganizationAdmin: Story = {
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'org-page');
+    await waitForSelector(canvasElement, '#org-sec-workspaces');
+    await waitForTestId(canvasElement, 'org-records');
   },
 };
 

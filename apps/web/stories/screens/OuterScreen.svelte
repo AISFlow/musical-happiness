@@ -9,6 +9,7 @@
 
   import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { setFileSource } from '$lib/editor/files.ts';
+  import { setHangulSource } from '$lib/file-viewer/hangul.ts';
   import ConfirmEmailPage from '$lib/features/account/ConfirmEmailPage.svelte';
   import RequestPasswordPage from '$lib/features/account/RequestPasswordPage.svelte';
   import ResetPasswordPage from '$lib/features/account/ResetPasswordPage.svelte';
@@ -178,6 +179,7 @@
       releaseOverlayEntries();
       viewing.forget();
       setFileSource({ url: () => undefined });
+      setHangulSource(() => Promise.resolve(true));
       setRegionalSettings(DEFAULT_REGIONAL_SETTINGS);
       made?.close();
       forgetUnscoped();

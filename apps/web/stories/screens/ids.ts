@@ -76,8 +76,8 @@ export const STORY_TRIP_NOTE_IDS = {
 } as const;
 
 export const STORY_GOAL_ID = 'goal-q4-reliability';
-export const STORY_STUDIO_FILE_ID = '01930000-0000-7000-8000-00000000e001';
-export const STORY_STUDIO_NOTES_FILE_ID = '01930000-0000-7000-8000-00000000e002';
+export const STORY_STUDIO_FILE_ID = '01930000-0000-7000-8000-000000007001';
+export const STORY_STUDIO_NOTES_FILE_ID = '01930000-0000-7000-8000-000000007002';
 
 export function bi(locale: StoryLocaleCode, en: string, ko: string): string {
   return locale === 'ko' ? ko : en;
