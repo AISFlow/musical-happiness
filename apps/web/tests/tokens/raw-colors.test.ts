@@ -134,25 +134,27 @@ describe('the colours that have to be written out', () => {
     if (!value) throw new Error(`app.css has no --background for ${selector}`);
     return parseOklch(value);
   };
-  /** A colour as `#rrggbb`: the channels are linear and are encoded for the screen first. */
-  const hex = (colour: Color): string => {
-    const channel = (linear: number): string => {
+  /** A colour as CSS Color 4 `rgb(r g b)`: the channels are linear and are encoded for the screen first. */
+  const rgb = (colour: Color): string => {
+    const channel = (linear: number): number => {
       const encoded = linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
-      return Math.round(Math.min(1, Math.max(0, encoded)) * 255)
-        .toString(16)
-        .padStart(2, '0');
+      return Math.round(Math.min(1, Math.max(0, encoded)) * 255);
     };
-    return `#${channel(colour.r)}${channel(colour.g)}${channel(colour.b)}`;
+    return `rgb(${channel(colour.r)} ${channel(colour.g)} ${channel(colour.b)})`;
   };
 
   it('are the page colours of the two themes', () => {
-    expect(THEME_COLORS.light).toBe(hex(background(':root')));
-    expect(THEME_COLORS.dark).toBe(hex(background('.dark')));
+    expect(THEME_COLORS.light).toBe(rgb(background(':root')));
+    expect(THEME_COLORS.dark).toBe(rgb(background('.dark')));
   });
 
   it('are the same in index.html, which cannot ask the style sheet yet', () => {
     const html = readFileSync(path.join(WEB, 'index.html'), 'utf8');
-    const written = [...html.matchAll(/#[0-9a-f]{6}\b/g)].map((match) => match[0]).sort();
+    const hexMatches = [
+      ...html.matchAll(/(?<![\w&/-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g),
+    ];
+    expect(hexMatches).toEqual([]);
+    const written = [...html.matchAll(/\brgb\(\d+ \d+ \d+\)/g)].map((match) => match[0]).sort();
     expect([...new Set(written)]).toEqual([THEME_COLORS.dark, THEME_COLORS.light].sort());
     expect(html).toContain(`dark ? '${THEME_COLORS.dark}' : '${THEME_COLORS.light}'`);
     expect(html).toContain(`<meta name="theme-color" content="${THEME_COLORS.light}" />`);

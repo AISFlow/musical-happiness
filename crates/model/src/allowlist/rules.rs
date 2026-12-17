@@ -1,4 +1,4 @@
-//! Attribute rules and string predicates for [`super`] (`BODY_VERSION = 10`).
+//! Attribute rules and string predicates for [`super`] (`BODY_VERSION = 0`).
 
 use serde_json::Value;
 

@@ -27,13 +27,21 @@ async function remember(page: Page, settings: object): Promise<void> {
 
 test('a remembered dark screen is dark before the app starts', async ({ page }) => {
   await remember(page, { theme: 'dark' });
-  expect(await beforeTheApp(page)).toMatchObject({ dark: true, scheme: 'dark', bar: '#0a0a0a' });
+  expect(await beforeTheApp(page)).toMatchObject({
+    dark: true,
+    scheme: 'dark',
+    bar: 'rgb(22 31 56)',
+  });
 });
 
 test('a remembered light screen stays light on a device set to dark', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await remember(page, { theme: 'light' });
-  expect(await beforeTheApp(page)).toMatchObject({ dark: false, scheme: 'light', bar: '#ffffff' });
+  expect(await beforeTheApp(page)).toMatchObject({
+    dark: false,
+    scheme: 'light',
+    bar: 'rgb(249 250 252)',
+  });
 });
 
 test('with nothing remembered the device decides', async ({ page }) => {
@@ -59,7 +67,7 @@ test('something else under the key does not stop the page', async ({ page }) => 
   await page.addInitScript(() => {
     localStorage.setItem('fvoci:display', 'not json');
   });
-  expect(await beforeTheApp(page)).toMatchObject({ dark: false, bar: '#ffffff' });
+  expect(await beforeTheApp(page)).toMatchObject({ dark: false, bar: 'rgb(249 250 252)' });
 });
 
 test('once the app runs, the account decides, and what it says is remembered for next time', async ({
@@ -73,11 +81,14 @@ test('once the app runs, the account decides, and what it says is remembered for
   await expect(page.getByTestId('app-shell')).toBeVisible();
   await expect(page.locator('html')).toHaveClass(/dark/);
   const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(background).not.toBe('rgb(255, 255, 255)');
+  expect(background).not.toBe('rgb(249, 250, 252)');
   // And the device now remembers it for the script that runs before the app.
   const remembered = await page.evaluate(() => localStorage.getItem('fvoci:display'));
   expect(JSON.parse(remembered ?? '{}')).toMatchObject({ theme: 'dark' });
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0a0a0a');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+    'content',
+    'rgb(22 31 56)',
+  );
 });
 
 test('the page runs under a content security policy that allows its one inline script by hash', async ({
@@ -110,5 +121,5 @@ test('under the policy, the inline script still sets the theme before the app', 
   page,
 }) => {
   await remember(page, { theme: 'dark' });
-  expect(await beforeTheApp(page)).toMatchObject({ dark: true, bar: '#0a0a0a' });
+  expect(await beforeTheApp(page)).toMatchObject({ dark: true, bar: 'rgb(22 31 56)' });
 });

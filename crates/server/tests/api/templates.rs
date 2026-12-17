@@ -45,8 +45,8 @@ async fn get_templates_returns_the_built_in_templates() {
         "all are open"
     );
     assert!(
-        boards.iter().all(|board| board.template_version == 14),
-        "all are at the current version (14)"
+        boards.iter().all(|board| board.template_version == 0),
+        "all are at the current version (0)"
     );
     assert!(
         boards

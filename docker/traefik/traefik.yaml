@@ -43,6 +43,9 @@ certificatesResolvers:
     acme:
       email: "ops@example.com"
       storage: /acme/acme.json
+      keyType: EC384
+      profile: tlsserver
+      certificatesDuration: 1080
       # Mode 1 — Public :443 host (direct Traefik or Cloudflare DNS-only):
       # Let's Encrypt TLS-ALPN-01 validates over TCP :443 with no port 80 required.
       tlsChallenge: {}

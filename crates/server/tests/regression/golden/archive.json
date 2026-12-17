@@ -291,7 +291,7 @@
       ],
       "version": {
         "date": "<ts>",
-        "version": 1
+        "version": 0
       }
     }
   },
@@ -524,7 +524,7 @@
         "modifiedBy": "<id:22>",
         "properties": {},
         "showDescription": true,
-        "templateVersion": 14,
+        "templateVersion": 0,
         "title": "Getting started with FVOCI",
         "updatedAt": "<ts>",
         "visibility": "private",

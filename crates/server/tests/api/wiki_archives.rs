@@ -207,13 +207,13 @@ async fn the_workspace_archive_has_its_wikis_and_a_card_names_the_imported_page(
     ts.teardown().await;
 }
 
-/// An archive of version 1 of the given `container.jsonl`s, each its lines, in that order.
+/// An archive of version 0 of the given `container.jsonl`s, each its lines, in that order.
 fn archive_of(boards: &[&[Value]]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     for (at, lines) in boards.iter().enumerate() {
         writer

@@ -77,7 +77,7 @@ fn archive_with(entries: &[(&str, &[u8])], method: zip::CompressionMethod) -> Ve
     archive_of(&board, entries, method)
 }
 
-/// An archive of version 1 with one board, the line `board` of its `container.jsonl`, and
+/// An archive of version 0 with one board, the line `board` of its `container.jsonl`, and
 /// the given entries beside it.
 fn archive_of(
     board: &serde_json::Value,
@@ -88,7 +88,7 @@ fn archive_of(
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     writer
         .start_file("b1/container.jsonl", options)
@@ -626,7 +626,7 @@ async fn a_large_version_json_is_no_archive() {
     let ts = Setup::native().start().await.init_basic().await;
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
-    let mut version = br#"{"version":1,"date":1}"#.to_vec();
+    let mut version = br#"{"version":0,"date":1}"#.to_vec();
     version.resize(65 * 1024, b' ');
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file("version.json", options).expect("start");
@@ -701,7 +701,7 @@ async fn duplicate_entries_in_native_archive_are_refused_with_400() {
     // Case 1: duplicate `(dir, "container.jsonl")` via normalized path alias.
     let mut w1 = zip::ZipWriter::new(Cursor::new(Vec::new()));
     w1.start_file("version.json", opts).expect("start");
-    w1.write_all(br#"{"version":1,"date":1}"#).expect("write");
+    w1.write_all(br#"{"version":0,"date":1}"#).expect("write");
     for path in ["b1/container.jsonl", "./b1/container.jsonl"] {
         w1.start_file(path, opts).expect("start");
         w1.write_all(format!("{board}\n").as_bytes())
@@ -762,7 +762,7 @@ fn oversized_after_rename_native_zip() -> Vec<u8> {
         .compression_method(zip::CompressionMethod::Deflated);
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file("version.json", opts).expect("v");
-    writer.write_all(br#"{"version":1,"date":1}"#).expect("v");
+    writer.write_all(br#"{"version":0,"date":1}"#).expect("v");
     writer.start_file("b1/container.jsonl", opts).expect("b1");
     writer.write_all(format!("{b1}\n").as_bytes()).expect("b1");
     writer.start_file("b2/container.jsonl", opts).expect("b2");
@@ -869,7 +869,7 @@ fn native_archive_entries(entries: &[(&str, &str)]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     for (name, content) in entries {
         writer.start_file(*name, options).expect("start");

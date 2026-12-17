@@ -203,6 +203,9 @@ services:
       - --certificatesresolvers.letsencrypt.acme.email=${EMBED_ACME_EMAIL:-ops@example.com}
       - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --certificatesresolvers.letsencrypt.acme.keytype=EC384
+      - --certificatesresolvers.letsencrypt.acme.profile=tlsserver
+      - --certificatesresolvers.letsencrypt.acme.certificatesduration=1080
       - --providers.file.directory=/etc/traefik/dynamic
       - --providers.file.watch=true
     environment:

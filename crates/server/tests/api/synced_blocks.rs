@@ -643,7 +643,7 @@ async fn the_blocks_that_embed_a_synced_block_follow_their_bodies_and_the_trash(
     th.teardown().await;
 }
 
-/// A ZIP archive of version 1 with one `container.jsonl` of `lines` per board.
+/// A ZIP archive of version 0 with one `container.jsonl` of `lines` per board.
 fn archive_of(boards: &[&[Value]]) -> Vec<u8> {
     use std::io::{Cursor, Write as _};
 
@@ -651,7 +651,7 @@ fn archive_of(boards: &[&[Value]]) -> Vec<u8> {
     let options = zip::write::SimpleFileOptions::default();
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     for (at, lines) in boards.iter().enumerate() {
         writer

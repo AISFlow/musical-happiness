@@ -65,7 +65,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// users of the workspace who are not guests, at the import as when the upload was
 /// opened: a user who may not import any more is refused, and the upload is thrown away.
 ///
-/// The archive is of version 1, as the export routes write it. Any other version in
+/// The archive is of version 0, as the export routes write it. Any other version in
 /// `version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and
 /// nothing of them is stored. An archive of more than 10,000 entries, whose entries
 /// unpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB

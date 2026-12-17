@@ -35,7 +35,7 @@ fn build_zip(board_id: &str, container_jsonl: &str) -> Vec<u8> {
         let mut zip = ZipWriter::new(&mut cursor);
         let options = SimpleFileOptions::default();
         zip.start_file("version.json", options).expect("version");
-        zip.write_all(br#"{"version":1,"date":1700000000000}"#)
+        zip.write_all(br#"{"version":0,"date":1700000000000}"#)
             .expect("write version");
         zip.start_file(format!("{board_id}/container.jsonl"), options)
             .expect("jsonl");

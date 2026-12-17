@@ -1,4 +1,4 @@
-//! Static regression tests for Traefik v3 WebDAV `sanitizePath` and dot-segment guard configs.
+//! Static regression tests for Traefik v3 WebDAV `sanitizePath`, dot-segment guard, and ACME configs.
 
 use std::fs;
 
@@ -383,5 +383,68 @@ fn oci_embed_traefik_configs_disable_response_buffering() {
             host_comments.contains(required),
             "deploy/oci-embed/traefik/host-dynamic/fvoci-embed.yaml must document `{required}` for RAM-backed temp storage"
         );
+    }
+}
+
+/// Asserts that a compose file's `services.proxy.command` pins ACME EC384, `tlsserver`, and 45d (`1080`h).
+fn assert_compose_acme_ec384_45d(relative: &str) {
+    let content = read_repo_file(relative);
+    assert!(
+        !content.to_ascii_uppercase().contains("EC256"),
+        "{relative}: ACME config must never specify EC256"
+    );
+    let lines: Vec<&str> = content.lines().collect();
+    let command = yaml_section(&lines, &["services", "proxy", "command"])
+        .unwrap_or_else(|| panic!("{relative}: missing `services.proxy.command`"));
+    let flags = yaml_list(command);
+    for required in [
+        "--certificatesresolvers.letsencrypt.acme.keytype=EC384",
+        "--certificatesresolvers.letsencrypt.acme.profile=tlsserver",
+        "--certificatesresolvers.letsencrypt.acme.certificatesduration=1080",
+    ] {
+        assert!(
+            flags.iter().any(|flag| flag == required),
+            "{relative}: services.proxy.command must set `{required}`"
+        );
+    }
+}
+
+/// Asserts that a Traefik static config pins ACME EC384, `tlsserver`, and 45d (`1080`h).
+fn assert_traefik_static_acme_ec384_45d(relative: &str) {
+    let content = read_repo_file(relative);
+    assert!(
+        !content.to_ascii_uppercase().contains("EC256"),
+        "{relative}: ACME config must never specify EC256"
+    );
+    let lines: Vec<&str> = content.lines().collect();
+    let acme = yaml_section(&lines, &["certificatesResolvers", "letsencrypt", "acme"])
+        .unwrap_or_else(|| panic!("{relative}: missing `certificatesResolvers.letsencrypt.acme`"));
+    assert_eq!(
+        yaml_scalar(acme, "keyType").as_deref(),
+        Some("EC384"),
+        "{relative}: ACME keyType must be EC384"
+    );
+    assert_eq!(
+        yaml_scalar(acme, "profile").as_deref(),
+        Some("tlsserver"),
+        "{relative}: ACME profile must be tlsserver"
+    );
+    assert_eq!(
+        require_u32(acme, "certificatesDuration", relative),
+        1080,
+        "{relative}: ACME certificatesDuration must be 1080 hours (45 days)"
+    );
+}
+
+#[test]
+fn traefik_acme_configs_pin_ec384_tlsserver_and_45d_duration() {
+    for compose in ["docker/compose.yaml", "deploy/oci-embed/compose.yaml"] {
+        assert_compose_acme_ec384_45d(compose);
+    }
+    for static_cfg in [
+        "docker/traefik/traefik.yaml",
+        "deploy/oci-embed/traefik/traefik.yaml",
+    ] {
+        assert_traefik_static_acme_ec384_45d(static_cfg);
     }
 }

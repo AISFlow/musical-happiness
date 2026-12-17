@@ -462,7 +462,7 @@ fn archive_of(lines: &[Value]) -> Vec<u8> {
     let options = zip::write::SimpleFileOptions::default();
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     writer
         .start_file("c0/container.jsonl", options)
