@@ -272,10 +272,11 @@ async fn a_workbook_written_over_a_trip_keeps_each_matching_note_in_the_workbook
         matches!(&refused, Err(StoreError::Stale { id, .. }) if id == overview),
         "a note the caller does not hold the room of is not written over: {refused:?}"
     );
-    let (written, trashed) = test
+    let (updated, written, trashed) = test
         .replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
         .await
         .expect("workbook written over the trip");
+    assert_eq!(updated.title, "Trip", "a named trip keeps its title");
     assert_eq!(written.len(), 4);
     let trashed: Vec<&str> = trashed.iter().map(|note| note.id.as_str()).collect();
     assert_eq!(trashed, [day_11], "the day the workbook has none for");
@@ -534,7 +535,7 @@ async fn a_workbook_is_written_only_by_its_writer_as_checked_over_the_settings_u
     )
     .await
     .expect("settings changed meanwhile");
-    let (written, _) = test
+    let (_, written, _) = test
         .replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
         .await
         .expect("written by the editor the check let in");
@@ -568,5 +569,67 @@ async fn a_workbook_is_written_only_by_its_writer_as_checked_over_the_settings_u
     );
     assert_eq!(settings.end_date, None, "cleared as the workbook says");
     assert_eq!(settings.default_trip_currency, "JPY");
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn an_untitled_trip_adopts_the_workbooks_title_while_a_named_trip_keeps_its_own() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "traveler").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+
+    let mut untitled = Container {
+        kind: ContainerKind::Trip,
+        title: String::new(),
+        ..new_board(&new_id(), &workspace_id, ContainerVisibility::Private)
+    };
+    let admin = test
+        .insert_container_with_admin(&mut untitled, &user_id)
+        .await
+        .expect("untitled trip stored");
+    let seeds = seed_trip_notes(None, None, TripSeedLanguage::English);
+    let (_, notes) = test
+        .init_trip(
+            &untitled.id,
+            ExternalGeoDefault::Blocked,
+            (None, None),
+            &seeds,
+            &user_id,
+        )
+        .await
+        .expect("untitled trip begun");
+    let held: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
+    let asked = Standing {
+        user_id: &user_id,
+        workspace_role: Some(WorkspaceRole::Member),
+        member: Some(&admin),
+        team_role: None,
+    };
+
+    let mut bundle = a_workbook_of_two_notes(TripSettingsUpdate::default());
+    bundle.title = "  Jeju Spring  ".to_owned();
+    let (adopted, written, _) = test
+        .replace_trip_from_bundle(&untitled.id, &bundle, &held, asked)
+        .await
+        .expect("untitled trip replaced");
+    assert_eq!(adopted.title, "Jeju Spring");
+    let stored = test
+        .get_container(&untitled.id)
+        .await
+        .expect("stored untitled trip");
+    assert_eq!(stored.title, "Jeju Spring");
+
+    bundle.title = "Renamed By Second Workbook".to_owned();
+    let held_after: Vec<String> = written.iter().map(|note| note.id.clone()).collect();
+    let (kept, _, _) = test
+        .replace_trip_from_bundle(&untitled.id, &bundle, &held_after, asked)
+        .await
+        .expect("named trip replaced");
+    assert_eq!(kept.title, "Jeju Spring");
+    let stored_again = test
+        .get_container(&untitled.id)
+        .await
+        .expect("stored named trip");
+    assert_eq!(stored_again.title, "Jeju Spring");
     test.teardown().await;
 }

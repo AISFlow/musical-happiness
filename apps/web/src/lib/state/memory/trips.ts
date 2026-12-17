@@ -6,6 +6,7 @@
  * memory (`World.tripGeo`): without a key it is none, the routes are estimated
  * offline, and there is no picture of a map. A workbook is not read here.
  */
+import { CONTAINERS } from '../../api/contract-bounds.ts';
 import { parseLocationText } from '../../logic/trip-location.ts';
 import { estimateRoute } from '../../logic/trip-places.ts';
 import { encodePolyline, geodesicPoints } from '../../logic/trip-polyline.ts';
@@ -241,10 +242,20 @@ export class MemoryTrips implements Trips {
     return { container, counts, warnings: ['workbook_not_read_in_memory'] };
   }
 
-  async replaceXlsx(workspaceId: string, tripId: string, _file: File) {
+  async replaceXlsx(workspaceId: string, tripId: string, file: File) {
     await this.#gate();
     this.#write(workspaceId, tripId);
     const { container } = this.#read(workspaceId, tripId);
+    if (container.title.trim() === '' && !isUnrenamedTripTemplateFilename(file.name)) {
+      const stem = file.name.replace(/\.xlsx$/i, '').trim();
+      if (stem.length > 0 && Array.from(stem).length <= CONTAINERS.titleMaxChars) {
+        container.title = stem;
+        container.modifiedBy = this.#userId;
+        container.updatedAt = this.#world.now();
+        this.#world.tellContainer(tripId, { kind: 'container', container: copy(container) });
+        this.#world.tellUsers([this.#userId], { kind: 'container', container: copy(container) });
+      }
+    }
     const counts = {
       notes: notesOf(this.#world, tripId).length,
       lines: 0,

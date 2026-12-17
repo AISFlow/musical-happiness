@@ -1,17 +1,14 @@
 <!--
   The window of new things, one layer: a title (may stay empty) and, in a
   shared space, who finds it (open by default), asked once at the top; then a
-  card per kind (board, wiki, course, trip (or one read from an .xlsx sheet),
-  and in the reader's own space a diary,
-  another volume each time) that makes it at once, and the templates by kind
-  below. The templates are read each time the window opens: the workspace's
+  card per kind (board, wiki, course, trip, and in the reader's own space a
+  diary, another volume each time) that makes it at once, and the templates by
+  kind below. The templates are read each time the window opens: the workspace's
   (which can be opened to be changed) and then the built-in ones.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
-  import DownloadIcon from '@lucide/svelte/icons/download';
-  import UploadIcon from '@lucide/svelte/icons/upload';
   import XIcon from '@lucide/svelte/icons/x';
 
   import { CONTAINERS } from '$lib/api/contract-bounds.ts';
@@ -100,25 +97,6 @@
 
   /** Where the cards of the kinds are: Enter in the title goes on to the first. */
   let kindsArea = $state<HTMLElement>();
-  /** Picks a workbook to read a trip from. */
-  let xlsxInput = $state<HTMLInputElement>();
-  let downloadingTemplate = $state(false);
-
-  async function downloadTripTemplate(): Promise<void> {
-    const shown = workspace.info;
-    const trips = workspace.backend.trips;
-    if (!shown || !trips || downloadingTemplate) return;
-    downloadingTemplate = true;
-    try {
-      const [{ saveBlob }, api] = await Promise.all([import('$lib/save.ts'), trips()]);
-      const file = await api.templateXlsx(shown.id);
-      saveBlob(file.bytes, file.name);
-    } catch (error) {
-      workspace.report('load', error);
-    } finally {
-      downloadingTemplate = false;
-    }
-  }
 
   /**
    * Enter in the title is done with it: on to the cards of the kinds, one of which makes the
@@ -244,44 +222,6 @@
             onCreate(kind, asked);
           }}
         />
-        {#if workspace.backend.trips && !hasInitialMembers}
-          <input
-            bind:this={xlsxInput}
-            type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            hidden
-            data-testid="new-trip-xlsx-input"
-            onchange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              if (!file) return;
-              const asked = { ...draft(), file };
-              open = false;
-              onCreate('trip', asked);
-            }}
-          />
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              data-testid="new-trip-template-xlsx"
-              aria-disabled={downloadingTemplate}
-              aria-busy={downloadingTemplate}
-              class="flex min-h-touch min-w-0 items-center gap-2 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none aria-disabled:opacity-50"
-              onclick={downloadTripTemplate}
-            >
-              <DownloadIcon class="size-4 shrink-0 text-muted-foreground" />
-              <span class="min-w-0 text-xs text-muted-foreground">{m.trip_template_xlsx()}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="new-trip-xlsx"
-              class="flex min-h-touch min-w-0 items-center gap-2 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              onclick={() => xlsxInput?.click()}
-            >
-              <UploadIcon class="size-4 shrink-0 text-muted-foreground" />
-              <span class="min-w-0 text-xs text-muted-foreground">{m.new_kind_trip_xlsx()}</span>
-            </button>
-          </div>
-        {/if}
       </div>
       {#if !hasInitialMembers}
         <StarterTemplatesSection

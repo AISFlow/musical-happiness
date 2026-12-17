@@ -1,11 +1,15 @@
 /**
- * Blank Trip `.xlsx` template download in `TemplatePicker` and unrenamed template
- * filename handling in `MemoryTrips.importXlsx`.
+ * Trip `.xlsx` workbook UI relocation and title adoption:
+ * - `TemplatePicker` renders uniform container cards without detached Trip `.xlsx` controls,
+ * - `TripHead` exposes `"Files & workbook"` menu items and the dismissible empty-trip quick-start bar,
+ * - `MemoryTrips.importXlsx` / `replaceXlsx` handle unrenamed template filenames and untitled adoption.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { createRawSnippet, tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import TemplatePicker from '$lib/features/shell/TemplatePicker.svelte';
+import TripHead from '$lib/features/trip/TripHead.svelte';
 import { examine } from '$lib/file-viewer/formats.ts';
 import { storedPart, zipEntries } from '$lib/file-viewer/zip-directory.ts';
 import * as saveModule from '$lib/save.ts';
@@ -14,6 +18,7 @@ import { seedWorld } from '$lib/state/memory/seed.ts';
 import { providePeople } from '$lib/state/people.ts';
 import type { People, WorkspaceMember } from '$lib/state/people-types.ts';
 import type { Teams } from '$lib/state/team-types.ts';
+import { TripStore } from '$lib/state/trip.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { readWorkbook } from '../../../src/viewer-frame/xlsx-read.ts';
@@ -25,6 +30,12 @@ function crc32(bytes: Uint8Array): number {
     for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
   }
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function openDropdown(trigger: HTMLElement): Promise<void> {
+  await fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+  await fireEvent.click(trigger, { detail: 1 });
+  await tick();
 }
 
 afterEach(() => {
@@ -75,25 +86,23 @@ async function makeWorkspace() {
   return { world, backend, workspace, otherId };
 }
 
-describe('TemplatePicker blank trip .xlsx download', () => {
-  it('renders download alongside upload, downloads without closing the picker, and hides both when initial members are picked', async () => {
-    const { world, backend, workspace, otherId } = await makeWorkspace();
-    const saveBlobSpy = vi.spyOn(saveModule, 'saveBlob').mockImplementation(() => undefined);
-    const tripsApi = await backend.trips();
-    const realTemplateXlsx = tripsApi.templateXlsx.bind(tripsApi);
-    let releaseTemplate!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseTemplate = resolve;
-    });
-    const templateSpy = vi
-      .spyOn(tripsApi, 'templateXlsx')
-      .mockImplementation(async (workspaceId) => {
-        const result = await realTemplateXlsx(workspaceId);
-        await gate;
-        return result;
-      });
-    vi.spyOn(backend, 'trips').mockResolvedValue(tripsApi);
+async function makeEmptyTrip(title = '') {
+  const ctx = await makeWorkspace();
+  const trips = await ctx.backend.trips();
+  const container = await trips.createTrip(ctx.world.workspace.id, {
+    title,
+    visibility: 'open',
+  });
+  const store = new TripStore(ctx.backend, ctx.world.workspace.id, container.id);
+  await store.load();
+  const snapshot = store.snapshot;
+  if (!snapshot) throw new Error('expected loaded trip snapshot');
+  return { ...ctx, trips, container, store, snapshot };
+}
 
+describe('TemplatePicker uniform container cards', () => {
+  it('omits Trip-only .xlsx controls while rendering kind cards and moving Enter focus from title', async () => {
+    const { workspace } = await makeWorkspace();
     render(TemplatePicker, {
       props: {
         open: true,
@@ -106,19 +115,149 @@ describe('TemplatePicker blank trip .xlsx download', () => {
       },
     });
 
-    const downloadButton = screen.getByTestId('new-trip-template-xlsx');
-    const uploadButton = screen.getByTestId('new-trip-xlsx');
-    expect(downloadButton).toBeInTheDocument();
-    expect(uploadButton).toBeInTheDocument();
+    expect(screen.queryByTestId('new-trip-template-xlsx')).toBeNull();
+    expect(screen.queryByTestId('new-trip-xlsx')).toBeNull();
+    expect(screen.queryByTestId('new-trip-xlsx-input')).toBeNull();
+    expect(screen.getByTestId('empty-board')).toBeInTheDocument();
+    expect(screen.getByTestId('new-wiki')).toBeInTheDocument();
+    expect(screen.getByTestId('new-course')).toBeInTheDocument();
+    expect(screen.getByTestId('new-trip')).toBeInTheDocument();
 
-    // Enter in title input still moves focus to the first kind card button.
     const titleInput = screen.getByTestId('new-title');
     titleInput.focus();
     await fireEvent.keyDown(titleInput, { key: 'Enter' });
     expect(document.activeElement).toBe(screen.getByTestId('empty-board'));
+  });
+});
 
-    // Clicking download preserves keyboard focus with aria-disabled/aria-busy while in flight,
-    // blocks duplicate downloads, calls templateXlsx + saveBlob, and keeps the dialog open.
+describe('TripHead workbook menu and quick-start bar', () => {
+  it('labels the header menu "Files & workbook" and groups export and workbook actions', async () => {
+    const { store, snapshot } = await makeEmptyTrip('Kyoto');
+    render(TripHead, {
+      props: {
+        trip: snapshot,
+        edit: store,
+        own: false,
+        totalKm: 0,
+        tab: 'notes',
+        onTab: vi.fn(),
+        onReplace: vi.fn(),
+      },
+    });
+
+    const menuButton = screen.getByTestId('trip-export');
+    expect(menuButton).toHaveTextContent('Files & workbook');
+    await openDropdown(menuButton);
+
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((el) => ({
+      action: el.dataset.action,
+      text: el.textContent.trim(),
+    }));
+    expect(items).toEqual([
+      { action: 'xlsx', text: 'Save as .xlsx' },
+      { action: 'gpx', text: 'Save as .gpx' },
+      { action: 'geojson', text: 'Save as .geojson' },
+      { action: 'ics', text: 'Save as .ics' },
+      { action: 'template', text: 'Blank workbook to fill in (.xlsx)' },
+      { action: 'replace', text: 'Write a workbook over this trip…' },
+    ]);
+    // Exactly one separator divides export formats from workbook template & replace.
+    expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1);
+    store.close();
+  });
+
+  it('shows quick-start bar on empty editable trips and hides it when read-only, populated, notice, or problem', async () => {
+    const { store, snapshot } = await makeEmptyTrip('');
+    const onReplace = vi.fn();
+    const view = render(TripHead, {
+      props: {
+        trip: snapshot,
+        edit: store,
+        own: false,
+        totalKm: 0,
+        hasLivePlaces: false,
+        tab: 'notes',
+        onTab: vi.fn(),
+        onReplace,
+      },
+    });
+
+    expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('trip-template-xlsx')).toBeInTheDocument();
+    expect(screen.getByTestId('trip-import-xlsx')).toBeInTheDocument();
+
+    // Hidden when read-only (no onReplace or canEdit = false).
+    await view.rerender({ onReplace: undefined });
+    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    await view.rerender({ onReplace });
+    expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
+
+    // Hidden when live places exist or trip has dates/budget/expenses/travelers.
+    await view.rerender({ hasLivePlaces: true });
+    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    await view.rerender({
+      hasLivePlaces: false,
+      trip: { ...snapshot, settings: { ...snapshot.settings, startDate: '2026-08-01' } },
+    });
+    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    await view.rerender({ trip: snapshot });
+    expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
+
+    // Hidden while notice or problem is shown.
+    const notice = createRawSnippet(() => ({ render: () => '<span>Imported</span>' }));
+    await view.rerender({ notice });
+    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    await view.rerender({ notice: undefined });
+    expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
+
+    store.problem = new Error('boom');
+    await tick();
+    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    store.problem = undefined;
+    await tick();
+    expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
+
+    // Dismissing hides the bar for this trip while keeping the header menu available.
+    await fireEvent.click(screen.getByTestId('trip-workbook-bar-dismiss'));
+    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    expect(screen.getByTestId('trip-export')).toBeInTheDocument();
+
+    // Switching to another empty trip shows the bar again.
+    await view.rerender({
+      trip: { ...snapshot, container: { ...snapshot.container, id: 'other-empty-trip' } },
+    });
+    expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
+    store.close();
+  });
+
+  it('keeps focus with aria-disabled/aria-busy during template download, blocks duplicates, and reports errors', async () => {
+    const { world, trips, store, snapshot } = await makeEmptyTrip('');
+    const saveBlobSpy = vi.spyOn(saveModule, 'saveBlob').mockImplementation(() => undefined);
+    const realTemplateXlsx = trips.templateXlsx.bind(trips);
+    let releaseTemplate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseTemplate = resolve;
+    });
+    const templateSpy = vi.spyOn(trips, 'templateXlsx').mockImplementation(async (workspaceId) => {
+      const result = await realTemplateXlsx(workspaceId);
+      await gate;
+      return result;
+    });
+    vi.spyOn(store, 'api').mockResolvedValue(trips);
+
+    render(TripHead, {
+      props: {
+        trip: snapshot,
+        edit: store,
+        own: false,
+        totalKm: 0,
+        tab: 'notes',
+        onTab: vi.fn(),
+        onReplace: vi.fn(),
+      },
+    });
+
+    const downloadButton = screen.getByTestId('trip-template-xlsx');
     downloadButton.focus();
     expect(document.activeElement).toBe(downloadButton);
     await fireEvent.click(downloadButton);
@@ -129,6 +268,7 @@ describe('TemplatePicker blank trip .xlsx download', () => {
     expect(downloadButton).toHaveAttribute('aria-disabled', 'true');
     expect(downloadButton).toHaveAttribute('aria-busy', 'true');
     expect(document.activeElement).toBe(downloadButton);
+
     await fireEvent.click(downloadButton);
     expect(templateSpy).toHaveBeenCalledTimes(1);
 
@@ -138,57 +278,23 @@ describe('TemplatePicker blank trip .xlsx download', () => {
       expect(saveBlobSpy).toHaveBeenCalledWith(expect.any(Blob), 'trip-template.xlsx');
       expect(downloadButton).toHaveAttribute('aria-busy', 'false');
     });
-    expect(screen.getByTestId('template-picker')).toBeInTheDocument();
-    expect(downloadButton).not.toBeDisabled();
     expect(downloadButton).toHaveAttribute('aria-disabled', 'false');
     expect(document.activeElement).toBe(downloadButton);
 
-    // Picking an initial private collaborator hides both workbook buttons.
-    await fireEvent.click(screen.getByTestId('new-visibility-private'));
-    const picker = await screen.findByTestId('new-private-members');
-    const addOther = picker.querySelector<HTMLButtonElement>(
-      `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
-    );
-    if (!addOther) throw new Error('expected teammate add button');
-    await fireEvent.click(addOther);
-    expect(screen.queryByTestId('new-trip-template-xlsx')).toBeNull();
-    expect(screen.queryByTestId('new-trip-xlsx')).toBeNull();
-  });
-
-  it('reports template download errors via workspace.report without closing the picker', async () => {
-    const { backend, workspace } = await makeWorkspace();
+    // Failure reports to `edit.problem` and clears busy state.
     const boom = new Error('network down');
-    const tripsApi = await backend.trips();
-    vi.spyOn(tripsApi, 'templateXlsx').mockRejectedValue(boom);
-    vi.spyOn(backend, 'trips').mockResolvedValue(tripsApi);
-    const reportSpy = vi.spyOn(workspace, 'report');
-
-    render(TemplatePicker, {
-      props: {
-        open: true,
-        workspace,
-        alone: false,
-        workspaceName: 'Acme',
-        onCreate: vi.fn(),
-        onFromTemplate: vi.fn(),
-        onEditTemplate: vi.fn(),
-      },
-    });
-
-    const downloadButton = screen.getByTestId('new-trip-template-xlsx');
+    templateSpy.mockRejectedValueOnce(boom);
     await fireEvent.click(downloadButton);
     await vi.waitFor(() => {
-      expect(reportSpy).toHaveBeenCalledWith('load', boom);
-      expect(downloadButton).toHaveAttribute('aria-busy', 'false');
+      expect(store.problem).toBe(boom);
     });
-    expect(screen.getByTestId('template-picker')).toBeInTheDocument();
-    expect(downloadButton).not.toBeDisabled();
-    expect(downloadButton).toHaveAttribute('aria-disabled', 'false');
+    expect(screen.getByTestId('trip-problem')).toBeInTheDocument();
+    store.close();
   });
 });
 
-describe('MemoryTrips.importXlsx filename title fallback', () => {
-  it('leaves unrenamed template downloads untitled while preserving renamed stems and explicit titles', async () => {
+describe('MemoryTrips workbook title fallback and preview archive', () => {
+  it('adopts renamed .xlsx stems on untitled trips in replaceXlsx and preserves template/named trips', async () => {
     const { world, backend } = await makeWorkspace();
     const trips = await backend.trips();
     const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -198,16 +304,50 @@ describe('MemoryTrips.importXlsx filename title fallback', () => {
       'trip-template (1).xlsx',
       'TRIP-TEMPLATE(2).XLSX',
     ]) {
-      const file = new File(['PK'], filename, { type: xlsxType });
-      const result = await trips.importXlsx(world.workspace.id, file, '');
-      expect(result.container.title, filename).toBe('');
+      const untitled = await trips.createTrip(world.workspace.id, {
+        title: '',
+        visibility: 'open',
+      });
+      const replaced = await trips.replaceXlsx(
+        world.workspace.id,
+        untitled.id,
+        new File(['PK'], filename, { type: xlsxType }),
+      );
+      expect(replaced.container.title, `replace ${filename}`).toBe('');
+      const imported = await trips.importXlsx(
+        world.workspace.id,
+        new File(['PK'], filename, { type: xlsxType }),
+        '',
+      );
+      expect(imported.container.title, `import ${filename}`).toBe('');
     }
+
+    const untitled = await trips.createTrip(world.workspace.id, { title: '', visibility: 'open' });
+    const adopted = await trips.replaceXlsx(
+      world.workspace.id,
+      untitled.id,
+      new File(['PK'], 'kyoto-autumn.xlsx', { type: xlsxType }),
+    );
+    expect(adopted.container.title).toBe('kyoto-autumn');
+    expect((await trips.snapshot(world.workspace.id, untitled.id)).container.title).toBe(
+      'kyoto-autumn',
+    );
+
+    const named = await trips.createTrip(world.workspace.id, {
+      title: 'Named Trip',
+      visibility: 'open',
+    });
+    const kept = await trips.replaceXlsx(
+      world.workspace.id,
+      named.id,
+      new File(['PK'], 'other-name.xlsx', { type: xlsxType }),
+    );
+    expect(kept.container.title).toBe('Named Trip');
 
     const renamed = new File(['PK'], 'jeju-family.xlsx', { type: xlsxType });
     expect((await trips.importXlsx(world.workspace.id, renamed, '')).container.title).toBe(
       'jeju-family',
     );
-
     const explicit = new File(['PK'], 'trip-template.xlsx', { type: xlsxType });
     expect(
       (await trips.importXlsx(world.workspace.id, explicit, '  Kyoto  ')).container.title,

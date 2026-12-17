@@ -7,6 +7,8 @@
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
   import SettingsIcon from '@lucide/svelte/icons/settings';
+  import UploadIcon from '@lucide/svelte/icons/upload';
+  import XIcon from '@lucide/svelte/icons/x';
   import type { Snippet } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
@@ -28,6 +30,7 @@
     own: boolean;
     /** The way of all the days, in kilometers. */
     totalKm: number;
+    hasLivePlaces?: boolean;
     tab: TripTabName;
     onTab: (tab: TripTabName) => void;
     tools?: Snippet | undefined;
@@ -35,13 +38,26 @@
     onReplace?: ((file: File) => void) | undefined;
   }
 
-  let { trip, edit, own, totalKm, tab, onTab, tools, notice, onReplace }: Props = $props();
+  let {
+    trip,
+    edit,
+    own,
+    totalKm,
+    hasLivePlaces = false,
+    tab,
+    onTab,
+    tools,
+    notice,
+    onReplace,
+  }: Props = $props();
 
   let settingsOpen = $state(false);
   let settingsKey = $state(0);
   let settingsButton = $state<HTMLElement | null>(null);
   let menuOpen = $state(false);
   let workbook = $state<HTMLInputElement | null>(null);
+  let downloadingTemplate = $state(false);
+  let dismissedTripId = $state<string | undefined>(undefined);
 
   const uid = $props.id();
   const TABS: readonly { id: TripTabName; label: () => string }[] = [
@@ -52,6 +68,10 @@
 
   async function save(format: TripExportFormat | 'template'): Promise<void> {
     if (!edit) return;
+    if (format === 'template') {
+      if (downloadingTemplate) return;
+      downloadingTemplate = true;
+    }
     try {
       const api = await edit.api();
       const file =
@@ -61,8 +81,26 @@
       saveBlob(file.bytes, file.name);
     } catch (error) {
       edit.problem = error;
+    } finally {
+      if (format === 'template') downloadingTemplate = false;
     }
   }
+
+  const showWorkbookBar = $derived(
+    Boolean(edit?.canEdit && onReplace) &&
+      dismissedTripId !== trip.container.id &&
+      !edit?.problem &&
+      !notice &&
+      !hasLivePlaces &&
+      trip.extractedPlaces.length === 0 &&
+      trip.expenses.length === 0 &&
+      trip.travelers.length === 0 &&
+      !trip.settings.startDate &&
+      !trip.settings.endDate &&
+      (trip.settings.budgetHomeMinor === null || trip.settings.budgetHomeMinor === undefined) &&
+      trip.notes.length <= 3 &&
+      trip.daySummaries.every((d) => d.placeCount === 0 && d.distanceKm === 0),
+  );
 
   const actions = $derived<MenuAction[]>([
     ...(['xlsx', 'gpx', 'geojson', 'ics'] as const).map((format) => ({
@@ -70,13 +108,17 @@
       label: m.trip_export_as({ format: `.${format}` }),
       run: () => void save(format),
     })),
-    { id: 'template', label: m.trip_template_xlsx(), run: () => void save('template') },
+    {
+      id: 'template',
+      label: m.trip_template_xlsx(),
+      separated: true,
+      run: () => void save('template'),
+    },
     ...(onReplace
       ? [
           {
             id: 'replace',
             label: m.trip_replace_xlsx(),
-            separated: true,
             run: () => {
               workbook?.click();
             },
@@ -174,6 +216,46 @@
   {#if notice}
     <div class="trip-notice" role="status" data-testid="trip-notice">{@render notice()}</div>
   {/if}
+  {#if showWorkbookBar}
+    <div class="trip-workbook-bar" data-testid="trip-workbook-bar">
+      <span class="trip-workbook-hint">{m.trip_workbook_bar_hint()}</span>
+      <div class="trip-workbook-actions">
+        <Button
+          variant="outline"
+          size="sm"
+          class="max-w-full aria-disabled:opacity-50 roomy:min-h-touch"
+          data-testid="trip-template-xlsx"
+          aria-disabled={downloadingTemplate}
+          aria-busy={downloadingTemplate}
+          onclick={() => {
+            if (!downloadingTemplate) void save('template');
+          }}
+        >
+          <DownloadIcon />
+          {m.trip_template_xlsx()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          class="max-w-full roomy:min-h-touch"
+          data-testid="trip-import-xlsx"
+          onclick={() => workbook?.click()}
+        >
+          <UploadIcon />
+          {m.trip_import_xlsx_action()}
+        </Button>
+        <IconButton
+          label={m.ui_close()}
+          data-testid="trip-workbook-bar-dismiss"
+          onclick={() => {
+            dismissedTripId = trip.container.id;
+          }}
+        >
+          <XIcon />
+        </IconButton>
+      </div>
+    </div>
+  {/if}
   <div
     class="trip-tabs"
     role="tablist"
@@ -270,11 +352,13 @@
     border-bottom-color: var(--primary);
   }
   .trip-problem,
-  .trip-notice {
+  .trip-notice,
+  .trip-workbook-bar {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 0.5rem;
+    gap: 0.375rem 0.75rem;
     align-items: center;
+    min-width: 0;
     padding: 0.5rem 0.75rem;
     border-radius: var(--radius-md);
     font-size: var(--text-sm);
@@ -283,8 +367,21 @@
     background: color-mix(in oklab, var(--destructive) 12%, transparent);
     color: var(--destructive);
   }
-  .trip-notice {
+  .trip-notice,
+  .trip-workbook-bar {
     background: var(--muted);
+  }
+  .trip-workbook-hint {
+    min-width: 0;
+    flex: 1 1 16rem;
+    color: var(--muted-foreground);
+  }
+  .trip-workbook-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    align-items: center;
+    min-width: 0;
   }
   .trip-problem-close {
     margin-inline-start: auto;

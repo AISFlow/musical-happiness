@@ -195,7 +195,18 @@
 </script>
 
 <div class="trip-screen" data-testid="trip-screen" data-pane={tab}>
-  <TripHead {trip} {edit} {own} {totalKm} {tab} {onTab} tools={pageTools} {notice} {onReplace} />
+  <TripHead
+    {trip}
+    {edit}
+    {own}
+    {totalKm}
+    hasLivePlaces={places.places.length > 0}
+    {tab}
+    {onTab}
+    tools={pageTools}
+    {notice}
+    {onReplace}
+  />
   <div class="trip-stage" data-testid="trip-stage">
     <div class="trip-notes">
       <TripNotesNav

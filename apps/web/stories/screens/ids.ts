@@ -21,6 +21,7 @@ export const STORY_COURSE_ID = 'course-rust';
 export const STORY_JOURNAL_ID = 'journal-log';
 export const STORY_DIARY_ID = 'diary-personal';
 export const STORY_TRIP_ID = 'trip-jeju';
+export const STORY_TRIP_EMPTY_ID = 'trip-empty';
 
 export const STORY_VIEW_IDS = {
   kanban: 'view-kanban',
