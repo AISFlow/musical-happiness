@@ -14,9 +14,14 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import type { Container, ContainerKind, ContainerVisibility } from '$lib/logic/wire.ts';
+  import type { Container, ContainerVisibility } from '$lib/logic/wire.ts';
   import type { InitialContainerMember, InitialContainerTeam } from '$lib/state/backend.ts';
-  import { newKinds, type ContainerDraft, type NewKind } from '$lib/state/new-container.ts';
+  import {
+    newKinds,
+    type ContainerDraft,
+    type LocalTemplate,
+    type NewKind,
+  } from '$lib/state/new-container.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import * as Dialog from '$lib/ui/dialog/index.js';
   import { Input } from '$lib/ui/input/index.js';
@@ -96,15 +101,7 @@
   ]);
 
   /** The templates made in the browser: a journal's R&R board (`state/rnr-board.ts`). */
-  const local = $derived<
-    readonly {
-      key: string;
-      kind: ContainerKind;
-      icon: string;
-      title: string;
-      description: string;
-    }[]
-  >([
+  const local = $derived<readonly LocalTemplate[]>([
     {
       key: 'academic-rnr',
       kind: 'board',
@@ -220,22 +217,24 @@
 
   /**
    * Enter in the title moves focus to the first primary action of the active tab
-   * (and dismisses the phone keyboard). Ignored while composing IME text.
+   * (and dismisses the phone keyboard), falling back to the panel when actions
+   * are loading or disabled. Ignored while composing IME text.
    */
   function onTitleKey(event: KeyboardEvent): void {
     if (event.key !== 'Enter' || event.isComposing) return;
-    event.preventDefault();
-    if (effectiveTab === 'blank') {
-      kindsArea?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
-      return;
-    }
     const target =
-      effectiveTab === 'templates'
-        ? (templatesPanel?.querySelector<HTMLElement>(
-            '[data-testid^="use-template-"]:not(:disabled)',
-          ) ?? templatesPanel?.querySelector<HTMLElement>('button:not(:disabled)'))
-        : kitsPanel?.querySelector<HTMLElement>('button:not(:disabled)');
-    target?.focus();
+      effectiveTab === 'blank'
+        ? kindsArea?.querySelector<HTMLElement>('button:not(:disabled)')
+        : effectiveTab === 'templates'
+          ? (templatesPanel?.querySelector<HTMLElement>(
+              '[data-testid^="use-template-"]:not(:disabled)',
+            ) ??
+            templatesPanel?.querySelector<HTMLElement>('button:not(:disabled)') ??
+            templatesPanel)
+          : (kitsPanel?.querySelector<HTMLElement>('button:not(:disabled)') ?? kitsPanel);
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
   }
 
   function onTabKey(event: KeyboardEvent): void {
@@ -255,14 +254,6 @@
     selectTab(next);
     const parent = (event.currentTarget as HTMLElement | null)?.parentElement;
     parent?.querySelector<HTMLButtonElement>(`[data-testid="new-tab-${next}"]`)?.focus();
-  }
-
-  function kitCreatedFor(session: number): (primary: Container) => void {
-    return (primary: Container) => {
-      if (!open || session !== kitsSession) return;
-      open = false;
-      onEditTemplate(primary);
-    };
   }
 
   function draft(): ContainerDraft {
@@ -416,6 +407,7 @@
           role="tabpanel"
           id="{uid}-panel-templates"
           aria-labelledby="{uid}-tab-templates"
+          tabindex={-1}
           class="grid min-w-0 gap-3"
         >
           {#if templates === undefined}
@@ -477,17 +469,21 @@
           role="tabpanel"
           id="{uid}-panel-kits"
           aria-labelledby="{uid}-tab-kits"
+          tabindex={-1}
           hidden={effectiveTab !== 'kits' || undefined}
           class="min-w-0"
         >
-          {#key kitsSession}
-            <StarterTemplatesSection
-              {workspace}
-              {alone}
-              {visibility}
-              onCreated={kitCreatedFor(kitsSession)}
-            />
-          {/key}
+          <StarterTemplatesSection
+            {workspace}
+            {alone}
+            {visibility}
+            session={kitsSession}
+            onCreated={(primary: Container, startedSession: number) => {
+              if (!open || startedSession !== kitsSession) return;
+              open = false;
+              onEditTemplate(primary);
+            }}
+          />
         </div>
       {/if}
     </div>

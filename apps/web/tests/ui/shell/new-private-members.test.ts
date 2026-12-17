@@ -20,6 +20,7 @@ import { ServerWikis } from '$lib/api/wikis.ts';
 import { makeNew } from '$lib/features/shell/new-container.ts';
 import NewInitialMembersPicker from '$lib/features/shell/NewInitialMembersPicker.svelte';
 import TemplatePicker from '$lib/features/shell/TemplatePicker.svelte';
+import type { Container } from '$lib/logic/wire.ts';
 import {
   INITIAL_MEMBERS_MAX,
   isBackendError,
@@ -733,6 +734,207 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
 
     await fireEvent.click(screen.getByTestId('new-tab-kits'));
     expect(await screen.findByTestId('starter-template-error')).toBeVisible();
+  });
+
+  it('ignores a deferred starter-kit completion after the dialog closes and reopens', async () => {
+    const { world, backend, workspace } = await makeSharedWorkspace();
+    let resolveCreate: ((value: StarterTemplateCreated) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+    const onEditTemplate = vi.fn();
+
+    const view = render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate,
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    await fireEvent.click(screen.getByTestId('create-starter-edu_lab_seminar'));
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    await view.rerender({ open: false });
+    await view.rerender({ open: true });
+    expect(screen.getByTestId('template-picker')).toBeVisible();
+
+    const primary: Container = {
+      id: 'kit-reopen-board',
+      workspaceId: world.workspace.id,
+      kind: 'board',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Lab Seminar',
+      description: '',
+      icon: '',
+      createdBy: 'u1',
+      modifiedBy: 'u1',
+      createdAt: 1,
+      updatedAt: 1,
+      isTemplate: false,
+      isBuiltin: false,
+      showDescription: false,
+      templateVersion: 0,
+      cardProperties: [],
+      properties: {},
+    };
+    if (!resolveCreate) throw new Error('expected deferred starterTemplates.create resolver');
+    resolveCreate({ preset: 'edu_lab_seminar', containers: [primary], form: null });
+    await Promise.resolve();
+    await tick();
+
+    expect(onEditTemplate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('template-picker')).toBeVisible();
+  });
+
+  it('ignores a deferred starter-kit completion after switching to Invited only and picking an initial member', async () => {
+    const { world, backend, workspace, otherId } = await makeSharedWorkspace();
+    let resolveCreate: ((value: StarterTemplateCreated) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+    const onEditTemplate = vi.fn();
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate,
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    await fireEvent.click(screen.getByTestId('create-starter-edu_lab_seminar'));
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    await fireEvent.click(screen.getByTestId('new-visibility-private'));
+    const picker = await screen.findByTestId('new-private-members');
+    const addOther = picker.querySelector<HTMLButtonElement>(
+      `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
+    );
+    if (!addOther) throw new Error('expected add button for regular teammate');
+    await fireEvent.click(addOther);
+    expect(screen.queryByTestId('new-tab-kits')).toBeNull();
+
+    const primary: Container = {
+      id: 'kit-members-board',
+      workspaceId: world.workspace.id,
+      kind: 'board',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Lab Seminar',
+      description: '',
+      icon: '',
+      createdBy: 'u1',
+      modifiedBy: 'u1',
+      createdAt: 1,
+      updatedAt: 1,
+      isTemplate: false,
+      isBuiltin: false,
+      showDescription: false,
+      templateVersion: 0,
+      cardProperties: [],
+      properties: {},
+    };
+    if (!resolveCreate) throw new Error('expected deferred starterTemplates.create resolver');
+    resolveCreate({ preset: 'edu_lab_seminar', containers: [primary], form: null });
+    await Promise.resolve();
+    await tick();
+
+    expect(onEditTemplate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('template-picker')).toBeVisible();
+  });
+
+  it('wires aria-describedby on the open visibility radio only while its hint is rendered and falls back Enter focus to panels', async () => {
+    const { backend, workspace } = await makeSharedWorkspace();
+    let resolveTemplates: ((list: Container[]) => void) | undefined;
+    vi.spyOn(workspace, 'templates').mockImplementation(
+      () =>
+        new Promise<Container[]>((resolve) => {
+          resolveTemplates = resolve;
+        }),
+    );
+    let resolveCreate: ((value: StarterTemplateCreated) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    const openRadio = screen.getByTestId('new-visibility-open');
+    const privateRadio = screen.getByTestId('new-visibility-private');
+    const hintId = openRadio.getAttribute('aria-describedby');
+    expect(hintId).toBeTruthy();
+    expect(hintId ? document.getElementById(hintId) : null).toHaveTextContent('Acme');
+    expect(privateRadio).not.toHaveAttribute('aria-describedby');
+
+    await fireEvent.click(privateRadio);
+    expect(openRadio).not.toHaveAttribute('aria-describedby');
+    expect(privateRadio).not.toHaveAttribute('aria-describedby');
+    expect(hintId ? document.getElementById(hintId) : null).toBeNull();
+
+    // While templates are loading (no enabled buttons), Enter in title moves focus to the panel.
+    const titleInput = screen.getByTestId('new-title');
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    const templatesTab = screen.getByTestId('new-tab-templates');
+    const templatesPanelId = templatesTab.getAttribute('aria-controls');
+    const templatesPanel = templatesPanelId ? document.getElementById(templatesPanelId) : null;
+    expect(templatesPanel).not.toBeNull();
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(templatesPanel);
+    resolveTemplates?.([]);
+
+    // While a starter kit is in flight (all kit buttons disabled), Enter moves focus to the kits panel.
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    await fireEvent.click(screen.getByTestId('create-starter-edu_lab_seminar'));
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+    const kitsTab = screen.getByTestId('new-tab-kits');
+    const kitsPanelId = kitsTab.getAttribute('aria-controls');
+    const kitsPanel = kitsPanelId ? document.getElementById(kitsPanelId) : null;
+    expect(kitsPanel).not.toBeNull();
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(kitsPanel);
+    resolveCreate?.({ preset: 'edu_lab_seminar', containers: [], form: null });
   });
 
   it('resets active tab and template kind filter when the dialog closes and reopens', async () => {

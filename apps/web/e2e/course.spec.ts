@@ -314,6 +314,7 @@ test.describe('a course in a shared workspace', () => {
     await showSidebar(page);
     await sidebar(page).getByTestId('add-board').click();
     const picker = page.getByTestId('template-picker');
+    await expect(picker.getByTestId('empty-board')).toBeVisible();
     await expect(picker.getByText('Curriculum')).toHaveCount(0);
     await picker.getByTestId('new-tab-templates').click();
     await expect(picker.getByTestId('templates')).toBeAttached();

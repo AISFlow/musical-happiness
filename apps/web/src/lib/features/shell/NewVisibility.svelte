@@ -44,6 +44,9 @@
             name="{uid}-visibility"
             value={choice.value}
             bind:group={visibility}
+            aria-describedby={choice.value === 'open' && visibility === 'open'
+              ? `${uid}-open-hint`
+              : undefined}
             data-testid="new-visibility-{choice.value}"
             class="peer absolute inset-0 m-0 size-full cursor-pointer opacity-0"
           />
@@ -57,7 +60,7 @@
     </div>
   </div>
   {#if visibility === 'open'}
-    <p class="text-xs text-muted-foreground">
+    <p id="{uid}-open-hint" class="text-xs text-muted-foreground">
       {m.new_visibility_open_hint({ workspace: workspaceName })}
     </p>
   {/if}

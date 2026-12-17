@@ -3,25 +3,13 @@
   workspace's own (which can be opened to be changed), the built-in ones, and
   those the browser makes itself (`local`: a journal's R&R board).
 -->
-<script module lang="ts">
-  import type { ContainerKind } from '$lib/logic/wire.ts';
-
-  /** A template the browser makes itself, not a copy of a container. */
-  export interface LocalTemplate {
-    key: string;
-    kind: ContainerKind;
-    icon: string;
-    title: string;
-    description: string;
-  }
-</script>
-
 <script lang="ts">
   import PencilIcon from '@lucide/svelte/icons/pencil';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { Container } from '$lib/logic/wire.ts';
+  import type { Container, ContainerKind } from '$lib/logic/wire.ts';
+  import type { LocalTemplate } from '$lib/state/new-container.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ContainerIcon from './ContainerIcon.svelte';

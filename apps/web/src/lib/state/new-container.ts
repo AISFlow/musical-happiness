@@ -1,11 +1,25 @@
 /** What the window of new things asks once, for any kind, and making one from a template. */
-import type { Container, ContainerPatch, ContainerVisibility } from '../logic/wire.ts';
+import type {
+  Container,
+  ContainerKind,
+  ContainerPatch,
+  ContainerVisibility,
+} from '../logic/wire.ts';
 
 import type { InitialContainerMembers } from './backend.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** The kinds a new thing can be made as, each from one press. */
 export type NewKind = 'board' | 'wiki' | 'journal' | 'course' | 'diary' | 'trip';
+
+/** A template the browser makes itself, not a copy of a container. */
+export interface LocalTemplate {
+  key: string;
+  kind: ContainerKind;
+  icon: string;
+  title: string;
+  description: string;
+}
 
 /**
  * What can be made in the workspace shown, in the order it is offered: what
