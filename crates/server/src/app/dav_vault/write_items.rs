@@ -2,8 +2,8 @@
 
 use fvoci_model::journal::{JournalEntryPatch, NewJournalEntry};
 use fvoci_model::{
-    BodyChange, Card, CardPatch, ContainerKind, FieldChange, NewPage, NewTripNote, NewUnit,
-    PagePatch, TripNotePatch, TripSectionKind, UnitKind, UnitPatch,
+    BodyChange, Card, CardPatch, ContainerKind, FieldChange, JsonMap, NewPage, NewTripNote,
+    NewUnit, PagePatch, TripNotePatch, TripSectionKind, UnitKind, UnitPatch,
 };
 
 use super::VaultWorkspace;
@@ -27,6 +27,13 @@ pub(super) async fn upsert_wiki_note(
     parsed: ParsedMarkdown,
 ) -> Result<String, AppError> {
     let cid = &tree.container.id;
+    let wiki_fm = parsed
+        .wiki_frontmatter
+        .map(|fm| {
+            fm.normalize_checked()
+                .map_err(crate::app::knowledge::refused)
+        })
+        .transpose()?;
     if let Some(note) = existing {
         vault.app.write_container_bodies(cid).await?;
         let block = vault.app.page_of(cid, &note.block.id).await?;
@@ -35,10 +42,10 @@ pub(super) async fn upsert_wiki_note(
             title: parsed.title,
             icon: parsed.icon,
             body,
-            read_at: Some(block.updated_at),
+            read_at: Some(note.block.updated_at),
         };
         vault.app.patch_page(on, &block, patch, None).await?;
-        if let Some(fm) = parsed.wiki_frontmatter {
+        if let Some(fm) = wiki_fm {
             let fresh = vault.app.page_of(cid, &block.id).await?;
             vault.app.put_page_frontmatter(on, &fresh, fm, None).await?;
         }
@@ -65,7 +72,7 @@ pub(super) async fn upsert_wiki_note(
         };
         vault.app.patch_page(on, &block, patch, None).await?;
     }
-    if let Some(fm) = parsed.wiki_frontmatter {
+    if let Some(fm) = wiki_fm {
         let block = vault.app.page_of(cid, &created.id).await?;
         vault.app.put_page_frontmatter(on, &block, fm, None).await?;
     }
@@ -85,7 +92,7 @@ pub(super) async fn upsert_trip_note(
         let block = vault.app.trip_note_of(cid, &note.block.id).await?;
         let body = parse_body_change(block.body.as_ref(), &parsed.body_markdown, tree)?;
         let day_date = match (parsed.trip_section, parsed.trip_day_date) {
-            (Some(sec), FieldChange::Set(_)) if sec != TripSectionKind::Day => Some(None),
+            (Some(sec), _) if sec != TripSectionKind::Day => Some(None),
             (_, FieldChange::Keep) => None,
             (_, FieldChange::Clear) => Some(None),
             (_, FieldChange::Set(d)) => Some(Some(d)),
@@ -96,7 +103,7 @@ pub(super) async fn upsert_trip_note(
             day_date,
             after: None,
             body,
-            read_at: Some(block.updated_at),
+            read_at: Some(note.block.updated_at),
         };
         vault
             .app
@@ -162,7 +169,7 @@ pub(super) async fn upsert_journal_entry(
             tags: parsed.journal_tags,
             body,
             append_body: None,
-            read_at: Some(block.updated_at),
+            read_at: Some(note.block.updated_at),
         };
         let validated = raw_patch.check_request()?;
         vault
@@ -196,18 +203,20 @@ pub(super) async fn upsert_board_card(
     existing: Option<&VaultNoteEntry>,
     file_name: &str,
     parsed: ParsedMarkdown,
+    board_properties: Option<JsonMap>,
 ) -> Result<String, AppError> {
     let cid = &tree.container.id;
     if let Some(note) = existing {
         vault.app.write_container_bodies(cid).await?;
         let block = vault.app.block(&note.block.id).await.or_missing("card")?;
         let body = parse_body_change(block.body.as_ref(), &parsed.body_markdown, tree)?;
-        // Intentionally leave `updated_properties` and `deleted_properties` empty so all
-        // custom board card properties remain untouched across Markdown round-trips.
+        // Leave `updated_properties` empty on ordinary Markdown PUTs so custom board
+        // card properties remain untouched; apply copied properties on COPY/MOVE.
         let patch = CardPatch {
             title: parsed.title,
             body,
-            read_at: Some(block.updated_at),
+            read_at: Some(note.block.updated_at),
+            updated_properties: board_properties.unwrap_or_default(),
             ..CardPatch::default()
         };
         vault
@@ -223,6 +232,7 @@ pub(super) async fn upsert_board_card(
     let req = NewCardRequest {
         card: Card {
             title,
+            properties: board_properties.unwrap_or_default(),
             ..Card::default()
         },
         document: body,
@@ -251,7 +261,7 @@ pub(super) async fn upsert_course_unit(
         let patch = UnitPatch {
             title: parsed.title,
             body,
-            read_at: Some(block.updated_at),
+            read_at: Some(note.block.updated_at),
             amount: parsed.unit_amount,
             amount_unit: parsed.unit_amount_unit,
             scheduled_date: parsed.unit_scheduled_date,

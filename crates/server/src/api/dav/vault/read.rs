@@ -15,13 +15,17 @@ use axum::response::{IntoResponse, Response};
 use fvoci_model::CleanFilename;
 use fvoci_webdav::EntityTag;
 
-use super::{VaultContext, evaluate_vault_if, if_match_matches};
+use super::{
+    ScratchAccess, VaultContext, check_scratch_container_access, evaluate_vault_if,
+    if_match_matches,
+};
 use crate::api::dav::propfind::millis_to_http_time;
 use crate::api::dav::read_write::ReadKind;
 use crate::api::disposition::{Disposition, content_disposition};
 use crate::api::etag::if_none_match_matches;
 use crate::app::dav_vault::tree::VaultAttachmentEntry;
 use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, ScratchKind, classify_scratch};
+use crate::error::AppError;
 
 /// Handles `GET` and `HEAD` across notes, attachments, collections, and scratch entries.
 pub(super) async fn handle_get_or_head(
@@ -31,10 +35,10 @@ pub(super) async fn handle_get_or_head(
 ) -> Response {
     let path = ctx.vault_path();
     if classify_scratch(&ctx.segments).is_some() {
-        return serve_scratch(ctx, kind, req_headers, &path);
+        return serve_scratch(ctx, kind, req_headers, &path).await;
     }
     if ctx.segments.is_empty() {
-        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None) {
+        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
             return resp.into_response();
         }
         return empty_collection_response();
@@ -46,7 +50,7 @@ pub(super) async fn handle_get_or_head(
     };
     let rest = &ctx.segments[1..];
     if rest.is_empty() {
-        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None) {
+        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
             return resp.into_response();
         }
         return empty_collection_response();
@@ -63,7 +67,7 @@ pub(super) async fn handle_get_or_head(
     };
     if is_attachment {
         if rest.len() == 1 {
-            if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None) {
+            if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
                 return resp.into_response();
             }
             return empty_collection_response();
@@ -77,7 +81,7 @@ pub(super) async fn handle_get_or_head(
         return serve_attachment(ctx, kind, req_headers, &path, att).await;
     }
     if tree.find_folder(rest).is_some() {
-        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None) {
+        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
             return resp.into_response();
         }
         return empty_collection_response();
@@ -90,11 +94,11 @@ pub(super) async fn handle_get_or_head(
     ) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let render_ctx = tree.render_context();
-    let rendered = match ctx.vault.render_note(&tree, note, &render_ctx).await {
+    let render_ctx = match ctx.vault.prepare_render_context(&tree, &[note]).await {
         Ok(r) => r,
         Err(err) => return err.into_response(),
     };
+    let rendered = ctx.vault.render_note(&tree, note, &render_ctx);
     serve_in_memory(
         ctx,
         kind,
@@ -102,63 +106,73 @@ pub(super) async fn handle_get_or_head(
         &path,
         InMemoryResource {
             bytes: rendered.bytes,
-            content_type: "text/markdown; charset=utf-8",
+            kind: InMemoryKind::MarkdownNote,
             etag: &rendered.etag,
             updated_at: rendered.updated_at,
         },
     )
+    .await
 }
 
-fn serve_scratch(
+async fn serve_scratch(
     ctx: &VaultContext,
     kind: ReadKind,
     req_headers: &HeaderMap,
     path: &str,
 ) -> Response {
-    let Some(entry) = ctx.vault.runtime().get_scratch(ctx.key(path)) else {
+    if let Err(resp) = check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Read).await
+    {
+        return resp.into_response();
+    }
+    let Some(entry) = ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     match entry.kind {
         ScratchKind::Collection => {
-            if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, None) {
+            if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, None).await {
                 return resp.into_response();
             }
             empty_collection_response()
         }
-        ScratchKind::Resource {
-            bytes,
-            content_type,
-            etag,
-        } => serve_in_memory(
-            ctx,
-            kind,
-            req_headers,
-            path,
-            InMemoryResource {
-                bytes,
-                content_type: &content_type,
-                etag: &etag,
-                updated_at: entry.updated_at,
-            },
-        ),
+        ScratchKind::Resource { bytes, etag } => {
+            serve_in_memory(
+                ctx,
+                kind,
+                req_headers,
+                path,
+                InMemoryResource {
+                    bytes,
+                    kind: InMemoryKind::Scratch,
+                    etag: &etag,
+                    updated_at: entry.updated_at,
+                },
+            )
+            .await
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InMemoryKind {
+    MarkdownNote,
+    Scratch,
 }
 
 struct InMemoryResource<'a> {
     bytes: Vec<u8>,
-    content_type: &'a str,
+    kind: InMemoryKind,
     etag: &'a str,
     updated_at: i64,
 }
 
-fn serve_in_memory(
+async fn serve_in_memory(
     ctx: &VaultContext,
     kind: ReadKind,
     req_headers: &HeaderMap,
     path: &str,
     res: InMemoryResource<'_>,
 ) -> Response {
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, Some(res.etag)) {
+    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, Some(res.etag)).await {
         return resp.into_response();
     }
     let (quoted_etag, modtime) = match read_preconditions(req_headers, res.etag, res.updated_at) {
@@ -166,9 +180,46 @@ fn serve_in_memory(
         Err(resp) => return resp,
     };
     let mut headers = HeaderMap::new();
-    if let Ok(ct) = HeaderValue::from_str(res.content_type) {
-        headers.insert(CONTENT_TYPE, ct);
+    match res.kind {
+        InMemoryKind::MarkdownNote => {
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/markdown; charset=utf-8"),
+            );
+        }
+        InMemoryKind::Scratch => {
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
+            let clean = match ctx
+                .segments
+                .last()
+                .and_then(|s| CleanFilename::parse(s).ok())
+            {
+                Some(name) => name,
+                None => match CleanFilename::parse("scratch.bin") {
+                    Ok(name) => name,
+                    Err(err) => {
+                        return AppError::internal(format_args!(
+                            "scratch fallback filename rejected: {err}"
+                        ))
+                        .into_response();
+                    }
+                },
+            };
+            match content_disposition(Disposition::Attachment, &clean) {
+                Ok((name, val)) => {
+                    headers.insert(name, val);
+                }
+                Err(err) => return err.into_response(),
+            }
+        }
     }
+    headers.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; frame-ancestors 'none'"),
+    );
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Ok(v) = HeaderValue::from_str(&quoted_etag) {
@@ -214,7 +265,7 @@ async fn serve_attachment(
     path: &str,
     att: &VaultAttachmentEntry,
 ) -> Response {
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, Some(&att.etag)) {
+    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, Some(&att.etag)).await {
         return resp.into_response();
     }
     let updated_at = att.record.updated_at.unwrap_or(att.record.created_at);
@@ -366,8 +417,11 @@ fn parse_single_range(header: &str, size: u64) -> ByteRange {
     if specs.is_empty() {
         return ByteRange::Invalid;
     }
-    if specs.len() > 1 || size == 0 {
+    if specs.len() > 1 {
         return ByteRange::Full;
+    }
+    if size == 0 {
+        return ByteRange::NotSatisfiable;
     }
     let Some((start_s, end_s)) = specs[0].split_once('-') else {
         return ByteRange::Invalid;

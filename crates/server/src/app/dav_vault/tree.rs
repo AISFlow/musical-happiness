@@ -3,14 +3,16 @@
 //! Maps accessible non-`Diary` containers (`Wiki`, `Trip`, `Journal`, `Board`, `Course`)
 //! to deterministic folders, `attachments/` subcollections, and `.md` note paths.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use fvoci_model::{Block, Container, ContainerKind, FileRecord};
 
 use super::project::{project_board, project_course, project_journal, project_trip, project_wiki};
 use super::{VaultRuntime, VaultWorkspace, attachment_etag, guess_attachment_content_type};
-use crate::app::body_markdown::{ATTACHMENTS_FOLDER, ContainerAttachments, ExportPlaces};
+use crate::app::body_markdown::{
+    ATTACHMENTS_FOLDER, ContainerAttachments, ExportMode, ExportPlaces, collect_named_ids,
+};
 use crate::app::export_markdown::kind_name;
 use crate::app::export_markdown::names::{Folder, name_of};
 use crate::error::AppError;
@@ -96,9 +98,14 @@ pub(crate) struct ContainerTree {
     pub(crate) attachment_files: Vec<VaultAttachmentEntry>,
 }
 
-/// Opaque precomputed link/attachment lookup passed into [`VaultWorkspace::render_note`].
+/// Precomputed link, attachment, user, and view lookups passed into
+/// [`VaultWorkspace::render_note`] so `PROPFIND Depth: 1` avoids N+1 queries.
 #[derive(Debug, Clone)]
-pub(crate) struct VaultRenderContext(pub(super) Arc<ExportPlaces>);
+pub(crate) struct VaultRenderContext {
+    pub(super) places: Arc<ExportPlaces>,
+    pub(super) users: HashMap<String, String>,
+    pub(super) views: HashMap<String, String>,
+}
 
 impl ContainerTree {
     /// Resolves a note path relative to the container root (exact canonical path first,
@@ -170,12 +177,12 @@ impl ContainerTree {
         }
     }
 
-    /// Builds an opaque [`VaultRenderContext`] mapping every attachment and note path so
-    /// [`VaultWorkspace::render_note`] writes exact relative links and Wiki `[[path|title]]`.
+    /// Builds the live-vault [`ExportPlaces`] map for attachments and intra-container notes.
     #[must_use]
-    pub(crate) fn render_context(&self) -> VaultRenderContext {
+    pub(crate) fn export_places(&self) -> Arc<ExportPlaces> {
         let mut places = ExportPlaces {
             wiki_links: self.container.kind == ContainerKind::Wiki,
+            mode: ExportMode::LiveVault,
             ..ExportPlaces::default()
         };
         for att in &self.attachment_files {
@@ -194,11 +201,34 @@ impl ContainerTree {
                 (note.export_path(), note.title.clone()),
             );
         }
-        VaultRenderContext(Arc::new(places))
+        Arc::new(places)
     }
 }
 
 impl VaultWorkspace {
+    /// Batch-resolves workspace user names (for `@mention`) and board-view names across
+    /// `notes` so rendering every note in `PROPFIND Depth: 1` executes zero per-note queries.
+    ///
+    /// # Errors
+    ///
+    /// Returns store errors if user or view lookups fail.
+    pub(crate) async fn prepare_render_context(
+        &self,
+        tree: &ContainerTree,
+        notes: &[&VaultNoteEntry],
+    ) -> Result<VaultRenderContext, AppError> {
+        let named = collect_named_ids(notes.iter().filter_map(|n| n.block.body.as_ref()));
+        let reader = self.markdown_reader();
+        let user_ids: Vec<String> = named.users.into_iter().collect();
+        let view_ids: Vec<String> = named.views.into_iter().collect();
+        let users = self.app.names_seen_by(reader, &user_ids).await?;
+        let views = self.app.resolve_view_names(reader, &view_ids).await?;
+        Ok(VaultRenderContext {
+            places: tree.export_places(),
+            users,
+            views,
+        })
+    }
     /// Lists every accessible non-trashed non-`Diary` container in this workspace, ordered
     /// deterministically by `(created_at, id)` with sanitized, collision-free folder names.
     ///

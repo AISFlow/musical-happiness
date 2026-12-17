@@ -1,38 +1,41 @@
 //! Two-way WebDAV Markdown Vault HTTP layer (`/dav/vault`, `/dav/vault/personal/…`, and
 //! `/dav/vault/w/{workspaceId}/…`).
 
+mod guard;
 mod locks;
 mod mutate;
 mod propfind;
 mod put;
 mod read;
-
-use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+mod transfer;
 
 use axum::body::Body;
-use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_model::dav::DavNodeKind;
 use fvoci_webdav::{
-    ActiveLock, Depth, EntityTag, Href, IfHeader, LockScope, LockToken, Method, MultiStatus,
-    PathMode, Precondition, Prop, PropResult, Property, PropertyUpdate, ResourceState, ResourceTag,
-    Status,
+    Href, Method, MultiStatus, Precondition, Prop, PropResult, PropertyUpdate, Status,
 };
 
+use self::guard::{
+    ScratchAccess, VaultLockParts, build_lock_parts, check_scratch_container_access,
+    check_vault_write_locks, check_write_preconditions, evaluate_vault_if, has_etag_precondition,
+    if_match_matches, needs_target_etag, scratch_err_response,
+};
 use super::options::{OptionsTarget, handle_options};
-use super::origin::{DavRoute, href_for_prefix, parse_dav_uri};
+use super::origin::{DavRoute, href_for_prefix};
 use super::read_write::ReadKind;
 use super::{
-    DavReject, body_error_response, dav_error_response, dav_precondition_response,
-    dav_status_to_http, header_error_response, method_not_allowed_response, read_bounded_xml,
-    reject, xml_response,
+    DavReject, body_error_response, dav_error_response, dav_status_to_http,
+    method_not_allowed_response, read_bounded_xml, reject, xml_response,
 };
-use crate::api::etag::if_none_match_matches;
 use crate::app::App;
 use crate::app::dav::VerifiedDavToken;
-use crate::app::dav_vault::{ScratchError, VaultKey, VaultLock, VaultWorkspace, WriteLockScope};
+use crate::app::dav_vault::{
+    ATTACHMENTS_FOLDER, CollabFlush, ScratchKey, ScratchKind, VaultKey, VaultWorkspace,
+    WriteLockScope, classify_scratch,
+};
+use crate::permissions::ContainerPermission;
 use crate::request_log::Peer;
 
 /// Authenticated workspace-scoped context for one `/dav/vault/**` request.
@@ -59,6 +62,15 @@ impl VaultContext {
 
     pub(super) fn key<'a>(&'a self, path: &'a str) -> VaultKey<'a> {
         VaultKey::new(&self.vault.org_id, &self.vault.workspace_id, path)
+    }
+
+    pub(super) fn scratch_key<'a>(&'a self, path: &'a str) -> ScratchKey<'a> {
+        ScratchKey::new(
+            &self.vault.org_id,
+            &self.vault.workspace_id,
+            &self.vault.user_id,
+            path,
+        )
     }
 
     pub(super) fn href(
@@ -146,215 +158,14 @@ pub(in crate::api::dav) async fn handle_vault(
         Some(Method::Mkcol) => mutate::handle_mkcol(&ctx, &headers, body).await,
         Some(Method::Delete) => mutate::handle_delete(&ctx, &headers).await,
         Some(Method::Copy) => {
-            mutate::handle_transfer(&ctx, mutate::TransferKind::Copy, &headers).await
+            transfer::handle_transfer(&ctx, transfer::TransferKind::Copy, &headers).await
         }
         Some(Method::Move) => {
-            mutate::handle_transfer(&ctx, mutate::TransferKind::Move, &headers).await
+            transfer::handle_transfer(&ctx, transfer::TransferKind::Move, &headers).await
         }
         Some(Method::Lock) => locks::handle_lock(&ctx, &headers, body).await,
-        Some(Method::Unlock) => locks::handle_unlock(&ctx, &headers),
+        Some(Method::Unlock) => locks::handle_unlock(&ctx, &headers).await,
         None => method_not_allowed_response(),
-    }
-}
-
-/// Evaluates an optional RFC 4918 `If` header against `target_path` (and optional `etag`)
-/// plus any `<Resource-Tag>` URIs, returning all submitted lock token UUIDs or `412`.
-pub(super) fn evaluate_vault_if(
-    ctx: &VaultContext,
-    headers: &HeaderMap,
-    target_path: &str,
-    target_etag: Option<&str>,
-) -> Result<Vec<String>, DavReject> {
-    let Some(raw) = headers.get("if") else {
-        return Ok(Vec::new());
-    };
-    let parsed =
-        IfHeader::try_from(raw.as_bytes()).map_err(|err| reject(header_error_response(&err)))?;
-    let req_locks: Vec<LockToken> = ctx
-        .vault
-        .runtime()
-        .covering_locks(ctx.key(target_path))
-        .iter()
-        .filter_map(|l| LockToken::from_id(&l.token))
-        .collect();
-    let req_etag = target_etag.and_then(|e| EntityTag::strong(e).ok());
-
-    let mut tagged: BTreeMap<String, Vec<LockToken>> = BTreeMap::new();
-    for tag in parsed.resources() {
-        let locks = tagged_locks_for_uri(ctx, headers, tag);
-        tagged.insert(tag.as_str().to_owned(), locks);
-    }
-    let holds = parsed.evaluate(|tag| match tag {
-        None => ResourceState {
-            etag: req_etag.as_ref(),
-            locks: &req_locks,
-        },
-        Some(t) => match tagged.get(t.as_str()) {
-            Some(locks) => ResourceState { etag: None, locks },
-            None => ResourceState::default(),
-        },
-    });
-    if !holds {
-        return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
-    }
-    Ok(parsed.submitted().map(|t| t.id().to_owned()).collect())
-}
-
-fn tagged_locks_for_uri(
-    ctx: &VaultContext,
-    headers: &HeaderMap,
-    tag: &ResourceTag,
-) -> Vec<LockToken> {
-    let Ok(route) = parse_dav_uri(
-        &ctx.root_app,
-        headers,
-        ctx.peer,
-        tag.as_str(),
-        PathMode::Lookup,
-    ) else {
-        return Vec::new();
-    };
-    let segs = match route {
-        DavRoute::VaultPersonal(s) if ctx.is_personal => s,
-        DavRoute::VaultWorkspace {
-            workspace_id,
-            segments,
-        } if !ctx.is_personal && workspace_id == ctx.vault.workspace_id => segments,
-        _ => return Vec::new(),
-    };
-    let path = segs.join("/");
-    ctx.vault
-        .runtime()
-        .covering_locks(ctx.key(&path))
-        .iter()
-        .filter_map(|l| LockToken::from_id(&l.token))
-        .collect()
-}
-
-/// Checks active write locks on `path`, returning `423 Locked` with `<D:lock-token-submitted>`
-/// when an active lock is missing from `submitted_tokens`.
-pub(super) fn check_vault_write_locks(
-    ctx: &VaultContext,
-    path: &str,
-    scope: WriteLockScope,
-    submitted_tokens: &[String],
-) -> Result<(), DavReject> {
-    if let Err(locked_path) =
-        ctx.vault
-            .runtime()
-            .check_write_locks(ctx.key(path), scope, submitted_tokens)
-    {
-        let href = ctx.href_for_path(&locked_path, DavNodeKind::Resource)?;
-        return Err(reject(dav_precondition_response(
-            StatusCode::LOCKED,
-            &Precondition::LockTokenSubmitted(href),
-        )));
-    }
-    Ok(())
-}
-
-/// Enforces `If-Match` and `If-None-Match` preconditions for write requests (`412`).
-pub(super) fn check_write_preconditions(
-    headers: &HeaderMap,
-    current_unquoted_etag: Option<&str>,
-) -> Result<(), DavReject> {
-    let current_quoted = current_unquoted_etag
-        .and_then(|e| EntityTag::strong(e).ok())
-        .map(|t| t.to_string());
-    if headers.contains_key(IF_MATCH) {
-        let Some(ref quoted) = current_quoted else {
-            return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
-        };
-        if !if_match_matches(headers, quoted) {
-            return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
-        }
-    }
-    if headers.contains_key(IF_NONE_MATCH)
-        && let Some(ref quoted) = current_quoted
-        && if_none_match_matches(headers, quoted)
-    {
-        return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
-    }
-    Ok(())
-}
-
-/// Evaluates HTTP `If-Match` against `current_quoted_etag` (already surrounded in `"`).
-pub(super) fn if_match_matches(headers: &HeaderMap, current_quoted_etag: &str) -> bool {
-    let mut vals = headers.get_all(IF_MATCH).iter();
-    let Some(first) = vals.next() else {
-        return true;
-    };
-    std::iter::once(first)
-        .chain(vals)
-        .filter_map(|v| v.to_str().ok())
-        .any(|list| {
-            let trimmed = list.trim();
-            trimmed == "*"
-                || trimmed
-                    .split(',')
-                    .map(str::trim)
-                    .any(|t| t == current_quoted_etag)
-        })
-}
-
-/// Owned parts for serializing active in-memory vault locks into `<D:activelock>`.
-pub(super) struct VaultLockParts {
-    pub(super) depth: Depth,
-    pub(super) owner: Option<Property>,
-    pub(super) timeout: Duration,
-    pub(super) token: LockToken,
-    pub(super) root: Href,
-}
-
-impl VaultLockParts {
-    pub(super) fn as_active(&self) -> ActiveLock<'_> {
-        ActiveLock {
-            scope: LockScope::Exclusive,
-            depth: self.depth,
-            owner: self.owner.as_ref(),
-            timeout: self.timeout,
-            token: &self.token,
-            root: &self.root,
-        }
-    }
-}
-
-/// Converts active [`VaultLock`] records covering `path` into protocol-level parts.
-pub(super) fn build_lock_parts(
-    ctx: &VaultContext,
-    locks: &[VaultLock],
-    now: Instant,
-) -> Vec<VaultLockParts> {
-    locks
-        .iter()
-        .filter_map(|lock| {
-            let token = LockToken::from_id(&lock.token)?;
-            let owner = lock
-                .owner_xml
-                .as_deref()
-                .and_then(|xml| Property::from_xml(xml).ok());
-            let root = ctx.href_for_path(&lock.path, DavNodeKind::Resource).ok()?;
-            Some(VaultLockParts {
-                depth: lock.depth,
-                owner,
-                timeout: lock.remaining(now),
-                token,
-                root,
-            })
-        })
-        .collect()
-}
-
-/// Maps a [`ScratchError`] into its RFC 4918 HTTP status response.
-pub(super) fn scratch_err_response(err: ScratchError) -> Response {
-    match err {
-        ScratchError::TooLarge => dav_error_response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "scratch payload exceeds in-memory quarantine limit",
-        ),
-        ScratchError::AlreadyExistsOrCollection => StatusCode::METHOD_NOT_ALLOWED.into_response(),
-        ScratchError::PreconditionFailed => StatusCode::PRECONDITION_FAILED.into_response(),
-        ScratchError::NotFound => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -371,18 +182,20 @@ async fn handle_proppatch(ctx: &VaultContext, headers: &HeaderMap, body: Body) -
         Err(err) => return body_error_response(&err),
     };
     let path = ctx.vault_path();
-    let tokens = match evaluate_vault_if(ctx, headers, &path, None) {
+    let (kind, target_etag) = match resolve_proppatch_target(ctx, headers, &path).await {
+        Ok(target) => target,
+        Err(resp) => return resp.into_response(),
+    };
+    let tokens = match evaluate_vault_if(ctx, headers, &path, target_etag.as_deref()).await {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
     if let Err(resp) = check_vault_write_locks(ctx, &path, WriteLockScope::TargetOnly, &tokens) {
         return resp.into_response();
     }
-    let kind = if ctx.segments.is_empty() {
-        DavNodeKind::Collection
-    } else {
-        DavNodeKind::Resource
-    };
+    if let Err(resp) = check_write_preconditions(headers, target_etag.as_deref()) {
+        return resp.into_response();
+    }
     let href = match ctx.href(&ctx.segments, kind) {
         Ok(h) => h,
         Err(resp) => return resp.into_response(),
@@ -406,9 +219,97 @@ async fn handle_proppatch(ctx: &VaultContext, headers: &HeaderMap, body: Body) -
         });
     }
     let mut ms = MultiStatus::new();
-    let _ = ms.properties(&href, &results);
+    if let Err(err) = ms.properties(&href, &results) {
+        return dav_error_response(dav_status_to_http(err.status()), &err.to_string());
+    }
     match ms.finish() {
         Ok(xml) => xml_response(StatusCode::MULTI_STATUS, xml),
         Err(err) => dav_error_response(dav_status_to_http(err.status()), &err.to_string()),
     }
+}
+
+async fn resolve_proppatch_target(
+    ctx: &VaultContext,
+    headers: &HeaderMap,
+    path: &str,
+) -> Result<(DavNodeKind, Option<String>), DavReject> {
+    if ctx.segments.is_empty() {
+        return Ok((DavNodeKind::Collection, None));
+    }
+    if classify_scratch(&ctx.segments).is_some() {
+        check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await?;
+        let entry = ctx
+            .vault
+            .runtime()
+            .get_scratch(ctx.scratch_key(path))
+            .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
+        return Ok(match entry.kind {
+            ScratchKind::Collection => (DavNodeKind::Collection, None),
+            ScratchKind::Resource { etag, .. } => (DavNodeKind::Resource, Some(etag)),
+        });
+    }
+    let entry = ctx
+        .vault
+        .find_container(&ctx.segments[0])
+        .await
+        .map_err(|e| reject(e.into_response()))?
+        .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
+    let on = ctx
+        .vault
+        .app
+        .reach(&ctx.vault.user_id, &entry.container.id)
+        .await
+        .map_err(|e| reject(e.into_response()))?;
+    on.require(
+        ContainerPermission::ManageCards,
+        "access denied to modify vault properties",
+    )
+    .map_err(|e| reject(e.into_response()))?;
+    if ctx.segments.len() == 1 {
+        return Ok((DavNodeKind::Collection, None));
+    }
+    let rest = &ctx.segments[1..];
+    let need_etag = needs_target_etag(headers);
+    let flush = if need_etag && rest[0] != ATTACHMENTS_FOLDER {
+        CollabFlush::Flush
+    } else {
+        CollabFlush::Skip
+    };
+    let tree = ctx
+        .vault
+        .load_container_tree(entry, flush)
+        .await
+        .map_err(|e| reject(e.into_response()))?;
+    if rest[0] == ATTACHMENTS_FOLDER {
+        return match rest.len() {
+            1 => Ok((DavNodeKind::Collection, None)),
+            2 => tree
+                .find_attachment(&rest[1])
+                .map(|a| (DavNodeKind::Resource, Some(a.etag.clone())))
+                .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response())),
+            _ => Err(reject(StatusCode::NOT_FOUND.into_response())),
+        };
+    }
+    if tree.find_folder(rest).is_some() {
+        return Ok((DavNodeKind::Collection, None));
+    }
+    let note = tree
+        .find_note(
+            rest,
+            ctx.vault.runtime(),
+            &ctx.vault.org_id,
+            &ctx.vault.workspace_id,
+        )
+        .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
+    let etag = if need_etag {
+        let render_ctx = ctx
+            .vault
+            .prepare_render_context(&tree, &[note])
+            .await
+            .map_err(|e| reject(e.into_response()))?;
+        Some(ctx.vault.render_note(&tree, note, &render_ctx).etag)
+    } else {
+        None
+    };
+    Ok((DavNodeKind::Resource, etag))
 }

@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use axum::body::Body;
-use axum::http::header::{CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH};
+use axum::http::header::ETAG;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt as _;
@@ -15,19 +15,20 @@ use fvoci_model::BODY_MAX_BYTES;
 use fvoci_webdav::{EntityTag, Overwrite};
 use tokio_util::io::StreamReader;
 
-use super::mutate::TransferKind;
 use super::{
-    VaultContext, check_vault_write_locks, check_write_preconditions, evaluate_vault_if,
+    ScratchAccess, VaultContext, check_scratch_container_access, check_vault_write_locks,
+    check_write_preconditions, evaluate_vault_if, has_etag_precondition, needs_target_etag,
     scratch_err_response,
 };
 use crate::api::dav::{DavReject, dav_error_response, reject};
 use crate::app::PART_IDLE_TIMEOUT;
-use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry, VaultNoteEntry};
+use crate::app::dav_vault::tree::VaultContainerEntry;
 use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, ScratchClass, ScratchKind, WriteLockScope, classify_scratch,
-    is_markdown_filename,
+    ATTACHMENTS_FOLDER, CollabFlush, PreconditionMode, ScratchClass, ScratchKind, WriteLockScope,
+    classify_scratch, is_markdown_filename,
 };
 use crate::auth::now_millis;
+use crate::error::ErrorKind;
 
 /// Handles `PUT` across scratch quarantine, streaming `attachments/`, and live `.md` notes.
 pub(super) async fn handle_put(
@@ -64,12 +65,17 @@ async fn handle_put_scratch(
     path: &str,
     class: ScratchClass,
 ) -> Response {
-    let existing = ctx.vault.runtime().get_scratch(ctx.key(path));
+    if let Err(resp) =
+        check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await
+    {
+        return resp.into_response();
+    }
+    let existing = ctx.vault.runtime().get_scratch(ctx.scratch_key(path));
     let current_etag = existing.as_ref().and_then(|e| match &e.kind {
         ScratchKind::Resource { etag, .. } => Some(etag.as_str()),
         ScratchKind::Collection => None,
     });
-    let tokens = match evaluate_vault_if(ctx, req_headers, path, current_etag) {
+    let tokens = match evaluate_vault_if(ctx, req_headers, path, current_etag).await {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
@@ -88,15 +94,10 @@ async fn handle_put_scratch(
         Ok(b) => b,
         Err(resp) => return resp.into_response(),
     };
-    let ct = req_headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_owned();
     match ctx
         .vault
         .runtime()
-        .put_scratch(ctx.key(path), class, ct, bytes, now_millis())
+        .put_scratch(ctx.scratch_key(path), class, bytes, now_millis())
     {
         Ok((created, etag)) => {
             let status = if created {
@@ -135,7 +136,7 @@ async fn handle_put_attachment(
     };
     let existing = tree.find_attachment(filename);
     let current_etag = existing.map(|a| a.etag.as_str());
-    let tokens = match evaluate_vault_if(ctx, req_headers, path, current_etag) {
+    let tokens = match evaluate_vault_if(ctx, req_headers, path, current_etag).await {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
@@ -165,6 +166,13 @@ async fn handle_put_attachment(
             };
             put_response(status, &outcome.etag)
         }
+        Err(err)
+            if has_etag_precondition(req_headers)
+                && err.kind() == ErrorKind::Conflict
+                && err.reason().is_none() =>
+        {
+            StatusCode::PRECONDITION_FAILED.into_response()
+        }
         Err(err) => err.into_response(),
     }
 }
@@ -177,15 +185,11 @@ async fn handle_put_markdown(
     rel_segments: &[String],
     path: &str,
 ) -> Response {
-    let flush = if req_headers.contains_key(IF_MATCH)
-        || req_headers.contains_key(IF_NONE_MATCH)
-        || req_headers.contains_key("if")
+    let tree = match ctx
+        .vault
+        .load_container_tree(entry, CollabFlush::Flush)
+        .await
     {
-        CollabFlush::Flush
-    } else {
-        CollabFlush::Skip
-    };
-    let tree = match ctx.vault.load_container_tree(entry, flush).await {
         Ok(t) => t,
         Err(err) => return err.into_response(),
     };
@@ -208,17 +212,17 @@ async fn handle_put_markdown(
         &ctx.vault.workspace_id,
     );
     let current_etag = if let Some(note) = existing
-        && flush == CollabFlush::Flush
+        && needs_target_etag(req_headers)
     {
-        let render_ctx = tree.render_context();
-        match ctx.vault.render_note(&tree, note, &render_ctx).await {
-            Ok(r) => Some(r.etag),
+        let render_ctx = match ctx.vault.prepare_render_context(&tree, &[note]).await {
+            Ok(r) => r,
             Err(err) => return err.into_response(),
-        }
+        };
+        Some(ctx.vault.render_note(&tree, note, &render_ctx).etag)
     } else {
         None
     };
-    let tokens = match evaluate_vault_if(ctx, req_headers, path, current_etag.as_deref()) {
+    let tokens = match evaluate_vault_if(ctx, req_headers, path, current_etag.as_deref()).await {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
@@ -243,9 +247,14 @@ async fn handle_put_markdown(
             "Markdown note body must be valid UTF-8",
         );
     };
+    let precondition = if has_etag_precondition(req_headers) {
+        PreconditionMode::Conditional
+    } else {
+        PreconditionMode::Unconditional
+    };
     match ctx
         .vault
-        .put_markdown_note(&tree, rel_segments, existing, &raw_text)
+        .put_markdown_note(&tree, rel_segments, existing, &raw_text, precondition, None)
         .await
     {
         Ok(outcome) => {
@@ -345,9 +354,12 @@ pub(super) async fn promote_scratch_bytes(
     let dst_rest = &dst_segs[1..];
     let dst_tree = ctx
         .vault
-        .load_container_tree(dst_container, CollabFlush::Skip)
+        .load_container_tree(dst_container, CollabFlush::Flush)
         .await
         .map_err(IntoResponse::into_response)?;
+    if dst_tree.find_folder(dst_rest).is_some() {
+        return Err(StatusCode::METHOD_NOT_ALLOWED.into_response());
+    }
     let outcome = if dst_rest[0] == ATTACHMENTS_FOLDER {
         if dst_rest.len() != 2 {
             return Err(StatusCode::CONFLICT.into_response());
@@ -380,62 +392,17 @@ pub(super) async fn promote_scratch_bytes(
             ));
         };
         ctx.vault
-            .put_markdown_note(&dst_tree, dst_rest, existing, &text)
+            .put_markdown_note(
+                &dst_tree,
+                dst_rest,
+                existing,
+                &text,
+                PreconditionMode::Unconditional,
+                None,
+            )
             .await
     };
     outcome
         .map(|res| (res.created, res.etag))
         .map_err(IntoResponse::into_response)
-}
-
-/// Copies or moves `src_note` into a different destination container at `dst_segs`.
-pub(super) async fn transfer_cross_container_note(
-    ctx: &VaultContext,
-    src_tree: &ContainerTree,
-    src_note: &VaultNoteEntry,
-    dst_segs: &[String],
-    overwrite: Overwrite,
-    kind: TransferKind,
-) -> Result<(bool, String), Response> {
-    let dst_container = match ctx.vault.find_container(&dst_segs[0]).await {
-        Ok(Some(e)) => e,
-        Ok(None) => return Err(StatusCode::CONFLICT.into_response()),
-        Err(err) => return Err(err.into_response()),
-    };
-    let dst_rest = &dst_segs[1..];
-    let dst_tree = ctx
-        .vault
-        .load_container_tree(dst_container, CollabFlush::Skip)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    let existing_dst = dst_tree.find_note(
-        dst_rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-    );
-    if existing_dst.is_some() && overwrite != Overwrite::Allowed {
-        return Err(StatusCode::PRECONDITION_FAILED.into_response());
-    }
-    let render_ctx = src_tree.render_context();
-    let rendered = ctx
-        .vault
-        .render_note(src_tree, src_note, &render_ctx)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    let Ok(text) = String::from_utf8(rendered.bytes) else {
-        return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    };
-    let put = ctx
-        .vault
-        .put_markdown_note(&dst_tree, dst_rest, existing_dst, &text)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    if kind == TransferKind::Move {
-        ctx.vault
-            .delete_note(src_tree, src_note)
-            .await
-            .map_err(IntoResponse::into_response)?;
-    }
-    Ok((put.created, put.etag))
 }

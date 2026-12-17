@@ -1,5 +1,5 @@
-//! Explicit deletion of a single container file when no live block, trip expense,
-//! synced block, or wiki revision seal references it.
+//! Explicit deletion of a single container file when no live block, trash item,
+//! version history entry, trip expense, synced block, or wiki revision seal references it.
 
 use fvoci_model::FileRecord;
 
@@ -14,8 +14,8 @@ use crate::loose_objects;
 pub enum DeleteFileOutcome {
     /// No file with that stored name exists in the container.
     NotFound,
-    /// At least one live block, trip expense, synced block, or revision seal still
-    /// references this file; nothing was deleted.
+    /// At least one block, trash item, version history entry, trip expense, synced block,
+    /// or revision seal still references this file; nothing was deleted.
     Referenced,
     /// The file record, its versions, and quota accounting were removed atomically.
     Deleted {
@@ -27,12 +27,13 @@ pub enum DeleteFileOutcome {
 }
 
 impl Store {
-    /// Atomically deletes the file `stored_name` of `container_id` if no live block,
-    /// trip expense, synced block, or wiki revision seal references it.
+    /// Atomically deletes the file `stored_name` of `container_id` if and only if zero
+    /// `file_refs` rows (live blocks, trash, version history, trip expenses, synced blocks)
+    /// and zero `wiki_revision_seal_files` rows reference it.
     ///
-    /// Acquires `LockRank::Container` on the file record before checking references,
-    /// forgetting `file_versions`, decrementing blob references (`LockRank::Blob`), and
-    /// releasing `org_storage` bytes, so a concurrent write attaching the file serializes
+    /// Acquires the container lock (`containers::lock_container`) before locking the
+    /// `files` row (`LockRank::Container`, `FOR UPDATE`), matching `wiki_seals` and
+    /// `file_versions` so concurrent ELN revision sealing and attachment writes serialize
     /// cleanly with deletion.
     ///
     /// # Errors
@@ -45,6 +46,9 @@ impl Store {
         stored_name: &str,
     ) -> Result<DeleteFileOutcome, StoreError> {
         self.transaction(async |scope| {
+            if !crate::containers::lock_container(scope, container_id).await? {
+                return Ok(DeleteFileOutcome::NotFound);
+            }
             let org_col = loose_objects::org_column(scope);
             let mut sql = scope.sql(["SELECT ", FILE_COLUMNS]);
             if let Some(col) = org_col {
@@ -60,15 +64,17 @@ impl Store {
             let file = FileRecord::from_row(&row)?;
             let org_id = org_col.map(|_| row.id(FILE_COLUMN_COUNT)).transpose()?;
 
-            if has_live_reference(scope, container_id, stored_name, &file.id).await? {
+            if has_any_reference(
+                scope,
+                container_id,
+                stored_name,
+                &file.id,
+                org_id.as_deref(),
+            )
+            .await?
+            {
                 return Ok(DeleteFileOutcome::Referenced);
             }
-
-            let mut clear_refs = scope.sql("DELETE FROM file_refs WHERE container_id = ");
-            clear_refs
-                .bind(Id(container_id))
-                .push_bind(" AND name = ", stored_name);
-            scope.execute(clear_refs).await?;
 
             let mut delete_file = scope.sql("DELETE FROM files WHERE id = ");
             delete_file.bind(Id(&file.id));
@@ -104,37 +110,36 @@ impl Store {
     }
 }
 
-/// Whether any live block, trip expense, synced block, or wiki revision seal references
-/// `(container_id, stored_name)` / `file_id`.
-async fn has_live_reference(
+/// Whether ANY row in `file_refs` for `(container_id, stored_name)` (live blocks, trash,
+/// version history, trip expenses, or synced blocks) or ANY row in
+/// `wiki_revision_seal_files` for `file_id` references this file within the same org.
+async fn has_any_reference(
     scope: &mut Scope<'_>,
     container_id: &str,
     stored_name: &str,
     file_id: &str,
+    org_id: Option<&str>,
 ) -> Result<bool, StoreError> {
-    let mut ref_sql = scope.sql("SELECT 1 FROM file_refs AS r WHERE r.container_id = ");
+    let mut ref_sql = scope.sql("SELECT 1 FROM file_refs WHERE container_id = ");
     ref_sql
         .bind(Id(container_id))
-        .push_bind(" AND r.name = ", stored_name)
-        .push_bind(" AND r.in_block = ", true)
-        .push(" AND (EXISTS (SELECT 1 FROM blocks AS b WHERE b.id = r.block_id")
-        .push(&scope.same_organization(&[("b", "r")]))
-        .push(
-            ") OR EXISTS (SELECT 1 FROM trip_expenses AS t WHERE t.id = r.block_id \
-             AND t.container_id = r.container_id",
-        )
-        .push(&scope.same_organization(&[("t", "r")]))
-        .push(
-            ") OR EXISTS (SELECT 1 FROM synced_blocks AS s WHERE s.id = r.block_id \
-             AND s.source_container_id = r.container_id",
-        )
-        .push(&scope.same_organization(&[("s", "r")]))
-        .push(")) LIMIT 1");
-    if scope.fetch_optional(ref_sql).await?.is_some() {
+        .push_bind(" AND name = ", stored_name);
+    if let Some(org) = org_id {
+        ref_sql.push_bind(" AND org_id = ", Id(org));
+    }
+    ref_sql.push(" LIMIT 1");
+    if scope.exists(ref_sql).await? {
         return Ok(true);
     }
 
-    let mut seal_sql = scope.sql("SELECT 1 FROM wiki_revision_seal_files WHERE file_id = ");
-    seal_sql.bind(Id(file_id)).push(" LIMIT 1");
-    Ok(scope.fetch_optional(seal_sql).await?.is_some())
+    let mut seal_sql = scope.sql("SELECT 1 FROM wiki_revision_seal_files WHERE ");
+    if let Some(org) = org_id {
+        seal_sql.push_bind("org_id = ", Id(org)).push(" AND ");
+    } else if let Some(org) = scope.named_org() {
+        seal_sql.push_bind("org_id = ", org).push(" AND ");
+    }
+    seal_sql
+        .push_bind("file_id = ", Id(file_id))
+        .push(" LIMIT 1");
+    scope.exists(seal_sql).await
 }

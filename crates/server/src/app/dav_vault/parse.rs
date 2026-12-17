@@ -105,6 +105,15 @@ pub(crate) fn parse_body_change(
     body_of_markdown_with_attachments(current, &rewritten, &tree.attachments)
 }
 
+/// Strips a trailing `.md` extension ASCII case-insensitively (matching `is_markdown_filename`).
+#[must_use]
+pub(super) fn strip_md_ext(file_name: &str) -> &str {
+    match file_name.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("md") => stem,
+        _ => file_name,
+    }
+}
+
 /// Derives a clean default title from a `.md` file stem according to container kind.
 #[must_use]
 pub(crate) fn title_from_filename(
@@ -112,7 +121,7 @@ pub(crate) fn title_from_filename(
     file_name: &str,
     existing_number: Option<u32>,
 ) -> String {
-    let stem = file_name.strip_suffix(".md").unwrap_or(file_name).trim();
+    let stem = strip_md_ext(file_name).trim();
     match kind {
         ContainerKind::Trip => strip_trip_filename_prefix(stem),
         ContainerKind::Journal => strip_journal_filename_prefix(stem),
@@ -124,7 +133,7 @@ pub(crate) fn title_from_filename(
 /// Infers `YYYY-MM-DD` from a Trip filename stem (e.g. `2026-12-18-Day-1` or `02-2026-12-18-Day-1`).
 #[must_use]
 pub(crate) fn infer_trip_day_from_filename(file_name: &str) -> Option<String> {
-    let stem = file_name.strip_suffix(".md").unwrap_or(file_name).trim();
+    let stem = strip_md_ext(file_name).trim();
     let candidate = strip_leading_digits_dash(stem).unwrap_or(stem);
     let prefix = candidate.get(..10)?;
     if is_calendar_date(prefix)
@@ -142,7 +151,7 @@ pub(crate) fn infer_trip_day_from_filename(file_name: &str) -> Option<String> {
 /// or `YYYY-MM-DD-Title`).
 #[must_use]
 pub(crate) fn infer_journal_recorded_at(file_name: &str) -> Option<i64> {
-    let stem = file_name.strip_suffix(".md").unwrap_or(file_name).trim();
+    let stem = strip_md_ext(file_name).trim();
     let date_part = stem.get(..10)?;
     if !is_calendar_date(date_part) {
         return None;

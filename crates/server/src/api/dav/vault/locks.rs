@@ -13,6 +13,7 @@ use fvoci_webdav::{
     ResourceKind, StateToken, Status, Timeout, encode_properties_response, lock_response,
 };
 
+use super::guard::{has_etag_precondition, resolve_vault_etag};
 use super::propfind::VaultPropItem;
 use super::{VaultContext, build_lock_parts, evaluate_vault_if};
 use crate::api::dav::propfind::millis_to_http_time;
@@ -21,7 +22,11 @@ use crate::api::dav::{
     dav_status_to_http, header_error_response, read_bounded_xml, reject, xml_response,
 };
 use crate::app::dav::DavQuota;
-use crate::app::dav_vault::{DEFAULT_VAULT_LOCK_TTL, LockAuthError, MAX_VAULT_LOCK_TTL, VaultLock};
+use crate::app::dav_vault::{
+    ATTACHMENTS_FOLDER, AcquireLockError, CollabFlush, DEFAULT_VAULT_LOCK_TTL, LockAuthError,
+    MAX_VAULT_LOCK_TTL, ScratchKind, VaultLock, classify_scratch,
+};
+use crate::permissions::ContainerPermission;
 
 const HDR_LOCK_TOKEN: HeaderName = HeaderName::from_static("lock-token");
 
@@ -31,7 +36,7 @@ pub(super) async fn handle_lock(
     req_headers: &HeaderMap,
     body: Body,
 ) -> Response {
-    if !ctx.vault.can_write {
+    if !ctx.vault.can_write || (!ctx.is_personal && ctx.segments.is_empty()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let raw = match read_bounded_xml(body).await {
@@ -47,24 +52,43 @@ pub(super) async fn handle_lock(
         Err(resp) => return resp.into_response(),
     };
     let path = ctx.vault_path();
+    let node_kind = match resolve_lock_target(ctx, &path).await {
+        Ok(k) => k,
+        Err(resp) => return resp.into_response(),
+    };
     match parsed {
-        LockRequest::Refresh => handle_refresh(ctx, req_headers, &path, ttl),
+        LockRequest::Refresh => handle_refresh(ctx, req_headers, &path, ttl).await,
         LockRequest::New(info) => {
             if info.scope() != LockScope::Exclusive {
                 return StatusCode::PRECONDITION_FAILED.into_response();
             }
             let depth_hdr = req_headers.get("depth").map(HeaderValue::as_bytes);
-            let depth = match Depth::for_method(Method::Lock, ResourceKind::Resource, depth_hdr) {
+            let res_kind = match node_kind {
+                DavNodeKind::Collection => ResourceKind::Collection,
+                DavNodeKind::Resource => ResourceKind::Resource,
+            };
+            let depth = match Depth::for_method(Method::Lock, res_kind, depth_hdr) {
                 Ok(d) => d,
                 Err(err) => return header_error_response(&err),
             };
-            if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None) {
+            let target_etag = if has_etag_precondition(req_headers) {
+                match resolve_vault_etag(ctx, &ctx.segments).await {
+                    Ok(e) => e,
+                    Err(resp) => return resp.into_response(),
+                }
+            } else {
+                None
+            };
+            if let Err(resp) =
+                evaluate_vault_if(ctx, req_headers, &path, target_etag.as_deref()).await
+            {
                 return resp.into_response();
             }
             let owner_xml = info.owner().map(|p| p.as_xml().to_owned());
             match ctx.vault.runtime().acquire_lock(
                 ctx.key(&path),
                 &ctx.vault.user_id,
+                node_kind,
                 depth,
                 owner_xml,
                 ttl,
@@ -73,23 +97,91 @@ pub(super) async fn handle_lock(
                     let token_hdr = LockToken::from_id(&lock.token).map(|t| format!("<{t}>"));
                     encode_lock_reply(ctx, StatusCode::OK, token_hdr.as_deref(), &[lock])
                 }
-                Err(conflict_path) => {
-                    let href = ctx
-                        .href_for_path(&conflict_path, DavNodeKind::Resource)
-                        .ok();
+                Err(AcquireLockError::Conflict { path, kind }) => {
+                    let href = ctx.href_for_path(&path, kind).ok();
                     dav_precondition_response(
                         StatusCode::LOCKED,
                         &Precondition::NoConflictingLock(href),
                     )
                 }
+                Err(AcquireLockError::StorageFull) => dav_precondition_response(
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    &Precondition::SufficientDiskSpace,
+                ),
             }
         }
     }
 }
 
-/// Handles RFC 4918 `UNLOCK` (`204 No Content`, `403`, or `409`).
-pub(super) fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -> Response {
-    if !ctx.vault.can_write {
+/// Validates container existence (`404` on missing/Diary/inaccessible) and `ManageCards`
+/// RBAC (`403` for `Viewer`/`Commenter`) before acquiring or refreshing any lock, and
+/// determines whether the lock root is a collection (for trailing `/` in `<D:lockroot>`).
+async fn resolve_lock_target(ctx: &VaultContext, path: &str) -> Result<DavNodeKind, DavReject> {
+    if ctx.segments.is_empty() {
+        return Ok(DavNodeKind::Collection);
+    }
+    if classify_scratch(&ctx.segments[..1]).is_some() {
+        return Ok(
+            match ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) {
+                Some(entry) if matches!(entry.kind, ScratchKind::Collection) => {
+                    DavNodeKind::Collection
+                }
+                _ => DavNodeKind::Resource,
+            },
+        );
+    }
+    let entry = ctx
+        .vault
+        .find_container(&ctx.segments[0])
+        .await
+        .map_err(|e| reject(e.into_response()))?
+        .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
+    let on = ctx
+        .vault
+        .app
+        .reach(&ctx.vault.user_id, &entry.container.id)
+        .await
+        .map_err(|e| reject(e.into_response()))?;
+    on.require(
+        ContainerPermission::ManageCards,
+        "access denied to lock vault resource",
+    )
+    .map_err(|e| reject(e.into_response()))?;
+    if ctx.segments.len() == 1 {
+        return Ok(DavNodeKind::Collection);
+    }
+    if classify_scratch(&ctx.segments).is_some() {
+        return Ok(
+            match ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) {
+                Some(entry) if matches!(entry.kind, ScratchKind::Collection) => {
+                    DavNodeKind::Collection
+                }
+                _ => DavNodeKind::Resource,
+            },
+        );
+    }
+    let rest = &ctx.segments[1..];
+    if rest.len() == 1 && rest[0] == ATTACHMENTS_FOLDER {
+        return Ok(DavNodeKind::Collection);
+    }
+    if rest[0] == ATTACHMENTS_FOLDER {
+        return Ok(DavNodeKind::Resource);
+    }
+    let tree = ctx
+        .vault
+        .load_container_tree(entry, CollabFlush::Skip)
+        .await
+        .map_err(|e| reject(e.into_response()))?;
+    if tree.find_folder(rest).is_some() {
+        Ok(DavNodeKind::Collection)
+    } else {
+        Ok(DavNodeKind::Resource)
+    }
+}
+
+/// Handles RFC 4918 `UNLOCK` (`204 No Content`, `403`, `404`, or `409`).
+pub(super) async fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -> Response {
+    if !ctx.vault.can_write || (!ctx.is_personal && ctx.segments.is_empty()) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(raw_token) = req_headers.get(&HDR_LOCK_TOKEN) else {
@@ -99,8 +191,15 @@ pub(super) fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -> Resp
         Ok(tok) => tok,
         Err(err) => return header_error_response(&err),
     };
+    if !ctx.segments.is_empty() && classify_scratch(&ctx.segments[..1]).is_none() {
+        match ctx.vault.find_container(&ctx.segments[0]).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+            Err(err) => return err.into_response(),
+        }
+    }
     let path = ctx.vault_path();
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None) {
+    if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
         return resp.into_response();
     }
     let StateToken::Lock(lock_token) = state_token else {
@@ -124,7 +223,7 @@ pub(super) fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -> Resp
     }
 }
 
-fn handle_refresh(
+async fn handle_refresh(
     ctx: &VaultContext,
     req_headers: &HeaderMap,
     path: &str,
@@ -133,7 +232,7 @@ fn handle_refresh(
     if req_headers.get("if").is_none() {
         return header_error_response(&HeaderError::Malformed(Header::If));
     }
-    let submitted = match evaluate_vault_if(ctx, req_headers, path, None) {
+    let submitted = match evaluate_vault_if(ctx, req_headers, path, None).await {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
@@ -198,7 +297,10 @@ pub(super) fn encode_vault_item(
     now: Instant,
 ) -> Result<Vec<u8>, DavReject> {
     let etag = item.etag.as_deref().and_then(|e| EntityTag::strong(e).ok());
-    let locks = ctx.vault.runtime().covering_locks(ctx.key(&item.path));
+    let locks = ctx
+        .vault
+        .runtime()
+        .covering_locks(ctx.key(&item.path), &ctx.vault.user_id);
     let parts = build_lock_parts(ctx, &locks, now);
     let active_locks: Vec<ActiveLock<'_>> =
         parts.iter().map(super::VaultLockParts::as_active).collect();

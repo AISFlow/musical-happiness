@@ -13,13 +13,13 @@ use fvoci_model::knowledge::{frontmatter_of, name_key};
 use fvoci_model::{Block, ContainerKind, PAGE_ICON_FIELD, Unit, is_id, note_fields};
 use unicode_normalization::UnicodeNormalization as _;
 
+use super::parse::strip_md_ext;
 use super::tree::{ContainerTree, VaultNoteEntry, VaultRenderContext};
 use super::{VaultWorkspace, sha256_hex};
-use crate::app::body_markdown::Exported;
+use crate::app::body_markdown::{Exported, Names, body_to_markdown};
 use crate::app::export::utc;
 use crate::app::export_markdown::names::yaml_text;
 use crate::app::export_markdown::vault::{title_links_restored, yaml_key, yaml_value};
-use crate::error::AppError;
 
 /// Exact rendered UTF-8 Markdown payload and metadata of one vault note.
 #[derive(Debug, Clone)]
@@ -37,32 +37,35 @@ pub(crate) struct RenderedNote {
 }
 
 impl VaultWorkspace {
-    /// Renders `note` inside `tree` into deterministic UTF-8 Markdown with front matter
-    /// and standard `CommonMark` `attachments/` links (plus `[[path|title]]` links for Wikis).
-    ///
-    /// # Errors
-    ///
-    /// Returns store errors if referenced user/view names cannot be resolved.
-    pub(crate) async fn render_note(
+    /// Renders `note` inside `tree` into deterministic UTF-8 Markdown with front matter,
+    /// standard `CommonMark` `attachments/` links, lossless `transclusion` / `@mention` /
+    /// `reference` syntax, and Wiki `[[path|title]]` links, using preloaded `render_ctx`.
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "method belongs to VaultWorkspace alongside prepare_render_context"
+    )]
+    pub(crate) fn render_note(
         &self,
         tree: &ContainerTree,
         note: &VaultNoteEntry,
         render_ctx: &VaultRenderContext,
-    ) -> Result<RenderedNote, AppError> {
-        let exported = Exported {
-            from: note.folder.clone(),
-            places: Arc::clone(&render_ctx.0),
+    ) -> RenderedNote {
+        let raw_body = match note.block.body.as_ref() {
+            Some(body) => {
+                let names = Names {
+                    attachments: tree.attachments.clone(),
+                    users: render_ctx.users.clone(),
+                    views: render_ctx.views.clone(),
+                    export: Some(Exported {
+                        from: note.folder.clone(),
+                        places: Arc::clone(&render_ctx.places),
+                    }),
+                };
+                body_to_markdown(body.document(), &names).markdown
+            }
+            None => String::new(),
         };
-        let raw_body = self
-            .app
-            .body_in_exported_markdown(
-                self.markdown_reader(),
-                &tree.container.id,
-                note.block.body.as_ref(),
-                exported,
-                Some(&tree.attachments),
-            )
-            .await?;
         let body = if tree.container.kind == ContainerKind::Wiki {
             title_links_restored(&raw_body)
         } else {
@@ -78,13 +81,13 @@ impl VaultWorkspace {
         let bytes = text.into_bytes();
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let etag = sha256_hex(&bytes);
-        Ok(RenderedNote {
+        RenderedNote {
             bytes,
             etag,
             size,
             created_at: note.block.created_at,
             updated_at: note.block.updated_at,
-        })
+        }
     }
 }
 
@@ -243,10 +246,10 @@ impl WikiNoteLookup {
             }
         };
         for note in &tree.notes {
-            let rel_no_ext = note.rel_path.join("/");
-            let rel_no_ext = rel_no_ext.strip_suffix(".md").unwrap_or(&rel_no_ext);
+            let rel_joined = note.rel_path.join("/");
+            let rel_no_ext = strip_md_ext(&rel_joined);
             by_path.insert(name_key(rel_no_ext), note.block.id.clone());
-            let stem = note.name.strip_suffix(".md").unwrap_or(&note.name);
+            let stem = strip_md_ext(&note.name);
             insert_name(name_key(stem), &note.block.id);
             insert_name(name_key(&note.title), &note.block.id);
             for alias in &frontmatter_of(&note.block.fields).aliases {
@@ -260,7 +263,7 @@ impl WikiNoteLookup {
         let trimmed = raw_target.trim();
         let without_anchor = trimmed.split('#').next().unwrap_or(trimmed).trim();
         let cleaned = without_anchor.trim_start_matches("./");
-        let without_ext = cleaned.strip_suffix(".md").unwrap_or(cleaned);
+        let without_ext = strip_md_ext(cleaned);
         let key = name_key(without_ext);
         if let Some(id) = self.by_path.get(&key) {
             return Some(id.as_str());
@@ -298,7 +301,10 @@ fn rewrite_inline_segment(
         out.push_str(&rest[..prefix_end]);
         let (target, alias) = split_wikilink_inner(raw_inner);
         if embed {
-            if let Some((stored, display_name)) = resolve_embed_attachment(target, tree) {
+            let base_target = target.split('#').next().unwrap_or(target).trim();
+            if is_id(base_target) {
+                out.push_str(&rest[prefix_end..open + 2 + close + 2]);
+            } else if let Some((stored, display_name)) = resolve_embed_attachment(target, tree) {
                 let alt = alias.unwrap_or(display_name);
                 let link = tree.attachments.relative_link(stored);
                 if is_image_filename(display_name) {

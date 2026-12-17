@@ -24,6 +24,20 @@ impl Exported {
         };
         format!("[{}]({link})", escape(title, Line::Inside, within))
     }
+
+    /// Live-vault round-trip wikilink (`[[path|title]]`) when `wiki_links` is enabled
+    /// outside toggle summaries and the path is representable; `None` falls back to `[[id]]`.
+    pub(super) fn live_vault_link(
+        &self,
+        to: &[String],
+        title: &str,
+        within: Within,
+    ) -> Option<String> {
+        if !self.places.wiki_links || within == Within::Summary {
+            return None;
+        }
+        wiki_link(to, title, within)
+    }
 }
 
 /// `[[path|title]]`: the path from the export's own folder, without `.md`, and the title

@@ -1,12 +1,12 @@
 //! `DELETE`, `MOVE`, and `COPY` mutations for `/dav/vault/**`.
 //!
 //! All user-content deletions move items to **FVOCI** Trash (never hard-deleting notes or
-//! containers); unreferenced attachments are released while live-referenced attachments
-//! return `409 Conflict`.
+//! containers); unreferenced attachments are released while referenced attachments
+//! (live, trash, version history, or revision seals) return `409 Conflict`.
 
-use fvoci_model::{
-    ContainerKind, ContainerPatch, PageDuplicate, PageMove, PagePatch, UnitMove, UnitPatch,
-};
+use std::collections::HashMap;
+
+use fvoci_model::{ContainerKind, ContainerPatch, PageMove, PagePatch, UnitMove, UnitPatch};
 use fvoci_store::DeleteFileOutcome;
 use fvoci_webdav::Overwrite;
 
@@ -21,8 +21,8 @@ use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 impl VaultWorkspace {
-    /// Deletes an attachment if and only if no live block or seal references it (`409` if
-    /// referenced, `204` once deleted).
+    /// Deletes an attachment if and only if zero `file_refs` and zero revision seals
+    /// reference it (`409` if referenced, `204` once deleted).
     ///
     /// # Errors
     ///
@@ -47,7 +47,7 @@ impl VaultWorkspace {
         {
             DeleteFileOutcome::NotFound => Err(AppError::not_found("file")),
             DeleteFileOutcome::Referenced => Err(AppError::conflict(
-                "attachment is referenced by a live block in this container",
+                "attachment is still referenced by a block, trash item, version history, or revision seal",
             )),
             DeleteFileOutcome::Deleted {
                 file,
@@ -73,14 +73,7 @@ impl VaultWorkspace {
         self.require_write()?;
         let on = self.app.reach(&self.user_id, &tree.container.id).await?;
         trash_note(self, &on, tree, note).await?;
-        self.runtime().clear_put_aliases_for_block(
-            &self.org_id,
-            &self.workspace_id,
-            &tree.container.id,
-            &note.block.id,
-        );
-        self.runtime()
-            .clear_empty_wiki_dir(&self.org_id, &self.workspace_id, &note.block.id);
+        self.clear_runtime_markers_for_block(&tree.container.id, &note.block.id);
         Ok(())
     }
 
@@ -96,6 +89,10 @@ impl VaultWorkspace {
     ) -> Result<(), AppError> {
         self.require_write()?;
         let on = self.app.reach(&self.user_id, &tree.container.id).await?;
+        on.require(
+            ContainerPermission::ManageCards,
+            "access denied to delete folder",
+        )?;
         match &folder.kind {
             VaultFolderKind::Attachments => Err(AppError::forbidden(
                 "cannot delete built-in attachments folder",
@@ -103,15 +100,18 @@ impl VaultWorkspace {
             VaultFolderKind::WikiPageFolder { page_id } => {
                 let (_, direct_notes) = tree.direct_children(&folder.rel_path);
                 for child in direct_notes {
-                    trash_note(self, &on, tree, child).await?;
+                    self.delete_note(tree, child).await?;
                 }
+                self.clear_subtree_markers(tree, &folder.rel_path);
                 self.runtime()
                     .clear_empty_wiki_dir(&self.org_id, &self.workspace_id, page_id);
                 Ok(())
             }
             VaultFolderKind::CourseChapter { chapter_id } => {
                 let block = self.app.unit_of(&tree.container.id, chapter_id).await?;
-                self.app.delete_unit(&on, &block).await
+                self.app.delete_unit(&on, &block).await?;
+                self.clear_subtree_markers(tree, &folder.rel_path);
+                Ok(())
             }
         }
     }
@@ -167,8 +167,8 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `409` on missing destination parent, `412` when destination exists and
-    /// `overwrite == false`, or store errors.
+    /// Returns `403`, `405` if destination is a folder, `409` on missing destination parent,
+    /// `412` when destination exists and `overwrite == false`, or store errors.
     pub(crate) async fn move_note(
         &self,
         tree: &ContainerTree,
@@ -177,6 +177,9 @@ impl VaultWorkspace {
         overwrite: Overwrite,
     ) -> Result<bool, AppError> {
         self.require_write()?;
+        if tree.find_folder(dst_rel).is_some() {
+            return Err(AppError::method_not_allowed());
+        }
         let (dst_file, dst_parent_rel) = dst_rel
             .split_last()
             .ok_or_else(|| AppError::bad_request("missing destination filename"))?;
@@ -188,18 +191,22 @@ impl VaultWorkspace {
             ContainerPermission::ManageCards,
             "access denied to move note",
         )?;
-        let mut overwritten = false;
-        if let Some(existing_dst) =
-            tree.find_note(dst_rel, self.runtime(), &self.org_id, &self.workspace_id)
-            && existing_dst.block.id != src.block.id
-        {
-            if overwrite != Overwrite::Allowed {
-                return Err(AppError::precondition_failed("destination already exists"));
-            }
-            trash_note(self, &on, tree, existing_dst).await?;
-            overwritten = true;
+        let existing_dst = tree
+            .find_note(dst_rel, self.runtime(), &self.org_id, &self.workspace_id)
+            .filter(|n| n.block.id != src.block.id);
+        if existing_dst.is_some() && overwrite != Overwrite::Allowed {
+            return Err(AppError::precondition_failed("destination already exists"));
         }
+        // Perform reparent (including Wiki cycle/depth validation) and rename BEFORE
+        // trashing `existing_dst` so a rejected move never leaves `existing_dst` trashed.
         if dst_parent_id != src.block.parent_id {
+            if tree.container.kind == ContainerKind::Wiki
+                && is_wiki_self_or_ancestor(tree, &src.block.id, &dst_parent_id)
+            {
+                return Err(AppError::bad_request(
+                    "cannot move a wiki page under itself or a descendant",
+                ));
+            }
             self.reparent_note(&on, tree, src, dst_parent_id).await?;
         }
         let new_title =
@@ -207,6 +214,13 @@ impl VaultWorkspace {
         if !new_title.is_empty() && new_title != src.block.title {
             rename_note_title(self, &on, tree, src, new_title).await?;
         }
+        let overwritten = if let Some(dst) = existing_dst {
+            trash_note(self, &on, tree, dst).await?;
+            self.clear_runtime_markers_for_block(&tree.container.id, &dst.block.id);
+            true
+        } else {
+            false
+        };
         self.runtime().clear_put_aliases_for_block(
             &self.org_id,
             &self.workspace_id,
@@ -312,61 +326,58 @@ impl VaultWorkspace {
         }
     }
 
-    /// Copies a `.md` note within `tree`. Returns `true` if newly created (`201`), `false`
-    /// if an existing destination was overwritten (`204`).
-    ///
-    /// # Errors
-    ///
-    /// Returns `403`, `409`, `412`, or store errors.
-    pub(crate) async fn copy_note(
-        &self,
-        tree: &ContainerTree,
-        src: &VaultNoteEntry,
-        dst_rel: &[String],
-        overwrite: Overwrite,
-    ) -> Result<bool, AppError> {
-        self.require_write()?;
-        let (dst_file, dst_parent_rel) = dst_rel
-            .split_last()
-            .ok_or_else(|| AppError::bad_request("missing destination filename"))?;
-        let dst_parent_id = tree
-            .parent_id_for_folder(dst_parent_rel)
-            .ok_or_else(|| AppError::conflict("destination parent does not exist"))?;
-        let existing_dst =
-            tree.find_note(dst_rel, self.runtime(), &self.org_id, &self.workspace_id);
-        if existing_dst.is_some() && overwrite != Overwrite::Allowed {
-            return Err(AppError::precondition_failed("destination already exists"));
-        }
-        if tree.container.kind == ContainerKind::Wiki && existing_dst.is_none() {
-            let on = self.app.reach(&self.user_id, &tree.container.id).await?;
-            let block = self.app.page_of(&tree.container.id, &src.block.id).await?;
-            let title = title_from_filename(ContainerKind::Wiki, dst_file, None);
-            let dup = self
-                .app
-                .duplicate_page(&on, &block, &PageDuplicate { title: Some(title) })
-                .await?;
-            if dup.parent_id != dst_parent_id {
-                let fresh = self.app.page_of(&tree.container.id, &dup.id).await?;
-                self.app
-                    .move_page(
-                        &on,
-                        &fresh,
-                        &PageMove {
-                            parent_id: dst_parent_id,
-                            after: None,
-                        },
-                    )
-                    .await?;
-            }
-            return Ok(true);
-        }
-        let render_ctx = tree.render_context();
-        let rendered = self.render_note(tree, src, &render_ctx).await?;
-        let text = String::from_utf8(rendered.bytes)
-            .map_err(|_| AppError::internal("rendered note was not valid UTF-8"))?;
-        let outcome = self
-            .put_markdown_note(tree, dst_rel, existing_dst, &text)
-            .await?;
-        Ok(outcome.created)
+    fn clear_runtime_markers_for_block(&self, container_id: &str, block_id: &str) {
+        self.runtime().clear_put_aliases_for_block(
+            &self.org_id,
+            &self.workspace_id,
+            container_id,
+            block_id,
+        );
+        self.runtime()
+            .clear_empty_wiki_dir(&self.org_id, &self.workspace_id, block_id);
     }
+
+    fn clear_subtree_markers(&self, tree: &ContainerTree, folder_rel: &[String]) {
+        for note in &tree.notes {
+            if note.rel_path.len() > folder_rel.len()
+                && note.rel_path[..folder_rel.len()] == *folder_rel
+            {
+                self.clear_runtime_markers_for_block(&tree.container.id, &note.block.id);
+            }
+        }
+        for sub in &tree.folders {
+            if sub.rel_path.len() > folder_rel.len()
+                && sub.rel_path[..folder_rel.len()] == *folder_rel
+                && let VaultFolderKind::WikiPageFolder { page_id } = &sub.kind
+            {
+                self.runtime()
+                    .clear_empty_wiki_dir(&self.org_id, &self.workspace_id, page_id);
+            }
+        }
+    }
+}
+
+fn is_wiki_self_or_ancestor(tree: &ContainerTree, src_id: &str, dst_parent_id: &str) -> bool {
+    if dst_parent_id.is_empty() {
+        return false;
+    }
+    let parents: HashMap<&str, &str> = tree
+        .notes
+        .iter()
+        .map(|n| (n.block.id.as_str(), n.block.parent_id.as_str()))
+        .collect();
+    let mut cursor = dst_parent_id;
+    for _ in 0..=parents.len() {
+        if cursor == src_id {
+            return true;
+        }
+        let Some(&next) = parents.get(cursor) else {
+            return false;
+        };
+        if next.is_empty() {
+            return false;
+        }
+        cursor = next;
+    }
+    false
 }

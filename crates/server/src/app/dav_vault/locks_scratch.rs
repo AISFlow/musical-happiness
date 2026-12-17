@@ -1,38 +1,35 @@
-//! Bounded in-memory RFC 4918 exclusive write locks, empty Wiki folder markers, and
-//! short-lived `PUT` path aliases for `/dav/vault/**`.
+//! Bounded in-memory RFC 4918 exclusive write locks and shared runtime state container
+//! for `/dav/vault/**`.
 //!
-//! No mutex guard is ever held across `.await`; every table enforces a strict upper entry
-//! count and TTL expiry so rogue clients cannot exhaust server memory.
+//! No mutex guard is ever held across `.await`; every table enforces strict per-user,
+//! per-org, and global caps with TTL expiry so rogue clients cannot exhaust server memory
+//! or evict another principal's or organization's active locks or scratch entries.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use fvoci_model::dav::DavNodeKind;
 use fvoci_model::{WorkspaceRole, new_id};
 use fvoci_webdav::Depth;
 
-use super::scratch::ScratchEntry;
+use super::aliases::{EmptyWikiDirEntry, EmptyWikiDirKey, PutAliasEntry, PutAliasKey};
+use super::scratch::{ScratchEntry, classify_scratch};
 
 /// Maximum concurrent in-memory RFC 4918 exclusive locks across all vaults.
 const MAX_VAULT_LOCKS: usize = 4_096;
+
+/// Maximum concurrent in-memory RFC 4918 exclusive locks per organization.
+const MAX_LOCKS_PER_ORG: usize = 512;
+
+/// Maximum concurrent in-memory RFC 4918 exclusive locks per `(org_id, user_id)`.
+const MAX_LOCKS_PER_USER: usize = 128;
 
 /// Default lock TTL when the client omits `Timeout` or requests `Infinite` (30 min).
 pub(crate) const DEFAULT_VAULT_LOCK_TTL: Duration = Duration::from_mins(30);
 
 /// Maximum granted lock TTL (24 hours).
 pub(crate) const MAX_VAULT_LOCK_TTL: Duration = Duration::from_hours(24);
-
-/// Maximum remembered empty Wiki page directories created by `MKCOL` before first child.
-const MAX_EMPTY_WIKI_DIRS: usize = 1_024;
-
-/// TTL for empty Wiki page directory markers (1 hour).
-const EMPTY_WIKI_DIR_TTL: Duration = Duration::from_hours(1);
-
-/// Maximum remembered `PUT` creation path aliases (for Finder 0-byte `PUT` -> `LOCK` -> `PUT`).
-const MAX_PUT_ALIASES: usize = 2_048;
-
-/// TTL for `PUT` creation path aliases (15 min).
-const PUT_ALIAS_TTL: Duration = Duration::from_mins(15);
 
 /// Which paths around a target are checked for blocking RFC 4918 write locks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +39,7 @@ pub(crate) enum WriteLockScope {
     SubtreeAndParent,
 }
 
-/// Borrowed workspace-scoped vault path key.
+/// Borrowed workspace-scoped vault path key (for RFC 4918 locks).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct VaultKey<'a> {
     pub(crate) org_id: &'a str,
@@ -61,20 +58,68 @@ impl<'a> VaultKey<'a> {
         }
     }
 
-    pub(super) fn owned(self) -> VaultPathKey {
+    fn owned_for_lock(self, owner_user_id: &str) -> VaultPathKey {
+        let scratch_owner = is_scratch_path(self.path).then(|| owner_user_id.to_owned());
         VaultPathKey {
             org_id: self.org_id.to_owned(),
             workspace_id: self.workspace_id.to_owned(),
+            path: self.path.to_owned(),
+            scratch_owner,
+        }
+    }
+}
+
+/// Owned key scoping an in-memory vault lock to one workspace path (and user for scratch paths).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct VaultPathKey {
+    pub(super) org_id: String,
+    pub(super) workspace_id: String,
+    pub(super) path: String,
+    pub(super) scratch_owner: Option<String>,
+}
+
+/// Borrowed principal-private key scoping a scratch quarantine entry to one user.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScratchKey<'a> {
+    pub(crate) org_id: &'a str,
+    pub(crate) workspace_id: &'a str,
+    pub(crate) user_id: &'a str,
+    pub(crate) path: &'a str,
+}
+
+impl<'a> ScratchKey<'a> {
+    /// Creates a borrowed key for `(org_id, workspace_id, user_id, path)`.
+    #[must_use]
+    pub(crate) const fn new(
+        org_id: &'a str,
+        workspace_id: &'a str,
+        user_id: &'a str,
+        path: &'a str,
+    ) -> Self {
+        Self {
+            org_id,
+            workspace_id,
+            user_id,
+            path,
+        }
+    }
+
+    pub(super) fn owned(self) -> ScratchPathKey {
+        ScratchPathKey {
+            org_id: self.org_id.to_owned(),
+            workspace_id: self.workspace_id.to_owned(),
+            user_id: self.user_id.to_owned(),
             path: self.path.to_owned(),
         }
     }
 }
 
-/// Owned key scoping an in-memory vault lock or scratch item to one workspace path.
+/// Owned key scoping an in-memory scratch entry strictly to one `(org, workspace, user, path)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct VaultPathKey {
+pub(super) struct ScratchPathKey {
     pub(super) org_id: String,
     pub(super) workspace_id: String,
+    pub(super) user_id: String,
     pub(super) path: String,
 }
 
@@ -93,6 +138,8 @@ pub(crate) struct VaultLock {
     pub(crate) expires_at: Instant,
     /// Normalized relative vault path where the lock is rooted.
     pub(crate) path: String,
+    /// Whether the locked root is a collection (trailing `/` in `<D:lockroot>`) or resource.
+    pub(crate) kind: DavNodeKind,
 }
 
 impl VaultLock {
@@ -101,6 +148,15 @@ impl VaultLock {
     pub(crate) fn remaining(&self, now: Instant) -> Duration {
         self.expires_at.saturating_duration_since(now)
     }
+}
+
+/// Why acquiring a new exclusive write lock failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AcquireLockError {
+    /// A conflicting lock covers the target, an ancestor, or a descendant (`423 Locked`).
+    Conflict { path: String, kind: DavNodeKind },
+    /// Per-user, per-org, or global lock capacity is full (`507 Insufficient Storage`).
+    StorageFull,
 }
 
 /// Why a lock refresh or unlock was refused.
@@ -113,10 +169,10 @@ pub(crate) enum LockAuthError {
 #[derive(Debug, Default)]
 pub(super) struct VaultState {
     pub(super) locks: HashMap<VaultPathKey, VaultLock>,
-    pub(super) scratch: HashMap<VaultPathKey, ScratchEntry>,
+    pub(super) scratch: HashMap<ScratchPathKey, ScratchEntry>,
     pub(super) scratch_bytes: usize,
-    empty_wiki_dirs: HashMap<(String, String, String), Instant>,
-    put_aliases: HashMap<(String, String, String, String), (String, Instant)>,
+    pub(super) empty_wiki_dirs: HashMap<EmptyWikiDirKey, EmptyWikiDirEntry>,
+    pub(super) put_aliases: HashMap<PutAliasKey, PutAliasEntry>,
 }
 
 /// Shared process-wide in-memory state for `/dav/vault/**` locks, scratch quarantine,
@@ -130,27 +186,34 @@ impl VaultRuntime {
     /// Acquires an exclusive write lock on `key` if no conflicting lock exists on `key`,
     /// an `infinity` ancestor, or (when `depth == Infinity`) any descendant.
     ///
+    /// Never evicts an unexpired lock; returns [`AcquireLockError::StorageFull`] when the
+    /// per-user, per-org, or global lock cap is reached.
+    ///
     /// # Errors
     ///
-    /// Returns the conflicting locked path on conflict (`423 Locked`).
+    /// Returns [`AcquireLockError::Conflict`] (`423`) or [`AcquireLockError::StorageFull`] (`507`).
     pub(crate) fn acquire_lock(
         &self,
         key: VaultKey<'_>,
         owner_user_id: &str,
+        kind: DavNodeKind,
         depth: Depth,
         owner_xml: Option<String>,
         ttl: Duration,
-    ) -> Result<VaultLock, String> {
+    ) -> Result<VaultLock, AcquireLockError> {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
-        if let Some(conflict) = conflicting_lock(&state.locks, key, depth) {
-            return Err(conflict);
-        }
-        if state.locks.len() >= MAX_VAULT_LOCKS
-            && let Some(oldest) = oldest_key(&state.locks, |v| v.expires_at)
+        if let Some((path, conflict_kind)) =
+            conflicting_lock(&state.locks, key, owner_user_id, depth)
         {
-            state.locks.remove(&oldest);
+            return Err(AcquireLockError::Conflict {
+                path,
+                kind: conflict_kind,
+            });
+        }
+        if !has_lock_capacity(&state.locks, key.org_id, owner_user_id) {
+            return Err(AcquireLockError::StorageFull);
         }
         let lock = VaultLock {
             token: new_id(),
@@ -159,8 +222,11 @@ impl VaultRuntime {
             depth,
             expires_at: now + ttl.clamp(Duration::from_secs(1), MAX_VAULT_LOCK_TTL),
             path: key.path.to_owned(),
+            kind,
         };
-        state.locks.insert(key.owned(), lock.clone());
+        state
+            .locks
+            .insert(key.owned_for_lock(owner_user_id), lock.clone());
         Ok(lock)
     }
 
@@ -180,12 +246,14 @@ impl VaultRuntime {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
-        let found_key = covering_lock_keys(&state.locks, key).into_iter().find(|k| {
-            state
-                .locks
-                .get(k)
-                .is_some_and(|l| submitted_tokens.iter().any(|t| t == &l.token))
-        });
+        let found_key = covering_lock_keys(&state.locks, key, user_id)
+            .into_iter()
+            .find(|k| {
+                state
+                    .locks
+                    .get(k)
+                    .is_some_and(|l| submitted_tokens.iter().any(|t| t == &l.token))
+            });
         let Some(found) = found_key else {
             return Ok(None);
         };
@@ -215,7 +283,7 @@ impl VaultRuntime {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
-        let found_key = covering_lock_keys(&state.locks, key)
+        let found_key = covering_lock_keys(&state.locks, key, user_id)
             .into_iter()
             .find(|k| state.locks.get(k).is_some_and(|l| l.token == token_id));
         let Some(found) = found_key else {
@@ -231,169 +299,69 @@ impl VaultRuntime {
         Ok(true)
     }
 
-    /// Lists all active locks covering `key` (directly or via `Depth: infinity` ancestor).
+    /// Lists all active locks visible to `user_id` covering `key`.
     #[must_use]
-    pub(crate) fn covering_locks(&self, key: VaultKey<'_>) -> Vec<VaultLock> {
+    pub(crate) fn covering_locks(&self, key: VaultKey<'_>, user_id: &str) -> Vec<VaultLock> {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
-        covering_lock_keys(&state.locks, key)
+        covering_lock_keys(&state.locks, key, user_id)
             .into_iter()
             .filter_map(|k| state.locks.get(&k).cloned())
             .collect()
     }
 
     /// Verifies that every active lock covering `key` (plus parent membership or subtree
-    /// when requested) is satisfied by `submitted_tokens`.
+    /// when requested) is owned by `user_id` AND satisfied by `submitted_tokens`.
     ///
     /// # Errors
     ///
-    /// Returns the first blocking locked path (`423 Locked`).
+    /// Returns the first blocking locked `(path, kind)` (`423 Locked`).
     pub(crate) fn check_write_locks(
         &self,
         key: VaultKey<'_>,
+        user_id: &str,
         scope: WriteLockScope,
         submitted_tokens: &[String],
-    ) -> Result<(), String> {
+    ) -> Result<(), (String, DavNodeKind)> {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
         for (entry_key, lock) in &state.locks {
-            if entry_key.org_id != key.org_id || entry_key.workspace_id != key.workspace_id {
+            if !lock_visible_to(entry_key, key, user_id) {
                 continue;
             }
-            if lock_covers_write(&entry_key.path, lock.depth, key.path, scope)
-                && !submitted_tokens.iter().any(|t| t == &lock.token)
-            {
-                return Err(lock.path.clone());
+            if lock_covers_write(&entry_key.path, lock.depth, key.path, scope) {
+                let satisfied = lock.owner_user_id == user_id
+                    && submitted_tokens.iter().any(|t| t == &lock.token);
+                if !satisfied {
+                    return Err((lock.path.clone(), lock.kind));
+                }
             }
         }
         Ok(())
     }
-
-    /// Marks `page_id` as having an active empty Wiki subfolder (after `MKCOL`).
-    pub(crate) fn mark_empty_wiki_dir(&self, org_id: &str, workspace_id: &str, page_id: &str) {
-        let now = Instant::now();
-        let mut state = self.state.lock().expect("vault runtime lock poisoned");
-        state.empty_wiki_dirs.retain(|_, exp| *exp > now);
-        if state.empty_wiki_dirs.len() >= MAX_EMPTY_WIKI_DIRS
-            && let Some(oldest) = oldest_key(&state.empty_wiki_dirs, |exp| *exp)
-        {
-            state.empty_wiki_dirs.remove(&oldest);
-        }
-        state.empty_wiki_dirs.insert(
-            (
-                org_id.to_owned(),
-                workspace_id.to_owned(),
-                page_id.to_owned(),
-            ),
-            now + EMPTY_WIKI_DIR_TTL,
-        );
-    }
-
-    /// Whether `page_id` currently has an open empty Wiki subfolder marker.
-    #[must_use]
-    pub(crate) fn has_empty_wiki_dir(
-        &self,
-        org_id: &str,
-        workspace_id: &str,
-        page_id: &str,
-    ) -> bool {
-        let now = Instant::now();
-        let state = self.state.lock().expect("vault runtime lock poisoned");
-        state
-            .empty_wiki_dirs
-            .get(&(
-                org_id.to_owned(),
-                workspace_id.to_owned(),
-                page_id.to_owned(),
-            ))
-            .is_some_and(|exp| *exp > now)
-    }
-
-    /// Clears the empty Wiki subfolder marker for `page_id`.
-    pub(crate) fn clear_empty_wiki_dir(&self, org_id: &str, workspace_id: &str, page_id: &str) {
-        let mut state = self.state.lock().expect("vault runtime lock poisoned");
-        state.empty_wiki_dirs.remove(&(
-            org_id.to_owned(),
-            workspace_id.to_owned(),
-            page_id.to_owned(),
-        ));
-    }
-
-    /// Records a short-lived path alias from a client-chosen `PUT` path to the created `block_id`.
-    pub(crate) fn record_put_alias(
-        &self,
-        org_id: &str,
-        workspace_id: &str,
-        container_id: &str,
-        rel_path: &str,
-        block_id: &str,
-    ) {
-        let now = Instant::now();
-        let mut state = self.state.lock().expect("vault runtime lock poisoned");
-        state.put_aliases.retain(|_, (_, exp)| *exp > now);
-        if state.put_aliases.len() >= MAX_PUT_ALIASES
-            && let Some(oldest) = oldest_key(&state.put_aliases, |(_, exp)| *exp)
-        {
-            state.put_aliases.remove(&oldest);
-        }
-        state.put_aliases.insert(
-            (
-                org_id.to_owned(),
-                workspace_id.to_owned(),
-                container_id.to_owned(),
-                rel_path.to_owned(),
-            ),
-            (block_id.to_owned(), now + PUT_ALIAS_TTL),
-        );
-    }
-
-    /// Resolves a short-lived `PUT` path alias to its `block_id`, if unexpired.
-    #[must_use]
-    pub(crate) fn lookup_put_alias(
-        &self,
-        org_id: &str,
-        workspace_id: &str,
-        container_id: &str,
-        rel_path: &str,
-    ) -> Option<String> {
-        let now = Instant::now();
-        let state = self.state.lock().expect("vault runtime lock poisoned");
-        state
-            .put_aliases
-            .get(&(
-                org_id.to_owned(),
-                workspace_id.to_owned(),
-                container_id.to_owned(),
-                rel_path.to_owned(),
-            ))
-            .filter(|(_, exp)| *exp > now)
-            .map(|(id, _)| id.clone())
-    }
-
-    /// Removes all path aliases pointing to `block_id`.
-    pub(crate) fn clear_put_aliases_for_block(
-        &self,
-        org_id: &str,
-        workspace_id: &str,
-        container_id: &str,
-        block_id: &str,
-    ) {
-        let mut state = self.state.lock().expect("vault runtime lock poisoned");
-        state.put_aliases.retain(|(o, w, c, _), (id, _)| {
-            !(o == org_id && w == workspace_id && c == container_id && id == block_id)
-        });
-    }
 }
 
-pub(super) fn oldest_key<K: Clone, V>(
-    map: &HashMap<K, V>,
-    expiry: impl Fn(&V) -> Instant,
-) -> Option<K> {
-    map.iter()
-        .min_by_key(|(_, val)| expiry(val))
-        .map(|(key, _)| key.clone())
+fn has_lock_capacity(
+    locks: &HashMap<VaultPathKey, VaultLock>,
+    org_id: &str,
+    user_id: &str,
+) -> bool {
+    if locks.len() >= MAX_VAULT_LOCKS {
+        return false;
+    }
+    let mut org_count = 0_usize;
+    let mut user_count = 0_usize;
+    for (k, lock) in locks {
+        if k.org_id == org_id {
+            org_count += 1;
+            if lock.owner_user_id == user_id {
+                user_count += 1;
+            }
+        }
+    }
+    org_count < MAX_LOCKS_PER_ORG && user_count < MAX_LOCKS_PER_USER
 }
 
 fn sweep_locks(locks: &mut HashMap<VaultPathKey, VaultLock>, now: Instant) {
@@ -415,15 +383,31 @@ fn direct_parent(path: &str) -> Option<&str> {
     Some(path.rsplit_once('/').map_or("", |(parent, _)| parent))
 }
 
+fn is_scratch_path(path: &str) -> bool {
+    let segs: Vec<String> = path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    classify_scratch(&segs).is_some()
+}
+
+fn lock_visible_to(entry_key: &VaultPathKey, key: VaultKey<'_>, user_id: &str) -> bool {
+    entry_key.org_id == key.org_id
+        && entry_key.workspace_id == key.workspace_id
+        && (entry_key.scratch_owner.is_none()
+            || entry_key.scratch_owner.as_deref() == Some(user_id))
+}
+
 fn covering_lock_keys(
     locks: &HashMap<VaultPathKey, VaultLock>,
     key: VaultKey<'_>,
+    user_id: &str,
 ) -> Vec<VaultPathKey> {
     locks
         .iter()
         .filter(|(k, lock)| {
-            k.org_id == key.org_id
-                && k.workspace_id == key.workspace_id
+            lock_visible_to(k, key, user_id)
                 && (k.path == key.path
                     || (lock.depth == Depth::Infinity && is_strict_ancestor(&k.path, key.path)))
         })
@@ -434,17 +418,18 @@ fn covering_lock_keys(
 fn conflicting_lock(
     locks: &HashMap<VaultPathKey, VaultLock>,
     key: VaultKey<'_>,
+    user_id: &str,
     requested_depth: Depth,
-) -> Option<String> {
+) -> Option<(String, DavNodeKind)> {
     for (k, lock) in locks {
-        if k.org_id != key.org_id || k.workspace_id != key.workspace_id {
+        if !lock_visible_to(k, key, user_id) {
             continue;
         }
         if k.path == key.path
             || (lock.depth == Depth::Infinity && is_strict_ancestor(&k.path, key.path))
             || (requested_depth == Depth::Infinity && is_strict_ancestor(key.path, &k.path))
         {
-            return Some(lock.path.clone());
+            return Some((lock.path.clone(), lock.kind));
         }
     }
     None

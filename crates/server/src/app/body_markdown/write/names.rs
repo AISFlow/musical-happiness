@@ -25,6 +25,18 @@ pub(crate) struct Names {
     pub(crate) export: Option<Exported>,
 }
 
+/// Whether an exported Markdown rendering targets a one-way ZIP archive or a live
+/// two-way WebDAV vault (where `GET -> edit -> PUT` must preserve `transclusion`,
+/// `mention`, and `reference` nodes losslessly).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ExportMode {
+    /// One-way ZIP/Obsidian archive export (plain-text mentions, titles for external refs).
+    #[default]
+    Archive,
+    /// Two-way live WebDAV vault (`![[id#heading]]`, `@[name](fvoci-user://id)`, `[[id]]`).
+    LiveVault,
+}
+
 impl Names {
     /// Label text for a file block: its original uploaded name, display name, or ID.
     pub(super) fn file_label<'a>(&'a self, id: &'a str) -> &'a str {
@@ -32,6 +44,13 @@ impl Names {
             .original_name(id)
             .or_else(|| self.attachments.display_name(id))
             .unwrap_or(id)
+    }
+
+    /// Whether this rendering is a one-way archive export (not a live round-trip vault).
+    pub(super) fn is_archive_export(&self) -> bool {
+        self.export
+            .as_ref()
+            .is_some_and(|e| e.places.mode == ExportMode::Archive)
     }
 }
 
@@ -74,6 +93,8 @@ pub(crate) struct ExportPlaces {
     /// Whether what the export holds is linked by title, as a vault of notes links
     /// ([`super::vault_links`]).
     pub(crate) wiki_links: bool,
+    /// One-way archive export (`Archive`) vs live two-way WebDAV vault (`LiveVault`).
+    pub(crate) mode: ExportMode,
 }
 
 impl Exported {
@@ -103,7 +124,7 @@ pub(super) fn board_view_markdown(
     escape_fn: impl Fn(&str, bool) -> String,
 ) -> String {
     let name = names.views.get(id).map_or("Board view", String::as_str);
-    if names.export.is_some() {
+    if names.is_archive_export() {
         return escape_fn(name, true);
     }
     format!("[{}]({scheme}{id})", escape_fn(name, false))
@@ -118,7 +139,7 @@ pub(super) fn synced_or_button_markdown(
     escape_fn: impl Fn(&str) -> String,
 ) -> String {
     if kind == "syncedBlock" {
-        if names.export.is_some() {
+        if names.is_archive_export() {
             return "Synced block".to_owned();
         }
         format!("[Synced block](fvoci://synced-block/{attr})")

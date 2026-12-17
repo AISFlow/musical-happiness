@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerVisibility, FileRecord, NewPage, NewUnit,
-    UnitKind,
+    CleanFilename, Container, ContainerKind, ContainerVisibility, FileRecord, JsonMap, NewPage,
+    NewUnit, UnitKind,
 };
 use fvoci_store::DeleteFileOutcome;
 use tokio::io::AsyncRead;
@@ -19,9 +19,17 @@ use super::write_items::{
 use super::{VaultWorkspace, attachment_etag};
 use crate::app::body_markdown::ATTACHMENTS_FOLDER;
 use crate::app::export_markdown::names::name_of;
-use crate::error::AppError;
+use crate::error::{AppError, ErrorKind};
 use crate::permissions::ContainerPermission;
 use crate::storage::{FileStream, StorageError};
+
+/// Whether the HTTP request carried an `ETag` precondition (`If-Match` or tagged/untagged
+/// `If` entity-tag check) so a stale-version `409` maps to `412 Precondition Failed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreconditionMode {
+    Unconditional,
+    Conditional,
+}
 
 /// Outcome of a vault `PUT` operation (note or attachment).
 #[derive(Debug, Clone)]
@@ -177,6 +185,7 @@ impl VaultWorkspace {
             self.runtime().mark_empty_wiki_dir(
                 &self.org_id,
                 &self.workspace_id,
+                &self.user_id,
                 &existing_page.block.id,
             );
             return Ok(());
@@ -192,8 +201,12 @@ impl VaultWorkspace {
             .create_page(on, &new_page)
             .await
             .map_err(|e| (MkcolError::App, Some(e)))?;
-        self.runtime()
-            .mark_empty_wiki_dir(&self.org_id, &self.workspace_id, &created.id);
+        self.runtime().mark_empty_wiki_dir(
+            &self.org_id,
+            &self.workspace_id,
+            &self.user_id,
+            &created.id,
+        );
         Ok(())
     }
 
@@ -224,13 +237,16 @@ impl VaultWorkspace {
     /// # Errors
     ///
     /// Returns `403` on read-only/unpermitted writes, `409` on missing parent or complex
-    /// blocks, `400`/`413` on invalid Markdown or missing attachments, or store errors.
+    /// blocks, `412` on stale concurrent write when `precondition == Conditional`,
+    /// `400`/`413` on invalid Markdown or missing attachments, or store errors.
     pub(crate) async fn put_markdown_note(
         &self,
         tree: &ContainerTree,
         rel_segments: &[String],
         existing: Option<&VaultNoteEntry>,
         raw_markdown: &str,
+        precondition: PreconditionMode,
+        board_properties: Option<JsonMap>,
     ) -> Result<VaultPutOutcome, AppError> {
         self.require_write()?;
         let (file_name, parent_rel) = rel_segments
@@ -246,30 +262,46 @@ impl VaultWorkspace {
         )?;
         let parsed = parse_markdown(tree.container.kind, raw_markdown);
         let created = existing.is_none();
-        let block_id = match tree.container.kind {
+        let upsert_res = match tree.container.kind {
             ContainerKind::Wiki => {
-                upsert_wiki_note(self, &on, tree, existing, parent_id, file_name, parsed).await?
+                upsert_wiki_note(self, &on, tree, existing, parent_id, file_name, parsed).await
             }
-            ContainerKind::Trip => {
-                upsert_trip_note(self, tree, existing, file_name, parsed).await?
-            }
+            ContainerKind::Trip => upsert_trip_note(self, tree, existing, file_name, parsed).await,
             ContainerKind::Journal => {
-                upsert_journal_entry(self, &on, tree, existing, file_name, parsed).await?
+                upsert_journal_entry(self, &on, tree, existing, file_name, parsed).await
             }
             ContainerKind::Board => {
-                upsert_board_card(self, &on, tree, existing, file_name, parsed).await?
+                upsert_board_card(
+                    self,
+                    &on,
+                    tree,
+                    existing,
+                    file_name,
+                    parsed,
+                    board_properties,
+                )
+                .await
             }
             ContainerKind::Course => {
-                upsert_course_unit(self, &on, tree, existing, parent_id, file_name, parsed).await?
+                upsert_course_unit(self, &on, tree, existing, parent_id, file_name, parsed).await
             }
             ContainerKind::Diary => return Err(AppError::not_found("board")),
         };
+        let block_id = upsert_res.map_err(|err| {
+            if precondition == PreconditionMode::Conditional
+                && err.kind() == ErrorKind::Conflict
+                && err.reason().is_none()
+            {
+                AppError::precondition_failed("resource changed since precondition check")
+            } else {
+                err
+            }
+        })?;
         let entry = VaultContainerEntry {
             container: tree.container.clone(),
             folder_name: tree.folder_name.clone(),
         };
         let refreshed = self.load_container_tree(entry, CollabFlush::Skip).await?;
-        let render_ctx = refreshed.render_context();
         let note = refreshed
             .notes
             .iter()
@@ -280,11 +312,13 @@ impl VaultWorkspace {
                 &self.org_id,
                 &self.workspace_id,
                 &tree.container.id,
+                &self.user_id,
                 &rel_segments.join("/"),
                 &block_id,
             );
         }
-        let rendered = self.render_note(&refreshed, note, &render_ctx).await?;
+        let render_ctx = self.prepare_render_context(&refreshed, &[note]).await?;
+        let rendered = self.render_note(&refreshed, note, &render_ctx);
         Ok(VaultPutOutcome {
             created,
             etag: rendered.etag,
@@ -361,17 +395,28 @@ impl VaultWorkspace {
     }
 
     async fn cleanup_orphan_upload(&self, container_id: &str, stored_name: &str) {
-        if let Ok(DeleteFileOutcome::Deleted {
-            file,
-            zeroed_blob_paths,
-        }) = self
+        match self
             .app
             .store()
             .delete_unreferenced_file(container_id, stored_name)
             .await
         {
-            self.app.remove_files(&[*file]).await;
-            self.app.remove_zeroed_blobs(&zeroed_blob_paths).await;
+            Ok(DeleteFileOutcome::Deleted {
+                file,
+                zeroed_blob_paths,
+            }) => {
+                self.app.remove_files(&[*file]).await;
+                self.app.remove_zeroed_blobs(&zeroed_blob_paths).await;
+            }
+            Ok(DeleteFileOutcome::NotFound | DeleteFileOutcome::Referenced) => {}
+            Err(err) => {
+                tracing::warn!(
+                    container_id,
+                    stored_name,
+                    error = %err,
+                    "failed to clean up orphan attachment upload after version promotion error"
+                );
+            }
         }
     }
 

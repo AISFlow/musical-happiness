@@ -5,6 +5,8 @@
 //! `Course`) as live read-write UTF-8 Markdown files and `attachments/` subcollections
 //! while enforcing 5-layer Diary isolation (`VAULT_KINDS`) at the [`App`] scope.
 
+mod aliases;
+mod copy;
 pub(crate) mod locks_scratch;
 mod mutate;
 pub(crate) mod parse;
@@ -18,18 +20,20 @@ mod write_items;
 use fvoci_model::{ContainerKinds, FileRecord, OrgKind, WorkspaceRole};
 use sha2::{Digest as _, Sha256};
 
+pub(crate) use self::copy::compatible_board_properties;
 pub(crate) use self::locks_scratch::{
-    DEFAULT_VAULT_LOCK_TTL, LockAuthError, MAX_VAULT_LOCK_TTL, VaultKey, VaultLock, VaultRuntime,
-    WriteLockScope,
+    AcquireLockError, DEFAULT_VAULT_LOCK_TTL, LockAuthError, MAX_VAULT_LOCK_TTL, ScratchKey,
+    VaultKey, VaultLock, VaultRuntime, WriteLockScope,
 };
 pub(crate) use self::scratch::{
     ScratchClass, ScratchEntry, ScratchError, ScratchKind, classify_scratch,
 };
 pub(crate) use self::tree::CollabFlush;
+pub(crate) use self::write::PreconditionMode;
 use super::App;
 use super::body_markdown::MarkdownReader;
 use super::dav::{VerifiedDavToken, dav_member_role};
-pub(crate) use crate::app::body_markdown::ATTACHMENTS_FOLDER;
+pub(crate) use crate::app::body_markdown::{ATTACHMENTS_FOLDER, ensure_no_complex_blocks};
 use crate::error::AppError;
 
 /// The five container kinds exposed in `/dav/vault/**`: `ContainerKind::Diary` is strictly
@@ -198,7 +202,11 @@ pub(crate) fn guess_attachment_content_type(filename: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use fvoci_model::ContainerKind;
+    use fvoci_model::dav::DavNodeKind;
+    use fvoci_webdav::Depth;
 
     use super::*;
 
@@ -218,6 +226,94 @@ mod tests {
         assert_eq!(
             VAULT_KINDS.union(ContainerKinds::DIARIES),
             ContainerKinds::EVERY
+        );
+    }
+
+    #[test]
+    fn scratch_and_locks_enforce_per_principal_caps_without_cross_tenant_eviction() {
+        let rt = VaultRuntime::default();
+        // Fill User A's per-user scratch entry cap (64) and verify 65th fails with StorageFull
+        // while User B in another org stays untouched.
+        let victim = ScratchKey::new("org-victim", "ws-v", "user-v", ".DS_Store");
+        assert!(
+            rt.put_scratch(victim, ScratchClass::Metadata, b"keep".to_vec(), 1)
+                .is_ok()
+        );
+        for i in 0..64 {
+            let p = format!(".f{i}.tmp");
+            let k = ScratchKey::new("org-attacker", "ws-a", "user-a", &p);
+            assert!(
+                rt.put_scratch(k, ScratchClass::AtomicTemp, b"x".to_vec(), 1)
+                    .is_ok()
+            );
+        }
+        let over = ScratchKey::new("org-attacker", "ws-a", "user-a", ".overflow.tmp");
+        assert_eq!(
+            rt.put_scratch(over, ScratchClass::AtomicTemp, b"x".to_vec(), 1),
+            Err(ScratchError::StorageFull)
+        );
+        assert!(
+            rt.get_scratch(victim).is_some(),
+            "another org's active scratch entry must never be evicted"
+        );
+        // Deep ancestor path exceeding MAX_SCRATCH_DEPTH is rejected before creating ancestors.
+        let deep_path = format!(
+            ".obsidian/{}",
+            (0..20)
+                .map(|i| format!("d{i}"))
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        let deep_key = ScratchKey::new("org-victim", "ws-v", "user-v", &deep_path);
+        assert_eq!(
+            rt.put_scratch(deep_key, ScratchClass::Metadata, b"x".to_vec(), 1),
+            Err(ScratchError::StorageFull)
+        );
+        // Fill User A's per-user lock cap (128); 129th returns StorageFull without evicting victim.
+        let v_lock = VaultKey::new("org-victim", "ws-v", "Wiki/A.md");
+        assert!(
+            rt.acquire_lock(
+                v_lock,
+                "user-v",
+                DavNodeKind::Resource,
+                Depth::Zero,
+                None,
+                Duration::from_secs(60)
+            )
+            .is_ok()
+        );
+        for i in 0..128 {
+            let p = format!("Wiki/N{i}.md");
+            let k = VaultKey::new("org-attacker", "ws-a", &p);
+            assert!(
+                rt.acquire_lock(
+                    k,
+                    "user-a",
+                    DavNodeKind::Resource,
+                    Depth::Zero,
+                    None,
+                    Duration::from_secs(60)
+                )
+                .is_ok()
+            );
+        }
+        let over_lock = VaultKey::new("org-attacker", "ws-a", "Wiki/Overflow.md");
+        assert_eq!(
+            rt.acquire_lock(
+                over_lock,
+                "user-a",
+                DavNodeKind::Resource,
+                Depth::Zero,
+                None,
+                Duration::from_secs(60)
+            )
+            .unwrap_err(),
+            AcquireLockError::StorageFull
+        );
+        assert_eq!(
+            rt.covering_locks(v_lock, "u1").len(),
+            1,
+            "another org's unexpired lock must never be evicted"
         );
     }
 }
