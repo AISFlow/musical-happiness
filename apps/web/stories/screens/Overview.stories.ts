@@ -31,6 +31,19 @@ const SCREEN_STORY_OPTIONS = [
   'screens-04-workspace-personal-pages--paper-library',
   'screens-04-workspace-personal-pages--catalog',
   'screens-04-workspace-personal-pages--reader',
+  'screens-05-dialogs-panels--search',
+  'screens-05-dialogs-panels--search-results',
+  'screens-05-dialogs-panels--settings',
+  'screens-05-dialogs-panels--board-share',
+  'screens-05-dialogs-panels--trash',
+  'screens-05-dialogs-panels--members',
+  'screens-05-dialogs-panels--add-container',
+  'screens-05-dialogs-panels--add-container-private',
+  'screens-05-dialogs-panels--add-container-personal',
+  'screens-05-dialogs-panels--keyboard-shortcuts',
+  'screens-05-dialogs-panels--board-insights',
+  'screens-05-dialogs-panels--board-automations',
+  'screens-05-dialogs-panels--notifications',
 ] as const;
 
 const meta = {

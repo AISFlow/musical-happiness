@@ -25,6 +25,7 @@
   import { followAddress } from '../../src/app/address.svelte.ts';
   import { Administered } from '../../src/app/administered.svelte.ts';
   import { forgetUnscoped, forgetUser } from '../../src/app/last-workspace.ts';
+  import { forgetRecentPlaces } from '../../src/app/recent-places.ts';
   import {
     Router,
     shownContainerId,
@@ -196,6 +197,7 @@
       made.close();
       writeStored(SIDEBAR_STORAGE_KEY, null);
       paneWidths.resetAll();
+      forgetRecentPlaces();
       forgetUnscoped();
       forgetUser(STORY_READER_ID);
     };
