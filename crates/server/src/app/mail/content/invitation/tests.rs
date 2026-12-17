@@ -1,10 +1,7 @@
 use fvoci_model::{ContainerKind, WorkspaceRole};
 
+use super::super::UNSAID;
 use super::*;
-
-/// Words an invitation does not use: until someone has signed up and works with
-/// others, the product does not name the workspace (the organization it may).
-const UNSAID: [&str; 2] = ["workspace", "워크스페이스"];
 
 /// Who invites and to what, with names as plain as a test can make them.
 const ADA: Invited<'static> = Invited {

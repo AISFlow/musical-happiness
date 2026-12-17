@@ -34,7 +34,7 @@ pub(super) struct Joined {
     /// By the number each is known under on this connection.
     pub(super) rooms: HashMap<u32, Arc<Room>>,
     /// The connection ended: it comes into no room any more.
-    pub(super) ended: bool,
+    ended: bool,
 }
 
 impl Connection {

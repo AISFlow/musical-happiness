@@ -259,7 +259,7 @@ impl Collab {
 
     /// Refuses what an editor sends that is larger than an update may be, before it is
     /// copied into a frame for the worker (which refuses it as well).
-    pub(super) fn held_to_update_bytes(&self, sent: &[u8]) -> Result<(), AppError> {
+    fn held_to_update_bytes(&self, sent: &[u8]) -> Result<(), AppError> {
         let limit = usize::try_from(self.inner.limits.update_bytes).unwrap_or(usize::MAX);
         if sent.len() <= limit {
             return Ok(());
