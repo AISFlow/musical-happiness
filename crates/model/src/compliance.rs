@@ -5,14 +5,16 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::auth::AuthParamError;
 use crate::organization::OrgRole;
 use crate::refusal::RefusalReason;
 
 mod ledgers;
-pub use ledgers::{OperatorAuditChannel, PrivacyDestructionChannel, PrivacyDestructionKind};
+pub use ledgers::{
+    DestroyedItems, OperatorAuditChannel, OperatorAuditDetail, PrivacyDestructionChannel,
+    PrivacyDestructionKind,
+};
 
 /// Maximum length in Unicode scalar values of an operator action `reason`.
 pub const OPERATOR_REASON_MAX_CHARS: usize = 500;
@@ -20,8 +22,7 @@ pub const OPERATOR_REASON_MAX_CHARS: usize = 500;
 /// Maximum length in Unicode scalar values of an operator audit inspection `note`.
 pub const OPERATOR_NOTE_MAX_CHARS: usize = 500;
 
-/// Maximum length in Unicode scalar values of a policy version string (`termsVersion` /
-/// `privacyVersion`).
+/// Active terms of service and privacy policy version strings (`termsVersion` / `privacyVersion`).
 pub const POLICY_VERSION_MAX_CHARS: usize = 64;
 
 /// Maximum length in Unicode scalar values of an operator user search query.
@@ -36,13 +37,11 @@ pub const OPERATOR_REGISTER_MAX_LIMIT: u32 = 200;
 /// Maximum results returned by an operator user search.
 pub const OPERATOR_SEARCH_MAX_RESULTS: u32 = 50;
 
-/// Validates an operator `reason` field: trimmed non-empty, at most
-/// [`OPERATOR_REASON_MAX_CHARS`] characters, and free of control characters.
+/// Validates an operator `reason` field: trimmed non-empty, bounded, no control chars.
 ///
 /// # Errors
 ///
-/// Returns an [`AuthParamError`] for `reason` when blank, too long, or containing
-/// control characters.
+/// Returns [`AuthParamError`] when blank, too long, or containing control characters.
 pub fn operator_reason(raw: &str) -> Result<String, AuthParamError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -69,13 +68,11 @@ pub fn operator_reason(raw: &str) -> Result<String, AuthParamError> {
     Ok(trimmed.to_owned())
 }
 
-/// Validates an optional operator audit inspection `note`: trimmed, at most
-/// [`OPERATOR_NOTE_MAX_CHARS`] characters, and free of control characters.
+/// Validates an optional operator audit inspection `note`: trimmed, bounded, no control chars.
 ///
 /// # Errors
 ///
-/// Returns an [`AuthParamError`] for `note` when too long or containing control
-/// characters.
+/// Returns [`AuthParamError`] when too long or containing control characters.
 pub fn operator_note(raw: &str) -> Result<String, AuthParamError> {
     let trimmed = raw.trim();
     if trimmed.chars().count() > OPERATOR_NOTE_MAX_CHARS {
@@ -388,7 +385,6 @@ pub struct OperatorReasonRequest {
     /// Mandatory operator reason recorded in `operator_audit_log` (1-500 chars).
     pub reason: String,
 }
-
 /// Request to search data subject accounts via `POST /api/v1/operator/users/search`.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -522,7 +518,8 @@ pub struct OperatorAuditEntry {
     /// Outcome of the action.
     pub outcome: OperatorAuditOutcome,
     /// Non-PII structured detail object.
-    pub detail: Value,
+    #[schema(value_type = Value)]
+    pub detail: OperatorAuditDetail,
     /// When the entry was recorded, in milliseconds since the Unix epoch.
     pub created_at: i64,
     /// When this entry was signed off during monthly inspection, if inspected.
@@ -616,7 +613,8 @@ pub struct PrivacyDestructionEntry {
     /// Recorded reason for destruction.
     pub reason: String,
     /// Counts and categories of destroyed items without personal data.
-    pub destroyed_items: Value,
+    #[schema(value_type = Value)]
+    pub destroyed_items: DestroyedItems,
     /// When destruction occurred, in milliseconds since the Unix epoch.
     pub created_at: i64,
 }

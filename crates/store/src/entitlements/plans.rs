@@ -237,7 +237,7 @@ impl Store {
             // The record says the plan before and after, as they were in this
             // transaction: a grant that keeps the tier, or auto-snaps seats, says which.
             let mut audit = grant.audit.clone();
-            audit.detail = json!({"before": recorded(&current), "after": recorded(&set)});
+            audit.detail = json!({"before": recorded(&current), "after": recorded(&set)}).into();
             record_operator_audit_in_tx(scope, &audit).await?;
             Ok(PlanGrantOutcome::Granted(Box::new(set)))
         })

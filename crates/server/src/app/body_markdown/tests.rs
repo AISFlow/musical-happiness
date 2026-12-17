@@ -30,6 +30,9 @@ fn read_body(markdown: &str) -> Option<Body> {
 fn read_nodes(markdown: &str) -> Vec<Value> {
     markdown_nodes(&ContainerAttachments::default(), markdown, "markdown")
         .expect("the Markdown reads")
+        .into_iter()
+        .map(|node| node.0)
+        .collect()
 }
 
 fn doc(content: &Value) -> Body {
@@ -93,7 +96,7 @@ fn check_round_trip_with(body: &Body, attachments: &ContainerAttachments) -> Str
         attachments: attachments.clone(),
         ..Names::default()
     };
-    let written = body_to_markdown(body.document(), &names);
+    let written = body_to_markdown(body, &names);
     assert_eq!(written.complex, [], "all is held: {}", written.markdown);
     let read = markdown_body(attachments, &written.markdown, "markdown")
         .expect("the Markdown reads")
@@ -209,7 +212,7 @@ fn the_spaces_at_the_edge_of_bold_text_lose_only_the_bold() {
         marked(" bold ", &json!([bold])),
         text("b"),
     ])]));
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     assert_eq!(written.markdown, "a **bold** b");
     let read = read_body(&written.markdown).expect("a body");
     assert_eq!(
@@ -251,7 +254,7 @@ fn what_markdown_does_not_hold_is_named() {
         ]},
         paragraph(&[json!({"type": "inlineMath", "attrs": {"latex": "a$b"}})]),
     ]));
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     let named: Vec<(&str, ComplexBlockReason)> = written
         .complex
         .iter()
@@ -298,7 +301,7 @@ fn a_mention_is_written_by_the_name_it_is_shown_by() {
     names
         .users
         .insert(PERSON.to_owned(), "Kim [Lab]".to_owned());
-    let written = body_to_markdown(body.document(), &names);
+    let written = body_to_markdown(&body, &names);
     assert_eq!(
         written.markdown,
         format!("mail@@[Kim \\[Lab\\]](fvoci-user://{PERSON})")
@@ -316,7 +319,7 @@ fn a_mention_of_whom_the_reader_does_not_see_is_written_by_no_name() {
         json!({"type": "mention", "attrs": {"userId": CARD}}),
     ])]));
     // The names hold only whom the reader sees: here, no one (and `CARD` is nobody).
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     assert_eq!(
         written.markdown,
         format!("ask @[](fvoci-user://{PERSON}) and @[](fvoci-user://{CARD})")
@@ -334,7 +337,7 @@ fn a_heading_with_a_line_break_is_written_on_one_line_and_named() {
         ]},
         paragraph(&[text("after")]),
     ]));
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     assert_eq!(written.markdown, "## one two\n\nafter");
     let named: Vec<(&str, ComplexBlockReason)> = written
         .complex
@@ -543,7 +546,7 @@ fn an_export_links_what_it_holds_and_names_the_rest_in_plain_text() {
         ]},
         {"type": "image", "attrs": {"fileId": "f1.png", "alt": "moon"}},
     ]));
-    let written = body_to_markdown(body.document(), &names).markdown;
+    let written = body_to_markdown(&body, &names).markdown;
     let page_link = ["Guide", "Setup.md"].join("/");
     assert_eq!(
         written,
@@ -580,7 +583,7 @@ fn the_markup_of_a_summary_is_written_as_character_references() {
     names
         .users
         .insert(PERSON.to_owned(), "<b>Kim</b> & co".to_owned());
-    let written = body_to_markdown(body.document(), &names);
+    let written = body_to_markdown(&body, &names);
     assert_eq!(written.complex, [], "all is held: {}", written.markdown);
     let summary = summary_line(&written.markdown);
     assert!(
@@ -607,7 +610,7 @@ fn the_markup_of_a_summary_is_written_as_character_references() {
             &[text("a "), summary, text(" b")],
             &json!([paragraph(&[text("hidden")])]),
         )]));
-        let written = body_to_markdown(body.document(), &Names::default());
+        let written = body_to_markdown(&body, &Names::default());
         assert_eq!(
             written.complex,
             [fvoci_model::ComplexBlock {
@@ -665,7 +668,7 @@ fn an_export_writes_a_summary_without_markup() {
         ],
         &json!([paragraph(&[text("hidden")])]),
     )]));
-    let written = body_to_markdown(body.document(), &names).markdown;
+    let written = body_to_markdown(&body, &names).markdown;
     let summary = summary_line(&written);
     assert_eq!(
         summary, "[Q &amp; A](Q%20&amp;%20A.md) @&lt;b&gt;Kim&lt;/b&gt;",
@@ -711,7 +714,7 @@ fn a_transclusion_of_a_heading_markdown_cannot_hold_is_named() {
     let body = doc(&json!([
         {"type": "transclusion", "attrs": {"id": CARD, "heading": "a ] b | c"}},
     ]));
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     assert_eq!(written.markdown, format!("![[{CARD}]]"));
     let named: Vec<(&str, ComplexBlockReason)> = written
         .complex
@@ -729,7 +732,7 @@ fn a_transclusion_of_a_heading_markdown_cannot_hold_is_named() {
         let body = doc(&json!([
             {"type": "transclusion", "attrs": {"id": CARD, "heading": heading}},
         ]));
-        let written = body_to_markdown(body.document(), &Names::default());
+        let written = body_to_markdown(&body, &Names::default());
         assert_eq!(written.markdown, format!("![[{CARD}]]"), "{heading:?}");
         assert_eq!(
             written.complex,
@@ -784,7 +787,7 @@ fn a_pending_suggestion_is_written_as_the_text_accepted_so_far() {
         ),
         text("."),
     ])]));
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     assert_eq!(written.markdown.trim(), "deadline is Friday.");
     assert_eq!(body.text(), "deadline is Friday.");
 }
@@ -807,7 +810,7 @@ fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
             "description": "What it says", "siteName": "Example",
         }},
     ]));
-    let written = body_to_markdown(body.document(), &Names::default());
+    let written = body_to_markdown(&body, &Names::default());
     assert_eq!(
         written.markdown,
         ":::columns\n\nLeft\n\n:::column\n\nRight\n\n:::\n\n[A page](https://example.com/a)"

@@ -62,7 +62,7 @@ impl VaultWorkspace {
                         places: &render_ctx.places,
                     }),
                 };
-                body_to_markdown_ref(body.document(), names).markdown
+                body_to_markdown_ref(body, names).markdown
             }
             None => String::new(),
         };

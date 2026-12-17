@@ -8,11 +8,10 @@ use fvoci_model::journal::{
 };
 use fvoci_model::{ApiTokenScope, BodyChange, ContainerKinds, is_id};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::reads::to_json;
-use super::tools::{ToolError, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::journals::{READ_DENIED, journal_entry_reached, journal_entry_with_permission};
 use crate::app::journals::{CREATE_JOURNAL_ENTRY_DENIED, PATCH_JOURNAL_ENTRY_DENIED};
 use crate::app::{App, Caller, ChangeNotification};
@@ -141,7 +140,7 @@ pub(super) async fn list_journals(
     app: &App,
     caller: &Caller,
     args: ListJournalsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -165,7 +164,7 @@ pub(super) async fn list_journals(
             updated_at: c.updated_at,
         })
         .collect();
-    Ok(to_json(&journals)?.0)
+    Ok(to_json(&journals)?)
 }
 
 /// Lists keyset-paginated timeline entries of a readable journal.
@@ -173,7 +172,7 @@ pub(super) async fn list_journal_entries(
     app: &App,
     caller: &Caller,
     args: ListJournalEntriesArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if args.before_recorded_at.is_some() != args.before_id.is_some() {
         return Err(ToolError::arguments(
             "beforeRecordedAt and beforeId must be provided together",
@@ -237,7 +236,7 @@ pub(super) async fn list_journal_entries(
         .app
         .list_journal_entries(&args.journal_id, &filter)
         .await?;
-    Ok(to_json(&page)?.0)
+    Ok(to_json(&page)?)
 }
 
 /// Reads a single journal entry with its body rendered as Markdown.
@@ -245,7 +244,7 @@ pub(super) async fn get_journal_entry(
     app: &App,
     caller: &Caller,
     args: GetJournalEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -266,7 +265,7 @@ pub(super) async fn get_journal_entry(
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;
-    Ok(to_json(&entry)?.0)
+    Ok(to_json(&entry)?)
 }
 
 /// Creates a new timestamped journal entry from Markdown.
@@ -274,7 +273,7 @@ pub(super) async fn create_journal_entry(
     app: &App,
     caller: &Caller,
     args: CreateJournalEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -317,7 +316,7 @@ pub(super) async fn create_journal_entry(
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;
-    Ok(to_json(&entry)?.0)
+    Ok(to_json(&entry)?)
 }
 
 /// Updates an existing journal entry's metadata or Markdown body.
@@ -325,7 +324,7 @@ pub(super) async fn update_journal_entry(
     app: &App,
     caller: &Caller,
     args: UpdateJournalEntryArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if args.body_markdown.is_some() && args.append_markdown.is_some() {
         return Err(ToolError::arguments(
             "bodyMarkdown writes the body whole and appendMarkdown adds to it: send one",
@@ -410,5 +409,5 @@ pub(super) async fn update_journal_entry(
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;
-    Ok(to_json(&entry)?.0)
+    Ok(to_json(&entry)?)
 }

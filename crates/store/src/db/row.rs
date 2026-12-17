@@ -231,7 +231,7 @@ impl Row {
     ///
     /// Returns [`StoreError::Corrupt`], naming `column`, if what the column holds does
     /// not decode as JSON, and [`StoreError::Database`] if there is no such column.
-    pub(crate) fn json(&self, index: usize, column: &'static str) -> Result<Value, StoreError> {
+    fn json(&self, index: usize, column: &'static str) -> Result<Value, StoreError> {
         let value: Option<Value> = self
             .0
             .try_get(index)

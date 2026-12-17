@@ -14,11 +14,11 @@
 //! both share ([`fvoci_model::guarded_csv_text`], `contracts/csv-vectors.json`). A plain
 //! number stays a number. A checked checkbox is `true`, an unchecked one `false`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use fvoci_model::formula::{ComputedDate, ComputedValue, DateMark, format_number};
 use fvoci_model::{
-    CSV_UTF8_BOM, Card, CardPropertyDefinition, PropertyType, guarded_csv_text, is_id,
+    CSV_UTF8_BOM, Card, CardPropertyDefinition, JsonMap, PropertyType, guarded_csv_text, is_id,
     relation_link_card,
 };
 use serde_json::Value;
@@ -149,9 +149,21 @@ fn cell(card: &Card, property: &CardPropertyDefinition, names: &CellNames) -> St
     }
 }
 
+/// The cards named by all relation properties in `properties`.
+pub(super) fn related_cards_in<'a>(
+    properties: &'a JsonMap,
+    relations: &HashSet<&str>,
+) -> Vec<&'a str> {
+    properties
+        .iter()
+        .filter(|(id, _)| relations.contains(id.as_str()))
+        .flat_map(|(_, value)| related_cards(value))
+        .collect()
+}
+
 /// The cards a relation value names: those of its links (`{card, kind, lagDays}`, as
 /// they are stored), or of identifiers in their place; what names no card is no card.
-pub(super) fn related_cards(value: &Value) -> Vec<&str> {
+fn related_cards(value: &Value) -> Vec<&str> {
     let Value::Array(links) = value else {
         return Vec::new();
     };

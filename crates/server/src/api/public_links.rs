@@ -13,7 +13,7 @@ use super::contract::tag;
 use super::workspace::InLinked;
 
 use super::{ApiResult, json_response};
-use super::{decode_json, json_object, require_container_permission};
+use super::{decode_json_object, require_container_permission};
 use crate::app::App;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
@@ -71,7 +71,7 @@ async fn handle_get_public_link(
 /// and optionally `regenerate`, a boolean. A `token` is refused, `null` too: the server
 /// makes it.
 fn public_link_change(body: &Bytes) -> Result<PublicLinkChange, AppError> {
-    let mut members = json_object(decode_json(body)?)?;
+    let mut members = decode_json_object(body)?;
     // Every member that is refused, not the first alone.
     let mut refused = Refusals::new();
     if members.contains_key("token") {

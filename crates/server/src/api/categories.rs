@@ -15,7 +15,7 @@ use super::contract::tag;
 
 use super::workspace::{InContainer, InWorkspace};
 use super::{
-    ApiResult, decode_json, decode_object, json_object, json_response, no_content,
+    ApiResult, decode_json, decode_json_object, decode_object, json_response, no_content,
     require_container_visible,
 };
 use crate::app::App;
@@ -50,7 +50,7 @@ impl CategoryRequest {
     /// included, or whose members have the wrong types (`null` among them) is a bad
     /// request.
     fn decode(body: &[u8]) -> Result<Self, AppError> {
-        let mut members = json_object(decode_json(body)?)?;
+        let mut members = decode_json_object(body)?;
         let type_is_valid = match members.get("type") {
             Some(Value::String(text)) => is_category_type(text),
             _ => true,

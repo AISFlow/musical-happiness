@@ -39,7 +39,7 @@ fn sample_audit<'a>(actor: &'a str, action: &'a str, now: i64) -> NewOperatorAud
         target_org_id: None,
         reason: "integration test",
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({}),
+        detail: json!({}).into(),
         created_at: now,
     }
 }

@@ -133,7 +133,7 @@ fn audit_entry<'a>(
         target_org_id,
         reason,
         outcome,
-        detail,
+        detail: detail.into(),
         created_at: now_millis(),
     }
 }

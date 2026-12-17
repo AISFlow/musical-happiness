@@ -16,8 +16,8 @@ use fvoci_model::fsrs::{
     FsrsSourceKind, SeededFsrsCard,
 };
 use fvoci_model::{
-    Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerVisibility,
-    JsonMap, PAGE_ORDER_FIELD, new_id, order_between,
+    Block, BlockType, BodyNode, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind,
+    ContainerVisibility, JsonMap, PAGE_ORDER_FIELD, new_id, order_between,
 };
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
@@ -281,15 +281,15 @@ pub(crate) fn stage_media_for_test(deck: &AnkiDeck) -> Result<StagedArchive, App
 /// The course of the deck's media: one unit showing each medium, an image as an image.
 fn media_course(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
     let course_id = new_id();
-    let nodes: Vec<Value> = deck
+    let nodes: Vec<BodyNode> = deck
         .media
         .iter()
         .map(|file| {
-            if is_image(&file.original_name) {
+            BodyNode(if is_image(&file.original_name) {
                 json!({"type": "image", "attrs": {"fileId": file.placeholder, "alt": file.original_name}})
             } else {
                 json!({"type": "file", "attrs": {"fileId": file.placeholder}})
-            }
+            })
         })
         .collect();
     let mut fields = JsonMap::new();

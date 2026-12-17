@@ -32,7 +32,7 @@ use fvoci_model::{
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
-use self::board_csv::{CellNames, board_csv, computed_cell, related_cards};
+use self::board_csv::{CellNames, board_csv, computed_cell, related_cards_in};
 use self::layout::{FILES_FOLDER, Placed, layout};
 use self::names::{Folder, file_name_of, front_matter, name_of};
 use super::body_markdown::{
@@ -438,11 +438,11 @@ fn relations_in(block: &Block, relations: &HashSet<&str>, into: &mut BTreeSet<St
     let Some(properties) = block.card_values() else {
         return;
     };
-    for (id, value) in properties {
-        if relations.contains(id.as_str()) {
-            into.extend(related_cards(value).into_iter().map(str::to_owned));
-        }
-    }
+    into.extend(
+        related_cards_in(properties, relations)
+            .into_iter()
+            .map(str::to_owned),
+    );
 }
 
 /// The identifiers a value of a property holds: itself, or those of a list.

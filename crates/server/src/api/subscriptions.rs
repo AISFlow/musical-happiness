@@ -15,7 +15,7 @@ use super::contract::tag;
 use super::workspace::{InLinked, InWorkspace};
 
 use super::require_permission_through;
-use super::{ApiResult, created, decode_json, json_object, json_response, no_content};
+use super::{ApiResult, created, decode_json_object, json_response, no_content};
 use crate::app::App;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -67,7 +67,7 @@ impl SubscriptionRequest {
     /// JSON object, `null` included, has unknown members, or whose members have the wrong
     /// types (`null` among them) is a bad request.
     fn decode(body: &[u8]) -> Result<Self, AppError> {
-        let members = json_object(decode_json(body)?)?;
+        let members = decode_json_object(body)?;
         serde_json::from_value(Value::Object(members)).map_err(AppError::bad_request)
     }
 

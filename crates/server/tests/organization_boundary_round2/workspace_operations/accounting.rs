@@ -45,7 +45,7 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
                 target_org_id: Some(&case.org),
                 reason: "parity accounting",
                 outcome: OperatorAuditOutcome::Succeeded,
-                detail: json!({}),
+                detail: json!({}).into(),
                 created_at: 1_800_000_000_000,
             },
         )

@@ -18,8 +18,8 @@ use super::contract::tag;
 
 use super::auth::address_of;
 use super::{
-    ApiResult, RequiredSession, RightsSession, decode_json, decode_object, json_object,
-    json_response, no_content, require_admin,
+    ApiResult, RequiredSession, RightsSession, decode_json_object, decode_object, json_response,
+    no_content, require_admin,
 };
 use crate::app::App;
 use crate::client_address::ClientAddress;
@@ -177,7 +177,7 @@ async fn handle_patch_me(
     RequiredSession(session): RequiredSession,
     body: Bytes,
 ) -> ApiResult {
-    let mut members = json_object(decode_json(&body)?)?;
+    let mut members = decode_json_object(&body)?;
     let handle = fvoci_model::handle_member(&members);
     members.remove("username");
     let (handle, change) = match (handle, PersonNameChange::from_members(&members)) {
@@ -407,7 +407,7 @@ async fn handle_patch_user_settings(
     RequiredSession(session): RequiredSession,
     body: Bytes,
 ) -> ApiResult {
-    let members = json_object(decode_json(&body)?)?;
+    let members = decode_json_object(&body)?;
     let patch = UserSettingsPatch::from_members(&members)?;
     Ok(json_response(
         &app.patch_user_settings(&session.user_id, &patch).await?,

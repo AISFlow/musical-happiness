@@ -206,7 +206,7 @@ fn audit<'a>(action: &'a str, detail: serde_json::Value, actor: &'a str) -> NewO
         target_org_id: None,
         reason: "ticket 42",
         outcome: OperatorAuditOutcome::Succeeded,
-        detail,
+        detail: detail.into(),
         created_at: T0,
     }
 }

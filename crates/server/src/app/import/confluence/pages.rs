@@ -6,8 +6,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use fvoci_model::Body;
-use serde_json::Value;
+use fvoci_model::{Body, BodyNode};
 
 use super::assets::PageLinks;
 use super::emit::{Note, page_markdown};
@@ -197,7 +196,7 @@ pub(crate) fn read_comment(
     let (markdown, mut notices) = bounded_markdown(&page, 0, links, comment.body.len());
     // The author is named as text only: no account of the workspace is linked.
     let attribution = attribution(&comment.author, comment.created_at);
-    let mut nodes: Vec<Value> = vec![text_paragraph(&attribution)];
+    let mut nodes: Vec<BodyNode> = vec![text_paragraph(&attribution)];
     let converted =
         markdown_to_blocks_with_wikilinks(&markdown, BodyContext::Comment, max_depth, links)?;
     notices.extend(converted.notices.into_iter().map(|notice| Note {

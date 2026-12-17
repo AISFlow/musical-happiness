@@ -9,7 +9,7 @@ use super::super::FileNames;
 use super::super::staged_authors::normalize_dup_title;
 use super::{
     AppError, Archive, ArchiveFiles, BlockType, BoardWritePlan, BufReader, CardPropertyDefinition,
-    HashMap, MAX_JSONL_BYTES, MAX_LINE_BYTES, RawArchiveLine, RawValue, RelationProperties,
+    HashMap, MAX_JSONL_BYTES, MAX_LINE_BYTES, RawArchiveLine, RawJson, RelationProperties,
     STREAM_READER_BUF_BYTES, ScannedBoard, StoreError, StreamPlan, Value,
     clear_block_values_of_another_kind, decode_archive_block, entry_name, read_bounded_line,
 };
@@ -133,7 +133,7 @@ fn recheck_planned_fields_blocking(
                 "error parsing archive line {line_number}: {error}"
             ))
         })?;
-        let raw_data = archive_line.data.as_deref().map_or("null", RawValue::get);
+        let raw_data = archive_line.data.as_ref().map_or("null", RawJson::get);
         let mut block = decode_archive_block(raw_data, line_number)?;
         let Some(new_block_id) = plan.new_block_ids.get(idx).and_then(Clone::clone) else {
             continue;

@@ -116,7 +116,8 @@ impl Store {
                 let mut entry = audit.clone();
                 entry.detail = json!({
                     "secretAccountingEnabled": { "before": before, "after": enabled },
-                });
+                })
+                .into();
                 record_operator_audit_in_tx(scope, &entry).await?;
                 Ok(Some(OperatorSecretModules {
                     org_id: id,

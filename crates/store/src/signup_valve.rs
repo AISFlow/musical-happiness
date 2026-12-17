@@ -218,7 +218,7 @@ impl Store {
                 kind: PrivacyDestructionKind::WaitlistErased,
                 actor_channel: PrivacyDestructionChannel::WebAdmin,
                 actor_user_id: Some(actor_user_id),
-                destroyed_items: json!({ "waitlistEntry": 1 }),
+                destroyed_items: json!({ "waitlistEntry": 1 }).into(),
                 created_at: now,
             };
             operator_compliance::record_privacy_destruction_in_tx(scope, &destruction).await?;
@@ -264,7 +264,8 @@ impl Store {
                     destroyed_items: json!({
                         "waitlistEntries": deleted,
                         "reason": "retention_ttl",
-                    }),
+                    })
+                    .into(),
                     created_at: now,
                 };
                 operator_compliance::record_privacy_destruction_in_tx(scope, &destruction).await?;

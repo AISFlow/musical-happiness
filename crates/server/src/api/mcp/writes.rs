@@ -100,8 +100,8 @@ impl Done {
         ToolError::Partly(Box::new(Partly { error, written }))
     }
 
-    fn finish(&self, result: Result<McpPayload, AppError>) -> Result<Value, ToolError> {
-        result.map(|p| p.0).map_err(|e| self.told(e))
+    fn finish(&self, result: Result<McpPayload, AppError>) -> Result<McpPayload, ToolError> {
+        result.map_err(|e| self.told(e))
     }
 }
 
@@ -128,7 +128,7 @@ pub(super) async fn save_card(
     app: &App,
     caller: &Caller,
     arguments: SaveCardArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     one_body(
         arguments.body_markdown.as_ref(),
         arguments.append_markdown.as_ref(),
@@ -164,7 +164,7 @@ pub(super) async fn save_cards(
     app: &App,
     caller: &Caller,
     arguments: SaveCardsArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -185,7 +185,7 @@ pub(super) async fn save_cards(
             .into_iter()
             .map(CompactCard::from)
             .collect();
-    Ok(json!({ "cards": cards }))
+    Ok(McpPayload(json!({ "cards": cards })))
 }
 
 /// Makes a card on the board `board_id`. Its body, if it has one, is checked before the
@@ -195,7 +195,7 @@ async fn new_card(
     ws: &InWorkspace,
     board_id: &str,
     arguments: SaveCardArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if arguments.read_at.is_some() || arguments.deleted_properties.is_some() {
         return Err(ToolError::arguments(
             "readAt and deletedProperties change a card: a new card has neither",
@@ -247,7 +247,7 @@ async fn change_card(
     ws: &InWorkspace,
     card_id: &str,
     arguments: SaveCardArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     // What is added after the other changes is checked before them, so that nothing is
     // changed when it is refused.
     if let Some(markdown) = &arguments.append_markdown {
@@ -296,7 +296,7 @@ pub(super) async fn save_page_or_unit(
     app: &App,
     caller: &Caller,
     arguments: SavePageOrUnitArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     one_body(
         arguments.body_markdown.as_ref(),
         arguments.append_markdown.as_ref(),
@@ -404,7 +404,7 @@ async fn save_page(
     app: &App,
     caller: &Caller,
     arguments: SavePageOrUnitArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if arguments.progress.is_some() || arguments.unit_kind.is_some() {
         return Err(ToolError::arguments(
             "progress and unitKind are of a course's units, not of a page",
@@ -498,7 +498,7 @@ async fn save_unit(
     app: &App,
     caller: &Caller,
     arguments: SavePageOrUnitArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     if arguments.icon.is_some() {
         return Err(ToolError::arguments("a unit has no icon"));
     }
@@ -569,8 +569,8 @@ async fn save_unit(
         let recorded = record_progress(&ws, &done.id, progress)
             .await
             .map_err(|error| done.told(error))?;
-        if let Value::Object(members) = &mut saved {
-            members.insert("myProgress".to_owned(), done.finish(to_json(&recorded))?);
+        if let Value::Object(members) = &mut saved.0 {
+            members.insert("myProgress".into(), done.finish(to_json(&recorded))?.0);
         }
     }
     Ok(saved)
@@ -663,7 +663,7 @@ pub(super) async fn post_comment(
     app: &App,
     caller: &Caller,
     arguments: PostCommentArguments,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let ws = enter(
         app,
         caller,
@@ -686,7 +686,7 @@ async fn comment_on<K: CommentParentKind>(
     ws: InWorkspace,
     item: ItemPath,
     markdown: &str,
-) -> Result<Value, ToolError> {
+) -> Result<McpPayload, ToolError> {
     let commenter = CommenterOf::<K>::admit(ws, item).await?;
     let app = &commenter.ws.app;
     let cid = commenter.on.container_id();

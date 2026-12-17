@@ -294,16 +294,10 @@ impl Store {
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(TrashedTripSnapshot::Missing);
             };
-            let val = row.json(0, "trip_snapshot")?;
-            if val.is_null() {
-                return Ok(TrashedTripSnapshot::Empty);
+            match row.opt_json_as::<crate::trips::TripRawData>(0, "trip_snapshot")? {
+                Some(raw) => Ok(TrashedTripSnapshot::Present(Box::new(raw))),
+                None => Ok(TrashedTripSnapshot::Empty),
             }
-            serde_json::from_value(val)
-                .map(|raw| TrashedTripSnapshot::Present(Box::new(raw)))
-                .map_err(|error| StoreError::Corrupt {
-                    column: "trip_snapshot",
-                    reason: error.to_string(),
-                })
         })
         .await
     }

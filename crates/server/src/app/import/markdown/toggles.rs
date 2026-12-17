@@ -10,6 +10,7 @@
 //! toggle is read as its summary's line and then the blocks it hides, and an alert as a
 //! quote. A toggle left open is closed where what holds it ends.
 
+use fvoci_model::BodyNode;
 use pulldown_cmark::{BlockQuoteKind, Event, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
 
@@ -177,7 +178,7 @@ impl Converter<'_> {
         };
         if blocks.is_empty() {
             self.bump_nodes(1)?;
-            blocks.push(json!({"type": "paragraph"}));
+            blocks.push(BodyNode(json!({"type": "paragraph"})));
         }
         self.bump_nodes(1)?;
         self.push_block(json!({"type": "callout", "attrs": {"tone": tone}, "content": blocks}));
@@ -315,7 +316,7 @@ impl Converter<'_> {
         }
         if blocks.is_empty() {
             self.bump_nodes(1)?;
-            blocks.push(json!({"type": "paragraph"}));
+            blocks.push(BodyNode(json!({"type": "paragraph"})));
         }
         self.bump_nodes(3)?;
         let summary = if line.is_empty() {

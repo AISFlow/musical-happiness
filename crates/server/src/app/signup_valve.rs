@@ -105,7 +105,7 @@ impl App {
             target_org_id: None,
             reason: &reason,
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({ "valve": request.valve.as_str() }),
+            detail: json!({ "valve": request.valve.as_str() }).into(),
             created_at: now,
         };
         let state = self
@@ -147,7 +147,7 @@ impl App {
             target_org_id: None,
             reason: "operator waitlist view",
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({ "returned": page.entries.len(), "total": page.total }),
+            detail: json!({ "returned": page.entries.len(), "total": page.total }).into(),
             created_at: now_millis(),
         };
         self.store().record_operator_audit(&audit).await?;
@@ -178,7 +178,7 @@ impl App {
             target_org_id: None,
             reason: &reason,
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({ "entryId": entry_id }),
+            detail: json!({ "entryId": entry_id }).into(),
             created_at: now,
         };
         if !self

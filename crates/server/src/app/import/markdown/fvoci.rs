@@ -2,7 +2,7 @@
 //! references (`[[id]]`) and mentions (`@[name](fvoci-user://id)`), besides what the
 //! importers read.
 
-use fvoci_model::is_id;
+use fvoci_model::{BodyNode, is_id};
 use pulldown_cmark::Options;
 use serde_json::{Value, json};
 
@@ -90,9 +90,9 @@ impl Converter<'_> {
         match self.resolver.resolve_wikilink(dest) {
             ResolvedTarget::InternalReference { block_id } if is_id(&block_id) => {
                 self.bump_nodes(1)?;
-                self.push_inline(InlineItem::Node(
+                self.push_inline(InlineItem::Node(BodyNode(
                     json!({"type": "reference", "attrs": {"id": block_id}}),
-                ))
+                )))
             }
             ResolvedTarget::LocalImage { file_id } => {
                 let alt = collect_plain_text(&inlines);
@@ -101,9 +101,9 @@ impl Converter<'_> {
             }
             ResolvedTarget::LocalFile { file_id } if self.context == BodyContext::Document => {
                 self.bump_nodes(1)?;
-                self.push_inline(InlineItem::BlockBreak(
+                self.push_inline(InlineItem::BlockBreak(BodyNode(
                     json!({"type": "file", "attrs": {"fileId": file_id}}),
-                ))
+                )))
             }
             _ => {
                 self.note(
@@ -133,7 +133,7 @@ impl Converter<'_> {
         self.bump_text_bytes(latex.len())?;
         self.bump_raw_inline()?;
         self.bump_nodes(1)?;
-        let node = json!({"type": kind, "attrs": {"latex": latex}});
+        let node = BodyNode(json!({"type": kind, "attrs": {"latex": latex}}));
         self.push_inline(if kind == "blockMath" {
             InlineItem::BlockBreak(node)
         } else {
@@ -159,7 +159,7 @@ impl Converter<'_> {
         let Some(InlineItem::Node(node)) = inlines.last_mut() else {
             return;
         };
-        let Some(text) = node.get("text").and_then(Value::as_str) else {
+        let Some(text) = node.0.get("text").and_then(Value::as_str) else {
             return;
         };
         let Some(kept) = text.strip_suffix('@').map(str::to_owned) else {
@@ -168,7 +168,7 @@ impl Converter<'_> {
         if kept.is_empty() {
             inlines.pop();
         } else {
-            node["text"] = Value::String(kept);
+            node.0["text"] = Value::String(kept);
         }
     }
 }

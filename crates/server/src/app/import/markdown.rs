@@ -7,7 +7,7 @@
 //! local images or files are emitted only when an [`AssetResolver`] confirms they exist
 //! inside the uploaded bundle.
 
-use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, is_id};
+use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, BodyNode, is_id};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Parser, Tag, TagEnd};
 use serde_json::{Map, Value, json};
 
@@ -17,9 +17,9 @@ pub(crate) use super::markdown_nodes::{
     text_paragraph,
 };
 use super::markdown_nodes::{
-    InlineItem, active_mark_values, apply_link_mark, collect_plain_text, heading_level_num,
-    image_node, is_valid_language, merge_text_nodes, partition_inlines,
-    prepend_prefix_to_first_paragraph,
+    InlineItem, apply_link_mark, collect_plain_text, heading_level_num, image_node,
+    is_valid_language, merge_text_nodes, partition_inlines, prepend_prefix_to_first_paragraph,
+    text_node_with_marks,
 };
 use super::summary::{ImportWarningCode, truncate_chars};
 use crate::error::AppError;
@@ -80,7 +80,7 @@ fn convert(
 #[derive(Debug)]
 struct ListItemDraft {
     task: Option<bool>,
-    blocks: Vec<Value>,
+    blocks: Vec<BodyNode>,
 }
 
 /// One completed row of a Markdown table.
@@ -93,17 +93,17 @@ struct TableRowDraft {
 /// Open block or inline frame on the iterative converter stack.
 #[derive(Debug)]
 enum Frame {
-    Root(Vec<Value>),
+    Root(Vec<BodyNode>),
     Paragraph(Vec<InlineItem>),
     Heading {
         level: u8,
         inlines: Vec<InlineItem>,
     },
-    BlockQuote(Vec<Value>),
+    BlockQuote(Vec<BodyNode>),
     /// A GitHub alert where a callout may stand, of its tone.
     Callout {
         tone: &'static str,
-        blocks: Vec<Value>,
+        blocks: Vec<BodyNode>,
     },
     /// The lines of a block of HTML, read when it ends ([`toggles`]).
     Html(String),
@@ -111,8 +111,8 @@ enum Frame {
     /// once read, and the blocks it hides. One that is not kept is read as its parts.
     Details {
         kept: bool,
-        summary: Option<Vec<Value>>,
-        blocks: Vec<Value>,
+        summary: Option<Vec<BodyNode>>,
+        blocks: Vec<BodyNode>,
     },
     CodeBlock {
         language: Option<String>,
@@ -124,7 +124,7 @@ enum Frame {
     },
     ListItem {
         task: Option<bool>,
-        blocks: Vec<Value>,
+        blocks: Vec<BodyNode>,
         pending_inlines: Vec<InlineItem>,
     },
     Table {
@@ -468,7 +468,7 @@ impl<'r> Converter<'r> {
         node.insert("type".to_owned(), json!("heading"));
         node.insert("attrs".to_owned(), json!({"level": level}));
         if !merged.is_empty() {
-            node.insert("content".to_owned(), Value::Array(merged));
+            node.insert("content".to_owned(), json!(merged));
         }
         self.push_block(Value::Object(node));
         for extra in extra_blocks {
@@ -524,12 +524,12 @@ impl<'r> Converter<'r> {
         };
         if blocks
             .first()
-            .and_then(|node| node.get("type"))
+            .and_then(|node| node.0.get("type"))
             .and_then(Value::as_str)
             != Some("paragraph")
         {
             self.bump_nodes(1)?;
-            blocks.insert(0, json!({"type": "paragraph"}));
+            blocks.insert(0, BodyNode(json!({"type": "paragraph"})));
         }
         if let Some(Frame::List { items, .. }) = self.frames.last_mut() {
             items.push(ListItemDraft { task, blocks });
@@ -626,22 +626,22 @@ impl<'r> Converter<'r> {
         match self.resolver.resolve_link(&dest) {
             ResolvedTarget::InternalReference { block_id } if is_id(&block_id) => {
                 self.bump_nodes(1)?;
-                self.push_inline(InlineItem::Node(
+                self.push_inline(InlineItem::Node(BodyNode(
                     json!({"type": "reference", "attrs": {"id": block_id}}),
-                ))?;
+                )))?;
             }
             ResolvedTarget::LocalFile { file_id } if self.context == BodyContext::Document => {
                 self.bump_nodes(1)?;
-                self.push_inline(InlineItem::BlockBreak(
+                self.push_inline(InlineItem::BlockBreak(BodyNode(
                     json!({"type": "file", "attrs": {"fileId": file_id}}),
-                ))?;
+                )))?;
             }
             ResolvedTarget::Mention { user_id } => {
                 self.drop_mention_sign();
                 self.bump_nodes(1)?;
-                self.push_inline(InlineItem::Node(
+                self.push_inline(InlineItem::Node(BodyNode(
                     json!({"type": "mention", "attrs": {"userId": user_id}}),
-                ))?;
+                )))?;
             }
             ResolvedTarget::LocalFile { .. } => {
                 self.note(
@@ -671,9 +671,8 @@ impl<'r> Converter<'r> {
             }
             ResolvedTarget::ExternalUrl | ResolvedTarget::InternalReference { .. } => {
                 if is_allowed_href(&dest) {
-                    let link_mark = json!({"type": "link", "attrs": {"href": dest}});
                     for item in inlines {
-                        self.push_inline(apply_link_mark(item, &link_mark))?;
+                        self.push_inline(apply_link_mark(item, &dest))?;
                     }
                 } else {
                     self.note(
@@ -706,12 +705,7 @@ impl<'r> Converter<'r> {
             _ => {}
         }
         self.bump_raw_inline()?;
-        let marks = active_mark_values(self.mark_counts);
-        let node = if marks.is_empty() {
-            json!({"type": "text", "text": text})
-        } else {
-            json!({"type": "text", "text": text, "marks": marks})
-        };
+        let node = text_node_with_marks(text, self.mark_counts);
         self.push_inline(InlineItem::Node(node))
     }
 
@@ -731,11 +725,11 @@ impl<'r> Converter<'r> {
                 "formatting marks combined with inline code dropped",
             );
         }
-        self.push_inline(InlineItem::Node(json!({
+        self.push_inline(InlineItem::Node(BodyNode(json!({
             "type": "text",
             "text": code,
             "marks": [{"type": "code"}],
-        })))
+        }))))
     }
 
     fn push_break(&mut self) -> Result<(), AppError> {
@@ -754,7 +748,7 @@ impl<'r> Converter<'r> {
             return Ok(());
         }
         self.bump_nodes(1)?;
-        self.push_inline(InlineItem::Node(json!({"type": "hardBreak"})))
+        self.push_inline(InlineItem::Node(BodyNode(json!({"type": "hardBreak"}))))
     }
 
     fn push_inline(&mut self, item: InlineItem) -> Result<(), AppError> {
@@ -792,7 +786,7 @@ impl<'r> Converter<'r> {
             ) => match item {
                 InlineItem::BlockBreak(block) => blocks.push(block),
                 InlineItem::Node(node) => {
-                    blocks.push(json!({"type": "paragraph", "content": [node]}));
+                    blocks.push(BodyNode(json!({"type": "paragraph", "content": [node]})));
                 }
             },
             _ => {}
@@ -800,7 +794,7 @@ impl<'r> Converter<'r> {
         Ok(())
     }
 
-    fn push_block(&mut self, block: Value) {
+    fn push_block(&mut self, block: impl Into<BodyNode>) {
         if let Some(
             Frame::Root(blocks)
             | Frame::BlockQuote(blocks)
@@ -809,7 +803,7 @@ impl<'r> Converter<'r> {
             | Frame::ListItem { blocks, .. },
         ) = self.frames.last_mut()
         {
-            blocks.push(block);
+            blocks.push(block.into());
         }
     }
 
@@ -834,9 +828,9 @@ impl<'r> Converter<'r> {
     fn split_inlines_to_blocks(
         &mut self,
         inlines: Vec<InlineItem>,
-    ) -> Result<Vec<Value>, AppError> {
+    ) -> Result<Vec<BodyNode>, AppError> {
         let mut blocks = Vec::new();
-        let mut current: Vec<Value> = Vec::new();
+        let mut current: Vec<BodyNode> = Vec::new();
         for item in inlines {
             match item {
                 InlineItem::Node(node) => current.push(node),
@@ -845,7 +839,7 @@ impl<'r> Converter<'r> {
                         let merged = merge_text_nodes(std::mem::take(&mut current));
                         if !merged.is_empty() {
                             self.bump_nodes(1 + merged.len())?;
-                            blocks.push(json!({"type": "paragraph", "content": merged}));
+                            blocks.push(BodyNode(json!({"type": "paragraph", "content": merged})));
                         }
                     }
                     blocks.push(block);
@@ -856,7 +850,7 @@ impl<'r> Converter<'r> {
             let merged = merge_text_nodes(current);
             if !merged.is_empty() {
                 self.bump_nodes(1 + merged.len())?;
-                blocks.push(json!({"type": "paragraph", "content": merged}));
+                blocks.push(BodyNode(json!({"type": "paragraph", "content": merged})));
             }
         }
         Ok(blocks)

@@ -15,10 +15,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, BODY_MAX_NODES, Block, BlockType, CONTAINER_DESCRIPTION_MAX_CHARS,
-    CONTAINER_TITLE_MAX_CHARS, CardPropertyDefinition, Container, ContainerKind,
-    ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType, check_date_value,
-    new_id, spread_view_orders,
+    BLOCK_TITLE_MAX_CHARS, BODY_MAX_NODES, Block, BlockType, BodyNode,
+    CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, CardPropertyDefinition, Container,
+    ContainerKind, ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType,
+    check_date_value, new_id, spread_view_orders,
 };
 use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Map, Value, json};
@@ -610,7 +610,7 @@ fn build_card_body(
 }
 
 fn append_checklist(
-    nodes: &mut Vec<Value>,
+    nodes: &mut Vec<BodyNode>,
     estimated_nodes: &mut usize,
     checklist: &TrelloChecklist,
 ) -> Result<(), AppError> {
@@ -647,12 +647,12 @@ fn append_checklist(
             })
         })
         .collect();
-    nodes.push(json!({"type": "taskList", "content": task_items}));
+    nodes.push(BodyNode(json!({"type": "taskList", "content": task_items})));
     Ok(())
 }
 
 fn append_attachments(
-    nodes: &mut Vec<Value>,
+    nodes: &mut Vec<BodyNode>,
     estimated_nodes: &mut usize,
     card_name: &str,
     attachments: &[TrelloAttachment],
@@ -676,12 +676,12 @@ fn append_attachments(
         // Only link absolute URLs with an allowed scheme; keep relative paths as plain text
         // so they do not turn into clickable internal fvoci paths.
         let (inline, kept_link) = if url.is_empty() {
-            (json!({"type": "text", "text": name}), false)
+            (BodyNode(json!({"type": "text", "text": name})), false)
         } else if has_url_scheme(url) {
             linked_text_node(name, url)
         } else {
             let shown = if name.is_empty() { url } else { name };
-            (json!({"type": "text", "text": shown}), false)
+            (BodyNode(json!({"type": "text", "text": shown})), false)
         };
         if !url.is_empty() {
             if kept_link {
@@ -708,7 +708,7 @@ fn append_attachments(
     }
     if !items.is_empty() {
         nodes.push(text_heading(3, "Attachments"));
-        nodes.push(json!({"type": "bulletList", "content": items}));
+        nodes.push(BodyNode(json!({"type": "bulletList", "content": items})));
     }
     Ok(())
 }

@@ -22,7 +22,7 @@ use super::contract::tag;
 use super::query::QueryParams;
 use super::workspace::InLinked;
 use super::{
-    ApiResult, Delegated, Read, Write, created, decode_json, json_object, json_response, no_content,
+    ApiResult, Delegated, Read, Write, created, decode_json_object, json_response, no_content,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -43,7 +43,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 }
 
 fn decode_payload<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
-    let members = json_object(decode_json(body)?)?;
+    let members = decode_json_object(body)?;
     serde_json::from_value(serde_json::Value::Object(members)).map_err(AppError::bad_request)
 }
 

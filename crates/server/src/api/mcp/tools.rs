@@ -393,27 +393,15 @@ async fn run(
         Tool::PaperExportBibliography => {
             papers::paper_export_bibliography(app, caller, decode(arguments)?).await
         }
-        Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::ListJournalEntries => journals::list_journal_entries(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::GetJournalEntry => journals::get_journal_entry(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::PostComment => writes::post_comment(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
+        Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?).await,
+        Tool::ListJournalEntries => {
+            journals::list_journal_entries(app, caller, decode(arguments)?).await
+        }
+        Tool::GetJournalEntry => journals::get_journal_entry(app, caller, decode(arguments)?).await,
+        Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?).await,
+        Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?).await,
+        Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?).await,
+        Tool::PostComment => writes::post_comment(app, caller, decode(arguments)?).await,
         Tool::SaveTimeEntry => time::save_time_entry(app, caller, decode(arguments)?).await,
         Tool::DeleteTimeEntry => time::delete_time_entry(app, caller, decode(arguments)?).await,
         Tool::RecordUnitReview => {
@@ -426,12 +414,12 @@ async fn run(
         Tool::PaperIngestIdentifier => {
             papers::paper_ingest_identifier(app, caller, decode(arguments)?).await
         }
-        Tool::CreateJournalEntry => journals::create_journal_entry(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
-        Tool::UpdateJournalEntry => journals::update_journal_entry(app, caller, decode(arguments)?)
-            .await
-            .map(McpPayload),
+        Tool::CreateJournalEntry => {
+            journals::create_journal_entry(app, caller, decode(arguments)?).await
+        }
+        Tool::UpdateJournalEntry => {
+            journals::update_journal_entry(app, caller, decode(arguments)?).await
+        }
     }
 }
 

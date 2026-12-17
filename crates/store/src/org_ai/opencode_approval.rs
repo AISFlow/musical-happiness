@@ -296,7 +296,8 @@ impl Store {
                 audit_row.detail = json!({
                     "before": approval_snapshot(before.as_ref()),
                     "after": approval_snapshot(after.as_ref()),
-                });
+                })
+                .into();
                 record_operator_audit_in_tx(scope, &audit_row).await?;
                 let allowed = after.as_ref().is_some_and(|a| a.active);
                 Ok(OpencodeApprovalOutcome::Updated(OperatorOpencodeApproval {
@@ -370,7 +371,8 @@ impl Store {
                     "before": approval_snapshot(before.as_ref()),
                     "after": null,
                     "disabledOpencodeSettings": disabled_rows > 0,
-                });
+                })
+                .into();
                 record_operator_audit_in_tx(scope, &audit_row).await?;
                 Ok(OpencodeApprovalOutcome::Updated(OperatorOpencodeApproval {
                     org_id: id,

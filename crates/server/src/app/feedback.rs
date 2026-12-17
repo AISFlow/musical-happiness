@@ -173,7 +173,7 @@ impl App {
             target_org_id: None,
             reason: "operator feedback review",
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({ "returned": page.entries.len() }),
+            detail: json!({ "returned": page.entries.len() }).into(),
             created_at: now_millis(),
         };
         self.store().record_operator_audit(&audit).await?;
@@ -202,7 +202,7 @@ impl App {
             target_org_id: None,
             reason: &reason,
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({ "feedbackId": feedback_id }),
+            detail: json!({ "feedbackId": feedback_id }).into(),
             created_at: now_millis(),
         };
         if !self

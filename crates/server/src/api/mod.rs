@@ -145,7 +145,8 @@ pub(crate) use access::{
     require_granted, require_permission_through, require_workspace_access,
 };
 pub(crate) use body::{
-    BLOCK_FIELDS, decode_json, decode_object, decode_object_with, decode_with_document, json_object,
+    BLOCK_FIELDS, decode_json, decode_json_object, decode_object, decode_object_with,
+    decode_with_document,
 };
 pub(crate) use delegated::{Delegated, Read, Write};
 pub(crate) use forgery::{foreign_origin, guard_against_forgery};

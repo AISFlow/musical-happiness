@@ -99,24 +99,13 @@ impl FromRow for SyncedLibraryItem {
                 format!("mismatched visibility {visibility} and workspace_id"),
             ));
         }
-        let authors_json = row.json(8, "authors")?;
-        let authors: Option<Vec<LibraryAuthor>> = if authors_json.is_null() {
-            None
-        } else {
-            Some(
-                serde_json::from_value(authors_json)
-                    .map_err(|e| corrupt("authors", e.to_string()))?,
-            )
-        };
+        let authors: Option<Vec<LibraryAuthor>> = row.opt_json_as(8, "authors")?;
         let year = row
             .opt_int(9)?
             .map(|y| i32::try_from(y).map_err(|_| corrupt("year", format!("out of range: {y}"))))
             .transpose()?;
-        let collections: Vec<LibraryCollection> =
-            serde_json::from_value(row.json(13, "collections")?)
-                .map_err(|e| corrupt("collections", e.to_string()))?;
-        let tags: Vec<LibraryTag> = serde_json::from_value(row.json(14, "tags")?)
-            .map_err(|e| corrupt("tags", e.to_string()))?;
+        let collections: Vec<LibraryCollection> = row.json_as(13, "collections")?;
+        let tags: Vec<LibraryTag> = row.json_as(14, "tags")?;
         Ok(Self {
             library_id,
             item_key,

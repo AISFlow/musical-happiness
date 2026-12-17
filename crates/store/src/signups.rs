@@ -796,7 +796,7 @@ async fn remove_ended(
                 kind: PrivacyDestructionKind::ExpiredSignupPurged,
                 actor_channel: PrivacyDestructionChannel::Housekeeping,
                 actor_user_id: None,
-                destroyed_items: serde_json::json!({ "signup": 1 }),
+                destroyed_items: serde_json::json!({ "signup": 1 }).into(),
                 created_at: now,
             },
         )

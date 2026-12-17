@@ -423,7 +423,7 @@ async fn record(
             target_org_id: Some(&org_id),
             reason,
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({}),
+            detail: json!({}).into(),
             created_at: now,
         },
     )
@@ -473,7 +473,7 @@ async fn write_registers(
             kind,
             actor_channel: channel,
             actor_user_id: actor,
-            destroyed_items: items.clone(),
+            destroyed_items: items.clone().into(),
             created_at: now,
         },
     )
@@ -490,7 +490,7 @@ async fn write_registers(
             target_org_id: Some(org_id),
             reason,
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: items,
+            detail: items.into(),
             created_at: now,
         },
     )

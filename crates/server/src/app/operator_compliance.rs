@@ -4,7 +4,7 @@
 
 use OperatorAuditOutcome::Succeeded;
 use fvoci_model::{
-    AdminPrivilegePage, Me, OPERATOR_SEARCH_MAX_RESULTS, OperatorAuditChannel,
+    AdminPrivilegePage, Me, OPERATOR_SEARCH_MAX_RESULTS, OperatorAuditChannel, OperatorAuditDetail,
     OperatorAuditInspectRequest, OperatorAuditInspectResult, OperatorAuditOutcome,
     OperatorAuditPage, OperatorOverview, OperatorPolicies, OperatorPoliciesRequest,
     OperatorSuspensionRequest, OperatorSuspensionResult, OperatorUserSearchRequest,
@@ -16,7 +16,7 @@ use fvoci_store::{
     AgeConfirmation, AuditListScope, NewOperatorAudit, ReconsentInput, RegisterQuery,
     SuspensionAction, SuspensionOutcome, VerifyEmailOutcome,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::App;
 use crate::auth::now_millis;
@@ -504,7 +504,7 @@ impl App {
             target_org_id: None,
             reason,
             outcome: Succeeded,
-            detail: json!({ "upToId": up_to_id }),
+            detail: json!({ "upToId": up_to_id }).into(),
             created_at: now,
         };
         Ok(self
@@ -613,7 +613,7 @@ impl App {
             target_org_id: target_org_id.filter(|id| is_id(id)),
             reason: "unix socket operator command",
             outcome: Succeeded,
-            detail: json!({ "status": status }),
+            detail: json!({ "status": status }).into(),
             created_at: now_millis(),
         }
     }
@@ -642,7 +642,7 @@ impl App {
             target_org_id: target_org_id.filter(|id| is_id(id)),
             reason: "unix socket operator command",
             outcome,
-            detail: json!({ "status": status }),
+            detail: json!({ "status": status }).into(),
             created_at: now_millis(),
         };
         self.store().record_operator_audit(&entry).await?;
@@ -688,7 +688,7 @@ impl App {
         target: AuditTarget<'_>,
         reason: &str,
         outcome: OperatorAuditOutcome,
-        detail: Value,
+        detail: impl Into<OperatorAuditDetail>,
     ) -> Result<(), AppError> {
         let entry = web_audit_entry(ctx, action, target, reason, outcome, detail, now_millis());
         self.store().record_operator_audit(&entry).await?;
@@ -737,7 +737,7 @@ pub(super) fn web_audit_entry<'a>(
     target: AuditTarget<'a>,
     reason: &'a str,
     outcome: OperatorAuditOutcome,
-    detail: Value,
+    detail: impl Into<OperatorAuditDetail>,
     created_at: i64,
 ) -> NewOperatorAudit<'a> {
     NewOperatorAudit {
@@ -750,7 +750,7 @@ pub(super) fn web_audit_entry<'a>(
         target_org_id: target.target_org_id,
         reason,
         outcome,
-        detail,
+        detail: detail.into(),
         created_at,
     }
 }
