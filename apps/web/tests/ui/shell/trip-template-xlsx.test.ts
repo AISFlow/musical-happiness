@@ -192,15 +192,56 @@ describe('TripHead workbook menu and quick-start bar', () => {
     await view.rerender({ onReplace });
     expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
 
-    // Hidden when live places exist or trip has dates/budget/expenses/travelers.
+    // Hidden when live places exist or trip has dates, budget, expenses, travelers, or >3 notes.
     await view.rerender({ hasLivePlaces: true });
     expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
-    await view.rerender({
-      hasLivePlaces: false,
-      trip: { ...snapshot, settings: { ...snapshot.settings, startDate: '2026-08-01' } },
-    });
-    expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
-    await view.rerender({ trip: snapshot });
+    const firstNote = snapshot.notes[0];
+    if (!firstNote) throw new Error('expected starter note');
+    const populatedCases = [
+      { ...snapshot, settings: { ...snapshot.settings, startDate: '2026-08-01' } },
+      { ...snapshot, settings: { ...snapshot.settings, endDate: '2026-08-05' } },
+      { ...snapshot, settings: { ...snapshot.settings, budgetHomeMinor: 100_000 } },
+      {
+        ...snapshot,
+        travelers: [
+          {
+            id: 'trav-1',
+            containerId: snapshot.container.id,
+            name: 'Ari',
+            role: '',
+            sortOrder: 1,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+      {
+        ...snapshot,
+        expenses: [
+          {
+            id: 'exp-1',
+            containerId: snapshot.container.id,
+            title: 'Lunch',
+            category: 'food' as const,
+            amountMinor: 12_000,
+            currency: 'KRW',
+            expenseDate: '2026-08-01',
+            splitMode: 'all_active_on_date' as const,
+            notes: '',
+            fileIds: [],
+            splits: [],
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+      { ...snapshot, notes: [...snapshot.notes, { ...firstNote, id: 'extra-note-4' }] },
+    ];
+    for (const populated of populatedCases) {
+      await view.rerender({ hasLivePlaces: false, trip: populated });
+      expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
+    }
+    await view.rerender({ hasLivePlaces: false, trip: snapshot });
     expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
 
     // Hidden while notice or problem is shown.
@@ -217,10 +258,15 @@ describe('TripHead workbook menu and quick-start bar', () => {
     await tick();
     expect(screen.getByTestId('trip-workbook-bar')).toBeInTheDocument();
 
-    // Dismissing hides the bar for this trip while keeping the header menu available.
-    await fireEvent.click(screen.getByTestId('trip-workbook-bar-dismiss'));
+    // Dismissing hides the bar and moves focus to the header menu button so focus never drops to body.
+    const dismissButton = screen.getByTestId('trip-workbook-bar-dismiss');
+    dismissButton.focus();
+    await fireEvent.click(dismissButton);
+    await tick();
     expect(screen.queryByTestId('trip-workbook-bar')).toBeNull();
-    expect(screen.getByTestId('trip-export')).toBeInTheDocument();
+    const exportButton = screen.getByTestId('trip-export');
+    expect(exportButton).toBeInTheDocument();
+    expect(document.activeElement).toBe(exportButton);
 
     // Switching to another empty trip shows the bar again.
     await view.rerender({
@@ -343,6 +389,14 @@ describe('MemoryTrips workbook title fallback and preview archive', () => {
       new File(['PK'], 'other-name.xlsx', { type: xlsxType }),
     );
     expect(kept.container.title).toBe('Named Trip');
+
+    const overlong = await trips.createTrip(world.workspace.id, { title: '', visibility: 'open' });
+    const rejected = await trips.replaceXlsx(
+      world.workspace.id,
+      overlong.id,
+      new File(['PK'], `${'a'.repeat(201)}.xlsx`, { type: xlsxType }),
+    );
+    expect(rejected.container.title).toBe('');
 
     const renamed = new File(['PK'], 'jeju-family.xlsx', { type: xlsxType });
     expect((await trips.importXlsx(world.workspace.id, renamed, '')).container.title).toBe(

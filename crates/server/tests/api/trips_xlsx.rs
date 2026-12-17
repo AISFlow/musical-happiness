@@ -750,5 +750,17 @@ async fn replace_trip_from_xlsx_adopts_title_only_when_trip_is_untitled() {
     assert_eq!(res.container.title, "Fixed Title");
     assert_eq!(read_title(&named.id).await, "Fixed Title");
 
+    // 5. Untitled trip with a 201-char filename stem (over TRIP_MAX_TITLE_CHARS) stays `""`.
+    let untitled_overlong = crate::trips::create_trip(&ts.client, ROOT_WS, "", "private").await;
+    let overlong_name = format!("{}.xlsx", "a".repeat(fvoci_model::TRIP_MAX_TITLE_CHARS + 1));
+    let res = put_file(
+        &untitled_overlong.id,
+        &overlong_name,
+        two_sheets_xlsx(&[&[Some("여행 설정"), Some("값")]]),
+    )
+    .await;
+    assert_eq!(res.container.title, "");
+    assert_eq!(read_title(&untitled_overlong.id).await, "");
+
     ts.teardown().await;
 }

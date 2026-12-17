@@ -190,12 +190,11 @@ impl App {
         let slot = Arc::new(slot);
         let read = self.store().read_trip(trip_id).await?;
         let language = self.trip_seed_language(user_id, None).await?;
-        let parse_fallback = if trip.title.trim().is_empty()
-            && fallback_title.chars().count() <= fvoci_model::TRIP_MAX_TITLE_CHARS
+        let parse_fallback = if fallback_title.chars().count() <= fvoci_model::TRIP_MAX_TITLE_CHARS
         {
             fallback_title
         } else {
-            trip.title.clone()
+            String::new()
         };
         let parsed = parse_off_thread(
             bytes,
