@@ -346,7 +346,8 @@ pub(crate) async fn show_body_files(
 /// what they attach under their own ids (`crate::trips::guards`), are kept while the
 /// expense is: a trip in the trash has none, and puts them down again when it comes back.
 /// So are those of a synced block, under its own id (`crate::synced_blocks`), while it
-/// is there or its container keeps it in the trash.
+/// is there or its container keeps it in the trash, and standalone WebDAV vault-attachment
+/// container pins (`block_id = container_id`) while the container is live or in the trash.
 pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     let mut statement = SqlFragment::of(&[
         "DELETE FROM file_refs WHERE NOT EXISTS (SELECT 1 FROM blocks b WHERE b.id = file_refs.block_id",
@@ -372,6 +373,16 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
              AND k.synced_blocks @> jsonb_build_array(jsonb_build_object('id', file_refs.block_id))",
         )
         .push_fragment(&scope.same_organization(&[("k", "file_refs")]))
+        .push(
+            ") AND NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = file_refs.block_id \
+             AND c.id = file_refs.container_id",
+        )
+        .push_fragment(&scope.same_organization(&[("c", "file_refs")]))
+        .push(
+            ") AND NOT EXISTS (SELECT 1 FROM deleted_containers dc WHERE dc.id = file_refs.block_id \
+             AND dc.id = file_refs.container_id",
+        )
+        .push_fragment(&scope.same_organization(&[("dc", "file_refs")]))
         .push(")");
     let sql = scope.sql(&statement);
     scope.execute(sql).await?;

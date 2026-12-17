@@ -24,13 +24,14 @@ impl Store {
         user_id: &str,
     ) -> Result<Written, StoreError> {
         let (written, _) = self
-            .move_unit_with_options(course_id, unit_id, to, None, None, user_id)
+            .move_unit_with_options(course_id, unit_id, Some(to), None, None, user_id)
             .await?;
         Ok(written)
     }
 
-    /// Atomically moves, optionally renames, and optionally trashes an overwritten unit in
-    /// one PostgreSQL transaction under the course's lock.
+    /// Atomically moves (when `to` is `Some`), optionally renames, and optionally trashes
+    /// an overwritten unit in one PostgreSQL transaction under the course's lock.
+    /// When `to` is `None`, keeps the unit's current parent and sibling order untouched.
     ///
     /// # Errors
     ///
@@ -39,7 +40,7 @@ impl Store {
         &self,
         course_id: &str,
         unit_id: &str,
-        to: &UnitMove,
+        to: Option<&UnitMove>,
         new_title: Option<&str>,
         replace_unit_id: Option<&str>,
         user_id: &str,
@@ -71,11 +72,12 @@ impl Store {
                 }
                 _ => false,
             };
-            let parent_id = to.parent_id.as_str();
             let mut outline = course_outline(scope, course_id).await?;
-            outline
-                .check_parent(kind, parent_id, Some(unit_id))
-                .map_err(invalid)?;
+            if let Some(target) = to {
+                outline
+                    .check_parent(kind, &target.parent_id, Some(unit_id))
+                    .map_err(invalid)?;
+            }
             let mut trashed = Vec::new();
             if let Some(dst_id) = replace_unit_id
                 && dst_id != unit_id
@@ -83,32 +85,39 @@ impl Store {
                 if !outline.tree.contains(dst_id) {
                     return Err(StoreError::not_found(format_args!("unit ID={dst_id}")));
                 }
+                let target_parent = to.map_or(unit.parent_id.as_str(), |m| m.parent_id.as_str());
                 let doomed_ids = outline.tree.below(dst_id);
                 if doomed_ids.contains(&unit_id)
-                    || (!parent_id.is_empty() && doomed_ids.contains(&parent_id))
+                    || (!target_parent.is_empty() && doomed_ids.contains(&target_parent))
                 {
                     return Err(invalid(BlockError::ParentBelowBlock));
                 }
                 trashed = crate::trash::delete_block(scope, dst_id, user_id).await?;
                 outline = course_outline(scope, course_id).await?;
             }
-            let same_place = unit.parent_id == parent_id
-                && outline
-                    .tree
-                    .is_at(unit_id, parent_id, to.after.as_deref())
-                    .map_err(invalid)?;
+            let same_place = match to {
+                None => true,
+                Some(target) => {
+                    unit.parent_id == target.parent_id
+                        && outline
+                            .tree
+                            .is_at(unit_id, &target.parent_id, target.after.as_deref())
+                            .map_err(invalid)?
+                }
+            };
             if same_place && !title_changed {
                 return Ok((Written::of(unit, Vec::new()), trashed));
             }
-            let renumbered = if same_place {
-                Vec::new()
-            } else {
-                let place = outline
-                    .tree
-                    .place(parent_id, to.after.as_deref(), unit_id)
-                    .map_err(invalid)?;
-                parent_id.clone_into(&mut unit.parent_id);
-                write_place(scope, &mut unit, place).await?
+            let renumbered = match to {
+                Some(target) if !same_place => {
+                    let place = outline
+                        .tree
+                        .place(&target.parent_id, target.after.as_deref(), unit_id)
+                        .map_err(invalid)?;
+                    unit.parent_id.clone_from(&target.parent_id);
+                    write_place(scope, &mut unit, place).await?
+                }
+                _ => Vec::new(),
             };
             blocks::insert_block(scope, &mut unit, user_id).await?;
             Ok((Written::of(unit, renumbered), trashed))

@@ -108,8 +108,15 @@ pub(crate) struct VaultRenderContext {
 }
 
 impl ContainerTree {
+    /// Resolves a note path relative to the container root by exact canonical path only,
+    /// without consulting short-lived `PUT` creation aliases.
+    #[must_use]
+    pub(crate) fn find_canonical_note(&self, rel_segments: &[String]) -> Option<&VaultNoteEntry> {
+        self.notes.iter().find(|n| n.rel_path == rel_segments)
+    }
+
     /// Resolves a note path relative to the container root (exact canonical path first,
-    /// then short-lived `PUT` creation alias).
+    /// then the caller's own short-lived `PUT` creation alias).
     #[must_use]
     pub(crate) fn find_note(
         &self,
@@ -117,13 +124,19 @@ impl ContainerTree {
         runtime: &VaultRuntime,
         org_id: &str,
         workspace_id: &str,
+        user_id: &str,
     ) -> Option<&VaultNoteEntry> {
-        if let Some(note) = self.notes.iter().find(|n| n.rel_path == rel_segments) {
+        if let Some(note) = self.find_canonical_note(rel_segments) {
             return Some(note);
         }
         let rel_joined = rel_segments.join("/");
-        let aliased_id =
-            runtime.lookup_put_alias(org_id, workspace_id, &self.container.id, &rel_joined)?;
+        let aliased_id = runtime.lookup_put_alias(
+            org_id,
+            workspace_id,
+            &self.container.id,
+            user_id,
+            &rel_joined,
+        )?;
         self.notes.iter().find(|n| n.block.id == aliased_id)
     }
 

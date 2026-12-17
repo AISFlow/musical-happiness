@@ -4,6 +4,7 @@
 //! Renders exact UTF-8 Markdown bytes for every projected `.md` note so `getcontentlength`
 //! and strong SHA-256 `getetag` match `HEAD` and `GET` byte-for-byte.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use axum::body::Body;
@@ -15,7 +16,10 @@ use fvoci_webdav::{
 };
 
 use super::locks::encode_vault_item;
-use super::{ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch};
+use super::{
+    ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
+    container_lock_path, root_scratch_lock_path,
+};
 use crate::api::dav::{
     DavReject, body_error_response, header_error_response, read_bounded_xml, reject, xml_response,
 };
@@ -28,7 +32,7 @@ use crate::auth::now_millis;
 /// Metadata for one `<D:response>` entry emitted by vault `PROPFIND`.
 pub(super) struct VaultPropItem {
     pub(super) href: Href,
-    pub(super) path: String,
+    pub(super) lock_path: String,
     pub(super) is_collection: bool,
     pub(super) display_name: String,
     pub(super) content_type: String,
@@ -42,13 +46,14 @@ impl VaultPropItem {
     fn collection(
         ctx: &VaultContext,
         segs: &[String],
+        lock_path: String,
         display: String,
         created_at: i64,
         updated_at: i64,
     ) -> Result<Self, DavReject> {
         Ok(Self {
             href: ctx.href(segs, DavNodeKind::Collection)?,
-            path: segs.join("/"),
+            lock_path,
             is_collection: true,
             display_name: display,
             content_type: String::new(),
@@ -59,9 +64,11 @@ impl VaultPropItem {
         })
     }
 
+    #[expect(clippy::too_many_arguments, reason = "internal propfind item builder")]
     fn resource(
         ctx: &VaultContext,
         segs: &[String],
+        lock_path: String,
         display: String,
         content_type: String,
         size: u64,
@@ -70,7 +77,7 @@ impl VaultPropItem {
     ) -> Result<Self, DavReject> {
         Ok(Self {
             href: ctx.href(segs, DavNodeKind::Resource)?,
-            path: segs.join("/"),
+            lock_path,
             is_collection: false,
             display_name: display,
             content_type,
@@ -96,8 +103,8 @@ pub(super) async fn handle_propfind(
         Ok(p) => p,
         Err(err) => return body_error_response(&err),
     };
-    let items = match collect_propfind_items(ctx, headers).await {
-        Ok(items) => items,
+    let (items, containers) = match collect_propfind_items(ctx, headers).await {
+        Ok(found) => found,
         Err(resp) => return resp.into_response(),
     };
     let quota = match ctx.org_app().dav_quota().await {
@@ -108,7 +115,7 @@ pub(super) async fn handle_propfind(
     let mut out = Vec::with_capacity(items.len() * 512 + MULTISTATUS_OPEN.len() + 32);
     out.extend_from_slice(MULTISTATUS_OPEN);
     for item in &items {
-        let chunk = match encode_vault_item(ctx, item, &asked, quota, now_inst) {
+        let chunk = match encode_vault_item(ctx, &containers, item, &asked, quota, now_inst) {
             Ok(bytes) => bytes,
             Err(resp) => return resp.into_response(),
         };
@@ -121,7 +128,7 @@ pub(super) async fn handle_propfind(
 async fn collect_propfind_items(
     ctx: &VaultContext,
     headers: &HeaderMap,
-) -> Result<Vec<VaultPropItem>, DavReject> {
+) -> Result<(Vec<VaultPropItem>, HashMap<String, String>), DavReject> {
     let depth_hdr = headers.get("depth").map(HeaderValue::as_bytes);
     if classify_vault_scratch(ctx, &ctx.segments).await?.is_some() {
         return collect_scratch_items(ctx, depth_hdr).await;
@@ -141,23 +148,28 @@ async fn collect_propfind_items(
         .load_container_tree(entry, CollabFlush::Flush)
         .await
         .map_err(|e| reject(e.into_response()))?;
+    let containers = HashMap::from([(tree.container.id.clone(), tree.folder_name.clone())]);
     let rest = &ctx.segments[1..];
     if rest.is_empty() {
         let depth = parse_depth(ResourceKind::Collection, depth_hdr)?;
-        return collect_folder_items(ctx, &tree, &[], depth, None).await;
+        let items = collect_folder_items(ctx, &tree, &[], depth, None).await?;
+        return Ok((items, containers));
     }
     if rest[0] == ATTACHMENTS_FOLDER {
-        return collect_attachment_items(ctx, &tree, &rest[1..], depth_hdr);
+        let items = collect_attachment_items(ctx, &tree, &rest[1..], depth_hdr)?;
+        return Ok((items, containers));
     }
     if let Some(folder) = tree.find_folder(rest) {
         let depth = parse_depth(ResourceKind::Collection, depth_hdr)?;
-        return collect_folder_items(ctx, &tree, rest, depth, Some(folder)).await;
+        let items = collect_folder_items(ctx, &tree, rest, depth, Some(folder)).await?;
+        return Ok((items, containers));
     }
     if let Some(note) = tree.find_note(
         rest,
         ctx.vault.runtime(),
         &ctx.vault.org_id,
         &ctx.vault.workspace_id,
+        &ctx.vault.user_id,
     ) {
         let _ = parse_depth(ResourceKind::Resource, depth_hdr)?;
         let render_ctx = ctx
@@ -165,13 +177,14 @@ async fn collect_propfind_items(
             .prepare_render_context(&tree, &[note])
             .await
             .map_err(|e| reject(e.into_response()))?;
-        return Ok(vec![note_prop_item(
+        let items = vec![note_prop_item(
             ctx,
             &tree,
             note,
             &render_ctx,
             Some(&ctx.segments),
-        )?]);
+        )?];
+        return Ok((items, containers));
     }
     Err(reject(StatusCode::NOT_FOUND.into_response()))
 }
@@ -184,8 +197,12 @@ fn parse_depth(kind: ResourceKind, header: Option<&[u8]>) -> Result<Depth, DavRe
 async fn collect_scratch_items(
     ctx: &VaultContext,
     depth_hdr: Option<&[u8]>,
-) -> Result<Vec<VaultPropItem>, DavReject> {
-    check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Read).await?;
+) -> Result<(Vec<VaultPropItem>, HashMap<String, String>), DavReject> {
+    let container = check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Read).await?;
+    let containers = container
+        .as_ref()
+        .map_or_default(|e| HashMap::from([(e.container.id.clone(), e.folder_name.clone())]));
+    let container_id = container.as_ref().map(|e| e.container.id.as_str());
     let path = ctx.vault_path();
     let entry = ctx
         .vault
@@ -200,23 +217,33 @@ async fn collect_scratch_items(
     };
     let depth = parse_depth(kind, depth_hdr)?;
     let name = ctx.segments.last().cloned().unwrap_or_default();
-    let mut items = vec![scratch_prop_item(ctx, &ctx.segments, &name, &entry)?];
+    let mut items = vec![scratch_prop_item(
+        ctx,
+        &ctx.segments,
+        container_id,
+        &name,
+        &entry,
+    )?];
     if is_col && depth == Depth::One {
-        append_scratch_children(ctx, &ctx.segments, &mut items)?;
+        append_scratch_children(ctx, &ctx.segments, container_id, &mut items)?;
     }
-    Ok(items)
+    Ok((items, containers))
 }
 
 async fn collect_root_items(
     ctx: &VaultContext,
     depth: Depth,
-) -> Result<Vec<VaultPropItem>, DavReject> {
+) -> Result<(Vec<VaultPropItem>, HashMap<String, String>), DavReject> {
     let now = now_millis();
     let containers = ctx
         .vault
         .list_containers()
         .await
         .map_err(|e| reject(e.into_response()))?;
+    let container_map: HashMap<String, String> = containers
+        .iter()
+        .map(|c| (c.container.id.clone(), c.folder_name.clone()))
+        .collect();
     let latest = containers
         .iter()
         .map(|c| c.container.updated_at)
@@ -225,6 +252,7 @@ async fn collect_root_items(
     let mut items = vec![VaultPropItem::collection(
         ctx,
         &[],
+        String::new(),
         "vault".to_owned(),
         latest,
         latest,
@@ -235,14 +263,15 @@ async fn collect_root_items(
             items.push(VaultPropItem::collection(
                 ctx,
                 &segs,
+                container_lock_path(&c.container.id, &[]),
                 c.folder_name,
                 c.container.created_at,
                 c.container.updated_at,
             )?);
         }
-        append_scratch_children(ctx, &[], &mut items)?;
+        append_scratch_children(ctx, &[], None, &mut items)?;
     }
-    Ok(items)
+    Ok((items, container_map))
 }
 
 async fn collect_folder_items(
@@ -263,7 +292,12 @@ async fn collect_folder_items(
         ),
     };
     let mut items = vec![VaultPropItem::collection(
-        ctx, &self_segs, display, created_at, updated_at,
+        ctx,
+        &self_segs,
+        container_lock_path(&tree.container.id, rel_dir),
+        display,
+        created_at,
+        updated_at,
     )?];
     if depth == Depth::One {
         let (child_folders, child_notes) = tree.direct_children(rel_dir);
@@ -273,6 +307,7 @@ async fn collect_folder_items(
             items.push(VaultPropItem::collection(
                 ctx,
                 &segs,
+                container_lock_path(&tree.container.id, &sub.rel_path),
                 sub.name.clone(),
                 sub.created_at,
                 sub.updated_at,
@@ -288,7 +323,7 @@ async fn collect_folder_items(
                 items.push(note_prop_item(ctx, tree, note, &render_ctx, None)?);
             }
         }
-        append_scratch_children(ctx, &self_segs, &mut items)?;
+        append_scratch_children(ctx, &self_segs, Some(&tree.container.id), &mut items)?;
     }
     Ok(items)
 }
@@ -305,15 +340,16 @@ fn collect_attachment_items(
         let mut items = vec![VaultPropItem::collection(
             ctx,
             &dir_segs,
+            container_lock_path(&tree.container.id, &dir_segs[1..]),
             ATTACHMENTS_FOLDER.to_owned(),
             tree.container.created_at,
             tree.container.updated_at,
         )?];
         if depth == Depth::One {
             for att in &tree.attachment_files {
-                items.push(attachment_prop_item(ctx, &tree.folder_name, att)?);
+                items.push(attachment_prop_item(ctx, tree, att)?);
             }
-            append_scratch_children(ctx, &dir_segs, &mut items)?;
+            append_scratch_children(ctx, &dir_segs, Some(&tree.container.id), &mut items)?;
         }
         return Ok(items);
     }
@@ -324,7 +360,7 @@ fn collect_attachment_items(
         .find_attachment(&after_attachments[0])
         .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
     let _ = parse_depth(ResourceKind::Resource, depth_hdr)?;
-    Ok(vec![attachment_prop_item(ctx, &tree.folder_name, att)?])
+    Ok(vec![attachment_prop_item(ctx, tree, att)?])
 }
 
 fn note_prop_item(
@@ -345,9 +381,11 @@ fn note_prop_item(
         &canonical_segs
     };
     let display = segs.last().cloned().unwrap_or_else(|| note.name.clone());
+    let lock_path = container_lock_path(&tree.container.id, segs.get(1..).unwrap_or(&[]));
     VaultPropItem::resource(
         ctx,
         segs,
+        lock_path,
         display,
         "text/markdown; charset=utf-8".to_owned(),
         rendered.size,
@@ -358,11 +396,11 @@ fn note_prop_item(
 
 fn attachment_prop_item(
     ctx: &VaultContext,
-    container_folder: &str,
+    tree: &ContainerTree,
     att: &VaultAttachmentEntry,
 ) -> Result<VaultPropItem, DavReject> {
     let segs = [
-        container_folder.to_owned(),
+        tree.folder_name.clone(),
         ATTACHMENTS_FOLDER.to_owned(),
         att.display_name.clone(),
     ];
@@ -370,6 +408,7 @@ fn attachment_prop_item(
     VaultPropItem::resource(
         ctx,
         &segs,
+        container_lock_path(&tree.container.id, &segs[1..]),
         att.display_name.clone(),
         att.content_type.to_owned(),
         u64::try_from(att.record.size.max(0)).unwrap_or(0),
@@ -381,6 +420,7 @@ fn attachment_prop_item(
 fn append_scratch_children(
     ctx: &VaultContext,
     parent_segs: &[String],
+    container_id: Option<&str>,
     out: &mut Vec<VaultPropItem>,
 ) -> Result<(), DavReject> {
     let parent_path = parent_segs.join("/");
@@ -391,7 +431,7 @@ fn append_scratch_children(
     {
         let mut segs = parent_segs.to_vec();
         segs.push(name.clone());
-        out.push(scratch_prop_item(ctx, &segs, &name, &entry)?);
+        out.push(scratch_prop_item(ctx, &segs, container_id, &name, &entry)?);
     }
     Ok(())
 }
@@ -399,13 +439,19 @@ fn append_scratch_children(
 fn scratch_prop_item(
     ctx: &VaultContext,
     segs: &[String],
+    container_id: Option<&str>,
     name: &str,
     entry: &ScratchEntry,
 ) -> Result<VaultPropItem, DavReject> {
+    let lock_path = match container_id {
+        Some(cid) => container_lock_path(cid, segs.get(1..).unwrap_or(&[])),
+        None => root_scratch_lock_path(&segs.join("/")),
+    };
     match &entry.kind {
         ScratchKind::Collection => VaultPropItem::collection(
             ctx,
             segs,
+            lock_path,
             name.to_owned(),
             entry.created_at,
             entry.updated_at,
@@ -413,6 +459,7 @@ fn scratch_prop_item(
         ScratchKind::Resource { bytes, etag } => VaultPropItem::resource(
             ctx,
             segs,
+            lock_path,
             name.to_owned(),
             "application/octet-stream".to_owned(),
             u64::try_from(bytes.len()).unwrap_or(u64::MAX),

@@ -29,6 +29,50 @@ pub enum DeleteFileOutcome {
 }
 
 impl Store {
+    /// Pins a standalone WebDAV-uploaded attachment to its container in `file_refs`
+    /// (`block_id = container_id`, `in_block = false`) and clears `files.unreferenced_at`
+    /// so [`Store::collect_unreferenced_files`] does not garbage-collect unlinked vault files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidId`] if `container_id` is malformed,
+    /// [`StoreError::NotFound`] if the container or file record is absent, or
+    /// [`StoreError::Database`] if any statement fails.
+    pub async fn pin_vault_attachment(
+        &self,
+        container_id: &str,
+        stored_name: &str,
+    ) -> Result<(), StoreError> {
+        self.transaction(async |scope| {
+            if !crate::containers::lock_container(scope, container_id).await? {
+                return Err(StoreError::not_found(format_args!(
+                    "container ID={container_id}"
+                )));
+            }
+            let mut exists = scope.sql("SELECT 1 FROM files WHERE container_id = ");
+            exists
+                .bind(Id(container_id))
+                .push_bind(" AND name = ", stored_name)
+                .push(" LIMIT 1");
+            if !scope.exists(exists).await? {
+                return Err(StoreError::not_found(format_args!(
+                    "file {stored_name} in container ID={container_id}"
+                )));
+            }
+            let mut insert = scope
+                .sql("INSERT INTO file_refs (block_id, container_id, name, in_block) VALUES (");
+            insert
+                .bind(Id(container_id))
+                .push_bind(", ", Id(container_id))
+                .push_bind(", ", stored_name)
+                .push_bind(", ", false)
+                .push(") ON CONFLICT (block_id, org_id, name) DO NOTHING");
+            scope.execute(insert).await?;
+            crate::file_refs::mark(scope, Some((container_id, &[stored_name.to_owned()]))).await
+        })
+        .await
+    }
+
     /// Atomically deletes the file `stored_name` of `container_id` if and only if:
     /// - when `expected_version` is `Some(v)`, the locked row's `version` equals `v`
     ///   (otherwise returns [`DeleteFileOutcome::VersionMismatch`]), and
@@ -86,6 +130,16 @@ impl Store {
                 return Ok(DeleteFileOutcome::Referenced);
             }
 
+            let mut delete_pin = scope.sql("DELETE FROM file_refs WHERE block_id = ");
+            delete_pin
+                .bind(Id(container_id))
+                .push_bind(" AND container_id = ", Id(container_id))
+                .push_bind(" AND name = ", stored_name);
+            if let Some(org) = org_id.as_deref() {
+                delete_pin.push_bind(" AND org_id = ", Id(org));
+            }
+            scope.execute(delete_pin).await?;
+
             let mut delete_file = scope.sql("DELETE FROM files WHERE id = ");
             delete_file.bind(Id(&file.id));
             scope.execute(delete_file).await?;
@@ -133,7 +187,8 @@ async fn has_any_reference(
     let mut ref_sql = scope.sql("SELECT 1 FROM file_refs WHERE container_id = ");
     ref_sql
         .bind(Id(container_id))
-        .push_bind(" AND name = ", stored_name);
+        .push_bind(" AND name = ", stored_name)
+        .push_bind(" AND block_id <> ", Id(container_id));
     if let Some(org) = org_id {
         ref_sql.push_bind(" AND org_id = ", Id(org));
     }

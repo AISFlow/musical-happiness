@@ -117,6 +117,7 @@ mod dav_vault_helpers;
 mod dav_vault_protocol;
 mod dav_vault_r2;
 mod dav_vault_r2_more;
+mod dav_vault_r3;
 mod dav_vault_security;
 mod deleted_cards;
 mod deleted_containers_listed;

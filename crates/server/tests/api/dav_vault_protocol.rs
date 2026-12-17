@@ -150,19 +150,19 @@ async fn verify_empty_range_depth_and_wiki_copy(
         "416 must include Content-Range: bytes */0"
     );
 
-    let dst = format!("{base}/ProtoWiki/Moved.md");
+    let md_folder = format!("{base}/ProtoWiki/Dir.md");
+    check(ts, "MKCOL", &md_folder, tok, &[], StatusCode::CREATED).await;
+    let dst = format!("{base}/ProtoWiki/MovedDir");
     check_hdr(
         ts,
         "MOVE",
-        note,
+        &md_folder,
         tok,
         &[("destination", &dst), ("depth", "0")],
         &[],
         StatusCode::BAD_REQUEST,
     )
     .await;
-    let md_folder = format!("{base}/ProtoWiki/Dir.md");
-    check(ts, "MKCOL", &md_folder, tok, &[], StatusCode::CREATED).await;
     check_hdr(
         ts,
         "MOVE",

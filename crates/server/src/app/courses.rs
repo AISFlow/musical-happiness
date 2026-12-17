@@ -194,11 +194,11 @@ impl App {
         unit: &Block,
         to: &UnitMove,
     ) -> Result<Unit, AppError> {
-        self.move_unit_atomic(on, unit, to, None, None).await
+        self.move_unit_atomic(on, unit, Some(to), None, None).await
     }
 
-    /// Atomically moves, optionally renames, and optionally trashes an overwritten unit in
-    /// one PostgreSQL transaction.
+    /// Atomically moves (when `to` is `Some`), optionally renames, and optionally trashes
+    /// an overwritten unit in one PostgreSQL transaction.
     ///
     /// # Errors
     ///
@@ -207,7 +207,7 @@ impl App {
         &self,
         on: &Reached,
         unit: &Block,
-        to: &UnitMove,
+        to: Option<&UnitMove>,
         new_title: Option<String>,
         replace_unit_id: Option<String>,
     ) -> Result<Unit, AppError> {
@@ -217,7 +217,7 @@ impl App {
             unit.id.clone(),
             on.user_id().to_owned(),
         );
-        let to_owned = to.clone();
+        let to_owned = to.cloned();
         let (written, trashed) = if let Some(dst_id) = replace_unit_id {
             let replace_owned = dst_id.clone();
             self.collab()
@@ -227,7 +227,7 @@ impl App {
                         .move_unit_with_options(
                             &course_id,
                             &unit_id,
-                            &to_owned,
+                            to_owned.as_ref(),
                             new_title.as_deref(),
                             Some(&replace_owned),
                             &user_id,
@@ -241,7 +241,7 @@ impl App {
                 .move_unit_with_options(
                     &course_id,
                     &unit_id,
-                    &to_owned,
+                    to_owned.as_ref(),
                     new_title.as_deref(),
                     None,
                     &user_id,

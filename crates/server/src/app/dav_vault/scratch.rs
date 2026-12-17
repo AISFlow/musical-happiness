@@ -159,6 +159,8 @@ pub(crate) struct ScratchPutGuard<'a> {
     pub(crate) if_none_match: Option<EtagMatchSpec>,
     /// Generation pin for bracketed `If` `ETag` preconditions.
     pub(crate) expected_generation: ExpectedGeneration,
+    /// Canonical lock key path (`c:<container_id>/...` or `s:<raw>`); defaults to `key.path`.
+    pub(crate) lock_path: Option<&'a str>,
     pub(crate) submitted_tokens: &'a [String],
 }
 
@@ -294,7 +296,11 @@ impl VaultRuntime {
         } else {
             WriteLockScope::TargetOnly
         };
-        let lock_key = VaultKey::new(key.org_id, key.workspace_id, key.path);
+        let lock_key = VaultKey::new(
+            key.org_id,
+            key.workspace_id,
+            guard.lock_path.unwrap_or(key.path),
+        );
         if let Err((path, kind)) = check_write_locks_in_state(
             &state.locks,
             lock_key,

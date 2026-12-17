@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use fvoci_webdav::{EntityTag, IfHeader, LockToken, PathMode, ResourceState, ResourceTag};
 
-use super::VaultContext;
+use super::{VaultContext, container_lock_path, root_scratch_lock_path};
 use crate::api::dav::origin::{DavRoute, parse_dav_uri};
 use crate::api::dav::{DavReject, dav_error_response, header_error_response, reject};
 use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry};
@@ -42,6 +42,23 @@ impl IfEvalCache {
             .containers
             .as_ref()
             .and_then(|list| list.iter().find(|c| c.folder_name == folder_name).cloned()))
+    }
+
+    async fn lock_path(
+        &mut self,
+        ctx: &VaultContext,
+        segments: &[String],
+    ) -> Result<String, DavReject> {
+        if segments.is_empty() {
+            return Ok(String::new());
+        }
+        if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
+            return Ok(root_scratch_lock_path(&segments.join("/")));
+        }
+        if let Some(entry) = self.find_container(ctx, &segments[0]).await? {
+            return Ok(container_lock_path(&entry.container.id, &segments[1..]));
+        }
+        Ok(root_scratch_lock_path(&segments.join("/")))
     }
 
     async fn load_tree(
@@ -133,6 +150,7 @@ async fn resolve_vault_etag_cached(
         ctx.vault.runtime(),
         &ctx.vault.org_id,
         &ctx.vault.workspace_id,
+        &ctx.vault.user_id,
     ) else {
         return Ok(None);
     };
@@ -234,11 +252,11 @@ async fn tagged_state_for_uri(
         } if !ctx.is_personal && workspace_id == ctx.vault.workspace_id => segments,
         _ => return Ok((None, Vec::new())),
     };
-    let path = segs.join("/");
+    let lock_path = cache.lock_path(ctx, &segs).await?;
     let locks = ctx
         .vault
         .runtime()
-        .covering_locks(ctx.key(&path), &ctx.vault.user_id)
+        .covering_locks(ctx.key(&lock_path), &ctx.vault.user_id)
         .iter()
         .filter_map(|l| LockToken::from_id(&l.token))
         .collect();

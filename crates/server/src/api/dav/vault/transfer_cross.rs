@@ -48,6 +48,7 @@ pub(super) async fn transfer_cross_container_note(
         ctx.vault.runtime(),
         &ctx.vault.org_id,
         &ctx.vault.workspace_id,
+        &ctx.vault.user_id,
     );
     if existing_dst.is_some() && overwrite != Overwrite::Allowed {
         return Err(StatusCode::PRECONDITION_FAILED.into_response());
@@ -202,15 +203,17 @@ pub(super) async fn promote_scratch_bytes(
             return Err(StatusCode::PRECONDITION_FAILED.into_response());
         }
         let mut cursor = Cursor::new(bytes);
-        ctx.vault
+        match ctx
+            .vault
             .put_attachment(&dst_tree, &dst_rest[1], existing, &mut cursor, None)
             .await
-            .map_err(|err| match err {
-                AttachmentPutError::Locked { path, kind } => {
-                    attachment_locked_response(ctx, &path, kind)
-                }
-                AttachmentPutError::App(e) => e.into_response(),
-            })?
+        {
+            Ok(outcome) => outcome,
+            Err(AttachmentPutError::Locked { path, kind }) => {
+                return Err(attachment_locked_response(ctx, &path, kind).await);
+            }
+            Err(AttachmentPutError::App(e)) => return Err(e.into_response()),
+        }
     } else {
         if !dst_rest.last().is_some_and(|f| is_markdown_filename(f)) {
             return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
@@ -220,6 +223,7 @@ pub(super) async fn promote_scratch_bytes(
             ctx.vault.runtime(),
             &ctx.vault.org_id,
             &ctx.vault.workspace_id,
+            &ctx.vault.user_id,
         );
         if existing.is_some() && overwrite != Overwrite::Allowed {
             return Err(StatusCode::PRECONDITION_FAILED.into_response());

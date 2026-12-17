@@ -1,6 +1,7 @@
 //! Shared RFC 4918 preconditions (`If-Match`, `If-None-Match`), write-lock checks,
 //! container scratch RBAC, and lock serialization helpers for `/dav/vault/**`.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
@@ -10,10 +11,11 @@ use fvoci_webdav::{
     ActiveLock, Depth, EntityTag, Href, LockScope, LockToken, Precondition, Property,
 };
 
-use super::VaultContext;
 pub(super) use super::guard_if::{evaluate_vault_if, resolve_vault_etag};
+use super::{VaultContext, container_lock_path, root_scratch_lock_path};
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
 use crate::api::etag::if_none_match_matches;
+use crate::app::dav_vault::tree::VaultContainerEntry;
 use crate::app::dav_vault::{
     EtagMatchSpec, ScratchClass, ScratchError, VaultLock, WriteLockScope, classify_scratch,
 };
@@ -90,12 +92,12 @@ pub(super) async fn check_scratch_container_access(
     ctx: &VaultContext,
     segments: &[String],
     access: ScratchAccess,
-) -> Result<(), DavReject> {
+) -> Result<Option<VaultContainerEntry>, DavReject> {
     if segments.len() < 2 {
-        return Ok(());
+        return Ok(None);
     }
     if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
-        return Ok(());
+        return Ok(None);
     }
     let entry = ctx
         .vault
@@ -116,24 +118,37 @@ pub(super) async fn check_scratch_container_access(
         )
         .map_err(|e| reject(e.into_response()))?;
     }
-    Ok(())
+    Ok(Some(entry))
 }
 
-/// Checks active write locks on `path`, requiring the lock owner to match the caller AND
-/// the token to be submitted in `submitted_tokens`, returning `423 Locked` otherwise.
-pub(super) fn check_vault_write_locks(
+/// Canonical lock path for a scratch resource (container-scoped or root `s:<raw>`).
+#[must_use]
+pub(super) fn scratch_lock_path(
+    container: Option<&VaultContainerEntry>,
+    segments: &[String],
+    raw_path: &str,
+) -> String {
+    match container {
+        Some(entry) => container_lock_path(&entry.container.id, &segments[1..]),
+        None => root_scratch_lock_path(raw_path),
+    }
+}
+
+/// Checks active write locks on canonical `lock_path`, requiring the lock owner to match the
+/// caller AND the token to be submitted in `submitted_tokens`, returning `423 Locked` otherwise.
+pub(super) async fn check_vault_write_locks(
     ctx: &VaultContext,
-    path: &str,
+    lock_path: &str,
     scope: WriteLockScope,
     submitted_tokens: &[String],
 ) -> Result<(), DavReject> {
     if let Err((locked_path, locked_kind)) = ctx.vault.runtime().check_write_locks(
-        ctx.key(path),
+        ctx.key(lock_path),
         &ctx.vault.user_id,
         scope,
         submitted_tokens,
     ) {
-        let href = ctx.href_for_path(&locked_path, locked_kind)?;
+        let href = ctx.lock_error_href(&locked_path, locked_kind).await?;
         return Err(reject(dav_precondition_response(
             StatusCode::LOCKED,
             &Precondition::LockTokenSubmitted(href),
@@ -261,9 +276,10 @@ impl VaultLockParts {
 }
 
 /// Converts active [`VaultLock`] records into protocol-level parts with trailing `/` on
-/// collection lock roots.
+/// collection lock roots, projecting `c:<container_id>` keys through the caller's `containers`.
 pub(super) fn build_lock_parts(
     ctx: &VaultContext,
+    containers: &HashMap<String, String>,
     locks: &[VaultLock],
     now: Instant,
 ) -> Vec<VaultLockParts> {
@@ -275,7 +291,10 @@ pub(super) fn build_lock_parts(
                 .owner_xml
                 .as_deref()
                 .and_then(|xml| Property::from_xml(xml).ok());
-            let root = ctx.href_for_path(&lock.path, lock.kind).ok()?;
+            let root = ctx
+                .href_for_lock_path_with(&lock.path, lock.kind, containers)
+                .ok()
+                .flatten()?;
             Some(VaultLockParts {
                 depth: lock.depth,
                 owner,
@@ -288,7 +307,7 @@ pub(super) fn build_lock_parts(
 }
 
 /// Maps a [`ScratchError`] into its RFC 4918 HTTP status response.
-pub(super) fn scratch_err_response(ctx: &VaultContext, err: ScratchError) -> Response {
+pub(super) async fn scratch_err_response(ctx: &VaultContext, err: ScratchError) -> Response {
     match err {
         ScratchError::TooLarge => dav_error_response(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -302,7 +321,7 @@ pub(super) fn scratch_err_response(ctx: &VaultContext, err: ScratchError) -> Res
         ScratchError::PreconditionFailed => StatusCode::PRECONDITION_FAILED.into_response(),
         ScratchError::NotFound => StatusCode::NOT_FOUND.into_response(),
         ScratchError::Forbidden => StatusCode::FORBIDDEN.into_response(),
-        ScratchError::Locked { path, kind } => match ctx.href_for_path(&path, kind) {
+        ScratchError::Locked { path, kind } => match ctx.lock_error_href(&path, kind).await {
             Ok(href) => dav_precondition_response(
                 StatusCode::LOCKED,
                 &Precondition::LockTokenSubmitted(href),

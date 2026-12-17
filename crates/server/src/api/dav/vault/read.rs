@@ -23,7 +23,7 @@ use super::read_headers::{
 };
 use super::{
     ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
-    evaluate_vault_if,
+    container_lock_path, evaluate_vault_if, scratch_lock_path,
 };
 use crate::api::dav::read_write::ReadKind;
 use crate::api::disposition::{Disposition, content_disposition};
@@ -47,7 +47,7 @@ pub(super) async fn handle_get_or_head(
         return serve_scratch(ctx, kind, req_headers, &path).await;
     }
     if ctx.segments.is_empty() {
-        return serve_collection(ctx, req_headers, &path).await;
+        return serve_collection(ctx, req_headers, "").await;
     }
     let entry = match ctx.vault.find_container(&ctx.segments[0]).await {
         Ok(Some(e)) => e,
@@ -55,8 +55,9 @@ pub(super) async fn handle_get_or_head(
         Err(err) => return err.into_response(),
     };
     let rest = &ctx.segments[1..];
+    let lock_path = container_lock_path(&entry.container.id, rest);
     if rest.is_empty() {
-        return serve_collection(ctx, req_headers, &path).await;
+        return serve_collection(ctx, req_headers, &lock_path).await;
     }
     let is_attachment = rest[0] == ATTACHMENTS_FOLDER;
     let flush = if is_attachment {
@@ -70,7 +71,7 @@ pub(super) async fn handle_get_or_head(
     };
     if is_attachment {
         if rest.len() == 1 {
-            return serve_collection(ctx, req_headers, &path).await;
+            return serve_collection(ctx, req_headers, &lock_path).await;
         }
         if rest.len() > 2 {
             return StatusCode::NOT_FOUND.into_response();
@@ -78,16 +79,17 @@ pub(super) async fn handle_get_or_head(
         let Some(att) = tree.find_attachment(&rest[1]) else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        return serve_attachment(ctx, kind, req_headers, &path, att).await;
+        return serve_attachment(ctx, kind, req_headers, &lock_path, att).await;
     }
     if tree.find_folder(rest).is_some() {
-        return serve_collection(ctx, req_headers, &path).await;
+        return serve_collection(ctx, req_headers, &lock_path).await;
     }
     let Some(note) = tree.find_note(
         rest,
         ctx.vault.runtime(),
         &ctx.vault.org_id,
         &ctx.vault.workspace_id,
+        &ctx.vault.user_id,
     ) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -100,7 +102,7 @@ pub(super) async fn handle_get_or_head(
         ctx,
         kind,
         req_headers,
-        &path,
+        &lock_path,
         InMemoryResource {
             bytes: InMemoryBytes::Owned(rendered.bytes),
             kind: InMemoryKind::MarkdownNote,
@@ -111,8 +113,13 @@ pub(super) async fn handle_get_or_head(
     .await
 }
 
-async fn serve_collection(ctx: &VaultContext, req_headers: &HeaderMap, path: &str) -> Response {
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, None, CollabFlush::Skip).await {
+async fn serve_collection(
+    ctx: &VaultContext,
+    req_headers: &HeaderMap,
+    lock_path: &str,
+) -> Response {
+    if let Err(resp) = evaluate_vault_if(ctx, req_headers, lock_path, None, CollabFlush::Skip).await
+    {
         return resp.into_response();
     }
     if let Err(resp) = check_collection_read_preconditions(req_headers) {
@@ -127,21 +134,23 @@ async fn serve_scratch(
     req_headers: &HeaderMap,
     path: &str,
 ) -> Response {
-    if let Err(resp) = check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Read).await
-    {
-        return resp.into_response();
-    }
+    let container =
+        match check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Read).await {
+            Ok(c) => c,
+            Err(resp) => return resp.into_response(),
+        };
+    let lock_path = scratch_lock_path(container.as_ref(), &ctx.segments, path);
     let Some(entry) = ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     match entry.kind {
-        ScratchKind::Collection => serve_collection(ctx, req_headers, path).await,
+        ScratchKind::Collection => serve_collection(ctx, req_headers, &lock_path).await,
         ScratchKind::Resource { bytes, etag } => {
             serve_in_memory(
                 ctx,
                 kind,
                 req_headers,
-                path,
+                &lock_path,
                 InMemoryResource {
                     bytes: InMemoryBytes::Shared(bytes),
                     kind: InMemoryKind::Scratch,

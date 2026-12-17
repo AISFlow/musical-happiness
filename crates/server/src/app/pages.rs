@@ -214,11 +214,11 @@ impl App {
         page: &Block,
         to: &PageMove,
     ) -> Result<Page, AppError> {
-        self.move_page_atomic(on, page, to, None, None).await
+        self.move_page_atomic(on, page, Some(to), None, None).await
     }
 
-    /// Atomically moves, optionally renames, and optionally trashes an overwritten
-    /// destination page in one PostgreSQL transaction.
+    /// Atomically moves (when `to` is `Some`), optionally renames, and optionally trashes
+    /// an overwritten destination page in one PostgreSQL transaction.
     ///
     /// # Errors
     ///
@@ -227,7 +227,7 @@ impl App {
         &self,
         on: &Reached,
         page: &Block,
-        to: &PageMove,
+        to: Option<&PageMove>,
         new_title: Option<String>,
         replace_page_id: Option<String>,
     ) -> Result<Page, AppError> {
@@ -237,7 +237,7 @@ impl App {
             page.id.clone(),
             on.user_id().to_owned(),
         );
-        let to_owned = to.clone();
+        let to_owned = to.cloned();
         let limits = self.limits().pages;
         let (written, trashed) = if let Some(dst_id) = replace_page_id {
             let replace_owned = dst_id.clone();
@@ -248,7 +248,7 @@ impl App {
                         .move_page_with_options(
                             &wiki_id,
                             &page_id,
-                            &to_owned,
+                            to_owned.as_ref(),
                             new_title.as_deref(),
                             Some(&replace_owned),
                             limits,
@@ -263,7 +263,7 @@ impl App {
                 .move_page_with_options(
                     &wiki_id,
                     &page_id,
-                    &to_owned,
+                    to_owned.as_ref(),
                     new_title.as_deref(),
                     None,
                     limits,

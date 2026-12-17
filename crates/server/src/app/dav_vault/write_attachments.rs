@@ -89,7 +89,9 @@ impl VaultWorkspace {
             .read(&record.path, range)
             .await
             .map_err(|err| match err {
-                StorageError::NotFound(_) => AppError::not_found("file"),
+                StorageError::NotFound(_) | StorageError::InvalidPath(_) => {
+                    AppError::not_found("file")
+                }
                 other => AppError::internal(format_args!("attachment read failed: {other}")),
             })
     }
@@ -156,6 +158,11 @@ impl VaultWorkspace {
                 .await;
         }
         guard.disarm();
+        self.app
+            .store()
+            .pin_vault_attachment(&tree.container.id, &upload_id)
+            .await
+            .map_err(|err| AttachmentPutError::App(err.into()))?;
         let record = self
             .app
             .file_record(&tree.container.id, &upload_id)
@@ -194,6 +201,11 @@ impl VaultWorkspace {
             return Err(AttachmentPutError::App(err));
         }
         guard.disarm();
+        self.app
+            .store()
+            .pin_vault_attachment(&tree.container.id, &att.record.stored_name)
+            .await
+            .map_err(|err| AttachmentPutError::App(err.into()))?;
         let updated = self
             .app
             .file_record(&tree.container.id, &att.record.stored_name)

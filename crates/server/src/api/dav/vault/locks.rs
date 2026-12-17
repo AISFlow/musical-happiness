@@ -1,5 +1,6 @@
 //! RFC 4918 Class 2 in-memory exclusive `LOCK` and `UNLOCK` handlers for `/dav/vault/**`.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -15,7 +16,9 @@ use fvoci_webdav::{
 
 use super::guard::{has_etag_precondition, resolve_vault_etag};
 use super::propfind::VaultPropItem;
-use super::{VaultContext, build_lock_parts, evaluate_vault_if};
+use super::{
+    VaultContext, build_lock_parts, container_lock_path, evaluate_vault_if, root_scratch_lock_path,
+};
 use crate::api::dav::propfind::millis_to_http_time;
 use crate::api::dav::{
     DavReject, body_error_response, dav_error_response, dav_precondition_response,
@@ -52,18 +55,18 @@ pub(super) async fn handle_lock(
         Err(resp) => return resp.into_response(),
     };
     let path = ctx.vault_path();
-    let (node_kind, visibility) = match resolve_lock_target(ctx, &path).await {
+    let target = match resolve_lock_target(ctx, &path).await {
         Ok(k) => k,
         Err(resp) => return resp.into_response(),
     };
     match parsed {
-        LockRequest::Refresh => handle_refresh(ctx, req_headers, &path, ttl).await,
+        LockRequest::Refresh => handle_refresh(ctx, req_headers, &target, ttl).await,
         LockRequest::New(info) => {
             if info.scope() != LockScope::Exclusive {
                 return StatusCode::PRECONDITION_FAILED.into_response();
             }
             let depth_hdr = req_headers.get("depth").map(HeaderValue::as_bytes);
-            let res_kind = match node_kind {
+            let res_kind = match target.kind {
                 DavNodeKind::Collection => ResourceKind::Collection,
                 DavNodeKind::Resource => ResourceKind::Resource,
             };
@@ -82,7 +85,7 @@ pub(super) async fn handle_lock(
             if let Err(resp) = evaluate_vault_if(
                 ctx,
                 req_headers,
-                &path,
+                &target.lock_path,
                 target_etag.as_deref(),
                 CollabFlush::Flush,
             )
@@ -93,19 +96,29 @@ pub(super) async fn handle_lock(
             let owner_xml = info.owner().map(|p| p.as_xml().to_owned());
             let spec = LockSpec {
                 owner_user_id: &ctx.vault.user_id,
-                kind: node_kind,
-                visibility,
+                kind: target.kind,
+                visibility: target.visibility,
                 depth,
                 owner_xml,
                 ttl,
             };
-            match ctx.vault.runtime().acquire_lock(ctx.key(&path), spec) {
+            match ctx
+                .vault
+                .runtime()
+                .acquire_lock(ctx.key(&target.lock_path), spec)
+            {
                 Ok(lock) => {
                     let token_hdr = LockToken::from_id(&lock.token).map(|t| format!("<{t}>"));
-                    encode_lock_reply(ctx, StatusCode::OK, token_hdr.as_deref(), &[lock])
+                    encode_lock_reply(
+                        ctx,
+                        StatusCode::OK,
+                        token_hdr.as_deref(),
+                        &target.containers,
+                        &[lock],
+                    )
                 }
                 Err(AcquireLockError::Conflict { path, kind }) => {
-                    let href = ctx.href_for_path(&path, kind).ok();
+                    let href = ctx.href_for_lock_path(&path, kind).await.ok().flatten();
                     dav_precondition_response(
                         StatusCode::LOCKED,
                         &Precondition::NoConflictingLock(href),
@@ -120,21 +133,35 @@ pub(super) async fn handle_lock(
     }
 }
 
+struct LockTarget {
+    kind: DavNodeKind,
+    visibility: LockVisibility,
+    lock_path: String,
+    containers: HashMap<String, String>,
+}
+
 /// Validates container existence (`404` on missing/Diary/inaccessible) and `ManageCards`
 /// RBAC (`403` for `Viewer`/`Commenter`) before acquiring or refreshing any lock, and
-/// determines both node kind (collection vs resource) and visibility (shared vs scratch).
+/// determines node kind, visibility, and canonical lock key (`c:<container_id>...` / `s:<raw>`).
 ///
 /// Always checks whether `segments[0]` resolves to a real container BEFORE treating a path
 /// as root-level scratch so containers named like `Draft.tmp` never bypass container RBAC.
-async fn resolve_lock_target(
-    ctx: &VaultContext,
-    path: &str,
-) -> Result<(DavNodeKind, LockVisibility), DavReject> {
+async fn resolve_lock_target(ctx: &VaultContext, path: &str) -> Result<LockTarget, DavReject> {
     if ctx.segments.is_empty() {
-        return Ok((DavNodeKind::Collection, LockVisibility::Shared));
+        return Ok(LockTarget {
+            kind: DavNodeKind::Collection,
+            visibility: LockVisibility::Shared,
+            lock_path: String::new(),
+            containers: HashMap::new(),
+        });
     }
     if ctx.segments[0].starts_with('.') && classify_scratch(&ctx.segments[..1]).is_some() {
-        return Ok((scratch_node_kind(ctx, path), LockVisibility::ScratchPrivate));
+        return Ok(LockTarget {
+            kind: scratch_node_kind(ctx, path),
+            visibility: LockVisibility::ScratchPrivate,
+            lock_path: root_scratch_lock_path(path),
+            containers: HashMap::new(),
+        });
     }
     let Some(entry) = ctx
         .vault
@@ -143,7 +170,12 @@ async fn resolve_lock_target(
         .map_err(|e| reject(e.into_response()))?
     else {
         if classify_scratch(&ctx.segments[..1]).is_some() {
-            return Ok((scratch_node_kind(ctx, path), LockVisibility::ScratchPrivate));
+            return Ok(LockTarget {
+                kind: scratch_node_kind(ctx, path),
+                visibility: LockVisibility::ScratchPrivate,
+                lock_path: root_scratch_lock_path(path),
+                containers: HashMap::new(),
+            });
         }
         return Err(reject(StatusCode::NOT_FOUND.into_response()));
     };
@@ -158,30 +190,47 @@ async fn resolve_lock_target(
         "access denied to lock vault resource",
     )
     .map_err(|e| reject(e.into_response()))?;
+    let lock_path = container_lock_path(&entry.container.id, &ctx.segments[1..]);
+    let containers = HashMap::from([(entry.container.id.clone(), entry.folder_name.clone())]);
     if ctx.segments.len() == 1 {
-        return Ok((DavNodeKind::Collection, LockVisibility::Shared));
+        return Ok(LockTarget {
+            kind: DavNodeKind::Collection,
+            visibility: LockVisibility::Shared,
+            lock_path,
+            containers,
+        });
     }
     let rest = &ctx.segments[1..];
     if classify_scratch(rest).is_some() {
-        return Ok((scratch_node_kind(ctx, path), LockVisibility::ScratchPrivate));
+        return Ok(LockTarget {
+            kind: scratch_node_kind(ctx, path),
+            visibility: LockVisibility::ScratchPrivate,
+            lock_path,
+            containers,
+        });
     }
-    if rest.len() == 1 && rest[0] == ATTACHMENTS_FOLDER {
-        return Ok((DavNodeKind::Collection, LockVisibility::Shared));
-    }
-    if rest[0] == ATTACHMENTS_FOLDER {
-        return Ok((DavNodeKind::Resource, LockVisibility::Shared));
-    }
-    let tree = ctx
-        .vault
-        .load_container_tree(entry, CollabFlush::Skip)
-        .await
-        .map_err(|e| reject(e.into_response()))?;
-    let kind = if tree.find_folder(rest).is_some() {
+    let kind = if rest.len() == 1 && rest[0] == ATTACHMENTS_FOLDER {
         DavNodeKind::Collection
-    } else {
+    } else if rest[0] == ATTACHMENTS_FOLDER {
         DavNodeKind::Resource
+    } else {
+        let tree = ctx
+            .vault
+            .load_container_tree(entry, CollabFlush::Skip)
+            .await
+            .map_err(|e| reject(e.into_response()))?;
+        if tree.find_folder(rest).is_some() {
+            DavNodeKind::Collection
+        } else {
+            DavNodeKind::Resource
+        }
     };
-    Ok((kind, LockVisibility::Shared))
+    Ok(LockTarget {
+        kind,
+        visibility: LockVisibility::Shared,
+        lock_path,
+        containers,
+    })
 }
 
 fn scratch_node_kind(ctx: &VaultContext, path: &str) -> DavNodeKind {
@@ -203,19 +252,27 @@ pub(super) async fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -
         Ok(tok) => tok,
         Err(err) => return header_error_response(&err),
     };
-    if let Some(first) = ctx.segments.first() {
+    let raw_path = ctx.vault_path();
+    let lock_path = if let Some(first) = ctx.segments.first() {
         let dot_scratch = first.starts_with('.') && classify_scratch(&ctx.segments[..1]).is_some();
-        if !dot_scratch {
+        if dot_scratch {
+            root_scratch_lock_path(&raw_path)
+        } else {
             match ctx.vault.find_container(first).await {
-                Ok(Some(_)) => {}
-                Ok(None) if classify_scratch(&ctx.segments[..1]).is_some() => {}
+                Ok(Some(entry)) => container_lock_path(&entry.container.id, &ctx.segments[1..]),
+                Ok(None) if classify_scratch(&ctx.segments[..1]).is_some() => {
+                    root_scratch_lock_path(&raw_path)
+                }
                 Ok(None) => return StatusCode::NOT_FOUND.into_response(),
                 Err(err) => return err.into_response(),
             }
         }
-    }
-    let path = ctx.vault_path();
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None, CollabFlush::Flush).await {
+    } else {
+        String::new()
+    };
+    if let Err(resp) =
+        evaluate_vault_if(ctx, req_headers, &lock_path, None, CollabFlush::Flush).await
+    {
         return resp.into_response();
     }
     let StateToken::Lock(lock_token) = state_token else {
@@ -225,7 +282,7 @@ pub(super) async fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -
         );
     };
     match ctx.vault.runtime().unlock(
-        ctx.key(&path),
+        ctx.key(&lock_path),
         &ctx.vault.user_id,
         ctx.vault.role,
         lock_token.id(),
@@ -242,25 +299,32 @@ pub(super) async fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -
 async fn handle_refresh(
     ctx: &VaultContext,
     req_headers: &HeaderMap,
-    path: &str,
+    target: &LockTarget,
     ttl: Duration,
 ) -> Response {
     if req_headers.get("if").is_none() {
         return header_error_response(&HeaderError::Malformed(Header::If));
     }
-    let submitted = match evaluate_vault_if(ctx, req_headers, path, None, CollabFlush::Flush).await
+    let submitted = match evaluate_vault_if(
+        ctx,
+        req_headers,
+        &target.lock_path,
+        None,
+        CollabFlush::Flush,
+    )
+    .await
     {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
     match ctx.vault.runtime().refresh_lock(
-        ctx.key(path),
+        ctx.key(&target.lock_path),
         &ctx.vault.user_id,
         ctx.vault.role,
         &submitted,
         ttl,
     ) {
-        Ok(Some(lock)) => encode_lock_reply(ctx, StatusCode::OK, None, &[lock]),
+        Ok(Some(lock)) => encode_lock_reply(ctx, StatusCode::OK, None, &target.containers, &[lock]),
         Ok(None) => StatusCode::PRECONDITION_FAILED.into_response(),
         Err(LockAuthError::Forbidden) => StatusCode::FORBIDDEN.into_response(),
     }
@@ -270,9 +334,10 @@ fn encode_lock_reply(
     ctx: &VaultContext,
     status: StatusCode,
     lock_token_header: Option<&str>,
+    containers: &HashMap<String, String>,
     locks: &[VaultLock],
 ) -> Response {
-    let parts = build_lock_parts(ctx, locks, Instant::now());
+    let parts = build_lock_parts(ctx, containers, locks, Instant::now());
     let active: Vec<ActiveLock<'_>> = parts.iter().map(super::VaultLockParts::as_active).collect();
     let Ok(body) = lock_response(&active) else {
         return dav_precondition_response(
@@ -308,6 +373,7 @@ fn parse_lock_ttl(headers: &HeaderMap) -> Result<Duration, DavReject> {
 /// Encodes one vault `PROPFIND` `<D:response>` item including active lock discovery.
 pub(super) fn encode_vault_item(
     ctx: &VaultContext,
+    containers: &HashMap<String, String>,
     item: &VaultPropItem,
     asked: &Propfind,
     quota: DavQuota,
@@ -317,8 +383,8 @@ pub(super) fn encode_vault_item(
     let locks = ctx
         .vault
         .runtime()
-        .covering_locks(ctx.key(&item.path), &ctx.vault.user_id);
-    let parts = build_lock_parts(ctx, &locks, now);
+        .covering_locks(ctx.key(&item.lock_path), &ctx.vault.user_id);
+    let parts = build_lock_parts(ctx, containers, &locks, now);
     let active_locks: Vec<ActiveLock<'_>> =
         parts.iter().map(super::VaultLockParts::as_active).collect();
     let live = VaultLive {

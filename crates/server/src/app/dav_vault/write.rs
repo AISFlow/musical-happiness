@@ -139,7 +139,17 @@ impl VaultWorkspace {
         {
             return Err((MkcolError::AlreadyExists, None));
         }
-        if tree.find_folder(rel_segments).is_some() {
+        if tree.find_folder(rel_segments).is_some()
+            || tree
+                .find_note(
+                    rel_segments,
+                    self.runtime(),
+                    &self.org_id,
+                    &self.workspace_id,
+                    &self.user_id,
+                )
+                .is_some()
+        {
             return Err((MkcolError::AlreadyExists, None));
         }
         let on = self
@@ -180,6 +190,7 @@ impl VaultWorkspace {
             self.runtime(),
             &self.org_id,
             &self.workspace_id,
+            &self.user_id,
         ) {
             return self
                 .runtime()

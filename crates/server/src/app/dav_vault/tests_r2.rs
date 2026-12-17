@@ -111,8 +111,19 @@ fn aliases_and_empty_wiki_dirs_enforce_global_user_cap_and_fail_on_full_org() {
         Err(ScratchError::StorageFull)
     );
     assert!(
-        rt.lookup_put_alias("org-full", "ws-1", "c-1", "new.md")
+        rt.lookup_put_alias("org-full", "ws-1", "c-1", "alias-new", "new.md")
             .is_none()
+    );
+    // PUT aliases are isolated per user_id: user-0's alias is invisible to user-1.
+    assert_eq!(
+        rt.lookup_put_alias("org-full", "ws-1", "c-1", "alias-u-0", "f-0-0.md")
+            .as_deref(),
+        Some("f-0-0.md")
+    );
+    assert!(
+        rt.lookup_put_alias("org-full", "ws-1", "c-1", "alias-u-1", "f-0-0.md")
+            .is_none(),
+        "user B must never resolve user A's PUT creation alias"
     );
 }
 

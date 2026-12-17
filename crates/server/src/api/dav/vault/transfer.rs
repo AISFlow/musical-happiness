@@ -11,8 +11,9 @@ use fvoci_webdav::{Depth, EntityTag, Method, Overwrite, ResourceKind};
 use super::transfer_cross::{promote_scratch_bytes, transfer_cross_container_note};
 use super::{
     ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
-    check_vault_write_locks, check_write_preconditions, classify_vault_scratch, evaluate_vault_if,
-    has_etag_precondition, needs_target_etag, scratch_err_response,
+    check_vault_write_locks, check_write_preconditions, classify_vault_scratch,
+    container_lock_path, evaluate_vault_if, has_etag_precondition, needs_target_etag,
+    scratch_err_response, scratch_lock_path,
 };
 use crate::api::dav::origin::{DavRoute, DestinationError, parse_destination};
 use crate::api::dav::{DavReject, dav_error_response, header_error_response, reject};
@@ -38,14 +39,6 @@ pub(super) async fn handle_transfer(
 ) -> Response {
     if !ctx.vault.can_write || ctx.segments.is_empty() {
         return StatusCode::FORBIDDEN.into_response();
-    }
-    let depth_hdr = req_headers.get("depth").map(HeaderValue::as_bytes);
-    let method = match kind {
-        TransferKind::Move => Method::Move,
-        TransferKind::Copy => Method::Copy,
-    };
-    if let Err(err) = Depth::for_method(method, ResourceKind::Collection, depth_hdr) {
-        return header_error_response(&err);
     }
     let overwrite_hdr = req_headers.get("overwrite").map(HeaderValue::as_bytes);
     let overwrite = match Overwrite::from_header(overwrite_hdr) {
@@ -87,36 +80,60 @@ pub(super) async fn handle_transfer(
     if dst_is_scratch {
         return StatusCode::FORBIDDEN.into_response();
     }
-    transfer_vault_item(
-        ctx,
-        kind,
-        req_headers,
-        &src_path,
-        &dst_segs,
-        &dst_path,
-        overwrite,
-    )
-    .await
+    transfer_vault_item(ctx, kind, req_headers, &dst_segs, overwrite).await
+}
+
+fn check_transfer_depth(
+    kind: TransferKind,
+    res_kind: ResourceKind,
+    req_headers: &HeaderMap,
+) -> Result<(), DavReject> {
+    let depth_hdr = req_headers.get("depth").map(HeaderValue::as_bytes);
+    let method = match kind {
+        TransferKind::Move => Method::Move,
+        TransferKind::Copy => Method::Copy,
+    };
+    Depth::for_method(method, res_kind, depth_hdr)
+        .map(|_| ())
+        .map_err(|err| reject(header_error_response(&err)))
 }
 
 async fn check_transfer_guards(
     ctx: &VaultContext,
     kind: TransferKind,
     req_headers: &HeaderMap,
-    src_path: &str,
-    dst_path: &str,
+    (src_lock_path, dst_lock_path): (&str, &str),
     src_state: TargetState<'_>,
 ) -> Result<(), DavReject> {
-    let src_etag = match src_state {
-        TargetState::Resource(e) => e,
-        TargetState::Absent | TargetState::Collection => None,
+    let (res_kind, src_etag) = match src_state {
+        TargetState::Resource(e) => (ResourceKind::Resource, e),
+        TargetState::Absent | TargetState::Collection => (ResourceKind::Collection, None),
     };
-    let tokens =
-        evaluate_vault_if(ctx, req_headers, src_path, src_etag, CollabFlush::Flush).await?;
+    check_transfer_depth(kind, res_kind, req_headers)?;
+    let tokens = evaluate_vault_if(
+        ctx,
+        req_headers,
+        src_lock_path,
+        src_etag,
+        CollabFlush::Flush,
+    )
+    .await?;
     if kind == TransferKind::Move {
-        check_vault_write_locks(ctx, src_path, WriteLockScope::SubtreeAndParent, &tokens)?;
+        check_vault_write_locks(
+            ctx,
+            src_lock_path,
+            WriteLockScope::SubtreeAndParent,
+            &tokens,
+        )
+        .await?;
     }
-    check_vault_write_locks(ctx, dst_path, WriteLockScope::SubtreeAndParent, &tokens)?;
+    check_vault_write_locks(
+        ctx,
+        dst_lock_path,
+        WriteLockScope::SubtreeAndParent,
+        &tokens,
+    )
+    .await?;
     check_write_preconditions(req_headers, src_state)
 }
 
@@ -129,20 +146,29 @@ async fn transfer_from_scratch(
     dst_path: &str,
     overwrite: Overwrite,
 ) -> Response {
-    if let Err(resp) =
-        check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await
-    {
-        return resp.into_response();
-    }
+    let src_container =
+        match check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await {
+            Ok(c) => c,
+            Err(resp) => return resp.into_response(),
+        };
+    let src_lock_path = scratch_lock_path(src_container.as_ref(), &ctx.segments, src_path);
     let dst_is_scratch = match classify_vault_scratch(ctx, dst_segs).await {
         Ok(c) => c.is_some(),
         Err(resp) => return resp.into_response(),
     };
-    if dst_is_scratch
-        && let Err(resp) = check_scratch_container_access(ctx, dst_segs, ScratchAccess::Write).await
-    {
-        return resp.into_response();
-    }
+    let dst_lock_path = if dst_is_scratch {
+        let dst_container =
+            match check_scratch_container_access(ctx, dst_segs, ScratchAccess::Write).await {
+                Ok(c) => c,
+                Err(resp) => return resp.into_response(),
+            };
+        scratch_lock_path(dst_container.as_ref(), dst_segs, dst_path)
+    } else {
+        match ctx.resolve_lock_path(dst_segs).await {
+            Ok(p) => p,
+            Err(resp) => return resp.into_response(),
+        }
+    };
     let Some(entry) = ctx.vault.runtime().get_scratch(ctx.scratch_key(src_path)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -151,40 +177,21 @@ async fn transfer_from_scratch(
         ScratchKind::Resource { etag, .. } => TargetState::Resource(Some(etag.as_str())),
         ScratchKind::Collection => TargetState::Collection,
     };
-    if let Err(resp) =
-        check_transfer_guards(ctx, kind, req_headers, src_path, dst_path, src_state).await
+    if let Err(resp) = check_transfer_guards(
+        ctx,
+        kind,
+        req_headers,
+        (&src_lock_path, &dst_lock_path),
+        src_state,
+    )
+    .await
     {
         return resp.into_response();
     }
     if dst_is_scratch {
         let expected_gen = has_etag_precondition(req_headers).then_some(src_generation);
-        let res = match kind {
-            TransferKind::Move => ctx.vault.runtime().move_scratch(
-                ctx.scratch_key(src_path),
-                dst_path,
-                overwrite,
-                expected_gen,
-                now_millis(),
-            ),
-            TransferKind::Copy => ctx.vault.runtime().copy_scratch(
-                ctx.scratch_key(src_path),
-                dst_path,
-                overwrite,
-                expected_gen,
-                now_millis(),
-            ),
-        };
-        return match res {
-            Ok(created) => {
-                let status = if created {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::NO_CONTENT
-                };
-                transfer_response(status, None)
-            }
-            Err(err) => scratch_err_response(ctx, err),
-        };
+        return transfer_scratch_to_scratch(ctx, kind, src_path, dst_path, overwrite, expected_gen)
+            .await;
     }
     let ScratchKind::Resource { bytes, .. } = entry.kind else {
         return StatusCode::FORBIDDEN.into_response();
@@ -208,6 +215,43 @@ async fn transfer_from_scratch(
     }
 }
 
+async fn transfer_scratch_to_scratch(
+    ctx: &VaultContext,
+    kind: TransferKind,
+    src_path: &str,
+    dst_path: &str,
+    overwrite: Overwrite,
+    expected_gen: Option<u64>,
+) -> Response {
+    let res = match kind {
+        TransferKind::Move => ctx.vault.runtime().move_scratch(
+            ctx.scratch_key(src_path),
+            dst_path,
+            overwrite,
+            expected_gen,
+            now_millis(),
+        ),
+        TransferKind::Copy => ctx.vault.runtime().copy_scratch(
+            ctx.scratch_key(src_path),
+            dst_path,
+            overwrite,
+            expected_gen,
+            now_millis(),
+        ),
+    };
+    match res {
+        Ok(created) => transfer_response(
+            if created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::NO_CONTENT
+            },
+            None,
+        ),
+        Err(err) => scratch_err_response(ctx, err).await,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TransferScope {
     SameContainer,
@@ -218,9 +262,7 @@ async fn transfer_vault_item(
     ctx: &VaultContext,
     kind: TransferKind,
     req_headers: &HeaderMap,
-    src_path: &str,
     dst_segs: &[String],
-    dst_path: &str,
     overwrite: Overwrite,
 ) -> Response {
     let src_container = match ctx.vault.find_container(&ctx.segments[0]).await {
@@ -228,16 +270,19 @@ async fn transfer_vault_item(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(err) => return err.into_response(),
     };
+    let src_lock_path = container_lock_path(&src_container.container.id, &ctx.segments[1..]);
+    let dst_lock_path = if dst_segs[0] == src_container.folder_name {
+        container_lock_path(&src_container.container.id, &dst_segs[1..])
+    } else {
+        match ctx.resolve_lock_path(dst_segs).await {
+            Ok(p) => p,
+            Err(resp) => return resp.into_response(),
+        }
+    };
+    let locks = (src_lock_path.as_str(), dst_lock_path.as_str());
     if ctx.segments.len() == 1 {
-        if let Err(resp) = check_transfer_guards(
-            ctx,
-            kind,
-            req_headers,
-            src_path,
-            dst_path,
-            TargetState::Collection,
-        )
-        .await
+        if let Err(resp) =
+            check_transfer_guards(ctx, kind, req_headers, locks, TargetState::Collection).await
         {
             return resp.into_response();
         }
@@ -264,15 +309,8 @@ async fn transfer_vault_item(
         return StatusCode::FORBIDDEN.into_response();
     }
     if let Some(folder) = src_tree.find_folder(src_rest) {
-        if let Err(resp) = check_transfer_guards(
-            ctx,
-            kind,
-            req_headers,
-            src_path,
-            dst_path,
-            TargetState::Collection,
-        )
-        .await
+        if let Err(resp) =
+            check_transfer_guards(ctx, kind, req_headers, locks, TargetState::Collection).await
         {
             return resp.into_response();
         }
@@ -292,6 +330,7 @@ async fn transfer_vault_item(
         ctx.vault.runtime(),
         &ctx.vault.org_id,
         &ctx.vault.workspace_id,
+        &ctx.vault.user_id,
     ) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -300,7 +339,7 @@ async fn transfer_vault_item(
         kind,
         req_headers,
         (&src_tree, src_note),
-        (src_path, dst_segs, dst_path),
+        (&src_lock_path, dst_segs, &dst_lock_path),
         scope,
         overwrite,
     )
@@ -334,8 +373,7 @@ async fn transfer_note_entry(
         ctx,
         kind,
         req_headers,
-        src_path,
-        dst_path,
+        (src_path, dst_path),
         TargetState::Resource(src_etag.as_deref()),
     )
     .await
@@ -391,11 +429,6 @@ async fn rename_container_if_free(
 ) -> Response {
     if kind != TransferKind::Move || dst_segs.len() != 1 {
         return StatusCode::FORBIDDEN.into_response();
-    }
-    match ctx.vault.find_container(&dst_segs[0]).await {
-        Ok(Some(_)) => return StatusCode::PRECONDITION_FAILED.into_response(),
-        Ok(None) => {}
-        Err(err) => return err.into_response(),
     }
     match ctx
         .vault

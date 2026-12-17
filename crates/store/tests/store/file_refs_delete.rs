@@ -162,3 +162,154 @@ async fn file_refs_delete_protects_eln_revision_seal_files() {
 
     test.teardown().await;
 }
+
+#[tokio::test]
+async fn vault_attachment_pin_survives_gc_and_cleans_up_on_explicit_delete() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "vault-pinner").await;
+    let board_id = board_with_files(&test, &user_id, &["contract.pdf"]).await;
+
+    // Pin standalone WebDAV attachment -> unreferenced_at becomes NULL (idempotent on overwrite).
+    test.pin_vault_attachment(&board_id, "contract.pdf")
+        .await
+        .expect("pin vault attachment");
+    test.pin_vault_attachment(&board_id, "contract.pdf")
+        .await
+        .expect("idempotent re-pin");
+
+    // Housekeeping (`forget_gone_blocks` + `mark`) + GC past cutoff must keep the file.
+    test.purge_trash(0).await.expect("housekeeping purge");
+    let collected = test
+        .collect_unreferenced_files(i64::MAX)
+        .await
+        .expect("gc after pin");
+    assert!(
+        collected.is_empty(),
+        "pinned attachment not GC'd: {collected:?}"
+    );
+    let rec = test
+        .get_file_record(&board_id, "contract.pdf")
+        .await
+        .expect("contract.pdf record must still exist after GC");
+    let unmarked = common::try_execute_raw(
+        &test.database_connection(),
+        &format!(
+            "UPDATE files SET unreferenced_at = unreferenced_at \
+             WHERE id = '{}' AND unreferenced_at IS NULL",
+            rec.id
+        ),
+    )
+    .await
+    .expect("check unreferenced_at IS NULL");
+    assert_eq!(unmarked, 1, "pinned file must have unreferenced_at IS NULL");
+
+    // Linking from a card blocks explicit delete; unlinking still preserves GC pin.
+    let card_id = card_with(
+        &test,
+        &board_id,
+        body_showing("links contract", &["contract.pdf"]),
+        &user_id,
+    )
+    .await;
+    let linked_del = test
+        .delete_unreferenced_file(&board_id, "contract.pdf", None)
+        .await
+        .expect("delete while linked");
+    assert_eq!(linked_del, DeleteFileOutcome::Referenced, "linked file");
+
+    let unlink = BlockPatch {
+        body: body_showing("unlinked", &[]).map_or(BodyChange::Clear, BodyChange::Set),
+        ..BlockPatch::default()
+    };
+    test.patch_block(&card_id, &unlink, &user_id)
+        .await
+        .expect("unlink card");
+    // Purging the card clears its live & body-version refs; the container pin still protects GC.
+    test.delete_block(&card_id, &user_id)
+        .await
+        .expect("trash card");
+    test.purge_trash(i64::MAX)
+        .await
+        .expect("purge card & run forget_gone_blocks");
+    let after_unlink = test
+        .collect_unreferenced_files(i64::MAX)
+        .await
+        .expect("gc after unlink");
+    assert!(
+        after_unlink.is_empty(),
+        "container pin must still protect file after card unlink & purge: {after_unlink:?}"
+    );
+    test.get_file_record(&board_id, "contract.pdf")
+        .await
+        .expect("contract.pdf must still exist after card purge and GC");
+
+    // Explicit WebDAV delete succeeds once zero block/history refs remain, removing pin cleanly.
+    let deleted = test
+        .delete_unreferenced_file(&board_id, "contract.pdf", None)
+        .await
+        .expect("delete after unlink");
+    assert!(
+        matches!(deleted, DeleteFileOutcome::Deleted { .. }),
+        "expected Deleted once unlinked, got {deleted:?}"
+    );
+    assert_eq!(
+        test.count_rows("file_refs").await.expect("count file_refs"),
+        0,
+        "container pin row must be deleted atomically with the file"
+    );
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn vault_attachment_pin_survives_container_trash_and_cleans_up_on_purge() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "vault-trasher").await;
+    let board_id = board_with_files(&test, &user_id, &["keep.pdf"]).await;
+    test.pin_vault_attachment(&board_id, "keep.pdf")
+        .await
+        .expect("pin");
+
+    // Soft-delete container to Trash: housekeeping must preserve the pin while in Trash.
+    test.delete_container(&board_id, &user_id)
+        .await
+        .expect("trash board");
+    test.purge_trash(0)
+        .await
+        .expect("housekeeping while trashed");
+    assert_eq!(
+        test.count_rows("file_refs")
+            .await
+            .expect("count while trashed"),
+        1,
+        "container pin must survive while container is in Trash"
+    );
+
+    // Restore container: pin stays active and GC past cutoff must keep the file.
+    test.undelete_container(&board_id, &user_id)
+        .await
+        .expect("restore board");
+    let collected = test
+        .collect_unreferenced_files(i64::MAX)
+        .await
+        .expect("gc after restore");
+    assert!(
+        collected.is_empty(),
+        "restored container's pinned attachment must survive GC: {collected:?}"
+    );
+
+    // Permanent purge of trashed container removes the pin row cleanly via forget_gone_blocks.
+    test.delete_container(&board_id, &user_id)
+        .await
+        .expect("re-trash board");
+    test.purge_trash(i64::MAX).await.expect("permanent purge");
+    assert_eq!(
+        test.count_rows("file_refs")
+            .await
+            .expect("count after purge"),
+        0,
+        "pin row must be removed when container is permanently purged"
+    );
+
+    test.teardown().await;
+}

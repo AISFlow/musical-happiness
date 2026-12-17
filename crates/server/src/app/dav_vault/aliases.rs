@@ -49,12 +49,13 @@ pub(super) struct EmptyWikiDirEntry {
     pub(super) expires_at: Instant,
 }
 
-/// Owned key for a short-lived `PUT` creation path alias.
+/// Owned key for a short-lived `PUT` creation path alias (isolated per `user_id`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct PutAliasKey {
     pub(super) org_id: String,
     pub(super) workspace_id: String,
     pub(super) container_id: String,
+    pub(super) user_id: String,
     pub(super) rel_path: String,
 }
 
@@ -172,6 +173,7 @@ impl VaultRuntime {
             org_id: org_id.to_owned(),
             workspace_id: workspace_id.to_owned(),
             container_id: container_id.to_owned(),
+            user_id: user_id.to_owned(),
             rel_path: rel_path.to_owned(),
         };
         state.put_aliases.contains_key(&key) || can_fit_alias(&state, org_id, user_id)
@@ -202,6 +204,7 @@ impl VaultRuntime {
             org_id: org_id.to_owned(),
             workspace_id: workspace_id.to_owned(),
             container_id: container_id.to_owned(),
+            user_id: user_id.to_owned(),
             rel_path: rel_path.to_owned(),
         };
         if !state.put_aliases.contains_key(&key) {
@@ -218,13 +221,14 @@ impl VaultRuntime {
         Ok(())
     }
 
-    /// Resolves a short-lived `PUT` path alias to its `block_id`, if unexpired.
+    /// Resolves a short-lived `PUT` path alias owned by `user_id` to its `block_id`, if unexpired.
     #[must_use]
     pub(crate) fn lookup_put_alias(
         &self,
         org_id: &str,
         workspace_id: &str,
         container_id: &str,
+        user_id: &str,
         rel_path: &str,
     ) -> Option<String> {
         let now = Instant::now();
@@ -235,6 +239,7 @@ impl VaultRuntime {
                 org_id: org_id.to_owned(),
                 workspace_id: workspace_id.to_owned(),
                 container_id: container_id.to_owned(),
+                user_id: user_id.to_owned(),
                 rel_path: rel_path.to_owned(),
             })
             .filter(|e| e.expires_at > now)

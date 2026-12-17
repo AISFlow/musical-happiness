@@ -18,6 +18,7 @@ use super::tree::{
 use super::write_items::{rename_note_title, trash_note};
 use super::{PreconditionMode, VaultWorkspace};
 use crate::app::Reached;
+use crate::app::export_markdown::names::name_of;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -152,7 +153,8 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `409` on title conflict, or store errors.
+    /// Returns `400` if empty or sanitized projection differs from `new_title`, `403` without
+    /// `ManageProperties`, `412` on case-insensitive folder-name collision, or store errors.
     pub(crate) async fn rename_container(
         &self,
         entry: &VaultContainerEntry,
@@ -164,8 +166,28 @@ impl VaultWorkspace {
             ContainerPermission::ManageProperties,
             "access denied to rename container",
         )?;
+        let trimmed = new_title.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::bad_request("container title cannot be empty"));
+        }
+        let projected = name_of(trimmed, "wiki");
+        if projected != new_title {
+            return Err(AppError::bad_request(
+                "container folder name contains characters that cannot be preserved verbatim",
+            ));
+        }
+        let existing = self.list_containers().await?;
+        if existing.iter().any(|e| {
+            e.container.id != entry.container.id
+                && (e.folder_name.eq_ignore_ascii_case(new_title)
+                    || e.folder_name.eq_ignore_ascii_case(&projected))
+        }) {
+            return Err(AppError::precondition_failed(
+                "destination container folder already exists",
+            ));
+        }
         let patch = ContainerPatch {
-            title: Some(new_title.to_owned()),
+            title: Some(trimmed.to_owned()),
             ..ContainerPatch::default()
         };
         self.app
@@ -179,8 +201,9 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `405` if destination is a folder, `409` on missing destination parent,
-    /// `412` when destination exists and `overwrite == false`, or store errors.
+    /// Returns `403`, `405` if destination is a folder, `409` on missing destination parent
+    /// or overwriting a note with children, `412` when destination exists and
+    /// `overwrite == false`, or store errors.
     pub(crate) async fn move_note(
         &self,
         tree: &ContainerTree,
@@ -204,32 +227,42 @@ impl VaultWorkspace {
             "access denied to move note",
         )?;
         let existing_dst = tree
-            .find_note(dst_rel, self.runtime(), &self.org_id, &self.workspace_id)
+            .find_note(
+                dst_rel,
+                self.runtime(),
+                &self.org_id,
+                &self.workspace_id,
+                &self.user_id,
+            )
             .filter(|n| n.block.id != src.block.id);
         if existing_dst.is_some() && overwrite != Overwrite::Allowed {
             return Err(AppError::precondition_failed("destination already exists"));
         }
-        let new_title =
-            title_from_filename(tree.container.kind, dst_file, src.block.shown_number());
-        let rename_to =
-            (!new_title.is_empty() && new_title != src.block.title).then_some(new_title);
+        if let Some(dst) = existing_dst
+            && tree.notes.iter().any(|n| n.block.parent_id == dst.block.id)
+        {
+            return Err(AppError::conflict("cannot overwrite note with child items"));
+        }
+        let rename_to = (dst_file != &src.name)
+            .then(|| title_from_filename(tree.container.kind, dst_file, src.block.shown_number()))
+            .filter(|t| !t.is_empty() && t != &src.block.title);
         let replace_id = existing_dst.map(|dst| dst.block.id.clone());
         match tree.container.kind {
             ContainerKind::Wiki => {
-                if dst_parent_id != src.block.parent_id
-                    && is_wiki_self_or_ancestor(tree, &src.block.id, &dst_parent_id)
+                let move_to = (dst_parent_id != src.block.parent_id).then_some(PageMove {
+                    parent_id: dst_parent_id,
+                    after: None,
+                });
+                if let Some(target) = &move_to
+                    && is_wiki_self_or_ancestor(tree, &src.block.id, &target.parent_id)
                 {
                     return Err(AppError::bad_request(
                         "cannot move a wiki page under itself or a descendant",
                     ));
                 }
                 let block = self.app.page_of(&tree.container.id, &src.block.id).await?;
-                let to = PageMove {
-                    parent_id: dst_parent_id,
-                    after: None,
-                };
                 self.app
-                    .move_page_atomic(&on, &block, &to, rename_to, replace_id)
+                    .move_page_atomic(&on, &block, move_to.as_ref(), rename_to, replace_id)
                     .await?;
             }
             ContainerKind::Course => {
@@ -237,12 +270,12 @@ impl VaultWorkspace {
                     .app
                     .content_unit_of(&tree.container.id, &src.block.id)
                     .await?;
-                let to = UnitMove {
+                let move_to = (dst_parent_id != src.block.parent_id).then_some(UnitMove {
                     parent_id: dst_parent_id,
                     after: None,
-                };
+                });
                 self.app
-                    .move_unit_atomic(&on, &block, &to, rename_to, replace_id)
+                    .move_unit_atomic(&on, &block, move_to.as_ref(), rename_to, replace_id)
                     .await?;
             }
             // Trip, Journal, and Board (including sub-cards whose `parent_id` is a parent
@@ -296,13 +329,14 @@ impl VaultWorkspace {
                     return Err(AppError::conflict("destination parent does not exist"));
                 };
                 let block = self.app.page_of(&tree.container.id, page_id).await?;
-                let to = PageMove {
+                let move_to = (dst_parent_id != block.parent_id).then_some(PageMove {
                     parent_id: dst_parent_id,
                     after: None,
-                };
-                let new_title = (dst_leaf != &block.title).then(|| dst_leaf.clone());
+                });
+                let new_title =
+                    (dst_leaf != &src.name && dst_leaf != &block.title).then(|| dst_leaf.clone());
                 self.app
-                    .move_page_atomic(&on, &block, &to, new_title, None)
+                    .move_page_atomic(&on, &block, move_to.as_ref(), new_title, None)
                     .await?;
                 Ok(())
             }
@@ -311,6 +345,9 @@ impl VaultWorkspace {
                     return Err(AppError::forbidden("course chapters cannot be nested"));
                 }
                 let block = self.app.unit_of(&tree.container.id, chapter_id).await?;
+                if dst_leaf == &src.name || dst_leaf == &block.title {
+                    return Ok(());
+                }
                 let patch = UnitPatch {
                     title: Some(dst_leaf.clone()),
                     ..UnitPatch::default()

@@ -48,8 +48,13 @@ impl VaultWorkspace {
             ContainerPermission::ManageCards,
             "access denied to copy note",
         )?;
-        let existing_dst =
-            tree.find_note(dst_rel, self.runtime(), &self.org_id, &self.workspace_id);
+        let existing_dst = tree.find_note(
+            dst_rel,
+            self.runtime(),
+            &self.org_id,
+            &self.workspace_id,
+            &self.user_id,
+        );
         if existing_dst.is_some() && overwrite != Overwrite::Allowed {
             return Err(AppError::precondition_failed("destination already exists"));
         }

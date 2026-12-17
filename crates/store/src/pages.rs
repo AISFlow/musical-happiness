@@ -157,13 +157,14 @@ impl Store {
         user_id: &str,
     ) -> Result<Written, StoreError> {
         let (written, _) = self
-            .move_page_with_options(wiki_id, page_id, to, None, None, limits, user_id)
+            .move_page_with_options(wiki_id, page_id, Some(to), None, None, limits, user_id)
             .await?;
         Ok(written)
     }
 
-    /// Atomically moves, optionally renames, and optionally trashes an overwritten
-    /// destination page in one PostgreSQL transaction under the wiki's lock.
+    /// Atomically moves (when `to` is `Some`), optionally renames, and optionally trashes
+    /// an overwritten destination page in one PostgreSQL transaction under the wiki's lock.
+    /// When `to` is `None`, keeps the page's current parent and sibling order untouched.
     ///
     /// # Errors
     ///
@@ -177,7 +178,7 @@ impl Store {
         &self,
         wiki_id: &str,
         page_id: &str,
-        to: &PageMove,
+        to: Option<&PageMove>,
         new_title: Option<&str>,
         replace_page_id: Option<&str>,
         limits: PageLimits,
@@ -204,10 +205,11 @@ impl Store {
                 }
                 _ => false,
             };
-            let parent_id = to.parent_id.as_str();
             let mut tree = page_tree(scope, wiki_id).await?;
-            tree.check_move(page_id, parent_id, limits)
-                .map_err(invalid)?;
+            if let Some(target) = to {
+                tree.check_move(page_id, &target.parent_id, limits)
+                    .map_err(invalid)?;
+            }
             let mut trashed = Vec::new();
             if let Some(dst_id) = replace_page_id
                 && dst_id != page_id
@@ -215,30 +217,37 @@ impl Store {
                 if !tree.contains(dst_id) {
                     return Err(StoreError::not_found(format_args!("page ID={dst_id}")));
                 }
+                let target_parent = to.map_or(page.parent_id.as_str(), |m| m.parent_id.as_str());
                 let doomed_ids = tree.below(dst_id);
                 if doomed_ids.contains(&page_id)
-                    || (!parent_id.is_empty() && doomed_ids.contains(&parent_id))
+                    || (!target_parent.is_empty() && doomed_ids.contains(&target_parent))
                 {
                     return Err(invalid(BlockError::ParentBelowBlock));
                 }
                 trashed = crate::trash::delete_block(scope, dst_id, user_id).await?;
                 tree = page_tree(scope, wiki_id).await?;
             }
-            let same_place = page.parent_id == parent_id
-                && tree
-                    .is_at(page_id, parent_id, to.after.as_deref())
-                    .map_err(invalid)?;
+            let same_place = match to {
+                None => true,
+                Some(target) => {
+                    page.parent_id == target.parent_id
+                        && tree
+                            .is_at(page_id, &target.parent_id, target.after.as_deref())
+                            .map_err(invalid)?
+                }
+            };
             if same_place && !title_changed {
                 return Ok((Written::of(page, Vec::new()), trashed));
             }
-            let renumbered = if same_place {
-                Vec::new()
-            } else {
-                let place = tree
-                    .place(parent_id, to.after.as_deref(), page_id)
-                    .map_err(invalid)?;
-                parent_id.clone_into(&mut page.parent_id);
-                write_place(scope, &mut page, place).await?
+            let renumbered = match to {
+                Some(target) if !same_place => {
+                    let place = tree
+                        .place(&target.parent_id, target.after.as_deref(), page_id)
+                        .map_err(invalid)?;
+                    page.parent_id.clone_from(&target.parent_id);
+                    write_place(scope, &mut page, place).await?
+                }
+                _ => Vec::new(),
             };
             blocks::insert_block(scope, &mut page, user_id).await?;
             Ok((Written::of(page, renumbered), trashed))

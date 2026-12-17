@@ -20445,7 +20445,9 @@ export interface components {
             /**
              * @description The stored identifier used with `getFile` and JSON body blocks (`fileId`); in
              *     FVOCI Markdown bodies and vaults, reference attachments via standard `CommonMark`
-             *     `attachments/{filename}` links using the uploaded `name`.
+             *     `attachments/{displayName}` links using the container's disambiguated display name
+             *     (for example `photo (2).png` when `photo.png` is uploaded more than once, as listed
+             *     under `/dav/vault/.../attachments/`).
              */
             fileId: string;
             /** @description The name the file was uploaded under. */

@@ -12,6 +12,8 @@ mod read_headers;
 mod transfer;
 mod transfer_cross;
 
+use std::collections::HashMap;
+
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -23,8 +25,8 @@ use fvoci_webdav::{
 use self::guard::{
     ScratchAccess, TargetState, VaultLockParts, build_lock_parts, check_scratch_container_access,
     check_vault_write_locks, check_write_preconditions, classify_vault_scratch, evaluate_vault_if,
-    has_bracketed_if_etag, has_etag_precondition, needs_target_etag, parse_etag_match_spec,
-    scratch_err_response,
+    has_bracketed_if_etag, has_etag_precondition, header_has_wildcard, needs_target_etag,
+    parse_etag_match_spec, scratch_err_response, scratch_lock_path,
 };
 use super::options::{OptionsTarget, handle_options};
 use super::origin::{DavRoute, href_for_prefix};
@@ -37,7 +39,7 @@ use crate::app::App;
 use crate::app::dav::VerifiedDavToken;
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, CollabFlush, ScratchKey, ScratchKind, VaultKey, VaultWorkspace,
-    WriteLockScope,
+    WriteLockScope, classify_scratch,
 };
 use crate::permissions::ContainerPermission;
 use crate::request_log::Peer;
@@ -53,6 +55,24 @@ pub(super) struct VaultContext {
     pub(super) segments: Vec<String>,
     pub(super) peer: Option<Peer>,
     pub(super) is_personal: bool,
+}
+
+/// Canonical lock key for a container root (`c:<id>`) or item inside it (`c:<id>/<rest>`).
+pub(super) fn container_lock_path(container_id: &str, rest: &[String]) -> String {
+    if rest.is_empty() {
+        format!("c:{container_id}")
+    } else {
+        format!("c:{container_id}/{}", rest.join("/"))
+    }
+}
+
+/// Canonical lock key for a root-level scratch or non-container path (`s:<raw>`).
+pub(super) fn root_scratch_lock_path(raw: &str) -> String {
+    if raw.is_empty() {
+        String::new()
+    } else {
+        format!("s:{raw}")
+    }
 }
 
 impl VaultContext {
@@ -92,6 +112,90 @@ impl VaultContext {
             .map(str::to_owned)
             .collect();
         self.href(&segs, kind)
+    }
+
+    /// Resolves `segments` to its canonical lock key (`""`, `c:<container_id>...`, or `s:<raw>`).
+    pub(super) async fn resolve_lock_path(&self, segments: &[String]) -> Result<String, DavReject> {
+        if segments.is_empty() {
+            return Ok(String::new());
+        }
+        if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
+            return Ok(root_scratch_lock_path(&segments.join("/")));
+        }
+        if let Some(entry) = self
+            .vault
+            .find_container(&segments[0])
+            .await
+            .map_err(|e| reject(e.into_response()))?
+        {
+            return Ok(container_lock_path(&entry.container.id, &segments[1..]));
+        }
+        Ok(root_scratch_lock_path(&segments.join("/")))
+    }
+
+    /// Projects a canonical lock key back to the caller's visible `<D:href>`, returning `None`
+    /// if the locked container is not visible in `containers`.
+    pub(super) fn href_for_lock_path_with(
+        &self,
+        lock_path: &str,
+        kind: DavNodeKind,
+        containers: &HashMap<String, String>,
+    ) -> Result<Option<Href>, DavReject> {
+        if lock_path.is_empty() {
+            return self.href(&[], kind).map(Some);
+        }
+        if let Some(raw) = lock_path.strip_prefix("s:") {
+            return self.href_for_path(raw, kind).map(Some);
+        }
+        if let Some(cid_rest) = lock_path.strip_prefix("c:") {
+            let (cid, rest) = cid_rest
+                .split_once('/')
+                .map_or((cid_rest, None), |(c, r)| (c, Some(r)));
+            let Some(folder_name) = containers.get(cid) else {
+                return Ok(None);
+            };
+            let mut segs = vec![folder_name.clone()];
+            if let Some(tail) = rest {
+                segs.extend(tail.split('/').filter(|s| !s.is_empty()).map(str::to_owned));
+            }
+            return self.href(&segs, kind).map(Some);
+        }
+        self.href_for_path(lock_path, kind).map(Some)
+    }
+
+    /// Projects a canonical lock key back to the caller's visible `<D:href>`, loading the
+    /// caller's container map only when `lock_path` is container-scoped (`c:...`).
+    pub(super) async fn href_for_lock_path(
+        &self,
+        lock_path: &str,
+        kind: DavNodeKind,
+    ) -> Result<Option<Href>, DavReject> {
+        if !lock_path.starts_with("c:") {
+            return self.href_for_lock_path_with(lock_path, kind, &HashMap::new());
+        }
+        let list = self
+            .vault
+            .list_containers()
+            .await
+            .map_err(|e| reject(e.into_response()))?;
+        let map: HashMap<String, String> = list
+            .into_iter()
+            .map(|c| (c.container.id, c.folder_name))
+            .collect();
+        self.href_for_lock_path_with(lock_path, kind, &map)
+    }
+
+    /// Formats a `423 Locked` precondition `<D:href>` for `lock_path`, falling back safely to
+    /// the request target if the container disappeared concurrently.
+    pub(super) async fn lock_error_href(
+        &self,
+        lock_path: &str,
+        kind: DavNodeKind,
+    ) -> Result<Href, DavReject> {
+        match self.href_for_lock_path(lock_path, kind).await? {
+            Some(href) => Ok(href),
+            None => self.href(&self.segments, kind),
+        }
     }
 }
 
@@ -186,14 +290,14 @@ async fn handle_proppatch(ctx: &VaultContext, headers: &HeaderMap, body: Body) -
         Err(err) => return body_error_response(&err),
     };
     let path = ctx.vault_path();
-    let (kind, target_etag) = match resolve_proppatch_target(ctx, headers, &path).await {
+    let (kind, target_etag, lock_path) = match resolve_proppatch_target(ctx, headers, &path).await {
         Ok(target) => target,
         Err(resp) => return resp.into_response(),
     };
     let tokens = match evaluate_vault_if(
         ctx,
         headers,
-        &path,
+        &lock_path,
         target_etag.as_deref(),
         CollabFlush::Flush,
     )
@@ -202,7 +306,9 @@ async fn handle_proppatch(ctx: &VaultContext, headers: &HeaderMap, body: Body) -
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
-    if let Err(resp) = check_vault_write_locks(ctx, &path, WriteLockScope::TargetOnly, &tokens) {
+    if let Err(resp) =
+        check_vault_write_locks(ctx, &lock_path, WriteLockScope::TargetOnly, &tokens).await
+    {
         return resp.into_response();
     }
     let target_state = match kind {
@@ -248,20 +354,22 @@ async fn resolve_proppatch_target(
     ctx: &VaultContext,
     headers: &HeaderMap,
     path: &str,
-) -> Result<(DavNodeKind, Option<String>), DavReject> {
+) -> Result<(DavNodeKind, Option<String>, String), DavReject> {
     if ctx.segments.is_empty() {
-        return Ok((DavNodeKind::Collection, None));
+        return Ok((DavNodeKind::Collection, None, String::new()));
     }
     if classify_vault_scratch(ctx, &ctx.segments).await?.is_some() {
-        check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await?;
+        let container =
+            check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await?;
+        let lock_path = scratch_lock_path(container.as_ref(), &ctx.segments, path);
         let entry = ctx
             .vault
             .runtime()
             .get_scratch(ctx.scratch_key(path))
             .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
         return Ok(match entry.kind {
-            ScratchKind::Collection => (DavNodeKind::Collection, None),
-            ScratchKind::Resource { etag, .. } => (DavNodeKind::Resource, Some(etag)),
+            ScratchKind::Collection => (DavNodeKind::Collection, None, lock_path),
+            ScratchKind::Resource { etag, .. } => (DavNodeKind::Resource, Some(etag), lock_path),
         });
     }
     let entry = ctx
@@ -281,8 +389,9 @@ async fn resolve_proppatch_target(
         "access denied to modify vault properties",
     )
     .map_err(|e| reject(e.into_response()))?;
+    let lock_path = container_lock_path(&entry.container.id, &ctx.segments[1..]);
     if ctx.segments.len() == 1 {
-        return Ok((DavNodeKind::Collection, None));
+        return Ok((DavNodeKind::Collection, None, lock_path));
     }
     let rest = &ctx.segments[1..];
     let need_etag = needs_target_etag(headers);
@@ -298,16 +407,16 @@ async fn resolve_proppatch_target(
         .map_err(|e| reject(e.into_response()))?;
     if rest[0] == ATTACHMENTS_FOLDER {
         return match rest.len() {
-            1 => Ok((DavNodeKind::Collection, None)),
+            1 => Ok((DavNodeKind::Collection, None, lock_path)),
             2 => tree
                 .find_attachment(&rest[1])
-                .map(|a| (DavNodeKind::Resource, Some(a.etag.clone())))
+                .map(|a| (DavNodeKind::Resource, Some(a.etag.clone()), lock_path))
                 .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response())),
             _ => Err(reject(StatusCode::NOT_FOUND.into_response())),
         };
     }
     if tree.find_folder(rest).is_some() {
-        return Ok((DavNodeKind::Collection, None));
+        return Ok((DavNodeKind::Collection, None, lock_path));
     }
     let note = tree
         .find_note(
@@ -315,6 +424,7 @@ async fn resolve_proppatch_target(
             ctx.vault.runtime(),
             &ctx.vault.org_id,
             &ctx.vault.workspace_id,
+            &ctx.vault.user_id,
         )
         .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
     let etag = if need_etag {
@@ -327,5 +437,5 @@ async fn resolve_proppatch_target(
     } else {
         None
     };
-    Ok((DavNodeKind::Resource, etag))
+    Ok((DavNodeKind::Resource, etag, lock_path))
 }
