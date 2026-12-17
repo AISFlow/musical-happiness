@@ -8,6 +8,9 @@ import { display } from '$lib/display.svelte.ts';
 import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 import { DEFAULT_ACCOUNT_SETTINGS } from '$lib/logic/account-settings.ts';
 import type { Account, AccountToday, Category } from '$lib/state/backend.ts';
+import type { BoardAutomations } from '$lib/state/board-automation-types.ts';
+import type { BoardForms } from '$lib/state/board-form-types.ts';
+import type { Bookings } from '$lib/state/booking-types.ts';
 import type { CatalogsApi } from '$lib/state/catalog-types.ts';
 import type { GoalsApi } from '$lib/state/goal-types.ts';
 import type { LibraryApi } from '$lib/state/library-types.ts';
@@ -43,6 +46,12 @@ import { seedTeamContainers } from './seed-containers.ts';
 import { seedPersonalAndActivity, seedStoryAsyncDomains } from './seed-personal.ts';
 import { createStoryAccount, createStoryPeople } from './story-account.ts';
 import {
+  createStoryBoardAutomations,
+  createStoryBoardForms,
+  createStoryBookings,
+  seedWorkspaceTemplates,
+} from './story-board-extras.ts';
+import {
   createStoryCatalogsApi,
   createStoryGoalsApi,
   createStoryLibraryApi,
@@ -74,11 +83,17 @@ export class StoryBackend extends MemoryBackend {
   readonly #catalogsApi: CatalogsApi;
   readonly #readerApi: ReaderApi;
   readonly #libraryApi: LibraryApi;
+  readonly #automationsApi: BoardAutomations;
+  readonly #formsApi: BoardForms;
+  readonly #bookingsApi: Bookings;
 
   readonly goals: () => Promise<GoalsApi>;
   readonly catalogs: () => Promise<CatalogsApi>;
   readonly reader: () => Promise<ReaderApi>;
   readonly library: () => Promise<LibraryApi>;
+  readonly boardAutomations: () => Promise<BoardAutomations>;
+  readonly boardForms: () => Promise<BoardForms>;
+  readonly bookings: () => Promise<Bookings>;
 
   constructor(world: World, userId: string, locale: StoryLocaleCode, emptyWorkspace: boolean) {
     super(world, userId);
@@ -89,10 +104,16 @@ export class StoryBackend extends MemoryBackend {
     this.#catalogsApi = createStoryCatalogsApi(locale);
     this.#readerApi = createStoryReaderApi(locale);
     this.#libraryApi = createStoryLibraryApi(locale);
+    this.#automationsApi = createStoryBoardAutomations(locale);
+    this.#formsApi = createStoryBoardForms(locale);
+    this.#bookingsApi = createStoryBookings(locale);
     this.goals = () => Promise.resolve(this.#goalsApi);
     this.catalogs = () => Promise.resolve(this.#catalogsApi);
     this.reader = () => Promise.resolve(this.#readerApi);
     this.library = () => Promise.resolve(this.#libraryApi);
+    this.boardAutomations = () => Promise.resolve(this.#automationsApi);
+    this.boardForms = () => Promise.resolve(this.#formsApi);
+    this.bookings = () => Promise.resolve(this.#bookingsApi);
   }
 
   override async accountToday(): Promise<AccountToday> {
@@ -124,24 +145,7 @@ export class StoryBackend extends MemoryBackend {
   }
 }
 
-export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBundle {
-  const locale: StoryLocaleCode = options.locale ?? (getLocale() === 'ko' ? 'ko' : 'en');
-  const emptyWorkspace = options.emptyWorkspace === true;
-  const world = new World(() => STORY_NOW);
-  world.shareRooms = undefined;
-  world.searchEnabled = true;
-  world.aiEnabled = false;
-  world.tripGeo = { enabled: false, hasKey: false, keyHint: '', updatedAt: 0 };
-
-  const teamTitle = bi(locale, 'FVOCI Product Team', 'FVOCI 제품 팀');
-  world.workspace = {
-    id: STORY_TEAM_WS_ID,
-    orgId: STORY_ORG_ID,
-    title: teamTitle,
-    kind: 'shared',
-    role: 'admin',
-  };
-
+function seedStoryMembers(world: World, locale: StoryLocaleCode): void {
   seedUsers(world, [
     {
       id: STORY_READER_ID,
@@ -178,30 +182,9 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
       updatedAt: STORY_NOW - DAY,
     },
   ]);
+}
 
-  world.organizations.set(STORY_READER_ID, [{ id: STORY_ORG_ID, name: teamTitle, role: 'admin' }]);
-
-  // Preserve the active Storybook toolbar theme & density so `workspace.load()` never clobbers them.
-  world.settings.set(STORY_READER_ID, {
-    ...DEFAULT_ACCOUNT_SETTINGS,
-    language: locale,
-    timeZone: 'Asia/Seoul',
-    weekStart: 'monday',
-    hourCycle: 'h23',
-    theme: display.settings.theme,
-    density: display.settings.density,
-  });
-
-  if (!emptyWorkspace) {
-    seedRoadmapBoard(world, locale);
-    seedTeamContainers(world, locale);
-  }
-  seedPersonalAndActivity(world, {
-    locale,
-    personalLocked: options.personalLocked,
-    diaryWrittenToday: options.diaryWrittenToday,
-  });
-
+function buildStoryCategories(locale: StoryLocaleCode, emptyWorkspace: boolean): Category[] {
   const teamCategories: Category[] = emptyWorkspace
     ? [
         {
@@ -255,7 +238,6 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
           updatedAt: STORY_NOW - 30 * DAY,
         },
       ];
-
   const personalCategories: Category[] = [
     {
       id: 'cat-personal-system',
@@ -270,11 +252,57 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
       updatedAt: STORY_NOW - DAY,
     },
   ];
-  world.categories.set(STORY_READER_ID, [...teamCategories, ...personalCategories]);
+  return [...teamCategories, ...personalCategories];
+}
+
+export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBundle {
+  const locale: StoryLocaleCode = options.locale ?? (getLocale() === 'ko' ? 'ko' : 'en');
+  const emptyWorkspace = options.emptyWorkspace === true;
+  const world = new World(() => STORY_NOW);
+  world.shareRooms = undefined;
+  world.searchEnabled = true;
+  world.aiEnabled = false;
+  world.tripGeo = { enabled: false, hasKey: false, keyHint: '', updatedAt: 0 };
+
+  const teamTitle = bi(locale, 'FVOCI Product Team', 'FVOCI 제품 팀');
+  world.workspace = {
+    id: STORY_TEAM_WS_ID,
+    orgId: STORY_ORG_ID,
+    title: teamTitle,
+    kind: 'shared',
+    role: 'admin',
+  };
+
+  seedStoryMembers(world, locale);
+  world.organizations.set(STORY_READER_ID, [{ id: STORY_ORG_ID, name: teamTitle, role: 'admin' }]);
+
+  // Preserve the active Storybook toolbar theme & density so `workspace.load()` never clobbers them.
+  world.settings.set(STORY_READER_ID, {
+    ...DEFAULT_ACCOUNT_SETTINGS,
+    language: locale,
+    timeZone: 'Asia/Seoul',
+    weekStart: 'monday',
+    hourCycle: 'h23',
+    theme: display.settings.theme,
+    density: display.settings.density,
+  });
 
   if (!emptyWorkspace) {
+    seedRoadmapBoard(world, locale);
+    seedTeamContainers(world, locale);
+    seedWorkspaceTemplates(world, locale);
+    world.publicLinks.set(STORY_BOARD_ID, { enabled: true, token: 'story-board-read-token' });
+    world.publicLinks.set(STORY_WIKI_ID, { enabled: true, token: 'story-wiki-read-token' });
+    world.publicLinks.set(STORY_JOURNAL_ID, { enabled: true, token: 'story-journal-read-token' });
+    world.publicLinks.set(STORY_TRIP_ID, { enabled: true, token: 'story-trip-read-token' });
     world.favorites.set(`${STORY_READER_ID}/${STORY_TEAM_WS_ID}`, [STORY_BOARD_ID, STORY_WIKI_ID]);
   }
+  seedPersonalAndActivity(world, {
+    locale,
+    personalLocked: options.personalLocked,
+    diaryWrittenToday: options.diaryWrittenToday,
+  });
+  world.categories.set(STORY_READER_ID, buildStoryCategories(locale, emptyWorkspace));
 
   const backend = new StoryBackend(world, STORY_READER_ID, locale, emptyWorkspace);
   const account = createStoryAccount(world, backend, STORY_READER_ID, locale);
