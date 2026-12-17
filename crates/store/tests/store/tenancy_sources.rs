@@ -622,7 +622,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 23] = [
+    const ALLOWED: [&str; 24] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -642,10 +642,9 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // The organization of an endpoint its administrator is told was turned off,
         // as the row of the notification names it.
         "app/notifications/webhooks.rs",
-        // An organization asked to be deleted, which no membership opens any more: as
-        // the store's list of those its administrator may take back names it, as the
-        // housekeeping's sweep of those whose wait ran out does, and for the operator
-        // who removes one at once, which the store removes only while it waits.
+        // An organization asked to be deleted, which no membership opens any more: as the
+        // store's list of those its administrator may take back names it, as the housekeeping's
+        // sweep of those whose wait ran out does, and for the operator who removes one at once.
         "app/org_deletion.rs",
         // Background library PDF/Zotero ingest drain: named from claimed job rows, and
         // the reindex its upkeep queues from the stale pages' rows.
@@ -666,6 +665,7 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // And the space of the account that set its first password, named by its
         // owner: what the session followed of it ends there (`App::shut_own_space_to`).
         "app/workspaces.rs",
+        "collab/lifecycle.rs",
         "collab/mod.rs",
         "search/embed/job.rs",
     ];
