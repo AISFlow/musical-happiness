@@ -495,7 +495,7 @@ describe('StarterTemplatesSection (EDU / IRB / TEAM)', () => {
     });
     await fireEvent.click(screen.getByTestId('create-starter-irb_recruitment'));
     await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledWith(primary);
+      expect(onCreated).toHaveBeenCalledWith(primary, 0);
     });
     expect(received).toEqual([primary, wiki]);
     expect(createSpy).toHaveBeenCalledWith('ws-1', 'irb_recruitment', 'open');
@@ -512,6 +512,42 @@ describe('StarterTemplatesSection (EDU / IRB / TEAM)', () => {
     expect(screen.getByTestId('create-starter-edu_lab_seminar')).not.toBeDisabled();
     expect(screen.getByTestId('create-starter-team_project')).not.toBeDisabled();
     expect(screen.getByText(m.starter_tpl_irb_shared_only())).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it('captures session and visibility synchronously before awaiting the starterTemplates loader', async () => {
+    const primary = { id: 'board-cap', kind: 'board', title: 'Team Project' } as Container;
+    const created: StarterTemplateCreated = {
+      preset: 'team_project',
+      containers: [primary],
+      form: null,
+    };
+    const createSpy = vi.fn().mockResolvedValue(created);
+    let resolveLoader: ((api: StarterTemplates) => void) | undefined;
+    const workspace = {
+      info: { id: 'ws-1' },
+      receiveContainer: vi.fn(),
+      backend: {
+        starterTemplates: () =>
+          new Promise<StarterTemplates>((resolve) => {
+            resolveLoader = resolve;
+          }),
+      },
+    } as unknown as Workspace;
+    const onCreated = vi.fn();
+
+    const view = render(StarterTemplatesSection, {
+      props: { workspace, alone: false, visibility: 'open', session: 3, onCreated },
+    });
+    await fireEvent.click(screen.getByTestId('create-starter-team_project'));
+    await view.rerender({ visibility: 'private', session: 4 });
+    if (!resolveLoader) throw new Error('expected deferred starterTemplates loader');
+    resolveLoader({ create: createSpy });
+
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledWith(primary, 3);
+    });
+    expect(createSpy).toHaveBeenCalledWith('ws-1', 'team_project', 'open');
     view.unmount();
   });
 });

@@ -19,10 +19,11 @@
     workspace: Workspace;
     alone: boolean;
     visibility: ContainerVisibility;
-    onCreated: (primary: Container) => void;
+    session?: number;
+    onCreated: (primary: Container, session: number) => void;
   }
 
-  let { workspace, alone, visibility, onCreated }: Props = $props();
+  let { workspace, alone, visibility, session = 0, onCreated }: Props = $props();
 
   let creating = $state<StarterTemplatePreset | undefined>(undefined);
   let errorText = $state<string | undefined>(undefined);
@@ -57,14 +58,16 @@
     const workspaceId = workspace.info?.id;
     const loader = workspace.backend.starterTemplates;
     if (!workspaceId || !loader || creating) return;
+    const startedSession = session;
+    const chosen = alone ? 'private' : visibility;
     creating = preset;
     errorText = undefined;
     try {
       const api = await loader();
-      const result = await api.create(workspaceId, preset, alone ? 'private' : visibility);
+      const result = await api.create(workspaceId, preset, chosen);
       for (const created of result.containers) workspace.receiveContainer(created);
       const primary = result.containers[0];
-      if (primary) onCreated(primary);
+      if (primary) onCreated(primary, startedSession);
     } catch (error) {
       errorText = problemLine(error, m.starter_tpl_failed);
     } finally {
@@ -74,7 +77,7 @@
 </script>
 
 {#if workspace.backend.starterTemplates}
-  <section class="grid gap-2 border-t pt-3" data-testid="starter-templates">
+  <section class="grid gap-2" data-testid="starter-templates">
     <div>
       <h3 class="text-xs font-semibold text-foreground">{m.starter_tpl_heading()}</h3>
       <p class="text-xs text-muted-foreground">{m.starter_tpl_description()}</p>

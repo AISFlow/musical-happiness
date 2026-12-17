@@ -39,6 +39,8 @@ const SCREEN_STORY_OPTIONS = [
   'screens-05-dialogs-panels--trash',
   'screens-05-dialogs-panels--members',
   'screens-05-dialogs-panels--add-container',
+  'screens-05-dialogs-panels--add-container-templates',
+  'screens-05-dialogs-panels--add-container-kits',
   'screens-05-dialogs-panels--add-container-private',
   'screens-05-dialogs-panels--add-container-personal',
   'screens-05-dialogs-panels--keyboard-shortcuts',

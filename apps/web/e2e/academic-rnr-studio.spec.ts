@@ -55,6 +55,7 @@ async function newRnrBoard(page: Page, title: string): Promise<void> {
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
   await picker.getByTestId('new-title').fill(title);
+  await picker.getByTestId('new-tab-templates').click();
   await picker.getByTestId('use-template-academic-rnr').click();
   await expect(page.getByTestId('board-page')).toBeVisible();
   await expect(page.getByTestId('view-header')).toContainText('Board by reviewer');

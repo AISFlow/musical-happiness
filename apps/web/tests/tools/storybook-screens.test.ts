@@ -58,7 +58,7 @@ const ROUTE_COVERAGE: readonly CoverageRef[] = [
   {
     componentPath: 'src/app/TripPage.svelte',
     storyFile: 'Containers.stories.ts',
-    exports: ['Trip'],
+    exports: ['Trip', 'TripEmpty'],
   },
   {
     componentPath: 'src/app/GraphPage.svelte',
@@ -217,7 +217,13 @@ const DIALOG_COVERAGE: readonly CoverageRef[] = [
   {
     componentPath: 'src/lib/features/shell/TemplatePicker.svelte',
     storyFile: 'DialogsAndPanels.stories.ts',
-    exports: ['AddContainer', 'AddContainerPrivate', 'AddContainerPersonal'],
+    exports: [
+      'AddContainer',
+      'AddContainerTemplates',
+      'AddContainerKits',
+      'AddContainerPrivate',
+      'AddContainerPersonal',
+    ],
   },
   {
     componentPath: 'src/lib/features/shell/ShortcutsDialog.svelte',

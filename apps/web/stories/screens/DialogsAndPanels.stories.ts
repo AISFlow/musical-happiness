@@ -181,11 +181,50 @@ export const AddContainer: Story = {
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(document, 'template-picker');
+    await waitForTestId(document, 'new-tab-blank');
     await waitForTestId(document, 'empty-board');
     await waitForTestId(document, 'new-wiki');
     await waitForTestId(document, 'new-course');
     await waitForTestId(document, 'new-trip');
+    await expect(document.querySelector('[data-testid="templates"]')).toBeNull();
+  },
+};
+
+export const AddContainerTemplates: Story = {
+  args: {
+    onReady: async (root: HTMLElement) => {
+      await clickTrigger(root, '[data-testid="add-board"]');
+      const tab = await waitForSelector<HTMLButtonElement>(
+        document,
+        '[data-testid="new-tab-templates"]',
+      );
+      tab.click();
+      await waitForSelector(document, '[data-testid="templates"]');
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(document, 'template-picker');
     await waitForTestId(document, 'templates');
+  },
+};
+
+export const AddContainerKits: Story = {
+  args: {
+    onReady: async (root: HTMLElement) => {
+      await clickTrigger(root, '[data-testid="add-board"]');
+      const tab = await waitForSelector<HTMLButtonElement>(
+        document,
+        '[data-testid="new-tab-kits"]',
+      );
+      tab.click();
+      await waitForSelector(document, '[data-testid="starter-templates"]');
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(document, 'template-picker');
+    await waitForTestId(document, 'starter-templates');
   },
 };
 

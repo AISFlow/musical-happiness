@@ -49,6 +49,7 @@ test('creates EDU and IRB starter template kits atomically from TemplatePicker',
   // Open lazy TemplatePicker and trigger 1-click IRB recruitment kit.
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
+  await picker.getByTestId('new-tab-kits').click();
   await expect(picker.getByTestId('starter-templates')).toBeVisible();
   await expect(picker.getByTestId('create-starter-edu_lab_seminar')).toBeEnabled();
   await expect(picker.getByTestId('create-starter-irb_recruitment')).toBeEnabled();
@@ -81,13 +82,14 @@ test('creates EDU and IRB starter template kits atomically from TemplatePicker',
 
   // Also create the EDU Lab Seminar kit in 1 click.
   await sidebar(page).getByTestId('add-board').click();
+  await picker.getByTestId('new-tab-kits').click();
   const eduResponse = page.waitForResponse(
     (res) =>
       res.request().method() === 'POST' &&
       res.url().endsWith(`/api/v1/w/${seed.workspaceId}/starter-templates`) &&
       res.status() === 201,
   );
-  await page.getByTestId('create-starter-edu_lab_seminar').click();
+  await picker.getByTestId('create-starter-edu_lab_seminar').click();
   const eduCreated = (await (await eduResponse).json()) as Schemas['StarterTemplateCreated'];
   expect(eduCreated.preset).toBe('edu_lab_seminar');
   expect(eduCreated.containers.map((c) => c.kind)).toEqual(['board', 'wiki']);

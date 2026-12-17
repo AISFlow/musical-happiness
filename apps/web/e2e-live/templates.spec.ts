@@ -63,6 +63,7 @@ test('a board is made from a template, and a template from a board is changed on
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
   await expect(picker.getByTestId('empty-board')).toBeVisible();
+  await picker.getByTestId('new-tab-templates').click();
   const issueTracker = picker.locator('[data-template="Issue tracker"]');
   // A built-in template is nobody's to change.
   await expect(issueTracker.getByRole('button', { name: /^Change the template/ })).toHaveCount(0);
@@ -105,11 +106,13 @@ test('a board is made from a template, and a template from a board is changed on
   // Offered again from "Add board", to be changed or used.
   await page.goto(boardPath(mine, mine.viewId));
   await sidebar(page).getByTestId('add-board').click();
+  await picker.getByTestId('new-tab-templates').click();
   await picker.getByRole('button', { name: 'Change the template Our weekly plan' }).click();
   await expect(page).toHaveURL(new RegExp(boardPath({ ...mine, boardId: templateId })));
   await expect(page.getByTestId('template-note')).toBeVisible();
 
   await sidebar(page).getByTestId('add-board').click();
+  await picker.getByTestId('new-tab-templates').click();
   await picker.getByRole('button', { name: 'Use this template: Our weekly plan' }).click();
   await expect(boardLink(page, 'Our weekly plan')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText('Water')).toBeVisible();

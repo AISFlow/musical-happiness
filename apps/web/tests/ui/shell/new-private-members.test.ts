@@ -20,6 +20,7 @@ import { ServerWikis } from '$lib/api/wikis.ts';
 import { makeNew } from '$lib/features/shell/new-container.ts';
 import NewInitialMembersPicker from '$lib/features/shell/NewInitialMembersPicker.svelte';
 import TemplatePicker from '$lib/features/shell/TemplatePicker.svelte';
+import type { Container } from '$lib/logic/wire.ts';
 import {
   INITIAL_MEMBERS_MAX,
   isBackendError,
@@ -32,6 +33,7 @@ import type { ContainerDraft, NewKind } from '$lib/state/new-container.ts';
 import { providePeople } from '$lib/state/people.ts';
 import type { People, WorkspaceMember } from '$lib/state/people-types.ts';
 import type { Team, Teams } from '$lib/state/team-types.ts';
+import type { StarterTemplateCreated, StarterTemplates } from '$lib/state/wiki-revisions-types.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -297,7 +299,7 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       teams,
     } as Partial<People> as People;
     providePeople(workspace, { people, inviteLink: (t) => t });
-    return { world, workspace, readerId, otherId, guestId };
+    return { world, backend, workspace, readerId, otherId, guestId };
   }
 
   it('shows scope picker only for private shared creation, excludes creator, caps guest roles, and passes members on create', async () => {
@@ -446,35 +448,546 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       },
     });
 
-    // Both starter kits and saved workspace template rows show before any collaborator is chosen.
-    expect(await screen.findByTestId(savedTemplateTestId)).toBeInTheDocument();
+    // Mode tabs exist, blank tab is active by default, and switching to Kits/Templates shows each panel.
+    expect(screen.getByTestId('new-tab-kits')).toBeInTheDocument();
+    expect(screen.getByTestId('new-tab-templates')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
     expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    expect(await screen.findByTestId(savedTemplateTestId)).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
 
-    // Switching to private with zero selected collaborators still shows both sections.
+    // Switching to private with zero selected collaborators still offers Kits and saved templates.
     await fireEvent.click(screen.getByTestId('new-visibility-private'));
     const picker = await screen.findByTestId('new-private-members');
-    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    expect(screen.getByTestId('new-tab-kits')).toBeInTheDocument();
     expect(screen.getByTestId(savedTemplateTestId)).toBeInTheDocument();
 
-    // Picking an initial collaborator hides both starter templates and saved workspace templates,
-    // while keeping the local R&R board template that forwards initial members.
+    // Switch to Kits, then pick an initial collaborator: Kits tab disappears immediately and active tab resets to Blank.
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
     const addOther = picker.querySelector<HTMLButtonElement>(
       `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
     );
     if (!addOther) throw new Error('expected add button for regular teammate');
     await fireEvent.click(addOther);
+    expect(screen.queryByTestId('new-tab-kits')).toBeNull();
     expect(screen.queryByTestId('starter-templates')).toBeNull();
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('empty-board')).toBeInTheDocument();
+
+    // In Templates tab, saved workspace templates hide while the local R&R board template remains.
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
     expect(screen.queryByTestId(savedTemplateTestId)).toBeNull();
     expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
 
-    // Removing the last selected collaborator restores both starter kits and saved workspace templates.
+    // Removing the last selected collaborator restores the Kits tab and saved workspace templates.
     const otherRow = picker.querySelector<HTMLElement>(
       `[data-testid="new-private-member-row"][data-user-id="${otherId}"]`,
     );
     if (!otherRow) throw new Error('expected selected row for regular teammate');
     await fireEvent.click(within(otherRow).getByRole('button'));
-    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    expect(screen.getByTestId('new-tab-kits')).toBeInTheDocument();
     expect(screen.getByTestId(savedTemplateTestId)).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+  });
+
+  it('defaults to the Blank tab with templates and starter kits unmounted and routes Enter focus per active tab', async () => {
+    const { workspace } = await makeSharedWorkspace();
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('empty-board')).toBeInTheDocument();
+    expect(screen.queryByTestId('templates')).toBeNull();
+    expect(screen.queryByTestId('starter-templates')).toBeNull();
+
+    const titleInput = screen.getByTestId('new-title');
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(screen.getByTestId('empty-board'));
+
+    // Switching to Templates routes Enter from title to the first template action button.
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    const firstTemplateUse = await screen.findByTestId('use-template-academic-rnr');
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(firstTemplateUse);
+
+    // Switching to Starter kits routes Enter from title to the first starter kit button.
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    const firstKitButton = screen.getByTestId('create-starter-edu_lab_seminar');
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(firstKitButton);
+  });
+
+  it('supports roving ArrowRight, ArrowLeft, Home, and End keyboard navigation across mode tabs', async () => {
+    const { workspace } = await makeSharedWorkspace();
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    const blankTab = screen.getByTestId('new-tab-blank');
+    const templatesTab = screen.getByTestId('new-tab-templates');
+    const kitsTab = screen.getByTestId('new-tab-kits');
+
+    expect(blankTab).toHaveAttribute('tabindex', '0');
+    expect(templatesTab).toHaveAttribute('tabindex', '-1');
+    expect(kitsTab).toHaveAttribute('tabindex', '-1');
+
+    blankTab.focus();
+    await fireEvent.keyDown(blankTab, { key: 'ArrowRight' });
+    expect(templatesTab).toHaveAttribute('aria-selected', 'true');
+    expect(templatesTab).toHaveAttribute('tabindex', '0');
+    expect(document.activeElement).toBe(templatesTab);
+
+    await fireEvent.keyDown(templatesTab, { key: 'ArrowRight' });
+    expect(kitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(kitsTab);
+
+    await fireEvent.keyDown(kitsTab, { key: 'ArrowRight' });
+    expect(blankTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(blankTab);
+
+    await fireEvent.keyDown(blankTab, { key: 'ArrowLeft' });
+    expect(kitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(kitsTab);
+
+    await fireEvent.keyDown(kitsTab, { key: 'Home' });
+    expect(blankTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(blankTab);
+
+    await fireEvent.keyDown(blankTab, { key: 'End' });
+    expect(kitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(kitsTab);
+  });
+
+  it('filters templates by kind using aria-pressed pills without adding radio controls', async () => {
+    const { world, workspace } = await makeSharedWorkspace();
+    const now = Date.now();
+    world.containers.set('tpl-course-1', {
+      id: 'tpl-course-1',
+      workspaceId: world.workspace.id,
+      kind: 'course',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Study Blueprint',
+      description: 'Weekly spaced study plan',
+      icon: '📚',
+      createdBy: 'system',
+      modifiedBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+      isTemplate: true,
+      isBuiltin: true,
+      showDescription: false,
+      templateVersion: 14,
+      cardProperties: [],
+      properties: { templateKey: 'course-blueprint' },
+    });
+    world.containers.set('tpl-wiki-1', {
+      id: 'tpl-wiki-1',
+      workspaceId: world.workspace.id,
+      kind: 'wiki',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Team Handbook',
+      description: 'Operating manual',
+      icon: '📘',
+      createdBy: 'system',
+      modifiedBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+      isTemplate: true,
+      isBuiltin: true,
+      showDescription: false,
+      templateVersion: 14,
+      cardProperties: [],
+      properties: { templateKey: 'wiki-handbook' },
+    });
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: true,
+        workspaceName: 'My space',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    const dialog = screen.getByTestId('template-picker');
+    expect(within(dialog).queryAllByRole('radio')).toHaveLength(0);
+
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    expect(await screen.findByTestId('use-template-course-blueprint')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+
+    const allFilter = screen.getByTestId('template-filter-all');
+    const boardFilter = screen.getByTestId('template-filter-board');
+    const wikiFilter = screen.getByTestId('template-filter-wiki');
+    const courseFilter = screen.getByTestId('template-filter-course');
+    expect(allFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(boardFilter).toHaveAttribute('aria-pressed', 'false');
+    // Filter pills are pressed buttons, never radios.
+    expect(within(dialog).queryAllByRole('radio')).toHaveLength(0);
+
+    await fireEvent.click(courseFilter);
+    expect(courseFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(allFilter).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('use-template-course-blueprint')).toBeInTheDocument();
+    expect(screen.queryByTestId('use-template-academic-rnr')).toBeNull();
+    expect(screen.queryByTestId('use-template-wiki-handbook')).toBeNull();
+
+    await fireEvent.click(boardFilter);
+    expect(boardFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+    expect(screen.queryByTestId('use-template-course-blueprint')).toBeNull();
+    expect(screen.queryByTestId('use-template-wiki-handbook')).toBeNull();
+
+    await fireEvent.click(wikiFilter);
+    expect(wikiFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
+    expect(screen.queryByTestId('use-template-academic-rnr')).toBeNull();
+
+    await fireEvent.click(allFilter);
+    expect(allFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('use-template-course-blueprint')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-wiki-handbook')).toBeInTheDocument();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+  });
+
+  it('preserves starter-kit in-flight guard and error state across tab switches', async () => {
+    const { backend, workspace } = await makeSharedWorkspace();
+    let rejectCreate: ((reason?: unknown) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((_resolve, reject) => {
+          rejectCreate = reject;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    // Only mounted panels are referenced by aria-controls.
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-controls');
+    expect(screen.getByTestId('new-tab-templates')).not.toHaveAttribute('aria-controls');
+    expect(screen.getByTestId('new-tab-kits')).not.toHaveAttribute('aria-controls');
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    const eduButton = screen.getByTestId('create-starter-edu_lab_seminar');
+    await fireEvent.click(eduButton);
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+    expect(eduButton).toBeDisabled();
+
+    // Switching away and back keeps StarterTemplatesSection mounted so the in-flight guard holds.
+    await fireEvent.click(screen.getByTestId('new-tab-blank'));
+    expect(screen.getByTestId('new-tab-kits')).toHaveAttribute('aria-controls');
+    expect(screen.getByTestId('new-tab-templates')).not.toHaveAttribute('aria-controls');
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    const eduButtonAgain = screen.getByTestId('create-starter-edu_lab_seminar');
+    expect(eduButtonAgain).toBeDisabled();
+    await fireEvent.click(eduButtonAgain);
+    expect(create).toHaveBeenCalledTimes(1);
+
+    // A rejection settling while on another tab surfaces its error once returning to Starter kits.
+    await fireEvent.click(screen.getByTestId('new-tab-blank'));
+    if (!rejectCreate) throw new Error('expected deferred starterTemplates.create rejecter');
+    rejectCreate(new Error('network down'));
+    await Promise.resolve();
+    await tick();
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    expect(await screen.findByTestId('starter-template-error')).toBeVisible();
+  });
+
+  it('ignores a deferred starter-kit completion after the dialog closes and reopens', async () => {
+    const { world, backend, workspace } = await makeSharedWorkspace();
+    let resolveCreate: ((value: StarterTemplateCreated) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+    const onEditTemplate = vi.fn();
+
+    const view = render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate,
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    await fireEvent.click(screen.getByTestId('create-starter-edu_lab_seminar'));
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    await view.rerender({ open: false });
+    await view.rerender({ open: true });
+    expect(screen.getByTestId('template-picker')).toBeVisible();
+
+    const primary: Container = {
+      id: 'kit-reopen-board',
+      workspaceId: world.workspace.id,
+      kind: 'board',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Lab Seminar',
+      description: '',
+      icon: '',
+      createdBy: 'u1',
+      modifiedBy: 'u1',
+      createdAt: 1,
+      updatedAt: 1,
+      isTemplate: false,
+      isBuiltin: false,
+      showDescription: false,
+      templateVersion: 0,
+      cardProperties: [],
+      properties: {},
+    };
+    if (!resolveCreate) throw new Error('expected deferred starterTemplates.create resolver');
+    resolveCreate({ preset: 'edu_lab_seminar', containers: [primary], form: null });
+    await Promise.resolve();
+    await tick();
+
+    expect(onEditTemplate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('template-picker')).toBeVisible();
+  });
+
+  it('ignores a deferred starter-kit completion after switching to Invited only and picking an initial member', async () => {
+    const { world, backend, workspace, otherId } = await makeSharedWorkspace();
+    let resolveCreate: ((value: StarterTemplateCreated) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+    const onEditTemplate = vi.fn();
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate,
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    await fireEvent.click(screen.getByTestId('create-starter-edu_lab_seminar'));
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    await fireEvent.click(screen.getByTestId('new-visibility-private'));
+    const picker = await screen.findByTestId('new-private-members');
+    const addOther = picker.querySelector<HTMLButtonElement>(
+      `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
+    );
+    if (!addOther) throw new Error('expected add button for regular teammate');
+    await fireEvent.click(addOther);
+    expect(screen.queryByTestId('new-tab-kits')).toBeNull();
+
+    const primary: Container = {
+      id: 'kit-members-board',
+      workspaceId: world.workspace.id,
+      kind: 'board',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Lab Seminar',
+      description: '',
+      icon: '',
+      createdBy: 'u1',
+      modifiedBy: 'u1',
+      createdAt: 1,
+      updatedAt: 1,
+      isTemplate: false,
+      isBuiltin: false,
+      showDescription: false,
+      templateVersion: 0,
+      cardProperties: [],
+      properties: {},
+    };
+    if (!resolveCreate) throw new Error('expected deferred starterTemplates.create resolver');
+    resolveCreate({ preset: 'edu_lab_seminar', containers: [primary], form: null });
+    await Promise.resolve();
+    await tick();
+
+    expect(onEditTemplate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('template-picker')).toBeVisible();
+  });
+
+  it('wires aria-describedby on the open visibility radio only while its hint is rendered and falls back Enter focus to panels', async () => {
+    const { backend, workspace } = await makeSharedWorkspace();
+    let resolveTemplates: ((list: Container[]) => void) | undefined;
+    vi.spyOn(workspace, 'templates').mockImplementation(
+      () =>
+        new Promise<Container[]>((resolve) => {
+          resolveTemplates = resolve;
+        }),
+    );
+    let resolveCreate: ((value: StarterTemplateCreated) => void) | undefined;
+    const create = vi.fn<StarterTemplates['create']>(
+      () =>
+        new Promise<StarterTemplateCreated>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    vi.spyOn(backend, 'starterTemplates').mockResolvedValue({ create });
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    const openRadio = screen.getByTestId('new-visibility-open');
+    const privateRadio = screen.getByTestId('new-visibility-private');
+    const hintId = openRadio.getAttribute('aria-describedby');
+    expect(hintId).toBeTruthy();
+    expect(hintId ? document.getElementById(hintId) : null).toHaveTextContent('Acme');
+    expect(privateRadio).not.toHaveAttribute('aria-describedby');
+
+    await fireEvent.click(privateRadio);
+    expect(openRadio).not.toHaveAttribute('aria-describedby');
+    expect(privateRadio).not.toHaveAttribute('aria-describedby');
+    expect(hintId ? document.getElementById(hintId) : null).toBeNull();
+
+    // While templates are loading (no enabled buttons), Enter in title moves focus to the panel.
+    const titleInput = screen.getByTestId('new-title');
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    const templatesTab = screen.getByTestId('new-tab-templates');
+    const templatesPanelId = templatesTab.getAttribute('aria-controls');
+    const templatesPanel = templatesPanelId ? document.getElementById(templatesPanelId) : null;
+    expect(templatesPanel).not.toBeNull();
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(templatesPanel);
+    resolveTemplates?.([]);
+
+    // While a starter kit is in flight (all kit buttons disabled), Enter moves focus to the kits panel.
+    await fireEvent.click(screen.getByTestId('new-tab-kits'));
+    await fireEvent.click(screen.getByTestId('create-starter-edu_lab_seminar'));
+    await vi.waitFor(() => {
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+    const kitsTab = screen.getByTestId('new-tab-kits');
+    const kitsPanelId = kitsTab.getAttribute('aria-controls');
+    const kitsPanel = kitsPanelId ? document.getElementById(kitsPanelId) : null;
+    expect(kitsPanel).not.toBeNull();
+    titleInput.focus();
+    await fireEvent.keyDown(titleInput, { key: 'Enter' });
+    expect(document.activeElement).toBe(kitsPanel);
+    resolveCreate?.({ preset: 'edu_lab_seminar', containers: [], form: null });
+  });
+
+  it('resets active tab and template kind filter when the dialog closes and reopens', async () => {
+    const { world, workspace } = await makeSharedWorkspace();
+    const now = Date.now();
+    world.containers.set('tpl-course-reopen', {
+      id: 'tpl-course-reopen',
+      workspaceId: world.workspace.id,
+      kind: 'course',
+      visibility: 'open',
+      minimumRole: 'editor',
+      title: 'Study Blueprint',
+      description: 'Weekly spaced study plan',
+      icon: '📚',
+      createdBy: 'system',
+      modifiedBy: 'system',
+      createdAt: now,
+      updatedAt: now,
+      isTemplate: true,
+      isBuiltin: true,
+      showDescription: false,
+      templateVersion: 14,
+      cardProperties: [],
+      properties: { templateKey: 'course-blueprint' },
+    });
+
+    const view = render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: true,
+        workspaceName: 'My space',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    const courseFilter = await screen.findByTestId('template-filter-course');
+    await fireEvent.click(courseFilter);
+    expect(courseFilter).toHaveAttribute('aria-pressed', 'true');
+
+    await view.rerender({ open: false });
+    await view.rerender({ open: true });
+
+    expect(screen.getByTestId('new-tab-blank')).toHaveAttribute('aria-selected', 'true');
+    await fireEvent.click(screen.getByTestId('new-tab-templates'));
+    expect(await screen.findByTestId('template-filter-all')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('template-filter-course')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('enforces the 200-entry cap on initial users and teams in NewInitialMembersPicker', async () => {

@@ -72,16 +72,16 @@
       <button
         type="button"
         data-testid={card.testId}
-        class="flex min-h-touch flex-col items-start gap-1 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+        class="flex min-h-touch min-w-0 flex-col items-start gap-1 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         onclick={() => {
           onPick(kind);
         }}
       >
-        <span class="flex items-center gap-2 font-medium">
-          <Icon class="size-4 text-muted-foreground" />
-          {card.name()}
+        <span class="flex max-w-full items-center gap-2 text-sm font-medium">
+          <Icon class="size-4 shrink-0 text-muted-foreground" />
+          <span class="truncate">{card.name()}</span>
         </span>
-        <span class="text-xs text-muted-foreground">{card.hint()}</span>
+        <span class="line-clamp-2 text-xs text-muted-foreground">{card.hint()}</span>
       </button>
     </li>
   {/each}

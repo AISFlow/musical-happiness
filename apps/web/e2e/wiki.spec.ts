@@ -98,8 +98,11 @@ test.describe('a new wiki', () => {
     await showSidebar(page);
     await sidebar(page).getByTestId('add-board').click();
     const picker = page.getByTestId('template-picker');
-    await expect(picker.getByTestId('templates')).toBeAttached();
+    await expect(picker.getByTestId('empty-board')).toBeVisible();
     // The wiki is named so; a template's description may say "handbook" in passing.
+    await expect(picker.getByText('Handbook', { exact: true })).toHaveCount(0);
+    await picker.getByTestId('new-tab-templates').click();
+    await expect(picker.getByTestId('templates')).toBeAttached();
     await expect(picker.getByText('Handbook', { exact: true })).toHaveCount(0);
   });
 

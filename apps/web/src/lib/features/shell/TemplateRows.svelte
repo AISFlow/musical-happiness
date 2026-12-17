@@ -3,25 +3,13 @@
   workspace's own (which can be opened to be changed), the built-in ones, and
   those the browser makes itself (`local`: a journal's R&R board).
 -->
-<script module lang="ts">
-  import type { ContainerKind } from '$lib/logic/wire.ts';
-
-  /** A template the browser makes itself, not a copy of a container. */
-  export interface LocalTemplate {
-    key: string;
-    kind: ContainerKind;
-    icon: string;
-    title: string;
-    description: string;
-  }
-</script>
-
 <script lang="ts">
   import PencilIcon from '@lucide/svelte/icons/pencil';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { Container } from '$lib/logic/wire.ts';
+  import type { Container, ContainerKind } from '$lib/logic/wire.ts';
+  import type { LocalTemplate } from '$lib/state/new-container.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ContainerIcon from './ContainerIcon.svelte';
@@ -66,12 +54,15 @@
       <ul class="grid gap-1">
         {#each group.list as template (template.id)}
           {@const title = titleOf(template)}
-          <li class="flex items-start gap-2 rounded-md p-2 hover:bg-accent" data-template={title}>
+          <li
+            class="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-accent"
+            data-template={title}
+          >
             <ContainerIcon icon={template.icon} kind={template.kind} {title} {locale} />
             <div class="min-w-0 flex-1">
-              <p class="truncate font-medium">{title}</p>
+              <p class="truncate text-sm font-medium">{title}</p>
               {#if template.description}
-                <p class="line-clamp-2 text-xs text-muted-foreground">{template.description}</p>
+                <p class="line-clamp-1 text-xs text-muted-foreground">{template.description}</p>
               {/if}
             </div>
             {#if !template.isBuiltin}
@@ -101,7 +92,7 @@
         {/each}
         {#each group.own as template (template.key)}
           <li
-            class="flex items-start gap-2 rounded-md p-2 hover:bg-accent"
+            class="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-accent"
             data-template={template.title}
           >
             <ContainerIcon
@@ -111,8 +102,8 @@
               {locale}
             />
             <div class="min-w-0 flex-1">
-              <p class="truncate font-medium">{template.title}</p>
-              <p class="line-clamp-2 text-xs text-muted-foreground">{template.description}</p>
+              <p class="truncate text-sm font-medium">{template.title}</p>
+              <p class="line-clamp-1 text-xs text-muted-foreground">{template.description}</p>
             </div>
             <Button
               variant="outline"

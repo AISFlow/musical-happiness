@@ -20,7 +20,7 @@
     "request": "(observation)",
     "status": 0,
     "body": [
-      13
+      14
     ]
   },
   {
@@ -253,7 +253,7 @@
       },
       "properties": {},
       "showDescription": true,
-      "templateVersion": 13,
+      "templateVersion": 14,
       "title": "Getting started with FVOCI",
       "updatedAt": "<ts>",
       "visibility": "private",
