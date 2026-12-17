@@ -46,6 +46,7 @@ mod course_schedules;
 mod courses;
 mod cross_workspace_copy;
 pub(crate) mod dav;
+pub(crate) mod dav_vault;
 mod diaries;
 mod doomed;
 mod download;
@@ -243,8 +244,6 @@ pub use oidc::{
     BackTo, CALLBACK_PATH, Callback, FinishedLogin, LOGIN_FLOW_LIFETIME_MILLIS, LoginFailure,
     Returned, StartedLogin,
 };
-pub use oidc_carry::HELD_SIGN_IN_LIFETIME_MILLIS;
-pub use oidc_settings::secret_context;
 pub use operator_compliance::{
     OPERATOR_STEP_UP_WINDOW_MILLIS, OperatorAuditFilter, OperatorContext, OperatorRegisterQuery,
 };
@@ -259,12 +258,9 @@ pub use reached::{BlockAction, Reached};
 pub(crate) use reached::{refusal, require_granted};
 pub use readiness::{Readiness, ReadinessCheck};
 pub use reconcile::{Found, Reconciliation, UNRECORDED_MIN_AGE_MILLIS, Unrecorded};
-pub use references::MAX_REFERENCE_IDS;
 pub use shared_reads::{MAX_SHARED_READ_FAILURES, SHARED_READ_WINDOW, SharedReads};
 pub use signups::{ConfirmedSignup, Registrant, SignupMarker};
 pub use sso::{Asker, SessionKept, SessionMade};
-pub use teams::members_as_told;
-pub use time_entries::TimeEntryQuery;
 pub use trip_xlsx::{MAX_XLSX_UPLOAD_BYTES, trip_template_xlsx};
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use upload_limits::LargeUploadSlot;
@@ -278,6 +274,8 @@ pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover}
 pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost, trip_exports::TripExport};
 pub use {dav::VerifiedDavToken, export::ExportedArchive, geo::geo_key_context};
 pub use {housekeeping::TrashPurged, limits::OrgLimits, trips::TripStart, users::sanitize};
+pub use {oidc_carry::HELD_SIGN_IN_LIFETIME_MILLIS, oidc_settings::secret_context};
+pub use {references::MAX_REFERENCE_IDS, teams::members_as_told, time_entries::TimeEntryQuery};
 pub use {workspace_graph::GraphAsked, workspace_graph::GraphFocus, workspaces::Entered};
 
 use std::sync::Arc;
@@ -373,6 +371,8 @@ struct Inner {
     bookmarks: bookmarks::BookmarkClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
+    /// Process-wide in-memory locks, scratch quarantine, and path aliases for `/dav/vault/**`.
+    dav_vault: dav_vault::VaultRuntime,
     dav_token_limits: crate::auth::api_token::TokenLimits,
     readers: assembly::ChildReaders,
     paper_http: reqwest::Client,

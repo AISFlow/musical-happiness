@@ -11,7 +11,11 @@
 //! ([`NewBodyFiles::Recorded`]): what a request checked before the write began is not
 //! collected under it.
 
+mod delete;
+
 use std::collections::{BTreeMap, BTreeSet};
+
+pub use self::delete::DeleteFileOutcome;
 
 use fvoci_model::{Block, BlockError, BlockType, FileRecord};
 

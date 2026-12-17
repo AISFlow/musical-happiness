@@ -5434,9 +5434,9 @@ export interface paths {
          *     `previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more
          *     than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). External
          *     `https://` image links in body Markdown are converted to plain links or text without a
-         *     warning; internal `fvoci-file://` image or file references are stripped with a
-         *     `bodyFilesDropped` warning (an import brings no files); a body whose Markdown cannot be
-         *     read is left out with `bodyDropped`.
+         *     warning; local `attachments/{filename}` image or file references are stripped with a
+         *     `bodyFilesDropped` warning (an FVOCI spreadsheet import brings no files); a body whose
+         *     Markdown cannot be read is left out with `bodyDropped`.
          *
          *     It is an import as `importArchive` is: a user runs one import at a time, and the
          *     server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
@@ -7872,9 +7872,10 @@ export interface paths {
         };
         /**
          * The files of a board
-         * @description The files uploaded to the board or wiki, for whoever reads it, oldest first: what a
-         *     body names by `fileId` (in Markdown `fvoci-file://{fileId}`). A file no body or
-         *     attachment shows any more is listed until the server lets it go.
+         * @description The files uploaded to the FVOCI board or wiki, for whoever reads it, oldest first:
+         *     JSON body blocks reference them by `fileId`, while Markdown bodies and WebDAV vaults
+         *     reference them by standard `CommonMark` `attachments/{filename}` links. A file no body
+         *     or attachment shows any more is listed until the server lets it go.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -15685,12 +15686,12 @@ export interface components {
             /**
              * @description The body in Markdown, as `getCard` with `format=markdown` gives it in place of
              *     `body`, left out otherwise: `bodyMarkdown` of `patchCard` writes it back, and
-             *     `appendCardMarkdown` adds to it. Files of the board are named
-             *     `fvoci-file://{fileId}` (an image `![alt](fvoci-file://…)`, a file
-             *     `[name](fvoci-file://…)`), people `@[name](fvoci-user://{userId})`, cards and
-             *     pages `[[id]]`; a formula is `$…$`, one of its own block `$$…$$`. A ``, ``,
-             *     `$` or any other mark Markdown would read is written after a backslash in text.
-             *     An empty paragraph is not written.
+             *     `appendCardMarkdown` adds to it. Files of the FVOCI board use standard `CommonMark`
+             *     `attachments/{filename}` links (image `![alt](attachments/{filename})`, file
+             *     `[name](attachments/{filename})`, wrapped in `<...>` when the name has spaces),
+             *     people `@[name](fvoci-user://{userId})`, cards and pages `[[id]]`; math is `$…$`
+             *     or `$$…$$`. Markdown punctuation in text is backslash-escaped; empty paragraphs
+             *     are omitted.
              */
             bodyMarkdown?: string;
             /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
@@ -20442,8 +20443,9 @@ export interface components {
             /** @description The lower-cased extension of the name, with its leading dot. */
             extension: string;
             /**
-             * @description The name the file is asked for under (`getFile`), and named by in a body
-             *     (`fileId` of an image or a file block, `fvoci-file://{fileId}` in Markdown).
+             * @description The stored identifier used with `getFile` and JSON body blocks (`fileId`); in
+             *     FVOCI Markdown bodies and vaults, reference attachments via standard `CommonMark`
+             *     `attachments/{filename}` links using the uploaded `name`.
              */
             fileId: string;
             /** @description The name the file was uploaded under. */
@@ -20592,9 +20594,10 @@ export interface components {
         /** @description Markdown to add after the last of a body. */
         MarkdownAppend: {
             /**
-             * @description The Markdown (`CommonMark` with the tables, strikethrough and task lists of
-             *     GFM). A file of the card's board is named `fvoci-file://{fileId}`: an image as
-             *     `![alt](fvoci-file://{fileId})`, any other file as `[name](fvoci-file://{fileId})`.
+             * @description The Markdown (`CommonMark` with GFM tables, strikethrough, and task lists).
+             *     Files attached to the FVOCI board use standard `CommonMark` relative paths
+             *     `attachments/{filename}`: images as `![alt](attachments/{filename})` and other
+             *     files as `[name](attachments/{filename})` (wrap in `<...>` if the name has spaces).
              */
             markdown: string;
         };

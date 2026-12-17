@@ -27,9 +27,10 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MarkdownAppend {
-    /// The Markdown (`CommonMark` with the tables, strikethrough and task lists of
-    /// GFM). A file of the card's board is named `fvoci-file://{fileId}`: an image as
-    /// `![alt](fvoci-file://{fileId})`, any other file as `[name](fvoci-file://{fileId})`.
+    /// The Markdown (`CommonMark` with GFM tables, strikethrough, and task lists).
+    /// Files attached to the FVOCI board use standard `CommonMark` relative paths
+    /// `attachments/{filename}`: images as `![alt](attachments/{filename})` and other
+    /// files as `[name](attachments/{filename})` (wrap in `<...>` if the name has spaces).
     pub(crate) markdown: String,
 }
 

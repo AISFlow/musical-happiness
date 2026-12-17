@@ -3939,7 +3939,7 @@
             ]
           },
           "bodyMarkdown": {
-            "description": "The body in Markdown, as `getCard` with `format=markdown` gives it in place of\n`body`, left out otherwise: `bodyMarkdown` of `patchCard` writes it back, and\n`appendCardMarkdown` adds to it. Files of the board are named\n`fvoci-file://{fileId}` (an image `![alt](fvoci-file://…)`, a file\n`[name](fvoci-file://…)`), people `@[name](fvoci-user://{userId})`, cards and\npages `[[id]]`; a formula is `$…$`, one of its own block `$$…$$`. A ``, ``,\n`$` or any other mark Markdown would read is written after a backslash in text.\nAn empty paragraph is not written.",
+            "description": "The body in Markdown, as `getCard` with `format=markdown` gives it in place of\n`body`, left out otherwise: `bodyMarkdown` of `patchCard` writes it back, and\n`appendCardMarkdown` adds to it. Files of the FVOCI board use standard `CommonMark`\n`attachments/{filename}` links (image `![alt](attachments/{filename})`, file\n`[name](attachments/{filename})`, wrapped in `<...>` when the name has spaces),\npeople `@[name](fvoci-user://{userId})`, cards and pages `[[id]]`; math is `$…$`\nor `$$…$$`. Markdown punctuation in text is backslash-escaped; empty paragraphs\nare omitted.",
             "type": "string"
           },
           "cardKey": {
@@ -13938,7 +13938,7 @@
             "type": "string"
           },
           "fileId": {
-            "description": "The name the file is asked for under (`getFile`), and named by in a body\n(`fileId` of an image or a file block, `fvoci-file://{fileId}` in Markdown).",
+            "description": "The stored identifier used with `getFile` and JSON body blocks (`fileId`); in\nFVOCI Markdown bodies and vaults, reference attachments via standard `CommonMark`\n`attachments/{filename}` links using the uploaded `name`.",
             "type": "string"
           },
           "name": {
@@ -14201,7 +14201,7 @@
         "description": "Markdown to add after the last of a body.",
         "properties": {
           "markdown": {
-            "description": "The Markdown (`CommonMark` with the tables, strikethrough and task lists of\nGFM). A file of the card's board is named `fvoci-file://{fileId}`: an image as\n`![alt](fvoci-file://{fileId})`, any other file as `[name](fvoci-file://{fileId})`.",
+            "description": "The Markdown (`CommonMark` with GFM tables, strikethrough, and task lists).\nFiles attached to the FVOCI board use standard `CommonMark` relative paths\n`attachments/{filename}`: images as `![alt](attachments/{filename})` and other\nfiles as `[name](attachments/{filename})` (wrap in `<...>` if the name has spaces).",
             "type": "string"
           }
         },
@@ -43254,7 +43254,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
       "post": {
-        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). External\n`https://` image links in body Markdown are converted to plain links or text without a\nwarning; internal `fvoci-file://` image or file references are stripped with a\n`bodyFilesDropped` warning (an import brings no files); a body whose Markdown cannot be\nread is left out with `bodyDropped`.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
+        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). External\n`https://` image links in body Markdown are converted to plain links or text without a\nwarning; local `attachments/{filename}` image or file references are stripped with a\n`bodyFilesDropped` warning (an FVOCI spreadsheet import brings no files); a body whose\nMarkdown cannot be read is left out with `bodyDropped`.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
         "operationId": "importSpreadsheetBoard",
         "parameters": [
           {
@@ -50721,7 +50721,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/files": {
       "get": {
-        "description": "The files uploaded to the board or wiki, for whoever reads it, oldest first: what a\nbody names by `fileId` (in Markdown `fvoci-file://{fileId}`). A file no body or\nattachment shows any more is listed until the server lets it go.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The files uploaded to the FVOCI board or wiki, for whoever reads it, oldest first:\nJSON body blocks reference them by `fileId`, while Markdown bodies and WebDAV vaults\nreference them by standard `CommonMark` `attachments/{filename}` links. A file no body\nor attachment shows any more is listed until the server lets it go.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "listContainerFiles",
         "parameters": [
           {

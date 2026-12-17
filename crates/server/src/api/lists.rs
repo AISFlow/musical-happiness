@@ -89,9 +89,10 @@ async fn handle_list_workspace_containers(
 
 /// The files of a board
 ///
-/// The files uploaded to the board or wiki, for whoever reads it, oldest first: what a
-/// body names by `fileId` (in Markdown `fvoci-file://{fileId}`). A file no body or
-/// attachment shows any more is listed until the server lets it go.
+/// The files uploaded to the FVOCI board or wiki, for whoever reads it, oldest first:
+/// JSON body blocks reference them by `fileId`, while Markdown bodies and WebDAV vaults
+/// reference them by standard `CommonMark` `attachments/{filename}` links. A file no body
+/// or attachment shows any more is listed until the server lets it go.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}/files",

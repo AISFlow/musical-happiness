@@ -121,6 +121,7 @@ impl App {
                 reader,
                 bookmarks,
                 basemap,
+                dav_vault: super::dav_vault::VaultRuntime::default(),
                 dav_token_limits,
                 settings,
                 paper_upkeep: super::paper_ingest::Upkeep::default(),
@@ -130,6 +131,13 @@ impl App {
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
         })
+    }
+
+    /// Process-wide in-memory runtime for `/dav/vault/**` locks, scratch quarantine,
+    /// empty Wiki directories, and `PUT` path aliases.
+    #[must_use]
+    pub(crate) fn dav_vault_runtime(&self) -> &super::dav_vault::VaultRuntime {
+        &self.inner.dav_vault
     }
 
     /// The readers of PDFs and of Anki decks, whose children share one budget of memory

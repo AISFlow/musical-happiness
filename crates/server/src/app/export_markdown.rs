@@ -16,7 +16,7 @@
 mod board_csv;
 pub(super) mod layout;
 pub(super) mod names;
-mod vault;
+pub(super) mod vault;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -300,7 +300,7 @@ impl App {
 }
 
 /// What a file of a container of `kind` is called whose title gives no name.
-fn kind_name(kind: ContainerKind) -> &'static str {
+pub(super) fn kind_name(kind: ContainerKind) -> &'static str {
     match kind {
         ContainerKind::Board => "board",
         ContainerKind::Wiki => "wiki",

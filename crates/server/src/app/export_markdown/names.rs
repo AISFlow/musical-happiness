@@ -25,7 +25,7 @@ const NOT_IN_LINKS: [char; 2] = ['#', '%'];
 /// name ([`NOT_IN_LINKS`]), without the blanks and dots at its ends, cut between graphemes
 /// to [`NAME_CHARS`] and [`NAME_BYTES`], as Windows takes it. It is in NFC, so that
 /// [`Folder`] tells names apart as the archive's entries will be.
-pub(super) fn name_of(title: &str, fallback: &str) -> String {
+pub(in crate::app) fn name_of(title: &str, fallback: &str) -> String {
     let Some(name) = CleanFilename::from_title(title) else {
         return fallback.to_owned();
     };
@@ -87,7 +87,7 @@ pub(in crate::app) struct Folder {
 impl Folder {
     /// A folder in which the names `reserved` are another's already: `files` at the top
     /// of an export, for its files.
-    pub(super) fn reserving(reserved: &[&str]) -> Self {
+    pub(in crate::app) fn reserving(reserved: &[&str]) -> Self {
         Self {
             taken: reserved.iter().map(|name| name.to_lowercase()).collect(),
         }
@@ -104,7 +104,7 @@ impl Folder {
     /// once: a page's file (`.md`) and the folder beside it of what is below it (no
     /// extension), neither of which may be another's (a page `Plan.md` beside a page
     /// `Plan` would have a folder `Plan.md` beside a file of that name).
-    pub(super) fn take_stem(&mut self, stem: &str, extensions: &[&str]) -> String {
+    pub(in crate::app) fn take_stem(&mut self, stem: &str, extensions: &[&str]) -> String {
         let mut count = 1;
         loop {
             let candidate = if count == 1 {
@@ -126,7 +126,7 @@ impl Folder {
 }
 
 /// A value of the front matter, in double quotes: what YAML reads back as it was.
-pub(super) fn yaml_text(value: &str) -> String {
+pub(in crate::app) fn yaml_text(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for character in value.chars() {

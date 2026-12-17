@@ -456,7 +456,7 @@ impl App {
 /// another workspace, `404` for what is no workspace of theirs. A guest of the workspace
 /// sees the boards it was invited to and nothing else of it: for them it is as absent as
 /// for one who is no member.
-async fn dav_member_role(
+pub(crate) async fn dav_member_role(
     verified: &VerifiedDavToken,
     workspace_id: &str,
 ) -> Result<WorkspaceRole, AppError> {

@@ -145,12 +145,12 @@ pub struct Card {
     pub preview: Option<CardPreview>,
     /// The body in Markdown, as `getCard` with `format=markdown` gives it in place of
     /// `body`, left out otherwise: `bodyMarkdown` of `patchCard` writes it back, and
-    /// `appendCardMarkdown` adds to it. Files of the board are named
-    /// `fvoci-file://{fileId}` (an image `![alt](fvoci-file://…)`, a file
-    /// `[name](fvoci-file://…)`), people `@[name](fvoci-user://{userId})`, cards and
-    /// pages `[[id]]`; a formula is `$…$`, one of its own block `$$…$$`. A `[`, `]`,
-    /// `$` or any other mark Markdown would read is written after a backslash in text.
-    /// An empty paragraph is not written.
+    /// `appendCardMarkdown` adds to it. Files of the FVOCI board use standard `CommonMark`
+    /// `attachments/{filename}` links (image `![alt](attachments/{filename})`, file
+    /// `[name](attachments/{filename})`, wrapped in `<...>` when the name has spaces),
+    /// people `@[name](fvoci-user://{userId})`, cards and pages `[[id]]`; math is `$…$`
+    /// or `$$…$$`. Markdown punctuation in text is backslash-escaped; empty paragraphs
+    /// are omitted.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub body_markdown: Option<String>,

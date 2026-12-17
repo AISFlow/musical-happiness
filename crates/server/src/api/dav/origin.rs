@@ -32,6 +32,15 @@ pub(super) enum DavRoute {
     },
     /// `/dav/_tus/{upload_id}` (TUS v1.0.0 upload endpoint; wired on top of core DAV).
     Tus(String),
+    /// `/dav/vault` or `/dav/vault/` root (`OPTIONS` -> `200 OK`, other methods -> `404`).
+    VaultRoot,
+    /// `/dav/vault/personal` or `/dav/vault/personal/…`.
+    VaultPersonal(Vec<String>),
+    /// `/dav/vault/w/{workspace_id}` or `/dav/vault/w/{workspace_id}/…`.
+    VaultWorkspace {
+        workspace_id: String,
+        segments: Vec<String>,
+    },
 }
 
 /// Why a `Destination` header was rejected.
@@ -290,6 +299,48 @@ pub(super) fn parse_dav_route(
                 return Err(RouteParseError::NotUnderDav);
             }
             Ok(DavRoute::Tus(id.to_owned()))
+        }
+        "vault" => parse_vault_subroute(tail, mode),
+        _ => Err(RouteParseError::NotUnderDav),
+    }
+}
+
+fn parse_vault_subroute(tail: &str, mode: PathMode) -> Result<DavRoute, RouteParseError> {
+    if tail.is_empty() {
+        return Ok(DavRoute::VaultRoot);
+    }
+    let (sub, rest) = match tail.split_once('/') {
+        Some((head, rest)) => (head, rest),
+        None => (tail, ""),
+    };
+    match sub {
+        "personal" => {
+            let parsed = parse_relative_path(rest, mode)
+                .map_err(|e| RouteParseError::BadRequest(e.to_string()))?;
+            Ok(DavRoute::VaultPersonal(
+                parsed
+                    .into_iter()
+                    .map(fvoci_webdav::DavSegment::into_string)
+                    .collect(),
+            ))
+        }
+        "w" => {
+            let (ws_id, ws_tail) = match rest.split_once('/') {
+                Some((id, rest_tail)) => (id, rest_tail),
+                None => (rest, ""),
+            };
+            if ws_id.is_empty() {
+                return Err(RouteParseError::NotUnderDav);
+            }
+            let parsed = parse_relative_path(ws_tail, mode)
+                .map_err(|e| RouteParseError::BadRequest(e.to_string()))?;
+            Ok(DavRoute::VaultWorkspace {
+                workspace_id: ws_id.to_owned(),
+                segments: parsed
+                    .into_iter()
+                    .map(fvoci_webdav::DavSegment::into_string)
+                    .collect(),
+            })
         }
         _ => Err(RouteParseError::NotUnderDav),
     }

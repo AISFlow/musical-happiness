@@ -286,7 +286,7 @@ pub use {
     container_membership::InitialMembersError, container_membership::Standing,
     containers::RefResolutionChunk, diaries::DiaryMade, diaries::EntryMade,
     entitlements::OrgPlanEduSnapshot, error::StoreError, error::Taken, favorites::FavoriteAdded,
-    favorites::StoredFavorite, file_refs::NewBodyFiles,
+    favorites::StoredFavorite, file_refs::DeleteFileOutcome, file_refs::NewBodyFiles,
     password_reset::PASSWORD_RESET_LIFETIME_MILLIS, person_names::ChangedName, reactions::Reacted,
     revisions::Fence, revisions::ReadSet, revisions::Stamp, schema::SchemaCheck,
     search_docs::SearchAttachmentRange, search_docs::SearchDocument, server_lock::ServerFence,

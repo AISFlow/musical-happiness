@@ -408,7 +408,11 @@ async fn resolve_destination(
             vec!["dav".to_owned(), "w".to_owned(), workspace_id],
             segments,
         ),
-        DavRoute::ServiceRoot | DavRoute::Tus(_) => {
+        DavRoute::ServiceRoot
+        | DavRoute::Tus(_)
+        | DavRoute::VaultRoot
+        | DavRoute::VaultPersonal(_)
+        | DavRoute::VaultWorkspace { .. } => {
             return Err(reject(StatusCode::FORBIDDEN.into_response()));
         }
     };
