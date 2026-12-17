@@ -5,8 +5,8 @@
 //! What is under a folder whose name starts with a dot (`.obsidian/`, `.trash/`) and a
 //! canvas (`.canvas`) are left out, told of as skipped.
 
-mod front_matter;
-mod links;
+pub(in crate::app) mod front_matter;
+pub(in crate::app) mod links;
 
 use std::collections::HashMap;
 use std::sync::Arc;

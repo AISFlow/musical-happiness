@@ -334,7 +334,11 @@ async fn load_tagged_if_state(
             Ok(a) => (a, segments),
             Err(_) => return Ok((None, Vec::new())),
         },
-        DavRoute::ServiceRoot | DavRoute::Tus(_) => return Ok((None, Vec::new())),
+        DavRoute::ServiceRoot
+        | DavRoute::Tus(_)
+        | DavRoute::VaultRoot
+        | DavRoute::VaultPersonal(_)
+        | DavRoute::VaultWorkspace { .. } => return Ok((None, Vec::new())),
     };
     let resolved = ctx
         .org_app()

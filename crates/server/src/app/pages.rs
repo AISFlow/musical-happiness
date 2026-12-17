@@ -2,9 +2,10 @@
 //! page is a block, and is changed and deleted as one (`App::patch_block`,
 //! `App::delete_block`).
 
+use fvoci_model::knowledge::{PAGE_FRONTMATTER_FIELD, PageFrontmatter};
 use fvoci_model::{
-    Block, BlockError, BlockType, Container, DeletedPage, NewPage, Page, PageDuplicate, PageMove,
-    PageNode, PagePatch, PageTree,
+    Block, BlockError, BlockType, Body, Container, DeletedPage, NewPage, Page, PageDuplicate,
+    PageMove, PageNode, PagePatch, PageTree,
 };
 use fvoci_store::{ByAgent, StoreError, Written};
 
@@ -12,6 +13,7 @@ use super::blocks::{ChangeAction, ChangeNotification, log_notification};
 use super::changes::Changes;
 use super::list_page::ListPage;
 use super::{App, Reached};
+use crate::collab::Deletion;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::permissions::ContainerPermission;
 
@@ -86,14 +88,43 @@ impl App {
     /// limits let them, the page to go after is no page of the same parent, or the
     /// title may not be stored.
     pub async fn create_page(&self, on: &Reached, new: &NewPage) -> Result<Page, AppError> {
+        self.create_page_with_content(on, new, None, None).await
+    }
+
+    /// Makes a page of the wiki `on` reached with optional initial [`Body`] and
+    /// [`PageFrontmatter`], atomically in one PostgreSQL transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::create_page`] plus front-matter validation or missing
+    /// body-attachment errors.
+    pub(crate) async fn create_page_with_content(
+        &self,
+        on: &Reached,
+        new: &NewPage,
+        body: Option<Body>,
+        frontmatter: Option<PageFrontmatter>,
+    ) -> Result<Page, AppError> {
         let wiki = on.require(ContainerPermission::ManageCards, CREATE_PAGE_DENIED)?;
         new.check_request()?;
+        let normalized_fm = frontmatter
+            .map(|fm| fm.normalize_checked().map_err(super::knowledge::refused))
+            .transpose()?;
+        self.check_body_files(on.container_id(), body.as_ref())
+            .await?;
         let (wiki_id, user_id) = (on.container_id(), on.user_id());
         let limits = self.limits().pages;
         let page = self
             .write_tree(wiki, ChangeAction::Add, async || {
                 self.store()
-                    .create_page(wiki_id, new, limits, user_id)
+                    .create_page_with_content(
+                        wiki_id,
+                        new,
+                        body.clone(),
+                        normalized_fm.as_ref(),
+                        limits,
+                        user_id,
+                    )
                     .await
             })
             .await?;
@@ -116,14 +147,48 @@ impl App {
         patch: PagePatch,
         agent: Option<ByAgent<'_>>,
     ) -> Result<Page, AppError> {
+        self.patch_page_with_frontmatter(on, page, patch, None, agent)
+            .await
+    }
+
+    /// Atomically applies `patch` and optional `frontmatter` to `page` in one block patch
+    /// transaction so body, metadata, and `page_properties` commit or roll back together.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::patch_page`] and [`App::put_page_frontmatter`].
+    pub(crate) async fn patch_page_with_frontmatter(
+        &self,
+        on: &Reached,
+        page: &Block,
+        patch: PagePatch,
+        frontmatter: Option<PageFrontmatter>,
+        agent: Option<ByAgent<'_>>,
+    ) -> Result<Page, AppError> {
         editing_page(on, page, PATCH_PAGE_DENIED)?;
         patch.check_request()?;
+        let normalized_fm = frontmatter
+            .map(|fm| fm.normalize_checked().map_err(super::knowledge::refused))
+            .transpose()?;
         self.check_body_files(on.container_id(), patch.body.new_body())
             .await?;
+        let mut block_patch = patch.into_block_patch();
+        if let Some(fm) = normalized_fm {
+            match fm.to_field() {
+                Some(field) => {
+                    block_patch
+                        .updated_fields
+                        .insert(PAGE_FRONTMATTER_FIELD.to_owned(), field.0);
+                }
+                None => block_patch
+                    .deleted_fields
+                    .push(PAGE_FRONTMATTER_FIELD.to_owned()),
+            }
+        }
         let patched = self
             .patch_block_as(
                 &page.id,
-                &patch.into_block_patch(),
+                &block_patch,
                 on.user_id(),
                 ChangeNotification::Send,
                 agent,
@@ -149,17 +214,75 @@ impl App {
         page: &Block,
         to: &PageMove,
     ) -> Result<Page, AppError> {
+        self.move_page_atomic(on, page, Some(to), None, None).await
+    }
+
+    /// Atomically moves (when `to` is `Some`), optionally renames, and optionally trashes
+    /// an overwritten destination page in one PostgreSQL transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::move_page`].
+    pub(crate) async fn move_page_atomic(
+        &self,
+        on: &Reached,
+        page: &Block,
+        to: Option<&PageMove>,
+        new_title: Option<String>,
+        replace_page_id: Option<String>,
+    ) -> Result<Page, AppError> {
         let wiki = editing_page(on, page, MOVE_PAGE_DENIED)?;
-        let (wiki_id, page_id, user_id) = (on.container_id(), page.id.as_str(), on.user_id());
+        let (wiki_id, page_id, user_id) = (
+            on.container_id().to_owned(),
+            page.id.clone(),
+            on.user_id().to_owned(),
+        );
+        let to_owned = to.cloned();
         let limits = self.limits().pages;
-        let page = self
-            .write_tree(wiki, ChangeAction::Update, async || {
-                self.store()
-                    .move_page(wiki_id, page_id, to, limits, user_id)
-                    .await
-            })
-            .await?;
-        Ok(Page::from(page))
+        let (written, trashed) = if let Some(dst_id) = replace_page_id {
+            let replace_owned = dst_id.clone();
+            self.collab()
+                .remove(self, Deletion::Block(dst_id), async move |app| {
+                    Ok(app
+                        .store()
+                        .move_page_with_options(
+                            &wiki_id,
+                            &page_id,
+                            to_owned.as_ref(),
+                            new_title.as_deref(),
+                            Some(&replace_owned),
+                            limits,
+                            &user_id,
+                        )
+                        .await?)
+                })
+                .await?
+        } else {
+            let _structure = self.collab().changing_structure(self, &wiki_id).await;
+            self.store()
+                .move_page_with_options(
+                    &wiki_id,
+                    &page_id,
+                    to_owned.as_ref(),
+                    new_title.as_deref(),
+                    None,
+                    limits,
+                    &user_id,
+                )
+                .await?
+        };
+        log_notification(
+            ChangeNotification::Send,
+            ChangeAction::Update,
+            &written.first.id,
+        );
+        let first = written.first.clone();
+        self.tell(
+            Changes::in_workspace(&wiki.workspace_id)
+                .changed(written.into_blocks())
+                .deleted(trashed),
+        );
+        Ok(Page::from(first))
     }
 
     /// Copies a page of the wiki `on` reached with every page below it, for an editor of

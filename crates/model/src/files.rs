@@ -64,8 +64,11 @@ pub struct FileRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedFile {
-    /// The name the file is asked for under (`getFile`), and named by in a body
-    /// (`fileId` of an image or a file block, `fvoci-file://{fileId}` in Markdown).
+    /// The stored identifier used with `getFile` and JSON body blocks (`fileId`); in
+    /// FVOCI Markdown bodies and vaults, reference attachments via standard `CommonMark`
+    /// `attachments/{displayName}` links using the container's disambiguated display name
+    /// (for example `photo (2).png` when `photo.png` is uploaded more than once, as listed
+    /// under `/dav/vault/.../attachments/`).
     pub file_id: String,
     /// The name the file was uploaded under.
     pub name: String,

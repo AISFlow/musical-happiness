@@ -2,15 +2,23 @@
 //! `<details>`/`<summary>`, callouts as GitHub alerts (`> [!NOTE]`), multi-column rows as
 //! `:::columns` / `:::column` / `:::`, and bookmark cards as `[title](<url>)`.
 
-use fvoci_model::{ComplexBlock, ComplexBlockReason, inline_comment::is_suggested_insertion};
+use fvoci_model::{ComplexBlock, ComplexBlockReason};
 use serde_json::Value;
 
 use super::{USER_SCHEME, VIEW_SCHEME, longest_run};
 
+mod format;
 mod names;
 mod vault_links;
 
-pub(crate) use names::{ExportPlaces, Exported, Names, relative};
+use format::{
+    Line, MARKUP, Mark, What, as_references, attr, attr_text, block_formula_is_written, children,
+    code_block, code_span, destination, escape, escaped, inline_formula_is_written, kind,
+    pieces_of, prefixed,
+};
+pub(crate) use names::{
+    ExportMode, ExportPlaces, Exported, ExportedRef, Names, NamesRef, relative,
+};
 
 /// A body in Markdown.
 #[derive(Debug)]
@@ -22,6 +30,11 @@ pub(crate) struct Written {
 
 /// Writes the document `body` in Markdown.
 pub(crate) fn body_to_markdown(body: &Value, names: &Names) -> Written {
+    body_to_markdown_ref(body, names.as_ref())
+}
+
+/// Writes the document `body` in Markdown using borrowed lookup maps (zero per-note cloning).
+pub(crate) fn body_to_markdown_ref(body: &Value, names: NamesRef<'_>) -> Written {
     let mut writer = Writer {
         names,
         complex: Vec::new(),
@@ -33,24 +46,6 @@ pub(crate) fn body_to_markdown(body: &Value, names: &Names) -> Written {
     }
 }
 
-fn children(node: &Value) -> &[Value] {
-    node.get("content")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-fn kind(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or_default()
-}
-
-fn attr<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
-    node.get("attrs").and_then(|attrs| attrs.get(name))
-}
-
-fn attr_text<'v>(node: &'v Value, name: &str) -> &'v str {
-    attr(node, name).and_then(Value::as_str).unwrap_or_default()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Within {
     Paragraph,
@@ -59,34 +54,8 @@ enum Within {
     Summary,
 }
 
-const MARKUP: [char; 3] = ['<', '>', '&'];
-
-fn reference_of(letter: char) -> Option<&'static str> {
-    match letter {
-        '<' => Some("&lt;"),
-        '>' => Some("&gt;"),
-        '&' => Some("&amp;"),
-        _ => None,
-    }
-}
-
-fn as_references(text: &str) -> String {
-    quick_xml::escape::partial_escape(text).into_owned()
-}
-
-fn escaped(text: &str, escape: impl Fn(char) -> Option<&'static str>) -> String {
-    let mut out = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match escape(letter) {
-            Some(replacement) => out.push_str(replacement),
-            None => out.push(letter),
-        }
-    }
-    out
-}
-
 struct Writer<'n> {
-    names: &'n Names,
+    names: NamesRef<'n>,
     complex: Vec<ComplexBlock>,
 }
 
@@ -126,32 +95,7 @@ impl Writer<'_> {
     fn block(&mut self, node: &Value, path: &str, marker: char) -> String {
         match kind(node) {
             "paragraph" => self.inlines(children(node), path, Within::Paragraph),
-            "heading" => {
-                let level = attr(node, "level")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1)
-                    .clamp(1, 3);
-                let hashes = "#".repeat(usize::try_from(level).unwrap_or(1));
-                let inlines = children(node);
-                let text = if inlines.iter().any(|inline| kind(inline) == "hardBreak") {
-                    self.complex(path, ComplexBlockReason::HeadingWithBreak);
-                    let one_line: Vec<Value> = inlines
-                        .iter()
-                        .map(|inline| match kind(inline) {
-                            "hardBreak" => serde_json::json!({"type": "text", "text": " "}),
-                            _ => inline.clone(),
-                        })
-                        .collect();
-                    self.inlines(&one_line, path, Within::Heading)
-                } else {
-                    self.inlines(inlines, path, Within::Heading)
-                };
-                if text.is_empty() {
-                    hashes
-                } else {
-                    format!("{hashes} {text}")
-                }
-            }
+            "heading" => self.heading(node, path),
             "blockquote" => {
                 let inner = self.blocks(children(node), path);
                 prefixed(&inner, "> ", "> ")
@@ -221,6 +165,33 @@ impl Writer<'_> {
             "columnList" => self.columns(node, path),
             "bookmarkCard" => self.bookmark_card(node, path),
             _ => String::new(),
+        }
+    }
+
+    fn heading(&mut self, node: &Value, path: &str) -> String {
+        let level = attr(node, "level")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .clamp(1, 3);
+        let hashes = "#".repeat(usize::try_from(level).unwrap_or(1));
+        let inlines = children(node);
+        let text = if inlines.iter().any(|inline| kind(inline) == "hardBreak") {
+            self.complex(path, ComplexBlockReason::HeadingWithBreak);
+            let one_line: Vec<Value> = inlines
+                .iter()
+                .map(|inline| match kind(inline) {
+                    "hardBreak" => serde_json::json!({"type": "text", "text": " "}),
+                    _ => inline.clone(),
+                })
+                .collect();
+            self.inlines(&one_line, path, Within::Heading)
+        } else {
+            self.inlines(inlines, path, Within::Heading)
+        };
+        if text.is_empty() {
+            hashes
+        } else {
+            format!("{hashes} {text}")
         }
     }
 
@@ -415,12 +386,21 @@ impl Writer<'_> {
     }
 
     /// A reference: `[[id]]`, or in an export a link to what it names where the export
-    /// holds it, and its title where the reader reads it elsewhere. `within` is a
-    /// summary's or a paragraph's.
+    /// holds it, and its title where the reader reads it elsewhere. In live vault mode,
+    /// in-container Wiki pages render as `[[path|title]]` while non-Wiki and cross-container
+    /// references stay `[[id]]` for lossless round-trips.
     fn reference(&self, id: &str, within: Within) -> String {
         let Some(exported) = &self.names.export else {
             return format!("[[{id}]]");
         };
+        if exported.places.mode == ExportMode::LiveVault {
+            return exported
+                .places
+                .blocks
+                .get(id)
+                .and_then(|(to, title)| exported.live_vault_link(to, title, within))
+                .unwrap_or_else(|| format!("[[{id}]]"));
+        }
         if let Some((to, title)) = exported.places.blocks.get(id) {
             return exported.block_link(to, title, within);
         }
@@ -431,10 +411,11 @@ impl Writer<'_> {
     }
 
     /// A transclusion as fvoci reads it back (`![[id]]` or `![[id#heading]]`); unrepresentable
-    /// or edge-padded headings are left out and named. Exports write only the reference.
+    /// or edge-padded headings are left out and named. One-way archive exports write only
+    /// the reference; live vaults preserve transclusion syntax losslessly.
     fn transclusion(&mut self, node: &Value, path: &str) -> String {
         let id = attr_text(node, "id");
-        if self.names.export.is_some() {
+        if self.names.is_archive_export() {
             return self.reference(id, Within::Paragraph);
         }
         if let Some(heading) = attr(node, "heading").and_then(Value::as_str) {
@@ -480,7 +461,7 @@ impl Writer<'_> {
                 } else {
                     Within::Paragraph
                 };
-                if self.names.export.is_some() {
+                if self.names.is_archive_export() {
                     let shown = if name.is_empty() { id } else { name };
                     return format!("@{}", escape(shown, Line::Inside, within));
                 }
@@ -510,287 +491,4 @@ impl Writer<'_> {
             _ => String::new(),
         }
     }
-}
-
-/// Prefixes the first line of `text` with `first` and each other with `rest`; a line
-/// that says nothing takes the prefix without its spaces.
-fn prefixed(text: &str, first: &str, rest: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for (index, line) in text.split('\n').enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        let prefix = if index == 0 { first } else { rest };
-        if line.is_empty() {
-            out.push_str(prefix.trim_end());
-        } else {
-            out.push_str(prefix);
-            out.push_str(line);
-        }
-    }
-    out
-}
-
-fn code_block(node: &Value) -> String {
-    let text: String = children(node)
-        .iter()
-        .filter_map(|text| text.get("text").and_then(Value::as_str))
-        .collect();
-    let fence = "`".repeat(longest_run(&text, '`').max(2) + 1);
-    let language = attr_text(node, "language");
-    if text.is_empty() {
-        format!("{fence}{language}\n{fence}")
-    } else {
-        format!("{fence}{language}\n{text}\n{fence}")
-    }
-}
-
-fn code_span(code: &str, within: Within) -> String {
-    let fence = "`".repeat(longest_run(code, '`') + 1);
-    let padded = code.starts_with('`')
-        || code.ends_with('`')
-        || (code.starts_with(' ') && code.ends_with(' ') && code.trim() != "");
-    let code = match within {
-        Within::Cell => code.replace('|', "\\|"),
-        Within::Summary => as_references(code),
-        Within::Paragraph | Within::Heading => code.to_owned(),
-    };
-    if padded {
-        format!("{fence} {code} {fence}")
-    } else {
-        format!("{fence}{code}{fence}")
-    }
-}
-
-/// Whether `$…$` holds the formula `latex` as it is: Markdown reads no `$` inside but
-/// after a backslash, and no space just inside the marks.
-fn inline_formula_is_written(latex: &str) -> bool {
-    let unescaped_dollar = latex
-        .char_indices()
-        .any(|(at, letter)| letter == '$' && !latex[..at].ends_with('\\'));
-    !latex.is_empty() && latex.trim() == latex && !unescaped_dollar
-}
-
-/// Whether `$$…$$` holds the formula `latex` as it is: no `$$` inside, no space at its
-/// edges, and no line after the first that Markdown would read as a block of its own.
-fn block_formula_is_written(latex: &str) -> bool {
-    let starts_a_block = |line: &str| {
-        let line = line.trim_start_matches(' ');
-        line.starts_with(['#', '-', '+', '*', '>', '`', '~', '<', '=', '|'])
-            || line.starts_with(|letter: char| letter.is_ascii_digit())
-            || line.is_empty()
-    };
-    !latex.is_empty()
-        && latex.trim() == latex
-        && !latex.contains("$$")
-        && !latex.ends_with('$')
-        && !latex.split('\n').skip(1).any(starts_a_block)
-}
-
-/// Where a run of text is on its line: Markdown reads marks at the start of a line,
-/// and drops spaces at either end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Line {
-    Starts,
-    Ends,
-    Whole,
-    Inside,
-}
-
-impl Line {
-    fn starts(self) -> bool {
-        matches!(self, Self::Starts | Self::Whole)
-    }
-
-    fn ends(self) -> bool {
-        matches!(self, Self::Ends | Self::Whole)
-    }
-}
-
-/// Text as Markdown reads it back the same: every mark it would read is escaped.
-fn escape(text: &str, line: Line, within: Within) -> String {
-    let letters: Vec<char> = text.chars().collect();
-    let lead = if line.starts() {
-        letters
-            .iter()
-            .take_while(|c| matches!(c, ' ' | '\t'))
-            .count()
-    } else {
-        0
-    };
-    let trail_from = if line.ends() {
-        letters.len()
-            - letters[lead..]
-                .iter()
-                .rev()
-                .take_while(|c| matches!(c, ' ' | '\t'))
-                .count()
-    } else {
-        letters.len()
-    };
-    let digits = letters[lead..]
-        .iter()
-        .take_while(|c| c.is_ascii_digit())
-        .count();
-    let mut out = String::with_capacity(text.len() + 8);
-    for (at, &letter) in letters.iter().enumerate() {
-        let before = at.checked_sub(1).and_then(|before| letters.get(before));
-        let after = letters.get(at + 1);
-        let first = line.starts() && at == lead;
-        if at < lead || at >= trail_from {
-            out.push_str(if letter == '\t' { "&#9;" } else { "&#32;" });
-            continue;
-        }
-        if within == Within::Summary
-            && let Some(reference) = reference_of(letter)
-        {
-            out.push_str(reference);
-            continue;
-        }
-        let escaped = match letter {
-            '\\' | '`' | '*' | '[' | ']' | '<' | '~' | '|' | '$' => true,
-            '_' => {
-                !(before.is_some_and(|c| c.is_alphanumeric())
-                    && after.is_some_and(|c| c.is_alphanumeric()))
-            }
-            '&' => after.is_some_and(|c| c.is_alphanumeric() || *c == '#'),
-            '#' => within == Within::Heading || first,
-            '>' | '+' | '-' | '=' => first,
-            '.' | ')' => line.starts() && digits > 0 && at == lead + digits,
-            _ => false,
-        };
-        if escaped {
-            out.push('\\');
-        }
-        out.push(letter);
-    }
-    out
-}
-
-/// A mark of inline text, in the order they are opened: a link outside the others.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Mark {
-    Link(String),
-    Bold,
-    Italic,
-    Strike,
-}
-
-impl Mark {
-    fn of(mark: &Value) -> Option<Self> {
-        Some(match kind(mark) {
-            "link" => Self::Link(attr_text(mark, "href").to_owned()),
-            "bold" => Self::Bold,
-            "italic" => Self::Italic,
-            "strike" => Self::Strike,
-            _ => return None,
-        })
-    }
-
-    fn is_emphasis(&self) -> bool {
-        !matches!(self, Self::Link(_))
-    }
-
-    fn opening(&self) -> &'static str {
-        match self {
-            Self::Link(_) => "[",
-            Self::Bold => "**",
-            Self::Italic => "*",
-            Self::Strike => "~~",
-        }
-    }
-
-    fn closing(&self) -> String {
-        match self {
-            Self::Link(href) => format!("]({})", destination(href)),
-            Self::Bold => "**".to_owned(),
-            Self::Italic => "*".to_owned(),
-            Self::Strike => "~~".to_owned(),
-        }
-    }
-}
-
-fn destination(href: &str) -> String {
-    if href.contains(' ') {
-        let bracket = |letter| match letter {
-            '<' => Some("\\<"),
-            '>' => Some("\\>"),
-            _ => None,
-        };
-        format!("<{}>", escaped(href, bracket))
-    } else {
-        escaped(href, |letter| match letter {
-            '(' => Some("\\("),
-            ')' => Some("\\)"),
-            '\\' => Some("\\\\"),
-            '<' => Some("\\<"),
-            '>' => Some("\\>"),
-            _ => None,
-        })
-    }
-}
-
-#[derive(Debug)]
-enum What {
-    Text(String),
-    Code(String),
-    Node(Value),
-    Break,
-}
-
-#[derive(Debug)]
-struct Piece {
-    what: What,
-    marks: Vec<Mark>,
-}
-
-/// The pieces of a run of inline nodes: the spaces at the edge of a bold, italic or
-/// struck text are a piece of their own, without those marks, as Markdown closes no
-/// such mark after a space nor opens one before. A suggested insertion is not written
-/// until accepted, nor a line break at the end: Markdown writes none there.
-fn pieces_of(nodes: &[Value]) -> Vec<Piece> {
-    let mut end = nodes.len();
-    while end > 0 && kind(&nodes[end - 1]) == "hardBreak" {
-        end -= 1;
-    }
-    let mut pieces = Vec::with_capacity(end);
-    for node in &nodes[..end] {
-        let all_marks = node
-            .get("marks")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut marks: Vec<Mark> = all_marks.iter().filter_map(Mark::of).collect();
-        marks.sort();
-        let coded = all_marks.iter().any(|mark| kind(mark) == "code");
-        let words = node.get("text").and_then(Value::as_str).unwrap_or_default();
-        let what = match kind(node) {
-            "text" if is_suggested_insertion(node) => continue,
-            "text" if coded => What::Code(words.to_owned()),
-            "text" => What::Text(words.to_owned()),
-            "hardBreak" => What::Break,
-            _ => What::Node(node.clone()),
-        };
-        let emphasized = marks.iter().any(Mark::is_emphasis);
-        if !(emphasized && matches!(what, What::Text(_))) {
-            pieces.push(Piece { what, marks });
-            continue;
-        }
-        let core = words.trim_matches([' ', '\t']);
-        let lead = &words[..words.len() - words.trim_start_matches([' ', '\t']).len()];
-        let trail = &words[lead.len() + core.len()..];
-        let plain: Vec<Mark> = marks
-            .iter()
-            .filter(|mark| !mark.is_emphasis())
-            .cloned()
-            .collect();
-        for (text, marks) in [(lead, plain.clone()), (core, marks), (trail, plain)] {
-            if !text.is_empty() {
-                pieces.push(Piece {
-                    what: What::Text(text.to_owned()),
-                    marks,
-                });
-            }
-        }
-    }
-    pieces
 }

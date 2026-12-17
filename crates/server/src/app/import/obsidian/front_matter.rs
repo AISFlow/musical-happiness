@@ -9,23 +9,23 @@
 use std::collections::HashSet;
 
 /// The most bytes of YAML front matter read from one note.
-pub(super) const FRONT_MATTER_MAX_BYTES: usize = 64 * 1024;
+pub(in crate::app) const FRONT_MATTER_MAX_BYTES: usize = 64 * 1024;
 
 /// The most distinct keys read from one note's front matter.
 pub(super) const FRONT_MATTER_MAX_KEYS: usize = 1000;
 
 /// What [`read`] took from a note's front matter.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ReadFrontMatter {
+pub(in crate::app) struct ReadFrontMatter {
     /// The keys and values in their order, each key once (the first).
-    pub(super) entries: Vec<(String, Yaml)>,
+    pub(in crate::app) entries: Vec<(String, Yaml)>,
     /// Whether the front matter went past [`FRONT_MATTER_MAX_BYTES`] or [`FRONT_MATTER_MAX_KEYS`].
-    pub(super) truncated: bool,
+    pub(in crate::app) truncated: bool,
 }
 
 /// A value of front matter as it is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Yaml {
+pub(in crate::app) enum Yaml {
     /// A scalar written plain, read as what it says: a number, a day, a text.
     Plain(String),
     /// A scalar quoted, or a block of text: a text whatever it says.
@@ -40,7 +40,7 @@ pub(super) enum Yaml {
 
 /// The front matter at the top of `text` and the rest of it; none and `text` where it
 /// does not start with a line of `---` that another closes (`---` or `...`).
-pub(super) fn split(text: &str) -> (Option<&str>, &str) {
+pub(in crate::app) fn split(text: &str) -> (Option<&str>, &str) {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let Some(after) = text
         .strip_prefix("---\n")
@@ -74,7 +74,7 @@ fn bounded_yaml(yaml: &str) -> (&str, bool) {
 
 /// The keys of front matter and their values, in their order, each key once (the first),
 /// bounded by [`FRONT_MATTER_MAX_BYTES`] and [`FRONT_MATTER_MAX_KEYS`].
-pub(super) fn read(yaml: &str) -> ReadFrontMatter {
+pub(in crate::app) fn read(yaml: &str) -> ReadFrontMatter {
     let (yaml, mut truncated) = bounded_yaml(yaml);
     let lines: Vec<&str> = yaml.lines().collect();
     let mut entries: Vec<(String, Yaml)> = Vec::new();

@@ -5,29 +5,27 @@
 //! [`write`], so that what one gives the other takes back the same.
 
 mod attachments;
+mod resolve;
 #[cfg(test)]
 mod tests;
 mod write;
 
 pub(crate) use attachments::{ATTACHMENTS_FOLDER, ContainerAttachments};
-pub(super) use write::{ExportPlaces, Exported, relative};
-
-use std::collections::{BTreeSet, HashMap};
+pub(crate) use resolve::{collect_named_ids, ensure_no_complex_blocks};
+pub(super) use write::{ExportMode, ExportPlaces, Exported, ExportedRef, NamesRef, relative};
 
 use fvoci_model::{
-    Body, BodyChange, Card, ComplexBlock, LinkedKind, Page, RefusalReason, Refusals, Unit,
-    WorkspaceRole, is_id,
+    Body, BodyChange, Card, ComplexBlock, Page, RefusalReason, Refusals, Unit, WorkspaceRole,
 };
 use serde_json::Value;
 
 use super::App;
 use super::caller::Caller;
 use super::import::markdown::{blocks_to_body, fvoci_markdown_to_blocks};
-use super::references::MAX_REFERENCE_IDS;
 use crate::collab::Appender;
-use crate::error::{AppError, Reason};
+use crate::error::AppError;
 use attachments::ContainerTargets;
-pub(crate) use write::{Names, body_to_markdown};
+pub(crate) use write::{Names, body_to_markdown, body_to_markdown_ref};
 
 /// The longest run of `of` in `text`: a fence or code span of more is not closed by any
 /// of it.
@@ -92,39 +90,6 @@ fn markdown_body(
     blocks_to_body(nodes).map_err(|error| error.with_field(field))
 }
 
-/// The identifiers a document names, of files and of people.
-fn named_in(document: &Value, named: &mut Named) {
-    let attr = |name: &str| {
-        document
-            .get("attrs")
-            .and_then(|attrs| attrs.get(name))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
-    match document.get("type").and_then(Value::as_str) {
-        Some("file" | "image") => named.files.extend(attr("fileId")),
-        Some("mention") => named.users.extend(attr("userId")),
-        Some("boardView") => named.views.extend(attr("viewId")),
-        _ => {}
-    }
-    for child in document
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        named_in(child, named);
-    }
-}
-
-/// What a body names by identifier, that its Markdown calls by a name.
-#[derive(Debug, Default)]
-struct Named {
-    files: BTreeSet<String>,
-    users: BTreeSet<String>,
-    views: BTreeSet<String>,
-}
-
 /// The body `markdown` writes whole over `current`, resolving local attachment paths
 /// against `attachments`: Markdown that says nothing takes the body away.
 ///
@@ -138,18 +103,7 @@ pub(crate) fn body_of_markdown_with_attachments(
     markdown: &str,
     attachments: &ContainerAttachments,
 ) -> Result<BodyChange, AppError> {
-    if let Some(current) = current {
-        // What the Markdown does not hold is the same whatever it names things by.
-        if !body_to_markdown(current.document(), &Names::default())
-            .complex
-            .is_empty()
-        {
-            return Err(AppError::conflict(
-                "the body has blocks its Markdown does not hold: add Markdown after it",
-            )
-            .with_reason(Reason::ComplexBlocksUseAppend));
-        }
-    }
+    ensure_no_complex_blocks(current)?;
     Ok(
         match markdown_body(attachments, markdown, "bodyMarkdown")? {
             Some(body) => BodyChange::Set(body),
@@ -182,84 +136,6 @@ pub struct MarkdownReader<'a> {
 }
 
 impl App {
-    /// What the Markdown of a body of the board `container_id` calls the files, the
-    /// people and the views it names, for `reader`: the files by their names on the
-    /// board, the people by the names they are shown by to the reader in the workspace,
-    /// the views by their boards' titles and theirs. Whom the reader does not see there
-    /// (another organization's account, an identifier of nobody) has no name, and is
-    /// told of by the identifier the body holds; a view the reader does not read is a
-    /// board view, unnamed.
-    async fn names_in(
-        &self,
-        reader: MarkdownReader<'_>,
-        container_id: &str,
-        document: &Value,
-        preloaded: Option<&ContainerAttachments>,
-    ) -> Result<Names, AppError> {
-        let mut asked = Named::default();
-        named_in(document, &mut asked);
-        let Named {
-            files,
-            users,
-            views,
-        } = asked;
-        let mut names = Names::default();
-        if !files.is_empty() {
-            names.attachments = match preloaded {
-                Some(attachments) => attachments.clone(),
-                None => self.container_attachments(container_id).await?,
-            };
-        }
-        let users: Vec<String> = users.into_iter().collect();
-        names.users = self.names_seen_by(reader, &users).await?;
-        // A view is named for whoever reads its board, as a reference is told of.
-        // As many as a body shows, a resolver's worth at a time.
-        let views: Vec<String> = views.into_iter().filter(|id| is_id(id)).collect();
-        for some in views.chunks(MAX_REFERENCE_IDS) {
-            for linked in self.resolve_references(reader.user_id, some).await? {
-                if linked.kind == LinkedKind::View {
-                    let board = linked.container_title.unwrap_or_default();
-                    names
-                        .views
-                        .insert(linked.id, format!("{board} / {}", linked.title));
-                }
-            }
-        }
-        Ok(names)
-    }
-
-    /// The names `reader` sees the people `user_ids` by in the workspace, by their
-    /// identifiers: whom the reader does not see there (another organization's account,
-    /// an identifier of nobody) is left out.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error if the people cannot be read.
-    pub(super) async fn names_seen_by(
-        &self,
-        reader: MarkdownReader<'_>,
-        user_ids: &[String],
-    ) -> Result<HashMap<String, String>, AppError> {
-        let users: Vec<String> = user_ids.iter().filter(|id| is_id(id)).cloned().collect();
-        if users.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let found = self
-            .users_in_workspace(reader.user_id, reader.workspace_id, reader.role, &users)
-            .await?;
-        Ok(found
-            .into_iter()
-            .map(|user| {
-                let shown = if user.display_name.is_empty() {
-                    user.username
-                } else {
-                    user.display_name
-                };
-                (user.id, shown)
-            })
-            .collect())
-    }
-
     /// `body`, a body of the board `container_id` (a card's, a page's, a unit's or a
     /// comment's), in Markdown as `reader` reads it, with the blocks the Markdown does
     /// not hold as they are; no body is empty Markdown.

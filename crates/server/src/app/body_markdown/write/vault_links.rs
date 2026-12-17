@@ -3,9 +3,9 @@
 //! title (`[[folder/name|title]]`), which such a vault finds a note by whatever its own
 //! folder is called.
 
-use super::{Exported, Line, Within, escape};
+use super::{ExportedRef, Line, Within, escape};
 
-impl Exported {
+impl ExportedRef<'_> {
     /// The link to what the export holds at `to`, called `title`, from a run of `within`:
     /// by title where the export is a vault's ([`super::ExportPlaces::wiki_links`]) and
     /// the path is one a link by title holds; else, and in a toggle's summary (HTML,
@@ -23,6 +23,20 @@ impl Exported {
             self.link(to)
         };
         format!("[{}]({link})", escape(title, Line::Inside, within))
+    }
+
+    /// Live-vault round-trip wikilink (`[[path|title]]`) when `wiki_links` is enabled
+    /// outside toggle summaries and the path is representable; `None` falls back to `[[id]]`.
+    pub(super) fn live_vault_link(
+        &self,
+        to: &[String],
+        title: &str,
+        within: Within,
+    ) -> Option<String> {
+        if !self.places.wiki_links || within == Within::Summary {
+            return None;
+        }
+        wiki_link(to, title, within)
     }
 }
 

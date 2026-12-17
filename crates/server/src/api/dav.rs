@@ -13,6 +13,7 @@ mod propfind;
 mod proppatch;
 mod read_write;
 mod tus;
+mod vault;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -151,37 +152,6 @@ async fn handle_dav(State(app): State<App>, request: Request) -> Response {
     };
 
     let (root_access, namespace_prefix, segments) = match route {
-        DavRoute::ServiceRoot => {
-            if dav_method == Some(Method::Options) {
-                verified.app.note_dav_activity(verified.org_kind).await;
-                return options::handle_options(
-                    &verified.app,
-                    verified.access,
-                    options::OptionsTarget::Dav,
-                )
-                .await;
-            }
-            return StatusCode::NOT_FOUND.into_response();
-        }
-        DavRoute::Tus(upload_id) => {
-            verified.app.note_dav_activity(verified.org_kind).await;
-            if dav_method == Some(Method::Options) {
-                return options::handle_options(
-                    &verified.app,
-                    verified.access,
-                    options::OptionsTarget::Tus,
-                )
-                .await;
-            }
-            return tus::handle_tus_endpoint(
-                &verified,
-                &upload_id,
-                &effective_method,
-                &parts.headers,
-                body,
-            )
-            .await;
-        }
         DavRoute::Personal(segs) => match app.resolve_personal_dav_root(&verified).await {
             Ok(access) => (access, vec!["dav".to_owned(), "personal".to_owned()], segs),
             Err(err) => return err.into_response(),
@@ -200,6 +170,14 @@ async fn handle_dav(State(app): State<App>, request: Request) -> Response {
             ),
             Err(err) => return err.into_response(),
         },
+        other => {
+            return Box::pin(options::handle_non_drive(
+                (app, verified, other),
+                (dav_method, &effective_method, base_path, peer),
+                (parts.headers, body),
+            ))
+            .await;
+        }
     };
 
     let ctx = DavContext {

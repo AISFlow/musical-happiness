@@ -19,6 +19,8 @@ use crate::app::{App, TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE};
 pub(super) enum OptionsTarget {
     /// Standard WebDAV service root, personal space, or workspace path.
     Dav,
+    /// Two-way WebDAV Markdown Vault (`/dav/vault/**`).
+    Vault,
     /// TUS resumable upload URL (`/dav/_tus/{upload_id}`).
     Tus,
 }
@@ -32,9 +34,13 @@ pub(super) async fn handle_options(
     target: OptionsTarget,
 ) -> Response {
     let mut headers = HeaderMap::new();
-    headers.insert("dav", HeaderValue::from_static(DAV_CLASSES));
+    let dav_classes = match target {
+        OptionsTarget::Vault => "1, 2",
+        OptionsTarget::Dav | OptionsTarget::Tus => DAV_CLASSES,
+    };
+    headers.insert("dav", HeaderValue::from_static(dav_classes));
     headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
-    if access.allows_write() {
+    if access.allows_write() && target != OptionsTarget::Vault {
         headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
         headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));
         headers.insert(HDR_TUS_EXTENSION, HeaderValue::from_static(TUS_EXTENSIONS));
@@ -49,7 +55,8 @@ pub(super) async fn handle_options(
     let allow = match (target, access.allows_write()) {
         // TUS creates with `POST` and appends with `PATCH`.
         (OptionsTarget::Dav, true) => format!("{}, POST, PATCH", allowed_methods()),
-        (OptionsTarget::Dav, false) => Method::ALL
+        (OptionsTarget::Vault, true) => allowed_methods(),
+        (OptionsTarget::Dav | OptionsTarget::Vault, false) => Method::ALL
             .into_iter()
             .filter(|m| m.access() == MethodAccess::Read)
             .map(Method::as_str)
@@ -62,4 +69,45 @@ pub(super) async fn handle_options(
         headers.insert(ALLOW, val);
     }
     (StatusCode::OK, headers, Body::empty()).into_response()
+}
+
+/// Dispatches non-file-drive WebDAV routes (`ServiceRoot`, `Tus`, and `Vault*`).
+pub(super) async fn handle_non_drive(
+    (app, verified, route): (
+        App,
+        crate::app::dav::VerifiedDavToken,
+        super::origin::DavRoute,
+    ),
+    (dav_method, effective_method, base_path, peer): (
+        Option<Method>,
+        &str,
+        String,
+        Option<crate::request_log::Peer>,
+    ),
+    (headers, body): (HeaderMap, Body),
+) -> Response {
+    match route {
+        super::origin::DavRoute::ServiceRoot if dav_method == Some(Method::Options) => {
+            verified.app.note_dav_activity(verified.org_kind).await;
+            handle_options(&verified.app, verified.access, OptionsTarget::Dav).await
+        }
+        super::origin::DavRoute::ServiceRoot => StatusCode::NOT_FOUND.into_response(),
+        super::origin::DavRoute::Tus(_) if dav_method == Some(Method::Options) => {
+            verified.app.note_dav_activity(verified.org_kind).await;
+            handle_options(&verified.app, verified.access, OptionsTarget::Tus).await
+        }
+        super::origin::DavRoute::Tus(upload_id) => {
+            verified.app.note_dav_activity(verified.org_kind).await;
+            super::tus::handle_tus_endpoint(&verified, &upload_id, effective_method, &headers, body)
+                .await
+        }
+        vault_route => {
+            Box::pin(super::vault::handle_vault(
+                (app, verified, vault_route),
+                (dav_method, base_path, peer),
+                (headers, body),
+            ))
+            .await
+        }
+    }
 }

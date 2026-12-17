@@ -156,7 +156,7 @@ pub(super) fn vault_front_matter(block: &Block, title: &str) -> String {
 }
 
 /// A name as a key of front matter: as it is where YAML reads it so, else quoted.
-fn yaml_key(key: &str) -> String {
+pub(in crate::app) fn yaml_key(key: &str) -> String {
     let plain = key
         .chars()
         .all(|letter| letter.is_alphanumeric() || matches!(letter, ' ' | '_' | '-' | '.'))
@@ -172,7 +172,7 @@ fn yaml_key(key: &str) -> String {
 /// A property's value as front matter writes it: a number, `true` or `false`, a day and
 /// an address as they are, which a vault reads as such (an address without spaces, that
 /// ends in no `:`, YAML reads plain as it was); any other text quoted.
-fn yaml_value(property: &PageProperty) -> String {
+pub(in crate::app) fn yaml_value(property: &PageProperty) -> String {
     match (&property.value, property.kind) {
         (PropertyScalar::Bool(value), _) => value.to_string(),
         (PropertyScalar::Number(value), _) => value.to_string(),
@@ -189,7 +189,7 @@ fn yaml_value(property: &PageProperty) -> String {
 /// The Markdown of a body with each link by title its text holds (`[[Title]]`, which
 /// the writer escapes as `\[\[Title\]\]`) written as one again, the letters escaped
 /// inside it as they are; in a table, a `|` in it stays escaped, as a vault reads it.
-pub(super) fn title_links_restored(markdown: &str) -> String {
+pub(in crate::app) fn title_links_restored(markdown: &str) -> String {
     let mut out = String::with_capacity(markdown.len());
     let mut fence: Option<String> = None;
     for line in markdown.split_inclusive('\n') {

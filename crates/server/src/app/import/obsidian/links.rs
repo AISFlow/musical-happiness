@@ -10,7 +10,7 @@ use fvoci_model::knowledge::name_key;
 
 /// Where the notes and files of a vault are, by what a link by title names them by.
 #[derive(Debug, Default)]
-pub(super) struct VaultIndex {
+pub(in crate::app) struct VaultIndex {
     /// The notes by their folded path from the vault's top, without `.md`.
     notes_by_path: HashMap<String, String>,
     /// The notes by their folded name, the first of a name in the order of their paths.
@@ -25,7 +25,7 @@ pub(super) struct VaultIndex {
 
 impl VaultIndex {
     /// Counts the note at `path` (from the vault's top, `.md` with it).
-    pub(super) fn note(&mut self, path: &str) {
+    pub(in crate::app) fn note(&mut self, path: &str) {
         let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
         self.notes_by_path
             .entry(name_key(stem))
@@ -37,7 +37,7 @@ impl VaultIndex {
     }
 
     /// Counts a title or another name of the note at `path`.
-    pub(super) fn named(&mut self, name: &str, path: &str) {
+    pub(in crate::app) fn named(&mut self, name: &str, path: &str) {
         if !name.trim().is_empty() {
             self.notes_by_title
                 .entry(name_key(name.trim()))
@@ -57,7 +57,7 @@ impl VaultIndex {
     }
 
     /// The note a link by title names: by its path, its name, its title or another name.
-    fn note_of(&self, target: &str) -> Option<&str> {
+    pub(in crate::app) fn note_of(&self, target: &str) -> Option<&str> {
         let key = name_key(target.trim().trim_start_matches('/'));
         let key = key.strip_suffix(".md").unwrap_or(&key);
         self.notes_by_path

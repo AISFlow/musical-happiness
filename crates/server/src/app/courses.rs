@@ -3,14 +3,16 @@
 //! (`App::patch_block`, `App::delete_block`).
 
 use fvoci_model::{
-    Block, BlockError, BlockType, Container, CourseLimits, DeletedUnit, NewUnit, Unit, UnitKind,
-    UnitMove, UnitNode, UnitPatch,
+    Block, BlockError, BlockType, Body, Container, CourseLimits, DeletedUnit, NewUnit, Unit,
+    UnitKind, UnitMove, UnitNode, UnitPatch,
 };
 use fvoci_store::ByAgent;
 
-use super::blocks::{ChangeAction, ChangeNotification};
+use super::blocks::{ChangeAction, ChangeNotification, log_notification};
+use super::changes::Changes;
 use super::list_page::ListPage;
 use super::{App, Reached};
+use crate::collab::Deletion;
 use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
 
@@ -100,13 +102,39 @@ impl App {
     /// sibling to go after is no sibling of that parent, the title may not be stored, or
     /// the course limits would be exceeded.
     pub async fn create_unit(&self, on: &Reached, new: &NewUnit) -> Result<Unit, AppError> {
+        self.create_unit_with_body(on, new, None).await
+    }
+
+    /// Makes a unit or chapter of the course `on` reached with an optional initial [`Body`],
+    /// atomically in one PostgreSQL transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::create_unit`] or missing body-attachment errors.
+    pub(crate) async fn create_unit_with_body(
+        &self,
+        on: &Reached,
+        new: &NewUnit,
+        body: Option<Body>,
+    ) -> Result<Unit, AppError> {
         let course = on.require(ContainerPermission::ManageCards, CREATE_UNIT_DENIED)?;
         new.check_request()?;
+        if new.kind == UnitKind::Chapter && body.is_some() {
+            return Err(AppError::from(BlockError::BodyNotAllowed));
+        }
+        self.check_body_files(on.container_id(), body.as_ref())
+            .await?;
         let (course_id, user_id) = (on.container_id(), on.user_id());
         let unit = self
             .write_tree(course, ChangeAction::Add, async || {
                 self.store()
-                    .create_unit(course_id, new, CourseLimits::DEFAULT, user_id)
+                    .create_unit_with_body(
+                        course_id,
+                        new,
+                        body.clone(),
+                        CourseLimits::DEFAULT,
+                        user_id,
+                    )
                     .await
             })
             .await?;
@@ -166,16 +194,72 @@ impl App {
         unit: &Block,
         to: &UnitMove,
     ) -> Result<Unit, AppError> {
+        self.move_unit_atomic(on, unit, Some(to), None, None).await
+    }
+
+    /// Atomically moves (when `to` is `Some`), optionally renames, and optionally trashes
+    /// an overwritten unit in one PostgreSQL transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::move_unit`].
+    pub(crate) async fn move_unit_atomic(
+        &self,
+        on: &Reached,
+        unit: &Block,
+        to: Option<&UnitMove>,
+        new_title: Option<String>,
+        replace_unit_id: Option<String>,
+    ) -> Result<Unit, AppError> {
         let course = editing_unit(on, unit, MOVE_UNIT_DENIED)?;
-        let (course_id, unit_id, user_id) = (on.container_id(), unit.id.as_str(), on.user_id());
-        let unit = self
-            .write_tree(course, ChangeAction::Update, async || {
-                self.store()
-                    .move_unit(course_id, unit_id, to, user_id)
-                    .await
-            })
-            .await?;
-        Ok(Unit::from(unit))
+        let (course_id, unit_id, user_id) = (
+            on.container_id().to_owned(),
+            unit.id.clone(),
+            on.user_id().to_owned(),
+        );
+        let to_owned = to.cloned();
+        let (written, trashed) = if let Some(dst_id) = replace_unit_id {
+            let replace_owned = dst_id.clone();
+            self.collab()
+                .remove(self, Deletion::Block(dst_id), async move |app| {
+                    Ok(app
+                        .store()
+                        .move_unit_with_options(
+                            &course_id,
+                            &unit_id,
+                            to_owned.as_ref(),
+                            new_title.as_deref(),
+                            Some(&replace_owned),
+                            &user_id,
+                        )
+                        .await?)
+                })
+                .await?
+        } else {
+            let _structure = self.collab().changing_structure(self, &course_id).await;
+            self.store()
+                .move_unit_with_options(
+                    &course_id,
+                    &unit_id,
+                    to_owned.as_ref(),
+                    new_title.as_deref(),
+                    None,
+                    &user_id,
+                )
+                .await?
+        };
+        log_notification(
+            ChangeNotification::Send,
+            ChangeAction::Update,
+            &written.first.id,
+        );
+        let first = written.first.clone();
+        self.tell(
+            Changes::in_workspace(&course.workspace_id)
+                .changed(written.into_blocks())
+                .deleted(trashed),
+        );
+        Ok(Unit::from(first))
     }
 
     /// Deletes a unit or chapter of the course `on` reached, for an editor of it, as any

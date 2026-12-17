@@ -77,6 +77,7 @@ mod entitlement_gates;
 mod entitlement_ledger;
 mod entitlements_6tier;
 mod favorites;
+mod file_refs_delete;
 mod files;
 mod foreign_key_indexes;
 mod fsrs_cards;
