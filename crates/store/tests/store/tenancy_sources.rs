@@ -945,17 +945,17 @@ fn the_webhooks_are_noted_and_posted_from_one_place() {
     );
 }
 
-/// Every `store/src` module that reaches across the organization wall (`system()`) and
-/// reads from an organization-scoped table (`ORG_TABLES`) must explicitly bind a scoping
-/// predicate (`org_id`, `workspace_id`, `container_id`, `recipient_id`, `user_id`,
-/// `owner_id`, `actor_id`, `subject_id`, `created_by`, `written_by`, or `token`) so
-/// personal spaces and shared organizations cannot mix (`1.4.3 H-5`).
+/// Every `store/src` module querying an `ORG_TABLES` table under `system()` must bind an
+/// explicit scoping predicate (`SCOPING_KEYS`) so personal spaces and shared organizations
+/// cannot mix (`1.4.3 H-5`).
 #[test]
 fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
-    const SYSTEM_READERS: [&str; 13] = [
+    const SYSTEM_READERS: [&str; 15] = [
         "notifications.rs",
         "notification_triage.rs",
-        "time_entries.rs",
+        "time_entries/mutations.rs",
+        "time_entries/queries.rs",
+        "time_entries/rows.rs",
         "account_deletion.rs",
         "account_erasure.rs",
         "directory.rs",
