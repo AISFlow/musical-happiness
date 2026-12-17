@@ -40,7 +40,7 @@ pub(super) const MAX_DETECTED_AUTHORS: usize =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MigrationFormat {
-    /// Native fvoci v1 `.fvoci` / `.zip` archive (`version.json` + `container.jsonl`).
+    /// Native FVOCI v0 `.fvoci` / `.zip` archive (`version.json` + `container.jsonl`).
     Fvoci,
     /// Notion Markdown & CSV `.zip` export (including nested `.zip` archives).
     Notion,

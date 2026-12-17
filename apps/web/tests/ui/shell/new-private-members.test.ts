@@ -600,7 +600,7 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       isTemplate: true,
       isBuiltin: true,
       showDescription: false,
-      templateVersion: 14,
+      templateVersion: 0,
       cardProperties: [],
       properties: { templateKey: 'course-blueprint' },
     });
@@ -620,7 +620,7 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       isTemplate: true,
       isBuiltin: true,
       showDescription: false,
-      templateVersion: 14,
+      templateVersion: 0,
       cardProperties: [],
       properties: { templateKey: 'wiki-handbook' },
     });
@@ -956,7 +956,7 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       isTemplate: true,
       isBuiltin: true,
       showDescription: false,
-      templateVersion: 14,
+      templateVersion: 0,
       cardProperties: [],
       properties: { templateKey: 'course-blueprint' },
     });

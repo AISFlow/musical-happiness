@@ -22,10 +22,8 @@ use links::{
     mentioned_user, reference_target, rename_links_in, shown_view, synced_block_id,
 };
 
-/// The version of the set of nodes and marks a stored body is written in: 6 added toggle
-/// & callout, 7 `boardView`, 8 `transclusion`, 9 `columnList`/`columnItem` & `bookmarkCard`,
-/// 10 synced blocks (`syncedBlock`) and action buttons (`actionButton`).
-pub const BODY_VERSION: i64 = 10;
+/// The version of the set of nodes and marks a stored body is written in (launch baseline version 0).
+pub const BODY_VERSION: i64 = 0;
 
 /// The largest body, as serialized JSON, in bytes.
 pub const BODY_MAX_BYTES: usize = 8 * 1024 * 1024;

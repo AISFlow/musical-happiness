@@ -450,7 +450,7 @@ fn archive(card_properties: &Value, values: Value) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     writer
         .start_file("b1/container.jsonl", options)

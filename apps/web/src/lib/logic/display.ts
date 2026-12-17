@@ -105,4 +105,4 @@ export function resolveDisplay(settings: DisplaySettings, device: DeviceTraits):
  * and without the style sheet. The same two values are in index.html; a test
  * holds all of them to the `--background` token.
  */
-export const THEME_COLORS = { light: '#ffffff', dark: '#0a0a0a' } as const;
+export const THEME_COLORS = { light: 'rgb(249 250 252)', dark: 'rgb(22 31 56)' } as const;

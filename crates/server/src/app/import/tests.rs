@@ -440,7 +440,7 @@ async fn pass15_rechecks_attachment_field_expansion_before_staging() {
     let mut writer = zip::ZipWriter::new(file);
     writer.start_file("version.json", opts).expect("version");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     writer
         .start_file("b1/container.jsonl", opts)

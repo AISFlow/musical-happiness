@@ -293,14 +293,14 @@ async fn export_has_the_download_headers() {
         "transfer encoding"
     );
 
-    // The body is a ZIP with version 1 and the container's directory.
+    // The body is a ZIP with version 0 and the container's directory.
     let mut zip = zip::ZipArchive::new(Cursor::new(response.body.clone())).expect("a zip");
     let mut version = String::new();
     zip.by_name("version.json")
         .expect("version.json")
         .read_to_string(&mut version)
         .expect("read");
-    assert!(version.contains("\"version\":1"), "version 1: {version}");
+    assert!(version.contains("\"version\":0"), "version 0: {version}");
     assert!(
         (0..zip.len()).any(|index| {
             zip.by_index(index)
@@ -467,7 +467,7 @@ async fn import_of_a_traversing_entry_is_harmless() {
     let options = zip::write::SimpleFileOptions::default();
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     writer
         .start_file("board1/../../../evil.txt", options)
@@ -550,7 +550,7 @@ pub(crate) async fn boards_of(ts: &TestServer) -> Vec<Container> {
     ts.client.get(&format!("{TEST_WS}/boards")).await.ok_json()
 }
 
-/// Non-v1 archive versions (ZIP version 2 or 3, line-based non-ZIP) and a ZIP without
+/// Non-v0 archive versions (ZIP version 1, 2, or 3, line-based non-ZIP) and a ZIP without
 /// `version.json` are refused, and nothing of them is stored.
 #[tokio::test]
 async fn archives_of_the_former_formats_are_refused() {
@@ -568,14 +568,12 @@ async fn archives_of_the_former_formats_are_refused() {
         }
         writer.finish().expect("finish").into_inner()
     };
-    let version_two = zip_of(&[
-        ("version.json", r#"{"version":2,"date":1}"#.to_owned()),
-        ("b1/container.jsonl", format!("{board}\n")),
-    ]);
-    let version_three = zip_of(&[
-        ("version.json", r#"{"version":3,"date":1}"#.to_owned()),
-        ("b1/container.jsonl", format!("{board}\n")),
-    ]);
+    let with_version = |v: i64| {
+        zip_of(&[
+            ("version.json", format!(r#"{{"version":{v},"date":1}}"#)),
+            ("b1/container.jsonl", format!("{board}\n")),
+        ])
+    };
     let without_version = zip_of(&[("b1/container.jsonl", format!("{board}\n"))]);
     let legacy = format!(
         "{{\"version\":1,\"date\":1}}\n{}\n",
@@ -584,7 +582,7 @@ async fn archives_of_the_former_formats_are_refused() {
         }})
     );
     let legacy_board_line = zip_of(&[
-        ("version.json", r#"{"version":1,"date":1}"#.to_owned()),
+        ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
         (
             "b1/container.jsonl",
             format!(
@@ -598,7 +596,7 @@ async fn archives_of_the_former_formats_are_refused() {
     ]);
     let legacy_flag = concat!("scheme", "Admin");
     let legacy_member_line = zip_of(&[
-        ("version.json", r#"{"version":1,"date":1}"#.to_owned()),
+        ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
         (
             "b1/container.jsonl",
             format!(
@@ -611,7 +609,7 @@ async fn archives_of_the_former_formats_are_refused() {
         ),
     ]);
     let legacy_container_member_flags = zip_of(&[
-        ("version.json", r#"{"version":1,"date":1}"#.to_owned()),
+        ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
         (
             "b1/container.jsonl",
             format!(
@@ -625,8 +623,9 @@ async fn archives_of_the_former_formats_are_refused() {
     ]);
     let before = boards_of(&ts).await.len();
     for (what, bytes) in [
-        ("version 2", version_two),
-        ("version 3", version_three),
+        ("version 1", with_version(1)),
+        ("version 2", with_version(2)),
+        ("version 3", with_version(3)),
         ("no version.json", without_version),
         ("non-zip jsonl", legacy.into_bytes()),
         ("legacy board line", legacy_board_line),
@@ -649,7 +648,7 @@ async fn archives_of_the_former_formats_are_refused() {
     ts.teardown().await;
 }
 
-/// Version-1 `.fvoci` archives whose container line carries retired option shapes (`value`
+/// Version-0 `.fvoci` archives whose container line carries retired option shapes (`value`
 /// instead of `label`, or the retired color prefix) are refused as 400 bad requests rather
 /// than normalized through a legacy compatibility path.
 #[tokio::test]
@@ -660,7 +659,7 @@ async fn archive_with_retired_card_property_option_shapes_is_refused() {
         let opts = zip::write::SimpleFileOptions::default();
         writer.start_file("version.json", opts).expect("start");
         writer
-            .write_all(br#"{"version":1,"date":1}"#)
+            .write_all(br#"{"version":0,"date":1}"#)
             .expect("write");
         writer
             .start_file("b1/container.jsonl", opts)
@@ -959,7 +958,7 @@ async fn an_archive_with_a_comment_off_a_card_stores_nothing() {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         writer.start_file("version.json", stored).expect("start");
         writer
-            .write_all(br#"{"version":1,"date":1}"#)
+            .write_all(br#"{"version":0,"date":1}"#)
             .expect("write");
         writer
             .start_file("b1/container.jsonl", stored)
@@ -991,7 +990,7 @@ async fn an_archive_with_a_broken_entry_stores_nothing() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file("version.json", stored).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     writer
         .start_file("b1/container.jsonl", stored)
@@ -1081,7 +1080,7 @@ pub(crate) fn two_board_archive(second_blocks: &[serde_json::Value]) -> Vec<u8> 
     let options = zip::write::SimpleFileOptions::default();
     writer.start_file("version.json", options).expect("start");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write");
     for (dir, lines) in [("b1", &first), ("b2", &second)] {
         writer

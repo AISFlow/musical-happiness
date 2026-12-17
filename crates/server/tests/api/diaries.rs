@@ -1217,7 +1217,7 @@ fn two_diary_archive_with_files(
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     writer.start_file("version.json", options).expect("version");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write version");
     writer
         .start_file("d1/container.jsonl", options)

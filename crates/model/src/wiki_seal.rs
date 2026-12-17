@@ -21,7 +21,7 @@ pub const MAX_SEALS_PER_PAGE: i64 = 500;
 pub const SEAL_LIST_MAX: u32 = 100;
 
 /// Canonical digest framing version identifier recorded in verification responses and receipts.
-pub const SEAL_DIGEST_VERSION: &str = "fvoci-eln-seal-v2";
+pub const SEAL_DIGEST_VERSION: &str = "fvoci-eln-seal-v0";
 
 /// Cryptographic digest algorithm name reported in verification responses and receipts.
 pub const SEAL_DIGEST_ALGORITHM: &str = "SHA-256";
@@ -109,7 +109,7 @@ pub struct WikiRevisionSeal {
     /// Kept body version number that was sealed.
     pub version: i64,
     /// Canonical lowercase hex SHA-256 digest over the page revision, its stored body,
-    /// its attachments, the time, and the author (`fvoci-eln-seal-v2`).
+    /// its attachments, the time, and the author (`fvoci-eln-seal-v0`).
     pub content_sha256: String,
     /// The attachments the revision referenced, by stored name, each as the file version
     /// that was sealed.
@@ -139,7 +139,7 @@ pub struct SealVerification {
     pub computed_sha256: Option<String>,
     /// Cryptographic algorithm (`SHA-256`).
     pub digest_algorithm: String,
-    /// Canonical byte framing version (`fvoci-eln-seal-v2`).
+    /// Canonical byte framing version (`fvoci-eln-seal-v0`).
     pub digest_version: String,
     /// RFC3339 millisecond UTC timestamp encoded in the canonical digest.
     pub sealed_at_rfc3339: String,
@@ -279,7 +279,7 @@ fn write_canonical(value: &Value, out: &mut String) {
 
 /// Computes the canonical lowercase hex `SHA-256` digest of an ELN revision seal, with
 /// unambiguous length-prefixed framing over, in order:
-/// - domain tag `fvoci-eln-seal-v2`
+/// - domain tag `fvoci-eln-seal-v0`
 /// - the organization, wiki, page and body version sealed
 /// - the canonical stored body ([`canonical_body_json`])
 /// - each attachment's stored name, file, file version and SHA-256, sorted by name

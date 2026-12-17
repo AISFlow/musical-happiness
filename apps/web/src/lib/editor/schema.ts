@@ -1,4 +1,4 @@
-/** What a document body may contain (`BODY_VERSION = 10`, mirrored in `crates/model/src/allowlist.rs`). */
+/** What a document body may contain (`BODY_VERSION = 0`, mirrored in `crates/model/src/allowlist.rs`). */
 import {
   ACTION_BUTTON_ACTIONS_JSON_MAX,
   ACTION_BUTTON_ICONS,
@@ -61,13 +61,8 @@ export {
 } from './schema-rules.ts';
 export { storedSize, toStoredDoc } from './stored-form.ts';
 
-/**
- * Schema version of stored bodies: 6 added toggle & callout, 7 `boardView`,
- * 8 `transclusion`, 9 multi-column layout (`columnList`, `columnItem`) & `bookmarkCard`,
- * 10 `syncedBlock` & `actionButton`. The marks of review (`inlineComment`,
- * `suggestionInsert`, `suggestionDelete`) came within version 8: a body written before has none.
- */
-export const BODY_VERSION = 10;
+/** Schema version of stored bodies (launch baseline version 0). */
+export const BODY_VERSION = 0;
 
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;

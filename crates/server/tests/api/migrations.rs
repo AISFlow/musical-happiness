@@ -519,7 +519,7 @@ async fn fvoci_skip_duplicates_validates_header_and_skips_partial_duplicates_cle
     assert_eq!(corrupt_res.status.as_u16(), 400);
 
     // 2) Mixed archive (1 existing board + 1 new board) with skipDuplicates=true skips ONLY the existing board.
-    let version = br#"{"version":1,"date":1700000000000}"#;
+    let version = br#"{"version":0,"date":1700000000000}"#;
     let mixed_zip = build_zip(&[
         ("version.json", version),
         (

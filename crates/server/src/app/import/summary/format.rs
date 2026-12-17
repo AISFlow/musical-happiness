@@ -14,7 +14,7 @@ use crate::error::AppError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ImportFormat {
-    /// Native fvoci version 1 `.fvoci` ZIP archive.
+    /// Native FVOCI version 0 `.fvoci` ZIP archive.
     #[default]
     Fvoci,
     /// Trello board JSON export.

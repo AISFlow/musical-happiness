@@ -1,4 +1,4 @@
-//! Exporting boards and wikis to the native `.fvoci` archive format of version 1.
+//! Exporting boards and wikis to the native `.fvoci` archive format of version 0.
 //!
 //! An archive is a ZIP holding `version.json` and, per container, a directory with a
 //! `container.jsonl` and the container's files. Each line of `container.jsonl` is a
@@ -40,7 +40,7 @@ pub(crate) use writer::{ArchiveWriter, Budget};
 /// container and block was made, and an import does not read it back: what it brings is
 /// made at the import, as the store makes every new row. An import that kept those times
 /// would read archives otherwise than this version promises, and takes a new version.
-pub(super) const ARCHIVE_VERSION: i64 = 1;
+pub(super) const ARCHIVE_VERSION: i64 = 0;
 
 /// A container's line of an archive: the container, and the name each of its files was
 /// uploaded with, by its stored name (`fileNames`, left out when there is none).

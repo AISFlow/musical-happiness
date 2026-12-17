@@ -203,7 +203,7 @@ export class MemoryWikiRevisions implements WikiRevisions {
       expectedSha256: seal.contentSha256,
       computedSha256: seal.contentSha256,
       digestAlgorithm: 'SHA-256',
-      digestVersion: 'fvoci-eln-seal-v2',
+      digestVersion: 'fvoci-eln-seal-v0',
       sealedAtRfc3339: new Date(seal.sealedAt).toISOString(),
       attachmentCount: seal.attachments.length,
       missingAttachments: [],

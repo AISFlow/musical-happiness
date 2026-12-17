@@ -5082,7 +5082,7 @@ export interface paths {
          *     users of the workspace who are not guests, at the import as when the upload was
          *     opened: a user who may not import any more is refused, and the upload is thrown away.
          *
-         *     The archive is of version 1, as the export routes write it. Any other version in
+         *     The archive is of version 0, as the export routes write it. Any other version in
          *     `version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and
          *     nothing of them is stored. An archive of more than 10,000 entries, whose entries
          *     unpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB
@@ -7621,7 +7621,7 @@ export interface paths {
          * Export a board or a wiki
          * @description An archive of the board with its blocks, its files and its members, offered as a
          *     download with its length. For the board's members. The archive is a `.fvoci` ZIP of
-         *     version 1: `version.json`, and per container a directory with `container.jsonl` (one
+         *     version 0: `version.json`, and per container a directory with `container.jsonl` (one
          *     `container`, `block`, `containerMember` or `courseSchedule` per line, in the shapes
          *     of this contract, bodies included, naming their container `containerId`)
          *     and the files the blocks show, those of the images and file blocks of bodies among
@@ -15337,7 +15337,7 @@ export interface components {
             /** @description The created, moved, or duplicated view block. */
             view: components["schemas"]["Block"];
         };
-        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 10, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
+        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 0, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
         Body: {
             [key: string]: unknown;
         };
@@ -25166,7 +25166,7 @@ export interface components {
             computedSha256: string | null;
             /** @description Cryptographic algorithm (`SHA-256`). */
             digestAlgorithm: string;
-            /** @description Canonical byte framing version (`fvoci-eln-seal-v2`). */
+            /** @description Canonical byte framing version (`fvoci-eln-seal-v0`). */
             digestVersion: string;
             /** @description Digest recorded when the revision was sealed. */
             expectedSha256: string;
@@ -28076,7 +28076,7 @@ export interface components {
             attachments: components["schemas"]["SealedAttachment"][];
             /**
              * @description Canonical lowercase hex SHA-256 digest over the page revision, its stored body,
-             *     its attachments, the time, and the author (`fvoci-eln-seal-v2`).
+             *     its attachments, the time, and the author (`fvoci-eln-seal-v0`).
              */
             contentSha256: string;
             /** @description Unique identifier of this seal record. */

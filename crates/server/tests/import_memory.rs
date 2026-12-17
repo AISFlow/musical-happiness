@@ -153,7 +153,7 @@ fn write_large_native_archive(
         .start_file("version.json", opts)
         .expect("start version");
     writer
-        .write_all(br#"{"version":1,"date":1}"#)
+        .write_all(br#"{"version":0,"date":1}"#)
         .expect("write version");
 
     writer
@@ -322,7 +322,7 @@ async fn streaming_native_import_bounds_peak_memory_and_handles_out_of_order_par
         let opts =
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         writer.start_file("version.json", opts).expect("version");
-        writer.write_all(br#"{"version":1,"date":1}"#).expect("w");
+        writer.write_all(br#"{"version":0,"date":1}"#).expect("w");
         writer
             .start_file("b1/container.jsonl", opts)
             .expect("board");
@@ -431,7 +431,7 @@ async fn streaming_native_import_handles_revisit_spillover_and_bounds_deep_rever
     write_zip_entries(
         &revisit_path,
         &[
-            ("version.json", br#"{"version":1,"date":1}"#),
+            ("version.json", br#"{"version":0,"date":1}"#),
             ("b-rev/container.jsonl", &jsonl_bytes(&revisit_lines)),
         ],
     );
@@ -479,7 +479,7 @@ async fn streaming_native_import_handles_revisit_spillover_and_bounds_deep_rever
     write_zip_entries(
         &deep_path,
         &[
-            ("version.json", br#"{"version":1,"date":1}"#),
+            ("version.json", br#"{"version":0,"date":1}"#),
             ("b-deep/container.jsonl", &jsonl_bytes(&deep_lines)),
         ],
     );
@@ -563,7 +563,7 @@ async fn streaming_native_import_handles_empty_board_id_attachments_and_cross_bo
     write_zip_entries(
         &combo_path,
         &[
-            ("version.json", br#"{"version":1,"date":1}"#),
+            ("version.json", br#"{"version":0,"date":1}"#),
             ("b1/container.jsonl", &b1_lines),
             ("b2/container.jsonl", &b2_lines),
             ("b2/old.png", png_1x1),

@@ -27,8 +27,8 @@ const paragraph = (...content: DocNode[]): DocNode => ({ type: 'paragraph', cont
 const doc = (...content: DocNode[]): DocNode => ({ type: 'doc', content });
 
 describe('the list of what a body may contain', () => {
-  it('has the thirty-four nodes and eight marks of version 10', () => {
-    expect(BODY_VERSION).toBe(10);
+  it('has the thirty-four nodes and eight marks of version 0', () => {
+    expect(BODY_VERSION).toBe(0);
     expect(Object.keys(NODE_SPECS).sort()).toEqual([
       'actionButton',
       'blockMath',

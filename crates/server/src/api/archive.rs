@@ -39,7 +39,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 ///
 /// An archive of the board with its blocks, its files and its members, offered as a
 /// download with its length. For the board's members. The archive is a `.fvoci` ZIP of
-/// version 1: `version.json`, and per container a directory with `container.jsonl` (one
+/// version 0: `version.json`, and per container a directory with `container.jsonl` (one
 /// `container`, `block`, `containerMember` or `courseSchedule` per line, in the shapes
 /// of this contract, bodies included, naming their container `containerId`)
 /// and the files the blocks show, those of the images and file blocks of bodies among
