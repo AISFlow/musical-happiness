@@ -34,7 +34,8 @@
   import Problems from './Problems.svelte';
   import type { Router } from './router.svelte.ts';
 
-  let { router }: { router: Router } = $props();
+  let { router, loadShared = startShared }: { router: Router; loadShared?: typeof startShared } =
+    $props();
 
   let workspace = $state.raw<Workspace | undefined>(undefined);
   let backend = $state.raw<Backend | undefined>(undefined);
@@ -110,7 +111,7 @@
     let made: Workspace | undefined;
     let left = false;
     const isLeft = (): boolean => left;
-    void startShared(containerId, readToken).then(
+    void untrack(() => loadShared(containerId, readToken)).then(
       async (started) => {
         if (left) return;
         const read = started.backend;

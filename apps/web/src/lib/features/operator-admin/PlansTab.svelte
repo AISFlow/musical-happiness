@@ -3,6 +3,16 @@
   organization by its ID, reads its tier, orthogonal billing mode, resolved limits and
   capabilities, and who set it last, and updates it with an audited reason.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const secretModulesChunk = new LazyChunk(() =>
+    import.meta.env.STORYBOOK
+      ? Promise.reject(new Error('unavailable'))
+      : import('./SecretModulesForm.svelte'),
+  );
+</script>
+
 <script lang="ts">
   import SearchIcon from '@lucide/svelte/icons/search';
 
@@ -31,7 +41,6 @@
   import { formatOperatorTimestamp, operatorErrorMessage } from './operator-export.ts';
   import OpencodeApprovalForm from './OpencodeApprovalForm.svelte';
   import PlanForm from './PlanForm.svelte';
-  import SecretModulesForm from './SecretModulesForm.svelte';
 
   interface Props {
     store: OperatorAdminStore;
@@ -119,6 +128,10 @@
     plans.setOpencodeApproval(request);
   const withdrawOpencode = (reason: string) => plans.withdrawOpencodeApproval(reason);
   const switchSecret = (request: OperatorSecretModulesRequest) => plans.switchSecret(request);
+
+  $effect.pre(() => {
+    if (!import.meta.env.STORYBOOK && plans.secret) secretModulesChunk.ensure();
+  });
 </script>
 
 <div class="grid gap-6" data-testid="operator-plans-tab">
@@ -218,9 +231,10 @@
       />
     {/key}
   {/if}
-  {#if plans.secret}
+  {#if !import.meta.env.STORYBOOK && plans.secret && secretModulesChunk.value}
+    {@const SecretModules = secretModulesChunk.value}
     {#key plans.secret.orgId}
-      <SecretModulesForm modules={plans.secret} {switchSecret} />
+      <SecretModules modules={plans.secret} {switchSecret} />
     {/key}
   {/if}
 </div>
