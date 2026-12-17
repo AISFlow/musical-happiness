@@ -275,15 +275,17 @@ impl Store {
     }
 
     /// Writes `bundle` over the trip `trip_id` in one transaction under its lock, for
-    /// the editor `asked` says, as their permission was checked: its settings as
-    /// `bundle.settings_update` says over the trip's own; its travelers and expenses
-    /// anew; and its notes, each note of the workbook over the trip's note of the same
-    /// section and day (or, of the days without one, the same place among them), whose
-    /// body is written whole by them with its versions kept, the rest of the workbook's
-    /// added after, and the trip's notes the workbook has none for moved to the trash.
-    /// The caller writes around the documents of the notes `held`, which must be every
-    /// note the trip has. Returns the notes written or added, and the notes moved to
-    /// the trash.
+    /// the editor `asked` says, as their permission was checked: an untitled trip adopts
+    /// `bundle.title` (when non-empty and within [`fvoci_model::TRIP_MAX_TITLE_CHARS`])
+    /// while a named trip keeps its title; its settings as `bundle.settings_update` says
+    /// over the trip's own; its travelers and expenses anew; and its notes, each note of
+    /// the workbook over the trip's note of the same section and day (or, of the days
+    /// without one, the same place among them), whose body is written whole by them with
+    /// its versions kept, the rest of the workbook's added after, and the trip's notes
+    /// the workbook has none for moved to the trash. The caller writes around the
+    /// documents of the notes `held`, which must be every note the trip has. Returns the
+    /// trip container as stored, the notes written or added, and the notes moved to the
+    /// trash.
     ///
     /// The writer is read again with the organization and the trip held, as
     /// [`Store::add_member_asked`] reads who asks: one demoted or removed since the
@@ -303,11 +305,21 @@ impl Store {
         bundle: &TripImportBundle,
         held: &[String],
         asked: Standing<'_>,
-    ) -> Result<(Vec<Block>, Vec<Block>), StoreError> {
+    ) -> Result<(Container, Vec<Block>, Vec<Block>), StoreError> {
         bundle.settings_update.validate()?;
         self.transaction(async |scope| {
             standing_holds(scope, trip_id, asked).await?;
             super::lock_trip_container(scope, trip_id).await?;
+            let mut container = containers::get_container(scope, trip_id).await?;
+            if container.title.trim().is_empty() {
+                let next_title = bundle.title.trim();
+                if !next_title.is_empty()
+                    && next_title.chars().count() <= fvoci_model::TRIP_MAX_TITLE_CHARS
+                {
+                    next_title.clone_into(&mut container.title);
+                    containers::insert_container(scope, &mut container, asked.user_id).await?;
+                }
+            }
             let current = super::read_settings(scope, trip_id).await?;
             let settings = super::merge_settings_update(current, &bundle.settings_update)?;
             clear_rows(scope, trip_id).await?;
@@ -316,7 +328,9 @@ impl Store {
                 ..raw_of(bundle)
             };
             clone_raw_data(scope, trip_id, &raw).await?;
-            write_notes_over(scope, trip_id, &bundle.notes, held, asked.user_id).await
+            let (written, trashed) =
+                write_notes_over(scope, trip_id, &bundle.notes, held, asked.user_id).await?;
+            Ok((container, written, trashed))
         })
         .await
     }

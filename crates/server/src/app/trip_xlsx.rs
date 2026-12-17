@@ -154,8 +154,10 @@ impl App {
     /// and budget as the workbook says them, its travelers and expenses anew, and its
     /// notes — each written over the trip's note of the same section and day, the rest
     /// added and the trip's notes the workbook has none for moved to the trash. What the
-    /// notes' editors typed is written first, and they are sent the new bodies. The trip
-    /// keeps its title, its privacy toggles, whether it may ask the map proxy, and the
+    /// notes' editors typed is written first, and they are sent the new bodies. An
+    /// untitled trip adopts the workbook's title (or `fallback_title` when within
+    /// [`fvoci_model::TRIP_MAX_TITLE_CHARS`]); a named trip keeps its title, and every
+    /// trip keeps its privacy toggles, whether it may ask the map proxy, and the
     /// settings the workbook leaves out. The import's place `slot` is held as
     /// [`App::import_trip_xlsx`] holds it.
     ///
@@ -173,6 +175,7 @@ impl App {
         &self,
         on: &Reached,
         bytes: Vec<u8>,
+        fallback_title: String,
         slot: Slot,
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
@@ -187,9 +190,15 @@ impl App {
         let slot = Arc::new(slot);
         let read = self.store().read_trip(trip_id).await?;
         let language = self.trip_seed_language(user_id, None).await?;
+        let parse_fallback = if fallback_title.chars().count() <= fvoci_model::TRIP_MAX_TITLE_CHARS
+        {
+            fallback_title
+        } else {
+            String::new()
+        };
         let parsed = parse_off_thread(
             bytes,
-            trip.title.clone(),
+            parse_fallback,
             read.settings,
             language,
             Reading::Over,
@@ -198,7 +207,7 @@ impl App {
         .await?;
         let mut notes = read.notes;
         let mut tries = 0;
-        let (written, trashed) = loop {
+        let (updated, written, trashed) = loop {
             let held: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
             let rooms = held
                 .iter()
@@ -240,8 +249,17 @@ impl App {
             }
         };
         drop(slot);
-        self.tell_replaced(trip, written, trashed).await;
-        Ok(result_of(trip.clone(), &parsed))
+        if updated.title != trip.title {
+            let app = self.clone();
+            let changed = updated.clone();
+            self.spawn_background(async move {
+                app.ws()
+                    .broadcast_container_change(&changed.workspace_id, &changed)
+                    .await;
+            });
+        }
+        self.tell_replaced(&updated, written, trashed).await;
+        Ok(result_of(updated, &parsed))
     }
 
     /// Tells who reads the trip of the notes a workbook wrote and trashed, and that the

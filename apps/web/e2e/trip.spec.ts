@@ -49,11 +49,13 @@ test('a trip is made from + New with its overview, a day and its Plan B', async 
   await showSidebar(page);
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
-  await expect(picker.getByTestId('new-trip-xlsx')).toBeVisible();
+  await expect(picker.getByTestId('new-trip-xlsx')).toHaveCount(0);
+  await expect(picker.getByTestId('new-trip-template-xlsx')).toHaveCount(0);
   await picker.getByTestId('new-title').fill('Spring Trip');
   await picker.getByTestId('new-trip').click();
   await expect(page).toHaveURL(/\/w\/[^/]+\/trips\/[^/?]+$/);
   await expect(page.getByTestId('trip-title')).toContainText('Spring Trip');
+  await expect(page.getByTestId('trip-workbook-bar')).toBeVisible();
   await expect(page.getByTestId('trip-note-item')).toHaveCount(3);
   await expect(page.getByTestId('trip-note-item').nth(1)).toHaveAttribute('data-section', 'day');
   // The day is open: the trip has no dates yet, and the first day is shown.
@@ -66,18 +68,21 @@ test('a trip read from a workbook says what it read and what it left out', async
   await showSidebar(page);
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
-  const templateButton = picker.getByTestId('new-trip-template-xlsx');
+  await picker.getByTestId('new-trip').click();
+  await expect(page).toHaveURL(/\/w\/[^/]+\/trips\/[^/?]+$/);
+  const bar = page.getByTestId('trip-workbook-bar');
+  await expect(bar).toBeVisible();
+  const templateButton = bar.getByTestId('trip-template-xlsx');
   await expect(templateButton).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent('download'), templateButton.click()]);
   expect(download.suggestedFilename()).toBe('trip-template.xlsx');
-  await expect(picker).toBeVisible();
-  await picker.getByTestId('new-trip-xlsx-input').setInputFiles({
+  await page.getByTestId('trip-replace-xlsx').setInputFiles({
     name: 'synthetic-trip.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from('PK synthetic workbook'),
   });
-  await expect(page).toHaveURL(/\/w\/[^/]+\/trips\/[^/?]+$/);
   await expect(page.getByTestId('trip-title')).toContainText('synthetic-trip');
+  await expect(page.getByTestId('trip-workbook-bar')).toHaveCount(0);
   const notice = page.getByTestId('trip-notice');
   // The memory backend reads no workbook: the trip has the notes a trip is made with.
   await expect(notice.getByTestId('trip-imported')).toContainText('3 notes, 0 expenses');
@@ -561,6 +566,19 @@ test.describe('on a phone', () => {
     await drawer(page.getByTestId('trip-add-expense'), 'trip-expense-drawer');
     await drawer(page.getByTestId('trip-add-traveler'), 'trip-traveler-drawer');
     expect(small).toEqual([]);
+  });
+
+  test('empty-trip workbook quick-start bar fits 390px with >= 44px touch targets', async ({
+    page,
+  }) => {
+    await openApp(page);
+    await showSidebar(page);
+    await sidebar(page).getByTestId('add-board').click();
+    await page.getByTestId('template-picker').getByTestId('new-trip').click();
+    await expect(page.getByTestId('trip-workbook-bar')).toBeVisible();
+    await noteEditor(page);
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+    expect(await smallTargets(page)).toEqual([]);
   });
 });
 

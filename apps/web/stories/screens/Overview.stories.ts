@@ -24,6 +24,7 @@ const SCREEN_STORY_OPTIONS = [
   'screens-03-wiki-course-journal-diary-trip--journal',
   'screens-03-wiki-course-journal-diary-trip--three-year-diary',
   'screens-03-wiki-course-journal-diary-trip--trip',
+  'screens-03-wiki-course-journal-diary-trip--trip-empty',
   'screens-04-workspace-personal-pages--knowledge-graph',
   'screens-04-workspace-personal-pages--routines',
   'screens-04-workspace-personal-pages--goals',

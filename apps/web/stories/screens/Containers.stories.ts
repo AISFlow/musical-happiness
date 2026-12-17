@@ -14,6 +14,7 @@ import {
   STORY_JOURNAL_ID,
   STORY_PERSONAL_WS_ID,
   STORY_TEAM_WS_ID,
+  STORY_TRIP_EMPTY_ID,
   STORY_TRIP_ID,
   STORY_TRIP_NOTE_IDS,
   STORY_WIKI_ID,
@@ -173,6 +174,33 @@ export const Trip: Story = {
     await waitForTestId(canvasElement, 'trip-stage');
     await waitForTestId(canvasElement, 'trip-map-pane');
     await waitForTestId(canvasElement, 'trip-map');
+    await waitForSelector(canvasElement, '.ProseMirror');
+    await expect(canvasElement.querySelector('[data-testid="trip-workbook-bar"]')).toBeNull();
+    await expect(canvasElement.querySelector('[data-testid="trip-skeleton"]')).toBeNull();
+  },
+};
+
+/**
+ * Newly created empty Trip screen showing the starter notes and the dismissible
+ * `.xlsx` workbook quick-start bar inside the trip header.
+ */
+export const TripEmpty: Story = {
+  args: {
+    route: {
+      kind: 'trip',
+      workspaceId: STORY_TEAM_WS_ID,
+      tripId: STORY_TRIP_EMPTY_ID,
+    },
+    workspaceId: STORY_TEAM_WS_ID,
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(canvasElement, 'trip-screen');
+    await waitForTestId(canvasElement, 'trip-stage');
+    await waitForTestId(canvasElement, 'trip-workbook-bar');
+    await waitForTestId(canvasElement, 'trip-template-xlsx');
+    await waitForTestId(canvasElement, 'trip-import-xlsx');
+    await waitForTestId(canvasElement, 'trip-workbook-bar-dismiss');
     await waitForSelector(canvasElement, '.ProseMirror');
     await expect(canvasElement.querySelector('[data-testid="trip-skeleton"]')).toBeNull();
   },

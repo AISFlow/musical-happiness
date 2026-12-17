@@ -533,7 +533,10 @@ async fn a_workbook_is_written_only_by_who_may_edit_the_trip_when_it_is_written(
                 .await
                 .expect("demoted");
         }
-        let refused = ts.app.replace_trip_from_xlsx(&on, workbook(), slot).await;
+        let refused = ts
+            .app
+            .replace_trip_from_xlsx(&on, workbook(), String::new(), slot)
+            .await;
         assert_eq!(refused.err().map(|err| err.status()), Some(404));
         let after: TripSnapshot = ts.client.get(&base).await.ok_json();
         assert_eq!(after.settings, before.settings, "removed {removed}");
@@ -676,5 +679,88 @@ async fn uploading_unrenamed_template_creates_untitled_trip() {
             imported.warnings
         );
     }
+    ts.teardown().await;
+}
+
+/// Replacing an untitled trip adopts the workbook's `여행 이름` or non-template filename
+/// stem, leaves unrenamed template downloads untitled, and never overwrites a named trip.
+#[tokio::test]
+async fn replace_trip_from_xlsx_adopts_title_only_when_trip_is_untitled() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let put_file = |trip_id: &str, filename: &str, bytes: Vec<u8>| {
+        let client = &ts.client;
+        let path = format!("{ROOT_WS}/trips/{trip_id}/import-xlsx");
+        let form = Form::new().part("file", Part::bytes(bytes).file_name(filename.to_owned()));
+        async move {
+            Client::send(client.request(reqwest::Method::PUT, &path).multipart(form))
+                .await
+                .ok_json::<TripImportResult>()
+        }
+    };
+    let read_title = |trip_id: &str| {
+        let client = &ts.client;
+        let path = format!("{ROOT_WS}/trips/{trip_id}");
+        async move {
+            client
+                .get(&path)
+                .await
+                .ok_json::<TripSnapshot>()
+                .container
+                .title
+        }
+    };
+
+    // 1. Untitled trip adopts `여행 이름` from `2_경비_정산` even with `trip-template.xlsx`.
+    let untitled_sheet = crate::trips::create_trip(&ts.client, ROOT_WS, "", "private").await;
+    let named_workbook = two_sheets_xlsx(&[
+        &[Some("여행 설정"), Some("값")],
+        &[Some("여행 이름"), Some("제주 봄 여행")],
+    ]);
+    let res = put_file(&untitled_sheet.id, "trip-template.xlsx", named_workbook).await;
+    assert_eq!(res.container.title, "제주 봄 여행");
+    assert_eq!(read_title(&untitled_sheet.id).await, "제주 봄 여행");
+
+    // 2. Untitled trip with no `여행 이름` row adopts non-template filename stem.
+    let untitled_stem = crate::trips::create_trip(&ts.client, ROOT_WS, "", "private").await;
+    let no_title_workbook = two_sheets_xlsx(&[&[Some("여행 설정"), Some("값")]]);
+    let res = put_file(&untitled_stem.id, "kyoto-autumn.xlsx", no_title_workbook).await;
+    assert_eq!(res.container.title, "kyoto-autumn");
+    assert_eq!(read_title(&untitled_stem.id).await, "kyoto-autumn");
+
+    // 3. Untitled trip with unrenamed `trip-template (1).xlsx` and blank `여행 이름` stays `""`.
+    let untitled_blank = crate::trips::create_trip(&ts.client, ROOT_WS, "", "private").await;
+    let blank_title_workbook =
+        two_sheets_xlsx(&[&[Some("여행 설정"), Some("값")], &[Some("여행 이름"), None]]);
+    let res = put_file(
+        &untitled_blank.id,
+        "trip-template (1).xlsx",
+        blank_title_workbook,
+    )
+    .await;
+    assert_eq!(res.container.title, "");
+    assert_eq!(read_title(&untitled_blank.id).await, "");
+
+    // 4. Already-titled trip keeps its original title regardless of sheet or filename.
+    let named = crate::trips::create_trip(&ts.client, ROOT_WS, "Fixed Title", "private").await;
+    let other_workbook = two_sheets_xlsx(&[
+        &[Some("여행 설정"), Some("값")],
+        &[Some("여행 이름"), Some("Should Not Overwrite")],
+    ]);
+    let res = put_file(&named.id, "kyoto-autumn.xlsx", other_workbook).await;
+    assert_eq!(res.container.title, "Fixed Title");
+    assert_eq!(read_title(&named.id).await, "Fixed Title");
+
+    // 5. Untitled trip with a 201-char filename stem (over TRIP_MAX_TITLE_CHARS) stays `""`.
+    let untitled_overlong = crate::trips::create_trip(&ts.client, ROOT_WS, "", "private").await;
+    let overlong_name = format!("{}.xlsx", "a".repeat(fvoci_model::TRIP_MAX_TITLE_CHARS + 1));
+    let res = put_file(
+        &untitled_overlong.id,
+        &overlong_name,
+        two_sheets_xlsx(&[&[Some("여행 설정"), Some("값")]]),
+    )
+    .await;
+    assert_eq!(res.container.title, "");
+    assert_eq!(read_title(&untitled_overlong.id).await, "");
+
     ts.teardown().await;
 }

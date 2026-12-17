@@ -12817,12 +12817,13 @@ export interface paths {
          *     notes, each over the trip's note of the same section and day, the rest added, and
          *     the trip's notes the workbook has none for moved to the trash. What the notes'
          *     editors typed is written first and kept as a version, and they are sent the new
-         *     bodies. The trip keeps its title, its privacy settings and the settings the workbook
-         *     leaves out. A workbook with two sheets of notes or of money is 422, and so is one
-         *     whose note's lines cannot be its body, or that changes the home currency of a trip
-         *     with a budget without saying the budget. Requires editor access, checked again where
-         *     the workbook is written (404 for an editor demoted or removed meanwhile); an import
-         *     as `importTripXlsx` is.
+         *     bodies. An untitled trip adopts the workbook's title (or a non-template filename
+         *     stem); a named trip keeps its title, and every trip keeps its privacy settings and
+         *     the settings the workbook leaves out. A workbook with two sheets of notes or of
+         *     money is 422, and so is one whose note's lines cannot be its body, or that changes
+         *     the home currency of a trip with a budget without saying the budget. Requires
+         *     editor access, checked again where the workbook is written (404 for an editor
+         *     demoted or removed meanwhile); an import as `importTripXlsx` is.
          */
         put: operations["replaceTripFromXlsx"];
         post?: never;
@@ -19411,7 +19412,7 @@ export interface components {
              * @description The `.xlsx` workbook file (at most 32 MiB).
              */
             file: string;
-            /** @description The new trip's title when the workbook gives none; a replace keeps the trip's. */
+            /** @description The new trip's title when the workbook gives none (used by `importTripXlsx`). */
             title?: string;
         };
         /** @description One skipped or degraded item recorded during an import. */

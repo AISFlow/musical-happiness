@@ -53,7 +53,7 @@ pub(crate) struct ImportTripXlsxForm {
     /// The `.xlsx` workbook file (at most 32 MiB).
     #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
-    /// The new trip's title when the workbook gives none; a replace keeps the trip's.
+    /// The new trip's title when the workbook gives none (used by `importTripXlsx`).
     #[schema(nullable = false)]
     title: Option<String>,
 }
@@ -165,12 +165,13 @@ async fn handle_import_trip_xlsx(
 /// notes, each over the trip's note of the same section and day, the rest added, and
 /// the trip's notes the workbook has none for moved to the trash. What the notes'
 /// editors typed is written first and kept as a version, and they are sent the new
-/// bodies. The trip keeps its title, its privacy settings and the settings the workbook
-/// leaves out. A workbook with two sheets of notes or of money is 422, and so is one
-/// whose note's lines cannot be its body, or that changes the home currency of a trip
-/// with a budget without saying the budget. Requires editor access, checked again where
-/// the workbook is written (404 for an editor demoted or removed meanwhile); an import
-/// as `importTripXlsx` is.
+/// bodies. An untitled trip adopts the workbook's title (or a non-template filename
+/// stem); a named trip keeps its title, and every trip keeps its privacy settings and
+/// the settings the workbook leaves out. A workbook with two sheets of notes or of
+/// money is 422, and so is one whose note's lines cannot be its body, or that changes
+/// the home currency of a trip with a budget without saying the budget. Requires
+/// editor access, checked again where the workbook is written (404 for an editor
+/// demoted or removed meanwhile); an import as `importTripXlsx` is.
 #[utoipa::path(
     put,
     path = "/w/{workspaceId}/trips/{tripId}/import-xlsx",
@@ -196,8 +197,12 @@ async fn handle_replace_trip_from_xlsx(
         Ok(ready) => ready,
         Err(err) => return Err(refuse_unread(&headers, multipart, err).await),
     };
-    let (_, bytes, _) = read_upload(&headers, multipart).await?;
-    let result = ws.app.replace_trip_from_xlsx(&on, bytes, slot).await?;
+    let (filename, bytes, _) = read_upload(&headers, multipart).await?;
+    let fallback_title = fallback_title_from_filename(&filename);
+    let result = ws
+        .app
+        .replace_trip_from_xlsx(&on, bytes, fallback_title, slot)
+        .await?;
     Ok(json_response(&result))
 }
 

@@ -133,6 +133,7 @@
     if (!current) return;
     void current.replaceXlsx(file).then(
       (done) => {
+        workspace.receiveContainer(done.container);
         if (!current.closed) importNote = done;
       },
       () => undefined,
