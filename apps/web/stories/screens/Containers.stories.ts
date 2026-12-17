@@ -60,8 +60,8 @@ export const WikiReading: Story = {
 };
 
 /**
- * Wiki with the mobile page-tree drawer open on compact panes (`390×844` / `844×390`),
- * and the persistent page tree sidebar visible on wider panes.
+ * Wiki with the mobile page-tree drawer open on narrow panes (`< 544px` pane width,
+ * matching `@columns/pane`), and the persistent page tree sidebar visible on wider panes.
  */
 export const WikiMobileTreeDrawer: Story = {
   args: {
@@ -172,6 +172,8 @@ export const Trip: Story = {
     await waitForTestId(canvasElement, 'trip-screen');
     await waitForTestId(canvasElement, 'trip-stage');
     await waitForTestId(canvasElement, 'trip-map-pane');
+    await waitForTestId(canvasElement, 'trip-map');
+    await waitForSelector(canvasElement, '.ProseMirror');
     await expect(canvasElement.querySelector('[data-testid="trip-skeleton"]')).toBeNull();
   },
 };
