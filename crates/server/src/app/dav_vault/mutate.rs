@@ -6,31 +6,34 @@
 
 use std::collections::HashMap;
 
-use fvoci_model::{ContainerKind, ContainerPatch, PageMove, PagePatch, UnitMove, UnitPatch};
+use fvoci_model::{ContainerKind, ContainerPatch, PageMove, UnitMove, UnitPatch};
 use fvoci_store::DeleteFileOutcome;
 use fvoci_webdav::Overwrite;
 
-use super::VaultWorkspace;
 use super::parse::title_from_filename;
 use super::tree::{
     ContainerTree, VaultAttachmentEntry, VaultContainerEntry, VaultFolderEntry, VaultFolderKind,
     VaultNoteEntry,
 };
 use super::write_items::{rename_note_title, trash_note};
+use super::{PreconditionMode, VaultWorkspace};
+use crate::app::Reached;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 impl VaultWorkspace {
     /// Deletes an attachment if and only if zero `file_refs` and zero revision seals
-    /// reference it (`409` if referenced, `204` once deleted).
+    /// reference it (`409` if referenced, `412` on conditional version mismatch, `204` once deleted).
     ///
     /// # Errors
     ///
-    /// Returns `403`, `404`, `409 Conflict` when referenced, or store errors.
+    /// Returns `403`, `404`, `409 Conflict` when referenced, `412 Precondition Failed`
+    /// when `precondition == Conditional` and the file version changed, or store errors.
     pub(crate) async fn delete_attachment(
         &self,
         tree: &ContainerTree,
         entry: &VaultAttachmentEntry,
+        precondition: PreconditionMode,
     ) -> Result<(), AppError> {
         self.require_write()?;
         let on = self.app.reach(&self.user_id, &tree.container.id).await?;
@@ -39,13 +42,22 @@ impl VaultWorkspace {
             "access denied to delete attachment",
         )?;
         self.app.write_container_bodies(&tree.container.id).await?;
+        let expected_version =
+            (precondition == PreconditionMode::Conditional).then_some(entry.record.version);
         match self
             .app
             .store()
-            .delete_unreferenced_file(&tree.container.id, &entry.record.stored_name)
+            .delete_unreferenced_file(
+                &tree.container.id,
+                &entry.record.stored_name,
+                expected_version,
+            )
             .await?
         {
             DeleteFileOutcome::NotFound => Err(AppError::not_found("file")),
+            DeleteFileOutcome::VersionMismatch => Err(AppError::precondition_failed(
+                "attachment changed since precondition check",
+            )),
             DeleteFileOutcome::Referenced => Err(AppError::conflict(
                 "attachment is still referenced by a block, trash item, version history, or revision seal",
             )),
@@ -197,25 +209,50 @@ impl VaultWorkspace {
         if existing_dst.is_some() && overwrite != Overwrite::Allowed {
             return Err(AppError::precondition_failed("destination already exists"));
         }
-        // Perform reparent (including Wiki cycle/depth validation) and rename BEFORE
-        // trashing `existing_dst` so a rejected move never leaves `existing_dst` trashed.
-        if dst_parent_id != src.block.parent_id {
-            if tree.container.kind == ContainerKind::Wiki
-                && is_wiki_self_or_ancestor(tree, &src.block.id, &dst_parent_id)
-            {
-                return Err(AppError::bad_request(
-                    "cannot move a wiki page under itself or a descendant",
-                ));
-            }
-            self.reparent_note(&on, tree, src, dst_parent_id).await?;
-        }
         let new_title =
             title_from_filename(tree.container.kind, dst_file, src.block.shown_number());
-        if !new_title.is_empty() && new_title != src.block.title {
-            rename_note_title(self, &on, tree, src, new_title).await?;
+        let rename_to =
+            (!new_title.is_empty() && new_title != src.block.title).then_some(new_title);
+        let replace_id = existing_dst.map(|dst| dst.block.id.clone());
+        match tree.container.kind {
+            ContainerKind::Wiki => {
+                if dst_parent_id != src.block.parent_id
+                    && is_wiki_self_or_ancestor(tree, &src.block.id, &dst_parent_id)
+                {
+                    return Err(AppError::bad_request(
+                        "cannot move a wiki page under itself or a descendant",
+                    ));
+                }
+                let block = self.app.page_of(&tree.container.id, &src.block.id).await?;
+                let to = PageMove {
+                    parent_id: dst_parent_id,
+                    after: None,
+                };
+                self.app
+                    .move_page_atomic(&on, &block, &to, rename_to, replace_id)
+                    .await?;
+            }
+            ContainerKind::Course => {
+                let block = self
+                    .app
+                    .content_unit_of(&tree.container.id, &src.block.id)
+                    .await?;
+                let to = UnitMove {
+                    parent_id: dst_parent_id,
+                    after: None,
+                };
+                self.app
+                    .move_unit_atomic(&on, &block, &to, rename_to, replace_id)
+                    .await?;
+            }
+            // Trip, Journal, and Board (including sub-cards whose `parent_id` is a parent
+            // card while vault paths live flat at container root) rename in place.
+            ContainerKind::Trip | ContainerKind::Journal | ContainerKind::Board => {
+                rename_and_replace_flat_note(self, &on, tree, src, rename_to, existing_dst).await?;
+            }
+            ContainerKind::Diary => return Err(AppError::not_found("board")),
         }
         let overwritten = if let Some(dst) = existing_dst {
-            trash_note(self, &on, tree, dst).await?;
             self.clear_runtime_markers_for_block(&tree.container.id, &dst.block.id);
             true
         } else {
@@ -230,42 +267,7 @@ impl VaultWorkspace {
         Ok(!overwritten)
     }
 
-    async fn reparent_note(
-        &self,
-        on: &crate::app::Reached,
-        tree: &ContainerTree,
-        src: &VaultNoteEntry,
-        dst_parent_id: String,
-    ) -> Result<(), AppError> {
-        match tree.container.kind {
-            ContainerKind::Wiki => {
-                let block = self.app.page_of(&tree.container.id, &src.block.id).await?;
-                let to = PageMove {
-                    parent_id: dst_parent_id,
-                    after: None,
-                };
-                self.app.move_page(on, &block, &to).await?;
-                Ok(())
-            }
-            ContainerKind::Course => {
-                let block = self
-                    .app
-                    .content_unit_of(&tree.container.id, &src.block.id)
-                    .await?;
-                let to = UnitMove {
-                    parent_id: dst_parent_id,
-                    after: None,
-                };
-                self.app.move_unit(on, &block, &to).await?;
-                Ok(())
-            }
-            _ => Err(AppError::forbidden(
-                "cannot reparent notes in this container",
-            )),
-        }
-    }
-
-    /// Renames/reparents a Wiki page folder or Course chapter.
+    /// Renames/reparents a Wiki page folder or Course chapter atomically.
     ///
     /// # Errors
     ///
@@ -294,21 +296,14 @@ impl VaultWorkspace {
                     return Err(AppError::conflict("destination parent does not exist"));
                 };
                 let block = self.app.page_of(&tree.container.id, page_id).await?;
-                if dst_parent_id != block.parent_id {
-                    let to = PageMove {
-                        parent_id: dst_parent_id,
-                        after: None,
-                    };
-                    self.app.move_page(&on, &block, &to).await?;
-                }
-                if dst_leaf != &block.title {
-                    let fresh = self.app.page_of(&tree.container.id, page_id).await?;
-                    let patch = PagePatch {
-                        title: Some(dst_leaf.clone()),
-                        ..PagePatch::default()
-                    };
-                    self.app.patch_page(&on, &fresh, patch, None).await?;
-                }
+                let to = PageMove {
+                    parent_id: dst_parent_id,
+                    after: None,
+                };
+                let new_title = (dst_leaf != &block.title).then(|| dst_leaf.clone());
+                self.app
+                    .move_page_atomic(&on, &block, &to, new_title, None)
+                    .await?;
                 Ok(())
             }
             VaultFolderKind::CourseChapter { chapter_id } => {
@@ -380,4 +375,34 @@ fn is_wiki_self_or_ancestor(tree: &ContainerTree, src_id: &str, dst_parent_id: &
         cursor = next;
     }
     false
+}
+
+async fn rename_and_replace_flat_note(
+    vault: &VaultWorkspace,
+    on: &Reached,
+    tree: &ContainerTree,
+    src: &VaultNoteEntry,
+    rename_to: Option<String>,
+    existing_dst: Option<&VaultNoteEntry>,
+) -> Result<(), AppError> {
+    let renamed = rename_to.is_some();
+    if let Some(title) = rename_to {
+        rename_note_title(vault, on, tree, src, title).await?;
+    }
+    if let Some(dst) = existing_dst
+        && let Err(err) = trash_note(vault, on, tree, dst).await
+    {
+        if renamed
+            && let Err(restore_err) =
+                rename_note_title(vault, on, tree, src, src.block.title.clone()).await
+        {
+            tracing::error!(
+                block_id = %src.block.id,
+                error = %restore_err,
+                "failed to restore source title after overwrite trash failure"
+            );
+        }
+        return Err(err);
+    }
+    Ok(())
 }

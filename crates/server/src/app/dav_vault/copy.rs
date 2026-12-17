@@ -2,15 +2,18 @@
 
 use std::collections::HashMap;
 
-use fvoci_model::knowledge::{PageFrontmatter, frontmatter_of};
+use fvoci_model::knowledge::frontmatter_of;
 use fvoci_model::{
-    BodyChange, ContainerKind, JsonMap, NewPage, PAGE_ICON_FIELD, PagePatch, PropertyType,
+    Block, BlockPatch, BodyChange, ContainerKind, JsonMap, NewPage, PAGE_ICON_FIELD, PagePatch,
+    PropertyType,
 };
 use fvoci_webdav::Overwrite;
 
 use super::parse::title_from_filename;
 use super::tree::{ContainerTree, VaultNoteEntry};
+use super::write::PutNoteOptions;
 use super::{PreconditionMode, VaultWorkspace};
+use crate::app::ChangeNotification;
 use crate::app::body_markdown::ensure_no_complex_blocks;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -63,21 +66,29 @@ impl VaultWorkspace {
         let rendered = self.render_note(tree, src, &render_ctx);
         let text = String::from_utf8(rendered.bytes)
             .map_err(|_| AppError::internal("rendered note was not valid UTF-8"))?;
+        let dst_title = existing_dst.map_or_else(
+            || title_from_filename(tree.container.kind, dst_file, None),
+            |dst| dst.block.title.clone(),
+        );
         let outcome = self
             .put_markdown_note(
                 tree,
                 dst_rel,
                 existing_dst,
                 &text,
-                PreconditionMode::Unconditional,
-                board_properties,
+                PutNoteOptions {
+                    precondition: PreconditionMode::Unconditional,
+                    board_properties,
+                    title_override: Some(dst_title),
+                },
             )
             .await?;
         Ok(outcome.created)
     }
 
     /// Copies only the single Wiki `.md` page `src` (preserving rich blocks, icon, and
-    /// frontmatter without duplicating any descendant subpages).
+    /// frontmatter without duplicating any descendant subpages), committing body and
+    /// frontmatter atomically in one transaction.
     async fn copy_wiki_single_page(
         &self,
         on: &crate::app::Reached,
@@ -89,7 +100,10 @@ impl VaultWorkspace {
     ) -> Result<bool, AppError> {
         let cid = &tree.container.id;
         let block = self.app.page_of(cid, &src.block.id).await?;
-        let title = title_from_filename(ContainerKind::Wiki, dst_file, None);
+        let title = existing_dst.map_or_else(
+            || title_from_filename(ContainerKind::Wiki, dst_file, None),
+            |dst| dst.block.title.clone(),
+        );
         let icon = block
             .fields
             .get(PAGE_ICON_FIELD)
@@ -109,37 +123,95 @@ impl VaultWorkspace {
                 body,
                 read_at: Some(dst_block.updated_at),
             };
-            self.app.patch_page(on, &dst_block, patch, None).await?;
-            let fresh = self.app.page_of(cid, &dst.block.id).await?;
-            self.app.put_page_frontmatter(on, &fresh, fm, None).await?;
+            self.app
+                .patch_page_with_frontmatter(on, &dst_block, patch, Some(fm), None)
+                .await?;
             return Ok(false);
         }
-        let created = self
-            .app
-            .create_page(
-                on,
-                &NewPage {
-                    title,
-                    icon,
-                    parent_id: dst_parent_id,
-                    after: None,
-                },
-            )
+        let new_page = NewPage {
+            title,
+            icon,
+            parent_id: dst_parent_id,
+            after: None,
+        };
+        self.app
+            .create_page_with_content(on, &new_page, block.body.clone(), Some(fm))
             .await?;
-        if body.new_body().is_some() {
-            let fresh = self.app.page_of(cid, &created.id).await?;
-            let patch = PagePatch {
-                body,
-                read_at: Some(fresh.updated_at),
-                ..PagePatch::default()
-            };
-            self.app.patch_page(on, &fresh, patch, None).await?;
-        }
-        if fm != PageFrontmatter::default() {
-            let fresh = self.app.page_of(cid, &created.id).await?;
-            self.app.put_page_frontmatter(on, &fresh, fm, None).await?;
-        }
         Ok(true)
+    }
+
+    /// Compensates a destination note write during a failed cross-container `MOVE`:
+    /// trashes a newly created block, or restores an overwritten block's pre-write snapshot
+    /// (`title`, `body`, and `fields`).
+    pub(crate) async fn rollback_cross_container_write(
+        &self,
+        dst_tree: &ContainerTree,
+        written_block_id: &str,
+        previous: Option<&Block>,
+    ) {
+        self.runtime().clear_put_aliases_for_block(
+            &self.org_id,
+            &self.workspace_id,
+            &dst_tree.container.id,
+            written_block_id,
+        );
+        let Some(prev) = previous else {
+            if let Err(err) = self
+                .app
+                .delete_block(written_block_id, &self.user_id, ChangeNotification::Send)
+                .await
+            {
+                tracing::error!(
+                    block_id = written_block_id,
+                    error = %err,
+                    "failed to roll back newly created cross-container MOVE target"
+                );
+            }
+            return;
+        };
+        let current_fields = match self.app.block(&prev.id).await {
+            Ok(b) => b.fields,
+            Err(err) => {
+                tracing::warn!(
+                    block_id = %prev.id,
+                    error = %err,
+                    "failed to read overwritten block fields before rollback; restoring snapshot fields"
+                );
+                JsonMap::new()
+            }
+        };
+        let deleted_fields: Vec<String> = current_fields
+            .keys()
+            .filter(|k| !prev.fields.contains_key(*k))
+            .cloned()
+            .collect();
+        let patch = BlockPatch {
+            title: Some(prev.title.clone()),
+            body: match prev.body.clone() {
+                Some(b) => BodyChange::Set(b),
+                None => BodyChange::Clear,
+            },
+            updated_fields: prev.fields.clone(),
+            deleted_fields,
+            ..BlockPatch::default()
+        };
+        if let Err(err) = self
+            .app
+            .patch_block_as(
+                &prev.id,
+                &patch,
+                &self.user_id,
+                ChangeNotification::Send,
+                None,
+            )
+            .await
+        {
+            tracing::error!(
+                block_id = %prev.id,
+                error = %err,
+                "failed to restore overwritten cross-container MOVE target snapshot"
+            );
+        }
     }
 }
 

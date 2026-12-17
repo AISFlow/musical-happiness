@@ -24,7 +24,7 @@ use crate::api::dav::{
 use crate::app::dav::DavQuota;
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, AcquireLockError, CollabFlush, DEFAULT_VAULT_LOCK_TTL, LockAuthError,
-    MAX_VAULT_LOCK_TTL, ScratchKind, VaultLock, classify_scratch,
+    LockSpec, LockVisibility, MAX_VAULT_LOCK_TTL, ScratchKind, VaultLock, classify_scratch,
 };
 use crate::permissions::ContainerPermission;
 
@@ -52,7 +52,7 @@ pub(super) async fn handle_lock(
         Err(resp) => return resp.into_response(),
     };
     let path = ctx.vault_path();
-    let node_kind = match resolve_lock_target(ctx, &path).await {
+    let (node_kind, visibility) = match resolve_lock_target(ctx, &path).await {
         Ok(k) => k,
         Err(resp) => return resp.into_response(),
     };
@@ -72,27 +72,34 @@ pub(super) async fn handle_lock(
                 Err(err) => return header_error_response(&err),
             };
             let target_etag = if has_etag_precondition(req_headers) {
-                match resolve_vault_etag(ctx, &ctx.segments).await {
+                match resolve_vault_etag(ctx, &ctx.segments, CollabFlush::Flush).await {
                     Ok(e) => e,
                     Err(resp) => return resp.into_response(),
                 }
             } else {
                 None
             };
-            if let Err(resp) =
-                evaluate_vault_if(ctx, req_headers, &path, target_etag.as_deref()).await
+            if let Err(resp) = evaluate_vault_if(
+                ctx,
+                req_headers,
+                &path,
+                target_etag.as_deref(),
+                CollabFlush::Flush,
+            )
+            .await
             {
                 return resp.into_response();
             }
             let owner_xml = info.owner().map(|p| p.as_xml().to_owned());
-            match ctx.vault.runtime().acquire_lock(
-                ctx.key(&path),
-                &ctx.vault.user_id,
-                node_kind,
+            let spec = LockSpec {
+                owner_user_id: &ctx.vault.user_id,
+                kind: node_kind,
+                visibility,
                 depth,
                 owner_xml,
                 ttl,
-            ) {
+            };
+            match ctx.vault.runtime().acquire_lock(ctx.key(&path), spec) {
                 Ok(lock) => {
                     let token_hdr = LockToken::from_id(&lock.token).map(|t| format!("<{t}>"));
                     encode_lock_reply(ctx, StatusCode::OK, token_hdr.as_deref(), &[lock])
@@ -115,27 +122,31 @@ pub(super) async fn handle_lock(
 
 /// Validates container existence (`404` on missing/Diary/inaccessible) and `ManageCards`
 /// RBAC (`403` for `Viewer`/`Commenter`) before acquiring or refreshing any lock, and
-/// determines whether the lock root is a collection (for trailing `/` in `<D:lockroot>`).
-async fn resolve_lock_target(ctx: &VaultContext, path: &str) -> Result<DavNodeKind, DavReject> {
+/// determines both node kind (collection vs resource) and visibility (shared vs scratch).
+///
+/// Always checks whether `segments[0]` resolves to a real container BEFORE treating a path
+/// as root-level scratch so containers named like `Draft.tmp` never bypass container RBAC.
+async fn resolve_lock_target(
+    ctx: &VaultContext,
+    path: &str,
+) -> Result<(DavNodeKind, LockVisibility), DavReject> {
     if ctx.segments.is_empty() {
-        return Ok(DavNodeKind::Collection);
+        return Ok((DavNodeKind::Collection, LockVisibility::Shared));
     }
-    if classify_scratch(&ctx.segments[..1]).is_some() {
-        return Ok(
-            match ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) {
-                Some(entry) if matches!(entry.kind, ScratchKind::Collection) => {
-                    DavNodeKind::Collection
-                }
-                _ => DavNodeKind::Resource,
-            },
-        );
+    if ctx.segments[0].starts_with('.') && classify_scratch(&ctx.segments[..1]).is_some() {
+        return Ok((scratch_node_kind(ctx, path), LockVisibility::ScratchPrivate));
     }
-    let entry = ctx
+    let Some(entry) = ctx
         .vault
         .find_container(&ctx.segments[0])
         .await
         .map_err(|e| reject(e.into_response()))?
-        .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
+    else {
+        if classify_scratch(&ctx.segments[..1]).is_some() {
+            return Ok((scratch_node_kind(ctx, path), LockVisibility::ScratchPrivate));
+        }
+        return Err(reject(StatusCode::NOT_FOUND.into_response()));
+    };
     let on = ctx
         .vault
         .app
@@ -148,34 +159,35 @@ async fn resolve_lock_target(ctx: &VaultContext, path: &str) -> Result<DavNodeKi
     )
     .map_err(|e| reject(e.into_response()))?;
     if ctx.segments.len() == 1 {
-        return Ok(DavNodeKind::Collection);
-    }
-    if classify_scratch(&ctx.segments).is_some() {
-        return Ok(
-            match ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) {
-                Some(entry) if matches!(entry.kind, ScratchKind::Collection) => {
-                    DavNodeKind::Collection
-                }
-                _ => DavNodeKind::Resource,
-            },
-        );
+        return Ok((DavNodeKind::Collection, LockVisibility::Shared));
     }
     let rest = &ctx.segments[1..];
+    if classify_scratch(rest).is_some() {
+        return Ok((scratch_node_kind(ctx, path), LockVisibility::ScratchPrivate));
+    }
     if rest.len() == 1 && rest[0] == ATTACHMENTS_FOLDER {
-        return Ok(DavNodeKind::Collection);
+        return Ok((DavNodeKind::Collection, LockVisibility::Shared));
     }
     if rest[0] == ATTACHMENTS_FOLDER {
-        return Ok(DavNodeKind::Resource);
+        return Ok((DavNodeKind::Resource, LockVisibility::Shared));
     }
     let tree = ctx
         .vault
         .load_container_tree(entry, CollabFlush::Skip)
         .await
         .map_err(|e| reject(e.into_response()))?;
-    if tree.find_folder(rest).is_some() {
-        Ok(DavNodeKind::Collection)
+    let kind = if tree.find_folder(rest).is_some() {
+        DavNodeKind::Collection
     } else {
-        Ok(DavNodeKind::Resource)
+        DavNodeKind::Resource
+    };
+    Ok((kind, LockVisibility::Shared))
+}
+
+fn scratch_node_kind(ctx: &VaultContext, path: &str) -> DavNodeKind {
+    match ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) {
+        Some(entry) if matches!(entry.kind, ScratchKind::Collection) => DavNodeKind::Collection,
+        _ => DavNodeKind::Resource,
     }
 }
 
@@ -191,15 +203,19 @@ pub(super) async fn handle_unlock(ctx: &VaultContext, req_headers: &HeaderMap) -
         Ok(tok) => tok,
         Err(err) => return header_error_response(&err),
     };
-    if !ctx.segments.is_empty() && classify_scratch(&ctx.segments[..1]).is_none() {
-        match ctx.vault.find_container(&ctx.segments[0]).await {
-            Ok(Some(_)) => {}
-            Ok(None) => return StatusCode::NOT_FOUND.into_response(),
-            Err(err) => return err.into_response(),
+    if let Some(first) = ctx.segments.first() {
+        let dot_scratch = first.starts_with('.') && classify_scratch(&ctx.segments[..1]).is_some();
+        if !dot_scratch {
+            match ctx.vault.find_container(first).await {
+                Ok(Some(_)) => {}
+                Ok(None) if classify_scratch(&ctx.segments[..1]).is_some() => {}
+                Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+                Err(err) => return err.into_response(),
+            }
         }
     }
     let path = ctx.vault_path();
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
+    if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None, CollabFlush::Flush).await {
         return resp.into_response();
     }
     let StateToken::Lock(lock_token) = state_token else {
@@ -232,7 +248,8 @@ async fn handle_refresh(
     if req_headers.get("if").is_none() {
         return header_error_response(&HeaderError::Malformed(Header::If));
     }
-    let submitted = match evaluate_vault_if(ctx, req_headers, path, None).await {
+    let submitted = match evaluate_vault_if(ctx, req_headers, path, None, CollabFlush::Flush).await
+    {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };

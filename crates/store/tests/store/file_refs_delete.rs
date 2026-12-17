@@ -32,7 +32,7 @@ async fn file_refs_delete_protects_live_trash_and_version_history_refs() {
     )
     .await;
     let live_res = test
-        .delete_unreferenced_file(&board_id, "live.png")
+        .delete_unreferenced_file(&board_id, "live.png", None)
         .await
         .expect("delete live check");
     assert_eq!(live_res, DeleteFileOutcome::Referenced, "live block ref");
@@ -49,7 +49,7 @@ async fn file_refs_delete_protects_live_trash_and_version_history_refs() {
         .await
         .expect("trash card");
     let trash_res = test
-        .delete_unreferenced_file(&board_id, "trashed.png")
+        .delete_unreferenced_file(&board_id, "trashed.png", None)
         .await
         .expect("delete trashed check");
     assert_eq!(
@@ -75,7 +75,7 @@ async fn file_refs_delete_protects_live_trash_and_version_history_refs() {
         .await
         .expect("patch v2");
     let hist_res = test
-        .delete_unreferenced_file(&board_id, "history.png")
+        .delete_unreferenced_file(&board_id, "history.png", None)
         .await
         .expect("delete history check");
     assert_eq!(
@@ -84,9 +84,18 @@ async fn file_refs_delete_protects_live_trash_and_version_history_refs() {
         "version-history ref (in_block = false) must block hard deletion"
     );
 
-    // 4) Truly unreferenced file -> Deleted, then NotFound.
+    // 4) Stale expected_version -> VersionMismatch; matching version -> Deleted, then NotFound.
+    let stale_res = test
+        .delete_unreferenced_file(&board_id, "orphan.png", Some(99))
+        .await
+        .expect("delete orphan stale version");
+    assert_eq!(
+        stale_res,
+        DeleteFileOutcome::VersionMismatch,
+        "mismatched expected_version must abort deletion"
+    );
     let del_res = test
-        .delete_unreferenced_file(&board_id, "orphan.png")
+        .delete_unreferenced_file(&board_id, "orphan.png", Some(1))
         .await
         .expect("delete orphan");
     assert!(
@@ -94,7 +103,7 @@ async fn file_refs_delete_protects_live_trash_and_version_history_refs() {
         "expected Deleted, got {del_res:?}"
     );
     let again = test
-        .delete_unreferenced_file(&board_id, "orphan.png")
+        .delete_unreferenced_file(&board_id, "orphan.png", None)
         .await
         .expect("delete orphan again");
     assert_eq!(again, DeleteFileOutcome::NotFound);
@@ -142,7 +151,7 @@ async fn file_refs_delete_protects_eln_revision_seal_files() {
     );
 
     let res = test
-        .delete_unreferenced_file(&wiki_id, &sealed_file.stored_name)
+        .delete_unreferenced_file(&wiki_id, &sealed_file.stored_name, None)
         .await
         .expect("delete sealed file check");
     assert_eq!(

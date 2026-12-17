@@ -3,33 +3,22 @@
 use std::collections::HashSet;
 
 use fvoci_model::knowledge::{
-    PageFrontmatter, PageProperty, PropertyKind, PropertyScalar, is_address,
+    PageFrontmatter, PageProperty, PropertyKind, PropertyScalar, is_address, name_key,
 };
 use fvoci_model::{
     AmountUnit, Body, BodyChange, ContainerKind, FieldChange, TripSectionKind, is_calendar_date,
 };
 
-use super::render::rewrite_wikilinks;
 use super::tree::ContainerTree;
+use super::wikilinks::rewrite_wikilinks;
 use crate::app::body_markdown::body_of_markdown_with_attachments;
-use crate::app::import::obsidian::front_matter::{Yaml, read as read_yaml, split as split_fm};
+use crate::app::import::obsidian::front_matter::{
+    FRONT_MATTER_MAX_BYTES, Yaml, read as read_yaml, split as split_fm,
+};
 use crate::error::AppError;
 
-/// Reserved front matter keys that are never imported as custom Wiki [`PageProperty`] entries.
-const RESERVED_WIKI_KEYS: [&str; 12] = [
-    "id",
-    "title",
-    "icon",
-    "aliases",
-    "alias",
-    "tags",
-    "tag",
-    "created",
-    "updated",
-    "cssclasses",
-    "cssclass",
-    "publish",
-];
+/// Generated Wiki metadata keys emitted by `render.rs` (kept separate from user properties).
+const GENERATED_WIKI_KEYS: [&str; 5] = ["id", "title", "icon", "created", "updated"];
 
 /// Parsed metadata and Markdown body extracted from an uploaded `.md` file.
 #[derive(Debug, Default)]
@@ -59,16 +48,29 @@ pub(crate) struct ParsedMarkdown {
 }
 
 /// Parses YAML front matter (if present) and body Markdown tailored to `kind`.
-#[must_use]
-pub(crate) fn parse_markdown(kind: ContainerKind, raw_text: &str) -> ParsedMarkdown {
+///
+/// # Errors
+///
+/// Returns `413 Payload Too Large` when YAML front matter exceeds the parser's byte or key
+/// ceiling (`read.truncated == true`) instead of silently dropping trailing properties.
+pub(crate) fn parse_markdown(
+    kind: ContainerKind,
+    raw_text: &str,
+) -> Result<ParsedMarkdown, AppError> {
     let (yaml_src, body) = split_fm(raw_text);
     let Some(yaml_src) = yaml_src else {
-        return ParsedMarkdown {
+        return Ok(ParsedMarkdown {
             body_markdown: body.to_owned(),
             ..ParsedMarkdown::default()
-        };
+        });
     };
     let read = read_yaml(yaml_src);
+    if read.truncated {
+        return Err(AppError::too_large(
+            "front matter exceeds maximum supported size",
+            u64::try_from(FRONT_MATTER_MAX_BYTES).unwrap_or(u64::MAX),
+        ));
+    }
     let mut parsed = ParsedMarkdown {
         body_markdown: body.to_owned(),
         ..ParsedMarkdown::default()
@@ -81,7 +83,46 @@ pub(crate) fn parse_markdown(kind: ContainerKind, raw_text: &str) -> ParsedMarkd
         ContainerKind::Course => extract_course_fm(&read.entries, &mut parsed),
         ContainerKind::Diary => {}
     }
-    parsed
+    Ok(parsed)
+}
+
+/// Merges parsed Wiki front matter with an existing page's [`PageFrontmatter`] so:
+/// 1. Existing custom properties whose keys collide with generated metadata keys (`id`,
+///    `title`, `icon`, `created`, `updated`, `aliases`, `tags`) are not silently deleted.
+/// 2. Unchanged scalar text properties preserve their existing [`PropertyKind`] (such as
+///    `Select`, `Url`, or `Date`) instead of being downgraded to `Text`.
+#[must_use]
+pub(super) fn merge_existing_wiki_frontmatter(
+    mut incoming: PageFrontmatter,
+    existing: &PageFrontmatter,
+) -> PageFrontmatter {
+    for prop in &mut incoming.properties {
+        let prop_key = name_key(&prop.key);
+        if let Some(prev) = existing
+            .properties
+            .iter()
+            .find(|p| name_key(&p.key) == prop_key)
+            && let (PropertyScalar::Text(new_text), PropertyScalar::Text(old_text)) =
+                (&prop.value, &prev.value)
+            && new_text == old_text
+        {
+            prop.kind = prev.kind;
+        }
+    }
+    let incoming_keys: HashSet<String> = incoming
+        .properties
+        .iter()
+        .map(|p| name_key(&p.key))
+        .collect();
+    for prev in &existing.properties {
+        let lower = prev.key.to_ascii_lowercase();
+        let collides = GENERATED_WIKI_KEYS.contains(&lower.as_str())
+            || matches!(lower.as_str(), "aliases" | "tags");
+        if collides && !incoming_keys.contains(&name_key(&prev.key)) {
+            incoming.properties.push(prev.clone());
+        }
+    }
+    incoming
 }
 
 /// Converts `body_markdown` into a validated [`BodyChange`] over `current`, resolving
@@ -134,17 +175,12 @@ pub(crate) fn title_from_filename(
 #[must_use]
 pub(crate) fn infer_trip_day_from_filename(file_name: &str) -> Option<String> {
     let stem = strip_md_ext(file_name).trim();
-    let candidate = strip_leading_digits_dash(stem).unwrap_or(stem);
-    let prefix = candidate.get(..10)?;
-    if is_calendar_date(prefix)
-        && candidate
-            .as_bytes()
-            .get(10)
-            .is_none_or(|b| matches!(b, b'-' | b' ' | b'_'))
-    {
-        return Some(prefix.to_owned());
+    if let Some((date, _)) = leading_calendar_date(stem) {
+        return Some(date.to_owned());
     }
-    None
+    let after_idx = strip_leading_digits_dash(stem)?;
+    let (date, _) = leading_calendar_date(after_idx)?;
+    Some(date.to_owned())
 }
 
 /// Infers a Unix-millisecond timestamp from a Journal filename stem (`YYYY-MM-DD-HHMM-Title`
@@ -185,9 +221,9 @@ fn extract_wiki_fm(entries: &[(String, Yaml)], out: &mut ParsedMarkdown) {
                     out.icon = Some(text);
                 }
             }
-            "aliases" | "alias" => fm.aliases.extend(yaml_as_list(value)),
-            "tags" | "tag" => fm.tags.extend(yaml_as_list(value)),
-            k if RESERVED_WIKI_KEYS.contains(&k) => {}
+            "aliases" => fm.aliases.extend(yaml_as_list(value)),
+            "tags" => fm.tags.extend(yaml_as_list(value)),
+            k if GENERATED_WIKI_KEYS.contains(&k) => {}
             _ => {
                 if let Some(prop) = yaml_to_property(key, value)
                     && seen_props.insert(prop.key.to_lowercase())
@@ -365,6 +401,19 @@ fn yaml_to_property(key: &str, value: &Yaml) -> Option<PageProperty> {
     })
 }
 
+fn leading_calendar_date(s: &str) -> Option<(&str, &str)> {
+    let prefix = s.get(..10)?;
+    if is_calendar_date(prefix)
+        && s.as_bytes()
+            .get(10)
+            .is_none_or(|b| matches!(b, b'-' | b' ' | b'_'))
+    {
+        Some((prefix, s.get(10..).unwrap_or_default()))
+    } else {
+        None
+    }
+}
+
 fn strip_leading_digits_dash(stem: &str) -> Option<&str> {
     let digits = stem.bytes().take_while(u8::is_ascii_digit).count();
     if digits > 0 && stem.as_bytes().get(digits) == Some(&b'-') {
@@ -375,15 +424,24 @@ fn strip_leading_digits_dash(stem: &str) -> Option<&str> {
 }
 
 fn strip_trip_filename_prefix(stem: &str) -> String {
-    let after_idx = strip_leading_digits_dash(stem).unwrap_or(stem);
-    if let Some(prefix) = after_idx.get(..10)
-        && is_calendar_date(prefix)
-        && let Some(rest) = after_idx.get(11..)
-        && !rest.trim().is_empty()
-    {
-        return rest.trim().to_owned();
+    let after_date = if let Some((_, rest)) = leading_calendar_date(stem) {
+        Some(rest)
+    } else if let Some(after_idx) = strip_leading_digits_dash(stem) {
+        if let Some((_, rest)) = leading_calendar_date(after_idx) {
+            Some(rest)
+        } else {
+            return after_idx.trim().to_owned();
+        }
+    } else {
+        None
+    };
+    if let Some(rest) = after_date {
+        let trimmed = rest.trim_start_matches(['-', ' ', '_']).trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
     }
-    after_idx.trim().to_owned()
+    stem.trim().to_owned()
 }
 
 fn strip_journal_filename_prefix(stem: &str) -> String {

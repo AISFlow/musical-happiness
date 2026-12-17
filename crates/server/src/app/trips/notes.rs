@@ -4,7 +4,7 @@
 //! around the room's document (`App::patch_block_as`), and the members are told of every
 //! note written as of any block.
 
-use fvoci_model::{Block, Container, ContainerKind, NewTripNote, TripNote, TripNotePatch};
+use fvoci_model::{Block, Body, Container, ContainerKind, NewTripNote, TripNote, TripNotePatch};
 
 use super::EDIT_DENIED;
 use crate::app::blocks::{ChangeAction, ChangeNotification, log_notification};
@@ -56,12 +56,29 @@ impl App {
         user_id: &str,
         new: &NewTripNote,
     ) -> Result<TripNote, AppError> {
+        self.create_trip_note_with_body(trip_id, user_id, new, None)
+            .await
+    }
+
+    /// Adds a note to a trip with an optional initial validated [`Body`] in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::create_trip_note`] or missing body-attachment errors.
+    pub(crate) async fn create_trip_note_with_body(
+        &self,
+        trip_id: &str,
+        user_id: &str,
+        new: &NewTripNote,
+        body: Option<Body>,
+    ) -> Result<TripNote, AppError> {
         new.check_request()?;
         let trip = self.editing_trip(trip_id, user_id).await?;
+        self.check_body_files(trip_id, body.as_ref()).await?;
         let note = self
             .write_tree(&trip, ChangeAction::Add, async || {
                 self.store()
-                    .create_trip_note(trip_id, new, None, user_id)
+                    .create_trip_note(trip_id, new, body.clone(), user_id)
                     .await
             })
             .await?;

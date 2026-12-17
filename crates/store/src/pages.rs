@@ -6,6 +6,7 @@
 //! and how many the pages are, and the place it takes are decided over the whole tree
 //! read under the wiki's lock ([`PageTree`]).
 
+use fvoci_model::knowledge::{PAGE_FRONTMATTER_FIELD, PageFrontmatter};
 use fvoci_model::{
     Block, BlockError, BlockType, Body, NewPage, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, PageLimits,
     PageMove, PageNode, PageTree, Place, new_id, sort_pages,
@@ -98,11 +99,40 @@ impl Store {
         limits: PageLimits,
         user_id: &str,
     ) -> Result<Written, StoreError> {
+        self.create_page_with_content(wiki_id, new, body, None, limits, user_id)
+            .await
+    }
+
+    /// Makes a page of the wiki as `new` says, with an optional initial validated [`Body`]
+    /// and normalized [`PageFrontmatter`], atomically in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::create_page`].
+    pub async fn create_page_with_content(
+        &self,
+        wiki_id: &str,
+        new: &NewPage,
+        body: Option<Body>,
+        frontmatter: Option<&PageFrontmatter>,
+        limits: PageLimits,
+        user_id: &str,
+    ) -> Result<Written, StoreError> {
         self.transaction(async |scope| {
             let Some(kind) = containers::lock_container_of_kind(scope, wiki_id).await? else {
                 return Err(StoreError::not_found(format_args!("board ID={wiki_id}")));
             };
-            make_page(scope, wiki_id, kind, new, body.clone(), limits, user_id).await
+            make_page_with_frontmatter(
+                scope,
+                wiki_id,
+                kind,
+                new,
+                body.clone(),
+                frontmatter,
+                limits,
+                user_id,
+            )
+            .await
         })
         .await
     }
@@ -126,6 +156,33 @@ impl Store {
         limits: PageLimits,
         user_id: &str,
     ) -> Result<Written, StoreError> {
+        let (written, _) = self
+            .move_page_with_options(wiki_id, page_id, to, None, None, limits, user_id)
+            .await?;
+        Ok(written)
+    }
+
+    /// Atomically moves, optionally renames, and optionally trashes an overwritten
+    /// destination page in one PostgreSQL transaction under the wiki's lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the wiki or source/replaced page is absent,
+    /// or [`StoreError::InvalidBlock`] if the move, title, or overwrite violates invariants.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "single-tx move/rename/replace options"
+    )]
+    pub async fn move_page_with_options(
+        &self,
+        wiki_id: &str,
+        page_id: &str,
+        to: &PageMove,
+        new_title: Option<&str>,
+        replace_page_id: Option<&str>,
+        limits: PageLimits,
+        user_id: &str,
+    ) -> Result<(Written, Vec<Block>), StoreError> {
         self.transaction(async |scope| {
             let not_found = || StoreError::not_found(format_args!("page ID={page_id}"));
             containers::lock_container_of_kind(scope, wiki_id)
@@ -133,33 +190,58 @@ impl Store {
                 .ok_or_else(not_found)?;
             let mut page = blocks::find_block(scope, page_id)
                 .await?
-                .filter(|block| {
-                    block.container_id == wiki_id && block.block_type == BlockType::Page
-                })
+                .filter(|b| b.container_id == wiki_id && b.block_type == BlockType::Page)
                 .ok_or_else(not_found)?;
             let invalid = |source| StoreError::InvalidBlock {
                 id: page_id.to_owned(),
                 source,
             };
+            let title_changed = match new_title {
+                Some(t) if t != page.title => {
+                    t.clone_into(&mut page.title);
+                    page.validate().map_err(invalid)?;
+                    true
+                }
+                _ => false,
+            };
             let parent_id = to.parent_id.as_str();
-            let tree = page_tree(scope, wiki_id).await?;
+            let mut tree = page_tree(scope, wiki_id).await?;
             tree.check_move(page_id, parent_id, limits)
                 .map_err(invalid)?;
-            // Where it is already: nothing is written, and nobody is told.
-            if page.parent_id == parent_id
+            let mut trashed = Vec::new();
+            if let Some(dst_id) = replace_page_id
+                && dst_id != page_id
+            {
+                if !tree.contains(dst_id) {
+                    return Err(StoreError::not_found(format_args!("page ID={dst_id}")));
+                }
+                let doomed_ids = tree.below(dst_id);
+                if doomed_ids.contains(&page_id)
+                    || (!parent_id.is_empty() && doomed_ids.contains(&parent_id))
+                {
+                    return Err(invalid(BlockError::ParentBelowBlock));
+                }
+                trashed = crate::trash::delete_block(scope, dst_id, user_id).await?;
+                tree = page_tree(scope, wiki_id).await?;
+            }
+            let same_place = page.parent_id == parent_id
                 && tree
                     .is_at(page_id, parent_id, to.after.as_deref())
-                    .map_err(invalid)?
-            {
-                return Ok(Written::of(page, Vec::new()));
+                    .map_err(invalid)?;
+            if same_place && !title_changed {
+                return Ok((Written::of(page, Vec::new()), trashed));
             }
-            let place = tree
-                .place(parent_id, to.after.as_deref(), page_id)
-                .map_err(invalid)?;
-            parent_id.clone_into(&mut page.parent_id);
-            let renumbered = write_place(scope, &mut page, place).await?;
+            let renumbered = if same_place {
+                Vec::new()
+            } else {
+                let place = tree
+                    .place(parent_id, to.after.as_deref(), page_id)
+                    .map_err(invalid)?;
+                parent_id.clone_into(&mut page.parent_id);
+                write_place(scope, &mut page, place).await?
+            };
             blocks::insert_block(scope, &mut page, user_id).await?;
-            Ok(Written::of(page, renumbered))
+            Ok((Written::of(page, renumbered), trashed))
         })
         .await
     }
@@ -193,6 +275,20 @@ pub(crate) async fn make_page(
     limits: PageLimits,
     user_id: &str,
 ) -> Result<Written, StoreError> {
+    make_page_with_frontmatter(scope, wiki_id, kind, new, body, None, limits, user_id).await
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal page constructor")]
+async fn make_page_with_frontmatter(
+    scope: &mut Scope<'_>,
+    wiki_id: &str,
+    kind: fvoci_model::ContainerKind,
+    new: &NewPage,
+    body: Option<Body>,
+    frontmatter: Option<&PageFrontmatter>,
+    limits: PageLimits,
+    user_id: &str,
+) -> Result<Written, StoreError> {
     let mut page = Block {
         id: new_id(),
         container_id: wiki_id.to_owned(),
@@ -205,6 +301,10 @@ pub(crate) async fn make_page(
     if !new.icon.is_empty() {
         page.fields
             .insert(PAGE_ICON_FIELD.to_owned(), Value::from(new.icon.clone()));
+    }
+    if let Some(field) = frontmatter.and_then(PageFrontmatter::to_field) {
+        page.fields
+            .insert(PAGE_FRONTMATTER_FIELD.to_owned(), field.0);
     }
     // What the page says of itself and where it goes below are refused before its place
     // among its siblings is: of a request that is wrong in both, the parent is named,

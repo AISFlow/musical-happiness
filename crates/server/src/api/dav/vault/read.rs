@@ -1,30 +1,35 @@
 //! `GET` and `HEAD` handlers for `/dav/vault/**`.
 //!
 //! Serves exact UTF-8 Markdown bytes (byte-identical to `PROPFIND`) and streams stored
-//! attachments with `Content-Security-Policy: sandbox; frame-ancestors 'none'`,
+//! attachments with `Cache-Control: private, no-store`, `Vary: Authorization`,
+//! `Content-Security-Policy: sandbox; frame-ancestors 'none'`,
 //! `X-Content-Type-Options: nosniff`, `Range` (`206`/`416`), and `If-Range`.
+
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::header::{
     ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG,
-    IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE,
-    X_CONTENT_TYPE_OPTIONS,
+    LAST_MODIFIED, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_model::CleanFilename;
-use fvoci_webdav::EntityTag;
 
-use super::{
-    ScratchAccess, VaultContext, check_scratch_container_access, evaluate_vault_if,
-    if_match_matches,
+use super::read_headers::{
+    ByteRange, DateValidator, add_private_no_store_headers, check_collection_read_preconditions,
+    empty_collection_response, if_range_matches, parse_single_range, range_unsatisfiable,
+    read_preconditions,
 };
-use crate::api::dav::propfind::millis_to_http_time;
+use super::{
+    ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
+    evaluate_vault_if,
+};
 use crate::api::dav::read_write::ReadKind;
 use crate::api::disposition::{Disposition, content_disposition};
-use crate::api::etag::if_none_match_matches;
 use crate::app::dav_vault::tree::VaultAttachmentEntry;
-use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, ScratchKind, classify_scratch};
+use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, ScratchKind};
+use crate::auth::now_millis;
 use crate::error::AppError;
 
 /// Handles `GET` and `HEAD` across notes, attachments, collections, and scratch entries.
@@ -34,14 +39,15 @@ pub(super) async fn handle_get_or_head(
     req_headers: &HeaderMap,
 ) -> Response {
     let path = ctx.vault_path();
-    if classify_scratch(&ctx.segments).is_some() {
+    let is_scratch = match classify_vault_scratch(ctx, &ctx.segments).await {
+        Ok(class) => class.is_some(),
+        Err(resp) => return resp.into_response(),
+    };
+    if is_scratch {
         return serve_scratch(ctx, kind, req_headers, &path).await;
     }
     if ctx.segments.is_empty() {
-        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
-            return resp.into_response();
-        }
-        return empty_collection_response();
+        return serve_collection(ctx, req_headers, &path).await;
     }
     let entry = match ctx.vault.find_container(&ctx.segments[0]).await {
         Ok(Some(e)) => e,
@@ -50,10 +56,7 @@ pub(super) async fn handle_get_or_head(
     };
     let rest = &ctx.segments[1..];
     if rest.is_empty() {
-        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
-            return resp.into_response();
-        }
-        return empty_collection_response();
+        return serve_collection(ctx, req_headers, &path).await;
     }
     let is_attachment = rest[0] == ATTACHMENTS_FOLDER;
     let flush = if is_attachment {
@@ -67,10 +70,7 @@ pub(super) async fn handle_get_or_head(
     };
     if is_attachment {
         if rest.len() == 1 {
-            if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
-                return resp.into_response();
-            }
-            return empty_collection_response();
+            return serve_collection(ctx, req_headers, &path).await;
         }
         if rest.len() > 2 {
             return StatusCode::NOT_FOUND.into_response();
@@ -81,10 +81,7 @@ pub(super) async fn handle_get_or_head(
         return serve_attachment(ctx, kind, req_headers, &path, att).await;
     }
     if tree.find_folder(rest).is_some() {
-        if let Err(resp) = evaluate_vault_if(ctx, req_headers, &path, None).await {
-            return resp.into_response();
-        }
-        return empty_collection_response();
+        return serve_collection(ctx, req_headers, &path).await;
     }
     let Some(note) = tree.find_note(
         rest,
@@ -105,13 +102,23 @@ pub(super) async fn handle_get_or_head(
         req_headers,
         &path,
         InMemoryResource {
-            bytes: rendered.bytes,
+            bytes: InMemoryBytes::Owned(rendered.bytes),
             kind: InMemoryKind::MarkdownNote,
             etag: &rendered.etag,
             updated_at: rendered.updated_at,
         },
     )
     .await
+}
+
+async fn serve_collection(ctx: &VaultContext, req_headers: &HeaderMap, path: &str) -> Response {
+    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, None, CollabFlush::Skip).await {
+        return resp.into_response();
+    }
+    if let Err(resp) = check_collection_read_preconditions(req_headers) {
+        return resp;
+    }
+    empty_collection_response()
 }
 
 async fn serve_scratch(
@@ -128,12 +135,7 @@ async fn serve_scratch(
         return StatusCode::NOT_FOUND.into_response();
     };
     match entry.kind {
-        ScratchKind::Collection => {
-            if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, None).await {
-                return resp.into_response();
-            }
-            empty_collection_response()
-        }
+        ScratchKind::Collection => serve_collection(ctx, req_headers, path).await,
         ScratchKind::Resource { bytes, etag } => {
             serve_in_memory(
                 ctx,
@@ -141,7 +143,7 @@ async fn serve_scratch(
                 req_headers,
                 path,
                 InMemoryResource {
-                    bytes,
+                    bytes: InMemoryBytes::Shared(bytes),
                     kind: InMemoryKind::Scratch,
                     etag: &etag,
                     updated_at: entry.updated_at,
@@ -158,8 +160,29 @@ enum InMemoryKind {
     Scratch,
 }
 
+enum InMemoryBytes {
+    Owned(Vec<u8>),
+    Shared(Arc<[u8]>),
+}
+
+impl InMemoryBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(v) => v.as_slice(),
+            Self::Shared(arc) => arc.as_ref(),
+        }
+    }
+
+    fn into_body(self) -> Body {
+        match self {
+            Self::Owned(v) => Body::from(v),
+            Self::Shared(arc) => Body::from(bytes::Bytes::from_owner(arc)),
+        }
+    }
+}
+
 struct InMemoryResource<'a> {
-    bytes: Vec<u8>,
+    bytes: InMemoryBytes,
     kind: InMemoryKind,
     etag: &'a str,
     updated_at: i64,
@@ -172,15 +195,75 @@ async fn serve_in_memory(
     path: &str,
     res: InMemoryResource<'_>,
 ) -> Response {
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, Some(res.etag)).await {
+    if let Err(resp) =
+        evaluate_vault_if(ctx, req_headers, path, Some(res.etag), CollabFlush::Skip).await
+    {
         return resp.into_response();
     }
-    let (quoted_etag, modtime) = match read_preconditions(req_headers, res.etag, res.updated_at) {
-        Ok(v) => v,
+    // Rendered Markdown notes depend on mentioned user names and linked note titles, not
+    // only `block.updated_at`, so rely on byte-exact strong `ETag` for `304` rather than
+    // `If-Modified-Since`.
+    let date_validator = if res.kind == InMemoryKind::Scratch {
+        DateValidator::Allowed
+    } else {
+        DateValidator::StrongEtagOnly
+    };
+    let (quoted_etag, modtime) =
+        match read_preconditions(req_headers, res.etag, res.updated_at, date_validator) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+    let mut headers = match build_in_memory_headers(ctx, res.kind, &quoted_etag, &modtime) {
+        Ok(h) => h,
         Err(resp) => return resp,
     };
+    let size = u64::try_from(res.bytes.as_slice().len()).unwrap_or(u64::MAX);
+    if kind == ReadKind::Head {
+        headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
+        return (StatusCode::OK, headers, Body::empty()).into_response();
+    }
+    let now_ms = now_millis();
+    let range_hdr = req_headers
+        .get(RANGE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|_| {
+            if_range_matches(
+                req_headers,
+                &quoted_etag,
+                res.updated_at,
+                now_ms,
+                date_validator,
+            )
+        });
+    match range_hdr.map(|r| parse_single_range(r, size)) {
+        None | Some(ByteRange::Full) => {
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
+            (StatusCode::OK, headers, res.bytes.into_body()).into_response()
+        }
+        Some(ByteRange::Slice { start, end }) => {
+            let s = usize::try_from(start).unwrap_or(0);
+            let e = usize::try_from(end).unwrap_or(0);
+            let slice = res.bytes.as_slice()[s..=e].to_vec();
+            let slice_len = u64::try_from(slice.len()).unwrap_or(u64::MAX);
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(slice_len));
+            if let Ok(cr) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+                headers.insert(CONTENT_RANGE, cr);
+            }
+            (StatusCode::PARTIAL_CONTENT, headers, Body::from(slice)).into_response()
+        }
+        Some(ByteRange::NotSatisfiable) => range_unsatisfiable(size),
+        Some(ByteRange::Invalid) => StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+    }
+}
+
+fn build_in_memory_headers(
+    ctx: &VaultContext,
+    kind: InMemoryKind,
+    quoted_etag: &str,
+    modtime: &str,
+) -> Result<HeaderMap, Response> {
     let mut headers = HeaderMap::new();
-    match res.kind {
+    match kind {
         InMemoryKind::MarkdownNote => {
             headers.insert(
                 CONTENT_TYPE,
@@ -198,64 +281,18 @@ async fn serve_in_memory(
                 .and_then(|s| CleanFilename::parse(s).ok())
             {
                 Some(name) => name,
-                None => match CleanFilename::parse("scratch.bin") {
-                    Ok(name) => name,
-                    Err(err) => {
-                        return AppError::internal(format_args!(
-                            "scratch fallback filename rejected: {err}"
-                        ))
-                        .into_response();
-                    }
-                },
+                None => CleanFilename::parse("scratch.bin").map_err(|err| {
+                    AppError::internal(format_args!("scratch fallback filename rejected: {err}"))
+                        .into_response()
+                })?,
             };
-            match content_disposition(Disposition::Attachment, &clean) {
-                Ok((name, val)) => {
-                    headers.insert(name, val);
-                }
-                Err(err) => return err.into_response(),
-            }
+            let (name, val) = content_disposition(Disposition::Attachment, &clean)
+                .map_err(IntoResponse::into_response)?;
+            headers.insert(name, val);
         }
     }
-    headers.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox; frame-ancestors 'none'"),
-    );
-    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    if let Ok(v) = HeaderValue::from_str(&quoted_etag) {
-        headers.insert(ETAG, v);
-    }
-    if let Ok(v) = HeaderValue::from_str(&modtime) {
-        headers.insert(LAST_MODIFIED, v);
-    }
-    let size = u64::try_from(res.bytes.len()).unwrap_or(u64::MAX);
-    if kind == ReadKind::Head {
-        headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
-        return (StatusCode::OK, headers, Body::empty()).into_response();
-    }
-    let range_hdr = req_headers
-        .get(RANGE)
-        .and_then(|v| v.to_str().ok())
-        .filter(|_| if_range_matches(req_headers, &quoted_etag, res.updated_at));
-    match range_hdr.map(|r| parse_single_range(r, size)) {
-        None | Some(ByteRange::Full) => {
-            headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
-            (StatusCode::OK, headers, Body::from(res.bytes)).into_response()
-        }
-        Some(ByteRange::Slice { start, end }) => {
-            let s = usize::try_from(start).unwrap_or(0);
-            let e = usize::try_from(end).unwrap_or(0);
-            let slice = res.bytes[s..=e].to_vec();
-            let slice_len = u64::try_from(slice.len()).unwrap_or(u64::MAX);
-            headers.insert(CONTENT_LENGTH, HeaderValue::from(slice_len));
-            if let Ok(cr) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
-                headers.insert(CONTENT_RANGE, cr);
-            }
-            (StatusCode::PARTIAL_CONTENT, headers, Body::from(slice)).into_response()
-        }
-        Some(ByteRange::NotSatisfiable) => range_unsatisfiable(size),
-        Some(ByteRange::Invalid) => StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
-    }
+    add_common_read_headers(&mut headers, quoted_etag, modtime);
+    Ok(headers)
 }
 
 async fn serve_attachment(
@@ -265,42 +302,43 @@ async fn serve_attachment(
     path: &str,
     att: &VaultAttachmentEntry,
 ) -> Response {
-    if let Err(resp) = evaluate_vault_if(ctx, req_headers, path, Some(&att.etag)).await {
+    if let Err(resp) =
+        evaluate_vault_if(ctx, req_headers, path, Some(&att.etag), CollabFlush::Skip).await
+    {
         return resp.into_response();
     }
     let updated_at = att.record.updated_at.unwrap_or(att.record.created_at);
-    let (quoted_etag, modtime) = match read_preconditions(req_headers, &att.etag, updated_at) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
+    let (quoted_etag, modtime) =
+        match read_preconditions(req_headers, &att.etag, updated_at, DateValidator::Allowed) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(att.content_type));
-    headers.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("sandbox; frame-ancestors 'none'"),
-    );
-    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Ok(clean) = CleanFilename::parse(&att.display_name)
         && let Ok((name, val)) = content_disposition(Disposition::Attachment, &clean)
     {
         headers.insert(name, val);
     }
-    if let Ok(v) = HeaderValue::from_str(&quoted_etag) {
-        headers.insert(ETAG, v);
-    }
-    if let Ok(v) = HeaderValue::from_str(&modtime) {
-        headers.insert(LAST_MODIFIED, v);
-    }
+    add_common_read_headers(&mut headers, &quoted_etag, &modtime);
     let size = u64::try_from(att.record.size.max(0)).unwrap_or(0);
     if kind == ReadKind::Head {
         headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
         return (StatusCode::OK, headers, Body::empty()).into_response();
     }
+    let now_ms = now_millis();
     let range_hdr = req_headers
         .get(RANGE)
         .and_then(|v| v.to_str().ok())
-        .filter(|_| if_range_matches(req_headers, &quoted_etag, updated_at));
+        .filter(|_| {
+            if_range_matches(
+                req_headers,
+                &quoted_etag,
+                updated_at,
+                now_ms,
+                DateValidator::Allowed,
+            )
+        });
     match range_hdr.map(|r| parse_single_range(r, size)) {
         None | Some(ByteRange::Full) => {
             headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
@@ -337,152 +375,18 @@ async fn serve_attachment(
     }
 }
 
-fn read_preconditions(
-    req_headers: &HeaderMap,
-    unquoted_etag: &str,
-    updated_at: i64,
-) -> Result<(String, String), Response> {
-    let quoted_etag = EntityTag::strong(unquoted_etag)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?
-        .to_string();
-    let modtime = millis_to_http_time(updated_at).to_string();
-    if !if_match_matches(req_headers, &quoted_etag) {
-        return Err(StatusCode::PRECONDITION_FAILED.into_response());
+fn add_common_read_headers(headers: &mut HeaderMap, quoted_etag: &str, modtime: &str) {
+    add_private_no_store_headers(headers);
+    headers.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; frame-ancestors 'none'"),
+    );
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(v) = HeaderValue::from_str(quoted_etag) {
+        headers.insert(ETAG, v);
     }
-    if let Some(since) = req_headers
-        .get(IF_UNMODIFIED_SINCE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| httpdate::parse_http_date(s).ok())
-        && millis_to_secs(updated_at) > system_time_secs(since)
-    {
-        return Err(StatusCode::PRECONDITION_FAILED.into_response());
+    if let Ok(v) = HeaderValue::from_str(modtime) {
+        headers.insert(LAST_MODIFIED, v);
     }
-    let not_modified = if_none_match_matches(req_headers, &quoted_etag)
-        || (!req_headers.contains_key(IF_NONE_MATCH)
-            && req_headers
-                .get(IF_MODIFIED_SINCE)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| httpdate::parse_http_date(s).ok())
-                .is_some_and(|since| millis_to_secs(updated_at) <= system_time_secs(since)));
-    if not_modified {
-        let mut h = HeaderMap::new();
-        if let Ok(v) = HeaderValue::from_str(&quoted_etag) {
-            h.insert(ETAG, v);
-        }
-        if let Ok(v) = HeaderValue::from_str(&modtime) {
-            h.insert(LAST_MODIFIED, v);
-        }
-        return Err((StatusCode::NOT_MODIFIED, h, Body::empty()).into_response());
-    }
-    Ok((quoted_etag, modtime))
-}
-
-fn empty_collection_response() -> Response {
-    (
-        StatusCode::OK,
-        [(CONTENT_LENGTH, HeaderValue::from_static("0"))],
-        Body::empty(),
-    )
-        .into_response()
-}
-
-fn range_unsatisfiable(size: u64) -> Response {
-    let mut h = HeaderMap::new();
-    if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{size}")) {
-        h.insert(CONTENT_RANGE, cr);
-    }
-    (StatusCode::RANGE_NOT_SATISFIABLE, h, Body::empty()).into_response()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ByteRange {
-    Full,
-    Slice { start: u64, end: u64 },
-    NotSatisfiable,
-    Invalid,
-}
-
-fn parse_single_range(header: &str, size: u64) -> ByteRange {
-    let Some((unit, spec_list)) = header.trim().split_once('=') else {
-        return ByteRange::Full;
-    };
-    if !unit.trim().eq_ignore_ascii_case("bytes") {
-        return ByteRange::Full;
-    }
-    let specs: Vec<&str> = spec_list
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if specs.is_empty() {
-        return ByteRange::Invalid;
-    }
-    if specs.len() > 1 {
-        return ByteRange::Full;
-    }
-    if size == 0 {
-        return ByteRange::NotSatisfiable;
-    }
-    let Some((start_s, end_s)) = specs[0].split_once('-') else {
-        return ByteRange::Invalid;
-    };
-    if start_s.is_empty() {
-        let Ok(suffix) = end_s.parse::<u64>() else {
-            return ByteRange::Invalid;
-        };
-        if suffix == 0 {
-            return ByteRange::NotSatisfiable;
-        }
-        return ByteRange::Slice {
-            start: size.saturating_sub(suffix),
-            end: size - 1,
-        };
-    }
-    let Ok(start) = start_s.parse::<u64>() else {
-        return ByteRange::Invalid;
-    };
-    if start >= size {
-        return ByteRange::NotSatisfiable;
-    }
-    let end = if end_s.is_empty() {
-        size - 1
-    } else {
-        match end_s.parse::<u64>() {
-            Ok(e) => e.min(size - 1),
-            Err(_) => return ByteRange::Invalid,
-        }
-    };
-    if end < start {
-        ByteRange::Invalid
-    } else {
-        ByteRange::Slice { start, end }
-    }
-}
-
-fn if_range_matches(headers: &HeaderMap, quoted_etag: &str, updated_at: i64) -> bool {
-    let mut vals = headers.get_all(IF_RANGE).iter();
-    let Some(first) = vals.next() else {
-        return true;
-    };
-    if vals.next().is_some() {
-        return false;
-    }
-    let Ok(raw) = first.to_str() else {
-        return false;
-    };
-    let trimmed = raw.trim();
-    if trimmed.starts_with('"') {
-        return trimmed == quoted_etag;
-    }
-    httpdate::parse_http_date(trimmed)
-        .is_ok_and(|dt| millis_to_secs(updated_at) == system_time_secs(dt))
-}
-
-fn millis_to_secs(ms: i64) -> u64 {
-    u64::try_from(ms.max(0)).unwrap_or(0) / 1_000
-}
-
-fn system_time_secs(t: std::time::SystemTime) -> u64 {
-    t.duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }

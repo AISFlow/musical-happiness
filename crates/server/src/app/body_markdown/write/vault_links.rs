@@ -3,9 +3,9 @@
 //! title (`[[folder/name|title]]`), which such a vault finds a note by whatever its own
 //! folder is called.
 
-use super::{Exported, Line, Within, escape};
+use super::{ExportedRef, Line, Within, escape};
 
-impl Exported {
+impl ExportedRef<'_> {
     /// The link to what the export holds at `to`, called `title`, from a run of `within`:
     /// by title where the export is a vault's ([`super::ExportPlaces::wiki_links`]) and
     /// the path is one a link by title holds; else, and in a toggle's summary (HTML,

@@ -37,9 +37,41 @@ pub(crate) enum ExportMode {
     LiveVault,
 }
 
+/// Borrowed view of [`Exported`] so vault `PROPFIND Depth: 1` renders notes without
+/// cloning container maps or path slices per note.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ExportedRef<'a> {
+    /// The folders of the file the body is written to, from the root of the export.
+    pub(crate) from: &'a [String],
+    /// What the export holds, and the titles of what else the reader reads.
+    pub(crate) places: &'a ExportPlaces,
+}
+
+/// Borrowed view of [`Names`] for zero-clone rendering across many notes in one container.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NamesRef<'a> {
+    pub(crate) attachments: &'a ContainerAttachments,
+    pub(crate) users: &'a HashMap<String, String>,
+    pub(crate) views: &'a HashMap<String, String>,
+    pub(crate) export: Option<ExportedRef<'a>>,
+}
+
 impl Names {
+    /// Borrows all lookup maps without cloning.
+    #[must_use]
+    pub(crate) fn as_ref(&self) -> NamesRef<'_> {
+        NamesRef {
+            attachments: &self.attachments,
+            users: &self.users,
+            views: &self.views,
+            export: self.export.as_ref().map(Exported::as_ref),
+        }
+    }
+}
+
+impl<'a> NamesRef<'a> {
     /// Label text for a file block: its original uploaded name, display name, or ID.
-    pub(super) fn file_label<'a>(&'a self, id: &'a str) -> &'a str {
+    pub(super) fn file_label(&self, id: &'a str) -> &'a str {
         self.attachments
             .original_name(id)
             .or_else(|| self.attachments.display_name(id))
@@ -49,7 +81,6 @@ impl Names {
     /// Whether this rendering is a one-way archive export (not a live round-trip vault).
     pub(super) fn is_archive_export(&self) -> bool {
         self.export
-            .as_ref()
             .is_some_and(|e| e.places.mode == ExportMode::Archive)
     }
 }
@@ -98,16 +129,27 @@ pub(crate) struct ExportPlaces {
 }
 
 impl Exported {
+    /// Borrows `from` and `places` without cloning.
+    #[must_use]
+    pub(crate) fn as_ref(&self) -> ExportedRef<'_> {
+        ExportedRef {
+            from: &self.from,
+            places: &self.places,
+        }
+    }
+}
+
+impl ExportedRef<'_> {
     /// The link from the body's file to `to`, using `CommonMark` angle brackets only when
     /// required by whitespace, parentheses, angle brackets, or control characters.
     pub(super) fn link(&self, to: &[String]) -> String {
-        format_relative_link(&relative(&self.from, to))
+        format_relative_link(&relative(self.from, to))
     }
 
     /// The link to `to` in a toggle's summary, a block of HTML: without `<…>`, its
     /// spaces written `%20` and the letters HTML reads as markup as references.
     pub(super) fn link_in_summary(&self, to: &[String]) -> String {
-        as_references(&destination(&relative(&self.from, to).replace(' ', "%20")))
+        as_references(&destination(&relative(self.from, to).replace(' ', "%20")))
     }
 
     /// The link to a file the export holds.
@@ -118,7 +160,7 @@ impl Exported {
 
 /// Formats a `boardView` node as Markdown for export or inline display.
 pub(super) fn board_view_markdown(
-    names: &Names,
+    names: NamesRef<'_>,
     id: &str,
     scheme: &str,
     escape_fn: impl Fn(&str, bool) -> String,
@@ -133,7 +175,7 @@ pub(super) fn board_view_markdown(
 /// Formats a `syncedBlock` or `actionButton` node as Markdown. An export carries no link
 /// into the app, as a board view's does not: a synced block is its label alone there.
 pub(super) fn synced_or_button_markdown(
-    names: &Names,
+    names: NamesRef<'_>,
     kind: &str,
     attr: &str,
     escape_fn: impl Fn(&str) -> String,

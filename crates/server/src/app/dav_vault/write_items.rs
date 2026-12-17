@@ -1,6 +1,7 @@
 //! Per-container-kind create, update, rename, and delete helpers for `/dav/vault/**`.
 
 use fvoci_model::journal::{JournalEntryPatch, NewJournalEntry};
+use fvoci_model::knowledge::frontmatter_of;
 use fvoci_model::{
     BodyChange, Card, CardPatch, ContainerKind, FieldChange, JsonMap, NewPage, NewTripNote,
     NewUnit, PagePatch, TripNotePatch, TripSectionKind, UnitKind, UnitPatch,
@@ -8,8 +9,8 @@ use fvoci_model::{
 
 use super::VaultWorkspace;
 use super::parse::{
-    ParsedMarkdown, infer_journal_recorded_at, infer_trip_day_from_filename, parse_body_change,
-    title_from_filename,
+    ParsedMarkdown, infer_journal_recorded_at, infer_trip_day_from_filename,
+    merge_existing_wiki_frontmatter, parse_body_change, title_from_filename,
 };
 use super::tree::{ContainerTree, VaultNoteEntry};
 use crate::app::{ChangeNotification, NewCardRequest, Reached};
@@ -27,32 +28,26 @@ pub(super) async fn upsert_wiki_note(
     parsed: ParsedMarkdown,
 ) -> Result<String, AppError> {
     let cid = &tree.container.id;
-    let wiki_fm = parsed
-        .wiki_frontmatter
-        .map(|fm| {
-            fm.normalize_checked()
-                .map_err(crate::app::knowledge::refused)
-        })
-        .transpose()?;
     if let Some(note) = existing {
         vault.app.write_container_bodies(cid).await?;
         let block = vault.app.page_of(cid, &note.block.id).await?;
         let body = parse_body_change(block.body.as_ref(), &parsed.body_markdown, tree)?;
+        let merged_fm = parsed
+            .wiki_frontmatter
+            .map(|fm| merge_existing_wiki_frontmatter(fm, &frontmatter_of(&block.fields)));
         let patch = PagePatch {
             title: parsed.title,
             icon: parsed.icon,
             body,
             read_at: Some(note.block.updated_at),
         };
-        vault.app.patch_page(on, &block, patch, None).await?;
-        if let Some(fm) = wiki_fm {
-            let fresh = vault.app.page_of(cid, &block.id).await?;
-            vault.app.put_page_frontmatter(on, &fresh, fm, None).await?;
-        }
+        vault
+            .app
+            .patch_page_with_frontmatter(on, &block, patch, merged_fm, None)
+            .await?;
         return Ok(block.id);
     }
     let body = parse_body_change(None, &parsed.body_markdown, tree)?;
-    vault.app.check_body_files(cid, body.new_body()).await?;
     let title = parsed
         .title
         .unwrap_or_else(|| title_from_filename(ContainerKind::Wiki, file_name, None));
@@ -62,20 +57,10 @@ pub(super) async fn upsert_wiki_note(
         parent_id,
         after: None,
     };
-    let created = vault.app.create_page(on, &new_page).await?;
-    if body.new_body().is_some() {
-        let block = vault.app.page_of(cid, &created.id).await?;
-        let patch = PagePatch {
-            body,
-            read_at: Some(block.updated_at),
-            ..PagePatch::default()
-        };
-        vault.app.patch_page(on, &block, patch, None).await?;
-    }
-    if let Some(fm) = wiki_fm {
-        let block = vault.app.page_of(cid, &created.id).await?;
-        vault.app.put_page_frontmatter(on, &block, fm, None).await?;
-    }
+    let created = vault
+        .app
+        .create_page_with_content(on, &new_page, body.into_body(), parsed.wiki_frontmatter)
+        .await?;
     Ok(created.id)
 }
 
@@ -112,7 +97,6 @@ pub(super) async fn upsert_trip_note(
         return Ok(block.id);
     }
     let body = parse_body_change(None, &parsed.body_markdown, tree)?;
-    vault.app.check_body_files(cid, body.new_body()).await?;
     let section = parsed.trip_section.unwrap_or(TripSectionKind::Day);
     let day_date = if section == TripSectionKind::Day {
         match parsed.trip_day_date {
@@ -134,19 +118,8 @@ pub(super) async fn upsert_trip_note(
     };
     let created = vault
         .app
-        .create_trip_note(cid, &vault.user_id, &new_note)
+        .create_trip_note_with_body(cid, &vault.user_id, &new_note, body.into_body())
         .await?;
-    if body.new_body().is_some() {
-        let patch = TripNotePatch {
-            body,
-            read_at: Some(created.updated_at),
-            ..TripNotePatch::default()
-        };
-        vault
-            .app
-            .patch_trip_note(cid, &created.id, &vault.user_id, patch)
-            .await?;
-    }
     Ok(created.id)
 }
 
@@ -270,7 +243,6 @@ pub(super) async fn upsert_course_unit(
         return Ok(block.id);
     }
     let body = parse_body_change(None, &parsed.body_markdown, tree)?;
-    vault.app.check_body_files(cid, body.new_body()).await?;
     let title = parsed
         .title
         .unwrap_or_else(|| title_from_filename(ContainerKind::Course, file_name, None));
@@ -283,16 +255,10 @@ pub(super) async fn upsert_course_unit(
         amount_unit: field_set(parsed.unit_amount_unit),
         scheduled_date: field_set(parsed.unit_scheduled_date),
     };
-    let created = vault.app.create_unit(on, &new_unit).await?;
-    if body.new_body().is_some() {
-        let block = vault.app.content_unit_of(cid, &created.id).await?;
-        let patch = UnitPatch {
-            body,
-            read_at: Some(block.updated_at),
-            ..UnitPatch::default()
-        };
-        vault.app.patch_unit(on, &block, patch, None).await?;
-    }
+    let created = vault
+        .app
+        .create_unit_with_body(on, &new_unit, body.into_body())
+        .await?;
     Ok(created.id)
 }
 

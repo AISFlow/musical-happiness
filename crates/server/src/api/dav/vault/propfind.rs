@@ -15,16 +15,14 @@ use fvoci_webdav::{
 };
 
 use super::locks::encode_vault_item;
-use super::{ScratchAccess, VaultContext, check_scratch_container_access};
+use super::{ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch};
 use crate::api::dav::{
     DavReject, body_error_response, header_error_response, read_bounded_xml, reject, xml_response,
 };
 use crate::app::dav_vault::tree::{
     ContainerTree, VaultAttachmentEntry, VaultFolderEntry, VaultNoteEntry, VaultRenderContext,
 };
-use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, ScratchEntry, ScratchKind, classify_scratch,
-};
+use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, ScratchEntry, ScratchKind};
 use crate::auth::now_millis;
 
 /// Metadata for one `<D:response>` entry emitted by vault `PROPFIND`.
@@ -125,7 +123,7 @@ async fn collect_propfind_items(
     headers: &HeaderMap,
 ) -> Result<Vec<VaultPropItem>, DavReject> {
     let depth_hdr = headers.get("depth").map(HeaderValue::as_bytes);
-    if classify_scratch(&ctx.segments).is_some() {
+    if classify_vault_scratch(ctx, &ctx.segments).await?.is_some() {
         return collect_scratch_items(ctx, depth_hdr).await;
     }
     if ctx.segments.is_empty() {

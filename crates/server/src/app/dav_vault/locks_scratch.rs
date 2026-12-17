@@ -14,16 +14,16 @@ use fvoci_model::{WorkspaceRole, new_id};
 use fvoci_webdav::Depth;
 
 use super::aliases::{EmptyWikiDirEntry, EmptyWikiDirKey, PutAliasEntry, PutAliasKey};
-use super::scratch::{ScratchEntry, classify_scratch};
+use super::scratch::ScratchEntry;
 
 /// Maximum concurrent in-memory RFC 4918 exclusive locks across all vaults.
-const MAX_VAULT_LOCKS: usize = 4_096;
+const MAX_VAULT_LOCKS: usize = 8_192;
 
 /// Maximum concurrent in-memory RFC 4918 exclusive locks per organization.
-const MAX_LOCKS_PER_ORG: usize = 512;
+const MAX_LOCKS_PER_ORG: usize = 256;
 
-/// Maximum concurrent in-memory RFC 4918 exclusive locks per `(org_id, user_id)`.
-const MAX_LOCKS_PER_USER: usize = 128;
+/// Maximum concurrent in-memory RFC 4918 exclusive locks per `user_id` globally across all orgs.
+const MAX_LOCKS_PER_USER: usize = 64;
 
 /// Default lock TTL when the client omits `Timeout` or requests `Infinite` (30 min).
 pub(crate) const DEFAULT_VAULT_LOCK_TTL: Duration = Duration::from_mins(30);
@@ -37,6 +37,15 @@ pub(crate) enum WriteLockScope {
     TargetOnly,
     TargetAndParent,
     SubtreeAndParent,
+}
+
+/// Whether a lock is shared across workspace members or isolated to a scratch owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockVisibility {
+    /// Normal container/folder/note/attachment lock visible to all workspace readers.
+    Shared,
+    /// Principal-private scratch lock visible only to the locking user.
+    ScratchPrivate,
 }
 
 /// Borrowed workspace-scoped vault path key (for RFC 4918 locks).
@@ -58,8 +67,11 @@ impl<'a> VaultKey<'a> {
         }
     }
 
-    fn owned_for_lock(self, owner_user_id: &str) -> VaultPathKey {
-        let scratch_owner = is_scratch_path(self.path).then(|| owner_user_id.to_owned());
+    fn owned_for_lock(self, owner_user_id: &str, visibility: LockVisibility) -> VaultPathKey {
+        let scratch_owner = match visibility {
+            LockVisibility::Shared => None,
+            LockVisibility::ScratchPrivate => Some(owner_user_id.to_owned()),
+        };
         VaultPathKey {
             org_id: self.org_id.to_owned(),
             workspace_id: self.workspace_id.to_owned(),
@@ -171,8 +183,16 @@ pub(super) struct VaultState {
     pub(super) locks: HashMap<VaultPathKey, VaultLock>,
     pub(super) scratch: HashMap<ScratchPathKey, ScratchEntry>,
     pub(super) scratch_bytes: usize,
+    pub(super) next_scratch_generation: u64,
     pub(super) empty_wiki_dirs: HashMap<EmptyWikiDirKey, EmptyWikiDirEntry>,
     pub(super) put_aliases: HashMap<PutAliasKey, PutAliasEntry>,
+}
+
+impl VaultState {
+    pub(super) fn next_generation(&mut self) -> u64 {
+        self.next_scratch_generation = self.next_scratch_generation.wrapping_add(1).max(1);
+        self.next_scratch_generation
+    }
 }
 
 /// Shared process-wide in-memory state for `/dav/vault/**` locks, scratch quarantine,
@@ -182,9 +202,20 @@ pub(crate) struct VaultRuntime {
     pub(super) state: Mutex<VaultState>,
 }
 
+/// Parameters for acquiring an exclusive write lock on a vault path.
+#[derive(Debug, Clone)]
+pub(crate) struct LockSpec<'a> {
+    pub(crate) owner_user_id: &'a str,
+    pub(crate) kind: DavNodeKind,
+    pub(crate) visibility: LockVisibility,
+    pub(crate) depth: Depth,
+    pub(crate) owner_xml: Option<String>,
+    pub(crate) ttl: Duration,
+}
+
 impl VaultRuntime {
     /// Acquires an exclusive write lock on `key` if no conflicting lock exists on `key`,
-    /// an `infinity` ancestor, or (when `depth == Infinity`) any descendant.
+    /// an `infinity` ancestor, or (when `spec.depth == Infinity`) any descendant.
     ///
     /// Never evicts an unexpired lock; returns [`AcquireLockError::StorageFull`] when the
     /// per-user, per-org, or global lock cap is reached.
@@ -195,38 +226,35 @@ impl VaultRuntime {
     pub(crate) fn acquire_lock(
         &self,
         key: VaultKey<'_>,
-        owner_user_id: &str,
-        kind: DavNodeKind,
-        depth: Depth,
-        owner_xml: Option<String>,
-        ttl: Duration,
+        spec: LockSpec<'_>,
     ) -> Result<VaultLock, AcquireLockError> {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
         if let Some((path, conflict_kind)) =
-            conflicting_lock(&state.locks, key, owner_user_id, depth)
+            conflicting_lock(&state.locks, key, spec.owner_user_id, spec.depth)
         {
             return Err(AcquireLockError::Conflict {
                 path,
                 kind: conflict_kind,
             });
         }
-        if !has_lock_capacity(&state.locks, key.org_id, owner_user_id) {
+        if !has_lock_capacity(&state.locks, key.org_id, spec.owner_user_id) {
             return Err(AcquireLockError::StorageFull);
         }
         let lock = VaultLock {
             token: new_id(),
-            owner_user_id: owner_user_id.to_owned(),
-            owner_xml,
-            depth,
-            expires_at: now + ttl.clamp(Duration::from_secs(1), MAX_VAULT_LOCK_TTL),
+            owner_user_id: spec.owner_user_id.to_owned(),
+            owner_xml: spec.owner_xml,
+            depth: spec.depth,
+            expires_at: now + spec.ttl.clamp(Duration::from_secs(1), MAX_VAULT_LOCK_TTL),
             path: key.path.to_owned(),
-            kind,
+            kind: spec.kind,
         };
-        state
-            .locks
-            .insert(key.owned_for_lock(owner_user_id), lock.clone());
+        state.locks.insert(
+            key.owned_for_lock(spec.owner_user_id, spec.visibility),
+            lock.clone(),
+        );
         Ok(lock)
     }
 
@@ -327,20 +355,30 @@ impl VaultRuntime {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
         sweep_locks(&mut state.locks, now);
-        for (entry_key, lock) in &state.locks {
-            if !lock_visible_to(entry_key, key, user_id) {
-                continue;
-            }
-            if lock_covers_write(&entry_key.path, lock.depth, key.path, scope) {
-                let satisfied = lock.owner_user_id == user_id
-                    && submitted_tokens.iter().any(|t| t == &lock.token);
-                if !satisfied {
-                    return Err((lock.path.clone(), lock.kind));
-                }
+        check_write_locks_in_state(&state.locks, key, user_id, scope, submitted_tokens)
+    }
+}
+
+pub(super) fn check_write_locks_in_state(
+    locks: &HashMap<VaultPathKey, VaultLock>,
+    key: VaultKey<'_>,
+    user_id: &str,
+    scope: WriteLockScope,
+    submitted_tokens: &[String],
+) -> Result<(), (String, DavNodeKind)> {
+    for (entry_key, lock) in locks {
+        if !lock_visible_to(entry_key, key, user_id) {
+            continue;
+        }
+        if lock_covers_write(&entry_key.path, lock.depth, key.path, scope) {
+            let satisfied =
+                lock.owner_user_id == user_id && submitted_tokens.iter().any(|t| t == &lock.token);
+            if !satisfied {
+                return Err((lock.path.clone(), lock.kind));
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn has_lock_capacity(
@@ -356,15 +394,15 @@ fn has_lock_capacity(
     for (k, lock) in locks {
         if k.org_id == org_id {
             org_count += 1;
-            if lock.owner_user_id == user_id {
-                user_count += 1;
-            }
+        }
+        if lock.owner_user_id == user_id {
+            user_count += 1;
         }
     }
     org_count < MAX_LOCKS_PER_ORG && user_count < MAX_LOCKS_PER_USER
 }
 
-fn sweep_locks(locks: &mut HashMap<VaultPathKey, VaultLock>, now: Instant) {
+pub(super) fn sweep_locks(locks: &mut HashMap<VaultPathKey, VaultLock>, now: Instant) {
     locks.retain(|_, lock| lock.expires_at > now);
 }
 
@@ -381,15 +419,6 @@ fn direct_parent(path: &str) -> Option<&str> {
         return None;
     }
     Some(path.rsplit_once('/').map_or("", |(parent, _)| parent))
-}
-
-fn is_scratch_path(path: &str) -> bool {
-    let segs: Vec<String> = path
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    classify_scratch(&segs).is_some()
 }
 
 fn lock_visible_to(entry_key: &VaultPathKey, key: VaultKey<'_>, user_id: &str) -> bool {

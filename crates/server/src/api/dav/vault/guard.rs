@@ -1,26 +1,21 @@
-//! Shared RFC 4918 preconditions (`If`, `If-Match`, `If-None-Match`), write-lock checks,
+//! Shared RFC 4918 preconditions (`If-Match`, `If-None-Match`), write-lock checks,
 //! container scratch RBAC, and lock serialization helpers for `/dav/vault/**`.
 
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_webdav::{
-    ActiveLock, Depth, EntityTag, Href, IfHeader, LockScope, LockToken, PathMode, Precondition,
-    Property, ResourceState, ResourceTag,
+    ActiveLock, Depth, EntityTag, Href, LockScope, LockToken, Precondition, Property,
 };
 
 use super::VaultContext;
-use crate::api::dav::origin::{DavRoute, parse_dav_uri};
-use crate::api::dav::{
-    DavReject, dav_error_response, dav_precondition_response, header_error_response, reject,
-};
+pub(super) use super::guard_if::{evaluate_vault_if, resolve_vault_etag};
+use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
 use crate::api::etag::if_none_match_matches;
 use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, ScratchError, ScratchKind, VaultLock, WriteLockScope,
-    classify_scratch,
+    EtagMatchSpec, ScratchClass, ScratchError, VaultLock, WriteLockScope, classify_scratch,
 };
 use crate::permissions::ContainerPermission;
 
@@ -31,13 +26,30 @@ pub(super) enum ScratchAccess {
     Write,
 }
 
+/// Existence and optional strong entity tag of a precondition target (distinguishing an
+/// absent target from an existing collection without an `ETag` per RFC 9110 §13.1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetState<'a> {
+    /// No resource or collection currently exists at the target URI.
+    Absent,
+    /// Target exists as a collection (has no strong `ETag`).
+    Collection,
+    /// Target exists as a non-collection resource with an optional unquoted strong `ETag`.
+    Resource(Option<&'a str>),
+}
+
 /// Whether `headers` contains an `ETag` precondition (`If-Match` or bracketed `If` entity tag).
 #[must_use]
 pub(super) fn has_etag_precondition(headers: &HeaderMap) -> bool {
-    headers.contains_key(IF_MATCH)
-        || headers
-            .get("if")
-            .is_some_and(|raw| raw.as_bytes().contains(&b'['))
+    headers.contains_key(IF_MATCH) || has_bracketed_if_etag(headers)
+}
+
+/// Whether the `If` header carries any bracketed entity-tag assertion (`[...]`).
+#[must_use]
+pub(super) fn has_bracketed_if_etag(headers: &HeaderMap) -> bool {
+    headers
+        .get("if")
+        .is_some_and(|raw| raw.as_bytes().contains(&b'['))
 }
 
 /// Whether `headers` needs the target resource's current strong `ETag` before mutating.
@@ -46,16 +58,43 @@ pub(super) fn needs_target_etag(headers: &HeaderMap) -> bool {
     has_etag_precondition(headers) || headers.contains_key(IF_NONE_MATCH)
 }
 
+/// Classifies `segments` as a quarantined scratch path, while ensuring a real container
+/// whose name looks like a scratch suffix (e.g. `Draft.tmp`) is NEVER misclassified as
+/// a root-level scratch resource.
+pub(super) async fn classify_vault_scratch(
+    ctx: &VaultContext,
+    segments: &[String],
+) -> Result<Option<ScratchClass>, DavReject> {
+    let Some(class) = classify_scratch(segments) else {
+        return Ok(None);
+    };
+    if segments.len() == 1 && !segments[0].starts_with('.') {
+        let is_container = ctx
+            .vault
+            .find_container(&segments[0])
+            .await
+            .map_err(|e| reject(e.into_response()))?
+            .is_some();
+        if is_container {
+            return Ok(None);
+        }
+    }
+    Ok(Some(class))
+}
+
 /// Enforces container existence (`404` for missing/inaccessible/Diary containers) and,
 /// on mutating methods, `ContainerPermission::ManageCards` (`403` for `Viewer`/`Commenter`)
 /// whenever a scratch path sits inside a container (`segments.len() >= 2` and `segments[0]`
-/// is not root-level metadata like `.obsidian`, `.DS_Store`, or `._*`).
+/// is not root-level dot metadata like `.obsidian` or `.remotely-save*`).
 pub(super) async fn check_scratch_container_access(
     ctx: &VaultContext,
     segments: &[String],
     access: ScratchAccess,
 ) -> Result<(), DavReject> {
-    if segments.len() < 2 || classify_scratch(&segments[..1]).is_some() {
+    if segments.len() < 2 {
+        return Ok(());
+    }
+    if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
         return Ok(());
     }
     let entry = ctx
@@ -78,184 +117,6 @@ pub(super) async fn check_scratch_container_access(
         .map_err(|e| reject(e.into_response()))?;
     }
     Ok(())
-}
-
-/// Resolves the current unquoted strong `ETag` of a vault path (`None` for collections or
-/// absent/inaccessible targets), used for tagged `<Resource-Tag>` `ETag` assertions in `If`.
-pub(super) async fn resolve_vault_etag(
-    ctx: &VaultContext,
-    segments: &[String],
-) -> Result<Option<String>, DavReject> {
-    if segments.is_empty() {
-        return Ok(None);
-    }
-    if classify_scratch(segments).is_some() {
-        if segments.len() >= 2
-            && classify_scratch(&segments[..1]).is_none()
-            && ctx
-                .vault
-                .find_container(&segments[0])
-                .await
-                .map_err(|e| reject(e.into_response()))?
-                .is_none()
-        {
-            return Ok(None);
-        }
-        let path = segments.join("/");
-        return Ok(ctx
-            .vault
-            .runtime()
-            .get_scratch(ctx.scratch_key(&path))
-            .and_then(|entry| match entry.kind {
-                ScratchKind::Resource { etag, .. } => Some(etag),
-                ScratchKind::Collection => None,
-            }));
-    }
-    if segments.len() < 2 {
-        return Ok(None);
-    }
-    let Some(entry) = ctx
-        .vault
-        .find_container(&segments[0])
-        .await
-        .map_err(|e| reject(e.into_response()))?
-    else {
-        return Ok(None);
-    };
-    let rest = &segments[1..];
-    if rest[0] == ATTACHMENTS_FOLDER {
-        if rest.len() != 2 {
-            return Ok(None);
-        }
-        let tree = ctx
-            .vault
-            .load_container_tree(entry, CollabFlush::Skip)
-            .await
-            .map_err(|e| reject(e.into_response()))?;
-        return Ok(tree.find_attachment(&rest[1]).map(|a| a.etag.clone()));
-    }
-    let tree = ctx
-        .vault
-        .load_container_tree(entry, CollabFlush::Flush)
-        .await
-        .map_err(|e| reject(e.into_response()))?;
-    if tree.find_folder(rest).is_some() {
-        return Ok(None);
-    }
-    let Some(note) = tree.find_note(
-        rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-    ) else {
-        return Ok(None);
-    };
-    let render_ctx = ctx
-        .vault
-        .prepare_render_context(&tree, &[note])
-        .await
-        .map_err(|e| reject(e.into_response()))?;
-    Ok(Some(ctx.vault.render_note(&tree, note, &render_ctx).etag))
-}
-
-/// Evaluates an optional RFC 4918 `If` header against `target_path` (and optional `etag`)
-/// plus any `<Resource-Tag>` URIs (resolving tagged resource `ETag` values when `[` is
-/// present), returning all submitted lock token UUIDs or `412 Precondition Failed`.
-pub(super) async fn evaluate_vault_if(
-    ctx: &VaultContext,
-    headers: &HeaderMap,
-    target_path: &str,
-    target_etag: Option<&str>,
-) -> Result<Vec<String>, DavReject> {
-    let Some(raw) = headers.get("if") else {
-        return Ok(Vec::new());
-    };
-    let raw_bytes = raw.as_bytes();
-    let parsed =
-        IfHeader::try_from(raw_bytes).map_err(|err| reject(header_error_response(&err)))?;
-    let req_locks: Vec<LockToken> = ctx
-        .vault
-        .runtime()
-        .covering_locks(ctx.key(target_path), &ctx.vault.user_id)
-        .iter()
-        .filter_map(|l| LockToken::from_id(&l.token))
-        .collect();
-    let req_etag = target_etag.and_then(|e| EntityTag::strong(e).ok());
-    let etag_lookup = if raw_bytes.contains(&b'[') {
-        TaggedEtagLookup::Resolve
-    } else {
-        TaggedEtagLookup::Skip
-    };
-
-    let mut tagged: BTreeMap<String, (Option<EntityTag>, Vec<LockToken>)> = BTreeMap::new();
-    for tag in parsed.resources() {
-        let state = tagged_state_for_uri(ctx, headers, tag, etag_lookup).await?;
-        tagged.insert(tag.as_str().to_owned(), state);
-    }
-    let holds = parsed.evaluate(|tag| match tag {
-        None => ResourceState {
-            etag: req_etag.as_ref(),
-            locks: &req_locks,
-        },
-        Some(t) => match tagged.get(t.as_str()) {
-            Some((etag, locks)) => ResourceState {
-                etag: etag.as_ref(),
-                locks,
-            },
-            None => ResourceState::default(),
-        },
-    });
-    if !holds {
-        return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
-    }
-    Ok(parsed.submitted().map(|t| t.id().to_owned()).collect())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TaggedEtagLookup {
-    Resolve,
-    Skip,
-}
-
-async fn tagged_state_for_uri(
-    ctx: &VaultContext,
-    headers: &HeaderMap,
-    tag: &ResourceTag,
-    etag_lookup: TaggedEtagLookup,
-) -> Result<(Option<EntityTag>, Vec<LockToken>), DavReject> {
-    let Ok(route) = parse_dav_uri(
-        &ctx.root_app,
-        headers,
-        ctx.peer,
-        tag.as_str(),
-        PathMode::Lookup,
-    ) else {
-        return Ok((None, Vec::new()));
-    };
-    let segs = match route {
-        DavRoute::VaultPersonal(s) if ctx.is_personal => s,
-        DavRoute::VaultWorkspace {
-            workspace_id,
-            segments,
-        } if !ctx.is_personal && workspace_id == ctx.vault.workspace_id => segments,
-        _ => return Ok((None, Vec::new())),
-    };
-    let path = segs.join("/");
-    let locks = ctx
-        .vault
-        .runtime()
-        .covering_locks(ctx.key(&path), &ctx.vault.user_id)
-        .iter()
-        .filter_map(|l| LockToken::from_id(&l.token))
-        .collect();
-    let etag = if etag_lookup == TaggedEtagLookup::Resolve {
-        resolve_vault_etag(ctx, &segs)
-            .await?
-            .and_then(|e| EntityTag::strong(&e).ok())
-    } else {
-        None
-    };
-    Ok((etag, locks))
 }
 
 /// Checks active write locks on `path`, requiring the lock owner to match the caller AND
@@ -281,29 +142,81 @@ pub(super) fn check_vault_write_locks(
     Ok(())
 }
 
-/// Enforces `If-Match` and `If-None-Match` preconditions for write requests (`412`).
+/// Enforces RFC 9110 `If-Match` and `If-None-Match` preconditions for write requests (`412`),
+/// properly distinguishing absent targets from existing collections without strong `ETag`s.
 pub(super) fn check_write_preconditions(
     headers: &HeaderMap,
-    current_unquoted_etag: Option<&str>,
+    target: TargetState<'_>,
 ) -> Result<(), DavReject> {
-    let current_quoted = current_unquoted_etag
-        .and_then(|e| EntityTag::strong(e).ok())
-        .map(|t| t.to_string());
+    let exists = !matches!(target, TargetState::Absent);
+    let current_quoted = match target {
+        TargetState::Resource(Some(e)) => EntityTag::strong(e).ok().map(|t| t.to_string()),
+        TargetState::Absent | TargetState::Collection | TargetState::Resource(None) => None,
+    };
     if headers.contains_key(IF_MATCH) {
-        let Some(ref quoted) = current_quoted else {
+        if !exists {
             return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
+        }
+        let matched = if header_has_wildcard(headers, IF_MATCH) {
+            true
+        } else {
+            current_quoted
+                .as_deref()
+                .is_some_and(|quoted| if_match_matches(headers, quoted))
         };
-        if !if_match_matches(headers, quoted) {
+        if !matched {
             return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
         }
     }
-    if headers.contains_key(IF_NONE_MATCH)
-        && let Some(ref quoted) = current_quoted
-        && if_none_match_matches(headers, quoted)
-    {
-        return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
+    if headers.contains_key(IF_NONE_MATCH) && exists {
+        let blocked = header_has_wildcard(headers, IF_NONE_MATCH)
+            || current_quoted
+                .as_deref()
+                .is_some_and(|quoted| if_none_match_matches(headers, quoted));
+        if blocked {
+            return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
+        }
     }
     Ok(())
+}
+
+/// Parses an `If-Match` or `If-None-Match` header into an [`EtagMatchSpec`] for atomic
+/// verification inside [`crate::app::dav_vault::VaultRuntime::put_scratch`].
+#[must_use]
+pub(super) fn parse_etag_match_spec(
+    headers: &HeaderMap,
+    name: &HeaderName,
+) -> Option<EtagMatchSpec> {
+    let mut vals = headers.get_all(name).iter();
+    let first = vals.next()?;
+    let mut tags = Vec::new();
+    for val in std::iter::once(first).chain(vals) {
+        let Ok(raw) = val.to_str() else {
+            continue;
+        };
+        let trimmed = raw.trim();
+        if trimmed == "*" {
+            return Some(EtagMatchSpec::Any);
+        }
+        tags.extend(
+            trimmed
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    Some(EtagMatchSpec::Tags(tags))
+}
+
+/// Whether any value of `header` is the RFC 9110 wildcard `*`.
+#[must_use]
+pub(super) fn header_has_wildcard(headers: &HeaderMap, name: HeaderName) -> bool {
+    headers
+        .get_all(name)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|raw| raw.trim() == "*")
 }
 
 /// Evaluates HTTP `If-Match` against `current_quoted_etag` (already surrounded in `"`).
@@ -375,7 +288,7 @@ pub(super) fn build_lock_parts(
 }
 
 /// Maps a [`ScratchError`] into its RFC 4918 HTTP status response.
-pub(super) fn scratch_err_response(err: ScratchError) -> Response {
+pub(super) fn scratch_err_response(ctx: &VaultContext, err: ScratchError) -> Response {
     match err {
         ScratchError::TooLarge => dav_error_response(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -388,5 +301,13 @@ pub(super) fn scratch_err_response(err: ScratchError) -> Response {
         ScratchError::AlreadyExistsOrCollection => StatusCode::METHOD_NOT_ALLOWED.into_response(),
         ScratchError::PreconditionFailed => StatusCode::PRECONDITION_FAILED.into_response(),
         ScratchError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        ScratchError::Forbidden => StatusCode::FORBIDDEN.into_response(),
+        ScratchError::Locked { path, kind } => match ctx.href_for_path(&path, kind) {
+            Ok(href) => dav_precondition_response(
+                StatusCode::LOCKED,
+                &Precondition::LockTokenSubmitted(href),
+            ),
+            Err(resp) => resp.into_response(),
+        },
     }
 }

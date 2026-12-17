@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 /// The most bytes of YAML front matter read from one note.
-pub(super) const FRONT_MATTER_MAX_BYTES: usize = 64 * 1024;
+pub(in crate::app) const FRONT_MATTER_MAX_BYTES: usize = 64 * 1024;
 
 /// The most distinct keys read from one note's front matter.
 pub(super) const FRONT_MATTER_MAX_KEYS: usize = 1000;

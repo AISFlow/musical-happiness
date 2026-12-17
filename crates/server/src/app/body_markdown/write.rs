@@ -16,7 +16,9 @@ use format::{
     code_block, code_span, destination, escape, escaped, inline_formula_is_written, kind,
     pieces_of, prefixed,
 };
-pub(crate) use names::{ExportMode, ExportPlaces, Exported, Names, relative};
+pub(crate) use names::{
+    ExportMode, ExportPlaces, Exported, ExportedRef, Names, NamesRef, relative,
+};
 
 /// A body in Markdown.
 #[derive(Debug)]
@@ -28,6 +30,11 @@ pub(crate) struct Written {
 
 /// Writes the document `body` in Markdown.
 pub(crate) fn body_to_markdown(body: &Value, names: &Names) -> Written {
+    body_to_markdown_ref(body, names.as_ref())
+}
+
+/// Writes the document `body` in Markdown using borrowed lookup maps (zero per-note cloning).
+pub(crate) fn body_to_markdown_ref(body: &Value, names: NamesRef<'_>) -> Written {
     let mut writer = Writer {
         names,
         complex: Vec::new(),
@@ -48,7 +55,7 @@ enum Within {
 }
 
 struct Writer<'n> {
-    names: &'n Names,
+    names: NamesRef<'n>,
     complex: Vec<ComplexBlock>,
 }
 

@@ -144,7 +144,8 @@ async fn verify_trip_note_and_versioning(
         .file_id;
     let r_t2 = send(ts, "PUT", ticket_path, tok, b"ticket-updated-v2-bytes").await;
     assert_eq!(r_t2.status, StatusCode::NO_CONTENT, "in-place PUT v2");
-    assert_ne!(r_t2.header("etag"), Some(etag_v1), "v2 ETag changed");
+    let etag_v2 = r_t2.header("etag").expect("ticket v2 ETag present");
+    assert_ne!(etag_v2, etag_v1, "v2 ETag changed");
     let versions: Vec<Value> = ts
         .client
         .get(&format!(
@@ -223,12 +224,13 @@ async fn verify_trip_rest_parity(
         Some(get.body.len().to_string().as_str()),
         "HEAD vs GET Content-Length"
     );
+    let get_etag = get.header("etag").expect("GET ETag present");
     assert_eq!(
         entry.etag.as_deref(),
-        get.header("etag"),
+        Some(get_etag),
         "PROPFIND vs GET ETag"
     );
-    assert_eq!(head.header("etag"), get.header("etag"), "HEAD vs GET ETag");
+    assert_eq!(head.header("etag"), Some(get_etag), "HEAD vs GET ETag");
     assert!(
         get.text().contains("Edited from REST API"),
         "REST edit reflected in WebDAV GET"

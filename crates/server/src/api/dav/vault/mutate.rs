@@ -9,14 +9,15 @@ use axum::response::{IntoResponse, Response};
 use fvoci_webdav::{Depth, Method, ResourceKind};
 
 use super::{
-    ScratchAccess, VaultContext, check_scratch_container_access, check_vault_write_locks,
-    check_write_preconditions, evaluate_vault_if, needs_target_etag, scratch_err_response,
+    ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
+    check_vault_write_locks, check_write_preconditions, classify_vault_scratch, evaluate_vault_if,
+    has_etag_precondition, needs_target_etag, scratch_err_response,
 };
 use crate::api::dav::{DavReject, header_error_response, read_bounded_xml};
 use crate::app::dav_vault::tree::ContainerTree;
 use crate::app::dav_vault::write::MkcolError;
 use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, ScratchKind, WriteLockScope, classify_scratch,
+    ATTACHMENTS_FOLDER, CollabFlush, PreconditionMode, ScratchError, ScratchKind, WriteLockScope,
 };
 use crate::auth::now_millis;
 
@@ -40,19 +41,27 @@ pub(super) async fn handle_mkcol(
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     let path = ctx.vault_path();
-    if classify_scratch(&ctx.segments).is_some() {
+    let is_scratch = match classify_vault_scratch(ctx, &ctx.segments).await {
+        Ok(c) => c.is_some(),
+        Err(resp) => return resp.into_response(),
+    };
+    if is_scratch {
         if let Err(resp) =
             check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await
         {
             return resp.into_response();
         }
-        let tokens = match evaluate_vault_if(ctx, req_headers, &path, None).await {
-            Ok(t) => t,
-            Err(resp) => return resp.into_response(),
-        };
+        let tokens =
+            match evaluate_vault_if(ctx, req_headers, &path, None, CollabFlush::Flush).await {
+                Ok(t) => t,
+                Err(resp) => return resp.into_response(),
+            };
         if let Err(resp) =
             check_vault_write_locks(ctx, &path, WriteLockScope::TargetAndParent, &tokens)
         {
+            return resp.into_response();
+        }
+        if let Err(resp) = check_write_preconditions(req_headers, TargetState::Absent) {
             return resp.into_response();
         }
         return match ctx
@@ -61,15 +70,18 @@ pub(super) async fn handle_mkcol(
             .mkcol_scratch(ctx.scratch_key(&path), now_millis())
         {
             Ok(()) => StatusCode::CREATED.into_response(),
-            Err(err) => scratch_err_response(err),
+            Err(err) => scratch_err_response(ctx, err),
         };
     }
-    let tokens = match evaluate_vault_if(ctx, req_headers, &path, None).await {
+    let tokens = match evaluate_vault_if(ctx, req_headers, &path, None, CollabFlush::Flush).await {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
     if let Err(resp) = check_vault_write_locks(ctx, &path, WriteLockScope::TargetAndParent, &tokens)
     {
+        return resp.into_response();
+    }
+    if let Err(resp) = check_write_preconditions(req_headers, TargetState::Absent) {
         return resp.into_response();
     }
     if ctx.segments.len() == 1 {
@@ -101,6 +113,7 @@ pub(super) async fn handle_mkcol(
         Err((MkcolError::AlreadyExists, _)) => StatusCode::METHOD_NOT_ALLOWED.into_response(),
         Err((MkcolError::MissingParent, _)) => StatusCode::CONFLICT.into_response(),
         Err((MkcolError::Forbidden, _)) => StatusCode::FORBIDDEN.into_response(),
+        Err((MkcolError::StorageFull, _)) => scratch_err_response(ctx, ScratchError::StorageFull),
         Err((MkcolError::App, Some(err))) => err.into_response(),
         Err((MkcolError::App, None)) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -113,7 +126,11 @@ pub(super) async fn handle_delete(ctx: &VaultContext, req_headers: &HeaderMap) -
         return StatusCode::FORBIDDEN.into_response();
     }
     let path = ctx.vault_path();
-    if classify_scratch(&ctx.segments).is_some() {
+    let is_scratch = match classify_vault_scratch(ctx, &ctx.segments).await {
+        Ok(c) => c.is_some(),
+        Err(resp) => return resp.into_response(),
+    };
+    if is_scratch {
         return delete_scratch_item(ctx, req_headers, &path).await;
     }
     let entry = match ctx.vault.find_container(&ctx.segments[0]).await {
@@ -126,7 +143,9 @@ pub(super) async fn handle_delete(ctx: &VaultContext, req_headers: &HeaderMap) -
         if let Err(err) = Depth::for_method(Method::Delete, ResourceKind::Collection, depth_hdr) {
             return header_error_response(&err);
         }
-        if let Err(resp) = check_delete_guards(ctx, req_headers, &path, None).await {
+        if let Err(resp) =
+            check_delete_guards(ctx, req_headers, &path, TargetState::Collection).await
+        {
             return resp.into_response();
         }
         return match ctx.vault.delete_container(&entry).await {
@@ -152,7 +171,9 @@ pub(super) async fn handle_delete(ctx: &VaultContext, req_headers: &HeaderMap) -
         if let Err(err) = Depth::for_method(Method::Delete, ResourceKind::Collection, depth_hdr) {
             return header_error_response(&err);
         }
-        if let Err(resp) = check_delete_guards(ctx, req_headers, &path, None).await {
+        if let Err(resp) =
+            check_delete_guards(ctx, req_headers, &path, TargetState::Collection).await
+        {
             return resp.into_response();
         }
         return match ctx.vault.delete_folder(&tree, folder).await {
@@ -180,7 +201,14 @@ pub(super) async fn handle_delete(ctx: &VaultContext, req_headers: &HeaderMap) -
     } else {
         None
     };
-    if let Err(resp) = check_delete_guards(ctx, req_headers, &path, etag.as_deref()).await {
+    if let Err(resp) = check_delete_guards(
+        ctx,
+        req_headers,
+        &path,
+        TargetState::Resource(etag.as_deref()),
+    )
+    .await
+    {
         return resp.into_response();
     }
     match ctx.vault.delete_note(&tree, note).await {
@@ -198,15 +226,18 @@ async fn delete_scratch_item(ctx: &VaultContext, req_headers: &HeaderMap, path: 
     let Some(entry) = ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (res_kind, current_etag) = match &entry.kind {
-        ScratchKind::Collection => (ResourceKind::Collection, None),
-        ScratchKind::Resource { etag, .. } => (ResourceKind::Resource, Some(etag.as_str())),
+    let (res_kind, target_state) = match &entry.kind {
+        ScratchKind::Collection => (ResourceKind::Collection, TargetState::Collection),
+        ScratchKind::Resource { etag, .. } => (
+            ResourceKind::Resource,
+            TargetState::Resource(Some(etag.as_str())),
+        ),
     };
     let depth_hdr = req_headers.get("depth").map(HeaderValue::as_bytes);
     if let Err(err) = Depth::for_method(Method::Delete, res_kind, depth_hdr) {
         return header_error_response(&err);
     }
-    if let Err(resp) = check_delete_guards(ctx, req_headers, path, current_etag).await {
+    if let Err(resp) = check_delete_guards(ctx, req_headers, path, target_state).await {
         return resp.into_response();
     }
     if ctx.vault.runtime().delete_scratch(ctx.scratch_key(path)) {
@@ -236,10 +267,22 @@ async fn delete_attachment_item(
     if let Err(err) = Depth::for_method(Method::Delete, ResourceKind::Resource, depth_hdr) {
         return header_error_response(&err);
     }
-    if let Err(resp) = check_delete_guards(ctx, req_headers, path, Some(&att.etag)).await {
+    if let Err(resp) = check_delete_guards(
+        ctx,
+        req_headers,
+        path,
+        TargetState::Resource(Some(&att.etag)),
+    )
+    .await
+    {
         return resp.into_response();
     }
-    match ctx.vault.delete_attachment(tree, att).await {
+    let precondition = if has_etag_precondition(req_headers) {
+        PreconditionMode::Conditional
+    } else {
+        PreconditionMode::Unconditional
+    };
+    match ctx.vault.delete_attachment(tree, att, precondition).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => err.into_response(),
     }
@@ -249,9 +292,13 @@ async fn check_delete_guards(
     ctx: &VaultContext,
     req_headers: &HeaderMap,
     path: &str,
-    etag: Option<&str>,
+    target: TargetState<'_>,
 ) -> Result<(), DavReject> {
-    let tokens = evaluate_vault_if(ctx, req_headers, path, etag).await?;
+    let etag = match target {
+        TargetState::Resource(e) => e,
+        TargetState::Absent | TargetState::Collection => None,
+    };
+    let tokens = evaluate_vault_if(ctx, req_headers, path, etag, CollabFlush::Flush).await?;
     check_vault_write_locks(ctx, path, WriteLockScope::SubtreeAndParent, &tokens)?;
-    check_write_preconditions(req_headers, etag)
+    check_write_preconditions(req_headers, target)
 }

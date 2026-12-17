@@ -13938,7 +13938,7 @@
             "type": "string"
           },
           "fileId": {
-            "description": "The stored identifier used with `getFile` and JSON body blocks (`fileId`); in\nFVOCI Markdown bodies and vaults, reference attachments via standard `CommonMark`\n`attachments/{filename}` links using the uploaded `name`.",
+            "description": "The stored identifier used with `getFile` and JSON body blocks (`fileId`); in\nFVOCI Markdown bodies and vaults, reference attachments via standard `CommonMark`\n`attachments/{displayName}` links using the container's disambiguated display name\n(for example `photo (2).png` when `photo.png` is uploaded more than once, as listed\nunder `/dav/vault/.../attachments/`).",
             "type": "string"
           },
           "name": {

@@ -13,8 +13,13 @@ pub(crate) mod parse;
 mod project;
 pub(crate) mod render;
 pub(crate) mod scratch;
+mod scratch_transfer;
+#[cfg(test)]
+mod tests_r2;
 pub(crate) mod tree;
+mod wikilinks;
 pub(crate) mod write;
+mod write_attachments;
 mod write_items;
 
 use fvoci_model::{ContainerKinds, FileRecord, OrgKind, WorkspaceRole};
@@ -22,11 +27,12 @@ use sha2::{Digest as _, Sha256};
 
 pub(crate) use self::copy::compatible_board_properties;
 pub(crate) use self::locks_scratch::{
-    AcquireLockError, DEFAULT_VAULT_LOCK_TTL, LockAuthError, MAX_VAULT_LOCK_TTL, ScratchKey,
-    VaultKey, VaultLock, VaultRuntime, WriteLockScope,
+    AcquireLockError, DEFAULT_VAULT_LOCK_TTL, LockAuthError, LockSpec, LockVisibility,
+    MAX_VAULT_LOCK_TTL, ScratchKey, VaultKey, VaultLock, VaultRuntime, WriteLockScope,
 };
 pub(crate) use self::scratch::{
-    ScratchClass, ScratchEntry, ScratchError, ScratchKind, classify_scratch,
+    EtagMatchSpec, ExpectedGeneration, ScratchClass, ScratchEntry, ScratchError, ScratchKind,
+    ScratchPutGuard, classify_scratch,
 };
 pub(crate) use self::tree::CollabFlush;
 pub(crate) use self::write::PreconditionMode;
@@ -230,26 +236,34 @@ mod tests {
     }
 
     #[test]
-    fn scratch_and_locks_enforce_per_principal_caps_without_cross_tenant_eviction() {
+    fn scratch_enforces_global_per_user_cap_and_depth_limit() {
         let rt = VaultRuntime::default();
-        // Fill User A's per-user scratch entry cap (64) and verify 65th fails with StorageFull
-        // while User B in another org stays untouched.
+        let no_guard = ScratchPutGuard::default();
+        // Fill User A's global per-user scratch entry cap (64) across two orgs and verify
+        // the 65th fails in a third org while User B stays untouched.
         let victim = ScratchKey::new("org-victim", "ws-v", "user-v", ".DS_Store");
         assert!(
-            rt.put_scratch(victim, ScratchClass::Metadata, b"keep".to_vec(), 1)
-                .is_ok()
+            rt.put_scratch(
+                victim,
+                ScratchClass::Metadata,
+                b"keep".to_vec(),
+                1,
+                &no_guard
+            )
+            .is_ok()
         );
         for i in 0..64 {
+            let org = if i < 32 { "org-a1" } else { "org-a2" };
             let p = format!(".f{i}.tmp");
-            let k = ScratchKey::new("org-attacker", "ws-a", "user-a", &p);
+            let k = ScratchKey::new(org, "ws-a", "user-a", &p);
             assert!(
-                rt.put_scratch(k, ScratchClass::AtomicTemp, b"x".to_vec(), 1)
+                rt.put_scratch(k, ScratchClass::AtomicTemp, b"x".to_vec(), 1, &no_guard)
                     .is_ok()
             );
         }
-        let over = ScratchKey::new("org-attacker", "ws-a", "user-a", ".overflow.tmp");
+        let over = ScratchKey::new("org-a3", "ws-a", "user-a", ".overflow.tmp");
         assert_eq!(
-            rt.put_scratch(over, ScratchClass::AtomicTemp, b"x".to_vec(), 1),
+            rt.put_scratch(over, ScratchClass::AtomicTemp, b"x".to_vec(), 1, &no_guard),
             Err(ScratchError::StorageFull)
         );
         assert!(
@@ -266,48 +280,40 @@ mod tests {
         );
         let deep_key = ScratchKey::new("org-victim", "ws-v", "user-v", &deep_path);
         assert_eq!(
-            rt.put_scratch(deep_key, ScratchClass::Metadata, b"x".to_vec(), 1),
+            rt.put_scratch(
+                deep_key,
+                ScratchClass::Metadata,
+                b"x".to_vec(),
+                1,
+                &no_guard
+            ),
             Err(ScratchError::StorageFull)
         );
-        // Fill User A's per-user lock cap (128); 129th returns StorageFull without evicting victim.
+    }
+
+    #[test]
+    fn locks_enforce_global_per_user_cap_without_cross_tenant_eviction() {
+        let rt = VaultRuntime::default();
+        let mk_spec = |owner_user_id| LockSpec {
+            owner_user_id,
+            kind: DavNodeKind::Resource,
+            visibility: LockVisibility::Shared,
+            depth: Depth::Zero,
+            owner_xml: None,
+            ttl: Duration::from_secs(60),
+        };
+        // Fill User A's global per-user lock cap (64) across two orgs; 65th in a third org fails.
         let v_lock = VaultKey::new("org-victim", "ws-v", "Wiki/A.md");
-        assert!(
-            rt.acquire_lock(
-                v_lock,
-                "user-v",
-                DavNodeKind::Resource,
-                Depth::Zero,
-                None,
-                Duration::from_secs(60)
-            )
-            .is_ok()
-        );
-        for i in 0..128 {
+        assert!(rt.acquire_lock(v_lock, mk_spec("user-v")).is_ok());
+        for i in 0..64 {
+            let org = if i < 32 { "org-a1" } else { "org-a2" };
             let p = format!("Wiki/N{i}.md");
-            let k = VaultKey::new("org-attacker", "ws-a", &p);
-            assert!(
-                rt.acquire_lock(
-                    k,
-                    "user-a",
-                    DavNodeKind::Resource,
-                    Depth::Zero,
-                    None,
-                    Duration::from_secs(60)
-                )
-                .is_ok()
-            );
+            let k = VaultKey::new(org, "ws-a", &p);
+            assert!(rt.acquire_lock(k, mk_spec("user-a")).is_ok());
         }
-        let over_lock = VaultKey::new("org-attacker", "ws-a", "Wiki/Overflow.md");
+        let over_lock = VaultKey::new("org-a3", "ws-a", "Wiki/Overflow.md");
         assert_eq!(
-            rt.acquire_lock(
-                over_lock,
-                "user-a",
-                DavNodeKind::Resource,
-                Depth::Zero,
-                None,
-                Duration::from_secs(60)
-            )
-            .unwrap_err(),
+            rt.acquire_lock(over_lock, mk_spec("user-a")).unwrap_err(),
             AcquireLockError::StorageFull
         );
         assert_eq!(

@@ -1,34 +1,44 @@
-//! `MKCOL`, `PUT`, and attachment streaming operations for `/dav/vault/**`.
-
-use std::ops::Range;
+//! `MKCOL` and live `.md` note `PUT` operations for `/dav/vault/**`.
 
 use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerVisibility, FileRecord, JsonMap, NewPage,
-    NewUnit, UnitKind,
+    Container, ContainerKind, ContainerVisibility, JsonMap, NewPage, NewUnit, UnitKind,
 };
-use fvoci_store::DeleteFileOutcome;
-use tokio::io::AsyncRead;
 
-use super::parse::parse_markdown;
-use super::tree::{
-    CollabFlush, ContainerTree, VaultAttachmentEntry, VaultContainerEntry, VaultNoteEntry,
-};
+use super::VaultWorkspace;
+use super::parse::{ParsedMarkdown, parse_markdown, strip_md_ext, title_from_filename};
+use super::tree::{CollabFlush, ContainerTree, VaultContainerEntry, VaultNoteEntry};
+pub(crate) use super::write_attachments::{AttachmentLockCheck, AttachmentPutError};
 use super::write_items::{
     upsert_board_card, upsert_course_unit, upsert_journal_entry, upsert_trip_note, upsert_wiki_note,
 };
-use super::{VaultWorkspace, attachment_etag};
 use crate::app::body_markdown::ATTACHMENTS_FOLDER;
 use crate::app::export_markdown::names::name_of;
 use crate::error::{AppError, ErrorKind};
 use crate::permissions::ContainerPermission;
-use crate::storage::{FileStream, StorageError};
 
 /// Whether the HTTP request carried an `ETag` precondition (`If-Match` or tagged/untagged
 /// `If` entity-tag check) so a stale-version `409` maps to `412 Precondition Failed`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PreconditionMode {
+    #[default]
     Unconditional,
     Conditional,
+}
+
+/// Optional parameters governing a live `.md` note `PUT` / `COPY` / cross-container write.
+#[derive(Debug, Default)]
+pub(crate) struct PutNoteOptions {
+    pub(crate) precondition: PreconditionMode,
+    pub(crate) board_properties: Option<JsonMap>,
+    /// Explicit destination title override (used by `COPY` and cross-container transfers so
+    /// source front matter `title:` never renames the destination file).
+    pub(crate) title_override: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PutEffect {
+    Created,
+    Updated,
 }
 
 /// Outcome of a vault `PUT` operation (note or attachment).
@@ -38,6 +48,8 @@ pub(crate) struct VaultPutOutcome {
     pub(crate) created: bool,
     /// Unquoted strong entity tag of the resulting resource.
     pub(crate) etag: String,
+    /// Identifier of the written block or file record (for rollback on failed cross-MOVE).
+    pub(crate) block_id: String,
 }
 
 /// Outcome of creating a subcollection via `MKCOL`.
@@ -49,52 +61,40 @@ pub(crate) enum MkcolError {
     MissingParent,
     /// Container kind or target path forbids creating collections (`403 Forbidden`).
     Forbidden,
+    /// Empty-Wiki-folder marker capacity exhausted (`507 Insufficient Storage`).
+    StorageFull,
     /// Underlying application error.
     App,
 }
 
 impl VaultWorkspace {
-    /// Opens a byte stream (optional byte range) for a stored container attachment.
-    ///
-    /// # Errors
-    ///
-    /// Returns `404` when the blob is missing or a server error on storage failure.
-    pub(crate) async fn open_attachment_stream(
-        &self,
-        record: &FileRecord,
-        range: Option<Range<u64>>,
-    ) -> Result<FileStream, AppError> {
-        self.app
-            .files()
-            .read(&record.path, range)
-            .await
-            .map_err(|err| match err {
-                StorageError::NotFound(_) => AppError::not_found("file"),
-                other => AppError::internal(format_args!("attachment read failed: {other}")),
-            })
-    }
-
     /// Creates a new `Wiki` container at the vault root (`MKCOL /<Title>`).
     ///
     /// # Errors
     ///
-    /// Returns `403` on read-only tokens, `409` on name conflict (mapped to `405` by caller),
-    /// or store errors.
+    /// Returns `400` if empty or if sanitized projection differs from `folder_name`, `403`
+    /// on read-only tokens, `409` on name conflict (mapped to `405` by caller), or store errors.
     pub(crate) async fn mkcol_container(
         &self,
         folder_name: &str,
     ) -> Result<VaultContainerEntry, AppError> {
         self.require_write()?;
-        let existing = self.list_containers().await?;
-        if existing
-            .iter()
-            .any(|e| e.folder_name.eq_ignore_ascii_case(folder_name))
-        {
-            return Err(AppError::conflict("container folder already exists"));
-        }
         let title = folder_name.trim();
         if title.is_empty() {
             return Err(AppError::bad_request("container title cannot be empty"));
+        }
+        let projected = name_of(title, "wiki");
+        if projected != folder_name {
+            return Err(AppError::bad_request(
+                "container folder name contains characters that cannot be preserved verbatim",
+            ));
+        }
+        let existing = self.list_containers().await?;
+        if existing.iter().any(|e| {
+            e.folder_name.eq_ignore_ascii_case(folder_name)
+                || e.folder_name.eq_ignore_ascii_case(&projected)
+        }) {
+            return Err(AppError::conflict("container folder already exists"));
         }
         let container = Container {
             workspace_id: self.workspace_id.clone(),
@@ -107,7 +107,6 @@ impl VaultWorkspace {
             .app
             .create_container_with_admin(container, &self.user_id)
             .await?;
-        let projected = name_of(&created.title, "wiki");
         Ok(VaultContainerEntry {
             container: created,
             folder_name: projected,
@@ -182,13 +181,23 @@ impl VaultWorkspace {
             &self.org_id,
             &self.workspace_id,
         ) {
-            self.runtime().mark_empty_wiki_dir(
-                &self.org_id,
-                &self.workspace_id,
-                &self.user_id,
-                &existing_page.block.id,
-            );
-            return Ok(());
+            return self
+                .runtime()
+                .mark_empty_wiki_dir(
+                    &self.org_id,
+                    &self.workspace_id,
+                    &self.user_id,
+                    &existing_page.block.id,
+                )
+                .map_err(|_| (MkcolError::StorageFull, None));
+        }
+        if !self.runtime().has_empty_wiki_dir_room(
+            &self.org_id,
+            &self.workspace_id,
+            &self.user_id,
+            "",
+        ) {
+            return Err((MkcolError::StorageFull, None));
         }
         let new_page = NewPage {
             title: leaf.to_owned(),
@@ -201,12 +210,22 @@ impl VaultWorkspace {
             .create_page(on, &new_page)
             .await
             .map_err(|e| (MkcolError::App, Some(e)))?;
-        self.runtime().mark_empty_wiki_dir(
-            &self.org_id,
-            &self.workspace_id,
-            &self.user_id,
-            &created.id,
-        );
+        if self
+            .runtime()
+            .mark_empty_wiki_dir(&self.org_id, &self.workspace_id, &self.user_id, &created.id)
+            .is_err()
+        {
+            if let Ok(block) = self.app.page_of(&tree.container.id, &created.id).await
+                && let Err(err) = self.app.delete_page(on, &block).await
+            {
+                tracing::warn!(
+                    page_id = %created.id,
+                    error = %err,
+                    "failed to roll back newly created MKCOL wiki page after marker cap hit"
+                );
+            }
+            return Err((MkcolError::StorageFull, None));
+        }
         Ok(())
     }
 
@@ -238,15 +257,14 @@ impl VaultWorkspace {
     ///
     /// Returns `403` on read-only/unpermitted writes, `409` on missing parent or complex
     /// blocks, `412` on stale concurrent write when `precondition == Conditional`,
-    /// `400`/`413` on invalid Markdown or missing attachments, or store errors.
+    /// `400`/`413` on invalid or oversized Markdown/front matter, `507` on alias cap, or store errors.
     pub(crate) async fn put_markdown_note(
         &self,
         tree: &ContainerTree,
         rel_segments: &[String],
         existing: Option<&VaultNoteEntry>,
         raw_markdown: &str,
-        precondition: PreconditionMode,
-        board_properties: Option<JsonMap>,
+        options: PutNoteOptions,
     ) -> Result<VaultPutOutcome, AppError> {
         self.require_write()?;
         let (file_name, parent_rel) = rel_segments
@@ -260,20 +278,72 @@ impl VaultWorkspace {
             ContainerPermission::ManageCards,
             "access denied to write vault note",
         )?;
-        let parsed = parse_markdown(tree.container.kind, raw_markdown);
-        let created = existing.is_none();
-        let upsert_res = match tree.container.kind {
+        let mut parsed = parse_markdown(tree.container.kind, raw_markdown)?;
+        if let Some(title) = options.title_override {
+            parsed.title = Some(title);
+        }
+        let rel_joined = rel_segments.join("/");
+        if !is_guaranteed_canonical(tree, rel_segments, existing, &parsed)
+            && !self.runtime().has_put_alias_room(
+                &self.org_id,
+                &self.workspace_id,
+                &tree.container.id,
+                &self.user_id,
+                &rel_joined,
+            )
+        {
+            return Err(AppError::of_kind(
+                ErrorKind::InsufficientStorage,
+                "vault path alias capacity reached",
+            ));
+        }
+        let effect = if existing.is_none() {
+            PutEffect::Created
+        } else {
+            PutEffect::Updated
+        };
+        let block_id = self
+            .dispatch_upsert_note(
+                &on,
+                tree,
+                existing,
+                parent_id,
+                file_name,
+                parsed,
+                options.board_properties,
+            )
+            .await
+            .map_err(|err| map_stale_conflict(err, options.precondition))?;
+        self.finalize_put_note(tree, rel_segments, &rel_joined, effect, block_id)
+            .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal per-kind upsert dispatch"
+    )]
+    async fn dispatch_upsert_note(
+        &self,
+        on: &crate::app::Reached,
+        tree: &ContainerTree,
+        existing: Option<&VaultNoteEntry>,
+        parent_id: String,
+        file_name: &str,
+        parsed: ParsedMarkdown,
+        board_properties: Option<JsonMap>,
+    ) -> Result<String, AppError> {
+        match tree.container.kind {
             ContainerKind::Wiki => {
-                upsert_wiki_note(self, &on, tree, existing, parent_id, file_name, parsed).await
+                upsert_wiki_note(self, on, tree, existing, parent_id, file_name, parsed).await
             }
             ContainerKind::Trip => upsert_trip_note(self, tree, existing, file_name, parsed).await,
             ContainerKind::Journal => {
-                upsert_journal_entry(self, &on, tree, existing, file_name, parsed).await
+                upsert_journal_entry(self, on, tree, existing, file_name, parsed).await
             }
             ContainerKind::Board => {
                 upsert_board_card(
                     self,
-                    &on,
+                    on,
                     tree,
                     existing,
                     file_name,
@@ -283,20 +353,20 @@ impl VaultWorkspace {
                 .await
             }
             ContainerKind::Course => {
-                upsert_course_unit(self, &on, tree, existing, parent_id, file_name, parsed).await
+                upsert_course_unit(self, on, tree, existing, parent_id, file_name, parsed).await
             }
-            ContainerKind::Diary => return Err(AppError::not_found("board")),
-        };
-        let block_id = upsert_res.map_err(|err| {
-            if precondition == PreconditionMode::Conditional
-                && err.kind() == ErrorKind::Conflict
-                && err.reason().is_none()
-            {
-                AppError::precondition_failed("resource changed since precondition check")
-            } else {
-                err
-            }
-        })?;
+            ContainerKind::Diary => Err(AppError::not_found("board")),
+        }
+    }
+
+    async fn finalize_put_note(
+        &self,
+        tree: &ContainerTree,
+        rel_segments: &[String],
+        rel_joined: &str,
+        effect: PutEffect,
+        block_id: String,
+    ) -> Result<VaultPutOutcome, AppError> {
         let entry = VaultContainerEntry {
             container: tree.container.clone(),
             folder_name: tree.folder_name.clone(),
@@ -307,117 +377,31 @@ impl VaultWorkspace {
             .iter()
             .find(|n| n.block.id == block_id)
             .ok_or_else(|| AppError::internal("written vault note not found on reload"))?;
-        if note.rel_path != rel_segments {
-            self.runtime().record_put_alias(
-                &self.org_id,
-                &self.workspace_id,
-                &tree.container.id,
-                &self.user_id,
-                &rel_segments.join("/"),
-                &block_id,
-            );
+        if note.rel_path != rel_segments
+            && self
+                .runtime()
+                .record_put_alias(
+                    &self.org_id,
+                    &self.workspace_id,
+                    &tree.container.id,
+                    &self.user_id,
+                    rel_joined,
+                    &block_id,
+                )
+                .is_err()
+        {
+            return Err(AppError::of_kind(
+                ErrorKind::InsufficientStorage,
+                "vault path alias capacity reached",
+            ));
         }
         let render_ctx = self.prepare_render_context(&refreshed, &[note]).await?;
         let rendered = self.render_note(&refreshed, note, &render_ctx);
         Ok(VaultPutOutcome {
-            created,
+            created: effect == PutEffect::Created,
             etag: rendered.etag,
+            block_id,
         })
-    }
-
-    /// Streams an attachment upload into `tree`'s `attachments/` folder (`O(1)` memory).
-    /// If `existing` is `Some`, promotes the upload in-place via `App::add_file_version` so
-    /// every `.md` referencing `attachments/<filename>` keeps working seamlessly.
-    ///
-    /// # Errors
-    ///
-    /// Returns `400` on invalid/Windows-unsafe filename, `403` on read-only/unpermitted
-    /// writes, `413`/`507` on size/quota limits, or store/storage errors.
-    pub(crate) async fn put_attachment(
-        &self,
-        tree: &ContainerTree,
-        filename: &str,
-        existing: Option<&VaultAttachmentEntry>,
-        reader: &mut (dyn AsyncRead + Send + Unpin),
-    ) -> Result<VaultPutOutcome, AppError> {
-        self.require_write()?;
-        let on = self.app.reach(&self.user_id, &tree.container.id).await?;
-        on.require(
-            ContainerPermission::ManageCards,
-            "access denied to upload attachment",
-        )?;
-        let clean = CleanFilename::parse_exact_segment(filename)
-            .map_err(|unfit| AppError::bad_request(format_args!("invalid filename: {unfit}")))?;
-        if !clean.is_windows_safe() {
-            return Err(AppError::bad_request(
-                "attachment filename is not portable across operating systems",
-            ));
-        }
-        let upload_id = self
-            .app
-            .save_file_by(reader, &tree.container.id, &clean, &self.user_id)
-            .await?;
-        if let Some(att) = existing {
-            let promoted = self
-                .app
-                .add_file_version(
-                    &tree.container.id,
-                    &att.record.stored_name,
-                    att.record.version,
-                    &upload_id,
-                    &self.user_id,
-                )
-                .await;
-            if let Err(err) = promoted {
-                self.cleanup_orphan_upload(&tree.container.id, &upload_id)
-                    .await;
-                return Err(err);
-            }
-            let updated = self
-                .app
-                .file_record(&tree.container.id, &att.record.stored_name)
-                .await?
-                .ok_or_else(|| AppError::not_found("file"))?;
-            return Ok(VaultPutOutcome {
-                created: false,
-                etag: attachment_etag(&updated),
-            });
-        }
-        let record = self
-            .app
-            .file_record(&tree.container.id, &upload_id)
-            .await?
-            .ok_or_else(|| AppError::internal("uploaded file record missing"))?;
-        Ok(VaultPutOutcome {
-            created: true,
-            etag: attachment_etag(&record),
-        })
-    }
-
-    async fn cleanup_orphan_upload(&self, container_id: &str, stored_name: &str) {
-        match self
-            .app
-            .store()
-            .delete_unreferenced_file(container_id, stored_name)
-            .await
-        {
-            Ok(DeleteFileOutcome::Deleted {
-                file,
-                zeroed_blob_paths,
-            }) => {
-                self.app.remove_files(&[*file]).await;
-                self.app.remove_zeroed_blobs(&zeroed_blob_paths).await;
-            }
-            Ok(DeleteFileOutcome::NotFound | DeleteFileOutcome::Referenced) => {}
-            Err(err) => {
-                tracing::warn!(
-                    container_id,
-                    stored_name,
-                    error = %err,
-                    "failed to clean up orphan attachment upload after version promotion error"
-                );
-            }
-        }
     }
 
     pub(super) fn require_write(&self) -> Result<(), AppError> {
@@ -427,4 +411,76 @@ impl VaultWorkspace {
             Err(AppError::forbidden("WebDAV token is read-only"))
         }
     }
+}
+
+fn map_stale_conflict(err: AppError, precondition: PreconditionMode) -> AppError {
+    if precondition == PreconditionMode::Conditional
+        && err.kind() == ErrorKind::Conflict
+        && err.reason().is_none()
+    {
+        AppError::precondition_failed("resource changed since precondition check")
+    } else {
+        err
+    }
+}
+
+/// Whether `rel_segments` is guaranteed to equal the reloaded canonical path without needing
+/// a short-lived `PUT` path alias.
+fn is_guaranteed_canonical(
+    tree: &ContainerTree,
+    rel_segments: &[String],
+    existing: Option<&VaultNoteEntry>,
+    parsed: &ParsedMarkdown,
+) -> bool {
+    let Some((file_name, parent_rel)) = rel_segments.split_last() else {
+        return false;
+    };
+    if let Some(note) = existing {
+        if note.rel_path != rel_segments {
+            return false;
+        }
+        let title_unchanged = parsed
+            .title
+            .as_deref()
+            .is_none_or(|t| t == note.block.title);
+        return match tree.container.kind {
+            ContainerKind::Wiki | ContainerKind::Course | ContainerKind::Board => title_unchanged,
+            ContainerKind::Trip => {
+                title_unchanged
+                    && parsed.trip_section.is_none()
+                    && matches!(parsed.trip_day_date, fvoci_model::FieldChange::Keep)
+            }
+            ContainerKind::Journal => title_unchanged && parsed.journal_recorded_at.is_none(),
+            ContainerKind::Diary => false,
+        };
+    }
+    if !matches!(
+        tree.container.kind,
+        ContainerKind::Wiki | ContainerKind::Course
+    ) {
+        return false;
+    }
+    let fallback = if tree.container.kind == ContainerKind::Course {
+        "unit"
+    } else {
+        "page"
+    };
+    let effective_title = parsed
+        .title
+        .clone()
+        .unwrap_or_else(|| title_from_filename(tree.container.kind, file_name, None));
+    let stem = name_of(&effective_title, fallback);
+    if strip_md_ext(file_name) != stem || file_name != &format!("{stem}.md") {
+        return false;
+    }
+    if parent_rel.is_empty() && file_name.eq_ignore_ascii_case("attachments.md") {
+        return false;
+    }
+    let (sibling_folders, sibling_notes) = tree.direct_children(parent_rel);
+    !sibling_notes
+        .iter()
+        .any(|n| n.name.eq_ignore_ascii_case(file_name))
+        && !sibling_folders
+            .iter()
+            .any(|f| f.name.eq_ignore_ascii_case(&stem))
 }

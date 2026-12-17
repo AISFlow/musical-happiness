@@ -2,12 +2,15 @@
 //! `/dav/vault/w/{workspaceId}/…`).
 
 mod guard;
+mod guard_if;
 mod locks;
 mod mutate;
 mod propfind;
 mod put;
 mod read;
+mod read_headers;
 mod transfer;
+mod transfer_cross;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
@@ -18,9 +21,10 @@ use fvoci_webdav::{
 };
 
 use self::guard::{
-    ScratchAccess, VaultLockParts, build_lock_parts, check_scratch_container_access,
-    check_vault_write_locks, check_write_preconditions, evaluate_vault_if, has_etag_precondition,
-    if_match_matches, needs_target_etag, scratch_err_response,
+    ScratchAccess, TargetState, VaultLockParts, build_lock_parts, check_scratch_container_access,
+    check_vault_write_locks, check_write_preconditions, classify_vault_scratch, evaluate_vault_if,
+    has_bracketed_if_etag, has_etag_precondition, needs_target_etag, parse_etag_match_spec,
+    scratch_err_response,
 };
 use super::options::{OptionsTarget, handle_options};
 use super::origin::{DavRoute, href_for_prefix};
@@ -33,7 +37,7 @@ use crate::app::App;
 use crate::app::dav::VerifiedDavToken;
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, CollabFlush, ScratchKey, ScratchKind, VaultKey, VaultWorkspace,
-    WriteLockScope, classify_scratch,
+    WriteLockScope,
 };
 use crate::permissions::ContainerPermission;
 use crate::request_log::Peer;
@@ -186,14 +190,26 @@ async fn handle_proppatch(ctx: &VaultContext, headers: &HeaderMap, body: Body) -
         Ok(target) => target,
         Err(resp) => return resp.into_response(),
     };
-    let tokens = match evaluate_vault_if(ctx, headers, &path, target_etag.as_deref()).await {
+    let tokens = match evaluate_vault_if(
+        ctx,
+        headers,
+        &path,
+        target_etag.as_deref(),
+        CollabFlush::Flush,
+    )
+    .await
+    {
         Ok(t) => t,
         Err(resp) => return resp.into_response(),
     };
     if let Err(resp) = check_vault_write_locks(ctx, &path, WriteLockScope::TargetOnly, &tokens) {
         return resp.into_response();
     }
-    if let Err(resp) = check_write_preconditions(headers, target_etag.as_deref()) {
+    let target_state = match kind {
+        DavNodeKind::Collection => TargetState::Collection,
+        DavNodeKind::Resource => TargetState::Resource(target_etag.as_deref()),
+    };
+    if let Err(resp) = check_write_preconditions(headers, target_state) {
         return resp.into_response();
     }
     let href = match ctx.href(&ctx.segments, kind) {
@@ -236,7 +252,7 @@ async fn resolve_proppatch_target(
     if ctx.segments.is_empty() {
         return Ok((DavNodeKind::Collection, None));
     }
-    if classify_scratch(&ctx.segments).is_some() {
+    if classify_vault_scratch(ctx, &ctx.segments).await?.is_some() {
         check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await?;
         let entry = ctx
             .vault

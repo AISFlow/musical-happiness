@@ -14,6 +14,8 @@ use crate::loose_objects;
 pub enum DeleteFileOutcome {
     /// No file with that stored name exists in the container.
     NotFound,
+    /// The file's current version no longer matches the conditional request's expected version.
+    VersionMismatch,
     /// At least one block, trash item, version history entry, trip expense, synced block,
     /// or revision seal still references this file; nothing was deleted.
     Referenced,
@@ -27,9 +29,11 @@ pub enum DeleteFileOutcome {
 }
 
 impl Store {
-    /// Atomically deletes the file `stored_name` of `container_id` if and only if zero
-    /// `file_refs` rows (live blocks, trash, version history, trip expenses, synced blocks)
-    /// and zero `wiki_revision_seal_files` rows reference it.
+    /// Atomically deletes the file `stored_name` of `container_id` if and only if:
+    /// - when `expected_version` is `Some(v)`, the locked row's `version` equals `v`
+    ///   (otherwise returns [`DeleteFileOutcome::VersionMismatch`]), and
+    /// - zero `file_refs` rows (live blocks, trash, version history, trip expenses, synced
+    ///   blocks) and zero `wiki_revision_seal_files` rows reference it.
     ///
     /// Acquires the container lock (`containers::lock_container`) before locking the
     /// `files` row (`LockRank::Container`, `FOR UPDATE`), matching `wiki_seals` and
@@ -44,6 +48,7 @@ impl Store {
         &self,
         container_id: &str,
         stored_name: &str,
+        expected_version: Option<i64>,
     ) -> Result<DeleteFileOutcome, StoreError> {
         self.transaction(async |scope| {
             if !crate::containers::lock_container(scope, container_id).await? {
@@ -62,6 +67,11 @@ impl Store {
                 return Ok(DeleteFileOutcome::NotFound);
             };
             let file = FileRecord::from_row(&row)?;
+            if let Some(expected) = expected_version
+                && file.version != expected
+            {
+                return Ok(DeleteFileOutcome::VersionMismatch);
+            }
             let org_id = org_col.map(|_| row.id(FILE_COLUMN_COUNT)).transpose()?;
 
             if has_any_reference(

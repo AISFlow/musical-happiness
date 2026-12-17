@@ -12,7 +12,7 @@ mod write;
 
 pub(crate) use attachments::{ATTACHMENTS_FOLDER, ContainerAttachments};
 pub(crate) use resolve::{collect_named_ids, ensure_no_complex_blocks};
-pub(super) use write::{ExportMode, ExportPlaces, Exported, relative};
+pub(super) use write::{ExportMode, ExportPlaces, Exported, ExportedRef, NamesRef, relative};
 
 use fvoci_model::{
     Body, BodyChange, Card, ComplexBlock, Page, RefusalReason, Refusals, Unit, WorkspaceRole,
@@ -25,7 +25,7 @@ use super::import::markdown::{blocks_to_body, fvoci_markdown_to_blocks};
 use crate::collab::Appender;
 use crate::error::AppError;
 use attachments::ContainerTargets;
-pub(crate) use write::{Names, body_to_markdown};
+pub(crate) use write::{Names, body_to_markdown, body_to_markdown_ref};
 
 /// The longest run of `of` in `text`: a fence or code span of more is not closed by any
 /// of it.

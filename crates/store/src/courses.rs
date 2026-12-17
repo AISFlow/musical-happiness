@@ -7,12 +7,13 @@
 //! and [`page_trash`] with wikis.
 
 pub(crate) mod fsrs;
+mod move_unit;
 
 use std::collections::HashSet;
 
 use fvoci_model::{
-    Block, BlockError, BlockType, ContainerKind, CourseLimits, DeletedUnit, NewUnit, PageTree,
-    UnitKind, UnitMove, UnitNode, new_id, sort_units,
+    Block, BlockError, BlockType, Body, ContainerKind, CourseLimits, DeletedUnit, NewUnit,
+    PageTree, UnitKind, UnitNode, new_id, sort_units,
 };
 
 use crate::blocks::Paging;
@@ -27,8 +28,8 @@ const COURSE_TYPES: [BlockType; 2] = [BlockType::Unit, BlockType::Chapter];
 
 /// A course's live outline read under its container lock: the tree for sibling ordering
 /// and placement, plus which nodes are chapters.
-struct CourseOutline {
-    tree: PageTree,
+pub(super) struct CourseOutline {
+    pub(super) tree: PageTree,
     chapters: HashSet<String>,
 }
 
@@ -66,7 +67,7 @@ impl CourseOutline {
         Ok(())
     }
 
-    fn check_parent(
+    pub(super) fn check_parent(
         &self,
         kind: UnitKind,
         parent_id: &str,
@@ -151,6 +152,24 @@ impl Store {
         limits: CourseLimits,
         user_id: &str,
     ) -> Result<Written, StoreError> {
+        self.create_unit_with_body(course_id, new, None, limits, user_id)
+            .await
+    }
+
+    /// Makes a unit or chapter of `course_id` with an optional initial validated [`Body`],
+    /// atomically in one transaction (chapters reject bodies with [`BlockError::BodyNotAllowed`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Store::create_unit`].
+    pub async fn create_unit_with_body(
+        &self,
+        course_id: &str,
+        new: &NewUnit,
+        body: Option<Body>,
+        limits: CourseLimits,
+        user_id: &str,
+    ) -> Result<Written, StoreError> {
         self.transaction(async |scope| {
             let Some(kind) = containers::lock_container_of_kind(scope, course_id).await? else {
                 return Err(StoreError::not_found(format_args!("board ID={course_id}")));
@@ -161,6 +180,7 @@ impl Store {
                 block_type: new.kind.block_type(),
                 title: new.title.clone(),
                 fields: new.to_fields(),
+                body: body.clone(),
                 ..Block::default()
             };
             unit.parent_id.clone_from(&new.parent_id);
@@ -168,6 +188,9 @@ impl Store {
                 id: unit.id.clone(),
                 source,
             };
+            if new.kind == UnitKind::Chapter && unit.body.is_some() {
+                return Err(invalid(BlockError::BodyNotAllowed));
+            }
             unit.validate().map_err(invalid)?;
             if kind != ContainerKind::Course {
                 page_places::check(&unit, kind, None)?;
@@ -187,65 +210,6 @@ impl Store {
                 .tree
                 .place(&unit.parent_id, new.after.as_deref(), "")
                 .map_err(invalid)?;
-            let renumbered = write_place(scope, &mut unit, place).await?;
-            blocks::insert_block(scope, &mut unit, user_id).await?;
-            Ok(Written::of(unit, renumbered))
-        })
-        .await
-    }
-
-    /// Moves a unit or chapter of `course_id` to the place `to` names, returning it with
-    /// any siblings numbered anew. Moving a chapter keeps its child units below it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if the course has no such unit or chapter, and
-    /// [`StoreError::InvalidBlock`] if a chapter names a parent, a unit's parent is not a
-    /// chapter of the course or is itself, or `after` is no other sibling of that parent.
-    pub async fn move_unit(
-        &self,
-        course_id: &str,
-        unit_id: &str,
-        to: &UnitMove,
-        user_id: &str,
-    ) -> Result<Written, StoreError> {
-        self.transaction(async |scope| {
-            let not_found = || StoreError::not_found(format_args!("unit ID={unit_id}"));
-            if containers::lock_container_of_kind(scope, course_id).await?
-                != Some(ContainerKind::Course)
-            {
-                return Err(not_found());
-            }
-            let Some((mut unit, kind)) =
-                blocks::find_block(scope, unit_id).await?.and_then(|block| {
-                    let kind = UnitKind::of_block(&block.block_type)?;
-                    (block.container_id == course_id).then_some((block, kind))
-                })
-            else {
-                return Err(not_found());
-            };
-            let invalid = |source| StoreError::InvalidBlock {
-                id: unit_id.to_owned(),
-                source,
-            };
-            let parent_id = to.parent_id.as_str();
-            let outline = course_outline(scope, course_id).await?;
-            outline
-                .check_parent(kind, parent_id, Some(unit_id))
-                .map_err(invalid)?;
-            if unit.parent_id == parent_id
-                && outline
-                    .tree
-                    .is_at(unit_id, parent_id, to.after.as_deref())
-                    .map_err(invalid)?
-            {
-                return Ok(Written::of(unit, Vec::new()));
-            }
-            let place = outline
-                .tree
-                .place(parent_id, to.after.as_deref(), unit_id)
-                .map_err(invalid)?;
-            parent_id.clone_into(&mut unit.parent_id);
             let renumbered = write_place(scope, &mut unit, place).await?;
             blocks::insert_block(scope, &mut unit, user_id).await?;
             Ok(Written::of(unit, renumbered))
@@ -344,7 +308,7 @@ impl Store {
 }
 
 /// Reads the live outline of `course_id` under its container lock.
-async fn course_outline(
+pub(super) async fn course_outline(
     scope: &mut Scope<'_>,
     course_id: &str,
 ) -> Result<CourseOutline, StoreError> {
