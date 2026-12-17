@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-import { expect, test, type Request } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { assertNoBrowserErrors, browserErrors } from './browser-errors.ts';
 
 interface Entry {
@@ -12,50 +12,29 @@ interface Entry {
 const index = JSON.parse(
   readFileSync(new URL('../../storybook-static/index.json', import.meta.url), 'utf8'),
 ) as { entries: Record<string, Entry> };
-const stories = Object.values(index.entries).filter((entry) => entry.type === 'story');
+// Screen and overview stories are verified across all 6 viewports in `screens.spec.ts`.
+const stories = Object.values(index.entries).filter(
+  (entry) =>
+    entry.type === 'story' &&
+    entry.tags?.includes('screen') !== true &&
+    entry.tags?.includes('overview') !== true,
+);
 if (stories.length === 0) throw new Error('The built Storybook contains no stories');
 
 for (const story of stories) {
   test(story.id, async ({ page }, info) => {
     const errors = browserErrors(page);
-    const isOverview = story.tags?.includes('overview') === true;
-    const inflight = new Set<Request>();
-    if (isOverview) {
-      page.on('request', (request) => {
-        inflight.add(request);
-      });
-      page.on('requestfinished', (request) => {
-        inflight.delete(request);
-      });
-      page.on('requestfailed', (request) => {
-        inflight.delete(request);
-      });
-    }
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean ? 'locale:ko;theme:dark' : 'locale:en;theme:light';
     await page.goto(`iframe.html?id=${story.id}&viewMode=story&globals=${globals}`);
-    await expect(page.locator('html')).toHaveAttribute(
-      'data-story-finished',
-      story.id,
-      isOverview ? { timeout: 20_000 } : undefined,
-    );
+    await expect(page.locator('html')).toHaveAttribute('data-story-finished', story.id);
     await expect(page.locator('html')).toHaveAttribute('data-story-result', 'success');
     await expect(page.locator('html')).toHaveAttribute('lang', korean ? 'ko' : 'en');
     await expect(page.locator('html')).toHaveClass(korean ? /dark/ : /^(?!.*\bdark\b)/);
     await expect(page.locator('#storybook-root')).not.toBeEmpty();
     await expect(page.locator('body')).not.toHaveClass(/sb-show-errordisplay/);
-    if (isOverview) {
-      // Multi-iframe overview stories hit Playwright's cross-frame `_recalculateNetworkIdle`
-      // deadlock when child iframes fetch lazy chunks asynchronously; wait for all active
-      // requests and fonts across every frame directly instead.
-      await expect.poll(() => inflight.size).toBe(0);
-      for (const frame of page.frames()) {
-        await frame.evaluate(() => document.fonts.ready);
-      }
-    } else {
-      await page.waitForLoadState('networkidle');
-      await page.evaluate(() => document.fonts.ready);
-    }
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => document.fonts.ready);
     await expect(page.locator('.doc-diagram[data-state="pending"]')).toHaveCount(0);
     await assertNoBrowserErrors(errors, story.id);
   });
