@@ -20,6 +20,7 @@ import {
   STORY_DIARY_ID,
   STORY_MEETING_ID,
   STORY_MEMBER_MINJUN_ID,
+  STORY_MEMBER_SEOYEON_ID,
   STORY_PERSONAL_WS_ID,
   STORY_READER_ID,
   STORY_TEAM_WS_ID,
@@ -271,21 +272,16 @@ export function seedPersonalAndActivity(world: World, options: PersonalSeedOptio
   seedNotificationsAndTime(world, locale);
 }
 
-/** Seeds WeakMap-backed memory domains (routines & FSRS flashcards) deterministically. */
-export async function seedStoryAsyncDomains(
-  backend: MemoryBackend,
-  locale: StoryLocaleCode,
-): Promise<void> {
-  const [routinesApi, fsrsApi, appearancesApi] = await Promise.all([
+async function seedStoryRoutines(backend: MemoryBackend, locale: StoryLocaleCode): Promise<void> {
+  const minjun = backend.as(STORY_MEMBER_MINJUN_ID);
+  minjun.latency = 0;
+  const seoyeon = backend.as(STORY_MEMBER_SEOYEON_ID);
+  seoyeon.latency = 0;
+  const [routinesApi, minjunRoutines, seoyeonRoutines] = await Promise.all([
     backend.routines(),
-    backend.fsrs(),
-    backend.pageAppearances(),
+    minjun.routines(),
+    seoyeon.routines(),
   ]);
-
-  await appearancesApi.put(STORY_TEAM_WS_ID, 'block', STORY_CARD_IDS.releaseChecklist, {
-    coverKind: 'gradient',
-    coverPreset: 'ocean',
-  });
 
   const focusHabit = await routinesApi.create(STORY_TEAM_WS_ID, {
     title: bi(locale, 'Morning Deep Work', '오전 딥워크'),
@@ -311,7 +307,7 @@ export async function seedStoryAsyncDomains(
     targetDaysPerWeek: 3,
   });
 
-  // Seed recent days for streaks + today check-ins.
+  // Seed recent days for streaks, today check-ins, and multi-member team rows.
   for (const date of [
     '2026-11-08',
     '2026-11-09',
@@ -322,13 +318,38 @@ export async function seedStoryAsyncDomains(
   ]) {
     await routinesApi.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
   }
+  for (const date of ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-13']) {
+    await minjunRoutines.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
+  }
+  for (const date of ['2026-11-08', '2026-11-10', '2026-11-12', '2026-11-13']) {
+    await seoyeonRoutines.putLog(STORY_TEAM_WS_ID, focusHabit.id, date, { value: 1 });
+  }
   for (const date of ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12']) {
     await routinesApi.putLog(STORY_TEAM_WS_ID, readingMetric.id, date, { value: 35 });
   }
   await routinesApi.putLog(STORY_TEAM_WS_ID, readingMetric.id, '2026-11-13', { value: 15 });
+  for (const date of ['2026-11-10', '2026-11-12', '2026-11-13']) {
+    await minjunRoutines.putLog(STORY_TEAM_WS_ID, readingMetric.id, date, { value: 40 });
+  }
   for (const date of ['2026-11-09', '2026-11-11', '2026-11-13']) {
     await routinesApi.putLog(STORY_TEAM_WS_ID, weeklyReview.id, date, { value: 1 });
+    await seoyeonRoutines.putLog(STORY_TEAM_WS_ID, weeklyReview.id, date, { value: 1 });
   }
+}
+
+/** Seeds WeakMap-backed memory domains (routines & FSRS flashcards) deterministically. */
+export async function seedStoryAsyncDomains(
+  backend: MemoryBackend,
+  locale: StoryLocaleCode,
+): Promise<void> {
+  const [fsrsApi, appearancesApi] = await Promise.all([backend.fsrs(), backend.pageAppearances()]);
+
+  await appearancesApi.put(STORY_TEAM_WS_ID, 'block', STORY_CARD_IDS.releaseChecklist, {
+    coverKind: 'gradient',
+    coverPreset: 'ocean',
+  });
+
+  await seedStoryRoutines(backend, locale);
 
   // Seed due personal FSRS flashcards linked to the course units.
   await fsrsApi.createCard(STORY_TEAM_WS_ID, {

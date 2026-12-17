@@ -69,7 +69,7 @@ function storyFeeds(locale: StoryLocaleCode): [ReaderFeed, ReaderFeed, ReaderFee
       folder: bi(locale, 'Engineering', '엔지니어링'),
       lastFetchedAt: STORY_NOW - 2 * HOUR,
       lastError: '',
-      unreadCount: 2,
+      unreadCount: 1,
       createdAt: STORY_NOW - 14 * DAY,
       updatedAt: STORY_NOW - 2 * HOUR,
     },
@@ -215,6 +215,7 @@ export function createStoryReaderApi(locale: StoryLocaleCode): ReaderApi {
     'Calm layouts keep scroll position, caret focus, and open overlays intact whenever a pane crosses a width boundary.',
     '차분한 레이아웃은 패널 너비가 경계를 넘나들어도 스크롤 위치와 캐럿 포커스, 열린 오버레이를 그대로 유지합니다.',
   );
+  const startOffset = locale === 'ko' ? 147 : 249;
   const highlights: ReaderHighlight[] = [
     {
       id: 'hl-reader-1',
@@ -228,8 +229,8 @@ export function createStoryReaderApi(locale: StoryLocaleCode): ReaderApi {
         'FVOCI 패널 전환의 핵심 원칙.',
       ),
       color: 'yellow',
-      startOffset: 0,
-      endOffset: quote.length,
+      startOffset,
+      endOffset: startOffset + quote.length,
       fsrsCardId: null,
       createdAt: STORY_NOW - 2 * HOUR,
       updatedAt: STORY_NOW - 2 * HOUR,

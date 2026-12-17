@@ -198,7 +198,7 @@ function searchLatencyGoal(locale: StoryLocaleCode): GoalView {
       createdAt: STORY_NOW - 26 * DAY,
       updatedAt: STORY_NOW - 4 * DAY,
     },
-    progressPercent: 42,
+    progressPercent: 60,
     keyResults: [
       {
         id: 'kr-search-latency',
@@ -215,7 +215,7 @@ function searchLatencyGoal(locale: StoryLocaleCode): GoalView {
         sourceReadable: false,
         live: false,
         syncedAt: null,
-        progressPercent: 42,
+        progressPercent: 60,
         sortOrder: 0,
         createdAt: STORY_NOW - 26 * DAY,
         updatedAt: STORY_NOW - 4 * DAY,

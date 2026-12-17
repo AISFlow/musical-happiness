@@ -53,6 +53,7 @@ export const Routines: Story = {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'routines-page');
     await waitForTestId(canvasElement, 'routine-card');
+    await waitForTestId(canvasElement, 'routine-team-row');
     await waitForTestId(canvasElement, 'routine-new');
     await expect(canvasElement.querySelector('[data-testid="routines-skeleton"]')).toBeNull();
     await expect(canvasElement.querySelector('[data-testid="routines-empty"]')).toBeNull();
@@ -67,11 +68,10 @@ export const Goals: Story = {
   },
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
-    const page = await waitForTestId(canvasElement, 'goals-page');
+    await waitForSelector(canvasElement, '[data-testid="goals-page"][data-selected="true"]');
     await waitForTestId(canvasElement, 'goals-list');
     await waitForTestId(canvasElement, 'goal-card');
     await waitForTestId(canvasElement, 'goals-detail-pane');
-    await expect(page).toHaveAttribute('data-selected', 'true');
     await expect(canvasElement.querySelector('[data-testid="goals-skeleton"]')).toBeNull();
   },
 };
@@ -87,6 +87,8 @@ export const MyTime: Story = {
     await waitForTestId(canvasElement, 'my-time-screen');
     await waitForTestId(canvasElement, 'time-stop-timer-button');
     await waitForTestId(canvasElement, 'time-period-label');
+    await waitForTestId(canvasElement, 'time-entry-list');
+    await expect(canvasElement.querySelector('[data-testid="time-skeleton"]')).toBeNull();
   },
 };
 
@@ -134,6 +136,7 @@ export const Reader: Story = {
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'reader-screen');
+    await waitForTestId(canvasElement, 'reader-card');
     await waitForTestId(canvasElement, 'reader-article');
     await expect(canvasElement.querySelector('[data-testid="reader-skeleton"]')).toBeNull();
   },
