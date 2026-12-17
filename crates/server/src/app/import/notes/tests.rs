@@ -649,7 +649,7 @@ fn converted(markdown: &str, kind: &str) -> Vec<serde_json::Value> {
     )
     .expect("converted");
     let mut found = Vec::new();
-    let mut stack: Vec<&serde_json::Value> = made.nodes.iter().collect();
+    let mut stack: Vec<&serde_json::Value> = made.nodes.iter().map(|node| &node.0).collect();
     while let Some(node) = stack.pop() {
         if node["type"] == kind {
             found.push(node.clone());

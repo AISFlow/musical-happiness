@@ -48,7 +48,7 @@ async fn record_audit_row(
         target_org_id: None,
         reason,
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({}),
+        detail: json!({}).into(),
         created_at,
     })
     .await
@@ -118,7 +118,7 @@ async fn operator_audit_log_enforces_immutability_and_one_time_inspection() {
         target_org_id: None,
         reason: "Monthly PIPA safety inspection",
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({"upToId": audit_id}),
+        detail: json!({"upToId": audit_id}).into(),
         created_at: now + 1000,
     };
     let inspected = test
@@ -582,7 +582,7 @@ async fn statutory_logs_enforce_on_delete_restrict() {
             target_org_id: None,
             reason: "monthly inspection",
             outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({"upToId": audit_id}),
+            detail: json!({"upToId": audit_id}).into(),
             created_at: now + 1000,
         },
     )
@@ -696,7 +696,7 @@ async fn atomic_operator_mutation_rolls_back_when_audit_insert_fails() {
         target_org_id: None,
         reason: "",
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({}),
+        detail: json!({}).into(),
         created_at: now,
     };
     assert!(

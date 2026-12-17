@@ -27,12 +27,17 @@ pub(crate) fn decode_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppErro
     serde_json::from_slice(body).map_err(AppError::bad_request)
 }
 
-/// Returns the JSON object that a request body must be.
+/// Decodes a request body that must be a JSON object.
 ///
 /// # Errors
 ///
-/// Returns a bad request for anything else, `null` included.
-pub(crate) fn json_object(body: Value) -> Result<JsonMap, AppError> {
+/// Returns a bad request for invalid JSON or any non-object value, `null` included.
+pub(crate) fn decode_json_object(body: &[u8]) -> Result<JsonMap, AppError> {
+    json_object(decode_json(body)?)
+}
+
+/// Returns the JSON object that a request body must be.
+fn json_object(body: Value) -> Result<JsonMap, AppError> {
     match body {
         Value::Object(object) => Ok(object),
         _ => Err(not_an_object()),
@@ -134,7 +139,7 @@ pub(crate) fn decode_object_with<T: DeserializeOwned, R>(
     body: &[u8],
     prepare: impl FnOnce(&mut JsonMap) -> R,
 ) -> Result<(T, R), AppError> {
-    let mut object = json_object(decode_json(body)?)?;
+    let mut object = decode_json_object(body)?;
     let prepared = prepare(&mut object);
     let decoded = serde_json::from_value(Value::Object(object)).map_err(AppError::bad_request)?;
     Ok((decoded, prepared))

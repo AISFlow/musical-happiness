@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use fvoci_model::{BODY_MAX_NODES, Body, JsonMap, MAX_CARD_DEPTH, Recurrence, new_id};
+use fvoci_model::{BODY_MAX_NODES, Body, BodyNode, JsonMap, MAX_CARD_DEPTH, Recurrence, new_id};
 use serde_json::{Value, json};
 
 use super::tasks_csv::parse_tasks_csv;
@@ -425,7 +425,7 @@ fn build_task_body(
             })
             .collect();
         if !items.is_empty() {
-            nodes.push(json!({"type": "taskList", "content": items}));
+            nodes.push(BodyNode(json!({"type": "taskList", "content": items})));
         }
     }
     let body = blocks_to_body(nodes)?;

@@ -9,7 +9,7 @@ use fvoci_store::personal_imports::DiaryDayImport;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::dayone_journal::{DayOneEntry, PHOTOS_PER_ENTRY, TAGS_PER_ENTRY};
 use super::dayone_photos::{EntryAssetResolver, PhotoCatalog};
@@ -139,7 +139,7 @@ pub(super) fn build_day_imports(
             timestamp_ms: ts_ms,
             seq,
             hh_mm,
-            nodes: nodes.into_iter().map(BodyNode).collect(),
+            nodes,
             weather,
             place,
         });
@@ -229,7 +229,7 @@ fn build_entry_nodes(
     catalog: &mut PhotoCatalog,
     limits: &BundleLimits,
     summary: &mut ImportSummary,
-) -> Result<Vec<Value>, AppError> {
+) -> Result<Vec<BodyNode>, AppError> {
     let mut id_to_md5 = HashMap::new();
     for p in &entry.photos.kept {
         let id = p.identifier.trim().to_lowercase();
@@ -340,17 +340,17 @@ fn assemble_single_day(
     let mut append_nodes = Vec::new();
     let multi = pieces.len() > 1;
     for (idx, piece) in pieces.into_iter().enumerate() {
-        append_nodes.push(json!({"type": "horizontalRule"}));
+        append_nodes.push(BodyNode(json!({"type": "horizontalRule"})));
         append_nodes.push(text_heading(3, &piece.hh_mm));
-        append_nodes.extend(piece.nodes.iter().map(|node| node.0.clone()));
+        append_nodes.extend(piece.nodes.iter().cloned());
 
         if multi {
             if idx > 0 {
-                fresh_nodes.push(json!({"type": "horizontalRule"}));
+                fresh_nodes.push(BodyNode(json!({"type": "horizontalRule"})));
             }
             fresh_nodes.push(text_heading(3, &piece.hh_mm));
         }
-        fresh_nodes.extend(piece.nodes.into_iter().map(|node| node.0));
+        fresh_nodes.extend(piece.nodes);
     }
 
     let fresh_body = blocks_to_body(fresh_nodes)?

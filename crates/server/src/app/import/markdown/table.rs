@@ -1,7 +1,7 @@
 //! The tables of Markdown: a table stands where a toggle may, in the document itself and
 //! in what a toggle hides, and is read as its lines of text anywhere else.
 
-use fvoci_model::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS};
+use fvoci_model::{BodyNode, TABLE_MAX_COLUMNS, TABLE_MAX_ROWS};
 use serde_json::json;
 
 use super::super::summary::ImportWarningCode;
@@ -60,7 +60,9 @@ impl Converter<'_> {
                     if index > 0 {
                         self.bump_text_bytes(3)?;
                         self.bump_raw_inline()?;
-                        combined.push(InlineItem::Node(json!({"type": "text", "text": " | "})));
+                        combined.push(InlineItem::Node(BodyNode(
+                            json!({"type": "text", "text": " | "}),
+                        )));
                     }
                     combined.extend(cell);
                 }
@@ -86,7 +88,7 @@ impl Converter<'_> {
                 let mut cell_blocks = self.split_inlines_to_blocks(inlines)?;
                 if cell_blocks.is_empty() {
                     self.bump_nodes(1)?;
-                    cell_blocks.push(json!({"type": "paragraph"}));
+                    cell_blocks.push(BodyNode(json!({"type": "paragraph"})));
                 }
                 self.bump_nodes(1)?;
                 row_cells.push(json!({"type": cell_type, "content": cell_blocks}));

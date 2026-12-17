@@ -36,7 +36,7 @@ fn audit<'a>(actor: &'a str, org_id: &'a str, reason: &'a str) -> NewOperatorAud
         target_org_id: Some(org_id),
         reason,
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: serde_json::json!({}),
+        detail: serde_json::json!({}).into(),
         created_at: T0,
     }
 }

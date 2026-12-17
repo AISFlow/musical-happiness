@@ -33,7 +33,7 @@ use super::contract::params::{
 };
 use super::contract::tag;
 use super::query::QueryParams;
-use super::{ApiResult, accept_language, decode_json, json_object, json_response};
+use super::{ApiResult, accept_language, decode_json_object, json_response};
 use crate::app::{
     App, BackTo, Callback, FinishedLogin, HELD_SIGN_IN_LIFETIME_MILLIS, LOGIN_FLOW_LIFETIME_MILLIS,
     StartedLogin,
@@ -381,7 +381,7 @@ fn link_password(body: &Bytes) -> Result<Option<String>, AppError> {
     }
     let mut password = None;
     let mut refused = Refusals::new();
-    for (name, value) in json_object(decode_json(body)?)? {
+    for (name, value) in decode_json_object(body)? {
         match (name.as_str(), value) {
             ("linkPassword", serde_json::Value::String(text)) => password = Some(text),
             ("linkPassword", _) => refused.refuse(

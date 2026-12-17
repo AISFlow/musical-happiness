@@ -2,7 +2,7 @@
 //! its own Markdown writes as an image of a wiki link; in a bundle's (`![[photo.png]]`)
 //! such an image is the bundle's file.
 
-use fvoci_model::is_id;
+use fvoci_model::{BodyNode, is_id};
 use serde_json::{Value, json};
 
 use super::{BodyContext, Converter, Dialect, Frame, InlineItem};
@@ -31,9 +31,9 @@ impl Converter<'_> {
             }
             ResolvedTarget::LocalFile { file_id } if self.context == BodyContext::Document => {
                 self.bump_nodes(1)?;
-                self.push_inline(InlineItem::BlockBreak(
+                self.push_inline(InlineItem::BlockBreak(BodyNode(
                     json!({"type": "file", "attrs": {"fileId": file_id}}),
-                ))?;
+                )))?;
             }
             ResolvedTarget::ExternalUrl => {
                 let (node, kept_link) = linked_text_node(&alt, &dest);
@@ -45,7 +45,11 @@ impl Converter<'_> {
                             truncate_chars(&dest, 120)
                         ),
                     );
-                    let len = node.get("text").and_then(Value::as_str).map_or(0, str::len);
+                    let len = node
+                        .0
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map_or(0, str::len);
                     self.bump_text_bytes(len)?;
                     self.bump_nodes(1)?;
                     self.push_inline(InlineItem::Node(node))?;
@@ -61,9 +65,9 @@ impl Converter<'_> {
                     };
                     self.bump_text_bytes(safe_label.len())?;
                     self.bump_nodes(1)?;
-                    self.push_inline(InlineItem::Node(
+                    self.push_inline(InlineItem::Node(BodyNode(
                         json!({"type": "text", "text": safe_label}),
-                    ))?;
+                    )))?;
                 }
             }
             ResolvedTarget::MissingLocal
@@ -102,16 +106,16 @@ impl Converter<'_> {
         }
         self.bump_nodes(1)?;
         if !self.holds_wide_block() {
-            return self.push_inline(InlineItem::Node(
+            return self.push_inline(InlineItem::Node(BodyNode(
                 json!({"type": "reference", "attrs": {"id": id}}),
-            ));
+            )));
         }
-        let node = match heading {
+        let node = BodyNode(match heading {
             Some(heading) => {
                 json!({"type": "transclusion", "attrs": {"id": id, "heading": heading}})
             }
             None => json!({"type": "transclusion", "attrs": {"id": id}}),
-        };
+        });
         self.push_inline(InlineItem::BlockBreak(node))
     }
 

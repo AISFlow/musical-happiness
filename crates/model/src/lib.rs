@@ -331,7 +331,6 @@ pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
-pub use json_types::{BodyDocument, BodyNode, PropertyValue};
 pub use mail_outbox::{MailClass, MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
@@ -482,19 +481,20 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
-pub use {allowlist::LATEX_MAX_CHARS, allowlist::node_rule, block_ids::renew_block_ids};
-pub use {block_ids::rewrite_block_ids, board_snapshot::BoardSnapshot, body::BodySummary};
-pub use {board_snapshot::SNAPSHOT_USERS_MAX, body::TaskCount, body_markdown::ComplexBlock};
-pub use {body_markdown::ComplexBlockReason, card_event::card_changes, id::is_id, id::new_id};
-pub use {client_config::ClientConfig, client_config::ClientLimits, digest::lower_hex};
-pub use {comment_version::CommentVersion, container_copy::move_copied_days, geo::is_geo_api_key};
-pub use {container_teams::ContainerTeam, container_teams::ContainerTeamRole, org_kind::OrgKind};
-pub use {diary::is_empty_entry, digest::sha256_hex, edu::ParseDomainError, handle::random_handle};
-pub use {edu::RequestEduVerification, filename::split_extension, hidden::is_invisible_or_control};
-pub use {linked::LinkedBlock, linked::LinkedKind, name::Named, name::required_name};
-pub use {notification::classify_due_reminder, org_kind::UnknownOrgKind, page_tree::spread_orders};
-pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
-pub use {public_containers::PublicContainers, refusal::Refusal, refusal::RefusalReason};
-pub use {refusal::Refusals, serde_util::JsonMap, serde_util::non_null, subscription::Subscriber};
-pub use {subscription::Subscription, subscription::SubscriptionError, table_grid::TableTooLarge};
-pub use {time_entry::TimeTargetKind, trip_geo::parse_location_text, view_canvas::CanvasPoint};
+pub use {allowlist::LATEX_MAX_CHARS, filename::split_extension, json_types::PropertyValue};
+pub use {allowlist::node_rule, diary::is_empty_entry, name::required_name, serde_util::JsonMap};
+pub use {block_ids::renew_block_ids, compliance::DestroyedItems, subscription::Subscription};
+pub use {block_ids::rewrite_block_ids, client_config::ClientLimits, edu::RequestEduVerification};
+pub use {board_snapshot::BoardSnapshot, table_grid::TableTooLarge, trip_geo::parse_location_text};
+pub use {board_snapshot::SNAPSHOT_USERS_MAX, body::TaskCount, container_teams::ContainerTeamRole};
+pub use {body::BodySummary, digest::lower_hex, digest::sha256_hex, id::new_id, org_kind::OrgKind};
+pub use {body_markdown::ComplexBlock, client_config::ClientConfig, time_entry::TimeTargetKind};
+pub use {body_markdown::ComplexBlockReason, organization::WorkspaceRoleChange, refusal::Refusals};
+pub use {card_event::card_changes, edu::ParseDomainError, json_types::BodyNode, refusal::Refusal};
+pub use {comment_version::CommentVersion, container_teams::ContainerTeam, refusal::RefusalReason};
+pub use {compliance::OperatorAuditDetail, handle::random_handle, hidden::is_invisible_or_control};
+pub use {container_copy::move_copied_days, serde_util::non_null, subscription::SubscriptionError};
+pub use {geo::is_geo_api_key, linked::LinkedBlock, linked::LinkedKind, person_name::Title};
+pub use {id::is_id, person_name::UnknownCode, subscription::Subscriber, view_canvas::CanvasPoint};
+pub use {json_types::BodyDocument, org_kind::UnknownOrgKind, page_tree::spread_orders};
+pub use {name::Named, notification::classify_due_reminder, public_containers::PublicContainers};

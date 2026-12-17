@@ -64,14 +64,25 @@ pub(super) fn too_many_archive_items(kind: &str, limit: usize) -> AppError {
     .with_reason(Reason::ArchiveTooLarge)
 }
 
+/// Unparsed JSON slice kept verbatim until dispatched to its typed target struct (`H-4`).
+#[derive(Deserialize)]
+#[serde(transparent)]
+pub(super) struct RawJson(Box<RawValue>);
+
+impl RawJson {
+    pub(super) fn get(&self) -> &str {
+        self.0.get()
+    }
+}
+
 /// Streaming envelope for a `container.jsonl` line whose `data` payload stays an unparsed
-/// [`RawValue`] until dispatched to its typed target struct (`H-4`).
+/// [`RawJson`] until dispatched to its typed target struct (`H-4`).
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct RawArchiveLine {
     #[serde(rename = "type")]
     pub(super) line_type: String,
-    pub(super) data: Option<Box<RawValue>>,
+    pub(super) data: Option<RawJson>,
 }
 
 /// Typed `block` wire payload keeping `body` as `Option<Box<RawValue>>` so large card/page
@@ -99,12 +110,12 @@ pub(super) struct ArchiveBlockWire {
     #[serde(default)]
     fields: JsonMap,
     #[serde(default)]
-    body: Option<Box<RawValue>>,
+    body: Option<RawJson>,
     #[serde(default)]
     created_at: i64,
     #[serde(default)]
     updated_at: i64,
-    #[serde(default, deserialize_with = "deserialize_non_null_i64")]
+    #[serde(default, deserialize_with = "fvoci_model::non_null")]
     deleted_at: Option<i64>,
     #[serde(default)]
     container_id: String,
@@ -112,13 +123,6 @@ pub(super) struct ArchiveBlockWire {
     number: Option<u32>,
     #[serde(default)]
     edited_at: i64,
-}
-
-fn deserialize_non_null_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    i64::deserialize(deserializer).map(Some)
 }
 
 /// Maximum Unicode scalar values echoed for an unknown view key in 400 error details.
@@ -385,6 +389,7 @@ fn scan_native_board_blocking(
 }
 
 /// Accumulator for one `container.jsonl` during Pass 1.
+#[derive(Default)]
 struct ScanAccum {
     now: i64,
     containers: Vec<Container>,
@@ -405,18 +410,7 @@ impl ScanAccum {
     fn new(now: i64) -> Self {
         Self {
             now,
-            containers: Vec::new(),
-            container_has_relations: Vec::new(),
-            container_idx_by_id: HashMap::new(),
-            relations: RelationProperties::new(),
-            members: Vec::new(),
-            raw_schedules: Vec::new(),
-            files: ArchiveFiles::default(),
-            blocks: Vec::new(),
-            referenced: HashSet::new(),
-            body_refs: HashSet::new(),
-            creators: BTreeSet::new(),
-            current_container_idx: None,
+            ..Self::default()
         }
     }
 
@@ -432,7 +426,7 @@ impl ScanAccum {
                 "error parsing archive line {line_number}: {error}"
             ))
         })?;
-        let raw_data = archive_line.data.as_deref().map_or("null", RawValue::get);
+        let raw_data = archive_line.data.as_ref().map_or("null", RawJson::get);
         match archive_line.line_type.as_str() {
             "container" => self.take_container(raw_data, line_number, workspace_id, modified_by),
             "block" => self.take_block(raw_data, line_number, modified_by),

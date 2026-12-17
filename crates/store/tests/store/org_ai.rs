@@ -242,7 +242,7 @@ fn opencode_audit<'a>(
         target_org_id: Some(target_org_id),
         reason: "written approval check",
         outcome: fvoci_model::OperatorAuditOutcome::Succeeded,
-        detail: serde_json::json!({}),
+        detail: serde_json::json!({}).into(),
         created_at: 1_800_000_000_000,
     }
 }

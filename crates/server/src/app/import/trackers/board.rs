@@ -6,8 +6,9 @@
 use std::collections::HashSet;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind,
-    ContainerVisibility, JsonMap, RelationLink, check_date_value, new_id, spread_view_orders,
+    BLOCK_TITLE_MAX_CHARS, Block, BlockType, BodyNode, CONTAINER_TITLE_MAX_CHARS, Container,
+    ContainerKind, ContainerVisibility, JsonMap, RelationLink, check_date_value, new_id,
+    spread_view_orders,
 };
 use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Value, json};
@@ -336,7 +337,7 @@ fn markdown_body(
     item: &str,
     limits: &TrackerLimits,
     summary: &mut ImportSummary,
-) -> Result<Vec<Value>, AppError> {
+) -> Result<Vec<BodyNode>, AppError> {
     if markdown.trim().is_empty() {
         return Ok(Vec::new());
     }

@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::attachments::{ContainerAttachments, format_relative_link};
-use super::{as_references, destination};
+use super::Within;
+use super::format::{Line, as_references, destination, escape};
 
 /// What the Markdown of a body calls what the body names by identifier; one not here is
 /// called by its identifier.
@@ -82,6 +83,74 @@ impl<'a> NamesRef<'a> {
     pub(super) fn is_archive_export(&self) -> bool {
         self.export
             .is_some_and(|e| e.places.mode == ExportMode::Archive)
+    }
+
+    /// Where a file is linked: where the export puts it, or in `attachments/`.
+    pub(super) fn file_link(&self, id: &str) -> String {
+        self.export
+            .as_ref()
+            .and_then(|exported| exported.file(id))
+            .unwrap_or_else(|| self.attachments.relative_link(id))
+    }
+
+    /// A reference: `[[id]]`, or in an export a link to what it names where the export
+    /// holds it, and its title where the reader reads it elsewhere. In live vault mode,
+    /// in-container Wiki pages render as `[[path|title]]` while non-Wiki and cross-container
+    /// references stay `[[id]]` for lossless round-trips.
+    pub(super) fn reference(&self, id: &str, within: Within) -> String {
+        let Some(exported) = &self.export else {
+            return format!("[[{id}]]");
+        };
+        if exported.places.mode == ExportMode::LiveVault {
+            return exported
+                .places
+                .blocks
+                .get(id)
+                .and_then(|(to, title)| exported.live_vault_link(to, title, within))
+                .unwrap_or_else(|| format!("[[{id}]]"));
+        }
+        if let Some((to, title)) = exported.places.blocks.get(id) {
+            return exported.block_link(to, title, within);
+        }
+        match exported.places.titles.get(id) {
+            Some(title) => escape(title, Line::Inside, within),
+            None => format!("[[{id}]]"),
+        }
+    }
+
+    /// Formats a `transclusion` node, returning `(markdown, had_complex_heading)`.
+    pub(super) fn transclusion(&self, id: &str, heading: Option<&str>) -> (String, bool) {
+        if self.is_archive_export() {
+            return (self.reference(id, Within::Paragraph), false);
+        }
+        if let Some(heading) = heading {
+            if !heading.is_empty()
+                && heading.trim() == heading
+                && !heading.contains(['[', ']', '|', '\\', '\n', '\r'])
+            {
+                return (format!("![[{id}#{heading}]]"), false);
+            }
+            return (format!("![[{id}]]"), true);
+        }
+        (format!("![[{id}]]"), false)
+    }
+
+    /// Formats a `mention` inline node as Markdown for export or round-trip editing.
+    pub(super) fn mention(&self, id: &str, user_scheme: &str, within: Within) -> String {
+        let name = self.users.get(id).map_or("", String::as_str);
+        let within = if within == Within::Summary {
+            Within::Summary
+        } else {
+            Within::Paragraph
+        };
+        if self.is_archive_export() {
+            let shown = if name.is_empty() { id } else { name };
+            return format!("@{}", escape(shown, Line::Inside, within));
+        }
+        format!(
+            "@[{}]({user_scheme}{id})",
+            escape(name, Line::Inside, within)
+        )
     }
 }
 

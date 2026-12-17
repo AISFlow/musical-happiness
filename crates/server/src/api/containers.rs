@@ -32,7 +32,8 @@ use super::{
     json_response, no_content,
 };
 use super::{
-    TRUE, json_object, require_container_permission, require_granted, require_workspace_access,
+    TRUE, decode_json_object, require_container_permission, require_granted,
+    require_workspace_access,
 };
 use crate::app::App;
 use crate::error::AppError;
@@ -85,7 +86,7 @@ async fn handle_create_board(ws: InWorkspace, headers: HeaderMap, body: Bytes) -
     let user_id = &ws.caller.user_id;
     // Whoever works in the workspace makes boards in it, open ones and private ones.
     ws.require_container_maker("access denied to create board")?;
-    let mut requested = json_object(decode_json(&body)?)?;
+    let mut requested = decode_json_object(&body)?;
     check_closed_members(&requested, "", BoardObject::Board)?;
     let start = create::board_start(&mut requested)?;
     let initial_members = create::board_initial_members(&mut requested, user_id)?;

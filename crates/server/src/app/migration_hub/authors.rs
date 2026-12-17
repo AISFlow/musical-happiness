@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use fvoci_model::{Block, BlockType, Body, OrgRole, WorkspaceMember, is_id};
+use fvoci_model::{Block, BlockType, Body, BodyNode, OrgRole, WorkspaceMember, is_id};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::registry::{MAX_AUTHOR_KEY_CHARS, MAX_AUTHOR_MAP_ENTRIES, MAX_DETECTED_AUTHORS};
@@ -206,12 +206,11 @@ fn append_attribution_if_needed(block: &mut Block, display_name: &str) -> Result
     let paragraph = text_paragraph(&note);
     let updated: Option<Body> = match block.body.as_ref() {
         Some(existing) => {
-            let mut content = existing
+            let mut content: Vec<BodyNode> = existing
                 .document()
                 .get("content")
                 .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
+                .map_or_default(|items| items.iter().cloned().map(BodyNode).collect());
             content.insert(0, paragraph);
             blocks_to_body(content)?
         }

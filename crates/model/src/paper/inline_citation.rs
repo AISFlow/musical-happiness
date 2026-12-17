@@ -258,7 +258,7 @@ fn rewrite_run(run: &mut [Value], with: &mut impl FnMut(&CitationGroup) -> Strin
 
 /// The text of an inline node a citation may be written in: a text node without the
 /// code mark.
-pub(crate) fn readable_text(node: &Value) -> Option<&str> {
+fn readable_text(node: &Value) -> Option<&str> {
     if node.get("type").and_then(Value::as_str) != Some("text") {
         return None;
     }

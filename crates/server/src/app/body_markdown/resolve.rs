@@ -20,7 +20,7 @@ pub(crate) struct Named {
 }
 
 /// Collects file, user, and view identifiers referenced inside `document`.
-pub(super) fn named_in(document: &Value, named: &mut Named) {
+fn named_in(document: &Value, named: &mut Named) {
     let attr = |name: &str| {
         document
             .get("attrs")
@@ -66,7 +66,7 @@ pub(crate) fn collect_named_ids<'a>(bodies: impl IntoIterator<Item = &'a Body>) 
 pub(crate) fn ensure_no_complex_blocks(body: Option<&Body>) -> Result<(), AppError> {
     if let Some(current) = body {
         // What the Markdown does not hold is the same whatever it names things by.
-        if !body_to_markdown(current.document(), &Names::default())
+        if !body_to_markdown(current, &Names::default())
             .complex
             .is_empty()
         {
@@ -80,16 +80,16 @@ pub(crate) fn ensure_no_complex_blocks(body: Option<&Body>) -> Result<(), AppErr
 }
 
 impl App {
-    /// Resolves file, user, and view names referenced inside one `document`.
+    /// Resolves file, user, and view names referenced inside one `body`.
     pub(super) async fn names_in(
         &self,
         reader: MarkdownReader<'_>,
         container_id: &str,
-        document: &Value,
+        body: &Body,
         preloaded: Option<&ContainerAttachments>,
     ) -> Result<Names, AppError> {
         let mut asked = Named::default();
-        named_in(document, &mut asked);
+        named_in(body.document(), &mut asked);
         let Named {
             files,
             users,

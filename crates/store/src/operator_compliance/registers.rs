@@ -226,7 +226,7 @@ fn operator_audit_from_row(row: &Row) -> Result<OperatorAuditEntry, StoreError> 
                 column: "outcome",
                 reason: error.to_string(),
             })?,
-        detail: row.json(10, "detail")?,
+        detail: row.json_as(10, "detail")?,
         created_at: row.time(11)?,
         inspected_at: row.opt_time(12)?,
         inspected_by: (!inspected_by.is_empty()).then_some(inspected_by),
@@ -274,7 +274,7 @@ fn privacy_destruction_from_row(row: &Row) -> Result<PrivacyDestructionEntry, St
             })?,
         actor_user_id: (!actor_user_id.is_empty()).then_some(actor_user_id),
         reason: row.text(5)?,
-        destroyed_items: row.json(6, "destroyed_items")?,
+        destroyed_items: row.json_as(6, "destroyed_items")?,
         created_at: row.time(7)?,
     })
 }

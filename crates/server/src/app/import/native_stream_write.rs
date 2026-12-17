@@ -12,15 +12,14 @@ use std::time::{Duration, Instant};
 
 use fvoci_model::{Block, BlockType, UnmatchedRelation, rewrite_block_ids};
 use fvoci_store::{StoreError, StreamBatch};
-use serde_json::value::RawValue;
 use tokio::sync::mpsc;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::MAX_JSONL_BYTES;
 use super::archive::Archive;
 use super::native_stream::{
-    LINE_BUF_SHRINK_THRESHOLD, MAX_LINE_BYTES, RawArchiveLine, STREAM_READER_BUF_BYTES, StreamPlan,
-    clear_block_values_of_another_kind, decode_archive_block, read_bounded_line,
+    LINE_BUF_SHRINK_THRESHOLD, MAX_LINE_BYTES, RawArchiveLine, RawJson, STREAM_READER_BUF_BYTES,
+    StreamPlan, clear_block_values_of_another_kind, decode_archive_block, read_bounded_line,
 };
 use super::pointing::{came_with_more, pointed};
 use super::summary::ImportCounts;
@@ -292,7 +291,7 @@ impl<'a> BoardStreamer<'a> {
                         .get(idx)
                         .is_some_and(Option::is_some)
                     {
-                        let raw_data = archive_line.data.as_deref().map_or("null", RawValue::get);
+                        let raw_data = archive_line.data.as_ref().map_or("null", RawJson::get);
                         self.handle_block_line(idx, raw_data, line_number, raw_len)?;
                     }
                 }

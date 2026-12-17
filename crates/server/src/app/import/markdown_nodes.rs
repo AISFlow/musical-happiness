@@ -1,7 +1,7 @@
 //! `ProseMirror` JSON node builders and allowlist-aligned helper functions for Markdown conversion.
 
 pub(crate) use fvoci_model::is_allowed_href;
-use fvoci_model::{BODY_MAX_BYTES, Body, BodyError};
+use fvoci_model::{BODY_MAX_BYTES, Body, BodyError, BodyNode};
 use pulldown_cmark::HeadingLevel;
 use serde_json::{Map, Value, json};
 
@@ -48,7 +48,11 @@ impl BodyBudget {
 
     /// Charges the nodes of `nodes` and all they hold, plus `framing` nodes the caller
     /// adds around them, as they are made: before they are kept with others.
-    pub(crate) fn charge_nodes(&mut self, nodes: &[Value], framing: usize) -> Result<(), AppError> {
+    pub(crate) fn charge_nodes(
+        &mut self,
+        nodes: &[BodyNode],
+        framing: usize,
+    ) -> Result<(), AppError> {
         self.charge_count(node_count(nodes).saturating_add(framing))
     }
 
@@ -68,9 +72,9 @@ impl BodyBudget {
 }
 
 /// The nodes of `nodes` and all they hold, as `Body::node_count` counts them.
-pub(crate) fn node_count(nodes: &[Value]) -> usize {
+pub(crate) fn node_count(nodes: &[BodyNode]) -> usize {
     let mut count = 0_usize;
-    let mut pending: Vec<&Value> = nodes.iter().collect();
+    let mut pending: Vec<&Value> = nodes.iter().map(|node| &node.0).collect();
     while let Some(node) = pending.pop() {
         count = count.saturating_add(1);
         if let Some(children) = node.get("content").and_then(Value::as_array) {
@@ -154,7 +158,7 @@ pub(crate) struct MarkdownNotice {
 /// Output of converting Markdown into block nodes.
 #[derive(Debug, Default)]
 pub(crate) struct MarkdownBlocks {
-    pub(crate) nodes: Vec<Value>,
+    pub(crate) nodes: Vec<BodyNode>,
     pub(crate) notices: Vec<MarkdownNotice>,
 }
 
@@ -165,9 +169,9 @@ const IMAGE_ALT_MAX_UTF16: usize = 1000;
 #[derive(Debug, Clone)]
 pub(crate) enum InlineItem {
     /// A `ProseMirror` inline node (`text`, `hardBreak`, `reference`).
-    Node(Value),
+    Node(BodyNode),
     /// A block node (`image` or `file`) that must split out of its enclosing paragraph.
-    BlockBreak(Value),
+    BlockBreak(BodyNode),
 }
 
 /// Wraps block nodes into a validated [`Body`], returning `None` if empty.
@@ -176,13 +180,14 @@ pub(crate) enum InlineItem {
 ///
 /// Returns a 413 error if the serialized body exceeds `BODY_MAX_BYTES`, or a 400 error
 /// for any other [`BodyError`].
-pub(crate) fn blocks_to_body(nodes: Vec<Value>) -> Result<Option<Body>, AppError> {
+pub(crate) fn blocks_to_body(nodes: Vec<BodyNode>) -> Result<Option<Body>, AppError> {
     if nodes.is_empty() {
         return Ok(None);
     }
+    let raw: Vec<Value> = nodes.into_iter().map(|node| node.0).collect();
     let mut doc = Map::with_capacity(2);
     doc.insert("type".to_owned(), Value::String("doc".to_owned()));
-    doc.insert("content".to_owned(), Value::Array(nodes));
+    doc.insert("content".to_owned(), Value::Array(raw));
     Body::parse(Value::Object(doc)).map_err(|error| match error {
         BodyError::TooLarge => {
             AppError::too_large(error, u64::try_from(BODY_MAX_BYTES).unwrap_or(u64::MAX))
@@ -193,19 +198,19 @@ pub(crate) fn blocks_to_body(nodes: Vec<Value>) -> Result<Option<Body>, AppError
 
 /// Builds a simple plain-text paragraph node.
 #[must_use]
-pub(crate) fn text_paragraph(text: &str) -> Value {
-    if text.is_empty() {
+pub(crate) fn text_paragraph(text: &str) -> BodyNode {
+    BodyNode(if text.is_empty() {
         json!({"type": "paragraph"})
     } else {
         json!({"type": "paragraph", "content": [{"type": "text", "text": text}]})
-    }
+    })
 }
 
 /// Builds a heading node of `level` (clamped to 1..=3) with plain text.
 #[must_use]
-pub(crate) fn text_heading(level: u8, text: &str) -> Value {
+pub(crate) fn text_heading(level: u8, text: &str) -> BodyNode {
     let clamped = level.clamp(1, 3);
-    if text.is_empty() {
+    BodyNode(if text.is_empty() {
         json!({"type": "heading", "attrs": {"level": clamped}})
     } else {
         json!({
@@ -213,24 +218,24 @@ pub(crate) fn text_heading(level: u8, text: &str) -> Value {
             "attrs": {"level": clamped},
             "content": [{"type": "text", "text": text}],
         })
-    }
+    })
 }
 
 /// Builds a text node with a validated `link` mark if `href` is allowed, or plain text.
 #[must_use]
-pub(crate) fn linked_text_node(label: &str, href: &str) -> (Value, bool) {
+pub(crate) fn linked_text_node(label: &str, href: &str) -> (BodyNode, bool) {
     let shown = if label.is_empty() { href } else { label };
     if is_allowed_href(href) {
         (
-            json!({
+            BodyNode(json!({
                 "type": "text",
                 "text": shown,
                 "marks": [{"type": "link", "attrs": {"href": href}}],
-            }),
+            })),
             true,
         )
     } else {
-        (json!({"type": "text", "text": shown}), false)
+        (BodyNode(json!({"type": "text", "text": shown})), false)
     }
 }
 
@@ -252,26 +257,31 @@ pub(crate) fn heading_level_num(level: HeadingLevel) -> u8 {
     }
 }
 
-/// Emits active formatting marks in deterministic order (`bold`, `italic`, `strike`) in O(1).
-pub(crate) fn active_mark_values(counts: [usize; 3]) -> Vec<Value> {
+/// Builds a `text` node with active formatting marks in deterministic order (`bold`,
+/// `italic`, `strike`) in O(1).
+pub(crate) fn text_node_with_marks(text: &str, counts: [usize; 3]) -> BodyNode {
     const NAMES: [&str; 3] = ["bold", "italic", "strike"];
-    let mut out = Vec::new();
+    let mut marks = Vec::new();
     for (count, name) in counts.into_iter().zip(NAMES) {
         if count > 0 {
-            out.push(json!({"type": name}));
+            marks.push(json!({"type": name}));
         }
     }
-    out
+    BodyNode(if marks.is_empty() {
+        json!({"type": "text", "text": text})
+    } else {
+        json!({"type": "text", "text": text, "marks": marks})
+    })
 }
 
-pub(crate) fn image_node(file_id: &str, alt: &str) -> Value {
+pub(crate) fn image_node(file_id: &str, alt: &str) -> BodyNode {
     let mut attrs = Map::new();
     attrs.insert("fileId".to_owned(), Value::String(file_id.to_owned()));
     let alt_trimmed = truncate_utf16(alt.trim(), IMAGE_ALT_MAX_UTF16);
     if !alt_trimmed.is_empty() {
         attrs.insert("alt".to_owned(), Value::String(alt_trimmed));
     }
-    json!({"type": "image", "attrs": attrs})
+    BodyNode(json!({"type": "image", "attrs": attrs}))
 }
 
 fn truncate_utf16(text: &str, max_units: usize) -> String {
@@ -288,14 +298,14 @@ fn truncate_utf16(text: &str, max_units: usize) -> String {
     out
 }
 
-pub(crate) fn apply_link_mark(item: InlineItem, link_mark: &Value) -> InlineItem {
+pub(crate) fn apply_link_mark(item: InlineItem, href: &str) -> InlineItem {
     let InlineItem::Node(mut node) = item else {
         return item;
     };
-    if node.get("type").and_then(Value::as_str) != Some("text") {
+    if node.0.get("type").and_then(Value::as_str) != Some("text") {
         return InlineItem::Node(node);
     }
-    let Some(obj) = node.as_object_mut() else {
+    let Some(obj) = node.0.as_object_mut() else {
         return InlineItem::Node(node);
     };
     let marks = obj
@@ -309,13 +319,13 @@ pub(crate) fn apply_link_mark(item: InlineItem, link_mark: &Value) -> InlineItem
             )
         });
         if !has_code_or_link {
-            list.push(link_mark.clone());
+            list.push(json!({"type": "link", "attrs": {"href": href}}));
         }
     }
     InlineItem::Node(node)
 }
 
-pub(crate) fn partition_inlines(inlines: Vec<InlineItem>) -> (Vec<Value>, Vec<Value>) {
+pub(crate) fn partition_inlines(inlines: Vec<InlineItem>) -> (Vec<BodyNode>, Vec<BodyNode>) {
     let mut nodes = Vec::new();
     let mut blocks = Vec::new();
     for item in inlines {
@@ -331,7 +341,7 @@ pub(crate) fn collect_plain_text(inlines: &[InlineItem]) -> String {
     let mut out = String::new();
     for item in inlines {
         if let InlineItem::Node(node) = item
-            && let Some(text) = node.get("text").and_then(Value::as_str)
+            && let Some(text) = node.0.get("text").and_then(Value::as_str)
         {
             out.push_str(text);
         }
@@ -339,42 +349,43 @@ pub(crate) fn collect_plain_text(inlines: &[InlineItem]) -> String {
     out
 }
 
-pub(crate) fn prepend_prefix_to_first_paragraph(blocks: &mut [Value], prefix: &str) {
-    let Some(first) = blocks.first_mut().and_then(Value::as_object_mut) else {
+pub(crate) fn prepend_prefix_to_first_paragraph(blocks: &mut [BodyNode], prefix: &str) {
+    let Some(first) = blocks.first_mut().and_then(|node| node.0.as_object_mut()) else {
         return;
     };
-    let mut existing = first
+    let mut existing: Vec<BodyNode> = first
         .remove("content")
         .and_then(|value| match value {
-            Value::Array(items) => Some(items),
+            Value::Array(items) => Some(items.into_iter().map(BodyNode).collect()),
             _ => None,
         })
         .unwrap_or_default();
-    existing.insert(0, json!({"type": "text", "text": prefix}));
-    first.insert(
-        "content".to_owned(),
-        Value::Array(merge_text_nodes(existing)),
-    );
+    existing.insert(0, BodyNode(json!({"type": "text", "text": prefix})));
+    let merged: Vec<Value> = merge_text_nodes(existing)
+        .into_iter()
+        .map(|node| node.0)
+        .collect();
+    first.insert("content".to_owned(), Value::Array(merged));
 }
 
 /// Merges adjacent `text` nodes sharing identical `marks` in amortized O(N) time by
 /// appending into the previous `Value::String` in place.
-pub(crate) fn merge_text_nodes(nodes: Vec<Value>) -> Vec<Value> {
-    let mut merged: Vec<Value> = Vec::with_capacity(nodes.len());
+pub(crate) fn merge_text_nodes(nodes: Vec<BodyNode>) -> Vec<BodyNode> {
+    let mut merged: Vec<BodyNode> = Vec::with_capacity(nodes.len());
     for node in nodes {
-        if node.get("type").and_then(Value::as_str) == Some("text") {
-            let text = node.get("text").and_then(Value::as_str).unwrap_or("");
+        if node.0.get("type").and_then(Value::as_str) == Some("text") {
+            let text = node.0.get("text").and_then(Value::as_str).unwrap_or("");
             if text.is_empty() {
                 continue;
             }
             let same_marks = merged.last().is_some_and(|prev| {
-                prev.get("type").and_then(Value::as_str) == Some("text")
-                    && prev.get("marks") == node.get("marks")
+                prev.0.get("type").and_then(Value::as_str) == Some("text")
+                    && prev.0.get("marks") == node.0.get("marks")
             });
             if same_marks
                 && let Some(Value::String(prev_text)) = merged
                     .last_mut()
-                    .and_then(Value::as_object_mut)
+                    .and_then(|prev| prev.0.as_object_mut())
                     .and_then(|obj| obj.get_mut("text"))
             {
                 prev_text.push_str(text);

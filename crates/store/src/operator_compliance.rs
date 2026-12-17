@@ -13,14 +13,14 @@ pub use registers::canonical_destruction_reason;
 use std::collections::HashMap;
 
 use fvoci_model::{
-    AdminPrivilegeChannel, AdminPrivilegePage, ConsentSource, OPERATOR_REGISTER_DEFAULT_LIMIT,
-    OPERATOR_REGISTER_MAX_LIMIT, OPERATOR_SEARCH_MAX_RESULTS, OperatorAuditChannel,
-    OperatorAuditInspectResult, OperatorAuditOutcome, OperatorAuditPage, OperatorOverview,
-    OperatorPolicies, OperatorSuspensionResult, OperatorUserOrganization, OperatorUserSummary,
-    OrgRole, PersonalDataPackage, PrivacyDestructionChannel, PrivacyDestructionKind,
-    PrivacyDestructionPage, User, new_id,
+    AdminPrivilegeChannel, AdminPrivilegePage, ConsentSource, DestroyedItems,
+    OPERATOR_REGISTER_DEFAULT_LIMIT, OPERATOR_REGISTER_MAX_LIMIT, OPERATOR_SEARCH_MAX_RESULTS,
+    OperatorAuditChannel, OperatorAuditDetail, OperatorAuditInspectResult, OperatorAuditOutcome,
+    OperatorAuditPage, OperatorOverview, OperatorPolicies, OperatorSuspensionResult,
+    OperatorUserOrganization, OperatorUserSummary, OrgRole, PersonalDataPackage,
+    PrivacyDestructionChannel, PrivacyDestructionKind, PrivacyDestructionPage, User, new_id,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::Store;
 use crate::db::{Id, OptId, Param, Scope, Time};
@@ -121,7 +121,7 @@ pub struct NewOperatorAudit<'a> {
     /// Action outcome.
     pub outcome: OperatorAuditOutcome,
     /// Non-PII structured metadata object.
-    pub detail: Value,
+    pub detail: OperatorAuditDetail,
     /// Event timestamp in milliseconds since the Unix epoch.
     pub created_at: i64,
 }
@@ -160,7 +160,7 @@ pub struct NewPrivacyDestruction<'a> {
     /// Acting operator or admin user ID, if applicable.
     pub actor_user_id: Option<&'a str>,
     /// Non-PII counts and categories of destroyed items.
-    pub destroyed_items: Value,
+    pub destroyed_items: DestroyedItems,
     /// Event timestamp in milliseconds since the Unix epoch.
     pub created_at: i64,
 }
@@ -731,7 +731,6 @@ pub(crate) async fn record_operator_audit_in_tx(
     entry: &NewOperatorAudit<'_>,
 ) -> Result<String, StoreError> {
     let id = new_id();
-    let detail_json = Param::jsonb(&entry.detail)?;
     let mut sql = scope.sql(
         "INSERT INTO operator_audit_log (id, actor_user_id, actor_channel, client_ip, \
          user_agent, action, subject_user_id, target_org_id, reason, outcome, detail, \
@@ -747,7 +746,7 @@ pub(crate) async fn record_operator_audit_in_tx(
         .push_bind(", ", OptId(entry.target_org_id.unwrap_or_default()))
         .push_bind(", ", entry.reason)
         .push_bind(", ", entry.outcome.as_str())
-        .push_bind(", ", detail_json)
+        .push_bind(", ", Param::jsonb(&entry.detail)?)
         .push_bind(", ", Time(entry.created_at))
         .push(")");
     scope.execute(sql).await?;
@@ -781,7 +780,6 @@ pub(crate) async fn record_privacy_destruction_in_tx(
     entry: &NewPrivacyDestruction<'_>,
 ) -> Result<(), StoreError> {
     let id = new_id();
-    let items_json = Param::jsonb(&entry.destroyed_items)?;
     let reason = canonical_destruction_reason(entry.kind);
     let mut sql = scope.sql(
         "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
@@ -793,7 +791,7 @@ pub(crate) async fn record_privacy_destruction_in_tx(
         .push_bind(", ", entry.actor_channel.as_str())
         .push_bind(", ", OptId(entry.actor_user_id.unwrap_or_default()))
         .push_bind(", ", reason)
-        .push_bind(", ", items_json)
+        .push_bind(", ", Param::jsonb(&entry.destroyed_items)?)
         .push_bind(", ", Time(entry.created_at))
         .push(")");
     scope.execute(sql).await?;
@@ -854,14 +852,14 @@ pub(crate) async fn record_account_erasure_registers(
             kind: audit.kind,
             actor_channel: audit.actor_channel,
             actor_user_id: audit.actor_user_id,
-            destroyed_items: json!({
+            destroyed_items: DestroyedItems(json!({
                 "profile": true,
                 "identities": counts.identities,
                 "sessions": counts.sessions,
                 "tokens": counts.tokens,
                 "consents": counts.consents,
                 "personalSpace": audit.personal_space_destroyed,
-            }),
+            })),
             created_at: now,
         },
     )

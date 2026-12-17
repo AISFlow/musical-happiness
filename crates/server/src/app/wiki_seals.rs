@@ -380,7 +380,7 @@ fn canonical_markdown(body: Option<&Body>) -> String {
     let Some(body) = body else {
         return String::new();
     };
-    body_to_markdown(body.document(), &Names::default())
+    body_to_markdown(body, &Names::default())
         .markdown
         .nfc()
         .collect()

@@ -156,16 +156,7 @@ pub(crate) fn scope_str(scope: PaperScope) -> &'static str {
 }
 
 fn parse_raw_authors(row: &Row) -> Result<Option<Vec<LibraryAuthor>>, StoreError> {
-    let json = row.json(6, "authors")?;
-    if json.is_null() {
-        return Ok(None);
-    }
-    serde_json::from_value(json)
-        .map(Some)
-        .map_err(|e| StoreError::Corrupt {
-            column: "authors",
-            reason: e.to_string(),
-        })
+    row.opt_json_as(6, "authors")
 }
 
 fn decode_raw_hit(row: &Row) -> Result<RawHit, StoreError> {

@@ -15,11 +15,7 @@ use crate::error::StoreError;
 const TOUCH_THROTTLE_MILLIS: i64 = 60_000;
 
 pub(crate) fn decode_scopes(row: &Row, index: usize) -> Result<DavTokenScopes, StoreError> {
-    let raw: Vec<String> =
-        serde_json::from_value(row.json(index, "scopes")?).map_err(|e| StoreError::Corrupt {
-            column: "scopes",
-            reason: e.to_string(),
-        })?;
+    let raw: Vec<String> = row.json_as(index, "scopes")?;
     let parsed: Vec<DavTokenScope> = raw
         .iter()
         .map(|s| {

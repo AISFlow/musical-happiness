@@ -2,7 +2,8 @@
 //! `<details>`/`<summary>`, callouts as GitHub alerts (`> [!NOTE]`), multi-column rows as
 //! `:::columns` / `:::column` / `:::`, and bookmark cards as `[title](<url>)`.
 
-use fvoci_model::{ComplexBlock, ComplexBlockReason};
+use fvoci_model::inline_comment::is_suggested_insertion;
+use fvoci_model::{Body, ComplexBlock, ComplexBlockReason};
 use serde_json::Value;
 
 use super::{USER_SCHEME, VIEW_SCHEME, longest_run};
@@ -12,9 +13,8 @@ mod names;
 mod vault_links;
 
 use format::{
-    Line, MARKUP, Mark, What, as_references, attr, attr_text, block_formula_is_written, children,
-    code_block, code_span, destination, escape, escaped, inline_formula_is_written, kind,
-    pieces_of, prefixed,
+    Line, MARKUP, Mark, block_formula_is_written, closing_mark, code_block, code_span, destination,
+    details_markdown, escape, inline_math_markdown, prefixed, split_emphasized,
 };
 pub(crate) use names::{
     ExportMode, ExportPlaces, Exported, ExportedRef, Names, NamesRef, relative,
@@ -29,21 +29,101 @@ pub(crate) struct Written {
 }
 
 /// Writes the document `body` in Markdown.
-pub(crate) fn body_to_markdown(body: &Value, names: &Names) -> Written {
+pub(crate) fn body_to_markdown(body: &Body, names: &Names) -> Written {
     body_to_markdown_ref(body, names.as_ref())
 }
 
 /// Writes the document `body` in Markdown using borrowed lookup maps (zero per-note cloning).
-pub(crate) fn body_to_markdown_ref(body: &Value, names: NamesRef<'_>) -> Written {
+pub(crate) fn body_to_markdown_ref(body: &Body, names: NamesRef<'_>) -> Written {
     let mut writer = Writer {
         names,
         complex: Vec::new(),
     };
-    let markdown = writer.blocks(children(body), "");
+    let markdown = writer.blocks(children(body.document()), "");
     Written {
         markdown,
         complex: writer.complex,
     }
+}
+
+fn children(node: &Value) -> &[Value] {
+    node.get("content")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn kind(node: &Value) -> &str {
+    node.get("type").and_then(Value::as_str).unwrap_or_default()
+}
+
+fn attr<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
+    node.get("attrs").and_then(|attrs| attrs.get(name))
+}
+
+fn attr_text<'v>(node: &'v Value, name: &str) -> &'v str {
+    attr(node, name).and_then(Value::as_str).unwrap_or_default()
+}
+
+#[derive(Debug)]
+enum What<'a> {
+    Text(String),
+    Code(&'a str),
+    Mention(&'a str),
+    Reference(&'a str),
+    InlineMath(&'a str),
+    Break,
+    Other,
+}
+
+#[derive(Debug)]
+struct Piece<'a> {
+    what: What<'a>,
+    marks: Vec<Mark>,
+}
+
+/// The pieces of a run of inline nodes: the spaces at the edge of a bold, italic or
+/// struck text are a piece of their own, without those marks, and a suggested insertion
+/// or trailing line break is left out.
+fn pieces_of(nodes: &[Value]) -> Vec<Piece<'_>> {
+    let mut end = nodes.len();
+    while end > 0 && kind(&nodes[end - 1]) == "hardBreak" {
+        end -= 1;
+    }
+    let mut pieces = Vec::with_capacity(end);
+    for node in &nodes[..end] {
+        let all_marks = node
+            .get("marks")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let mut marks: Vec<Mark> = all_marks
+            .iter()
+            .filter_map(|m| Mark::from_kind(kind(m), attr_text(m, "href")))
+            .collect();
+        marks.sort();
+        let coded = all_marks.iter().any(|mark| kind(mark) == "code");
+        let words = node.get("text").and_then(Value::as_str).unwrap_or_default();
+        let what = match kind(node) {
+            "text" if is_suggested_insertion(node) => continue,
+            "text" if coded => What::Code(words),
+            "text" => What::Text(words.to_owned()),
+            "hardBreak" => What::Break,
+            "mention" => What::Mention(attr_text(node, "userId")),
+            "reference" => What::Reference(attr_text(node, "id")),
+            "inlineMath" => What::InlineMath(attr_text(node, "latex")),
+            _ => What::Other,
+        };
+        if matches!(what, What::Text(_)) && marks.iter().any(Mark::is_emphasis) {
+            for (text, part_marks) in split_emphasized(words, marks) {
+                pieces.push(Piece {
+                    what: What::Text(text),
+                    marks: part_marks,
+                });
+            }
+        } else {
+            pieces.push(Piece { what, marks });
+        }
+    }
+    pieces
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,14 +181,20 @@ impl Writer<'_> {
                 prefixed(&inner, "> ", "> ")
             }
             "bulletList" | "taskList" | "orderedList" => self.list(node, path, marker),
-            "codeBlock" => code_block(node),
+            "codeBlock" => {
+                let text: String = children(node)
+                    .iter()
+                    .filter_map(|text| text.get("text").and_then(Value::as_str))
+                    .collect();
+                code_block(attr_text(node, "language"), &text)
+            }
             "horizontalRule" => "---".to_owned(),
             "image" => {
                 let id = attr_text(node, "fileId");
                 format!(
                     "![{}]({})",
                     escape(attr_text(node, "alt"), Line::Inside, Within::Paragraph),
-                    self.file_link(id)
+                    self.names.file_link(id)
                 )
             }
             "file" => {
@@ -117,7 +203,7 @@ impl Writer<'_> {
                 format!(
                     "[{}]({})",
                     escape(name, Line::Inside, Within::Paragraph),
-                    self.file_link(id)
+                    self.names.file_link(id)
                 )
             }
             "blockMath" => {
@@ -218,11 +304,7 @@ impl Writer<'_> {
         let part = |index: usize| parts.get(index).map_or(&[][..], children);
         let line = self.inlines(part(0), &format!("{path}/content/0"), Within::Summary);
         let inner = self.blocks(part(1), &format!("{path}/content/1"));
-        if inner.is_empty() {
-            format!("<details>\n<summary>{line}</summary>\n\n</details>")
-        } else {
-            format!("<details>\n<summary>{line}</summary>\n\n{inner}\n\n</details>")
-        }
+        details_markdown(&line, &inner)
     }
 
     fn list(&mut self, node: &Value, path: &str, marker: char) -> String {
@@ -354,14 +436,19 @@ impl Writer<'_> {
                     }
                     out.push_str(&code_span(code, within));
                 }
-                What::Node(node) => {
-                    if within == Within::Summary && attr_text(node, "latex").contains(MARKUP) {
-                        self.complex(path, ComplexBlockReason::MarkupInSummary);
-                    }
-                    let at = format!("{path}/content/{index}");
-                    let written = self.inline_node(node, &at, within);
-                    out.push_str(&written);
+                What::Mention(id) => out.push_str(&self.names.mention(id, USER_SCHEME, within)),
+                What::Reference(id) => {
+                    let target = if within == Within::Summary {
+                        Within::Summary
+                    } else {
+                        Within::Paragraph
+                    };
+                    out.push_str(&self.names.reference(id, target));
                 }
+                What::InlineMath(latex) => {
+                    out.push_str(&self.inline_math(latex, path, index, within));
+                }
+                What::Other => {}
                 What::Break => {
                     out.push_str("\\\n");
                     line_empty = true;
@@ -376,119 +463,37 @@ impl Writer<'_> {
         out
     }
 
-    /// Where a file is linked: where the export puts it, or in `attachments/`.
-    fn file_link(&self, id: &str) -> String {
-        self.names
-            .export
-            .as_ref()
-            .and_then(|exported| exported.file(id))
-            .unwrap_or_else(|| self.names.attachments.relative_link(id))
-    }
-
-    /// A reference: `[[id]]`, or in an export a link to what it names where the export
-    /// holds it, and its title where the reader reads it elsewhere. In live vault mode,
-    /// in-container Wiki pages render as `[[path|title]]` while non-Wiki and cross-container
-    /// references stay `[[id]]` for lossless round-trips.
-    fn reference(&self, id: &str, within: Within) -> String {
-        let Some(exported) = &self.names.export else {
-            return format!("[[{id}]]");
-        };
-        if exported.places.mode == ExportMode::LiveVault {
-            return exported
-                .places
-                .blocks
-                .get(id)
-                .and_then(|(to, title)| exported.live_vault_link(to, title, within))
-                .unwrap_or_else(|| format!("[[{id}]]"));
-        }
-        if let Some((to, title)) = exported.places.blocks.get(id) {
-            return exported.block_link(to, title, within);
-        }
-        match exported.places.titles.get(id) {
-            Some(title) => escape(title, Line::Inside, within),
-            None => format!("[[{id}]]"),
-        }
-    }
-
-    /// A transclusion as fvoci reads it back (`![[id]]` or `![[id#heading]]`); unrepresentable
-    /// or edge-padded headings are left out and named. One-way archive exports write only
-    /// the reference; live vaults preserve transclusion syntax losslessly.
+    /// A transclusion as fvoci reads it back (`![[id]]` or `![[id#heading]]`).
     fn transclusion(&mut self, node: &Value, path: &str) -> String {
-        let id = attr_text(node, "id");
-        if self.names.is_archive_export() {
-            return self.reference(id, Within::Paragraph);
-        }
-        if let Some(heading) = attr(node, "heading").and_then(Value::as_str) {
-            if !heading.is_empty()
-                && heading.trim() == heading
-                && !heading.contains(['[', ']', '|', '\\', '\n', '\r'])
-            {
-                return format!("![[{id}#{heading}]]");
-            }
+        let heading = attr(node, "heading").and_then(Value::as_str);
+        let (written, complex_heading) = self.names.transclusion(attr_text(node, "id"), heading);
+        if complex_heading {
             self.complex(path, ComplexBlockReason::TransclusionHeading);
         }
-        format!("![[{id}]]")
+        written
+    }
+
+    fn inline_math(&mut self, latex: &str, path: &str, index: usize, within: Within) -> String {
+        let (rendered, markup, unwritten) = inline_math_markdown(latex, within);
+        if markup {
+            self.complex(path, ComplexBlockReason::MarkupInSummary);
+        }
+        if unwritten {
+            self.complex(
+                &format!("{path}/content/{index}"),
+                ComplexBlockReason::UnwrittenFormula,
+            );
+        }
+        rendered
     }
 
     /// The end of a mark; in a summary, a link whose target HTML would read as markup
     /// is named, and its target written without it.
     fn closing(&mut self, mark: &Mark, path: &str, within: Within) -> String {
-        match mark {
-            Mark::Link(href) if within == Within::Summary => {
-                if href.contains(['<', '>', ' ']) {
-                    self.complex(path, ComplexBlockReason::MarkupInSummary);
-                }
-                let target = escaped(href, |letter| match letter {
-                    ' ' => Some("%20"),
-                    '<' => Some("%3C"),
-                    '>' => Some("%3E"),
-                    _ => None,
-                });
-                format!("]({})", as_references(&destination(&target)))
-            }
-            _ => mark.closing(),
+        let (closed, markup) = closing_mark(mark, within);
+        if markup {
+            self.complex(path, ComplexBlockReason::MarkupInSummary);
         }
-    }
-
-    fn inline_node(&mut self, node: &Value, path: &str, within: Within) -> String {
-        match kind(node) {
-            "mention" => {
-                let id = attr_text(node, "userId");
-                // Who is not seen is named by the identifier alone.
-                let name = self.names.users.get(id).map_or("", String::as_str);
-                let within = if within == Within::Summary {
-                    Within::Summary
-                } else {
-                    Within::Paragraph
-                };
-                if self.names.is_archive_export() {
-                    let shown = if name.is_empty() { id } else { name };
-                    return format!("@{}", escape(shown, Line::Inside, within));
-                }
-                format!(
-                    "@[{}]({USER_SCHEME}{id})",
-                    escape(name, Line::Inside, within)
-                )
-            }
-            "reference" => {
-                let within = if within == Within::Summary {
-                    Within::Summary
-                } else {
-                    Within::Paragraph
-                };
-                self.reference(attr_text(node, "id"), within)
-            }
-            "inlineMath" => {
-                let latex = attr_text(node, "latex");
-                if !inline_formula_is_written(latex) {
-                    self.complex(path, ComplexBlockReason::UnwrittenFormula);
-                }
-                if within == Within::Summary {
-                    return format!("${}$", as_references(latex));
-                }
-                format!("${latex}$")
-            }
-            _ => String::new(),
-        }
+        closed
     }
 }

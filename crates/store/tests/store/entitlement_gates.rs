@@ -367,7 +367,7 @@ async fn a_grant_sets_the_plan_and_is_recorded_with_its_reason() {
         target_org_id: Some(&test.org_id),
         reason: &grant.reason,
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: serde_json::json!({}),
+        detail: serde_json::json!({}).into(),
         created_at: T0,
     };
     let PlanGrantOutcome::Granted(granted) = test

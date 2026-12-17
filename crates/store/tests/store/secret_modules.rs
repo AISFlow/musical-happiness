@@ -20,7 +20,7 @@ fn audit(actor: &str) -> NewOperatorAudit<'_> {
         target_org_id: None,
         reason: "research pilot",
         outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({}),
+        detail: json!({}).into(),
         created_at: 1_800_000_000_000,
     }
 }

@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use crate::api::{decode_json, json_object};
+use crate::api::decode_json_object;
 use crate::app::BoardStart;
 use crate::error::AppError;
 
@@ -69,7 +69,7 @@ pub(crate) fn check_closed_members(
 /// Decodes the body of a board patch. A type or minimum role outside its closed set is
 /// refused at the member ([`check_closed_members`]).
 pub(super) fn decode_container_patch(body: &[u8]) -> Result<ContainerPatch, AppError> {
-    let patch = json_object(decode_json(body)?)?;
+    let patch = decode_json_object(body)?;
     // A board is of one kind from when it is made: a patch that names one is refused,
     // whatever kind it names, where another member it does not know is left out.
     if patch.contains_key("kind") {

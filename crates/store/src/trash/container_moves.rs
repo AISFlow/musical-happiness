@@ -211,14 +211,5 @@ fn decode_trip_snapshot(
     row: &crate::db::Row,
     index: usize,
 ) -> Result<Option<crate::trips::TripRawData>, StoreError> {
-    let val = row.json(index, "trip_snapshot")?;
-    if val.is_null() {
-        return Ok(None);
-    }
-    serde_json::from_value(val)
-        .map(Some)
-        .map_err(|error| StoreError::Corrupt {
-            column: "trip_snapshot",
-            reason: error.to_string(),
-        })
+    row.opt_json_as(index, "trip_snapshot")
 }

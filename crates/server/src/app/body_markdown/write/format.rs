@@ -1,28 +1,7 @@
 //! Low-level Markdown escaping, inline mark splitting, code fences/spans, and formula
 //! syntax helpers for [`super::body_to_markdown`].
 
-use fvoci_model::inline_comment::is_suggested_insertion;
-use serde_json::Value;
-
 use super::{Within, longest_run};
-
-pub(super) fn children(node: &Value) -> &[Value] {
-    node.get("content")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-pub(super) fn kind(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or_default()
-}
-
-pub(super) fn attr<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
-    node.get("attrs").and_then(|attrs| attrs.get(name))
-}
-
-pub(super) fn attr_text<'v>(node: &'v Value, name: &str) -> &'v str {
-    attr(node, name).and_then(Value::as_str).unwrap_or_default()
-}
 
 pub(super) const MARKUP: [char; 3] = ['<', '>', '&'];
 
@@ -69,13 +48,8 @@ pub(super) fn prefixed(text: &str, first: &str, rest: &str) -> String {
     out
 }
 
-pub(super) fn code_block(node: &Value) -> String {
-    let text: String = children(node)
-        .iter()
-        .filter_map(|text| text.get("text").and_then(Value::as_str))
-        .collect();
-    let fence = "`".repeat(longest_run(&text, '`').max(2) + 1);
-    let language = attr_text(node, "language");
+pub(super) fn code_block(language: &str, text: &str) -> String {
+    let fence = "`".repeat(longest_run(text, '`').max(2) + 1);
     if text.is_empty() {
         format!("{fence}{language}\n{fence}")
     } else {
@@ -102,7 +76,7 @@ pub(super) fn code_span(code: &str, within: Within) -> String {
 
 /// Whether `$…$` holds the formula `latex` as it is: Markdown reads no `$` inside but
 /// after a backslash, and no space just inside the marks.
-pub(super) fn inline_formula_is_written(latex: &str) -> bool {
+fn inline_formula_is_written(latex: &str) -> bool {
     let unescaped_dollar = latex
         .char_indices()
         .any(|(at, letter)| letter == '$' && !latex[..at].ends_with('\\'));
@@ -215,9 +189,9 @@ pub(super) enum Mark {
 }
 
 impl Mark {
-    fn of(mark: &Value) -> Option<Self> {
-        Some(match kind(mark) {
-            "link" => Self::Link(attr_text(mark, "href").to_owned()),
+    pub(super) fn from_kind(kind: &str, href: &str) -> Option<Self> {
+        Some(match kind {
+            "link" => Self::Link(href.to_owned()),
             "bold" => Self::Bold,
             "italic" => Self::Italic,
             "strike" => Self::Strike,
@@ -225,7 +199,7 @@ impl Mark {
         })
     }
 
-    fn is_emphasis(&self) -> bool {
+    pub(super) fn is_emphasis(&self) -> bool {
         !matches!(self, Self::Link(_))
     }
 
@@ -268,67 +242,62 @@ pub(super) fn destination(href: &str) -> String {
     }
 }
 
-#[derive(Debug)]
-pub(super) enum What {
-    Text(String),
-    Code(String),
-    Node(Value),
-    Break,
+/// Formats a `Mark`'s closing delimiter, also reporting whether a link href in a summary
+/// contained raw HTML markup characters.
+pub(super) fn closing_mark(mark: &Mark, within: Within) -> (String, bool) {
+    match mark {
+        Mark::Link(href) if within == Within::Summary => {
+            let markup = href.contains(['<', '>', ' ']);
+            let target = escaped(href, |letter| match letter {
+                ' ' => Some("%20"),
+                '<' => Some("%3C"),
+                '>' => Some("%3E"),
+                _ => None,
+            });
+            (
+                format!("]({})", as_references(&destination(&target))),
+                markup,
+            )
+        }
+        _ => (mark.closing(), false),
+    }
 }
 
-#[derive(Debug)]
-pub(super) struct Piece {
-    pub(super) what: What,
-    pub(super) marks: Vec<Mark>,
+/// Formats an `inlineMath` node, reporting `(markdown, markup_in_summary, unwritten_formula)`.
+pub(super) fn inline_math_markdown(latex: &str, within: Within) -> (String, bool, bool) {
+    let markup = within == Within::Summary && latex.contains(MARKUP);
+    let unwritten = !inline_formula_is_written(latex);
+    let rendered = if within == Within::Summary {
+        format!("${}$", as_references(latex))
+    } else {
+        format!("${latex}$")
+    };
+    (rendered, markup, unwritten)
 }
 
-/// The pieces of a run of inline nodes: the spaces at the edge of a bold, italic or
-/// struck text are a piece of their own, without those marks, as Markdown closes no
-/// such mark after a space nor opens one before. A suggested insertion is not written
-/// until accepted, nor a line break at the end: Markdown writes none there.
-pub(super) fn pieces_of(nodes: &[Value]) -> Vec<Piece> {
-    let mut end = nodes.len();
-    while end > 0 && kind(&nodes[end - 1]) == "hardBreak" {
-        end -= 1;
+/// Formats a `<details>` toggle block from its summary line and inner blocks.
+pub(super) fn details_markdown(line: &str, inner: &str) -> String {
+    if inner.is_empty() {
+        format!("<details>\n<summary>{line}</summary>\n\n</details>")
+    } else {
+        format!("<details>\n<summary>{line}</summary>\n\n{inner}\n\n</details>")
     }
-    let mut pieces = Vec::with_capacity(end);
-    for node in &nodes[..end] {
-        let all_marks = node
-            .get("marks")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut marks: Vec<Mark> = all_marks.iter().filter_map(Mark::of).collect();
-        marks.sort();
-        let coded = all_marks.iter().any(|mark| kind(mark) == "code");
-        let words = node.get("text").and_then(Value::as_str).unwrap_or_default();
-        let what = match kind(node) {
-            "text" if is_suggested_insertion(node) => continue,
-            "text" if coded => What::Code(words.to_owned()),
-            "text" => What::Text(words.to_owned()),
-            "hardBreak" => What::Break,
-            _ => What::Node(node.clone()),
-        };
-        let emphasized = marks.iter().any(Mark::is_emphasis);
-        if !(emphasized && matches!(what, What::Text(_))) {
-            pieces.push(Piece { what, marks });
-            continue;
-        }
-        let core = words.trim_matches([' ', '\t']);
-        let lead = &words[..words.len() - words.trim_start_matches([' ', '\t']).len()];
-        let trail = &words[lead.len() + core.len()..];
-        let plain: Vec<Mark> = marks
-            .iter()
-            .filter(|mark| !mark.is_emphasis())
-            .cloned()
-            .collect();
-        for (text, marks) in [(lead, plain.clone()), (core, marks), (trail, plain)] {
-            if !text.is_empty() {
-                pieces.push(Piece {
-                    what: What::Text(text.to_owned()),
-                    marks,
-                });
-            }
-        }
-    }
-    pieces
+}
+
+/// Splits leading and trailing spaces out of emphasized text so Markdown opens and
+/// closes emphasis marks tightly around non-space characters.
+pub(super) fn split_emphasized(words: &str, marks: Vec<Mark>) -> Vec<(String, Vec<Mark>)> {
+    let core = words.trim_matches([' ', '\t']);
+    let lead = &words[..words.len() - words.trim_start_matches([' ', '\t']).len()];
+    let trail = &words[lead.len() + core.len()..];
+    let plain: Vec<Mark> = marks
+        .iter()
+        .filter(|mark| !mark.is_emphasis())
+        .cloned()
+        .collect();
+    [(lead, plain.clone()), (core, marks), (trail, plain)]
+        .into_iter()
+        .filter(|(text, _)| !text.is_empty())
+        .map(|(text, m)| (text.to_owned(), m))
+        .collect()
 }

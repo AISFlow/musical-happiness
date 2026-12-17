@@ -15,7 +15,8 @@ pub(crate) use resolve::{collect_named_ids, ensure_no_complex_blocks};
 pub(super) use write::{ExportMode, ExportPlaces, Exported, ExportedRef, NamesRef, relative};
 
 use fvoci_model::{
-    Body, BodyChange, Card, ComplexBlock, Page, RefusalReason, Refusals, Unit, WorkspaceRole,
+    Body, BodyChange, BodyNode, Card, ComplexBlock, Page, RefusalReason, Refusals, Unit,
+    WorkspaceRole,
 };
 use serde_json::Value;
 
@@ -52,7 +53,7 @@ fn markdown_nodes(
     attachments: &ContainerAttachments,
     markdown: &str,
     field: &str,
-) -> Result<Vec<Value>, AppError> {
+) -> Result<Vec<BodyNode>, AppError> {
     let mut targets = ContainerTargets::new(attachments);
     Ok(fvoci_markdown_to_blocks(markdown, MAX_DEPTH, &mut targets)
         .map_err(|error| error.with_field(field))?
@@ -149,15 +150,14 @@ impl App {
         container_id: &str,
         body: Option<&Body>,
     ) -> Result<BodyInMarkdown, AppError> {
-        let written = match body {
-            Some(body) => {
-                let names = self
-                    .names_in(reader, container_id, body.document(), None)
-                    .await?;
-                body_to_markdown(body.document(), &names)
-            }
-            None => body_to_markdown(&Value::Null, &Names::default()),
+        let Some(body) = body else {
+            return Ok(BodyInMarkdown {
+                markdown: String::new(),
+                complex_blocks: Vec::new(),
+            });
         };
+        let names = self.names_in(reader, container_id, body, None).await?;
+        let written = body_to_markdown(body, &names);
         Ok(BodyInMarkdown {
             markdown: written.markdown,
             complex_blocks: written.complex,
@@ -183,10 +183,10 @@ impl App {
             return Ok(String::new());
         };
         let mut names = self
-            .names_in(reader, container_id, body.document(), attachments)
+            .names_in(reader, container_id, body, attachments)
             .await?;
         names.export = Some(exported);
-        Ok(body_to_markdown(body.document(), &names).markdown)
+        Ok(body_to_markdown(body, &names).markdown)
     }
 
     /// Gives `card` its body in Markdown as `reader` reads it, in place of the body,
@@ -293,7 +293,12 @@ impl App {
         container_id: &str,
         markdown: &str,
     ) -> Result<(), AppError> {
-        let nodes = self.markdown_to_append(container_id, markdown).await?;
+        let nodes: Vec<Value> = self
+            .markdown_to_append(container_id, markdown)
+            .await?
+            .into_iter()
+            .map(|node| node.0)
+            .collect();
         let by = Appender {
             user_id: &caller.user_id,
             agent: caller.agent(),
@@ -354,7 +359,7 @@ impl App {
         &self,
         container_id: &str,
         markdown: &str,
-    ) -> Result<Vec<Value>, AppError> {
+    ) -> Result<Vec<BodyNode>, AppError> {
         let attachments = self.container_attachments(container_id).await?;
         let nodes = markdown_nodes(&attachments, markdown, "markdown")?;
         let Some(added) =
