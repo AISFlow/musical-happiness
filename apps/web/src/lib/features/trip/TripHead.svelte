@@ -9,7 +9,7 @@
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import UploadIcon from '@lucide/svelte/icons/upload';
   import XIcon from '@lucide/svelte/icons/x';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
@@ -54,6 +54,7 @@
   let settingsOpen = $state(false);
   let settingsKey = $state(0);
   let settingsButton = $state<HTMLElement | null>(null);
+  let exportButton = $state<HTMLElement | null>(null);
   let menuOpen = $state(false);
   let workbook = $state<HTMLInputElement | null>(null);
   let downloadingTemplate = $state(false);
@@ -161,6 +162,7 @@
         <ActionMenu bind:open={menuOpen} title={m.trip_offline_files()} {actions} align="end">
           {#snippet trigger(props: Record<string, unknown>)}
             <Button
+              bind:ref={exportButton}
               {...props}
               variant="ghost"
               size="sm"
@@ -249,6 +251,7 @@
           data-testid="trip-workbook-bar-dismiss"
           onclick={() => {
             dismissedTripId = trip.container.id;
+            void tick().then(() => exportButton?.focus());
           }}
         >
           <XIcon />
