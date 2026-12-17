@@ -23,13 +23,13 @@ export const STORY_DIARY_ID = 'diary-personal';
 export const STORY_TRIP_ID = 'trip-jeju';
 
 export const STORY_VIEW_IDS = {
-  kanban: 'view-roadmap-kanban',
-  table: 'view-roadmap-table',
-  calendar: 'view-roadmap-calendar',
-  gallery: 'view-roadmap-gallery',
-  gantt: 'view-roadmap-gantt',
-  canvas: 'view-roadmap-canvas',
-  map: 'view-roadmap-map',
+  kanban: 'view-kanban',
+  table: 'view-table',
+  calendar: 'view-calendar',
+  gallery: 'view-gallery',
+  gantt: 'view-gantt',
+  canvas: 'view-canvas',
+  map: 'view-map',
 } as const;
 
 export const STORY_CARD_IDS = {
@@ -39,6 +39,7 @@ export const STORY_CARD_IDS = {
   searchIndex: 'card-search-index',
   designTokens: 'card-design-tokens',
   fieldAudit: 'card-field-audit',
+  undatedBacklog: 'card-undated-backlog',
   trashedDraft: 'card-trashed-draft',
 } as const;
 
