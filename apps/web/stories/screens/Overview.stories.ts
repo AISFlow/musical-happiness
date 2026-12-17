@@ -18,6 +18,12 @@ const SCREEN_STORY_OPTIONS = [
   'screens-02-board-views-card--canvas',
   'screens-02-board-views-card--map',
   'screens-02-board-views-card--open-card',
+  'screens-03-wiki-course-journal-diary-trip--wiki-reading',
+  'screens-03-wiki-course-journal-diary-trip--wiki-mobile-tree-drawer',
+  'screens-03-wiki-course-journal-diary-trip--course',
+  'screens-03-wiki-course-journal-diary-trip--journal',
+  'screens-03-wiki-course-journal-diary-trip--three-year-diary',
+  'screens-03-wiki-course-journal-diary-trip--trip',
 ] as const;
 
 const meta = {
