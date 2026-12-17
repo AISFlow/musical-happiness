@@ -38,9 +38,12 @@
   import { keepSiteReturn } from './return-to.ts';
   import type { Router } from './router.svelte.ts';
 
-  let { router }: { router: Router } = $props();
+  let {
+    router,
+    loadSite = startPublicSites,
+  }: { router: Router; loadSite?: typeof startPublicSites } = $props();
 
-  const view = new SiteView(startPublicSites);
+  const view = new SiteView(untrack(() => loadSite));
   const wide = new MediaQuery('min-width: 1024px');
 
   const slug = $derived(router.route.kind === 'site' ? router.route.slug : '');

@@ -21,6 +21,8 @@ import {
   STORY_MEMBER_MINJUN_ID,
   STORY_MEMBER_SEOYEON_ID,
   STORY_READER_ID,
+  STORY_STUDIO_FILE_ID,
+  STORY_STUDIO_NOTES_FILE_ID,
   STORY_TEAM_WS_ID,
   STORY_WIKI_ID,
   STORY_WIKI_PAGE_IDS,
@@ -257,4 +259,83 @@ export function seedHandbookWiki(world: World, locale: StoryLocaleCode): void {
     },
   ];
   for (const page of pages) world.blocks.set(page.id, page);
+  seedStudioFiles(world, locale);
+}
+
+function seedStudioFiles(world: World, locale: StoryLocaleCode): void {
+  const briefContent = bi(
+    locale,
+    [
+      '# FVOCI Responsive Architecture Brief',
+      '',
+      '## Layout Breakpoints',
+      '- Compact (`390×844` / `844×390`): drawer sidebar, full-screen dialogs.',
+      '- Medium (`768×1024`): rail strip with floating drawer.',
+      '- Expanded (`1024×768`+): fixed sidebar and split detail panes.',
+      '',
+      '## Verification Checklist',
+      '- Zero network requests inside Storybook preview worlds.',
+      '- Consistent `compact` and `comfortable` touch targets.',
+    ].join('\n'),
+    [
+      '# FVOCI 반응형 아키텍처 브리프',
+      '',
+      '## 레이아웃 분기점',
+      '- 좁은 화면 (`390×844` / `844×390`): 서랍 사이드바 및 전체 화면 다이얼로그.',
+      '- 중간 화면 (`768×1024`): 아이콘 레일 및 서랍.',
+      '- 넓은 화면 (`1024×768` 이상): 고정 사이드바 및 분할 상세 패널.',
+      '',
+      '## 검증 체크리스트',
+      '- 스토리북 프리뷰에서 외부 네트워크 요청 0건 유지.',
+      '- 촘촘하게·넉넉하게 밀도별 터치 영역 일관성 확인.',
+    ].join('\n'),
+  );
+  const briefBlob = new Blob([briefContent], { type: 'text/markdown' });
+  world.files.set(STORY_STUDIO_FILE_ID, {
+    fileId: STORY_STUDIO_FILE_ID,
+    containerId: STORY_WIKI_ID,
+    name: 'architecture-brief.md',
+    size: briefBlob.size,
+    contentType: 'text/markdown',
+    blob: briefBlob,
+    createdAt: STORY_NOW - 4 * DAY,
+    createdBy: STORY_READER_ID,
+    versions: [
+      {
+        version: 1,
+        createdAt: STORY_NOW - 4 * DAY,
+        createdBy: STORY_READER_ID,
+        size: Math.max(64, briefBlob.size - 48),
+        restoredFrom: null,
+        blob: new Blob(['# FVOCI Responsive Architecture Brief\n\nInitial outline.\n'], {
+          type: 'text/markdown',
+        }),
+      },
+      {
+        version: 2,
+        createdAt: STORY_NOW - 2 * HOUR,
+        createdBy: STORY_MEMBER_MINJUN_ID,
+        size: briefBlob.size,
+        restoredFrom: null,
+        blob: briefBlob,
+      },
+    ],
+  });
+
+  const notesContent = bi(
+    locale,
+    '# Release Notes Draft\n\n## Highlights\n- Full-screen 6-viewport Storybook gallery.\n',
+    '# 릴리스 노트 초안\n\n## 주요 변경\n- 6-뷰포트 스토리북 전체 화면 갤러리 구축.\n',
+  );
+  const notesBlob = new Blob([notesContent], { type: 'text/markdown' });
+  world.files.set(STORY_STUDIO_NOTES_FILE_ID, {
+    fileId: STORY_STUDIO_NOTES_FILE_ID,
+    containerId: STORY_WIKI_ID,
+    name: 'release-notes.md',
+    size: notesBlob.size,
+    contentType: 'text/markdown',
+    blob: notesBlob,
+    createdAt: STORY_NOW - 2 * DAY,
+    createdBy: STORY_MEMBER_SEOYEON_ID,
+  });
 }

@@ -123,24 +123,29 @@ const FORBIDDEN_FILE_PATTERNS = [
   /FilingCompareStudio/i,
   /AccountingDataPage/i,
   /AccountingNavButton/i,
+  /SecretModulesForm/i,
   /\.wasm$/i,
 ] as const;
 
-/** Text patterns forbidden inside built JS/CSS/HTML files of the public Storybook. */
+/** Text patterns forbidden inside built JS/CSS/HTML/JSON files of the public Storybook. */
 const FORBIDDEN_CONTENT_PATTERNS = [
   /AcademicStudio/i,
   /FilingCompareStudio/i,
   /AccountingDataPage/i,
   /AccountingNavButton/i,
+  /SecretModulesForm/i,
   /secretAccountingOrgs/i,
   /set_secret_modules/i,
+  /operator-secret-accounting/i,
+  /Accounting data module/i,
+  /회계 데이터 모듈/,
   /OLS regression/i,
   /회귀분석/,
   /공시·감사보고서/,
   /Compare filings/i,
 ] as const;
 
-const SCANNED_EXTENSIONS = new Set(['.js', '.mjs', '.css', '.html']);
+const SCANNED_EXTENSIONS = new Set(['.js', '.mjs', '.css', '.html', '.json']);
 
 /**
  * Verifies the built public Storybook contains no `.wasm` binaries, no stray
