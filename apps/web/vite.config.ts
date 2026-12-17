@@ -94,7 +94,10 @@ const isVitestRun = (command: string): boolean =>
   Boolean(process.env.VITEST) && command !== 'build';
 
 export default defineConfig(({ command }) => ({
-  define: STUDIO_CONSTANTS,
+  define: {
+    ...STUDIO_CONSTANTS,
+    ...(isVitestRun(command) ? {} : { 'import.meta.env.STORYBOOK': 'false' }),
+  },
   plugins: [
     ...(isVitestRun(command) ? [vitestParaglideMessages(import.meta.dirname)] : [tailwindcss()]),
     svelte(),

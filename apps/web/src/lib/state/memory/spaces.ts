@@ -54,9 +54,11 @@ export function workspacesOf(world: World, userId: string): WorkspaceInfo[] {
   const shared = copy(world.workspace);
   if (world.workspaceGuests.has(userId)) shared.role = 'guest';
   // The secret accounting data module is told to the members alone, as the server does.
-  const orgId = shared.orgId ?? MEMORY_SHARED_ORG_ID;
-  const secret = shared.kind !== 'personal' && world.secretAccountingOrgs.has(orgId);
-  if (secret && shared.role !== 'guest') shared.secretAccountingEnabled = true;
+  if (!import.meta.env.STORYBOOK) {
+    const orgId = shared.orgId ?? MEMORY_SHARED_ORG_ID;
+    const secret = shared.kind !== 'personal' && world.secretAccountingOrgs.has(orgId);
+    if (secret && shared.role !== 'guest') shared.secretAccountingEnabled = true;
+  }
   return [shared, copy(ownSpaceOf(world, userId))];
 }
 

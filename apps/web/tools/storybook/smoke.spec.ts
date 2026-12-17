@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Request } from '@playwright/test';
 import { assertNoBrowserErrors, browserErrors } from './browser-errors.ts';
 
 interface Entry {
   id: string;
   type: string;
+  tags?: readonly string[];
 }
 
 const index = JSON.parse(
@@ -17,17 +18,44 @@ if (stories.length === 0) throw new Error('The built Storybook contains no stori
 for (const story of stories) {
   test(story.id, async ({ page }, info) => {
     const errors = browserErrors(page);
+    const isOverview = story.tags?.includes('overview') === true;
+    const inflight = new Set<Request>();
+    if (isOverview) {
+      page.on('request', (request) => {
+        inflight.add(request);
+      });
+      page.on('requestfinished', (request) => {
+        inflight.delete(request);
+      });
+      page.on('requestfailed', (request) => {
+        inflight.delete(request);
+      });
+    }
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean ? 'locale:ko;theme:dark' : 'locale:en;theme:light';
     await page.goto(`iframe.html?id=${story.id}&viewMode=story&globals=${globals}`);
-    await expect(page.locator('html')).toHaveAttribute('data-story-finished', story.id);
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-story-finished',
+      story.id,
+      isOverview ? { timeout: 20_000 } : undefined,
+    );
     await expect(page.locator('html')).toHaveAttribute('data-story-result', 'success');
     await expect(page.locator('html')).toHaveAttribute('lang', korean ? 'ko' : 'en');
     await expect(page.locator('html')).toHaveClass(korean ? /dark/ : /^(?!.*\bdark\b)/);
     await expect(page.locator('#storybook-root')).not.toBeEmpty();
     await expect(page.locator('body')).not.toHaveClass(/sb-show-errordisplay/);
-    await page.waitForLoadState('networkidle');
-    await page.evaluate(() => document.fonts.ready);
+    if (isOverview) {
+      // Multi-iframe overview stories hit Playwright's cross-frame `_recalculateNetworkIdle`
+      // deadlock when child iframes fetch lazy chunks asynchronously; wait for all active
+      // requests and fonts across every frame directly instead.
+      await expect.poll(() => inflight.size).toBe(0);
+      for (const frame of page.frames()) {
+        await frame.evaluate(() => document.fonts.ready);
+      }
+    } else {
+      await page.waitForLoadState('networkidle');
+      await page.evaluate(() => document.fonts.ready);
+    }
     await expect(page.locator('.doc-diagram[data-state="pending"]')).toHaveCount(0);
     await assertNoBrowserErrors(errors, story.id);
   });
@@ -63,10 +91,13 @@ test('the language toolbar refreshes a mounted story', async ({ page }) => {
         __STORYBOOK_ADDONS_CHANNEL__: { emit: (event: string, payload: unknown) => void };
       }
     ).__STORYBOOK_ADDONS_CHANNEL__;
-    channel.emit('updateGlobals', { globals: { locale: 'ko', theme: 'dark', textSize: '150' } });
+    channel.emit('updateGlobals', {
+      globals: { locale: 'ko', theme: 'dark', density: 'comfortable', textSize: '150' },
+    });
   });
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'comfortable');
   await expect(page.locator('html')).toHaveCSS('font-size', '24px');
   await expect(page.getByTestId('audit-list')).not.toHaveText(before);
   await expect(page.getByTestId('audit-list')).toContainText('워크스페이스');

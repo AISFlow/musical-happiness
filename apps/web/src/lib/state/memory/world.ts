@@ -209,7 +209,7 @@ export class World {
   /** Shared organizations already purged by an operator: their workspaces are no longer reachable. */
   readonly purgedOrgIds = new Set<string>();
   /** Shared organizations the operator turned the secret accounting data module on for. */
-  readonly secretAccountingOrgs = new Set<string>();
+  declare readonly secretAccountingOrgs: Set<string>;
   /** Email verification timestamps by user ID. */
   readonly userEmailVerifiedAt = new Map<string, number>();
   /** Active PIPA Art. 37 processing suspension reason by user ID. */
@@ -319,6 +319,12 @@ export class World {
 
   constructor(clock: () => number = Date.now) {
     this.#clock = clock;
+    if (!import.meta.env.STORYBOOK) {
+      Object.defineProperty(this, 'secretAccountingOrgs', {
+        value: new Set<string>(),
+        enumerable: true,
+      });
+    }
   }
 
   /** Replaces the clock: a seeded world is built on a made-up one and then joins real time. */

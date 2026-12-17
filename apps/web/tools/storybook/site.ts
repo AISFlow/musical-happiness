@@ -15,7 +15,7 @@
  * are cached for a year without asking again, which is right only when a
  * changed file gets a new name.
  */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { inlineScripts, scriptHash } from '../build/inline-scripts.ts';
@@ -117,8 +117,64 @@ function filesUnder(folder: string): string[] {
     .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)));
 }
 
+/** File patterns forbidden anywhere in the public Storybook output. */
+const FORBIDDEN_FILE_PATTERNS = [
+  /AcademicStudio/i,
+  /FilingCompareStudio/i,
+  /AccountingDataPage/i,
+  /AccountingNavButton/i,
+  /\.wasm$/i,
+] as const;
+
+/** Text patterns forbidden inside built JS/CSS/HTML files of the public Storybook. */
+const FORBIDDEN_CONTENT_PATTERNS = [
+  /AcademicStudio/i,
+  /FilingCompareStudio/i,
+  /AccountingDataPage/i,
+  /AccountingNavButton/i,
+  /secretAccountingOrgs/i,
+  /set_secret_modules/i,
+  /OLS regression/i,
+  /회귀분석/,
+  /공시·감사보고서/,
+  /Compare filings/i,
+] as const;
+
+const SCANNED_EXTENSIONS = new Set(['.js', '.mjs', '.css', '.html']);
+
+/**
+ * Verifies the built public Storybook contains no `.wasm` binaries, no stray
+ * product `static/` folder, and no confidential module files or strings.
+ */
+export function verifyPublicBundle(folder: string): void {
+  if (existsSync(path.join(folder, 'static'))) {
+    throw new Error('public Storybook must not contain a static/ folder');
+  }
+  const violations: string[] = [];
+  for (const relative of filesUnder(folder)) {
+    const forbiddenFile = FORBIDDEN_FILE_PATTERNS.find((pattern) => pattern.test(relative));
+    if (forbiddenFile) {
+      violations.push(`forbidden file: ${relative}`);
+      continue;
+    }
+    if (!SCANNED_EXTENSIONS.has(path.extname(relative).toLowerCase())) continue;
+    const text = readFileSync(path.join(folder, relative), 'utf8');
+    for (const pattern of FORBIDDEN_CONTENT_PATTERNS) {
+      if (pattern.test(text)) {
+        violations.push(`forbidden text ${pattern.source} in ${relative}`);
+      }
+    }
+  }
+  if (violations.length > 0) {
+    throw new Error(
+      `public Storybook failed confidentiality/asset check:\n${violations.join('\n')}`,
+    );
+  }
+}
+
 /** Writes the three files into the built Storybook in `folder`. */
 export function writeSite(folder: string): void {
+  verifyPublicBundle(folder);
   const unhashed = unhashedAssets(filesUnder(path.join(folder, 'assets')));
   if (unhashed.length > 0) {
     throw new Error(`assets/ has files without a hash in their name: ${unhashed.join(', ')}`);

@@ -8,7 +8,11 @@
 <script module lang="ts">
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
-  const studioChunk = new LazyChunk(() => import('./FilingCompareStudio.svelte'));
+  const studioChunk = new LazyChunk(() =>
+    import.meta.env.STORYBOOK
+      ? Promise.reject(new Error('unavailable'))
+      : import('./FilingCompareStudio.svelte'),
+  );
 </script>
 
 <script lang="ts">

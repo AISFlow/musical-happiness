@@ -7,60 +7,28 @@
  */
 import { reloadOnce, updated } from '$lib/chunk-reload.svelte.ts';
 import { takeFragmentToken, takeInviteToken } from '$lib/fragment-token.ts';
-import {
-  afterOwnSteps,
-  loadAnew,
-  onBeforeOverlayPush,
-  overlayDepth,
-  releaseOverlayEntries,
-  stepBack,
-  stepBackThen,
-} from '$lib/layout/back.svelte.ts';
+import * as back from '$lib/layout/back.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 
-import {
-  boardSearchPatch,
-  buildRouteHistoryState,
-  DeferredBoardSearch,
-  DIARY_OPEN_YEAR_STATE,
-  DIARY_REACH_STATE,
-  ENTRY_KEY_STATE,
-  fragmentScopeOf,
-  nextEntryKey,
-  normalizeDiaryReach,
-  normalizeDiaryYear,
-  readRouteHistoryState,
-  readStringField,
-  readYearField,
-  safePatchCurrentHistoryState,
-  samePathDiaryPatch,
-  SEARCH_STAMP_DELAY,
-  stampInitialHistoryEntry,
-  transitionRouteHistoryState,
-  WORKSPACE_STATE,
-  WORKSPACE_USER_STATE,
-  type PendingSearchStamp,
-  type RouteHistorySnapshot,
-  type RouteTransitionOptions,
+import * as routeHistory from './route-history-state.ts';
+import type {
+  PendingSearchStamp,
+  RouteHistorySnapshot,
+  RouteTransitionOptions,
 } from './route-history-state.ts';
-import {
-  isSharedRoute,
-  NOWHERE,
-  parseRoute,
-  placeRoute,
-  routePath,
-  sameRoute,
-  settled,
-  type CourseTab,
-  type Route,
-  type RouteTarget,
-} from './route-path.ts';
+import * as paths from './route-path.ts';
+import type { CourseTab, Route, RouteTarget } from './route-path.ts';
 
 export * from './route-path.ts';
 
+export interface RouterOptions {
+  readonly initialRoute?: Route;
+  readonly memory?: boolean;
+}
+
 export class Router {
   readonly basePath: string;
-  route = $state.raw<Route>(NOWHERE);
+  route = $state.raw<Route>(paths.NOWHERE);
   /** Invitation token captured and stripped from `/invite/<token>` once on route settlement. */
   invitation = $state('');
   /** One-time `#token` captured on auth screens; fresh object per opening remounts `{#key}`. */
@@ -96,16 +64,23 @@ export class Router {
   #currentEntryKey: string | undefined;
   #searchStampTimer: ReturnType<typeof setTimeout> | undefined;
   #searchStampPending: PendingSearchStamp | undefined;
-  readonly #deferredSearch = new DeferredBoardSearch();
+  readonly #deferredSearch = new routeHistory.DeferredBoardSearch();
+  readonly #memory: boolean;
 
-  constructor(basePath: string) {
+  constructor(basePath: string, options?: RouterOptions) {
     this.basePath = basePath;
-    const initial = parseRoute(location.pathname, basePath, location.search);
+    this.#memory = options?.memory === true;
+    const initial =
+      options?.initialRoute ?? paths.parseRoute(location.pathname, basePath, location.search);
     this.route = this.#captureTokens(initial, true);
-    this.#applySnapshot(
-      readRouteHistoryState(this.route, history.state, { restoreDiaryOpenYear: false }),
-    );
-    this.#currentEntryKey = stampInitialHistoryEntry(this.route);
+    if (!this.#memory) {
+      this.#applySnapshot(
+        routeHistory.readRouteHistoryState(this.route, history.state, {
+          restoreDiaryOpenYear: false,
+        }),
+      );
+      this.#currentEntryKey = routeHistory.stampInitialHistoryEntry(this.route);
+    }
   }
 
   /** Records the active signed-in user ID for history-state ownership checks. */
@@ -134,13 +109,13 @@ export class Router {
    */
   #captureTokens(route: Route, initial = false): Route {
     if (route.kind === 'invite') {
-      this.invitation = takeInviteToken(
-        route.invitation,
-        routePath({ kind: 'invite' }, this.basePath),
-      );
+      this.invitation = this.#memory
+        ? (route.invitation ?? '')
+        : takeInviteToken(route.invitation, paths.routePath({ kind: 'invite' }, this.basePath));
       return { kind: 'invite' };
     }
-    const scope = fragmentScopeOf(route);
+    if (this.#memory) return route;
+    const scope = routeHistory.fragmentScopeOf(route);
     if (scope !== undefined && (initial || location.hash.length > 1)) {
       this.#takeRouteFragment(scope);
     }
@@ -172,13 +147,14 @@ export class Router {
   }
 
   #patchCurrentState(patch: Record<string, unknown>, expectedPath?: string): void {
+    if (this.#memory) return;
     const targetPath =
       expectedPath ?? (this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`);
-    afterOwnSteps(() => {
+    back.afterOwnSteps(() => {
       if (targetPath !== undefined && `${location.pathname}${location.search}` !== targetPath) {
         return;
       }
-      safePatchCurrentHistoryState(patch);
+      routeHistory.safePatchCurrentHistoryState(patch);
     });
   }
 
@@ -194,12 +170,12 @@ export class Router {
     this.#searchStampTimer = undefined;
     const pending = this.#searchStampPending;
     this.#searchStampPending = undefined;
-    if (!pending) return;
+    if (!pending || this.#memory) return;
     this.#deferredSearch.delete(pending.entryKey);
-    const patch = boardSearchPatch(pending.search, pending.userId);
+    const patch = routeHistory.boardSearchPatch(pending.search, pending.userId);
     if (immediate) {
       if (`${location.pathname}${location.search}` === pending.path) {
-        safePatchCurrentHistoryState(patch);
+        routeHistory.safePatchCurrentHistoryState(patch);
       }
       return;
     }
@@ -209,31 +185,37 @@ export class Router {
   /** Stamps the active workspace onto the current `/today` or `/me/time` history entry without pushing. */
   rememberHistoryWorkspace(workspaceId: string, userId?: string): void {
     if (this.route.kind !== 'todayHub' && this.route.kind !== 'meTime') return;
+    if (this.#memory) {
+      this.historyWorkspaceId = workspaceId;
+      this.historyWorkspaceUserId = userId;
+      return;
+    }
     if (
       this.#writes === 0 &&
       this.historyWorkspaceId === workspaceId &&
       this.historyWorkspaceUserId === userId &&
-      readStringField(history.state, WORKSPACE_STATE) === workspaceId &&
-      readStringField(history.state, WORKSPACE_USER_STATE) === userId
+      routeHistory.readStringField(history.state, routeHistory.WORKSPACE_STATE) === workspaceId &&
+      routeHistory.readStringField(history.state, routeHistory.WORKSPACE_USER_STATE) === userId
     ) {
       return;
     }
     this.historyWorkspaceId = workspaceId;
     this.historyWorkspaceUserId = userId;
     this.#patchCurrentState({
-      [WORKSPACE_STATE]: workspaceId,
-      [WORKSPACE_USER_STATE]: userId,
+      [routeHistory.WORKSPACE_STATE]: workspaceId,
+      [routeHistory.WORKSPACE_USER_STATE]: userId,
     });
   }
 
   /** Updates the board view search query and coalesces its `history.replaceState` stamp. */
   setBoardSearch(search: string, userId?: string): void {
     if (this.route.kind !== 'board' && this.route.kind !== 'shared') return;
-    const owner = isSharedRoute(this.route) ? undefined : (userId ?? this.#activeUserId);
+    const owner = paths.isSharedRoute(this.route) ? undefined : (userId ?? this.#activeUserId);
     const nextUser = search ? owner : undefined;
     if (this.boardSearch === search && this.boardSearchUser === nextUser) return;
     this.boardSearch = search;
     this.boardSearchUser = nextUser;
+    if (this.#memory) return;
     const path =
       (this.#writes > 0 ? this.#heading : undefined) ?? `${location.pathname}${location.search}`;
     const entryKey = this.#currentEntryKey ?? `path:${path}`;
@@ -241,44 +223,51 @@ export class Router {
     clearTimeout(this.#searchStampTimer);
     this.#searchStampTimer = setTimeout(() => {
       this.flushBoardSearch();
-    }, SEARCH_STAMP_DELAY);
+    }, routeHistory.SEARCH_STAMP_DELAY);
   }
 
   /** Records the earliest expanded year on the current diary history entry without pushing. */
   setDiaryReach(year: number | undefined): void {
     if (this.route.kind !== 'diary') return;
-    const next = normalizeDiaryReach(year);
+    const next = routeHistory.normalizeDiaryReach(year);
     if (this.diaryReach === next) return;
     this.diaryReach = next;
-    this.#patchCurrentState({ [DIARY_REACH_STATE]: next });
+    this.#patchCurrentState({ [routeHistory.DIARY_REACH_STATE]: next });
   }
 
   /** Records an inline opened diary year on `history.state` (restored on `popstate` only). */
   setDiaryOpenYear(year: string | undefined): void {
     if (this.route.kind !== 'diary') return;
-    const next = normalizeDiaryYear(year);
+    const next = routeHistory.normalizeDiaryYear(year);
+    if (this.#memory) {
+      this.diaryOpenYear = next;
+      return;
+    }
     if (
       this.#writes === 0 &&
       this.diaryOpenYear === next &&
-      readYearField(history.state, DIARY_OPEN_YEAR_STATE) === next
+      routeHistory.readYearField(history.state, routeHistory.DIARY_OPEN_YEAR_STATE) === next
     ) {
       return;
     }
     this.diaryOpenYear = next;
-    this.#patchCurrentState({ [DIARY_OPEN_YEAR_STATE]: next });
+    this.#patchCurrentState({ [routeHistory.DIARY_OPEN_YEAR_STATE]: next });
   }
 
   /** Starts following the back, forward, pagehide, and same-document fragment navigations. */
   listen(): () => void {
+    if (this.#memory) return () => undefined;
     const onPopState = (): void => {
       if (this.#writes > 0) return;
       if (this.#searchStampPending) this.#deferredSearch.save(this.#searchStampPending);
       this.#cancelBoardSearchStamp();
-      const parsed = parseRoute(location.pathname, this.basePath, location.search);
+      const parsed = paths.parseRoute(location.pathname, this.basePath, location.search);
       const next = this.#captureTokens(parsed);
-      const landedKey = readStringField(history.state, ENTRY_KEY_STATE);
+      const landedKey = routeHistory.readStringField(history.state, routeHistory.ENTRY_KEY_STATE);
       this.#currentEntryKey = landedKey;
-      const snapshot = readRouteHistoryState(next, history.state, { restoreDiaryOpenYear: true });
+      const snapshot = routeHistory.readRouteHistoryState(next, history.state, {
+        restoreDiaryOpenYear: true,
+      });
       this.#deferredSearch.restoreFor(
         next,
         landedKey,
@@ -286,11 +275,11 @@ export class Router {
         snapshot,
       );
       this.#applySnapshot(snapshot);
-      if (sameRoute(next, this.route)) return;
+      if (paths.sameRoute(next, this.route)) return;
       this.route = next;
     };
     const onHashChange = (): void => {
-      const scope = fragmentScopeOf(this.route);
+      const scope = routeHistory.fragmentScopeOf(this.route);
       if (scope !== undefined && location.hash.length > 1) {
         this.#takeRouteFragment(scope);
       }
@@ -298,7 +287,7 @@ export class Router {
     const onPageHide = (): void => {
       this.flushBoardSearch();
     };
-    const offBeforeOverlayPush = onBeforeOverlayPush(() => {
+    const offBeforeOverlayPush = back.onBeforeOverlayPush(() => {
       this.flushBoardSearch(true);
     });
     window.addEventListener('popstate', onPopState);
@@ -314,7 +303,7 @@ export class Router {
   }
 
   href(route: RouteTarget): string {
-    return routePath(route, this.basePath);
+    return paths.routePath(route, this.basePath);
   }
 
   /** The address of the page of an invitation, by its token. */
@@ -326,36 +315,56 @@ export class Router {
   restart(route: RouteTarget, options: { replace?: boolean; query?: string } = {}): void {
     this.#cancelBoardSearchStamp();
     this.#deferredSearch.clear();
-    loadAnew(this.href(route) + (options.query ? `?${options.query}` : ''), options.replace);
+    if (this.#memory) {
+      this.#applySnapshot({
+        workspaceId: undefined,
+        workspaceUserId: undefined,
+        cardDepth: 0,
+        cardFromBoard: false,
+        boardSearch: '',
+        boardSearchUser: undefined,
+        diaryReach: undefined,
+        diaryOpenYear: undefined,
+      });
+      this.route = this.#captureTokens(paths.settled(route));
+      return;
+    }
+    back.loadAnew(this.href(route) + (options.query ? `?${options.query}` : ''), options.replace);
   }
 
   /** Goes to a route. `replace` puts it in place of the current entry instead of after it. */
   go(route: RouteTarget, options: RouteTransitionOptions = {}): void {
     this.flushBoardSearch();
     const previous = this.route;
-    const next = this.#captureTokens(settled(route));
-    const path = routePath(next, this.basePath);
-    if (isSharedRoute(next) !== isSharedRoute(previous)) {
+    const next = this.#captureTokens(paths.settled(route));
+    const path = paths.routePath(next, this.basePath);
+    if (!this.#memory && paths.isSharedRoute(next) !== paths.isSharedRoute(previous)) {
       window.location.assign(path);
       return;
     }
-    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
     const before = this.#snapshot();
     this.#applySnapshot(
-      transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
+      routeHistory.transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
     );
+    if (this.#memory) {
+      this.route = next;
+      return;
+    }
+    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
     if (path !== shown) {
       const replace = options.replace === true;
-      const entryKey = replace ? (this.#currentEntryKey ?? nextEntryKey()) : nextEntryKey();
+      const entryKey = replace
+        ? (this.#currentEntryKey ?? routeHistory.nextEntryKey())
+        : routeHistory.nextEntryKey();
       this.#currentEntryKey = entryKey;
-      const nextState = buildRouteHistoryState(next, this.#snapshot(), entryKey);
+      const nextState = routeHistory.buildRouteHistoryState(next, this.#snapshot(), entryKey);
       this.#writes += 1;
       this.#heading = path;
-      afterOwnSteps(() => {
-        const released = releaseOverlayEntries();
+      back.afterOwnSteps(() => {
+        const released = back.releaseOverlayEntries();
         const stepsToDrop = replace ? released : released - 1;
         if (stepsToDrop > 0) {
-          stepBackThen(stepsToDrop, () => {
+          back.stepBackThen(stepsToDrop, () => {
             this.#writes -= 1;
             history.replaceState(nextState, '', path);
           });
@@ -366,18 +375,18 @@ export class Router {
         else history.pushState(nextState, '', path);
       });
     } else {
-      const diaryPatch = samePathDiaryPatch(next, before, this.#snapshot(), options);
+      const diaryPatch = routeHistory.samePathDiaryPatch(next, before, this.#snapshot(), options);
       if (diaryPatch) this.#patchCurrentState(diaryPatch);
     }
     this.route = next;
     // A newer build is there: the step is written as any other, then the page is loaded
     // anew on the entry the history is on, where one in this page would go on asking for
     // chunks that are gone. Its history state comes back with it.
-    if (path !== shown && !options.replace && updated.current) void reloadOnce(afterOwnSteps);
+    if (path !== shown && !options.replace && updated.current) void reloadOnce(back.afterOwnSteps);
   }
 
   openContainer(container: ContainerPlace): void {
-    this.go(placeRoute(container));
+    this.go(paths.placeRoute(container));
   }
 
   openPage(pageId: string | undefined, options: { replace?: boolean } = {}): void {
@@ -457,30 +466,31 @@ export class Router {
     if (this.route.kind !== 'board' && this.route.kind !== 'shared') return;
     if (this.route.cardId === undefined) return;
     this.flushBoardSearch();
-    const withoutCard = settled({ ...this.route, cardId: undefined });
+    const withoutCard = paths.settled({ ...this.route, cardId: undefined });
     const [depth, fromBoard] = [this.#cardDepth, this.#cardFromBoard];
     this.#cardDepth = 0;
     this.#cardFromBoard = false;
-    if (depth <= 0) {
+    if (this.#memory || depth <= 0) {
       this.go(withoutCard, { replace: true });
       return;
     }
-    const path = routePath(withoutCard, this.basePath);
-    const entryKey = this.#currentEntryKey ?? nextEntryKey();
+    const path = paths.routePath(withoutCard, this.basePath);
+    const entryKey = this.#currentEntryKey ?? routeHistory.nextEntryKey();
     if (!fromBoard) this.#currentEntryKey = entryKey;
     const nextState = fromBoard
       ? null
-      : buildRouteHistoryState(withoutCard, this.#snapshot(), entryKey);
+      : routeHistory.buildRouteHistoryState(withoutCard, this.#snapshot(), entryKey);
     this.route = withoutCard;
     this.#writes += 1;
     this.#heading = path;
-    afterOwnSteps(() => {
-      const steps = depth + Math.max(releaseOverlayEntries(), overlayDepth(history.state));
+    back.afterOwnSteps(() => {
+      const steps =
+        depth + Math.max(back.releaseOverlayEntries(), back.overlayDepth(history.state));
       if (fromBoard) {
         this.#writes -= 1;
-        stepBack(steps);
+        back.stepBack(steps);
       } else {
-        stepBackThen(steps, () => {
+        back.stepBackThen(steps, () => {
           this.#writes -= 1;
           history.replaceState(nextState, '', path);
         });

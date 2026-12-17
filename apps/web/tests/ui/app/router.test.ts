@@ -949,6 +949,75 @@ describe('moving about', () => {
       stop();
     }
   });
+
+  it('starts at initialRoute and stays in memory without touching history or location when memory is true', () => {
+    history.replaceState({ kept: true }, '', '/storybook/iframe.html?id=example--story');
+    const pushSpy = vi.spyOn(history, 'pushState');
+    const replaceSpy = vi.spyOn(history, 'replaceState');
+    const backSpy = vi.spyOn(history, 'back');
+    try {
+      const router = new Router('', {
+        initialRoute: { kind: 'todayHub' },
+        memory: true,
+      });
+      expect(router.route).toEqual({ kind: 'todayHub' });
+      expect(`${location.pathname}${location.search}`).toBe(
+        '/storybook/iframe.html?id=example--story',
+      );
+      expect(pushSpy).not.toHaveBeenCalled();
+      expect(replaceSpy).not.toHaveBeenCalled();
+
+      const stop = router.listen();
+      router.rememberHistoryWorkspace('ws-team', 'user-1');
+      expect(router.historyWorkspaceId).toBe('ws-team');
+      expect(router.historyWorkspaceUserId).toBe('user-1');
+
+      router.go({ workspaceId: 'ws-team', boardId: 'board-1', viewId: 'view-1' });
+      expect(router.route).toEqual({
+        kind: 'board',
+        workspaceId: 'ws-team',
+        boardId: 'board-1',
+        viewId: 'view-1',
+      });
+      router.setBoardSearch('roadmap', 'user-1');
+      expect(router.boardSearch).toBe('roadmap');
+      router.openCard('card-1');
+      expect(router.route).toMatchObject({ kind: 'board', cardId: 'card-1' });
+      router.closeCard();
+      expect(router.route).toEqual({
+        kind: 'board',
+        workspaceId: 'ws-team',
+        boardId: 'board-1',
+        viewId: 'view-1',
+      });
+      router.go({ workspaceId: 'ws-personal', diaryId: 'd-1', monthDay: '11-13' });
+      router.setDiaryReach(2024);
+      router.setDiaryOpenYear('2024');
+      expect(router.diaryReach).toBe(2024);
+      expect(router.diaryOpenYear).toBe('2024');
+      router.restart({ kind: 'todayHub' });
+      expect(router.route).toEqual({ kind: 'todayHub' });
+      expect(router.historyWorkspaceId).toBeUndefined();
+      expect(router.historyWorkspaceUserId).toBeUndefined();
+      expect(router.boardSearch).toBe('');
+      expect(router.boardSearchUser).toBeUndefined();
+      expect(router.diaryReach).toBeUndefined();
+      expect(router.diaryOpenYear).toBeUndefined();
+
+      stop();
+      expect(`${location.pathname}${location.search}`).toBe(
+        '/storybook/iframe.html?id=example--story',
+      );
+      expect(history.state).toEqual({ kept: true });
+      expect(pushSpy).not.toHaveBeenCalled();
+      expect(replaceSpy).not.toHaveBeenCalled();
+      expect(backSpy).not.toHaveBeenCalled();
+    } finally {
+      pushSpy.mockRestore();
+      replaceSpy.mockRestore();
+      backSpy.mockRestore();
+    }
+  });
 });
 
 describe('the language', () => {
