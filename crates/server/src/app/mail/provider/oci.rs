@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::super::outbound::{Outbound, Outcome, Outgoing};
+use super::super::outbound::{Outbound, Outcome, Outgoing, SENDER_NAME};
 use super::http_signature::{SigningKey, authorization};
 use super::{Answer, host_of};
 use crate::config::mail::OciKeys;
@@ -57,17 +57,7 @@ impl Oci {
     }
 
     async fn deliver(&self, message: &Outgoing) -> Outcome {
-        let body = json!({
-            "sender": {
-                "senderAddress": {"email": message.from.as_str()},
-                "compartmentId": self.compartment,
-            },
-            "recipients": {"to": [{"email": message.to.as_str()}]},
-            "subject": message.subject,
-            "bodyText": message.plain,
-            "bodyHtml": message.html,
-        })
-        .to_string();
+        let body = submit_body(&self.compartment, message);
         let printer = jiff::fmt::rfc2822::DateTimePrinter::new();
         let date = match printer.timestamp_to_rfc9110_string(&jiff::Timestamp::now()) {
             Ok(date) => date,
@@ -104,6 +94,24 @@ impl Oci {
             Err(outcome) => outcome,
         }
     }
+}
+
+/// Builds the JSON payload for OCI `SubmitEmail`, including the `FVOCI` sender display name.
+fn submit_body(compartment: &str, message: &Outgoing) -> String {
+    json!({
+        "sender": {
+            "senderAddress": {
+                "email": message.from.as_str(),
+                "name": SENDER_NAME,
+            },
+            "compartmentId": compartment,
+        },
+        "recipients": {"to": [{"email": message.to.as_str()}]},
+        "subject": message.subject,
+        "bodyText": message.plain,
+        "bodyHtml": message.html,
+    })
+    .to_string()
 }
 
 impl Outbound for Oci {
@@ -155,6 +163,25 @@ mod tests {
                 .to_string()
                 .into_bytes(),
         }
+    }
+
+    #[test]
+    fn submit_body_carries_fvoci_sender_name_and_email() {
+        let message = Outgoing {
+            from: "sender@example.test".parse().expect("sender mailbox"),
+            to: "recipient@example.test".parse().expect("recipient mailbox"),
+            subject: "FVOCI".to_owned(),
+            plain: "Plain".to_owned(),
+            html: "<p>HTML</p>".to_owned(),
+            language: crate::app::language::Language::English,
+        };
+        let value: Value =
+            serde_json::from_str(&submit_body("ocid1.compartment.oc1..test", &message))
+                .expect("JSON submit body");
+        assert_eq!(
+            value["sender"]["senderAddress"],
+            json!({"email": "sender@example.test", "name": "FVOCI"})
+        );
     }
 
     #[test]

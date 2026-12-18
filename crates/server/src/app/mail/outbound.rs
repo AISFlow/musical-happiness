@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use crate::app::language::Language;
 
+/// Human-facing sender display name carried in outgoing mail headers and provider payloads.
+pub(super) const SENDER_NAME: &str = "FVOCI";
+
 /// An address a message comes from or goes to: one that the model takes for an
 /// address ([`fvoci_model::is_email_valid`]), as an account's and an invitation's are.
 #[derive(Clone, PartialEq, Eq)]

@@ -218,7 +218,7 @@ impl App {
         Ok(Written::Letter(
             Letter {
                 to: mail.recipient.clone(),
-                content: edu_verification_content(&link, &org_name, fields.language()),
+                content: Content::edu_verification(&link, &org_name, fields.language()),
             },
             None,
         ))
@@ -335,32 +335,4 @@ fn edu_request_error(refusal: EduRequestRefusal) -> AppError {
         }
         EduRequestRefusal::NotFound => AppError::not_found("organization"),
     }
-}
-
-/// Builds the localized EDU verification email carrying the single-use confirmation link.
-fn edu_verification_content(link: &SecretLink, org_name: &str, language: Language) -> Content {
-    let label = if org_name.trim().is_empty() {
-        "FVOCI"
-    } else {
-        org_name.trim()
-    };
-    let (subject, intro, ending) = match language {
-        Language::Korean => (
-            "FVOCI 교육(EDU) 플랜 인증",
-            format!(
-                "“{label}” 조직의 교육(EDU) 플랜 적용을 완료하려면 아래 링크를 열어 주세요. \
-                 이 링크는 24시간 동안 한 번만 사용할 수 있습니다."
-            ),
-            "이 요청을 하지 않으셨다면 이 메일을 무시하셔도 됩니다.",
-        ),
-        Language::English => (
-            "Verify your academic email for FVOCI EDU",
-            format!(
-                "Open the link below to activate the EDU plan for “{label}”. \
-                 This link works once and expires after 24 hours."
-            ),
-            "If you did not request EDU verification, you can ignore this email.",
-        ),
-    };
-    Content::link(subject, &intro, ending, link.as_str(), language)
 }

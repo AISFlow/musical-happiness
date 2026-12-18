@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::app::App;
 use crate::app::language::Language;
-use crate::app::mail::content::{Content, one_line};
+use crate::app::mail::content::{Action, Card, Content, DetailRow, one_line};
 use crate::app::mail::{Letter, Mailer, Written};
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -71,10 +71,20 @@ impl App {
 impl Content {
     /// The notice that the forms of `org_name` took the cap of `period`: they take a
     /// tenth more, then none until the next month, whose start is told in UTC.
-    fn form_quota(link: &str, language: Language, period: PeriodYm, org_name: &str) -> Self {
-        let resets = period.resets_at().strftime("%Y-%m-%d %H:%M UTC");
+    pub(in crate::app::mail) fn form_quota(
+        link: &str,
+        language: Language,
+        period: PeriodYm,
+        org_name: &str,
+    ) -> Self {
+        let resets = period
+            .resets_at()
+            .strftime("%Y-%m-%d %H:%M UTC")
+            .to_string();
+        let period_text = period.to_string();
         let org = one_line(org_name, 80);
-        let (subject, intro, ending) = match language {
+        let (subject, intro, ending, org_label, period_label, resets_label, button) = match language
+        {
             Language::Korean => {
                 let prefix = if org.is_empty() {
                     "조직의".to_owned()
@@ -93,7 +103,11 @@ impl Content {
                          10%까지는 더 받고, 그 뒤의 응답은 새 달이 시작되는 {resets}까지 받지 \
                          않습니다."
                     ),
-                    "조직 설정의 사용량에서 확인할 수 있습니다.",
+                    "조직 설정의 사용량 화면에서 자세한 내역을 확인해 주세요.",
+                    "조직",
+                    "대상 기간",
+                    "한도 초기화",
+                    "조직 사용량 확인",
                 )
             }
             Language::English => {
@@ -115,16 +129,41 @@ impl Content {
                          until the new month starts at {resets}."
                     ),
                     "You can see the usage in your organization's settings.",
+                    "Organization",
+                    "Period",
+                    "Resets at",
+                    "View organization usage",
                 )
             }
         };
-        Self::letter(
-            subject.clone(),
-            Some(&subject),
-            &intro,
-            ending,
-            link,
+        let mut details = Vec::with_capacity(3);
+        if !org.is_empty() {
+            details.push(DetailRow {
+                label: org_label,
+                value: &org,
+            });
+        }
+        details.push(DetailRow {
+            label: period_label,
+            value: &period_text,
+        });
+        details.push(DetailRow {
+            label: resets_label,
+            value: &resets,
+        });
+        Self::card(Card {
             language,
-        )
+            subject: subject.clone(),
+            heading: &subject,
+            preheader: &intro,
+            paragraphs: &[&intro],
+            details: &details,
+            action: Some(Action {
+                label: button,
+                url: link,
+            }),
+            ending: Some(ending),
+            plain_lead: Some(&subject),
+        })
     }
 }
