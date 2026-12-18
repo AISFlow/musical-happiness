@@ -47,7 +47,7 @@ async fn invitation_mail_delivers_the_same_link_privately_in_recipient_or_sender
             [
                 format!("이 메일을 받은 이유: {ORG_NAME}에 속한 사람이"),
                 "그 7일 뒤에 지웁니다".to_owned(),
-                "이 서버의 운영자에게 요청하세요".to_owned(),
+                "이 서버의 운영자에게 요청해 주세요".to_owned(),
             ]
         } else {
             assert!(message.decoded.contains("lang=\"en\""));

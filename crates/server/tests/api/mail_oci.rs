@@ -42,6 +42,7 @@ async fn recovery_and_invitation_mail_leave_through_oci_signed() {
         reset.body["sender"]["senderAddress"]["email"],
         "sender@example.test"
     );
+    assert_eq!(reset.body["sender"]["senderAddress"]["name"], "FVOCI");
     assert_eq!(reset.body["sender"]["compartmentId"], OCI_COMPARTMENT);
     assert!(reset.text.contains("/reset-password#"), "{}", reset.text);
     assert!(

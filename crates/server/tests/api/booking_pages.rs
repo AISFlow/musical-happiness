@@ -3,11 +3,14 @@
 //! by nobody; a slot is booked once (409 `slot_taken` for the other), and an address
 //! given a new token, or a body too big, is refused as the routes of a form refuse it.
 
+use std::time::Duration;
+
 use fvoci_model::{Card, Container, IssuedCalendarFeed};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::fake_smtp::FakeSmtp;
 use crate::guests::guest_of_the_workspace;
 
 /// A board of the first user with a due date property and a person property, and a
@@ -380,4 +383,73 @@ async fn only_a_board_admin_hosts_a_page_and_a_demoted_hosts_page_opens_nothing(
         .await
         .check_not_found();
     ts.teardown().await;
+}
+
+#[tokio::test]
+async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let ts = Setup::local_mode()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board: Container = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({
+                "workspaceId": ROOT_WORKSPACE_ID,
+                "visibility": "open",
+                "title": "Secret board title",
+                "cardProperties": [
+                    {"id": "due", "name": "Due", "type": "date", "options": []},
+                    {"id": "who", "name": "Host", "type": "person", "options": []},
+                ],
+            }),
+        )
+        .await
+        .created_json();
+    let page: Value = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/boards/{}/booking-pages", board.id),
+            &every_day(),
+        )
+        .await
+        .created_json();
+    let address = format!("/book/{}", page["token"].as_str().expect("token"));
+    let anonymous = ts.anonymous();
+    let public: Value = anonymous.get(&address).await.ok_json();
+    let start = public["slots"][1]["start"].clone();
+    anonymous
+        .post(&format!("{address}/slots"), &claim("ada", &start))
+        .await
+        .check_ok();
+    let messages = smtp.received(1).await;
+    assert!(ts.app.finish_background(Duration::from_secs(10)).await);
+    assert_eq!(messages[0].recipient, "ada@example.com");
+    assert!(
+        messages[0].message.lines().any(|line| {
+            line.starts_with("From:")
+                && line.contains("FVOCI")
+                && line.contains("sender@example.test")
+        }),
+        "From header must carry FVOCI display name: {}",
+        messages[0].message
+    );
+    assert!(
+        !messages[0].decoded.contains("http://")
+            && !messages[0].decoded.contains("https://")
+            && !messages[0].decoded.contains("<a "),
+        "guest booking confirmation must carry no links: {}",
+        messages[0].decoded
+    );
+    assert!(
+        messages[0].decoded.contains("Office hours"),
+        "{}",
+        messages[0].decoded
+    );
+    ts.teardown().await;
+    smtp.stop().await;
 }

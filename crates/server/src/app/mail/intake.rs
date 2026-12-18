@@ -4,3 +4,6 @@
 
 mod booking;
 mod form_quota;
+
+#[cfg(test)]
+pub(super) use booking::Booked;

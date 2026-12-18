@@ -8,7 +8,7 @@ use std::pin::Pin;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::super::outbound::{Outbound, Outcome, Outgoing};
+use super::super::outbound::{Outbound, Outcome, Outgoing, SENDER_NAME};
 use super::Answer;
 use crate::config::mail::{CloudflareKeys, Secret};
 
@@ -34,7 +34,10 @@ impl Cloudflare {
 
     async fn deliver(&self, message: &Outgoing) -> Outcome {
         let body = Sending {
-            from: message.from.as_str(),
+            from: FromAddress {
+                address: message.from.as_str(),
+                name: SENDER_NAME,
+            },
             to: message.to.as_str(),
             subject: &message.subject,
             text: &message.plain,
@@ -52,10 +55,17 @@ impl Cloudflare {
     }
 }
 
+/// Sender address and display name as Cloudflare Email Service's REST API takes it.
+#[derive(Serialize)]
+struct FromAddress<'a> {
+    address: &'a str,
+    name: &'static str,
+}
+
 /// The body of a sending request: one recipient, the message in plain text and HTML.
 #[derive(Serialize)]
 struct Sending<'a> {
-    from: &'a str,
+    from: FromAddress<'a>,
     to: &'a str,
     subject: &'a str,
     text: &'a str,
@@ -123,6 +133,25 @@ mod tests {
             error_type: None,
             body: body.as_bytes().to_vec(),
         }
+    }
+
+    #[test]
+    fn sending_payload_carries_fvoci_sender_name_and_address_field() {
+        let body = Sending {
+            from: FromAddress {
+                address: "sender@example.test",
+                name: SENDER_NAME,
+            },
+            to: "recipient@example.test",
+            subject: "FVOCI",
+            text: "Plain",
+            html: "<p>HTML</p>",
+        };
+        let value = serde_json::to_value(&body).expect("serialized sending body");
+        assert_eq!(
+            value["from"],
+            serde_json::json!({"address": "sender@example.test", "name": "FVOCI"})
+        );
     }
 
     #[test]

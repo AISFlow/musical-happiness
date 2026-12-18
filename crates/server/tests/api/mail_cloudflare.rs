@@ -67,7 +67,10 @@ async fn recovery_and_invitation_mail_leave_through_cloudflare() {
     let reset = fake.taken(1).await.remove(0);
     assert!(reset.signed, "under the account's token");
     assert_eq!(reset.to, "user1@sample.com");
-    assert_eq!(reset.body["from"], "sender@example.test");
+    assert_eq!(
+        reset.body["from"],
+        json!({"address": "sender@example.test", "name": "FVOCI"})
+    );
     assert!(reset.text.contains("/reset-password#"), "{}", reset.text);
     assert!(
         reset.body["html"]

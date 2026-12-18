@@ -6,7 +6,7 @@ use fvoci_model::passkey::PASSKEY_LABEL_MAX_CHARS;
 use fvoci_store::ClaimedMail;
 use serde::{Deserialize, Serialize};
 
-use super::content::{Content, escape, one_line};
+use super::content::{Card, Content, DetailRow, PLACE_LONGEST, one_line};
 use super::{Letter, Mailer, Written};
 use crate::app::App;
 use crate::app::language::Language;
@@ -51,8 +51,9 @@ impl App {
 impl Content {
     /// The security notice that a new passkey named `label` was added to `username`.
     pub(super) fn passkey_added(username: &str, label: &str, language: Language) -> Self {
+        let shown_account = one_line(username, PLACE_LONGEST);
         let shown_label = one_line(label, PASSKEY_LABEL_MAX_CHARS);
-        let (subject, said, ending) = match language {
+        let (subject, heading, account_label, passkey_label, said, ending) = match language {
             Language::English => {
                 let said = if shown_label.is_empty() {
                     format!("A new passkey was added to your FVOCI account {username}.")
@@ -63,8 +64,11 @@ impl Content {
                 };
                 (
                     "A new passkey was added to your FVOCI account",
+                    "New passkey added",
+                    "Account",
+                    "Passkey",
                     said,
-                    "If you did not add this passkey, remove it in your account security settings and change your password right away.",
+                    "If you did not add this passkey, open FVOCI directly from your usual bookmark or browser, remove it in Account Settings → Security, and change your password right away.",
                 )
             }
             Language::Korean => {
@@ -77,22 +81,38 @@ impl Content {
                 };
                 (
                     "FVOCI 계정에 새 패스키가 추가되었습니다",
+                    "새 패스키 등록 알림",
+                    "계정",
+                    "패스키",
                     said,
-                    "직접 추가하지 않았다면 계정 보안 설정에서 해당 패스키를 삭제하고 즉시 비밀번호를 변경하세요.",
+                    "직접 추가하지 않으셨다면 평소 사용하시는 브라우저나 북마크로 FVOCI에 직접 접속해 ‘계정 설정 → 보안’에서 해당 패스키를 삭제하고 즉시 비밀번호를 변경해 주세요.",
                 )
             }
         };
-        let tag = language.tag();
-        Self {
-            subject: subject.to_owned(),
-            plain: format!("{said}\n\n{ending}\n"),
-            html: format!(
-                "<!doctype html><html lang=\"{tag}\"><body><p>{}</p><p>{}</p></body></html>",
-                escape(&said),
-                escape(ending)
-            ),
-            language,
+        let mut details = Vec::with_capacity(2);
+        if !shown_account.is_empty() {
+            details.push(DetailRow {
+                label: account_label,
+                value: &shown_account,
+            });
         }
+        if !shown_label.is_empty() {
+            details.push(DetailRow {
+                label: passkey_label,
+                value: &shown_label,
+            });
+        }
+        Self::card(Card {
+            language,
+            subject: subject.to_owned(),
+            heading,
+            preheader: &said,
+            paragraphs: &[&said],
+            details: &details,
+            action: None,
+            ending: Some(ending),
+            plain_lead: None,
+        })
     }
 }
 
@@ -115,6 +135,8 @@ mod tests {
                 "{}",
                 content.plain
             );
+            assert!(!content.plain.contains("http"), "{}", content.plain);
+            assert!(!content.html.contains("<a "), "{}", content.html);
             assert!(content.html.contains("a&lt;b"), "{}", content.html);
             assert!(
                 content.html.contains("&lt;b&gt;YubiKey 5C&lt;/b&gt;"),

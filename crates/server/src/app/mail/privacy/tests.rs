@@ -185,7 +185,7 @@ fn the_yearly_notice_tells_each_source_and_the_ways_to_stop_it() {
     assert!(both.html.starts_with("<!doctype html><html lang=\"ko\">"));
     assert!(
         both.plain
-            .contains("이 서버의 운영자에게 문의하세요:\nhttps://fvoci.test")
+            .contains("이 서버의 운영자에게 문의해 주세요:\nhttps://fvoci.test")
     );
     assert!(!both.plain.contains("privacy policy:"));
 }

@@ -1,8 +1,8 @@
 //! The confirmation to whoever booked a slot of office hours (`booking_confirmation`):
 //! queued with the slot, and written as its turn comes while the slot is still booked.
 //! It says the page's title and the slot's time in the page's time zone and in UTC; it
-//! carries no address of the page, whose token its host may change, nor anything of the
-//! board the booking became a card on.
+//! carries no links at all, neither the booking page address (whose token its host may
+//! change) nor the server root nor anything of the board the booking became a card on.
 
 use fvoci_store::ClaimedMail;
 use jiff::Timestamp;
@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::app::App;
 use crate::app::language::Language;
-use crate::app::mail::content::{Content, one_line};
+use crate::app::mail::content::{Card, Content, DetailRow, one_line};
 use crate::app::mail::{Letter, Mailer, Written};
 use crate::error::AppError;
 
@@ -29,13 +29,13 @@ struct BookingMail {
 }
 
 /// What a confirmation says of the slot.
-struct Booked<'a> {
+pub(in crate::app::mail) struct Booked<'a> {
     /// The title of the page, on one line.
-    title: &'a str,
+    pub(in crate::app::mail) title: &'a str,
     /// Its start and end, in the page's time zone.
-    local: String,
+    pub(in crate::app::mail) local: String,
     /// Its start, in UTC.
-    utc: String,
+    pub(in crate::app::mail) utc: String,
 }
 
 impl App {
@@ -70,11 +70,10 @@ impl App {
             utc: start.strftime("%Y-%m-%d %H:%M UTC").to_string(),
         };
         let language = Language::first_of([Language::written_in(&fields.language)]);
-        let link = self.settings().server_url().at("/");
         Ok(Written::Letter(
             Letter {
                 to: mail.recipient.clone(),
-                content: Content::booking_confirmation(&link, language, &booked),
+                content: Content::booking_confirmation(language, &booked),
             },
             None,
         ))
@@ -87,29 +86,57 @@ fn moment(millis: i64) -> Option<Timestamp> {
 }
 
 impl Content {
-    /// The confirmation that the slot `booked` is booked.
-    fn booking_confirmation(link: &str, language: Language, booked: &Booked<'_>) -> Self {
-        let Booked { title, local, utc } = booked;
-        let (subject, intro, ending) = match language {
+    /// The confirmation that the slot `booked` is booked, rendered with zero links.
+    pub(in crate::app::mail) fn booking_confirmation(
+        language: Language,
+        booked: &Booked<'_>,
+    ) -> Self {
+        let title = one_line(booked.title, TITLE_LONGEST);
+        let local = &booked.local;
+        let utc = &booked.utc;
+        let (subject, intro, ending, booking_label, time_label, utc_label) = match language {
             Language::Korean => (
                 format!("예약이 확정되었습니다: {title}"),
                 format!("{title} 예약이 확정되었습니다. 시간: {local} ({utc})."),
                 "시간을 바꾸거나 취소하려면 예약을 받은 분께 직접 연락해 주세요.",
+                "예약 항목",
+                "예약 일시",
+                "표준시(UTC)",
             ),
             Language::English => (
                 format!("Your booking is confirmed: {title}"),
                 format!("Your booking of {title} is confirmed for {local} ({utc})."),
                 "To change or cancel it, please contact your host directly.",
+                "Booking",
+                "Time",
+                "UTC",
             ),
         };
-        Self::letter(
-            subject.clone(),
-            Some(&subject),
-            &intro,
-            ending,
-            link,
+        let details = [
+            DetailRow {
+                label: booking_label,
+                value: &title,
+            },
+            DetailRow {
+                label: time_label,
+                value: local,
+            },
+            DetailRow {
+                label: utc_label,
+                value: utc,
+            },
+        ];
+        Self::card(Card {
             language,
-        )
+            subject: subject.clone(),
+            heading: &subject,
+            preheader: &intro,
+            paragraphs: &[&intro],
+            details: &details,
+            action: None,
+            ending: Some(ending),
+            plain_lead: Some(&subject),
+        })
     }
 }
 
@@ -124,8 +151,7 @@ mod tests {
             local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
             utc: "2026-03-05 05:00 UTC".to_owned(),
         };
-        let content =
-            Content::booking_confirmation("https://example.com/", Language::Korean, &booked);
+        let content = Content::booking_confirmation(Language::Korean, &booked);
         assert!(
             content.plain.contains("(2026-03-05 05:00 UTC)"),
             "{}",
@@ -136,5 +162,41 @@ mod tests {
             "{}",
             content.plain
         );
+    }
+
+    #[test]
+    fn booking_confirmation_has_zero_links_and_escapes_title_in_both_languages() {
+        let booked = Booked {
+            title: "<b>Office & Hours</b> 'Q&A'\r\nLine2",
+            local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
+            utc: "2026-03-05 05:00 UTC".to_owned(),
+        };
+        for language in [Language::Korean, Language::English] {
+            let content = Content::booking_confirmation(language, &booked);
+            assert!(
+                !content.plain.contains("http"),
+                "guest booking confirmation must carry no links in plain text: {}",
+                content.plain
+            );
+            assert!(
+                !content.html.contains("<a "),
+                "guest booking confirmation must carry no anchors in HTML: {}",
+                content.html
+            );
+            assert!(
+                !content.subject.contains(['\r', '\n']),
+                "subject must stay one line: {:?}",
+                content.subject
+            );
+            assert!(
+                content
+                    .html
+                    .contains("&lt;b&gt;Office &amp; Hours&lt;/b&gt; &#39;Q&amp;A&#39; Line2"),
+                "{}",
+                content.html
+            );
+            assert!(!content.html.contains("<b>"), "{}", content.html);
+            assert!(!content.html.contains("&apos;"), "{}", content.html);
+        }
     }
 }

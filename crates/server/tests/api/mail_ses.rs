@@ -35,6 +35,15 @@ async fn recovery_and_invitation_mail_leave_through_ses_signed() {
     assert!(reset.signed, "a signature SES takes");
     assert_eq!(reset.to, "user1@sample.com");
     assert_eq!(reset.body["FromEmailAddress"], "sender@example.test");
+    assert!(
+        reset.mime.lines().any(|line| {
+            line.starts_with("From:")
+                && line.contains("FVOCI")
+                && line.contains("sender@example.test")
+        }),
+        "SES raw MIME From header must include FVOCI display name and sender address: {}",
+        reset.mime
+    );
     assert!(reset.text.contains("/reset-password#"), "{}", reset.text);
     assert!(
         reset.mime.contains("Content-Language: en"),

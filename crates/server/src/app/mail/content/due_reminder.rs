@@ -2,7 +2,7 @@
 
 use fvoci_model::DueReminderKind;
 
-use super::{Content, PLACE_LONGEST, one_line};
+use super::{Action, Card, Content, DetailRow, PLACE_LONGEST, one_line};
 use crate::app::language::Language;
 
 /// Fields rendered in a due-date reminder email.
@@ -42,7 +42,7 @@ impl Content {
                 } else {
                     format!("보드 “{board}”의 담당 카드 “{title}” 마감일({due_date})이 내일입니다.")
                 },
-                "카드에서 진행 상태를 확인하세요. 계정 알림 설정에서 마감 알림을 끌 수 있습니다.",
+                "카드에서 진행 상태를 확인해 주세요. 계정 알림 설정에서 마감 알림을 끌 수 있습니다.",
             ),
             (Language::Korean, DueReminderKind::DueDay) => (
                 format!("오늘 마감: {title}"),
@@ -51,7 +51,7 @@ impl Content {
                 } else {
                     format!("보드 “{board}”의 담당 카드 “{title}” 마감일({due_date})이 오늘입니다.")
                 },
-                "카드에서 진행 상태를 확인하세요. 계정 알림 설정에서 마감 알림을 끌 수 있습니다.",
+                "카드에서 진행 상태를 확인해 주세요. 계정 알림 설정에서 마감 알림을 끌 수 있습니다.",
             ),
             (Language::English, DueReminderKind::DayBefore) => (
                 format!("Due tomorrow: {title}"),
@@ -76,14 +76,39 @@ impl Content {
                 "Open the card to check its status. You can turn off due reminders in your notification settings.",
             ),
         };
-        Self::letter(
-            subject.clone(),
-            Some(&subject),
-            &intro,
-            ending,
-            link,
+        let (card_label, board_label, due_label, button) = match language {
+            Language::Korean => ("카드", "보드", "마감일", "카드 열기"),
+            Language::English => ("Card", "Board", "Due date", "Open card"),
+        };
+        let mut details = Vec::with_capacity(3);
+        details.push(DetailRow {
+            label: card_label,
+            value: &title,
+        });
+        if !board.is_empty() {
+            details.push(DetailRow {
+                label: board_label,
+                value: &board,
+            });
+        }
+        details.push(DetailRow {
+            label: due_label,
+            value: &due_date,
+        });
+        Self::card(Card {
             language,
-        )
+            subject: subject.clone(),
+            heading: &subject,
+            preheader: &intro,
+            paragraphs: &[&intro],
+            details: &details,
+            action: Some(Action {
+                label: button,
+                url: link,
+            }),
+            ending: Some(ending),
+            plain_lead: Some(&subject),
+        })
     }
 }
 
