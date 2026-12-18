@@ -43,7 +43,6 @@
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
-  import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import AccountFields from './AccountFields.svelte';
@@ -52,7 +51,7 @@
   import LegalLinks from './LegalLinks.svelte';
   import ResendLink from './ResendLink.svelte';
   import TermsConsent from './TermsConsent.svelte';
-  import { TermsAgreement } from './terms-agreement.svelte.ts';
+  import { TermsAgreement, type ConsentPolicy } from './terms-agreement.svelte.ts';
   import {
     accountFieldsUnder,
     formProblemsOf,
@@ -83,8 +82,8 @@
     onSso: (orgId: string) => Promise<void>;
     /** The address of the app's first page, for a link that lets nobody in. */
     homeHref: string;
-    /** The pages of the server's terms (`Account.legalLinks`); none without it. */
-    legalOf?: () => Promise<Links>;
+    /** The pages and versions of the server's terms (`Account.legalPolicy`); none without it. */
+    legalOf?: () => Promise<ConsentPolicy>;
     /** What the server says of itself (`Account.loginOptions`): whether it mails decides the forgotten-password link. */
     optionsOf?: (orgId: string | undefined) => Promise<LoginOptions>;
     /** Where "Forgot your password?" leads; the link shows only while the server sends mail. */
@@ -191,6 +190,7 @@
     if (working) return;
     const acceptedToken = token;
     working = true;
+    terms.problem = undefined;
     problem = undefined;
     unconfirmed = undefined;
     fieldProblems = {};
@@ -212,7 +212,7 @@
       if (ssoOrg !== undefined) return;
       const said = formProblemsOf(error, form ? FIELDS[form] : {});
       fieldProblems = said.fields;
-      problem = said.problem;
+      problem = terms.applyProblem(said.fields.consent, said.problem);
       if (said.first !== undefined) {
         await tick();
         document.getElementById(`account-${said.first}`)?.focus();
@@ -253,7 +253,8 @@
         if (!(await terms.check())) return;
         if (accountFields && !(await accountFields.checkConfirm())) return;
         const address = email.trim();
-        const accepted = await accept(acceptedToken, { displayName, email: address, password });
+        const account: NewAccount = { displayName, email: address, password, ...terms.consent };
+        const accepted = await accept(acceptedToken, account);
         if (accepted === 'waiting') {
           password = '';
           accountFields?.resetConfirm();
@@ -359,7 +360,9 @@
     onSignUpAgain={() => void signUpAgain()}
   />
 {:else}
-  <main class="grid min-h-dvh place-items-center p-4">
+  <main
+    class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+  >
     <div class="grid w-full max-w-sm gap-4" data-testid="invite-page">
       <p class="text-center text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
       {#await shown}

@@ -40,7 +40,8 @@ const ENTRY_FAILURE_TEXT = {
 function renderEntryFailure(appTarget: HTMLElement): void {
   const text = ENTRY_FAILURE_TEXT[locale];
   const main = document.createElement('main');
-  main.className = 'grid min-h-dvh place-items-center p-4';
+  main.className =
+    'grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]';
   const box = document.createElement('div');
   box.className = 'text-center';
   const alert = document.createElement('p');

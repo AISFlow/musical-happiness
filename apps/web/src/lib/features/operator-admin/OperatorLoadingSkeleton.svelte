@@ -42,7 +42,7 @@
 
 {#if fullPage}
   <main
-    class="operator-page flex min-h-dvh flex-col gap-5 px-4 py-6 sm:px-6"
+    class="operator-page flex min-h-[calc(100dvh-var(--safe-top))] flex-col gap-5 px-4 pt-6 pb-[calc(1.5rem+var(--safe-bottom))] sm:px-6"
     data-testid="operator-loading"
   >
     <span class="sr-only" role="status">{m.operator_loading()}</span>

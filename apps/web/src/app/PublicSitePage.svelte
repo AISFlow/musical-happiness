@@ -277,7 +277,8 @@
 
 <style>
   .site {
-    min-block-size: 100dvh;
+    min-block-size: calc(100dvh - var(--safe-top));
+    padding-block-end: var(--safe-bottom);
     background: var(--background);
     color: var(--foreground);
     word-break: keep-all;

@@ -28,6 +28,12 @@ export interface NewAccount {
   password: string;
   /** The name to be shown by; empty or left out for none. */
   displayName?: string;
+  /** Agreed to the terms of service, where the server names or versions them. */
+  acceptedTerms?: boolean;
+  /** Agreed to the privacy policy, where the server names or versions it. */
+  acceptedPrivacy?: boolean;
+  /** Confirmed being 14 or older, where the server asks for policy consent. */
+  confirmedAge?: boolean;
 }
 
 /** An account that starts an organization: whoever signs up without an invitation. */

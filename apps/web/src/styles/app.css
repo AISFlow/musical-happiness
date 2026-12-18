@@ -592,11 +592,129 @@
   }
 
   /*
+   * WebKit/Safari autofill paints its own background and dark text with UA
+   * `!important` rules that clash with the theme (especially on Brand Navy
+   * dark surfaces). Setting `--tw-inset-shadow` with opaque theme tokens covers
+   * the UA fill while composing cleanly with Tailwind's `focus-visible:ring-3`
+   * and `aria-invalid:ring-3` box-shadow rings.
+   */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  textarea:-webkit-autofill:hover,
+  textarea:-webkit-autofill:focus,
+  select:-webkit-autofill,
+  select:-webkit-autofill:hover,
+  select:-webkit-autofill:focus {
+    --tw-inset-shadow: 0 0 0 1000px var(--background) inset;
+    box-shadow: var(--tw-inset-shadow);
+    background-color: var(--background);
+    -webkit-text-fill-color: var(--foreground);
+    color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+
+  input:autofill,
+  input:autofill:hover,
+  input:autofill:focus,
+  textarea:autofill,
+  textarea:autofill:hover,
+  textarea:autofill:focus,
+  select:autofill,
+  select:autofill:hover,
+  select:autofill:focus {
+    --tw-inset-shadow: 0 0 0 1000px var(--background) inset;
+    box-shadow: var(--tw-inset-shadow);
+    background-color: var(--background);
+    -webkit-text-fill-color: var(--foreground);
+    color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark textarea:-webkit-autofill,
+  .dark textarea:-webkit-autofill:hover,
+  .dark textarea:-webkit-autofill:focus,
+  .dark select:-webkit-autofill,
+  .dark select:-webkit-autofill:hover,
+  .dark select:-webkit-autofill:focus {
+    --tw-inset-shadow: 0 0 0 1000px var(--card) inset;
+    background-color: var(--card);
+  }
+
+  .dark input:autofill,
+  .dark input:autofill:hover,
+  .dark input:autofill:focus,
+  .dark textarea:autofill,
+  .dark textarea:autofill:hover,
+  .dark textarea:autofill:focus,
+  .dark select:autofill,
+  .dark select:autofill:hover,
+  .dark select:autofill:focus {
+    --tw-inset-shadow: 0 0 0 1000px var(--card) inset;
+    background-color: var(--card);
+  }
+
+  /*
    * Forced colours (Windows' high contrast) take every background image away,
    * the drawn arrow with it: there the list is the system's control again,
-   * with the system's arrow, and needs no room for another.
+   * with the system's arrow, and needs no room for another. Autofilled fields
+   * yield back to system colours too.
    */
   @media (forced-colors: active) {
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    textarea:-webkit-autofill,
+    textarea:-webkit-autofill:hover,
+    textarea:-webkit-autofill:focus,
+    select:-webkit-autofill,
+    select:-webkit-autofill:hover,
+    select:-webkit-autofill:focus,
+    .dark input:-webkit-autofill,
+    .dark input:-webkit-autofill:hover,
+    .dark input:-webkit-autofill:focus,
+    .dark textarea:-webkit-autofill,
+    .dark textarea:-webkit-autofill:hover,
+    .dark textarea:-webkit-autofill:focus,
+    .dark select:-webkit-autofill,
+    .dark select:-webkit-autofill:hover,
+    .dark select:-webkit-autofill:focus {
+      --tw-inset-shadow: 0 0 transparent;
+      box-shadow: none;
+      background-color: transparent;
+      -webkit-text-fill-color: unset;
+      caret-color: auto;
+    }
+
+    input:autofill,
+    input:autofill:hover,
+    input:autofill:focus,
+    textarea:autofill,
+    textarea:autofill:hover,
+    textarea:autofill:focus,
+    select:autofill,
+    select:autofill:hover,
+    select:autofill:focus,
+    .dark input:autofill,
+    .dark input:autofill:hover,
+    .dark input:autofill:focus,
+    .dark textarea:autofill,
+    .dark textarea:autofill:hover,
+    .dark textarea:autofill:focus,
+    .dark select:autofill,
+    .dark select:autofill:hover,
+    .dark select:autofill:focus {
+      --tw-inset-shadow: 0 0 transparent;
+      box-shadow: none;
+      background-color: transparent;
+      -webkit-text-fill-color: unset;
+      caret-color: auto;
+    }
+
     select:not([multiple]):not([size]):not(.opacity-0) {
       -webkit-appearance: auto;
       appearance: auto;

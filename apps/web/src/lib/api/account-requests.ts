@@ -42,11 +42,15 @@ import { orgDeletionsWaiting } from './org-deletions.ts';
  * out, the handle for the server to make of the address.
  */
 function accountOf(account: NewAccount): Schemas['NewAccount'] {
+  const { acceptedTerms, acceptedPrivacy, confirmedAge } = account;
   return {
     ...(account.username?.trim() ? { username: account.username } : {}),
     email: account.email,
     password: account.password,
     ...(account.displayName ? { displayName: account.displayName } : {}),
+    ...(acceptedTerms !== undefined ? { acceptedTerms } : {}),
+    ...(acceptedPrivacy !== undefined ? { acceptedPrivacy } : {}),
+    ...(confirmedAge !== undefined ? { confirmedAge } : {}),
   };
 }
 

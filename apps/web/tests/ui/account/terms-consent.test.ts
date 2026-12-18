@@ -14,8 +14,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import InvitePage from '$lib/features/account/InvitePage.svelte';
 import SignInPage from '$lib/features/account/SignInPage.svelte';
+import {
+  TermsAgreement,
+  type ConsentPolicy,
+} from '$lib/features/account/terms-agreement.svelte.ts';
 import type { LegalLinks } from '$lib/logic/legal-links.ts';
-import { BackendError, type Registration } from '$lib/state/backend.ts';
+import { BackendError, type NewAccount, type Registration } from '$lib/state/backend.ts';
 
 afterEach(() => {
   cleanup();
@@ -31,7 +35,7 @@ async function fill(label: RegExp, value: string): Promise<void> {
 }
 
 /** The sign-in page, its registration form shown and filled in. */
-async function registering(legalOf?: () => Promise<LegalLinks>) {
+async function registering(legalOf?: () => Promise<ConsentPolicy>) {
   const onRegister = vi.fn((_registration: Registration) => Promise.resolve('made' as const));
   const onSignIn = vi.fn(() => Promise.resolve());
   render(SignInPage, {
@@ -57,7 +61,11 @@ describe('the pages of the terms on the sign-in page', () => {
       expect(screen.queryByTestId('legal-links')).toBeNull();
       await fireEvent.submit(screen.getByTestId('register-form'));
       await waitFor(() => {
-        expect(onRegister).toHaveBeenCalledOnce();
+        expect(onRegister).toHaveBeenCalledExactlyOnceWith({
+          displayName: '',
+          email: 'grace@example.test',
+          password: 'a long password',
+        });
       });
       cleanup();
     }
@@ -115,7 +123,151 @@ describe('the pages of the terms on the sign-in page', () => {
     await waitFor(() => {
       expect(onSignIn).toHaveBeenCalledOnce();
     });
-    expect(onRegister).toHaveBeenCalledOnce();
+    expect(onRegister).toHaveBeenCalledExactlyOnceWith({
+      displayName: '',
+      email: 'grace@example.test',
+      password: 'a long password',
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+  });
+
+  it('sends only the configured policy flags alongside confirmedAge on partial or versioned policies', async () => {
+    const termsOnly = await registering(() => Promise.resolve({ terms: '/terms' }));
+    await fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'I am 14 or older, and I agree to the Terms of Service.',
+      }),
+    );
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(termsOnly.onRegister).toHaveBeenCalledExactlyOnceWith({
+        displayName: '',
+        email: 'grace@example.test',
+        password: 'a long password',
+        acceptedTerms: true,
+        acceptedPrivacy: false,
+        confirmedAge: true,
+      });
+    });
+    cleanup();
+
+    const privacyOnly = await registering(() => Promise.resolve({ privacy: '/privacy' }));
+    await fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'I am 14 or older, and I agree to the Privacy Policy.',
+      }),
+    );
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(privacyOnly.onRegister).toHaveBeenCalledExactlyOnceWith({
+        displayName: '',
+        email: 'grace@example.test',
+        password: 'a long password',
+        acceptedTerms: false,
+        acceptedPrivacy: true,
+        confirmedAge: true,
+      });
+    });
+    cleanup();
+
+    const versionOnly = await registering(() =>
+      Promise.resolve({ termsVersion: '2026-06', privacyVersion: '2026-06' }),
+    );
+    expect(screen.queryByTestId('legal-links')).toBeNull();
+    await fireEvent.click(await screen.findByRole('checkbox', { name: AGREE }));
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(versionOnly.onRegister).toHaveBeenCalledExactlyOnceWith({
+        displayName: '',
+        email: 'grace@example.test',
+        password: 'a long password',
+        acceptedTerms: true,
+        acceptedPrivacy: true,
+        confirmedAge: true,
+      });
+    });
+  });
+
+  it('requires re-confirmation when policies expand between form open and submit', async () => {
+    const legalOf = vi
+      .fn<() => Promise<ConsentPolicy>>()
+      .mockResolvedValueOnce({ terms: '/terms' })
+      .mockResolvedValue(BOTH);
+    const { onRegister } = await registering(legalOf);
+    await fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'I am 14 or older, and I agree to the Terms of Service.',
+      }),
+    );
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    const expandedBox = await screen.findByRole('checkbox', { name: AGREE });
+    expect(expandedBox).not.toBeChecked();
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    await waitFor(() => {
+      expect(expandedBox).toHaveFocus();
+    });
+    expect(onRegister).not.toHaveBeenCalled();
+
+    await fireEvent.click(expandedBox);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(onRegister).toHaveBeenCalledExactlyOnceWith({
+        displayName: '',
+        email: 'grace@example.test',
+        password: 'a long password',
+        acceptedTerms: true,
+        acceptedPrivacy: true,
+        confirmedAge: true,
+      });
+    });
+  });
+
+  it('maps server-side consent refusals to the checkbox when shown, or the form alert otherwise', async () => {
+    const refused = new BackendError(400, {
+      detail: 'consent required',
+      errors: [{ pointer: '/acceptedTerms', reason: 'required' }],
+    });
+    render(SignInPage, {
+      props: {
+        onSignIn: vi.fn(() => Promise.resolve()),
+        onRegister: vi.fn(() => Promise.reject(refused)),
+        optionsOf: () => Promise.resolve({ registrationOpen: true }),
+        legalOf: () => Promise.resolve(BOTH),
+      },
+    });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'New here? Create an account' }),
+    );
+    await fill(/email/i, 'grace@example.test');
+    await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    await waitFor(() => {
+      expect(box).toHaveFocus();
+    });
+    cleanup();
+
+    render(SignInPage, {
+      props: {
+        onSignIn: vi.fn(() => Promise.resolve()),
+        onRegister: vi.fn(() => Promise.reject(refused)),
+        optionsOf: () => Promise.resolve({ registrationOpen: true }),
+        legalOf: () => Promise.resolve({}),
+      },
+    });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'New here? Create an account' }),
+    );
+    await fill(/email/i, 'grace@example.test');
+    await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(REQUIRED);
   });
 
   it('names only the page the server names, in either language', async () => {
@@ -186,8 +338,11 @@ async function registeringKo(legalOf: () => Promise<LegalLinks>) {
 }
 
 describe('the pages of the terms on the page of an invitation', () => {
-  function invited(legalOf: () => Promise<LegalLinks>) {
-    const accept = vi.fn(() => Promise.resolve({ workspaceId: 'w1' }));
+  function invited(
+    legalOf: () => Promise<ConsentPolicy>,
+    acceptImpl?: (token: string, account?: NewAccount) => Promise<{ workspaceId: string }>,
+  ) {
+    const accept = vi.fn(acceptImpl ?? (() => Promise.resolve({ workspaceId: 'w1' })));
     const onJoined = vi.fn();
     render(InvitePage, {
       props: {
@@ -207,7 +362,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     return { accept, onJoined };
   }
 
-  it('makes no account without the box checked, and links the pages', async () => {
+  it('makes no account without the box checked, sends consent flags once checked, and links the pages', async () => {
     const { accept, onJoined } = invited(() => Promise.resolve(BOTH));
     await screen.findByTestId('invite-summary');
     expect(await screen.findByRole('link', { name: /Terms of Service/ })).toHaveAttribute(
@@ -230,7 +385,63 @@ describe('the pages of the terms on the page of an invitation', () => {
     await waitFor(() => {
       expect(onJoined).toHaveBeenCalledOnce();
     });
-    expect(accept).toHaveBeenCalledOnce();
+    expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', {
+      displayName: '',
+      email: 'grace@example.test',
+      password: 'a long password',
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+  });
+
+  it('sends partial consent flags and maps /account consent refusals on the invitation page', async () => {
+    const refused = new BackendError(400, {
+      detail: 'consent required',
+      errors: [{ pointer: '/account/acceptedPrivacy', reason: 'required' }],
+    });
+    const { accept } = invited(
+      () => Promise.resolve({ privacy: '/privacy' }),
+      vi
+        .fn<(token: string, account?: NewAccount) => Promise<{ workspaceId: string }>>()
+        .mockRejectedValueOnce(refused)
+        .mockResolvedValue({ workspaceId: 'w1' }),
+    );
+    await screen.findByTestId('invite-summary');
+    await fill(/email/i, 'grace@example.test');
+    await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
+    const box = await screen.findByRole('checkbox', {
+      name: 'I am 14 or older, and I agree to the Privacy Policy.',
+    });
+    await fireEvent.click(box);
+    await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    await waitFor(() => {
+      expect(box).toHaveFocus();
+    });
+    expect(accept).toHaveBeenCalledWith('the-token', {
+      displayName: '',
+      email: 'grace@example.test',
+      password: 'a long password',
+      acceptedTerms: false,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+  });
+
+  it('reserves iOS top and bottom safe-area clearance on the sign-in and invitation pages', async () => {
+    await registering(() => Promise.resolve(BOTH));
+    const signInMain = screen.getByRole('main');
+    expect(signInMain.className).toContain('min-h-[calc(100dvh-var(--safe-top))]');
+    expect(signInMain.className).toContain('pb-[calc(1rem+var(--safe-bottom))]');
+    cleanup();
+
+    invited(() => Promise.resolve(BOTH));
+    await screen.findByTestId('invite-summary');
+    const inviteMain = screen.getByRole('main');
+    expect(inviteMain.className).toContain('min-h-[calc(100dvh-var(--safe-top))]');
+    expect(inviteMain.className).toContain('pb-[calc(1rem+var(--safe-bottom))]');
   });
 
   it('asks for no agreement to sign in with an account one has', async () => {
@@ -318,5 +529,54 @@ describe('a password changed while the pages are read again as a registration is
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     await changedMeanwhile(legalOf, release);
     expect(accept).not.toHaveBeenCalled();
+  });
+});
+
+describe('TermsAgreement unit behavior', () => {
+  it('ignores an out-of-order warm-up reading that resolves after check()', async () => {
+    let resolveInitial: (policy: ConsentPolicy) => void = () => undefined;
+    const read = vi
+      .fn<() => Promise<ConsentPolicy>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<ConsentPolicy>((resolve) => {
+            resolveInitial = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(BOTH);
+    const terms = new TermsAgreement(read);
+    terms.agreed = true;
+    expect(await terms.check()).toBe(true);
+    expect(terms.consent).toEqual({
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+    // Late stale empty warm-up response must not clobber the newer policy.
+    resolveInitial({});
+    await Promise.resolve();
+    expect(terms.asked).toBe(true);
+    expect(terms.consent).toEqual({
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+  });
+
+  it('returns empty consent before agreement or when no policy is configured', async () => {
+    const none = new TermsAgreement(() => Promise.resolve({}));
+    expect(await none.check()).toBe(true);
+    expect(none.consent).toEqual({});
+
+    const configured = new TermsAgreement(() => Promise.resolve({ termsVersion: '2026-06' }));
+    expect(await configured.check()).toBe(false);
+    expect(configured.consent).toEqual({});
+    configured.agreed = true;
+    expect(await configured.check()).toBe(true);
+    expect(configured.consent).toEqual({
+      acceptedTerms: true,
+      acceptedPrivacy: false,
+      confirmedAge: true,
+    });
   });
 });

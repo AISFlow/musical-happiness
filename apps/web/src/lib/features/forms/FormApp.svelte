@@ -65,7 +65,9 @@
   </Button>
 {/snippet}
 
-<main class="min-h-dvh overflow-x-hidden px-4 py-8 sm:py-12">
+<main
+  class="min-h-[calc(100dvh-var(--safe-top))] overflow-x-hidden px-4 pt-8 pb-[calc(2rem+var(--safe-bottom))] sm:pt-12 sm:pb-[calc(3rem+var(--safe-bottom))]"
+>
   <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="intake-page">
     {#if form}
       {@const shown = form}

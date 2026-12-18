@@ -49,7 +49,6 @@
   import { isBackendError, type LoginOptions, type Registration } from '$lib/state/backend.ts';
   import type { JoinWaitlistRequest } from '$lib/state/compliance-types.ts';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
-  import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -66,7 +65,7 @@
   import SignInChoice from './SignInChoice.svelte';
   import SignInProvider from './SignInProvider.svelte';
   import TermsConsent from './TermsConsent.svelte';
-  import { TermsAgreement } from './terms-agreement.svelte.ts';
+  import { TermsAgreement, type ConsentPolicy } from './terms-agreement.svelte.ts';
   import {
     accountFieldsUnder,
     formProblemsOf,
@@ -86,8 +85,8 @@
     onResend?: (waiting: WaitingAccount) => Promise<void>;
     /** What the page shows of the server (`Account.loginOptions`). */
     optionsOf?: (orgId: string | undefined) => Promise<LoginOptions>;
-    /** The pages of the server's terms (`Account.legalLinks`); none without it. */
-    legalOf?: () => Promise<Links>;
+    /** The pages and versions of the server's terms (`Account.legalPolicy`); none without it. */
+    legalOf?: () => Promise<ConsentPolicy>;
     /**
      * Starts a sign-in through the provider and sends the browser to it
      * (`Account.startOidc`); a refusal of the start rejects.
@@ -216,6 +215,7 @@
     event.preventDefault();
     if (working) return;
     working = true;
+    terms.problem = undefined;
     problem = undefined;
     unconfirmed = undefined;
     fieldProblems = {};
@@ -241,6 +241,7 @@
           displayName,
           email: email.trim(),
           password,
+          ...terms.consent,
         });
         if (registered === 'waiting') {
           password = '';
@@ -264,7 +265,7 @@
       // turns one form into the other is off while a request is under way.
       const said = formProblemsOf(error, FIELDS[mode]);
       fieldProblems = said.fields;
-      problem = said.problem;
+      problem = terms.applyProblem(said.fields.consent, said.problem);
       // The first field that is wrong is where to go on.
       if (said.first !== undefined) {
         await tick();
@@ -334,7 +335,9 @@
     onCancel={leaveChoice}
   />
 {:else}
-  <main class="grid min-h-dvh place-items-center p-4">
+  <main
+    class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+  >
     <div class="grid w-full max-w-sm gap-4">
       <form
         class="grid gap-4"

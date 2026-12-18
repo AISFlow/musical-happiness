@@ -371,6 +371,77 @@ describe('the display name, on the server', () => {
     expect(sent).toEqual([account, account]);
   });
 
+  it('forwards acceptedTerms, acceptedPrivacy, and confirmedAge on register and acceptInvitation', async () => {
+    const sent: { url: string; body: unknown }[] = [];
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      sent.push({
+        url,
+        body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      return Promise.resolve(
+        url.endsWith('/invitations/accept')
+          ? Response.json({ workspaceId: 'w1' })
+          : new Response(null, { status: 202 }),
+      );
+    });
+    const backend = serverBackend('');
+    const account = { username: 'a', email: 'a@x', password: 'p' };
+    await backend.register({
+      ...account,
+      organizationName: 'Acme',
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+    await backend.register({
+      ...account,
+      acceptedTerms: true,
+      acceptedPrivacy: false,
+      confirmedAge: true,
+    });
+    await backend.acceptInvitation('t', {
+      ...account,
+      displayName: 'Ada',
+      acceptedTerms: false,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+    expect(sent).toEqual([
+      {
+        url: '/api/v1/register',
+        body: {
+          ...account,
+          organizationName: 'Acme',
+          acceptedTerms: true,
+          acceptedPrivacy: true,
+          confirmedAge: true,
+        },
+      },
+      {
+        url: '/api/v1/register',
+        body: {
+          ...account,
+          acceptedTerms: true,
+          acceptedPrivacy: false,
+          confirmedAge: true,
+        },
+      },
+      {
+        url: '/api/v1/invitations/accept',
+        body: {
+          token: 't',
+          account: {
+            ...account,
+            displayName: 'Ada',
+            acceptedTerms: false,
+            acceptedPrivacy: true,
+            confirmedAge: true,
+          },
+        },
+      },
+    ]);
+  });
+
   it('reads whether the reader has a password, and gives them their first with a PUT', async () => {
     const sent: { method: string | undefined; url: string; body: unknown }[] = [];
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => {

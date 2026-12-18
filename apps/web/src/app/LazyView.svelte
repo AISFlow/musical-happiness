@@ -33,7 +33,14 @@
 {:else if quiet}
   <!-- Invisible host (`TimeHost`, `PasswordNoticeHost`): draws nothing until loaded. -->
 {:else if chunk.failed}
-  <div class={['grid place-items-center p-6 text-center', fullPage ? 'min-h-dvh' : 'h-full']}>
+  <div
+    class={[
+      'grid place-items-center p-6 text-center',
+      fullPage
+        ? 'min-h-[calc(100dvh-var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))]'
+        : 'h-full',
+    ]}
+  >
     <div>
       <p class="text-muted-foreground" role="alert">
         {updated.current ? m.app_new_version() : m.app_problem_load()}
@@ -52,7 +59,14 @@
     </div>
   </div>
 {:else}
-  <div class={['grid place-items-center p-6', fullPage ? 'min-h-dvh' : 'h-full']}>
+  <div
+    class={[
+      'grid place-items-center p-6',
+      fullPage
+        ? 'min-h-[calc(100dvh-var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))]'
+        : 'h-full',
+    ]}
+  >
     <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
   </div>
 {/if}

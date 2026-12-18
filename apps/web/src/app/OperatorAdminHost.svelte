@@ -101,7 +101,7 @@
 </script>
 
 {#if store?.status === 'forbidden'}
-  <main class="grid min-h-dvh">
+  <main class="grid min-h-[calc(100dvh-var(--safe-top))] pb-(--safe-bottom)">
     <NotFound {router} />
   </main>
 {:else if store}
@@ -119,7 +119,9 @@
     onPasskey={passkeyOffered ? stepUpWithPasskey : undefined}
   />
 {:else if loadFailed}
-  <main class="grid min-h-dvh place-items-center p-4">
+  <main
+    class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+  >
     <div class="text-center">
       <p class="text-muted-foreground" role="alert">{m.operator_load_failed()}</p>
       <Button class="mt-4 roomy:min-h-touch" onclick={() => void mountStore()}>

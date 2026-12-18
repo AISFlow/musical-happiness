@@ -60,7 +60,9 @@
 
 <svelte:window {onpageshow} />
 
-<main class="grid min-h-dvh place-items-center p-4">
+<main
+  class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+>
   <section
     class="grid w-full max-w-sm gap-4"
     aria-labelledby="{uid}-title"

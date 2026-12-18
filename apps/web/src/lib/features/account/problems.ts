@@ -9,7 +9,8 @@ import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError, type InvalidInput } from '$lib/state/backend.ts';
 
 /** A field of the forms: what is typed to sign in, to start an organization, to make an account. */
-export type AccountField = 'login' | 'organizationName' | 'displayName' | 'email' | 'password';
+export type AccountField =
+  'login' | 'organizationName' | 'displayName' | 'email' | 'password' | 'consent';
 
 /** What is wrong with each field, where the server said so of the field. */
 export type FieldProblems = Partial<Record<AccountField, string>>;
@@ -21,13 +22,14 @@ const FIELD_ORDER: readonly AccountField[] = [
   'email',
   'displayName',
   'password',
+  'consent',
 ];
 
 /** The words for what is wrong with a field. */
 function fieldProblemOf(entry: InvalidInput, field: AccountField): string {
   switch (entry.reason) {
     case 'required':
-      return m.account_field_required();
+      return field === 'consent' ? m.account_consent_required() : m.account_field_required();
     case 'too_short':
       return field === 'password' ? m.account_password_too_short() : m.account_field_invalid();
     case 'too_long':
@@ -128,5 +130,8 @@ export function accountFieldsUnder(prefix: string): Record<string, AccountField>
     [`${prefix}/displayName`]: 'displayName',
     [`${prefix}/email`]: 'email',
     [`${prefix}/password`]: 'password',
+    [`${prefix}/acceptedTerms`]: 'consent',
+    [`${prefix}/acceptedPrivacy`]: 'consent',
+    [`${prefix}/confirmedAge`]: 'consent',
   };
 }

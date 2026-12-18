@@ -178,7 +178,7 @@
 
 <main
   tabindex="-1"
-  class="org-page mx-auto flex min-h-dvh w-full flex-col gap-6 px-4 py-6 outline-none sm:px-6"
+  class="org-page mx-auto flex min-h-[calc(100dvh-var(--safe-top))] w-full flex-col gap-6 px-4 pt-6 pb-[calc(1.5rem+var(--safe-bottom))] outline-none sm:px-6"
   data-testid="org-page"
 >
   <header class="flex items-center gap-2 border-b pb-4">
