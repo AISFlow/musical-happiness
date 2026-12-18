@@ -6,7 +6,7 @@
  * (`unread`), so that a reader is told it was not read rather than that it has
  * no provider.
  */
-import type { LegalLinks } from '$lib/logic/legal-links.ts';
+import type { LegalPolicy } from '$lib/logic/legal-links.ts';
 import {
   isOwnSpace,
   type Account,
@@ -152,7 +152,7 @@ export function signInWays(
   home: string,
 ): {
   optionsOf: (orgId: string | undefined) => Promise<LoginOptions>;
-  legalOf: () => Promise<LegalLinks>;
+  legalOf: () => Promise<LegalPolicy>;
   onOidcStart: (orgId: string) => Promise<void>;
   onCarryOver: (orgId: string) => Promise<void>;
   onStartAnew: (orgId: string) => Promise<void>;
@@ -160,7 +160,8 @@ export function signInWays(
   return {
     optionsOf: (orgId) =>
       account?.loginOptions(orgId) ?? Promise.resolve({ registrationOpen: true }),
-    legalOf: () => account?.legalLinks() ?? Promise.resolve({}),
+    legalOf: () =>
+      account?.legalPolicy() ?? Promise.resolve({ termsVersion: '', privacyVersion: '' }),
     onOidcStart: toProvider,
     onCarryOver: async (orgId) => {
       if (!account) throw new Error('no backend to sign in to');

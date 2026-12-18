@@ -31,7 +31,9 @@
   }
 </script>
 
-<main class="grid min-h-dvh place-items-center p-4">
+<main
+  class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+>
   <section class="grid w-full max-w-sm gap-4" data-testid="check-mail">
     <div class="text-center">
       <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>

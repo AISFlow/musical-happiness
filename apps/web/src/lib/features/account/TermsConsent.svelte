@@ -19,11 +19,11 @@
 
   let { terms }: Props = $props();
 
-  /** What the box says: the pages the server names, and the age. */
+  /** What the box says: the policies the server configures, and the age. */
   const said = $derived(
-    terms.links.terms && terms.links.privacy
+    terms.requiresTerms && terms.requiresPrivacy
       ? m.account_consent_both()
-      : terms.links.terms
+      : terms.requiresTerms
         ? m.account_consent_terms()
         : m.account_consent_privacy(),
   );

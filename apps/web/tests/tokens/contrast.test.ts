@@ -190,3 +190,18 @@ describe('cross-platform emoji font fallback', () => {
     }
   });
 });
+
+describe('token-only WebKit autofill styling', () => {
+  it('styles autofilled form controls using only theme tokens and resets under forced-colors', () => {
+    const autofillBlocks = [...css.matchAll(/([^{}]*:-webkit-autofill[^{}]*)\{([^}]*)\}/g)];
+    expect(autofillBlocks.length).toBeGreaterThanOrEqual(3);
+    const combinedBody = autofillBlocks.map(([, , body]) => body ?? '').join('\n');
+    expect(combinedBody).toContain('--tw-inset-shadow: 0 0 0 1000px var(--background) inset');
+    expect(combinedBody).toContain('--tw-inset-shadow: 0 0 0 1000px var(--card) inset');
+    expect(combinedBody).toContain('-webkit-text-fill-color: var(--foreground)');
+    expect(combinedBody).toContain('caret-color: var(--foreground)');
+    expect(combinedBody).toContain('-webkit-text-fill-color: unset');
+    // Strictly token-only: no hex or color functions inside autofill declarations.
+    expect(combinedBody).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab)\(/);
+  });
+});

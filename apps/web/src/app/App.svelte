@@ -311,7 +311,9 @@
 
 <Tooltip.Provider>
   {#if !workspace || workspace.status === 'idle' || workspace.status === 'loading'}
-    <main class="grid min-h-dvh place-items-center p-4">
+    <main
+      class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+    >
       <div class="text-center">
         <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
         <p class="mt-2 text-muted-foreground" role="status">{m.app_loading()}</p>
@@ -360,7 +362,7 @@
             location.reload();
           }}
           homeHref={router.href({})}
-          legalOf={() => accounts.legalLinks()}
+          legalOf={() => accounts.legalPolicy()}
           optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
           forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
         />
@@ -392,7 +394,9 @@
       {/snippet}
     </LazyView>
   {:else if workspace.status !== 'ready'}
-    <main class="grid min-h-dvh place-items-center p-4">
+    <main
+      class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+    >
       <div class="text-center">
         <p class="text-lg font-medium" role="alert">{m.app_load_failed()}</p>
         <Button class="mt-4 roomy:min-h-touch" onclick={() => void retryLoad()}>

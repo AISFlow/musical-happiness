@@ -698,6 +698,7 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
             organizationRequired: false,
           }),
         legalLinks: () => Promise.resolve({}),
+        legalPolicy: () => Promise.resolve({ termsVersion: '', privacyVersion: '' }),
       } as unknown as Account,
       hangul: () => Promise.resolve(true),
     });

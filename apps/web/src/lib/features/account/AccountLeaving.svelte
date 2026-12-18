@@ -90,7 +90,10 @@
   }
 </script>
 
-<main class="grid min-h-dvh place-items-center p-4" data-testid="account-leaving">
+<main
+  class="grid min-h-[calc(100dvh-var(--safe-top))] place-items-center p-4 pb-[calc(1rem+var(--safe-bottom))]"
+  data-testid="account-leaving"
+>
   <div class="grid max-w-md justify-items-center gap-3 text-center">
     <h1 class="text-lg font-medium">{m.account_leaving_title()}</h1>
     {#if unread}
