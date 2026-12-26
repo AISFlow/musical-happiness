@@ -10,12 +10,14 @@
 
   A part pressed lists its cards under its chart; one of them opens on the
   board (the dialog closes, its entry in the history given to the card). The
-  report copies as Markdown, and each chart saves as an SVG file of its own.
+  report copies as Markdown, the counts and the cards save as one CSV file,
+  and each chart as an SVG file of its own.
   A window on a wide screen, the whole screen on a phone; "Back" closes it.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import XIcon from '@lucide/svelte/icons/x';
 
   import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
@@ -23,18 +25,23 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
+  import { csvBlob } from '$lib/logic/csv.ts';
   import type { BoardView, Card } from '$lib/logic/wire.ts';
+  import { fileName, saveBlob } from '$lib/save.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
+  import ChoiceButtons from './ChoiceButtons.svelte';
   import DeadlineSection from './DeadlineSection.svelte';
   import DistributionSection from './DistributionSection.svelte';
   import DrillDown from './DrillDown.svelte';
+  import DueRiskSection from './DueRiskSection.svelte';
+  import { insightsCsv } from './insights-csv.ts';
   import { narrowedFilter, showsEvery } from './insights-filter.ts';
-  import { todayAndWeekEnd } from './insights-math.ts';
+  import { distributionOf, todayAndWeekEnd } from './insights-math.ts';
   import { markdownReport } from './insights-report.ts';
-  import { InsightsState, type Scope, type SectionId } from './insights-state.svelte.ts';
+  import { InsightsState, type InsightsSource, type SectionId } from './insights-state.svelte.ts';
   import { saveChartSvg } from './insights-svg.ts';
   import { formatsOf, kpiTiles, namesOf } from './insights-texts.ts';
   import KpiStrip from './KpiStrip.svelte';
@@ -70,7 +77,7 @@
     weekStart: workspace.regional.weekStart,
   });
 
-  const insights = new InsightsState(() => ({
+  const source = (): InsightsSource => ({
     board: {
       properties: board.board?.cardProperties ?? [],
       doneWhen: board.board?.doneWhen,
@@ -86,20 +93,40 @@
     ),
     parents: new Set(board.cardsById.keys()),
     other: m.insights_other(),
-  }));
+  });
+  /** The view the insights are of; the same one, however often the board is read again. */
+  const shown = $derived(`${board.boardId} ${view.id}`);
+  /** What is counted and chosen: the dialog stays mounted, and on another view all of it starts over. */
+  const insightsOf = (_shown: string): InsightsState => new InsightsState(source);
+  const insights = $derived(insightsOf(shown));
 
-  const scopes = $derived<[Scope, string][]>([
-    ['view', m.insights_scope_view()],
-    ['all', m.insights_scope_all()],
-  ]);
+  const scopes = $derived([
+    { value: 'view', label: m.insights_scope_view(), testId: 'insights-scope-view' },
+    { value: 'all', label: m.insights_scope_all(), testId: 'insights-scope-all' },
+  ] as const);
   const tiles = $derived(kpiTiles(insights.kpis, format));
+  const today = $derived(todayAndWeekEnd(clock).today);
+  /** The cards by the board's status, for the report, where they are counted by another property. */
+  const status = $derived(
+    insights.boardStatus && insights.boardStatus.id !== insights.grouping?.id
+      ? distributionOf(insights.cards, insights.boardStatus, insights.source.names)
+      : undefined,
+  );
+  /** Which cards are counted, as the files taken along say it. */
+  const scope = $derived(
+    insights.scope === 'all' ? m.insights_scope_all() : m.insights_scope_view(),
+  );
   const report = $derived(
     markdownReport(
       {
         board: boardTitle,
-        scope: insights.scope === 'all' ? m.insights_scope_all() : m.insights_scope_view(),
-        today: todayAndWeekEnd(clock).today,
+        scope,
+        today,
         kpis: insights.kpis,
+        throughput: insights.throughput,
+        attention: insights.attention,
+        load: insights.load,
+        status,
         distribution: insights.distribution,
         workload: insights.workload,
         horizon: insights.horizon,
@@ -162,6 +189,30 @@
     open = false;
   }
 
+  /** Saves the counts and the cards counted as one table, and says the name of its file. */
+  function downloadCsv(): void {
+    const text = insightsCsv(
+      {
+        scope,
+        cards: insights.cards,
+        done: insights.done,
+        status: insights.boardStatus,
+        due: insights.date,
+        person: insights.person,
+        names: insights.source.names,
+        clock,
+        throughput: insights.throughput,
+        attention: insights.attention,
+        load: insights.load,
+        distribution: insights.distribution,
+      },
+      format,
+    );
+    const name = fileName(`${boardTitle} ${m.insights_title()} ${today}`, '.csv', 'insights');
+    saveBlob(csvBlob(text), name);
+    said = m.insights_saved_csv({ name, count: format.count(insights.cards.length) });
+  }
+
   /** Saves a chart, and says the name of the file as it was saved. */
   function download(svg: SVGSVGElement, title: string): void {
     if (!content) return;
@@ -216,29 +267,28 @@
     </Dialog.Header>
     <div class="body">
       <div class="toolbar">
-        <div role="group" aria-label={m.insights_scope()} class="flex flex-wrap gap-1">
-          {#each scopes as [scope, word] (scope)}
-            <Button
-              variant="outline"
-              aria-pressed={insights.scope === scope}
-              data-testid="insights-scope-{scope}"
-              class="shrink-0 gap-1.5 px-2.5 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary roomy:h-touch roomy:px-3"
-              onclick={() => {
-                insights.scope = scope;
-              }}
-            >
-              {word}
-            </Button>
-          {/each}
-        </div>
-        <CopyButton
-          text={report}
-          label={m.insights_copy_markdown()}
-          class="roomy:min-h-touch"
-          testId="insights-copy-markdown"
-          onCopied={() => (said = m.insights_copied_markdown())}
-          onFailed={() => (said = m.insights_copy_failed())}
+        <ChoiceButtons
+          label={m.insights_scope()}
+          choices={scopes}
+          value={insights.scope}
+          onchange={(chosen: (typeof scopes)[number]['value']) => {
+            insights.scope = chosen;
+          }}
         />
+        <div class="exports">
+          <CopyButton
+            text={report}
+            label={m.insights_copy_markdown()}
+            class="roomy:min-h-touch"
+            testId="insights-copy-markdown"
+            onCopied={() => (said = m.insights_copied_markdown())}
+            onFailed={() => (said = m.insights_copy_failed())}
+          />
+          <Button variant="outline" data-testid="insights-download-csv" onclick={downloadCsv}>
+            <DownloadIcon aria-hidden="true" />
+            {m.insights_download_csv()}
+          </Button>
+        </div>
       </div>
       <KpiStrip {tiles} />
       {#if insights.cards.length === 0}
@@ -246,6 +296,7 @@
           {m.insights_empty()}
         </p>
       {/if}
+      <DueRiskSection {insights} {format} {drillOf} onDownload={download} onOpen={openCard} />
       <DistributionSection {insights} {format} {drillOf} onDownload={download} />
       <WorkloadSection {insights} {format} {drillOf} onDownload={download} />
       <DeadlineSection {insights} {format} {drillOf} onDownload={download} />
@@ -289,6 +340,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+  }
+  .exports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
   }
   .numbers {
     display: grid;

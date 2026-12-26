@@ -16,6 +16,7 @@
  * the quick filter "Overdue" counts the same cards, and on a board without a
  * rule it leaves none out, whatever a status or a checkbox says.
  */
+import { dueDateOf } from '$lib/logic/board-insights-completion.ts';
 import { weekOf } from '$lib/logic/calendar.ts';
 import { isCardCompleted, statusPropertyOf } from '$lib/logic/card-hierarchy.ts';
 import { addDays, dateOfInstant, daysOf, type CalendarDate } from '$lib/logic/dates.ts';
@@ -107,10 +108,8 @@ export function doneByRuleOf(board: InsightsBoard): ((card: Card) => boolean) | 
 }
 
 /** The board's due date: the property it names, else its first date property. */
-export function duePropertyOf(board: InsightsBoard): PropertyTemplate | undefined {
-  const dates = board.properties.filter((property) => property.type === 'date');
-  return dates.find((property) => property.id === board.dueDatePropertyId) ?? dates[0];
-}
+export const duePropertyOf = (board: InsightsBoard): PropertyTemplate | undefined =>
+  dueDateOf(board.properties, board.dueDatePropertyId);
 
 /** The day a card is due by a date property: the last day of its value, in the reader's zone. */
 export function dueDayOf(
