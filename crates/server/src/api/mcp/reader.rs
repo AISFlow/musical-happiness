@@ -6,15 +6,17 @@
 //! address is fetched by [`App::clip_reader_url`], which refuses whatever is not public
 //! before anything is sent to it.
 
+use std::collections::HashMap;
+
 use fvoci_model::reader::{
-    ClipReaderUrl, ReaderHighlight, ReaderItem, ReaderItemCursor, ReaderItemFilter, ReaderView,
-    check_search,
+    ClipReaderUrl, MAX_TAGS, ReaderHighlight, ReaderItem, ReaderItemCursor, ReaderItemFilter,
+    ReaderView, SEARCH_MAX_CHARS, check_search,
 };
-use fvoci_model::{ApiTokenScope, ContainerKinds, is_id};
+use fvoci_model::{ApiTokenScope, ContainerKinds, RefusalReason, Refusals, is_id};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::reads::to_json;
+use super::reads::{MAX_FILE_TEXT_BYTES, to_json};
 use super::text_budget::TextBudget;
 use super::tools::{McpPayload, ToolError, enter};
 use crate::api::workspace::InWorkspace;
@@ -24,6 +26,9 @@ use crate::error::AppError;
 /// How many items a page of `list_reader_items` holds unless told, and at most.
 const ITEMS_GIVEN: u32 = 20;
 const ITEMS_GIVEN_MAX: u32 = 50;
+
+/// The most highlights one answer of `list_reader_items` holds.
+const HIGHLIGHTS_GIVEN: u32 = 500;
 
 /// Which items of the reader to list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -75,8 +80,9 @@ pub(super) struct ClipReaderUrlArguments {
     /// The public `http` or `https` address of the page (at most 2,048 characters).
     #[schema(max_length = 2048)]
     url: String,
-    /// Tags to keep it under.
+    /// Tags to keep it under (at most 10, each of 1 to 40 characters without spaces).
     #[serde(default)]
+    #[schema(max_items = 10)]
     tags: Vec<String>,
 }
 
@@ -140,6 +146,31 @@ async fn enter_people(
         .require_people()
 }
 
+/// What is refused at `member` for being longer than it may be.
+fn too_long(member: &str, message: &str) -> AppError {
+    let mut refused = Refusals::new();
+    refused.refuse(member, RefusalReason::TooLong, message);
+    refused.into()
+}
+
+/// The words of `query`, each once. One that is too long is refused before it is split,
+/// as telling its words apart takes the square of how many there are: a call may be as
+/// long as a request may be.
+fn words_of(query: &str) -> Result<Vec<String>, AppError> {
+    if query.chars().nth(SEARCH_MAX_CHARS).is_some() {
+        return Err(too_long("query", "at most 200 characters"));
+    }
+    check_search(query).map_err(|refused| AppError::from(refused).moved("/q", "/query"))
+}
+
+/// Refuses more tags than an item has before they are read and told apart.
+fn check_tag_count(tags: &[String]) -> Result<(), AppError> {
+    if tags.len() > MAX_TAGS {
+        return Err(too_long("tags", "at most 10 tags"));
+    }
+    Ok(())
+}
+
 /// The items `arguments` ask for, and the workspace they are of.
 fn item_filter(
     arguments: ListReaderItemsArguments,
@@ -170,8 +201,7 @@ fn item_filter(
     if !(1..=ITEMS_GIVEN_MAX).contains(&limit) {
         return Err(ToolError::arguments("limit must be between 1 and 50"));
     }
-    let words = check_search(arguments.query.as_deref().unwrap_or_default())
-        .map_err(|refused| AppError::from(refused).moved("/q", "/query"))?;
+    let words = words_of(arguments.query.as_deref().unwrap_or_default())?;
     let filter = ReaderItemFilter {
         view,
         feed_id: arguments.feed_id,
@@ -192,60 +222,57 @@ pub(super) async fn list_reader_items(
 ) -> Result<McpPayload, ToolError> {
     let (workspace_id, filter) = item_filter(arguments)?;
     let ws = enter_people(app, caller, &workspace_id, ApiTokenScope::Read).await?;
+    if let Some(feed_id) = &filter.feed_id {
+        ws.app
+            .require_reader_feed(&ws.workspace_id, feed_id)
+            .await?;
+    }
     let mut page = ws.app.reader_items(&ws.workspace_id, &filter).await?;
     if filter.unread_only {
         // The starred ones are listed archived or not, and what is archived is not unread.
         page.items.retain(|item| !item.is_archived);
     }
-    let mut budget = TextBudget::new();
-    let mut highlights_truncated = false;
-    let mut items = Vec::with_capacity(page.items.len());
-    for item in page.items {
-        let (highlights, cut) = highlights_of(&ws, &item, &mut budget).await?;
-        highlights_truncated |= cut;
-        items.push(ListedItem { item, highlights });
-    }
+    let (mut marked, highlights_truncated) = highlights_of(&ws, &page.items).await?;
+    let items = page.items.into_iter().map(|item| ListedItem {
+        highlights: marked.remove(&item.id).unwrap_or_default(),
+        item,
+    });
     Ok(to_json(&ListedItems {
-        items,
+        items: items.collect(),
         next_cursor: page.next_cursor,
         highlights_truncated,
     })?)
 }
 
-/// The passages marked in `item`, cut to what is left of `budget`, and whether any was
-/// cut or left out.
+/// The passages marked in each of `items`, in their order up to the 32 KiB of text one
+/// answer holds, and whether any was cut or left out.
 async fn highlights_of(
     ws: &InWorkspace,
-    item: &ReaderItem,
-    budget: &mut TextBudget,
-) -> Result<(Vec<Highlight>, bool), AppError> {
-    if item.highlight_count == 0 {
-        return Ok((Vec::new(), false));
-    }
-    if budget.is_spent() {
-        return Ok((Vec::new(), true));
-    }
-    let detail = ws
+    items: &[ReaderItem],
+) -> Result<(HashMap<String, Vec<Highlight>>, bool), AppError> {
+    let marked: Vec<&str> = items
+        .iter()
+        .filter(|item| item.highlight_count > 0)
+        .map(|item| item.id.as_str())
+        .collect();
+    let bytes = u32::try_from(MAX_FILE_TEXT_BYTES).unwrap_or(u32::MAX);
+    let (found, mut truncated) = ws
         .app
-        .reader_item((&ws.workspace_id, &ws.caller.user_id), &item.id)
-        .await;
-    let marked = match detail {
-        Ok(detail) => detail.highlights,
-        // Deleted since the page was read.
-        Err(error) if error.is_not_found() => return Ok((Vec::new(), false)),
-        Err(error) => return Err(error),
-    };
-    let mut highlights = Vec::with_capacity(marked.len());
-    let mut truncated = false;
-    for marked in marked {
-        if budget.is_spent() {
-            truncated = true;
-            break;
-        }
-        let mut highlight = Highlight::from(marked);
-        truncated |= budget.cut(&mut highlight.quote_text);
-        truncated |= budget.cut(&mut highlight.note);
-        highlights.push(highlight);
+        .reader_highlights_of(
+            (&ws.workspace_id, &ws.caller.user_id),
+            &marked,
+            (HIGHLIGHTS_GIVEN, bytes),
+        )
+        .await?;
+    let mut budget = TextBudget::new();
+    let mut highlights: HashMap<String, Vec<Highlight>> = HashMap::with_capacity(marked.len());
+    for mut found in found {
+        truncated |= budget.cut(&mut found.quote_text);
+        truncated |= budget.cut(&mut found.note);
+        let of_item = highlights
+            .entry(std::mem::take(&mut found.item_id))
+            .or_default();
+        of_item.push(Highlight::from(found));
     }
     Ok((highlights, truncated))
 }
@@ -256,6 +283,7 @@ pub(super) async fn clip_reader_url(
     caller: &Caller,
     arguments: ClipReaderUrlArguments,
 ) -> Result<McpPayload, ToolError> {
+    check_tag_count(&arguments.tags)?;
     let ws = enter_people(app, caller, &arguments.workspace_id, ApiTokenScope::Write).await?;
     let request = ClipReaderUrl {
         url: arguments.url,
@@ -269,4 +297,39 @@ pub(super) async fn clip_reader_url(
         created: clipped.created,
         item: clipped.item.item,
     })?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How a call is refused: at which member, and why.
+    fn refused_at(error: &AppError) -> String {
+        format!("{error:?}")
+    }
+
+    #[test]
+    fn a_query_is_refused_for_its_length_before_its_words_are_told_apart() {
+        assert_eq!(words_of("calm  sea calm").expect("words"), ["calm", "sea"]);
+        words_of(&"a".repeat(SEARCH_MAX_CHARS)).expect("as long as it may be");
+        // Millions of distinct words: told apart, they would take hours.
+        let words: Vec<String> = (0..2_000_000).map(|word: u32| word.to_string()).collect();
+        for query in [words.join(" ").as_str(), &"가".repeat(SEARCH_MAX_CHARS + 1)] {
+            let refused = words_of(query).expect_err("too long");
+            assert_eq!(refused.to_string(), "at most 200 characters");
+        }
+        let refused = words_of("a b c d e f g h i").expect_err("nine words");
+        assert!(refused_at(&refused).contains("/query"), "{refused:?}");
+    }
+
+    #[test]
+    fn more_tags_than_an_item_has_are_refused_unread() {
+        let tags = |count: usize| (0..count).map(|tag| tag.to_string()).collect::<Vec<_>>();
+        check_tag_count(&tags(MAX_TAGS)).expect("as many as it may have");
+        for count in [MAX_TAGS + 1, 500_000] {
+            let refused = check_tag_count(&tags(count)).expect_err("too many");
+            assert!(refused_at(&refused).contains("/tags"), "{refused:?}");
+        }
+        assert!(check_tag_count(&vec![String::new(); MAX_TAGS + 1]).is_err());
+    }
 }

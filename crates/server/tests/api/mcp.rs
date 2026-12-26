@@ -3,7 +3,9 @@
 //! other, and the workspaces it was given and never a diary.
 
 mod expansion;
+mod record_bounds;
 mod records;
+mod trip_bounds;
 mod trips;
 
 use fvoci_model::{ContainerVisibility, IssuedApiToken, OrgRole, WorkspaceRole};

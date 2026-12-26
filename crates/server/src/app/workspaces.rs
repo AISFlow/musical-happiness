@@ -172,9 +172,9 @@ impl App {
     }
 
     /// Who is let into the workspace `workspace_id`, as [`Self::enter_workspace_as`] asks
-    /// it and before it counts anything: the user's membership as the store has it, and
-    /// where the store's revisions stood before it was read; `None` unless they are a
-    /// member (and, for a token, unless the token reaches it).
+    /// it and before it counts anything: its organization's handle, the user's membership
+    /// as the store has it, and where the store's revisions stood before it was read;
+    /// `None` unless they are a member (and, for a token, unless the token reaches it).
     ///
     /// # Errors
     ///
@@ -183,7 +183,7 @@ impl App {
         &self,
         asker: Asker<'_>,
         workspace_id: &str,
-    ) -> Result<Option<(WorkspaceAccess, fvoci_store::Fence)>, AppError> {
+    ) -> Result<Option<(Self, WorkspaceAccess, fvoci_store::Fence)>, AppError> {
         let (access, read_after) = self
             .inner
             .request_wall
@@ -200,7 +200,8 @@ impl App {
             return Ok(None);
         }
         sso::require_session_opens(asker, &access.org_id, &access.takes)?;
-        Ok(Some((access, read_after)))
+        let app = self.in_organization(&access.org_id)?;
+        Ok(Some((app, access, read_after)))
     }
 
     /// The workspaces the user of `asker` is a member of that it is let into, in the

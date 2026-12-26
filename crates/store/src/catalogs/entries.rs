@@ -2,8 +2,8 @@
 //! keyset cursor; recorded, changed and deleted by a writer of the workspace.
 
 use fvoci_model::catalog::{
-    CATALOG_MAX_ENTRIES, CatalogEntry, CatalogEntryChange, CatalogEntryCursor, CatalogEntryDraft,
-    CatalogEntryFilter, CatalogEntryPage, LocationChange, PlaceNameChange,
+    CATALOG_MAX_ENTRIES, CatalogCategory, CatalogEntry, CatalogEntryChange, CatalogEntryCursor,
+    CatalogEntryDraft, CatalogEntryFilter, CatalogEntryPage, LocationChange, PlaceNameChange,
 };
 use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
@@ -65,6 +65,32 @@ pub(super) async fn hold_entry(
         created_by: row.id(0)?,
         cover,
     })
+}
+
+/// Refuses a catalog, which the transaction holds, that is not of `category`, if one is
+/// named.
+async fn require_category(
+    scope: &mut Scope<'_>,
+    catalog_id: &str,
+    category: Option<CatalogCategory>,
+) -> Result<(), StoreError> {
+    let Some(category) = category else {
+        return Ok(());
+    };
+    let mut sql = scope.sql("SELECT 1 FROM catalogs WHERE id = ");
+    sql.bind(Id(catalog_id))
+        .push_bind(" AND org_id = ", scope.org()?)
+        .push_bind(" AND category = ", category.as_str());
+    if scope.exists(sql).await? {
+        return Ok(());
+    }
+    let mut refused = Refusals::new();
+    refused.refuse(
+        "category",
+        RefusalReason::Invalid,
+        "the collection is of another category: an entry is of its collection's",
+    );
+    Err(StoreError::Refused(refused))
 }
 
 /// Reads one entry of the catalog of the workspace.
@@ -180,6 +206,20 @@ impl Store {
         workspace_id: &str,
         filter: &CatalogEntryFilter,
     ) -> Result<CatalogEntryPage, StoreError> {
+        self.catalog_entries_of(workspace_id, None, filter).await
+    }
+
+    /// As [`Store::catalog_entries`], of the catalogs of `category` alone if it names one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
+    pub async fn catalog_entries_of(
+        &self,
+        workspace_id: &str,
+        category: Option<CatalogCategory>,
+        filter: &CatalogEntryFilter,
+    ) -> Result<CatalogEntryPage, StoreError> {
         let catalog_ok = filter.catalog_id.as_deref().is_none_or(is_id);
         if !is_id(workspace_id) || !catalog_ok {
             return Ok(CatalogEntryPage {
@@ -194,6 +234,13 @@ impl Store {
                 sql.push_bind(" WHERE e.workspace_id = ", Id(workspace_id))
                     .push_bind(" AND e.org_id = ", scope.org()?);
                 push_filters(&mut sql, filter);
+                if let Some(category) = category {
+                    sql.push(" AND e.catalog_id IN (SELECT c.id FROM catalogs AS c")
+                        .push_bind(" WHERE c.org_id = ", scope.org()?)
+                        .push_bind(" AND c.workspace_id = ", Id(workspace_id))
+                        .push_bind(" AND c.category = ", category.as_str())
+                        .push(")");
+                }
                 if let Some(after) = &filter.after {
                     sql.push_bind(
                         " AND (e.experienced_on, e.created_at, e.id) < (",
@@ -257,10 +304,29 @@ impl Store {
         draft: &CatalogEntryDraft,
         now: i64,
     ) -> Result<CatalogEntry, StoreError> {
+        self.create_catalog_entry_in((workspace_id, catalog_id, None), user_id, draft, now)
+            .await
+    }
+
+    /// As [`Store::create_catalog_entry`], in a catalog that is of the category named, if
+    /// one is: asked of the row that is held, which nobody changes meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::create_catalog_entry`]; [`StoreError::Refused`] also for a catalog of
+    /// another category.
+    pub async fn create_catalog_entry_in(
+        &self,
+        (workspace_id, catalog_id, category): (&str, &str, Option<CatalogCategory>),
+        user_id: &str,
+        draft: &CatalogEntryDraft,
+        now: i64,
+    ) -> Result<CatalogEntry, StoreError> {
         let tags = to_json_text(&draft.tags)?;
         self.transaction(async |scope| {
             hold_writer(scope, workspace_id, user_id, RowLock::KeyShare).await?;
             hold_catalog(scope, workspace_id, catalog_id, RowLock::NoKeyUpdate).await?;
+            require_category(scope, catalog_id, category).await?;
             let mut sql = scope.sql("SELECT count(*) FROM catalog_entries WHERE catalog_id = ");
             sql.bind(Id(catalog_id))
                 .push_bind(" AND org_id = ", scope.org()?);
@@ -323,9 +389,36 @@ impl Store {
         change: &CatalogEntryChange,
         now: i64,
     ) -> Result<CatalogEntry, StoreError> {
+        let place = (workspace_id, catalog_id, None);
+        self.update_catalog_entry_in(place, entry_id, user_id, change, now)
+            .await
+    }
+
+    /// As [`Store::update_catalog_entry`], in a catalog that is of the category named, if
+    /// one is: asked of the row that is held, which nobody changes meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::update_catalog_entry`]; [`StoreError::Refused`] also for a catalog of
+    /// another category.
+    pub async fn update_catalog_entry_in(
+        &self,
+        (workspace_id, catalog_id, category): (&str, &str, Option<CatalogCategory>),
+        entry_id: &str,
+        user_id: &str,
+        change: &CatalogEntryChange,
+        now: i64,
+    ) -> Result<CatalogEntry, StoreError> {
         self.transaction(async |scope| {
             hold_writer(scope, workspace_id, user_id, RowLock::KeyShare).await?;
-            hold_catalog(scope, workspace_id, catalog_id, RowLock::KeyShare).await?;
+            // A key share alone would let the category be changed before this commits.
+            let lock = if category.is_some() {
+                RowLock::Share
+            } else {
+                RowLock::KeyShare
+            };
+            hold_catalog(scope, workspace_id, catalog_id, lock).await?;
+            require_category(scope, catalog_id, category).await?;
             hold_entry(scope, catalog_id, entry_id, RowLock::NoKeyUpdate).await?;
             let mut sql = scope.sql("UPDATE catalog_entries SET updated_at = ");
             sql.bind(Time(now));

@@ -14,7 +14,7 @@ use fvoci_model::{OrgKind, WorkspaceRole, add_days};
 use super::unit_reviews::day_in;
 use super::{App, Device};
 use crate::auth::now_millis;
-use crate::error::AppError;
+use crate::error::{AppError, OrMissing as _};
 
 /// The weeks of the heat map a list reads by default: this one and the 52 before it.
 const HEATMAP_WEEKS_BEFORE: i64 = 52;
@@ -45,6 +45,39 @@ impl RoutineReader<'_> {
 
     fn may_edit(&self, routine: &Routine) -> bool {
         self.editing().allows(routine, self.user_id)
+    }
+}
+
+/// Which routines of a workspace a list holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoutinesListed {
+    /// Those that are not archived.
+    Active,
+    /// All of them.
+    WithArchived,
+}
+
+/// What a request names the day of a log by, for the refusal of one to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogDateIn {
+    /// `logDate` of the path of a route.
+    Path,
+    /// `date` among the arguments of a tool.
+    Arguments,
+}
+
+impl LogDateIn {
+    /// The refusal of a day that is not one of the last 14.
+    fn refused(self) -> AppError {
+        let refused = |name: &str| {
+            AppError::bad_request(format_args!(
+                "{name} is a day from 13 days before today to today"
+            ))
+        };
+        match self {
+            Self::Path => refused("logDate").with_parameter("logDate"),
+            Self::Arguments => refused("date").with_field("date"),
+        }
     }
 }
 
@@ -98,7 +131,6 @@ impl App {
         range: Option<(String, String)>,
     ) -> Result<RoutineList, AppError> {
         let today = self.routine_today(reader.user_id, device).await?;
-        let week_start = monday_of(&today).ok_or_else(|| AppError::internal("today is no day"))?;
         let (from, to) = match range {
             Some((from, to)) if check_range(&from, &to) => (from, to),
             Some(_) => {
@@ -107,12 +139,47 @@ impl App {
                 )
                 .with_parameter("from"));
             }
-            None => (
-                days_before(&week_start, 7 * HEATMAP_WEEKS_BEFORE)?,
-                today.clone(),
-            ),
+            None => {
+                let monday =
+                    monday_of(&today).ok_or_else(|| AppError::internal("today is no day"))?;
+                (
+                    days_before(&monday, 7 * HEATMAP_WEEKS_BEFORE)?,
+                    today.clone(),
+                )
+            }
         };
         let window = window(today, from, to, reader, None)?;
+        self.routines_over(reader, window).await
+    }
+
+    /// The routines of the reader's workspace as [`App::list_routines`] reads them, with
+    /// their last `days` days, of which today is one; those that `listed` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub(crate) async fn latest_routines(
+        &self,
+        reader: &RoutineReader<'_>,
+        device: &Device,
+        days: u32,
+        listed: RoutinesListed,
+    ) -> Result<RoutineList, AppError> {
+        let today = self.routine_today(reader.user_id, device).await?;
+        let from = days_before(&today, i64::from(days) - 1)?;
+        let mut window = window(today.clone(), from, today, reader, None)?;
+        window.active_only = listed == RoutinesListed::Active;
+        self.routines_over(reader, window).await
+    }
+
+    /// The routines of the reader's workspace over `window`.
+    async fn routines_over(
+        &self,
+        reader: &RoutineReader<'_>,
+        window: RoutineWindow,
+    ) -> Result<RoutineList, AppError> {
+        let week_start =
+            monday_of(&window.today).ok_or_else(|| AppError::internal("today is no day"))?;
         let reads = self
             .store()
             .read_routines(reader.workspace_id, reader.user_id, &window)
@@ -126,6 +193,22 @@ impl App {
             to: window.to,
             routines,
         })
+    }
+
+    /// One routine of the reader's workspace, without its days.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for a routine the workspace has not, and the store's error.
+    pub(crate) async fn routine(
+        &self,
+        reader: &RoutineReader<'_>,
+        routine_id: &str,
+    ) -> Result<Routine, AppError> {
+        self.store()
+            .routine(reader.workspace_id, routine_id)
+            .await
+            .or_missing("routine")
     }
 
     /// The routines of the reader's workspace that are not archived, as Today shows them.
@@ -274,8 +357,7 @@ impl App {
         &self,
         reader: &RoutineReader<'_>,
         device: &Device,
-        routine_id: &str,
-        date: &str,
+        (routine_id, date, named): (&str, &str, LogDateIn),
         body: Option<&PutRoutineLog>,
     ) -> Result<RoutineView, AppError> {
         let routine = self
@@ -288,10 +370,7 @@ impl App {
         };
         let today = self.routine_today(reader.user_id, device).await?;
         if !check_log_date(date, &today) {
-            return Err(AppError::bad_request(
-                "logDate is a day from 13 days before today to today",
-            )
-            .with_parameter("logDate"));
+            return Err(named.refused());
         }
         self.store()
             .put_routine_day(

@@ -26,7 +26,7 @@ use crate::api::contract::tag;
 use crate::api::query::QueryParams;
 use crate::api::workspace::InWorkspace;
 use crate::api::{ApiResult, created, decode_object, device, json_response, no_content};
-use crate::app::{App, RoutineReader};
+use crate::app::{App, LogDateIn, RoutineReader};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -188,8 +188,7 @@ async fn handle_put_routine_log(
         .put_routine_day(
             &reader(&ws),
             &device(&headers),
-            &routine_id,
-            &date,
+            (&routine_id, &date, LogDateIn::Path),
             Some(&request),
         )
         .await?;
@@ -216,7 +215,12 @@ async fn handle_delete_routine_log(
     let ws = ws.require_no_guest()?;
     let view = ws
         .app
-        .put_routine_day(&reader(&ws), &device(&headers), &routine_id, &date, None)
+        .put_routine_day(
+            &reader(&ws),
+            &device(&headers),
+            (&routine_id, &date, LogDateIn::Path),
+            None,
+        )
         .await?;
     Ok(json_response(&view))
 }

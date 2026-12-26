@@ -213,6 +213,28 @@ impl App {
             .await?)
     }
 
+    /// As [`App::post_goal_checkin`], a key result of the goal changed first with it: both
+    /// are written, or neither. For the MCP server's check-in, which sets a value.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::post_goal_checkin`]; also 404 if the goal has no such key result, and 400
+    /// for a change of it refused.
+    pub(crate) async fn post_goal_checkin_changing(
+        &self,
+        workspace_id: &str,
+        (goal_id, key_result_id): (&str, &str),
+        by: (&str, WorkspaceRole),
+        (change, new): (&KeyResultChange, &NewGoalCheckin),
+    ) -> Result<PostedGoalCheckin, AppError> {
+        let author = self.goal_reader(workspace_id, by).await?;
+        let first = (key_result_id, change);
+        Ok(self
+            .store()
+            .post_goal_checkin_changing(workspace_id, goal_id, first, new, &author)
+            .await?)
+    }
+
     /// A page of the check-ins of the goal `goal_id`, newest first.
     ///
     /// # Errors

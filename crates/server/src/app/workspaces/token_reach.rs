@@ -27,10 +27,11 @@ impl App {
         workspace_id: &str,
         agent_kinds: ContainerKinds,
     ) -> Result<Option<Entered>, AppError> {
-        let Some((access, read_after)) = self.admit_to_workspace(asker, workspace_id).await? else {
+        let Some((mut app, access, read_after)) =
+            self.admit_to_workspace(asker, workspace_id).await?
+        else {
             return Ok(None);
         };
-        let mut app = self.in_organization(&access.org_id)?;
         if let Some(delegation) = asker.delegation {
             self.authenticator()
                 .token_limits()

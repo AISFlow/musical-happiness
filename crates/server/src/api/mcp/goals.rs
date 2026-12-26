@@ -13,7 +13,6 @@ use fvoci_model::{ApiTokenScope, ContainerKinds};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::done::Done;
 use super::reads::to_json;
 use super::text_budget::TextBudget;
 use super::tools::{McpPayload, ToolError, enter};
@@ -159,7 +158,7 @@ pub(super) async fn list_goals(
 }
 
 /// Posts a check-in of a goal, after setting the value of a key result of it if asked:
-/// the progress the check-in keeps counts it.
+/// the progress the check-in keeps counts it, and both are written or neither.
 pub(super) async fn record_goal_checkin(
     app: &App,
     caller: &Caller,
@@ -177,7 +176,6 @@ pub(super) async fn record_goal_checkin(
     let ws = enter_worker(app, caller, &arguments.workspace_id, ApiTokenScope::Write).await?;
     let by = (ws.caller.user_id.as_str(), ws.role);
     let goal_id = arguments.goal_id.as_str();
-    // Both are checked before either is written.
     let checkin = CreateGoalCheckin {
         status: arguments.status,
         progress_note: arguments.progress_note,
@@ -187,39 +185,24 @@ pub(super) async fn record_goal_checkin(
     }
     .check_request()
     .map_err(AppError::from)?;
-    let mut done = Done::changing(goal_id);
-    if let Some((key_result_id, value)) = &key_result {
-        let change = PatchKeyResult {
-            current_value: Some(*value),
-            ..PatchKeyResult::default()
+    let posted = match &key_result {
+        None => {
+            ws.app
+                .post_goal_checkin(&ws.workspace_id, goal_id, by, &checkin)
+                .await?
         }
-        .check_request()
-        .map_err(AppError::from)?;
-        require_open(&ws, goal_id).await?;
-        ws.app
-            .patch_key_result(&ws.workspace_id, (goal_id, key_result_id), by, &change)
-            .await?;
-        done = Done::changing(key_result_id);
-        done.wrote();
-    }
-    let posted = ws
-        .app
-        .post_goal_checkin(&ws.workspace_id, goal_id, by, &checkin)
-        .await
-        .map_err(|error| done.told(error))?;
-    done.finish(to_json(&posted))
-}
-
-/// Refuses a goal that takes no check-in before a key result of it is set for one. What
-/// changes of the goal after this is told of with what was written ([`Done`]).
-async fn require_open(ws: &InWorkspace, goal_id: &str) -> Result<(), AppError> {
-    let by = (ws.caller.user_id.as_str(), ws.role);
-    let detail = ws.app.goal_detail(&ws.workspace_id, goal_id, by).await?;
-    let goal = &detail.view.goal;
-    if goal.archived_at.is_some() || goal.status == GoalStatus::Dropped {
-        return Err(AppError::bad_request(
-            "an archived or dropped goal takes no check-ins; take it up again first",
-        ));
-    }
-    Ok(())
+        Some((key_result_id, value)) => {
+            let change = PatchKeyResult {
+                current_value: Some(*value),
+                ..PatchKeyResult::default()
+            }
+            .check_request()
+            .map_err(AppError::from)?;
+            let ids = (goal_id, key_result_id.as_str());
+            ws.app
+                .post_goal_checkin_changing(&ws.workspace_id, ids, by, (&change, &checkin))
+                .await?
+        }
+    };
+    Ok(to_json(&posted)?)
 }

@@ -8,7 +8,7 @@
 
 use fvoci_model::catalog::{
     Catalog, CatalogCategory, CatalogEntry, CatalogEntryCursor, CatalogEntryFilter,
-    CatalogEntryPage, CreateCatalogEntry, PatchCatalogEntry, parse_min_rating, search_words,
+    CreateCatalogEntry, PatchCatalogEntry, parse_min_rating, search_words,
 };
 use fvoci_model::{ApiTokenScope, ContainerKinds, Refusals, is_id};
 use serde::{Deserialize, Serialize};
@@ -96,7 +96,8 @@ pub(super) struct SaveCatalogEntryArguments {
     #[serde(default)]
     visited_date: Option<String>,
     /// Where it is: a Google or Apple Maps link, or coordinates (`37.52, 127.04`); an
-    /// address alone is refused. Empty takes the place away.
+    /// address alone is refused. It takes the place of all that was kept of where it
+    /// was, name, region and address; empty takes that away alone.
     #[serde(default)]
     #[schema(max_length = 2048)]
     location_text: Option<String>,
@@ -270,17 +271,10 @@ pub(super) async fn list_catalog_entries(
         after,
         limit,
     };
-    let page = match (&filter.catalog_id, arguments.category) {
-        // A collection of another category has no entry of the one asked for.
-        (Some(asked), _) if !collections.iter().any(|catalog| catalog.id == *asked) => {
-            CatalogEntryPage {
-                entries: Vec::new(),
-                next_cursor: None,
-            }
-        }
-        (None, Some(_)) => entries_of_all(&ws, &collections, filter).await?,
-        _ => ws.app.catalog_entries(&ws.workspace_id, &filter).await?,
-    };
+    let page = ws
+        .app
+        .catalog_entries_of(&ws.workspace_id, arguments.category, &filter)
+        .await?;
     let mut budget = TextBudget::new();
     Ok(to_json(&ListedCatalog {
         collections: collections.into_iter().map(Collection::from).collect(),
@@ -291,37 +285,6 @@ pub(super) async fn list_catalog_entries(
             .collect(),
         next_cursor: page.next_cursor,
     })?)
-}
-
-/// The page `filter` asks for of the entries of all of `collections`. A cursor is the
-/// place of an entry in the order of every list of them, so the page is the first of
-/// what each collection has after it.
-async fn entries_of_all(
-    ws: &InWorkspace,
-    collections: &[Catalog],
-    mut filter: CatalogEntryFilter,
-) -> Result<CatalogEntryPage, AppError> {
-    let limit = usize::try_from(filter.limit).unwrap_or(usize::MAX);
-    let mut entries: Vec<CatalogEntry> = Vec::new();
-    let mut more = false;
-    for catalog in collections {
-        filter.catalog_id = Some(catalog.id.clone());
-        let page = ws.app.catalog_entries(&ws.workspace_id, &filter).await?;
-        entries.extend(page.entries);
-        entries.sort_by(|a, b| {
-            (&b.experienced_on, b.created_at, &b.id).cmp(&(&a.experienced_on, a.created_at, &a.id))
-        });
-        more |= page.next_cursor.is_some() || entries.len() > limit;
-        entries.truncate(limit);
-    }
-    let next_cursor = entries
-        .last()
-        .filter(|_| more)
-        .map(|last| CatalogEntryCursor::after(last).to_string());
-    Ok(CatalogEntryPage {
-        entries,
-        next_cursor,
-    })
 }
 
 /// Records an entry of a collection, or changes one.
@@ -335,22 +298,14 @@ pub(super) async fn save_catalog_entry(
         .map(|stars| half_stars(stars, "rating"))
         .transpose()?;
     let ws = enter_worker(app, caller, &arguments.workspace_id, ApiTokenScope::Write).await?;
-    let collection_id = arguments.collection_id.as_str();
-    let collections = collections_of(&ws, Some(collection_id)).await?;
-    let other_category = collections.iter().any(|catalog| {
-        catalog.id == collection_id
-            && arguments
-                .category
-                .is_some_and(|category| category != catalog.category)
-    });
-    if other_category {
-        return Err(AppError::bad_request(
-            "the collection is of another category: an entry is of its collection's",
-        )
-        .with_field("category")
-        .into());
-    }
-    let (workspace_id, user_id) = (&ws.workspace_id, &ws.caller.user_id);
+    // The category it is meant to be of is asked where the entry is written, of the
+    // collection as it is then.
+    let place = (
+        ws.workspace_id.as_str(),
+        arguments.collection_id.as_str(),
+        arguments.category,
+    );
+    let user_id = &ws.caller.user_id;
     let entry = match arguments.entry_id.as_deref() {
         None => {
             let new = CreateCatalogEntry {
@@ -364,19 +319,26 @@ pub(super) async fn save_catalog_entry(
             };
             let draft = new.check().map_err(at_arguments)?;
             ws.app
-                .create_catalog_entry(workspace_id, collection_id, user_id, &draft, now_millis())
+                .create_catalog_entry_in(place, user_id, &draft, now_millis())
                 .await?
         }
         Some(entry_id) => {
             if !is_id(entry_id) {
                 return Err(AppError::not_found(ENTRY).into());
             }
+            // What was kept of the place it was at is not of the one it is at now: a
+            // link's own name of it is written over the empty one.
+            let elsewhere = arguments.location_text.as_ref().map(|_| String::new());
             let patch = PatchCatalogEntry {
                 title: arguments.title,
                 rating_half: rating_half.map(Some),
                 one_liner: arguments.one_liner,
                 notes: arguments.memo,
                 experienced_on: arguments.visited_date,
+                place_name: elsewhere.clone(),
+                region: elsewhere.clone(),
+                formatted_address: elsewhere.clone(),
+                country_code: elsewhere,
                 location_text: arguments.location_text,
                 ..PatchCatalogEntry::default()
             };
@@ -384,9 +346,8 @@ pub(super) async fn save_catalog_entry(
                 return Err(ToolError::arguments("there is nothing to change"));
             }
             let change = patch.check().map_err(at_arguments)?;
-            let now = now_millis();
             ws.app
-                .update_catalog_entry(workspace_id, collection_id, entry_id, user_id, &change, now)
+                .update_catalog_entry_in(place, entry_id, user_id, &change, now_millis())
                 .await?
         }
     };

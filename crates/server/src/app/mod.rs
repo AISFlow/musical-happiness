@@ -152,7 +152,7 @@ pub use paper_remote::PaperRemoteOverride;
 pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
-pub(crate) use routines::RoutineReader;
+pub(crate) use routines::{LogDateIn, RoutineReader, RoutinesListed};
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::{Claim, Slot};
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};

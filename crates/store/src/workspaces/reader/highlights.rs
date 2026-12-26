@@ -9,7 +9,7 @@ use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
 use super::hold_reader;
 use crate::Store;
-use crate::db::{Id, Param, Scope, Sql, Time};
+use crate::db::{FromRow, Id, Param, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// Adds the columns of a highlight `rh` as [`ReaderHighlight`] reads them, for
@@ -108,6 +108,59 @@ impl Store {
         self.with_conn(async |scope| {
             let org = scope.org()?;
             highlight(scope, (workspace_id, item_id, highlight_id), viewer, org).await
+        })
+        .await
+    }
+
+    /// The highlights of the items `item_ids` of the workspace as `viewer` sees them, in
+    /// the order of the items and of the text of each, and whether there are more: at
+    /// most `rows` of them, and none after the one that takes their quotes and notes to
+    /// `bytes`. The items' own text is not read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the statement fails.
+    pub async fn reader_highlights_of(
+        &self,
+        (workspace_id, viewer): (&str, &str),
+        item_ids: &[&str],
+        (rows, bytes): (u32, u32),
+    ) -> Result<(Vec<ReaderHighlight>, bool), StoreError> {
+        let ids = [workspace_id, viewer].into_iter();
+        if item_ids.is_empty() || !ids.chain(item_ids.iter().copied()).all(is_id) {
+            return Ok((Vec::new(), false));
+        }
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT ");
+            push_highlight_columns(&mut sql, viewer);
+            sql.push(
+                ", rh.marked FROM (SELECT h.*, asked.place, count(*) OVER () AS marked, \
+                 sum(octet_length(h.quote_text) + octet_length(h.note)) OVER ( \
+                 ORDER BY asked.place, h.start_offset, h.id \
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS bytes_before \
+                 FROM reader_highlights AS h JOIN unnest(ARRAY[",
+            )
+            .bind_list(item_ids.iter().map(|id| Id(id)))
+            .push("]) WITH ORDINALITY AS asked(item_id, place) ON asked.item_id = h.item_id")
+            .push_bind(" WHERE h.org_id = ", scope.org()?)
+            .push_bind(" AND h.workspace_id = ", Id(workspace_id))
+            .push_bind(
+                ") AS rh WHERE COALESCE(rh.bytes_before, 0) < ",
+                i64::from(bytes),
+            )
+            .push_bind(
+                " ORDER BY rh.place, rh.start_offset, rh.id LIMIT ",
+                i64::from(rows),
+            );
+            let found = scope.fetch_all(sql).await?;
+            let marked = found.first().map(|row| row.int(12)).transpose()?;
+            let marked = usize::try_from(marked.unwrap_or_default()).unwrap_or(usize::MAX);
+            let highlights = found
+                .iter()
+                .map(ReaderHighlight::from_row)
+                .collect::<Result<Vec<_>, _>>()?;
+            let more = marked > highlights.len();
+            Ok((highlights, more))
         })
         .await
     }

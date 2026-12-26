@@ -22,15 +22,15 @@ use fvoci_model::{
 };
 use serde::{Deserialize, Serialize};
 
-pub use self::import::TripImportBundle;
 pub(crate) use self::links::{
     forget_erased_traveler, forget_traveler_links, keep_member_travelers,
 };
 pub use self::notes::is_note as is_trip_note;
-pub use self::snapshot::{TripRead, TripRecords};
+pub use self::snapshot::{TripInShort, TripNoteHead, TripNoteRead, TripRead, TripRecords};
 #[cfg(feature = "test-util")]
 pub(crate) use self::snapshot::{notes_sql, read_trip_sql};
 pub(crate) use self::today::{empty_today_trips, workspace_today_trips_in};
+pub use self::{expenses::TripExpensePatched, import::TripImportBundle};
 use crate::Store;
 use crate::blocks::{CopyChanges, CopyTitles};
 use crate::containers_and_blocks::duplicate_container;

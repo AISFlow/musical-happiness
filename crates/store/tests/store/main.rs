@@ -15,6 +15,7 @@ mod account_erasure;
 mod account_erasure_organizations;
 mod account_erasure_tokens;
 mod administered_apart;
+mod agent_writes;
 mod ai_attachments;
 mod alone;
 mod api_tokens;

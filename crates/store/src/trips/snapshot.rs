@@ -5,6 +5,10 @@
 //! are not aggregated: 200 of them would pass the largest value PostgreSQL makes of one
 //! `jsonb` (256 MiB).
 
+mod agent_reads;
+
+pub use self::agent_reads::{TripInShort, TripNoteHead, TripNoteRead};
+
 use fvoci_model::{Block, BlockType, TripExpense, TripNote, TripSettings, TripTraveler};
 
 use crate::Store;
@@ -83,7 +87,10 @@ const EXPENSES: &str = concat!(
 
 /// The columns of a note's page that [`note_of`] reads.
 const NOTE_COLUMNS: &str = "SELECT b.id, b.container_id, b.title, b.fields, b.body, \
-     b.created_by, b.modified_by, b.created_at, b.updated_at FROM blocks b WHERE b.container_id = ";
+     b.created_by, b.modified_by, b.created_at, b.updated_at";
+
+/// Which blocks the notes of a trip are among, up to its identifier.
+const FROM_NOTES: &str = " FROM blocks b WHERE b.container_id = ";
 
 /// The note of a row of [`notes_sql`], its body as stored.
 fn note_of(row: &Row) -> Result<TripNote, StoreError> {
@@ -116,7 +123,7 @@ pub(crate) fn read_trip_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, Sto
 /// The statement that reads the notes of the trip `trip_id`: the pages at its top, a
 /// row each.
 pub(crate) fn notes_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, StoreError> {
-    let mut sql = scope.sql(NOTE_COLUMNS);
+    let mut sql = scope.sql([NOTE_COLUMNS, FROM_NOTES]);
     sql.bind(Id(trip_id))
         .push_bind(" AND b.org_id = ", scope.org()?)
         .push(" AND b.type = 'page' AND b.parent_id IS NULL");

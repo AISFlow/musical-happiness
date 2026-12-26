@@ -1,37 +1,28 @@
 //! What the trip tools of the MCP server do beyond the routes of a trip: a note written
 //! as an agent writes a card (refused while people type in it, and kept as the token's
-//! version), a trip read with what its editors typed written first, and the trips of a
-//! workspace in short. None of it asks the map service.
+//! version), a trip's notes read a body at a time with what their editors typed written
+//! first, an expense written with what it names asked under the trip's lock, and the
+//! trips of a workspace in short. None of it asks the map service.
 
 use fvoci_model::{
-    BlockType, Container, ContainerKind, TripExpense, TripNote, TripNotePatch, TripSettings,
-    TripSettlementSummary, TripSnapshot, WorkspaceRole, compute_trip_settlement,
+    Container, NewTripExpense, TripExpense, TripExpensePatch, TripNote, TripNotePatch,
+    TripNotePlace, TripSettlementSummary, WorkspaceRole, compute_trip_settlement,
 };
-use fvoci_store::{BlockFilter, Previews, is_trip_note};
+use fvoci_store::StoreError;
+use fvoci_store::trips::{TripExpensePatched, TripInShort, TripNoteHead, TripRecords};
 
-use super::{READ_DENIED, newest_trip_first};
+use super::READ_DENIED;
 use crate::app::blocks::ChangeNotification;
+use crate::app::trip_exports::places_off_thread;
+use crate::app::workspaces::public_containers_of;
 use crate::app::{App, Caller};
-use crate::error::AppError;
+use crate::error::{AppError, OrMissing as _};
 use crate::permissions::ContainerPermission;
-
-/// A trip as the list of a workspace's trips shows it.
-#[derive(Debug)]
-pub(crate) struct TripInShort {
-    /// The trip.
-    pub(crate) container: Container,
-    /// Its dates and currencies.
-    pub(crate) settings: TripSettings,
-    /// How many notes it has.
-    pub(crate) notes: usize,
-    /// How many expenses it has.
-    pub(crate) expenses: usize,
-}
 
 impl App {
     /// The trips of `workspace_id` that `user_id`, of `role` there, reads, the newest
-    /// first and without templates: of all of them, `limit` after the first `skipped`,
-    /// and how many there are. One deleted while they are read is left out.
+    /// first and without templates: `limit` of them after the first `skipped`, and
+    /// whether more follow.
     ///
     /// # Errors
     ///
@@ -40,59 +31,75 @@ impl App {
         &self,
         (user_id, role): (&str, WorkspaceRole),
         workspace_id: &str,
-        (skipped, limit): (usize, usize),
-    ) -> Result<(Vec<TripInShort>, usize), AppError> {
-        let mut trips = self
-            .readable_workspace_containers(user_id, workspace_id, role)
-            .await?;
-        trips.retain(|trip| trip.kind == ContainerKind::Trip && !trip.is_template);
-        newest_trip_first(&mut trips);
-        let total = trips.len();
-        let mut listed = Vec::with_capacity(limit.min(total));
-        for container in trips.into_iter().skip(skipped).take(limit) {
-            match self.trip_in_short(container).await {
-                Ok(trip) => listed.push(trip),
-                Err(error) if error.is_not_found() => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok((listed, total))
-    }
-
-    async fn trip_in_short(&self, container: Container) -> Result<TripInShort, AppError> {
-        let records = self.store().read_trip_records(&container.id).await?;
-        let pages = BlockFilter::container(&container.id).with_type(BlockType::Page);
-        let notes = self
+        page: (u64, u32),
+    ) -> Result<(Vec<TripInShort>, bool), AppError> {
+        let reader = (user_id, public_containers_of(role));
+        Ok(self
             .store()
-            .get_listed_blocks(&pages, Previews::Without)
-            .await?
-            .iter()
-            .filter(|listed| is_trip_note(&listed.block))
-            .count();
-        Ok(TripInShort {
-            container,
-            settings: records.settings,
-            notes,
-            expenses: records.expenses.len(),
-        })
+            .trips_in_short(reader, workspace_id, page)
+            .await?)
     }
 
-    /// The trip as [`App::trip_snapshot`] reads it, with what the editors of its notes
-    /// typed written first, so that what is added to a note is in it.
+    /// The trip and what it keeps besides its notes, for a reader of it.
     ///
     /// # Errors
     ///
-    /// As [`App::trip_snapshot`], and the errors of writing the notes' bodies.
-    pub(crate) async fn trip_snapshot_now(
+    /// Returns 403/404 if `user_id` cannot view the trip, and the store's error.
+    pub(crate) async fn trip_records_now(
         &self,
         trip_id: &str,
         user_id: &str,
-    ) -> Result<TripSnapshot, AppError> {
-        self.reach(user_id, trip_id)
-            .await?
-            .require(ContainerPermission::View, READ_DENIED)?;
-        self.write_container_bodies(trip_id).await?;
-        self.trip_snapshot(trip_id, user_id).await
+    ) -> Result<(Container, TripRecords), AppError> {
+        let on = self.reach(user_id, trip_id).await?;
+        let trip = on.require(ContainerPermission::View, READ_DENIED)?.clone();
+        let records = self.store().read_trip_records(trip_id).await?;
+        Ok((trip, records))
+    }
+
+    /// The notes of the trip in their order without their bodies, or its note `only`,
+    /// what their editors typed written first. Whether the asker may read the trip is
+    /// the caller's to have asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if the trip has no note `only`, and the errors of writing the notes'
+    /// bodies.
+    pub(crate) async fn trip_note_heads_now(
+        &self,
+        trip_id: &str,
+        only: Option<&str>,
+    ) -> Result<Vec<TripNoteHead>, AppError> {
+        let mut heads = self.store().trip_note_heads(trip_id, only).await?;
+        let ids: Vec<String> = heads.iter().map(|head| head.note.id.clone()).collect();
+        if !ids.is_empty() && self.collab().write_bodies(self, &ids).await? {
+            heads = self.store().trip_note_heads(trip_id, only).await?;
+        }
+        if heads.is_empty() && only.is_some() {
+            return Err(AppError::not_found("note"));
+        }
+        Ok(heads)
+    }
+
+    /// The note `note_id` of the trip as it is stored, the places its body names and the
+    /// bytes of the body. Whether the asker may read the trip is the caller's to have
+    /// asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if the trip has no such note, and the store's error.
+    pub(crate) async fn trip_note_with_places(
+        &self,
+        trip_id: &str,
+        note_id: &str,
+    ) -> Result<(TripNote, Vec<TripNotePlace>, usize), AppError> {
+        let read = self
+            .store()
+            .trip_note(trip_id, note_id)
+            .await
+            .or_missing("note")?;
+        let (mut notes, plan) = places_off_thread(vec![read.note]).await?;
+        let note = notes.pop().ok_or_else(|| AppError::not_found("note"))?;
+        Ok((note, plan.places, read.body_bytes))
     }
 
     /// The note `note_id` of the trip as it is now, what its editors typed written
@@ -100,19 +107,15 @@ impl App {
     ///
     /// # Errors
     ///
-    /// As [`App::trip_note_of`], and the errors of writing the note's body.
+    /// As [`App::trip_note_heads_now`].
     pub(crate) async fn trip_note_now(
         &self,
         trip_id: &str,
         note_id: &str,
     ) -> Result<TripNote, AppError> {
-        self.trip_note_of(trip_id, note_id).await?;
-        self.collab()
-            .write_bodies(self, &[note_id.to_owned()])
-            .await?;
-        self.trip_note_of(trip_id, note_id)
-            .await
-            .map(TripNote::from)
+        self.trip_note_heads_now(trip_id, Some(note_id)).await?;
+        let read = self.store().trip_note(trip_id, note_id).await;
+        Ok(read.or_missing("note")?.note)
     }
 
     /// Changes a note of a trip as [`App::patch_trip_note`] does, but for its place, by
@@ -146,40 +149,110 @@ impl App {
         Ok(())
     }
 
-    /// The expenses of the trip for an editor of it: what an expense that is changed in
-    /// part is read from.
+    /// The currency an amount is read in that says none, for an editor of the trip: that
+    /// of its expense `expense_id`, or the trip's own for a new one.
     ///
     /// # Errors
     ///
-    /// Returns 403/404 if `user_id` may not edit the trip, and the store's error.
-    pub(crate) async fn trip_expenses_for_editor(
+    /// Returns 403/404 if `user_id` may not edit the trip, 404 if it has no such expense,
+    /// and the store's error.
+    pub(crate) async fn trip_currency_for_editor(
+        &self,
+        (trip_id, expense_id): (&str, Option<&str>),
+        user_id: &str,
+    ) -> Result<String, AppError> {
+        self.editing_trip(trip_id, user_id).await?;
+        let Some(expense_id) = expense_id else {
+            let settings = self.store().get_trip_settings(trip_id).await?;
+            return Ok(settings.default_trip_currency);
+        };
+        self.store()
+            .trip_expense_currency(trip_id, expense_id)
+            .await
+            .or_missing("expense")
+    }
+
+    /// Creates an expense as [`App::create_trip_expense`] does, for an agent: a traveler
+    /// it names who is not on the trip is not found.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::create_trip_expense`]; 404 also for a traveler.
+    pub(crate) async fn create_trip_expense_by_agent(
         &self,
         trip_id: &str,
         user_id: &str,
-    ) -> Result<(TripSettings, Vec<TripExpense>), AppError> {
-        self.editing_trip(trip_id, user_id).await?;
-        let records = self.store().read_trip_records(trip_id).await?;
-        Ok((records.settings, records.expenses))
+        new: &NewTripExpense,
+    ) -> Result<TripExpense, AppError> {
+        let trip = self.editing_trip(trip_id, user_id).await?;
+        let saved = self
+            .store()
+            .create_trip_expense_by_agent(trip_id, new)
+            .await
+            .map_err(naming_the_missing)?;
+        self.notify_trip_changed(&trip.workspace_id, trip_id, "expenses")
+            .await;
+        Ok(saved)
+    }
+
+    /// Changes an expense as [`App::patch_trip_expense`] does, for an agent: a traveler
+    /// it names who is not on the trip is not found, and amounts read in the currency
+    /// `read_in` are not written on an expense that has another by now.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::patch_trip_expense`]; 404 also for a traveler, and 409 for another
+    /// currency.
+    pub(crate) async fn patch_trip_expense_by_agent(
+        &self,
+        (trip_id, expense_id): (&str, &str),
+        user_id: &str,
+        patch: &TripExpensePatch,
+        read_in: Option<&str>,
+    ) -> Result<TripExpense, AppError> {
+        let trip = self.editing_trip(trip_id, user_id).await?;
+        let patched = self
+            .store()
+            .patch_trip_expense_by_agent(trip_id, expense_id, patch, read_in)
+            .await
+            .map_err(naming_the_missing)?;
+        let saved = match patched {
+            TripExpensePatched::Saved(saved) => *saved,
+            TripExpensePatched::InCurrency(currency) => {
+                return Err(AppError::conflict(format_args!(
+                    "the expense is in {currency} by now: read it again, or say the currency"
+                )));
+            }
+        };
+        self.notify_trip_changed(&trip.workspace_id, trip_id, "expenses")
+            .await;
+        Ok(saved)
     }
 
     /// Who owes whom on the trip now, for a reader of it.
     ///
     /// # Errors
     ///
-    /// Returns 403/404 if `user_id` cannot view the trip, and the store's error.
+    /// As [`App::trip_records_now`].
     pub(crate) async fn trip_settlement_now(
         &self,
         trip_id: &str,
         user_id: &str,
     ) -> Result<TripSettlementSummary, AppError> {
-        self.reach(user_id, trip_id)
-            .await?
-            .require(ContainerPermission::View, READ_DENIED)?;
-        let records = self.store().read_trip_records(trip_id).await?;
+        let (_, records) = self.trip_records_now(trip_id, user_id).await?;
         Ok(compute_trip_settlement(
             &records.settings,
             &records.travelers,
             &records.expenses,
         ))
+    }
+}
+
+/// `error` of a write of an expense, which says what is not there: the trip, the expense
+/// or a traveler.
+fn naming_the_missing(error: StoreError) -> AppError {
+    match error {
+        StoreError::NotFound(what) => AppError::not_found(&what),
+        error => error.into(),
     }
 }

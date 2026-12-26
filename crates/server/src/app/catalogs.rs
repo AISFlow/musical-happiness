@@ -6,7 +6,7 @@
 //! keeps the workspace's catalogs to the workspace and the organization's wall.
 
 use fvoci_model::catalog::{
-    Catalog, CatalogChange, CatalogCoverTarget, CatalogEntry, CatalogEntryChange,
+    Catalog, CatalogCategory, CatalogChange, CatalogCoverTarget, CatalogEntry, CatalogEntryChange,
     CatalogEntryDraft, CatalogEntryFilter, CatalogEntryPage, CatalogRecap, CoverImageType,
     NewCatalog,
 };
@@ -125,6 +125,23 @@ impl App {
         Ok(self.store().catalog_entries(workspace_id, filter).await?)
     }
 
+    /// As [`App::catalog_entries`], of the catalogs of `category` alone if it names one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub(crate) async fn catalog_entries_of(
+        &self,
+        workspace_id: &str,
+        category: Option<CatalogCategory>,
+        filter: &CatalogEntryFilter,
+    ) -> Result<CatalogEntryPage, AppError> {
+        Ok(self
+            .store()
+            .catalog_entries_of(workspace_id, category, filter)
+            .await?)
+    }
+
     /// The entry `entry_id` of the catalog `catalog_id`.
     ///
     /// # Errors
@@ -159,6 +176,45 @@ impl App {
             .create_catalog_entry(workspace_id, catalog_id, user_id, draft, now)
             .await
             .map_err(|error| AppError::from(error).context(CATALOG))
+    }
+
+    /// As [`App::create_catalog_entry`], in a catalog that is of the category named, if
+    /// one is.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::create_catalog_entry`]; 400 also for a catalog of another category.
+    pub(crate) async fn create_catalog_entry_in(
+        &self,
+        place: (&str, &str, Option<CatalogCategory>),
+        user_id: &str,
+        draft: &CatalogEntryDraft,
+        now: i64,
+    ) -> Result<CatalogEntry, AppError> {
+        self.store()
+            .create_catalog_entry_in(place, user_id, draft, now)
+            .await
+            .map_err(|error| AppError::from(error).context(CATALOG))
+    }
+
+    /// As [`App::update_catalog_entry`], in a catalog that is of the category named, if
+    /// one is.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::update_catalog_entry`]; 400 also for a catalog of another category.
+    pub(crate) async fn update_catalog_entry_in(
+        &self,
+        place: (&str, &str, Option<CatalogCategory>),
+        entry_id: &str,
+        user_id: &str,
+        change: &CatalogEntryChange,
+        now: i64,
+    ) -> Result<CatalogEntry, AppError> {
+        self.store()
+            .update_catalog_entry_in(place, entry_id, user_id, change, now)
+            .await
+            .map_err(|error| AppError::from(error).context(ENTRY))
     }
 
     /// Changes the entry `entry_id`.

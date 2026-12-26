@@ -5,14 +5,15 @@
 //! routines' screen tells them, how many took part.
 
 use fvoci_model::routine::{PutRoutineLog, RoutineKind, RoutineView};
-use fvoci_model::{ApiTokenScope, ContainerKinds, OrgKind, add_days};
+use fvoci_model::{ApiTokenScope, ContainerKinds, OrgKind};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::reads::to_json;
+use super::text_budget::TextBudget;
 use super::tools::{McpPayload, ToolError, enter};
 use crate::api::workspace::InWorkspace;
-use crate::app::{App, Caller, Device, RoutineReader};
+use crate::app::{App, Caller, Device, LogDateIn, RoutineReader, RoutinesListed};
 use crate::error::AppError;
 
 /// How many days of logs `list_routines` gives unless told, and at most.
@@ -62,6 +63,8 @@ struct ListedRoutines {
     today: String,
     week_start: String,
     logs_from: String,
+    /// Whether a note of a day was cut to the 32 KiB of text one answer holds.
+    logs_truncated: bool,
     shared: bool,
     routines: Vec<RoutineView>,
 }
@@ -99,25 +102,44 @@ pub(super) async fn list_routines(
         return Err(ToolError::arguments("days must be between 1 and 90"));
     }
     let ws = enter_worker(app, caller, &arguments.workspace_id, ApiTokenScope::Read).await?;
-    // Which day it is for the caller is the list's to say, so the days are cut after it.
-    let list = ws
+    let listed = if arguments.include_archived {
+        RoutinesListed::WithArchived
+    } else {
+        RoutinesListed::Active
+    };
+    let mut list = ws
         .app
-        .list_routines(&reader(&ws), &Device::default(), None)
+        .latest_routines(&reader(&ws), &Device::default(), days, listed)
         .await?;
-    let logs_from = add_days(&list.today, 1 - i64::from(days))
-        .ok_or_else(|| AppError::internal("today is no day"))?;
-    let mut routines = list.routines;
-    routines.retain(|routine| arguments.include_archived || routine.archived_at.is_none());
-    for routine in &mut routines {
-        routine.logs.retain(|log| log.date >= logs_from);
-    }
+    let logs_truncated = cut_notes(&mut list.routines);
     Ok(to_json(&ListedRoutines {
         today: list.today,
         week_start: list.week_start,
-        logs_from,
+        logs_from: list.from,
+        logs_truncated,
         shared: ws.kind == OrgKind::Shared,
-        routines,
+        routines: list.routines,
     })?)
+}
+
+/// Cuts the notes of the days of `routines` to the text one answer holds, today's first
+/// and then the latest of each routine; whether any was cut.
+fn cut_notes(routines: &mut [RoutineView]) -> bool {
+    let mut budget = TextBudget::new();
+    let mut cut = false;
+    for today in routines
+        .iter_mut()
+        .filter_map(|routine| routine.today_log.as_mut())
+    {
+        cut |= budget.cut(&mut today.note);
+    }
+    for log in routines
+        .iter_mut()
+        .flat_map(|routine| routine.logs.iter_mut().rev())
+    {
+        cut |= budget.cut(&mut log.note);
+    }
+    cut
 }
 
 /// Writes one day of the caller's for a routine, or takes it away.
@@ -140,8 +162,7 @@ pub(super) async fn log_routine(
         .put_routine_day(
             &reader(&ws),
             &Device::default(),
-            &arguments.routine_id,
-            &arguments.date,
+            (&arguments.routine_id, &arguments.date, LogDateIn::Arguments),
             Some(&request),
         )
         .await?;
@@ -151,19 +172,10 @@ pub(super) async fn log_routine(
 /// The value that marks the routine done where the caller gave none: 1 for a check. A
 /// metric has no such value, and is asked for it.
 async fn done_once(ws: &InWorkspace, routine_id: &str) -> Result<f64, ToolError> {
-    let today = ws
-        .app
-        .today_routines(&reader(ws), &Device::default())
-        .await?;
-    match today
-        .routines
-        .iter()
-        .find(|routine| routine.id == routine_id)
-    {
-        Some(routine) if routine.kind == RoutineKind::Metric => Err(ToolError::arguments(
+    match ws.app.routine(&reader(ws), routine_id).await?.kind {
+        RoutineKind::Check => Ok(1.0),
+        RoutineKind::Metric => Err(ToolError::arguments(
             "value is needed: the routine is a metric",
         )),
-        // One that is not there, or is archived, is refused where the day is written.
-        Some(_) | None => Ok(1.0),
     }
 }

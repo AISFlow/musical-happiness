@@ -4,14 +4,16 @@
 
 use fvoci_model::{
     ApiTokenScope, NewTripExpense, TripExpense, TripExpenseCategory, TripExpensePatch,
-    TripExpenseSplitInput, TripExpenseSplitMode, currency_minor_exponent,
+    TripExpenseSplitInput, TripExpenseSplitMode,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use super::currency::Currency;
 use super::{Settlement, index, page_start};
 use crate::api::mcp::done::Done;
 use crate::api::mcp::reads::to_json;
+use crate::api::mcp::text_budget::TextBudget;
 use crate::api::mcp::tools::{McpPayload, ToolError, enter_trips};
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
@@ -46,12 +48,13 @@ pub(in crate::api::mcp) struct SaveTripExpenseArguments {
     #[serde(default)]
     #[schema(minimum = 0.0)]
     amount: Option<f64>,
-    /// The amount in the currency's minor units (`1234` for 12.34 USD).
+    /// The amount in the currency's minor units (`1234` for 12.34 USD); not for HUF.
     #[serde(default)]
     #[schema(minimum = 0)]
     amount_minor: Option<i64>,
     /// Its ISO 4217 currency; the trip's own (`defaultTripCurrency`) for a new one that
-    /// says none. A change of it is sent with the amount.
+    /// says none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, IQD,
+    /// KMF, LYD, UYI, VUV, XAF, XOF and XPF.
     #[serde(default)]
     currency: Option<String>,
     /// The traveler who paid (`get_trip`); empty for nobody.
@@ -63,9 +66,9 @@ pub(in crate::api::mcp) struct SaveTripExpenseArguments {
     #[serde(default)]
     #[schema(inline)]
     split_mode: Option<TripExpenseSplitMode>,
-    /// Who shares it, all of them, sent with `splitMode`.
+    /// Who shares it, all of them (at most 100), sent with `splitMode`.
     #[serde(default)]
-    #[schema(inline)]
+    #[schema(inline, max_items = 100)]
     participants: Option<Vec<ParticipantArgument>>,
     /// A note of it.
     #[serde(default)]
@@ -101,12 +104,14 @@ pub(super) struct ReadExpense {
     category: TripExpenseCategory,
     title: String,
     paid_by_traveler_id: Option<String>,
-    amount: String,
+    /// `None` in a currency whose decimals are not counted alike everywhere.
+    amount: Option<String>,
     amount_minor: i64,
     currency: String,
     split_mode: TripExpenseSplitMode,
     participants: Vec<ReadParticipant>,
     notes: String,
+    notes_truncated: bool,
     updated_at: i64,
 }
 
@@ -125,15 +130,25 @@ struct SavedExpense {
     settlement: Settlement,
 }
 
-impl From<TripExpense> for ReadExpense {
-    fn from(expense: TripExpense) -> Self {
+impl ParticipantArgument {
+    /// What the call says their share is.
+    fn given(&self) -> Given {
+        (self.share, self.share_minor)
+    }
+}
+
+impl ReadExpense {
+    /// `expense` with its notes cut to what is left of `budget`.
+    fn of(mut expense: TripExpense, budget: &mut TextBudget) -> Self {
+        let notes_truncated = budget.cut(&mut expense.notes);
         Self {
             id: expense.id,
             date: expense.expense_date,
             category: expense.category,
             title: expense.title,
             paid_by_traveler_id: expense.paid_by_traveler_id,
-            amount: major_of(expense.amount_minor, &expense.currency),
+            amount: Currency::of(&expense.currency)
+                .map(|currency| currency.major_of(expense.amount_minor)),
             amount_minor: expense.amount_minor,
             currency: expense.currency,
             split_mode: expense.split_mode,
@@ -147,82 +162,72 @@ impl From<TripExpense> for ReadExpense {
                 })
                 .collect(),
             notes: expense.notes,
+            notes_truncated,
             updated_at: expense.updated_at,
         }
     }
 }
 
 /// The page `page`, from 0, of `expenses`, which are in the order of their days: the
-/// latest day first.
-pub(super) fn expenses_page(expenses: Vec<TripExpense>, page: u32) -> Vec<ReadExpense> {
+/// latest day first, their notes cut to what is left of `budget`.
+pub(super) fn expenses_page(
+    expenses: Vec<TripExpense>,
+    page: u32,
+    budget: &mut TextBudget,
+) -> Vec<ReadExpense> {
     expenses
         .into_iter()
         .rev()
         .skip(page_start(page, EXPENSES_GIVEN))
         .take(index(EXPENSES_GIVEN))
-        .map(ReadExpense::from)
+        .map(|expense| ReadExpense::of(expense, budget))
         .collect()
 }
 
-/// How many digits of an amount in minor units of `currency` are its decimals.
-fn decimals(currency: &str) -> usize {
-    index(currency_minor_exponent(currency.trim()))
+/// What a call says an amount or a share is: as people write it, or in minor units.
+type Given = (Option<f64>, Option<i64>);
+
+/// Whether anything of `given` is said.
+fn is_given(given: Given) -> bool {
+    given != (None, None)
 }
 
-/// `minor` units of `currency` as people write them (`12.34`).
-fn major_of(minor: i64, currency: &str) -> String {
-    let decimals = decimals(currency);
-    if decimals == 0 {
-        return minor.to_string();
-    }
-    let sign = if minor < 0 { "-" } else { "" };
-    let digits = format!("{:0>width$}", minor.unsigned_abs(), width = decimals + 1);
-    let (whole, fraction) = digits.split_at(digits.len() - decimals);
-    format!("{sign}{whole}.{fraction}")
-}
-
-/// `amount` of `currency` in its minor units, read from its decimal digits so that no
-/// rounding comes in; `None` for one with more decimals than the currency has, or out
-/// of any range.
-fn minor_of(amount: f64, currency: &str) -> Option<i64> {
-    let decimals = decimals(currency);
-    let text = amount.to_string();
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    if fraction.len() > decimals {
-        return None;
-    }
-    format!("{whole}{fraction:0<decimals$}").parse().ok()
-}
-
-/// The amount an argument gives in minor units: `minor` as it is, or `major` read in
-/// `currency`; refused at `member` where the currency has no such amount.
-fn amount_of(
-    (major, minor): (Option<f64>, Option<i64>),
-    currency: &str,
-    member: &str,
-) -> Result<Option<i64>, ToolError> {
-    match (major, minor) {
-        (Some(_), Some(_)) => Err(ToolError::arguments(
+/// `given` in minor units of the currency `code`; refused at `member` where the currency
+/// has no such amount, and at `currency` for one that no amount is written in.
+fn amount_of(given: Given, code: &str, member: &str) -> Result<Option<i64>, ToolError> {
+    if given.0.is_some() && given.1.is_some() {
+        return Err(ToolError::arguments(
             "an amount is sent as people write it or in minor units, not both",
-        )),
-        (None, minor) => Ok(minor),
-        (Some(major), None) => match minor_of(major, currency) {
+        ));
+    }
+    if !is_given(given) {
+        return Ok(None);
+    }
+    let currency = Currency::to_write(code)?;
+    match given {
+        (Some(major), _) => match currency.minor_of(major) {
             Some(minor) => Ok(Some(minor)),
             None => Err(AppError::bad_request(format_args!(
-                "{major} is no amount of {currency}, which has {} decimals",
-                decimals(currency)
+                "{major} is no amount of {code}, which has {} decimals",
+                currency.decimals()
             ))
             .with_field(member)
             .into()),
         },
+        (None, Some(_)) if !currency.takes_minor() => Err(AppError::bad_request(format_args!(
+            "an amount of {code} is sent as people write it"
+        ))
+        .with_field(member)
+        .into()),
+        (None, minor) => Ok(minor),
     }
 }
 
-/// The shares `participants` ask for in `mode`, in `currency`.
+/// The shares `participants` ask for in `mode`, in the currency `code`.
 fn splits_of(
     participants: Vec<ParticipantArgument>,
     mode: Option<TripExpenseSplitMode>,
-    currency: &str,
+    code: &str,
 ) -> Result<Vec<TripExpenseSplitInput>, ToolError> {
     let exact = match mode {
         Some(TripExpenseSplitMode::ExactAmounts) => true,
@@ -235,9 +240,8 @@ fn splits_of(
     };
     let mut splits = Vec::with_capacity(participants.len());
     for participant in participants {
-        let given = (participant.share, participant.share_minor);
-        let share = amount_of(given, currency, "participants")?;
-        if share.is_some() != exact {
+        let given = participant.given();
+        if is_given(given) != exact {
             return Err(ToolError::arguments(
                 "each participant has a share or shareMinor for exact_amounts, and none \
                  for equal_selected",
@@ -245,7 +249,7 @@ fn splits_of(
         }
         splits.push(TripExpenseSplitInput {
             traveler_id: participant.traveler_id,
-            share_minor: share.unwrap_or(0),
+            share_minor: amount_of(given, code, "participants")?.unwrap_or(0),
             weight: participant.weight.unwrap_or(1),
         });
     }
@@ -286,7 +290,7 @@ pub(in crate::api::mcp) async fn save_trip_expense(
         .await
         .map_err(|error| done.told(error))?;
     done.finish(to_json(&SavedExpense {
-        expense: expense.into(),
+        expense: ReadExpense::of(expense, &mut TextBudget::new()),
         settlement: settlement.into(),
     }))
 }
@@ -302,8 +306,9 @@ async fn new_expense(
     let currency = if let Some(currency) = arguments.currency {
         currency
     } else {
-        let (settings, _) = ws.app.trip_expenses_for_editor(trip_id, user_id).await?;
-        settings.default_trip_currency
+        ws.app
+            .trip_currency_for_editor((trip_id, None), user_id)
+            .await?
     };
     let given = (arguments.amount, arguments.amount_minor);
     let Some(amount_minor) = amount_of(given, &currency, "amount")? else {
@@ -329,7 +334,7 @@ async fn new_expense(
     };
     Ok(ws
         .app
-        .create_trip_expense(trip_id, user_id, &new)
+        .create_trip_expense_by_agent(trip_id, user_id, &new)
         .await
         .map_err(at_arguments)?)
 }
@@ -339,40 +344,38 @@ async fn changed_expense(
     expense_id: &str,
     arguments: SaveTripExpenseArguments,
 ) -> Result<TripExpense, ToolError> {
-    let (trip_id, user_id) = (&arguments.trip_id, &ws.caller.user_id);
+    let (trip_id, user_id) = (arguments.trip_id.as_str(), &ws.caller.user_id);
     let given = (arguments.amount, arguments.amount_minor);
-    if arguments.currency.is_some() && given == (None, None) {
+    if arguments.currency.is_some() && !is_given(given) {
         return Err(ToolError::arguments(
             "a change of currency is sent with the amount in it",
         ));
     }
-    let currency = if let Some(currency) = &arguments.currency {
-        currency.clone()
+    let has_share = |participant: &ParticipantArgument| is_given(participant.given());
+    let says_amounts = is_given(given) || arguments.participants.iter().flatten().any(has_share);
+    // Amounts that say no currency are read in the one the expense has, and written only
+    // while it has it: the patch names the currency only where the call does.
+    let read_in = if says_amounts && arguments.currency.is_none() {
+        let expense = (trip_id, Some(expense_id));
+        Some(ws.app.trip_currency_for_editor(expense, user_id).await?)
     } else {
-        let (_, expenses) = ws.app.trip_expenses_for_editor(trip_id, user_id).await?;
-        expenses
-            .into_iter()
-            .find(|expense| expense.id == expense_id)
-            .ok_or_else(|| AppError::not_found("expense"))?
-            .currency
+        None
     };
+    let currency = arguments.currency.as_deref().or(read_in.as_deref());
+    let currency = currency.unwrap_or_default();
     let splits = arguments
         .participants
-        .map(|participants| splits_of(participants, arguments.split_mode, &currency))
+        .map(|participants| splits_of(participants, arguments.split_mode, currency))
         .transpose()?;
     let patch = TripExpensePatch {
+        amount_minor: amount_of(given, currency, "amount")?,
         expense_date: arguments.date,
         category: arguments.category,
         title: arguments.title,
         paid_by_traveler_id: arguments
             .paid_by_traveler_id
             .map(|id| (!id.is_empty()).then_some(id)),
-        amount_minor: amount_of(given, &currency, "amount")?,
-        // An amount people write is of the currency it was read in, whatever another
-        // editor makes it meanwhile.
-        currency: arguments
-            .currency
-            .or_else(|| given.0.is_some().then_some(currency)),
+        currency: arguments.currency.clone(),
         split_mode: arguments.split_mode,
         splits,
         notes: arguments.notes,
@@ -383,41 +386,7 @@ async fn changed_expense(
     }
     Ok(ws
         .app
-        .patch_trip_expense(trip_id, expense_id, user_id, &patch)
+        .patch_trip_expense_by_agent((trip_id, expense_id), user_id, &patch, read_in.as_deref())
         .await
         .map_err(at_arguments)?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_amount_is_read_and_written_with_the_decimals_of_its_currency() {
-        for (amount, currency, minor, text) in [
-            (12.34, "USD", 1234, "12.34"),
-            (12.5, "usd", 1250, "12.50"),
-            (0.07, "EUR", 7, "0.07"),
-            (0.0, "USD", 0, "0.00"),
-            (12_000.0, "KRW", 12_000, "12000"),
-            (1.234, "KWD", 1234, "1.234"),
-            (1_234_567_890.12, "USD", 123_456_789_012, "1234567890.12"),
-        ] {
-            assert_eq!(
-                minor_of(amount, currency),
-                Some(minor),
-                "{amount} {currency}"
-            );
-            assert_eq!(major_of(minor, currency), text, "{minor} {currency}");
-        }
-        for (amount, currency) in [
-            (12.345, "USD"),
-            (0.5, "KRW"),
-            (1e300, "USD"),
-            (f64::NAN, "USD"),
-        ] {
-            assert_eq!(minor_of(amount, currency), None, "{amount} {currency}");
-        }
-        assert_eq!(major_of(-5, "USD"), "-0.05");
-    }
 }

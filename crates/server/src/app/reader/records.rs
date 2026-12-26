@@ -15,7 +15,7 @@ use fvoci_model::reader::{
 
 use super::super::App;
 use super::super::fsrs::require_readable_linked_container;
-use crate::error::AppError;
+use crate::error::{AppError, OrMissing as _};
 
 /// The most characters of the passage an anchor of a card quotes.
 const ANCHOR_QUOTE_CHARS: usize = 500;
@@ -92,6 +92,39 @@ impl App {
                     "the search took too long: ask for fewer or longer words",
                 )
             })
+    }
+
+    /// Asks that the workspace subscribes to the feed `feed_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for no such feed.
+    pub(crate) async fn require_reader_feed(
+        &self,
+        workspace_id: &str,
+        feed_id: &str,
+    ) -> Result<(), AppError> {
+        let feed = self.store().reader_feed(workspace_id, feed_id).await;
+        feed.map(|_| ()).or_missing("reader feed")
+    }
+
+    /// The highlights of the items `item_ids` in their order as `user_id` sees them,
+    /// without the items' text, and whether there are more: at most `most` of them, and
+    /// of their text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub(crate) async fn reader_highlights_of(
+        &self,
+        (workspace_id, user_id): (&str, &str),
+        item_ids: &[&str],
+        most: (u32, u32),
+    ) -> Result<(Vec<ReaderHighlight>, bool), AppError> {
+        Ok(self
+            .store()
+            .reader_highlights_of((workspace_id, user_id), item_ids, most)
+            .await?)
     }
 
     /// One item with its snapshot and its highlights.

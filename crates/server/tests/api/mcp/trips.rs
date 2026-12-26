@@ -22,14 +22,14 @@ const PLACE: &str = "[Onion](https://www.google.com/maps/place/Onion/@37.5776,12
 
 /// A private trip of the first user of three days, spent in USD and settled in KRW, with
 /// two travelers.
-struct Trip {
-    id: String,
-    base: String,
-    ann: String,
+pub(super) struct Trip {
+    pub(super) id: String,
+    pub(super) base: String,
+    pub(super) ann: String,
     ben: String,
 }
 
-async fn a_trip(ts: &TestServer) -> Trip {
+pub(super) async fn a_trip(ts: &TestServer) -> Trip {
     let made: Container = ts
         .client
         .post(
@@ -72,7 +72,7 @@ async fn a_trip(ts: &TestServer) -> Trip {
 
 impl Trip {
     /// The arguments of a call on the trip, with `more`.
-    fn with(&self, more: &Value) -> Value {
+    pub(super) fn with(&self, more: &Value) -> Value {
         let mut arguments = json!({"workspaceId": TEST_WORKSPACE_ID, "tripId": self.id});
         arguments
             .as_object_mut()
@@ -83,7 +83,7 @@ impl Trip {
 }
 
 /// The note of the day `date` in what `get_trip` answered.
-fn day_note<'a>(trip: &'a Value, date: &str) -> &'a Value {
+pub(super) fn day_note<'a>(trip: &'a Value, date: &str) -> &'a Value {
     trip["notes"]
         .as_array()
         .expect("notes")
@@ -116,7 +116,10 @@ async fn a_trip_is_listed_read_and_its_note_written_by_an_agent() {
     )
     .await;
     let row = &listed["trips"][0];
-    assert_eq!((&listed["total"], &listed["page"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&listed["hasMore"], &listed["page"]),
+        (&json!(false), &json!(1))
+    );
     assert_eq!(
         (
             &row["id"],
@@ -346,8 +349,7 @@ async fn check_expenses_refused(agent: &Client, trip: &Trip, id: &Value) {
                "participants": [{"travelerId": "no-id"}]}),
     ] {
         let problem = refused(agent, "save_trip_expense", &trip.with(&nobody)).await;
-        let status = problem["status"].as_u64();
-        assert!(matches!(status, Some(400 | 404)), "{nobody}: {problem}");
+        assert_eq!(problem["status"], 404, "{nobody}: {problem}");
     }
     let read = called(agent, "get_trip", &trip.with(&json!({}))).await;
     assert_eq!(read["expenseTotal"], 1, "{read}");
@@ -400,8 +402,8 @@ async fn the_trip_tools_reach_no_trip_of_others_and_nothing_but_trips() {
     )
     .await;
     assert_eq!(
-        (&listed["trips"], &listed["total"]),
-        (&json!([]), &json!(0))
+        (&listed["trips"], &listed["hasMore"]),
+        (&json!([]), &json!(false))
     );
     for (tool, arguments) in calls_on(TEST_WORKSPACE_ID, &trip.id) {
         let problem = refused(&other, tool, &arguments).await;
@@ -460,7 +462,11 @@ async fn an_own_spaces_trips_are_read_by_a_token_given_the_space_and_its_diary_i
         .await
         .created_json();
     let listed = called(&agent, "list_trips", &json!({"workspaceId": own})).await;
-    assert_eq!(listed["total"], 1, "{listed}");
+    assert_eq!(
+        listed["trips"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
     assert_eq!(listed["trips"][0]["id"], made.id.as_str(), "{listed}");
     let mine = json!({"workspaceId": own, "tripId": made.id});
     called(&agent, "get_trip", &mine).await;
@@ -471,6 +477,9 @@ async fn an_own_spaces_trips_are_read_by_a_token_given_the_space_and_its_diary_i
 
     // An entry of the diary is no note of a trip the token does write.
     let entry_id = last_of(&entry);
+    let asked = json!({"workspaceId": own, "tripId": made.id, "noteId": entry_id});
+    let problem = refused(&agent, "get_trip", &asked).await;
+    assert_eq!(problem["status"], 404, "{problem}");
     for more in [
         json!({"title": "in"}),
         json!({"appendMarkdown": "in"}),

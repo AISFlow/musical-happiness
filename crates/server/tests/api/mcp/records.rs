@@ -19,11 +19,11 @@ use crate::own_space::own_workspace;
 use crate::reader::with_a_site;
 
 /// `more`, of the test workspace.
-fn here(more: &Value) -> Value {
+pub(super) fn here(more: &Value) -> Value {
     in_workspace(TEST_WORKSPACE_ID, more)
 }
 
-fn in_workspace(workspace_id: &str, more: &Value) -> Value {
+pub(super) fn in_workspace(workspace_id: &str, more: &Value) -> Value {
     let mut arguments = json!({"workspaceId": workspace_id});
     arguments
         .as_object_mut()
@@ -32,8 +32,15 @@ fn in_workspace(workspace_id: &str, more: &Value) -> Value {
     arguments
 }
 
+/// Runs `statement` on the server's database, past the server: rows there are too many
+/// of to ask it for one at a time.
+pub(super) async fn seed(ts: &TestServer, statement: &str) {
+    let done = ts.app.store().system().execute_unchecked(statement).await;
+    done.unwrap_or_else(|error| panic!("{statement}: {error}"));
+}
+
 /// What `member` says of each of the list `list` of `answer`.
-fn each<'a>(answer: &'a Value, list: &str, member: &str) -> Vec<&'a Value> {
+pub(super) fn each<'a>(answer: &'a Value, list: &str, member: &str) -> Vec<&'a Value> {
     answer[list]
         .as_array()
         .unwrap_or_else(|| panic!("{list} in {answer}"))
@@ -42,7 +49,7 @@ fn each<'a>(answer: &'a Value, list: &str, member: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-async fn a_routine(client: &Client, body: &Value) -> RoutineView {
+pub(super) async fn a_routine(client: &Client, body: &Value) -> RoutineView {
     client
         .post(&format!("{TEST_WS}/routines"), body)
         .await
@@ -139,7 +146,7 @@ fn in_workspace_day(id: &str, date: &str, more: &Value) -> Value {
 }
 
 /// A goal of the first user with a key result set by hand, 4 of 10.
-async fn a_goal(ts: &TestServer) -> (String, String) {
+pub(super) async fn a_goal(ts: &TestServer) -> (String, String) {
     let goal: GoalView = ts
         .client
         .post(
@@ -285,7 +292,6 @@ async fn a_page_is_clipped_once_and_listed_with_what_was_marked_in_it() {
         (json!({"starred": true}), 1),
         (json!({"status": "unread"}), 0),
         (json!({"status": "unread", "starred": true}), 0),
-        (json!({"feedId": UNKNOWN_ID}), 0),
         (json!({"query": "nowhere"}), 0),
     ] {
         let listed = called(&agent, "list_reader_items", &here(&filter)).await;
@@ -334,7 +340,7 @@ async fn an_address_that_is_not_public_is_refused_an_agent_before_anything_is_se
     ts.teardown().await;
 }
 
-async fn a_collection(client: &Client, title: &str, category: &str) -> String {
+pub(super) async fn a_collection(client: &Client, title: &str, category: &str) -> String {
     let made: Catalog = client
         .post(
             &format!("{TEST_WS}/catalogs"),
