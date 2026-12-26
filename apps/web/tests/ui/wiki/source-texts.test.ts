@@ -149,6 +149,20 @@ describe('a text that says the name', () => {
     );
   });
 
+  it('is held to what the first reading said where it was not read before', async () => {
+    const { backend, source, link, bodyOf } = await made(text('The Plan is late'));
+    const patch = backend.wiki.patchPage.bind(backend.wiki);
+    const theirs = text('No Plan at all');
+    const patched = vi.spyOn(backend.wiki, 'patchPage').mockImplementationOnce(async () => {
+      const { updatedAt } = await backend.wiki.page(source.containerId, source.id);
+      await patch(source.containerId, source.id, { body: theirs, readAt: updatedAt });
+      throw new BackendError(409);
+    });
+    expect(await link(0)).toEqual({ linked: 0, body: theirs });
+    expect(patched).toHaveBeenCalledTimes(1);
+    expect(await bodyOf()).toEqual(theirs);
+  });
+
   it('is given up after three writes it was changed before', async () => {
     const { backend, link } = await made();
     const patched = vi.spyOn(backend.wiki, 'patchPage').mockRejectedValue(new BackendError(409));
