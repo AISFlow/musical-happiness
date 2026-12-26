@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import fc from 'fast-check';
 import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -332,6 +333,47 @@ describe('the message references of a source', () => {
       'one',
       'two',
     ]);
+    expect(messageReferences('x = amount! / m.one() / 2; y = f()! / m.two() / 2')).toEqual([
+      'one',
+      'two',
+    ]);
+    // A `!` before a value is none of its end.
+    expect(messageReferences('x = !/`/.test(m.one()); y = `m.fake()`; m.two()')).toEqual([
+      'one',
+      'two',
+    ]);
+  });
+
+  it('reads generated code as the parser of TypeScript does', () => {
+    const { expression } = fc.letrec<{ value: string; expression: string }>((tie) => ({
+      value: fc.oneof(
+        { depthSize: 'small' },
+        fc.constantFrom('a', '1', 'f()', 'b[0]', 'c!', 'i++', `'m.no()'`, '`m.no()`', '`\\``'),
+        fc.constantFrom('/`/g', `/['"]/u`, '/[/`]/', '/\\//', '!/`/.test(a)'),
+        fc.constantFrom('m.one()', 'm.two()', 'm.three()', `m['four.five']()`),
+        tie('expression').map((inner) => `(${inner})`),
+        tie('expression').map((inner) => `(${inner})!`),
+        tie('expression').map((inner) => `\`\${${inner}} m.no() }\``),
+        tie('expression').map((inner) => `f({ a: { b: (${inner}) } })`),
+        tie('expression').map((inner) => `(() => { return ${inner}; })()`),
+      ),
+      expression: fc
+        .tuple(tie('value'), fc.constantFrom('/', '*', '<', '&&', ',', '/* ` */ /'), tie('value'))
+        .map((parts) => parts.join(' ')),
+    }));
+    const statement = fc
+      .tuple(
+        fc.constantFrom('x = ', 'if (a) x = ', '// m.no() `\nx = ', 'f(); { a(); }\nx = '),
+        expression,
+      )
+      .map((parts) => `${parts.join('')};`);
+    fc.assert(
+      fc.property(fc.array(statement, { minLength: 1, maxLength: 3 }), (statements) => {
+        const source = statements.join('\n');
+        expect(new Set(messageReferences(source)), source).toEqual(calledInTypeScript(source));
+      }),
+      { numRuns: 1_000 },
+    );
   });
 
   it('reads the braces and the scripts of markup, whatever its text is', () => {

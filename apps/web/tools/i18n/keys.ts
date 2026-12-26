@@ -190,8 +190,12 @@ const MESSAGES = String.raw`(?<![\w$#]|(?<!\.\.)\.)m\s*`;
 const NAME_AFTER = new RegExp(String.raw`${MESSAGES}\??\.\s*([A-Za-z_$][\w$]*)`, 'g');
 const ID_OPENS = new RegExp(String.raw`${MESSAGES}(?:\?\.\s*)?\[\s*$`);
 
-/** The end of a value: a `/` after it divides, and after anything else opens a regular expression. */
-const VALUE = /(?:[\p{L}\p{N}_$)\]"]|\+\+|--) ?$/u;
+/**
+ * The end of a value, the `!` of `value!` among it: a `/` after it divides, and after anything
+ * else opens a regular expression. The `)` of `if (a) /b/.test(c)` is taken for a value's: no
+ * source starts a statement so, and one that did could only have a message called unused.
+ */
+const VALUE = /(?:[\p{L}\p{N}_$)\]"]!*|\+\+|--) ?$/u;
 /** The words that are no value, but come before one. */
 const BEFORE_VALUE =
   /(?<![\w$.])(?:await|case|delete|do|else|if|in|instanceof|new|of|return|throw|typeof|void|yield) ?$/;
