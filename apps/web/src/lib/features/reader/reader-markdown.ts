@@ -250,14 +250,44 @@ export function markHighlights(root: HTMLElement, highlights: readonly Marked[])
   }
 }
 
-/** The quote of a passage in Markdown: `> quote — [title](url)`. */
-export function quoteMarkdown(quote: string, title: string, url: string): string {
-  const lines = quote
+/** The lines of `text`, each quoted. */
+const quoted = (text: string): string[] =>
+  text
     .trim()
     .split(/\r?\n/)
     .map((line) => `> ${line}`);
+
+/** `[title](url)`, whatever the title and the address hold. */
+function linkMarkdown(title: string, url: string): string {
   const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
   const href = url.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll(' ', '%20');
+  return `[${label}](${href})`;
+}
+
+/** The quote of a passage in Markdown: `> quote — [title](url)`. */
+export function quoteMarkdown(quote: string, title: string, url: string): string {
+  const lines = quoted(quote);
   const last = lines.pop() ?? '>';
-  return [...lines, `${last} — [${label}](${href})`].join('\n');
+  return [...lines, `${last} — ${linkMarkdown(title, url)}`].join('\n');
+}
+
+/** `text` with what Markdown would read as markup escaped: what a page or a note says is text. */
+const asText = (text: string): string =>
+  text.replace(/[\\`*_[\]<>~$]|^#/gm, (character) => `\\${character}`);
+
+/**
+ * The highlights of an article in Markdown, to paste into a page, a diary or a card: a heading
+ * that links to where it is from, then each passage quoted with its note under it, in the
+ * order given.
+ */
+export function highlightsMarkdown(
+  title: string,
+  url: string,
+  highlights: readonly { quoteText: string; note: string }[],
+): string {
+  const parts = highlights.flatMap(({ quoteText, note }) => [
+    quoted(asText(quoteText)).join('\n'),
+    ...(note.trim() ? [asText(note.trim())] : []),
+  ]);
+  return `${[`## ${linkMarkdown(title, url)}`, ...parts].join('\n\n')}\n`;
 }

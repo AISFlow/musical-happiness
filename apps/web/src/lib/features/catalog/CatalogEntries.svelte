@@ -2,7 +2,8 @@
   The entries the filters ask for, as the view chosen: a gallery of their
   photos, a list, or the map of every place (`CatalogMap.svelte`, fetched with
   the vector map only when it is first shown). A page at a time: "Load more"
-  asks for the next.
+  asks for the next. An order that is not the server's needs every entry: the
+  rest is read as it is chosen, and still drawn a page at a time.
 -->
 <script lang="ts" module>
   import type CatalogMapView from './CatalogMap.svelte';
@@ -17,7 +18,10 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import type { CatalogEntry } from '$lib/state/catalog-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -25,29 +29,62 @@
   import type { CatalogHub } from './catalog-hub.svelte.ts';
   import {
     filtering,
+    PAGE_SIZE,
+    SERVER_SORT,
+    sortEntries,
     starsNumber,
     starsText,
     type CatalogFilters,
+    type CatalogSort,
     type CatalogView,
   } from './catalog.ts';
   import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
+  import CatalogExport from './CatalogExport.svelte';
 
   interface Props {
     hub: CatalogHub;
     workspace: Workspace;
     view: CatalogView;
     filters: CatalogFilters;
+    sort: CatalogSort;
+    /** What the entries are of: the catalog chosen, or all of them. */
+    title: string;
     onOpen: (entry: CatalogEntry) => void;
     onAdd: () => void;
     onRetry: () => void;
   }
 
-  let { hub, workspace, view, filters, onOpen, onAdd, onRetry }: Props = $props();
+  let { hub, workspace, view, filters, sort, title, onOpen, onAdd, onRetry }: Props = $props();
 
   let mapAttempt = $state(0);
   const mapPromise = $derived(
     view === 'map' && hub.entriesStatus !== 'failed' && mapAttempt >= 0 ? loadMap() : undefined,
   );
+
+  const locale = getLocale();
+  const sorted = $derived(sortEntries(hub.entries, sort, locale));
+  /**
+   * How many are drawn: many more may have been read, to sort them or to take them out.
+   * Another order, or other entries, start from the first page again.
+   */
+  let drawn = $derived({ sort, status: hub.entriesStatus, count: PAGE_SIZE });
+  const shown = $derived(sorted.slice(0, drawn.count));
+
+  // Tried again only as it is asked for: a page that could not be read stops the reading.
+  $effect(() => {
+    const rest = hub.entriesStatus === 'ready' && hub.next !== null && !hub.moreFailed;
+    if (rest && view !== 'map' && sort !== SERVER_SORT) untrack(() => void hub.readAll());
+  });
+
+  function more(): void {
+    drawn = { ...drawn, count: drawn.count + PAGE_SIZE };
+    if (hub.moreFailed || drawn.count > hub.entries.length) void hub.loadMore();
+  }
+
+  async function readAll(): Promise<readonly CatalogEntry[] | undefined> {
+    const all = await hub.readAll();
+    return all && sortEntries(all, view === 'map' ? SERVER_SORT : sort, locale);
+  }
 
   const coverOf = (entry: CatalogEntry) => hub.api.coverUrl(hub.workspaceId, entry);
   const catalogName = (entry: CatalogEntry) => hub.catalogOf(entry.catalogId)?.title ?? '';
@@ -63,6 +100,10 @@
     </span>
   {/if}
 {/snippet}
+
+{#if hub.entriesStatus !== 'failed' && hub.entries.length > 0}
+  <CatalogExport {title} {readAll} {catalogName} disabled={hub.entriesStatus !== 'ready'} />
+{/if}
 
 {#if hub.entriesStatus === 'failed'}
   <div class="note" role="alert">
@@ -128,7 +169,7 @@
   </div>
 {:else if view === 'gallery'}
   <ul class="gallery" data-testid="catalog-gallery" aria-busy={hub.entriesStatus === 'loading'}>
-    {#each hub.entries as entry (entry.id)}
+    {#each shown as entry (entry.id)}
       {@const cover = coverOf(entry)}
       {@const catalog = hub.catalogOf(entry.catalogId)}
       <li>
@@ -167,7 +208,7 @@
   </ul>
 {:else}
   <ul class="list" data-testid="catalog-list" aria-busy={hub.entriesStatus === 'loading'}>
-    {#each hub.entries as entry (entry.id)}
+    {#each shown as entry (entry.id)}
       <li>
         <button
           type="button"
@@ -192,14 +233,9 @@
   </ul>
 {/if}
 
-{#if view !== 'map' && hub.next !== null && hub.entriesStatus === 'ready'}
+{#if view !== 'map' && (hub.next !== null || sorted.length > drawn.count) && hub.entriesStatus === 'ready'}
   <div class="more">
-    <Button
-      variant="outline"
-      data-testid="catalog-more"
-      disabled={hub.loadingMore}
-      onclick={() => void hub.loadMore()}
-    >
+    <Button variant="outline" data-testid="catalog-more" disabled={hub.loadingMore} onclick={more}>
       {m.catalog_load_more()}
     </Button>
     {#if hub.moreFailed}

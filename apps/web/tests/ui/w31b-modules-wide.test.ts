@@ -401,6 +401,8 @@ describe('LibraryScreen, RoutinesScreen, TodayHub, Catalog & PublicSite hygiene'
       hub,
       workspace: made.workspace,
       view: 'gallery',
+      sort: 'visited',
+      title: 'Catalog',
       filters: { ...NO_FILTERS },
       onOpen: vi.fn(),
       onAdd: vi.fn(),
@@ -412,6 +414,8 @@ describe('LibraryScreen, RoutinesScreen, TodayHub, Catalog & PublicSite hygiene'
       hub,
       workspace: made.workspace,
       view: 'list',
+      sort: 'visited',
+      title: 'Catalog',
       filters: { ...NO_FILTERS },
       onOpen: vi.fn(),
       onAdd: vi.fn(),
@@ -420,7 +424,7 @@ describe('LibraryScreen, RoutinesScreen, TodayHub, Catalog & PublicSite hygiene'
     expect(screen.getByTestId('catalog-entries-skeleton').querySelector('ul.list')).not.toBeNull();
     cleanup();
 
-    render(CatalogFilterBar, { filters: { ...NO_FILTERS }, view: 'gallery' });
+    render(CatalogFilterBar, { filters: { ...NO_FILTERS }, sort: 'visited', view: 'gallery' });
     expect(screen.getByTestId('catalog-search').className).toContain('roomy:h-touch');
     expect(screen.getByTestId('catalog-tag').className).toContain('roomy:h-touch');
     cleanup();

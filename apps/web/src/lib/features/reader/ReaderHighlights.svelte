@@ -3,7 +3,8 @@
   note, a way to it in the text, its quote copied as Markdown
   (`> 인용문 — [제목](url)`) and, for the one who marked it, "FSRS 카드 만들기",
   which makes a card of it in one press (a second press finds the same card),
-  a way to change its note and colour, and a way to take it away.
+  a way to change its note and colour, and a way to take it away. All of them
+  are copied as one Markdown text, with the article they are from.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
@@ -11,13 +12,14 @@
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import { tick } from 'svelte';
 
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ReaderHighlight, ReaderItemDetail } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { quoteMarkdown } from './reader-markdown.ts';
+  import { highlightsMarkdown, quoteMarkdown } from './reader-markdown.ts';
   import ReaderHighlightEdit from './ReaderHighlightEdit.svelte';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
@@ -41,9 +43,10 @@
 
   const highlights = $derived([...detail.highlights].sort((a, b) => a.startOffset - b.startOffset));
 
+  const source = $derived(detail.item.canonicalUrl || detail.item.url);
+
   async function copy(highlight: ReaderHighlight): Promise<void> {
-    const { item } = detail;
-    const text = quoteMarkdown(highlight.quoteText, item.title, item.canonicalUrl || item.url);
+    const text = quoteMarkdown(highlight.quoteText, detail.item.title, source);
     try {
       await navigator.clipboard.writeText(text);
       store.say(m.reader_notice_quote_copied());
@@ -61,7 +64,20 @@
 </script>
 
 <aside class="reader-highlights" data-testid="reader-highlights">
-  <h3 class="title">{m.reader_highlights_title({ count: highlights.length })}</h3>
+  <div class="head">
+    <h3 class="title">{m.reader_highlights_title({ count: highlights.length })}</h3>
+    {#if highlights.length > 0}
+      <CopyButton
+        size="sm"
+        text={highlightsMarkdown(detail.item.title, source, highlights)}
+        label={m.reader_highlights_copy()}
+        testId="reader-copy-highlights"
+        onFailed={() => {
+          store.say(m.reader_problem_clipboard());
+        }}
+      />
+    {/if}
+  </div>
   {#if highlights.length === 0}
     <p class="empty">{m.reader_highlights_empty()}</p>
   {:else}
@@ -133,8 +149,16 @@
 </aside>
 
 <style>
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem 0.75rem;
+    margin-bottom: 0.625rem;
+  }
+
   .title {
-    margin-bottom: 0.5rem;
     color: var(--muted-foreground);
     font-size: 0.8125rem;
     font-weight: 600;

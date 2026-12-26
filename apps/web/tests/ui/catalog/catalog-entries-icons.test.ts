@@ -94,6 +94,8 @@ describe('CatalogEntries fallback icons', () => {
         hub,
         workspace: fakeWorkspace(),
         view: 'gallery',
+        sort: 'visited',
+        title: 'Catalog',
         filters: NO_FILTERS,
         onOpen: vi.fn(),
         onAdd: vi.fn(),

@@ -270,6 +270,8 @@ describe('CatalogEntries error visibility in map view', () => {
         hub,
         workspace: fakeWorkspace('admin', 'owner'),
         view: 'map',
+        sort: 'visited',
+        title: 'Catalog',
         filters: NO_FILTERS,
         onOpen: vi.fn(),
         onAdd: vi.fn(),

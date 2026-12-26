@@ -12,7 +12,7 @@ import type {
   CatalogsApi,
 } from '$lib/state/catalog-types.ts';
 
-import { appendPage, matchesQuery } from './catalog.ts';
+import { appendPage, MAP_PAGE_SIZE, matchesQuery } from './catalog.ts';
 
 export type Loading = 'loading' | 'ready' | 'failed';
 
@@ -36,6 +36,9 @@ export class CatalogHub {
   #entriesTurn = 0;
   #recapTurn = 0;
   #asked: CatalogEntryQuery = {};
+  /** The next page on its way, and every page: who asks meanwhile waits for the same. */
+  #more: Promise<void> | undefined;
+  #all: Promise<readonly CatalogEntry[] | undefined> | undefined;
   #catalogsStop: AbortController | undefined;
   #entriesStop: AbortController | undefined;
   #recapStop: AbortController | undefined;
@@ -72,6 +75,8 @@ export class CatalogHub {
     this.entriesStatus = 'loading';
     this.loadingMore = false;
     this.moreFailed = false;
+    this.#more = undefined;
+    this.#all = undefined;
     try {
       const page = await this.api.listEntries(this.workspaceId, query, stop.signal);
       if (turn !== this.#entriesTurn) return;
@@ -84,16 +89,43 @@ export class CatalogHub {
     }
   }
 
-  /** Reads the page after those shown, for the same query. */
-  async loadMore(): Promise<void> {
-    const cursor = this.next;
-    if (cursor === null || this.loadingMore) return;
+  /** Reads the page after those shown, for the same query: `limit` entries, or as many as the first. */
+  async loadMore(limit = this.#asked.limit): Promise<void> {
+    if (this.next === null) return;
+    const reading = (this.#more ??= this.#readNext(this.next, limit));
+    await reading;
+    if (this.#more === reading) this.#more = undefined;
+  }
+
+  /**
+   * Every entry of the query shown, the pages not read yet read first; undefined where one
+   * could not be read, or another query was asked for meanwhile.
+   */
+  async readAll(): Promise<readonly CatalogEntry[] | undefined> {
+    if (this.entriesStatus !== 'ready') return undefined;
+    const reading = (this.#all ??= this.#readRest());
+    const all = await reading;
+    if (this.#all === reading) this.#all = undefined;
+    return all;
+  }
+
+  async #readRest(): Promise<readonly CatalogEntry[] | undefined> {
+    const turn = this.#entriesTurn;
+    while (this.next !== null) {
+      await this.loadMore(MAP_PAGE_SIZE);
+      if (turn !== this.#entriesTurn || this.moreFailed) return undefined;
+    }
+    return this.entries;
+  }
+
+  async #readNext(cursor: string, limit: number | undefined): Promise<void> {
     const turn = this.#entriesTurn;
     const signal = this.#entriesStop?.signal;
     this.loadingMore = true;
     this.moreFailed = false;
     try {
-      const page = await this.api.listEntries(this.workspaceId, { ...this.#asked, cursor }, signal);
+      const query = { ...this.#asked, cursor, ...(limit === undefined ? {} : { limit }) };
+      const page = await this.api.listEntries(this.workspaceId, query, signal);
       if (turn !== this.#entriesTurn) return;
       this.entries = appendPage(this.entries, page.entries);
       this.next = page.nextCursor;

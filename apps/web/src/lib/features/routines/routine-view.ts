@@ -2,9 +2,10 @@
  * A routine's view changed on the client: a day written before the server
  * answers (its streak moved by as much as the days it holds say), the
  * server's answer of one day merged into the days already read, the order of
- * a list, and the step and text of a value.
+ * a list, the step and text of a value, and what the days read add up to: the
+ * longest run of days, and how much of the last 30 days' target was met.
  */
-import { weeklyStreak } from '$lib/logic/routine-days.ts';
+import { addDays, daysBetween, isDone, weeklyStreak } from '$lib/logic/routine-days.ts';
 import type { RoutineLog, RoutineView } from '$lib/state/routine-types.ts';
 
 function streakOf(view: RoutineView, logs: readonly RoutineLog[], today: string) {
@@ -109,6 +110,57 @@ export function ordered(routines: readonly RoutineView[]): RoutineView[] {
       a.sortOrder - b.sortOrder ||
       a.createdAt - b.createdAt,
   );
+}
+
+type Kept = Pick<RoutineView, 'kind' | 'targetValue' | 'logs'>;
+
+/** The days up to `today` on which the routine was done, the first one first. */
+function doneDays(view: Kept, today: string): string[] {
+  return view.logs
+    .filter((log) => log.date <= today && isDone(view.kind, view.targetValue, log.value))
+    .map((log) => log.date)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * The most days in a row the routine was done, among the days read (a year of them). The
+ * weekly streak of the server is another count: weeks that met their days.
+ */
+export function bestDayRun(view: Kept, today: string): number {
+  let best = 0;
+  let run = 0;
+  let before: string | undefined;
+  for (const date of doneDays(view, today)) {
+    run = before !== undefined && daysBetween(before, date) === 1 ? run + 1 : 1;
+    best = Math.max(best, run);
+    before = date;
+  }
+  return best;
+}
+
+/** How many days the rate looks back, today among them. */
+export const RATE_DAYS = 30;
+
+/**
+ * How much of what the routine asks for in the last 30 days was done, in percent, at most
+ * 100: three days a week kept every week is all of it. A routine made since (`madeOn`)
+ * counts from then, or from the first day filled in before; today counts once it is done.
+ * Undefined while there is no day to count.
+ */
+export function completionRate(
+  view: Kept & Pick<RoutineView, 'targetDaysPerWeek'>,
+  today: string,
+  madeOn: string,
+): number | undefined {
+  const done = doneDays(view, today);
+  const window = addDays(today, 1 - RATE_DAYS);
+  const begun = done[0] !== undefined && done[0] < madeOn ? done[0] : madeOn;
+  const from = begun > window ? begun : window;
+  const days = daysBetween(from, today) + (done.at(-1) === today ? 1 : 0);
+  if (days <= 0) return undefined;
+  const asked = (days * Math.min(7, Math.max(1, view.targetDaysPerWeek))) / 7;
+  const kept = done.filter((date) => date >= from).length;
+  return Math.min(100, Math.round((kept / asked) * 100));
 }
 
 /** What one tap of a metric's stepper adds: a fine step for a small target. */

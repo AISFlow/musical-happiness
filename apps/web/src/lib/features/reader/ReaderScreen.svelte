@@ -7,6 +7,8 @@
   the list, and the article beside them), and one below that (a phone): the
   list, and the article over the whole pane once one is chosen, with a way
   back. The address says which article is open (`itemId`).
+
+  With a keyboard the articles are gone through without a mouse (`reader-keys.ts`).
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
@@ -18,6 +20,7 @@
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
   import ReaderRail from './ReaderRail.svelte';
+  import { neighbourAt, readerCommand } from './reader-keys.ts';
   import { ReaderStore } from './reader-store.svelte.ts';
   import './reader-panes.css';
 
@@ -56,7 +59,61 @@
     untrack(() => void current.show(id));
   });
 
+  let screen = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
+
+  /** Where the article open stood last in the list of `filter`: archived, it is no longer there. */
+  let stood: { at: number; filter: typeof store.filter } | undefined;
+  $effect(() => {
+    const at = store.items.findIndex((item) => item.id === itemId);
+    if (at >= 0) stood = { at, filter: store.filter };
+  });
+
+  /** Opens the article after or before the one open, reading the next page of the list at its end. */
+  async function step(by: 1 | -1): Promise<void> {
+    const from = itemId;
+    const place = stood?.filter === store.filter ? stood.at : undefined;
+    const at = neighbourAt(store.items, from, place, by);
+    if (at >= store.items.length && store.nextCursor && !store.listing) {
+      await store.list(store.filter, true);
+      if (itemId !== from) return;
+    }
+    const next = store.items[at];
+    if (!next) return;
+    onOpen(next.id);
+    await tick();
+    const card = screen?.querySelector<HTMLElement>('.reader-list a[aria-current="page"]');
+    card?.scrollIntoView({ block: 'nearest' });
+    // The focus on a card goes along: Enter opens the card it is on.
+    if (card?.closest('.reader-list')?.contains(document.activeElement)) {
+      card.focus({ preventScroll: true });
+    }
+  }
+
+  /** Turns the star or the archive of the article the address names, and says which it is now. */
+  async function mark(what: 'star' | 'archive'): Promise<void> {
+    // Until the article asked for is read, the one before it is still the one open.
+    const item =
+      store.open?.item.id === itemId
+        ? store.open?.item
+        : store.items.find((one) => one.id === itemId);
+    if (!item) return;
+    const starring = what === 'star';
+    const on = starring ? !item.isStarred : !item.isArchived;
+    await store.change(item, starring ? { isStarred: on } : { isArchived: on });
+    const kept = store.open?.item;
+    if (kept?.id !== item.id || (starring ? kept.isStarred : kept.isArchived) !== on) return;
+    if (starring) store.say(on ? m.reader_notice_starred() : m.reader_notice_unstarred());
+    else store.say(on ? m.reader_notice_archived() : m.reader_notice_unarchived());
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    const command = readerCommand(event, screen);
+    if (!command) return;
+    event.preventDefault();
+    if (command === 'star' || command === 'archive') void mark(command);
+    else void step(command === 'next' ? 1 : -1);
+  }
 
   /**
    * Fetches the page of `item`, the article open. Focus stays where it was: on the button
@@ -82,7 +139,9 @@
   }
 </script>
 
-<div class="reader-screen" bind:clientWidth={width} data-testid="reader-screen">
+<svelte:window {onkeydown} />
+
+<div class="reader-screen" bind:this={screen} bind:clientWidth={width} data-testid="reader-screen">
   <h1 class="reader-heading">{m.reader_title()}</h1>
   <div class="reader-layout" data-open={itemId ? 'true' : 'false'}>
     <section class="reader-rail" aria-label={m.reader_views_label()}>
@@ -137,6 +196,7 @@
         <!-- The way back stands with what is said, on the first screen of a phone. -->
         <div class="article-empty">
           <p>{m.reader_open_empty()}</p>
+          <p class="keys" data-testid="reader-keys">{m.reader_keys()}</p>
           {#if itemId}
             <!-- An article that could not be read covers the list on a phone: the way back. -->
             <div class="reader-back">
@@ -191,6 +251,18 @@
 
   .article-empty p {
     margin: 0;
+  }
+
+  /* Said to those who likely have a keyboard. */
+  .article-empty .keys {
+    display: none;
+    font-size: 0.8125rem;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .article-empty .keys {
+      display: block;
+    }
   }
 
   .reader-pane:focus-visible {
