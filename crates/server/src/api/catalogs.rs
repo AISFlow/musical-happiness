@@ -4,8 +4,10 @@
 //!
 //! Every route is for a session of a member who works in the workspace: a guest, and a
 //! token, are answered as for a workspace that is not there (404), before any body is
-//! read. Nothing here is sent anywhere: a place is read offline from a pasted map link,
-//! and no webhook, AI or map service hears of a catalog.
+//! read; a token reaches a catalog by the MCP tools `list_catalog_entries` and
+//! `save_catalog_entry` instead. Nothing here is sent anywhere: a place is read offline
+//! from a pasted map link, and no webhook, AI of the server or map service hears of a
+//! catalog.
 
 mod cover;
 mod entries;

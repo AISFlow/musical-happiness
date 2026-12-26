@@ -110,26 +110,7 @@ impl Store {
                 check_board(&next, writer)?;
             }
             let goal = find_goal(scope, workspace_id, &current.goal_id).await?;
-            let reads_another = next.reads_another_source_than(&current);
-            let kr = KeyResult {
-                title: next.title,
-                unit: next.unit,
-                start_value: next.start_value,
-                current_value: next.current_value,
-                target_value: next.target_value,
-                weight: next.weight,
-                source: next.source,
-                source_container_id: next.source_container_id,
-                whole_workspace: next.whole_workspace,
-                synced_at: if reads_another {
-                    None
-                } else {
-                    current.synced_at
-                },
-                sort_order: change.sort_order.unwrap_or(current.sort_order),
-                updated_at: scope.now_millis(),
-                ..current
-            };
+            let kr = changed(current, next, change, scope.now_millis());
             save(scope, workspace_id, &kr).await?;
             synced_view(scope, workspace_id, &goal, kr, writer).await
         })
@@ -166,6 +147,52 @@ impl Store {
         })
         .await
     }
+}
+
+/// `current` as `next`, which `change` makes of it, at `now`.
+fn changed(
+    current: KeyResult,
+    next: NewKeyResult,
+    change: &KeyResultChange,
+    now: i64,
+) -> KeyResult {
+    let reads_another = next.reads_another_source_than(&current);
+    KeyResult {
+        title: next.title,
+        unit: next.unit,
+        start_value: next.start_value,
+        current_value: next.current_value,
+        target_value: next.target_value,
+        weight: next.weight,
+        source: next.source,
+        source_container_id: next.source_container_id,
+        whole_workspace: next.whole_workspace,
+        synced_at: if reads_another {
+            None
+        } else {
+            current.synced_at
+        },
+        sort_order: change.sort_order.unwrap_or(current.sort_order),
+        updated_at: now,
+        ..current
+    }
+}
+
+/// Changes a key result of the goal within a transaction that holds the workspace's row
+/// ([`hold_workspace`]): for a check-in that sets one first. `change` moves no source.
+pub(super) async fn change_held(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    (goal_id, key_result_id): (&str, &str),
+    change: &KeyResultChange,
+) -> Result<(), StoreError> {
+    if !is_id(key_result_id) {
+        return Err(StoreError::not_found("key result"));
+    }
+    let current = find(scope, workspace_id, goal_id, key_result_id).await?;
+    let next = change.apply(&current)?;
+    let kr = changed(current, next, change, scope.now_millis());
+    save(scope, workspace_id, &kr).await
 }
 
 /// Refuses a board that `writer` does not read as a board of the workspace: one that is

@@ -1,9 +1,11 @@
 //! The routines of a workspace (`/w/{workspaceId}/routines/...`) and the reader's Today
 //! of them (`/w/{workspaceId}/today/routines`).
 //!
-//! A session's alone, for a member of the workspace who is no guest (404 for anybody
-//! else, as for a workspace that is not there); no personal API token, MCP tool, webhook
-//! or public link reaches them. The team's rows are of a shared workspace alone.
+//! These routes are a session's alone, for a member of the workspace who is no guest
+//! (404 for anybody else, as for a workspace that is not there): no personal API token
+//! takes them, and no webhook or public link reaches a routine. A token reaches its
+//! owner's days by the MCP tools `list_routines` and `log_routine` instead. The team's
+//! rows are of a shared workspace alone.
 
 use axum::body::Bytes;
 use axum::extract::Path;
@@ -24,7 +26,7 @@ use crate::api::contract::tag;
 use crate::api::query::QueryParams;
 use crate::api::workspace::InWorkspace;
 use crate::api::{ApiResult, created, decode_object, device, json_response, no_content};
-use crate::app::{App, RoutineReader};
+use crate::app::{App, LogDateIn, RoutineReader};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -186,8 +188,7 @@ async fn handle_put_routine_log(
         .put_routine_day(
             &reader(&ws),
             &device(&headers),
-            &routine_id,
-            &date,
+            (&routine_id, &date, LogDateIn::Path),
             Some(&request),
         )
         .await?;
@@ -214,7 +215,12 @@ async fn handle_delete_routine_log(
     let ws = ws.require_no_guest()?;
     let view = ws
         .app
-        .put_routine_day(&reader(&ws), &device(&headers), &routine_id, &date, None)
+        .put_routine_day(
+            &reader(&ws),
+            &device(&headers),
+            (&routine_id, &date, LogDateIn::Path),
+            None,
+        )
         .await?;
     Ok(json_response(&view))
 }

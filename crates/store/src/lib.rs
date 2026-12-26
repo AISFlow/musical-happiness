@@ -138,7 +138,7 @@ pub mod testing;
 mod time_entries;
 mod today;
 mod trash;
-mod trips;
+pub mod trips;
 mod unit_progress;
 mod unit_reviews;
 mod uploads;

@@ -3,9 +3,11 @@
 //! it starts with, and the `tripChanged` broadcast of shared organizations. The notes
 //! are in `notes`, the expenses in `expenses`.
 
+mod agent_tools;
 mod expenses;
 mod notes;
 
+pub(crate) use agent_tools::{ListedTripNote, TripNoteWithPlaces, TripWithoutNotes};
 use fvoci_model::{
     Container, ContainerKind, NewTripTraveler, SharedTripSnapshot, TripExpense, TripNote,
     TripSeedLanguage, TripSettings, TripSettingsUpdate, TripSnapshot, TripTraveler,

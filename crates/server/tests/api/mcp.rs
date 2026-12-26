@@ -3,6 +3,10 @@
 //! other, and the workspaces it was given and never a diary.
 
 mod expansion;
+mod record_bounds;
+mod records;
+mod trip_bounds;
+mod trips;
 
 use fvoci_model::{ContainerVisibility, IssuedApiToken, OrgRole, WorkspaceRole};
 use reqwest::{Method, StatusCode};
@@ -20,7 +24,7 @@ use crate::workspaces::another_organization;
 const MCP: &str = "/mcp";
 
 /// The tools that write.
-const WRITES: [&str; 12] = [
+const WRITES: [&str; 18] = [
     "save_card",
     "save_cards",
     "save_page_or_unit",
@@ -33,6 +37,12 @@ const WRITES: [&str; 12] = [
     "paper_ingest_identifier",
     "create_journal_entry",
     "update_journal_entry",
+    "save_trip_note",
+    "save_trip_expense",
+    "log_routine",
+    "record_goal_checkin",
+    "clip_reader_url",
+    "save_catalog_entry",
 ];
 
 /// Sends one JSON-RPC message to the server as `client`.
@@ -277,7 +287,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
     let writer = agent_of(&ts, &ts.client, "write", &[TEST_WORKSPACE_ID]).await;
 
     let read = tool_names(&reader).await;
-    assert_eq!(read.len(), 25, "{read:?}");
+    assert_eq!(read.len(), 31, "{read:?}");
     assert!(
         WRITES
             .iter()
@@ -285,7 +295,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
         "{read:?}"
     );
     let written = tool_names(&writer).await;
-    assert_eq!(written.len(), 37, "{written:?}");
+    assert_eq!(written.len(), 49, "{written:?}");
     assert!(
         WRITES
             .iter()
@@ -336,6 +346,12 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
                    "front": "forced", "back": "forced"}),
         ),
         ("create_review_card", json!({})),
+        ("save_trip_note", json!({})),
+        ("save_trip_expense", json!({})),
+        ("log_routine", json!({})),
+        ("record_goal_checkin", json!({})),
+        ("clip_reader_url", json!({})),
+        ("save_catalog_entry", json!({})),
     ] {
         let problem = refused(&reader, tool, &arguments).await;
         assert_eq!(problem["status"], 403, "{tool}: {problem}");

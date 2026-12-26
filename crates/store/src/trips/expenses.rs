@@ -1,6 +1,10 @@
 //! Multi-currency expenses (`trip_expenses`) and per-traveler splits (`trip_expense_splits`),
 //! Tab 3.
 
+mod agent_writes;
+
+pub use self::agent_writes::TripExpensePatched;
+
 use std::collections::BTreeMap;
 
 use fvoci_model::{
@@ -218,6 +222,127 @@ fn splits_to_input(splits: &[TripExpenseSplit]) -> Vec<TripExpenseSplitInput> {
         .collect()
 }
 
+/// Makes the expense `input` of the trip, whose lock the transaction holds.
+async fn create_in(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    input: &NewTripExpense,
+) -> Result<TripExpense, StoreError> {
+    ensure_room(scope, container_id, TripList::Expenses).await?;
+    let splits = if input.split_mode == TripExpenseSplitMode::AllActiveOnDate {
+        Vec::new()
+    } else {
+        splits_from_input(&input.splits)
+    };
+    verify_expense_travelers(
+        scope,
+        container_id,
+        input.paid_by_traveler_id.as_deref(),
+        &splits,
+    )
+    .await?;
+    let now = scope.now_millis();
+    let expense = TripExpense {
+        id: new_id(),
+        container_id: container_id.to_owned(),
+        expense_date: input.expense_date.clone(),
+        category: input.category,
+        title: input.title.trim().to_owned(),
+        paid_by_traveler_id: input.paid_by_traveler_id.clone(),
+        amount_minor: input.amount_minor,
+        currency: input.currency.trim().to_ascii_uppercase(),
+        split_mode: input.split_mode,
+        splits,
+        notes: input.notes.clone(),
+        file_ids: input.file_ids.clone(),
+        created_at: now,
+        updated_at: now,
+    };
+    let stored = insert_expense_with_splits(scope, &expense).await?;
+    put_record_files(
+        scope,
+        container_id,
+        &stored.id,
+        &stored.file_ids,
+        Attach::Checked,
+    )
+    .await?;
+    Ok(stored)
+}
+
+/// Changes an expense of the trip as `patch` says; the transaction holds the trip's lock.
+async fn patch_in(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    expense_id: &str,
+    patch: &TripExpensePatch,
+) -> Result<TripExpense, StoreError> {
+    let mut sel = scope.sql([
+        "SELECT ",
+        EXPENSE_COLUMNS,
+        " FROM trip_expenses WHERE id = ",
+    ]);
+    sel.bind(Id(expense_id))
+        .push_bind(" AND container_id = ", Id(container_id))
+        .push_bind(" AND org_id = ", scope.org()?);
+    let Some(ExpenseRow(mut current)) = scope.first(sel).await? else {
+        return Err(StoreError::not_found("expense"));
+    };
+    let mut sp_sql = scope.sql(
+        "SELECT expense_id, traveler_id, share_minor, weight FROM trip_expense_splits \
+         WHERE expense_id = ",
+    );
+    sp_sql
+        .bind(Id(expense_id))
+        .push_bind(" AND container_id = ", Id(container_id))
+        .push_bind(" AND org_id = ", scope.org()?);
+    current.splits = scope
+        .all::<Vec<_>, SplitRow>(sp_sql)
+        .await?
+        .into_iter()
+        .map(|r| r.split)
+        .collect();
+
+    apply_expense_patch(&mut current, patch);
+
+    // The shares are checked when the patch changes what they divide: a title or a
+    // note is still editable once a traveler the splits named has been deleted.
+    let splits_changed =
+        patch.amount_minor.is_some() || patch.split_mode.is_some() || patch.splits.is_some();
+    if splits_changed {
+        let mut refused = Refusals::new();
+        let inputs = splits_to_input(&current.splits);
+        validate_expense_splits(
+            &mut refused,
+            current.split_mode,
+            current.amount_minor,
+            &inputs,
+        );
+        refused.into_result()?;
+    }
+    verify_expense_travelers(
+        scope,
+        container_id,
+        current.paid_by_traveler_id.as_deref(),
+        &current.splits,
+    )
+    .await?;
+
+    let now = scope.now_millis();
+    let stored = update_expense_row(scope, &current, now).await?;
+    if patch.file_ids.is_some() {
+        put_record_files(
+            scope,
+            container_id,
+            expense_id,
+            &stored.file_ids,
+            Attach::Checked,
+        )
+        .await?;
+    }
+    Ok(stored)
+}
+
 impl Store {
     /// Creates a new expense and its splits inside a single transaction.
     ///
@@ -233,46 +358,7 @@ impl Store {
         input.validate()?;
         self.transaction(async |scope| {
             lock_trip_container(scope, container_id).await?;
-            ensure_room(scope, container_id, TripList::Expenses).await?;
-            let splits = if input.split_mode == TripExpenseSplitMode::AllActiveOnDate {
-                Vec::new()
-            } else {
-                splits_from_input(&input.splits)
-            };
-            verify_expense_travelers(
-                scope,
-                container_id,
-                input.paid_by_traveler_id.as_deref(),
-                &splits,
-            )
-            .await?;
-            let now = scope.now_millis();
-            let expense = TripExpense {
-                id: new_id(),
-                container_id: container_id.to_owned(),
-                expense_date: input.expense_date.clone(),
-                category: input.category,
-                title: input.title.trim().to_owned(),
-                paid_by_traveler_id: input.paid_by_traveler_id.clone(),
-                amount_minor: input.amount_minor,
-                currency: input.currency.trim().to_ascii_uppercase(),
-                split_mode: input.split_mode,
-                splits,
-                notes: input.notes.clone(),
-                file_ids: input.file_ids.clone(),
-                created_at: now,
-                updated_at: now,
-            };
-            let stored = insert_expense_with_splits(scope, &expense).await?;
-            put_record_files(
-                scope,
-                container_id,
-                &stored.id,
-                &stored.file_ids,
-                Attach::Checked,
-            )
-            .await?;
-            Ok(stored)
+            create_in(scope, container_id, input).await
         })
         .await
     }
@@ -294,71 +380,7 @@ impl Store {
         patch.validate()?;
         self.transaction(async |scope| {
             lock_trip_container(scope, container_id).await?;
-            let mut sel = scope.sql([
-                "SELECT ",
-                EXPENSE_COLUMNS,
-                " FROM trip_expenses WHERE id = ",
-            ]);
-            sel.bind(Id(expense_id))
-                .push_bind(" AND container_id = ", Id(container_id))
-                .push_bind(" AND org_id = ", scope.org()?);
-            let Some(ExpenseRow(mut current)) = scope.first(sel).await? else {
-                return Err(StoreError::not_found("expense"));
-            };
-            let mut sp_sql = scope.sql(
-                "SELECT expense_id, traveler_id, share_minor, weight FROM trip_expense_splits \
-                 WHERE expense_id = ",
-            );
-            sp_sql
-                .bind(Id(expense_id))
-                .push_bind(" AND container_id = ", Id(container_id))
-                .push_bind(" AND org_id = ", scope.org()?);
-            current.splits = scope
-                .all::<Vec<_>, SplitRow>(sp_sql)
-                .await?
-                .into_iter()
-                .map(|r| r.split)
-                .collect();
-
-            apply_expense_patch(&mut current, patch);
-
-            // The shares are checked when the patch changes what they divide: a title or a
-            // note is still editable once a traveler the splits named has been deleted.
-            let splits_changed = patch.amount_minor.is_some()
-                || patch.split_mode.is_some()
-                || patch.splits.is_some();
-            if splits_changed {
-                let mut refused = Refusals::new();
-                let inputs = splits_to_input(&current.splits);
-                validate_expense_splits(
-                    &mut refused,
-                    current.split_mode,
-                    current.amount_minor,
-                    &inputs,
-                );
-                refused.into_result()?;
-            }
-            verify_expense_travelers(
-                scope,
-                container_id,
-                current.paid_by_traveler_id.as_deref(),
-                &current.splits,
-            )
-            .await?;
-
-            let now = scope.now_millis();
-            let stored = update_expense_row(scope, &current, now).await?;
-            if patch.file_ids.is_some() {
-                put_record_files(
-                    scope,
-                    container_id,
-                    expense_id,
-                    &stored.file_ids,
-                    Attach::Checked,
-                )
-                .await?;
-            }
-            Ok(stored)
+            patch_in(scope, container_id, expense_id, patch).await
         })
         .await
     }

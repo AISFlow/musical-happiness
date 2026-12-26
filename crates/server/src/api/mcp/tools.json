@@ -1219,6 +1219,372 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List trips"
+      },
+      "description": "The trips of the workspace the caller reads, the newest first, a page at a time: title, dates (startDate, endDate), home currency, and how many notes and expenses each has.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_trips`.",
+        "properties": {
+          "limit": {
+            "description": "How many trips a page holds (1 to 50; 20 if left out).",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "The page, from 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_trips",
+      "title": "List trips"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Read a trip"
+      },
+      "description": "A trip read whole: its notes in order (sectionKind overview, day with its dayDate, or plan_b) with their bodies in Markdown (bodyMarkdown: one with bodyTruncated is read alone by noteId; compact leaves the bodies out), the places the notes name (places, the first of them with placesTruncated), 32 KiB of text in all, up to 8 of it for the places; the travelers, 200 expenses to a page, and the settlement in the home currency: what each traveler paid, owes and is owed (netHomeMinor), and the transfers that make them even.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_trip`.",
+        "properties": {
+          "compact": {
+            "description": "Whether to leave the notes' bodies out: the 32 KiB of text an answer holds then\ngo to the notes of the expenses, which are after the bodies otherwise.",
+            "type": "boolean"
+          },
+          "expensePage": {
+            "description": "The page of the expenses, the latest day first, from 1 (200 to a page).",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "noteId": {
+            "description": "Only this note and the places it names; every note if left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tripId": {
+            "description": "The trip (`list_trips`).",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "tripId"
+        ],
+        "type": "object"
+      },
+      "name": "get_trip",
+      "title": "Read a trip"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List routines"
+      },
+      "description": "The routines of the workspace with the caller's own record of them: what each counts (kind: check is done or not, metric is an amount in unit against targetValue), how many days a week it is meant for (targetDaysPerWeek), the streak in weeks (currentWeeklyStreak, bestWeeklyStreak), the days done this week and the logs of the latest days. Of the others, only how many take part (team).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_routines`.",
+        "properties": {
+          "days": {
+            "description": "How many days of logs to give, up to today (1 to 90; 14 if left out).",
+            "format": "int32",
+            "maximum": 90,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "includeArchived": {
+            "description": "Whether archived routines are listed too.",
+            "type": "boolean"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_routines",
+      "title": "List routines"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List goals"
+      },
+      "description": "The goals (OKR) of the workspace, optionally of a period or status or by words: each with its status, progress rolled up from its key results (progressPercent), the key results (current, start and target value; sourceKind says whether one is set by hand or read from a board or time entries), its latest check-in, and whether one is due (needsCheckin).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_goals`.",
+        "properties": {
+          "includeArchived": {
+            "description": "Whether archived goals are listed too.",
+            "type": "boolean"
+          },
+          "period": {
+            "description": "Only the goals of this period (`periods` of the answer names them).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Only the goals whose title or description holds every word of it (at most 8\nwords, 200 characters).",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Only the goals of this status.",
+            "oneOf": [
+              {
+                "description": "Where a goal stands: three lights for a goal under way, and two ends.",
+                "enum": [
+                  "on_track",
+                  "at_risk",
+                  "off_track",
+                  "achieved",
+                  "dropped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_goals",
+      "title": "List goals"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List reader items"
+      },
+      "description": "A page of what the workspace's reader keeps, clipped pages and feed items, the newest first: title, address, site, author, a summary (excerpt), whether it is read, starred or archived, its tags, and the passages people marked in it (highlights, with their notes). Not in a person's own space (404).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_reader_items`.",
+        "properties": {
+          "cursor": {
+            "description": "`nextCursor` of the page before.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feedId": {
+            "description": "Only the items of this feed (`feedId` of an item).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many items a page holds (1 to 50; 20 if left out).",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Only the items that hold every word of it (at most 8 words, 200 characters).",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starred": {
+            "description": "Whether only starred items are listed; not with `archived`.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "Only the items not read yet (`unread`) or the archived ones (`archived`); all if\nleft out. A page of `unread` with `starred` may hold fewer than `limit`, or none,\nand still have a `nextCursor`.",
+            "oneOf": [
+              {
+                "description": "Which items of the reader to list.",
+                "enum": [
+                  "unread",
+                  "archived"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_reader_items",
+      "title": "List reader items"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List catalog entries"
+      },
+      "description": "The collections of the workspace's catalog of places and things (dining, cafe_drink, book, film, exhibition, other) and a page of their entries, the latest visited first: rating in stars (0.5 to 5), oneLiner, memo (32 KiB in all; memoTruncated), visitedDate, tags and location.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_catalog_entries`.",
+        "properties": {
+          "category": {
+            "description": "Only the collections of this category, and their entries.",
+            "oneOf": [
+              {
+                "description": "What a catalog collects: it picks the words and the icons a client shows.",
+                "enum": [
+                  "dining",
+                  "cafe_drink",
+                  "book",
+                  "film",
+                  "exhibition",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "collectionId": {
+            "description": "Only the entries of this collection (`collections` of the answer).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursor": {
+            "description": "`nextCursor` of the page before.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many entries a page holds (1 to 100; 30 if left out).",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minRating": {
+            "description": "Only the entries of at least this many stars, 0.5 to 5 in halves.",
+            "format": "double",
+            "maximum": 5,
+            "minimum": 0.5,
+            "multipleOf": 0.5,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Only the entries that hold every word of it (at most 10 words).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_catalog_entries",
+      "title": "List catalog entries"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
@@ -2180,6 +2546,533 @@
       },
       "name": "update_journal_entry",
       "title": "Update a journal entry"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Save a note of a trip"
+      },
+      "description": "Change a note of a trip: its title, and its body, whole (bodyMarkdown, with readAt; refused while people type in it) or added to (appendMarkdown, which keeps what they type). Kept as a version by this token. Answers the note as it is then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `save_trip_note`.",
+        "properties": {
+          "appendMarkdown": {
+            "description": "Markdown to add after the last of its body, keeping what people type.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bodyMarkdown": {
+            "description": "Its whole new body in Markdown, sent with `readAt`: refused while people type in\nit. Never one that was read cut (`bodyTruncated`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "noteId": {
+            "description": "The note to change (`get_trip`).",
+            "type": "string"
+          },
+          "readAt": {
+            "description": "The `updatedAt` it was read with: refused if it changed since. Needed with\n`bodyMarkdown`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tripId": {
+            "description": "The trip (`list_trips`).",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "tripId",
+          "noteId"
+        ],
+        "type": "object"
+      },
+      "name": "save_trip_note",
+      "title": "Save a note of a trip"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Save an expense of a trip"
+      },
+      "description": "Record an expense of a trip, or change one by expenseId: title, date, category, amount (or amountMinor) and currency, who paid, and who shares it (splitMode, participants). Answers the expense and the settlement as it is then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `save_trip_expense`.",
+        "properties": {
+          "amount": {
+            "description": "The amount as people write it (`12.34` USD, `12000` KRW). This or `amountMinor`\nfor a new one.",
+            "format": "double",
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "amountMinor": {
+            "description": "The amount in the currency's minor units (`1234` for 12.34 USD).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "category": {
+            "description": "What kind of cost it is; `other` for a new one that says none.",
+            "oneOf": [
+              {
+                "description": "Spending category for a trip expense on Tab 3.",
+                "enum": [
+                  "lodging",
+                  "transport",
+                  "food",
+                  "tickets",
+                  "shopping",
+                  "insurance",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "description": "Its ISO 4217 currency; the trip's own (`defaultTripCurrency`) for a new one that\nsays none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, HUF,\nIQD, KMF, LYD, UYI, VUV, XAF, XOF and XPF.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date": {
+            "description": "The day it was paid (`YYYY-MM-DD`). Needed for a new one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expenseId": {
+            "description": "The expense to change (`get_trip`); a new one if left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "A note of it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paidByTravelerId": {
+            "description": "The traveler who paid (`get_trip`); empty for nobody.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "participants": {
+            "description": "Who shares it, all of them (at most 100), sent with `splitMode`.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A traveler who shares an expense.",
+              "properties": {
+                "share": {
+                  "description": "Their share as people write it, for `exact_amounts`.",
+                  "format": "double",
+                  "minimum": 0,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "shareMinor": {
+                  "description": "Their share in minor units, for `exact_amounts`.",
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "travelerId": {
+                  "description": "The traveler (`get_trip`).",
+                  "type": "string"
+                },
+                "weight": {
+                  "description": "How many shares they take, for `equal_selected`; 1 if left out.",
+                  "format": "int32",
+                  "minimum": 1,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "travelerId"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "splitMode": {
+            "description": "Who it is split among: everyone on the trip that day (`all_active_on_date`, also\nfor a new one that says none), the `participants` alike (`equal_selected`), or\neach `participants` share (`exact_amounts`).",
+            "oneOf": [
+              {
+                "description": "How an expense is divided across travelers.",
+                "enum": [
+                  "all_active_on_date",
+                  "equal_selected",
+                  "exact_amounts"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "description": "What it was for. Needed for a new one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tripId": {
+            "description": "The trip (`list_trips`).",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "tripId"
+        ],
+        "type": "object"
+      },
+      "name": "save_trip_expense",
+      "title": "Save an expense of a trip"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Log a routine"
+      },
+      "description": "Write the caller's own day of a routine: done (a check), or how much (a metric's value), with a note; the value 0 takes the day away. A day written again is written over. Only today and the 13 days before it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `log_routine`.",
+        "properties": {
+          "date": {
+            "description": "The day (`YYYY-MM-DD`): `today` of `list_routines`, or one of the 13 before it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note of the day (at most 280 characters); the one it has stays if left out, and\nan empty one takes it away.",
+            "maxLength": 280,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "routineId": {
+            "description": "The routine (`list_routines`).",
+            "type": "string"
+          },
+          "value": {
+            "description": "How much was done: 1 for a `check`, up to 1,000,000 for a `metric`; 0 takes the\nday away, its note with it. Left out, a `check` is marked done.",
+            "format": "double",
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "routineId",
+          "date"
+        ],
+        "type": "object"
+      },
+      "name": "log_routine",
+      "title": "Log a routine"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Check in on a goal"
+      },
+      "description": "Post a check-in of a goal as the caller: its status, what moved, what is in the way and what comes next. The status becomes the goal's. With keyResultId and currentValue, a key result set by hand is set first, so that the progress the check-in keeps counts it. Not for an archived or dropped goal.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `record_goal_checkin`.",
+        "properties": {
+          "blockersNote": {
+            "description": "What is in the way (at most 2,000 characters).",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "currentValue": {
+            "description": "The key result's value now.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "goalId": {
+            "description": "The goal (`list_goals`).",
+            "type": "string"
+          },
+          "keyResultId": {
+            "description": "A key result of the goal to set first, sent with `currentValue`: a `manual` one,\nas the others are read from their source.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextFocusNote": {
+            "description": "What comes next (at most 2,000 characters).",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "progressNote": {
+            "description": "What moved since the last check-in (at most 2,000 characters).",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "progressPercent": {
+            "description": "The progress, 0 to 100, of a goal without key results; of one that has them, it\nis counted from theirs.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "The light a check-in gives its goal.",
+            "enum": [
+              "on_track",
+              "at_risk",
+              "off_track",
+              "achieved"
+            ],
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "goalId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "name": "record_goal_checkin",
+      "title": "Check in on a goal"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Clip a page into the reader"
+      },
+      "description": "Keep a public web page in the workspace's reader by its address: the server fetches it and answers its title, site, author, summary (excerpt) and reading time. One kept already is found and not fetched again (created is false). An address that is not public is refused. Not in a person's own space (404).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `clip_reader_url`.",
+        "properties": {
+          "tags": {
+            "description": "Tags to keep it under (at most 10, each of 1 to 40 characters without spaces).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "url": {
+            "description": "The public `http` or `https` address of the page (at most 2,048 characters).",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "url"
+        ],
+        "type": "object"
+      },
+      "name": "clip_reader_url",
+      "title": "Clip a page into the reader"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Save a catalog entry"
+      },
+      "description": "Record an entry of a collection, or change one by entryId: title, rating in stars (0.5 to 5 in halves), oneLiner, memo, visitedDate, and where it is (locationText: a map link or coordinates, read offline). category only checks that the collection is of it: an entry has none of its own.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `save_catalog_entry`.",
+        "properties": {
+          "category": {
+            "description": "The category the collection is meant to be of: refused, writing nothing, where\nit is of another. An entry has none of its own.",
+            "oneOf": [
+              {
+                "description": "What a catalog collects: it picks the words and the icons a client shows.",
+                "enum": [
+                  "dining",
+                  "cafe_drink",
+                  "book",
+                  "film",
+                  "exhibition",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "collectionId": {
+            "description": "The collection it is in (`list_catalog_entries`).",
+            "type": "string"
+          },
+          "entryId": {
+            "description": "The entry to change (`list_catalog_entries`); a new one if left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locationText": {
+            "description": "Where it is: a Google or Apple Maps link, or coordinates (`37.52, 127.04`); an\naddress alone is refused. It takes the place of all that was kept of where it\nwas, name, region and address; empty takes that away alone.",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memo": {
+            "description": "What there is to say of it (at most 10,000 characters), written whole: never one\nthat was read cut (`memoTruncated`).",
+            "maxLength": 10000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "oneLiner": {
+            "description": "A line of it (at most 300 characters).",
+            "maxLength": 300,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rating": {
+            "description": "Its rating in stars, 0.5 to 5 in halves.",
+            "format": "double",
+            "maximum": 5,
+            "minimum": 0.5,
+            "multipleOf": 0.5,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "What it is called. Needed for a new one.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visitedDate": {
+            "description": "The day it was visited, read or seen (`YYYY-MM-DD`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "collectionId"
+        ],
+        "type": "object"
+      },
+      "name": "save_catalog_entry",
+      "title": "Save a catalog entry"
     }
   ]
 }

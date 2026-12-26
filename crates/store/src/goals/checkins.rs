@@ -5,12 +5,12 @@ use std::collections::HashMap;
 
 use fvoci_model::goal::{
     CHECKINS_PER_GOAL, CheckinCursor, Goal, GoalCheckin, GoalCheckinPage, GoalStatus,
-    NewGoalCheckin, PostedGoalCheckin, goal_percent,
+    KeyResultChange, NewGoalCheckin, PostedGoalCheckin, goal_percent,
 };
 use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
 use super::decode::CHECKIN_COLUMNS;
-use super::key_results::sync;
+use super::key_results::{change_held, sync};
 use super::rollup::Sources;
 use super::views::{assemble, key_result_view, key_results_of};
 use super::write::{GoalActor, GoalRemoval, hold_workspace};
@@ -41,56 +41,34 @@ impl Store {
         if !is_id(workspace_id) || !is_id(goal_id) || !is_id(&author.user_id) {
             return Err(StoreError::not_found("goal"));
         }
-        self.transaction(async |scope| {
-            hold_workspace(scope, workspace_id).await?;
-            let mut goal = find_goal(scope, workspace_id, goal_id).await?;
-            refuse_unless_open(scope, &goal).await?;
-            let latest = checkins_before(scope, workspace_id, goal_id, None, 1)
-                .await?
-                .pop();
-            let krs = key_results_of(scope, &[goal_id]).await?;
-            let goals = HashMap::from([(goal.id.clone(), goal.clone())]);
-            let sources = Sources::read(scope, workspace_id, &goals, &krs, author).await?;
-            let now = scope.now_millis();
-            let mut views = Vec::with_capacity(krs.len());
-            for mut kr in krs {
-                if let Some(live) = sources.live_value(&goal, &kr, author) {
-                    kr.current_value = live;
-                    kr.synced_at = Some(now);
-                    sync(scope, workspace_id, &kr).await?;
-                }
-                views.push(key_result_view(&goal, &kr, author, &sources));
-            }
-            let fallback = new
-                .progress_percent
-                .or(latest.as_ref().map(|checkin| checkin.progress_percent))
-                .unwrap_or(0);
-            let checkin = GoalCheckin {
-                id: new_id(),
-                goal_id: goal_id.to_owned(),
-                author_id: author.user_id.clone(),
-                status: new.status,
-                progress_percent: goal_percent(&views, fallback),
-                progress_note: new.progress_note.clone(),
-                blockers_note: new.blockers_note.clone(),
-                next_focus_note: new.next_focus_note.clone(),
-                created_at: now,
-            };
-            insert(scope, workspace_id, &checkin).await?;
-            goal.status = GoalStatus::from(checkin.status);
-            goal.updated_at = now;
-            let mut sql = scope.sql("UPDATE goals SET status = ");
-            sql.changing_no_access()
-                .bind(goal.status.as_str())
-                .push_bind(", updated_at = ", Time(now))
-                .push_bind(" WHERE org_id = ", scope.org()?)
-                .push_bind(" AND workspace_id = ", Id(workspace_id))
-                .push_bind(" AND id = ", Id(goal_id));
-            scope.execute(sql).await?;
-            let goal = assemble(goal, views, Some(checkin.clone()), now);
-            Ok(PostedGoalCheckin { checkin, goal })
-        })
-        .await
+        self.transaction(async |scope| post(scope, workspace_id, goal_id, None, new, author).await)
+            .await
+    }
+
+    /// As [`Store::post_goal_checkin`], the key result `key_result_id` of the goal changed
+    /// as `change` says first, in the same transaction: the check-in keeps the progress
+    /// with it, and one that is refused leaves the key result as it was. For a change of
+    /// its value, which moves no source.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::post_goal_checkin`]; also [`StoreError::NotFound`] if the goal has no
+    /// such key result, and [`StoreError::Refused`] for a change of it refused, as of the
+    /// value of one that is read from its source.
+    pub async fn post_goal_checkin_changing(
+        &self,
+        workspace_id: &str,
+        goal_id: &str,
+        (key_result_id, change): (&str, &KeyResultChange),
+        new: &NewGoalCheckin,
+        author: &GoalReader,
+    ) -> Result<PostedGoalCheckin, StoreError> {
+        if !is_id(workspace_id) || !is_id(goal_id) || !is_id(&author.user_id) {
+            return Err(StoreError::not_found("goal"));
+        }
+        let first = Some((key_result_id, change));
+        self.transaction(async |scope| post(scope, workspace_id, goal_id, first, new, author).await)
+            .await
     }
 
     /// A page of the check-ins of the goal `goal_id` of `workspace_id`, newest first:
@@ -173,6 +151,68 @@ impl Store {
         })
         .await
     }
+}
+
+/// Posts the check-in `new` within a transaction: the workspace's row held, the goal
+/// taking one more, the key result `first` names changed, and the progress then taken.
+async fn post(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    goal_id: &str,
+    first: Option<(&str, &KeyResultChange)>,
+    new: &NewGoalCheckin,
+    author: &GoalReader,
+) -> Result<PostedGoalCheckin, StoreError> {
+    hold_workspace(scope, workspace_id).await?;
+    let mut goal = find_goal(scope, workspace_id, goal_id).await?;
+    refuse_unless_open(scope, &goal).await?;
+    if let Some((key_result_id, change)) = first {
+        change_held(scope, workspace_id, (goal_id, key_result_id), change).await?;
+    }
+    let latest = checkins_before(scope, workspace_id, goal_id, None, 1)
+        .await?
+        .pop();
+    let krs = key_results_of(scope, &[goal_id]).await?;
+    let goals = HashMap::from([(goal.id.clone(), goal.clone())]);
+    let sources = Sources::read(scope, workspace_id, &goals, &krs, author).await?;
+    let now = scope.now_millis();
+    let mut views = Vec::with_capacity(krs.len());
+    for mut kr in krs {
+        if let Some(live) = sources.live_value(&goal, &kr, author) {
+            kr.current_value = live;
+            kr.synced_at = Some(now);
+            sync(scope, workspace_id, &kr).await?;
+        }
+        views.push(key_result_view(&goal, &kr, author, &sources));
+    }
+    let fallback = new
+        .progress_percent
+        .or(latest.as_ref().map(|checkin| checkin.progress_percent))
+        .unwrap_or(0);
+    let checkin = GoalCheckin {
+        id: new_id(),
+        goal_id: goal_id.to_owned(),
+        author_id: author.user_id.clone(),
+        status: new.status,
+        progress_percent: goal_percent(&views, fallback),
+        progress_note: new.progress_note.clone(),
+        blockers_note: new.blockers_note.clone(),
+        next_focus_note: new.next_focus_note.clone(),
+        created_at: now,
+    };
+    insert(scope, workspace_id, &checkin).await?;
+    goal.status = GoalStatus::from(checkin.status);
+    goal.updated_at = now;
+    let mut sql = scope.sql("UPDATE goals SET status = ");
+    sql.changing_no_access()
+        .bind(goal.status.as_str())
+        .push_bind(", updated_at = ", Time(now))
+        .push_bind(" WHERE org_id = ", scope.org()?)
+        .push_bind(" AND workspace_id = ", Id(workspace_id))
+        .push_bind(" AND id = ", Id(goal_id));
+    scope.execute(sql).await?;
+    let goal = assemble(goal, views, Some(checkin.clone()), now);
+    Ok(PostedGoalCheckin { checkin, goal })
 }
 
 /// Refuses a check-in of an archived or dropped goal, or of one that keeps its check-ins'

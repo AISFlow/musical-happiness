@@ -2,8 +2,9 @@
 //! each of a user's. And the way into an organization: for its administrators, for a
 //! member who asks to leave it, and for a sign-in through its provider.
 
+mod token_reach;
+
 use std::collections::HashSet;
-use std::time::Instant;
 
 use fvoci_model::{
     Container, ContainerKind, ContainerKinds, EntitlementMode, OrgKind, OrgRole, PublicContainers,
@@ -18,7 +19,8 @@ use crate::auth::now_millis;
 use crate::collab::AccessScope;
 use crate::error::{AppError, OrMissing, Reason};
 
-/// Container kinds reachable by an API token (excludes diaries and trips).
+/// Container kinds reachable by an API token (excludes diaries and trips; the MCP trip
+/// tools enter apart, [`App::enter_workspace_for_trip_tools`]).
 pub(crate) const AGENT_KINDS: ContainerKinds = ContainerKinds::BOARDS
     .union(ContainerKinds::WIKIS)
     .union(ContainerKinds::COURSES)
@@ -165,29 +167,14 @@ impl App {
         asker: Asker<'_>,
         workspace_id: &str,
     ) -> Result<Option<Entered>, AppError> {
-        let Some((access, read_after)) = self.admit_to_workspace(asker, workspace_id).await? else {
-            return Ok(None);
-        };
-        let mut app = self.in_organization(&access.org_id)?;
-        if let Some(delegation) = asker.delegation {
-            self.authenticator()
-                .token_limits()
-                .admit_organization(&access.org_id, Instant::now())?;
-            app = app.capped_to(AGENT_KINDS).writing_for(delegation);
-        }
-        Ok(Some(Entered {
-            app,
-            role: access.workspace_role,
-            org_role: access.org_role,
-            kind: access.kind,
-            read_after,
-        }))
+        self.enter_workspace_capped(asker, workspace_id, AGENT_KINDS)
+            .await
     }
 
     /// Who is let into the workspace `workspace_id`, as [`Self::enter_workspace_as`] asks
-    /// it and before it counts anything: the user's membership as the store has it, and
-    /// where the store's revisions stood before it was read; `None` unless they are a
-    /// member (and, for a token, unless the token reaches it).
+    /// it and before it counts anything: its organization's handle, the user's membership
+    /// as the store has it, and where the store's revisions stood before it was read;
+    /// `None` unless they are a member (and, for a token, unless the token reaches it).
     ///
     /// # Errors
     ///
@@ -196,7 +183,7 @@ impl App {
         &self,
         asker: Asker<'_>,
         workspace_id: &str,
-    ) -> Result<Option<(WorkspaceAccess, fvoci_store::Fence)>, AppError> {
+    ) -> Result<Option<(Self, WorkspaceAccess, fvoci_store::Fence)>, AppError> {
         let (access, read_after) = self
             .inner
             .request_wall
@@ -213,7 +200,8 @@ impl App {
             return Ok(None);
         }
         sso::require_session_opens(asker, &access.org_id, &access.takes)?;
-        Ok(Some((access, read_after)))
+        let app = self.in_organization(&access.org_id)?;
+        Ok(Some((app, access, read_after)))
     }
 
     /// The workspaces the user of `asker` is a member of that it is let into, in the

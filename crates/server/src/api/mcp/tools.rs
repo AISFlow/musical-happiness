@@ -6,29 +6,28 @@
 //! read, write and reach is asked of it in one place, whichever way it came.
 
 mod catalog;
+mod entry;
+mod records;
 
 use std::sync::OnceLock;
 
-use fvoci_model::{ApiTokenScope, ContainerKinds, OrgKind};
+use fvoci_model::ApiTokenScope;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 pub(super) use self::catalog::listed_for;
+use self::entry::ENTERED_SHARED_ORG;
+pub(super) use self::entry::{enter, enter_trips};
 use super::arguments::NoArguments;
 pub(super) use super::rpc::McpPayload;
 use super::rpc::{INTERNAL_ERROR, RpcError, RpcParams};
-use super::{automations, fsrs, journals, papers, reads, reviews, time, writes};
-use crate::api::workspace::InWorkspace;
+use super::{
+    automations, catalog as collections, fsrs, goals, journals, papers, reader, reads, reviews,
+    routines, time, trips, writes,
+};
 use crate::app::{App, Caller};
 use crate::error::{AppError, ErrorKind};
-
-tokio::task_local! {
-    /// Captures the shared-organization [`App`] entered during an active MCP `tools/call`
-    /// so daily MCP activity is recorded only after the tool call succeeds (`Ok`) and
-    /// never for personal spaces or failed calls.
-    static ENTERED_SHARED_ORG: OnceLock<App>;
-}
 
 /// A tool of the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,10 +69,22 @@ pub(super) enum Tool {
     PaperExportBibliography,
     CreateJournalEntry,
     UpdateJournalEntry,
+    ListTrips,
+    GetTrip,
+    ListRoutines,
+    ListGoals,
+    ListReaderItems,
+    ListCatalogEntries,
+    SaveTripNote,
+    SaveTripExpense,
+    LogRoutine,
+    RecordGoalCheckin,
+    ClipReaderUrl,
+    SaveCatalogEntry,
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 37] = [
+pub(super) const TOOLS: [Tool; 49] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -99,6 +110,12 @@ pub(super) const TOOLS: [Tool; 37] = [
     Tool::ListJournals,
     Tool::ListJournalEntries,
     Tool::GetJournalEntry,
+    Tool::ListTrips,
+    Tool::GetTrip,
+    Tool::ListRoutines,
+    Tool::ListGoals,
+    Tool::ListReaderItems,
+    Tool::ListCatalogEntries,
     Tool::SaveCard,
     Tool::SaveCards,
     Tool::SavePageOrUnit,
@@ -111,6 +128,12 @@ pub(super) const TOOLS: [Tool; 37] = [
     Tool::PaperIngestIdentifier,
     Tool::CreateJournalEntry,
     Tool::UpdateJournalEntry,
+    Tool::SaveTripNote,
+    Tool::SaveTripExpense,
+    Tool::LogRoutine,
+    Tool::RecordGoalCheckin,
+    Tool::ClipReaderUrl,
+    Tool::SaveCatalogEntry,
 ];
 
 impl Tool {
@@ -159,6 +182,18 @@ impl Tool {
             Self::PaperExportBibliography => "paper_export_bibliography",
             Self::CreateJournalEntry => "create_journal_entry",
             Self::UpdateJournalEntry => "update_journal_entry",
+            Self::ListTrips => "list_trips",
+            Self::GetTrip => "get_trip",
+            Self::ListRoutines => "list_routines",
+            Self::ListGoals => "list_goals",
+            Self::ListReaderItems => "list_reader_items",
+            Self::ListCatalogEntries => "list_catalog_entries",
+            Self::SaveTripNote => "save_trip_note",
+            Self::SaveTripExpense => "save_trip_expense",
+            Self::LogRoutine => "log_routine",
+            Self::RecordGoalCheckin => "record_goal_checkin",
+            Self::ClipReaderUrl => "clip_reader_url",
+            Self::SaveCatalogEntry => "save_catalog_entry",
         }
     }
 
@@ -176,7 +211,13 @@ impl Tool {
             | Self::SetAutomationEnabled
             | Self::PaperIngestIdentifier
             | Self::CreateJournalEntry
-            | Self::UpdateJournalEntry => ApiTokenScope::Write,
+            | Self::UpdateJournalEntry
+            | Self::SaveTripNote
+            | Self::SaveTripExpense
+            | Self::LogRoutine
+            | Self::RecordGoalCheckin
+            | Self::ClipReaderUrl
+            | Self::SaveCatalogEntry => ApiTokenScope::Write,
             _ => ApiTokenScope::Read,
         }
     }
@@ -351,115 +392,75 @@ fn refused_with(problem: &Value) -> Value {
     })
 }
 
+/// Runs `tool` with `arguments`, read into what it takes.
 async fn run(
     tool: Tool,
     app: &App,
     caller: &Caller,
     arguments: Value,
 ) -> Result<McpPayload, ToolError> {
+    macro_rules! with_arguments {
+        ($handler:path) => {
+            $handler(app, caller, decode(arguments)?).await
+        };
+    }
     match tool {
         Tool::ListWorkspaces => {
             let NoArguments {} = decode(arguments)?;
             reads::list_workspaces(app, caller).await
         }
-        Tool::GetWorkspaceOverview => reads::overview(app, caller, decode(arguments)?).await,
-        Tool::FindPeople => reads::find_people(app, caller, decode(arguments)?).await,
-        Tool::SearchWorkspace => reads::search(app, caller, decode(arguments)?).await,
-        Tool::ListCards => reads::list_cards(app, caller, decode(arguments)?).await,
-        Tool::GetItem => reads::get_item(app, caller, decode(arguments)?).await,
-        Tool::GetOutline => reads::get_outline(app, caller, decode(arguments)?).await,
-        Tool::ListComments => reads::list_comments(app, caller, decode(arguments)?).await,
-        Tool::ListActivity => reads::list_activity(app, caller, decode(arguments)?).await,
-        Tool::ListFiles => reads::list_files(app, caller, decode(arguments)?).await,
-        Tool::GetFileText => reads::get_file_text(app, caller, decode(arguments)?).await,
-        Tool::GetToday => reads::today(app, caller, decode(arguments)?).await,
-        Tool::ListTimeEntries => time::list_time_entries(app, caller, decode(arguments)?).await,
-        Tool::ListUnitReviews => reviews::list_unit_reviews(app, caller, decode(arguments)?).await,
-        Tool::ListDueReviewCards => {
-            fsrs::list_due_review_cards(app, caller, decode(arguments)?).await
-        }
-        Tool::GetStudyUnitLinks => {
-            fsrs::get_study_unit_links(app, caller, decode(arguments)?).await
-        }
-        Tool::ListAutomations => {
-            automations::list_automations(app, caller, decode(arguments)?).await
-        }
-        Tool::PaperSearch => papers::paper_search(app, caller, decode(arguments)?).await,
-        Tool::PaperReadPages => papers::paper_read_pages(app, caller, decode(arguments)?).await,
-        Tool::PaperSimilar => papers::paper_similar(app, caller, decode(arguments)?).await,
-        Tool::PaperResolveCitations => {
-            papers::paper_resolve_citations(app, caller, decode(arguments)?).await
-        }
-        Tool::PaperExportBibliography => {
-            papers::paper_export_bibliography(app, caller, decode(arguments)?).await
-        }
-        Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?).await,
-        Tool::ListJournalEntries => {
-            journals::list_journal_entries(app, caller, decode(arguments)?).await
-        }
-        Tool::GetJournalEntry => journals::get_journal_entry(app, caller, decode(arguments)?).await,
-        Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?).await,
-        Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?).await,
-        Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?).await,
-        Tool::PostComment => writes::post_comment(app, caller, decode(arguments)?).await,
-        Tool::SaveTimeEntry => time::save_time_entry(app, caller, decode(arguments)?).await,
-        Tool::DeleteTimeEntry => time::delete_time_entry(app, caller, decode(arguments)?).await,
-        Tool::RecordUnitReview => {
-            reviews::record_unit_review(app, caller, decode(arguments)?).await
-        }
-        Tool::CreateReviewCard => fsrs::create_review_card(app, caller, decode(arguments)?).await,
-        Tool::SetAutomationEnabled => {
-            automations::set_automation_enabled(app, caller, decode(arguments)?).await
-        }
-        Tool::PaperIngestIdentifier => {
-            papers::paper_ingest_identifier(app, caller, decode(arguments)?).await
-        }
-        Tool::CreateJournalEntry => {
-            journals::create_journal_entry(app, caller, decode(arguments)?).await
-        }
-        Tool::UpdateJournalEntry => {
-            journals::update_journal_entry(app, caller, decode(arguments)?).await
-        }
+        Tool::GetWorkspaceOverview => with_arguments!(reads::overview),
+        Tool::FindPeople => with_arguments!(reads::find_people),
+        Tool::SearchWorkspace => with_arguments!(reads::search),
+        Tool::ListCards => with_arguments!(reads::list_cards),
+        Tool::GetItem => with_arguments!(reads::get_item),
+        Tool::GetOutline => with_arguments!(reads::get_outline),
+        Tool::ListComments => with_arguments!(reads::list_comments),
+        Tool::ListActivity => with_arguments!(reads::list_activity),
+        Tool::ListFiles => with_arguments!(reads::list_files),
+        Tool::GetFileText => with_arguments!(reads::get_file_text),
+        Tool::GetToday => with_arguments!(reads::today),
+        Tool::ListTimeEntries => with_arguments!(time::list_time_entries),
+        Tool::ListUnitReviews => with_arguments!(reviews::list_unit_reviews),
+        Tool::ListDueReviewCards => with_arguments!(fsrs::list_due_review_cards),
+        Tool::GetStudyUnitLinks => with_arguments!(fsrs::get_study_unit_links),
+        Tool::ListAutomations => with_arguments!(automations::list_automations),
+        Tool::PaperSearch => with_arguments!(papers::paper_search),
+        Tool::PaperReadPages => with_arguments!(papers::paper_read_pages),
+        Tool::PaperSimilar => with_arguments!(papers::paper_similar),
+        Tool::PaperResolveCitations => with_arguments!(papers::paper_resolve_citations),
+        Tool::PaperExportBibliography => with_arguments!(papers::paper_export_bibliography),
+        Tool::ListJournals => with_arguments!(journals::list_journals),
+        Tool::ListJournalEntries => with_arguments!(journals::list_journal_entries),
+        Tool::GetJournalEntry => with_arguments!(journals::get_journal_entry),
+        Tool::SaveCard => with_arguments!(writes::save_card),
+        Tool::SaveCards => with_arguments!(writes::save_cards),
+        Tool::SavePageOrUnit => with_arguments!(writes::save_page_or_unit),
+        Tool::PostComment => with_arguments!(writes::post_comment),
+        Tool::SaveTimeEntry => with_arguments!(time::save_time_entry),
+        Tool::DeleteTimeEntry => with_arguments!(time::delete_time_entry),
+        Tool::RecordUnitReview => with_arguments!(reviews::record_unit_review),
+        Tool::CreateReviewCard => with_arguments!(fsrs::create_review_card),
+        Tool::SetAutomationEnabled => with_arguments!(automations::set_automation_enabled),
+        Tool::PaperIngestIdentifier => with_arguments!(papers::paper_ingest_identifier),
+        Tool::CreateJournalEntry => with_arguments!(journals::create_journal_entry),
+        Tool::UpdateJournalEntry => with_arguments!(journals::update_journal_entry),
+        Tool::ListTrips => with_arguments!(trips::list_trips),
+        Tool::GetTrip => with_arguments!(trips::get_trip),
+        Tool::ListRoutines => with_arguments!(routines::list_routines),
+        Tool::ListGoals => with_arguments!(goals::list_goals),
+        Tool::ListReaderItems => with_arguments!(reader::list_reader_items),
+        Tool::ListCatalogEntries => with_arguments!(collections::list_catalog_entries),
+        Tool::SaveTripNote => with_arguments!(trips::save_trip_note),
+        Tool::SaveTripExpense => with_arguments!(trips::save_trip_expense),
+        Tool::LogRoutine => with_arguments!(routines::log_routine),
+        Tool::RecordGoalCheckin => with_arguments!(goals::record_goal_checkin),
+        Tool::ClipReaderUrl => with_arguments!(reader::clip_reader_url),
+        Tool::SaveCatalogEntry => with_arguments!(collections::save_catalog_entry),
     }
 }
 
 /// The arguments of a tool, read into what it takes.
 fn decode<T: DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
     serde_json::from_value(arguments).map_err(|error| ToolError::Arguments(error.to_string()))
-}
-
-/// The workspace `workspace_id` for `caller`, as `Delegated<N, W>` enters it for a
-/// request: refused to a token whose scope does not cover `needs`, then entered as any
-/// route under `/w/{workspaceId}` enters it (who is let in, and what a token reaches
-/// of it, asked of `App::enter_workspace_as`), reaching the containers of `kinds`,
-/// never more than the caller may (a token no diary).
-///
-/// Records the shared-organization [`App`] on the active MCP call scope when the entered
-/// workspace belongs to an [`OrgKind::Shared`] organization so [`call`] marks daily MCP
-/// activity after the tool succeeds. Personal spaces are never recorded.
-///
-/// # Errors
-///
-/// Returns 403 with the reason `token_scope_insufficient`, 404 unless the caller is a
-/// member of the workspace that a token reaches, and the errors of
-/// `App::enter_workspace_as`.
-pub(super) async fn enter(
-    app: &App,
-    caller: &Caller,
-    workspace_id: &str,
-    needs: ApiTokenScope,
-    kinds: ContainerKinds,
-) -> Result<InWorkspace, AppError> {
-    caller.require_scope(needs)?;
-    let ws = InWorkspace::enter_as(app, caller.clone(), workspace_id.to_owned())
-        .await?
-        .reaching(kinds);
-    if ws.kind == OrgKind::Shared
-        && let Err(error) = ENTERED_SHARED_ORG.try_with(|slot| {
-            slot.get_or_init(|| ws.app.clone());
-        })
-    {
-        tracing::debug!(%error, "MCP workspace entered outside a tool call scope");
-    }
-    Ok(ws)
 }

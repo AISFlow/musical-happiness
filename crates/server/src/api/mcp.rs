@@ -15,14 +15,21 @@
 
 mod arguments;
 mod automations;
+mod catalog;
+mod done;
 mod fsrs;
+mod goals;
 mod journals;
 mod papers;
+mod reader;
 mod reads;
 mod reviews;
+mod routines;
 mod rpc;
+mod text_budget;
 mod time;
 mod tools;
+mod trips;
 mod writes;
 
 #[cfg(test)]
@@ -73,10 +80,15 @@ read and written in Markdown; a person is named @[name](fvoci-user://<id>), an u
 destination in <...> when <name> contains spaces or parentheses). To add to a body that people \
 may be typing in, use \
 appendMarkdown: it keeps what they type, where bodyMarkdown writes the body whole and is \
-refused while they do. What a token may not do is refused in the tool's result (isError), \
-with the reason, as the HTTP API refuses it; a refusal that came after the tool wrote \
-something names it (written: its id, and whether it was made or changed), to be changed by \
-its id rather than made again.";
+refused while they do. A workspace also keeps trips (list_trips, then get_trip for the notes, \
+expenses and who owes whom), routines (list_routines, log_routine), goals (list_goals, \
+record_goal_checkin), a reader of clipped pages and feeds (list_reader_items, clip_reader_url; \
+not in a person's own space) and collections of places and things rated in stars \
+(list_catalog_entries, save_catalog_entry). A text said to be truncated was cut: read it \
+alone, and never write it back whole. What a token may not do is refused in the tool's \
+result (isError), with the reason, as the HTTP API refuses it; a refusal that came after the \
+tool wrote something names it (written: its id, and whether it was made or changed), to be \
+changed by its id rather than made again.";
 
 /// The caller of a request that sends a personal API token, which is all this server
 /// takes: a session, in a cookie or as a bearer, is refused.
