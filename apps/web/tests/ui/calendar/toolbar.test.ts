@@ -13,7 +13,7 @@ import { shownDays } from '$lib/features/views/calendar/period-title.ts';
 import Toolbar from '$lib/features/views/calendar/Toolbar.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { weeksOfMonth } from '$lib/logic/calendar.ts';
-import type { CalendarDate } from '$lib/logic/dates.ts';
+import { startOfDay, type CalendarDate } from '$lib/logic/dates.ts';
 
 import { openFirstBoard, setup } from '../../state/support.ts';
 import { fakeClipboard, PLAN, viewCalled } from '../views/plan-seed.ts';
@@ -115,8 +115,10 @@ describe('a calendar', () => {
 
   it('goes to the new day as soon as it is midnight for the reader', async () => {
     vi.useRealTimers();
-    // 15 seconds before December ends in Seoul.
-    vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 14, 59, 45), shouldAdvanceTime: true });
+    // 15 seconds before December ends in the reader's time zone, which is the device's here.
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const midnight = startOfDay(day('2027-01-01'), timeZone);
+    vi.useFakeTimers({ now: midnight - 15_000, shouldAdvanceTime: true });
     await mount();
     expect(today()).not.toHaveAttribute('data-away');
     await vi.advanceTimersByTimeAsync(20_000);
