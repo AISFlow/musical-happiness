@@ -5,11 +5,14 @@
   link without its expenses (`share_hide_expenses`) says so instead.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     filterExpenses,
     newExpenseDay,
     NO_EXPENSE_FILTER,
+    sameFilter,
     standingFilter,
     type ExpenseFilter,
   } from '$lib/logic/trip-expense-summary.ts';
@@ -31,7 +34,7 @@
     edit?: TripStore | undefined;
     files: TripFiles;
     locale: string;
-    /** The day of the day note open on the screen: a new expense is likely that day's. */
+    /** The day of the day note the reader is at: a new expense is likely that day's. */
     activeDayDate?: string | null | undefined;
     /** The reader's today, `YYYY-MM-DD`. */
     today: string;
@@ -52,6 +55,22 @@
   let opener: HTMLElement | null = null;
   /** The filter as it was chosen; what of it still applies is `filter`. */
   let chosenFilter = $state.raw<ExpenseFilter>(NO_EXPENSE_FILTER);
+  /**
+   * A choice whose expenses are gone is forgotten once the server's trip says so: kept, it
+   * would hide the next expense of another currency with no word of why. Until then it only
+   * does not apply (`filter`), as a deletion refused brings them back.
+   */
+  $effect(() => {
+    if (edit && edit.settlementState !== 'current') return;
+    const standing = filter;
+    if (
+      !sameFilter(
+        standing,
+        untrack(() => chosenFilter),
+      )
+    )
+      chosenFilter = standing;
+  });
 
   const canEdit = $derived(edit?.canEdit ?? false);
   const nameOf = (id: string | null | undefined): string =>
@@ -99,6 +118,12 @@
       : undefined,
   );
 
+  /** An expense just added is not left hidden by the filter, as if it had not been saved. */
+  function showAdded(expense: TripExpense): void {
+    if (filterExpenses([expense], chosenFilter, trip.travelers).length === 0) {
+      chosenFilter = NO_EXPENSE_FILTER;
+    }
+  }
   function openExpense(expense: TripExpense | undefined, from: HTMLElement): void {
     opener = from;
     expenseDrawer = { open: true, expense, key: expenseDrawer.key + 1 };
@@ -232,6 +257,7 @@
       {edit}
       {files}
       returnFocus={() => opener}
+      onAdded={showAdded}
     />
   {/key}
 {/if}

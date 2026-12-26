@@ -3,14 +3,17 @@
  * by its filter, where the money went by kind, and the settlement copied.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ExpensesTab from '$lib/features/trip/ExpensesTab.svelte';
 import type { TripFiles } from '$lib/features/trip/trip-files.ts';
 import type { TripShown } from '$lib/features/trip/trip-format.ts';
 import { settlementText } from '$lib/features/trip/trip-settlement-text.ts';
+import type { TripExpense } from '$lib/state/trip-types.ts';
 import type { TripStore } from '$lib/state/trip.svelte.ts';
 
+import { expense } from '../../logic/support/trip-fixtures.ts';
 import { EXPENSES, shownTrip, TRAVELERS } from './trip-shown.ts';
 
 const FILES: TripFiles = { details: vi.fn(), open: vi.fn() };
@@ -20,11 +23,21 @@ afterEach(() => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
 });
 
+/** A store of a trip that may be changed, its settlement as given. */
+function editing(fields: object = {}): TripStore {
+  return {
+    canEdit: true,
+    snapshot: undefined,
+    settlementState: 'current',
+    ...fields,
+  } as unknown as TripStore;
+}
+
 function show(
   trip: TripShown = shownTrip(),
-  given: { activeDayDate?: string; today?: string } = {},
+  given: { activeDayDate?: string; today?: string; edit?: TripStore } = {},
 ) {
-  const edit = { canEdit: true, snapshot: undefined } as unknown as TripStore;
+  const edit = editing();
   const props = { trip, edit, files: FILES, locale: 'en', today: '2031-05-03', ...given };
   return { ...render(ExpensesTab, { props }), props };
 }
@@ -139,6 +152,101 @@ describe('the filter of the expenses', () => {
   });
 });
 
+describe('a filter whose expenses are gone', () => {
+  const without = (...ids: string[]): TripShown =>
+    shownTrip({ expenses: EXPENSES.filter((one) => !ids.includes(one.id)) });
+  const chooseWon = () =>
+    fireEvent.change(screen.getByTestId('trip-filter-currency'), { target: { value: 'KRW' } });
+
+  it('does not come back with the next expense of another currency', async () => {
+    const { rerender, props } = show();
+    await chooseWon();
+    await rerender({ ...props, trip: without('soup') });
+    expect(screen.queryByTestId('trip-filter-currency')).toBeNull();
+    await rerender({ ...props, trip: shownTrip() });
+    expect(titles()).toEqual(['Example Inn', 'Soup', 'Fuel']);
+    expect(screen.getByTestId<HTMLSelectElement>('trip-filter-currency').value).toBe('');
+  });
+
+  it('is kept while a deletion is on its way, and applies again when that is refused', async () => {
+    const { rerender, props } = show();
+    await chooseWon();
+    const edit = editing({ settlementState: 'updating' });
+    await rerender({ ...props, edit, trip: without('soup') });
+    expect(screen.queryByTestId('trip-filter-clear')).toBeNull();
+    await rerender({ ...props, trip: shownTrip() });
+    expect(titles()).toEqual(['Example Inn', 'Fuel']);
+    expect(screen.getByTestId<HTMLSelectElement>('trip-filter-currency').value).toBe('KRW');
+  });
+
+  it('keeps the focus in the bar when the control that has it goes', async () => {
+    const { rerender, props } = show();
+    screen.getByTestId('trip-filter-currency').focus();
+    await rerender({ ...props, trip: without('soup') });
+    await waitFor(() => {
+      expect(kind('all')).toHaveFocus();
+    });
+
+    kind('transport').focus();
+    await rerender({ ...props, trip: without('soup', 'fuel') });
+    await waitFor(() => {
+      expect(kind('all')).toHaveFocus();
+    });
+    screen.getByTestId('trip-filter-payer').focus();
+    await rerender({ ...props, trip: { ...without('soup', 'fuel'), travelers: [] } });
+    await waitFor(() => {
+      expect(kind('all')).toHaveFocus();
+    });
+  });
+
+  it('leaves the focus where it is while its control stays', async () => {
+    const { rerender, props } = show();
+    screen.getByTestId('trip-filter-payer').focus();
+    await rerender({ ...props, trip: without('soup') });
+    await tick();
+    expect(screen.getByTestId('trip-filter-payer')).toHaveFocus();
+    // Nor is it taken from elsewhere on the page.
+    screen.getByTestId('trip-add-expense').focus();
+    await rerender({ ...props, trip: shownTrip() });
+    await tick();
+    expect(screen.getByTestId('trip-add-expense')).toHaveFocus();
+  });
+});
+
+describe('an expense added while the list is narrowed', () => {
+  async function add(made: Partial<TripExpense>): Promise<void> {
+    const added = { ...EXPENSES[2], id: 'made', ...made } as TripExpense;
+    const add = vi.fn(() => Promise.resolve(added));
+    const { rerender, props } = show(shownTrip(), { edit: editing({ add }) });
+    await fireEvent.click(kind('transport'));
+    await fireEvent.click(screen.getByTestId('trip-add-expense'));
+    await fireEvent.input(await screen.findByTestId('trip-expense-title'), {
+      target: { value: 'Made' },
+    });
+    await fireEvent.input(screen.getByTestId('trip-expense-amount'), { target: { value: '10' } });
+    const form = screen.getByTestId('trip-expense-title').closest('form');
+    if (!form) throw new Error('no form');
+    await fireEvent.submit(form);
+    await waitFor(() => {
+      expect(add).toHaveBeenCalledOnce();
+      expect(screen.queryByTestId('trip-expense-title')).toBeNull();
+    });
+    await rerender({ ...props, trip: shownTrip({ expenses: [...EXPENSES, added] }) });
+  }
+
+  it('is shown, though the filter would hide it', async () => {
+    await add({ title: 'Made', category: 'shopping' });
+    expect(titles()).toEqual(['Example Inn', 'Soup', 'Fuel', 'Made']);
+    expect(kind('all')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('leaves a filter that shows it as it is', async () => {
+    await add({ title: 'Made', category: 'transport' });
+    expect(titles()).toEqual(['Fuel', 'Made']);
+    expect(kind('transport')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 describe('where the money went', () => {
   it('has each kind from the most spent on, in the home currency, with its part', () => {
     show();
@@ -168,6 +276,23 @@ describe('the sums by currency', () => {
     const trip = shownTrip({ settings: { ...shownTrip().settings, exchangeRates: {} } });
     await rerender({ ...props, trip });
     expect(sums()).toEqual(['₩260,000', '$12.50']);
+    expect(screen.getByTestId('trip-rate-missing')).toHaveTextContent('USD has no rate to KRW');
+  });
+
+  it('keep what was converted of a currency with a rate, and say that the rest is left out', () => {
+    // At 1,600 won the second comes to more than an amount may be: it alone is left out.
+    const huge = expense({ id: 'huge', amountMinor: 900_000_000_000_000, currency: 'USD' });
+    const trip = shownTrip({ expenses: [...EXPENSES, huge] });
+    expect(trip.settlement?.unmappedCurrencies).toEqual(['USD']);
+    show(trip);
+    const [, dollars] = within(screen.getByRole('list', { name: 'By currency' })).getAllByRole(
+      'listitem',
+    );
+    expect(dollars).toHaveTextContent('≈ ₩20,000');
+    expect(screen.queryByTestId('trip-rate-missing')).toBeNull();
+    expect(screen.getByTestId('trip-rate-partial')).toHaveTextContent(
+      'USD expenses that could not be converted to KRW are left out of the totals.',
+    );
   });
 });
 
@@ -210,6 +335,40 @@ describe('copying the settlement', () => {
     await waitFor(() => {
       expect(failed.textContent).toBe('');
     });
+  });
+
+  it('waits while the settlement is behind the expenses, and offers to read it again', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const load = vi.fn();
+    const { rerender, props } = show(shownTrip(), {
+      edit: editing({ settlementState: 'updating' }),
+    });
+    const button = screen.getByTestId('trip-settle-copy');
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent('Updating the settlement…');
+    // As a person presses it: an event made by hand reaches a disabled button, a press does not.
+    button.click();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('trip-settle-unread')).toBeNull();
+
+    await rerender({ ...props, edit: editing({ settlementState: 'unread', load }) });
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId('trip-settle-unread')).toHaveTextContent('Could not read the latest');
+    await fireEvent.click(screen.getByTestId('trip-settle-reread'));
+    expect(load).toHaveBeenCalledOnce();
+    expect(screen.getByRole('heading', { name: 'Settle up' })).toHaveFocus();
+
+    await rerender({ ...props, edit: editing() });
+    expect(button).toBeEnabled();
+    expect(button).toHaveTextContent('Copy settlement summary');
+    expect(screen.queryByTestId('trip-settle-unread')).toBeNull();
+  });
+
+  it('is offered on a trip that is only read', async () => {
+    const { rerender, props } = show();
+    await rerender({ ...props, edit: undefined });
+    expect(screen.getByTestId('trip-settle-copy')).toBeEnabled();
   });
 
   it('is not offered before there is an expense, nor where the expenses are not shared', () => {

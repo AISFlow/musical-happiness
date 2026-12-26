@@ -3,6 +3,7 @@
  * of the day open on the screen, and the tasks of a note counted as it is written.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import type { ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DocNode } from '$lib/editor/schema.ts';
@@ -17,6 +18,15 @@ import { shownTrip, tripNote } from './trip-shown.ts';
 
 const FILES: TripFiles = { details: vi.fn(), open: vi.fn() };
 
+/** The elements scrolled into view: jsdom lays nothing out, and has no `scrollIntoView`. */
+let revealed: Element[] = [];
+
+beforeEach(() => {
+  revealed = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    revealed.push(this);
+  };
+});
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -46,7 +56,10 @@ describe('the list of the notes', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Jump to today' }));
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('second');
-    expect(item('second')).toHaveFocus();
+    await waitFor(() => {
+      expect(item('second')).toHaveFocus();
+    });
+    expect(revealed).toContain(item('second'));
     // Open, it is where the reader is: nowhere to jump to.
     await rerender({ ...props, selected: 'second' });
     expect(screen.queryByTestId('trip-jump-today')).toBeNull();
@@ -104,6 +117,7 @@ describe('the trip’s screen', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   const edit = {
@@ -111,24 +125,36 @@ describe('the trip’s screen', () => {
     snapshot: undefined,
     problem: undefined,
     closed: false,
+    settlementState: 'current',
   } as unknown as TripStore;
 
+  function propsOf(noteId: string, given: Partial<ComponentProps<typeof TripScreen>> = {}) {
+    return {
+      trip: shownTrip(),
+      edit,
+      noteId,
+      onNote: vi.fn(),
+      files: FILES,
+      locale: 'en',
+      tab: 'notes' as const,
+      onTab: vi.fn(),
+      ...given,
+    };
+  }
+
   function show(noteId: string, open?: TripNoteStore) {
-    const onNote = vi.fn();
-    render(TripScreen, {
-      props: {
-        trip: shownTrip(),
-        edit,
-        open,
-        noteId,
-        onNote,
-        files: FILES,
-        locale: 'en',
-        tab: 'notes',
-        onTab: vi.fn(),
-      },
+    const props = propsOf(noteId, { open });
+    render(TripScreen, { props });
+    return props.onNote;
+  }
+
+  /** A screen as wide as a laptop's (`true`) or a phone's, as the media queries have it. */
+  function screenOf(wide: boolean): void {
+    const plain = window.matchMedia.bind(window);
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+      const list = plain(query);
+      return query.includes('min-width: 1024px') ? Object.assign(list, { matches: wide }) : list;
     });
-    return onNote;
   }
 
   const newExpenseDay = async (): Promise<string> => {
@@ -151,6 +177,40 @@ describe('the trip’s screen', () => {
   it('starts a new expense today from a note that is no day', async () => {
     show('reserve');
     expect(await newExpenseDay()).toBe('2031-05-02');
+  });
+
+  it('starts it today on a phone at the money, over a note the page alone chose', async () => {
+    screenOf(false);
+    // Today's note was deleted: behind the money the page has the first day's open.
+    render(TripScreen, { props: propsOf('first', { tab: 'money' }) });
+    expect(await newExpenseDay()).toBe('2031-05-02');
+  });
+
+  it('starts it on the day asked for, though the money covers its note', async () => {
+    screenOf(false);
+    render(TripScreen, { props: propsOf('first', { tab: 'money', noteAsked: true }) });
+    expect(await newExpenseDay()).toBe('2031-05-01');
+  });
+
+  it('starts it on the day beside the money on a wide screen', async () => {
+    screenOf(true);
+    render(TripScreen, { props: propsOf('first', { tab: 'money' }) });
+    expect(await newExpenseDay()).toBe('2031-05-01');
+  });
+
+  it('starts another trip with no filter of the one before', async () => {
+    const props = propsOf('first');
+    const { rerender } = render(TripScreen, { props });
+    const words = (): HTMLInputElement => screen.getByTestId('trip-filter-search');
+    await fireEvent.input(words(), { target: { value: 'soup' } });
+    expect(screen.getAllByTestId('trip-expense')).toHaveLength(1);
+    await rerender({ ...props, trip: shownTrip() });
+    expect(words().value).toBe('soup');
+    const other = shownTrip();
+    other.container = { ...other.container, id: 'trip-2' };
+    await rerender({ ...props, trip: other });
+    expect(words().value).toBe('');
+    expect(screen.getAllByTestId('trip-expense')).toHaveLength(3);
   });
 
   it('counts the tasks of the open note as they are ticked in its room', async () => {

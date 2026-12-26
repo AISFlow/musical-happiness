@@ -35,6 +35,8 @@
     edit: TripStore;
     files: TripFiles;
     returnFocus: () => HTMLElement | null | undefined;
+    /** Told of an expense the server has added. */
+    onAdded?: ((expense: TripExpense) => void) | undefined;
   }
 
   let {
@@ -46,6 +48,7 @@
     edit,
     files,
     returnFocus,
+    onAdded,
   }: Props = $props();
 
   const uid = $props.id();
@@ -136,11 +139,15 @@
     const draft = fields();
     invalid = draft === undefined;
     if (!draft) return;
-    void run(() =>
-      expense
-        ? edit.patch('expenses', expense.id, changedFields(draft, opened))
-        : edit.add('expenses', draft),
-    );
+    void run(async () => {
+      if (expense) {
+        await edit.patch('expenses', expense.id, changedFields(draft, opened));
+      } else {
+        // Apart from the call: `onAdded?.(await …)` would add nothing where nobody listens.
+        const added = await edit.add('expenses', draft);
+        onAdded?.(added);
+      }
+    });
   }
 </script>
 

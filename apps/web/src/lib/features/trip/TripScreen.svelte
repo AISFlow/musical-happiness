@@ -12,6 +12,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
 
   import { countTasks } from '$lib/editor/body-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -43,6 +44,8 @@
     noteBody?: Snippet | undefined;
     /** The note shown. */
     noteId: string | undefined;
+    /** The reader asked for that note; else the page chose it to have one to show. */
+    noteAsked?: boolean | undefined;
     onNote: (noteId: string) => void;
     files: TripFiles;
     locale: string;
@@ -68,6 +71,7 @@
     open,
     noteBody,
     noteId,
+    noteAsked = false,
     onNote,
     files,
     locale,
@@ -91,6 +95,14 @@
    */
   const clock = new DeviceToday(browserTimeZone);
   const today = $derived(clock.date);
+  /** Wide enough for the note to be beside the money (as the styles below have it). */
+  const wide = new MediaQuery('min-width: 1024px');
+  /** The day of the note the reader is at, chosen or on the screen: not of one the page chose behind the money. */
+  const activeDayDate = $derived(
+    note?.sectionKind === 'day' && (noteAsked || tab === 'notes' || wide.current)
+      ? note.dayDate
+      : undefined,
+  );
 
   /** Guard against async callbacks firing after unmount. */
   let mounted = true;
@@ -306,14 +318,9 @@
         </div>
       {/if}
       <section class="trip-money" data-testid="trip-money-pane">
-        <ExpensesTab
-          {trip}
-          {edit}
-          {files}
-          {locale}
-          {today}
-          activeDayDate={note?.sectionKind === 'day' ? note.dayDate : undefined}
-        />
+        {#key trip.container.id}
+          <ExpensesTab {trip} {edit} {files} {locale} {today} {activeDayDate} />
+        {/key}
       </section>
     </aside>
   </div>
@@ -442,7 +449,6 @@
       display: contents;
     }
     .trip-notes > :global(.notes-nav) {
-      overflow-y: auto;
       border-inline-end: 1px solid var(--border);
     }
     .trip-notes > :global(.note-pane) {

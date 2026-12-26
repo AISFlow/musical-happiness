@@ -50,7 +50,15 @@
   async function jumpToToday(note: TripNote): Promise<void> {
     onSelect(note.id);
     await tick();
-    nav?.querySelector<HTMLElement>('[data-today]')?.focus();
+    const item = nav?.querySelector<HTMLElement>('[data-today]');
+    if (!item) return;
+    item.focus();
+    reveal(item);
+  }
+
+  /** Along a row Chromium leaves a note with the focus cut off, down to a few pixels of it. */
+  function reveal(item: HTMLElement): void {
+    item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   /** The note's day, the places it names and their way, in a line. */
@@ -88,83 +96,103 @@
       {m.trip_jump_today()}
     </button>
   {/if}
-  <ol class="notes-list">
-    {#each notes as note (note.id)}
-      {@const day = dayOf.get(note.id)}
-      <li>
-        <button
-          type="button"
-          class="note-item"
-          aria-current={note.id === selected ? 'page' : undefined}
-          data-testid="trip-note-item"
-          data-section={note.sectionKind}
-          data-today={isToday(note) ? '' : undefined}
-          onclick={() => {
-            onSelect(note.id);
-          }}
-        >
-          <span class="note-title">
-            {#if note.sectionKind === 'overview'}
-              <ClipboardListIcon
-                class="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-            {:else if note.sectionKind === 'day'}
-              <CalendarDaysIcon
-                class="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-            {:else}
-              <span class="plan-b-mark" aria-hidden="true">B</span>
-            {/if}
-            <span class="note-title-text">{noteName(note, notes, startDate)}</span>
-            {#if isToday(note)}
-              <span class="note-today" data-testid="trip-note-today">{m.trip_today()}</span>
-            {/if}
-          </span>
-          <span class="note-foot">
-            <span class="note-meta">{metaOf(note, day)}</span>
-            {#if note.tasksTotal > 0}
-              <span
-                class="note-tasks"
-                data-testid="trip-note-tasks"
-                data-done={note.tasksDone >= note.tasksTotal ? '' : undefined}
-              >
-                <span aria-hidden="true">☑ {note.tasksDone}/{note.tasksTotal}</span>
-                <span class="sr-only">
-                  {m.trip_note_tasks({ done: note.tasksDone, total: note.tasksTotal })}
+  <div class="notes-scroll">
+    <ol class="notes-list">
+      {#each notes as note (note.id)}
+        {@const day = dayOf.get(note.id)}
+        <li>
+          <button
+            type="button"
+            class="note-item"
+            aria-current={note.id === selected ? 'page' : undefined}
+            data-testid="trip-note-item"
+            data-section={note.sectionKind}
+            data-today={isToday(note) ? '' : undefined}
+            onfocus={({ currentTarget }) => {
+              // By the keys only: scrolled as it is pressed, the note would leave the pointer.
+              if (currentTarget.matches(':focus-visible')) reveal(currentTarget);
+            }}
+            onclick={() => {
+              onSelect(note.id);
+            }}
+          >
+            <span class="note-title">
+              {#if note.sectionKind === 'overview'}
+                <ClipboardListIcon
+                  class="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              {:else if note.sectionKind === 'day'}
+                <CalendarDaysIcon
+                  class="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              {:else}
+                <span class="plan-b-mark" aria-hidden="true">B</span>
+              {/if}
+              <span class="note-title-text">{noteName(note, notes, startDate)}</span>
+              {#if isToday(note)}
+                <span class="note-today" data-testid="trip-note-today">{m.trip_today()}</span>
+              {/if}
+            </span>
+            <span class="note-foot">
+              <span class="note-meta">{metaOf(note, day)}</span>
+              {#if note.tasksTotal > 0}
+                <span
+                  class="note-tasks"
+                  data-testid="trip-note-tasks"
+                  data-done={note.tasksDone >= note.tasksTotal ? '' : undefined}
+                >
+                  <span aria-hidden="true">☑ {note.tasksDone}/{note.tasksTotal}</span>
+                  <span class="sr-only">
+                    {m.trip_note_tasks({ done: note.tasksDone, total: note.tasksTotal })}
+                  </span>
                 </span>
-              </span>
-            {/if}
-          </span>
-        </button>
-      </li>
-    {/each}
-  </ol>
-  {#if onAddDay}
-    <button
-      type="button"
-      class="note-add"
-      data-testid="trip-note-add-day"
-      onclick={() => {
-        onAddDay(nextDay());
-      }}
-    >
-      <PlusIcon class="size-4" aria-hidden="true" />
-      {m.trip_note_add_day()}
-    </button>
-  {/if}
+              {/if}
+            </span>
+          </button>
+        </li>
+      {/each}
+    </ol>
+    {#if onAddDay}
+      <button
+        type="button"
+        class="note-add"
+        data-testid="trip-note-add-day"
+        onclick={() => {
+          onAddDay(nextDay());
+        }}
+      >
+        <PlusIcon class="size-4" aria-hidden="true" />
+        {m.trip_note_add_day()}
+      </button>
+    {/if}
+  </div>
 </nav>
 
 <style>
   .notes-nav {
     display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    min-height: 0;
+  }
+  /*
+   * Beside the jump to today, which covers no note as they scroll; under it where the
+   * room beside it would be less than a note.
+   */
+  .notes-scroll {
+    display: flex;
+    flex: 1 1 14.5rem;
     gap: 0.25rem;
     align-items: center;
     min-width: 0;
+    min-height: 0;
     overflow-x: auto;
     scrollbar-width: thin;
     padding: 0.5rem;
+    /* Room for the ring of a note scrolled to the edge. */
+    scroll-padding: 0.5rem;
   }
   .notes-list {
     display: flex;
@@ -251,28 +279,18 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /*
-   * Stays at the start of the row, however far a long trip is scrolled along: as
-   * tall as the notes, on a ground of its own as wide as the row's padding, so
-   * that they go under it whole.
-   */
   .note-jump {
-    position: sticky;
-    inset-inline-start: 0.5rem;
-    z-index: 1;
     display: inline-flex;
     flex: none;
     gap: 0.375rem;
-    align-self: stretch;
     align-items: center;
     justify-content: center;
     min-height: 2.75rem;
-    margin-inline-end: 0.25rem;
+    margin-block: 0.5rem;
+    margin-inline-start: 0.5rem;
     padding: 0 0.75rem;
     border: 1px solid var(--primary);
     border-radius: var(--radius-md);
-    background: var(--background);
-    box-shadow: 0 0 0 0.5rem var(--background);
     color: var(--primary);
     font-size: var(--text-sm);
     font-weight: 500;
@@ -295,19 +313,21 @@
   /* Down the side of wide screens (matching TripScreen's 90rem 3-pane breakpoint): one note a line. */
   @media (min-width: 90rem) {
     .notes-nav {
+      flex-flow: column nowrap;
+      height: 100%;
+    }
+    .notes-scroll {
+      flex: 1;
       flex-direction: column;
       align-items: stretch;
       overflow: auto;
-      height: 100%;
     }
     .notes-list {
       flex-direction: column;
       min-width: 0;
     }
     .note-jump {
-      top: 0.5rem;
-      margin-block-end: 0.25rem;
-      margin-inline-end: 0;
+      margin: 0.5rem 0.5rem 0;
     }
     .note-item {
       max-width: none;

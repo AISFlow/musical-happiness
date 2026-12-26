@@ -209,6 +209,7 @@
     edit={store}
     open={opened}
     {noteId}
+    noteAsked={noteId !== undefined && noteId === route?.tripNote}
     onNote={(note: string) => {
       goTo(tab === 'notes' ? tab : 'notes', note);
     }}

@@ -10,6 +10,7 @@ import type {
   TripCategoryTotal,
   TripExpense,
   TripExpenseCategory,
+  TripSettlementSummary,
   TripTraveler,
 } from './trip-wire.ts';
 
@@ -78,6 +79,16 @@ export function standingFilter(
   };
 }
 
+/** Whether two filters are of the same choices. */
+export function sameFilter(a: ExpenseFilter, b: ExpenseFilter): boolean {
+  return (
+    a.category === b.category &&
+    a.payer === b.payer &&
+    a.currency === b.currency &&
+    a.query === b.query
+  );
+}
+
 /** Whether the filter narrows anything. */
 export function isFiltering(filter: ExpenseFilter): boolean {
   return Boolean(filter.category || filter.payer || filter.currency || filter.query.trim());
@@ -114,6 +125,27 @@ export function sumsByCurrency(
   }));
 }
 
+/**
+ * How much of a currency's expenses the sums in the home currency hold: all of
+ * them; none, as it has no rate; or, with a rate saved, `some`, as an amount
+ * that comes to more than the settlement counts with is left out.
+ */
+export function convertedPart(
+  currency: string,
+  settlement: Pick<TripSettlementSummary, 'unmappedCurrencies'>,
+  rates: Readonly<Record<string, number>>,
+): 'all' | 'some' | 'none' {
+  if (!settlement.unmappedCurrencies.includes(currency)) return 'all';
+  return Object.hasOwn(rates, currency) ? 'some' : 'none';
+}
+
+/** Whether the settlement leaves expenses out, so that even who pays whom may still change. */
+export function isPartialSettlement(
+  settlement: Pick<TripSettlementSummary, 'unmappedCurrencies' | 'unassignedExpenseIds'>,
+): boolean {
+  return settlement.unmappedCurrencies.length > 0 || settlement.unassignedExpenseIds.length > 0;
+}
+
 /** A kind's sum in the home currency and its part of the whole, 0 to 1. */
 export interface CategoryShare extends TripCategoryTotal {
   share: number;
@@ -123,7 +155,11 @@ export interface CategoryShare extends TripCategoryTotal {
 export function categoryShares(totals: readonly TripCategoryTotal[]): CategoryShare[] {
   const whole = totals.reduce((sum, one) => sum + one.homeMinor, 0);
   return [...totals]
-    .sort((a, b) => b.homeMinor - a.homeMinor || (a.category < b.category ? -1 : 1))
+    .sort(
+      (a, b) =>
+        b.homeMinor - a.homeMinor ||
+        (a.category < b.category ? -1 : a.category > b.category ? 1 : 0),
+    )
     .map((one) => ({ ...one, share: whole > 0 ? one.homeMinor / whole : 0 }));
 }
 

@@ -5,6 +5,8 @@
   each currency, and offers to be cleared.
 -->
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     expenseCurrencies,
@@ -38,6 +40,7 @@
   const SELECT =
     'min-h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-xs roomy:min-h-touch';
 
+  let bar = $state<HTMLElement | null>(null);
   let allKinds = $state<HTMLElement | null>(null);
 
   const categories = $derived(
@@ -57,6 +60,19 @@
     onFilter({ ...filter, ...part });
   };
 
+  /** What the controls there are depend on. */
+  const controls = $derived([...categories, currencies.length > 1, travelers.length > 0, result]);
+  /**
+   * A control may go while it has the focus: another deletes the last expense of its kind
+   * or its currency. The focus is then kept in the bar.
+   */
+  $effect.pre(() => {
+    if (controls.length === 0 || !untrack(() => bar?.contains(document.activeElement))) return;
+    void tick().then(() => {
+      if (bar && !bar.contains(document.activeElement)) allKinds?.focus();
+    });
+  });
+
   /** The button goes with the filter it clears: the focus stays in the bar. */
   function clear(): void {
     onFilter(NO_EXPENSE_FILTER);
@@ -64,7 +80,13 @@
   }
 </script>
 
-<div class="filters" role="group" aria-label={m.trip_filter()} data-testid="trip-expense-filters">
+<div
+  bind:this={bar}
+  class="filters"
+  role="group"
+  aria-label={m.trip_filter()}
+  data-testid="trip-expense-filters"
+>
   <Input
     type="search"
     aria-label={m.trip_filter_search()}

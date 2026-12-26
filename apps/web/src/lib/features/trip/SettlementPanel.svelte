@@ -5,11 +5,13 @@
   and those missing (named, as their expenses are left out of the sums), each
   in a field for one who may change the trip, so a mistyped rate is put right;
   a rate that is not one, or that could not be saved, is told. All of it but
-  the rates is copied as a message for the companions (`copyText`).
+  the rates is copied as a message for the companions (`copyText`), though not
+  while it is behind the expenses: they would be asked for money no longer owed.
 -->
 <script lang="ts">
   import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { convertedPart } from '$lib/logic/trip-expense-summary.ts';
   import { formatMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripSettlementSummary } from '$lib/state/trip-types.ts';
@@ -30,6 +32,7 @@
   let { settlement, rates, edit, locale, copyText }: Props = $props();
 
   const uid = $props.id();
+  let heading = $state<HTMLElement | null>(null);
   const home = $derived(settlement.homeCurrency);
   const money = (minor: number): string => formatMoney(minor, home, locale);
   /** Every currency with a rate or wanting one, but the home currency. */
@@ -38,6 +41,9 @@
       .filter((code) => code !== home)
       .sort(),
   );
+  /** Behind a change of the reader's: a trip that is only read has none. */
+  const behind = $derived(edit !== undefined && edit.settlementState !== 'current');
+  const partOf = (code: string) => convertedPart(code, settlement, rates);
   /** What is typed for a rate, until it is saved. */
   let rateDrafts = $state<Record<string, string | undefined>>({});
   /** The rate refused (not a number above 0) or not saved, and why. */
@@ -65,12 +71,17 @@
 
 <section class="settle" aria-labelledby={`${uid}-title`} data-testid="trip-settlement">
   <div class="settle-head">
-    <h2 id={`${uid}-title`} class="settle-title">{m.trip_settle_title()}</h2>
+    <h2 bind:this={heading} id={`${uid}-title`} class="settle-title" tabindex="-1">
+      {m.trip_settle_title()}
+    </h2>
     {#if copyText}
       <CopyButton
         text={copyText}
-        label={m.trip_settle_copy()}
+        label={edit?.settlementState === 'updating'
+          ? m.trip_settle_updating()
+          : m.trip_settle_copy()}
         size="sm"
+        disabled={behind}
         testId="trip-settle-copy"
         onCopied={() => (copyRefused = false)}
         onFailed={() => (copyRefused = true)}
@@ -81,6 +92,24 @@
   <p class="settle-failed settle-copy-failed" role="alert" data-testid="trip-settle-copy-failed">
     {copyRefused ? m.trip_settle_copy_failed() : ''}
   </p>
+  {#if edit?.settlementState === 'unread'}
+    <div class="settle-unread" role="alert" data-testid="trip-settle-unread">
+      <span>{m.trip_settle_unread()}</span>
+      <Button
+        variant="outline"
+        size="sm"
+        class="roomy:min-h-touch"
+        data-testid="trip-settle-reread"
+        onclick={() => {
+          // The button goes while it is read: the focus stays by it.
+          heading?.focus();
+          void edit.load();
+        }}
+      >
+        {m.app_retry()}
+      </Button>
+    </div>
+  {/if}
   <p class="settle-total" data-testid="trip-settle-total">
     {m.trip_settle_total({ amount: money(settlement.totalHomeMinor) })}
   </p>
@@ -96,10 +125,11 @@
     <div class="settle-split">
       <ul class="settle-list" aria-label={m.trip_by_currency()}>
         {#each settlement.totalsByCurrency as total (total.currency)}
+          {@const part = partOf(total.currency)}
           <li>
             <span>{formatMoney(total.amountMinor, total.currency, locale)}</span>
-            <!-- Without a rate it comes to nothing known, not to 0: the rates below say so. -->
-            {#if total.currency !== home && !settlement.unmappedCurrencies.includes(total.currency)}
+            <!-- What is not converted comes to nothing known, not to 0: the rates below say so. -->
+            {#if total.currency !== home && (part === 'all' || (part === 'some' && total.homeMinor > 0))}
               <span class="muted">≈ {money(total.homeMinor)}</span>
             {/if}
           </li>
@@ -155,6 +185,10 @@
           {#if !(code in rates)}
             <span role="status" data-testid="trip-rate-missing">
               {m.trip_rate_missing({ currency: code, home })}
+            </span>
+          {:else if partOf(code) === 'some'}
+            <span role="status" data-testid="trip-rate-partial">
+              {m.trip_rate_partial({ currency: code, home })}
             </span>
           {/if}
           {#if edit?.canEdit}
@@ -291,7 +325,15 @@
   .settle-failed {
     color: var(--destructive);
   }
-  .settle-copy-failed {
+  .settle-unread {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .settle-copy-failed,
+  .settle-unread {
     font-size: var(--text-sm);
   }
   .settle-copy-failed:empty {

@@ -126,6 +126,17 @@ describe('each kind’s part of the whole', () => {
     ]);
   });
 
+  it('has kinds of the same sum in the order of their names, however they came', () => {
+    const same = (['transport', 'food', 'lodging'] as const).map((category) => ({
+      category,
+      homeMinor: 500,
+    }));
+    const order = (totals: typeof same): string[] =>
+      categoryShares(totals).map((one) => one.category);
+    expect(order(same)).toEqual(['food', 'lodging', 'transport']);
+    expect(order(same.toReversed())).toEqual(['food', 'lodging', 'transport']);
+  });
+
   it('is nothing of nothing, not a division by zero', () => {
     expect(categoryShares([{ category: 'food', homeMinor: 0 }])).toEqual([
       { category: 'food', homeMinor: 0, share: 0 },
