@@ -77,6 +77,15 @@ describe('the summary row of a table', () => {
     expect(board.view(viewId)?.fields.columnCalculations).toEqual({ hours: 'average' });
   });
 
+  it('says nothing under a checkbox once an editor chose that, and stays so', async () => {
+    const { board, viewId } = await mount();
+    await choose('ready', 'none');
+    await waitFor(() => {
+      expect(cell('ready')).toHaveAttribute('data-calculation', 'none');
+    });
+    expect(board.view(viewId)?.fields.columnCalculations).toEqual({ ready: 'none' });
+  });
+
   it("keeps a reader's choice to themselves: the view and the server hear nothing of it", async () => {
     const { board, viewId } = await mount(true);
     const setViewFields = vi.spyOn(board, 'setViewFields');
