@@ -5,14 +5,15 @@ use serde_json::json;
 use super::{NewAccount, RefusalReason, RegisterRequest};
 use crate::compliance::POLICY_VERSION_MAX_CHARS;
 
+/// An account of a request that says these versions, `null` for one it does not know.
 fn account(terms: Option<&str>, privacy: Option<&str>) -> NewAccount {
-    NewAccount {
-        email: "young@sample.com".to_owned(),
-        password: "a long password 1".to_owned(),
-        accepted_terms_version: terms.map(str::to_owned),
-        accepted_privacy_version: privacy.map(str::to_owned),
-        ..NewAccount::default()
-    }
+    serde_json::from_value(json!({
+        "email": "young@sample.com",
+        "password": "a long password 1",
+        "acceptedTermsVersion": terms,
+        "acceptedPrivacyVersion": privacy,
+    }))
+    .expect("an account")
 }
 
 #[test]
