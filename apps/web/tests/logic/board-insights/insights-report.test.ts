@@ -80,6 +80,7 @@ const HOSTILE = [
   '![](https://evil.example/pixel.png)',
   '[x][y] <https://evil.example>',
   'See https://evil.example/a, WWW.evil.example or a@evil.example',
+  '@alice and (@bob-b), cc a.b+c@evil.example, @org/team, @@x @',
   '&lt;b&gt; &#35; ~~gone~~ _it_ {x} #1 ##',
   'C:\\path a|b \\| c',
 ];
@@ -97,15 +98,21 @@ function tokensOf(markdown: string): Token[] {
 const PLAIN = ['heading', 'space', 'table', 'text', 'escape', 'list', 'list_item', 'paragraph'];
 const markupIn = (tokens: Token[]): string[] =>
   tokens.filter((token) => !PLAIN.includes(token.type)).map((token) => token.raw);
-/** The words an inline token list shows, its escapes undone. */
+/** The words an inline token list shows, its escapes undone; what has no width shows as nothing. */
 const shownBy = (tokens: Token[] | undefined): string =>
-  (tokens ?? []).map((token) => ('text' in token ? String(token.text) : '')).join('');
+  (tokens ?? [])
+    .map((token) => ('text' in token ? String(token.text) : ''))
+    .join('')
+    .replaceAll('\u200b', '');
+/** An "@" that GitHub, which undoes the escapes first, may take for a mention or a mail address. */
+const LIVE_AT = /@(?!\u200b)/;
 
 describe('a text somebody typed', () => {
   it('is read to the letter in a cell and in a heading, with no markup of its own', () => {
     for (const text of HOSTILE) {
       const tokens = tokensOf(`## ${literal(text)}\n\n${markdownTable([text], [[text]])}`);
       expect(markupIn(tokens), text).toEqual([]);
+      expect(literal(text)).not.toMatch(LIVE_AT);
       const heading = tokens.find((token): token is Tokens.Heading => token.type === 'heading');
       const table = tokens.find((token): token is Tokens.Table => token.type === 'table');
       expect(shownBy(heading?.tokens)).toBe(text);
@@ -156,7 +163,17 @@ describe('a text somebody typed', () => {
         EN,
       );
       expect(markupIn(tokensOf(report)), text).toEqual([]);
+      expect(report, text).not.toMatch(LIVE_AT);
     }
+  });
+
+  it('names nobody by an "@", in a title or in a person’s own name', () => {
+    expect(literal('@alice')).toBe('@\u200balice');
+    expect(literal('Ada Lovelace (@ada)')).toBe('Ada Lovelace (@\u200bada)');
+    expect(literal('a_b@evil.example')).toBe('a\\_b@\u200bevil.example');
+    expect(markdownTable(['@org/team'], [['ask @ada']])).toBe(
+      '| @\u200borg/team |\n| --- |\n| ask @\u200bada |',
+    );
   });
 
   it('is kept on one line, its own marks escaped once', () => {

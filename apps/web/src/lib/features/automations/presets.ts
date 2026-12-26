@@ -41,14 +41,20 @@ export type PresetRule = Pick<AutomationSettings, 'name' | 'trigger' | 'conditio
 
 export type PresetId = 'done' | 'sort' | 'own' | 'start' | 'due';
 
+/** What alone a template of done cards writes, where the box and the date are a rule each. */
+type DonePart = 'box' | 'date';
+
 /**
  * A template that fits the board, with its rule, or one that does not, with
- * what it needs. `option` tells apart those of one kind, each for a value that
- * means done.
+ * what it needs. `option` and `part` tell apart those of one kind, each for a
+ * value that means done and for what it writes.
  */
-export type Preset = { id: PresetId; title: string; option?: string } & (
-  { rule: PresetRule; needs?: undefined } | { rule?: undefined; needs: string }
-);
+export type Preset = {
+  id: PresetId;
+  title: string;
+  option?: string;
+  part?: DonePart | undefined;
+} & ({ rule: PresetRule; needs?: undefined } | { rule?: undefined; needs: string });
 
 /**
  * The property whose options are the columns cards move along: the board's
@@ -108,11 +114,19 @@ function doneNeeds({ properties, dueDatePropertyId }: PresetBoard): string {
     : m.automations_preset_done_needs_date();
 }
 
+/** What a rule of done cards does, and for which of them. */
+interface DoneWrite extends Pick<PresetRule, 'conditions' | 'actions'> {
+  part?: DonePart;
+  title: string;
+}
+
 /**
  * A card moved to done is dated, and its box ticked: whichever the board has.
  * A rule fires on one option, so a board with several that mean done gets a
  * template for each, which names it. There a card may go on from one to the
- * next ("Done", then "Shipped"): only the first of them dates it.
+ * next ("Done", then "Shipped"): only the first of them dates it. A rule's
+ * conditions hold back all it does, so the box is then a rule of its own: a
+ * card opened again keeps its date, and is ticked once more when it is done.
  */
 function donePresets(board: PresetBoard): Preset[] {
   const general = { id: 'done', title: m.automations_preset_done() } as const;
@@ -121,35 +135,48 @@ function donePresets(board: PresetBoard): Preset[] {
   const { propertyId, values } = done;
   const date = completionDateOf(board.properties, board.dueDatePropertyId);
   const box = doneBoxOf(board);
-  const actions: AutomationAction[] = [];
-  if (box && box.id !== propertyId) {
-    actions.push({
-      type: 'setProperty',
-      propertyId: box.id,
-      value: { kind: 'text', text: 'true' },
-    });
-  }
-  if (date) {
-    actions.push({ type: 'setProperty', propertyId: date.id, value: { kind: 'today', days: 0 } });
-  }
+  const ticks: AutomationAction[] =
+    box && box.id !== propertyId
+      ? [{ type: 'setProperty', propertyId: box.id, value: { kind: 'text', text: 'true' } }]
+      : [];
+  const dates: AutomationAction[] = date
+    ? [{ type: 'setProperty', propertyId: date.id, value: { kind: 'today', days: 0 } }]
+    : [];
+  const actions = [...ticks, ...dates];
   if (actions.length === 0) return [{ ...general, needs: doneNeeds(board) }];
   const several = values.length > 1;
-  const conditions: AutomationCondition[] =
+  const undated: AutomationCondition[] =
     several && date ? [{ type: 'propertyEmpty', propertyId: date.id }] : [];
-  return values.map(({ id: to, label }) => {
-    const title = several ? m.automations_preset_done_option({ value: label }) : general.title;
-    return {
-      ...general,
-      title,
-      option: to,
-      rule: {
-        name: title.length > NAME_MAX ? general.title : title,
-        trigger: { type: 'propertyChanged', propertyId, to },
-        conditions,
-        actions,
-      },
-    };
-  });
+  const writes: DoneWrite[] =
+    several && ticks.length > 0 && dates.length > 0
+      ? [
+          { part: 'box', title: m.automations_preset_done_box(), conditions: [], actions: ticks },
+          {
+            part: 'date',
+            title: m.automations_preset_done_date(),
+            conditions: undated,
+            actions: dates,
+          },
+        ]
+      : [{ title: general.title, conditions: undated, actions }];
+  return values.flatMap(({ id: to, label }) =>
+    writes.map(({ part, title: kind, ...does }) => {
+      const title = several
+        ? m.automations_preset_done_option({ title: kind, value: label })
+        : kind;
+      return {
+        id: general.id,
+        title,
+        option: to,
+        part,
+        rule: {
+          name: title.length > NAME_MAX ? kind : title,
+          trigger: { type: 'propertyChanged', propertyId, to },
+          ...does,
+        },
+      };
+    }),
+  );
 }
 
 /** The columns' property and its options before done, in the board's order. */

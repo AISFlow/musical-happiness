@@ -16,6 +16,8 @@ import type {
   AutomationValue,
 } from '$lib/state/board-automation-types.ts';
 
+import { fits } from './rule-draft.ts';
+
 /** The parts of a rule that say what it does. */
 export type RuleParts = Pick<AutomationSettings, 'trigger' | 'conditions' | 'actions'>;
 
@@ -67,14 +69,26 @@ class Words {
     return userId === '' ? m.automations_unset() : this.#context.personName(userId);
   }
 
-  /** A value of the property `id`: its option's label, checked or not, or the text itself. */
+  /** The label of the option `optionId` of the property `id`. */
+  option(id: string, optionId: string): string {
+    if (id === '' || optionId === '') return m.automations_unset();
+    const options = this.#find(id)?.options ?? [];
+    return options.find((one) => one.id === optionId)?.label ?? m.automations_gone();
+  }
+
+  /**
+   * A value of the property `id`: its option's label, checked or not, or the
+   * text itself. Of a property that is gone, or is now of a kind with no such
+   * value, nobody can tell a text from an option's identifier: neither is shown.
+   */
   value(id: string, value: string): string {
-    if (value.trim() === '') return m.automations_unset();
+    if (id === '' || value.trim() === '') return m.automations_unset();
     const property = this.#find(id);
-    switch (property?.type) {
+    if (!property || !fits.compared(property)) return m.automations_gone();
+    switch (property.type) {
       case 'select':
       case 'multiSelect':
-        return property.options.find((one) => one.id === value)?.label ?? m.automations_gone();
+        return this.option(id, value);
       case 'checkbox':
         return value === 'true' ? m.automation_checked() : m.automation_unchecked();
       default:
@@ -172,7 +186,7 @@ function setClause(propertyId: string, value: AutomationValue, words: Words): st
         : m.automations_do_before({ property, days: away });
     }
     case 'option': {
-      const label = words.value(propertyId, value.optionId);
+      const label = words.option(propertyId, value.optionId);
       // The server adds an option to those a property of several holds already.
       return words.typeOf(propertyId) === 'multiSelect'
         ? m.automations_do_add({ property, value: label })
@@ -195,7 +209,7 @@ function actionClause(action: AutomationAction, words: Words): string {
     case 'moveToColumn':
       return m.automations_do_move({
         property: words.property(action.propertyId),
-        value: words.value(action.propertyId, action.optionId),
+        value: words.option(action.propertyId, action.optionId),
       });
     case 'setProperty':
       return setClause(action.propertyId, action.value, words);

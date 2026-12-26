@@ -101,8 +101,10 @@
 
   /** The draft as it was made or last filled in, to tell whether anybody has written in it since. */
   let filled = JSON.stringify($state.snapshot(untrack(() => draft)));
-  /** What a template took the place of, where somebody had written in it. */
-  let replaced = $state.raw<AutomationSettings>();
+  /** The admin wrote the name: no template has filled it in since. */
+  let named = false;
+  /** What a template took the place of, where somebody had written in it, and whose its name was. */
+  let replaced = $state.raw<{ settings: AutomationSettings; named: boolean }>();
 
   function fill(settings: AutomationSettings): void {
     draft = settings;
@@ -116,16 +118,16 @@
   function start(preset: PresetRule): void {
     const before = $state.snapshot(draft);
     const written = JSON.stringify(before) !== filled;
-    const given = before.name.trim();
-    const named = given !== '' && !presets.some((one) => one.rule?.name === given);
+    named &&= before.name.trim() !== '';
     fill({ ...before, ...structuredClone(preset), name: named ? before.name : preset.name });
     // One template after another still leads back to what was written before the first.
-    if (written) replaced = before;
+    if (written) replaced = { settings: before, named };
   }
 
   function bringBack(): void {
     if (!replaced) return;
-    fill(replaced);
+    fill(replaced.settings);
+    named = replaced.named;
     replaced = undefined;
     // It is somebody's writing: the next template offers it back again.
     filled = '';
@@ -195,6 +197,9 @@
         required
         maxlength={NAME_MAX}
         data-testid="automation-name"
+        oninput={() => {
+          named = true;
+        }}
       />
     </label>
 

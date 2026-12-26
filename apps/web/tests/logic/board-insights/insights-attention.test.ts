@@ -196,6 +196,25 @@ describe('the throughput', () => {
     });
   });
 
+  it('counts a comment as a change, as the card’s last change is shown', () => {
+    const commented = (id: string, lastCommentAt: number): InsightsCard => ({
+      ...finished(id, NOW - 90 * DAY),
+      lastCommentAt,
+    });
+    const cards = [
+      commented('today', NOW),
+      commented('ahead', NOW + DAY),
+      commented('10 days', NOW - 10 * DAY),
+      commented('older than the change', NOW - 200 * DAY),
+      commented('never', 0),
+      // The later of the two is the last change.
+      { ...finished('changed since', NOW), lastCommentAt: NOW - 90 * DAY },
+    ];
+    expect(counts(cards)).toMatchObject({ done: 6, by: undefined, undated: 0, spans: [3, 4] });
+    // Where the board has the date, a comment completes nothing.
+    expect(counts(cards, COMPLETED)).toMatchObject({ undated: 6, spans: [0, 0] });
+  });
+
   it('is nothing of nothing on a board with no cards', () => {
     expect(counts([])).toEqual({ total: 0, done: 0, by: undefined, undated: 0, spans: [0, 0] });
   });
@@ -226,7 +245,18 @@ describe('the date of completion a board keeps', () => {
       'Start',
       'Target completion',
       'Not done',
+      'Completion deadline',
+      'Completion estimate',
+      'Estimated completion',
+      'Scheduled completion',
+      'Projected completion',
+      'Anticipated completion',
+      'Completion ETA',
       '완료 예정일',
+      '완료 예상일',
+      '예상 완료일',
+      '완료 희망일',
+      '완료 추정일',
       '미완료',
       '마감일',
       // A planned end, the pair of a start: never the day a card was done.

@@ -7,7 +7,14 @@
  */
 
 /** What Markdown reads as markup or an entity, and what of an address GitHub makes a link of alone. */
-const MARKUP = /[\\`*_{}[\]<>#|~&@]|:(?=\/\/)|(?<=www)\./gi;
+const MARKUP = /[\\`*_{}[\]<>#|~&]|:(?=\/\/)|(?<=www)\./gi;
+
+/**
+ * An "@" that names nobody. GitHub looks for mentions and mail addresses in the
+ * text it has rendered, where a backslash is gone: a space of no width after
+ * the "@" is still there, and ends either.
+ */
+const AT = '@\u200b';
 
 /** `text` on one line, as Markdown shows it to the letter: in a cell of a table or in a heading. */
 export function literal(text: string): string {
@@ -16,7 +23,8 @@ export function literal(text: string): string {
     .map((line) => line.trim())
     .filter(Boolean)
     .join(' ')
-    .replace(MARKUP, (mark) => `\\${mark}`);
+    .replace(MARKUP, (mark) => `\\${mark}`)
+    .replaceAll('@', AT);
 }
 
 /** A Markdown table; the columns `numeric` names are aligned to the right. */

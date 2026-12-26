@@ -44,7 +44,7 @@
     <summary class="text-sm font-semibold">{m.automations_presets()}</summary>
     <p class="text-sm text-muted-foreground">{m.automations_presets_lead()}</p>
     <ul>
-      {#each presets as preset (`${preset.id} ${preset.option ?? ''}`)}
+      {#each presets as preset (`${preset.id} ${preset.part ?? ''} ${preset.option ?? ''}`)}
         <li>
           <button
             type="button"

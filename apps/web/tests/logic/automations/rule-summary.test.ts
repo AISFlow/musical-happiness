@@ -188,6 +188,50 @@ describe('a rule as a sentence', () => {
     );
   });
 
+  it('never shows the identifier of an option whose property is gone', () => {
+    const GONE = '“(no longer on the board)”';
+    const ID = '0193f0c2-option';
+    for (const propertyId of ['deleted', 'on']) {
+      // “Completed” is a date: an option it once had is as gone as that of a property deleted.
+      const property = propertyId === 'on' ? '“Completed”' : GONE;
+      expect(said({ trigger: { type: 'propertyChanged', propertyId, to: ID } })).toBe(
+        `When ${property} changes to ${GONE}, clear “Note”.`,
+      );
+      expect(said({ conditions: [{ type: 'propertyEquals', propertyId, value: ID }] })).toBe(
+        `When a card is created, if ${property} is ${GONE}, clear “Note”.`,
+      );
+      expect(
+        doing({ type: 'setProperty', propertyId, value: { kind: 'option', optionId: ID } }),
+      ).toBe(`set ${property} to ${GONE}.`);
+      expect(doing({ type: 'moveToColumn', propertyId, optionId: ID })).toBe(
+        `move it to ${GONE} in ${property}.`,
+      );
+    }
+    // A property of text holds no option, whatever the rule says it sets.
+    expect(
+      doing({ type: 'setProperty', propertyId: 'note', value: { kind: 'option', optionId: ID } }),
+    ).toBe(`set “Note” to ${GONE}.`);
+  });
+
+  it('says a value is not chosen yet where there is none, of a property gone or not chosen', () => {
+    const UNSET = '“(not set yet)”';
+    for (const propertyId of ['status', 'deleted', '']) {
+      const text = doing({
+        type: 'setProperty',
+        propertyId,
+        value: { kind: 'option', optionId: '' },
+      });
+      expect(text, propertyId).toContain(` to ${UNSET}.`);
+      expect(
+        said({ conditions: [{ type: 'propertyEquals', propertyId, value: ' ' }] }),
+        propertyId,
+      ).toContain(` is ${UNSET}, `);
+    }
+    expect(doing({ type: 'moveToColumn', propertyId: '', optionId: 'done' })).toBe(
+      `move it to ${UNSET} in ${UNSET}.`,
+    );
+  });
+
   it('cuts a long comment, never inside a character', () => {
     const family = '👨‍👩‍👧';
     const text = doing({ type: 'addComment', text: family.repeat(100) });

@@ -11,6 +11,7 @@
  * a board without one they keep the cards done by their status, which
  * `doneOverdue` counts so that the difference can be said.
  */
+import { cardUpdatedAt } from '$lib/logic/card-time.ts';
 import {
   addDays,
   dateOfInstant,
@@ -198,8 +199,9 @@ export interface Throughput {
  * it: the board alone decides what the days are read by, never which cards are
  * counted, and those done with no such day are said to be so (`undated`). A
  * card has no such stamp from the server: on a board without the property, the
- * day a done card was last changed is counted, which is that day or a later
- * one, and `recent.by` is none so that it is named for what it is.
+ * day a done card was last changed is counted, a comment being a change as
+ * wherever the app shows it, which is that day or a later one, and `recent.by`
+ * is none so that it is named for what it is.
  */
 export function throughputOf(
   cards: readonly Card[],
@@ -211,7 +213,7 @@ export function throughputOf(
   const today = dateOfInstant(clock.nowMs, clock.timeZone);
   const days = finished.flatMap((card) => {
     if (!completed) {
-      return [dateOfInstant(Math.min(card.updatedAt, clock.nowMs), clock.timeZone)];
+      return [dateOfInstant(Math.min(cardUpdatedAt(card), clock.nowMs), clock.timeZone)];
     }
     const { from } = parseDateValue(cardProperty(card, completed.id));
     return from ? [dateOfPoint(from, clock.timeZone)] : [];

@@ -28,6 +28,7 @@ const STATUS: PropertyTemplate = {
 const OWNER: PropertyTemplate = { id: 'owner', name: 'Owner', type: 'person', options: [] };
 const DUE: PropertyTemplate = { id: 'due', name: 'Due', type: 'date', options: [] };
 const COMPLETED: PropertyTemplate = { id: 'on', name: 'Completed on', type: 'date', options: [] };
+const FINISHED: PropertyTemplate = { id: 'box', name: 'Finished', type: 'checkbox', options: [] };
 
 async function newRule(
   properties = [STATUS, OWNER, DUE, COMPLETED],
@@ -138,6 +139,33 @@ describe('the templates of a new rule', () => {
     expect(screen.getByTestId<HTMLSelectElement>('automation-trigger-to').value).toBe('done');
   });
 
+  it('tick the box and date the card each by a rule of its own, where a card may go on', async () => {
+    const { create } = await newRule([STATUS, DUE, COMPLETED, FINISHED], {
+      doneWhen: { kind: 'option', propertyId: 'status', optionIds: ['doing', 'done'] },
+    });
+    const done = screen
+      .getAllByTestId<HTMLButtonElement>('automation-preset')
+      .filter((one) => one.dataset.preset === 'done');
+    expect(done.map((one) => one.textContent.trim().replace(/\s+/g, ' '))).toEqual([
+      'Check off finished cards: “Doing” When “Status” changes to “Doing”, check “Finished”.',
+      'Record when cards were finished: “Doing” When “Status” changes to “Doing”, if “Completed on” is empty, set “Completed on” to today.',
+      'Check off finished cards: “Done” When “Status” changes to “Done”, check “Finished”.',
+      'Record when cards were finished: “Done” When “Status” changes to “Done”, if “Completed on” is empty, set “Completed on” to today.',
+    ]);
+    const [, , tick] = done;
+    if (!tick) throw new Error('no third template');
+    await fireEvent.click(tick);
+    await fireEvent.click(screen.getByTestId('automation-save'));
+    await waitFor(() => {
+      expect(create).toHaveBeenCalledOnce();
+    });
+    expect(create.mock.calls[0]?.[2]).toMatchObject({
+      name: 'Check off finished cards: “Done”',
+      conditions: [],
+      actions: [{ propertyId: 'box', value: { kind: 'text', text: 'true' } }],
+    });
+  });
+
   it('leave the date the board is due by alone, though it is named for completion', async () => {
     await newRule([STATUS, OWNER, COMPLETED], { dueDatePropertyId: null });
     expect(preset('done')).toBeDisabled();
@@ -180,6 +208,68 @@ describe('the templates of a new rule', () => {
     expect(screen.queryByTestId('automation-preset-undo')).toBeNull();
     expect(screen.getByTestId('automation-preset-said')).toHaveFocus();
     expect(screen.getByTestId('automation-preset-said')).toHaveTextContent('as you had it');
+  });
+});
+
+describe('the name of a rule started from a template', () => {
+  const type = (value: string) => fireEvent.input(name(), { target: { value } });
+  const [SORT, DUE_TOLD] = [
+    'Put new cards in the first column',
+    'Tell the assignees when a card is due',
+  ];
+
+  it('stays as the admin typed it, though a template is called the same', async () => {
+    await newRule();
+    await type('Assign new cards to me');
+    await fireEvent.click(preset('done'));
+    expect(name().value).toBe('Assign new cards to me');
+    await fireEvent.click(preset('own'));
+    await fireEvent.click(preset('due'));
+    expect(name().value).toBe('Assign new cards to me');
+  });
+
+  it('is the admin’s once typed over a template’s, though it ends up the same', async () => {
+    await newRule();
+    await fireEvent.click(preset('sort'));
+    await type('Mine');
+    await type(SORT);
+    await fireEvent.click(preset('due'));
+    expect(name().value).toBe(SORT);
+  });
+
+  it('is the next template’s where nobody typed one, or it was cleared', async () => {
+    await newRule();
+    await fireEvent.click(preset('sort'));
+    expect(name().value).toBe(SORT);
+    await fireEvent.click(preset('due'));
+    expect(name().value).toBe(DUE_TOLD);
+    await type(' ');
+    await fireEvent.click(preset('sort'));
+    expect(name().value).toBe(SORT);
+    await fireEvent.click(preset('due'));
+    expect(name().value).toBe(DUE_TOLD);
+  });
+
+  it('is brought back as whose it was, a template’s or the admin’s', async () => {
+    await newRule();
+    const undo = () => fireEvent.click(screen.getByTestId('automation-preset-undo'));
+    await fireEvent.click(preset('sort'));
+    // The rule is written in, its name is not.
+    await fireEvent.click(screen.getByRole('button', { name: /^Remove condition/ }));
+    await fireEvent.click(preset('due'));
+    // A name typed since goes with what it was typed over.
+    await type('Mine');
+    await undo();
+    expect(name().value).toBe(SORT);
+    await fireEvent.click(preset('due'));
+    expect(name().value).toBe(DUE_TOLD);
+
+    await undo();
+    await type(DUE_TOLD);
+    await fireEvent.click(preset('own'));
+    await undo();
+    await fireEvent.click(preset('sort'));
+    expect(name().value).toBe(DUE_TOLD);
   });
 });
 

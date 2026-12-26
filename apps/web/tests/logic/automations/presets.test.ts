@@ -37,6 +37,42 @@ const board = (properties: PropertyTemplate[], change: Partial<PresetBoard> = {}
   ...change,
 });
 
+/** The templates of done cards for a board: one for each rule they would make. */
+const doneRules = (of: PresetBoard) =>
+  presetsFor(of).flatMap((one) => (one.id === 'done' && one.rule ? [one.rule] : []));
+
+/**
+ * A card as `rules` leave it once `change` is written to it, as the server runs
+ * them (`board_automations/decide.rs`): what fires a rule and its conditions
+ * are asked of the card as the write left it, and a condition that does not
+ * hold keeps back every action of its rule.
+ */
+function written(
+  rules: ReturnType<typeof doneRules>,
+  before: Record<string, string>,
+  change: Record<string, string>,
+  today: string,
+): Record<string, string> {
+  const after = { ...before, ...change };
+  const card = { ...after };
+  for (const { trigger, conditions, actions } of rules) {
+    if (trigger.type !== 'propertyChanged') throw new Error(trigger.type);
+    const { propertyId, to } = trigger;
+    if (after[propertyId] !== to || before[propertyId] === to) continue;
+    const holds = conditions.every((condition) => {
+      if (condition.type !== 'propertyEmpty') throw new Error(condition.type);
+      return (after[condition.propertyId] ?? '') === '';
+    });
+    if (!holds) continue;
+    for (const action of actions) {
+      if (action.type !== 'setProperty') throw new Error(action.type);
+      const { value } = action;
+      card[action.propertyId] = value.kind === 'text' ? value.text : today;
+    }
+  }
+  return card;
+}
+
 /** The template `id` for a board. */
 function preset(id: PresetId, of: PresetBoard) {
   const found = presetsFor(of).find((one) => one.id === id);
@@ -80,7 +116,11 @@ describe('a card moved to done', () => {
   });
 
   it('never has a planned end written over', () => {
-    for (const name of ['종료일', '계약 종료일', 'End date', '시작일', 'Start date']) {
+    for (const name of [
+      ...['종료일', '계약 종료일', 'End date', '시작일', 'Start date'],
+      ...['Completion deadline', 'Estimated completion', 'Completion estimate'],
+      ...['Scheduled completion', '완료 예상일', '완료 희망일'],
+    ]) {
       const planned = board([STATUS, DUE, property('plan', 'date', name)]);
       expect(preset('done', planned).rule, name).toBeUndefined();
     }
@@ -116,6 +156,64 @@ describe('a card moved to done', () => {
         one.id === 'done' ? [one.option] : [],
       ),
     ).toEqual(['done', 'shipped']);
+  });
+
+  describe('on a board of several done options, with both a date and a box', () => {
+    const STAGE = property('stage', 'select', 'Stage', ['Doing', 'Done', 'Shipped']);
+    const both = board([STAGE, DUE, COMPLETED, FINISHED]);
+
+    it('is ticked by one rule and dated by another, for each option', () => {
+      const done = presetsFor(both).filter((one) => one.id === 'done');
+      expect(done.map(({ title, option, part }) => [title, option, part])).toEqual([
+        ['Check off finished cards: “Done”', 'done', 'box'],
+        ['Record when cards were finished: “Done”', 'done', 'date'],
+        ['Check off finished cards: “Shipped”', 'shipped', 'box'],
+        ['Record when cards were finished: “Shipped”', 'shipped', 'date'],
+      ]);
+      for (const { rule, part } of done) {
+        expect(rule?.conditions).toEqual(
+          part === 'date' ? [{ type: 'propertyEmpty', propertyId: 'completed' }] : [],
+        );
+        expect(rule?.actions).toMatchObject([
+          { propertyId: part === 'date' ? 'completed' : 'finished' },
+        ]);
+      }
+    });
+
+    it('keeps the first day going on from “Done” to “Shipped”', () => {
+      const rules = doneRules(both);
+      const first = written(rules, { stage: 'doing' }, { stage: 'done' }, '2026-12-01');
+      expect(first).toEqual({ stage: 'done', finished: 'true', completed: '2026-12-01' });
+      expect(written(rules, first, { stage: 'shipped' }, '2026-12-05')).toEqual({
+        stage: 'shipped',
+        finished: 'true',
+        completed: '2026-12-01',
+      });
+    });
+
+    it('is ticked again when it was opened again, dated as it is', () => {
+      const reopened = { stage: 'doing', finished: 'false', completed: '2026-12-01' };
+      for (const stage of ['done', 'shipped']) {
+        expect(written(doneRules(both), reopened, { stage }, '2026-12-09')).toEqual({
+          stage,
+          finished: 'true',
+          completed: '2026-12-01',
+        });
+      }
+    });
+
+    it('is still one rule for each option where only one of them can be written', () => {
+      const titles = (properties: PropertyTemplate[]) =>
+        doneRules(board(properties)).map((rule) => [rule.name, rule.conditions.length]);
+      expect(titles([STAGE, DUE, FINISHED])).toEqual([
+        ['Mark finished cards as completed: “Done”', 0],
+        ['Mark finished cards as completed: “Shipped”', 0],
+      ]);
+      expect(titles([STAGE, DUE, COMPLETED])).toEqual([
+        ['Mark finished cards as completed: “Done”', 1],
+        ['Mark finished cards as completed: “Shipped”', 1],
+      ]);
+    });
   });
 
   it('is never told by a select of another meaning, whatever its colours', () => {
@@ -237,6 +335,7 @@ describe('the templates of any board', () => {
     ...ALL.map((one) => [one]),
     ALL,
     [LONG, DUE, COMPLETED],
+    [LONG, DUE, COMPLETED, FINISHED],
     [COMPLETED, STATUS, FINISHED],
     [property('formula', 'formula'), property('made', 'createdTime')],
     [],
@@ -274,6 +373,20 @@ describe('the templates of any board', () => {
         }
       }
     }
+  });
+
+  it('are told apart by their kind, their part and their option', () => {
+    for (const of of boards) {
+      const keys = presetsFor(of).map(({ id, part, option }) => [id, part, option].join(' '));
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+    // An option of a long name is left out of the rule's, which still says what it writes.
+    expect(doneRules(board([LONG, DUE, COMPLETED, FINISHED])).map((rule) => rule.name)).toEqual([
+      'Check off finished cards',
+      'Record when cards were finished',
+      'Check off finished cards: “Shipped”',
+      'Record when cards were finished: “Shipped”',
+    ]);
   });
 
   it('come with those that fit first, every one of them always there', () => {
