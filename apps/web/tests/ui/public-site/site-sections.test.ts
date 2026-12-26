@@ -61,7 +61,7 @@ const answered = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 /** A page whose identifier a body may refer to. */
 const PAGE = '01930000-0000-7000-8000-00000000a001';
-const OTHER = { id: PAGE, title: 'Other page', parentId: '', order: 'z', icon: '' };
+const OTHER = { id: PAGE, title: 'Other page', parentId: '', order: 'z', icon: '📄' };
 
 describe('the link to a section', () => {
   it('is copied by the button at its heading, without the query and the section open now', async () => {

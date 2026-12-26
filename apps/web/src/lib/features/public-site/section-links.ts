@@ -43,6 +43,13 @@ function patternButton(): HTMLElement {
   return found;
 }
 
+/** The words of a heading as they are read out: not the icon of a page it refers to. */
+function wordsOf(node: Node): string {
+  if (node instanceof Element && node.getAttribute('aria-hidden') === 'true') return '';
+  if (node instanceof Text) return node.data;
+  return Array.from(node.childNodes, wordsOf).join('');
+}
+
 /** Writes the clipboard within the press, or WebKit takes it for a request no person made. */
 async function write(link: string): Promise<void> {
   // Where a page has no clipboard at all (an insecure one), this fails as a refusal does.
@@ -76,7 +83,7 @@ export function linkSections(
     place.setAttribute('data-print-hide', '');
     place.append(button);
     // Called by its own words, those of its references too, and not by the button's.
-    element.setAttribute('aria-label', element.textContent.trim());
+    element.setAttribute('aria-label', wordsOf(element).trim());
     element.append(place);
     placed.push({ heading: element, place });
   }
