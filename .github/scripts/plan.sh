@@ -19,7 +19,8 @@
 # When git cannot say, or nothing changed, nothing is skipped.
 #
 # The rules are wide: a job is skipped only when no file it could test changed.
-# - Every file under apps/web/ except apps/web/index.html: the Rust tests are skipped.
+# - Every file under apps/web/ except apps/web/index.html: the Rust tests, on PostgreSQL
+#   and on the object stores (S3 and the local R2), are skipped.
 #   `crates/server/tests/web/version_and_csp.rs` reads `apps/web/index.html`, so changing
 #   it runs everything; `cargo xtask check` always runs.
 # - Every file a `.rs` under crates/ or xtask/src/ except crates/server/src/web/csp.rs
@@ -69,7 +70,7 @@ skip_by_files() {
   rm -f "$list"
   if ! $any; then return 0; fi
   if ! $job_reads; then skip+=(web-build web-e2e-live); fi
-  if $web_only; then skip+=(rust-postgres rust-postgres-versions); fi
+  if $web_only; then skip+=(rust-postgres rust-postgres-versions rust-object-store); fi
   if $rust_only; then skip+=(web-check web-unit web-e2e web-e2e-apple); fi
 }
 

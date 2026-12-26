@@ -47,7 +47,7 @@ esac
 EOF
 chmod +x "$WORK/bin/gh"
 
-RUST='"rust-postgres","rust-postgres-versions"'
+RUST='"rust-object-store","rust-postgres","rust-postgres-versions"'
 WEB='"web-check","web-e2e","web-e2e-apple","web-unit"'
 BUILD='"web-build","web-e2e","web-e2e-apple","web-e2e-live"'
 # Artifacts as GitHub lists them: of a run (11) of this repository's branch, of a fork's
@@ -177,6 +177,14 @@ repo cargo
 merge_change Cargo.lock=x
 expect_plan "Cargo.lock skips nothing" "" EVENT=pull_request
 
+repo r2-simulator
+merge_change tools/r2-simulator/pnpm-lock.yaml=x
+expect_plan "the pinned local R2 (rust-object-store runs it) skips nothing" "" EVENT=pull_request
+
+repo r2-simulator-and-web
+merge_change tools/r2-simulator/wrangler.jsonc=x apps/web/src/app.ts=two
+expect_plan "the local R2 with the web app's files skips nothing" "" EVENT=pull_request
+
 repo both
 merge_change apps/web/src/app.ts=two crates/model/src/lib.rs=two
 expect_plan "a pull request of both skips nothing" "" EVENT=pull_request
@@ -188,7 +196,7 @@ expect_plan "the workflow skips nothing" "" EVENT=pull_request
 repo review-settings
 merge_change .coderabbit.yaml=x
 expect_plan "the review bot's settings alone skip every job but the check" \
-  '"rust-postgres","rust-postgres-versions","web-build","web-check","web-e2e","web-e2e-apple","web-e2e-live","web-unit"' \
+  '"rust-object-store","rust-postgres","rust-postgres-versions","web-build","web-check","web-e2e","web-e2e-apple","web-e2e-live","web-unit"' \
   EVENT=pull_request
 
 repo review-settings-and-web
@@ -470,21 +478,32 @@ full_needs() {
 }
 
 expect_verdict "every Rust job skipped by a web-only plan" 0 \
-  "$(full_needs "[$RUST]" rust-postgres=skipped rust-postgres-versions=skipped)"
+  "$(full_needs "[$RUST]" rust-object-store=skipped rust-postgres=skipped \
+    rust-postgres-versions=skipped)"
 expect_verdict "a sharded Rust job whose matrix failed fails ci-done" 1 \
   "$(full_needs '[]' rust-postgres=failure)"
 expect_verdict "the store's tests on PostgreSQL 17 or 19 failing fails ci-done" 1 \
   "$(full_needs '[]' rust-postgres-versions=failure)"
 expect_verdict "the store's tests on PostgreSQL 17 and 19 skipped without the plan fail ci-done" 1 \
   "$(full_needs '["rust-postgres"]' rust-postgres=skipped rust-postgres-versions=skipped)"
+expect_verdict "the S3 or the local R2 tests failing fail ci-done" 1 \
+  "$(full_needs '[]' rust-object-store=failure)"
+expect_verdict "the S3 and local R2 tests cancelled at their limit fail ci-done" 1 \
+  "$(full_needs '[]' rust-object-store=cancelled)"
+expect_verdict "the S3 and local R2 tests skipped without the plan fail ci-done" 1 \
+  "$(full_needs '["rust-postgres","rust-postgres-versions"]' rust-object-store=skipped \
+    rust-postgres=skipped rust-postgres-versions=skipped)"
+expect_verdict "the check skipped, which no plan does, fails ci-done" 1 \
+  "$(full_needs "[$RUST]" rust-check=skipped rust-object-store=skipped \
+    rust-postgres=skipped rust-postgres-versions=skipped)"
 expect_verdict "every web job skipped by a Rust-only plan" 0 \
   "$(full_needs "[$WEB]" web-check=skipped web-unit=skipped \
     web-e2e=skipped web-e2e-apple=skipped)"
 expect_verdict "the unit tests failing in one time zone fail ci-done" 1 \
   "$(full_needs '[]' web-unit=failure)"
 expect_verdict "the web check and stories skipped without the plan fail ci-done" 1 \
-  "$(full_needs "[$RUST]" rust-postgres=skipped rust-postgres-versions=skipped \
-    web-check=skipped)"
+  "$(full_needs "[$RUST]" rust-object-store=skipped rust-postgres=skipped \
+    rust-postgres-versions=skipped web-check=skipped)"
 expect_verdict "one group of the live servers failing fails ci-done" 1 \
   "$(full_needs '[]' web-e2e-live=failure)"
 
