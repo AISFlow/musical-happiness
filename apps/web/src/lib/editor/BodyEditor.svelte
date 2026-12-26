@@ -78,6 +78,7 @@
     onFocus,
     onBlur,
     uploadFile,
+    loadAttachments,
     placeholder = '',
     readPlaceholder = '',
     class: className,
@@ -271,6 +272,7 @@
           reference,
           notes: () => notes,
           ...embeds.options,
+          loadAttachments: () => loadAttachments?.() ?? Promise.resolve([]),
           suggest: {
             getMode: () => reviewMode,
             getAuthorId: () => authorId,
@@ -469,6 +471,7 @@
       editable={editable && !unreadable}
       uploads={uploadFile !== undefined}
       onComment={onRequestInlineComment}
+      names={{ person: nameOf, references, loadAttachments }}
     />
   {/if}
 </div>

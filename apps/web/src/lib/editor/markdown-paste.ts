@@ -23,7 +23,8 @@ import type { Node as DocumentNode, Schema } from '@tiptap/pm/model';
 
 import { opensDetailsLine } from '$lib/logic/markdown-html.ts';
 
-import { markdownToBlocks, type Conversion } from './markdown.ts';
+import { isAttachmentPath } from './attachments-markdown.ts';
+import { markdownToBlocks, type Conversion, type MarkdownOptions } from './markdown.ts';
 
 /** A cell of the line that parts a Markdown table's head from its body: `---`, `:--:`. */
 const DELIMITER_CELL = /^:?-+:?$/;
@@ -75,15 +76,19 @@ export function looksLikeMarkdown(text: string): boolean {
  * with a date as Korean writes it (`2026. 11. 26.`) is text, not three lists, one in
  * another (its first mark is escaped, a letter).
  */
-export function readMarkdown(text: string): Conversion {
-  return markdownToBlocks(text.replace(NUMBER_BEFORE_NUMBER, '$1\\$2'));
+export function readMarkdown(text: string, options?: MarkdownOptions): Conversion {
+  return markdownToBlocks(text.replace(NUMBER_BEFORE_NUMBER, '$1\\$2'), options);
 }
 
-/** The blocks of a pasted text that is Markdown; undefined for any other text. */
+/**
+ * The blocks of a pasted text that is Markdown; undefined for any other text. An image
+ * of `attachments/` stays as it is written: image-syntax.ts puts its file in its place
+ * once it is found, and what names no file here is not made a link to nowhere.
+ */
 export function pastedMarkdown(text: string, schema: Schema): DocumentNode[] | undefined {
   const marked = looksLikeMarkdown(text);
   if (!marked && !holdsTable(text)) return undefined;
-  const { content, notes } = readMarkdown(text);
+  const { content, notes } = readMarkdown(text, { keepImage: isAttachmentPath });
   // What only looked like a table (`a | b` over a rule) and is read as none stays text;
   // a table past the limits is in it as its rows.
   const table = content.some((node) => node.type === 'table') || Boolean(notes.table);

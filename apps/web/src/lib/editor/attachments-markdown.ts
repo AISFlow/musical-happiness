@@ -157,6 +157,11 @@ function matchAttachmentName(path: string): string | undefined {
   return matched;
 }
 
+/** Whether an href is a path under `attachments/`, whether or not it names a file there is. */
+export function isAttachmentPath(href: string): boolean {
+  return ATTACHMENTS_PATH.test(safePercentDecode(href));
+}
+
 /**
  * Resolves a CommonMark relative attachment href (`attachments/...`, `./attachments/...`,
  * `../attachments/...`, or bare `filename`) to a container `fileId`.

@@ -397,6 +397,7 @@
                 readPlaceholder={words.readEmpty?.() ?? ''}
                 class="min-h-24 text-base outline-none"
                 uploadFile={(file: File) => card.uploadFile(file)}
+                {loadAttachments}
                 {unfurlBookmark}
                 onEditor={(editor: TiptapEditor) => {
                   currentEditor = editor;

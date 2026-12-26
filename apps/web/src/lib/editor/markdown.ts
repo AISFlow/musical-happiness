@@ -34,6 +34,8 @@ export {
 export interface MarkdownOptions {
   /** Resolves local attachment image/link destinations to container `image` or `file` blocks. */
   readonly resolveAttachment?: AttachmentResolver | undefined;
+  /** An image so addressed stays as it is written, for whoever finds its file later (image-syntax.ts). */
+  readonly keepImage?: ((href: string) => boolean) | undefined;
 }
 
 /** How the text is read: GitHub's Markdown, a single line break a line break. */
@@ -49,6 +51,7 @@ export const MAX_TOGGLES = 28;
 class Converter {
   readonly notes: ConversionNotes = {};
   readonly #resolveAttachment: AttachmentResolver | undefined;
+  readonly #keepImage: MarkdownOptions['keepImage'];
   /** How many quotes, list entries and callouts the blocks read now are in. */
   #inside = 0;
   /** How many toggles the blocks read now are in. */
@@ -56,8 +59,9 @@ class Converter {
   /** Whether the blocks read now are inside a `columnItem`. */
   #inColumn = false;
 
-  constructor(resolveAttachment?: AttachmentResolver) {
-    this.#resolveAttachment = resolveAttachment;
+  constructor(options: MarkdownOptions = {}) {
+    this.#resolveAttachment = options.resolveAttachment;
+    this.#keepImage = options.keepImage;
   }
 
   /** What `read` gives, read as inside one more quote or list entry. */
@@ -134,6 +138,8 @@ class Converter {
         case 'br':
           nodes.push({ type: 'hardBreak' });
           break;
+        case 'checkbox': // Of a task whose list has blank lines; the task says it (`list`).
+          break;
         case 'link': {
           const link = token as Tokens.Link;
           if (link.title) this.note('link-title-dropped');
@@ -150,6 +156,11 @@ class Converter {
         }
         case 'image': {
           const image = token as Tokens.Image;
+          const alone = !marks.some((mark) => mark.type === 'link');
+          if (alone && this.#keepImage?.(withReferencesRead(image.href))) {
+            nodes.push(...this.text(token.raw, []));
+            break;
+          }
           this.note('image-by-address');
           const label = image.text || image.href;
           const linked = isAllowedHref(image.href)
@@ -483,7 +494,7 @@ function mergeText(nodes: DocNode[]): DocNode[] {
 
 /** The block nodes a Markdown text stands for, and what could not be kept. */
 export function markdownToBlocks(markdown: string, options?: MarkdownOptions): Conversion {
-  const converter = new Converter(options?.resolveAttachment);
+  const converter = new Converter(options);
   const tokens = marked.lexer(markdown, READING);
   return { content: converter.blocks(tokens), notes: converter.notes };
 }

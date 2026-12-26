@@ -49,8 +49,10 @@ import { EditingPlace } from './editing-place.ts';
 import { findEmojiTrigger } from './emoji-trigger.ts';
 import { FileBlock } from './file-block.ts';
 import { fileUrl } from './files.ts';
+import { ImageSyntax, type ImageSyntaxOptions } from './image-syntax.ts';
 import { InlineComment } from './inline-comment-mark.ts';
 import { KeyReadsCaret } from './key-caret.ts';
+import { LinkPaste } from './link-paste.ts';
 import { BlockMath, InlineMath } from './math-nodes.ts';
 import type { NoteQueryHost } from './note-query.ts';
 import { Reference, type ReferenceOptions } from './reference.ts';
@@ -79,7 +81,11 @@ function isAutoLinkable(url: string): boolean {
   return hostname.includes('.');
 }
 
-/** A link keeps its target and nothing else; how it opens is the app's business, not the document's. */
+/**
+ * A link keeps its target and nothing else; how it opens is the app's business, not the
+ * document's. An address pasted over chosen text links it by link-paste.ts, not by the
+ * library, which takes `README.md` for an address and replaces the text by a page's title.
+ */
 const BodyLink = Link.extend({
   addAttributes() {
     return {
@@ -92,7 +98,7 @@ const BodyLink = Link.extend({
 }).configure({
   openOnClick: false,
   autolink: true,
-  linkOnPaste: true,
+  linkOnPaste: false,
   defaultProtocol: 'https',
   protocols: ['mailto'],
   isAllowedUri: (url) => isAllowedHref(url),
@@ -345,6 +351,8 @@ export interface BodyExtensionOptions {
   notes?: () => NoteQueryHost | undefined;
   /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
   transclusion?: TransclusionOptions;
+  /** The files an image written as Markdown may name; without it, those the body shows (image-syntax.ts). */
+  loadAttachments?: ImageSyntaxOptions['loadAttachments'];
   /** Track-changes (`Suggest Edits`) interception when the editor is in `'suggest'` mode. */
   suggest?: SuggestEditsOptions;
   /** Optional SSRF-safe `/북마크` unfurl callback and URL-paste choice renderer. */
@@ -415,6 +423,11 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
       showOnlyWhenEditable: false,
     }),
     EmojiSuggestion.configure(options.emoji ?? {}),
+    LinkPaste.configure({ suggesting: () => options.suggest?.getMode() === 'suggest' }),
+    ImageSyntax.configure({
+      ...(options.loadAttachments ? { loadAttachments: options.loadAttachments } : {}),
+      allowed: () => options.suggest?.getMode() !== 'suggest',
+    }),
     EditingPlace,
     KeyReadsCaret,
     CitationKeys,

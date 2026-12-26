@@ -827,6 +827,10 @@ span.doc-embed-problem {
 .doc-editor {
   position: relative;
 }
+/* A heading gone to (doc-info.ts) stands clear of what sticks to the top of the screen. */
+.doc-editor .doc-body :is(h1, h2, h3) {
+  scroll-margin-top: 4rem;
+}
 .doc-editor-status {
   margin: 0;
   padding: 0.25em 0.75em;
