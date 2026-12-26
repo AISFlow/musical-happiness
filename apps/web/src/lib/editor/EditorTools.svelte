@@ -1,7 +1,9 @@
 <!--
   The tools around a body being written (BodyEditor.svelte puts them in its
   frame): the bubble over what is chosen (SelectionBubbleBar.svelte), the
-  bar over a phone's keyboard (MobileEditorToolbar.svelte), and an image
+  bar over a phone's keyboard (MobileEditorToolbar.svelte), the line under
+  the text (DocInfo.svelte: its length, its headings, a copy as Markdown;
+  not of a synced block, which is a part of another body), and an image
   opened larger (ImageLightbox.svelte) from the bubble, or from a press on
   an image while the editor is read-only (a reader of a shared body).
 
@@ -19,10 +21,13 @@
   import { MediaQuery } from 'svelte/reactivity';
 
   import type { InlineCommentSelection } from './body-editor.ts';
+  import type { InfoNames } from './doc-info.ts';
+  import DocInfo from './DocInfo.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import ImageLightbox from './ImageLightbox.svelte';
   import MobileEditorToolbar from './MobileEditorToolbar.svelte';
   import SelectionBubbleBar from './SelectionBubbleBar.svelte';
+  import { SYNCED_BLOCK_ID_ATTRIBUTE } from './synced-block-read.ts';
 
   interface Props {
     editor: Editor;
@@ -34,9 +39,13 @@
     uploads: boolean;
     /** Offered in SelectionBubbleBar to attach an inline comment thread to the selection. */
     onComment?: ((selection: InlineCommentSelection) => void) | undefined;
+    /** What a copy as Markdown names people, pages and files by. */
+    names: InfoNames;
   }
 
-  let { editor, changes, editable, uploads, onComment }: Props = $props();
+  let { editor, changes, editable, uploads, onComment, names }: Props = $props();
+
+  const whole = $derived(!editor.view.dom.closest(`[${SYNCED_BLOCK_ID_ATTRIBUTE}]`));
 
   const touch = new MediaQuery('(pointer: coarse)', false);
   // The compact width of app.css (`--container-medium`); a media query cannot read the variable.
@@ -152,5 +161,9 @@
 />
 {#if phone && editable && ((focused && !choosing) || inBar)}
   <MobileEditorToolbar {editor} {changes} {uploads} bind:within={inBar} {onComment} />
+{/if}
+<!-- After the tools, which Tab goes to from the text. -->
+{#if whole}
+  <DocInfo {editor} {changes} {...names} />
 {/if}
 <ImageLightbox image={zoomed} onclose={() => (zoomed = undefined)} />

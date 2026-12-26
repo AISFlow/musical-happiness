@@ -9,6 +9,7 @@ import ClipboardCopyIcon from '@lucide/svelte/icons/clipboard-copy';
 import FileDownIcon from '@lucide/svelte/icons/file-down';
 
 import type { MenuAction } from '$lib/components/menu/actions.ts';
+import { copyWhenRead } from '$lib/editor/copy-text.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { fileName, saveBlob } from '$lib/save.ts';
 
@@ -30,20 +31,6 @@ export function withHeading(title: string, body: string): string {
   const head = heading === '' ? '' : `# ${heading}`;
   const text = head === '' || body === '' ? head + body : `${head}\n\n${body}`;
   return text.endsWith('\n') ? text : `${text}\n`;
-}
-
-/**
- * Puts `text` on the clipboard as it arrives: the browser is given the
- * promise of it at once, while the click still counts, as Safari wants.
- */
-async function copyWhenRead(text: Promise<string>): Promise<void> {
-  const clipboard = navigator.clipboard;
-  if (typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {
-    await clipboard.writeText(await text);
-    return;
-  }
-  const plain = text.then((read) => new Blob([read], { type: 'text/plain' }));
-  await clipboard.write([new ClipboardItem({ 'text/plain': plain })]);
 }
 
 /** The entries that copy it as Markdown and save it as a `.md` file; none where there is no Markdown. */

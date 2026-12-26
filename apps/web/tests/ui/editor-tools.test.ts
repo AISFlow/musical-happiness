@@ -358,6 +358,17 @@ describe('the bar over a phone’s keyboard', () => {
     expect(bar()).toBeNull();
   });
 
+  it('is what Tab goes to from the text, before the line under it', async () => {
+    onAPhone();
+    const { container } = render(BodyEditor, { doc: doc(paragraph(text('buy milk'))) });
+    editorIn(container).view.dom.focus();
+    await tick();
+    const stops = [...container.querySelectorAll<HTMLElement>('button:not([tabindex="-1"])')];
+    expect(stops.map((stop) => stop.closest<HTMLElement>('[data-testid]')?.dataset.testid)).toEqual(
+      ['mobile-editor-toolbar', 'doc-info-open', 'copy-markdown'],
+    );
+  });
+
   it('waits until mouseup before mounting the mobile toolbar so a press near the bottom is never stolen mid-click', async () => {
     onAPhone();
     const { container } = render(BodyEditor, {
