@@ -108,7 +108,7 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
-    const command = readerCommand(event, screen);
+    const command = readerCommand(event);
     if (!command) return;
     event.preventDefault();
     if (command === 'star' || command === 'archive') void mark(command);

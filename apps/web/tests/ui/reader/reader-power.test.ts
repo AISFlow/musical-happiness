@@ -275,8 +275,7 @@ describe('the keys of the reader', () => {
       document.createElement('textarea'),
       document.createElement('select'),
     ];
-    const screenOf = screen.getByTestId('reader-screen');
-    screenOf.append(...fields);
+    document.body.append(...fields);
     for (const field of fields) for (const key of ['j', 's', 'e']) await press(key, {}, field);
     await press('j', { ctrlKey: true });
     await press('s', { metaKey: true });
@@ -287,18 +286,16 @@ describe('the keys of the reader', () => {
     expect(patchItem).not.toHaveBeenCalled();
   });
 
-  it('leaves the keys to a dialog over the page, and to what is outside the reader', async () => {
+  it('works from the sidebar link that opened the reader, but not under a dialog', async () => {
     const { onOpen } = await openReader([item('a'), item('b')], 'a');
-    const outside = document.createElement('button');
-    document.body.append(outside);
-    await press('j', {}, outside);
+    const link = document.createElement('a');
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
-    document.body.append(dialog);
-    await press('j');
+    document.body.append(link, dialog);
+    await press('j', {}, link);
     expect(onOpen).not.toHaveBeenCalled();
     dialog.remove();
-    await press('j');
+    await press('j', {}, link);
     await waitFor(() => {
       expect(onOpen).toHaveBeenCalledExactlyOnceWith('b');
     });

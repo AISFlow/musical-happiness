@@ -20,19 +20,15 @@ const OVER_THE_PAGE =
   ':is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([hidden], [data-state="closed"])';
 
 /**
- * What a press asks of the reader `screen`: nothing with a modifier, held down, typed into a
- * field or while an input method composes, outside the reader (nothing focused is the page
- * itself), or with something open over the page. Hangul's layout has the same keys.
+ * What a press asks of the reader: nothing with a modifier, held down, typed into a field or
+ * while an input method composes, taken by what has the focus, or with something open over
+ * the page. The focus may be outside the reader: it stays on the link of the sidebar that
+ * opened it. Hangul's layout has the same keys.
  */
-export function readerCommand(
-  event: KeyboardEvent,
-  screen: HTMLElement | undefined,
-): ReaderCommand | undefined {
+export function readerCommand(event: KeyboardEvent): ReaderCommand | undefined {
   if (event.defaultPrevented || event.repeat || isComposing(event)) return undefined;
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return undefined;
-  const { target } = event;
-  if (!(target instanceof Node) || inField(target)) return undefined;
-  if (target !== document.body && !screen?.contains(target)) return undefined;
+  if (inField(event.target)) return undefined;
   const command = COMMANDS.find(([letter]) => isLetterKey(event, letter))?.[1];
   if (!command || overlayOpen() || document.querySelector(OVER_THE_PAGE)) return undefined;
   return command;
