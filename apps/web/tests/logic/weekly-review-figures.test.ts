@@ -90,11 +90,11 @@ describe('completed cards', () => {
   });
   const mine = { status: 'done', owner: 'me' };
   const read = (cards: Card[], changes: Partial<Container> = {}, leftOut = 0) =>
-    completedFigures([{ board: { ...board, ...changes }, cards }], leftOut, {
-      userId: 'me',
-      span: WEEK,
-      timeZone: SEOUL,
-    });
+    completedFigures(
+      [{ board: { ...board, ...changes }, cards }],
+      { boardsLeftOut: leftOut, boardsUnread: 0 },
+      { userId: 'me', span: WEEK, timeZone: SEOUL },
+    );
 
   it('are the reader’s own, done, on the day the board says they were', () => {
     const figures = read([
@@ -140,7 +140,9 @@ describe('the other figures', () => {
       card('Older', '2026-12-10', 17),
       card('Today', '2026-12-27', 0),
     ];
-    expect(overdueFigures(cards, true, WEEK)).toMatchObject({ count: 2, more: true });
+    // Cut after one that is not late: every late one is before it. Cut after a late one, maybe not.
+    expect(overdueFigures(cards, true, WEEK)).toMatchObject({ count: 2, more: false });
+    expect(overdueFigures(cards.slice(0, 2), true, WEEK)).toMatchObject({ count: 2, more: true });
     expect(overdueFigures(cards, false, WEEK).cards[0]?.title).toBe('Older');
     const lastWeek = reviewSpan('lastWeek', TODAY, SEOUL, 1);
     expect(overdueFigures(cards, false, lastWeek).cards.map((one) => one.title)).toEqual(['Older']);
@@ -161,7 +163,6 @@ describe('the other figures', () => {
         entry(now - HOUR, null),
         entry(at('2026-12-10', 9), at('2026-12-10', 10), 'Before'),
       ],
-      false,
       WEEK,
       now,
     );
@@ -209,8 +210,8 @@ describe('the other figures', () => {
   });
 
   it('measures a goal from the check-in before the period', () => {
-    const point = (postedAt: number, progressPercent: number) => ({
-      postedAt,
+    const point = (createdAt: number, progressPercent: number) => ({
+      createdAt,
       progressPercent,
       status: 'on_track' as const,
     });
@@ -270,6 +271,7 @@ describe('the Markdown of a review', () => {
     due: (on) => `due ${on}`,
     undated: (count) => `${count} undated`,
     boardsLeftOut: (count) => `${count} boards left out`,
+    boardsUnread: (count) => `${count} boards unread`,
     time: 'Time',
     total: (duration) => `Total: ${duration}`,
     duration: (ms) => `${ms / HOUR}h`,
@@ -279,12 +281,14 @@ describe('the Markdown of a review', () => {
     goals: 'Goals',
     goal: (status, percent) => `${status}, ${percent}%`,
     gained: (points) => `${points} points`,
+    goalsLeftOut: (count) => `${count} goals left out`,
     learning: 'Learning',
     flashcards: (count) => `Flashcards: ${count}`,
     reading: (count) => `Articles: ${count}`,
     nothing: 'Nothing',
     parts: PARTS,
     notRead: (part) => `${part} not read`,
+    notCounted: (part) => `${part} not counted`,
     untitled: 'Untitled',
     reflection: 'Reflection',
     prompts: ['Went well:', 'Next:'],
@@ -302,6 +306,7 @@ describe('the Markdown of a review', () => {
       ],
       undated: 1,
       boardsLeftOut: 0,
+      boardsUnread: 3,
     }),
     overdue: ready({
       count: 1,
@@ -310,15 +315,17 @@ describe('the Markdown of a review', () => {
     }),
     time: ready({
       totalMs: 3 * HOUR,
-      more: false,
       kinds: [{ kind: 'work', ms: 3 * HOUR }],
       targets: [{ title: 'Paper', ms: 2 * HOUR }],
     }),
     routines: ready([{ title: 'Run', doneDays: 2, targetDays: 3, percent: 67, streakWeeks: 1 }]),
-    goals: ready([
-      { title: 'Ship', status: 'at_risk', percent: 30, gained: -5, checkins: 1 },
-      { title: 'New', status: 'on_track', percent: 10, gained: undefined, checkins: 1 },
-    ]),
+    goals: ready({
+      goals: [
+        { title: 'Ship', status: 'at_risk', percent: 30, gained: -5, checkins: 1 },
+        { title: 'New', status: 'on_track', percent: 10, gained: undefined, checkins: 1 },
+      ],
+      leftOut: 2,
+    }),
     flashcards: ready({ count: 500, more: true }),
     reading: ready({ count: 1, more: false, titles: ['A `code` title'] }),
   };
@@ -332,6 +339,7 @@ describe('the Markdown of a review', () => {
         '  - \\[x\\](https://evil.test) \\*bold\\* (A\\|B)',
         '  - Untitled (Plan)',
         '  - _1 undated_',
+        '  - _3 boards unread_',
         '- Overdue: 1+',
         '  - Late # not a heading (Plan): due 2026-12-20',
         '',
@@ -349,6 +357,7 @@ describe('the Markdown of a review', () => {
         '',
         '- Ship: at_risk, 30% (-5 points)',
         '- New: on_track, 10%',
+        '- _2 goals left out_',
         '',
         '## Learning',
         '',
@@ -370,7 +379,7 @@ describe('the Markdown of a review', () => {
       {
         completed: failed,
         overdue: failed,
-        time: ready({ totalMs: 0, more: false, kinds: [], targets: [] }),
+        time: ready({ totalMs: 0, kinds: [], targets: [] }),
         routines: absent,
         goals: absent,
         flashcards: absent,
@@ -383,6 +392,16 @@ describe('the Markdown of a review', () => {
     expect(text).toContain('## Learning\n\n- _Articles not read_');
     expect(text).not.toContain('## Routines');
     expect(text).not.toContain('## Goals');
+  });
+
+  it('gives no number where a list was cut before any was found', () => {
+    const cut = { count: 0, more: true };
+    const text = reviewMarkdown(
+      { ...figures, flashcards: ready(cut), reading: ready({ ...cut, titles: [] }) },
+      words,
+    );
+    expect(text).toContain('- _Flashcards not counted_\n- _Articles not counted_');
+    expect(text).not.toContain('0+');
   });
 
   it('is headed by its title and its workspace where it stands alone', () => {

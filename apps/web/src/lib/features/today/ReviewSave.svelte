@@ -48,20 +48,21 @@
 
   $effect(() => {
     const _turn = turn;
-    let left = false;
+    const stop = new AbortController();
+    const { signal } = stop;
     listFailed = false;
-    reviewJournals(workspace.backend, workspaceId).then(
+    reviewJournals(workspace.backend, workspaceId, signal).then(
       (listed) => {
-        if (!left) journals = listed;
+        if (!signal.aborted) journals = listed;
       },
       (error: unknown) => {
-        if (left) return;
+        if (signal.aborted) return;
         listFailed = true;
         if (isSignedOut(error)) workspace.report('load', error);
       },
     );
     return () => {
-      left = true;
+      stop.abort();
     };
   });
 
@@ -70,12 +71,19 @@
   async function save(): Promise<void> {
     if (saving || !journal || !review || place === undefined) return;
     const [into, as, { body }] = [journal.id, place, review];
+    let joined = false;
+    const onJoined = (): void => {
+      joined = true;
+      journals = journals?.map((one) => (one.id === into ? { ...one, writes: 'member' } : one));
+    };
     saving = true;
     problem = '';
     try {
-      saved.set(as, await saveReview(workspace.backend, workspaceId, into, { title, tag, body }));
+      const entry = { title, tag, body };
+      saved.set(as, await saveReview(workspace.backend, workspaceId, into, entry, onJoined));
     } catch (error) {
-      problem = problemLine(error, m.review_save_failed);
+      const why = problemLine(error, m.review_save_failed);
+      problem = joined ? `${m.review_save_joined()} ${why}` : why;
       if (isSignedOut(error)) workspace.report('save', error);
     } finally {
       saving = false;

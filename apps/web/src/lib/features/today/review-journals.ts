@@ -7,6 +7,7 @@
 import type { DocNode } from '$lib/editor/schema.ts';
 import type { Container } from '$lib/logic/wire.ts';
 import { accessOf } from '$lib/state/authority-types.ts';
+import { isBackendError } from '$lib/state/problems.ts';
 import type { Backend } from '$lib/state/backend.ts';
 
 import { inTurns } from './in-turns.ts';
@@ -47,34 +48,57 @@ async function writingIn(backend: JournalBackend, journalId: string): Promise<Wr
   return joinPermissions?.canEdit ? 'joining' : undefined;
 }
 
+/**
+ * The journals to choose from: up to `MOST` the reader may write in, wherever in the list
+ * they are, and after them those they may only read, while there is room. One that is gone
+ * or closed to them since it was listed is not there.
+ */
 export async function reviewJournals(
   backend: JournalBackend,
   workspaceId: string,
+  signal?: AbortSignal,
 ): Promise<readonly ReviewJournal[]> {
   if (!backend.journals) return [];
-  const listed = (await journalsOf(backend, workspaceId)).slice(0, MOST);
-  const writing = new Map<string, Writes | undefined>();
-  await inTurns(listed, AT_ONCE, async ({ id }) => {
-    writing.set(id, await writingIn(backend, id));
+  const listed = await journalsOf(backend, workspaceId);
+  const asked = new Map<string, ReviewJournal>();
+  let writable = 0;
+  await inTurns(listed, AT_ONCE, async ({ id, title }) => {
+    signal?.throwIfAborted();
+    if (writable >= MOST) return;
+    try {
+      const writes = await writingIn(backend, id);
+      if (writes) writable += 1;
+      asked.set(id, { id, title, writes });
+    } catch (error) {
+      if (!isBackendError(error) || (error.status !== 403 && error.status !== 404)) throw error;
+    }
   });
-  return listed.map(({ id, title }) => ({ id, title, writes: writing.get(id) }));
+  const known = listed.map(({ id }) => asked.get(id)).filter((one) => one !== undefined);
+  return [...known.filter((one) => one.writes), ...known.filter((one) => !one.writes)].slice(
+    0,
+    MOST,
+  );
 }
 
 /**
  * Adds `entry` to a journal of the workspace, joining it first where that is what lets the
- * reader write.
+ * reader write. `onJoined` hears that they have, which stays so if the entry is refused.
  */
 export async function saveReview(
   backend: JournalBackend,
   workspaceId: string,
   journalId: string,
   entry: ReviewEntry,
+  onJoined?: () => void,
 ): Promise<string> {
   const journals = await journalsOf(backend, workspaceId);
   if (!backend.journals || !journals.some(({ id }) => id === journalId)) {
     throw new Error('a review is saved in a journal of the workspace and nowhere else');
   }
-  if ((await writingIn(backend, journalId)) === 'joining') await backend.joinContainer(journalId);
+  if ((await writingIn(backend, journalId)) === 'joining') {
+    await backend.joinContainer(journalId);
+    onJoined?.();
+  }
   const api = await backend.journals();
   const { title, tag, body } = entry;
   const made = await api.createEntry(journalId, { title, tags: [tag], body });

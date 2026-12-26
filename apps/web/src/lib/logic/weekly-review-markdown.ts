@@ -10,6 +10,7 @@ import type {
   CompletedFigures,
   CountedFigure,
   GoalFigure,
+  GoalFigures,
   NamedCard,
   OverdueFigures,
   ReadingFigures,
@@ -26,6 +27,7 @@ export interface ReviewWords {
   readonly due: (day: string) => string;
   readonly undated: (count: number) => string;
   readonly boardsLeftOut: (count: number) => string;
+  readonly boardsUnread: (count: number) => string;
   readonly time: string;
   readonly total: (duration: string) => string;
   readonly duration: (ms: number) => string;
@@ -35,6 +37,7 @@ export interface ReviewWords {
   readonly goals: string;
   readonly goal: (status: CheckinStatus, percent: number) => string;
   readonly gained: (points: string) => string;
+  readonly goalsLeftOut: (count: number) => string;
   readonly learning: string;
   readonly flashcards: (count: string) => string;
   readonly reading: (count: string) => string;
@@ -42,13 +45,28 @@ export interface ReviewWords {
   /** What each part of a review is called, for the line of one that could not be read. */
   readonly parts: Readonly<Record<keyof ReviewFigures, string>>;
   readonly notRead: (part: string) => string;
+  /** The line of a part whose list was cut before any of what it counts was found. */
+  readonly notCounted: (part: string) => string;
   readonly untitled: string;
   readonly reflection: string;
   readonly prompts: readonly string[];
   readonly day: (day: string) => string;
 }
 
-const counted = ({ count, more }: CountedFigure): string => (more ? `${count}+` : String(count));
+/** What is counted, `12+` where there may be more; none where nothing was found in a part of it. */
+const counted = ({ count, more }: CountedFigure): string | undefined =>
+  more ? (count > 0 ? `${count}+` : undefined) : String(count);
+
+/** The line of a figure that may be of a part alone: that none was found there says nothing. */
+function countLine(
+  figure: CountedFigure,
+  part: string,
+  write: (count: string) => string,
+  words: ReviewWords,
+): string {
+  const count = counted(figure);
+  return count === undefined ? `- _${words.notCounted(part)}_` : `- ${write(count)}`;
+}
 
 const named = (title: string, words: ReviewWords): string =>
   markdownText(title, ' ') || words.untitled;
@@ -86,12 +104,13 @@ function completedLines(figures: CompletedFigures, words: ReviewWords): string[]
     ...under(figures.cards.map((card) => cardLine(card, words))),
     ...under(figures.undated > 0 ? [`_${words.undated(figures.undated)}_`] : []),
     ...under(figures.boardsLeftOut > 0 ? [`_${words.boardsLeftOut(figures.boardsLeftOut)}_`] : []),
+    ...under(figures.boardsUnread > 0 ? [`_${words.boardsUnread(figures.boardsUnread)}_`] : []),
   ];
 }
 
 function overdueLines(figures: OverdueFigures, words: ReviewWords): string[] {
   return [
-    `- ${words.overdue(counted(figures))}`,
+    countLine(figures, words.parts.overdue, words.overdue, words),
     ...under(
       figures.cards.map((card) => `${cardLine(card, words)}: ${words.due(words.day(card.day))}`),
     ),
@@ -100,9 +119,8 @@ function overdueLines(figures: OverdueFigures, words: ReviewWords): string[] {
 
 function timeLines(figures: TimeFigures, words: ReviewWords): string[] {
   if (figures.totalMs === 0) return [];
-  const total = words.duration(figures.totalMs);
   return [
-    `- ${words.total(figures.more ? `${total}+` : total)}`,
+    `- ${words.total(words.duration(figures.totalMs))}`,
     ...under(figures.kinds.map(({ kind, ms }) => `${words.kind(kind)}: ${words.duration(ms)}`)),
     ...figures.targets.map(({ title, ms }) => `- ${named(title, words)}: ${words.duration(ms)}`),
   ];
@@ -116,9 +134,16 @@ function goalLine(figure: GoalFigure, words: ReviewWords): string {
   return `- ${named(figure.title, words)}: ${words.goal(figure.status, figure.percent)}${points}`;
 }
 
+function goalLines(figures: GoalFigures, words: ReviewWords): string[] {
+  return [
+    ...figures.goals.map((goal) => goalLine(goal, words)),
+    ...(figures.leftOut > 0 ? [`- _${words.goalsLeftOut(figures.leftOut)}_`] : []),
+  ];
+}
+
 function readingLines(figures: ReadingFigures, words: ReviewWords): string[] {
   return [
-    `- ${words.reading(counted(figures))}`,
+    countLine(figures, words.parts.reading, words.reading, words),
     ...under(figures.titles.map((title) => named(title, words))),
   ];
 }
@@ -151,18 +176,14 @@ export function reviewMarkdown(figures: ReviewFigures, words: ReviewWords): stri
     ),
     section(
       words.goals,
-      [
-        linesOf(figures.goals, notRead('goals'), (value) =>
-          value.map((goal) => goalLine(goal, words)),
-        ),
-      ],
+      [linesOf(figures.goals, notRead('goals'), (value) => goalLines(value, words))],
       words,
     ),
     section(
       words.learning,
       [
         linesOf(figures.flashcards, notRead('flashcards'), (value) => [
-          `- ${words.flashcards(counted(value))}`,
+          countLine(value, words.parts.flashcards, words.flashcards, words),
         ]),
         linesOf(figures.reading, notRead('reading'), (value) => readingLines(value, words)),
       ],

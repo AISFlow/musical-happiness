@@ -12,7 +12,7 @@ import ReviewDialog from '$lib/features/today/ReviewDialog.svelte';
 import { dateOfInstant } from '$lib/logic/dates.ts';
 import { BackendError, isOwnSpace, type Backend } from '$lib/state/backend.ts';
 
-import { OWNER, STATUS } from '../../state/support.ts';
+import { OWNER, settle, STATUS } from '../../state/support.ts';
 import { makeToday, MINUTE, NOON_IN_SEOUL, stopClock, type TodayMade } from './support.ts';
 
 const DAY = 24 * 60 * MINUTE;
@@ -91,13 +91,9 @@ async function reviewing() {
 
 function show({ workspace }: TodayMade) {
   const onOpenEntry = vi.fn();
-  render(ReviewDialog, {
-    open: true,
-    workspace,
-    today: dateOfInstant(FRIDAY, 'Asia/Seoul'),
-    onOpenEntry,
-  });
-  return onOpenEntry;
+  const today = dateOfInstant(FRIDAY, 'Asia/Seoul');
+  const view = render(ReviewDialog, { open: true, workspace, today, onOpenEntry });
+  return { onOpenEntry, view };
 }
 
 const preview = () => screen.findByTestId('review-preview');
@@ -150,6 +146,88 @@ describe('what a review is written from', () => {
   });
 });
 
+describe('a review that is being read', () => {
+  /** The review with its reads of time held: `answer` lets the one at `turn` go. */
+  async function held() {
+    const made = await reviewing();
+    await made.journals.createJournal(made.workspaceId, { title: 'Reviews' });
+    const listing = made.backend.time.listTimeEntries.bind(made.backend.time);
+    const waiting: (() => void)[] = [];
+    const listed = vi
+      .spyOn(made.backend.time, 'listTimeEntries')
+      .mockImplementation(async (query) => {
+        await new Promise<void>((resolve) => {
+          waiting.push(resolve);
+        });
+        return listing(query);
+      });
+    const { view } = show(made);
+    await screen.findByTestId('review-save-entry');
+    await waitFor(() => {
+      expect(waiting).toHaveLength(1);
+    });
+    const answer = async (turn: number) => {
+      waiting[turn]?.();
+      await settle();
+    };
+    return { ...made, view, waiting, listed, answer };
+  }
+
+  const expectNothingToTake = () => {
+    expect(screen.queryByTestId('review-preview')).toBeNull();
+    expect(screen.queryByTestId('review-copy')).toBeNull();
+    expect(screen.getByTestId('review-save-entry')).toBeDisabled();
+  };
+
+  it('gives nothing to copy or save, and is not replaced by the one before it', async () => {
+    const { waiting, answer } = await held();
+    expectNothingToTake();
+    await fireEvent.click(screen.getByTestId('review-period-lastMonth'));
+    await waitFor(() => {
+      expect(waiting).toHaveLength(2);
+    });
+    await answer(1);
+    expect(await preview()).toHaveTextContent('Monthly review');
+    const text = screen.getByTestId('review-preview').textContent;
+    await answer(0);
+    expect(screen.getByTestId('review-preview').textContent).toBe(text);
+
+    // Back to the first period: what came late is not taken for what is asked now.
+    await fireEvent.click(screen.getByTestId('review-period-thisWeek'));
+    await waitFor(() => {
+      expect(waiting).toHaveLength(3);
+    });
+    expectNothingToTake();
+    await answer(2);
+    expect(await preview()).toHaveTextContent('Total: 1h 30m');
+  });
+
+  it('is read anew when the dialog is opened again, and not shown from before', async () => {
+    const { view, waiting, answer } = await held();
+    await view.rerender({ open: false });
+    await answer(0);
+    await view.rerender({ open: true });
+    await waitFor(() => {
+      expect(waiting).toHaveLength(2);
+    });
+    await screen.findByTestId('review-save-entry');
+    expectNothingToTake();
+    await answer(1);
+    expect(await preview()).toHaveTextContent('Total: 1h 30m');
+  });
+
+  it('is not begun again as the boards of the workspace change', async () => {
+    const { workspace, listed, answer } = await held();
+    const before = workspace.containers;
+    await workspace.createBoard({ title: 'Another board' });
+    await settle();
+    expect(workspace.containers).not.toBe(before);
+    await answer(0);
+    await preview();
+    expect(listed).toHaveBeenCalledOnce();
+  });
+});
+
 describe('saving a review', () => {
   it('adds one entry to the journal chosen, and opens it', async () => {
     const made = await reviewing();
@@ -157,7 +235,7 @@ describe('saving a review', () => {
     await journals.createJournal(workspaceId, { title: 'Team notes' });
     const second = await journals.createJournal(workspaceId, { title: 'Reviews' });
     const creating = vi.spyOn(journals, 'createEntry');
-    const onOpenEntry = show(made);
+    const { onOpenEntry } = show(made);
     await preview();
     await fireEvent.change(await screen.findByTestId('review-journal'), {
       target: { value: second.id },
@@ -229,6 +307,25 @@ describe('saving a review', () => {
     expect(await screen.findByTestId('review-no-journal')).toHaveTextContent('not write in them');
   });
 
+  it('says that they are a member now where they joined and the entry was refused', async () => {
+    const made = await reviewing();
+    const theirs = await made.other.journals();
+    const { id } = await theirs.createJournal(made.workspaceId, { title: 'Shared' });
+    vi.spyOn(made.journals, 'createEntry').mockRejectedValueOnce(new BackendError(500));
+    const joining = vi.spyOn(made.backend, 'joinContainer');
+    show(made);
+    await preview();
+    await fireEvent.click(await screen.findByTestId('review-save-entry'));
+    expect(await screen.findByTestId('review-save-problem')).toHaveTextContent(
+      "You're now a member of this journal, but the review isn't in it yet.",
+    );
+    expect(screen.getByTestId('review-save-about')).not.toHaveTextContent('makes you a member');
+    await fireEvent.click(screen.getByTestId('review-save-entry'));
+    await screen.findByTestId('review-open-entry');
+    expect(joining).toHaveBeenCalledOnce();
+    expect((await theirs.listEntries(id)).entries).toHaveLength(1);
+  });
+
   it('joins a journal of another member’s that is open to writers, once it is saved there', async () => {
     const made = await reviewing();
     const theirs = await made.other.journals();
@@ -242,6 +339,42 @@ describe('saving a review', () => {
     await fireEvent.click(save);
     await screen.findByTestId('review-open-entry');
     expect((await theirs.listEntries(id)).entries).toHaveLength(1);
+  });
+});
+
+describe('the journals offered', () => {
+  /** `count` journals listed, of which `writable` may be written in and `gone` are not there. */
+  async function listing(count: number, writable: (at: number) => boolean, gone = [0]) {
+    const made = await reviewing();
+    const { backend, workspaceId, journals } = made;
+    const { id } = await journals.createJournal(workspaceId, { title: 'One' });
+    const one = await backend.container(id);
+    const listed = Array.from({ length: count }, (_, at) => ({
+      ...one,
+      id: `j${at}`,
+      title: `J${at}`,
+    }));
+    vi.spyOn(backend, 'journalList').mockResolvedValue(listed);
+    vi.spyOn(backend, 'container').mockImplementation((asked) => {
+      const at = Number(asked.slice(1));
+      if (gone.includes(at)) return Promise.reject(new BackendError(at % 2 ? 403 : 404));
+      const { joinPermissions: _join, ...read } = one;
+      const permissions = { ...one.permissions, canEdit: writable(at) };
+      return Promise.resolve({ ...read, id: asked, permissions });
+    });
+    return reviewJournals(backend, workspaceId);
+  }
+
+  it('have the one to write in that comes after fifty to read', async () => {
+    const offered = await listing(70, (at) => at === 65);
+    expect(offered).toHaveLength(50);
+    expect(offered[0]).toEqual({ id: 'j65', title: 'J65', writes: 'member' });
+    expect(offered.filter(({ writes }) => writes)).toHaveLength(1);
+  });
+
+  it('lack those that are gone or closed since they were listed, and no other', async () => {
+    const offered = await listing(6, () => true, [1, 2]);
+    expect(offered.map(({ id }) => id)).toEqual(['j0', 'j3', 'j4', 'j5']);
   });
 });
 

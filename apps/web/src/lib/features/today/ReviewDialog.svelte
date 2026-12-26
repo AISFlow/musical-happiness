@@ -9,6 +9,7 @@
 <script lang="ts">
   import './review.css';
 
+  import { untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
 
   import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
@@ -42,17 +43,28 @@
   let { open = $bindable(), workspace, today, onOpenEntry }: Props = $props();
 
   let period = $state<ReviewPeriod>('thisWeek');
-  /** What was read, and for which review: another period's is not shown for this one. */
-  let read = $state.raw<{ of: string; figures: ReviewFigures }>();
+  let read = $state.raw<{ of: object; figures: ReviewFigures }>();
   let turn = $state(0);
   let copyFailed = $state(false);
   const saved = new SvelteMap<string, string>();
 
   const info = $derived(workspace.info);
+  const workspaceId = $derived(info?.id);
+  const role = $derived(info?.role);
+  const userId = $derived(workspace.me?.id);
   const { timeZone, weekStart } = $derived(workspace.regional);
   const span = $derived(reviewSpan(period, today, timeZone, weekStart));
-  const asked = $derived(`${info?.id ?? ''} ${span.from} ${span.to} ${turn}`);
-  const figures = $derived(read?.of === asked ? read.figures : undefined);
+  /**
+   * One asking for a review: a new one for another workspace, role, reader or period, as the
+   * dialog is opened again and at a retry, and none while it is closed. What was read is shown
+   * and saved for the one it was read for alone. The workspace changing in itself, a board of
+   * it renamed or added, asks for nothing: a review is as things were when it was begun.
+   */
+  const asked = $derived.by(() => {
+    if (!open || !workspaceId || !userId) return undefined;
+    return { workspaceId, role, userId, span, timeZone, turn };
+  });
+  const figures = $derived(asked && read?.of === asked ? read.figures : undefined);
 
   const words = $derived(reviewWords(workspace.locale));
   const title = $derived(reviewTitle(span, workspace.locale, timeZone));
@@ -69,25 +81,20 @@
   );
 
   $effect(() => {
-    const userId = workspace.me?.id;
-    if (!open || !info || !userId) return;
     const of = asked;
-    let left = false;
-    const scope = {
-      workspace: info,
-      userId,
-      boards: workspace.containers,
-      span,
-      timeZone,
-      now: Date.now(),
-    };
+    const [here, boards] = untrack(() => [info, workspace.containers] as const);
+    if (!of || !here) return;
+    const stop = new AbortController();
+    const { signal } = stop;
+    const { userId, span, timeZone } = of;
+    const scope = { workspace: here, userId, boards, span, timeZone, now: Date.now(), signal };
     void readReview(workspace.backend, scope, (error) => {
-      if (!left && isSignedOut(error)) workspace.report('load', error);
+      if (isSignedOut(error)) workspace.report('load', error);
     }).then((answer) => {
-      if (!left) read = { of, figures: answer };
+      if (!signal.aborted) read = { of, figures: answer };
     });
     return () => {
-      left = true;
+      stop.abort();
     };
   });
 </script>

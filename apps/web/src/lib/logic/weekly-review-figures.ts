@@ -5,8 +5,8 @@
  *
  * The server keeps no log of some of these, so each figure is what can be
  * told, and says where it is less than the whole: `more` where a list was cut
- * at its limit, `undated` where a card's completion is only as old as its last
- * change.
+ * at its limit, `boardsUnread` and `leftOut` where some were not read at all,
+ * `undated` where a card's completion is only as old as its last change.
  */
 import { completionDateOf } from './board-insights-completion.ts';
 import { dateOfInstant, daysBetween, daysOf, type CalendarDate } from './dates.ts';
@@ -31,8 +31,10 @@ export interface CompletedFigures {
   readonly cards: readonly NamedCard[];
   /** Cards dated by their last change, having no date of completion. */
   readonly undated: number;
-  /** Boards that do not say which of their cards are done, or were past the limit. */
+  /** Boards that do not say which of their cards are done. */
   readonly boardsLeftOut: number;
+  /** Boards that say so, but were past the most that is read. */
+  readonly boardsUnread: number;
 }
 
 /** Whether `card` is given to `userId`, as today's list reckons it: by any property of people. */
@@ -47,7 +49,7 @@ function isAssigned(board: Container, card: Card, userId: string): boolean {
 
 export function completedFigures(
   boards: readonly { readonly board: Container; readonly cards: readonly Card[] }[],
-  boardsLeftOut: number,
+  { boardsLeftOut, boardsUnread }: Pick<CompletedFigures, 'boardsLeftOut' | 'boardsUnread'>,
   { userId, span, timeZone }: { userId: string; span: ReviewSpan; timeZone: string },
 ): CompletedFigures {
   const found = boards.flatMap(({ board, cards }) => {
@@ -74,6 +76,7 @@ export function completedFigures(
     cards: newestFirst.slice(0, NAMED).map(({ title, board, day }) => ({ title, board, day })),
     undated: found.filter(({ undated }) => undated).length,
     boardsLeftOut,
+    boardsUnread,
   };
 }
 
@@ -83,7 +86,10 @@ export interface OverdueFigures {
   readonly cards: readonly NamedCard[];
 }
 
-/** The cards still open that were due by the end of the period and before today. */
+/**
+ * The cards still open that were due by the end of the period and before today. The list is
+ * by when they are due: cut (`isCut`) after one that is not among them, it lacks none of them.
+ */
 export function overdueFigures(
   cards: readonly {
     readonly title: string;
@@ -91,13 +97,13 @@ export function overdueFigures(
     readonly dueDate: string;
     readonly overdueDays: number;
   }[],
-  more: boolean,
+  isCut: boolean,
   span: ReviewSpan,
 ): OverdueFigures {
   const late = cards.filter((card) => card.overdueDays > 0 && card.dueDate <= span.lastDay);
   return {
     count: late.length,
-    more,
+    more: isCut && late.length === cards.length,
     cards: late
       .toSorted((a, b) => b.overdueDays - a.overdueDays)
       .slice(0, NAMED)
@@ -111,7 +117,6 @@ export function overdueFigures(
 
 export interface TimeFigures {
   readonly totalMs: number;
-  readonly more: boolean;
   readonly kinds: readonly { readonly kind: TimeEntryKind; readonly ms: number }[];
   readonly targets: readonly { readonly title: string; readonly ms: number }[];
 }
@@ -124,7 +129,6 @@ export function timeFigures(
     readonly startedAt: number;
     readonly endedAt: number | null;
   }[],
-  more: boolean,
   span: ReviewSpan,
   now: number,
 ): TimeFigures {
@@ -138,7 +142,6 @@ export function timeFigures(
   const longestFirst = (a: { ms: number }, b: { ms: number }): number => b.ms - a.ms;
   return {
     totalMs: sumOf(spent),
-    more,
     kinds: TIME_ENTRY_KINDS.map((kind) => ({
       kind,
       ms: sumOf(spent.filter(({ entry }) => entry.kind === kind)),
@@ -218,21 +221,27 @@ export interface GoalFigure {
   readonly checkins: number;
 }
 
+export interface GoalFigures {
+  readonly goals: readonly GoalFigure[];
+  /** Goals with check-ins in the period, or since, that were past the most that is read. */
+  readonly leftOut: number;
+}
+
 /** A goal's check-ins of the period; undefined for one that had none in it. */
 export function goalFigure(
   title: string,
   history: readonly {
-    readonly postedAt: number;
+    readonly createdAt: number;
     readonly progressPercent: number;
     readonly status: CheckinStatus;
   }[],
   span: ReviewSpan,
 ): GoalFigure | undefined {
-  const ordered = history.toSorted((a, b) => a.postedAt - b.postedAt);
-  const posted = ordered.filter((point) => isWithin(point.postedAt, span));
+  const ordered = history.toSorted((a, b) => a.createdAt - b.createdAt);
+  const posted = ordered.filter((point) => isWithin(point.createdAt, span));
   const last = posted.at(-1);
   if (!last) return undefined;
-  const before = ordered.findLast((point) => point.postedAt < span.from);
+  const before = ordered.findLast((point) => point.createdAt < span.from);
   return {
     title,
     status: last.status,
@@ -302,7 +311,7 @@ export interface ReviewFigures {
   readonly overdue: ReviewPart<OverdueFigures>;
   readonly time: ReviewPart<TimeFigures>;
   readonly routines: ReviewPart<readonly RoutineFigure[]>;
-  readonly goals: ReviewPart<readonly GoalFigure[]>;
+  readonly goals: ReviewPart<GoalFigures>;
   readonly flashcards: ReviewPart<CountedFigure>;
   readonly reading: ReviewPart<ReadingFigures>;
 }
