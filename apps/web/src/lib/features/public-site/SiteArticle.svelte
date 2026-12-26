@@ -3,14 +3,28 @@
   on a wide screen the headings of that page beside it; or, for a board's site with no
   card open, the list of its cards. A reference in a body opens a page of the site; one
   to anything else was emptied by the server and is drawn as nothing to open.
+
+  Under a page are the steps to the ones read before and after it. Each heading has a
+  button that copies the link to its section, and an address that has one opens there.
+  On paper there is the site's title, the page's and its body, and nothing to press.
 -->
 <script lang="ts">
+  import { getAllContexts, mount, unmount, untrack } from 'svelte';
+
+  import PrinterIcon from '@lucide/svelte/icons/printer';
+
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { FileSource } from '$lib/editor/files.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { sectionAsked, sectionLink } from '$lib/logic/public-site-anchors.ts';
+  import { readingOrder, stepsFrom } from '$lib/logic/public-site-nav.ts';
   import type { SiteShell } from '$lib/state/site-reader.ts';
 
+  import SiteLinkRefused from './SiteLinkRefused.svelte';
+  import SiteNeighbors from './SiteNeighbors.svelte';
   import { headingElement, headingsOf, type OutlineHeading } from './site-outline.ts';
   import type { SiteEntry, SiteView } from './site-view.svelte.ts';
 
@@ -31,6 +45,8 @@
 
   const byId = $derived(new Map(entries.map((entry) => [entry.id, entry])));
   const headings = $derived(headingsOf(view.page?.body));
+  const order = $derived(readingOrder(view.tree));
+  const steps = $derived(stepsFrom(order, current));
   // The images and file blocks of the site's pages are its files, read without a session.
   const files: FileSource = $derived({ url: (fileId: string) => view.fileUrl(slug, fileId) });
 
@@ -42,15 +58,92 @@
       return { title: entry.title, icon: entry.icon, kind, href: hrefOf(id) };
     },
     open: (id) => {
-      if (byId.has(id)) onopen(id);
+      if (byId.has(id)) follow(id);
     },
   };
+
+  /** The page asked for from within the article, whose title takes the focus once it is drawn. */
+  let followed: string | undefined;
+
+  /** Opens a page by something in the article, which goes with the page it is in. */
+  function follow(id: string): void {
+    followed = id;
+    onopen(id);
+  }
+
+  /** The focus goes to the title of the page followed to, and is read out from there. */
+  function takeFocus(title: HTMLElement): void {
+    const wanted = followed;
+    // Another page drawn instead was opened otherwise since: it was not followed to.
+    followed = undefined;
+    if (wanted !== undefined && view.page?.id === wanted) title.focus({ preventScroll: true });
+  }
 
   /** Scrolls to the heading of the body that `heading` of the outline is. */
   function goToHeading(heading: OutlineHeading): void {
     headingElement(body, heading)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
+
+  /** Scrolls to the section the address asks for, if the page has it. */
+  function goToAddress(): void {
+    const slug = sectionAsked(location.hash);
+    const heading = headings.find((each) => each.slug === slug);
+    if (heading) headingElement(body, heading)?.scrollIntoView({ block: 'start' });
+  }
+
+  /** The heading whose link the browser would not copy, and that link, while it is shown. */
+  let refused = $state.raw<{ heading: OutlineHeading; link: string } | undefined>();
+
+  function closeRefused(): void {
+    const at = refused && headingElement(body, refused.heading);
+    refused = undefined;
+    at?.querySelector('button')?.focus();
+  }
+
+  const context = getAllContexts();
+
+  /**
+   * Puts the button that copies the link to it at the end of each heading drawn, in a place
+   * of its own: a body keeps its spaces, and those around the button would take a line.
+   */
+  function linkSections(drawn: HTMLElement): () => void {
+    const buttons = headings.flatMap((heading) => {
+      const drawnAs = headingElement(drawn, heading);
+      if (!drawnAs) return [];
+      const target = document.createElement('span');
+      target.className = 'section-link';
+      target.setAttribute('data-print-hide', '');
+      drawnAs.append(target);
+      const linkNow = (): string => sectionLink(location, heading.slug);
+      const props = {
+        iconOnly: true,
+        variant: 'ghost' as const,
+        label: m.public_site_section_copy({ title: heading.text }),
+        testId: 'site-section-copy',
+        get text() {
+          return linkNow();
+        },
+        onCopied: () => {
+          refused = undefined;
+        },
+        onFailed: () => {
+          refused = { heading, link: linkNow() };
+        },
+      };
+      return [{ target, button: untrack(() => mount(CopyButton, { target, props, context })) }];
+    });
+    untrack(goToAddress);
+    return () => {
+      refused = undefined;
+      for (const { target, button } of buttons) {
+        void unmount(button);
+        target.remove();
+      }
+    };
+  }
 </script>
+
+<svelte:window onhashchange={goToAddress} />
 
 <div class="columns">
   <article class="article" data-testid="site-article">
@@ -67,7 +160,7 @@
               onclick={(event: MouseEvent) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
                 event.preventDefault();
-                onopen(card.id);
+                follow(card.id);
               }}
             >
               <span class="card-title">{card.title || m.site_untitled()}</span>
@@ -84,11 +177,24 @@
     {:else if view.pageStatus === 'failed'}
       <p class="lead" role="alert">{m.site_failed()}</p>
     {:else if view.page}
-      <h1 class="page-title" data-testid="site-page-title">
-        {#if view.page.icon}<span aria-hidden="true">{view.page.icon}</span>{/if}
-        {view.page.title || m.site_untitled()}
-      </h1>
-      <div class="body" bind:this={body}>
+      <p class="site-name" data-print-document-title>{shell.siteTitle}</p>
+      <div class="head">
+        <h1 class="page-title" tabindex="-1" data-testid="site-page-title" {@attach takeFocus}>
+          {#if view.page.icon}<span aria-hidden="true">{view.page.icon}</span>{/if}
+          {view.page.title || m.site_untitled()}
+        </h1>
+        <IconButton
+          label={m.public_site_print()}
+          data-testid="site-print"
+          data-print-hide
+          onclick={() => {
+            window.print();
+          }}
+        >
+          <PrinterIcon />
+        </IconButton>
+      </div>
+      <div class="body" bind:this={body} {@attach linkSections}>
         <BodyView doc={view.page.body} {references} {files}>
           {#snippet empty()}
             <p class="lead">{m.site_empty_page()}</p>
@@ -105,9 +211,10 @@
         <div class="skel-bar skel-mid" aria-hidden="true"></div>
       </div>
     {/if}
+    <SiteNeighbors {steps} drawn={view.pageStatus !== 'loading'} {hrefOf} onstep={follow} />
   </article>
   {#if headings.length > 1}
-    <aside class="site-outline" aria-label={m.site_on_this_page()}>
+    <aside class="site-outline" aria-label={m.site_on_this_page()} data-print-hide>
       <p class="site-outline-title">{m.site_on_this_page()}</p>
       <ul role="list">
         {#each headings as heading (heading.at)}
@@ -126,6 +233,7 @@
     </aside>
   {/if}
 </div>
+{#if refused}<SiteLinkRefused link={refused.link} onclose={closeRefused} />{/if}
 
 <style>
   .columns {
@@ -138,13 +246,28 @@
     margin-inline: auto;
     padding: 2rem 1.25rem 6rem;
   }
+  /* Only on paper, where the bar that says it is not (styles/print.css). */
+  .site-name {
+    display: none;
+  }
+  .head {
+    display: flex;
+    align-items: start;
+    gap: 0.5rem;
+  }
   .page-title {
     display: flex;
+    flex: 1;
+    min-inline-size: 0;
     gap: 0.5rem;
     margin-block-end: 1.25rem;
     font-size: 2rem;
     font-weight: 600;
     line-height: 1.25;
+  }
+  /* It takes the focus to be read from, not to be pressed. */
+  .page-title:focus {
+    outline: none;
   }
   .lead {
     margin-block-end: 1.5rem;
@@ -153,6 +276,29 @@
   /* A heading scrolled to stays clear of the site's bar (3.5rem, sticky). */
   .body :global(:is(h1, h2, h3)) {
     scroll-margin-block-start: 4.5rem;
+  }
+  /* As tall as a finger where it has to be, and the line of the heading no taller for it. */
+  .body :global(.section-link) {
+    display: inline-flex;
+    margin-block: -0.75rem;
+    color: var(--muted-foreground);
+    vertical-align: middle;
+    white-space: normal;
+  }
+  /* Seen only when pointed at, it takes no room: a full line would go on to an empty one. */
+  @media (hover: hover) and (pointer: fine) {
+    .article {
+      overflow-x: clip;
+    }
+    .body :global(.section-link) {
+      inline-size: 0;
+    }
+    .body :global(.section-link:not(:focus-within, :has([data-copied]))) {
+      opacity: 0;
+    }
+    .body :global(:is(h1, h2, h3):hover .section-link) {
+      opacity: 1;
+    }
   }
   .more {
     margin-block: 1.5rem 0;
@@ -262,6 +408,24 @@
   @media (min-width: 120rem) {
     .columns {
       grid-template-columns: minmax(0, 1fr) 17rem;
+    }
+  }
+  /* The colours of paper and what is not on it are the app's (styles/print.css). */
+  @media print {
+    .columns {
+      display: block;
+    }
+    .article {
+      max-inline-size: none;
+      padding: 0;
+      overflow: visible;
+    }
+    .page-title {
+      break-after: avoid;
+    }
+    .card,
+    .body :global(:is(pre, table)) {
+      break-inside: avoid;
     }
   }
 </style>

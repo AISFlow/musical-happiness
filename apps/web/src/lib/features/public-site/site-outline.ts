@@ -5,13 +5,19 @@
  * above it and an empty heading in it move none of the others.
  */
 import { HEADING_TAGS } from '$lib/editor/render.ts';
+import { headingSlugs } from '$lib/logic/public-site-anchors.ts';
 
-/** A heading of the outline: its text, its level, and where the body draws it. */
+/** A heading of the outline: its text, its level, its address, and where the body draws it. */
 export interface OutlineHeading {
   text: string;
   level: number;
   /** Its place among the headings the body draws, the empty ones too. */
   at: number;
+  /**
+   * What an address calls it after the `#`. The element drawn has no such `id`: it could
+   * be the one of something of the page around it, so an address is looked up here.
+   */
+  slug: string;
 }
 
 /** What the body draws its headings as. */
@@ -30,7 +36,7 @@ function textOf(node: unknown): string {
  * not draw as a heading (the validator refuses it) is none.
  */
 export function headingsOf(doc: unknown): OutlineHeading[] {
-  const found: OutlineHeading[] = [];
+  const found: Omit<OutlineHeading, 'slug'>[] = [];
   let drawn = 0;
   const walk = (node: unknown): void => {
     if (typeof node !== 'object' || node === null) return;
@@ -46,7 +52,8 @@ export function headingsOf(doc: unknown): OutlineHeading[] {
     if (Array.isArray(content)) content.forEach(walk);
   };
   walk(doc);
-  return found;
+  const slugs = headingSlugs(found.map((heading) => heading.text));
+  return found.map((heading, place) => ({ ...heading, slug: slugs[place] ?? '' }));
 }
 
 /** The element `heading` is drawn as in `body`, the element the body is drawn into. */

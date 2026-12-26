@@ -136,7 +136,7 @@
 
 <Tooltip.Provider>
   <div class="site" data-testid="public-site">
-    <header class="bar">
+    <header class="bar" data-print-hide>
       <Tooltip.Tip text={contentsLabel}>
         {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
           <Button
@@ -229,6 +229,7 @@
           class="site-nav"
           aria-label={m.site_contents()}
           hidden={!contentsVisible}
+          data-print-hide
         >
           <SiteContents tree={view.tree} {current} {hrefOf} onopen={openPage} />
         </nav>
@@ -408,6 +409,16 @@
   @media (min-width: 120rem) {
     .body {
       grid-template-columns: 19rem minmax(0, 1fr);
+    }
+  }
+  /* The page alone, as wide as the paper: the bar and the contents are not on it. */
+  @media print {
+    .site {
+      min-block-size: 0;
+      padding-block-end: 0;
+    }
+    .body {
+      display: block;
     }
   }
 </style>
