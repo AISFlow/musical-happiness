@@ -128,6 +128,7 @@ describe('the page of a booking page', () => {
   it('books the slot chosen, for the name and address given', async () => {
     const claim = vi.fn<PublicBookings['claim']>((_token, asked) =>
       Promise.resolve({
+        id: 'booking-1',
         slotStart: asked.slotStart,
         slotEnd: asked.slotStart + HOUR / 2,
         timeZone: 'Asia/Seoul',

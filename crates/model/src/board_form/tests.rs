@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use super::assignment::pick_index;
 use super::*;
 use crate::json_types::PropertyValueRef;
 use crate::{CardPropertyDefinition, PropertyColor, PropertyOption, RefusalReason, Refusals};
@@ -43,6 +44,7 @@ fn when(property_id: &str, value: &str) -> FieldCondition {
     FieldCondition {
         property_id: property_id.to_owned(),
         equals_option_id: value.to_owned(),
+        operator: ConditionOperator::Equals,
     }
 }
 

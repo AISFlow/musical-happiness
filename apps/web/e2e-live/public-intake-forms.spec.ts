@@ -1,7 +1,8 @@
 /**
  * An intake form of a board on the real server: its admin makes it in the
  * board's share dialog (questions, one shown by a select's answer and one by
- * a checkbox, consent, a value set unasked, an option drawn at random), a
+ * a checkbox or an answer to another, consent, a value set unasked, an option
+ * drawn at random), a
  * browser signed in as nobody fills it in at 390 pixels (inputs of 16px, as
  * tall as a finger, nothing wider than the page), a missing answer and
  * missing consent are said before anything is sent, the card it sends lands
@@ -159,14 +160,24 @@ test('a form made in the share dialog takes a card from anyone with its link, un
   await addQuestion(ownerPage, 'Urgent');
   await addQuestion(ownerPage, 'Contact');
   const questions = editor.getByTestId('form-question');
-  await questions
-    .nth(1)
-    .getByTestId('form-question-show-when')
-    .selectOption({ label: 'Kind is Bug' });
-  await questions
-    .nth(3)
-    .getByTestId('form-question-show-when')
-    .selectOption({ label: 'Urgent is checked' });
+  // Shown while the kind is a bug.
+  await questions.nth(1).getByTestId('form-rule-add').click();
+  const stepsRule = questions.nth(1).getByTestId('form-rule');
+  await expect(stepsRule.getByTestId('form-rule-question')).toHaveValue('kind');
+  await stepsRule.getByTestId('form-rule-operator').selectOption({ label: 'is' });
+  await stepsRule.getByTestId('form-rule-value').selectOption({ label: 'Bug' });
+  // Shown while it is urgent, or the steps are told: either is enough.
+  await questions.nth(3).getByTestId('form-rule-add').click();
+  await questions.nth(3).getByTestId('form-rule-add').click();
+  const contactRules = questions.nth(3).getByTestId('form-rule');
+  await expect(contactRules).toHaveCount(2);
+  await contactRules.first().getByTestId('form-rule-question').selectOption({ label: 'Urgent' });
+  await contactRules.last().getByTestId('form-rule-question').selectOption({ label: 'Steps' });
+  await contactRules
+    .last()
+    .getByTestId('form-rule-operator')
+    .selectOption({ label: 'is answered' });
+  await questions.nth(3).getByTestId('form-rule-mode').selectOption({ value: 'any' });
   await questions.nth(3).getByTestId('form-question-required').click();
   await editor.getByTestId('form-add-default').selectOption({ label: 'Source' });
   await editor
@@ -186,6 +197,14 @@ test('a form made in the share dialog takes a card from anyone with its link, un
   ).json()) as Schemas['BoardForm'][];
   expect(made?.randomAssignment).toMatchObject({ propertyId: 'cohort', optionIds: ['ca', 'cb'] });
   expect(made?.defaultProperties).toEqual({ source: 'web form' });
+  expect(made?.fields[1]?.showWhen).toEqual({ propertyId: 'kind', equalsOptionId: 'bug' });
+  expect(made?.fields[3]).toMatchObject({
+    conditionMode: 'any',
+    conditions: [
+      { propertyId: 'urgent', equalsOptionId: 'true' },
+      { propertyId: 'steps', equalsOptionId: '', operator: 'isNotEmpty' },
+    ],
+  });
   await expect(row.getByTestId('board-form-count')).toHaveText('Responses: 0');
   const firstLink = (await row.getByTestId('board-form-link').getAttribute('href')) ?? '';
   expect(firstLink).toMatch(/\/forms\/[^/]+$/);

@@ -269,6 +269,31 @@ describe('a form whose choices changed', () => {
     });
   });
 
+  it('does not name a question that the choices left hide', async () => {
+    const waiting = { ...TAGS, showWhen: { propertyId: 'kind', equalsOptionId: 'bug' } };
+    const narrower = {
+      ...FORM,
+      fields: [
+        { ...KIND, options: KIND.options.slice(1) },
+        { ...waiting, options: waiting.options.slice(1) },
+        WHERE,
+      ],
+    };
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce({ ...FORM, fields: [KIND, waiting, WHERE] })
+      .mockResolvedValue(narrower);
+    const refusal = new BackendError(400, {
+      errors: [{ pointer: '/values/kind', reason: 'unknown_option' }],
+    });
+    opened(read, () => Promise.reject(refusal));
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    // The kind went, and with it what showed the tags: they cannot be chosen again.
+    expect(await screen.findByText(/The choices of Kind changed/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Blue')).toBeNull();
+  });
+
   it('takes back a consent the form read again shows other words for', async () => {
     const read = vi
       .fn<PublicForms['read']>()

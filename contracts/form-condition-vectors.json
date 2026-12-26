@@ -1,0 +1,331 @@
+{
+  "description": "Shared test vectors of the rules a question of an intake form is shown by: for each form and the answers it holds, the questions shown and what is sent for them. The server (crates/model/src/board_form/condition.rs, public.rs) and the web app (apps/web/src/lib/logic/intake-form.ts) each give every one. Answers are as a card keeps them, so that both read the same.",
+  "properties": [
+    { "id": "kind", "type": "select", "options": ["bug", "idea"] },
+    { "id": "tags", "type": "multiSelect", "options": ["x", "y", "z"] },
+    { "id": "urgent", "type": "checkbox", "options": [] },
+    { "id": "notes", "type": "text", "options": [] },
+    { "id": "mail", "type": "email", "options": [] },
+    { "id": "more", "type": "text", "options": [] }
+  ],
+  "cases": [
+    {
+      "name": "a rule as it was before operators asks for its value",
+      "fields": [
+        { "propertyId": "kind" },
+        {
+          "propertyId": "more",
+          "showWhen": { "propertyId": "kind", "equalsOptionId": "bug" }
+        }
+      ],
+      "answers": { "kind": "bug", "more": "steps" },
+      "shown": ["kind", "more"],
+      "sent": { "kind": "bug", "more": "steps" }
+    },
+    {
+      "name": "what a hidden question holds is not sent",
+      "fields": [
+        { "propertyId": "kind" },
+        {
+          "propertyId": "more",
+          "showWhen": { "propertyId": "kind", "equalsOptionId": "bug" }
+        }
+      ],
+      "answers": { "kind": "idea", "more": "steps" },
+      "shown": ["kind"],
+      "sent": { "kind": "idea" }
+    },
+    {
+      "name": "another option is not the value",
+      "fields": [
+        { "propertyId": "kind" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "kind",
+            "equalsOptionId": "bug",
+            "operator": "notEquals"
+          }
+        }
+      ],
+      "answers": { "kind": "idea", "more": "why" },
+      "shown": ["kind", "more"],
+      "sent": { "kind": "idea", "more": "why" }
+    },
+    {
+      "name": "no answer is not the value either",
+      "fields": [
+        { "propertyId": "kind" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "kind",
+            "equalsOptionId": "bug",
+            "operator": "notEquals"
+          }
+        }
+      ],
+      "answers": {},
+      "shown": ["kind", "more"],
+      "sent": {}
+    },
+    {
+      "name": "a checkbox not answered is not checked, and so not equal to checked",
+      "fields": [
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "urgent",
+            "equalsOptionId": "true",
+            "operator": "notEquals"
+          }
+        },
+        {
+          "propertyId": "notes",
+          "showWhen": { "propertyId": "urgent", "equalsOptionId": "false" }
+        },
+        {
+          "propertyId": "mail",
+          "showWhen": {
+            "propertyId": "urgent",
+            "equalsOptionId": "false",
+            "operator": "notEquals"
+          }
+        }
+      ],
+      "answers": {},
+      "shown": ["urgent", "more", "notes"],
+      "sent": {}
+    },
+    {
+      "name": "a list includes a choice among others",
+      "fields": [
+        { "propertyId": "tags" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "tags",
+            "equalsOptionId": "y",
+            "operator": "includes"
+          }
+        }
+      ],
+      "answers": { "tags": ["x", "y"], "more": "why y" },
+      "shown": ["tags", "more"],
+      "sent": { "tags": ["x", "y"], "more": "why y" }
+    },
+    {
+      "name": "a list without the choice, or no list, does not include it",
+      "fields": [
+        { "propertyId": "tags" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "tags",
+            "equalsOptionId": "y",
+            "operator": "includes"
+          }
+        }
+      ],
+      "answers": { "tags": ["x"], "more": "why y" },
+      "shown": ["tags"],
+      "sent": { "tags": ["x"] }
+    },
+    {
+      "name": "white space alone is no answer",
+      "fields": [
+        { "propertyId": "notes" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "notes",
+            "equalsOptionId": "",
+            "operator": "isEmpty"
+          }
+        },
+        {
+          "propertyId": "mail",
+          "showWhen": {
+            "propertyId": "notes",
+            "equalsOptionId": "",
+            "operator": "isNotEmpty"
+          }
+        }
+      ],
+      "answers": {
+        "notes": " \t\u0085",
+        "more": "say more",
+        "mail": "a@example.test"
+      },
+      "shown": ["notes", "more"],
+      "sent": { "more": "say more" }
+    },
+    {
+      "name": "a list of no choices is no answer, one of a choice is one",
+      "fields": [
+        { "propertyId": "tags" },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "tags",
+            "equalsOptionId": "",
+            "operator": "isEmpty"
+          }
+        },
+        {
+          "propertyId": "mail",
+          "showWhen": {
+            "propertyId": "tags",
+            "equalsOptionId": "",
+            "operator": "isNotEmpty"
+          }
+        }
+      ],
+      "answers": { "tags": ["z"], "more": "none", "mail": "a@example.test" },
+      "shown": ["tags", "mail"],
+      "sent": { "tags": ["z"], "mail": "a@example.test" }
+    },
+    {
+      "name": "all of the rules hold, the first of them showWhen",
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "more",
+          "showWhen": { "propertyId": "kind", "equalsOptionId": "bug" },
+          "conditions": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        }
+      ],
+      "answers": { "kind": "bug", "urgent": "true", "more": "now" },
+      "shown": ["kind", "urgent", "more"],
+      "sent": { "kind": "bug", "urgent": "true", "more": "now" }
+    },
+    {
+      "name": "one rule of all that does not hold hides the question",
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "more",
+          "conditionMode": "all",
+          "conditions": [
+            { "propertyId": "kind", "equalsOptionId": "bug" },
+            { "propertyId": "urgent", "equalsOptionId": "true" }
+          ]
+        }
+      ],
+      "answers": { "kind": "bug", "more": "now" },
+      "shown": ["kind", "urgent"],
+      "sent": { "kind": "bug" }
+    },
+    {
+      "name": "one rule of any that holds is enough",
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "tags" },
+        {
+          "propertyId": "more",
+          "conditionMode": "any",
+          "showWhen": { "propertyId": "kind", "equalsOptionId": "bug" },
+          "conditions": [
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        }
+      ],
+      "answers": { "kind": "idea", "tags": ["x"], "more": "tagged" },
+      "shown": ["kind", "tags", "more"],
+      "sent": { "kind": "idea", "tags": ["x"], "more": "tagged" }
+    },
+    {
+      "name": "no rule of any holds",
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "tags" },
+        {
+          "propertyId": "more",
+          "conditionMode": "any",
+          "conditions": [
+            { "propertyId": "kind", "equalsOptionId": "bug" },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        }
+      ],
+      "answers": { "kind": "idea", "tags": ["y"], "more": "tagged" },
+      "shown": ["kind", "tags"],
+      "sent": { "kind": "idea", "tags": ["y"] }
+    },
+    {
+      "name": "any of no rules is no rule",
+      "fields": [
+        { "propertyId": "more", "conditionMode": "any", "conditions": [] }
+      ],
+      "answers": { "more": "always" },
+      "shown": ["more"],
+      "sent": { "more": "always" }
+    },
+    {
+      "name": "a hidden question answers nothing, not even that it is empty or not a value",
+      "fields": [
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "kind",
+          "showWhen": { "propertyId": "urgent", "equalsOptionId": "true" }
+        },
+        {
+          "propertyId": "more",
+          "showWhen": {
+            "propertyId": "kind",
+            "equalsOptionId": "",
+            "operator": "isEmpty"
+          }
+        },
+        {
+          "propertyId": "notes",
+          "showWhen": {
+            "propertyId": "kind",
+            "equalsOptionId": "bug",
+            "operator": "notEquals"
+          }
+        }
+      ],
+      "answers": { "kind": "idea", "more": "a", "notes": "b" },
+      "shown": ["urgent"],
+      "sent": {}
+    },
+    {
+      "name": "any passes over a rule on a hidden question",
+      "fields": [
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "kind",
+          "showWhen": { "propertyId": "urgent", "equalsOptionId": "true" }
+        },
+        { "propertyId": "tags" },
+        {
+          "propertyId": "more",
+          "conditionMode": "any",
+          "conditions": [
+            { "propertyId": "kind", "equalsOptionId": "bug" },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "",
+              "operator": "isNotEmpty"
+            }
+          ]
+        }
+      ],
+      "answers": { "kind": "bug", "tags": ["z"], "more": "tagged" },
+      "shown": ["urgent", "tags", "more"],
+      "sent": { "tags": ["z"], "more": "tagged" }
+    }
+  ]
+}

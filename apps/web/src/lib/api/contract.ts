@@ -201,9 +201,10 @@ export interface paths {
          * A booking page, as whoever holds its address reads it
          * @description The page's title, description and time zone, how long a slot is, and the slots it
          *     offers from now on, at most 500, each as its start and end in milliseconds since the
-         *     Unix epoch: the slots of its host's weekly windows that overlap no slot booked of
-         *     their pages. Nothing else is told: not the board, its workspace or organization,
-         *     who hosts the page, or who booked what. No session is needed, and one that comes
+         *     Unix epoch: the slots of its host's weekly windows that the slots booked of their pages
+         *     leave free, with the time a window keeps around them and the most bookings a day may
+         *     have. Nothing else is told: not the board, its workspace or organization, who hosts the
+         *     page, who booked what, or why a time is not offered. No session is needed, and one that comes
          *     along is not looked at. 404 unless the token opens a page that offers slots; 429 for
          *     an address that has had many such answers within a minute.
          */
@@ -231,9 +232,10 @@ export interface paths {
          *     the host. The slot, a card on the page's board for it and a confirmation to the
          *     address are stored in one transaction, or none of them: 400 with the reason
          *     `slot_not_offered` for a time the page does not offer (or no longer offers), 409
-         *     with the reason `slot_taken` for a slot booked first, or one overlapping it,
-         *     whoever asked at the same moment; an address holds at most 3 slots of a page to
-         *     come. The answer is the slot's start and end, and the page's time zone. No session
+         *     with the reason `slot_taken` for a slot booked first, one closer to it than either
+         *     keeps free, or one of a day that has as many bookings as it may, whoever asked at the
+         *     same moment; an address holds at most 3 slots of a page to come. The answer is the
+         *     booking's identifier, the slot's start and end, and the page's time zone. No session
          *     is needed, and one that comes along is not looked at. 404 unless the token opens a
          *     page that offers slots; 429 for an address that asked for 30 slots within ten
          *     minutes.
@@ -518,9 +520,9 @@ export interface paths {
          *     its button, whether it asks for consent and in which words (`consentText`) with
          *     their digest (`consentDigest`, the SHA-256 of the text's UTF-8 bytes in lowercase
          *     hexadecimal, told only where consent is asked for), and its questions in order, each with the type of its answer, the options of a `select` or `multiSelect`,
-         *     whether it must be answered, and the earlier question whose answer shows it
-         *     (`showWhen`). A question of a property the board no longer has, or that waits for a
-         *     value no longer there, is left out. Nothing else of the board is told: not the
+         *     whether it must be answered, and the rules on earlier answers that show it
+         *     (`showWhen`, `conditions` and `conditionMode`). A question of a property the board no
+         *     longer has, or that waits for a value no longer there, is left out. Nothing else of the board is told: not the
          *     board, its workspace or organization, who made the form, the values it sets unasked,
          *     what it draws, or how many cards it took. The token, the form, its board and the
          *     policy of its organization are read in one snapshot: a new token or a change of the
@@ -555,8 +557,8 @@ export interface paths {
          *     the words agreed to as `getPublicForm` told it. Consent is taken only to the words
          *     the form has as the card is stored: a digest of other words, or none where the form
          *     asks for consent (it asks where it did not when it was read), is answered 409 with
-         *     the reason `consent_changed`, and nothing is stored. A question that its `showWhen`
-         *     hides needs no answer, and what is sent for it is dropped; one that is shown and
+         *     the reason `consent_changed`, and nothing is stored. A question that its rules
+         *     hide needs no answer, and what is sent for it is dropped; one that is shown and
          *     required must be answered, and every answer must fit its property: a choice its
          *     `select` or `multiSelect` no longer offers (taken away or replaced since the form
          *     was read) is refused under `/values/<propertyId>` with the reason `unknown_option`.
@@ -5702,7 +5704,11 @@ export interface paths {
          * @description Makes a page whose address (`/book/{token}`, the token the server makes) offers
          *     whoever holds it, without an account, the slots of the caller's weekly windows
          *     (`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)
-         *     that overlap no slot booked of the caller's pages. Each slot booked becomes a card on
+         *     that the slots booked of the caller's pages leave free: a window may keep up to 120
+         *     minutes free before and after each of its slots (`bufferBeforeMinutes`,
+         *     `bufferAfterMinutes`; between two slots the longer of the two counts, whichever page
+         *     asks for it), and offer no more once the day has `maxBookingsPerDay` bookings of the
+         *     caller's, up to 50. Each slot booked becomes a card on
          *     the board, made by nobody, due at the slot where the board has a due date property.
          *     For a member who may share the board, its admins, as for its forms: an enabled page
          *     is a public link of the board (403 for anybody else who sees it); a guest, a template
@@ -6349,8 +6355,13 @@ export interface paths {
          *     cards for the board from anybody who holds it, without an account. It asks for the
          *     card's title, a note that becomes its body, and the values of at most 50 of the
          *     board's properties (`fields`) of the types `text`, `number`, `select`,
-         *     `multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`; a field may be shown
-         *     only while an earlier `select` or `checkbox` field has a value (`showWhen`). It may
+         *     `multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`. A field may be shown
+         *     only while rules on the answers to earlier fields hold: one (`showWhen`), or up to
+         *     five of both that and `conditions`, all of them or any (`conditionMode`). A rule asks
+         *     that the answer of a `select` or `checkbox` is or is not a value (`equals`, which one
+         *     without an `operator` asks, and `notEquals`), that a `multiSelect` `includes` one, or
+         *     that there is an answer or none (`isNotEmpty`, `isEmpty`, of any type but `checkbox`);
+         *     none holds of a field that is itself hidden. It may
          *     set values unasked (`defaultProperties`), ask for consent (`consentRequired`), and
          *     draw an option of a `select` property for each card (`randomAssignment`). Settings
          *     that do not fit the board's properties are refused (400) at the member at fault; a
@@ -15465,6 +15476,11 @@ export interface components {
         /** @description What a guest is told of the slot they booked. */
         BookingClaimed: {
             /**
+             * @description The booking's identifier: what its event in the guest's calendar is told apart by.
+             *     It opens nothing.
+             */
+            id: string;
+            /**
              * Format: int64
              * @description When it ends, in milliseconds since the Unix epoch.
              */
@@ -15551,8 +15567,27 @@ export interface components {
         BookingStatus: "booked" | "cancelled";
         /** @description A window of the week a page offers slots in, in the page's time zone. */
         BookingWindow: {
+            /**
+             * Format: int32
+             * @description The minutes kept free of the host's other bookings after each of its slots. Left
+             *     out, none.
+             */
+            bufferAfterMinutes?: number;
+            /**
+             * Format: int32
+             * @description The minutes kept free of the host's other bookings before each of its slots. Left
+             *     out, none.
+             */
+            bufferBeforeMinutes?: number;
             /** @description When it closes, `HH:MM`, after it opens on the same day. */
             end: string;
+            /**
+             * Format: int32
+             * @description The bookings of the host, through any of their pages, from which on a day in the
+             *     page's time zone offers no more slots; of several windows of one weekday, the least
+             *     counts. Left out, as many as fit.
+             */
+            maxBookingsPerDay?: number;
             /** @description When it opens, `HH:MM`. */
             start: string;
             /**
@@ -16877,6 +16912,16 @@ export interface components {
          * @enum {string}
          */
         ConceptBridgeKey: "fvoci" | "notion" | "obsidian" | "trello_jira_linear" | "confluence_office" | "evernote_keep_day_one" | "spreadsheet_csv" | "academic_lms";
+        /**
+         * @description How the rules of a field are taken together.
+         * @enum {string}
+         */
+        ConditionMode: "all" | "any";
+        /**
+         * @description What a `FieldCondition` asks of the earlier answer.
+         * @enum {string}
+         */
+        ConditionOperator: "equals" | "notEquals" | "includes" | "isEmpty" | "isNotEmpty";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -18453,15 +18498,18 @@ export interface components {
             id: string;
         };
         /**
-         * @description When a field is shown: while an earlier field of the form, a `select` or a
-         *     `checkbox`, has this value.
+         * @description A rule a field is shown by: what the answer to an earlier field of the form, itself
+         *     shown, has to be.
          */
         FieldCondition: {
             /**
-             * @description The option of the `select` it must have, or `"true"` (checked) or `"false"`
-             *     (not checked) for a `checkbox`.
+             * @description The value `operator` compares with: an option of a `select` or a `multiSelect`, or
+             *     `"true"` (checked) or `"false"` (not checked) for a `checkbox`. Empty for `isEmpty`
+             *     and `isNotEmpty`.
              */
             equalsOptionId: string;
+            /** @description What is asked of the answer. Left out, `equals`. */
+            operator?: components["schemas"]["ConditionOperator"];
             /** @description The property of the earlier field. */
             propertyId: string;
         };
@@ -18672,6 +18720,13 @@ export interface components {
         };
         /** @description A property of the board that a form asks for. */
         FormField: {
+            /** @description Whether all of its rules have to hold or any. Left out, `all`. */
+            conditionMode?: components["schemas"]["ConditionMode"];
+            /**
+             * @description More rules it is shown by, after `showWhen`: at most 5 of a field, that one among
+             *     them.
+             */
+            conditions?: components["schemas"]["FieldCondition"][];
             /** @description What is shown under the field. */
             helpText: string;
             /** @description What the field is called on the form; empty, the property's name. */
@@ -24098,6 +24153,10 @@ export interface components {
         };
         /** @description A field of a `PublicBoardForm`. */
         PublicFormField: {
+            /** @description Whether all of its rules have to hold or any; left out, `all`. */
+            conditionMode?: components["schemas"]["ConditionMode"];
+            /** @description More rules it is shown by, after `showWhen`; left out, none. */
+            conditions?: components["schemas"]["FieldCondition"][];
             /** @description What is shown under it. */
             helpText: string;
             /** @description What the field is called. */

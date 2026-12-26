@@ -1,0 +1,287 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    BoardFormSettings, FormSubmission, JsonMap, PropertyColor, PropertyOption, PublicBoardForm,
+    RefusalReason,
+};
+
+/// A property of the vectors: its identifier, its kind and its options.
+#[derive(Deserialize)]
+struct VectorProperty {
+    id: String,
+    #[serde(rename = "type")]
+    kind: PropertyType,
+    options: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    fields: Vec<FormField>,
+    answers: JsonMap,
+    shown: Vec<String>,
+    sent: JsonMap,
+}
+
+#[derive(Deserialize)]
+struct Vectors {
+    properties: Vec<VectorProperty>,
+    cases: Vec<Case>,
+}
+
+fn vectors() -> Vectors {
+    serde_json::from_str(include_str!(
+        "../../../../../contracts/form-condition-vectors.json"
+    ))
+    .expect("the vectors are read")
+}
+
+fn board() -> Vec<CardPropertyDefinition> {
+    let definition = |property: VectorProperty| {
+        let mut definition = CardPropertyDefinition::new(&property.id, &property.id, property.kind);
+        definition.options = property
+            .options
+            .iter()
+            .map(|option| PropertyOption::new(option, option, PropertyColor::Default))
+            .collect();
+        definition
+    };
+    vectors().properties.into_iter().map(definition).collect()
+}
+
+fn form(fields: Vec<FormField>) -> BoardFormSettings {
+    BoardFormSettings {
+        title: "Report".to_owned(),
+        fields,
+        ..BoardFormSettings::default()
+    }
+}
+
+fn field(property_id: &str, mode: ConditionMode, conditions: &[FieldCondition]) -> FormField {
+    FormField {
+        property_id: property_id.to_owned(),
+        conditions: conditions.to_vec(),
+        condition_mode: mode,
+        ..FormField::default()
+    }
+}
+
+fn rule(property_id: &str, operator: ConditionOperator, value: &str) -> FieldCondition {
+    FieldCondition {
+        property_id: property_id.to_owned(),
+        equals_option_id: value.to_owned(),
+        operator,
+    }
+}
+
+/// The properties a public form asks for, in order.
+fn asked(form: &PublicBoardForm) -> Vec<&str> {
+    form.fields
+        .iter()
+        .map(|field| field.property_id.as_str())
+        .collect()
+}
+
+#[test]
+fn every_vector_shows_and_keeps_what_the_web_app_does() {
+    let definitions = board();
+    for case in vectors().cases {
+        let settings = form(case.fields);
+        assert_eq!(settings.check(&definitions), Ok(()), "{}", case.name);
+        let public = PublicBoardForm::of(&settings, &definitions);
+        let submission = FormSubmission {
+            title: "A card".to_owned(),
+            values: case.answers,
+            ..FormSubmission::default()
+        };
+        let shown: Vec<&str> = asked(&public)
+            .into_iter()
+            .zip(public.shown(&submission))
+            .filter_map(|(id, shown)| shown.then_some(id))
+            .collect();
+        assert_eq!(shown, case.shown, "{}", case.name);
+        assert_eq!(public.answers(&submission), Ok(case.sent), "{}", case.name);
+    }
+}
+
+#[test]
+fn a_hidden_question_is_not_required_and_a_shown_one_is() {
+    let settings = form(vec![
+        field("kind", ConditionMode::All, &[]),
+        field("tags", ConditionMode::All, &[]),
+        FormField {
+            required: true,
+            ..field(
+                "more",
+                ConditionMode::Any,
+                &[
+                    rule("kind", ConditionOperator::Equals, "bug"),
+                    rule("tags", ConditionOperator::Includes, "x"),
+                ],
+            )
+        },
+    ]);
+    let public = PublicBoardForm::of(&settings, &board());
+    let sent = |values: Value| {
+        public.answers(&FormSubmission {
+            title: "A card".to_owned(),
+            values: serde_json::from_value(values).expect("an object"),
+            ..FormSubmission::default()
+        })
+    };
+    assert!(sent(json!({"kind": "idea", "tags": ["y"]})).is_ok());
+    let refused = sent(json!({"kind": "idea", "tags": ["x"]})).expect_err("shown and required");
+    let places: Vec<_> = refused
+        .iter()
+        .map(|one| (&*one.pointer, one.reason))
+        .collect();
+    assert_eq!(places, [("/values/more", RefusalReason::Required)]);
+}
+
+#[test]
+fn a_field_stored_before_there_were_operators_reads_and_writes_as_it_was() {
+    let stored = json!({
+        "propertyId": "more", "label": "", "helpText": "", "required": false,
+        "showWhen": {"propertyId": "kind", "equalsOptionId": "bug"},
+    });
+    let read: FormField = serde_json::from_value(stored.clone()).expect("a field");
+    assert_eq!(
+        read.show_when,
+        Some(rule("kind", ConditionOperator::Equals, "bug"))
+    );
+    assert_eq!(
+        (read.conditions.len(), read.condition_mode),
+        (0, ConditionMode::All)
+    );
+    assert_eq!(serde_json::to_value(&read).expect("written"), stored);
+    let without_value: FieldCondition =
+        serde_json::from_value(json!({"propertyId": "kind", "operator": "isEmpty"}))
+            .expect("an emptiness rule names no value");
+    assert_eq!(without_value, rule("kind", ConditionOperator::IsEmpty, ""));
+}
+
+#[test]
+fn a_rule_is_refused_where_its_earlier_field_cannot_answer_it() {
+    use ConditionOperator::{Equals, Includes, IsEmpty, IsNotEmpty, NotEquals};
+    let good = [
+        rule("kind", NotEquals, "bug"),
+        rule("tags", Includes, "x"),
+        rule("notes", IsNotEmpty, ""),
+        rule("urgent", NotEquals, "true"),
+        rule("mail", IsEmpty, ""),
+    ];
+    let bad = [
+        rule("tags", Equals, "x"),
+        rule("kind", Includes, "bug"),
+        rule("notes", Equals, "words"),
+        rule("urgent", IsEmpty, ""),
+        rule("kind", IsEmpty, "bug"),
+    ];
+    let worse = [
+        rule("kind", NotEquals, "gone"),
+        rule("more", IsEmpty, ""),
+        rule("later", IsEmpty, ""),
+        rule("nobody", IsEmpty, ""),
+    ];
+    let mut definitions = board();
+    definitions.push(CardPropertyDefinition::new(
+        "later",
+        "Later",
+        PropertyType::Text,
+    ));
+    let refused = |rules: &[FieldCondition], show_when: Option<FieldCondition>| {
+        let mut fields: Vec<FormField> = ["kind", "tags", "urgent", "notes", "mail"]
+            .iter()
+            .map(|id| field(id, ConditionMode::All, &[]))
+            .collect();
+        fields.push(FormField {
+            show_when,
+            ..field("more", ConditionMode::Any, rules)
+        });
+        fields.push(field("later", ConditionMode::All, &[]));
+        match form(fields).check(&definitions) {
+            Ok(()) => Vec::new(),
+            Err(refused) => refused
+                .iter()
+                .map(|one| (one.pointer.clone(), one.reason))
+                .collect(),
+        }
+    };
+    assert_eq!(refused(&good, None), []);
+    let each = |rules: &[FieldCondition]| -> Vec<(String, RefusalReason)> {
+        (0..rules.len())
+            .map(|at| (format!("/fields/5/conditions/{at}"), RefusalReason::Invalid))
+            .collect()
+    };
+    assert_eq!(refused(&bad, None), each(&bad));
+    assert_eq!(refused(&worse, None), each(&worse));
+    assert_eq!(
+        refused(&good, Some(rule("kind", Equals, "bug"))),
+        [("/fields/5/conditions".to_owned(), RefusalReason::TooLong)],
+        "showWhen is one of the five"
+    );
+}
+
+#[test]
+fn rules_on_what_the_board_no_longer_has_settle_alike_as_shown_and_as_pruned() {
+    use ConditionMode::{All, Any};
+    use ConditionOperator::{Equals, Includes, NotEquals};
+    let is_gone = rule("kind", Equals, "bug");
+    let is_not_gone = rule("kind", NotEquals, "bug");
+    let live = rule("tags", Includes, "x");
+    let mut definitions = board();
+    definitions[0].options.retain(|option| option.id != "bug");
+    let mut left: BTreeMap<&str, Option<Vec<FieldCondition>>> = BTreeMap::new();
+    for (name, mode, rules) in [
+        (
+            "all, one can never hold",
+            All,
+            vec![is_gone.clone(), live.clone()],
+        ),
+        (
+            "all, one always holds",
+            All,
+            vec![is_not_gone.clone(), live.clone()],
+        ),
+        (
+            "any, one can never hold",
+            Any,
+            vec![is_gone.clone(), live.clone()],
+        ),
+        (
+            "any, one always holds",
+            Any,
+            vec![is_not_gone.clone(), live.clone()],
+        ),
+        ("any, none can hold", Any, vec![is_gone]),
+        ("one that always holds", All, vec![is_not_gone]),
+    ] {
+        let stored = form(vec![
+            field("kind", All, &[]),
+            field("tags", All, &[]),
+            field("more", mode, &rules),
+        ]);
+        let pruned = stored.clone().pruned(&definitions);
+        assert_eq!(pruned.check(&definitions), Ok(()), "{name}");
+        assert_eq!(
+            PublicBoardForm::of(&pruned, &definitions),
+            PublicBoardForm::of(&stored, &definitions),
+            "{name}"
+        );
+        let more = pruned
+            .fields
+            .iter()
+            .find(|field| field.property_id == "more");
+        left.insert(name, more.map(|field| field.conditions.clone()));
+    }
+    assert_eq!(left["all, one can never hold"], None);
+    assert_eq!(left["all, one always holds"], Some(vec![live.clone()]));
+    assert_eq!(left["any, one can never hold"], Some(vec![live]));
+    assert_eq!(left["any, one always holds"], Some(Vec::new()));
+    assert_eq!(left["any, none can hold"], None);
+    assert_eq!(left["one that always holds"], Some(Vec::new()));
+}

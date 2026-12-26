@@ -16,6 +16,7 @@ use crate::db::{Id, Time};
 use crate::error::StoreError;
 
 mod booking;
+mod booking_busy;
 mod booking_claim;
 mod consents;
 mod intake;

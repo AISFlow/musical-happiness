@@ -25,14 +25,35 @@ export const BOOKING_LIMITS = {
 /** The days of the week, as a window names them: 1 for Monday to 7 for Sunday. */
 export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 
+/** A window and nothing else: without the time it does not keep free and the bound it has not. */
+function windowOf(window: BookingWindow): BookingWindow {
+  const { weekday, start, end } = window;
+  const { bufferBeforeMinutes, bufferAfterMinutes, maxBookingsPerDay } = window;
+  return {
+    weekday,
+    start,
+    end,
+    ...(bufferBeforeMinutes ? { bufferBeforeMinutes } : {}),
+    ...(bufferAfterMinutes ? { bufferAfterMinutes } : {}),
+    ...(maxBookingsPerDay === undefined ? {} : { maxBookingsPerDay }),
+  };
+}
+
 /**
  * The settings of a page and nothing else of it: what a change sends, which the
  * server refuses with any other member (its identifier, its token).
  */
 export function settingsOf(page: BookingPageSettings): BookingPageSettings {
   const { title, description, timeZone, windows, slotMinutes, daysAhead, enabled } = page;
-  const copied = windows.map(({ weekday, start, end }) => ({ weekday, start, end }));
-  return { title, description, timeZone, windows: copied, slotMinutes, daysAhead, enabled };
+  return {
+    title,
+    description,
+    timeZone,
+    windows: windows.map(windowOf),
+    slotMinutes,
+    daysAhead,
+    enabled,
+  };
 }
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -78,8 +99,32 @@ export function guestProblem(error: unknown): { said: string; stale: boolean } {
 }
 
 /** The zones to choose from: those the browser knows, with UTC and `chosen`, each once, in order. */
-export function zoneChoices(chosen: string): string[] {
-  return [...new Set([...knownZones(), 'UTC', chosen])].filter(Boolean).sort();
+export function zoneChoices(...chosen: string[]): string[] {
+  return [...new Set([...knownZones(), 'UTC', ...chosen])].filter(Boolean).sort();
+}
+
+/**
+ * `timeZone` with how far it is from UTC at `instant`, as `Asia/Seoul (GMT+9)`: a zone
+ * whose clocks change is another at another time. Its name alone where this browser does
+ * not know it.
+ */
+export function zoneText(timeZone: string, instant: number, locale: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'shortOffset' });
+    const offset = parts.formatToParts(instant).find(({ type }) => type === 'timeZoneName');
+    return offset ? `${timeZone} (${offset.value})` : timeZone;
+  } catch {
+    return timeZone;
+  }
+}
+
+/** Whether this browser can tell the time in `timeZone`, one the server knows. */
+export function isKnownZone(timeZone: string): boolean {
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone }).format(0) !== '';
+  } catch {
+    return false;
+  }
 }
 
 /** The zones this browser knows by name; none where it cannot list them. */

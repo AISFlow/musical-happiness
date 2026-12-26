@@ -109,8 +109,13 @@ async fn handle_list_board_forms(
 /// cards for the board from anybody who holds it, without an account. It asks for the
 /// card's title, a note that becomes its body, and the values of at most 50 of the
 /// board's properties (`fields`) of the types `text`, `number`, `select`,
-/// `multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`; a field may be shown
-/// only while an earlier `select` or `checkbox` field has a value (`showWhen`). It may
+/// `multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`. A field may be shown
+/// only while rules on the answers to earlier fields hold: one (`showWhen`), or up to
+/// five of both that and `conditions`, all of them or any (`conditionMode`). A rule asks
+/// that the answer of a `select` or `checkbox` is or is not a value (`equals`, which one
+/// without an `operator` asks, and `notEquals`), that a `multiSelect` `includes` one, or
+/// that there is an answer or none (`isNotEmpty`, `isEmpty`, of any type but `checkbox`);
+/// none holds of a field that is itself hidden. It may
 /// set values unasked (`defaultProperties`), ask for consent (`consentRequired`), and
 /// draw an option of a `select` property for each card (`randomAssignment`). Settings
 /// that do not fit the board's properties are refused (400) at the member at fault; a
@@ -313,9 +318,9 @@ impl FromRequestParts<App> for InForm {
 /// its button, whether it asks for consent and in which words (`consentText`) with
 /// their digest (`consentDigest`, the SHA-256 of the text's UTF-8 bytes in lowercase
 /// hexadecimal, told only where consent is asked for), and its questions in order, each with the type of its answer, the options of a `select` or `multiSelect`,
-/// whether it must be answered, and the earlier question whose answer shows it
-/// (`showWhen`). A question of a property the board no longer has, or that waits for a
-/// value no longer there, is left out. Nothing else of the board is told: not the
+/// whether it must be answered, and the rules on earlier answers that show it
+/// (`showWhen`, `conditions` and `conditionMode`). A question of a property the board no
+/// longer has, or that waits for a value no longer there, is left out. Nothing else of the board is told: not the
 /// board, its workspace or organization, who made the form, the values it sets unasked,
 /// what it draws, or how many cards it took. The token, the form, its board and the
 /// policy of its organization are read in one snapshot: a new token or a change of the
@@ -347,8 +352,8 @@ async fn handle_get_public_form(at: FormAddress) -> ApiResult {
 /// the words agreed to as `getPublicForm` told it. Consent is taken only to the words
 /// the form has as the card is stored: a digest of other words, or none where the form
 /// asks for consent (it asks where it did not when it was read), is answered 409 with
-/// the reason `consent_changed`, and nothing is stored. A question that its `showWhen`
-/// hides needs no answer, and what is sent for it is dropped; one that is shown and
+/// the reason `consent_changed`, and nothing is stored. A question that its rules
+/// hide needs no answer, and what is sent for it is dropped; one that is shown and
 /// required must be answered, and every answer must fit its property: a choice its
 /// `select` or `multiSelect` no longer offers (taken away or replaced since the form
 /// was read) is refused under `/values/<propertyId>` with the reason `unknown_option`.

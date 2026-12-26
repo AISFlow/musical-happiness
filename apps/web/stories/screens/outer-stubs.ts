@@ -304,6 +304,7 @@ export function createStoryPublicBookings(locale: StoryLocaleCode): PublicBookin
     read: () => Promise.resolve(page),
     claim: (_token, claim) =>
       Promise.resolve({
+        id: 'story-booking',
         slotStart: claim.slotStart,
         slotEnd: claim.slotStart + 30 * 60_000,
         timeZone: page.timeZone,

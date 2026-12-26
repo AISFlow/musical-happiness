@@ -3495,6 +3495,10 @@
       "BookingClaimed": {
         "description": "What a guest is told of the slot they booked.",
         "properties": {
+          "id": {
+            "description": "The booking's identifier: what its event in the guest's calendar is told apart by.\nIt opens nothing.",
+            "type": "string"
+          },
           "slotEnd": {
             "description": "When it ends, in milliseconds since the Unix epoch.",
             "format": "int64",
@@ -3511,6 +3515,7 @@
           }
         },
         "required": [
+          "id",
           "slotEnd",
           "slotStart",
           "timeZone"
@@ -3668,9 +3673,30 @@
         "additionalProperties": false,
         "description": "A window of the week a page offers slots in, in the page's time zone.",
         "properties": {
+          "bufferAfterMinutes": {
+            "description": "The minutes kept free of the host's other bookings after each of its slots. Left\nout, none.",
+            "format": "int32",
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bufferBeforeMinutes": {
+            "description": "The minutes kept free of the host's other bookings before each of its slots. Left\nout, none.",
+            "format": "int32",
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
           "end": {
             "description": "When it closes, `HH:MM`, after it opens on the same day.",
             "type": "string"
+          },
+          "maxBookingsPerDay": {
+            "description": "The bookings of the host, through any of their pages, from which on a day in the\npage's time zone offers no more slots; of several windows of one weekday, the least\ncounts. Left out, as many as fit.",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
           },
           "start": {
             "description": "When it opens, `HH:MM`.",
@@ -6304,6 +6330,25 @@
           "evernote_keep_day_one",
           "spreadsheet_csv",
           "academic_lms"
+        ],
+        "type": "string"
+      },
+      "ConditionMode": {
+        "description": "How the rules of a field are taken together.",
+        "enum": [
+          "all",
+          "any"
+        ],
+        "type": "string"
+      },
+      "ConditionOperator": {
+        "description": "What a `FieldCondition` asks of the earlier answer.",
+        "enum": [
+          "equals",
+          "notEquals",
+          "includes",
+          "isEmpty",
+          "isNotEmpty"
         ],
         "type": "string"
       },
@@ -9816,11 +9861,15 @@
       },
       "FieldCondition": {
         "additionalProperties": false,
-        "description": "When a field is shown: while an earlier field of the form, a `select` or a\n`checkbox`, has this value.",
+        "description": "A rule a field is shown by: what the answer to an earlier field of the form, itself\nshown, has to be.",
         "properties": {
           "equalsOptionId": {
-            "description": "The option of the `select` it must have, or `\"true\"` (checked) or `\"false\"`\n(not checked) for a `checkbox`.",
+            "description": "The value `operator` compares with: an option of a `select` or a `multiSelect`, or\n`\"true\"` (checked) or `\"false\"` (not checked) for a `checkbox`. Empty for `isEmpty`\nand `isNotEmpty`.",
             "type": "string"
+          },
+          "operator": {
+            "$ref": "#/components/schemas/ConditionOperator",
+            "description": "What is asked of the answer. Left out, `equals`."
           },
           "propertyId": {
             "description": "The property of the earlier field.",
@@ -10190,6 +10239,18 @@
         "additionalProperties": false,
         "description": "A property of the board that a form asks for.",
         "properties": {
+          "conditionMode": {
+            "$ref": "#/components/schemas/ConditionMode",
+            "description": "Whether all of its rules have to hold or any. Left out, `all`."
+          },
+          "conditions": {
+            "description": "More rules it is shown by, after `showWhen`: at most 5 of a field, that one among\nthem.",
+            "items": {
+              "$ref": "#/components/schemas/FieldCondition"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
           "helpText": {
             "description": "What is shown under the field.",
             "maxLength": 1000,
@@ -10212,7 +10273,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FieldCondition",
-                "description": "When the field is shown; left out, always."
+                "description": "A rule the field is shown by; with none here nor in `conditions`, it always is."
               },
               {
                 "type": "null"
@@ -22555,6 +22616,17 @@
       "PublicFormField": {
         "description": "A field of a `PublicBoardForm`.",
         "properties": {
+          "conditionMode": {
+            "$ref": "#/components/schemas/ConditionMode",
+            "description": "Whether all of its rules have to hold or any; left out, `all`."
+          },
+          "conditions": {
+            "description": "More rules it is shown by, after `showWhen`; left out, none.",
+            "items": {
+              "$ref": "#/components/schemas/FieldCondition"
+            },
+            "type": "array"
+          },
           "helpText": {
             "description": "What is shown under it.",
             "type": "string"
@@ -22582,7 +22654,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FieldCondition",
-                "description": "When it is shown; left out, always."
+                "description": "A rule it is shown by; with none here nor in `conditions`, it always is."
               },
               {
                 "type": "null"
@@ -31779,7 +31851,7 @@
     },
     "/api/v1/book/{token}": {
       "get": {
-        "description": "The page's title, description and time zone, how long a slot is, and the slots it\noffers from now on, at most 500, each as its start and end in milliseconds since the\nUnix epoch: the slots of its host's weekly windows that overlap no slot booked of\ntheir pages. Nothing else is told: not the board, its workspace or organization,\nwho hosts the page, or who booked what. No session is needed, and one that comes\nalong is not looked at. 404 unless the token opens a page that offers slots; 429 for\nan address that has had many such answers within a minute.",
+        "description": "The page's title, description and time zone, how long a slot is, and the slots it\noffers from now on, at most 500, each as its start and end in milliseconds since the\nUnix epoch: the slots of its host's weekly windows that the slots booked of their pages\nleave free, with the time a window keeps around them and the most bookings a day may\nhave. Nothing else is told: not the board, its workspace or organization, who hosts the\npage, who booked what, or why a time is not offered. No session is needed, and one that comes\nalong is not looked at. 404 unless the token opens a page that offers slots; 429 for\nan address that has had many such answers within a minute.",
         "operationId": "getPublicBookingPage",
         "parameters": [
           {
@@ -31825,7 +31897,7 @@
     },
     "/api/v1/book/{token}/slots": {
       "post": {
-        "description": "Books the slot that starts at `slotStart` for `name` at `email`, with a `note` for\nthe host. The slot, a card on the page's board for it and a confirmation to the\naddress are stored in one transaction, or none of them: 400 with the reason\n`slot_not_offered` for a time the page does not offer (or no longer offers), 409\nwith the reason `slot_taken` for a slot booked first, or one overlapping it,\nwhoever asked at the same moment; an address holds at most 3 slots of a page to\ncome. The answer is the slot's start and end, and the page's time zone. No session\nis needed, and one that comes along is not looked at. 404 unless the token opens a\npage that offers slots; 429 for an address that asked for 30 slots within ten\nminutes.",
+        "description": "Books the slot that starts at `slotStart` for `name` at `email`, with a `note` for\nthe host. The slot, a card on the page's board for it and a confirmation to the\naddress are stored in one transaction, or none of them: 400 with the reason\n`slot_not_offered` for a time the page does not offer (or no longer offers), 409\nwith the reason `slot_taken` for a slot booked first, one closer to it than either\nkeeps free, or one of a day that has as many bookings as it may, whoever asked at the\nsame moment; an address holds at most 3 slots of a page to come. The answer is the\nbooking's identifier, the slot's start and end, and the page's time zone. No session\nis needed, and one that comes along is not looked at. 404 unless the token opens a\npage that offers slots; 429 for an address that asked for 30 slots within ten\nminutes.",
         "operationId": "claimBookingSlot",
         "parameters": [
           {
@@ -32317,7 +32389,7 @@
     },
     "/api/v1/forms/{token}": {
       "get": {
-        "description": "What the form asks: its title, description and the labels of its title field and\nits button, whether it asks for consent and in which words (`consentText`) with\ntheir digest (`consentDigest`, the SHA-256 of the text's UTF-8 bytes in lowercase\nhexadecimal, told only where consent is asked for), and its questions in order, each with the type of its answer, the options of a `select` or `multiSelect`,\nwhether it must be answered, and the earlier question whose answer shows it\n(`showWhen`). A question of a property the board no longer has, or that waits for a\nvalue no longer there, is left out. Nothing else of the board is told: not the\nboard, its workspace or organization, who made the form, the values it sets unasked,\nwhat it draws, or how many cards it took. The token, the form, its board and the\npolicy of its organization are read in one snapshot: a new token or a change of the\nform or its board committed meanwhile is all of what is answered, or none of it. No\nsession is needed, and one that comes along is not looked at. 404 unless the token\nopens a form that takes cards; 429 for an address that has had many such answers\nwithin a minute.",
+        "description": "What the form asks: its title, description and the labels of its title field and\nits button, whether it asks for consent and in which words (`consentText`) with\ntheir digest (`consentDigest`, the SHA-256 of the text's UTF-8 bytes in lowercase\nhexadecimal, told only where consent is asked for), and its questions in order, each with the type of its answer, the options of a `select` or `multiSelect`,\nwhether it must be answered, and the rules on earlier answers that show it\n(`showWhen`, `conditions` and `conditionMode`). A question of a property the board no\nlonger has, or that waits for a value no longer there, is left out. Nothing else of the board is told: not the\nboard, its workspace or organization, who made the form, the values it sets unasked,\nwhat it draws, or how many cards it took. The token, the form, its board and the\npolicy of its organization are read in one snapshot: a new token or a change of the\nform or its board committed meanwhile is all of what is answered, or none of it. No\nsession is needed, and one that comes along is not looked at. 404 unless the token\nopens a form that takes cards; 429 for an address that has had many such answers\nwithin a minute.",
         "operationId": "getPublicForm",
         "parameters": [
           {
@@ -32363,7 +32435,7 @@
     },
     "/api/v1/forms/{token}/submit": {
       "post": {
-        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent, with `consentDigest`, the digest of\nthe words agreed to as `getPublicForm` told it. Consent is taken only to the words\nthe form has as the card is stored: a digest of other words, or none where the form\nasks for consent (it asks where it did not when it was read), is answered 409 with\nthe reason `consent_changed`, and nothing is stored. A question that its `showWhen`\nhides needs no answer, and what is sent for it is dropped; one that is shown and\nrequired must be answered, and every answer must fit its property: a choice its\n`select` or `multiSelect` no longer offers (taken away or replaced since the form\nwas read) is refused under `/values/<propertyId>` with the reason `unknown_option`.\nWhat is refused is answered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, with the words agreed to and when,\nwhich the board's admins read (`getCardFormConsent`), and whoever follows the board is\ntold. The answers are checked against the form, the board's properties and the\norganization's policy as they are when the card is stored: the policy is held\nagainst a change meanwhile, so that no card is taken once public links are off. The answer is the form's\nthank-you message. No session is needed, and one that comes along is not looked at.\n404 unless the token opens a form that takes cards; 429 for an address that sent 30\ncards within ten minutes.",
+        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent, with `consentDigest`, the digest of\nthe words agreed to as `getPublicForm` told it. Consent is taken only to the words\nthe form has as the card is stored: a digest of other words, or none where the form\nasks for consent (it asks where it did not when it was read), is answered 409 with\nthe reason `consent_changed`, and nothing is stored. A question that its rules\nhide needs no answer, and what is sent for it is dropped; one that is shown and\nrequired must be answered, and every answer must fit its property: a choice its\n`select` or `multiSelect` no longer offers (taken away or replaced since the form\nwas read) is refused under `/values/<propertyId>` with the reason `unknown_option`.\nWhat is refused is answered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, with the words agreed to and when,\nwhich the board's admins read (`getCardFormConsent`), and whoever follows the board is\ntold. The answers are checked against the form, the board's properties and the\norganization's policy as they are when the card is stored: the policy is held\nagainst a change meanwhile, so that no card is taken once public links are off. The answer is the form's\nthank-you message. No session is needed, and one that comes along is not looked at.\n404 unless the token opens a form that takes cards; 429 for an address that sent 30\ncards within ten minutes.",
         "operationId": "submitPublicForm",
         "parameters": [
           {
@@ -44044,7 +44116,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/booking-pages": {
       "post": {
-        "description": "Makes a page whose address (`/book/{token}`, the token the server makes) offers\nwhoever holds it, without an account, the slots of the caller's weekly windows\n(`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)\nthat overlap no slot booked of the caller's pages. Each slot booked becomes a card on\nthe board, made by nobody, due at the slot where the board has a due date property.\nFor a member who may share the board, its admins, as for its forms: an enabled page\nis a public link of the board (403 for anybody else who sees it); a guest, a template\nand a user's own space have none (404). A member hosts at most 10\npages. A page that offers slots (`enabled`) is refused with 403 and the reason\n`public_links_off` while the organization has its public links off, and with 403\nand the reason `sharing_disabled` where the server is configured without them.",
+        "description": "Makes a page whose address (`/book/{token}`, the token the server makes) offers\nwhoever holds it, without an account, the slots of the caller's weekly windows\n(`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)\nthat the slots booked of the caller's pages leave free: a window may keep up to 120\nminutes free before and after each of its slots (`bufferBeforeMinutes`,\n`bufferAfterMinutes`; between two slots the longer of the two counts, whichever page\nasks for it), and offer no more once the day has `maxBookingsPerDay` bookings of the\ncaller's, up to 50. Each slot booked becomes a card on\nthe board, made by nobody, due at the slot where the board has a due date property.\nFor a member who may share the board, its admins, as for its forms: an enabled page\nis a public link of the board (403 for anybody else who sees it); a guest, a template\nand a user's own space have none (404). A member hosts at most 10\npages. A page that offers slots (`enabled`) is refused with 403 and the reason\n`public_links_off` while the organization has its public links off, and with 403\nand the reason `sharing_disabled` where the server is configured without them.",
         "operationId": "createBookingPage",
         "parameters": [
           {
@@ -46080,7 +46152,7 @@
         ]
       },
       "post": {
-        "description": "Makes a form whose address (`/forms/{token}`, the token the server makes) takes\ncards for the board from anybody who holds it, without an account. It asks for the\ncard's title, a note that becomes its body, and the values of at most 50 of the\nboard's properties (`fields`) of the types `text`, `number`, `select`,\n`multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`; a field may be shown\nonly while an earlier `select` or `checkbox` field has a value (`showWhen`). It may\nset values unasked (`defaultProperties`), ask for consent (`consentRequired`), and\ndraw an option of a `select` property for each card (`randomAssignment`). Settings\nthat do not fit the board's properties are refused (400) at the member at fault; a\nboard has at most 20 forms. For the board's admins (403 for anybody else). A form\nthat takes cards (`enabled`) is refused with 403 and the reason `public_links_off`\nwhile the organization has its public links off, and with 403 and the reason\n`sharing_disabled` where the server is configured without public links.",
+        "description": "Makes a form whose address (`/forms/{token}`, the token the server makes) takes\ncards for the board from anybody who holds it, without an account. It asks for the\ncard's title, a note that becomes its body, and the values of at most 50 of the\nboard's properties (`fields`) of the types `text`, `number`, `select`,\n`multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`. A field may be shown\nonly while rules on the answers to earlier fields hold: one (`showWhen`), or up to\nfive of both that and `conditions`, all of them or any (`conditionMode`). A rule asks\nthat the answer of a `select` or `checkbox` is or is not a value (`equals`, which one\nwithout an `operator` asks, and `notEquals`), that a `multiSelect` `includes` one, or\nthat there is an answer or none (`isNotEmpty`, `isEmpty`, of any type but `checkbox`);\nnone holds of a field that is itself hidden. It may\nset values unasked (`defaultProperties`), ask for consent (`consentRequired`), and\ndraw an option of a `select` property for each card (`randomAssignment`). Settings\nthat do not fit the board's properties are refused (400) at the member at fault; a\nboard has at most 20 forms. For the board's admins (403 for anybody else). A form\nthat takes cards (`enabled`) is refused with 403 and the reason `public_links_off`\nwhile the organization has its public links off, and with 403 and the reason\n`sharing_disabled` where the server is configured without public links.",
         "operationId": "createBoardForm",
         "parameters": [
           {

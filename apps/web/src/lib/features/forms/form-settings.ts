@@ -6,7 +6,13 @@
  * where the admin is (`localDay`). The server checks what is left
  * (`BoardFormSettings::check`).
  */
-import { isAskedType } from '$lib/logic/intake-form.ts';
+import {
+  isAskedType,
+  keepingRules,
+  operatorsOf,
+  takesValue,
+  type Condition,
+} from '$lib/logic/intake-form.ts';
 import { isEmailEntry, isNumberEntry, isUrlEntry } from '$lib/logic/property-entry.ts';
 import type { PropertyTemplate } from '$lib/logic/wire.ts';
 import type {
@@ -17,10 +23,22 @@ import type {
 
 type Properties = ReadonlyMap<string, PropertyTemplate>;
 
-/** Whether `value` is an option of a select, or a state of a checkbox. */
-function isValueOf(property: PropertyTemplate | undefined, value: string): boolean {
-  if (property?.type === 'checkbox') return value === 'true' || value === 'false';
-  return property?.type === 'select' && property.options.some((option) => option.id === value);
+/** Whether `value` is an option of a select or a multi-select, or a state of a checkbox. */
+function isValueOf(property: PropertyTemplate, value: string): boolean {
+  if (property.type === 'checkbox') return value === 'true' || value === 'false';
+  return (
+    (property.type === 'select' || property.type === 'multiSelect') &&
+    property.options.some((option) => option.id === value)
+  );
+}
+
+/** Whether `rule` asks something of `property` that an answer of its kind can still be. */
+function asksOf(property: PropertyTemplate | undefined, rule: Condition): boolean {
+  const operator = rule.operator ?? 'equals';
+  if (!property || !operatorsOf(property.type).includes(operator)) return false;
+  return takesValue(operator)
+    ? isValueOf(property, rule.equalsOptionId)
+    : rule.equalsOptionId === '';
 }
 
 /** What a text set unasked must be for a property of a kind that takes texts. */
@@ -80,9 +98,9 @@ function drawn(
 /**
  * The settings as the editor opens them, less what names what the board's
  * `properties` no longer have: a question of a property gone or of a kind a
- * form does not ask for; the earlier answer a question waits for, once that
- * question or its option is gone (the question is then shown always, as the
- * editor shows it); a value set unasked of such a property or of another kind
+ * form does not ask for; each rule a question waits on, once the earlier
+ * question or the option it names is gone (a question left with none is shown
+ * always, as the editor shows it); a value set unasked of such a property or of another kind
  * than it has now, and the options a choice set unasked no longer has; the
  * options drawn that the property no longer has, and the draw once none is
  * left.
@@ -122,12 +140,14 @@ function pruned(
     if (!askable(field.propertyId) || fields.some((kept) => kept.propertyId === field.propertyId)) {
       continue;
     }
-    const condition = field.showWhen;
-    const holds =
-      !condition ||
-      (fields.some((kept) => kept.propertyId === condition.propertyId) &&
-        isValueOf(byId.get(condition.propertyId), condition.equalsOptionId));
-    fields.push(holds ? field : { ...field, showWhen: undefined });
+    fields.push(
+      keepingRules(
+        field,
+        (rule) =>
+          fields.some((kept) => kept.propertyId === rule.propertyId) &&
+          asksOf(byId.get(rule.propertyId), rule),
+      ),
+    );
   }
   const asked = new Set(fields.map((field) => field.propertyId));
   const defaultProperties: Record<string, unknown> = {};
