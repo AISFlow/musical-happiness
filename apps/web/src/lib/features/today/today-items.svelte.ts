@@ -13,6 +13,16 @@ import type { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
 /** The pauses before the reads after a tap: its log is on its way, and nobody says when it is there. */
 const LOOK_AGAIN_MS = [400, 1500, 5000, 15_000] as const;
 
+const pause = (milliseconds: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, milliseconds);
+    const stop = (): void => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+  });
+
 export class TodayItems {
   readonly #store: TodayHubStore;
   readonly #workspaceId: string;
@@ -65,8 +75,8 @@ export class TodayItems {
       const api = await load();
       const isTapped = this.#tapsRead !== undefined && taps !== this.#tapsRead;
       for (const wait of isTapped ? LOOK_AGAIN_MS : [0]) {
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         signal.throwIfAborted();
+        if (wait > 0) await pause(wait, signal);
         const { routines } = await api.today(this.#workspaceId, signal);
         signal.throwIfAborted();
         this.#routines = routines.map(({ id, title, kind, targetValue, todayValue }) => ({
