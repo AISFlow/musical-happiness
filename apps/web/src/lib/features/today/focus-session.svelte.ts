@@ -88,6 +88,7 @@ export class FocusSession {
   #tick: ReturnType<typeof setInterval> | undefined;
   #closing: Promise<void> | undefined;
   /** The records this page is putting in the time log. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing on the screen reads it
   readonly #saving = new Set<string>();
 
   constructor(workspace: Workspace, userId: string) {

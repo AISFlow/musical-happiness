@@ -6366,7 +6366,7 @@
   "today_plan_add": "Add {title} to the plan",
   "today_plan_added": "{title} added at {time}",
   "today_plan_moved": "{title} now starts at {time}",
-  "today_plan_stays": "{title} stays where it is: there is no room for that in the day",
+  "today_plan_stays": "{title} stays where it is: the day has no time left for that move",
   "today_plan_removed": "{title} taken off the plan",
   "today_plan_no_room": "There is no free time long enough for {title}",
   "today_plan_overlaps": "Overlaps {titles}",

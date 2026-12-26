@@ -66,9 +66,9 @@ export class TodayItems {
       const isTapped = this.#tapsRead !== undefined && taps !== this.#tapsRead;
       for (const wait of isTapped ? LOOK_AGAIN_MS : [0]) {
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-        if (signal.aborted) return;
+        signal.throwIfAborted();
         const { routines } = await api.today(this.#workspaceId, signal);
-        if (signal.aborted) return;
+        signal.throwIfAborted();
         this.#routines = routines.map(({ id, title, kind, targetValue, todayValue }) => ({
           id,
           title,

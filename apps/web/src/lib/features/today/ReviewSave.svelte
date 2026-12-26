@@ -71,9 +71,9 @@
   async function save(): Promise<void> {
     if (saving || !journal || !review || place === undefined) return;
     const [into, as, { body }] = [journal.id, place, review];
-    let joined = false;
+    let note = '';
     const onJoined = (): void => {
-      joined = true;
+      note = m.review_save_joined();
       journals = journals?.map((one) => (one.id === into ? { ...one, writes: 'member' } : one));
     };
     saving = true;
@@ -82,8 +82,7 @@
       const entry = { title, tag, body };
       saved.set(as, await saveReview(workspace.backend, workspaceId, into, entry, onJoined));
     } catch (error) {
-      const why = problemLine(error, m.review_save_failed);
-      problem = joined ? `${m.review_save_joined()} ${why}` : why;
+      problem = `${note} ${problemLine(error, m.review_save_failed)}`.trim();
       if (isSignedOut(error)) workspace.report('save', error);
     } finally {
       saving = false;

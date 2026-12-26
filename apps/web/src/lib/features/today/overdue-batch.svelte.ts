@@ -141,6 +141,7 @@ export class OverdueBatch {
       }
       return due;
     };
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing on the screen reads it
     const asked = new Map<string, Promise<PropertyTemplate>>();
     return (boardId) => {
       const due = asked.get(boardId) ?? read(boardId);
