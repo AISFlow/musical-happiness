@@ -140,6 +140,10 @@ async fn a_registration_agrees_to_the_versions_its_person_was_shown_or_to_none()
     publish(&ts, "", "").await;
     let late = agreeing("dan", (Some("terms-2"), Some("privacy-2")));
     register(&late).await.check_created();
+    // What the web app sends of policies that have pages alone.
+    let unversioned = agreeing("eve", (Some(""), Some("")));
+    register(&unversioned).await.check_created();
+    assert_eq!(recorded(&ts, "eve").await, (json!(""), json!("")));
     ts.teardown().await;
 }
 
