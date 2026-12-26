@@ -39,7 +39,7 @@ pub(crate) fn body_to_markdown_ref(body: &Body, names: NamesRef<'_>) -> Written 
         names,
         complex: Vec::new(),
     };
-    let markdown = writer.blocks(children(body.document()), "");
+    let markdown = writer.blocks(children(&body.document().0), "");
     Written {
         markdown,
         complex: writer.complex,

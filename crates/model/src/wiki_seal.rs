@@ -241,7 +241,7 @@ pub fn format_sealed_at_rfc3339(millis: i64) -> Result<String, SealTimeError> {
 pub fn canonical_body_json(body: Option<&Body>) -> String {
     let mut out = String::new();
     match body {
-        Some(body) => write_canonical(body.document(), &mut out),
+        Some(body) => write_canonical(&body.document().0, &mut out),
         None => out.push_str("null"),
     }
     out.nfc().collect()

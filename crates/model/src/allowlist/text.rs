@@ -11,7 +11,7 @@ use crate::Body;
 /// blocks give nothing, nor does a suggested insertion nobody accepted yet.
 pub(crate) fn plain_text(body: &Body) -> String {
     let mut lines = Vec::new();
-    collect_lines(body.document(), &mut lines);
+    collect_lines(&body.document().0, &mut lines);
     lines.retain(|line| !line.is_empty());
     lines.join("\n")
 }

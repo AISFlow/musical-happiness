@@ -215,7 +215,7 @@ pub(super) fn sanitize_copied_body(
     };
     let mut doc = renamed.document().clone();
     rewrite_body_nodes(
-        &mut doc,
+        &mut doc.0,
         copies,
         external_titles,
         member_names,

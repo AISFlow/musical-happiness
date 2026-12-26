@@ -1081,7 +1081,7 @@ fn middle() {
         ("an image first and last", framed),
     ] {
         let body = body_of(&document(&blocks));
-        let nodes = nodes_of(body.document());
+        let nodes = nodes_of(&body.document().0);
         let state = BodyDoc::from_body(Some(&body)).state();
         let sample = from_state(&state, &LIMITS).expect("opened").doc;
         let typed = in_the_middle(&sample, |txn, paragraph| {

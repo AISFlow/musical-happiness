@@ -115,7 +115,7 @@ async fn snapshot(th: &TestServer, table: &Table, operation: &str) -> Option<Val
         .find(|block| block.block_type == BlockType::Card)
         .expect("the copied card")
         .body
-        .map(|body| body.document().clone())
+        .map(|body| body.document().0.clone())
 }
 
 #[tokio::test]
@@ -141,7 +141,7 @@ async fn a_copy_recovers_updates_whose_document_is_no_longer_open() {
         )
         .await
         .expect("logged");
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     e.app.collab().abandon().await;
     assert_ne!(
         body_of(&card(&th.client, &e.card_id).await),
@@ -269,7 +269,7 @@ async fn a_full_server_still_writes_a_closed_documents_log_before_a_copy_or_an_e
             )
             .await
             .expect("logged");
-        wanted.push(editor.body().map(|body| body.document().clone()));
+        wanted.push(editor.body().map(|body| body.document().0.clone()));
         // Its document closed without its body written: only the log has the update.
         e.app.collab().abandon().await;
     }

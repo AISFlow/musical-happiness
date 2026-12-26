@@ -88,7 +88,7 @@ async fn reopened(th: &TestServer, card_id: &str) -> Option<Value> {
         ..editing_app(th).await
     };
     let (again, _) = joined(e.app.collab(), &e.app, &e.card_id, 109).await;
-    again.body().map(|body| body.document().clone())
+    again.body().map(|body| body.document().0.clone())
 }
 
 /// The room of a card that empties, its last editor gone after 30 updates (fewer
@@ -128,7 +128,7 @@ async fn a_document_closed_or_stopped_folds_its_log() {
     let wanted_closed = typed(&closed, &lines(30))
         .await
         .body()
-        .map(|body| body.document().clone());
+        .map(|body| body.document().0.clone());
     typed(&stopped, &lines(20)).await;
     closed
         .app
@@ -186,11 +186,13 @@ async fn the_log_a_killed_server_left_is_folded_by_the_next() {
     let wanted = [
         (
             written.card_id.clone(),
-            wanted_written.body().map(|body| body.document().clone()),
+            wanted_written.body().map(|body| body.document().0.clone()),
         ),
         (
             unwritten.card_id.clone(),
-            wanted_unwritten.body().map(|body| body.document().clone()),
+            wanted_unwritten
+                .body()
+                .map(|body| body.document().0.clone()),
         ),
     ];
 
@@ -235,7 +237,7 @@ async fn the_log_of_a_room_that_stays_open_does_not_grow() {
         let (_, _, _, rows) = stored(&e).await;
         assert!(rows < bound, "after update {n}: {rows} rows");
     }
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     collab.abandon().await;
     assert_eq!(
         reopened(&th, &e.card_id).await,
@@ -517,7 +519,7 @@ async fn collab_open_while_unsettled_settle_failure_remakes_without_losing_edits
         )
         .await
         .expect("mention taken");
-    let expected = editor.body().map(|body| body.document().clone());
+    let expected = editor.body().map(|body| body.document().0.clone());
 
     collab
         .fail_next_settle(&e.app, &e.card_id)
@@ -535,7 +537,7 @@ async fn collab_open_while_unsettled_settle_failure_remakes_without_losing_edits
     );
     let joined_after = Editor::join(302, &loaded.state);
     assert_eq!(
-        joined_after.body().map(|body| body.document().clone()),
+        joined_after.body().map(|body| body.document().0.clone()),
         expected,
         "loaded state keeps unwritten edits"
     );

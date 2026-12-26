@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::{Body, BodyError};
+use crate::BodyDocument;
 
 /// What a patch does to a body. Its JSON form is the member `body` of the patch: left
 /// out keeps the body, `null` (or an empty document) takes it away, and a document
@@ -26,7 +27,7 @@ impl BodyChange {
     /// # Errors
     ///
     /// Returns a [`BodyError`] if the value is a document that may not be stored.
-    pub fn parse(value: Value) -> Result<Self, BodyError> {
+    pub fn parse(value: impl Into<BodyDocument>) -> Result<Self, BodyError> {
         Ok(Body::parse(value)?.map_or(Self::Clear, Self::Set))
     }
 

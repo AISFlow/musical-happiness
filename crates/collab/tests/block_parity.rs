@@ -101,7 +101,7 @@ fn assert_as_read_fresh(doc: &BodyDoc, state: &[u8], context: &str) -> bool {
     if let Some(body) = body {
         assert_eq!(
             1 + totals.nodes,
-            nodes_of(body.document()),
+            nodes_of(&body.document().0),
             "{context}: node count"
         );
     }

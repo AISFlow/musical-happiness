@@ -51,7 +51,7 @@ async fn write_unit_body(client: &Client, path: &str, read_at: i64, body: &Value
 }
 
 fn body_of(unit: &Unit) -> Option<Value> {
-    unit.body.as_ref().map(|body| body.document().clone())
+    unit.body.as_ref().map(|body| body.document().0.clone())
 }
 
 async fn unit_holds(client: &Client, path: &str, body: &Value) {
@@ -714,7 +714,7 @@ async fn deleting_chapter_and_privatizing_open_course_evict_unit_rooms() {
         .await
         .expect("unit in trash");
     assert_eq!(
-        trashed.block.body.map(|b| b.document().clone()),
+        trashed.block.body.map(|b| b.document().0.clone()),
         wanted,
         "unwritten room edits flushed before chapter deletion"
     );

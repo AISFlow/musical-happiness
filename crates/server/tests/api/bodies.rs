@@ -95,7 +95,7 @@ async fn a_card_is_made_with_its_body_and_listed_without_it() {
     .created_json();
     assert_eq!(
         created.body.as_ref().map(fvoci_model::Body::document),
-        Some(&document())
+        Some(&document().into())
     );
     assert!(created.has_body, "{created:?}");
     assert_eq!((created.tasks_total, created.tasks_done), (2, 1));
@@ -157,7 +157,7 @@ async fn a_body_is_changed_only_from_the_card_as_it_is() {
     assert!(patched.has_body, "{patched:?}");
     assert_eq!(
         patched.body.as_ref().map(fvoci_model::Body::document),
-        Some(&document())
+        Some(&document().into())
     );
     assert_eq!(
         listed(&th.client, &board.id, &created.id).await,

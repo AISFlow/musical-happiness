@@ -474,7 +474,7 @@ pub(super) fn export_rows(notes: &[TripNote]) -> Vec<Vec<Cell>> {
             Cell::text(note.title.clone()),
         ]);
         if let Some(body) = &note.body {
-            push_line_rows(body.document(), None, &mut rows);
+            push_line_rows(&body.document().0, None, &mut rows);
         }
     }
     rows

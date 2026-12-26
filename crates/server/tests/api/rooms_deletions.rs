@@ -42,7 +42,7 @@ async fn deleting_cards_and_boards_keeps_the_last_room_body_for_restore() {
                 .block
                 .body
                 .as_ref()
-                .map(|body| body.document().clone()),
+                .map(|body| body.document().0.clone()),
             wanted
         );
         if target == "card" {
@@ -108,7 +108,7 @@ async fn deletion_waits_for_a_projection_already_in_progress() {
             .block
             .body
             .as_ref()
-            .map(|body| body.document().clone()),
+            .map(|body| body.document().0.clone()),
         wanted
     );
     th.teardown().await;
@@ -187,7 +187,7 @@ async fn trashed_body(th: &crate::common::TestServer, card_id: &str) -> Option<s
         .expect("in the trash")
         .block
         .body
-        .map(|body| body.document().clone())
+        .map(|body| body.document().0.clone())
 }
 
 /// An update that reaches the room while the deletion holds its organization's

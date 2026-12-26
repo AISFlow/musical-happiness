@@ -640,7 +640,7 @@ async fn completes_around_its_open_document(how: Completion) {
     );
     let (again, _) = joined(collab, &e.app, &card.id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         Some(body),
         "an editor that loads it again finds the body written"
     );
@@ -720,7 +720,7 @@ async fn undoing_a_completion_checks_its_tasks_again_around_its_open_document() 
     );
     let (again, _) = joined(collab, &e.app, &card.id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         body_of(&card),
         "an editor that loads it again finds them"
     );

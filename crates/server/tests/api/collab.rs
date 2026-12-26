@@ -82,7 +82,7 @@ pub(crate) async fn card(client: &Client, card_id: &str) -> Card {
 }
 
 pub(crate) fn body_of(card: &Card) -> Option<Value> {
-    card.body.as_ref().map(|body| body.document().clone())
+    card.body.as_ref().map(|body| body.document().0.clone())
 }
 
 /// Two editors that each write before they have the other's update: the document takes
@@ -119,9 +119,9 @@ async fn two_editors_converge_and_the_card_is_given_their_body() {
             .expect("what it is missing");
         editor.receive(&missing);
     }
-    let merged = one.body().expect("a body").document().clone();
+    let merged = one.body().expect("a body").document().0.clone();
     assert_eq!(
-        other.body().map(|body| body.document().clone()),
+        other.body().map(|body| body.document().0.clone()),
         Some(merged.clone())
     );
     assert_eq!(
@@ -172,7 +172,7 @@ async fn the_body_is_written_a_little_after_the_last_update() {
         )
         .await
         .expect("taken");
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     let began = Instant::now();
     while body_of(&card(&th.client, &e.card_id).await) != wanted {
         assert!(
@@ -204,7 +204,7 @@ async fn a_server_killed_before_it_wrote_a_body_writes_it_when_it_starts_again()
             .await
             .expect("taken");
     }
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     assert_ne!(
         body_of(&card(&th.client, &e.card_id).await),
         wanted,
@@ -235,7 +235,7 @@ async fn a_server_killed_before_it_wrote_a_body_writes_it_when_it_starts_again()
             .expect("opened")
             .state,
     );
-    assert_eq!(again.body().map(|body| body.document().clone()), wanted);
+    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
     th.teardown().await;
 }
 
@@ -270,7 +270,7 @@ async fn a_body_written_past_a_closed_document_makes_it_again() {
     let loaded = collab.open(&e.app, &e.card_id).await.expect("opened");
     let fresh = Editor::join(104, &loaded.state);
     assert_eq!(
-        fresh.body().map(|body| body.document().clone()),
+        fresh.body().map(|body| body.document().0.clone()),
         Some(paragraphs(&["written whole"]))
     );
     let event = events.try_recv().expect("an event");
@@ -310,10 +310,10 @@ async fn a_take_given_up_half_way_is_done_whole() {
     )
     .await;
     assert!(given_up.is_err(), "given up before it was done");
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     let (held, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        held.body().map(|body| body.document().clone()),
+        held.body().map(|body| body.document().0.clone()),
         wanted,
         "in the document"
     );
@@ -326,7 +326,7 @@ async fn a_take_given_up_half_way_is_done_whole() {
     collab.abandon().await;
     let (again, _) = joined(collab, &e.app, &e.card_id, 103).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         wanted,
         "in the log"
     );
@@ -382,7 +382,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(
         body_of(&read),
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         "the editors' update was written first"
     );
     th.client
@@ -399,7 +399,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
     );
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         Some(whole.clone())
     );
     let refused = collab
@@ -441,7 +441,7 @@ async fn a_body_written_whole_makes_the_open_document_that_body() {
     collab.close(&e.app, &e.card_id).await.expect("closed");
     assert_eq!(
         body_of(&card(&th.client, &e.card_id).await),
-        again.body().map(|body| body.document().clone())
+        again.body().map(|body| body.document().0.clone())
     );
     th.teardown().await;
 }
@@ -497,7 +497,7 @@ async fn a_body_written_past_an_open_document_is_not_written_over() {
     assert!(told(&mut events, &e.card_id, DocChange::Replaced));
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         Some(whole)
     );
     th.teardown().await;

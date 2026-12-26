@@ -31,7 +31,7 @@ pub(super) fn unlink_left_out(
             continue;
         }
         let mut document = body.document().clone();
-        unlink_in(&mut document, left_out);
+        unlink_in(&mut document.0, left_out);
         match Body::parse(document) {
             Ok(unlinked) => {
                 block.body = unlinked;

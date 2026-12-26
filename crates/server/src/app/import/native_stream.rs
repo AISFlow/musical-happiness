@@ -85,7 +85,7 @@ pub(super) struct RawArchiveLine {
     pub(super) data: Option<RawJson>,
 }
 
-/// Typed `block` wire payload keeping `body` as `Option<Box<RawValue>>` so large card/page
+/// Typed `block` wire payload keeping `body` as `Option<RawJson>` so large card/page
 /// bodies never materialize as untyped `serde_json::Value` trees (`H-4`). Its members are
 /// those of [`Block`], read as `Block` reads them but for `deletedAt`: a line may say a
 /// deletion time `Block` refuses (zero or less), which the import clears anyway.

@@ -103,7 +103,7 @@ async fn refused_and_going_on(th: &TestServer, kind: &str, missing: &str) {
         .expect("written");
     assert_eq!(
         body_of(&card(&th.client, &e.card_id).await),
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         "what was typed before is written: {kind} of {missing}"
     );
 }

@@ -70,7 +70,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
             .await
             .expect("taken");
     }
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     let killed = worker_pid(&e).await;
     kill(killed);
     // The server finds the worker gone (here: before the next request is asked of it,
@@ -82,7 +82,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(read.id, e.card_id, "the server answers");
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), wanted);
+    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
     assert_ne!(worker_pid(&e).await, killed, "another worker");
     let event = events.try_recv().expect("an event");
     assert_eq!(
@@ -102,7 +102,7 @@ async fn a_killed_worker_leaves_the_server_answering_and_the_document_opens_agai
     collab.close(&e.app, &e.card_id).await.expect("closed");
     assert_eq!(
         body_of(&card(&th.client, &e.card_id).await),
-        again.body().map(|body| body.document().clone())
+        again.body().map(|body| body.document().0.clone())
     );
     th.teardown().await;
 }
@@ -128,7 +128,7 @@ async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
         )
         .await
         .expect("taken");
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     let before = worker_pid(&e).await;
 
     let stalled = collab
@@ -139,7 +139,7 @@ async fn a_request_past_the_time_limit_ends_the_worker_and_is_refused() {
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(read.id, e.card_id, "the server answers");
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), wanted);
+    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
     assert_ne!(worker_pid(&e).await, before, "another worker");
     // Closed and opened again, it remembers the death.
     collab.close(&e.app, &e.card_id).await.expect("closed");
@@ -180,7 +180,7 @@ async fn an_update_that_ends_the_worker_is_not_kept_and_its_sender_is_held_back(
     let e = editing(&th, &paragraphs(&["first"])).await;
     let other = editing(&th, &paragraphs(&["elsewhere"])).await;
     let collab = e.app.collab();
-    let body = |editor: &Editor| editor.body().map(|body| body.document().clone());
+    let body = |editor: &Editor| editor.body().map(|body| body.document().0.clone());
 
     // Past the time limit.
     let (editor, epoch) = joined(collab, &e.app, &e.card_id, 101).await;
@@ -901,7 +901,7 @@ async fn what_is_past_the_limits_of_a_document_is_refused() {
     );
     assert_eq!(
         body_of(&card(&th.client, &first.card_id).await),
-        Some(body.document().clone())
+        Some(body.document().0.clone())
     );
     th.teardown().await;
 }

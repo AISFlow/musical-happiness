@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::json_types::PropertyValueRef;
 use crate::{CardPropertyDefinition, PropertyColor, PropertyOption, RefusalReason, Refusals};
 
 fn select(id: &str, options: &[&str]) -> CardPropertyDefinition {
@@ -248,6 +249,58 @@ fn a_shown_field_is_required_and_checked() {
     );
 }
 
+/// The limit counts characters, not bytes, and holds for an answer, for each text of a
+/// list, and for what a form sets unasked.
+#[test]
+fn an_answer_is_at_most_5000_characters() {
+    let definitions = board();
+    let public = PublicBoardForm::of(&settings(), &definitions);
+    let answer = |length: usize| {
+        public.answers(&submission(
+            &json!({"kind": "bug", "steps": "가".repeat(length)}),
+        ))
+    };
+    let longest = answer(5_000).expect("as long as an answer may be");
+    assert_eq!(longest["steps"], json!("가".repeat(5_000)));
+    for length in [5_001, 60_000] {
+        let refused = answer(length).expect_err("too long");
+        assert_eq!(
+            pointers(&refused),
+            [("/values/steps".to_owned(), RefusalReason::Invalid)],
+            "{length}"
+        );
+        assert!(
+            refused.to_string().contains("at most 5000 characters"),
+            "{refused}"
+        );
+    }
+
+    let long = "a".repeat(5_001);
+    let tags = definitions.iter().find(|property| property.id == "tags");
+    assert_eq!(
+        settings_check::check_value(tags.expect("tags"), PropertyValueRef(&json!(["x", long]))),
+        Err("at most 5000 characters".to_owned())
+    );
+
+    let mut set_unasked = settings();
+    set_unasked
+        .fields
+        .retain(|field| field.property_id != "steps");
+    set_unasked
+        .default_properties
+        .insert("steps".to_owned(), json!(long));
+    let refused = set_unasked.check(&definitions).expect_err("too long");
+    assert_eq!(
+        pointers(&refused),
+        [(
+            "/defaultProperties/steps".to_owned(),
+            RefusalReason::Invalid
+        )]
+    );
+    let pruned = set_unasked.pruned(&definitions);
+    assert!(!pruned.default_properties.contains_key("steps"));
+}
+
 /// A board with a property of every kind a form asks for, each named by its kind, and a
 /// form that asks every one of them, required.
 fn every_kind() -> (Vec<CardPropertyDefinition>, BoardFormSettings) {
@@ -309,6 +362,29 @@ fn an_empty_list_is_no_answer_but_of_a_multi_select() {
         ))
         .expect("an optional question may go unanswered");
     assert!(blank.is_empty(), "{blank:?}");
+}
+
+/// An object is the kind of a date's value, and only one that names a day is a date.
+#[test]
+fn an_answer_to_a_date_is_a_date() {
+    let (definitions, mut settings) = every_kind();
+    settings.fields.retain(|field| field.property_id == "date");
+    let public = PublicBoardForm::of(&settings, &definitions);
+    let answer = |date: Value| public.answers(&submission(&json!({ "date": date })));
+    let day = json!({"from": "2026-05-01"});
+    assert_eq!(answer(day.clone()).expect("a day")["date"], day);
+    for no_date in [
+        json!({"from": "soon"}),
+        json!({"to": "2026-05-01"}),
+        json!("2026-05-01"),
+    ] {
+        let refused = answer(no_date.clone()).expect_err("no date");
+        assert_eq!(
+            pointers(&refused),
+            [("/values/date".to_owned(), RefusalReason::Invalid)],
+            "{no_date}"
+        );
+    }
 }
 
 #[test]

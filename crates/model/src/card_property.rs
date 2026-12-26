@@ -3,11 +3,13 @@
 //! Anything else is refused before it is stored so one member cannot break a board.
 
 mod error;
+mod one_value;
 mod pairing;
 mod property_type;
 mod text_checks;
 
 pub use error::CardPropertyError;
+pub(crate) use one_value::check_value_of;
 pub(crate) use pairing::hide_cross_board_pairings;
 pub(crate) use text_checks::is_email_entry;
 
@@ -18,12 +20,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use one_value::check_value_kind;
 pub use property_type::{ParsePropertyTypeError, PropertyType};
 
 use crate::JsonMap;
 use crate::block::{BlockFields, CARD_VALUES_FIELD};
 use crate::computed::{ComputedPlan, MAX_COMPUTED_PROPERTIES, RollupSettings};
 use crate::date_value::check_date_value;
+use crate::json_types::PropertyValueRef;
 use crate::refusal::{RefusalReason, Refusals};
 use crate::relation::parse_relation_link;
 use crate::scheduling::deadline::DeadlineTzMode;
@@ -325,27 +329,10 @@ pub fn validate_card_property_kinds(
     values: &JsonMap,
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), CardPropertyError> {
-    for (id, value) in values {
+    values.iter().try_for_each(|(id, value)| {
         let definition = definitions.iter().find(|def| def.id == *id);
-        if definition.is_some_and(|def| def.property_type == PropertyType::Date) {
-            if !matches!(value, Value::Null | Value::Object(_)) {
-                return Err(CardPropertyError::NotADateValue { id: id.clone() });
-            }
-            continue;
-        }
-        if value.is_object() {
-            return Err(CardPropertyError::DateValueOfOtherProperty { id: id.clone() });
-        }
-        if is_relation_links_array(value)
-            && !definition.is_some_and(|def| def.property_type == PropertyType::Relation)
-        {
-            return Err(CardPropertyError::RelationValueOfOtherProperty { id: id.clone() });
-        }
-        if let Some(def) = definition {
-            check_typed_property_value(def, value)?;
-        }
-    }
-    Ok(())
+        check_value_kind(id, PropertyValueRef(value), definition)
+    })
 }
 
 fn check_typed_property_value(

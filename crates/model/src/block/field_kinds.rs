@@ -18,7 +18,7 @@ use crate::journal::{
     JOURNAL_BODY_UPDATED_AT_FIELD, JOURNAL_RECORDED_AT_FIELD, JOURNAL_TAGS_FIELD,
     is_recorded_at_field, is_tags_field,
 };
-use crate::knowledge::{PAGE_FRONTMATTER_FIELD, is_frontmatter_value};
+use crate::knowledge::{PAGE_FRONTMATTER_FIELD, is_frontmatter_field};
 use crate::page::{PAGE_ICON_FIELD, PAGE_ORDER_FIELD, is_order_field};
 use crate::recurrence::{
     RECURRED_TO_NUMBER_FIELD, is_recurred_to_field, is_recurred_to_number_field,
@@ -35,10 +35,6 @@ fn is_bool_field(fields: &JsonMap, field: &str) -> bool {
 
 fn is_absent(_fields: &JsonMap, _field: &str) -> bool {
     false
-}
-
-fn is_frontmatter_field(fields: &JsonMap, field: &str) -> bool {
-    fields.get(field).is_some_and(is_frontmatter_value)
 }
 
 /// The fields of a unit whose value has one kind.
