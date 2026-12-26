@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  agreementTo,
   hasLegalLinks,
   legalHref,
   legalLinksOf,
@@ -76,7 +77,7 @@ describe('the addresses of the pages of the terms', () => {
     const policy = legalPolicyOf({
       termsUrl: '/terms',
       privacyUrl: 'https://fvoci.com/privacy',
-      termsVersion: ' 2026-04-01 ',
+      termsVersion: '2026-04-01',
       privacyVersion: '2026-04-01',
     });
     expect(policy).toEqual({
@@ -115,5 +116,30 @@ describe('the addresses of the pages of the terms', () => {
         },
       ),
     ).toEqual({ required: false, termsChanged: false, privacyChanged: false });
+  });
+
+  // The server trims a version by Unicode's White_Space, which U+FEFF is not of;
+  // `String.prototype.trim` would take it off, and no version would be the server's.
+  it('keeps a version as the server wrote it', () => {
+    const version = 'v2\u{feff}';
+    const policy = legalPolicyOf({
+      termsUrl: '/terms',
+      termsVersion: version,
+      privacyVersion: '\u{feff}',
+    });
+    expect(policy).toEqual({ terms: '/terms', termsVersion: version, privacyVersion: '\u{feff}' });
+    expect(agreementTo(policy)).toEqual({
+      acceptedTerms: true,
+      acceptedPrivacy: true,
+      confirmedAge: true,
+    });
+    expect(
+      reconsentStatusOf(policy, { termsVersion: version, privacyVersion: '\u{feff}' }).required,
+    ).toBe(false);
+    expect(reconsentStatusOf(policy, { termsVersion: 'v2', privacyVersion: '\u{feff}' })).toEqual({
+      required: true,
+      termsChanged: true,
+      privacyChanged: false,
+    });
   });
 });

@@ -53,9 +53,10 @@ certificatesResolvers:
       # Let's Encrypt cannot reach a CloudFront-locked :443 port, so replace `tlsChallenge: {}`
       # above with ACME DNS-01 (`dnsChallenge`). Traefik takes the DNS provider's
       # credentials from its own environment: CF_DNS_API_TOKEN for Cloudflare, or
-      # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION for Route 53. No Docker
-      # secret is mounted for them; CF_DNS_API_TOKEN_FILE may name a file you mount that
-      # Traefik can read (docs/fvoci-cdn.md):
+      # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION for Route 53 (and
+      # AWS_SESSION_TOKEN where they are temporary). No Docker secret is mounted for them;
+      # CF_DNS_API_TOKEN_FILE may name a file you mount that Traefik can read
+      # (docs/fvoci-cdn.md):
       # dnsChallenge:
       #   provider: cloudflare   # or route53
       #   resolvers:

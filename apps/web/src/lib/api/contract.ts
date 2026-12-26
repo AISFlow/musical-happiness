@@ -3283,7 +3283,8 @@ export interface paths {
          *     name, where there is one, is read as a display name is; otherwise the
          *     request is 400, and `errors` names every member that is refused, each with
          *     its `reason`: `required`, `invalid_format`, `too_short`, `too_long` or
-         *     `invalid_characters`.
+         *     `invalid_characters`, or `invalid` for an agreement (`acceptedTerms`,
+         *     `acceptedPrivacy`) to a version of the policy that is not the one in force.
          */
         post: operations["register"];
         delete?: never;

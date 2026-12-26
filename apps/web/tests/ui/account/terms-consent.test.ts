@@ -19,7 +19,7 @@ import {
   TermsAgreement,
   type ConsentPolicy,
 } from '$lib/features/account/terms-agreement.svelte.ts';
-import type { LegalLinks, PolicyReading } from '$lib/logic/legal-links.ts';
+import { legalPolicyOf, type LegalLinks, type PolicyReading } from '$lib/logic/legal-links.ts';
 import { BackendError, type NewAccount, type Registration } from '$lib/state/backend.ts';
 
 import { signInWays } from '../../../src/app/sign-in-organizations.ts';
@@ -817,6 +817,18 @@ describe('TermsAgreement unit behavior', () => {
       confirmedAge: true,
       acceptedTermsVersion: '',
       acceptedPrivacyVersion: '',
+    });
+  });
+
+  it('sends the versions back as the server wrote them', async () => {
+    const versions = { termsVersion: 'v2\u{feff}', privacyVersion: '\u{feff}v1' };
+    const terms = new TermsAgreement(() => Promise.resolve(legalPolicyOf(versions)));
+    await terms.check();
+    terms.agreed = true;
+    expect(await terms.check()).toBe(true);
+    expect(terms.consent).toMatchObject({
+      acceptedTermsVersion: versions.termsVersion,
+      acceptedPrivacyVersion: versions.privacyVersion,
     });
   });
 

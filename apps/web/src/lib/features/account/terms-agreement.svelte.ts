@@ -50,7 +50,7 @@ export interface AccountConsent {
 /** Whether the two name the same pages in the same versions: what is agreed to one is to the other. */
 function samePolicy(one: ConsentPolicy, other: ConsentPolicy): boolean {
   return (['terms', 'privacy', 'termsVersion', 'privacyVersion'] as const).every(
-    (part) => (one[part]?.trim() ?? '') === (other[part]?.trim() ?? ''),
+    (part) => (one[part] ?? '') === (other[part] ?? ''),
   );
 }
 
@@ -101,15 +101,16 @@ export class TermsAgreement {
   /**
    * The consent to send with a registration: empty when the server asks for
    * none (or before the box is checked), else each configured policy with the
-   * version of it that was shown, and the 14+ age confirmation.
+   * version of it that was shown, as the server wrote it, and the 14+ age
+   * confirmation.
    */
   get consent(): AccountConsent {
     if (!this.asked || !this.agreed) return {};
     const { termsVersion = '', privacyVersion = '' } = this.policy;
     return {
       ...agreementTo(this.policy),
-      ...(this.requiresTerms ? { acceptedTermsVersion: termsVersion.trim() } : {}),
-      ...(this.requiresPrivacy ? { acceptedPrivacyVersion: privacyVersion.trim() } : {}),
+      ...(this.requiresTerms ? { acceptedTermsVersion: termsVersion } : {}),
+      ...(this.requiresPrivacy ? { acceptedPrivacyVersion: privacyVersion } : {}),
     };
   }
 
