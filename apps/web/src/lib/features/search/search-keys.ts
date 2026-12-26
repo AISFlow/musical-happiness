@@ -25,7 +25,7 @@ export function opensSearch(event: KeyboardEvent, platform?: string): boolean {
 }
 
 /** What a key pressed in the field asks of the list of what was found. */
-export type ListMove = 'next' | 'previous' | 'go' | 'goNewTab';
+export type ListMove = 'next' | 'previous' | 'first' | 'last' | 'go' | 'goNewTab';
 
 /**
  * What a key in the field of the search does to the list. Nothing while an
@@ -43,6 +43,8 @@ export function listMove(event: KeyboardEvent, platform?: string): ListMove | un
   if (modified || event.shiftKey) return undefined;
   if (event.key === 'ArrowDown') return 'next';
   if (event.key === 'ArrowUp') return 'previous';
+  if (event.key === 'Home') return 'first';
+  if (event.key === 'End') return 'last';
   return undefined;
 }
 

@@ -22,6 +22,7 @@
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import type { SearchHit } from '$lib/state/content-search.ts';
 
+  import type { PaletteHost } from './palette-host.ts';
   import { searchDialogBodyChunk } from './search-chunk.ts';
   import type { SearchPlace } from './search-rows.ts';
   import type { SearchSession } from './search-session.svelte.ts';
@@ -50,6 +51,8 @@
     onAskAi?: ((query: string) => void) | undefined;
     /** Formatted shortcut label for the workspace AI trigger (`⌘J` / `Ctrl+J`). */
     aiKeys?: string | undefined;
+    /** What the commands of the palette reach; none where the search has no commands. */
+    palette?: PaletteHost | undefined;
     /** Optional chunk override for deterministic lazy-loading tests. */
     chunk?: typeof searchDialogBodyChunk | undefined;
   }
@@ -68,6 +71,7 @@
     placeIcon,
     onAskAi,
     aiKeys,
+    palette,
     chunk = searchDialogBodyChunk,
   }: Props = $props();
 
@@ -99,6 +103,7 @@
       {placeIcon}
       {onAskAi}
       {aiKeys}
+      {palette}
     />
   {/snippet}
 </LazyDialog>
