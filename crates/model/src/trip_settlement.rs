@@ -5,10 +5,13 @@
 //! (`+1` to the earliest travelers by `(sortOrder, id)`) so every split sums strictly to
 //! the converted expense total with zero rounding drift.
 
+mod currency;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+pub use self::currency::currency_minor_exponent;
 use crate::trip::{
     TRIP_MAX_AMOUNT_MINOR, TripExpense, TripExpenseCategory, TripExpenseSplitMode, TripSettings,
     TripTraveler,
@@ -114,16 +117,6 @@ pub struct TripSettlementSummary {
     pub unassigned_home_minor: i64,
     /// Identifiers of the expenses counted in `unassignedHomeMinor`, in expense order.
     pub unassigned_expense_ids: Vec<String>,
-}
-
-/// Number of decimal places in minor units for an ISO 4217 currency code.
-#[must_use]
-pub fn currency_minor_exponent(code: &str) -> u32 {
-    match code.to_ascii_uppercase().as_str() {
-        "KRW" | "JPY" | "VND" | "CLP" | "ISK" | "PYG" | "UGX" | "RWF" | "HUF" => 0,
-        "KWD" | "BHD" | "OMR" | "JOD" | "TND" => 3,
-        _ => 2,
-    }
 }
 
 /// Converts `amount_minor` in `currency` to integer minor units of `home_currency`

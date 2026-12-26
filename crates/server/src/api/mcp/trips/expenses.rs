@@ -53,8 +53,7 @@ pub(in crate::api::mcp) struct SaveTripExpenseArguments {
     #[schema(minimum = 0)]
     amount_minor: Option<i64>,
     /// Its ISO 4217 currency; the trip's own (`defaultTripCurrency`) for a new one that
-    /// says none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, HUF,
-    /// IQD, KMF, LYD, UYI, VUV, XAF, XOF and XPF.
+    /// says none. A change of it is sent with the amount.
     #[serde(default)]
     currency: Option<String>,
     /// The traveler who paid (`get_trip`); empty for nobody.
