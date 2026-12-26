@@ -15,6 +15,12 @@ describe('the names of the sections of a page', () => {
     expect(headingSlugs([word.normalize('NFD')])).toEqual(headingSlugs([word.normalize('NFC')]));
   });
 
+  it('are the same where only the capital has to be written with a mark for it', () => {
+    // There is one letter for the small ǰ and none for its capital.
+    expect(headingSlugs(['J\u030C'])).toEqual(['\u01F0']);
+    expect(headingSlugs(['J\u030C', '\u01F0'])).toEqual(['\u01F0', '\u01F0-2']);
+  });
+
   it('are no two alike, a heading that already says a number too', () => {
     const slugs = headingSlugs(['Tools', 'Tools', 'Tools 2', 'tools', '!', '?']);
     expect(slugs).toEqual(['tools', 'tools-2', 'tools-2-2', 'tools-3', 'section', 'section-2']);
@@ -37,7 +43,14 @@ describe('the link to a section', () => {
 
   it('is asked for again as it was made', () => {
     const place = new URL('https://fvoci.test/s/handbook');
-    for (const slug of headingSlugs(['설치 방법', 'First week', '100%'])) {
+    for (const slug of headingSlugs([
+      '설치 방법',
+      'First week',
+      '100%',
+      'J\u030C',
+      '\u01F0',
+      'İzmir',
+    ])) {
       expect(sectionAsked(new URL(sectionLink(place, slug)).hash)).toBe(slug);
     }
   });

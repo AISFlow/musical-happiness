@@ -56,10 +56,26 @@ export function headingsOf(doc: unknown): OutlineHeading[] {
   return found.map((heading, place) => ({ ...heading, slug: slugs[place] ?? '' }));
 }
 
-/** The element `heading` is drawn as in `body`, the element the body is drawn into. */
-export function headingElement(
+/** What `body`, the element the body is drawn into, has its headings drawn as: each at its `at`. */
+export function headingElements(body: ParentNode): NodeListOf<HTMLElement> {
+  return body.querySelectorAll<HTMLElement>(DRAWN);
+}
+
+/**
+ * Scrolls to what `heading` is drawn as in `body`, and opens the toggles it is in: a body
+ * is drawn with each of them closed, and nothing in a closed one can be scrolled to.
+ */
+export function revealHeading(
   body: ParentNode | undefined,
   heading: OutlineHeading,
-): Element | undefined {
-  return body?.querySelectorAll(DRAWN)[heading.at];
+  behavior: ScrollBehavior = 'auto',
+): void {
+  const element = body && headingElements(body)[heading.at];
+  if (!element) return;
+  let toggle = element.closest('details');
+  while (toggle) {
+    toggle.open = true;
+    toggle = toggle.parentElement?.closest('details') ?? null;
+  }
+  element.scrollIntoView({ block: 'start', behavior });
 }

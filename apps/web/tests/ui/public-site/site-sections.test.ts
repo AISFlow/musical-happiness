@@ -4,13 +4,15 @@
  * and an address with a section opens there. And the page on paper: its own button to
  * print it, and what is not on the paper.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SiteArticle from '$lib/features/public-site/SiteArticle.svelte';
 import { SiteView } from '$lib/features/public-site/site-view.svelte.ts';
+import type { DocNode } from '$lib/editor/schema.ts';
 
-import { BODY, drawn, openSite } from './site.support.ts';
+import { doc, heading, paragraph, reference, text } from '../../support/body-docs.ts';
+import { BODY, drawn, openSite, PAGES } from './site.support.ts';
 
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 const scrolled: Element[] = [];
@@ -38,11 +40,28 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, 'clipboard');
 });
 
+/** A toggle with these in it, drawn closed. */
+const toggle = (summary: string, ...content: DocNode[]): DocNode => ({
+  type: 'details',
+  content: [
+    { type: 'detailsSummary', content: [text(summary)] },
+    { type: 'detailsContent', content },
+  ],
+});
+const open = (): boolean[] => [...document.querySelectorAll('details')].map((each) => each.open);
+
 const link = (title: string, at = 0): HTMLElement => {
   const found = screen.getAllByRole('button', { name: `Copy link to section: ${title}` })[at];
   if (!found) throw new Error(`no button ${at} at “${title}”`);
   return found;
 };
+
+/** What the clipboard answered was heard. */
+const answered = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+/** A page whose identifier a body may refer to. */
+const PAGE = '01930000-0000-7000-8000-00000000a001';
+const OTHER = { id: PAGE, title: 'Other page', parentId: '', order: 'z', icon: '' };
 
 describe('the link to a section', () => {
   it('is copied by the button at its heading, without the query and the section open now', async () => {
@@ -50,27 +69,52 @@ describe('the link to a section', () => {
     copies(written);
     await openSite('/s/handbook/p1?from=mail#old');
     await drawn('Welcome');
-    // One at each heading with text; the button adds none to it.
     expect(screen.getAllByTestId('site-section-copy')).toHaveLength(3);
-    expect(link('Tools').closest('h2')?.textContent.trim()).toBe('Tools');
 
     await fireEvent.click(link('Tools', 1));
     const page = `${location.origin}/s/handbook/p1`;
     expect(written).toHaveBeenLastCalledWith(`${page}#tools-2`);
     await waitFor(() => {
-      expect(within(link2()).getByRole('status')).toHaveTextContent('Copied');
+      expect(link('Tools', 1)).toHaveAttribute('data-copied');
     });
+    expect(screen.getByText('Copied')).toHaveAttribute('role', 'status');
     await fireEvent.click(link('설치 방법'));
     expect(written).toHaveBeenLastCalledWith(`${page}#${encodeURIComponent('설치-방법')}`);
+    await waitFor(() => {
+      expect(link('설치 방법')).toHaveAttribute('data-copied');
+    });
+    expect(link('Tools', 1)).not.toHaveAttribute('data-copied');
     expect(screen.queryByTestId('site-section-refused')).toBeNull();
   });
 
-  /** The second heading called “Tools”, whose button says something else once it copied. */
-  function link2(): HTMLElement {
-    const found = document.querySelectorAll<HTMLElement>('.doc-body h2')[2];
-    if (!found) throw new Error('no second heading');
-    return found;
-  }
+  it('is to the page it is copied on, where the site was opened at its first page', async () => {
+    const written = vi.fn((_text: string) => Promise.resolve());
+    copies(written);
+    await openSite('/s/handbook');
+    await drawn('Welcome');
+    expect(location.pathname).toBe('/s/handbook');
+    await fireEvent.click(link('Tools'));
+    expect(written).toHaveBeenLastCalledWith(`${location.origin}/s/handbook/p1#tools`);
+  });
+
+  it('leaves each heading called by its own words, with what it refers to', async () => {
+    const body = doc(heading(2, text('Tools')), heading(2, text('See '), reference(PAGE)));
+    await openSite('/s/handbook/p1', { pages: [...PAGES, OTHER] }, body);
+    await drawn('Welcome');
+    expect(screen.getAllByTestId('site-section-copy')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Tools' })).toBe(link('Tools').closest('h2'));
+    expect(screen.getByRole('heading', { name: 'See Other page' })).toBeInTheDocument();
+  });
+
+  it('is made for many headings by looking through the body once', async () => {
+    const many = Array.from({ length: 300 }, (_, at) => heading(2, text(`Part ${at}`)));
+    const looked = vi.spyOn(Element.prototype, 'querySelectorAll');
+    await openSite('/s/handbook/p1', {}, doc(...many));
+    await drawn('Welcome');
+    expect(screen.getAllByTestId('site-section-copy')).toHaveLength(300);
+    expect(looked.mock.calls.filter(([selector]) => /\bh2\b/.test(selector))).toHaveLength(1);
+    expect(link('Part 299').closest('h2')?.textContent.trim()).toBe('Part 299');
+  });
 
   it.each([
     ['refuses it', () => Promise.reject(new DOMException('no', 'NotAllowedError'))],
@@ -110,6 +154,70 @@ describe('the link to a section', () => {
     await drawn('Getting started');
     expect(screen.queryByTestId('site-section-refused')).toBeNull();
     expect(screen.getAllByTestId('site-section-copy')).toHaveLength(3);
+  });
+
+  it('is not shown refused on another page, where the browser answers after that is open', async () => {
+    let refuse = (): void => undefined;
+    copies(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => {
+            reject(new DOMException('no', 'NotAllowedError'));
+          };
+        }),
+    );
+    const { router } = await openSite('/s/handbook/p1');
+    await drawn('Welcome');
+    await fireEvent.click(link('Tools'));
+    router.go({ kind: 'site', slug: 'handbook', pageId: 'p2' });
+    await drawn('Getting started');
+    refuse();
+    await answered();
+    expect(screen.queryByTestId('site-section-refused')).toBeNull();
+  });
+
+  it('is told of as the last one asked for, whatever comes of one before it', async () => {
+    const answers: { copy: () => void; refuse: () => void }[] = [];
+    copies(
+      () =>
+        new Promise((resolve, reject) => {
+          answers.push({
+            copy: resolve,
+            refuse: () => {
+              reject(new DOMException('no', 'NotAllowedError'));
+            },
+          });
+        }),
+    );
+    await openSite('/s/handbook/p1');
+    await drawn('Welcome');
+    await fireEvent.click(link('Tools'));
+    await fireEvent.click(link('설치 방법'));
+    answers[1]?.refuse();
+    const field = await screen.findByTestId<HTMLInputElement>('site-section-link');
+    answers[0]?.copy();
+    await answered();
+    expect(field).toBeInTheDocument();
+    expect(field.value).toMatch(/#%EC/);
+    expect(link('Tools')).not.toHaveAttribute('data-copied');
+  });
+
+  it('opens the toggles its section is in, from the address and from the outline', async () => {
+    const body = doc(
+      toggle('Other', paragraph(text('Nothing'))),
+      toggle('FAQ', heading(2, text('Refunds')), toggle('More', heading(3, text('Abroad')))),
+    );
+    await openSite('/s/handbook/p1#abroad', {}, body);
+    await drawn('Welcome');
+    expect(open()).toEqual([false, true, true]);
+    expect(scrolled.map((each) => each.tagName)).toEqual(['H3']);
+
+    for (const each of document.querySelectorAll('details')) each.open = false;
+    await fireEvent.click(screen.getByText('Refunds', { selector: '.site-outline button' }));
+    expect(open()).toEqual([false, true, false]);
+    await fireEvent.click(screen.getByText('Abroad', { selector: '.site-outline button' }));
+    expect(open()).toEqual([false, true, true]);
+    expect(scrolled.map((each) => each.tagName)).toEqual(['H3', 'H2', 'H3']);
   });
 
   it('opens the page at that section, and goes to another of it', async () => {

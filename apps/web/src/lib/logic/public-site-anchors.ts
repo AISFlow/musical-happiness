@@ -14,6 +14,8 @@ function slugOf(text: string): string {
     text
       .normalize('NFC')
       .toLowerCase()
+      // A letter in lower case may be one that its capital had to be written with a mark for.
+      .normalize('NFC')
       .match(/[\p{L}\p{N}\p{M}_]+/gu) ?? [];
   return Array.from(words.join('-')).slice(0, SLUG_LETTERS).join('').replace(/-$/, '') || UNNAMED;
 }

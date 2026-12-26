@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { doc, image } from '../../support/body-docs.ts';
 import { drawn, openSite, PAGES } from './site.support.ts';
 
 afterEach(() => {
@@ -139,6 +140,21 @@ describe('the keys of the steps', () => {
     await screen.findByTestId('site-search-dialog');
     await fireEvent.keyDown(document.body, { key: ']' });
     expect(at(router)).toBe('p1');
+  });
+
+  it('are the image’s while one is shown larger, the browser’s own dialog', async () => {
+    const { router } = await openSite('/s/handbook/p2', {}, doc(image('pic', 'chart')));
+    await drawn('Getting started');
+    await fireEvent.click(screen.getByRole('button', { name: /chart/ }));
+    const larger = await screen.findByTestId('image-lightbox');
+    expect(larger).toHaveAttribute('open');
+    await fireEvent.keyDown(larger, { key: ']' });
+    await fireEvent.keyDown(larger, { key: '[' });
+    expect(at(router)).toBe('p2');
+    await fireEvent.keyDown(larger, { key: 'Escape' });
+    expect(screen.queryByTestId('image-lightbox')).toBeNull();
+    await fireEvent.keyDown(document.body, { key: ']' });
+    expect(at(router)).toBe('p3');
   });
 
   it('are the contents’ while they are open over the page of a phone', async () => {

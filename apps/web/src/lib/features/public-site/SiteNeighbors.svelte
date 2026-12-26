@@ -36,10 +36,13 @@
     return event.key === STEP_KEYS.next ? 'next' : undefined;
   }
 
-  /** Whether something open over the page has the reader's keys: a dialog, or a phone's contents. */
+  /**
+   * Whether something open over the page has the reader's keys: a dialog, the browser's own
+   * too (an image shown larger), or a phone's contents.
+   */
   function covered(): boolean {
     return (
-      document.querySelector('[role="dialog"], [role="alertdialog"]') !== null ||
+      document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]') !== null ||
       document.querySelector('main')?.inert === true
     );
   }

@@ -9,11 +9,10 @@
   On paper there is the site's title, the page's and its body, and nothing to press.
 -->
 <script lang="ts">
-  import { getAllContexts, mount, unmount, untrack } from 'svelte';
+  import { untrack } from 'svelte';
 
   import PrinterIcon from '@lucide/svelte/icons/printer';
 
-  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { FileSource } from '$lib/editor/files.ts';
@@ -25,7 +24,8 @@
 
   import SiteLinkRefused from './SiteLinkRefused.svelte';
   import SiteNeighbors from './SiteNeighbors.svelte';
-  import { headingElement, headingsOf, type OutlineHeading } from './site-outline.ts';
+  import { linkSections, type CopiedLink } from './section-links.ts';
+  import { headingsOf, revealHeading } from './site-outline.ts';
   import type { SiteEntry, SiteView } from './site-view.svelte.ts';
 
   interface Props {
@@ -79,67 +79,35 @@
     if (wanted !== undefined && view.page?.id === wanted) title.focus({ preventScroll: true });
   }
 
-  /** Scrolls to the heading of the body that `heading` of the outline is. */
-  function goToHeading(heading: OutlineHeading): void {
-    headingElement(body, heading)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }
-
   /** Scrolls to the section the address asks for, if the page has it. */
   function goToAddress(): void {
     const slug = sectionAsked(location.hash);
     const heading = headings.find((each) => each.slug === slug);
-    if (heading) headingElement(body, heading)?.scrollIntoView({ block: 'start' });
+    if (heading) revealHeading(body, heading);
   }
 
-  /** The heading whose link the browser would not copy, and that link, while it is shown. */
-  let refused = $state.raw<{ heading: OutlineHeading; link: string } | undefined>();
+  /** The last link to a section that was asked for, while there is something to say of it. */
+  let asked = $state.raw<CopiedLink | undefined>();
 
   function closeRefused(): void {
-    const at = refused && headingElement(body, refused.heading);
-    refused = undefined;
-    at?.querySelector('button')?.focus();
+    const button = asked?.button;
+    asked = undefined;
+    button?.focus();
   }
 
-  const context = getAllContexts();
-
-  /**
-   * Puts the button that copies the link to it at the end of each heading drawn, in a place
-   * of its own: a body keeps its spaces, and those around the button would take a line.
-   */
-  function linkSections(drawn: HTMLElement): () => void {
-    const buttons = headings.flatMap((heading) => {
-      const drawnAs = headingElement(drawn, heading);
-      if (!drawnAs) return [];
-      const target = document.createElement('span');
-      target.className = 'section-link';
-      target.setAttribute('data-print-hide', '');
-      drawnAs.append(target);
-      const linkNow = (): string => sectionLink(location, heading.slug);
-      const props = {
-        iconOnly: true,
-        variant: 'ghost' as const,
-        label: m.public_site_section_copy({ title: heading.text }),
-        testId: 'site-section-copy',
-        get text() {
-          return linkNow();
-        },
-        onCopied: () => {
-          refused = undefined;
-        },
-        onFailed: () => {
-          refused = { heading, link: linkNow() };
-        },
-      };
-      return [{ target, button: untrack(() => mount(CopyButton, { target, props, context })) }];
+  /** The body drawn has the links to its sections, and is opened at the one asked for. */
+  function drawSections(drawn: HTMLElement): (() => void) | undefined {
+    const id = view.page?.id;
+    if (id === undefined) return undefined;
+    const unlink = linkSections(drawn, headings, {
+      // The address of the page itself: a site's own shows whichever page is its first.
+      linkTo: (slug) => sectionLink(new URL(hrefOf(id), location.origin), slug),
+      tell: (link) => {
+        asked = link;
+      },
     });
     untrack(goToAddress);
-    return () => {
-      refused = undefined;
-      for (const { target, button } of buttons) {
-        void unmount(button);
-        target.remove();
-      }
-    };
+    return unlink;
   }
 </script>
 
@@ -194,7 +162,7 @@
           <PrinterIcon />
         </IconButton>
       </div>
-      <div class="body" bind:this={body} {@attach linkSections}>
+      <div class="body" bind:this={body} {@attach drawSections}>
         <BodyView doc={view.page.body} {references} {files}>
           {#snippet empty()}
             <p class="lead">{m.site_empty_page()}</p>
@@ -222,7 +190,7 @@
             <button
               type="button"
               onclick={() => {
-                goToHeading(heading);
+                revealHeading(body, heading, 'smooth');
               }}
             >
               {heading.text}
@@ -233,7 +201,10 @@
     </aside>
   {/if}
 </div>
-{#if refused}<SiteLinkRefused link={refused.link} onclose={closeRefused} />{/if}
+<span class="sr-only empty:hidden" role="status" data-testid="site-section-said">
+  {#key asked}{asked?.copied ? m.ui_copied() : ''}{/key}
+</span>
+{#if asked && !asked.copied}<SiteLinkRefused link={asked.link} onclose={closeRefused} />{/if}
 
 <style>
   .columns {
@@ -284,6 +255,10 @@
     color: var(--muted-foreground);
     vertical-align: middle;
     white-space: normal;
+  }
+  .body :global(.section-link button[data-copied] .section-copy),
+  .body :global(.section-link button:not([data-copied]) .section-copied) {
+    display: none;
   }
   /* Seen only when pointed at, it takes no room: a full line would go on to an empty one. */
   @media (hover: hover) and (pointer: fine) {

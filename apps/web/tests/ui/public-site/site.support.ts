@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 
 import PublicSitePage from '../../../src/app/PublicSitePage.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
+import type { DocNode } from '$lib/editor/schema.ts';
 import type { SiteListed, SiteReader, SiteShell } from '$lib/state/site-reader.ts';
 
 import { code, doc, heading, paragraph, text } from '../../support/body-docs.ts';
@@ -46,7 +47,7 @@ const SHELL: SiteShell = {
   cardsComplete: true,
 };
 
-function readerOf(shell: SiteShell): SiteReader {
+function readerOf(shell: SiteShell, body: DocNode): SiteReader {
   const all = [...shell.pages, ...shell.cards];
   return {
     shell: () => Promise.resolve(shell),
@@ -55,23 +56,23 @@ function readerOf(shell: SiteShell): SiteReader {
       // Later, as over a network: the page before is gone from the screen by then.
       return new Promise((resolve) => {
         setTimeout(() => {
-          resolve({ id, title, icon: '', body: BODY });
+          resolve({ id, title, icon: '', body });
         }, 1);
       });
     },
     search: () => Promise.resolve([]),
-    fileUrl: () => '',
+    fileUrl: (_, fileId) => `/files/${fileId}`,
     targets: () => Promise.resolve([]),
     clone: () => Promise.resolve(''),
   };
 }
 
-/** The site opened at `path`, its page drawn; what jsdom does not do is stood in for. */
-export async function openSite(path: string, shell: Partial<SiteShell> = {}) {
+/** The site opened at `path`, each page of it with `body`; what jsdom does not do is stood in for. */
+export async function openSite(path: string, shell: Partial<SiteShell> = {}, body = BODY) {
   const scrolledTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   history.replaceState(null, '', path);
   const router = new Router('');
-  const reader = readerOf({ ...SHELL, ...shell });
+  const reader = readerOf({ ...SHELL, ...shell }, body);
   render(PublicSitePage, { router, loadSite: () => Promise.resolve(reader) });
   await screen.findByTestId('site-article');
   return { router, scrolledTo };
