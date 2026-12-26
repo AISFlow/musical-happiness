@@ -194,6 +194,9 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
          acme:
            email: "ops@example.com"
            storage: /acme/acme.json
+           keyType: EC384
+           profile: tlsserver
+           certificatesDuration: 1080   # 시간 단위(45일)
            dnsChallenge:
              provider: cloudflare   # 또는 route53
              resolvers:

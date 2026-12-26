@@ -386,36 +386,53 @@ fn oci_embed_traefik_configs_disable_response_buffering() {
     }
 }
 
-/// Asserts that a compose file's `services.proxy.command` pins ACME EC384, `tlsserver`, and 45d (`1080`h).
+/// The first line of `content` that sets EC256, outside a comment: no ACME config may.
+fn ec256_setting(content: &str) -> Option<&str> {
+    content
+        .lines()
+        .filter(|line| !is_ignored_yaml_line(line))
+        .map(|line| line.split_once(" #").map_or(line, |(value, _)| value))
+        .find(|line| line.to_ascii_uppercase().contains("EC256"))
+}
+
+/// Every value `flags` give the ACME `option` of `letsencrypt`. Traefik reads the names of
+/// its flags in any letter case; a flag without `=` gives an empty value.
+fn acme_flag_values<'a>(flags: &'a [String], option: &str) -> Vec<&'a str> {
+    let name = format!("certificatesresolvers.letsencrypt.acme.{option}");
+    flags
+        .iter()
+        .map(|flag| flag.split_once('=').unwrap_or((flag, "")))
+        .filter(|(flag, _)| flag.trim_start_matches('-').eq_ignore_ascii_case(&name))
+        .map(|(_, value)| value)
+        .collect()
+}
+
+/// Asserts that a compose file's `services.proxy.command` pins ACME EC384, `tlsserver`, and
+/// 45d (`1080`h), each with one flag: another one of the name could undo it.
 fn assert_compose_acme_ec384_45d(relative: &str) {
     let content = read_repo_file(relative);
-    assert!(
-        !content.to_ascii_uppercase().contains("EC256"),
-        "{relative}: ACME config must never specify EC256"
-    );
+    assert_eq!(ec256_setting(&content), None, "{relative}: never EC256");
     let lines: Vec<&str> = content.lines().collect();
     let command = yaml_section(&lines, &["services", "proxy", "command"])
         .unwrap_or_else(|| panic!("{relative}: missing `services.proxy.command`"));
     let flags = yaml_list(command);
-    for required in [
-        "--certificatesresolvers.letsencrypt.acme.keytype=EC384",
-        "--certificatesresolvers.letsencrypt.acme.profile=tlsserver",
-        "--certificatesresolvers.letsencrypt.acme.certificatesduration=1080",
+    for (option, value) in [
+        ("keytype", "EC384"),
+        ("profile", "tlsserver"),
+        ("certificatesduration", "1080"),
     ] {
-        assert!(
-            flags.iter().any(|flag| flag == required),
-            "{relative}: services.proxy.command must set `{required}`"
+        assert_eq!(
+            acme_flag_values(&flags, option),
+            [value],
+            "{relative}: services.proxy.command must set the ACME `{option}` once, to {value}"
         );
     }
 }
 
-/// Asserts that a Traefik static config pins ACME EC384, `tlsserver`, and 45d (`1080`h).
-fn assert_traefik_static_acme_ec384_45d(relative: &str) {
-    let content = read_repo_file(relative);
-    assert!(
-        !content.to_ascii_uppercase().contains("EC256"),
-        "{relative}: ACME config must never specify EC256"
-    );
+/// Asserts that the Traefik static config `content` of `relative` pins ACME EC384,
+/// `tlsserver`, and 45d (`1080`h).
+fn assert_traefik_static_acme_ec384_45d(relative: &str, content: &str) {
+    assert_eq!(ec256_setting(content), None, "{relative}: never EC256");
     let lines: Vec<&str> = content.lines().collect();
     let acme = yaml_section(&lines, &["certificatesResolvers", "letsencrypt", "acme"])
         .unwrap_or_else(|| panic!("{relative}: missing `certificatesResolvers.letsencrypt.acme`"));
@@ -445,6 +462,38 @@ fn traefik_acme_configs_pin_ec384_tlsserver_and_45d_duration() {
         "docker/traefik/traefik.yaml",
         "deploy/oci-embed/traefik/traefik.yaml",
     ] {
-        assert_traefik_static_acme_ec384_45d(static_cfg);
+        assert_traefik_static_acme_ec384_45d(static_cfg, &read_repo_file(static_cfg));
     }
+}
+
+/// The runbook's DNS-01 block is copied whole over the resolver of a config, so what it
+/// left out would fall back to Traefik's defaults.
+#[test]
+fn the_runbooks_acme_block_pins_what_the_configs_do() {
+    let runbook = "docs/fvoci-cdn.md";
+    let content = read_repo_file(runbook);
+    let blocks: Vec<&str> = content
+        .split("```yaml\n")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .filter(|block| block.contains("certificatesResolvers:"))
+        .collect();
+    assert_eq!(blocks.len(), 1, "{runbook}: its one ACME block");
+    assert_traefik_static_acme_ec384_45d(runbook, blocks[0]);
+}
+
+#[test]
+fn a_repeated_acme_flag_is_seen_in_any_letter_case_and_a_comment_is_not_a_setting() {
+    let flags = [
+        "--certificatesresolvers.letsencrypt.acme.keytype=EC384",
+        "--certificatesResolvers.letsencrypt.acme.keyType=RSA4096",
+        "--certificatesresolvers.letsencrypt.acme.profile",
+        "--certificatesresolvers.other.acme.keytype=EC256",
+    ]
+    .map(str::to_owned);
+    assert_eq!(acme_flag_values(&flags, "keytype"), ["EC384", "RSA4096"]);
+    assert_eq!(acme_flag_values(&flags, "profile"), [""]);
+    let commented = "# not EC256\nkeyType: EC384 # nor EC256\n";
+    assert_eq!(ec256_setting(commented), None);
+    assert_eq!(ec256_setting("keyType: ec256\n"), Some("keyType: ec256"));
 }
