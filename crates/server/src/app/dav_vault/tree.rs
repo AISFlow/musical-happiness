@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use fvoci_model::{Block, Container, ContainerKind, FileRecord};
 
-use super::lock_path::PageHalf;
 use super::project::{
     CONTAINER_RESERVED, project_board, project_course, project_journal, project_trip, project_wiki,
 };
@@ -167,25 +166,6 @@ impl ContainerTree {
             || folders.chain(notes).any(|(taken, id)| {
                 is_same_folded_name(taken, name) && !id.is_some_and(|id| ignoring.contains(&id))
             })
-    }
-
-    /// Whether an item other than the blocks `ignoring` keeps what is written to `rel` from
-    /// being listed there. A Wiki page takes the name of its note and that of its folder,
-    /// of which `rel` is the half `named`.
-    #[must_use]
-    pub(crate) fn is_destination_taken(
-        &self,
-        rel: &[String],
-        named: PageHalf,
-        ignoring: &[&str],
-    ) -> bool {
-        let Some((leaf, parent_rel)) = rel.split_last() else {
-            return false;
-        };
-        let other = (self.container.kind == ContainerKind::Wiki).then(|| named.other_name(leaf));
-        std::iter::once(leaf)
-            .chain(&other)
-            .any(|name| self.is_name_taken(parent_rel, name, ignoring))
     }
 
     /// Resolves an attachment filename inside `attachments/` by exact NFC display name.

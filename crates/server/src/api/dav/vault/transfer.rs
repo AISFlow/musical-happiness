@@ -135,8 +135,10 @@ impl ItemTransfer<'_> {
     /// Every path this writes to from `src_path`, the half `named` of an item of `src_tree`.
     ///
     /// Moving a Wiki page moves its note and its folder, whichever is named, so both names
-    /// are given up at the source and taken at the destination. Another container is loaded
-    /// later, and what is written there checked then ([`transfer_cross_container_note`]).
+    /// are given up at the source and taken at the destination. A destination that names a
+    /// note by the caller's alias is two: where that note is listed, and the name itself,
+    /// which a moved note takes. Another container is loaded later, and what is written
+    /// there checked then ([`transfer_cross_container_note`]).
     fn written_paths(
         &self,
         src_tree: &ContainerTree,
@@ -144,10 +146,16 @@ impl ItemTransfer<'_> {
         named: PageHalf,
     ) -> Vec<LockPath> {
         let both = |path: &LockPath| path.with_other_half(src_tree.container.kind, named);
-        let dst = match (self.kind, self.scope) {
-            (TransferKind::Move, TransferScope::SameContainer) => both(&self.dst_path),
-            _ => vec![self.dst_path.clone()],
-        };
+        let mut dst = vec![self.dst_path.clone()];
+        if self.scope == TransferScope::SameContainer {
+            let named_path = LockPath::inside(&src_tree.container.id, &self.dst_segs[1..]);
+            if named_path != self.dst_path {
+                dst.push(named_path);
+            }
+            if self.kind == TransferKind::Move {
+                dst = dst.iter().flat_map(both).collect();
+            }
+        }
         written_paths(self.kind, both(src_path), dst)
     }
 }

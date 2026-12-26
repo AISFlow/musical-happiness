@@ -207,3 +207,93 @@ async fn dav_vault_r3_title_in_front_matter_does_not_rename_a_page_past_a_lock()
     assert!(text_at(&ts, &handbook, &bob).await.contains("saved"));
     ts.teardown().await;
 }
+
+/// A new `title:` that is another page's name would list the page there: the next save of
+/// `Handbook.md` would be of the page that came first, which is not the one that was read.
+#[tokio::test]
+async fn dav_vault_r3_title_in_front_matter_does_not_take_the_name_of_another_page() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (wiki, alice, _bob) = shared(&ts, "wikis", "Shared").await;
+    let at = |name: &str| format!("{wiki}/{name}.md");
+    let (guide, handbook) = (at("Guide"), at("Handbook"));
+    let (created, done) = (StatusCode::CREATED, StatusCode::NO_CONTENT);
+    let taken = StatusCode::CONFLICT;
+    check(&ts, "PUT", &guide, &alice, b"guide\n", created).await;
+    check(&ts, "PUT", &handbook, &alice, b"handbook\n", created).await;
+    // Listed as `Final.md`, and `Draft.md` too for the client that wrote it.
+    let titled = b"---\ntitle: Final\n---\nfinal\n";
+    check(&ts, "PUT", &at("Draft"), &alice, titled, created).await;
+
+    let temporary = format!("{wiki}/.Guide.md.tmp");
+    let to_guide = [("destination", guide.as_str())];
+    for title in ["Handbook", "HANDBOOK", "attachments", "Draft"] {
+        let renaming = format!("---\ntitle: {title}\n---\nrenamed\n");
+        let renaming = renaming.as_bytes();
+        check(&ts, "PUT", &guide, &alice, renaming, taken).await;
+        // The name is taken whichever version the client read, so this is no `412`.
+        let any = [("if-match", "*")];
+        check_hdr(&ts, "PUT", &guide, &alice, &any, renaming, taken).await;
+        send_hdr(&ts, "PUT", &temporary, &alice, &[], renaming).await;
+        check_hdr(&ts, "MOVE", &temporary, &alice, &to_guide, &[], taken).await;
+    }
+    for (path, text) in [(&guide, "guide"), (&handbook, "handbook")] {
+        assert!(text_at(&ts, path, &alice).await.contains(text), "{path}");
+    }
+
+    // Titles may repeat all the same, and a page saved as it was read is not renamed.
+    for (name, title) in [("New", "Handbook"), ("Blank", "''"), ("Blank2", "''")] {
+        let text = format!("---\ntitle: {title}\n---\nsecond\n");
+        check(&ts, "PUT", &at(name), &alice, text.as_bytes(), created).await;
+    }
+    for name in ["Handbook%20%282%29", "page", "page%20%282%29"] {
+        let read = text_at(&ts, &at(name), &alice).await;
+        assert!(read.contains("second"), "{name}: {read}");
+        check(&ts, "PUT", &at(name), &alice, read.as_bytes(), done).await;
+    }
+    let free = b"---\ntitle: Manual\n---\nrenamed\n";
+    check(&ts, "PUT", &guide, &alice, free, done).await;
+    assert!(
+        text_at(&ts, &at("Manual"), &alice)
+            .await
+            .contains("renamed")
+    );
+    ts.teardown().await;
+}
+
+/// For the client that wrote it `Draft.md` is the page listed as `Final.md`. A page moved
+/// there replaces that one and is listed at `Draft.md`, so a lock at either is in the way.
+#[tokio::test]
+async fn dav_vault_r3_note_moved_onto_an_alias_meets_the_locks_of_the_name_it_takes() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
+    let at = |name: &str| format!("{wiki}/{name}");
+    let (note, draft) = (at("Note.md"), at("Draft.md"));
+    let created = StatusCode::CREATED;
+    check(&ts, "PUT", &note, &alice, b"note\n", created).await;
+    let titled = b"---\ntitle: Final\n---\nfinal\n";
+    check(&ts, "PUT", &draft, &alice, titled, created).await;
+
+    for name in ["Draft.md", "Draft/New.md", "Final.md", "Final/New.md"] {
+        let bobs = lock(&ts, &at(name), &bob).await;
+        mv_past_lock(&ts, &note, &draft, &alice, &at(name)).await;
+        unlock(&ts, &at(name), &bob, &bobs).await;
+    }
+    let bobs = lock(&ts, &draft, &bob).await;
+    let onto = [("destination", draft.as_str())];
+    let refused = send_hdr(&ts, "COPY", &note, &alice, &onto, &[]).await;
+    assert_locked(&refused, "COPY", &draft);
+    unlock(&ts, &draft, &bob, &bobs).await;
+
+    mv(&ts, &note, &draft, &alice, StatusCode::NO_CONTENT).await;
+    assert!(text_at(&ts, &draft, &bob).await.contains("note"));
+    check(
+        &ts,
+        "GET",
+        &at("Final.md"),
+        &bob,
+        &[],
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    ts.teardown().await;
+}

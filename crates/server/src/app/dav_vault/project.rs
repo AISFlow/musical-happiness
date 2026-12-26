@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::{Block, BlockType, PAGE_ORDER_FIELD, TripSectionKind, note_fields};
+use fvoci_model::journal::journal_entry_recorded_at;
+use fvoci_model::{
+    Block, BlockType, ContainerKind, PAGE_ORDER_FIELD, TripSectionKind, note_fields,
+};
 
 use super::VaultWorkspace;
 use super::tree::{VaultFolderEntry, VaultFolderKind, VaultNoteEntry};
@@ -13,6 +16,29 @@ use crate::app::export_markdown::names::{Folder, name_of};
 /// Reserved names inside every container root so no `.md` note or subfolder collides with
 /// the built-in `attachments/` collection.
 pub(super) const CONTAINER_RESERVED: [&str; 2] = [ATTACHMENTS_FOLDER, "attachments.md"];
+
+/// The file name a note titled `title` is listed by, unless another in its folder has it.
+///
+/// `None` for a card or a note of a trip: its number, which is its own, begins the name. So
+/// does its moment that of a journal's entry, which is known of one that is there (`entry`).
+pub(super) fn note_name(kind: ContainerKind, title: &str, entry: Option<&Block>) -> Option<String> {
+    let stem = match kind {
+        ContainerKind::Wiki => name_of(title, "page"),
+        ContainerKind::Course => name_of(title, "unit"),
+        ContainerKind::Journal => journal_entry_stem(journal_entry_recorded_at(entry?), title),
+        ContainerKind::Board | ContainerKind::Trip | ContainerKind::Diary => return None,
+    };
+    Some(format!("{stem}.md"))
+}
+
+/// The name a folder titled `title` is listed by, unless another item beside it has it.
+pub(super) fn folder_name(kind: &VaultFolderKind, title: &str) -> String {
+    match kind {
+        VaultFolderKind::Attachments => ATTACHMENTS_FOLDER.to_owned(),
+        VaultFolderKind::WikiPageFolder { .. } => name_of(title, "page"),
+        VaultFolderKind::CourseChapter { .. } => name_of(title, "chapter"),
+    }
+}
 
 pub(super) fn project_wiki(
     root: &[String],
@@ -224,12 +250,7 @@ pub(super) fn project_journal(root: &[String], blocks: &[Block]) -> Vec<VaultNot
     let mut items: Vec<(i64, &Block)> = blocks
         .iter()
         .filter(|b| b.block_type == BlockType::JournalEntry)
-        .map(|entry| {
-            (
-                fvoci_model::journal::journal_entry_recorded_at(entry),
-                entry,
-            )
-        })
+        .map(|entry| (journal_entry_recorded_at(entry), entry))
         .collect();
     items.sort_by_key(|(recorded_at, entry)| (*recorded_at, entry.id.as_str()));
     let mut names = Folder::reserving(&CONTAINER_RESERVED);

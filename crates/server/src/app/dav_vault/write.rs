@@ -70,7 +70,8 @@ impl VaultWorkspace {
     /// # Errors
     ///
     /// Returns [`VaultPutError::Locked`] if a new title renames a Wiki page past a write lock,
-    /// `403` on read-only/unpermitted writes, `409` on missing parent or complex blocks,
+    /// `403` on read-only/unpermitted writes, `409` on missing parent or complex blocks, or if
+    /// that title gives a Wiki page the name of another item,
     /// `412` on stale concurrent write when `precondition == Conditional`, `400`/`413` on
     /// invalid or oversized Markdown/front matter, `507` on alias cap, or store errors.
     pub(crate) async fn put_markdown_note(
@@ -113,7 +114,7 @@ impl VaultWorkspace {
             && let Some(title) = &parsed.title
             && *title != note.block.title
         {
-            self.check_rename_locks(tree, note, title, options.submitted_tokens)?;
+            self.check_page_rename(tree, note, title, options.submitted_tokens)?;
         }
         let block_id = self
             .dispatch_upsert_note(
@@ -132,9 +133,10 @@ impl VaultWorkspace {
             .await?)
     }
 
-    /// Checks the write locks in the way of a `PUT` whose `title` renames the Wiki page
-    /// `note`: that is a `MOVE` of its note and its folder to the new name.
-    fn check_rename_locks(
+    /// Checks that a `PUT` whose `title` renames the Wiki page `note` may do so. That is a
+    /// `MOVE` of its note and its folder to the new name, so no write lock may be in the way
+    /// (`423`), nor another item that has the name (`409`).
+    fn check_page_rename(
         &self,
         tree: &ContainerTree,
         note: &VaultNoteEntry,
@@ -144,15 +146,20 @@ impl VaultWorkspace {
         let Some((_, parent)) = note.rel_path.split_last() else {
             return Ok(());
         };
-        let renamed = [parent, &[format!("{}.md", name_of(title, "page"))]].concat();
-        if tree.container.kind != ContainerKind::Wiki || renamed == note.rel_path {
+        let kind = tree.container.kind;
+        let stem = name_of(title, "page");
+        let name = format!("{stem}.md");
+        let renamed = [parent, std::slice::from_ref(&name)].concat();
+        // The name it is listed by may have a number its title has not (`Guide (2).md`).
+        let is_kept = renamed == note.rel_path || stem == name_of(&note.block.title, "page");
+        if kind != ContainerKind::Wiki || is_kept {
             return Ok(());
         }
         let listed = LockPath::inside(&tree.container.id, &note.rel_path);
         let renamed = LockPath::inside(&tree.container.id, &renamed);
         let folders = [&listed, &renamed]
             .into_iter()
-            .filter_map(|path| path.other_half(tree.container.kind, PageHalf::Note));
+            .filter_map(|path| path.other_half(kind, PageHalf::Note));
         for path in folders.chain([renamed.clone()]) {
             self.runtime()
                 .check_write_locks(
@@ -163,6 +170,8 @@ impl VaultWorkspace {
                 )
                 .map_err(|(path, kind)| VaultPutError::Locked { path, kind })?;
         }
+        let page = [note.block.id.as_str()];
+        self.check_name_is_free(tree, (parent, &name), PageHalf::Note, &page)?;
         Ok(())
     }
 

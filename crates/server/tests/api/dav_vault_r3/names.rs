@@ -120,6 +120,118 @@ async fn dav_vault_r3_moves_copies_and_folders_do_not_take_a_name_that_differs_i
     ts.teardown().await;
 }
 
+/// The listing rewrites some names: `#` and `%` to `_`, no blanks in front, 80 characters.
+/// A name that comes out as another item's is refused like that name itself. The page that
+/// comes first would be listed by it, and the next save there would be of the wrong page.
+#[tokio::test]
+async fn dav_vault_r3_names_the_listing_rewrites_to_that_of_another_are_refused() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (base, tok) = editor(&ts).await;
+    new_container(&ts, "wikis", "Names").await;
+    new_container(&ts, "wikis", "Other").await;
+    let wiki = format!("{base}/Names");
+    let at = |name: &str| format!("{wiki}/{}", enc(name));
+    let (long, longer) = ("n".repeat(80), "n".repeat(90));
+    let (guide, folder) = (at("Guide.md"), at("Guide"));
+    let (created, taken) = (StatusCode::CREATED, StatusCode::CONFLICT);
+    // `Guide` comes before the pages whose names it is moved to.
+    check(&ts, "PUT", &guide, &tok, b"guide\n", created).await;
+    check(&ts, "MKCOL", &folder, &tok, &[], created).await;
+    for name in ["Handbook_1.md", &format!("{long}.md")] {
+        check(&ts, "PUT", &at(name), &tok, b"another\n", created).await;
+    }
+    // Listed as `Final.md`, and `Draft.md` too for the client that wrote it.
+    let titled = b"---\ntitle: Final\n---\nfinal\n";
+    check(&ts, "PUT", &at("Draft.md"), &tok, titled, created).await;
+    let elsewhere = format!("{base}/Other/Note.md");
+    check(&ts, "PUT", &elsewhere, &tok, b"note\n", created).await;
+
+    for name in ["Handbook#1", "Handbook%1", " Handbook_1", &longer, " Draft"] {
+        let dst = at(&format!("{name}.md"));
+        let to_dst = [("destination", dst.as_str())];
+        mv(&ts, &guide, &dst, &tok, taken).await;
+        mv(&ts, &folder, &at(name), &tok, taken).await;
+        mv(&ts, &elsewhere, &dst, &tok, taken).await;
+        check_hdr(&ts, "COPY", &guide, &tok, &to_dst, &[], taken).await;
+        check_hdr(&ts, "COPY", &elsewhere, &tok, &to_dst, &[], taken).await;
+    }
+    for (name, text) in [("Guide.md", "guide"), ("Handbook_1.md", "another")] {
+        assert!(text_at(&ts, &at(name), &tok).await.contains(text), "{name}");
+    }
+
+    // A name rewritten to a free one is given, and one that is there is replaced.
+    mv(&ts, &guide, &at("Manual#1.md"), &tok, created).await;
+    assert!(is_listed(&ts, &wiki, "Manual_1.md", &tok).await, "renamed");
+    mv(&ts, &at("Manual_1"), &at("Manual%1"), &tok, created).await;
+    assert!(is_listed(&ts, &wiki, "Manual_1", &tok).await, "its own");
+    let replaced = StatusCode::NO_CONTENT;
+    mv(&ts, &at("Final.md"), &at("Handbook_1.md"), &tok, replaced).await;
+    assert!(
+        text_at(&ts, &at("Handbook_1.md"), &tok)
+            .await
+            .contains("final")
+    );
+    ts.teardown().await;
+}
+
+/// The number that tells a page from another of its title is no part of the title. A page
+/// moved to another folder by the name it is listed at is listed so there too.
+#[tokio::test]
+async fn dav_vault_r3_numbered_name_is_kept_in_another_folder() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (base, tok) = editor(&ts).await;
+    new_container(&ts, "wikis", "Names").await;
+    let at = |name: &str| format!("{base}/Names/{}", enc(name));
+    let created = StatusCode::CREATED;
+    check(&ts, "MKCOL", &at("Sub"), &tok, &[], created).await;
+    let below = format!("{}/Twin.md", at("Sub"));
+    for (path, text) in [(&at("Twin.md"), "one"), (&below, "below")] {
+        check(&ts, "PUT", path, &tok, text.as_bytes(), created).await;
+    }
+    let second = b"---\ntitle: Twin\n---\ntwo\n";
+    check(&ts, "PUT", &at("Second.md"), &tok, second, created).await;
+
+    let moved = format!("{}/{}", at("Sub"), enc("Twin (2).md"));
+    mv(&ts, &at("Twin (2).md"), &moved, &tok, created).await;
+    assert!(text_at(&ts, &moved, &tok).await.contains("two"));
+    assert!(text_at(&ts, &below, &tok).await.contains("below"));
+    ts.teardown().await;
+}
+
+/// An entry of a journal is listed by its moment and its title, so a new title may give it
+/// the name of another entry of the same minute; units and chapters are named as pages are.
+#[tokio::test]
+async fn dav_vault_r3_entries_and_units_do_not_take_a_rewritten_name() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (base, tok) = editor(&ts).await;
+    new_container(&ts, "journals", "Journal").await;
+    new_container(&ts, "courses", "Course").await;
+    let (created, taken) = (StatusCode::CREATED, StatusCode::CONFLICT);
+    let entry = |name: &str| format!("{base}/Journal/{name}");
+    let (first, second) = (
+        entry("2026-12-18-0900-First.md"),
+        entry("2026-12-18-0900-Second.md"),
+    );
+    for path in [&first, &second] {
+        check(&ts, "PUT", path, &tok, b"entry\n", created).await;
+    }
+    mv(&ts, &first, &entry("Second.md"), &tok, taken).await;
+    mv(&ts, &first, &entry("Third.md"), &tok, created).await;
+    let third = "2026-12-18-0900-Third.md";
+    assert!(is_listed(&ts, &entry(""), third, &tok).await, "renamed");
+
+    let at = |name: &str| format!("{base}/Course/{}", enc(name));
+    for unit in ["Unit.md", "Unit_1.md"] {
+        check(&ts, "PUT", &at(unit), &tok, b"unit\n", created).await;
+    }
+    for chapter in ["Part", "Part_1"] {
+        check(&ts, "MKCOL", &at(chapter), &tok, &[], created).await;
+    }
+    mv(&ts, &at("Unit.md"), &at("Unit#1.md"), &tok, taken).await;
+    mv(&ts, &at("Part"), &at("Part#1"), &tok, taken).await;
+    ts.teardown().await;
+}
+
 /// A chapter of a course is a folder without a note, so it is in the way of a chapter, and
 /// not of a unit of its name.
 #[tokio::test]

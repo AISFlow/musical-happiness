@@ -11,7 +11,6 @@ use fvoci_store::DeleteFileOutcome;
 use fvoci_webdav::Overwrite;
 
 use super::destination::NoteDestination;
-use super::parse::title_from_filename;
 use super::tree::{
     ContainerTree, VaultAttachmentEntry, VaultContainerEntry, VaultFolderEntry, VaultFolderKind,
     VaultNoteEntry, is_same_folded_name,
@@ -216,7 +215,7 @@ impl VaultWorkspace {
             "access denied to move note",
         )?;
         let NoteDestination {
-            file: dst_file,
+            title: dst_title,
             parent_id: dst_parent_id,
             replaced: existing_dst,
         } = self.note_destination(tree, Some(src), dst_rel, overwrite)?;
@@ -225,9 +224,7 @@ impl VaultWorkspace {
         {
             return Err(AppError::conflict("cannot overwrite note with child items"));
         }
-        let rename_to = (dst_file != src.name)
-            .then(|| title_from_filename(tree.container.kind, dst_file, src.block.shown_number()))
-            .filter(|t| !t.is_empty() && t != &src.block.title);
+        let rename_to = (dst_title != src.block.title).then_some(dst_title);
         let replace_id = existing_dst.map(|dst| dst.block.id.clone());
         match tree.container.kind {
             ContainerKind::Wiki => {

@@ -9,7 +9,6 @@ use fvoci_model::{
 use fvoci_webdav::Overwrite;
 
 use super::destination::NoteDestination;
-use super::parse::title_from_filename;
 use super::tree::{ContainerTree, VaultNoteEntry};
 use super::write::{PutNoteOptions, VaultPutError};
 use super::{PreconditionMode, VaultWorkspace};
@@ -40,13 +39,13 @@ impl VaultWorkspace {
             "access denied to copy note",
         )?;
         let NoteDestination {
-            file: dst_file,
+            title: dst_title,
             parent_id: dst_parent_id,
             replaced: existing_dst,
         } = self.note_destination(tree, None, dst_rel, overwrite)?;
         if tree.container.kind == ContainerKind::Wiki {
             return Ok(self
-                .copy_wiki_single_page(&on, tree, src, dst_file, dst_parent_id, existing_dst)
+                .copy_wiki_single_page(&on, tree, src, dst_title, dst_parent_id, existing_dst)
                 .await?);
         }
         ensure_no_complex_blocks(src.block.body.as_ref())?;
@@ -57,10 +56,6 @@ impl VaultWorkspace {
         let rendered = self.render_note(tree, src, &render_ctx);
         let text = String::from_utf8(rendered.bytes)
             .map_err(|_| AppError::internal("rendered note was not valid UTF-8"))?;
-        let dst_title = existing_dst.map_or_else(
-            || title_from_filename(tree.container.kind, dst_file, None),
-            |dst| dst.block.title.clone(),
-        );
         let outcome = self
             .put_markdown_note(
                 tree,
@@ -87,16 +82,12 @@ impl VaultWorkspace {
         on: &crate::app::Reached,
         tree: &ContainerTree,
         src: &VaultNoteEntry,
-        dst_file: &str,
+        title: String,
         dst_parent_id: String,
         existing_dst: Option<&VaultNoteEntry>,
     ) -> Result<bool, AppError> {
         let cid = &tree.container.id;
         let block = self.app.page_of(cid, &src.block.id).await?;
-        let title = existing_dst.map_or_else(
-            || title_from_filename(ContainerKind::Wiki, dst_file, None),
-            |dst| dst.block.title.clone(),
-        );
         let icon = block
             .fields
             .get(PAGE_ICON_FIELD)

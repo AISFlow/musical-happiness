@@ -17,7 +17,6 @@ use super::put::put_error_response;
 use super::transfer::ItemTransfer;
 use crate::api::dav::{DavReject, dav_error_response};
 use crate::app::dav_vault::lock_path::{LockPath, PageHalf};
-use crate::app::dav_vault::parse::title_from_filename;
 use crate::app::dav_vault::tree::{ContainerTree, VaultNoteEntry};
 use crate::app::dav_vault::write::{PutNoteOptions, VaultPutOutcome};
 use crate::app::dav_vault::{
@@ -44,10 +43,6 @@ pub(super) async fn transfer_cross_container_note(
     let dst_tree = load_writable_destination_tree(ctx, &transfer.dst_segs[0]).await?;
     let dst_rest = &transfer.dst_segs[1..];
     let dst = cross_destination(ctx, transfer, &dst_tree)?;
-    let dst_title = dst.replaced.map_or_else(
-        || title_from_filename(dst_tree.container.kind, dst.file, None),
-        |replaced| replaced.block.title.clone(),
-    );
     let render_ctx = ctx
         .vault
         .prepare_render_context(src_tree, &[src_note])
@@ -71,7 +66,7 @@ pub(super) async fn transfer_cross_container_note(
     let options = PutNoteOptions {
         precondition: PreconditionMode::Unconditional,
         board_properties: compatible_board_properties(src_tree, &dst_tree, src_note),
-        title_override: Some(dst_title),
+        title_override: Some(dst.title),
         submitted_tokens,
     };
     let put = match ctx
