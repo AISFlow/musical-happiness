@@ -42,7 +42,8 @@ pub(super) struct ListReaderItemsArguments {
     /// The workspace, as `list_workspaces` names it.
     workspace_id: String,
     /// Only the items not read yet (`unread`) or the archived ones (`archived`); all if
-    /// left out.
+    /// left out. A page of `unread` with `starred` may hold fewer than `limit`, or none,
+    /// and still have a `nextCursor`.
     #[serde(default)]
     #[schema(inline)]
     status: Option<ReaderStatus>,
@@ -170,7 +171,7 @@ fn item_filter(
         return Err(ToolError::arguments("limit must be between 1 and 50"));
     }
     let words = check_search(arguments.query.as_deref().unwrap_or_default())
-        .map_err(|_| ToolError::arguments("query has at most 8 words and 200 characters"))?;
+        .map_err(|refused| AppError::from(refused).moved("/q", "/query"))?;
     let filter = ReaderItemFilter {
         view,
         feed_id: arguments.feed_id,

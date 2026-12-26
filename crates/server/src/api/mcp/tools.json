@@ -1467,7 +1467,7 @@
             "type": "boolean"
           },
           "status": {
-            "description": "Only the items not read yet (`unread`) or the archived ones (`archived`); all if\nleft out.",
+            "description": "Only the items not read yet (`unread`) or the archived ones (`archived`); all if\nleft out. A page of `unread` with `starred` may hold fewer than `limit`, or none,\nand still have a `nextCursor`.",
             "oneOf": [
               {
                 "description": "Which items of the reader to list.",

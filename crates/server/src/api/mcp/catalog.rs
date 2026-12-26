@@ -248,7 +248,7 @@ pub(super) async fn list_catalog_entries(
         .as_deref()
         .map(|text| {
             text.parse::<CatalogEntryCursor>()
-                .map_err(|_| ToolError::arguments("cursor is not one this list answered"))
+                .map_err(|error| ToolError::Arguments(error.to_string()))
         })
         .transpose()?;
     let limit = arguments.limit.unwrap_or(ENTRIES_GIVEN);

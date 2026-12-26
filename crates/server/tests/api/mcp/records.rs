@@ -291,6 +291,9 @@ async fn a_page_is_clipped_once_and_listed_with_what_was_marked_in_it() {
         let listed = called(&agent, "list_reader_items", &here(&filter)).await;
         assert_eq!(each(&listed, "items", "id").len(), found, "{filter}");
     }
+    let long = here(&json!({"query": "a b c d e f g h i"}));
+    let problem = refused(&agent, "list_reader_items", &long).await;
+    assert_eq!(problem["status"], 400, "{problem}");
     for wrong in [
         json!({"status": "archived", "starred": true}),
         json!({"feedId": "no-id"}),

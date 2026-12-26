@@ -799,18 +799,6 @@ fn calls_on_a_diary(
             "save_page_or_unit",
             json!({"workspaceId": own, "kind": "page", "containerId": diary_id, "title": "in"}),
         ),
-        // Nor is it a trip, though the trip tools enter by a door of their own.
-        ("get_trip", json!({"workspaceId": own, "tripId": diary_id})),
-        (
-            "save_trip_note",
-            json!({"workspaceId": own, "tripId": diary_id, "noteId": entry_id,
-                   "appendMarkdown": "in"}),
-        ),
-        (
-            "save_trip_expense",
-            json!({"workspaceId": own, "tripId": diary_id, "title": "in",
-                   "date": "2024-02-29", "amount": 1}),
-        ),
         // Whether the body names a file of the diary or one that is nowhere: nothing of
         // the diary is read before the token is refused it.
         (

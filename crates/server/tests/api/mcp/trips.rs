@@ -13,6 +13,7 @@ use crate::api_tokens_diaries::{Space, a_space_with_a_diary};
 use crate::common::{
     Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
 };
+use crate::diaries::last_of;
 use crate::mcp::{agent_of, called, refused};
 use crate::rooms::Peer;
 
@@ -210,6 +211,14 @@ async fn a_note_people_type_in_is_added_to_and_not_written_over() {
     let mut peer = Peer::connect(&ts.client, 101).await;
     peer.joined(TEST_WORKSPACE_ID, note_id).await;
     peer.write_acked("typed by hand").await;
+    // A token that reads is told what is typed, and keeps no version of its own.
+    let reader = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let seen = called(&reader, "get_trip", &trip.with(&json!({}))).await;
+    let text = day_note(&seen, "2026-07-11")["bodyMarkdown"].to_string();
+    assert!(text.contains("typed by hand"), "{text}");
+    let versions = format!("{}/notes/{note_id}/body-versions", trip.base);
+    let kept: Value = ts.client.get(&versions).await.ok_json();
+    assert!(!kept.to_string().contains("\"agent\""), "{kept}");
     let whole = json!({"noteId": note_id, "bodyMarkdown": "whole", "readAt": note["updatedAt"]});
     let problem = refused(&agent, "save_trip_note", &trip.with(&whole)).await;
     assert_eq!(problem["status"], 409, "{problem}");
@@ -217,6 +226,8 @@ async fn a_note_people_type_in_is_added_to_and_not_written_over() {
 
     let more = json!({"noteId": note_id, "appendMarkdown": "from the agent"});
     let added = called(&agent, "save_trip_note", &trip.with(&more)).await;
+    let kept: Value = ts.client.get(&versions).await.ok_json();
+    assert!(kept.to_string().contains("\"agent\""), "{kept}");
     let read = called(&agent, "get_trip", &trip.with(&json!({}))).await;
     for text in [
         &added["bodyMarkdown"],
@@ -436,6 +447,7 @@ async fn an_own_spaces_trips_are_read_by_a_token_given_the_space_and_its_diary_i
         ws,
         own,
         diary_id,
+        entry,
         agent,
         ..
     } = a_space_with_a_diary().await;
@@ -455,6 +467,22 @@ async fn an_own_spaces_trips_are_read_by_a_token_given_the_space_and_its_diary_i
     for (tool, arguments) in calls_on(&own, &diary_id) {
         let problem = refused(&agent, tool, &arguments).await;
         assert_eq!(problem["status"], 404, "{tool}: {problem}");
+    }
+
+    // An entry of the diary is no note of a trip the token does write.
+    let entry_id = last_of(&entry);
+    for more in [
+        json!({"title": "in"}),
+        json!({"appendMarkdown": "in"}),
+        json!({"bodyMarkdown": "in", "readAt": 1}),
+    ] {
+        let mut arguments = json!({"workspaceId": own, "tripId": made.id, "noteId": entry_id});
+        arguments
+            .as_object_mut()
+            .expect("an object")
+            .extend(more.as_object().expect("an object").clone());
+        let problem = refused(&agent, "save_trip_note", &arguments).await;
+        assert_eq!(problem["status"], 404, "{arguments}: {problem}");
     }
 
     let shared_only = agent_of(&th, &th.client, "write", &[TEST_WORKSPACE_ID]).await;
