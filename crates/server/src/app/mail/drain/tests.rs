@@ -31,6 +31,7 @@ async fn outbox_awaited(beside: &Store) {
 /// The server forgets the addresses it counted an hour ago while its first statement on the
 /// outbox still waits, whether it sends mail or only prunes.
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_passed_hour_is_forgotten_while_the_database_does_not_answer() {
     App::with_test_upload_org(1, |app| async move {
         let lock = app
