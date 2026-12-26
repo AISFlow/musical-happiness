@@ -22,6 +22,7 @@
   import { setViewedFileSource, viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { PolicyReading } from '$lib/logic/legal-links.ts';
   import { userDisplayName } from '$lib/logic/users.ts';
   import { fileSourceOf } from '$lib/state/file-source.ts';
   import {
@@ -362,7 +363,7 @@
             location.reload();
           }}
           homeHref={router.href({})}
-          legalOf={() => accounts.legalPolicy()}
+          legalOf={(reading?: PolicyReading) => accounts.legalPolicy(reading)}
           optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
           forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
         />

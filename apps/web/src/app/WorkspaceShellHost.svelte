@@ -45,7 +45,7 @@
   } from '$lib/features/shell/board-share-section.ts';
   import { provideMigrationOpener } from '$lib/features/shell/migration-opener.ts';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
-  import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
+  import { agreementTo, reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import { confirmPassword, passwordChanged, recordReconsent } from '$lib/state/account.ts';
   import type { OrgDeletion } from '$lib/state/security.ts';
@@ -266,11 +266,7 @@
     await recordReconsent(
       workspace,
       (request) => signedIn(() => activePrivacy.reconsent(request)),
-      {
-        acceptedTerms: Boolean(legalPolicy.terms || legalPolicy.termsVersion !== ''),
-        acceptedPrivacy: Boolean(legalPolicy.privacy || legalPolicy.privacyVersion !== ''),
-        confirmedAge: true,
-      },
+      agreementTo(legalPolicy),
     );
   }
   function closeSettings(open: boolean): void {

@@ -2,7 +2,7 @@
  * Korean PIPA compliance domain types: personal data disclosure packages,
  * re-consent requests, and SaaS operator compliance administration endpoints.
  */
-import type { LegalPolicy } from '../logic/legal-links.ts';
+import type { LegalPolicy, PolicyReading } from '../logic/legal-links.ts';
 import type { PersonName } from '../logic/person-names.ts';
 
 import type { ApiTokenScope } from './api-tokens.ts';
@@ -227,7 +227,7 @@ export interface PersonalPrivacy {
   /** Records explicit re-consent (`POST /users/me/consent`) and returns the updated `Me`. */
   reconsent(request: ReconsentRequest): Promise<User>;
   /** Active terms/privacy links and version tags (`getClientConfig`). */
-  legalPolicy(): Promise<LegalPolicy>;
+  legalPolicy(reading?: PolicyReading): Promise<LegalPolicy>;
 }
 
 export interface PrivacyOfBackend {

@@ -4,25 +4,30 @@
  * person is 14 or older and agrees to them. A registration on a server that
  * configures neither is sent as it always was.
  *
- * The policy is read as the form opens, and again as a registration is sent
- * (`check`): one is not sent before it is known, so that it cannot go out
- * without the agreement because the first reading failed or was slow. A
- * registration without it is not sent; the form says why beside the box
+ * The policy is read as the form opens, and again, of the server itself, as a
+ * registration is sent (`check`) and as one is refused for want of agreement
+ * (`applyProblem`): an operator may change it while the form is open. None is
+ * sent before the policy is known, so that it cannot go out without the
+ * agreement because the first reading failed or was slow. A registration
+ * without it is not sent; the form says why beside the box
  * (`TermsConsent.svelte`) and moves the focus to it.
  */
 import { tick } from 'svelte';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
-import type { LegalLinks } from '$lib/logic/legal-links.ts';
+import {
+  agreementTo,
+  requiresPrivacy,
+  requiresTerms,
+  type LegalPolicy,
+  type PolicyReading,
+} from '$lib/logic/legal-links.ts';
 
 /** The identifier of the box, which the focus goes to when it is not checked. */
 export const CONSENT_ID = 'account-consent';
 
 /** What the server configures for registration consent: policy URLs, version tags, or both. */
-export type ConsentPolicy = LegalLinks & {
-  termsVersion?: string;
-  privacyVersion?: string;
-};
+export type ConsentPolicy = Partial<LegalPolicy>;
 
 /** Consent flags attached to a registration or invitation account creation. */
 export interface AccountConsent {
@@ -31,38 +36,30 @@ export interface AccountConsent {
   confirmedAge?: boolean;
 }
 
-function needsTerms(policy: ConsentPolicy): boolean {
-  return Boolean(policy.terms || policy.termsVersion?.trim());
-}
-
-function needsPrivacy(policy: ConsentPolicy): boolean {
-  return Boolean(policy.privacy || policy.privacyVersion?.trim());
-}
-
 export class TermsAgreement {
   /** The pages and versions the server names; none until they are read, or where it names none. */
-  links = $state.raw<ConsentPolicy>({});
+  policy = $state.raw<ConsentPolicy>({});
   agreed = $state(false);
   /** What is said beside the box, where a registration was not sent without it. */
   problem = $state<string | undefined>(undefined);
-  readonly #read: () => Promise<ConsentPolicy> | undefined;
-  #refreshGen = 0;
+  readonly #read: (reading?: PolicyReading) => Promise<ConsentPolicy> | undefined;
+  #readings = 0;
 
-  /** `read` gives the active policy (`Account.legalPolicy` / `legalLinks`); none where it gives nothing. */
-  constructor(read: () => Promise<ConsentPolicy> | undefined) {
+  /** `read` gives the active policy (`Account.legalPolicy`); none where it gives nothing. */
+  constructor(read: (reading?: PolicyReading) => Promise<ConsentPolicy> | undefined) {
     this.#read = read;
-    // dropped: this first reading only warms `links`: `check` reads again and rejects for the form to tell
+    // dropped: this first reading only warms `policy`: `check` reads again and rejects for the form to tell
     this.#refresh().catch(() => undefined);
   }
 
   /** Whether the server requires agreement to the terms of service. */
   get requiresTerms(): boolean {
-    return needsTerms(this.links);
+    return requiresTerms(this.policy);
   }
 
   /** Whether the server requires agreement to the privacy policy. */
   get requiresPrivacy(): boolean {
-    return needsPrivacy(this.links);
+    return requiresPrivacy(this.policy);
   }
 
   /** Whether a registration is to agree: the server configures terms or privacy. */
@@ -76,56 +73,58 @@ export class TermsAgreement {
    * together with the 14+ age confirmation.
    */
   get consent(): AccountConsent {
-    if (!this.asked || !this.agreed) return {};
-    return {
-      acceptedTerms: this.requiresTerms,
-      acceptedPrivacy: this.requiresPrivacy,
-      confirmedAge: true,
-    };
-  }
-
-  async #readLatest(): Promise<{ policy: ConsentPolicy; latest: boolean }> {
-    const gen = ++this.#refreshGen;
-    const policy = (await this.#read()) ?? {};
-    return { policy, latest: gen === this.#refreshGen };
-  }
-
-  async #refresh(): Promise<void> {
-    const { policy, latest } = await this.#readLatest();
-    if (latest) this.links = policy;
+    return this.asked && this.agreed ? agreementTo(this.policy) : {};
   }
 
   /**
-   * Before a registration is sent: whether it may be. Where it may not, says
+   * Reads the policy, and shows it unless a later reading was begun meanwhile.
+   * A box that now asks for more than it did when it was checked is unchecked.
+   */
+  async #refresh(reading?: PolicyReading): Promise<void> {
+    const mine = ++this.#readings;
+    const policy = (await this.#read(reading)) ?? {};
+    if (mine !== this.#readings) return;
+    const expanded =
+      this.asked &&
+      ((requiresTerms(policy) && !this.requiresTerms) ||
+        (requiresPrivacy(policy) && !this.requiresPrivacy));
+    this.policy = policy;
+    if (expanded) this.agreed = false;
+  }
+
+  /**
+   * Before a registration is sent: whether it may be, by the policy the server
+   * has now, which is the one `consent` then answers. Where it may not, says
    * why beside the box and moves the focus there. Rejects where the policy
    * cannot be read, for the form to tell as it tells a refusal.
    */
   async check(): Promise<boolean> {
     this.problem = undefined;
-    const hadTerms = this.requiresTerms;
-    const hadPrivacy = this.requiresPrivacy;
-    const { policy, latest } = await this.#readLatest();
-    if (latest) this.links = policy;
-    const termsNow = needsTerms(policy);
-    const privacyNow = needsPrivacy(policy);
-    if (!termsNow && !privacyNow) return true;
-    const expanded =
-      (hadTerms || hadPrivacy) && ((termsNow && !hadTerms) || (privacyNow && !hadPrivacy));
-    if (this.agreed && !expanded) return true;
-    if (expanded) this.agreed = false;
+    await this.#refresh({ fresh: true });
+    if (!this.asked || this.agreed) return true;
     this.problem = m.account_consent_required();
     await tick();
     document.getElementById(CONSENT_ID)?.focus();
     return false;
   }
 
-  /** Places a server-reported consent refusal beside the box when rendered, or returns it for the form alert. */
-  applyProblem(
+  /**
+   * What the form's alert says of a refusal. One for want of agreement is said
+   * beside the box instead: the policy changed since `check`, so it is read
+   * again and the box, unchecked, asks for what the server has now. Only where
+   * there is still no box to say it beside does the form's alert say it.
+   */
+  async applyProblem(
     consentProblem: string | undefined,
     formProblem: string | undefined,
-  ): string | undefined {
-    this.problem = this.asked ? consentProblem : undefined;
-    return this.asked ? formProblem : (formProblem ?? consentProblem);
+  ): Promise<string | undefined> {
+    if (consentProblem === undefined) return formProblem;
+    // dropped: the refusal is told all the same, by the policy known before, and `check` reads again
+    await this.#refresh({ fresh: true }).catch(() => undefined);
+    this.agreed = false;
+    if (!this.asked) return formProblem ?? consentProblem;
+    this.problem = consentProblem;
+    return formProblem;
   }
 
   /** The box was checked or not: what was said of it goes once it is checked. */
