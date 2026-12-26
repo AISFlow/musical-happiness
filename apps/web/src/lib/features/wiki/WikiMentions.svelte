@@ -50,6 +50,8 @@
     contexts: readonly TextContext[];
     /** How many of them may be linked at once; one until the text is read. */
     links: number;
+    /** The text is still being read: what a press would link is not shown yet. */
+    unread: boolean;
   }
 
   const CONTAINERS = { card: 'board', page: 'wiki', unit: 'course' } as const;
@@ -81,6 +83,7 @@
         title: mention.sourceTitle || m.editor_reference_untitled(),
         contexts: known && known.contexts.length > 0 ? known.contexts : [toldBy(mention)],
         links: known ? known.links : 1,
+        unread: read === undefined,
       };
     }),
   );
@@ -127,7 +130,7 @@
     {#if mentions.open}
       <ul id="{uid}-list" class="list">
         {#each shown as row (row.mention.sourceId)}
-          {@const { mention, title, contexts, links, source } = row}
+          {@const { mention, title, contexts, links, unread, source } = row}
           {@const at = mention.sourceKind === 'card' ? 0 : Math.max(0, contexts.findIndex(said))}
           {@const context = contexts[at]}
           {@const href = places?.href(source)}
@@ -169,9 +172,9 @@
                 <Button
                   variant="outline"
                   size="sm"
-                  class="roomy:min-h-touch"
+                  class={['roomy:min-h-touch', unread && 'aria-disabled:opacity-50']}
                   aria-label={m.wiki_mention_link_in({ title })}
-                  aria-disabled={busy}
+                  aria-disabled={busy || unread}
                   onclick={() => void link(row, at)}
                 >
                   {m.knowledge_mention_link()}

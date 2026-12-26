@@ -83,6 +83,12 @@ export class SourceTexts<S extends Source, Told> {
     this.#readOn();
   }
 
+  /** Reads the text now, whether or not it was read before. */
+  async read(source: S): Promise<Told> {
+    const { body } = await readSource(this.#backend, source);
+    return this.hold(source, body);
+  }
+
   /** The body as it is now, known without reading it. */
   hold(source: S, body: DocNode | null): Told {
     const told = this.#tell(body, source);
@@ -134,66 +140,73 @@ export function sourceOf(mention: UnlinkedMention): MentionSource {
   };
 }
 
-/** What a text says of the page, for the line that tells it. */
+/** What a text says of the page: for the line that tells it, and to find it again. */
 export interface ToldMentions {
   /**
    * The words around each mention that may be linked, what a press links first in a card before
-   * the others; or, where nothing may be, around what is in the way.
+   * the others; or, where nothing may be, around what is in the way. They are cut to be shown:
+   * those of two mentions may read the same.
    */
   readonly contexts: readonly TextContext[];
+  /** The same mentions, each with the whole block it is in, by which it is known again. */
+  readonly mentions: readonly BodyMention[];
   /** How many of them one press may link: in a card only what the server does by itself. */
   readonly links: number;
+  /** The text itself, as it was read. */
+  readonly body: DocNode | null;
 }
 
 export function tellMentions(body: DocNode | null, { kind, term }: MentionSource): ToldMentions {
-  const mentions = mentionsIn(body, term);
-  const safe = mentions.filter((mention) => mention.safe);
-  const contextsOf = (told: readonly BodyMention[]) => told.map((mention) => mention.context);
-  if (kind !== 'card') {
-    return { contexts: contextsOf(safe.length > 0 ? safe : mentions), links: safe.length };
-  }
+  const all = mentionsIn(body, term);
+  const safe = all.filter((mention) => mention.safe);
+  const told = (mentions: readonly BodyMention[], links: number): ToldMentions => ({
+    contexts: mentions.map((mention) => mention.context),
+    mentions,
+    links,
+    body,
+  });
+  if (kind !== 'card') return told(safe.length > 0 ? safe : all, safe.length);
   const server = serverLinks(body, term);
-  if (!server.safe) return { contexts: contextsOf(server.mentions), links: 0 };
+  if (!server.safe) return told(server.mentions, 0);
   const others = safe.filter(
     ({ block, from }) =>
       !server.mentions.some((each) => each.block === block && each.from === from),
   );
-  return { contexts: contextsOf([...server.mentions, ...others]), links: 1 };
+  return told([...server.mentions, ...others], 1);
 }
 
-/** Which of the mentions told of a text are to be linked, and the words each was told with. */
+/** Which of the mentions told of a text are to be linked. */
 export interface Chosen {
-  /** Its place among `contexts`, or all of them. */
+  /** Its place among those told, or all of them. */
   readonly which: number | 'all';
-  /** As `tellMentions` told them; none where the text was not read before it is linked. */
-  readonly contexts: readonly TextContext[] | undefined;
+  /** The text as it was told when that was chosen. */
+  readonly told: ToldMentions;
 }
 
-const sameContext = (a: TextContext | undefined, b: TextContext | undefined): boolean =>
-  a?.before === b?.before && a?.matched === b?.matched && a?.after === b?.after;
+const same = (first: unknown, second: unknown): boolean =>
+  JSON.stringify(first) === JSON.stringify(second);
+
+/** The blocks the mentions are in, each once; where in a block they are, the block says. */
+const blocksOf = ({ mentions }: ToldMentions) => [...new Set(mentions.map(({ block }) => block))];
 
 /**
- * Where what was chosen of the mentions told before stands among those told `now`; none
- * where that cannot be said for certain, as the words around it were changed since. One
- * said several times with the same words is known by its place among those, as long as
- * there are as many of them. All are all only while they are the very ones told.
+ * Where what was chosen of the mentions told before is among those told `now`; none where
+ * that cannot be said for certain. One is known by the whole block it is in, wherever that
+ * is by now, and not by the words it was shown with, which another's may be too. Where
+ * there is more than one such block, the place alone tells them apart, and that only in a
+ * text nobody has changed. All are all only while they are the very ones told.
  */
-function chosenNow(
-  { which, contexts: before }: Chosen,
-  now: readonly TextContext[],
-): number | 'all' | undefined {
-  if (!before) return which;
-  if (which === 'all') {
-    const same =
-      before.length === now.length && before.every((each, at) => sameContext(each, now[at]));
-    return same ? which : undefined;
-  }
-  const wanted = before[which];
+function chosenNow({ which, told }: Chosen, now: ToldMentions): number | 'all' | undefined {
+  if (which === 'all') return same(blocksOf(told), blocksOf(now)) ? which : undefined;
+  const wanted = told.mentions[which];
   if (!wanted) return undefined;
-  const placesIn = (contexts: readonly TextContext[]): number[] =>
-    contexts.flatMap((each, at) => (sameContext(each, wanted) ? [at] : []));
-  const [then, since] = [placesIn(before), placesIn(now)];
-  return then.length === since.length ? since[then.indexOf(which)] : undefined;
+  const placesIn = ({ mentions }: ToldMentions): number[] =>
+    mentions.flatMap((each, at) =>
+      each.from === wanted.from && same(each.block, wanted.block) ? [at] : [],
+    );
+  const [place, ...others] = placesIn(now);
+  if (others.length === 0 && placesIn(told).length === 1) return place;
+  return same(told.body, now.body) ? which : undefined;
 }
 
 /** The page the references are to. */
@@ -239,7 +252,7 @@ async function linkInCard(
   workspaceId: string,
   target: LinkTarget,
   source: MentionSource,
-  told: readonly TextContext[] | undefined,
+  told: ToldMentions,
 ): Promise<Linked> {
   const { knowledge } = backend;
   if (!knowledge) return { linked: 0, body: undefined };
@@ -248,8 +261,9 @@ async function linkInCard(
   }
   const { body } = await readSource(backend, source);
   const { safe, mentions } = serverLinks(body, source.term);
+  const now = tellMentions(body, source);
   // What the server links is told first (`tellMentions`), in its order.
-  const asTold = !told || mentions.every(({ context }, at) => sameContext(context, told[at]));
+  const asTold = mentions.every((_, at) => chosenNow({ which: at, told }, now) === at);
   if (!safe || !asTold) return { linked: 0, body };
   await knowledge.linkMention(workspaceId, target.pageId, source.id, source.term);
   // It is linked, whether or not it can be read again to tell what else is in it.
@@ -264,8 +278,8 @@ async function linkInCard(
  * Puts a reference to the page `target` in the place of what was chosen of the
  * mentions in the text. The text is read as it is now, and only what is safe to
  * replace in it is (logic/wiki-mentions.ts): none where nothing is, none where the
- * page is no longer called what the text says, and none where the words around
- * what was chosen are no longer those it was told with (`chosenNow`).
+ * page is no longer called what the text says, and none where what was chosen is
+ * not found again as it was told (`chosenNow`).
  *
  * A page's or a unit's body is written once, whole, against what was read; one
  * that was changed meanwhile is read again, and what was chosen looked for anew
@@ -279,16 +293,13 @@ export async function linkInSource(
   chosen: Chosen,
 ): Promise<Linked> {
   if (source.kind === 'card') {
-    return linkInCard(backend, workspaceId, target, source, chosen.contexts);
+    return linkInCard(backend, workspaceId, target, source, chosen.told);
   }
-  let told = chosen.contexts;
   for (let tries = 1; ; tries += 1) {
     const { body, updatedAt } = await readSource(backend, source);
-    const { contexts, links } = tellMentions(body, source);
-    // Not told before it was chosen: it is what the first reading says that was.
-    told ??= contexts;
-    const which = chosenNow({ which: chosen.which, contexts: told }, contexts);
-    if (!body || links === 0 || which === undefined) return { linked: 0, body };
+    const now = tellMentions(body, source);
+    const which = chosenNow(chosen, now);
+    if (!body || now.links === 0 || which === undefined) return { linked: 0, body };
     const written = linkMentions(body, source.term, target.pageId, which);
     if (written.linked === 0) return { linked: 0, body };
     if (!(await isCalled(backend, target, source.term))) {

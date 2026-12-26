@@ -6355,5 +6355,6 @@
   "public_site_print": "이 페이지 인쇄",
   "public_site_section_copy": "섹션 링크 복사: {title}",
   "public_site_section_refused": "브라우저가 링크 복사를 막았습니다. 여기에서 직접 복사해 주세요.",
-  "wiki_mention_conflict": "목록을 불러온 뒤 내용이 바뀌어 연결하지 않았습니다. 지금 내용으로 다시 표시했으니 확인한 뒤 연결해 주세요."
+  "wiki_mention_conflict": "목록을 불러온 뒤 내용이 바뀌어 연결하지 않았습니다. 지금 내용으로 다시 표시했으니 확인한 뒤 연결해 주세요.",
+  "wiki_mention_unread": "앞서 본문을 읽지 못해 연결하지 않았습니다. 지금 내용으로 표시했으니 확인한 뒤 연결해 주세요."
 }

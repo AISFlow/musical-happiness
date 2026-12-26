@@ -24,8 +24,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The mentions of the page "Plan" listed and read, with the page "Log" that says `body`. */
-async function listed(body: DocNode) {
+/** The same sixty letters and more on either side of the name, whatever stands before them. */
+const long = (first: string): string =>
+  `${first}: ${'what was agreed on in the meeting '.repeat(3)}Plan${' and what is left of it'.repeat(4)}`;
+
+/**
+ * The mentions of the page "Plan" listed and read, with the page "Log" that says `body`;
+ * where it is `unread`, that page could not be read when the list was.
+ */
+async function listed(body: DocNode, unread = false) {
   const { workspace, backend, world } = setup();
   await workspace.load();
   const wiki = await backend.wiki.createWiki(world.workspace.id, {
@@ -43,10 +50,13 @@ async function listed(body: DocNode) {
   await writes(body);
   const mentions = new PageMentions(workspace, { wikiId: wiki.id, pageId: page.id }, 'Plan');
   opened.push(mentions);
+  const read = vi.spyOn(backend.wiki, 'page');
+  if (unread) read.mockRejectedValue(new BackendError(500));
   await mentions.toggle();
   await vi.waitFor(() => {
     expect(mentions.texts.of(log.id)).toBeDefined();
   });
+  read.mockRestore();
   const mention = mentions.found?.find((each) => each.sourceId === log.id);
   if (!mention) throw new Error('the text is not listed');
   const told = () => {
@@ -123,22 +133,72 @@ describe('a mention in a page somebody else writes in', () => {
     expect(mentions.problem).toBe(m.wiki_mention_conflict());
   });
 
-  it('is known among others in the same words only while there are as many of them', async () => {
-    const same = 'See the Plan';
-    const { link, writes, bodyOf, reference } = await listed(lines(same, same));
-    await writes(lines('New', same, same));
-    expect((await link(1))?.linked).toBe(1);
-    const linked = doc(
-      paragraph(words('New')),
-      paragraph(words(same)),
-      paragraph(words('See the '), reference),
-    );
-    expect(await bodyOf()).toEqual(linked);
+  it('is known by the whole of its paragraph, not by the words it is shown with', async () => {
+    const finance = paragraph(words(long('Finance')));
+    const support = paragraph(words(long('Support')));
+    const { backend, link, writes, told, bodyOf, reference } = await listed(doc(finance, support));
+    const [first, second] = told() ?? [];
+    expect(first).toBe(second);
+    const patched = vi.spyOn(backend.wiki, 'patchPage').mockImplementationOnce(async () => {
+      await writes(doc(support, finance));
+      throw new BackendError(409);
+    });
+    expect((await link(0))?.linked).toBe(1);
+    expect(patched).toHaveBeenCalledTimes(2);
+    const [before = '', after = ''] = long('Finance').split('Plan');
+    expect(await bodyOf()).toEqual(doc(support, paragraph(words(before), reference, words(after))));
+  });
 
-    const fewer = await listed(lines(same, same));
-    await fewer.writes(lines(same));
-    expect(await fewer.link(1)).toBeUndefined();
-    expect(await fewer.bodyOf()).toEqual(lines(same));
+  it('is not linked where its paragraph was changed out of sight of the words shown', async () => {
+    const { link, mentions, writes, bodyOf } = await listed(lines(long('Finance')));
+    const theirs = lines(long('Support'));
+    await writes(theirs);
+    expect(await link(0)).toBeUndefined();
+    expect(await bodyOf()).toEqual(theirs);
+    expect(mentions.problem).toBe(m.wiki_mention_conflict());
+  });
+
+  it('is told from another in the same paragraph only in a text nobody has changed', async () => {
+    const same = 'See the Plan';
+    const heading = (value: string): DocNode => ({
+      type: 'heading',
+      attrs: { level: 2 },
+      content: [words(value)],
+    });
+    const part = (name: string) => [heading(name), paragraph(words(same))];
+    const { link, mentions, writes, bodyOf, reference } = await listed(
+      doc(...part('Finance'), ...part('Support')),
+    );
+    // As many of them in the same words, and the first is now of the other part.
+    const theirs = doc(...part('Support'), ...part('Finance'));
+    await writes(theirs);
+    expect(await link(0)).toBeUndefined();
+    expect(await bodyOf()).toEqual(theirs);
+    expect(mentions.problem).toBe(m.wiki_mention_conflict());
+
+    expect((await link(1))?.linked).toBe(1);
+    const linked = paragraph(words('See the '), reference);
+    expect(await bodyOf()).toEqual(doc(...part('Support'), heading('Finance'), linked));
+  });
+
+  it('is not linked where the text could not be read to be shown: it is read first', async () => {
+    const { link, mentions, writes, told, bodyOf, reference } = await listed(
+      lines('The Plan is late'),
+      true,
+    );
+    expect(told()).toBe('failed');
+    const theirs = lines('Another Plan', 'The Plan is late');
+    await writes(theirs);
+    expect(await link(0)).toBeUndefined();
+    expect(await bodyOf()).toEqual(theirs);
+    expect(mentions.problem).toBe(m.wiki_mention_unread());
+    expect(told()).toEqual(['Another Plan', 'The Plan is late']);
+
+    expect((await link(1))?.linked).toBe(1);
+    expect(mentions.problem).toBe('');
+    expect(await bodyOf()).toEqual(
+      doc(paragraph(words('Another Plan')), paragraph(words('The '), reference, words(' is late'))),
+    );
   });
 });
 
@@ -204,6 +264,14 @@ describe('a mention in a card somebody else writes in', () => {
   it('is not asked of the server where it would link another than the one shown', async () => {
     const { card, link, asked, mentions } = await inCard(text('The Plan is late'));
     card.body = lines('Another Plan', 'The Plan is late');
+    expect(await link()).toBeUndefined();
+    expect(asked).not.toHaveBeenCalled();
+    expect(mentions.problem).toBe(m.wiki_mention_conflict());
+  });
+
+  it('nor where that is another paragraph shown with the same words', async () => {
+    const { card, link, asked, mentions } = await inCard(lines(long('Finance'), long('Support')));
+    card.body = lines(long('Support'), long('Finance'));
     expect(await link()).toBeUndefined();
     expect(asked).not.toHaveBeenCalled();
     expect(mentions.problem).toBe(m.wiki_mention_conflict());
