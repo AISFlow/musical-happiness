@@ -7,10 +7,10 @@
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
   /**
-   * The button that copies a citation, fetched apart: a module the library's page held
+   * The buttons that copy a citation, fetched apart: a module the library's page held
    * that another chunk holds too would be named beside the page in the shell.
    */
-  const citationCopyChunk = new LazyChunk(() => import('./CitationCopy.svelte'));
+  const citationActionsChunk = new LazyChunk(() => import('./PaperCitationActions.svelte'));
 
   /** "Similar papers in library", fetched apart once a paper with a file is open. */
   const similarPapersChunk = new LazyChunk(() => import('./SimilarPapers.svelte'));
@@ -27,6 +27,7 @@
 
   import { PAPERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { citationOf } from '$lib/logic/citation-export.ts';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
   import { PAGE_WINDOW, type LibraryStore } from '$lib/state/library.svelte.ts';
@@ -42,9 +43,16 @@
     store: LibraryStore;
     onOpenBacklink: (backlink: PaperBacklinkView) => void;
     onBack?: (() => void) | undefined;
+    citationChunk?: typeof citationActionsChunk | undefined;
   }
 
-  let { workspace, store, onOpenBacklink, onBack }: Props = $props();
+  let {
+    workspace,
+    store,
+    onOpenBacklink,
+    onBack,
+    citationChunk = citationActionsChunk,
+  }: Props = $props();
 
   const item = $derived(store.detail?.item);
   const backlinks = $derived(
@@ -62,7 +70,7 @@
     item?.pieceKind ?? (store.selected?.kind === 'file' ? store.selected.pieceKind : undefined),
   );
   $effect(() => {
-    if (item?.citekey) citationCopyChunk.load();
+    if (item) citationChunk.ensure();
   });
   /** The open paper, where it has a file to be like others: a space of a person has none. */
   const similarOf = $derived(
@@ -75,9 +83,6 @@
   $effect(() => {
     if (similarOf) similarPapersChunk.load();
   });
-
-  /** The citation the browser last refused to copy: said until one is copied, for it alone. */
-  let copyRefused = $state<string | undefined>(undefined);
 
   const canShareToWorkspace = $derived(Boolean(item?.isOwner && !isOwnSpace(workspace.info)));
   const boards = $derived(workspace.containers.filter((c) => c.kind === 'board' && !c.isTemplate));
@@ -147,20 +152,11 @@
       parsed <= PAPERS.citationPageMax
         ? parsed
         : null;
+    const note = { page: parsedPage, quote: citeQuote.trim() || null };
     const request =
       sel.kind === 'item'
-        ? {
-            ownerId: sel.ownerId,
-            libraryId: sel.libraryId,
-            itemKey: sel.itemKey,
-            page: parsedPage,
-            quote: citeQuote.trim() || null,
-          }
-        : {
-            davNodeId: sel.davNodeId,
-            page: parsedPage,
-            quote: citeQuote.trim() || null,
-          };
+        ? { ownerId: sel.ownerId, libraryId: sel.libraryId, itemKey: sel.itemKey, ...note }
+        : { davNodeId: sel.davNodeId, ...note };
     const created = await store.citeToCard(cardId, request);
     if (created) {
       citePage = null;
@@ -209,36 +205,38 @@
             </p>
             <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {#if item.doi}<span>DOI: {item.doi}</span>{/if}
-              {#if item.citekey}
-                {@const cite = `[@${item.citekey}]`}
-                <span class="flex items-center gap-1">
-                  <code class="rounded bg-muted px-1.5 py-0.5" data-testid="library-citation">
-                    {cite}
-                  </code>
-                  {#if citationCopyChunk.value}
-                    {@const CitationCopy = citationCopyChunk.value}
-                    <CitationCopy
-                      {cite}
-                      onCopied={() => {
-                        copyRefused = undefined;
-                      }}
-                      onFailed={() => {
-                        copyRefused = cite;
-                      }}
-                    />
-                  {/if}
-                </span>
-                <!-- In the page with the citation: a live region that appears with its words is often not read. -->
-                <span role="alert" class="text-destructive empty:hidden">
-                  {copyRefused === cite ? m.library_copy_citation_failed({ citation: cite }) : ''}
-                </span>
-              {/if}
               <span data-testid="library-detail-visibility">
                 {item.visibility === 'workspace'
                   ? m.library_visibility_shared()
                   : m.library_visibility_private()}
               </span>
             </div>
+            {#if citationChunk.value}
+              {@const PaperCitationActions = citationChunk.value}
+              <PaperCitationActions paper={item} />
+            {:else}
+              <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <code
+                  class="rounded bg-muted px-1.5 py-0.5 break-all"
+                  data-testid="library-citation"
+                >
+                  {citationOf(item)}
+                </code>
+                {#if citationChunk.failed}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="library-citation-retry"
+                    onclick={() => {
+                      citationChunk.retry();
+                    }}
+                  >
+                    {m.app_retry()}
+                  </Button>
+                {/if}
+              </div>
+            {/if}
           {/if}
         </div>
 

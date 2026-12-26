@@ -1,29 +1,30 @@
 <!--
   Personal FSRS flashcards deck and review host, loaded lazily inside Today's
-  reviews (`TodayHubReviewsTab.svelte`). Supports Due/All filtering, keyboard-first
-  Cloze & Q/A review sessions, 1-click live permission-verified source jump,
-  flashcard creation, and bounded Anki `.tsv` import/export.
+  reviews (`TodayHubReviewsTab.svelte`). Supports All/Due/Hard/New filtering and search
+  with a Markdown export of what is shown (`FsrsDeckToolbar`), keyboard-first Cloze &
+  Q/A review sessions, 1-click live permission-verified source jump, flashcard
+  creation, and bounded Anki `.tsv` import/export.
 -->
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
 
   import ArrowDownUpIcon from '@lucide/svelte/icons/arrow-down-up';
-  import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PlayIcon from '@lucide/svelte/icons/play';
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
-  import IconButton from '$lib/components/icon-button/IconButton.svelte';
-  import MathText from '$lib/components/math/MathText.svelte';
+  import { FSRS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { dateOfInstant } from '$lib/logic/dates.ts';
+  import { filterDeck, type DeckFilter } from '$lib/logic/fsrs-deck-filter.ts';
   import { FsrsStore } from '$lib/state/fsrs.svelte.ts';
   import type { FsrsCardView, FsrsSourceJump } from '$lib/state/fsrs-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import CreateFsrsCardDialog from './CreateFsrsCardDialog.svelte';
-  import { cardKindLabel, cardStateLabel, sourceKindLabel } from './fsrs-labels.ts';
+  import FsrsCardRows from './FsrsCardRows.svelte';
+  import FsrsDeckToolbar from './FsrsDeckToolbar.svelte';
   import FsrsReviewSession from './FsrsReviewSession.svelte';
   import FsrsTsvDialog from './FsrsTsvDialog.svelte';
 
@@ -39,7 +40,10 @@
   let { workspace, workspaceId, onJumpSource, onChanged, quickImport }: Props = $props();
 
   const store = $derived(new FsrsStore(workspace));
-  let filterMode = $state<'due' | 'all'>('due');
+  let filter = $state<DeckFilter>('due');
+  let search = $state('');
+  /** The server tells what is due; the other filters are read off the whole deck. */
+  const dueOnly = $derived(filter === 'due');
   let reviewing = $state(false);
   let createOpen = $state(false);
   let tsvOpen = $state(false);
@@ -68,15 +72,16 @@
   $effect(() => {
     const current = store;
     const ws = workspaceId;
-    const dueOnly = filterMode === 'due';
+    const query = { dueOnly, limit: FSRS.listLimitMax };
     untrack(() => {
       jumpGen += 1;
       unavailableCardId = undefined;
       paperNotice = '';
-      void current.load(ws, { dueOnly });
+      void current.load(ws, query);
     });
   });
 
+  const shown = $derived(filterDeck(store.cards, filter, search));
   const dueQueue = $derived(store.cards.filter((card) => card.dueAt <= Date.now()));
 
   function handleJump(jump: FsrsSourceJump, targetWs: string): void {
@@ -212,26 +217,15 @@
       }}
     />
   {:else}
-    <div class="flex items-center gap-1.5" role="group" aria-label={m.fsrs_deck_title()}>
-      {#each ['due', 'all'] as const as mode (mode)}
-        <button
-          type="button"
-          aria-pressed={filterMode === mode}
-          data-testid="fsrs-filter-{mode}"
-          class={[
-            'min-h-8 rounded-full border px-3 text-xs font-medium transition-colors roomy:min-h-touch',
-            filterMode === mode
-              ? 'border-foreground bg-foreground text-background'
-              : 'border-border bg-background text-muted-foreground hover:bg-muted',
-          ]}
-          onclick={() => {
-            filterMode = mode;
-          }}
-        >
-          {mode === 'due' ? m.fsrs_filter_due() : m.fsrs_filter_all()}
-        </button>
-      {/each}
-    </div>
+    <FsrsDeckToolbar
+      bind:filter
+      bind:search
+      {shown}
+      loaded={store.cards.length}
+      total={dueOnly ? store.dueCount : store.totalCount}
+      ready={store.status === 'ready'}
+      today={() => dateOfInstant(Date.now(), workspace.regional.timeZone)}
+    />
 
     {#if store.status === 'loading' && store.cards.length === 0}
       <p class="py-6 text-center text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
@@ -248,77 +242,26 @@
         data-testid="fsrs-deck-empty"
       >
         <p class="text-sm font-medium text-foreground">
-          {filterMode === 'due' ? m.fsrs_empty_due() : m.fsrs_empty_all()}
+          {dueOnly ? m.fsrs_empty_due() : m.fsrs_empty_all()}
         </p>
         <p class="max-w-sm text-xs text-muted-foreground">{m.fsrs_empty_hint()}</p>
       </div>
+    {:else if shown.length === 0}
+      <p
+        class="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground"
+        data-testid="fsrs-deck-filtered-empty"
+      >
+        {m.fsrs_empty_filtered()}
+      </p>
     {:else}
-      <ul class="flex flex-col gap-2.5" data-testid="fsrs-card-list">
-        {#each store.cards as card (card.id)}
-          {@const busy = store.busyIds.has(card.id)}
-          <li
-            class="flex flex-col gap-2 rounded-xl border bg-background p-3.5"
-            data-testid="fsrs-card-item"
-            data-card-id={card.id}
-          >
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="rounded-full border bg-muted/60 px-2 py-0.5 text-xs font-medium">
-                  {cardKindLabel(card.cardKind)}
-                </span>
-                <span class="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-                  {cardStateLabel(card.state)}
-                </span>
-                {#each card.tags as tag (tag)}
-                  <span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                    #{tag}
-                  </span>
-                {/each}
-              </div>
-
-              <div class="flex shrink-0 items-center gap-1">
-                {#if card.source}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    title={m.fsrs_source_jump()}
-                    class="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    data-testid="fsrs-card-source-jump"
-                    onclick={() => void jumpFromCard(card)}
-                  >
-                    <ExternalLinkIcon class="size-3.5" aria-hidden="true" />
-                    <span>{sourceKindLabel(card.source.kind)}</span>
-                  </Button>
-                {/if}
-                <IconButton
-                  label={m.fsrs_delete_card()}
-                  disabled={busy}
-                  data-testid="fsrs-card-delete"
-                  class="size-7 text-muted-foreground hover:text-destructive"
-                  onclick={() => void removeCard(card.id)}
-                >
-                  <Trash2Icon class="size-3.5" />
-                </IconButton>
-              </div>
-            </div>
-
-            <div class="text-sm text-foreground" data-testid="fsrs-card-front">
-              <MathText text={card.front} />
-            </div>
-
-            {#if unavailableCardId === card.id}
-              <p
-                class="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
-                role="alert"
-                data-testid="fsrs-source-unavailable"
-              >
-                {m.fsrs_source_unavailable()}
-              </p>
-            {/if}
-          </li>
-        {/each}
-      </ul>
+      <FsrsCardRows
+        cards={shown}
+        choice={`${filter}\n${search}`}
+        busyIds={store.busyIds}
+        unavailableId={unavailableCardId}
+        onJump={(card: FsrsCardView) => void jumpFromCard(card)}
+        onRemove={(cardId: string) => void removeCard(cardId)}
+      />
     {/if}
   {/if}
 </section>

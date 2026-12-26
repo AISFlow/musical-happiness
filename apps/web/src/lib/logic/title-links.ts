@@ -28,7 +28,7 @@ export interface TitleLink {
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Every `[[…]]` of the text whose inside holds no bracket and no line break, the brackets included. */
-function bracketsIn(text: string): [number, number][] {
+export function bracketsIn(text: string): [number, number][] {
   const found: [number, number][] = [];
   let from = 0;
   for (;;) {

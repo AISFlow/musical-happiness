@@ -1,16 +1,29 @@
 /**
- * What the calendar's row calls what it shows: the month, or the days of the
- * week (the month's name short and the year only out of this one, to fit a
- * narrow pane), in the reader's language.
+ * Which days the calendar's row is about (`shownDays`), and what it calls
+ * them: the month, or the days of the week (the month's name short and the
+ * year only out of this one, to fit a narrow pane), in the reader's language.
  */
-import { firstOf, type Month } from '$lib/logic/calendar.ts';
+import { firstOf, lastOf, type Month } from '$lib/logic/calendar.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
+import type { Days } from '$lib/logic/dependencies.ts';
 import { displayMonth } from '$lib/logic/format.ts';
 
 import type { Scale } from './period.svelte.ts';
 
 const rangeFormatters = new Map<string, Intl.DateTimeFormat>();
 const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The first and the last day in view; of a month its own, not those of its neighbours beside them. */
+export function shownDays(
+  scale: Scale,
+  weeks: readonly (readonly CalendarDate[])[],
+  month: Month,
+): Days {
+  const first = weeks[0]?.[0];
+  const last = weeks[0]?.at(-1);
+  if (scale === 'month' || !first || !last) return { first: firstOf(month), last: lastOf(month) };
+  return { first, last };
+}
 
 /** Noon of a calendar day in UTC, for a formatter that reads it in UTC. `Date.UTC` would read the years 0 to 99 as 1900 to 1999. */
 function utcNoon(date: CalendarDate): Date {

@@ -10,7 +10,9 @@
   title and the icon as text.
 
   The body is the caller's (`body`): the page's room is opened by what is put
-  there; so is what the head offers to do with the page (`actions`).
+  there; so is what the head offers to do with the page (`actions`). Where
+  other pages may be opened from it, those around it are at the top
+  (`PageNeighbors`).
 -->
 <script lang="ts">
   import ShuffleIcon from '@lucide/svelte/icons/shuffle';
@@ -34,6 +36,7 @@
   import type { WikiStore } from '$lib/state/wiki.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import PageNeighbors from './PageNeighbors.svelte';
   import PageViewers from './PageViewers.svelte';
 
   interface Props {
@@ -44,9 +47,20 @@
     autofocus?: boolean;
     body: Snippet<[PageStore]>;
     actions?: Snippet<[PageStore]> | undefined;
+    pageHref?: ((pageId: string) => string) | undefined;
+    onOpenPage?: ((pageId: string) => void) | undefined;
   }
 
-  let { wiki, store, page, autofocus = false, body, actions }: Props = $props();
+  let {
+    wiki,
+    store,
+    page,
+    autofocus = false,
+    body,
+    actions,
+    pageHref,
+    onOpenPage,
+  }: Props = $props();
 
   /** How long the typing has to pause before the title is stored, in milliseconds. */
   const PAUSE = 800;
@@ -166,6 +180,9 @@
   data-page={page.id}
   data-wide={paneWidths.wideContent ? '' : undefined}
 >
+  {#if pageHref && onOpenPage}
+    <PageNeighbors {wiki} pageId={page.id} {pageHref} {onOpenPage} />
+  {/if}
   {#if bannerHost && wiki.wiki?.workspaceId && pageBannerChunk.value}
     {@const PageBannerHeader = pageBannerChunk.value}
     <PageBannerHeader

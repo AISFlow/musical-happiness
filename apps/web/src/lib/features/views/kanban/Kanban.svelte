@@ -38,6 +38,7 @@
   import { Selection, type Activation } from '../selection.svelte.ts';
 
   import { addGroup, faceContextOf, propertiesForColumn } from './board-data.ts';
+  import { BoardKeys } from './board-keys.svelte.ts';
   import ColumnTabs from './ColumnTabs.svelte';
   import DragLayer from './DragLayer.svelte';
   import { CARD_MESSAGES, COLUMN_MESSAGES } from './drag-messages.ts';
@@ -260,7 +261,6 @@
     },
     messages: COLUMN_MESSAGES,
     itemLabel: (id) => nameOfOption(optionIdOf(id)),
-    // The device buzzes when a resting finger has picked something up, unless the reader turned that off.
     pointer: readerPointer,
   });
 
@@ -278,6 +278,8 @@
       detachColumns?.();
     };
   };
+
+  const keys = new BoardKeys((optionId) => listsById.get(columnIdOf(optionId))?.items ?? NONE);
 
   const cardDrag = $derived(cardSort.active);
   const columnDrag = $derived(columnSort.active);
@@ -383,6 +385,7 @@
       ]}
       onscroll={paging.onScroll}
       {@attach attachDrag}
+      {@attach keys.attach}
     >
       {#each columnEntries as entry, drawnAt (entry.kind === 'gap' ? ' gap' : entry.group.option.id)}
         {#if entry.kind === 'column'}
@@ -411,6 +414,7 @@
             carried={cardDrag?.mode === 'keyboard' ? draggedCard : undefined}
             carriedCount={cardDrag?.itemIds.length ?? 1}
             {selectedIds}
+            wantedId={keys.wanted}
             hidden={columnDrag?.mode === 'pointer' && columnDrag.itemId === id}
             lifted={columnDrag?.mode === 'keyboard' && columnDrag.itemId === id}
             renaming={renamingId === entry.group.option.id}
@@ -458,7 +462,11 @@
       {/if}
     </div>
 
-    <p id="{uid}-card-help" class="sr-only">{m.kanban_drag_help()}</p>
+    <p id="{uid}-card-help" class="sr-only">
+      {m.kanban_drag_help()}
+      {m.kanban_keys_help()}
+      {#if settable}{m.kanban_keys_new_help()}{/if}
+    </p>
     <p id="{uid}-column-help" class="sr-only">{m.kanban_column_help()}</p>
     <div data-testid="announcer" class="sr-only" aria-live="assertive" aria-atomic="true">
       {cardSort.announcement}

@@ -22,7 +22,7 @@
   import LayersIcon from '@lucide/svelte/icons/layers';
   import ListFilterIcon from '@lucide/svelte/icons/list-filter';
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import LazySurface from '$lib/components/lazy-dialog/LazySurface.svelte';
@@ -32,7 +32,8 @@
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
-  import type { BoardView, Card, PropertyTemplate } from '$lib/logic/wire.ts';
+  import { CopyStatus } from '$lib/logic/view-copy-status.svelte.ts';
+  import type { BoardView, Card } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Tooltip from '$lib/ui/tooltip/index.js';
@@ -40,9 +41,10 @@
   import CardTemplateMenu from './CardTemplateMenu.svelte';
   import ChoiceTool from './ChoiceTool.svelte';
   import { conditionCount } from './filter-edit.ts';
-  import QuickFilters from './QuickFilters.svelte';
+  import HeaderStrip from './HeaderStrip.svelte';
   import RoundNewButton from './RoundNewButton.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
+  import { choiceActions, groupActions } from './view-choices.ts';
   import { INSIGHTS_ICON, viewMenuActions, type BoardAppearanceMenu } from './view-export.ts';
   import {
     dependenciesChoices,
@@ -51,13 +53,10 @@
     displayByChoices,
     displayByName,
     displayByOffered,
-    groupableProperties,
-    groupingFields,
     groupingOf,
     groupProperty,
     propertyToggles,
     sortOffered,
-    type DisplayByChoice,
   } from './view-fields.ts';
   import ViewSearch from './ViewSearch.svelte';
   import ViewSwitcher from './ViewSwitcher.svelte';
@@ -170,57 +169,15 @@
   const searchShown = $derived(searchOpenIn === view.id || search !== '');
   /** The folded row shows the search field in place of everything else. */
   const searchBar = $derived(!row && searchShown);
-  // ---------------------------------------------------------- grouping
-  function groupBy(template: PropertyTemplate | undefined): void {
-    if ((template?.id ?? '') === (view.fields.groupBy ?? '')) return;
-    // One change, so that one undo brings back the grouping and its columns.
-    void board.setViewFields(view.id, groupingFields(template), 'groupBy');
-  }
-
-  const groupActions = $derived<MenuAction[]>([
-    ...(grouping.optional
-      ? [
-          {
-            id: 'none',
-            label: m['GroupBy.ungroup'](),
-            checked: groupedBy === undefined,
-            run: () => {
-              groupBy(undefined);
-            },
-          },
-        ]
-      : []),
-    ...groupableProperties(templates).map((template, at) => ({
-      id: template.id,
-      label: template.name,
-      checked: template.id === groupedBy?.id,
-      separated: grouping.optional && at === 0,
-      run: () => {
-        groupBy(template);
-      },
-    })),
-  ]);
-
-  // --------------------------------------- display by, and dependencies
-  /** The lines of a list of choices: choosing one that changes the view writes it. */
-  function choiceActions(
-    choices: readonly DisplayByChoice[],
-    member: 'dateProperty' | 'dependencyPropertyId',
-  ): MenuAction[] {
-    return choices.map(({ write, ...line }) => ({
-      ...line,
-      // The line of "none" has the empty identifier, which names nothing in the markup.
-      id: line.id || '(none)',
-      run: () => {
-        if (write) void board.setViewFields(view.id, { [member]: line.id }, member);
-      },
-    }));
-  }
+  // ------------------------------------------------ the lists of choices
+  const groupLines = $derived(groupActions(board, view, grouping.optional));
   const displayActions = $derived(
-    choiceActions(displayByChoices(view, templates, placedByName), 'dateProperty'),
+    choiceActions(board, view, displayByChoices(view, templates, placedByName), 'dateProperty'),
   );
   const dependenciesActions = $derived(
     choiceActions(
+      board,
+      view,
       dependenciesChoices(view, templates, m.viewheader_group_none()),
       'dependencyPropertyId',
     ),
@@ -253,10 +210,17 @@
     ),
   );
 
+  /** What came of a copy of the view as a table, asked for in "…". */
+  const copying = new CopyStatus();
+  onDestroy(() => {
+    copying.stop();
+  });
+
   /** The lines of "…": the tools it holds for an editor, the file of the view, the insights folded. */
   const moreActions = $derived<MenuAction[]>(
     viewMenuActions(board, view, canEdit ? asideActions : [], {
       exportCards,
+      copying,
       cardHref,
       onImportSpreadsheet,
       onOpenRnrStudio,
@@ -361,7 +325,7 @@
           title={m.viewheader_group_by()}
           subtitle={viewTitle(view)}
           word={m['ViewHeader.group-by']({ property: groupName })}
-          actions={groupActions}
+          actions={groupLines}
           {tool}
           onchange={closedAside}
         />
@@ -486,7 +450,16 @@
   </div>
 </div>
 
-<QuickFilters {board} />
+<HeaderStrip
+  {board}
+  {view}
+  copySaid={copying.said}
+  onFilterEmptied={() => {
+    // While the search field stands over the folded row, the tools are out of reach.
+    const next = searchBar ? 'input[type="search"]' : '[data-tool="filter"]';
+    header?.querySelector<HTMLElement>(next)?.focus();
+  }}
+/>
 
 {#if canEdit && !row}
   <RoundNewButton {onAddCard} />

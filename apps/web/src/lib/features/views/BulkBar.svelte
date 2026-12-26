@@ -5,12 +5,14 @@
 
   "N selected", then whom the cards are given to, their status (what the view
   groups by, else the board's status) and their due date, each opening the
-  editor a card has for it; then the other properties ("Properties"), Delete,
-  and a button that lets the selection go. A property chosen from the menu
-  stays in the bar as a button of its own until the selection goes.
+  editor a card has for it; then the other properties ("Properties"), the two
+  that copy the cards as a table (cards-table.ts; the line above the bar says
+  what came of it), Delete, and a button that lets the selection go. A property
+  chosen from the menu stays in the bar as a button of its own until the
+  selection goes.
 
   Where the view is narrow the three keep only their icons, and the other
-  properties and Delete go under "More": the button of a property chosen
+  properties, the copies and Delete go under "More": the button of a property chosen
   there is for assistive technology alone, and its editor, closed, gives the
   focus back to "More". The bar then sits above the button that adds a card
   (`--fab-room`), and above the keyboard.
@@ -23,23 +25,28 @@
   bar away, the focus goes back to a card of the view (`onLeave`).
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
   import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
   import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+  import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
   import SparklesIcon from '@lucide/svelte/icons/sparkles';
+  import TableIcon from '@lucide/svelte/icons/table-2';
   import TrashIcon from '@lucide/svelte/icons/trash-2';
   import UserRoundIcon from '@lucide/svelte/icons/user-round';
   import XIcon from '@lucide/svelte/icons/x';
 
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import { copyWhenRead } from '$lib/editor/copy-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
   import { page, pane } from '$lib/layout/room.svelte.ts';
   import { statusPropertyOf } from '$lib/logic/card-hierarchy.ts';
+  import type { TableFormat } from '$lib/logic/table-export.ts';
+  import { CopyStatus } from '$lib/logic/view-copy-status.svelte.ts';
   import type { BoardView, PropertyTemplate, PropertyValue } from '$lib/logic/wire.ts';
   import { CARD_BATCH_LIMIT } from '$lib/state/backend.ts';
   import { setCardsProperty } from '$lib/state/board-bulk.ts';
@@ -50,6 +57,7 @@
   import { useBoardAutofillOpener } from '$lib/state/board-autofill.svelte.ts';
   import { bulkProperties, cardAfter, sharedValue } from './bulk-bar.ts';
   import BulkValueEditor from './BulkValueEditor.svelte';
+  import { cardsTable } from './cards-table.ts';
   import type { Selection } from './selection.svelte.ts';
 
   interface Props {
@@ -144,13 +152,34 @@
     leave(true);
   }
 
+  const copying = new CopyStatus();
+  onDestroy(() => {
+    copying.stop();
+  });
+
+  /** Copies the selected cards, in the order the view shows them. */
+  function copy(format: TableFormat): void {
+    const ids = selection.inViewOrder();
+    const chosenCards = ids.flatMap((id) => board.cardsById.get(id) ?? []);
+    const count = chosenCards.length;
+    void copying.copy(cardsTable(board, view, chosenCards, format), copyWhenRead, {
+      copied: format === 'csv' ? m.table_copied_csv({ count }) : m.table_copied_markdown({ count }),
+      refused: m.table_copy_refused(),
+    });
+  }
+
+  const copies = $derived([
+    { format: 'csv', label: m.table_copy_csv(), icon: FileSpreadsheetIcon },
+    { format: 'markdown', label: m.table_copy_markdown(), icon: TableIcon },
+  ] as const);
+
   const deleteAction = $derived<MenuAction>({
     id: 'delete',
     label: m.bulk_delete(),
     icon: TrashIcon,
     hint: String(selection.ids.length),
     destructive: true,
-    separated: roles.others.length > 0,
+    separated: true,
     run: remove,
   });
 
@@ -164,8 +193,26 @@
         choices += 1;
       },
     })),
-    ...(wide ? [] : [deleteAction]),
+    ...(wide
+      ? []
+      : [
+          ...copies.map(({ format, label, icon }, at): MenuAction => ({
+            id: `copy-${format}`,
+            label,
+            icon,
+            separated: at === 0 && roles.others.length > 0,
+            run: () => {
+              copy(format);
+            },
+          })),
+          deleteAction,
+        ]),
   ]);
+
+  /** What the line above the bar says: what came of a copy, else that no more cards fit. */
+  const notice = $derived(
+    copying.said || (selection.full ? m.bulk_full({ limit: CARD_BATCH_LIMIT }) : ''),
+  );
 
   /**
    * The buttons of the bar: 36 pixels high, 44 where a finger presses. A
@@ -255,11 +302,12 @@
 >
   <p
     role="status"
-    class={selection.full
+    data-testid="bulk-status"
+    class={notice
       ? 'pointer-events-auto rounded-md bg-foreground px-2 py-1 text-xs text-background shadow'
       : 'sr-only'}
   >
-    {selection.full ? m.bulk_full({ limit: CARD_BATCH_LIMIT }) : ''}
+    {notice}
   </p>
   <div
     role="group"
@@ -340,6 +388,20 @@
       </ActionMenu>
     {/if}
     {#if wide}
+      {#each copies as { format, label, icon: CopyIcon } (format)}
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          data-bulk-copy={format}
+          class={iconButton}
+          onclick={() => {
+            copy(format);
+          }}
+        >
+          <CopyIcon class="size-4" />
+        </button>
+      {/each}
       <button
         type="button"
         data-bulk-delete

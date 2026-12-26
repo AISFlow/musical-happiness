@@ -117,7 +117,11 @@ export const QuickFiltersNarrow: Story = {
       ),
     );
     await expect(tops.size).toBe(1);
-    await expect(row.getBoundingClientRect().width).toBeLessThanOrEqual(390);
+    // The strip they stand in, with the chips of the view's own filter, is what scrolls.
+    const strip = await storyElement(canvasElement, '[data-testid="header-strip"]');
+    await expect(strip).toContainElement(row);
+    await expect(strip.getBoundingClientRect().width).toBeLessThanOrEqual(390);
+    await expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
     await clickStory(canvasElement, '[data-quick-clear]');
   },
 };

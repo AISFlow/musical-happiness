@@ -1,24 +1,25 @@
 <!--
-  One column of the board: a heading and a scrollable card list.
+  One column of the board: a heading (ColumnHeading.svelte), the limit its
+  reader gave it (CardLimit.svelte) and a scrollable card list.
   Dragged by its heading (scope "column", lib/drag); cards stay hidden in the
   DOM while dragged so touch events keep firing. Long columns window their
   cards (column-window.ts), keeping `aria-posinset` and `data-drag-at` intact.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
 
   import CardFace from '$lib/components/card-face/CardFace.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
-  import { isComposing } from '$lib/keys.ts';
-  import OptionChip from '$lib/components/option-chip/OptionChip.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { BoardGroup } from '$lib/logic/group.ts';
   import type { Card, PropertyTemplate } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
-  import { Input } from '$lib/ui/input/index.js';
 
   import { badgesOf, changeOption, type FaceContext } from './board-data.ts';
+  import { cardLimitOf, limitKey, setCardLimit, type LimitedColumn } from './card-limits.ts';
+  import CardLimit from './CardLimit.svelte';
+  import ColumnHeading from './ColumnHeading.svelte';
   import ColumnMenu from './ColumnMenu.svelte';
   import {
     cardsBetween,
@@ -62,6 +63,8 @@
     carried: Card | undefined;
     carriedCount: number;
     selectedIds: readonly string[];
+    /** The card the arrow keys go to (board-keys.svelte.ts): drawn, if it is one of this column. */
+    wantedId: string | undefined;
     /** Hidden while dragged by pointer so touch events keep targeting it. */
     hidden: boolean;
     /** Carried by keyboard drag: heading stands in and holds focus. */
@@ -100,6 +103,7 @@
     carried,
     carriedCount,
     selectedIds,
+    wantedId,
     hidden,
     lifted,
     renaming,
@@ -197,7 +201,12 @@
     const inSight = cardsBetween(tops, scrollTop - screen, scrollTop + 2 * screen, gap, gapHeight);
     const pin = (cardId: string | undefined): number =>
       cardId === undefined ? -1 : (atOf.get(cardId) ?? -1);
-    const runs = drawnRuns(staying.length, inSight, [pin(focusId), gap, pin(opened)]);
+    const runs = drawnRuns(staying.length, inSight, [
+      pin(focusId),
+      gap,
+      pin(opened),
+      pin(wantedId),
+    ]);
     return piecesOf(group.cards, dragged, gap, runs, heights);
   });
 
@@ -239,46 +248,19 @@
     columns.map((column) => ({ ...column, current: column.optionId === option.id })),
   );
 
-  // ------------------------------------------------------------- renaming
+  // ----------------------------------------------------------- card limit
 
-  let draft = $state('');
-  let field = $state<HTMLInputElement | null>(null);
-  let heading = $state<HTMLElement | null>(null);
-
-  $effect(() => {
-    if (!renaming) return;
-    draft = option.label;
-    void tick().then(() => {
-      field?.focus();
-      field?.select();
-    });
+  const limited = $derived<LimitedColumn>({
+    reader: board.workspace.me?.id,
+    viewId,
+    propertyId: groupBy.id,
+    optionId: option.id,
   });
-
-  async function endRename(save: boolean): Promise<void> {
-    if (!renaming) return;
-    const text = draft.trim();
-    onRenaming(undefined);
-    if (save && text !== '' && text !== option.label) {
-      void changeOption(board, groupBy.id, option.id, { label: text });
-    }
-    await tick();
-    heading?.focus();
-  }
+  const limit = $derived(cardLimitOf(limited));
+  const limitedKey = $derived(limitKey(limited));
+  /** The field of the limit is open; closed as another column takes the place of this one. */
+  let limitOpen = $derived(limitedKey === '');
 </script>
-
-{#snippet label()}
-  <h2 id="{panelId}-name" class="flex min-w-0 items-center text-sm font-medium">
-    {#if named}
-      <OptionChip name={option.label} color={option.color} />
-    {:else}
-      <span class="truncate" title={name}>{name}</span>
-    {/if}
-  </h2>
-  <span class="shrink-0 text-xs text-muted-foreground" data-column-count>
-    <span aria-hidden="true">{group.cards.length}</span>
-    <span class="sr-only">{m.kanban_card_count({ count: group.cards.length })}</span>
-  </span>
-{/snippet}
 
 <section
   id={panelId}
@@ -294,54 +276,30 @@
   ]}
 >
   <header class="flex min-h-10 shrink-0 items-center gap-0.5 pt-1 pr-1 pl-1 roomy:min-h-12">
-    {#if renaming}
-      <Input
-        bind:ref={field}
-        bind:value={draft}
-        aria-label={m.kanban_group_name()}
-        autocomplete="off"
-        enterkeyhint="done"
-        class="mx-1 h-8 min-w-0 flex-1 bg-background roomy:h-10 roomy:text-base"
-        onblur={() => void endRename(true)}
-        onkeydown={(event: KeyboardEvent) => {
-          if (isComposing(event)) return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            void endRename(true);
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            void endRename(false);
-          }
-        }}
-      />
-    {:else if orderable}
-      <!-- Heading stays outside role="button" so screen readers list h2; sibling handle takes drags. -->
-      <div class="relative flex min-h-8 min-w-0 flex-1 items-center gap-2 self-stretch pl-2">
-        <div
-          bind:this={heading}
-          data-drag-handle
-          data-drag-scope="column"
-          data-drag-carried={lifted ? columnIdOf(option.id) : undefined}
-          data-column-heading={option.id}
-          role="button"
-          tabindex="0"
-          aria-label={name}
-          aria-describedby={columnHelpId}
-          class="absolute inset-0 cursor-grab rounded-md outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-ring"
-        ></div>
-        <div class="pointer-events-none relative flex min-w-0 items-center gap-2 select-none">
-          {@render label()}
-        </div>
-      </div>
-    {:else}
-      <div
-        data-column-heading={option.id}
-        class="flex min-h-8 min-w-0 flex-1 items-center gap-2 self-stretch pl-2"
-      >
-        {@render label()}
-      </div>
-    {/if}
+    <ColumnHeading
+      {option}
+      {name}
+      {named}
+      count={limit === undefined ? group.cards.length : undefined}
+      nameId="{panelId}-name"
+      {orderable}
+      {lifted}
+      {renaming}
+      helpId={columnHelpId}
+      onRenamed={(label: string | undefined) => {
+        onRenaming(undefined);
+        if (label !== undefined) void changeOption(board, groupBy.id, option.id, { label });
+      }}
+    />
+    <CardLimit
+      {name}
+      count={group.cards.length}
+      {limit}
+      bind:open={limitOpen}
+      onSet={(next: number | undefined) => {
+        setCardLimit(limited, next);
+      }}
+    />
     {#if editable}
       {#if settable}
         <IconButton
@@ -371,6 +329,9 @@
         }}
         onRename={() => {
           onRenaming(option.id);
+        }}
+        onLimit={() => {
+          limitOpen = true;
         }}
       />
     {/if}
