@@ -11,10 +11,11 @@ use fvoci_webdav::{
     ActiveLock, Depth, EntityTag, Href, LockScope, LockToken, Precondition, Property,
 };
 
+use super::VaultContext;
 pub(super) use super::guard_if::{evaluate_vault_if, resolve_vault_etag};
-use super::{VaultContext, container_lock_path, root_scratch_lock_path};
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
 use crate::api::etag::if_none_match_matches;
+use crate::app::dav_vault::lock_path::{LockPath, is_root_metadata};
 use crate::app::dav_vault::tree::VaultContainerEntry;
 use crate::app::dav_vault::{
     EtagMatchSpec, ScratchClass, ScratchError, VaultLock, WriteLockScope, classify_scratch,
@@ -70,16 +71,8 @@ pub(super) async fn classify_vault_scratch(
     let Some(class) = classify_scratch(segments) else {
         return Ok(None);
     };
-    if segments.len() == 1 && !segments[0].starts_with('.') {
-        let is_container = ctx
-            .vault
-            .find_container(&segments[0])
-            .await
-            .map_err(|e| reject(e.into_response()))?
-            .is_some();
-        if is_container {
-            return Ok(None);
-        }
+    if segments.len() == 1 && ctx.container_of(segments).await?.is_some() {
+        return Ok(None);
     }
     Ok(Some(class))
 }
@@ -93,17 +86,12 @@ pub(super) async fn check_scratch_container_access(
     segments: &[String],
     access: ScratchAccess,
 ) -> Result<Option<VaultContainerEntry>, DavReject> {
-    if segments.len() < 2 {
-        return Ok(None);
-    }
-    if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
+    if segments.len() < 2 || is_root_metadata(segments) {
         return Ok(None);
     }
     let entry = ctx
-        .vault
-        .find_container(&segments[0])
-        .await
-        .map_err(|e| reject(e.into_response()))?
+        .container_of(segments)
+        .await?
         .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
     if access == ScratchAccess::Write {
         let on = ctx
@@ -121,29 +109,16 @@ pub(super) async fn check_scratch_container_access(
     Ok(Some(entry))
 }
 
-/// Canonical lock path for a scratch resource (container-scoped or root `s:<raw>`).
-#[must_use]
-pub(super) fn scratch_lock_path(
-    container: Option<&VaultContainerEntry>,
-    segments: &[String],
-    raw_path: &str,
-) -> String {
-    match container {
-        Some(entry) => container_lock_path(&entry.container.id, &segments[1..]),
-        None => root_scratch_lock_path(raw_path),
-    }
-}
-
-/// Checks active write locks on canonical `lock_path`, requiring the lock owner to match the
+/// Checks active write locks on `lock_path`, requiring the lock owner to match the
 /// caller AND the token to be submitted in `submitted_tokens`, returning `423 Locked` otherwise.
 pub(super) async fn check_vault_write_locks(
     ctx: &VaultContext,
-    lock_path: &str,
+    lock_path: &LockPath,
     scope: WriteLockScope,
     submitted_tokens: &[String],
 ) -> Result<(), DavReject> {
     if let Err((locked_path, locked_kind)) = ctx.vault.runtime().check_write_locks(
-        ctx.key(lock_path),
+        ctx.key(&lock_path.key()),
         &ctx.vault.user_id,
         scope,
         submitted_tokens,
@@ -153,6 +128,20 @@ pub(super) async fn check_vault_write_locks(
             StatusCode::LOCKED,
             &Precondition::LockTokenSubmitted(href),
         )));
+    }
+    Ok(())
+}
+
+/// Checks the write locks on, above and below each of `paths`: what a `DELETE` or `MOVE`
+/// takes away or puts in place.
+pub(super) async fn check_subtree_locks(
+    ctx: &VaultContext,
+    paths: impl IntoIterator<Item = &LockPath>,
+    submitted_tokens: &[String],
+) -> Result<(), DavReject> {
+    for path in paths {
+        let scope = WriteLockScope::SubtreeAndParent;
+        check_vault_write_locks(ctx, path, scope, submitted_tokens).await?;
     }
     Ok(())
 }
@@ -292,7 +281,7 @@ pub(super) fn build_lock_parts(
                 .as_deref()
                 .and_then(|xml| Property::from_xml(xml).ok());
             let root = ctx
-                .href_for_lock_path_with(&lock.path, lock.kind, containers)
+                .href_for_lock_key_with(&lock.path, lock.kind, containers)
                 .ok()
                 .flatten()?;
             Some(VaultLockParts {

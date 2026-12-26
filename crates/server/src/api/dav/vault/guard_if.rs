@@ -7,9 +7,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use fvoci_webdav::{EntityTag, IfHeader, LockToken, PathMode, ResourceState, ResourceTag};
 
-use super::{VaultContext, container_lock_path, root_scratch_lock_path};
+use super::VaultContext;
 use crate::api::dav::origin::{DavRoute, parse_dav_uri};
 use crate::api::dav::{DavReject, dav_error_response, header_error_response, reject};
+use crate::app::dav_vault::lock_path::{LockPath, is_root_metadata};
 use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry};
 use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, ScratchKind, classify_scratch};
 
@@ -44,21 +45,34 @@ impl IfEvalCache {
             .and_then(|list| list.iter().find(|c| c.folder_name == folder_name).cloned()))
     }
 
-    async fn lock_path(
+    /// [`VaultContext::container_of`] with the containers asked for once.
+    async fn container_of(
         &mut self,
         ctx: &VaultContext,
         segments: &[String],
-    ) -> Result<String, DavReject> {
-        if segments.is_empty() {
-            return Ok(String::new());
+    ) -> Result<Option<VaultContainerEntry>, DavReject> {
+        match segments.first() {
+            Some(folder) if !is_root_metadata(segments) => self.find_container(ctx, folder).await,
+            _ => Ok(None),
         }
-        if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
-            return Ok(root_scratch_lock_path(&segments.join("/")));
+    }
+
+    /// [`VaultContext::resolve_lock_path`] with what this has loaded.
+    async fn lock_path_of(
+        &mut self,
+        ctx: &VaultContext,
+        segments: &[String],
+        flush: CollabFlush,
+    ) -> Result<LockPath, DavReject> {
+        let container = self.container_of(ctx, segments).await?;
+        if let Some(entry) = &container
+            && let [folder, rest @ ..] = segments
+            && ctx.vault.is_put_alias(&entry.container.id, rest)
+            && let Some(tree) = self.load_tree(ctx, folder, flush).await?
+        {
+            return Ok(ctx.vault.lock_path_of(tree, rest));
         }
-        if let Some(entry) = self.find_container(ctx, &segments[0]).await? {
-            return Ok(container_lock_path(&entry.container.id, &segments[1..]));
-        }
-        Ok(root_scratch_lock_path(&segments.join("/")))
+        Ok(LockPath::resolve(segments, container.as_ref()))
     }
 
     async fn load_tree(
@@ -104,14 +118,10 @@ async fn resolve_vault_etag_cached(
         return Ok(None);
     }
     if classify_scratch(segments).is_some() {
-        let is_real_root_container = segments.len() == 1
-            && !segments[0].starts_with('.')
-            && cache.find_container(ctx, &segments[0]).await?.is_some();
-        if !is_real_root_container {
-            if segments.len() >= 2
-                && !(segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some())
-                && cache.find_container(ctx, &segments[0]).await?.is_none()
-            {
+        let is_in_container = cache.container_of(ctx, segments).await?.is_some();
+        let is_root_container = segments.len() == 1 && is_in_container;
+        if !is_root_container {
+            if segments.len() >= 2 && !is_in_container && !is_root_metadata(segments) {
                 return Ok(None);
             }
             let path = segments.join("/");
@@ -145,13 +155,7 @@ async fn resolve_vault_etag_cached(
     if tree.find_folder(rest).is_some() {
         return Ok(None);
     }
-    let Some(note) = tree.find_note(
-        rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    ) else {
+    let Some(note) = ctx.vault.find_note(tree, rest) else {
         return Ok(None);
     };
     let render_ctx = ctx
@@ -162,14 +166,14 @@ async fn resolve_vault_etag_cached(
     Ok(Some(ctx.vault.render_note(tree, note, &render_ctx).etag))
 }
 
-/// Evaluates an optional RFC 4918 `If` header against `target_path` (and optional `etag`)
+/// Evaluates an optional RFC 4918 `If` header against `target` (and optional `etag`)
 /// plus any `<Resource-Tag>` URIs (capping distinct tagged `ETag` lookups at
 /// [`MAX_TAGGED_ETAG_LOOKUPS`] and reusing loaded container trees), returning all submitted
 /// lock token UUIDs or `400`/`412`.
 pub(super) async fn evaluate_vault_if(
     ctx: &VaultContext,
     headers: &HeaderMap,
-    target_path: &str,
+    target: &LockPath,
     target_etag: Option<&str>,
     flush: CollabFlush,
 ) -> Result<Vec<String>, DavReject> {
@@ -182,7 +186,7 @@ pub(super) async fn evaluate_vault_if(
     let req_locks: Vec<LockToken> = ctx
         .vault
         .runtime()
-        .covering_locks(ctx.key(target_path), &ctx.vault.user_id)
+        .covering_locks(ctx.key(&target.key()), &ctx.vault.user_id)
         .iter()
         .filter_map(|l| LockToken::from_id(&l.token))
         .collect();
@@ -252,11 +256,11 @@ async fn tagged_state_for_uri(
         } if !ctx.is_personal && workspace_id == ctx.vault.workspace_id => segments,
         _ => return Ok((None, Vec::new())),
     };
-    let lock_path = cache.lock_path(ctx, &segs).await?;
+    let lock_path = cache.lock_path_of(ctx, &segs, flush).await?;
     let locks = ctx
         .vault
         .runtime()
-        .covering_locks(ctx.key(&lock_path), &ctx.vault.user_id)
+        .covering_locks(ctx.key(&lock_path.key()), &ctx.vault.user_id)
         .iter()
         .filter_map(|l| LockToken::from_id(&l.token))
         .collect();

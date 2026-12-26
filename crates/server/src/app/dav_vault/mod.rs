@@ -7,13 +7,18 @@
 
 mod aliases;
 mod copy;
+mod destination;
+pub(crate) mod lock_path;
 pub(crate) mod locks_scratch;
+pub(crate) mod mkcol;
 mod mutate;
 pub(crate) mod parse;
 mod project;
 pub(crate) mod render;
 pub(crate) mod scratch;
 mod scratch_transfer;
+#[cfg(test)]
+mod tests_aliases;
 #[cfg(test)]
 mod tests_r2;
 pub(crate) mod tree;
@@ -26,6 +31,7 @@ use fvoci_model::{ContainerKinds, FileRecord, OrgKind, WorkspaceRole};
 use sha2::{Digest as _, Sha256};
 
 pub(crate) use self::copy::compatible_board_properties;
+pub(crate) use self::destination::NoteDestination;
 pub(crate) use self::locks_scratch::{
     AcquireLockError, DEFAULT_VAULT_LOCK_TTL, LockAuthError, LockSpec, LockVisibility,
     MAX_VAULT_LOCK_TTL, ScratchKey, VaultKey, VaultLock, VaultRuntime, WriteLockScope,
@@ -34,6 +40,7 @@ pub(crate) use self::scratch::{
     EtagMatchSpec, ExpectedGeneration, ScratchClass, ScratchEntry, ScratchError, ScratchKind,
     ScratchPutGuard, classify_scratch,
 };
+pub(crate) use self::scratch_transfer::{ScratchTransfer, TransferKind};
 pub(crate) use self::tree::CollabFlush;
 pub(crate) use self::write::PreconditionMode;
 use super::App;

@@ -8,8 +8,10 @@ use std::sync::Arc;
 
 use fvoci_model::{Block, Container, ContainerKind, FileRecord};
 
-use super::project::{project_board, project_course, project_journal, project_trip, project_wiki};
-use super::{VaultRuntime, VaultWorkspace, attachment_etag, guess_attachment_content_type};
+use super::project::{
+    CONTAINER_RESERVED, project_board, project_course, project_journal, project_trip, project_wiki,
+};
+use super::{VaultWorkspace, attachment_etag, guess_attachment_content_type};
 use crate::app::body_markdown::{
     ATTACHMENTS_FOLDER, ContainerAttachments, ExportMode, ExportPlaces, collect_named_ids,
 };
@@ -51,6 +53,18 @@ pub(crate) enum VaultFolderKind {
     CourseChapter { chapter_id: String },
 }
 
+impl VaultFolderKind {
+    /// The page or chapter the folder shows; `None` for `attachments/`, which is no block.
+    pub(super) fn block_id(&self) -> Option<&str> {
+        match self {
+            Self::Attachments => None,
+            Self::WikiPageFolder { page_id: id } | Self::CourseChapter { chapter_id: id } => {
+                Some(id)
+            }
+        }
+    }
+}
+
 /// One projected subfolder inside a container.
 #[derive(Debug, Clone)]
 pub(crate) struct VaultFolderEntry {
@@ -87,6 +101,16 @@ impl VaultNoteEntry {
     }
 }
 
+/// Whether two names cannot stand side by side in one projected folder.
+///
+/// Folds case as [`Folder`] does when it gives the names out (Unicode lowercase, not ASCII
+/// alone): a name let past here that `Folder` holds to be taken would come out under another
+/// name (`план (2)`) than the client wrote.
+#[must_use]
+pub(super) fn is_same_folded_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// Complete virtual tree projection of one container.
 #[derive(Debug)]
 pub(crate) struct ContainerTree {
@@ -115,35 +139,33 @@ impl ContainerTree {
         self.notes.iter().find(|n| n.rel_path == rel_segments)
     }
 
-    /// Resolves a note path relative to the container root (exact canonical path first,
-    /// then the caller's own short-lived `PUT` creation alias).
-    #[must_use]
-    pub(crate) fn find_note(
-        &self,
-        rel_segments: &[String],
-        runtime: &VaultRuntime,
-        org_id: &str,
-        workspace_id: &str,
-        user_id: &str,
-    ) -> Option<&VaultNoteEntry> {
-        if let Some(note) = self.find_canonical_note(rel_segments) {
-            return Some(note);
-        }
-        let rel_joined = rel_segments.join("/");
-        let aliased_id = runtime.lookup_put_alias(
-            org_id,
-            workspace_id,
-            &self.container.id,
-            user_id,
-            &rel_joined,
-        )?;
-        self.notes.iter().find(|n| n.block.id == aliased_id)
-    }
-
     /// Resolves a subfolder path relative to the container root.
     #[must_use]
     pub(crate) fn find_folder(&self, rel_segments: &[String]) -> Option<&VaultFolderEntry> {
         self.folders.iter().find(|f| f.rel_path == rel_segments)
+    }
+
+    /// Whether an item in the folder `parent_rel` keeps another from being called `name`,
+    /// by the rule the projection gives names out by ([`is_same_folded_name`]); the blocks
+    /// `ignoring` (the one renamed, the one replaced) do not.
+    #[must_use]
+    pub(crate) fn is_name_taken(
+        &self,
+        parent_rel: &[String],
+        name: &str,
+        ignoring: &[&str],
+    ) -> bool {
+        let (folders, notes) = self.direct_children(parent_rel);
+        let folders = folders.iter().map(|f| (&f.name, f.kind.block_id()));
+        let notes = notes.iter().map(|n| (&n.name, Some(n.block.id.as_str())));
+        let is_reserved = parent_rel.is_empty()
+            && CONTAINER_RESERVED
+                .iter()
+                .any(|reserved| is_same_folded_name(reserved, name));
+        is_reserved
+            || folders.chain(notes).any(|(taken, id)| {
+                is_same_folded_name(taken, name) && !id.is_some_and(|id| ignoring.contains(&id))
+            })
     }
 
     /// Resolves an attachment filename inside `attachments/` by exact NFC display name.
@@ -219,6 +241,27 @@ impl ContainerTree {
 }
 
 impl VaultWorkspace {
+    /// The note `rel` names for the caller: the one listed there, else the one their own
+    /// recent `PUT` to that path wrote, which is listed under a name of its own (an alias).
+    #[must_use]
+    pub(crate) fn find_note<'tree>(
+        &self,
+        tree: &'tree ContainerTree,
+        rel: &[String],
+    ) -> Option<&'tree VaultNoteEntry> {
+        if let Some(note) = tree.find_canonical_note(rel) {
+            return Some(note);
+        }
+        let aliased_id = self.runtime().lookup_put_alias(
+            &self.org_id,
+            &self.workspace_id,
+            &tree.container.id,
+            &self.user_id,
+            &rel.join("/"),
+        )?;
+        tree.notes.iter().find(|n| n.block.id == aliased_id)
+    }
+
     /// Batch-resolves workspace user names (for `@mention`) and board-view names across
     /// `notes` so rendering every note in `PROPFIND Depth: 1` executes zero per-note queries.
     ///
@@ -358,4 +401,32 @@ fn build_attachment_entries(
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folded_names_collide_exactly_when_the_projection_renames_one() {
+        for (taken, asked) in [
+            ("Проект", "проект"),
+            ("ÉTUDE", "étude"),
+            ("Σχέδιο", "σχέδιο"),
+            ("Plan", "pLAN"),
+            ("Straße", "STRASSE"),
+            ("일정", "일정 2"),
+        ] {
+            let mut folder = Folder::default();
+            assert_eq!(folder.take(taken, ""), taken, "the first keeps its name");
+            let renamed = folder.take(asked, "") != asked;
+            assert_eq!(
+                is_same_folded_name(taken, asked),
+                renamed,
+                "{taken} beside {asked}"
+            );
+        }
+        assert!(is_same_folded_name("Проект", "проект"), "Cyrillic folds");
+        assert!(!is_same_folded_name("Straße", "STRASSE"), "ß is no ss");
+    }
 }

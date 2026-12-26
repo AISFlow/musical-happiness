@@ -4,14 +4,13 @@ use std::collections::HashMap;
 
 use fvoci_model::knowledge::frontmatter_of;
 use fvoci_model::{
-    Block, BlockPatch, BodyChange, ContainerKind, JsonMap, NewPage, PAGE_ICON_FIELD, PagePatch,
-    PropertyType,
+    BodyChange, ContainerKind, JsonMap, NewPage, PAGE_ICON_FIELD, PagePatch, PropertyType,
 };
 use fvoci_webdav::Overwrite;
 
-use super::parse::title_from_filename;
+use super::destination::NoteDestination;
 use super::tree::{ContainerTree, VaultNoteEntry};
-use super::write::PutNoteOptions;
+use super::write::{PutNoteOptions, VaultPutError};
 use super::{PreconditionMode, VaultWorkspace};
 use crate::app::ChangeNotification;
 use crate::app::body_markdown::ensure_no_complex_blocks;
@@ -24,44 +23,30 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `405` if destination is a folder, `409` on missing parent or
-    /// complex blocks, `412`, or store errors.
+    /// Returns `403`, `409` on complex blocks, what [`Self::note_destination`] refuses, or
+    /// store errors.
     pub(crate) async fn copy_note(
         &self,
         tree: &ContainerTree,
         src: &VaultNoteEntry,
         dst_rel: &[String],
         overwrite: Overwrite,
-    ) -> Result<bool, AppError> {
+    ) -> Result<bool, VaultPutError> {
         self.require_write()?;
-        if tree.find_folder(dst_rel).is_some() {
-            return Err(AppError::method_not_allowed());
-        }
-        let (dst_file, dst_parent_rel) = dst_rel
-            .split_last()
-            .ok_or_else(|| AppError::bad_request("missing destination filename"))?;
-        let dst_parent_id = tree
-            .parent_id_for_folder(dst_parent_rel)
-            .ok_or_else(|| AppError::conflict("destination parent does not exist"))?;
         let on = self.app.reach(&self.user_id, &tree.container.id).await?;
         on.require(
             ContainerPermission::ManageCards,
             "access denied to copy note",
         )?;
-        let existing_dst = tree.find_note(
-            dst_rel,
-            self.runtime(),
-            &self.org_id,
-            &self.workspace_id,
-            &self.user_id,
-        );
-        if existing_dst.is_some() && overwrite != Overwrite::Allowed {
-            return Err(AppError::precondition_failed("destination already exists"));
-        }
+        let NoteDestination {
+            title: dst_title,
+            parent_id: dst_parent_id,
+            replaced: existing_dst,
+        } = self.note_destination(tree, None, dst_rel, overwrite)?;
         if tree.container.kind == ContainerKind::Wiki {
-            return self
-                .copy_wiki_single_page(&on, tree, src, dst_file, dst_parent_id, existing_dst)
-                .await;
+            return Ok(self
+                .copy_wiki_single_page(&on, tree, src, dst_title, dst_parent_id, existing_dst)
+                .await?);
         }
         ensure_no_complex_blocks(src.block.body.as_ref())?;
         let board_properties = (tree.container.kind == ContainerKind::Board)
@@ -71,10 +56,6 @@ impl VaultWorkspace {
         let rendered = self.render_note(tree, src, &render_ctx);
         let text = String::from_utf8(rendered.bytes)
             .map_err(|_| AppError::internal("rendered note was not valid UTF-8"))?;
-        let dst_title = existing_dst.map_or_else(
-            || title_from_filename(tree.container.kind, dst_file, None),
-            |dst| dst.block.title.clone(),
-        );
         let outcome = self
             .put_markdown_note(
                 tree,
@@ -85,6 +66,8 @@ impl VaultWorkspace {
                     precondition: PreconditionMode::Unconditional,
                     board_properties,
                     title_override: Some(dst_title),
+                    // The title stays, so no lock but those checked is in the way.
+                    submitted_tokens: &[],
                 },
             )
             .await?;
@@ -99,16 +82,12 @@ impl VaultWorkspace {
         on: &crate::app::Reached,
         tree: &ContainerTree,
         src: &VaultNoteEntry,
-        dst_file: &str,
+        title: String,
         dst_parent_id: String,
         existing_dst: Option<&VaultNoteEntry>,
     ) -> Result<bool, AppError> {
         let cid = &tree.container.id;
         let block = self.app.page_of(cid, &src.block.id).await?;
-        let title = existing_dst.map_or_else(
-            || title_from_filename(ContainerKind::Wiki, dst_file, None),
-            |dst| dst.block.title.clone(),
-        );
         let icon = block
             .fields
             .get(PAGE_ICON_FIELD)
@@ -145,76 +124,28 @@ impl VaultWorkspace {
         Ok(true)
     }
 
-    /// Compensates a destination note write during a failed cross-container `MOVE`:
-    /// trashes a newly created block, or restores an overwritten block's pre-write snapshot
-    /// (`title`, `body`, and `fields`).
-    pub(crate) async fn rollback_cross_container_write(
+    /// Trashes the note a cross-container `MOVE` created at its destination, once trashing
+    /// the source has failed: the note is where it was, and nowhere else.
+    pub(crate) async fn remove_failed_move_target(
         &self,
         dst_tree: &ContainerTree,
-        written_block_id: &str,
-        previous: Option<&Block>,
+        created_block_id: &str,
     ) {
         self.runtime().clear_put_aliases_for_block(
             &self.org_id,
             &self.workspace_id,
             &dst_tree.container.id,
-            written_block_id,
+            created_block_id,
         );
-        let Some(prev) = previous else {
-            if let Err(err) = self
-                .app
-                .delete_block(written_block_id, &self.user_id, ChangeNotification::Send)
-                .await
-            {
-                tracing::error!(
-                    block_id = written_block_id,
-                    error = %err,
-                    "failed to roll back newly created cross-container MOVE target"
-                );
-            }
-            return;
-        };
-        let current_fields = match self.app.block(&prev.id).await {
-            Ok(b) => b.fields,
-            Err(err) => {
-                tracing::warn!(
-                    block_id = %prev.id,
-                    error = %err,
-                    "failed to read overwritten block fields before rollback; restoring snapshot fields"
-                );
-                JsonMap::new()
-            }
-        };
-        let deleted_fields: Vec<String> = current_fields
-            .keys()
-            .filter(|k| !prev.fields.contains_key(*k))
-            .cloned()
-            .collect();
-        let patch = BlockPatch {
-            title: Some(prev.title.clone()),
-            body: match prev.body.clone() {
-                Some(b) => BodyChange::Set(b),
-                None => BodyChange::Clear,
-            },
-            updated_fields: prev.fields.clone(),
-            deleted_fields,
-            ..BlockPatch::default()
-        };
         if let Err(err) = self
             .app
-            .patch_block_as(
-                &prev.id,
-                &patch,
-                &self.user_id,
-                ChangeNotification::Send,
-                None,
-            )
+            .delete_block(created_block_id, &self.user_id, ChangeNotification::Send)
             .await
         {
             tracing::error!(
-                block_id = %prev.id,
+                block_id = created_block_id,
                 error = %err,
-                "failed to restore overwritten cross-container MOVE target snapshot"
+                "failed to remove the target of a failed cross-container MOVE"
             );
         }
     }

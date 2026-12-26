@@ -17,7 +17,9 @@ use super::locks_scratch::{
     ScratchKey, ScratchPathKey, VaultKey, VaultRuntime, VaultState, WriteLockScope,
     check_write_locks_in_state, sweep_locks,
 };
-use super::scratch_transfer::{collect_missing_scratch_ancestors, insert_scratch_ancestors};
+use super::scratch_transfer::{
+    ScratchTransfer, collect_missing_scratch_ancestors, insert_scratch_ancestors,
+};
 use super::sha256_hex;
 
 /// Limits for principal-private scratch quarantine: global, per-org, per-user (across all orgs), and depth.
@@ -378,17 +380,30 @@ impl VaultRuntime {
         true
     }
 
-    /// Deletes a principal-private scratch entry ONLY if its current `generation` still
-    /// equals `expected_generation` (preventing a `MOVE` promotion from deleting a newer
-    /// concurrent `PUT` at the same scratch path).
-    pub(crate) fn delete_scratch_if_generation(
+    /// Deletes the scratch entry a `MOVE` has promoted, if it is still the one that was
+    /// promoted (its `generation`, against a newer concurrent `PUT` at the same path) and no
+    /// lock on it has been taken since that the request does not hold.
+    pub(crate) fn delete_promoted_scratch(
         &self,
         key: ScratchKey<'_>,
         expected_generation: u64,
+        transfer: &ScratchTransfer<'_>,
     ) -> bool {
         let now = Instant::now();
         let mut state = self.state.lock().expect("vault runtime lock poisoned");
+        sweep_locks(&mut state.locks, now);
         sweep_scratch(&mut state, now);
+        let lock_key = VaultKey::new(key.org_id, key.workspace_id, transfer.src_lock_path);
+        let unlocked = check_write_locks_in_state(
+            &state.locks,
+            lock_key,
+            key.user_id,
+            WriteLockScope::SubtreeAndParent,
+            transfer.submitted_tokens,
+        );
+        if unlocked.is_err() {
+            return false;
+        }
         let owned = key.owned();
         if state
             .scratch
