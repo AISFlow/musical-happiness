@@ -5216,6 +5216,7 @@
   "library_filter_partial": "Only {loaded} of {total} papers were read.",
   "library_filter_notes_partial": "Not all notes and highlights were read.",
   "library_sort_label": "Sort papers",
+  "library_sort_updated": "Recently updated",
   "library_sort_added": "Recently added",
   "library_sort_year": "Newest year",
   "library_sort_title": "Title A–Z",

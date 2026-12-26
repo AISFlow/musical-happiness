@@ -14,7 +14,8 @@ export interface PaperFilter {
 
 export const NO_FILTER: PaperFilter = { pdf: false, cited: false, notes: false, year: undefined };
 
-export const PAPER_SORTS = ['added', 'year', 'title', 'author'] as const;
+/** The first is the server's own order, in which the papers come. */
+export const PAPER_SORTS = ['updated', 'added', 'year', 'title', 'author'] as const;
 export type PaperSort = (typeof PAPER_SORTS)[number];
 
 type PaperIdentity = Pick<LibraryItemView, 'ownerId' | 'libraryId' | 'itemKey'>;
@@ -22,6 +23,24 @@ type PaperIdentity = Pick<LibraryItemView, 'ownerId' | 'libraryId' | 'itemKey'>;
 /** What tells a paper from every other: its owner, their library, and its key there. */
 export const paperKey = ({ ownerId, libraryId, itemKey }: PaperIdentity): string =>
   `${ownerId}:${libraryId}:${itemKey}`;
+
+/** The papers of `list`, or of annotations made in them, by their {@link paperKey}. */
+export const keysOf = (list: readonly PaperIdentity[]): ReadonlySet<string> =>
+  new Set(list.map(paperKey));
+
+/**
+ * `next` without what is in `first` and without repeats: a paper changed while the list is
+ * read moves to its top, and another down a page, into the next.
+ */
+export function newPapers(
+  first: readonly LibraryItemView[],
+  next: readonly LibraryItemView[],
+): LibraryItemView[] {
+  const known = keysOf(first);
+  return [...new Map(next.map((paper) => [paperKey(paper), paper])).values()].filter(
+    (paper) => !known.has(paperKey(paper)),
+  );
+}
 
 export const isFiltering = (filter: PaperFilter): boolean =>
   filter.pdf || filter.cited || filter.notes || filter.year !== undefined;
@@ -58,7 +77,7 @@ function byText(locale: string, of: (paper: LibraryItemView) => string): Order {
   };
 }
 
-function orderOf(sort: PaperSort, locale: string): Order {
+function orderOf(sort: Exclude<PaperSort, 'updated'>, locale: string): Order {
   switch (sort) {
     case 'added':
       return byAdded;
@@ -72,7 +91,7 @@ function orderOf(sort: PaperSort, locale: string): Order {
 }
 
 /**
- * The papers of `filter` in the order of `sort`. `noted` holds the papers with notes or
+ * The papers of `filter` in the order of `sort`; `papers` are in the server's. `noted` holds the papers with notes or
  * highlights ({@link paperKey}), which a paper itself does not tell.
  */
 export function listedPapers(
@@ -82,14 +101,14 @@ export function listedPapers(
   locale: string,
   noted: ReadonlySet<string>,
 ): LibraryItemView[] {
+  const chosen = papers.filter(
+    (paper) =>
+      (!filter.pdf || hasPdf(paper)) &&
+      (!filter.cited || paper.backlinkCount > 0) &&
+      (!filter.notes || noted.has(paperKey(paper))) &&
+      (filter.year === undefined || paper.year === filter.year),
+  );
+  if (sort === 'updated') return chosen;
   const order = orderOf(sort, locale);
-  return papers
-    .filter(
-      (paper) =>
-        (!filter.pdf || hasPdf(paper)) &&
-        (!filter.cited || paper.backlinkCount > 0) &&
-        (!filter.notes || noted.has(paperKey(paper))) &&
-        (filter.year === undefined || paper.year === filter.year),
-    )
-    .sort((first, second) => order(first, second) || byAdded(first, second));
+  return chosen.sort((first, second) => order(first, second) || byAdded(first, second));
 }

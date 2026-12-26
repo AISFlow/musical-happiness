@@ -58,7 +58,7 @@ const isYear = (year: number | null | undefined): year is number =>
 function bibtexEntry(paper: CitedPaper, key: string): string {
   const venue = oneLine(paper.venue);
   const authors = (paper.authors ?? []).map(bibtexName).filter((name) => name !== '');
-  const fields = [
+  const values = [
     ['author', authors.join(' and ')],
     ['title', latex(oneLine(paper.title))],
     ['journal', latex(venue)],
@@ -68,7 +68,7 @@ function bibtexEntry(paper: CitedPaper, key: string): string {
   ];
   return [
     `@${venue ? 'article' : 'misc'}{${key},`,
-    ...fields.filter(([, value]) => value !== '').map(([name, value]) => `  ${name} = {${value}},`),
+    ...values.filter(([, value]) => value !== '').map(([name, value]) => `  ${name} = {${value}},`),
     '}',
   ].join('\n');
 }

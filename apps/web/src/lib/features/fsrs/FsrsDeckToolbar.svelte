@@ -110,7 +110,7 @@
         size="sm"
         text={markdown()}
         label={m.fsrs_export_copy()}
-        disabled={shown.length === 0}
+        disabled={!ready || shown.length === 0}
         testId="fsrs-export-copy"
         onCopied={() => {
           notice = '';
@@ -123,7 +123,7 @@
         type="button"
         variant="outline"
         size="sm"
-        disabled={shown.length === 0}
+        disabled={!ready || shown.length === 0}
         class="gap-1.5 roomy:min-h-touch"
         data-testid="fsrs-export-download"
         onclick={download}

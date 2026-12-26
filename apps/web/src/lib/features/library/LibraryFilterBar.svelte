@@ -3,6 +3,8 @@
   order; how many papers that leaves; and those papers as one `.bib` file.
 -->
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+
   import DownloadIcon from '@lucide/svelte/icons/download';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -23,6 +25,7 @@
 
   const FILE_NAME = 'fvoci-library.bib';
   const SORT_NAMES: Readonly<Record<PaperSort, () => string>> = {
+    updated: m.library_sort_updated,
     added: m.library_sort_added,
     year: m.library_sort_year,
     title: m.library_sort_title,
@@ -41,12 +44,23 @@
       ? papers.years
       : [year, ...papers.years];
   });
-  const reading = $derived(papers.restAfter !== undefined || papers.needsNotes);
+  /** An export waits for the rest of the library, which it is of too. */
+  let exporting = $state(false);
+  const reading = $derived(exporting || papers.restAfter !== undefined || papers.needsNotes);
+  const left = new AbortController();
+  onDestroy(() => {
+    left.abort();
+  });
 
   /** What was last exported, said until something else is chosen. */
   let exported = $state('');
 
-  function exportListed(): void {
+  async function exportListed(): Promise<void> {
+    exporting = true;
+    const whole = await papers.readWhole(left.signal);
+    exporting = false;
+    // What could not be read is told beside the count, with a way to try again.
+    if (!whole) return;
     const file = new Blob([bibtexFile(papers.listed)], {
       type: 'application/x-bibtex;charset=utf-8',
     });
@@ -97,12 +111,16 @@
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#if years.length > 1}
+    {#if years.length > 1 || !papers.whole}
       <select
         aria-label={m.library_filter_year()}
         value={papers.filter.year === undefined ? '' : String(papers.filter.year)}
         data-testid="library-filter-year"
         class="library-choice min-h-9 min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground fine:md:text-sm roomy:min-h-touch"
+        onfocus={() => {
+          // Papers not read yet may be of other years.
+          papers.goOn();
+        }}
         onchange={(event) => {
           chooseYear(event.currentTarget.value);
         }}
@@ -139,7 +157,7 @@
       {#if papers.needsNotes}
         {m.library_filter_reading_notes()}
       {:else}
-        {m.library_shown_count({ shown: papers.listed.length, total: papers.total })}
+        {m.library_shown_count({ shown: papers.count, total: papers.total })}
         {#if reading}{m.library_filter_reading()}{/if}
         {#if papers.cutAt !== undefined}
           {m.library_filter_partial({ loaded: papers.cutAt, total: papers.total })}
@@ -167,7 +185,7 @@
       disabled={reading || papers.listed.length === 0}
       class="gap-1.5 roomy:min-h-touch"
       data-testid="library-export-filtered"
-      onclick={exportListed}
+      onclick={() => void exportListed()}
     >
       <DownloadIcon class="size-3.5" aria-hidden="true" />
       {m.library_export_filtered()}

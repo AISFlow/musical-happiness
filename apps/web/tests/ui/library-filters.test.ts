@@ -89,6 +89,22 @@ const titles = () =>
 const choose = (testId: string, value: string) =>
   fireEvent.change(screen.getByTestId(testId), { target: { value } });
 
+/** The files the page has saved since: their names, and the last one's text. */
+function savedFiles() {
+  let last: Blob | undefined;
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    if (blob instanceof Blob) last = blob;
+    return 'blob:library';
+  });
+  const names: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    names.push(this.download);
+  });
+  return { names, text: async () => (await last?.text()) ?? '' };
+}
+
 describe('the list of the library', () => {
   const few = [
     paper(1, { year: 2024, title: 'Zeta', backlinkCount: 1 }),
@@ -152,14 +168,36 @@ describe('the list of the library', () => {
     expect(titles()).toHaveLength(200);
   });
 
-  it('goes on past the first hundred without a filter', async () => {
-    const { listItems } = await opened(Array.from({ length: 130 }, (_, at) => paper(at)));
+  /** The server's order is by the last change: the first paper it gives here was added first. */
+  const changedOnly = (length: number) =>
+    Array.from({ length }, (_, at) => paper(at, { createdAt: at, year: at < 100 ? 2020 : 1987 }));
+
+  it('goes on past the first hundred in the same order, and is by date added only when asked', async () => {
+    const { listItems } = await opened(changedOnly(130));
+    const first = titles();
+    expect(first[0]).toBe('Paper 0');
+    expect(screen.getByTestId('library-shown-count')).toHaveTextContent('130 of 130 papers');
     await fireEvent.click(screen.getByTestId('library-show-more'));
     await waitFor(() => {
       expect(titles()).toHaveLength(130);
     });
+    expect(titles().slice(0, 100)).toEqual(first);
+    await choose('library-sort', 'added');
+    expect(titles()[0]).toBe('Paper 129');
     expect(listItems).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId('library-show-more')).toBeNull();
+  });
+
+  it('offers the years of papers not read yet once the years are looked at', async () => {
+    await opened(changedOnly(130));
+    const years = () =>
+      [...screen.getByTestId<HTMLSelectElement>('library-filter-year').options].map(
+        ({ value }) => value,
+      );
+    expect(years()).toEqual(['', '2020']);
+    await fireEvent.focus(screen.getByTestId('library-filter-year'));
+    await waitFor(() => {
+      expect(years()).toEqual(['', '2020', '1987']);
+    });
   });
 
   it('says that not all was read when the rest fails, and reads it again when asked', async () => {
@@ -234,28 +272,54 @@ describe('the list of the library', () => {
   });
 
   it('is exported as one BibTeX file of the papers listed, in their order', async () => {
-    let saved: Blob | undefined;
-    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-      if (blob instanceof Blob) saved = blob;
-      return 'blob:library';
-    });
-    const names: string[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      names.push(this.download);
-    });
+    const saved = savedFiles();
     await opened(few);
     await fireEvent.click(screen.getByTestId('library-filter-cited'));
     await choose('library-sort', 'title');
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    expect(names).toEqual(['fvoci-library.bib']);
-    expect((await saved?.text())?.match(/^@.*$/gm)).toEqual(['@misc{kim3,', '@misc{kim1,']);
     const notice = screen.getByTestId('library-export-notice');
-    expect(notice).toHaveTextContent('Exported 2 papers to fvoci-library.bib.');
+    await waitFor(() => {
+      expect(notice).toHaveTextContent('Exported 2 papers to fvoci-library.bib.');
+    });
+    expect(saved.names).toEqual(['fvoci-library.bib']);
+    expect((await saved.text()).match(/^@.*$/gm)).toEqual(['@misc{kim3,', '@misc{kim1,']);
     expect(notice).toHaveAttribute('role', 'status');
     await fireEvent.click(screen.getByTestId('library-filter-all'));
     expect(notice).toHaveTextContent('');
+  });
+});
+
+describe('the export of a library not read to its end', () => {
+  const many = Array.from({ length: 130 }, (_, at) => paper(at));
+
+  it('is of all its papers: the rest is read first', async () => {
+    const saved = savedFiles();
+    const { listItems } = await opened(many);
+    expect(listItems).toHaveBeenCalledTimes(1);
+    await fireEvent.click(screen.getByTestId('library-export-filtered'));
+    expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
+    await waitFor(() => {
+      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 130 papers');
+    });
+    expect((await saved.text()).match(/^@/gm)).toHaveLength(130);
+    expect(saved.names).toHaveLength(1);
+  });
+
+  it('is not made of a part of it when the rest cannot be read, and can be tried again', async () => {
+    const saved = savedFiles();
+    const { listItems } = await opened(many);
+    listItems.mockRejectedValueOnce(new Error('offline'));
+    await fireEvent.click(screen.getByTestId('library-export-filtered'));
+    await fireEvent.click(await screen.findByTestId('library-filter-retry'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('library-filter-retry')).toBeNull();
+      expect(screen.getByTestId('library-export-filtered')).toBeEnabled();
+    });
+    expect(saved.names).toEqual([]);
+    await fireEvent.click(screen.getByTestId('library-export-filtered'));
+    await waitFor(() => {
+      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 130 papers');
+    });
   });
 });
 

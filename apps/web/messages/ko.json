@@ -5216,6 +5216,7 @@
   "library_filter_partial": "논문 {total}편 중 {loaded}편만 불러왔습니다.",
   "library_filter_notes_partial": "메모와 하이라이트를 모두 불러오지는 못했습니다.",
   "library_sort_label": "논문 정렬",
+  "library_sort_updated": "최근 수정순",
   "library_sort_added": "최근 추가순",
   "library_sort_year": "최신 연도순",
   "library_sort_title": "제목순",

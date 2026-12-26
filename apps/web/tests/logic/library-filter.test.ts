@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   listedPapers,
+  newPapers,
   NO_FILTER,
   paperKey,
   yearsOf,
@@ -76,7 +77,21 @@ describe('the filters of the library', () => {
   });
 });
 
+describe('the rest of the library', () => {
+  it('leaves out what was read already and what comes twice', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((itemKey) => paper(itemKey));
+    const elsewhere = paper('a', { libraryId: 'another' });
+    if (!a || !b || !c) throw new Error('no papers');
+    expect(newPapers([a, b], [b, c, elsewhere, c])).toEqual([c, elsewhere]);
+  });
+});
+
 describe('the orders of the library', () => {
+  it('are the server’s own, as the papers come, until another is chosen', () => {
+    expect(keys({}, 'updated')).toEqual(['old', 'untitled', 'new', 'word']);
+    expect(keys({ year: 2026 }, 'updated')).toEqual(['new', 'word']);
+  });
+
   it('are the newest added, the newest year, the title and the first author, what is missing last', () => {
     expect(keys({}, 'added')).toEqual(['word', 'new', 'untitled', 'old']);
     expect(keys({}, 'year')).toEqual(['word', 'new', 'old', 'untitled']);

@@ -5,14 +5,15 @@
  * asked: neither before. The screen runs the two readings (`restAfter`, `needsNotes`)
  * and stops them with a signal.
  */
-import type { LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
+import type { LibraryAnnotation, LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
 import type { LibraryStore } from '$lib/state/library.svelte.ts';
 
 import {
   isFiltering,
+  keysOf,
   listedPapers,
+  newPapers,
   NO_FILTER,
-  paperKey,
   yearsOf,
   type PaperFilter,
   type PaperSort,
@@ -46,7 +47,7 @@ export class LibraryPapers {
   readonly #locale: () => string;
 
   #filter = $state.raw<PaperFilter>(NO_FILTER);
-  #sort = $state<PaperSort>('added');
+  #sort = $state<PaperSort>('updated');
   #most = $state(ROWS);
   /** The reader went on past the papers the store read. */
   #wentOn = $state(false);
@@ -67,18 +68,23 @@ export class LibraryPapers {
       this.#filter,
       this.#sort,
       this.#locale(),
-      this.#notes?.keys ?? new Set(),
+      this.#notes?.keys ?? keysOf([]),
     ),
   );
   readonly rows = $derived.by(() => this.listed.slice(0, this.#most));
   readonly years = $derived.by(() => yearsOf(this.#papers));
 
+  /** Whether the library goes on past what was read of it. */
+  readonly #unread = $derived.by(
+    () =>
+      this.#store.listStatus === 'ready' &&
+      this.#store.total > this.#store.items.length &&
+      !this.#rest,
+  );
   /** The papers the rest of the library is to be read after; undefined when it need not be. */
   readonly restAfter = $derived.by(() => {
-    const { items, listStatus, total } = this.#store;
-    const wanted = this.#wentOn || this.#sort !== 'added' || isFiltering(this.#filter);
-    const missing = listStatus === 'ready' && total > items.length && !this.#rest;
-    return wanted && missing ? items : undefined;
+    const wanted = this.#wentOn || this.#sort !== 'updated' || isFiltering(this.#filter);
+    return wanted && this.#unread ? this.#store.items : undefined;
   });
   readonly needsNotes = $derived.by(() => this.#filter.notes && !this.#notes);
 
@@ -100,6 +106,16 @@ export class LibraryPapers {
     return this.#store.total;
   }
 
+  /** Whether all of the library was read, or as much of it as could be. */
+  get whole(): boolean {
+    return !this.#unread;
+  }
+
+  /** How many papers the reader's choice leaves: of no filter all there are, read or not. */
+  get count(): number {
+    return this.#unread && !isFiltering(this.#filter) ? this.total : this.listed.length;
+  }
+
   /** How many papers were read, where the reading of the rest ended before its end. */
   get cutAt(): number | undefined {
     return this.#rest && this.#rest.reach !== 'end' ? this.#papers.length : undefined;
@@ -116,8 +132,7 @@ export class LibraryPapers {
 
   /** Whether papers are left below the rows, read or not. */
   get more(): boolean {
-    const unread = !this.#rest && this.total > this.#store.items.length;
-    return this.listed.length > this.#most || (unread && !this.restAfter);
+    return this.listed.length > this.#most || (this.#unread && !this.restAfter);
   }
 
   choose(change: Partial<PaperFilter>): void {
@@ -137,49 +152,62 @@ export class LibraryPapers {
 
   showMore(): void {
     this.#most += ROWS;
+    this.goOn();
+  }
+
+  /** Has the rest of the library read, though no filter or order asks for it. */
+  goOn(): void {
     this.#wentOn = true;
   }
 
   /** Has what failed read again. */
   retry(): void {
-    if (this.#rest?.reach === 'failed') this.#read = undefined;
+    if (this.#rest?.reach === 'failed') {
+      this.#read = undefined;
+      this.goOn();
+    }
     if (this.#notes?.reach === 'failed') this.#notes = undefined;
+  }
+
+  /**
+   * Reads the rest of the library where it was not, so that {@link listed} is of all of
+   * it. False when it is not: the reading failed, or the list was left for another.
+   */
+  async readWhole(signal: AbortSignal): Promise<boolean> {
+    if (!this.#unread) return true;
+    const { items } = this.#store;
+    await this.readRest(items, signal);
+    return !signal.aborted && items === this.#store.items && this.#rest?.reach !== 'failed';
   }
 
   /** Reads the papers after `first`, the store's own, until `signal` stops it. */
   async readRest(first: readonly LibraryItemView[], signal: AbortSignal): Promise<void> {
     const { workspaceId, scope } = this.#store;
-    const seen = new Set(first.map(paperKey));
-    const papers: LibraryItemView[] = [];
+    const next: LibraryItemView[] = [];
     let offset = first.length;
     const reach = await this.#pages(signal, async (api) => {
       const page = await api.listItems(workspaceId, { scope, limit: PAGE, offset }, signal);
       offset += page.items.length;
-      // A paper changed since moves up the server's list, and another down a page: into the next.
-      for (const paper of page.items) {
-        if (seen.has(paperKey(paper))) continue;
-        seen.add(paperKey(paper));
-        papers.push(paper);
-      }
+      next.push(...page.items);
       return page.items.length > 0 && offset < page.total;
     });
-    if (!signal.aborted) this.#read = { after: first, papers, reach };
+    if (!signal.aborted) this.#read = { after: first, papers: newPapers(first, next), reach };
   }
 
   /** Reads which papers have notes or highlights, until `signal` stops it. */
   async readNotes(signal: AbortSignal): Promise<void> {
-    const keys = new Set<string>();
+    const annotations: LibraryAnnotation[] = [];
     let after: string | undefined;
     const reach = await this.#pages(signal, async () => {
       const page = await this.#store.listAnnotations(
         { limit: PAGE, ...(after ? { after } : {}) },
         signal,
       );
-      for (const annotation of page.annotations) keys.add(paperKey(annotation));
+      annotations.push(...page.annotations);
       after = page.nextCursor ?? undefined;
       return after !== undefined;
     });
-    if (!signal.aborted) this.#notes = { keys, reach };
+    if (!signal.aborted) this.#notes = { keys: keysOf(annotations), reach };
   }
 
   /** Runs `next`, which says whether more is left, page after page; a failure ends it and is told. */
