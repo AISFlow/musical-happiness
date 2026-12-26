@@ -4,17 +4,21 @@
   of the places the notes name with the money (expenses and settling up). The
   stage is as wide as the screen: three panes on a large monitor, the notes
   over the note beside the map and money on a laptop, and one pane at a time
-  on a phone (`tab`). The map follows the open note as it is typed: its places
-  are read from its room's document, the others' from the trip as read. The
+  on a phone (`tab`). The map and the notes' list follow the open note as it is
+  typed: its places and tasks are read from its room's document, the others'
+  from the trip as read. The
   same for the reader's trip (`edit`, changes allowed by its role) and one read
   by its link (none).
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
+  import { countTasks } from '$lib/editor/body-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { daySummary, notePlaces } from '$lib/logic/trip-places.ts';
+  import { browserTimeZone } from '$lib/regional.ts';
   import type { MapBasemapConfig } from '$lib/state/backend.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import type { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
   import type { NotePlace, TripNotePlace } from '$lib/state/trip-types.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
@@ -81,6 +85,12 @@
   let wholeTrip = $state(false);
 
   const note = $derived(trip.notes.find((one) => one.id === noteId));
+  /**
+   * Today where the device is, which goes along on the trip, not where the account's
+   * settings are; the note the page opens a trip at is chosen by the same day.
+   */
+  const clock = new DeviceToday(browserTimeZone);
+  const today = $derived(clock.date);
 
   /** Guard against async callbacks firing after unmount. */
   let mounted = true;
@@ -89,11 +99,13 @@
   });
 
   /**
-   * The open note's places as its room's document has them now: once the
+   * The open note's places and tasks as its room's document has them now: once the
    * server's document has arrived, and while it reads as a body; until then,
    * and after, those of the trip as read.
    */
-  let live = $state.raw<{ noteId: string; places: NotePlace[] } | undefined>(undefined);
+  let live = $state.raw<
+    { noteId: string; places: NotePlace[]; tasks: { total: number; checked: number } } | undefined
+  >(undefined);
   $effect(() => {
     const doc = open?.room?.doc;
     const id = open?.noteId;
@@ -108,7 +120,8 @@
           .then(({ bodyOfDoc }) => {
             if (!alive) return;
             const body = bodyOfDoc(doc);
-            live = body === undefined ? undefined : { noteId: id, places: notePlaces(body) };
+            const tasks = body ? countTasks(body) : { total: 0, checked: 0 };
+            live = body === undefined ? undefined : { noteId: id, places: notePlaces(body), tasks };
           })
           .catch(() => {
             if (alive) live = undefined;
@@ -122,6 +135,17 @@
       clearTimeout(timer);
       doc.off('update', read);
     };
+  });
+
+  /** The trip's notes, the open one's tasks counted as it is being written. */
+  const notes = $derived.by(() => {
+    const written = live;
+    if (!written) return trip.notes;
+    return trip.notes.map((one) =>
+      one.id === written.noteId
+        ? { ...one, tasksDone: written.tasks.checked, tasksTotal: written.tasks.total }
+        : one,
+    );
   });
 
   /** The trip's places and days, the open note's as it is being written. */
@@ -210,9 +234,10 @@
   <div class="trip-stage" data-testid="trip-stage">
     <div class="trip-notes">
       <TripNotesNav
-        notes={trip.notes}
+        {notes}
         days={places.days}
         startDate={trip.settings.startDate}
+        {today}
         selected={noteId}
         onSelect={onNote}
         onAddDay={edit?.canEdit
@@ -281,7 +306,14 @@
         </div>
       {/if}
       <section class="trip-money" data-testid="trip-money-pane">
-        <ExpensesTab {trip} {edit} {files} {locale} />
+        <ExpensesTab
+          {trip}
+          {edit}
+          {files}
+          {locale}
+          {today}
+          activeDayDate={note?.sectionKind === 'day' ? note.dayDate : undefined}
+        />
       </section>
     </aside>
   </div>

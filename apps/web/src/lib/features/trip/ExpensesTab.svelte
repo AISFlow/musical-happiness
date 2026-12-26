@@ -1,20 +1,29 @@
 <!--
   Expenses and settling up: who is on the trip and on which days, the
-  expenses by day in the currencies they were paid in (with receipts), and the
-  settlement in the home currency. A trip shared by its link without its
-  expenses (`share_hide_expenses`) says so instead.
+  expenses by day in the currencies they were paid in (with receipts), narrowed
+  by a filter, and the settlement in the home currency. A trip shared by its
+  link without its expenses (`share_hide_expenses`) says so instead.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import {
+    filterExpenses,
+    newExpenseDay,
+    NO_EXPENSE_FILTER,
+    standingFilter,
+    type ExpenseFilter,
+  } from '$lib/logic/trip-expense-summary.ts';
   import { formatMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripExpense, TripTraveler } from '$lib/state/trip-types.ts';
 
   import ExpenseDrawer from './ExpenseDrawer.svelte';
+  import ExpenseFilters from './ExpenseFilters.svelte';
   import SettlementPanel from './SettlementPanel.svelte';
   import TravelerDrawer from './TravelerDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
   import { categoryName, shortDate, type TripShown } from './trip-format.ts';
+  import { settlementText } from './trip-settlement-text.ts';
   import Vouchers from './Vouchers.svelte';
 
   interface Props {
@@ -22,9 +31,13 @@
     edit?: TripStore | undefined;
     files: TripFiles;
     locale: string;
+    /** The day of the day note open on the screen: a new expense is likely that day's. */
+    activeDayDate?: string | null | undefined;
+    /** The reader's today, `YYYY-MM-DD`. */
+    today: string;
   }
 
-  let { trip, edit, files, locale }: Props = $props();
+  let { trip, edit, files, locale, activeDayDate, today }: Props = $props();
 
   let expenseDrawer = $state<{ open: boolean; expense: TripExpense | undefined; key: number }>({
     open: false,
@@ -37,14 +50,18 @@
     key: 0,
   });
   let opener: HTMLElement | null = null;
+  /** The filter as it was chosen; what of it still applies is `filter`. */
+  let chosenFilter = $state.raw<ExpenseFilter>(NO_EXPENSE_FILTER);
 
   const canEdit = $derived(edit?.canEdit ?? false);
   const nameOf = (id: string | null | undefined): string =>
     trip.travelers.find((one) => one.id === id)?.name ?? m.trip_nobody_yet();
-  /** The expenses by their day, the days in order. */
+  const filter = $derived(standingFilter(chosenFilter, trip.expenses, trip.travelers));
+  const shown = $derived(filterExpenses(trip.expenses, filter, trip.travelers));
+  /** The expenses the filter leaves by their day, the days in order. */
   const byDay = $derived.by(() => {
     const days: [day: string, expenses: TripExpense[]][] = [];
-    const sorted = [...trip.expenses].sort(
+    const sorted = [...shown].sort(
       (a, b) => a.expenseDate.localeCompare(b.expenseDate) || a.createdAt - b.createdAt,
     );
     for (const expense of sorted) {
@@ -60,6 +77,26 @@
       : m.trip_whole_trip();
   const firstDay = $derived(
     trip.settings.startDate ?? trip.notes.find((note) => note.dayDate)?.dayDate ?? '',
+  );
+  const newDay = $derived(
+    newExpenseDay({
+      openDay: activeDayDate,
+      today,
+      startDate: trip.settings.startDate,
+      endDate: trip.settings.endDate,
+      firstDay,
+    }),
+  );
+  /** The settlement as a message, once there is an expense to tell of. */
+  const copyText = $derived(
+    trip.settlement && trip.settlement.totalsByCurrency.length > 0
+      ? settlementText({
+          title: trip.container.title,
+          settings: trip.settings,
+          settlement: trip.settlement,
+          locale,
+        })
+      : undefined,
   );
 
   function openExpense(expense: TripExpense | undefined, from: HTMLElement): void {
@@ -115,6 +152,7 @@
       rates={trip.settings.exchangeRates}
       {edit}
       {locale}
+      {copyText}
     />
   {:else}
     <p class="muted">{m.trip_expenses_hidden()}</p>
@@ -136,6 +174,16 @@
         </button>
       {/if}
     </div>
+    {#if trip.expenses.length > 0}
+      <ExpenseFilters
+        expenses={trip.expenses}
+        {shown}
+        travelers={trip.travelers}
+        {filter}
+        onFilter={(next: ExpenseFilter) => (chosenFilter = next)}
+        {locale}
+      />
+    {/if}
     {#each byDay as [day, expenses] (day)}
       <h3 class="day">{shortDate(day)}</h3>
       <ul class="rows">
@@ -166,7 +214,9 @@
         {/each}
       </ul>
     {:else}
-      <p class="muted">{m.trip_expenses_empty()}</p>
+      <p class="muted" data-testid="trip-expenses-none">
+        {trip.expenses.length > 0 ? m.trip_filter_empty() : m.trip_expenses_empty()}
+      </p>
     {/each}
   </section>
 </div>
@@ -177,7 +227,7 @@
       bind:open={expenseDrawer.open}
       expense={expenseDrawer.expense}
       travelers={trip.travelers}
-      day={firstDay}
+      day={newDay}
       currency={trip.settings.defaultTripCurrency}
       {edit}
       {files}
