@@ -265,12 +265,13 @@ fn carry_over_225_nfd_file_references_match_nfc_entries() {
         "fileNames": { (decomposed): "보고서.png" },
         "missingFiles": [decomposed]
     });
-    let names = file_names_of(&board_json);
+    let extras = serde_json::from_value(board_json).expect("a line");
+    let names = file_names_of(&extras);
     assert!(
         names.contains_key(&composed),
         "fileNames keys normalized to NFC for entry lookup"
     );
-    let missing = missing_files_of(&board_json);
+    let missing = missing_files_of(&extras);
     assert!(
         missing.contains(&composed),
         "missingFiles normalized to NFC for entry lookup"

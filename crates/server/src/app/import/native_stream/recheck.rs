@@ -1,8 +1,9 @@
 //! Pass 1.5 post-rewrite block field validation for streamed native `.fvoci` archives.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use fvoci_model::{CleanFilename, ContainerKind, UnmatchedRelation, rewrite_block_ids};
+use serde::de::IgnoredAny;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::super::FileNames;
@@ -242,15 +243,38 @@ pub(in crate::app::import) fn filter_duplicate_board(
     true
 }
 
+/// What a `container` line says of the files of its directory, which only an archive has.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(in crate::app::import) struct ArchiveContainerExtras {
+    file_names: Option<Member<BTreeMap<String, Member<String>>>>,
+    missing_files: Option<Member<Vec<Member<String>>>>,
+}
+
+/// A member of the line that has its shape, or another, which says nothing of a file.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Member<T> {
+    Fit(T),
+    Unfit(IgnoredAny),
+}
+
+impl<T> Member<T> {
+    fn fit(&self) -> Option<&T> {
+        match self {
+            Self::Fit(value) => Some(value),
+            Self::Unfit(IgnoredAny) => None,
+        }
+    }
+}
+
 /// The names a board line gives the files of its directory (`fileNames`, keyed in NFC to
 /// match [`entry_name`]), parsed via [`CleanFilename::parse`] with matching extension.
-pub(in crate::app::import) fn file_names_of(board: &Value) -> FileNames {
-    let Some(names) = board.get("fileNames").and_then(Value::as_object) else {
-        return FileNames::new();
-    };
+pub(in crate::app::import) fn file_names_of(extras: &ArchiveContainerExtras) -> FileNames {
     let mut kept = FileNames::new();
-    for (entry, name) in names {
-        let Some(name) = name.as_str() else {
+    let names = extras.file_names.as_ref().and_then(Member::fit);
+    for (entry, name) in names.into_iter().flatten() {
+        let Some(name) = name.fit() else {
             continue;
         };
         let nfc_entry: String = entry.nfc().collect();
@@ -268,34 +292,19 @@ pub(in crate::app::import) fn file_names_of(board: &Value) -> FileNames {
 }
 
 /// The stored names a board line says the export did not find (`missingFiles`, in NFC).
-pub(in crate::app::import) fn missing_files_of(board: &Value) -> HashSet<String> {
-    board
-        .get("missingFiles")
-        .and_then(Value::as_array)
+pub(in crate::app::import) fn missing_files_of(extras: &ArchiveContainerExtras) -> HashSet<String> {
+    let missing = extras.missing_files.as_ref().and_then(Member::fit);
+    missing
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
+        .filter_map(Member::fit)
         .map(|name| name.nfc().collect())
         .collect()
 }
 
-/// Optional archive-only metadata carried alongside a `container` JSONL line.
-#[derive(Default, serde::Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct ArchiveContainerExtras {
-    file_names: Option<Value>,
-    missing_files: Option<Value>,
-}
-
-/// Extracts optional `fileNames` and `missingFiles` metadata from a raw `container` JSONL line.
+/// Takes the `fileNames` and `missingFiles` of a raw `container` line into `files`.
 pub(super) fn collect_archive_file_extras(files: &mut ArchiveFiles, raw_data: &str) {
     let extras: ArchiveContainerExtras = serde_json::from_str(raw_data).unwrap_or_default();
-    if let Some(names) = extras.file_names {
-        let wrapper = serde_json::json!({ "fileNames": names });
-        files.names.extend(file_names_of(&wrapper));
-    }
-    if let Some(missing) = extras.missing_files {
-        let wrapper = serde_json::json!({ "missingFiles": missing });
-        files.missing.extend(missing_files_of(&wrapper));
-    }
+    files.names.extend(file_names_of(&extras));
+    files.missing.extend(missing_files_of(&extras));
 }
