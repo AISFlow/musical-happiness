@@ -23,9 +23,13 @@ import {
   type LegalPolicy,
   type PolicyReading,
 } from '$lib/logic/legal-links.ts';
+import { BackendError } from '$lib/state/problems.ts';
 
 /** The identifier of the box, which the focus goes to when it is not checked. */
 export const CONSENT_ID = 'account-consent';
+
+/** How long a form is held by a reading of the policy it cannot go on without. */
+export const POLICY_WAIT_MS = 5_000;
 
 /** What the server configures for registration consent: policy URLs, version tags, or both. */
 export type ConsentPolicy = Partial<LegalPolicy>;
@@ -42,6 +46,19 @@ function samePolicy(one: ConsentPolicy, other: ConsentPolicy): boolean {
   return (['terms', 'privacy', 'termsVersion', 'privacyVersion'] as const).every(
     (part) => (one[part]?.trim() ?? '') === (other[part]?.trim() ?? ''),
   );
+}
+
+/** `reading`, or a failure as of a server that does not answer once `POLICY_WAIT_MS` passed. */
+function answeredInTime<T>(reading: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new BackendError(0, { detail: 'the policy of the terms: no answer' }));
+    }, POLICY_WAIT_MS);
+  });
+  return Promise.race([reading, late]).finally(() => {
+    clearTimeout(timer);
+  });
 }
 
 export class TermsAgreement {
@@ -86,27 +103,33 @@ export class TermsAgreement {
 
   /**
    * Reads the policy, and shows it unless a later reading was begun meanwhile.
-   * Where it is not the policy that was shown, the box is unchecked: whoever
-   * checked it agreed to the other.
+   * Where it is not the policy that was shown, the box is unchecked, and says
+   * why if it was checked: whoever checked it agreed to the other. Gives whether
+   * a registration may be sent by it, as the box is at that moment.
    */
-  async #refresh(reading?: PolicyReading): Promise<void> {
+  async #refresh(reading?: PolicyReading): Promise<boolean> {
     const mine = ++this.#readings;
     const policy = (await this.#read(reading)) ?? {};
-    if (mine !== this.#readings) return;
-    if (!samePolicy(policy, this.policy)) this.agreed = false;
-    this.policy = policy;
+    if (mine === this.#readings) {
+      const same = samePolicy(policy, this.policy);
+      this.policy = policy;
+      if (!same) {
+        if (this.agreed && this.asked) this.problem = m.account_consent_required();
+        this.agreed = false;
+      }
+    }
+    return !this.asked || this.agreed;
   }
 
   /**
    * Before a registration is sent: whether it may be, by the policy the server
    * has now, which is the one `consent` then answers. Where it may not, says
    * why beside the box and moves the focus there. Rejects where the policy
-   * cannot be read, for the form to tell as it tells a refusal.
+   * cannot be read, or not in time, for the form to tell as it tells a refusal.
    */
   async check(): Promise<boolean> {
     this.problem = undefined;
-    await this.#refresh({ fresh: true });
-    if (!this.asked || this.agreed) return true;
+    if (await answeredInTime(this.#refresh({ fresh: true }))) return true;
     this.problem = m.account_consent_required();
     await tick();
     document.getElementById(CONSENT_ID)?.focus();
@@ -115,18 +138,20 @@ export class TermsAgreement {
 
   /**
    * What the form's alert says of a refusal. One for want of agreement is said
-   * beside the box instead: the policy changed since `check`, so it is read
-   * again and the box, unchecked, asks for what the server has now. Only where
-   * there is still no box to say it beside does the form's alert say it.
+   * beside the box instead, unchecked: the policy changed since `check`, so it
+   * is read again for the box to ask for what the server has now. A box that is
+   * there says it at once, and the reading ends in its own time. Only where none
+   * is there is the reading waited for, and the form's alert says it if none comes.
    */
   async applyProblem(
     consentProblem: string | undefined,
     formProblem: string | undefined,
   ): Promise<string | undefined> {
     if (consentProblem === undefined) return formProblem;
-    // dropped: the refusal is told all the same, by the policy known before, and `check` reads again
-    await this.#refresh({ fresh: true }).catch(() => undefined);
     this.agreed = false;
+    // dropped: the refusal is told all the same, by the policy known before, and `check` reads again
+    const reading = answeredInTime(this.#refresh({ fresh: true })).catch(() => undefined);
+    if (!this.asked) await reading;
     if (!this.asked) return formProblem ?? consentProblem;
     this.problem = consentProblem;
     return formProblem;
