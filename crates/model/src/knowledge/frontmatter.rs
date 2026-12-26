@@ -12,7 +12,6 @@ mod check;
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::NoteRefusal;
 use crate::refusal::RefusalReason::{Duplicate, TooLong};
@@ -349,7 +348,7 @@ pub fn name_key(name: &str) -> String {
 }
 
 /// The front matter among the fields of a page: what it keeps there, or none. The field
-/// was checked when the page was written ([`is_frontmatter_value`]): one that cannot be
+/// was checked when the page was written (`is_frontmatter_field`): one that cannot be
 /// read is of no page this server wrote, and is taken as none.
 #[must_use]
 pub fn frontmatter_of(fields: &JsonMap) -> PageFrontmatter {
@@ -360,12 +359,13 @@ pub fn frontmatter_of(fields: &JsonMap) -> PageFrontmatter {
         .unwrap_or_default()
 }
 
-/// Whether `value` is front matter as a page keeps it: of the form, held to the limits,
-/// and not empty (a page without any has no such field).
-#[must_use]
-pub fn is_frontmatter_value(value: &Value) -> bool {
-    PageFrontmatter::deserialize(value)
-        .is_ok_and(|frontmatter| !frontmatter.is_empty() && frontmatter.check().is_ok())
+/// Whether `field` holds front matter as a page keeps it: of the form, held to the
+/// limits, and not empty (a page without any has no such field).
+pub(crate) fn is_frontmatter_field(fields: &JsonMap, field: &str) -> bool {
+    fields.get(field).is_some_and(|value| {
+        PageFrontmatter::deserialize(value)
+            .is_ok_and(|frontmatter| !frontmatter.is_empty() && frontmatter.check().is_ok())
+    })
 }
 
 #[cfg(test)]

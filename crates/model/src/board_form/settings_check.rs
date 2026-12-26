@@ -113,8 +113,9 @@ impl BoardFormSettings {
         clear_values_of_another_kind(defaults, definitions);
         defaults.retain(|id, value| {
             !value.is_null()
-                && asked_definition(definitions, id)
-                    .is_some_and(|definition| check_value(definition, value).is_ok())
+                && asked_definition(definitions, id).is_some_and(|definition| {
+                    check_value(definition, PropertyValue(value.clone())).is_ok()
+                })
         });
         let set = |id: &str| asked.contains(id) || self.default_properties.contains_key(id);
         self.random_assignment = self
@@ -271,7 +272,7 @@ fn check_defaults(
                 RefusalReason::Invalid,
                 "the form asks for this property",
             );
-        } else if let Err(detail) = check_value(definition, value) {
+        } else if let Err(detail) = check_value(definition, PropertyValue(value.clone())) {
             refused.refuse_within("defaultProperties", id, RefusalReason::Invalid, detail);
         }
     }
@@ -286,9 +287,9 @@ fn check_defaults(
 /// Returns what is wrong with it, in English.
 pub(super) fn check_value(
     definition: &CardPropertyDefinition,
-    value: &Value,
+    value: PropertyValue,
 ) -> Result<(), String> {
-    let texts: Vec<&str> = match value {
+    let texts: Vec<&str> = match &value.0 {
         Value::String(text) => vec![text],
         Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
@@ -299,18 +300,15 @@ pub(super) fn check_value(
     {
         return Err(format!("at most {FORM_ANSWER_MAX_CHARS} characters"));
     }
-    let checked = PropertyValue(value.clone());
-    if property_holds_nul(&checked) {
+    if property_holds_nul(&value) {
         return Err("the value holds the character U+0000".to_owned());
     }
     match definition.property_type {
-        PropertyType::Text | PropertyType::Phone
-            if !(checked.0.is_string() || checked.0.is_null()) =>
-        {
+        PropertyType::Text | PropertyType::Phone if !(value.0.is_string() || value.0.is_null()) => {
             return Err("a text".to_owned());
         }
         PropertyType::MultiSelect
-            if checked
+            if value
                 .0
                 .as_array()
                 .is_some_and(|items| items.iter().any(|item| item == "")) =>
@@ -320,7 +318,7 @@ pub(super) fn check_value(
         _ => {}
     }
     let mut one = JsonMap::new();
-    one.insert(definition.id.clone(), checked.0);
+    one.insert(definition.id.clone(), value.0);
     validate_card_property_values(&one)
         .and_then(|()| validate_card_property_kinds(&one, std::slice::from_ref(definition)))
         .map_err(|error| error.to_string())

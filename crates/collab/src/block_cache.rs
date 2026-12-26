@@ -470,7 +470,7 @@ pub(crate) fn project_and_validate_block<T: ReadTxn>(
             file_ids: Box::new([]),
         }),
         Some(body) => {
-            let block_bytes = json_size_of(body.document()).saturating_sub(DOC_WRAPPER_BYTES);
+            let block_bytes = json_size_of(&body.document().0).saturating_sub(DOC_WRAPPER_BYTES);
             let file_ids: Box<[String]> = body.file_ids().into_iter().map(str::to_owned).collect();
             Ok(BlockEntry {
                 summary: BlockSummary {

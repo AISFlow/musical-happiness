@@ -169,7 +169,7 @@ pub(crate) fn doc_of(update: &[u8]) -> Doc {
 
 /// A body as JSON, `Null` for none: the form the vectors give what an editor reads.
 pub(crate) fn json_of(body: Option<&Body>) -> Value {
-    body.map_or(Value::Null, |body| body.document().clone())
+    body.map_or(Value::Null, |body| body.document().0.clone())
 }
 
 /// The body of a JSON document that is one.

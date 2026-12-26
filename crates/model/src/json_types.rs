@@ -3,6 +3,9 @@
 //! Each wrapper is `#[serde(transparent)]` over [`serde_json::Value`] so wire JSON and
 //! OpenAPI schemas stay byte-identical while signatures name the domain payload they carry.
 
+use std::fmt;
+use std::ops::Index;
+
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -53,6 +56,20 @@ impl PartialEq<BodyDocument> for Value {
     }
 }
 
+impl Index<&str> for BodyDocument {
+    type Output = Value;
+
+    fn index(&self, member: &str) -> &Self::Output {
+        &self.0[member]
+    }
+}
+
+impl fmt::Display for BodyDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// A single `ProseMirror` / `TipTap` block or inline JSON node.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[serde(transparent)]
@@ -97,6 +114,26 @@ impl PartialEq<Value> for BodyNode {
 impl PartialEq<BodyNode> for Value {
     fn eq(&self, other: &BodyNode) -> bool {
         *self == other.0
+    }
+}
+
+/// A node of a body read where it lies, such as one of a list of children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyNodeRef<'v>(pub &'v Value);
+
+impl<'v> From<&'v Value> for BodyNodeRef<'v> {
+    fn from(node: &'v Value) -> Self {
+        Self(node)
+    }
+}
+
+/// One item of a relation value as it is in the JSON, which may be no link at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelationItem<'v>(pub &'v Value);
+
+impl<'v> From<&'v Value> for RelationItem<'v> {
+    fn from(item: &'v Value) -> Self {
+        Self(item)
     }
 }
 

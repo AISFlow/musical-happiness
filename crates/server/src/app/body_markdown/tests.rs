@@ -102,8 +102,8 @@ fn check_round_trip_with(body: &Body, attachments: &ContainerAttachments) -> Str
         .expect("the Markdown reads")
         .expect("a body");
     assert_eq!(
-        normalized(read.document()),
-        normalized(body.document()),
+        normalized(&read.document().0),
+        normalized(&body.document().0),
         "the Markdown:\n{}",
         written.markdown
     );

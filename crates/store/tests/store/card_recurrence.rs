@@ -830,7 +830,7 @@ async fn the_tasks_a_completion_unchecked_come_back_while_its_body_is_as_it_left
 
     let again = set(&test, &restored, &set_status(DONE), &user).await;
     assert_eq!(tasks(&again), Some(0));
-    let mut typed = again.body.clone().expect("a body").document().clone();
+    let mut typed = again.body.clone().expect("a body").document().0.clone();
     typed["content"]
         .as_array_mut()
         .expect("blocks")

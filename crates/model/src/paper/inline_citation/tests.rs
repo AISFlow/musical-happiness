@@ -3,8 +3,8 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use super::{MAX_BODY_CITEKEYS, cited_keys, find_citations, rewrite_citations, text_segments};
-use crate::Body;
 use crate::paper::citekey::Citekey;
+use crate::{Body, BodyDocument};
 
 /// The cases of `contracts/citation-vectors.json`.
 fn vectors() -> Value {
@@ -79,7 +79,7 @@ fn a_document_nested_far_past_the_allowlist_is_walked_without_recursion() {
     for _ in 0..50_000 {
         node = wrap("blockquote", node);
     }
-    let document = wrap("doc", node);
+    let document = BodyDocument(wrap("doc", node));
     let segments = std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(move || {
@@ -96,7 +96,7 @@ fn a_document_nested_far_past_the_allowlist_is_walked_without_recursion() {
 
 #[test]
 fn a_rewrite_writes_each_group_once_where_it_begins_and_leaves_code_alone() {
-    let mut document = json!({"type": "doc", "content": [
+    let mut document = BodyDocument(json!({"type": "doc", "content": [
         {"type": "paragraph", "content": [
             {"type": "text", "text": "See [@kim"},
             {"type": "text", "text": "2026", "marks": [{"type": "bold"}]},
@@ -105,7 +105,7 @@ fn a_rewrite_writes_each_group_once_where_it_begins_and_leaves_code_alone() {
             {"type": "text", "text": " [@x]."}
         ]},
         {"type": "codeBlock", "content": [{"type": "text", "text": "[@block]"}]}
-    ]});
+    ]}));
     let mut seen = Vec::new();
     rewrite_citations(&mut document, &mut |group| {
         let keys: Vec<&str> = group.items.iter().map(|item| item.key.as_str()).collect();

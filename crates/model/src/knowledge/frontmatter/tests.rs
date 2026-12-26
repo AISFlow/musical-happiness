@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::refusal::RefusalReason::{InvalidCharacters, InvalidFormat, Reserved, TooLong};
@@ -89,12 +89,16 @@ fn names_tags_and_keys_are_refused_where_they_break_the_form() {
 #[test]
 fn a_page_keeps_no_empty_front_matter_and_nothing_unknown() {
     assert!(PageFrontmatter::default().to_field().is_none());
-    assert!(!is_frontmatter_value(&json!({})));
-    assert!(!is_frontmatter_value(&json!({"tags": ["a"], "other": 1})));
-    assert!(!is_frontmatter_value(
-        &json!({"properties": [{"key": "k", "type": "text", "value": "v", "x": 1}]})
+    let kept = |value: Value| {
+        let fields = JsonMap::from_iter([(PAGE_FRONTMATTER_FIELD.to_owned(), value)]);
+        is_frontmatter_field(&fields, PAGE_FRONTMATTER_FIELD)
+    };
+    assert!(!kept(json!({})));
+    assert!(!kept(json!({"tags": ["a"], "other": 1})));
+    assert!(!kept(
+        json!({"properties": [{"key": "k", "type": "text", "value": "v", "x": 1}]})
     ));
-    assert!(is_frontmatter_value(&json!({"tags": ["a/b"]})));
+    assert!(kept(json!({"tags": ["a/b"]})));
     let mut fields = JsonMap::new();
     fields.insert(PAGE_FRONTMATTER_FIELD.into(), json!({"aliases": ["X"]}));
     assert_eq!(frontmatter_of(&fields).aliases, ["X"]);

@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use super::LibraryItemView;
 use super::citekey::Citekey;
-use crate::Body;
+use crate::{Body, BodyDocument};
 
 /// The most items one `[...]` group cites.
 pub const MAX_GROUP_ITEMS: usize = 20;
@@ -141,9 +141,9 @@ pub fn cited_keys(body: &Body) -> Vec<Citekey> {
 /// reference or a line break comes. The tree is walked with a stack of its own, so a
 /// document of any depth costs no recursion.
 #[must_use]
-pub fn text_segments(document: &Value) -> Vec<String> {
+pub fn text_segments(document: &BodyDocument) -> Vec<String> {
     let mut segments = Vec::new();
-    let mut stack: Vec<&Value> = vec![document];
+    let mut stack: Vec<&Value> = vec![&document.0];
     while let Some(node) = stack.pop() {
         let Some(children) = node.get("content").and_then(Value::as_array) else {
             continue;
@@ -176,8 +176,11 @@ fn push_inline_segments(children: &[Value], segments: &mut Vec<String>) {
 /// whose text runs over several text nodes (a mark in the middle of it) is written in
 /// the first of them and taken out of the others. Code and formulas are left as they
 /// are, as [`text_segments`] leaves them. Used to export a body, never to store one.
-pub fn rewrite_citations(document: &mut Value, with: &mut impl FnMut(&CitationGroup) -> String) {
-    let mut stack: Vec<&mut Value> = vec![document];
+pub fn rewrite_citations(
+    document: &mut BodyDocument,
+    with: &mut impl FnMut(&CitationGroup) -> String,
+) {
+    let mut stack: Vec<&mut Value> = vec![&mut document.0];
     while let Some(node) = stack.pop() {
         let kind = node
             .get("type")

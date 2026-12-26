@@ -11,7 +11,7 @@ use fvoci_collab::{
     BodyDoc, MAX_CLIENT_CHANGES, MAX_CLIENTS, MAX_TOTAL_CHANGES, PLACING_STEPS, READING_STEPS,
     TakeError, UpdateLimits,
 };
-use fvoci_model::Body;
+use fvoci_model::{Body, BodyDocument};
 
 use self::checkpoint::{
     Held, TakeMode, count, json_of, logged_refused, refused, size_of, take_refused,
@@ -249,7 +249,7 @@ impl Worker {
 
     fn open_body(&self, json: Option<Vec<u8>>) -> Result<fvoci_collab::MadeBody, Refused> {
         let body = json
-            .map(|json| serde_json::from_slice(&json).map(Body::from_stored))
+            .map(|json| serde_json::from_slice::<BodyDocument>(&json).map(Body::from_stored))
             .transpose()
             .map_err(|error| refused(Refusal::NoBody, &error.to_string()))?;
         let made = BodyDoc::from_body_counted(body.as_ref())

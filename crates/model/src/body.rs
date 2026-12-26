@@ -5,22 +5,17 @@
 //! size, how deep it nests and how many nodes it has. A document that is no more than an
 //! empty paragraph is no body at all, and is stored as none.
 
-use std::collections::HashSet;
-
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{BlockError, BodyDocument, allowlist};
+use crate::{BodyDocument, allowlist};
 
 mod change;
+mod files;
 mod links;
 
 pub use change::BodyChange;
-use links::{
-    Link, clear_mentions_in, is_action_button, is_board_view, is_synced_block, is_transclusion,
-    mentioned_user, reference_target, rename_links_in, shown_view, synced_block_id,
-};
 
 /// The version of the set of nodes and marks a stored body is written in (launch baseline version 0).
 pub const BODY_VERSION: i64 = 0;
@@ -119,7 +114,7 @@ pub struct BodySummary {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Body {
-    document: Value,
+    document: BodyDocument,
 }
 
 impl Body {
@@ -128,28 +123,30 @@ impl Body {
     /// # Errors
     ///
     /// Returns a [`BodyError`] if the value is a document that may not be stored.
-    pub fn parse(value: Value) -> Result<Option<Self>, BodyError> {
-        if value.is_null() {
+    pub fn parse(value: impl Into<BodyDocument>) -> Result<Option<Self>, BodyError> {
+        let document: BodyDocument = value.into();
+        if document.0.is_null() {
             return Ok(None);
         }
-        let document = BodyDocument(value);
         allowlist::check(&document)?;
         if is_empty_document(&document.0) {
             return Ok(None);
         }
         check_size(&document.0)?;
-        Ok(Some(Self::from_stored(document.0)))
+        Ok(Some(Self { document }))
     }
 
     /// A body as it was stored, which was checked when it was.
     #[must_use]
-    pub fn from_stored(document: Value) -> Self {
-        Self { document }
+    pub fn from_stored(document: impl Into<BodyDocument>) -> Self {
+        Self {
+            document: document.into(),
+        }
     }
 
     /// The body as its JSON, which is stored as it is.
     #[must_use]
-    pub fn document(&self) -> &Value {
+    pub fn document(&self) -> &BodyDocument {
         &self.document
     }
 
@@ -173,7 +170,7 @@ impl Body {
     #[must_use]
     pub fn node_count(&self) -> usize {
         let mut count: usize = 0;
-        visit(&self.document, &mut |_| {
+        visit(&self.document.0, &mut |_| {
             count = count.saturating_add(1);
         });
         count
@@ -183,7 +180,7 @@ impl Body {
     #[must_use]
     pub fn tasks(&self) -> TaskCount {
         let mut count = TaskCount::default();
-        visit(&self.document, &mut |node| {
+        visit(&self.document.0, &mut |node| {
             if node.get("type").and_then(Value::as_str) == Some("taskItem") {
                 count.total = count.total.saturating_add(1);
                 let checked = node
@@ -198,249 +195,6 @@ impl Body {
         count
     }
 
-    /// The stored names of the files that the images and the file blocks of the body
-    /// name, in the order they come, each once. Whatever holds the files of a body (their
-    /// references, copies, archives) asks this: both kinds of node live by its rules.
-    #[must_use]
-    pub fn file_ids(&self) -> Vec<&str> {
-        let mut ids: Vec<&str> = Vec::new();
-        let mut seen = HashSet::new();
-        visit(&self.document, &mut |node| {
-            if let Some(id) = links::named_file(node, &FILE_NODES)
-                && seen.insert(id)
-            {
-                ids.push(id);
-            }
-        });
-        ids
-    }
-
-    /// The identifiers of the blocks the references and the transclusions of the body
-    /// name, each once, in the order they come. Whether such a block is there, and for
-    /// whom, the body does not say.
-    #[must_use]
-    pub fn reference_ids(&self) -> Vec<&str> {
-        let mut ids: Vec<&str> = Vec::new();
-        let mut seen = HashSet::new();
-        visit(&self.document, &mut |node| {
-            if let Some(id) = reference_target(node)
-                && seen.insert(id)
-            {
-                ids.push(id);
-            }
-        });
-        ids
-    }
-
-    /// The identifiers of the views the board views of the body show, each once, in the
-    /// order they come. A view is a block of its board: whether it is there, and for
-    /// whom, the body does not say. One emptied for a reader by link
-    /// ([`Self::clear_references_but`]) shows nothing.
-    #[must_use]
-    pub fn board_view_ids(&self) -> Vec<&str> {
-        let mut ids: Vec<&str> = Vec::new();
-        let mut seen = HashSet::new();
-        visit(&self.document, &mut |node| {
-            if let Some(id) = shown_view(node)
-                && seen.insert(id)
-            {
-                ids.push(id);
-            }
-        });
-        ids
-    }
-
-    /// How many board views the body has, two of one view counted twice.
-    #[must_use]
-    pub fn board_view_count(&self) -> usize {
-        count_matching(&self.document, &is_board_view)
-    }
-
-    /// How many transclusions the body has, two of one target counted twice.
-    #[must_use]
-    pub fn transclusion_count(&self) -> usize {
-        count_matching(&self.document, &is_transclusion)
-    }
-
-    /// How many synced blocks the body embeds, duplicates counted.
-    #[must_use]
-    pub fn synced_block_count(&self) -> usize {
-        count_matching(&self.document, &is_synced_block)
-    }
-
-    /// Whether the body embeds any `syncedBlock` node.
-    #[must_use]
-    pub fn has_synced_blocks(&self) -> bool {
-        any_node(&self.document, &is_synced_block)
-    }
-
-    /// Distinct synced block identifiers embedded by this body in document order.
-    #[must_use]
-    pub fn synced_block_ids(&self) -> Vec<&str> {
-        let mut ids: Vec<&str> = Vec::new();
-        let mut seen = HashSet::new();
-        visit(&self.document, &mut |node| {
-            if let Some(id) = synced_block_id(node)
-                && seen.insert(id)
-            {
-                ids.push(id);
-            }
-        });
-        ids
-    }
-
-    /// How many inline action buttons the body embeds.
-    #[must_use]
-    pub fn action_button_count(&self) -> usize {
-        count_matching(&self.document, &is_action_button)
-    }
-
-    /// Whether the body has a board view, which only the body of a card, a page or a
-    /// unit may have. Stops at the first.
-    #[must_use]
-    pub fn has_board_views(&self) -> bool {
-        any_node(&self.document, &is_board_view)
-    }
-
-    /// The identifiers of the blocks the body names: those its references name and the
-    /// views its board views show ([`Self::reference_ids`], [`Self::board_view_ids`]),
-    /// each once, in the order they come. What names a block, what is copied or
-    /// imported with it, asks this.
-    #[must_use]
-    pub fn linked_ids(&self) -> Vec<&str> {
-        let mut ids: Vec<&str> = Vec::new();
-        let mut seen = HashSet::new();
-        visit(&self.document, &mut |node| {
-            if let Some(id) = reference_target(node).or_else(|| shown_view(node))
-                && seen.insert(id)
-            {
-                ids.push(id);
-            }
-        });
-        ids
-    }
-
-    /// The identifiers of the users the mentions of the body name, each once, in the
-    /// order they come. Whether such a user is there, and reads the body, it does not
-    /// say. A mention emptied for a reader by link ([`Self::clear_mentions`]) names
-    /// nobody.
-    #[must_use]
-    pub fn mention_ids(&self) -> Vec<&str> {
-        let mut ids: Vec<&str> = Vec::new();
-        let mut seen = HashSet::new();
-        visit(&self.document, &mut |node| {
-            if let Some(id) = mentioned_user(node)
-                && seen.insert(id)
-            {
-                ids.push(id);
-            }
-        });
-        ids
-    }
-
-    /// The stored name of the file the body's first image shows, in document order
-    /// (also inside lists and tables), if it has one. Stops at that image. A file block
-    /// is no picture and is passed over.
-    #[must_use]
-    pub fn first_image_file_id(&self) -> Option<&str> {
-        first_image(&self.document)
-    }
-
-    /// Empties the `userId` of every mention, and makes the body what it is as accepted
-    /// ([`Self::accept_suggestions`]): the body as it goes to whoever reads with a read
-    /// token alone, who is not told who the server's users are nor what is only
-    /// suggested. That is a shape that is sent, never one that is stored or received: the
-    /// allowlist refuses a mention without a user.
-    pub fn clear_mentions(&mut self) {
-        clear_mentions_in(&mut self.document);
-        self.accept_suggestions();
-    }
-
-    /// Whether the body has a file block, which a comment's body may not have. Stops at
-    /// the first.
-    #[must_use]
-    pub fn has_file_blocks(&self) -> bool {
-        any_node(&self.document, &|node| {
-            node.get("type").and_then(Value::as_str) == Some(FILE_BLOCK)
-        })
-    }
-
-    /// Checks that the body may be a comment's: a comment is a line said beside a card,
-    /// a page or a unit, which holds no file (files go in their body) and shows no
-    /// block whole.
-    ///
-    /// # Errors
-    ///
-    /// [`BlockError::FileBlockInComment`] for a file block, and
-    /// [`BlockError::TransclusionInComment`] for a transclusion.
-    pub fn check_comment(&self) -> Result<(), BlockError> {
-        if self.has_file_blocks() {
-            return Err(BlockError::FileBlockInComment);
-        }
-        if any_node(&self.document, &is_transclusion) {
-            return Err(BlockError::TransclusionInComment);
-        }
-        if any_node(&self.document, &is_synced_block) {
-            return Err(BlockError::SyncedBlockInComment);
-        }
-        if any_node(&self.document, &is_action_button) {
-            return Err(BlockError::ActionButtonInComment);
-        }
-        Ok(())
-    }
-
-    /// Checks the body of a block that shows nothing of its workspace, a comment's or a
-    /// diary entry's ([`crate::BlockType::shows_board_views`]): it has no board view, no
-    /// synced block and no action button.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`BlockError::BoardViewNotAllowed`] for a board view and
-    /// [`BlockError::EmbedNotAllowed`] for a synced block or an action button.
-    pub fn check_no_workspace_embeds(&self) -> Result<(), BlockError> {
-        if self.has_board_views() {
-            return Err(BlockError::BoardViewNotAllowed);
-        }
-        if any_node(&self.document, &is_synced_block) || any_node(&self.document, &is_action_button)
-        {
-            return Err(BlockError::EmbedNotAllowed);
-        }
-        Ok(())
-    }
-
-    /// Empties the `id` of every reference that names none of `shown`, the `viewId`
-    /// of every board view, the `id` of every synced block, and the `actionsJson` of
-    /// every action button: the body as it goes to whoever reads a board by its link.
-    pub fn clear_references_but(&mut self, shown: &HashSet<String>) {
-        rename_links_in(&mut self.document, &|kind, id| match kind {
-            Link::Reference => (!shown.contains(id)).then(String::new),
-            Link::BoardView | Link::SyncedBlock | Link::ActionButton => Some(String::new()),
-        });
-    }
-
-    /// Puts in every reference and every board view what `rename` gives for the
-    /// identifier it holds ([`Self::linked_ids`]), and in an action button's actions for
-    /// each board and page they name; leaves one it gives nothing for as it is: a copy of
-    /// a body names, shows and acts on the copies of what was copied with it.
-    pub fn rename_links(&mut self, rename: impl Fn(&str) -> Option<String>) {
-        rename_links_in(&mut self.document, &|kind, id| match kind {
-            Link::Reference | Link::BoardView => rename(id),
-            Link::ActionButton => crate::action_button::rename_action_targets(id, &rename),
-            Link::SyncedBlock => None,
-        });
-    }
-
-    /// The body with its images and file blocks pointed at other files: `rename` gives
-    /// the new name of a file, or `None` for a file that has none, whose node becomes an
-    /// empty paragraph (a body names no file it does not have, and the place of a block
-    /// stays filled). `None` if nothing is left but an empty paragraph: that is no
-    /// body. A copy of a body whose files were copied is made so.
-    #[must_use]
-    pub fn with_files_renamed(mut self, rename: impl Fn(&str) -> Option<String>) -> Option<Self> {
-        links::rename_files_in(&mut self.document, &rename);
-        (!is_empty_document(&self.document)).then_some(self)
-    }
-
     /// Checks that the serialized document still fits within [`BODY_MAX_BYTES`], such as
     /// after [`Body::rename_links`] or [`Body::with_files_renamed`] expanded short
     /// placeholders into full identifiers or stored file names.
@@ -449,7 +203,7 @@ impl Body {
     ///
     /// Returns [`BodyError::TooLarge`] if the serialized JSON exceeds [`BODY_MAX_BYTES`].
     pub fn check_size(&self) -> Result<(), BodyError> {
-        check_size(&self.document)
+        check_size(&self.document.0)
     }
 
     /// Appends the top-level blocks of `extra` after those of `existing` (or returns
@@ -467,12 +221,14 @@ impl Body {
         };
         let mut content = existing
             .document
+            .0
             .get("content")
             .and_then(Value::as_array)
             .cloned()
             .ok_or(BodyError::NotADocument)?;
         let extra_content = extra
             .document
+            .0
             .get_mut("content")
             .and_then(Value::as_array_mut)
             .map(std::mem::take)
@@ -482,15 +238,6 @@ impl Body {
         Self::parse(merged)?.ok_or(BodyError::NotADocument)
     }
 }
-
-/// The kind of node that is a picture of a file.
-const IMAGE: &str = "image";
-
-/// The kind of node that is a file to download.
-const FILE_BLOCK: &str = "file";
-
-/// The kinds of node that name a file of the board in `fileId`.
-const FILE_NODES: [&str; 2] = [IMAGE, FILE_BLOCK];
 
 impl<'de> Deserialize<'de> for Body {
     /// Reads a body and checks it. An empty document is refused here: where a body may
@@ -578,16 +325,6 @@ impl std::io::Write for ByteCount {
 fn check_size(value: &Value) -> Result<(), BodyError> {
     // Writing a JSON value fails only when the count passes the limit.
     serde_json::to_writer(ByteCount::default(), value).map_err(|_| BodyError::TooLarge)
-}
-
-/// The file of the first image at or below `node`, in document order.
-fn first_image(node: &Value) -> Option<&str> {
-    links::named_file(node, &[IMAGE]).or_else(|| {
-        node.get("content")?
-            .as_array()?
-            .iter()
-            .find_map(first_image)
-    })
 }
 
 /// Whether `test` holds of `node` or of a node below it; stops at the first that does.

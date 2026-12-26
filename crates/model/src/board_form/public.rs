@@ -11,8 +11,8 @@ use super::{
 };
 use crate::block::BLOCK_TITLE_MAX_CHARS;
 use crate::{
-    Body, Card, CardPropertyDefinition, JsonMap, PropertyOption, PropertyType, RefusalReason,
-    Refusals, clear_values_of_another_kind,
+    Body, Card, CardPropertyDefinition, JsonMap, PropertyOption, PropertyType, PropertyValue,
+    RefusalReason, Refusals, clear_values_of_another_kind,
 };
 
 /// A form as whoever holds its address reads it: what it asks and says, and nothing of
@@ -372,7 +372,7 @@ impl PublicFormField {
             options: self.options.clone(),
             ..CardPropertyDefinition::default()
         };
-        check_value(&definition, value)?;
+        check_value(&definition, PropertyValue(value.clone()))?;
         Ok(match value {
             Value::Array(items) => {
                 let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());

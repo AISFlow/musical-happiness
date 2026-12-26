@@ -319,7 +319,7 @@ async fn a_column_and_a_row_added_together_are_mended_by_the_server() {
     ]});
     for editor in [&one, &other] {
         assert_eq!(
-            editor.body().map(|body| body.document().clone()),
+            editor.body().map(|body| body.document().0.clone()),
             Some(mended.clone()),
             "each editor holds the mended table"
         );
@@ -365,7 +365,7 @@ async fn a_table_at_its_limit_is_mended_and_a_column_past_it_is_refused() {
     let reopened = collab.open(&e.app, &e.card_id).await.expect("opened");
     let editor = Editor::join(103, &reopened.state);
     assert_eq!(
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         Some(mended.clone()),
         "the row is given the cell it lacks"
     );
@@ -389,7 +389,7 @@ async fn a_table_at_its_limit_is_mended_and_a_column_past_it_is_refused() {
     assert_eq!(
         Editor::join(104, &after.state)
             .body()
-            .map(|body| body.document().clone()),
+            .map(|body| body.document().0.clone()),
         Some(mended),
         "refused 21st column leaves the document unpolluted"
     );
@@ -431,7 +431,7 @@ async fn a_mended_table_is_mended_once_when_its_log_is_taken_again() {
                 .expect("taken");
         }
         let (mended, _) = joined(collab, &e.app, &e.card_id, 103).await;
-        let body = mended.body().map(|body| body.document().clone());
+        let body = mended.body().map(|body| body.document().0.clone());
         assert_eq!(
             widths(body.as_ref()),
             vec![columns + 1; 3],
@@ -450,7 +450,7 @@ async fn a_mended_table_is_mended_once_when_its_log_is_taken_again() {
         };
         let (again, _) = joined(e.app.collab(), &e.app, card_id, 109).await;
         assert_eq!(
-            &again.body().map(|body| body.document().clone()),
+            &again.body().map(|body| body.document().0.clone()),
             body,
             "the log taken again, {card_id}"
         );

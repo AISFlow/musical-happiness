@@ -146,7 +146,7 @@ impl App {
         let mut outside = BTreeSet::new();
         for one in entries {
             if let Some(body) = &one.block.body {
-                references_in(body.document(), &mut outside);
+                references_in(&body.document().0, &mut outside);
             }
             relations_in(one.block, relations, &mut outside);
         }

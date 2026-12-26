@@ -105,7 +105,7 @@ async fn a_stored_document_of_thousands_of_sessions_is_made_again_before_an_upda
     assert_eq!(epoch, before.epoch + 1, "made again as it was opened");
     let made = stored(&e).await;
     assert!(ahead_of(&made.state) < AT_REST, "a body's own document");
-    let body = editor.body().map(|body| body.document().clone());
+    let body = editor.body().map(|body| body.document().0.clone());
     // The card's paragraph, those of the sessions, and the one that was logged.
     let all = usize::try_from(SESSIONS * EACH).expect("a count fits") + 2;
     assert_eq!(paragraphs_of(body.as_ref()), all);
@@ -175,8 +175,8 @@ async fn a_document_whose_room_never_empties_is_made_again_before_an_update_is_r
     assert!(ahead_of(&made.state) < AT_REST, "a body's own document");
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 7).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
-        last.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
+        last.body().map(|body| body.document().0.clone()),
         "with what the last update left"
     );
     collab
@@ -286,7 +286,7 @@ async fn sessions_until_made_again(th: &TestServer, e: &Editing, written: u64, e
             continue;
         }
         made_again_after = Some(sessions);
-        let left = editor.body().map(|body| body.document().clone());
+        let left = editor.body().map(|body| body.document().0.clone());
         assert_eq!(
             body_of(&card(&th.client, &e.card_id).await),
             left,
@@ -294,7 +294,7 @@ async fn sessions_until_made_again(th: &TestServer, e: &Editing, written: u64, e
         );
         let (again, _) = joined(collab, &e.app, &e.card_id, 7).await;
         assert_eq!(
-            again.body().map(|body| body.document().clone()),
+            again.body().map(|body| body.document().0.clone()),
             left,
             "and so does the document made again"
         );

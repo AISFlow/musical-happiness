@@ -208,6 +208,7 @@ fn append_attribution_if_needed(block: &mut Block, display_name: &str) -> Result
         Some(existing) => {
             let mut content: Vec<BodyNode> = existing
                 .document()
+                .0
                 .get("content")
                 .and_then(|v| v.as_array())
                 .map_or_default(|items| items.iter().cloned().map(BodyNode).collect());

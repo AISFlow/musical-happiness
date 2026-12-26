@@ -40,7 +40,7 @@ fn doc(text: &str) -> Value {
 
 /// What `block` says in its body.
 fn said(block: &Block) -> Option<Value> {
-    block.body.as_ref().map(|body| body.document().clone())
+    block.body.as_ref().map(|body| body.document().0.clone())
 }
 
 /// Whether the board's blocks, as its admin reads them, hold `block`.

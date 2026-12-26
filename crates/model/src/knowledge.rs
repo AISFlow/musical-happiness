@@ -17,11 +17,12 @@ pub use canvas::{
     CANVAS_NODES_MAX, CANVAS_PLACE_MAX, CanvasEdge, CanvasImported, CanvasNode, JsonCanvas,
     grid_place, whole_coordinate,
 };
+pub(crate) use frontmatter::is_frontmatter_field;
 pub use frontmatter::{
     ALIAS_MAX_CHARS, ALIASES_MAX, PAGE_FRONTMATTER_FIELD, PROPERTIES_MAX, PROPERTY_KEY_MAX_CHARS,
     PROPERTY_TEXT_MAX_CHARS, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar,
     TAG_MAX_CHARS, TAGS_MAX, check_alias, check_property, check_tag, frontmatter_of, is_address,
-    is_frontmatter_value, name_key, tag_key,
+    name_key, tag_key,
 };
 pub use linking::{
     WIKI_LINK_TITLE_MAX_CHARS, WIKI_LINKS_MAX, find_body_mention, find_mention, link_mention,

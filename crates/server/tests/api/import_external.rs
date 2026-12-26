@@ -264,7 +264,7 @@ async fn assert_trello_cards_and_comments(
         "due date stored on card"
     );
 
-    let card_body = ship_card.body.as_ref().expect("card has body").document();
+    let card_body = &ship_card.body.as_ref().expect("card has body").document().0;
     let mut task_items = Vec::new();
     find_nodes_by_type(card_body, "taskItem", &mut task_items);
     assert_eq!(task_items.len(), 2, "checklist items converted to taskItem");
@@ -639,7 +639,7 @@ async fn assert_notion_board(ts: &TestServer, txt_bytes: &[u8]) {
         .expect("companion row Markdown attached as card body")
         .document();
     let mut card_files = Vec::new();
-    find_nodes_by_type(card_body, "file", &mut card_files);
+    find_nodes_by_type(&card_body.0, "file", &mut card_files);
     assert_eq!(card_files.len(), 1, "companion card local file attached");
     let txt_file_id = card_files[0]["attrs"]["fileId"]
         .as_str()

@@ -5,7 +5,7 @@ use std::fmt;
 use std::ops::Index;
 use std::str::FromStr;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ParseComplianceValueError;
@@ -159,27 +159,9 @@ impl FromStr for PrivacyDestructionChannel {
 }
 
 /// Non-PII structured detail object stored on an `operator_audit_log` entry.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OperatorAuditDetail(pub Value);
-
-impl<'de> Deserialize<'de> for OperatorAuditDetail {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Value::deserialize(deserializer).map(Self)
-    }
-}
-
-impl AsRef<Value> for OperatorAuditDetail {
-    fn as_ref(&self) -> &Value {
-        &self.0
-    }
-}
-
-impl AsMut<Value> for OperatorAuditDetail {
-    fn as_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-}
 
 impl From<Value> for OperatorAuditDetail {
     fn from(value: Value) -> Self {
@@ -187,82 +169,14 @@ impl From<Value> for OperatorAuditDetail {
     }
 }
 
-impl From<OperatorAuditDetail> for Value {
-    fn from(detail: OperatorAuditDetail) -> Self {
-        detail.0
-    }
-}
-
-impl PartialEq<Value> for OperatorAuditDetail {
-    fn eq(&self, other: &Value) -> bool {
-        self.0 == *other
-    }
-}
-
-impl PartialEq<OperatorAuditDetail> for Value {
-    fn eq(&self, other: &OperatorAuditDetail) -> bool {
-        *self == other.0
-    }
-}
-
-impl Index<&str> for OperatorAuditDetail {
-    type Output = Value;
-
-    fn index(&self, index: &str) -> &Self::Output {
-        &self.0[index]
-    }
-}
-
-impl fmt::Display for OperatorAuditDetail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 /// Non-PII counts and categories stored on a `privacy_destruction_log` entry.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DestroyedItems(pub Value);
-
-impl<'de> Deserialize<'de> for DestroyedItems {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Value::deserialize(deserializer).map(Self)
-    }
-}
-
-impl AsRef<Value> for DestroyedItems {
-    fn as_ref(&self) -> &Value {
-        &self.0
-    }
-}
-
-impl AsMut<Value> for DestroyedItems {
-    fn as_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-}
 
 impl From<Value> for DestroyedItems {
     fn from(value: Value) -> Self {
         Self(value)
-    }
-}
-
-impl From<DestroyedItems> for Value {
-    fn from(items: DestroyedItems) -> Self {
-        items.0
-    }
-}
-
-impl PartialEq<Value> for DestroyedItems {
-    fn eq(&self, other: &Value) -> bool {
-        self.0 == *other
-    }
-}
-
-impl PartialEq<DestroyedItems> for Value {
-    fn eq(&self, other: &DestroyedItems) -> bool {
-        *self == other.0
     }
 }
 

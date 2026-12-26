@@ -167,7 +167,7 @@ async fn a_document_that_takes_many_steps_to_read_is_made_again_from_its_body() 
         "a body's own document"
     );
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(paragraphs_of(body.as_ref()), 10_001);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
     let on = collab
@@ -216,7 +216,7 @@ async fn a_document_whose_update_is_past_its_steps_is_taken_and_made_again_from_
     assert_eq!(reading_steps(&made.state, u64::MAX).expect("state"), 0);
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(again_epoch, made.epoch, "rejoined at the remade epoch");
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(paragraphs_of(body.as_ref()), 10_001);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
     let on = collab
@@ -418,7 +418,7 @@ async fn a_stored_document_that_takes_many_steps_to_read_is_written_and_made_aga
         Some(worker),
         "the worker runs on"
     );
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(paragraphs_of(body.as_ref()), 20_002);
     assert_eq!(last_text(body.as_ref()), Some("typed late"));
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
@@ -454,7 +454,7 @@ async fn a_stored_document_past_the_steps_it_may_take_is_made_again_from_its_car
         Some(worker),
         "the worker runs on"
     );
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(paragraphs_of(body.as_ref()), 20_001, "the card's body");
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), body);
     let made = stored(&e).await;
@@ -519,7 +519,7 @@ async fn logged_updates_that_leave_a_document_past_its_steps_are_kept_and_made_a
         Some(worker),
         "the worker runs on"
     );
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(
         paragraphs_of(body.as_ref()),
         20_001,
@@ -781,7 +781,7 @@ async fn closing_at_paused_before_projection_keeps_an_update_past_reading_steps(
         ..editing_app(&th).await
     };
     let (again, again_epoch) = joined(restarted.app.collab(), &restarted.app, &card_id, 202).await;
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(
         paragraphs_of(body.as_ref()),
         expected,
@@ -855,7 +855,7 @@ async fn logged_updates_after_one_past_reading_steps_fall_back_to_card_without_e
         Some(worker),
         "the worker runs on without being killed"
     );
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(
         paragraphs_of(body.as_ref()),
         1,
@@ -1124,7 +1124,7 @@ async fn closing_at_paused_before_projection_keeps_a_repaired_update_past_readin
     };
     let (again, again_epoch) =
         joined(restarted.app.collab(), &restarted.app, &e.card_id, 202).await;
-    let body = again.body().map(|body| body.document().clone());
+    let body = again.body().map(|body| body.document().0.clone());
     assert_eq!(
         paragraphs_of(body.as_ref()),
         expected,

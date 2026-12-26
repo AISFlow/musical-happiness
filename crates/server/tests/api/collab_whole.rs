@@ -66,7 +66,7 @@ async fn a_title_written_while_a_body_is_written_keeps_what_the_editors_typed() 
     assert_eq!(read.title, "renamed");
     assert_eq!(
         body_of(&read),
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         "what the editors typed"
     );
     assert!(!told(&mut events, &e.card_id, DocChange::Replaced));
@@ -127,7 +127,10 @@ async fn a_body_written_while_a_body_is_written_is_not_written_over() {
     );
     assert!(told(&mut events, &e.card_id, DocChange::Replaced));
     let (again, _) = joined(&collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), Some(past));
+    assert_eq!(
+        again.body().map(|body| body.document().0.clone()),
+        Some(past)
+    );
     th.teardown().await;
 }
 
@@ -154,7 +157,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
     let read_before = card(&th.client, &e.card_id).await;
     assert_ne!(
         body_of(&read_before),
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         "not written yet"
     );
     let path = format!("{TEST_WS}/cards/{}", e.card_id);
@@ -169,7 +172,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
     let read = card(&th.client, &e.card_id).await;
     assert_eq!(
         body_of(&read),
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         "the log was written first"
     );
     th.client
@@ -178,7 +181,7 @@ async fn a_body_written_whole_over_a_log_not_written_yet_is_refused_until_read_a
         .check_ok();
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         Some(whole)
     );
     th.teardown().await;
@@ -239,7 +242,7 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
         stored.state.len(),
         stored.state_seq
     );
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     assert_ne!(
         body_of(&card(&th.client, &e.card_id).await),
         wanted,
@@ -258,7 +261,7 @@ async fn a_document_past_a_lowered_state_limit_is_written_before_it_is_made_agai
     let collab = e.app.collab();
     let mut events = collab.subscribe();
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), wanted);
+    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
     assert_eq!(body_of(&card(&th.client, &e.card_id).await), wanted);
     let stored = e
         .app
@@ -307,7 +310,7 @@ async fn an_unreadable_log_gives_way_to_the_card() {
         .expect("logged past the server");
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         Some(paragraphs(&["first"])),
         "the card's body"
     );
