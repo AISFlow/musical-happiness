@@ -8,7 +8,6 @@
   it, if it has one), untitled.
 -->
 <script lang="ts">
-  import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
   import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
   import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -85,7 +84,7 @@
       data-testid="trip-jump-today"
       onclick={() => void jumpToToday(note)}
     >
-      <CalendarCheckIcon class="size-4" aria-hidden="true" />
+      <CalendarDaysIcon class="size-4" aria-hidden="true" />
       {m.trip_jump_today()}
     </button>
   {/if}
