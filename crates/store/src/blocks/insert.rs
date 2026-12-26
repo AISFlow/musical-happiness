@@ -33,8 +33,9 @@ impl Store {
     pub async fn set_block_fields_unchecked(
         &self,
         block_id: &str,
-        fields: &fvoci_model::JsonMap,
+        fields: impl Into<fvoci_model::JsonMapRef<'_>>,
     ) -> Result<(), StoreError> {
+        let fields = fields.into().0;
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("UPDATE blocks SET fields = ");
             sql.bind(crate::db::Param::jsonb(fields)?)

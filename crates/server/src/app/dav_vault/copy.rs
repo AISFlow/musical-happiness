@@ -50,7 +50,7 @@ impl VaultWorkspace {
         }
         ensure_no_complex_blocks(src.block.body.as_ref())?;
         let board_properties = (tree.container.kind == ContainerKind::Board)
-            .then(|| src.block.card_values().cloned())
+            .then(|| src.block.card_values().map(JsonMap::from))
             .flatten();
         let render_ctx = self.prepare_render_context(tree, &[src]).await?;
         let rendered = self.render_note(tree, src, &render_ctx);
@@ -164,7 +164,7 @@ pub(crate) fn compatible_board_properties(
     {
         return None;
     }
-    let src_props = src_note.block.card_values()?;
+    let src_props = src_note.block.card_values()?.0;
     if src_props.is_empty() {
         return None;
     }

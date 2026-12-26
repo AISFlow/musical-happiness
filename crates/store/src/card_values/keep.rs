@@ -40,7 +40,7 @@ pub(crate) async fn keep_cards_of_board(
             continue;
         };
         for (&prop, &target_board) in &targets {
-            if let Some(items) = values.get(prop).and_then(Value::as_array) {
+            if let Some(items) = values.0.get(prop).and_then(Value::as_array) {
                 by_board.entry(target_board).or_default().extend(
                     items
                         .iter()
@@ -72,7 +72,7 @@ pub(crate) async fn keep_cards_of_board(
         };
         for (&prop, &target_board) in &targets {
             let found = types_by_board.get(target_board);
-            if let Some(Value::Array(items)) = values.get_mut(prop) {
+            if let Some(Value::Array(items)) = values.0.get_mut(prop) {
                 items.retain(|item| {
                     relation_link_card(item).is_some_and(|id| {
                         found.and_then(|m| m.get(id)) == Some(&BlockType::Card)

@@ -76,7 +76,7 @@ fn the_users_of_person_properties_are_emptied_one_by_one() {
     let mut values = object(json!({
         "owner": "u1", "people": ["u1", "u2"], "note": "u1", "deleted": "u1", "by": null,
     }));
-    people.hide_values(&mut values);
+    people.hide_values(JsonMapMut::from(&mut values));
     assert_eq!(
         Value::Object(values),
         json!({"owner": "", "people": ["", ""], "note": "u1", "by": null}),

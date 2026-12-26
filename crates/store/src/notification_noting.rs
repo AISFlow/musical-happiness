@@ -13,8 +13,8 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Block, BlockType, CardPropertyDefinition, Container, ContainerKinds, JsonMap, NotificationKind,
-    OrgKind, assigned_users,
+    Block, BlockType, CardPropertyDefinition, Container, ContainerKinds, JsonMapRef,
+    NotificationKind, OrgKind, assigned_users,
 };
 use serde_json::Value;
 
@@ -187,7 +187,7 @@ impl Noted<'_> {
         let (BlockType::Card, Some(values)) = (&block.block_type, block.card_values()) else {
             return Ok(());
         };
-        if values.is_empty() || values_before == Some(values) {
+        if values.0.is_empty() || values_before == Some(values) {
             return Ok(());
         }
         let Some(board) = containers::find_container(scope, &block.container_id).await? else {
@@ -226,7 +226,7 @@ impl Noted<'_> {
 /// (in the order of `definitions`) that names them ([`Scope::rule_of`]).
 fn assigning_rules<'u>(
     scope: &Scope<'_>,
-    values: &JsonMap,
+    JsonMapRef(values): JsonMapRef<'_>,
     definitions: &[CardPropertyDefinition],
     assigned: &[&'u str],
 ) -> Vec<(Option<String>, Vec<&'u str>)> {

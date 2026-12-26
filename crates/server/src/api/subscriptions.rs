@@ -4,7 +4,6 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use fvoci_model::{BlockType, RefusalReason, Refusals, Subscription};
 use serde::Deserialize;
-use serde_json::Value;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -68,7 +67,7 @@ impl SubscriptionRequest {
     /// types (`null` among them) is a bad request.
     fn decode(body: &[u8]) -> Result<Self, AppError> {
         let members = decode_json_object(body)?;
-        serde_json::from_value(Value::Object(members)).map_err(AppError::bad_request)
+        serde_json::from_value(members.into()).map_err(AppError::bad_request)
     }
 
     /// Validates every member and refuses all that are wrong at once: block identifier,

@@ -335,7 +335,7 @@ fn card_of_text(
         BodyChange::Keep | BodyChange::Clear => None,
     };
     let mut fields = JsonMap::new();
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(JsonMap::new()));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(JsonMap::new()));
     fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
     Ok(Block {
         id: new_id(),
@@ -355,6 +355,7 @@ fn relate(card: &mut Block, property: &str, related: String) -> bool {
         return false;
     };
     let links = values
+        .0
         .entry(property.to_owned())
         .or_insert_with(|| Value::Array(Vec::new()));
     let Some(links) = links.as_array_mut() else {
@@ -384,7 +385,7 @@ fn relation_edges(board: &Container, cards: &[Block]) -> Vec<CanvasEdge> {
         for card in cards {
             let Some(links) = card
                 .card_values()
-                .and_then(|values| values.get(&property.id))
+                .and_then(|values| values.0.get(&property.id))
                 .and_then(Value::as_array)
             else {
                 continue;
@@ -431,6 +432,6 @@ mod tests {
         let mut card = card_of_text("b", "A", &ContainerAttachments::default()).expect("a card");
         assert!(relate(&mut card, "p", "x".into()));
         assert!(!relate(&mut card, "p", "x".into()));
-        assert_eq!(card.card_values().expect("values")["p"][0]["card"], "x");
+        assert_eq!(card.card_values().expect("values").0["p"][0]["card"], "x");
     }
 }

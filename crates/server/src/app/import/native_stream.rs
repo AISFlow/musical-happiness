@@ -804,7 +804,7 @@ pub(super) fn clear_block_values_of_another_kind(
 ) {
     let id = block.id.clone();
     if let Some(values) = block.card_values_mut() {
-        fvoci_model::clear_values_of_another_kind(values, definitions);
+        fvoci_model::clear_values_of_another_kind(&mut *values.0, definitions);
         fvoci_model::tidy_copied_relations(values, &id, definitions);
     }
 }

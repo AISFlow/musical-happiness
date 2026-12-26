@@ -4,14 +4,17 @@
 //!
 //! - Owned ([`BodyDocument`], [`BodyNode`], [`PropertyValue`]): `#[serde(transparent)]`
 //!   over [`serde_json::Value`], so wire JSON and OpenAPI schemas are those of the value.
-//! - Borrowed ([`BodyNodeRef`], [`RelationItem`], [`PropertyValueRef`]): a read-only view of
-//!   a value where it lies, to look at it without a copy. They are no part of the wire.
+//! - Borrowed ([`BodyNodeRef`], [`RelationItem`], [`PropertyValueRef`], [`JsonMapRef`],
+//!   [`JsonMapMut`]): a view of JSON where it lies, to look at it (or, for the last, to
+//!   change it) without a copy. They are no part of the wire.
 
 use std::fmt;
 use std::ops::Index;
 
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+use crate::JsonMap;
 
 /// A validated or incoming `ProseMirror` / `TipTap` document JSON tree.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -191,3 +194,29 @@ impl PartialEq<PropertyValue> for Value {
 /// A property value read where it lies, such as an answer not yet known to be kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PropertyValueRef<'v>(pub(crate) &'v Value);
+
+/// A [`JsonMap`] read where it lies, such as the property values among a card's fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JsonMapRef<'v>(pub &'v Map<String, Value>);
+
+impl<'v> From<&'v Map<String, Value>> for JsonMapRef<'v> {
+    fn from(object: &'v Map<String, Value>) -> Self {
+        Self(object)
+    }
+}
+
+impl From<JsonMapRef<'_>> for JsonMap {
+    fn from(object: JsonMapRef<'_>) -> Self {
+        object.0.clone()
+    }
+}
+
+/// A [`JsonMap`] changed where it lies, such as the property values among a card's fields.
+#[derive(Debug, PartialEq, Eq)]
+pub struct JsonMapMut<'v>(pub &'v mut Map<String, Value>);
+
+impl<'v> From<&'v mut Map<String, Value>> for JsonMapMut<'v> {
+    fn from(object: &'v mut Map<String, Value>) -> Self {
+        Self(object)
+    }
+}

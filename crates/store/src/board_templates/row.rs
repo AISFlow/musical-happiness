@@ -31,7 +31,7 @@ pub(super) fn build_card_block(
         CARD_ICON_FIELD.to_owned(),
         Value::String(card_icon_for_template(&template.icon)),
     );
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(properties));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(properties));
     Block {
         id: new_id(),
         container_id: board.id.clone(),

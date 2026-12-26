@@ -1,11 +1,11 @@
-use fvoci_model::{Body, JsonMap, is_file_id, new_id};
+use fvoci_model::{ATTACHMENT_FILE_FIELD, BlockType, Body, JsonMap, is_file_id, new_id};
 use serde_json::json;
 
 use super::*;
 
 fn attachment(file: &str) -> Block {
     let mut fields = JsonMap::new();
-    fields.insert(ATTACHMENT_FILE_FIELD.to_owned(), file.into());
+    fields.insert(ATTACHMENT_FILE_FIELD.to_owned(), json!(file));
     Block {
         id: new_id(),
         block_type: BlockType::Attachment,
@@ -91,7 +91,7 @@ fn the_blocks_name_the_entries() {
     ignored.fields.remove(ATTACHMENT_FILE_FIELD);
     ignored
         .fields
-        .insert("attachmentId".to_owned(), "ignored.pdf".into());
+        .insert("attachmentId".to_owned(), json!("ignored.pdf"));
     blocks.push(ignored);
     let entries = Entries::of(&blocks);
     entries.point(&mut blocks);

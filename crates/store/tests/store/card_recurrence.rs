@@ -227,7 +227,7 @@ async fn the_next_card_is_linked_back_from_the_cards_its_two_way_links_name() {
     let next = next_of(&test, &completed).await;
     let linked = |card: &Block, prop: &str| -> Vec<String> {
         card.card_values()
-            .and_then(|values| values.get(prop))
+            .and_then(|values| values.0.get(prop))
             .and_then(Value::as_array)
             .map_or_default(|links| {
                 links

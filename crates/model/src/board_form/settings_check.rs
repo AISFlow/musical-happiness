@@ -13,7 +13,7 @@ use crate::allowlist::property_holds_nul;
 use crate::card_property::check_value_of;
 use crate::json_types::PropertyValueRef;
 use crate::{
-    CardPropertyDefinition, JsonMap, PropertyType, RefusalReason, Refusals,
+    CardPropertyDefinition, JsonMap, JsonMapMut, PropertyType, RefusalReason, Refusals,
     clear_values_of_another_kind,
 };
 
@@ -108,11 +108,11 @@ impl BoardFormSettings {
             .iter()
             .map(|field| field.property_id.as_str())
             .collect();
-        let defaults = &mut self.default_properties;
+        let defaults = JsonMapMut::from(&mut self.default_properties).0;
         defaults.retain(|id, _| {
             !asked.contains(id.as_str()) && asked_definition(definitions, id).is_some()
         });
-        clear_values_of_another_kind(defaults, definitions);
+        clear_values_of_another_kind(&mut *defaults, definitions);
         defaults.retain(|id, value| {
             !value.is_null()
                 && asked_definition(definitions, id).is_some_and(|definition| {

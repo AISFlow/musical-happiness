@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 use fvoci_model::formula::{ComputedDate, ComputedValue, DateMark, format_number};
 use fvoci_model::{
-    CSV_UTF8_BOM, Card, CardPropertyDefinition, JsonMap, PropertyType, guarded_csv_text, is_id,
+    CSV_UTF8_BOM, Card, CardPropertyDefinition, JsonMapRef, PropertyType, guarded_csv_text, is_id,
     relation_link_card,
 };
 use serde_json::Value;
@@ -151,7 +151,7 @@ fn cell(card: &Card, property: &CardPropertyDefinition, names: &CellNames) -> St
 
 /// The cards named by all relation properties in `properties`.
 pub(super) fn related_cards_in<'a>(
-    properties: &'a JsonMap,
+    JsonMapRef(properties): JsonMapRef<'a>,
     relations: &HashSet<&str>,
 ) -> Vec<&'a str> {
     properties

@@ -13,11 +13,11 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
-    Block, BlockError, BlockFields, BlockType, CardPropertyDefinition, JsonMap, PropertyValue,
-    RelationError, RelationProblem, check_relation_value, closes_relation_cycle,
-    gantt_dependency_property_ids, relation_link_card, relation_links_to_value,
-    relation_property_ids, tidy_copied_relations, validate_card_property_kinds,
-    validate_view_filter_values,
+    Block, BlockError, BlockFields, BlockType, CardPropertyDefinition, JsonMap, JsonMapMut,
+    JsonMapRef, PropertyValue, RelationError, RelationProblem, check_relation_value,
+    closes_relation_cycle, gantt_dependency_property_ids, relation_link_card,
+    relation_links_to_value, relation_property_ids, tidy_copied_relations,
+    validate_card_property_kinds, validate_view_filter_values,
 };
 use serde_json::Value;
 
@@ -93,10 +93,10 @@ pub(crate) fn check_values(
 /// The values of `block` that those of `existing` do not hold as they are.
 fn written_values(block: &Block, existing: Option<&Block>) -> JsonMap {
     let before = existing.and_then(Block::card_values);
-    block.card_values().map_or_default(|values| {
+    block.card_values().map_or_default(|JsonMapRef(values)| {
         values
             .iter()
-            .filter(|(id, value)| before.and_then(|before| before.get(*id)) != Some(*value))
+            .filter(|(id, value)| before.and_then(|before| before.0.get(*id)) != Some(*value))
             .map(|(id, value)| (id.clone(), value.clone()))
             .collect()
     })
@@ -137,11 +137,11 @@ pub(crate) fn check_new_card(
     })?;
     let relations = relation_property_ids(definitions);
     if card.block_type != BlockType::Card
-        || !values.keys().any(|id| relations.contains(id.as_str()))
+        || !values.0.keys().any(|id| relations.contains(id.as_str()))
     {
         return Ok(Vec::new());
     }
-    let written = values.clone();
+    let written = JsonMap::from(values);
     collect_written_relations(card, &written, None, definitions)
 }
 
@@ -195,7 +195,7 @@ fn gantt_dep_of(fields: &JsonMap) -> Option<&str> {
 fn collect_written_relations(
     block: &mut Block,
     written: &JsonMap,
-    before: Option<&JsonMap>,
+    before: Option<JsonMapRef<'_>>,
     definitions: &[CardPropertyDefinition],
 ) -> Result<Vec<NamedCards>, StoreError> {
     let invalid = |id: &str, source: BlockError| StoreError::InvalidBlock {
@@ -216,7 +216,7 @@ fn collect_written_relations(
             continue;
         };
         let had: HashSet<&str> = before
-            .and_then(|before| before.get(property))
+            .and_then(|before| before.0.get(property))
             .and_then(Value::as_array)
             .map_or_default(|items| items.iter().filter_map(relation_link_card).collect());
         let Some(links) =
@@ -242,7 +242,7 @@ fn collect_written_relations(
         }
     }
     if !normalized.is_empty() {
-        if let Some(values) = block.card_values_mut() {
+        if let Some(JsonMapMut(values)) = block.card_values_mut() {
             values.extend(normalized.into_iter().map(|(k, v)| (k, v.0)));
         }
         block.validate().map_err(|s| invalid(&block.id, s))?;
@@ -521,8 +521,8 @@ pub(crate) fn clear_copied_values(blocks: &mut [Block], definitions: &[CardPrope
     for block in blocks {
         block.drop_malformed_fields();
         let id = block.id.clone();
-        if let Some(values) = block.card_values_mut() {
-            fvoci_model::clear_values_of_another_kind(values, definitions);
+        if let Some(JsonMapMut(values)) = block.card_values_mut() {
+            fvoci_model::clear_values_of_another_kind(&mut *values, definitions);
             tidy_copied_relations(values, &id, definitions);
         }
     }

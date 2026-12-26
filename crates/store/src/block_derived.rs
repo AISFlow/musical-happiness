@@ -8,9 +8,9 @@
 use fvoci_model::BlockFields;
 use fvoci_model::scheduling::deadline::{deadline_point, due_mode_of};
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, JsonMap, assigned_users, is_card_done, is_id,
+    Block, BlockType, Container, ContainerKind, JsonMap, JsonMapRef, assigned_users, is_card_done,
+    is_id,
 };
-use serde_json::Value;
 
 use crate::db::{Id, OptTime, Param, Scope};
 use crate::error::StoreError;
@@ -297,9 +297,9 @@ pub(crate) fn card_derived<'a>(board: &Container, fields: &'a JsonMap) -> CardDe
     if board.is_template || fields.says_template() {
         return CardDerived::default();
     }
-    let values = fields.get("properties").and_then(Value::as_object);
+    let values = fields.card_values();
     let empty = JsonMap::new();
-    let read = values.unwrap_or(&empty);
+    let read = values.unwrap_or(JsonMapRef::from(&empty));
     // A whole day due in UTC or AoE is due at the moment it ends there (`deadline_point`).
     let due_property = board.effective_due_date_property_id();
     let mode = due_mode_of(

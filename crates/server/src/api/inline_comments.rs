@@ -44,7 +44,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 
 fn decode_payload<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
     let members = decode_json_object(body)?;
-    serde_json::from_value(serde_json::Value::Object(members)).map_err(AppError::bad_request)
+    serde_json::from_value(members.into()).map_err(AppError::bad_request)
 }
 
 #[derive(Debug, Default, Deserialize)]

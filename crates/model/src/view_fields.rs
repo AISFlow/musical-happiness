@@ -6,7 +6,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::JsonMap;
@@ -418,11 +418,11 @@ pub fn validate_view_filter_values(
     let Some(filter) = fields.view_filter() else {
         return Ok(());
     };
-    check_filter_values_node(filter, definitions)
+    check_filter_values_node(filter.0, definitions)
 }
 
 fn check_filter_values_node(
-    map: &JsonMap,
+    map: &Map<String, Value>,
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), ViewFieldsError> {
     if let Some(filters) = map.get("filters").and_then(Value::as_array) {

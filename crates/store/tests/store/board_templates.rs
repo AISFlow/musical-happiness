@@ -225,7 +225,7 @@ async fn assert_instantiate_and_cap(
         "date and week placeholders expanded"
     );
     assert_eq!(
-        card.card_values().and_then(|v| v.get(status_id)),
+        card.card_values().and_then(|v| v.0.get(status_id)),
         Some(&Value::String(open_opt.to_owned())),
         "default select property copied to card"
     );

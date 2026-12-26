@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::JsonMap;
 
 fn members(value: serde_json::Value) -> JsonMap {
     match value {

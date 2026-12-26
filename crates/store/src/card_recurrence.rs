@@ -84,7 +84,7 @@ pub(crate) fn repeats_on(board: &Container) -> bool {
 
 /// The values of the card's properties; none if its `properties` is no object.
 fn values_of(block: &Block) -> JsonMap {
-    block.card_values().cloned().unwrap_or_default()
+    block.card_values().map_or_default(JsonMap::from)
 }
 
 /// Refuses a recurrence set on a card of a board where cards do not repeat, or drops it
@@ -288,7 +288,7 @@ async fn complete_repeating_card(
                 values.insert(due.to_owned(), next_due.0);
             }
             let fields = &mut block.fields;
-            fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+            fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(values));
             fields.insert(RECURRENCE_FIELD.to_owned(), handed.to_value().0);
             block.body = block.body.as_ref().map(with_tasks_unchecked);
             forget_next(block);
@@ -388,7 +388,7 @@ pub(crate) async fn make_next(
     if let Some(icon) = completed.fields.get(CARD_ICON_FIELD) {
         fields.insert(CARD_ICON_FIELD.to_owned(), icon.clone());
     }
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(values));
     fields.insert(RECURRENCE_FIELD.to_owned(), handed.to_value().0);
     let mut cards = [Block {
         id,

@@ -375,7 +375,7 @@ async fn apply_reciprocal_link(
     let props_obj = updated
         .fields
         .entry(CARD_VALUES_FIELD.to_owned())
-        .or_insert_with(|| Value::Object(JsonMap::new()));
+        .or_insert_with(|| JsonMap::new().into());
     let Some(props) = props_obj.as_object_mut() else {
         return Ok(None);
     };
@@ -481,7 +481,7 @@ fn relation_card_ids(block: Option<&Block>, prop_id: &str) -> BTreeSet<String> {
     };
     block
         .card_values()
-        .and_then(|values| values.get(prop_id))
+        .and_then(|values| values.0.get(prop_id))
         .and_then(Value::as_array)
         .map_or_default(|items| {
             items

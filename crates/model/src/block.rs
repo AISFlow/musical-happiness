@@ -13,7 +13,7 @@ use crate::journal::{
     JOURNAL_ENTRY_TITLE_MAX_CHARS, JOURNAL_RECORDED_AT_FIELD, is_recorded_at_field,
 };
 use crate::view_fields::{drop_malformed_view_fields, validate_view_fields};
-use crate::{CleanFilename, JsonMap};
+use crate::{CleanFilename, JsonMap, JsonMapMut};
 
 mod block_type;
 mod error;
@@ -441,7 +441,8 @@ pub struct PropertyChanges {
 
 impl PropertyChanges {
     /// Sets the updated values in `values`, then removes the deleted ones.
-    pub fn apply_to(&self, values: &mut JsonMap) {
+    pub fn apply_to<'v>(&self, values: impl Into<JsonMapMut<'v>>) {
+        let values = values.into().0;
         for (id, value) in &self.updated {
             values.insert(id.clone(), value.clone());
         }
@@ -453,16 +454,13 @@ impl PropertyChanges {
     /// Applies the changes to the `properties` field of a block's fields, made an empty
     /// object first if it is absent or no object and there is a value to set.
     fn apply_to_fields(&self, fields: &mut JsonMap) {
-        if self.updated.is_empty() && fields.card_values().is_none() {
-            return;
+        if fields.card_values().is_none() {
+            if self.updated.is_empty() {
+                return;
+            }
+            fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(JsonMap::new()));
         }
-        let props = fields
-            .entry(CARD_VALUES_FIELD)
-            .or_insert_with(|| Value::Object(JsonMap::new()));
-        if !props.is_object() {
-            *props = Value::Object(JsonMap::new());
-        }
-        if let Value::Object(values) = props {
+        if let Some(values) = fields.card_values_mut() {
             self.apply_to(values);
         }
     }

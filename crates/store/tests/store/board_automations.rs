@@ -183,7 +183,7 @@ impl Scene {
 pub(crate) fn value<'b>(card: &'b Block, property: &str) -> Option<&'b Value> {
     card.fields
         .card_values()
-        .and_then(|values| values.get(property))
+        .and_then(|values| values.0.get(property))
 }
 
 /// A rule of the board, a run of it and a deadline it took, for the tests that look

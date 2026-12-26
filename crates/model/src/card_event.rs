@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::block::Block;
-use crate::{JsonMap, PropertyValue};
+use crate::{JsonMap, JsonMapRef, PropertyValue};
 
 /// What was done to a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
@@ -181,9 +181,9 @@ pub fn card_changes(before: &Block, after: &Block) -> Vec<CardChange> {
         Value::Bool(after.is_template()),
     );
     let (was, is) = (properties_of(before), properties_of(after));
-    let named: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+    let named: BTreeSet<&String> = was.0.keys().chain(is.0.keys()).collect();
     for id in named {
-        let value = |values: &JsonMap| values.get(id).cloned().unwrap_or(Value::Null);
+        let value = |values: JsonMapRef<'_>| values.0.get(id).cloned().unwrap_or(Value::Null);
         push(CardEventKind::Property, Some(id), value(was), value(is));
     }
     changes
@@ -199,13 +199,11 @@ fn parent_value(parent_id: &str) -> Value {
 }
 
 /// The values of a card's properties; none if its `properties` is no object.
-fn properties_of(block: &Block) -> &JsonMap {
+fn properties_of(block: &Block) -> JsonMapRef<'_> {
     static NONE: std::sync::LazyLock<JsonMap> = std::sync::LazyLock::new(JsonMap::new);
     block
-        .fields
-        .get("properties")
-        .and_then(Value::as_object)
-        .unwrap_or(&NONE)
+        .card_values()
+        .unwrap_or_else(|| JsonMapRef::from(&*NONE))
 }
 
 #[cfg(test)]

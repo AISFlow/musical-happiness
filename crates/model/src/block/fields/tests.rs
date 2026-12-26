@@ -84,7 +84,9 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
     assert_eq!(view.fields.default_template_id(), Some("t"));
     assert_eq!(
         view.fields.view_filter(),
-        json!({"operation": "and", "filters": []}).as_object()
+        json!({"operation": "and", "filters": []})
+            .as_object()
+            .map(JsonMapRef)
     );
     let odd = block(
         "v",
@@ -95,7 +97,8 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
     assert_eq!(odd.fields.default_template_id(), None);
     assert_eq!(odd.card_values(), None, "properties that are no object");
     let card = block("c", BlockType::Card, json!({"properties": {"p": "x"}}));
-    assert_eq!(card.card_values(), json!({"p": "x"}).as_object());
+    let values = json!({"p": "x"});
+    assert_eq!(card.card_values(), values.as_object().map(JsonMapRef));
 }
 
 #[test]

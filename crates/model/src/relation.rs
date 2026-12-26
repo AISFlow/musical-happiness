@@ -20,7 +20,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::card_property::{CardPropertyDefinition, PropertyType};
-use crate::{JsonMap, PropertyValue, RelationItem};
+use crate::{JsonMapMut, PropertyValue, RelationItem};
 
 /// The most cards one relation value names.
 pub const RELATION_LIMIT: usize = 50;
@@ -336,13 +336,13 @@ pub fn check_relation_value<S: BuildHasher>(
 /// preserving `kind` and `lagDays`. For copies of stored cards, whose values may be
 /// older than the rules or than a change of the definitions. Which of the cards named
 /// are there, and so what is left of [`RELATION_LIMIT`], is for the copy to settle.
-pub fn tidy_copied_relations(
-    values: &mut JsonMap,
+pub fn tidy_copied_relations<'v>(
+    values: impl Into<JsonMapMut<'v>>,
     card_id: &str,
     definitions: &[CardPropertyDefinition],
 ) {
     let relations = relation_property_ids(definitions);
-    for (id, value) in values.iter_mut() {
+    for (id, value) in values.into().0 {
         if !relations.contains(id.as_str()) {
             continue;
         }
@@ -442,7 +442,7 @@ mod tests {
 
     use super::*;
 
-    fn object(value: Value) -> JsonMap {
+    fn object(value: Value) -> crate::JsonMap {
         match value {
             Value::Object(object) => object,
             other => panic!("not an object: {other}"),

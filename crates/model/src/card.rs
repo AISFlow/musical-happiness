@@ -9,7 +9,6 @@ use serde_json::Value;
 use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::JsonMap;
 use crate::block::{
     Block, BlockPatch, BlockType, CARD_VALUES_FIELD, PropertyChanges, TEMPLATE_FIELD,
 };
@@ -23,6 +22,7 @@ use crate::recurrence::{
     RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD, Recurrence,
 };
 use crate::refusal::{RefusalReason, Refusals};
+use crate::{JsonMap, JsonMapMut};
 
 /// The member of a card's fields that holds its icon.
 pub const CARD_ICON_FIELD: &str = "icon";
@@ -237,7 +237,7 @@ impl Card {
     pub fn hide_people(&mut self, people: &PersonProperties) {
         self.created_by.clear();
         self.modified_by.clear();
-        people.hide_values(&mut self.properties);
+        people.hide_values(JsonMapMut::from(&mut self.properties));
         if let Some(body) = self.body.as_mut() {
             body.clear_mentions();
         }
@@ -416,7 +416,7 @@ impl From<Card> for Block {
         let mut fields = JsonMap::new();
         fields.insert(CARD_ICON_FIELD.to_owned(), Value::from(card.icon));
         fields.insert(TEMPLATE_FIELD.to_owned(), Value::from(card.is_template));
-        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(card.properties));
+        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(card.properties));
         if let Some(recurrence) = card.recurrence {
             fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value().0);
         }

@@ -13,7 +13,7 @@ use crate::container::Container;
 use crate::date_value::{check_date_value, is_calendar_date, utc_date};
 use crate::id::new_id;
 use crate::refusal::{RefusalReason, Refusals};
-use crate::{JsonMap, PropertyValue};
+use crate::{JsonMap, JsonMapRef, PropertyValue};
 
 /// Maximum number of card identifiers accepted in one multi-card move, delete, or restore.
 pub const MAX_CARD_BATCH: usize = 200;
@@ -53,8 +53,8 @@ pub struct CardDuePoint {
 
 /// Evaluates whether a card's `properties` satisfy `done_when` against `definitions`.
 #[must_use]
-pub fn is_card_done(
-    values: &JsonMap,
+pub fn is_card_done<'v>(
+    values: impl Into<JsonMapRef<'v>>,
     definitions: &[CardPropertyDefinition],
     done_when: Option<&DoneWhen>,
 ) -> bool {
@@ -64,7 +64,7 @@ pub fn is_card_done(
     let Some(def) = definitions.iter().find(|d| d.id == rule.property_id) else {
         return false;
     };
-    let Some(value) = values.get(&rule.property_id) else {
+    let Some(value) = values.into().0.get(&rule.property_id) else {
         return false;
     };
     match def.property_type {
@@ -85,12 +85,12 @@ pub fn is_card_done(
 /// Extracts the [`CardDuePoint`] of a card's `properties` using the board's effective
 /// due-date property (`due_date_property_id` or else the board's first `date` property).
 #[must_use]
-pub fn extract_card_due_point(
-    values: &JsonMap,
+pub fn extract_card_due_point<'v>(
+    values: impl Into<JsonMapRef<'v>>,
     due_property_id: Option<&str>,
 ) -> Option<CardDuePoint> {
     let prop_id = due_property_id?;
-    let obj = values.get(prop_id)?.as_object()?;
+    let obj = values.into().0.get(prop_id)?.as_object()?;
     check_date_value(obj).ok()?;
     let target = obj.get("to").unwrap_or_else(|| &obj["from"]);
     if let Some(day) = target.as_str().filter(|s| is_calendar_date(s)) {
@@ -113,11 +113,11 @@ pub fn extract_card_due_point(
 /// [`extract_card_due_point`] indexes), by the board's effective due-date property;
 /// `None` for a due value of one date or of a time.
 #[must_use]
-pub fn extract_card_due_first_date(
-    values: &JsonMap,
+pub fn extract_card_due_first_date<'v>(
+    values: impl Into<JsonMapRef<'v>>,
     due_property_id: Option<&str>,
 ) -> Option<String> {
-    let obj = values.get(due_property_id?)?.as_object()?;
+    let obj = values.into().0.get(due_property_id?)?.as_object()?;
     check_date_value(obj).ok()?;
     obj.get("to")?.as_str()?;
     obj.get("from")?

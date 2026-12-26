@@ -61,7 +61,7 @@ impl Store {
             for row in rows.iter().take(limit) {
                 let mut fields = fvoci_model::JsonMap::new();
                 for (index, name) in [(5, "frontmatter"), (6, "icon")] {
-                    if let Some(value) = row.opt_json_as(index, "fields")? {
+                    if let Some(value) = row.opt_json_as::<serde_json::Value>(index, "fields")? {
                         fields.insert(name.to_owned(), value);
                     }
                 }

@@ -338,7 +338,7 @@ fn related_ids<'b>(block: &'b Block, relations: &RelationProperties) -> Vec<&'b 
     }
     properties
         .iter()
-        .filter_map(|property| values.get(property).and_then(Value::as_array))
+        .filter_map(|property| values.0.get(property).and_then(Value::as_array))
         .flatten()
         .filter_map(relation_link_card)
         .collect()
@@ -375,7 +375,7 @@ fn rename_relations(
         return;
     };
     for property in properties {
-        let Some(Value::Array(items)) = values.get_mut(property) else {
+        let Some(Value::Array(items)) = values.0.get_mut(property) else {
             continue;
         };
         items.retain_mut(|item| {
