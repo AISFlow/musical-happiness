@@ -118,11 +118,11 @@ describe('a condition in words', () => {
   });
 });
 
-describe('the copies in the "…" of a view', () => {
-  it('give the cards the view shows, those its filter leaves out left out, and say so', async () => {
-    const writeText = fakeClipboard();
+describe('the copies in the "…" of a table', () => {
+  /** Opens "…" over a view that shows the cards to do. */
+  async function openMore(title: string): Promise<void> {
     const { board } = await openFirstBoard(setup([PLAN]));
-    const view = viewCalled(board, 'Table');
+    const view = viewCalled(board, title);
     const shown = { ...view, fields: { ...view.fields, filter: group('and', TODO) } };
     render(ViewHeader, {
       props: {
@@ -140,9 +140,15 @@ describe('the copies in the "…" of a view', () => {
     await fireEvent.pointerDown(more, { button: 0, ctrlKey: false, pointerType: 'mouse' });
     await fireEvent.click(more, { detail: 1 });
     await tick();
-    const line = document.querySelector<HTMLElement>('[data-action="copy-markdown"]');
-    if (!line) throw new Error('"…" offers no copy');
-    await fireEvent.click(line);
+  }
+  const line = (id: string) => document.querySelector<HTMLElement>(`[data-action="${id}"]`);
+
+  it('give the cards the view shows, those its filter leaves out left out, and say so', async () => {
+    const writeText = fakeClipboard();
+    await openMore('Table');
+    const copy = line('copy-markdown');
+    if (!copy) throw new Error('"…" offers no copy');
+    await fireEvent.click(copy);
     await waitFor(() => {
       expect(screen.getByTestId('copy-status')).toHaveTextContent(
         'Copied as a Markdown table. Cards: 2',
@@ -152,5 +158,12 @@ describe('the copies in the "…" of a view', () => {
       '| Alpha | To do | 3 | TRUE |',
       '| =1+1 \\| Beta | To do | 5 | FALSE |',
     ]);
+  });
+
+  it('are not offered by a view that is no table, which still saves its file', async () => {
+    await openMore('Board');
+    expect(line('export-csv')).not.toBeNull();
+    expect(line('copy-csv')).toBeNull();
+    expect(line('copy-markdown')).toBeNull();
   });
 });

@@ -95,8 +95,9 @@ export function rnrStudioActions(
 }
 
 /**
- * "Copy as CSV" and "Copy as Markdown table": the cards the view shows as they are
- * when the line is pressed, on the clipboard, and what came of it said by `status`.
+ * "Copy as CSV" and "Copy as Markdown table", of a view that is a table: the cards
+ * it shows as they are when the line is pressed, on the clipboard, and what came of
+ * it said by `status`.
  */
 function copyActions(
   board: BoardStore,
@@ -333,7 +334,10 @@ export function viewMenuActions(
     options.cardHref,
     separated,
   );
-  const copies = exportCards && copying ? copyActions(board, view, exportCards, copying) : [];
+  const copies =
+    exportCards && copying && view.fields.viewType === 'table'
+      ? copyActions(board, view, exportCards, copying)
+      : [];
   const exports = save ? [save, ...copies, ...others] : [];
   const before = [...tools, ...importing, ...exports];
   const insights = insightsActions(before.length > 0, options.onOpenInsights);

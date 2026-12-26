@@ -1,16 +1,14 @@
 /**
  * The summary row of a table (features/views/table/TableSummaryRow.svelte): what
  * each kind of column says before anything is chosen, the calculations a press
- * offers, and whose the choice is: the view's for whoever may change it, the
- * reader's own, on this device, for anyone else.
+ * offers whoever may change the view, and that it offers nobody else any.
  */
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { OwnChoices } from '$lib/features/views/own-choices.svelte.ts';
 import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
-import { VIEW_READER } from '$lib/state/view-looks.ts';
 
 import { openFirstBoard, setup } from '../../state/support.ts';
 import { PLAN, viewCalled } from '../views/plan-seed.ts';
@@ -19,7 +17,6 @@ import TableHarness from './TableHarness.svelte';
 
 afterEach(() => {
   cleanup();
-  localStorage.clear();
 });
 
 const cell = (column: string): HTMLElement => {
@@ -32,8 +29,6 @@ const cell = (column: string): HTMLElement => {
 
 async function mount(readOnly = false): Promise<{ board: BoardStore; viewId: string }> {
   const { board } = await openFirstBoard(setup([PLAN]));
-  // This device is signed in as the reader: what they choose is kept on it.
-  localStorage.setItem(VIEW_READER, board.workspace.me?.id ?? '');
   if (readOnly) board.permissions = { ...READ_ONLY_PERMISSIONS };
   const viewId = viewCalled(board, 'Table').id;
   render(TableHarness, { props: { board, viewId } });
@@ -86,27 +81,11 @@ describe('the summary row of a table', () => {
     expect(board.view(viewId)?.fields.columnCalculations).toEqual({ ready: 'none' });
   });
 
-  it("keeps a reader's choice to themselves: the view and the server hear nothing of it", async () => {
-    const { board, viewId } = await mount(true);
-    const setViewFields = vi.spyOn(board, 'setViewFields');
-    await choose('hours', 'max');
-    await waitFor(() => {
-      expect(cell('hours')).toHaveTextContent(/Max\s*5/);
-    });
-    expect(setViewFields).not.toHaveBeenCalled();
-    expect(board.view(viewId)?.fields.columnCalculations).toEqual({});
-
-    // The one that says nothing is a choice too, over what the column says at first.
-    await choose('ready', 'none');
-    await waitFor(() => {
-      expect(cell('ready')).toHaveAttribute('data-calculation', 'none');
-    });
-
-    // Another visit of theirs on this device reads both back, and nobody else's does.
-    const visit = new OwnChoices('table-calculation');
-    const reader = board.workspace.me?.id;
-    expect(visit.get(reader, viewId, 'hours')).toBe('max');
-    expect(visit.get(reader, viewId, 'ready')).toBe('none');
-    expect(visit.get('another', viewId, 'hours')).toBeUndefined();
+  it('says what the view says to a reader who may not change it, and offers nothing', async () => {
+    await mount(true);
+    expect(cell('ready')).toHaveTextContent(/33\s*%/);
+    await fireEvent.click(cell('hours'));
+    await tick();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 });

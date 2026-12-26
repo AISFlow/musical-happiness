@@ -29,10 +29,12 @@
     /** The result as text; empty without a calculation. */
     result: string;
     options: readonly CalculationOption[];
+    /** The reader may change the view. */
+    canEdit: boolean;
     onChoose: (option: CalculationOption) => void;
   }
 
-  let { id, name, pinned = false, option, result, options, onChoose }: Props = $props();
+  let { id, name, pinned = false, option, result, options, canEdit, onChoose }: Props = $props();
 
   let open = $state(false);
 
@@ -59,25 +61,28 @@
     data-calculation={option}
     data-pinned={pinned ? '' : undefined}
     class={[
-      'group/calculation flex min-w-0 cursor-pointer items-center justify-end gap-1.5 border-e border-t bg-background px-2 text-xs hover:bg-muted aria-expanded:bg-muted',
+      'group/calculation flex min-w-0 items-center justify-end gap-1.5 border-e border-t bg-background px-2 text-xs',
       ROW_HEIGHT,
       CELL_FOCUS,
       pinned && PINNED,
+      canEdit && 'cursor-pointer hover:bg-muted aria-expanded:bg-muted',
     ]}
     onpointerdown={undefined}
     onpointerup={undefined}
     onkeydown={undefined}
     onclick={() => {
-      open = true;
+      if (canEdit) open = true;
     }}
   >
     {#if option === 'none'}
-      <span
-        class="flex items-center gap-1 text-muted-foreground can-hover:opacity-0 can-hover:group-hover/calculations:opacity-100 can-hover:group-focus-visible/calculation:opacity-100 can-hover:group-aria-expanded/calculation:opacity-100"
-      >
-        {calculationShortName(option)}
-        <ChevronUpIcon class="size-3.5" aria-hidden="true" />
-      </span>
+      {#if canEdit}
+        <span
+          class="flex items-center gap-1 text-muted-foreground can-hover:opacity-0 can-hover:group-hover/calculations:opacity-100 can-hover:group-focus-visible/calculation:opacity-100 can-hover:group-aria-expanded/calculation:opacity-100"
+        >
+          {calculationShortName(option)}
+          <ChevronUpIcon class="size-3.5" aria-hidden="true" />
+        </span>
+      {/if}
     {:else}
       <span class="truncate text-muted-foreground" data-slot="calculation-name">
         {calculationShortName(option)}
@@ -87,10 +92,14 @@
   </div>
 {/snippet}
 
-<ActionMenu
-  bind:open
-  title={m.table_calculation({ name })}
-  {actions}
-  align="start"
-  trigger={cell}
-/>
+{#if canEdit}
+  <ActionMenu
+    bind:open
+    title={m.table_calculation({ name })}
+    {actions}
+    align="start"
+    trigger={cell}
+  />
+{:else}
+  {@render cell({})}
+{/if}

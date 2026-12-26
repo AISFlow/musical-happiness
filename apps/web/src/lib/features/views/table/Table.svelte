@@ -393,7 +393,6 @@
         {cards}
         columns={[table.titleColumn, ...table.columns]}
         context={table.context}
-        reader={board.workspace.me?.id}
         canEdit={table.canEdit}
         rowIndex={windowed ? win.layout.totalsIndex : undefined}
         onChoose={(columnId: string, option: CalculationOption) => {

@@ -4,16 +4,8 @@
   is in. The title counts them and a checkbox says how many are ticked, until
   another calculation is chosen; the other columns say nothing until one is.
 
-  Whoever may change the view chooses for everyone who opens it. Any other
-  reader chooses for themselves, on this device (../own-choices.svelte.ts):
-  what they choose stands in place of what the view says, on their screen only.
+  Whoever may change the view chooses, for everyone who opens it.
 -->
-<script lang="ts" module>
-  import { OwnChoices } from '../own-choices.svelte.ts';
-
-  const readersCalculations = new OwnChoices('table-calculation');
-</script>
-
 <script lang="ts">
   import type { DisplayContext } from '$lib/logic/format.ts';
   import type { CalculationOption } from '$lib/logic/properties.ts';
@@ -31,33 +23,15 @@
     /** The columns of the table, the title column among them. */
     columns: readonly TableColumn[];
     context: DisplayContext;
-    /** Who looks at the table: none on a public link. */
-    reader: string | undefined;
     /** The reader may change the view. */
     canEdit: boolean;
     /** Where the row stands among all of a table that is drawn in part. */
     rowIndex: number | undefined;
-    /** Stores what an editor chose in the view. */
+    /** Stores in the view what was chosen. */
     onChoose: (columnId: string, option: CalculationOption) => void;
   }
 
-  let { view, cards, columns, context, reader, canEdit, rowIndex, onChoose }: Props = $props();
-
-  /** What the view says, with what a reader who may not change it chose over it. */
-  const chosen = $derived.by((): Readonly<Record<string, string>> => {
-    const stored = view.fields.columnCalculations;
-    if (canEdit) return stored;
-    const own = columns.flatMap(({ id }): [string, string][] => {
-      const option = readersCalculations.get(reader, view.id, id);
-      return option === undefined ? [] : [[id, option]];
-    });
-    return { ...stored, ...Object.fromEntries(own) };
-  });
-
-  function choose(columnId: string, option: CalculationOption): void {
-    if (canEdit) onChoose(columnId, option);
-    else readersCalculations.set(reader, view.id, columnId, option);
-  }
+  let { view, cards, columns, context, canEdit, rowIndex, onChoose }: Props = $props();
 </script>
 
 <div role="rowgroup" data-sticky="bottom" class="sticky bottom-0 z-20">
@@ -69,7 +43,7 @@
     class={['group/calculations', ROW]}
   >
     {#each columns as { id, template } (id)}
-      {@const option = calculationOf(chosen, template)}
+      {@const option = calculationOf(view.fields.columnCalculations, template)}
       <CalculationCell
         {id}
         name={template.name}
@@ -77,8 +51,9 @@
         {option}
         result={calculationResult(option, cards, template, context)}
         options={calculationOptions(template)}
+        {canEdit}
         onChoose={(next: CalculationOption) => {
-          choose(id, next);
+          onChoose(id, next);
         }}
       />
     {/each}
