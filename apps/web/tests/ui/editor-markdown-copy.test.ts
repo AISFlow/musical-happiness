@@ -3,7 +3,8 @@
  * says is checked as text, and against the app's own reader, which reads the
  * same Markdown: a body made of what Markdown has comes back the same.
  */
-import { Editor } from '@tiptap/core';
+import { Editor, getSchema } from '@tiptap/core';
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -13,6 +14,7 @@ import {
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import { markdownToBlocks } from '$lib/editor/markdown.ts';
 import { markdownCopyOf, type CopyNames } from '$lib/editor/markdown-copy.ts';
+import { pastedMarkdown } from '$lib/editor/markdown-paste.ts';
 import { toStoredDoc, type DocNode } from '$lib/editor/schema.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 
@@ -258,26 +260,124 @@ describe('a body copied as Markdown', () => {
   });
 
   it.each<[string, DocNode[], string]>([
-    ['bold in quotation marks', [text('"단어"', 'bold'), text('는')], '**"단어"**&#45716;'],
-    ['brackets in bold', [text('단어(word)', 'bold'), text('는')], '**단어(word)**&#45716;'],
-    ['a letter before it', [text('그는'), text('"예"', 'italic')], '그&#45716;*"예"*'],
-    ['struck text', [text('“값”', 'strike'), text('이')], '~~“값”~~&#51060;'],
-    ['a backslash before the letter', [text('\\는'), text('(a)', 'bold')], '\\\\&#45716;**(a)**'],
-    ['letters on both sides', [text('가'), text('나', 'bold'), text('다')], '가**나**다'],
-    ['spaces around', [text('a '), text('"b"', 'bold'), text(' c')], 'a **"b"** c'],
+    ['bold that ends in a sign', [text('중요!', 'bold'), text('는')], '<strong>중요!</strong>는'],
+    ['bold that ends in a bracket', [text('A(1)', 'bold'), text('을')], '<strong>A(1)</strong>을'],
+    ['italics that end in a sign', [text('확인?', 'italic'), text('이')], '<em>확인?</em>이'],
+    ['bold in quotation marks', [text('"단어"', 'bold'), text('는')], '<strong>"단어"</strong>는'],
+    ['a letter before it', [text('그는'), text('"예"', 'italic')], '그는<em>"예"</em>'],
+    ['struck text', [text('“값”', 'strike'), text('이')], '<del>“값”</del>이'],
+    ['bold italics', [text('네!', 'bold', 'italic'), text('를')], '<strong>*네!*</strong>를'],
+    ['English', [text('really?', 'bold'), text('s')], '<strong>really?</strong>s'],
+    ['a backslash before it', [text('\\는'), text('(a)', 'bold')], '\\는<strong>(a)</strong>'],
+    [
+      'a mark inside that is a tag itself',
+      [text('가'), text('(나)', 'bold', 'strike'), text('다', 'bold'), text('라')],
+      '가<strong><del>(나)</del>다</strong>라',
+    ],
     [
       'bold that touches italics',
       [text('가', 'italic'), text('(나)', 'bold', 'italic'), text('다', 'bold')],
-      '_가_**_(나)_&#45796;**',
+      '_가_**<em>(나)</em>다**',
     ],
     [
       'one letter between two marks',
       [text('는'), text('가', 'bold'), text('(b)', 'strike', 'bold')],
-      '&#45716;**&#44032;~~(b)~~**',
+      '는**가<del>(b)</del>**',
     ],
-  ])('closes every mark where Markdown closes it: %s', (_kind, line, written) => {
+    // GitHub looks past the `~` for the letter; `marked` does, too.
+    [
+      'a mark right before struck text',
+      [text('중요!', 'bold'), text('취소', 'strike')],
+      '<strong>중요!</strong>~~취소~~',
+    ],
+    [
+      'a mark right after struck text',
+      [text('취소', 'strike'), text('(중요)', 'bold')],
+      '~~취소~~<strong>(중요)</strong>',
+    ],
+  ])('writes a mark in HTML where Markdown has none: %s', (_kind, line, written) => {
     expect(copied(paragraph(...line))).toBe(`${written}\n`);
     expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
+  });
+
+  it.each<[string, DocNode[], string]>([
+    ['letters on both sides', [text('가'), text('나', 'bold'), text('다')], '가**나**다'],
+    ['a letter at its end', [text('중요', 'bold'), text('는')], '**중요**는'],
+    ['a space after it', [text('중요!', 'bold'), text(' 는')], '**중요!** 는'],
+    ['a sign after it', [text('중요!', 'bold'), text(', 꼭')], '**중요!**, 꼭'],
+    ['the end of the line', [text('꼭 '), text('확인?', 'italic')], '꼭 *확인?*'],
+    ['spaces around', [text('a '), text('"b"', 'bold'), text(' c')], 'a **"b"** c'],
+    ['a sign before a letter in ASCII', [text('(a', 'bold'), text('b')], '**(a**b'],
+  ])('writes a mark in its signs where Markdown reads them: %s', (_kind, line, written) => {
+    expect(copied(paragraph(...line))).toBe(`${written}\n`);
+    expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
+  });
+
+  it('has a reason for the tags: Markdown reads the signs there as letters', () => {
+    for (const letters of [
+      '**중요!**는',
+      '**A(1)**을',
+      '*확인?*이',
+      '그는*"예"*',
+      '**중요!**~~취소~~',
+    ]) {
+      expect(JSON.stringify(readBack(letters)), letters).not.toMatch(/bold|italic/);
+    }
+  });
+
+  it('closes every mark, whatever letters and signs stand around it', () => {
+    const letters = fc.constantFrom(...Array.from('가는a1!?.,"()“”、€*_~<&\\ '));
+    const run = fc.record({
+      words: fc.string({ unit: letters, minLength: 1, maxLength: 4 }),
+      marks: fc.subarray(['bold', 'italic', 'strike']),
+      linked: fc.boolean(),
+    });
+    /** Each letter of a line with its marks. A space has none, and none is kept at the line's ends. */
+    const lettersOf = (nodes: readonly DocNode[] = []): string =>
+      nodes
+        .flatMap(({ text: words = '', marks = [] }) => {
+          const names = marks.map(({ type }) => type).sort();
+          return Array.from(words, (letter) =>
+            letter === ' ' ? ' ' : `${letter}${names.join('+')};`,
+          );
+        })
+        .join('')
+        .trim();
+    fc.assert(
+      fc.property(fc.array(run, { minLength: 1, maxLength: 5 }), (runs) => {
+        const line = runs.map(({ words, marks, linked }) =>
+          text(words, ...marks, ...(linked ? [link(ADDRESS)] : [])),
+        );
+        const written = copied(paragraph(...line));
+        expect(written).not.toMatch(/&#/);
+        const { content } = markdownToBlocks(written);
+        expect(lettersOf(content[0]?.content), written).toBe(lettersOf(line));
+      }),
+      { numRuns: 1_000 },
+    );
+  });
+
+  it('is pasted back as it was, its marks before a particle too', () => {
+    const body = [
+      heading(2, text('"공지"', 'bold'), text('는 여기')),
+      paragraph(text('중요!', 'bold'), text('는 '), text('확인?', 'italic'), text('이')),
+      bullets(
+        item(paragraph(text('A(1)', 'bold'), text('을'))),
+        item(paragraph(text('“값”', 'strike'), text('이'))),
+      ),
+      table(
+        row(header({}, paragraph(text('이름'))), header({}, paragraph(text('값')))),
+        row(
+          cell({}, paragraph(text('네!', 'bold', 'italic'), text('를'))),
+          cell({}, paragraph(text('a|b)', 'bold'), text('도'))),
+        ),
+      ),
+    ];
+    const schema = getSchema(bodyExtensions());
+    const pasted = pastedMarkdown(copied(...body), schema);
+    expect(pasted?.map((node) => node.toJSON() as DocNode)).toEqual(
+      canonical(body).map((node) => schema.nodeFromJSON(node).toJSON() as DocNode),
+    );
   });
 
   it.each<[string, DocNode[], string]>([
