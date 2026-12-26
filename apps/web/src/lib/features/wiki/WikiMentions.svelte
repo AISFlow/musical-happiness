@@ -3,8 +3,8 @@
   each with the words around it: fifty at most, the one changed last first, of
   what the reader reads; never a diary's. Closed until the reader opens it.
 
-  "Link" puts a reference in the place of the first mention in the text, "Link
-  all" of each one, where a page or a unit says the name more than once. Code,
+  "Link" puts a reference in the place of the mention shown, "Link all" of each
+  one, where a page or a unit says the name more than once. Code,
   links, and what is a part of a longer name are left as they are, and a text
   that says it in no other way has no button, and says why, around the words
   that are in the way. In a card the server links what it finds first, so one
@@ -93,7 +93,7 @@
     ),
   );
 
-  async function link({ mention, source }: Row, which: 'first' | 'all'): Promise<void> {
+  async function link({ mention, source }: Row, which: number | 'all'): Promise<void> {
     const done = await mentions.link(mention, which);
     if (done) onlinked(source, done.body);
     await tick();
@@ -128,7 +128,8 @@
       <ul id="{uid}-list" class="list">
         {#each shown as row (row.mention.sourceId)}
           {@const { mention, title, contexts, links, source } = row}
-          {@const context = contexts.find(said) ?? contexts[0]}
+          {@const at = mention.sourceKind === 'card' ? 0 : Math.max(0, contexts.findIndex(said))}
+          {@const context = contexts[at]}
           {@const href = places?.href(source)}
           {@const busy = mentions.linking !== undefined}
           <li class="row" data-mention={mention.sourceId}>
@@ -171,7 +172,7 @@
                   class="roomy:min-h-touch"
                   aria-label={m.wiki_mention_link_in({ title })}
                   aria-disabled={busy}
-                  onclick={() => void link(row, 'first')}
+                  onclick={() => void link(row, at)}
                 >
                   {m.knowledge_mention_link()}
                 </Button>

@@ -49,7 +49,7 @@ async function made(body: DocNode = text('The Plan is late')) {
   const log = await backend.wiki.createPage(wiki.id, { title: 'Log' });
   await backend.wiki.patchPage(wiki.id, log.id, { body, readAt: log.updatedAt });
   const source: MentionSource = { id: log.id, kind: 'page', containerId: wiki.id, term: 'Plan' };
-  const link = (which: 'first' | 'all' = 'all', from = source) =>
+  const link = (which: number | 'all' = 'all', from = source) =>
     linkInSource(backend, workspaceId, target, from, which);
   const bodyOf = async () => (await backend.wiki.page(wiki.id, log.id)).body;
   return { backend, world, workspaceId, target, call, source, link, bodyOf };
@@ -186,11 +186,11 @@ describe('a text that says the name', () => {
     await call('Scheme');
     const inUnit: MentionSource = { ...source, id: unit.id, kind: 'unit', containerId: course.id };
     expect(await link()).toEqual({ linked: 0, body: await bodyOf(), renamed: true });
-    expect(await link('first', inUnit)).toEqual({ linked: 0, body, renamed: true });
+    expect(await link(0, inUnit)).toEqual({ linked: 0, body, renamed: true });
     for (const each of patched) expect(each).not.toHaveBeenCalled();
 
     await call('Scheme', 'Plan');
-    expect((await link('first', inUnit)).linked).toBe(1);
+    expect((await link(0, inUnit)).linked).toBe(1);
   });
 
   it('is not written where the name is lost between two tries', async () => {
@@ -205,22 +205,55 @@ describe('a text that says the name', () => {
 });
 
 describe('a card that says the name', () => {
-  /** What becomes of the seed's card "Alpha" with this body, and whether the server was asked. */
-  async function linked(body: DocNode) {
-    const { backend, world, source, link } = await made();
+  /** The seed's card "Alpha" with this body, which the page may be linked in. */
+  async function saying(body: DocNode) {
+    const { source, world, ...rest } = await made();
     const card = [...world.blocks.values()].find((block) => block.title === 'Alpha');
     if (!card) throw new Error('the seed has no card');
     card.body = body;
+    const { id, containerId } = card;
+    const from: MentionSource = { ...source, id, kind: 'card', containerId };
+    return { ...rest, from };
+  }
+  /** What becomes of it, and whether the server was asked. */
+  async function linked(body: DocNode) {
+    const { backend, link, from } = await saying(body);
     const asked = vi.spyOn(backend.knowledge, 'linkMention');
-    const from: MentionSource = {
-      ...source,
-      id: card.id,
-      kind: 'card',
-      containerId: card.containerId,
-    };
-    return { done: await link('first', from), asked: asked.mock.calls.length, from };
+    return { done: await link(0, from), asked: asked.mock.calls.length, from };
   }
   const many = words('Plan '.repeat(MENTIONS_MAX + 20));
+
+  it('is read once the names of the page are known, and the server is asked right after', async () => {
+    const { backend, call, link, from } = await saying(text('The Plan'));
+    const names = vi.spyOn(backend.knowledge, 'properties');
+    const read = vi.spyOn(backend, 'card');
+    const asked = vi.spyOn(backend.knowledge, 'linkMention');
+    let come = (): void => undefined;
+    names.mockReturnValueOnce(
+      new Promise((resolve) => {
+        come = () => {
+          resolve({ aliases: ['Plan'], tags: [], properties: [] });
+        };
+      }),
+    );
+    const done = link(0, from);
+    await settled();
+    expect(names).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    come();
+    expect((await done).linked).toBe(1);
+    // The names are not asked for again between the card and the server's answer.
+    expect(names).toHaveBeenCalledTimes(1);
+    const [first] = read.mock.invocationCallOrder;
+    expect(first).toBeLessThan(asked.mock.invocationCallOrder[0] ?? 0);
+
+    // Where the name is lost, the card is not read at all.
+    await call();
+    read.mockClear();
+    expect(await link(0, from)).toEqual({ linked: 0, body: undefined, renamed: true });
+    expect(read).not.toHaveBeenCalled();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
 
   it('is linked by the server where what it replaces is safe', async () => {
     expect(await linked(doc(paragraph(many)))).toMatchObject({ done: { linked: 1 }, asked: 1 });

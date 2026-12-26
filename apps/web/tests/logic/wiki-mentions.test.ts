@@ -30,10 +30,15 @@ const linkAll = (body: BodyNode, name = 'Plan') => linkMentions(body, name, ID, 
 describe('linking the mentions of a page', () => {
   it('puts one reference in the place of the first, and of each when all are linked', () => {
     const body = doc(p(t('The plan is a Plan.')), p(t('No plan yet')));
-    expect(linkMentions(body, 'Plan', ID, 'first')).toEqual({
+    expect(linkMentions(body, 'Plan', ID, 0)).toEqual({
       linked: 1,
       body: doc(p(t('The '), reference(), t(' is a Plan.')), p(t('No plan yet'))),
     });
+    expect(linkMentions(body, 'Plan', ID, 2)).toEqual({
+      linked: 1,
+      body: doc(p(t('The plan is a Plan.')), p(t('No '), reference(), t(' yet'))),
+    });
+    expect(linkMentions(body, 'Plan', ID, 3)).toEqual({ linked: 0, body });
     expect(linkAll(body)).toEqual({
       linked: 3,
       body: doc(
@@ -131,6 +136,32 @@ describe('linking the mentions of a page', () => {
   ])('leaves %s, a file name or an address, as it is', (word) => {
     const body = doc(p(t(`See (${word}), and ${word}`)));
     expect(linkAll(body)).toEqual({ body, linked: 0 });
+  });
+
+  it.each([
+    ['.NET', 'ASP.NET Core, VB.NET와'],
+    ['.env', 'prod.env'],
+    ['C++', 'C++11, C++17과 libC++'],
+    ['C#', 'C#10'],
+    ['C', 'C++와 C#, C++11'],
+    ['F', 'F#에서'],
+    ['(안)', '계획(안)'],
+  ])('leaves %s in “%s”, where a sign is of the name or of what goes on', (name, text) => {
+    const body = doc(p(t(text)));
+    expect(linkAll(body, name)).toEqual({ body, linked: 0 });
+    expect(serverLinks(body, name).safe).toBe(false);
+  });
+
+  it.each([
+    ['.NET', 'ASP.NET or ', '.'],
+    ['C++', 'C++11 and ', '를 쓴다'],
+    ['C#', 'C#10 and (', ')'],
+    ['C', 'C++, C# and ', ' + #1'],
+    ['계획(안)', '사업계획(안)과 ', '을 보라'],
+  ])('links %s where it stands on its own', (name, before, after) => {
+    expect(linkAll(doc(p(t(before + name + after))), name).body).toEqual(
+      doc(p(t(before), reference(), t(after))),
+    );
   });
 
   it('links a name at the end of a sentence, after an ellipsis and beside an address', () => {

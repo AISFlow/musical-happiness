@@ -191,39 +191,55 @@ export interface Linked {
 }
 
 /**
- * Puts a reference to the page `target` in the place of the first mention in
- * the text, or of all of them. The text is read as it is now, and only what is
- * safe to replace in it is (logic/wiki-mentions.ts): none where nothing is, and
- * none where the page is no longer called what the text says.
+ * Has the server link what it links by itself in a card (`serverLinks`), where
+ * all of that is safe. The server looks for it in the card as it is by then, so
+ * the page's names are asked for first, and nothing is between the look at the
+ * card and the server's.
+ */
+async function linkInCard(
+  backend: Backend,
+  workspaceId: string,
+  target: LinkTarget,
+  source: MentionSource,
+): Promise<Linked> {
+  const { knowledge } = backend;
+  if (!knowledge) return { linked: 0, body: undefined };
+  if (!(await isCalled(backend, target, source.term))) {
+    return { linked: 0, body: undefined, renamed: true };
+  }
+  const { body } = await readSource(backend, source);
+  if (!serverLinks(body, source.term).safe) return { linked: 0, body };
+  await knowledge.linkMention(workspaceId, target.pageId, source.id, source.term);
+  // It is linked, whether or not it can be read again to tell what else is in it.
+  const since = await readSource(backend, source).then(
+    (text) => text.body,
+    () => undefined,
+  );
+  return { linked: 1, body: since };
+}
+
+/**
+ * Puts a reference to the page `target` in the place of one mention in the
+ * text (`which`, as `linkMentions` counts them), or of all of them. The text is
+ * read as it is now, and only what is safe to replace in it is
+ * (logic/wiki-mentions.ts): none where nothing is, and none where the page is
+ * no longer called what the text says.
  *
  * A page's or a unit's body is written once, whole, against what was read; one
  * that was changed meanwhile is read again. A card's is written by the server,
- * what it links by itself at a time.
+ * which chooses the mention.
  */
 export async function linkInSource(
   backend: Backend,
   workspaceId: string,
   target: LinkTarget,
   source: MentionSource,
-  which: 'first' | 'all',
+  which: number | 'all',
 ): Promise<Linked> {
-  const { pageId } = target;
+  if (source.kind === 'card') return linkInCard(backend, workspaceId, target, source);
   for (let tries = 1; ; tries += 1) {
     const { body, updatedAt } = await readSource(backend, source);
-    if (source.kind === 'card') {
-      if (!backend.knowledge || !serverLinks(body, source.term).safe) return { linked: 0, body };
-      if (!(await isCalled(backend, target, source.term))) {
-        return { linked: 0, body, renamed: true };
-      }
-      await backend.knowledge.linkMention(workspaceId, pageId, source.id, source.term);
-      // It is linked, whether or not it can be read again to tell what else is in it.
-      const since = await readSource(backend, source).then(
-        (text) => text.body,
-        () => undefined,
-      );
-      return { linked: 1, body: since };
-    }
-    const written = body ? linkMentions(body, source.term, pageId, which) : undefined;
+    const written = body ? linkMentions(body, source.term, target.pageId, which) : undefined;
     if (!written || written.linked === 0) return { linked: 0, body };
     if (!(await isCalled(backend, target, source.term))) {
       return { linked: 0, body, renamed: true };

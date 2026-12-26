@@ -86,6 +86,20 @@ describe('the backlinks of a page', () => {
     await screen.findByText('Its text could not be loaded.');
   });
 
+  it('say of a text whose comment alone names the page that it does', async () => {
+    const { backend, wiki, target, ids, unmount } = await shown({ Log: () => text('Nothing') });
+    unmount();
+    const body = doc(paragraph(words('See '), reference(target.id)));
+    await backend.wiki.createComment(wiki.id, ids.Log ?? '', body);
+    const store = stores[0];
+    if (!store) throw new Error(`no store of ${wiki.id}`);
+    render(WikiBacklinks, { props: { wiki: store, pageId: target.id } });
+    const list = await screen.findByTestId('card-backlinks');
+    await within(list).findByText('Mentions this page in a comment.');
+    expect(row(ids.Log)).not.toBeNull();
+    expect(within(list).queryByTestId('mention-context')).toBeNull();
+  });
+
   it('take no room while nothing names the page', async () => {
     await shown({ Log: () => text('Nothing') });
     await screen.findByTestId('unlinked-mentions');
@@ -229,6 +243,34 @@ describe('the mentions of a page', () => {
     await fireEvent.click(button);
     expect(await within(section).findByRole('alert')).toHaveTextContent(/text has changed/);
     expect(patched).not.toHaveBeenCalled();
+  });
+
+  it('are linked where the box found them, not where the text says it first', async () => {
+    const { target, bodyOf } = await shown({
+      Log: () =>
+        doc(
+          paragraph(words('The road plan is late')),
+          paragraph(words('Money of the road plan slipped')),
+        ),
+      Budget: () => text('Money of the road plan'),
+    });
+    const section = await openMentions();
+    await within(section).findByTestId('mention-link-all');
+    await fireEvent.input(await screen.findByTestId('backlinks-filter'), {
+      target: { value: 'slipped' },
+    });
+    await waitFor(() => {
+      expect(within(section).getByTestId('mention-context')).toHaveTextContent(
+        /^Money of the road plan slipped/,
+      );
+    });
+    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Log' }));
+    await waitFor(async () => {
+      expect(await bodyOf('Log')).toEqual([
+        paragraph(words('The road plan is late')),
+        paragraph(words('Money of the '), reference(target.id), words(' slipped')),
+      ]);
+    });
   });
 
   it('are read no more once the page is left, though the list comes after', async () => {

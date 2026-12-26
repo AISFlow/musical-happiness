@@ -76,12 +76,12 @@ export class PageMentions {
   }
 
   /**
-   * Links the first mention in the text, or all of them, and gives what became
+   * Links one mention in the text (`which` of those told), or all of them, and gives what became
    * of it; none where nothing was linked, which is told. A text with nothing
    * more to link leaves the list; where the page is no longer called what the
    * text says, the list is read anew.
    */
-  async link(mention: UnlinkedMention, which: 'first' | 'all'): Promise<Linked | undefined> {
+  async link(mention: UnlinkedMention, which: number | 'all'): Promise<Linked | undefined> {
     if (this.linking !== undefined) return undefined;
     this.linking = mention.sourceId;
     [this.problem, this.said] = ['', ''];

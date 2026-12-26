@@ -7,7 +7,7 @@
  * in a text that reads on (`Run`): never in a code block, and never in or over
  * inline code, a link or what is no text. A link by title that waits for the
  * note (`[[Title]]`) is one too. Not each is safe to replace. One is left as
- * it is where it is a part of a longer name (`Plan_v2`, `사업계획` for `계획`),
+ * it is where it is a part of a longer name (`Plan_v2`, `ASP.NET` for `.NET`),
  * of a file's name or of an address (`plan.ts`, `src/plan`), or in text a
  * comment or a suggestion is about, which goes with the text.
  */
@@ -59,6 +59,9 @@ const ANCHOR_MARKS: ReadonlySet<string> = new Set([
 /** A letter, digit or mark of a word in any script, or what joins an identifier. */
 const WORD_START = /^[\p{L}\p{N}\p{M}_]/u;
 const WORD_END = /[\p{L}\p{N}\p{M}_]$/u;
+
+/** A sign that is a part of the name before it: `C++`, `F#`. */
+const NAME_SIGN = /^[+#]/;
 
 /** How far on either side of a name it is looked for what the name is a part of, by units. */
 const TOKEN_UNITS = 2000;
@@ -136,8 +139,9 @@ function isWhole(text: string, from: number, to: number): boolean {
   const name = text.slice(from, to);
   const before = text.slice(Math.max(0, from - TOKEN_UNITS), from);
   const after = text.slice(to, to + TOKEN_UNITS);
-  if (WORD_START.test(name) && WORD_END.test(before)) return false;
-  if (WORD_END.test(name) && WORD_START.test(after) && !takesParticle(name, after)) return false;
+  // Whatever sign the name itself begins or ends with: `.NET` in `ASP.NET`, `C++` in `C++11`.
+  if (WORD_END.test(before) || NAME_SIGN.test(after)) return false;
+  if (WORD_START.test(after) && !takesParticle(name, after)) return false;
   return (
     !PATH_BEFORE.test(before.split(TOKEN_GAP).at(-1) ?? '') &&
     !PATH_AFTER.test(after.split(TOKEN_GAP, 1)[0] ?? '')
@@ -314,18 +318,19 @@ function withReferences(
 }
 
 /**
- * The body with a reference to the note `id` in the place of the first
- * mention of `name` that is safe to replace, or of all of them, and how many
- * that was; the body itself where there is none. Nothing else of it changes.
+ * The body with a reference to the note `id` in the place of one mention of
+ * `name` that is safe to replace (`which`: its place among them, the first is
+ * 0), or of all of them, and how many that was; the body itself where there
+ * is none. Nothing else of it changes.
  */
 export function linkMentions<Body extends BodyNode>(
   body: Body,
   name: string,
   id: string,
-  which: 'first' | 'all',
+  which: number | 'all',
 ): { body: Body; linked: number } {
   const safe = mentionsIn(body, name).filter((mention) => mention.safe);
-  const chosen = which === 'first' ? safe.slice(0, 1) : safe;
+  const chosen = which === 'all' ? safe : safe.slice(which, which + 1);
   if (chosen.length === 0) return { body, linked: 0 };
   const byBlock = new Map<BodyNode, BodyMention[]>();
   for (const mention of chosen) {
