@@ -1,8 +1,13 @@
 //! Login, registration and password-change requests.
 
+mod password;
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 
 use crate::allowlist::utf16_len;
+use crate::compliance::policy_version;
 use crate::handle::{chooses_handle, derive_handle_base, handle, made_handle_in_password};
 use crate::hidden::is_hidden_in_name;
 use crate::name::{self, Named};
@@ -11,12 +16,11 @@ use crate::refusal::{Refusal, RefusalReason, Refusals};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// The minimum length of a password, in characters (Unicode scalar values).
-pub const MINIMUM_PASSWORD_LENGTH: usize = 8;
-
-/// The maximum length of a password, in bytes. Far more than anyone types; it keeps a
-/// request from making the server hash megabytes.
-pub const MAXIMUM_PASSWORD_BYTES: usize = 1024;
+pub use self::password::{
+    EMAIL_LOCAL_PART_MIN_CHARS, MAX_CONSECUTIVE_IDENTICAL_CHARS, MAXIMUM_PASSWORD_BYTES,
+    MINIMUM_PASSWORD_LENGTH, TWO_CLASS_MINIMUM_PASSWORD_LENGTH, check_new_password,
+    check_new_password_for,
+};
 
 /// The longest email address, in bytes (RFC 5321).
 pub const MAXIMUM_EMAIL_BYTES: usize = 254;
@@ -190,6 +194,26 @@ pub struct RegisterRequest {
     /// consent is configured).
     #[serde(rename = "confirmedAge")]
     pub confirmed_age: bool,
+    /// The version of the terms of service the registrant was shown (`termsVersion` of
+    /// `getClientConfig`), empty for terms shown without one: where another is in force
+    /// by now, `acceptedTerms` is refused as `invalid`. Left out, the agreement is to the
+    /// version in force.
+    #[serde(
+        rename = "acceptedTermsVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(max_length = 64)]
+    pub accepted_terms_version: Option<String>,
+    /// The version of the privacy policy the registrant was shown (`privacyVersion` of
+    /// `getClientConfig`), read as `acceptedTermsVersion` is, for `acceptedPrivacy`.
+    #[serde(
+        rename = "acceptedPrivacyVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(max_length = 64)]
+    pub accepted_privacy_version: Option<String>,
 }
 
 impl RegisterRequest {
@@ -264,9 +288,11 @@ impl RegisterRequest {
             display_name: account.display_name,
             organization_name,
             language: self.language,
-            accepted_terms: self.accepted_terms,
-            accepted_privacy: self.accepted_privacy,
-            confirmed_age: self.confirmed_age,
+            accepted_terms: account.accepted_terms,
+            accepted_privacy: account.accepted_privacy,
+            confirmed_age: account.confirmed_age,
+            accepted_terms_version: account.accepted_terms_version,
+            accepted_privacy_version: account.accepted_privacy_version,
         }
     }
 
@@ -281,6 +307,8 @@ impl RegisterRequest {
             accepted_terms: self.accepted_terms,
             accepted_privacy: self.accepted_privacy,
             confirmed_age: self.confirmed_age,
+            accepted_terms_version: self.accepted_terms_version.clone(),
+            accepted_privacy_version: self.accepted_privacy_version.clone(),
         }
     }
 
@@ -320,6 +348,8 @@ impl RegisterRequest {
                 accepted_terms: self.accepted_terms,
                 accepted_privacy: self.accepted_privacy,
                 confirmed_age: self.confirmed_age,
+                accepted_terms_version: self.accepted_terms_version,
+                accepted_privacy_version: self.accepted_privacy_version,
             }),
             organization_name,
             language: self.language,
@@ -392,6 +422,26 @@ pub struct NewAccount {
     /// consent is configured).
     #[serde(rename = "confirmedAge")]
     pub confirmed_age: bool,
+    /// The version of the terms of service the registrant was shown (`termsVersion` of
+    /// `getClientConfig`), empty for terms shown without one: where another is in force
+    /// by now, `acceptedTerms` is refused as `invalid`. Left out, the agreement is to the
+    /// version in force.
+    #[serde(
+        rename = "acceptedTermsVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(max_length = 64)]
+    pub accepted_terms_version: Option<String>,
+    /// The version of the privacy policy the registrant was shown (`privacyVersion` of
+    /// `getClientConfig`), read as `acceptedTermsVersion` is, for `acceptedPrivacy`.
+    #[serde(
+        rename = "acceptedPrivacyVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(max_length = 64)]
+    pub accepted_privacy_version: Option<String>,
 }
 
 impl fmt::Debug for NewAccount {
@@ -471,6 +521,20 @@ impl CheckedAccount {
     pub const fn confirmed_age(&self) -> bool {
         self.0.confirmed_age
     }
+
+    /// The version of the terms of service the registrant was shown, empty for terms
+    /// without one; `None` where the request does not say.
+    #[must_use]
+    pub fn accepted_terms_version(&self) -> Option<&str> {
+        self.0.accepted_terms_version.as_deref()
+    }
+
+    /// The version of the privacy policy the registrant was shown, as
+    /// [`CheckedAccount::accepted_terms_version`] says that of the terms.
+    #[must_use]
+    pub fn accepted_privacy_version(&self) -> Option<&str> {
+        self.0.accepted_privacy_version.as_deref()
+    }
 }
 
 impl fmt::Debug for CheckedAccount {
@@ -493,9 +557,10 @@ impl NewAccount {
         Ok(CheckedAccount(tidied))
     }
 
-    /// The account with its name and address without the white space around them, and
-    /// its display name as it is stored if it is one: what is refused stays as it was
-    /// sent, to be refused by [`NewAccount::validate`].
+    /// The account with its name, its address and the versions of the policies it was
+    /// shown without the white space around them, and its display name as it is stored if
+    /// it is one: what is refused stays as it was sent, to be refused by
+    /// [`NewAccount::validate`].
     #[must_use]
     pub fn tidied(mut self) -> Self {
         self.email = self.email.trim().to_owned();
@@ -504,6 +569,16 @@ impl NewAccount {
         }
         if let Ok(name) = display_name(&self.display_name) {
             self.display_name = name;
+        }
+        for (member, shown) in [
+            ("acceptedTermsVersion", &mut self.accepted_terms_version),
+            ("acceptedPrivacyVersion", &mut self.accepted_privacy_version),
+        ] {
+            if let Some(version) = shown
+                && let Ok(read) = policy_version(member, version)
+            {
+                *version = read;
+            }
         }
         self
     }
@@ -516,11 +591,12 @@ impl NewAccount {
     /// one is given and [`handle`] refuses it (longer than [`USERNAME_MAX_LENGTH`], or
     /// holding `@`, control, or invisible/direction-override characters), the email
     /// address if it is blank or not well formed, the display name if it is not one
-    /// ([`display_name`]), and the password if [`check_new_password_for`] refuses it
+    /// ([`display_name`]), the password if [`check_new_password_for`] refuses it
     /// (empty, control characters, shorter than [`MINIMUM_PASSWORD_LENGTH`], longer than
     /// [`MAXIMUM_PASSWORD_BYTES`], insufficient character-class diversity, 4+ identical
     /// consecutive characters, or matching the handle, the one the address makes where
-    /// none is given, or the email).
+    /// none is given, or the email), and the version of a policy that is none
+    /// ([`policy_version`]).
     pub fn validate(&self) -> Result<(), Refusals> {
         self.refusals().into_result()
     }
@@ -562,6 +638,16 @@ impl NewAccount {
             check_new_password_for(&self.password, Some(&handle), Some(self.email.as_str()))
         {
             refused.push(error.into());
+        }
+        for (member, shown) in [
+            ("acceptedTermsVersion", &self.accepted_terms_version),
+            ("acceptedPrivacyVersion", &self.accepted_privacy_version),
+        ] {
+            if let Some(version) = shown
+                && let Err(error) = policy_version(member, version)
+            {
+                refused.push(error.into());
+            }
         }
         refused
     }
@@ -705,148 +791,6 @@ impl NewOrganization {
     pub fn stored_name(&self) -> Result<String, AuthParamError> {
         organization_name(&self.name).map_err(|error| error.about("name"))
     }
-}
-
-/// Minimum length of a password combining two character classes under the Korean PIPA
-/// technical and managerial safeguards notice (Article 5).
-pub const TWO_CLASS_MINIMUM_PASSWORD_LENGTH: usize = 10;
-
-/// Minimum length of an email local-part before `@` checked against a new password.
-pub const EMAIL_LOCAL_PART_MIN_CHARS: usize = 3;
-
-/// Maximum allowed consecutive run of the same character (`eq_ignore_ascii_case`) before
-/// a password is refused (`4` or more identical characters in a row are refused).
-pub const MAX_CONSECUTIVE_IDENTICAL_CHARS: usize = 3;
-
-/// Checks a password that is about to be set without account identity context.
-///
-/// # Errors
-///
-/// Returns an [`AuthParamError`] naming `password` if the password is empty, contains
-/// control characters, is shorter than [`MINIMUM_PASSWORD_LENGTH`] characters or longer
-/// than [`MAXIMUM_PASSWORD_BYTES`] UTF-8 bytes, lacks required character-class diversity,
-/// or repeats the same character four or more times in a row.
-pub fn check_new_password(password: &str) -> Result<(), AuthParamError> {
-    check_new_password_for(password, None, None)
-}
-
-/// Checks a password that is about to be set for an account with optional `username` and
-/// `email` identifiers under the Korean PIPA password rules.
-///
-/// # Errors
-///
-/// Returns an [`AuthParamError`] naming `password`:
-/// - [`RefusalReason::Required`] if `password` is empty;
-/// - [`RefusalReason::InvalidCharacters`] if any character satisfies `char::is_control`;
-/// - [`RefusalReason::TooShort`] if `password` has fewer than [`MINIMUM_PASSWORD_LENGTH`]
-///   Unicode scalar values;
-/// - [`RefusalReason::TooLong`] if `password` exceeds [`MAXIMUM_PASSWORD_BYTES`] UTF-8 bytes;
-/// - [`RefusalReason::InvalidFormat`] if `password` does not combine at least 3 character
-///   classes with 8+ characters or at least 2 classes with 10+ characters, repeats any
-///   character 4+ times consecutively (`eq_ignore_ascii_case`), or matches `username`,
-///   `email`, or the `@` local-part (3+ characters) after trimming and lowercasing.
-pub fn check_new_password_for(
-    password: &str,
-    username: Option<&str>,
-    email: Option<&str>,
-) -> Result<(), AuthParamError> {
-    let refuse = |reason, msg: String| Err(AuthParamError::new("password", reason, msg));
-    if password.is_empty() {
-        return refuse(RefusalReason::Required, "password is required".to_owned());
-    }
-    if password.chars().any(char::is_control) {
-        return refuse(
-            RefusalReason::InvalidCharacters,
-            "password must not contain control characters".to_owned(),
-        );
-    }
-    let char_count = password.chars().count();
-    if char_count < MINIMUM_PASSWORD_LENGTH {
-        return refuse(
-            RefusalReason::TooShort,
-            format!("password must be at least {MINIMUM_PASSWORD_LENGTH} characters"),
-        );
-    }
-    if password.len() > MAXIMUM_PASSWORD_BYTES {
-        return refuse(
-            RefusalReason::TooLong,
-            format!("password must be at most {MAXIMUM_PASSWORD_BYTES} bytes"),
-        );
-    }
-    let classes = password_character_classes(password);
-    let has_length_and_classes = (classes >= 3 && char_count >= MINIMUM_PASSWORD_LENGTH)
-        || (classes >= 2 && char_count >= TWO_CLASS_MINIMUM_PASSWORD_LENGTH);
-    if !has_length_and_classes {
-        return refuse(
-            RefusalReason::InvalidFormat,
-            "password must combine at least 3 character types with 8+ characters, or at least 2 \
-             types with 10+ characters"
-                .to_owned(),
-        );
-    }
-    if has_four_consecutive_repeats(password) {
-        return refuse(
-            RefusalReason::InvalidFormat,
-            "password must not contain 4 or more identical consecutive characters".to_owned(),
-        );
-    }
-    if matches_account_identity(password, username, email) {
-        return refuse(
-            RefusalReason::InvalidFormat,
-            "password must not match username or email".to_owned(),
-        );
-    }
-    Ok(())
-}
-
-fn password_character_classes(password: &str) -> usize {
-    let alpha = password.chars().any(|c| c.is_ascii_alphabetic());
-    let digit = password.chars().any(|c| c.is_ascii_digit());
-    let other = password
-        .chars()
-        .any(|c| !c.is_ascii_alphanumeric() && !c.is_control());
-    usize::from(alpha) + usize::from(digit) + usize::from(other)
-}
-
-fn has_four_consecutive_repeats(password: &str) -> bool {
-    let mut prev: Option<char> = None;
-    let mut run = 0usize;
-    for c in password.chars() {
-        if prev.is_some_and(|p| p.eq_ignore_ascii_case(&c)) {
-            run += 1;
-            if run > MAX_CONSECUTIVE_IDENTICAL_CHARS {
-                return true;
-            }
-        } else {
-            prev = Some(c);
-            run = 1;
-        }
-    }
-    false
-}
-
-fn matches_account_identity(password: &str, username: Option<&str>, email: Option<&str>) -> bool {
-    let normalized = password.trim().to_lowercase();
-    if normalized.is_empty() {
-        return false;
-    }
-    if let Some(name) = username.map(str::trim).filter(|name| !name.is_empty())
-        && normalized == name.to_lowercase()
-    {
-        return true;
-    }
-    if let Some(addr) = email.map(str::trim).filter(|addr| !addr.is_empty()) {
-        if normalized == addr.to_lowercase() {
-            return true;
-        }
-        if let Some((local, _)) = addr.split_once('@')
-            && local.chars().count() >= EMAIL_LOCAL_PART_MIN_CHARS
-            && normalized == local.to_lowercase()
-        {
-            return true;
-        }
-    }
-    false
 }
 
 /// Returns `true` if `email` has the shape of an email address.

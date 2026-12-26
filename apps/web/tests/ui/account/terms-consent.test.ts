@@ -158,6 +158,8 @@ describe('the pages of the terms on the sign-in page', () => {
       acceptedTerms: true,
       acceptedPrivacy: true,
       confirmedAge: true,
+      acceptedTermsVersion: '',
+      acceptedPrivacyVersion: '',
     });
   });
 
@@ -177,6 +179,7 @@ describe('the pages of the terms on the sign-in page', () => {
         acceptedTerms: true,
         acceptedPrivacy: false,
         confirmedAge: true,
+        acceptedTermsVersion: '',
       });
     });
     cleanup();
@@ -196,6 +199,7 @@ describe('the pages of the terms on the sign-in page', () => {
         acceptedTerms: false,
         acceptedPrivacy: true,
         confirmedAge: true,
+        acceptedPrivacyVersion: '',
       });
     });
     cleanup();
@@ -214,6 +218,8 @@ describe('the pages of the terms on the sign-in page', () => {
         acceptedTerms: true,
         acceptedPrivacy: true,
         confirmedAge: true,
+        acceptedTermsVersion: '2026-06',
+        acceptedPrivacyVersion: '2026-06',
       });
     });
   });
@@ -248,6 +254,8 @@ describe('the pages of the terms on the sign-in page', () => {
         acceptedTerms: true,
         acceptedPrivacy: true,
         confirmedAge: true,
+        acceptedTermsVersion: '',
+        acceptedPrivacyVersion: '',
       });
     });
   });
@@ -341,6 +349,8 @@ describe('the pages of the terms on the sign-in page', () => {
           acceptedTerms: true,
           acceptedPrivacy: true,
           confirmedAge: true,
+          acceptedTermsVersion: '',
+          acceptedPrivacyVersion: '',
         });
       });
     },
@@ -371,6 +381,40 @@ describe('the pages of the terms on the sign-in page', () => {
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledOnce();
     });
+  });
+
+  it('asks again for a policy that was replaced as the registration was on its way', async () => {
+    const [, v1, v2] = CHANGES[0]!;
+    let policy = v1;
+    const legalOf = vi.fn((_reading?: PolicyReading) => Promise.resolve(policy));
+    const { onRegister } = await registering(legalOf);
+    // Replaced after the form read it a last time: the server alone can tell.
+    onRegister.mockImplementationOnce(() => {
+      policy = v2;
+      return Promise.reject(
+        new BackendError(400, {
+          detail: 'the terms of service changed since the version that was agreed to',
+          errors: [{ pointer: '/acceptedTerms', reason: 'invalid' }],
+        }),
+      );
+    });
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    expect(box).not.toBeChecked();
+    expect(onRegister.mock.calls[0]?.[0]).toMatchObject({ acceptedTermsVersion: 'v1' });
+    // As the form opened, as it was sent, and as it was refused: the last two of the server itself.
+    expect(legalOf.mock.calls).toEqual([[undefined], [{ fresh: true }], [{ fresh: true }]]);
+
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(onRegister).toHaveBeenCalledTimes(2);
+    });
+    expect(onRegister).toHaveBeenLastCalledWith(
+      expect.objectContaining({ acceptedTermsVersion: 'v2', acceptedPrivacyVersion: 'v1' }),
+    );
   });
 
   it('frees the form of a refusal at once, though the policy is not read again', async () => {
@@ -571,6 +615,8 @@ describe('the pages of the terms on the page of an invitation', () => {
       acceptedTerms: true,
       acceptedPrivacy: true,
       confirmedAge: true,
+      acceptedTermsVersion: '',
+      acceptedPrivacyVersion: '',
     });
   });
 
@@ -606,6 +652,7 @@ describe('the pages of the terms on the page of an invitation', () => {
       acceptedTerms: false,
       acceptedPrivacy: true,
       confirmedAge: true,
+      acceptedPrivacyVersion: '',
     };
     expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', sent);
 
@@ -767,6 +814,8 @@ describe('TermsAgreement unit behavior', () => {
       acceptedTerms: true,
       acceptedPrivacy: true,
       confirmedAge: true,
+      acceptedTermsVersion: '',
+      acceptedPrivacyVersion: '',
     });
   });
 
@@ -827,6 +876,7 @@ describe('TermsAgreement unit behavior', () => {
       acceptedTerms: true,
       acceptedPrivacy: false,
       confirmedAge: true,
+      acceptedTermsVersion: '2026-06',
     });
   });
 });

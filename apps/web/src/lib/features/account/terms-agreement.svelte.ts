@@ -10,8 +10,10 @@
  * sent before the policy is known, so that it cannot go out without the
  * agreement because the first reading failed or was slow. The agreement is to
  * the pages and versions on the page as the box was checked: any other policy
- * asks for it anew. A registration without it is not sent; the form says why
- * beside the box (`TermsConsent.svelte`) and moves the focus to it.
+ * asks for it anew. The versions are sent with it, so that the server refuses
+ * an agreement to one that was replaced as the registration was on its way. A
+ * registration without it is not sent; the form says why beside the box
+ * (`TermsConsent.svelte`) and moves the focus to it.
  */
 import { tick } from 'svelte';
 
@@ -34,11 +36,15 @@ export const POLICY_WAIT_MS = 5_000;
 /** What the server configures for registration consent: policy URLs, version tags, or both. */
 export type ConsentPolicy = Partial<LegalPolicy>;
 
-/** Consent flags attached to a registration or invitation account creation. */
+/** What a registration, or an account made by an invitation, says of the agreement. */
 export interface AccountConsent {
   acceptedTerms?: boolean;
   acceptedPrivacy?: boolean;
   confirmedAge?: boolean;
+  /** The version of the terms on the page as the box was checked; empty for none. */
+  acceptedTermsVersion?: string;
+  /** The version of the privacy policy on the page then; empty for none. */
+  acceptedPrivacyVersion?: string;
 }
 
 /** Whether the two name the same pages in the same versions: what is agreed to one is to the other. */
@@ -93,12 +99,18 @@ export class TermsAgreement {
   }
 
   /**
-   * The consent flags to send with a registration: empty when the server asks
-   * for no consent (or before the box is checked), else each configured policy
-   * together with the 14+ age confirmation.
+   * The consent to send with a registration: empty when the server asks for
+   * none (or before the box is checked), else each configured policy with the
+   * version of it that was shown, and the 14+ age confirmation.
    */
   get consent(): AccountConsent {
-    return this.asked && this.agreed ? agreementTo(this.policy) : {};
+    if (!this.asked || !this.agreed) return {};
+    const { termsVersion = '', privacyVersion = '' } = this.policy;
+    return {
+      ...agreementTo(this.policy),
+      ...(this.requiresTerms ? { acceptedTermsVersion: termsVersion.trim() } : {}),
+      ...(this.requiresPrivacy ? { acceptedPrivacyVersion: privacyVersion.trim() } : {}),
+    };
   }
 
   /**
@@ -137,8 +149,9 @@ export class TermsAgreement {
   }
 
   /**
-   * What the form's alert says of a refusal. One for want of agreement is said
-   * beside the box instead, unchecked: the policy changed since `check`, so it
+   * What the form's alert says of a refusal. One for want of agreement, or for
+   * an agreement to a version that is no longer in force, is said beside the
+   * box instead, unchecked: the policy changed since `check`, so it
    * is read again for the box to ask for what the server has now. A box that is
    * there says it at once, and the reading ends in its own time. Only where none
    * is there is the reading waited for, and the form's alert says it if none comes.

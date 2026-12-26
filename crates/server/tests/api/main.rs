@@ -279,6 +279,7 @@ mod references_leaks;
 mod references_shared;
 mod references_to;
 mod refusals;
+mod registration_policy_versions;
 mod relation_copies;
 mod relations;
 mod request_forms;
