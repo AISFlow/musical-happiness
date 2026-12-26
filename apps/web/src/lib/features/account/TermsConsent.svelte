@@ -1,8 +1,8 @@
 <!--
-  The box a registration checks where the server names the pages of its terms
-  (terms-agreement.svelte.ts): its person is 14 or older and agrees to them,
-  which the pages linked under the form are. Nothing where the server names
-  none.
+  The box a registration checks where the server names the pages of its terms or
+  a version of them (terms-agreement.svelte.ts): its person is 14 or older and
+  agrees to them. The pages it names are linked under the form. Nothing where
+  the server names neither.
 
   The box is not `required`: the form checks it as the registration is sent,
   so that what is said of it is the form's own words, said here, beside it. A

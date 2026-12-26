@@ -1,7 +1,7 @@
 /** Signing in and out and making an account, where a backend has accounts (part of `backend.ts`). */
 import type { ContainerKind } from '../logic/wire.ts';
 
-import type { LegalLinks, LegalPolicy } from '../logic/legal-links.ts';
+import type { LegalLinks, LegalPolicy, PolicyReading } from '../logic/legal-links.ts';
 
 import type { ApiTokens } from './api-tokens.ts';
 import type { User } from './backend-model.ts';
@@ -248,7 +248,7 @@ export interface Account {
    */
   legalLinks(): Promise<LegalLinks>;
   /** Active terms/privacy links together with operator-managed policy versions. */
-  legalPolicy(): Promise<LegalPolicy>;
+  legalPolicy(reading?: PolicyReading): Promise<LegalPolicy>;
   /** Exports the caller's PIPA Article 35 personal data package. */
   personalData(): Promise<PersonalDataPackage>;
   /** Streams the caller's PIPA Article 35 portable ZIP archive, or its part of one workspace. */

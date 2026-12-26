@@ -25,6 +25,11 @@ export interface LegalPolicy extends LegalLinks {
   privacyVersion: string;
 }
 
+/** How the policy is asked for: `fresh`, of the server itself, past what is kept of its settings. */
+export interface PolicyReading {
+  fresh?: boolean;
+}
+
 /** Whether the active policy versions differ from what the signed-in account accepted. */
 export interface ReconsentStatus {
   readonly required: boolean;
@@ -67,7 +72,7 @@ export function legalLinksOf(config: {
   return { ...(terms ? { terms } : {}), ...(privacy ? { privacy } : {}) };
 }
 
-/** Whether the server names a page of its terms: a registration then agrees to them. */
+/** Whether the server names a page of its terms to link to. */
 export function hasLegalLinks(links: LegalLinks): boolean {
   return links.terms !== undefined || links.privacy !== undefined;
 }
@@ -83,6 +88,29 @@ export function legalPolicyOf(config: {
     ...legalLinksOf(config),
     termsVersion: (config.termsVersion ?? '').trim(),
     privacyVersion: (config.privacyVersion ?? '').trim(),
+  };
+}
+
+/** Whether an account agrees to the terms of service: the server names their page or a version. */
+export function requiresTerms(policy: Partial<LegalPolicy>): boolean {
+  return Boolean(policy.terms || policy.termsVersion?.trim());
+}
+
+/** Whether an account agrees to the privacy policy: the server names its page or a version. */
+export function requiresPrivacy(policy: Partial<LegalPolicy>): boolean {
+  return Boolean(policy.privacy || policy.privacyVersion?.trim());
+}
+
+/** The agreement an account gives to all the server asks for, with the 14+ age confirmation. */
+export function agreementTo(policy: Partial<LegalPolicy>): {
+  acceptedTerms: boolean;
+  acceptedPrivacy: boolean;
+  confirmedAge: true;
+} {
+  return {
+    acceptedTerms: requiresTerms(policy),
+    acceptedPrivacy: requiresPrivacy(policy),
+    confirmedAge: true,
   };
 }
 

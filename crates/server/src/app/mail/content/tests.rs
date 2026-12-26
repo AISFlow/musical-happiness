@@ -85,7 +85,7 @@ fn sample_for(kind: MailKind, language: Language) -> (Content, Option<String>) {
             let booked = Booked {
                 title: "Office hours",
                 local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
-                utc: "2026-03-05 05:00 UTC".to_owned(),
+                utc: "2026-03-05 05:00".to_owned(),
             };
             (Content::booking_confirmation(language, &booked), None)
         }
@@ -232,6 +232,31 @@ fn all_twelve_mail_kinds_render_branded_light_dark_shell_and_link_policies() {
     assert_eq!(zero_link_kinds, 3, "3 zero-link templates");
 }
 
+/// The text part has no button to press, and what ends in a colon there or in the HTML
+/// leads straight to a link or a list.
+#[test]
+fn every_mail_reads_right_in_both_parts_and_leaves_no_placeholder() {
+    for kind in MailKind::ALL {
+        for language in Language::ALL {
+            let (content, _) = sample_for(kind, language);
+            for unsaid in ["아래 버튼", "button below", ":\n\n"] {
+                assert!(
+                    !content.plain.contains(unsaid),
+                    "{kind:?}/{language:?}: {unsaid:?} in {}",
+                    content.plain
+                );
+            }
+            for unsaid in ["<!--", ":</p>"] {
+                assert!(
+                    !content.html.contains(unsaid),
+                    "{kind:?}/{language:?}: {unsaid:?} in {}",
+                    content.html
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn reset_messages_have_both_languages_and_escape_html() {
     for (language, subject) in [
@@ -368,7 +393,7 @@ fn user_controlled_fields_escape_strictly_across_edu_quota_booking_and_passkey()
     let booked = Booked {
         title: hostile,
         local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
-        utc: "2026-03-05 05:00 UTC".to_owned(),
+        utc: "2026-03-05 05:00".to_owned(),
     };
     for language in Language::ALL {
         let edu = Content::edu_verification(&edu_link, hostile, language);
@@ -377,9 +402,17 @@ fn user_controlled_fields_escape_strictly_across_edu_quota_booking_and_passkey()
         let booking = Content::booking_confirmation(language, &booked);
         let passkey = Content::passkey_added("user<1>", hostile, language);
 
+        let unnamed = match language {
+            Language::English => "activate the EDU plan for your organization.",
+            Language::Korean => "아래 링크를 열어 조직의 교육(EDU) 플랜 적용을",
+        };
+        for text in [&edu_blank.plain, &edu_blank.html] {
+            assert!(text.contains(unnamed), "{text}");
+        }
         assert!(
-            edu_blank.plain.contains("FVOCI") && edu_blank.html.contains("FVOCI"),
-            "blank EDU org falls back to FVOCI"
+            edu.html.contains("class=\"fv-meta\"") && !edu_blank.html.contains("class=\"fv-meta\""),
+            "an organization without a name has no row: {}",
+            edu_blank.html
         );
         for content in [&edu, &quota, &booking, &passkey] {
             assert!(

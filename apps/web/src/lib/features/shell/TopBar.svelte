@@ -3,6 +3,11 @@
   board, wiki, course, diary, or personal/today screen, container description
   popover (`ContainerDescription`), container tools (`TopBarContainerTools`),
   search/notifications, and undo/redo (folded into `bar-menu` on narrow panes).
+
+  What comes before the search is one group, the only thing here that gives way:
+  the names in it are cut short before a tool is pushed out of the bar. What takes
+  a row of its own (a running timer below `expanded`, the badges below `view-row`)
+  wraps under it.
 -->
 <script lang="ts">
   import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
@@ -54,7 +59,7 @@
     /** Show the button that opens the drawer. */
     menuButton: boolean;
     onOpenSidebar: (event: MouseEvent) => void;
-    /** The buttons of the search and of the notifications, where there are any; receives `bar-menu` on narrow panes so wrapped tools follow it in DOM order. */
+    /** The buttons of the search and of the notifications, where there are any; draws the bar's last buttons it is given, and after them what wraps to a row of its own. */
     search?: Snippet<[Workspace, Snippet | undefined]>;
     /** Opens the keyboard shortcuts dialog from narrow `bar-menu`. */
     onOpenShortcuts?: (() => void) | undefined;
@@ -144,10 +149,21 @@
   /** Whether the page renders its own `<h1>`: an open wiki's, an open journal's, or a trip's (`TripScreen`). */
   const pageHasHeading = $derived(wikiHasHeading || journalHasHeading || trip?.trip !== undefined);
   const ownSpace = $derived(isOwnSpace(workspace.info));
-  const hasTitle = $derived(
-    meTime || reviewsToday || learningToday || todayHub || container !== undefined,
-  );
-  const narrow = $derived(pane.measured && !pane.columns);
+  /** The heading of a screen that shows no container. */
+  const screen = $derived.by(() => {
+    if (meTime) return { Icon: ClockIcon, title: m.time_title(), testId: 'time' };
+    if (reviewsToday) {
+      return { Icon: CalendarCheckIcon, title: m.today_reviews_title(), testId: 'reviews' };
+    }
+    if (learningToday) {
+      return { Icon: CalendarCheckIcon, title: m.learning_today_title(), testId: 'learning-today' };
+    }
+    if (todayHub) return { Icon: SunIcon, title: m.today_hub_title(), testId: 'today-hub' };
+    return undefined;
+  });
+  const hasTitle = $derived(screen !== undefined || container !== undefined);
+  /** "Guest", "Read only" and a template's note have a row of their own ("Guest" is `SpaceBadge`'s above that). */
+  const badgesBelow = $derived(pane.measured && !pane.row);
   const guestBadge = $derived(isGuest(workspace) && !ownSpace);
   /** Public links, sites, and forms require server `canShare` on a non-template board. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
@@ -241,7 +257,32 @@
   );
 </script>
 
-{#snippet narrowMore()}
+{#snippet lastTools()}
+  <!-- An undo or redo waiting for a write says so on both (on the menu in a narrow pane), until it is carried out. -->
+  <IconButton
+    label={m['UndoRedoHotKeys.canUndo']()}
+    data-testid="undo"
+    title={m['UndoRedoHotKeys.canUndo']() + ' (' + shortcutLabel('Z') + ')'}
+    aria-keyshortcuts={shortcutKeys('Z')}
+    disabled={!workspace.canUndo}
+    aria-busy={workspace.undoBusy}
+    class="aria-busy:motion-safe:animate-pulse aria-busy:motion-reduce:opacity-60 @max-columns/pane:hidden"
+    onclick={() => void workspace.undoLast()}
+  >
+    <Undo2Icon />
+  </IconButton>
+  <IconButton
+    label={m['UndoRedoHotKeys.canRedo']()}
+    data-testid="redo"
+    title={m['UndoRedoHotKeys.canRedo']() + ' (' + shortcutLabel('Z', { shift: true }) + ')'}
+    aria-keyshortcuts={shortcutKeys('Z', { shift: true })}
+    disabled={!workspace.canRedo}
+    aria-busy={workspace.undoBusy}
+    class="aria-busy:motion-safe:animate-pulse aria-busy:motion-reduce:opacity-60 @max-columns/pane:hidden"
+    onclick={() => void workspace.redoLast()}
+  >
+    <Redo2Icon />
+  </IconButton>
   <ActionMenu title={m.shell_bar_more()} actions={narrowActions}>
     {#snippet trigger(props: Record<string, unknown>)}
       <IconButton
@@ -282,169 +323,114 @@
   data-testid="top-bar"
   data-print-hide
   {inert}
-  class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1 border-b px-1.5 @columns/pane:h-14 @columns/pane:flex-nowrap @columns/pane:gap-2 @columns/pane:px-3"
+  class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-1 border-b px-1.5 @columns/pane:min-h-14 @columns/pane:px-3 @header/pane:gap-x-2"
 >
-  {#if menuButton}
-    <IconButton label={m.shell_open_sidebar()} data-testid="open-sidebar" onclick={onOpenSidebar}>
-      <MenuIcon />
-    </IconButton>
-  {/if}
+  <div class="flex min-w-0 flex-1 items-center gap-x-1 @header/pane:gap-x-2">
+    {#if menuButton}
+      <IconButton label={m.shell_open_sidebar()} data-testid="open-sidebar" onclick={onOpenSidebar}>
+        <MenuIcon />
+      </IconButton>
+    {/if}
 
-  <SpaceBadge {workspace} />
+    <SpaceBadge {workspace} />
 
-  {#if meTime}
-    <div
-      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
-    >
-      <ClockIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1
-        class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
-        data-testid="top-bar-time-title"
+    {#if screen}
+      <div
+        class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
       >
-        {m.time_title()}
-      </h1>
-    </div>
-  {:else if reviewsToday}
-    <div
-      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
-    >
-      <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1
-        class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
-        data-testid="top-bar-reviews-title"
-      >
-        {m.today_reviews_title()}
-      </h1>
-    </div>
-  {:else if learningToday}
-    <div
-      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
-    >
-      <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1
-        class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
-        data-testid="top-bar-learning-today-title"
-      >
-        {m.learning_today_title()}
-      </h1>
-    </div>
-  {:else if todayHub}
-    <div
-      class="flex min-w-0 flex-1 items-center gap-2 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
-    >
-      <SunIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1
-        class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
-        data-testid="top-bar-today-hub-title"
-      >
-        {m.today_hub_title()}
-      </h1>
-    </div>
-  {:else if container}
-    <div
-      class="flex min-w-0 flex-1 items-center gap-1.5 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
-    >
-      <ContainerIcon
-        icon={container.icon}
-        kind={container.kind}
-        title={container.title}
-        locale={workspace.locale}
-      />
-      {#if pageHasHeading}
-        <span class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg">
-          <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
-            {shownTitle(container)}
-          </span>
-        </span>
-      {:else}
+        <screen.Icon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <h1
-          class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg"
-          aria-label={namedAs(container.kind, shownTitle(container))}
+          class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
+          data-testid="top-bar-{screen.testId}-title"
         >
-          {#if store?.canEdit}
-            {#key container.id}
-              <BoardTitle
-                title={container.title}
-                onChange={(title: string) =>
-                  void store.changeBoard((current) => ({ ...current, title }), 'changeBoardTitle')}
-              />
-            {/key}
-          {:else}
+          {screen.title}
+        </h1>
+      </div>
+    {:else if container}
+      <div
+        class="flex min-w-0 flex-1 items-center gap-1.5 pl-1 @columns/pane:flex-initial @columns/pane:shrink"
+      >
+        <ContainerIcon
+          icon={container.icon}
+          kind={container.kind}
+          title={container.title}
+          locale={workspace.locale}
+        />
+        {#if pageHasHeading}
+          <span class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg">
             <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
               {shownTitle(container)}
             </span>
-          {/if}
-        </h1>
-      {/if}
-      {#if starrable}
-        <span class="hidden shrink-0 @view-row/pane:flex">
-          <FavoriteToggle {stars} targetId={container.id} />
-        </span>
-      {/if}
-    </div>
-    {#if container.description || describe}
-      {#key container.id}
-        <ContainerDescription
-          bind:open={
-            () => describingIn === container.id,
-            (open: boolean) => {
-              describingIn = open ? container.id : undefined;
+          </span>
+        {:else}
+          <h1
+            class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg"
+            aria-label={namedAs(container.kind, shownTitle(container))}
+          >
+            {#if store?.canEdit}
+              {#key container.id}
+                <BoardTitle
+                  title={container.title}
+                  onChange={(title: string) =>
+                    void store.changeBoard(
+                      (current) => ({ ...current, title }),
+                      'changeBoardTitle',
+                    )}
+                />
+              {/key}
+            {:else}
+              <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
+                {shownTitle(container)}
+              </span>
+            {/if}
+          </h1>
+        {/if}
+        {#if starrable}
+          <span class="hidden shrink-0 @view-row/pane:flex">
+            <FavoriteToggle {stars} targetId={container.id} />
+          </span>
+        {/if}
+      </div>
+      {#if container.description || describe}
+        {#key container.id}
+          <ContainerDescription
+            bind:open={
+              () => describingIn === container.id,
+              (open: boolean) => {
+                describingIn = open ? container.id : undefined;
+              }
             }
-          }
-          description={container.description}
-          onChange={describe}
-        />
-      {/key}
+            description={container.description}
+            onChange={describe}
+          />
+        {/key}
+      {/if}
+      {#if !badgesBelow && (container.isTemplate || (store && !store.canEdit))}
+        {@render statusBadges()}
+      {/if}
     {/if}
-    {#if !narrow && (container.isTemplate || (store && !store.canEdit))}
-      {@render statusBadges()}
-    {/if}
+
+    <div class={['min-w-0 flex-1', hasTitle && 'hidden @columns/pane:block']}></div>
+
+    <TopBarContainerTools
+      {workspace}
+      {store}
+      {canShareBoard}
+      {canRestoreCards}
+      onOpenMembers={openBoardMembers}
+      onShareBoard={openShareBoard}
+      onOpenCardTrash={openTrash}
+      tools={containerTools}
+    />
+  </div>
+
+  {#if search}
+    {@render search(workspace, lastTools)}
+  {:else}
+    {@render lastTools()}
   {/if}
 
-  <div class={['min-w-0 flex-1', hasTitle && 'hidden @columns/pane:block']}></div>
-
-  <TopBarContainerTools
-    {workspace}
-    {store}
-    {canShareBoard}
-    {canRestoreCards}
-    onOpenMembers={openBoardMembers}
-    onShareBoard={openShareBoard}
-    onOpenCardTrash={openTrash}
-    tools={containerTools}
-  />
-
-  {@render search?.(workspace, narrow ? narrowMore : undefined)}
-
-  <!-- An undo or redo waiting for a write says so on both (on the menu in a narrow pane), until it is carried out. -->
-  <IconButton
-    label={m['UndoRedoHotKeys.canUndo']()}
-    data-testid="undo"
-    title={m['UndoRedoHotKeys.canUndo']() + ' (' + shortcutLabel('Z') + ')'}
-    aria-keyshortcuts={shortcutKeys('Z')}
-    disabled={!workspace.canUndo}
-    aria-busy={workspace.undoBusy}
-    class="aria-busy:motion-safe:animate-pulse aria-busy:motion-reduce:opacity-60 @max-columns/pane:hidden"
-    onclick={() => void workspace.undoLast()}
-  >
-    <Undo2Icon />
-  </IconButton>
-  <IconButton
-    label={m['UndoRedoHotKeys.canRedo']()}
-    data-testid="redo"
-    title={m['UndoRedoHotKeys.canRedo']() + ' (' + shortcutLabel('Z', { shift: true }) + ')'}
-    aria-keyshortcuts={shortcutKeys('Z', { shift: true })}
-    disabled={!workspace.canRedo}
-    aria-busy={workspace.undoBusy}
-    class="aria-busy:motion-safe:animate-pulse aria-busy:motion-reduce:opacity-60 @max-columns/pane:hidden"
-    onclick={() => void workspace.redoLast()}
-  >
-    <Redo2Icon />
-  </IconButton>
-  {#if !search || !narrow}
-    {@render narrowMore()}
-  {/if}
-  {#if narrow && (guestBadge || container?.isTemplate || (store && !store.canEdit))}
+  {#if badgesBelow && (guestBadge || container?.isTemplate || (store && !store.canEdit))}
     <div class="flex w-full flex-wrap items-center gap-1.5 border-t py-1">
       {#if guestBadge}
         <span

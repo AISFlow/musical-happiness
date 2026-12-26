@@ -9,22 +9,50 @@
  * forms are as they were.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import InvitePage from '$lib/features/account/InvitePage.svelte';
 import SignInPage from '$lib/features/account/SignInPage.svelte';
 import {
+  POLICY_WAIT_MS,
   TermsAgreement,
   type ConsentPolicy,
 } from '$lib/features/account/terms-agreement.svelte.ts';
-import type { LegalLinks } from '$lib/logic/legal-links.ts';
+import type { LegalLinks, PolicyReading } from '$lib/logic/legal-links.ts';
 import { BackendError, type NewAccount, type Registration } from '$lib/state/backend.ts';
+
+import { signInWays } from '../../../src/app/sign-in-organizations.ts';
+import { serverBackend } from '../../state/support.ts';
 
 afterEach(() => {
   cleanup();
   void setLocale('en', { reload: false });
 });
+
+/** What an operator changes while the form is open: each asks for the box to be checked anew. */
+const CHANGES: [string, ConsentPolicy, ConsentPolicy][] = [
+  [
+    'a new version of the terms',
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v1' },
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v2', privacyVersion: 'v1' },
+  ],
+  [
+    'a new version of the privacy policy',
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v1' },
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v2' },
+  ],
+  [
+    'another page of the terms',
+    { terms: '/terms', privacy: '/privacy' },
+    { terms: '/terms-of-2027', privacy: '/privacy' },
+  ],
+  [
+    'another page of the privacy policy',
+    { terms: '/terms', privacy: '/privacy' },
+    { terms: '/terms', privacy: '/privacy-of-2027' },
+  ],
+];
 
 const BOTH: LegalLinks = { terms: 'https://fvoci.example/terms', privacy: '/privacy' };
 const AGREE = 'I am 14 or older, and I agree to the Terms of Service and the Privacy Policy.';
@@ -35,7 +63,7 @@ async function fill(label: RegExp, value: string): Promise<void> {
 }
 
 /** The sign-in page, its registration form shown and filled in. */
-async function registering(legalOf?: () => Promise<ConsentPolicy>) {
+async function registering(legalOf?: (reading?: PolicyReading) => Promise<ConsentPolicy>) {
   const onRegister = vi.fn((_registration: Registration) => Promise.resolve('made' as const));
   const onSignIn = vi.fn(() => Promise.resolve());
   render(SignInPage, {
@@ -224,7 +252,7 @@ describe('the pages of the terms on the sign-in page', () => {
     });
   });
 
-  it('maps server-side consent refusals to the checkbox when shown, or the form alert otherwise', async () => {
+  it('says a refusal for want of consent beside the box, or in the form alert where the server has no policy', async () => {
     const refused = new BackendError(400, {
       detail: 'consent required',
       errors: [{ pointer: '/acceptedTerms', reason: 'required' }],
@@ -247,6 +275,8 @@ describe('the pages of the terms on the sign-in page', () => {
     await fireEvent.click(box);
     await fireEvent.submit(screen.getByTestId('register-form'));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    // Asked to agree, the reader has something to check.
+    expect(box).not.toBeChecked();
     await waitFor(() => {
       expect(box).toHaveFocus();
     });
@@ -268,6 +298,155 @@ describe('the pages of the terms on the sign-in page', () => {
     await fill(/^confirm password$/i, 'a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
     expect(await screen.findByRole('alert')).toHaveTextContent(REQUIRED);
+  });
+
+  it.each<[string, ConsentPolicy, string | undefined]>([
+    ['only terms', { terms: '/terms' }, 'I am 14 or older, and I agree to the Terms of Service.'],
+    ['no policy', {}, undefined],
+  ])(
+    'recovers from a policy published after the check, where the form knew of %s',
+    async (_known, before, label) => {
+      let policy = before;
+      const legalOf = vi.fn((_reading?: PolicyReading) => Promise.resolve(policy));
+      const { onRegister } = await registering(legalOf);
+      if (label !== undefined) {
+        await fireEvent.click(await screen.findByRole('checkbox', { name: label }));
+      }
+      onRegister.mockImplementationOnce(() => {
+        policy = BOTH; // Published between the check and the server's own look at it.
+        return Promise.reject(
+          new BackendError(400, {
+            detail: 'consent required',
+            errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
+          }),
+        );
+      });
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      const box = await screen.findByRole('checkbox', { name: AGREE });
+      expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+      expect(box).not.toBeChecked();
+      await waitFor(() => {
+        expect(box).toHaveFocus();
+      });
+      // The form opens with what the app has read; the two readings after it ask the server.
+      expect(legalOf.mock.calls).toEqual([[undefined], [{ fresh: true }], [{ fresh: true }]]);
+
+      await fireEvent.click(box);
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      await waitFor(() => {
+        expect(onRegister).toHaveBeenLastCalledWith({
+          displayName: '',
+          email: 'grace@example.test',
+          password: 'a long password',
+          acceptedTerms: true,
+          acceptedPrivacy: true,
+          confirmedAge: true,
+        });
+      });
+    },
+  );
+
+  it.each(CHANGES)('asks again for %s published while the form is open', async (_what, v1, v2) => {
+    let policy = v1;
+    const { onRegister } = await registering(() => Promise.resolve(policy));
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    policy = v2;
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    expect(box).not.toBeChecked();
+    await waitFor(() => {
+      expect(box).toHaveFocus();
+    });
+    expect(onRegister).not.toHaveBeenCalled();
+    // What is agreed to now is what the page links to.
+    if (v2.terms) {
+      expect(screen.getByRole('link', { name: /Terms of Service/ })).toHaveAttribute(
+        'href',
+        v2.terms,
+      );
+    }
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(onRegister).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('frees the form of a refusal at once, though the policy is not read again', async () => {
+    const legalOf = vi
+      .fn<(reading?: PolicyReading) => Promise<ConsentPolicy>>()
+      .mockResolvedValueOnce(BOTH)
+      .mockResolvedValueOnce(BOTH)
+      .mockReturnValueOnce(new Promise(() => undefined))
+      .mockResolvedValue(BOTH);
+    const { onRegister } = await registering(legalOf);
+    onRegister.mockRejectedValueOnce(
+      new BackendError(400, {
+        detail: 'consent required',
+        errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
+      }),
+    );
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    expect(legalOf).toHaveBeenCalledTimes(3);
+    expect(box).not.toBeChecked();
+    await waitFor(() => {
+      expect(box).toHaveFocus();
+    });
+    // The form is not held by the reading that never ends: it is sent again.
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(onRegister).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('asks the server itself for the policy as a registration is sent and as it is refused', async () => {
+    const policies = [
+      { termsUrl: '/terms', termsVersion: 'v1', privacyVersion: '' },
+      { termsUrl: '/terms', termsVersion: 'v2', privacyVersion: '' },
+      { termsUrl: '/terms', termsVersion: 'v2', privacyVersion: '' },
+      { termsUrl: '/terms', privacyUrl: '/privacy', termsVersion: 'v2', privacyVersion: '' },
+    ];
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', (request: string | URL) => {
+      asked.push(new URL(request, 'https://fvoci.example').pathname);
+      const policy = policies[asked.length - 1];
+      return policy
+        ? Promise.resolve(Response.json(policy))
+        : Promise.reject(new TypeError('Failed to fetch'));
+    });
+    try {
+      // As the app hands the backend's account to the page (`App.svelte`).
+      const { legalOf } = signInWays(serverBackend(''), () => Promise.resolve(), '/');
+      const { onRegister } = await registering(legalOf);
+      const terms = 'I am 14 or older, and I agree to the Terms of Service.';
+      await fireEvent.click(await screen.findByRole('checkbox', { name: terms }));
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      await screen.findByTestId('problem-consent');
+      // The focus moves there last: the form takes another go from then on.
+      await waitFor(() => {
+        expect(screen.getByRole('checkbox', { name: terms })).toHaveFocus();
+      });
+      expect(asked).toHaveLength(2);
+      expect(onRegister).not.toHaveBeenCalled();
+
+      onRegister.mockRejectedValueOnce(
+        new BackendError(400, {
+          detail: 'consent required',
+          errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
+        }),
+      );
+      await fireEvent.click(screen.getByRole('checkbox', { name: terms }));
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      expect(await screen.findByRole('checkbox', { name: AGREE })).not.toBeChecked();
+      expect(asked).toEqual(Array(4).fill('/api/v1/client-config'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('names only the page the server names, in either language', async () => {
@@ -339,7 +518,7 @@ async function registeringKo(legalOf: () => Promise<LegalLinks>) {
 
 describe('the pages of the terms on the page of an invitation', () => {
   function invited(
-    legalOf: () => Promise<ConsentPolicy>,
+    legalOf: (reading?: PolicyReading) => Promise<ConsentPolicy>,
     acceptImpl?: (token: string, account?: NewAccount) => Promise<{ workspaceId: string }>,
   ) {
     const accept = vi.fn(acceptImpl ?? (() => Promise.resolve({ workspaceId: 'w1' })));
@@ -400,7 +579,7 @@ describe('the pages of the terms on the page of an invitation', () => {
       detail: 'consent required',
       errors: [{ pointer: '/account/acceptedPrivacy', reason: 'required' }],
     });
-    const { accept } = invited(
+    const { accept, onJoined } = invited(
       () => Promise.resolve({ privacy: '/privacy' }),
       vi
         .fn<(token: string, account?: NewAccount) => Promise<{ workspaceId: string }>>()
@@ -420,13 +599,45 @@ describe('the pages of the terms on the page of an invitation', () => {
     await waitFor(() => {
       expect(box).toHaveFocus();
     });
-    expect(accept).toHaveBeenCalledWith('the-token', {
+    const sent = {
       displayName: '',
       email: 'grace@example.test',
       password: 'a long password',
       acceptedTerms: false,
       acceptedPrivacy: true,
       confirmedAge: true,
+    };
+    expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', sent);
+
+    // Agreed again, the same form goes through.
+    await fireEvent.click(box);
+    await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
+    await waitFor(() => {
+      expect(onJoined).toHaveBeenCalledOnce();
+    });
+    expect(accept).toHaveBeenLastCalledWith('the-token', sent);
+  });
+
+  it.each(CHANGES)('makes no account for %s until it is agreed to', async (_what, v1, v2) => {
+    let policy = v1;
+    const legalOf = vi.fn((_reading?: PolicyReading) => Promise.resolve(policy));
+    const { accept, onJoined } = invited(legalOf);
+    await screen.findByTestId('invite-summary');
+    await fill(/email/i, 'grace@example.test');
+    await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    policy = v2;
+    await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    expect(box).not.toBeChecked();
+    expect(accept).not.toHaveBeenCalled();
+    expect(legalOf.mock.calls).toEqual([[undefined], [{ fresh: true }]]);
+    await fireEvent.click(box);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Create account and join' }));
+    await waitFor(() => {
+      expect(onJoined).toHaveBeenCalledOnce();
     });
   });
 
@@ -545,22 +756,61 @@ describe('TermsAgreement unit behavior', () => {
       )
       .mockResolvedValueOnce(BOTH);
     const terms = new TermsAgreement(read);
+    expect(await terms.check()).toBe(false);
     terms.agreed = true;
-    expect(await terms.check()).toBe(true);
-    expect(terms.consent).toEqual({
-      acceptedTerms: true,
-      acceptedPrivacy: true,
-      confirmedAge: true,
-    });
     // Late stale empty warm-up response must not clobber the newer policy.
     resolveInitial({});
-    await Promise.resolve();
+    // A whole task: the late response is several microtasks from what it would write.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(terms.asked).toBe(true);
     expect(terms.consent).toEqual({
       acceptedTerms: true,
       acceptedPrivacy: true,
       confirmedAge: true,
     });
+  });
+
+  it('forgets the agreement to a policy that went away, though the same one comes back', async () => {
+    let policy: ConsentPolicy = BOTH;
+    const terms = new TermsAgreement(() => Promise.resolve(policy));
+    expect(await terms.check()).toBe(false);
+    terms.agreed = true;
+    expect(await terms.check()).toBe(true);
+    policy = {};
+    expect(await terms.check()).toBe(true);
+    expect(terms.consent).toEqual({});
+    policy = BOTH;
+    expect(await terms.check()).toBe(false);
+    expect(terms.consent).toEqual({});
+  });
+
+  it('keeps the agreement to a policy that is read again as it was', async () => {
+    const wire = { terms: '/terms', termsVersion: 'v1', privacyVersion: '' };
+    const terms = new TermsAgreement(() => Promise.resolve({ ...wire }));
+    expect(await terms.check()).toBe(false);
+    terms.agreed = true;
+    expect(await terms.check()).toBe(true);
+    expect(terms.agreed).toBe(true);
+  });
+
+  it('tells a refusal by the policy it knows where the policy cannot be read again', async () => {
+    const read = vi
+      .fn<(reading?: PolicyReading) => Promise<ConsentPolicy>>()
+      .mockResolvedValueOnce(BOTH)
+      .mockRejectedValue(new BackendError(0, { detail: 'offline' }));
+    const terms = new TermsAgreement(read);
+    await vi.waitFor(() => {
+      expect(terms.asked).toBe(true);
+    });
+    terms.agreed = true;
+    expect(await terms.applyProblem('agree first', undefined)).toBeUndefined();
+    expect(terms.problem).toBe('agree first');
+    expect(terms.agreed).toBe(false);
+    // Any other refusal reads nothing and leaves the box as it was.
+    terms.agreed = true;
+    expect(await terms.applyProblem(undefined, 'not now')).toBe('not now');
+    expect(terms.agreed).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('returns empty consent before agreement or when no policy is configured', async () => {
@@ -578,5 +828,71 @@ describe('TermsAgreement unit behavior', () => {
       acceptedPrivacy: false,
       confirmedAge: true,
     });
+  });
+});
+
+describe('a policy the server does not answer for', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** An agreement that has read `known`, its next reading held until `answer`. */
+  async function held(known: ConsentPolicy) {
+    let answer: (policy: ConsentPolicy) => void = () => undefined;
+    const terms = new TermsAgreement(
+      vi
+        .fn<(reading?: PolicyReading) => Promise<ConsentPolicy>>()
+        .mockResolvedValueOnce(known)
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+        ),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    return {
+      terms,
+      answer: (policy: ConsentPolicy) => {
+        answer(policy);
+      },
+    };
+  }
+
+  it('says a refusal beside the box that is there without waiting, and follows a late answer', async () => {
+    const { terms, answer } = await held(BOTH);
+    terms.agreed = true;
+    expect(await terms.applyProblem('agree first', undefined)).toBeUndefined();
+    expect(terms.agreed).toBe(false);
+    expect(terms.problem).toBe('agree first');
+
+    // Checked again before the answer, which is another policy: asked anew, and told.
+    terms.agreed = true;
+    terms.changed();
+    answer({ ...BOTH, termsVersion: 'v2' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(terms.agreed).toBe(false);
+    expect(terms.problem).toBe(REQUIRED);
+  });
+
+  it('gives a refusal to the form where no box comes in time, and shows a late one', async () => {
+    const { terms, answer } = await held({});
+    const told = terms.applyProblem('agree first', undefined);
+    await vi.advanceTimersByTimeAsync(POLICY_WAIT_MS);
+    expect(await told).toBe('agree first');
+    answer(BOTH);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(terms.asked).toBe(true);
+    expect(terms.agreed).toBe(false);
+  });
+
+  it('sends no registration, and fails for the form to tell', async () => {
+    const { terms } = await held(BOTH);
+    terms.agreed = true;
+    const checked = expect(terms.check()).rejects.toMatchObject({ status: 0 });
+    await vi.advanceTimersByTimeAsync(POLICY_WAIT_MS);
+    await checked;
   });
 });

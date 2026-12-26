@@ -1,11 +1,12 @@
 /**
  * The address of a link written in a field (LinkField.svelte): read as a link
- * takes it, and put on the chosen text or taken off it.
+ * takes it, and put on the chosen text or taken off it; and the address a
+ * paste over chosen text links it to (link-paste.ts).
  */
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 
-import { isAllowedHref } from './schema.ts';
+import { isAllowedHref, isWebUrl } from './schema.ts';
 
 /** A scheme before the address: `https:`, `mailto:`. */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -18,6 +19,24 @@ const MAIL = /^[^\s/@]+@[^\s/@]+$/;
 export function withScheme(typed: string): string {
   if (SCHEME.test(typed) && !HOST_AND_PORT.test(typed)) return typed;
   return MAIL.test(typed) ? `mailto:${typed}` : `https://${typed}`;
+}
+
+/**
+ * The address a text is, whole and with its scheme: `http://`, `https://` or
+ * `mailto:`. Nothing for any other text: words around it, a bare domain (a
+ * file's name may look like one), another scheme.
+ */
+export function linkedAddress(text: string): string | undefined {
+  const address = text.trim();
+  if (!isAllowedHref(address)) return undefined;
+  if (/^mailto:/i.test(address)) return MAIL.test(address.slice(7)) ? address : undefined;
+  if (!isWebUrl(address)) return undefined;
+  try {
+    return new URL(address).hostname === '' ? undefined : address;
+  } catch {
+    // Not an address, though it starts as one (`https://[`).
+    return undefined;
+  }
 }
 
 /** The address of the link the selection is in, or nothing. */

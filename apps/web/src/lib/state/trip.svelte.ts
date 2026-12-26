@@ -32,6 +32,13 @@ import type { ActiveTrip } from './workspace-types.ts';
 
 export type TripStatus = 'loading' | 'ready' | 'missing' | 'failed';
 
+/**
+ * How the settlement stands to the expenses shown with it: worked out from them
+ * (`current`); behind a change of the reader's, until the trip is read again
+ * (`updating`); or left behind, as that read failed (`unread`).
+ */
+export type SettlementState = 'current' | 'updating' | 'unread';
+
 /** Loads the trips' calls of `backend`, or refuses where it has none. */
 export async function tripsOf(backend: Backend): Promise<Trips> {
   if (!backend.trips) throw new BackendError(404, { detail: 'no trips here' });
@@ -60,6 +67,7 @@ export class TripStore implements ActiveTrip {
   problem = $state.raw<unknown>(undefined);
   /** Writes on the way. */
   pending = $state(0);
+  settlementState = $state<SettlementState>('current');
   /** Who is on the trip, for the notes' mentions. */
   members = $state.raw<ContainerMember[]>([]);
   /** Bumped when a workbook was written over the trip: its notes' rooms are made anew. */
@@ -221,6 +229,7 @@ export class TripStore implements ActiveTrip {
     this.#reading?.abort();
     const reading = new AbortController();
     this.#reading = reading;
+    if (this.settlementState === 'unread') this.settlementState = 'updating';
     const generation = this.#generation;
     const permSeq = this.#askedPermissions;
     try {
@@ -234,6 +243,8 @@ export class TripStore implements ActiveTrip {
       }
       this.#confirmed = read;
       this.snapshot = read;
+      // With a write still on its way, the read after that one tells.
+      if (this.pending === 0) this.settlementState = 'current';
       if (permSeq === this.#askedPermissions) this.permissions = accessOf(read);
       this.status = 'ready';
       this.#onNotes?.(read.notes);
@@ -243,8 +254,19 @@ export class TripStore implements ActiveTrip {
         this.#markMissing();
       } else if (!this.snapshot) {
         this.status = 'failed';
+      } else if (this.pending === 0 && this.settlementState === 'updating') {
+        this.settlementState = 'unread';
       }
     }
+  }
+
+  /** A write of what the settlement is worked out from: it is behind until the read after it. */
+  #writeMoney<T>(
+    run: (api: Trips) => Promise<T>,
+    local?: (snapshot: TripSnapshot) => TripSnapshot,
+  ): Promise<T> {
+    this.settlementState = 'updating';
+    return this.#write(run, local);
   }
 
   /** Runs a write, then reads the trip again; a refusal is kept in `problem` and thrown. */
@@ -288,7 +310,7 @@ export class TripStore implements ActiveTrip {
   }
 
   add<L extends TripListName>(list: L, draft: TripLists[L]['draft']): Promise<TripLists[L]['row']> {
-    return this.#write((api) => api.add(this.workspaceId, this.tripId, list, draft));
+    return this.#writeMoney((api) => api.add(this.workspaceId, this.tripId, list, draft));
   }
 
   patch<L extends TripListName>(
@@ -298,13 +320,16 @@ export class TripStore implements ActiveTrip {
   ): Promise<TripLists[L]['row']> {
     const change = (snapshot: TripSnapshot): TripSnapshot =>
       withRow(snapshot, list, id, (row) => ({ ...row, ...defined(patch) }));
-    return this.#write((api) => api.patch(this.workspaceId, this.tripId, list, id, patch), change);
+    return this.#writeMoney(
+      (api) => api.patch(this.workspaceId, this.tripId, list, id, patch),
+      change,
+    );
   }
 
   remove(list: TripListName, id: string): Promise<void> {
     const change = (snapshot: TripSnapshot): TripSnapshot =>
       withRow(snapshot, list, id, () => undefined);
-    return this.#write((api) => api.remove(this.workspaceId, this.tripId, list, id), change);
+    return this.#writeMoney((api) => api.remove(this.workspaceId, this.tripId, list, id), change);
   }
 
   /** Adds a note where `draft.after` says (last when it says nothing). */
@@ -362,13 +387,15 @@ export class TripStore implements ActiveTrip {
 
   /** Writes a workbook over the trip; the open note reads itself anew (`replaced`). */
   async replaceXlsx(file: File): Promise<TripImport> {
-    const done = await this.#write((api) => api.replaceXlsx(this.workspaceId, this.tripId, file));
+    const done = await this.#writeMoney((api) =>
+      api.replaceXlsx(this.workspaceId, this.tripId, file),
+    );
     this.replaced += 1;
     return done;
   }
 
   putSettings(update: TripSettingsUpdate) {
-    return this.#write(
+    return this.#writeMoney(
       (api) => api.putSettings(this.workspaceId, this.tripId, update),
       (snapshot) => ({ ...snapshot, settings: settingsAfter(snapshot.settings, update) }),
     );

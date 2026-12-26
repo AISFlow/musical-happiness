@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { expect, test, type Page, type Request } from '@playwright/test';
 
+import { topBarFaults } from '../../e2e/top-bar.support.ts';
 import { STORY_VIEWPORTS, type StoryViewport } from '../../stories/screens/viewports.ts';
 
 import { assertNoBrowserErrors, browserErrors } from './browser-errors.ts';
@@ -149,6 +150,11 @@ for (const story of screenStories) {
           'data-stage',
           expectedStageOf(vp),
         );
+      }
+      if ((await page.getByTestId('top-bar').count()) > 0) {
+        await expect
+          .poll(() => topBarFaults(page), { message: `${story.id} @ ${vp.id}: the top bar` })
+          .toEqual([]);
       }
 
       await expect

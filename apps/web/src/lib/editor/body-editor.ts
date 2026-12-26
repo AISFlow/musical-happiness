@@ -10,6 +10,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import type { Doc } from 'yjs';
 
 import type { ActionButtonHost } from './action-button-read.ts';
+import type { AttachmentInput } from './attachments-markdown.ts';
 import type { BoardViewHost } from './board-view-read.ts';
 import type { UnfurlBookmarkFn } from './bookmark-card.ts';
 import type { NoteQueryHost } from './note-query.ts';
@@ -144,6 +145,12 @@ export interface BodyEditorProps {
    * its identifier. Without it no file can be added.
    */
   uploadFile?: (file: File) => Promise<string>;
+  /**
+   * The files of the board or wiki, which an image written as Markdown may
+   * name (image-syntax.ts) and a copy as Markdown names its files by. Without
+   * it those the body shows are all that are known.
+   */
+  loadAttachments?: (() => Promise<readonly AttachmentInput[]>) | undefined;
   /** What an empty body says while it can be written. */
   placeholder?: string;
   /** What an empty body says while it can only be read; nothing unless given. */

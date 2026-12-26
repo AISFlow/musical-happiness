@@ -239,6 +239,51 @@ describe('ServerBackend.bootstrap()', () => {
     ]);
   });
 
+  it('asks the server for the policy anew where it is to be fresh, and keeps that for the next', async () => {
+    const answers = [
+      { termsUrl: '/terms', termsVersion: '', privacyVersion: '' },
+      { termsUrl: '/terms', termsVersion: '', privacyVersion: '2026-12' },
+    ];
+    let asked = 0;
+    vi.stubGlobal('fetch', () => {
+      const answer = answers[asked];
+      asked += 1;
+      return answer
+        ? Promise.resolve(Response.json(answer))
+        : Promise.reject(new TypeError('Failed to fetch'));
+    });
+    const backend = serverBackend('');
+    const before = { terms: '/terms', termsVersion: '', privacyVersion: '' };
+    const after = { ...before, privacyVersion: '2026-12' };
+    expect(await backend.legalPolicy()).toEqual(before);
+    expect(await backend.legalPolicy()).toEqual(before);
+    expect(asked).toBe(1);
+    // An operator published a version meanwhile.
+    expect(await backend.legalPolicy({ fresh: true })).toEqual(after);
+    expect(await backend.legalPolicy()).toEqual(after);
+    expect(asked).toBe(2);
+    await expect(backend.legalPolicy({ fresh: true })).rejects.toBeInstanceOf(Error);
+  });
+
+  it('keeps a fresh reading of the settings when one begun before it fails after it', async () => {
+    const late = deferred<Response>();
+    let asked = 0;
+    vi.stubGlobal('fetch', () => {
+      asked += 1;
+      return asked === 1
+        ? late.promise
+        : Promise.resolve(Response.json({ termsVersion: '2026-12', privacyVersion: '' }));
+    });
+    const backend = serverBackend('');
+    const slow = backend.legalPolicy();
+    const fresh = { termsVersion: '2026-12', privacyVersion: '' };
+    expect(await backend.legalPolicy({ fresh: true })).toEqual(fresh);
+    late.resolve(Response.json({ detail: 'no' }, { status: 400 }));
+    await expect(slow).rejects.toBeInstanceOf(Error);
+    expect(await backend.legalPolicy()).toEqual(fresh);
+    expect(asked).toBe(2);
+  });
+
   it('does not poison userId or retention when bootstrap()/me()/reconsent() starts during in-flight POST /api/v1/login', async () => {
     const loginRes = deferred<Response>();
     const bootRes = deferred<Response>();

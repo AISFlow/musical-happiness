@@ -9,6 +9,7 @@ import {
   legalPolicyOf,
   type LegalLinks,
   type LegalPolicy,
+  type PolicyReading,
 } from '../logic/legal-links.ts';
 import type { BlockPatch, BoardView, Container, ContainerPatch } from '../logic/wire.ts';
 import type {
@@ -130,7 +131,7 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
       personalData: () => this.personalData(),
       exportPersonalArchive: (workspaceId) => this.exportPersonalArchive(workspaceId),
       reconsent: (request) => this.reconsent(request),
-      legalPolicy: () => this.legalPolicy(),
+      legalPolicy: (reading) => this.legalPolicy(reading),
     };
   }
 
@@ -261,8 +262,8 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   async legalLinks(): Promise<LegalLinks> {
     return legalLinksOf(await this.#config.read());
   }
-  async legalPolicy(): Promise<LegalPolicy> {
-    return legalPolicyOf(await this.#config.read());
+  async legalPolicy(reading?: PolicyReading): Promise<LegalPolicy> {
+    return legalPolicyOf(await this.#config.read(reading));
   }
   invalidateConfig(): void {
     this.forgetCachedTrashRetentionDays();

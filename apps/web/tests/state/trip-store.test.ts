@@ -375,6 +375,98 @@ describe('a trip in memory', () => {
     expect(store.status).toBe('ready');
   });
 
+  it('has the settlement behind a change of the money until the trip is read again', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Dunes', visibility: 'open' });
+    const robin = await real.add(shared, trip.id, 'travelers', { name: 'Robin' });
+    const taxi = await real.add(shared, trip.id, 'expenses', {
+      title: 'Taxi',
+      amountMinor: 900,
+      currency: 'KRW',
+      expenseDate: '2031-05-01',
+      paidByTravelerId: robin.id,
+    });
+    // The first read answers; each after it is held until it is let go, or fails.
+    const held: { answer: () => void; fail: () => void }[] = [];
+    let reads = 0;
+    const slow = {
+      snapshot: async (...args: Parameters<Trips['snapshot']>) => {
+        reads += 1;
+        if (reads > 1) {
+          await new Promise<void>((resolve, reject) => {
+            held.push({
+              answer: resolve,
+              fail: () => {
+                reject(new Error('offline'));
+              },
+            });
+          });
+        }
+        return real.snapshot(...args);
+      },
+      remove: (...args: Parameters<Trips['remove']>) => real.remove(...args),
+      add: (...args: Parameters<Trips['add']>) => real.add(...args),
+      putSettings: (...args: Parameters<Trips['putSettings']>) => real.putSettings(...args),
+      patchNote: (...args: Parameters<Trips['patchNote']>) => real.patchNote(...args),
+    } as unknown as Trips;
+    const store = await openStore(stubBackend(slow), shared, trip.id);
+    const read = async (count: number) => {
+      await vi.waitFor(() => {
+        expect(held).toHaveLength(count);
+      });
+      return held[count - 1] ?? expect.fail('no read');
+    };
+    const shown = (): TripSnapshot | undefined => store.snapshot;
+    const total = () => shown()?.settlement.totalHomeMinor;
+    expect(store.settlementState).toBe('current');
+    expect(total()).toBe(900);
+
+    // The write is done and nothing is pending, but the read after it is still on its way.
+    await store.remove('expenses', taxi.id);
+    expect(store.pending).toBe(0);
+    expect(shown()?.expenses).toEqual([]);
+    expect(total()).toBe(900);
+    expect(store.settlementState).toBe('updating');
+    (await read(1)).answer();
+    await vi.waitFor(() => {
+      expect(store.settlementState).toBe('current');
+    });
+    expect(total()).toBe(0);
+
+    // A read that fails leaves it behind, until one asked for again answers.
+    await store.setRate('USD', 1_600);
+    (await read(2)).fail();
+    await vi.waitFor(() => {
+      expect(store.settlementState).toBe('unread');
+    });
+    const again = store.load();
+    expect(store.settlementState).toBe('updating');
+    (await read(3)).answer();
+    await again;
+    expect(store.settlementState).toBe('current');
+
+    // A read that another change overtakes does not tell.
+    const adding = store.add('travelers', { name: 'Sam' });
+    expect(store.settlementState).toBe('updating');
+    await adding;
+    const overtaken = await read(4);
+    const renaming = store.add('travelers', { name: 'Kit' });
+    overtaken.answer();
+    await renaming;
+    expect(store.settlementState).toBe('updating');
+    (await read(5)).answer();
+    await vi.waitFor(() => {
+      expect(store.settlementState).toBe('current');
+    });
+
+    // A note's title is no part of the money.
+    const [note] = shown()?.notes ?? [];
+    if (!note) throw new Error('no note');
+    await store.patchNote(note.id, { title: 'Dunes at noon' });
+    expect(store.settlementState).toBe('current');
+  });
+
   it('saves rates one after another, each over the rates saved before it', async () => {
     const { backend, shared } = makeEnv();
     const real = await backend.trips();

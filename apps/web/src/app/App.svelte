@@ -121,6 +121,9 @@
     location.assign(address);
   }
 
+  /** What the pages that sign in and that make an account read and start. */
+  const ways = $derived(signInWays(account, (orgId: string) => toProvider(orgId), router.href({})));
+
   onMount(() => {
     resume(router, cameBack);
     void startBackend().then(async (started) => {
@@ -362,8 +365,8 @@
             location.reload();
           }}
           homeHref={router.href({})}
-          legalOf={() => accounts.legalPolicy()}
-          optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
+          legalOf={ways.legalOf}
+          optionsOf={ways.optionsOf}
           forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
         />
       {/snippet}
@@ -389,7 +392,7 @@
                 Promise.reject(new Error('Waitlist unavailable'))
             : undefined}
           forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-          {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
+          {...ways}
         />
       {/snippet}
     </LazyView>

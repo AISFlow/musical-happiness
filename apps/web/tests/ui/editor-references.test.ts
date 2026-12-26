@@ -302,8 +302,12 @@ describe('a pasted address', () => {
     made.commands.focus('end');
     expect(paste(made, `look at ${ADDRESS}`)).toBe(false);
     expect(paste(made, 'https://elsewhere.example/page')).toBe(false);
+    // Over a selection the address is the link of what is selected (link-paste.ts), and no page is named.
     made.commands.selectAll();
-    expect(paste(made, ADDRESS)).toBe(false);
+    paste(made, ADDRESS);
+    expect(made.getText()).toBe('See this');
+    expect(made.getAttributes('link').href).toBe(ADDRESS);
+    expect(chips(made.view.dom)).toHaveLength(0);
     made.destroy();
     const code = create(doc({ type: 'codeBlock', content: [text('x')] }), given(known));
     code.commands.focus('end');

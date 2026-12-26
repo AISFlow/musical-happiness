@@ -3,9 +3,15 @@
  * away (`return-to.ts`), and which of their organizations the settings offer
  * to connect (`sign-in-organizations.ts`).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { keepReturn, takeReturn } from '../../../src/app/return-to.ts';
+import {
+  keepReturn,
+  keepSiteReturn,
+  returnToSite,
+  takeReturn,
+} from '../../../src/app/return-to.ts';
+import { Router } from '../../../src/app/router.svelte.ts';
 import { signInChoices, signInOrganizations } from '../../../src/app/sign-in-organizations.ts';
 
 beforeEach(() => {
@@ -39,6 +45,69 @@ describe('the address to come back to', () => {
       sessionStorage.setItem('fvoci:return-to', stored);
       expect(takeReturn(1_001)).toBeUndefined();
     }
+  });
+});
+
+describe('the published site to come back to', () => {
+  const SITE_KEY = 'fvoci:return-to-site';
+
+  /** The addresses the browser is sent to, in place of the going (jsdom has none). */
+  function sentTo(): string[] {
+    const sent: string[] = [];
+    vi.stubGlobal('location', {
+      ...{ pathname: '/', search: '', hash: '', origin: 'https://fvoci.example' },
+      assign: (address: string) => sent.push(address),
+      replace: (address: string) => sent.push(address),
+    });
+    return sent;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is loaded anew, once, at the address of its route', () => {
+    const sent = sentTo();
+    keepSiteReturn('/s/team-handbook', 1_000);
+    returnToSite(new Router(''), 2_000);
+    returnToSite(new Router(''), 2_000);
+    keepSiteReturn('/base/s/team-handbook/page-1', 1_000);
+    returnToSite(new Router('base'), 2_000);
+    expect(sent).toEqual(['/s/team-handbook', '/base/s/team-handbook/page-1']);
+  });
+
+  it('is written from what was read of the kept path, not as the path was kept', () => {
+    const sent = sentTo();
+    keepSiteReturn('/s//team%20book/"><img src=x>', 1_000);
+    returnToSite(new Router(''), 2_000);
+    expect(sent).toEqual(['/s/team%20book/%22%3E%3Cimg%20src%3Dx%3E']);
+  });
+
+  it('is no other address, however it came to be kept', () => {
+    const sent = sentTo();
+    for (const path of [
+      'javascript:alert(1)//s/x',
+      'https://elsewhere.example/s/x',
+      '//elsewhere.example/s/x',
+      '/\\elsewhere.example/s/x',
+      '/s',
+      '/s/one/two/three',
+      '/w/one/boards/b',
+      '/other/s/x',
+      7,
+      null,
+    ]) {
+      sessionStorage.setItem(SITE_KEY, JSON.stringify({ path, at: 1_000 }));
+      returnToSite(new Router(path === '/other/s/x' ? 'base' : ''), 1_001);
+    }
+    for (const stored of ['no json', '"/s/x"', '{"path":"/s/x"}', '{"path":"/s/x","at":2000}']) {
+      sessionStorage.setItem(SITE_KEY, stored);
+      returnToSite(new Router(''), 1_001);
+    }
+    keepSiteReturn('/s/x', 1_000);
+    returnToSite(new Router(''), 1_000 + 15 * 60 * 1000);
+    expect(sent).toEqual([]);
+    expect(sessionStorage.getItem(SITE_KEY)).toBeNull();
   });
 });
 
