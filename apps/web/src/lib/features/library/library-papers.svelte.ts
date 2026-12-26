@@ -53,6 +53,8 @@ interface Whole extends Pass {
 }
 
 interface Notes {
+  /** The store's papers when these were read: once it reads its list again, these are out of date. */
+  readonly after: readonly LibraryItemView[];
   readonly keys: ReadonlySet<string>;
   readonly reach: Reach;
 }
@@ -69,9 +71,13 @@ export class LibraryPapers {
   #wentOn = $state(false);
   #read = $state.raw<Whole | undefined>(undefined);
   #notes = $state.raw<Notes | undefined>(undefined);
+  #allExportFailed = false;
 
   readonly #rest = $derived.by(() =>
     this.#read?.after === this.#store.items ? this.#read : undefined,
+  );
+  readonly #notesForList = $derived.by(() =>
+    this.#notes?.after === this.#store.items ? this.#notes : undefined,
   );
   readonly #papers = $derived.by<readonly LibraryItemView[]>(
     () => this.#rest?.papers ?? this.#store.items,
@@ -84,7 +90,7 @@ export class LibraryPapers {
       this.#filter,
       this.#sort,
       this.#locale(),
-      this.#notes?.keys ?? keysOf([]),
+      this.#notesForList?.keys ?? keysOf([]),
     ),
   );
   readonly rows = $derived.by(() => this.listed.slice(0, this.#most));
@@ -104,7 +110,9 @@ export class LibraryPapers {
     const wanted = this.#wentOn || this.#sort !== 'updated' || isFiltering(this.#filter);
     return wanted && this.#unread ? this.#store.items : undefined;
   });
-  readonly needsNotes = $derived.by(() => this.#filter.notes && !this.#notes);
+  readonly needsNotes = $derived.by(() => this.#filter.notes && !this.#notesForList);
+  /** The papers whose notes are to be read; undefined when they need not be. */
+  readonly notesAfter = $derived.by(() => (this.needsNotes ? this.#store.items : undefined));
 
   constructor(store: LibraryStore, loadApi: () => Promise<LibraryApi>, locale: () => string) {
     this.#store = store;
@@ -137,7 +145,9 @@ export class LibraryPapers {
 
   /** Whether not all notes were read, and a paper with some may be missing. */
   get notesCut(): boolean {
-    return this.#filter.notes && this.#notes !== undefined && this.#notes.reach !== 'end';
+    return (
+      this.#filter.notes && this.#notesForList !== undefined && this.#notesForList.reach !== 'end'
+    );
   }
 
   /** Whether papers may be missing from {@link listed}: no file is made of a part. */
@@ -147,7 +157,14 @@ export class LibraryPapers {
 
   /** Whether they are missing for a request that failed, which can be tried again. */
   get failed(): boolean {
-    return this.#rest?.reach === 'failed' || (this.notesCut && this.#notes?.reach === 'failed');
+    return (
+      this.#rest?.reach === 'failed' || (this.notesCut && this.#notesForList?.reach === 'failed')
+    );
+  }
+
+  /** Whether the last workspace-wide export read could not finish. */
+  get allExportFailed(): boolean {
+    return this.#allExportFailed;
   }
 
   /** Whether papers are left below the rows, read or not. */
@@ -186,7 +203,7 @@ export class LibraryPapers {
       this.#read = undefined;
       this.goOn();
     }
-    if (this.#notes?.reach === 'failed') this.#notes = undefined;
+    if (this.#notesForList?.reach === 'failed') this.#notes = undefined;
   }
 
   /**
@@ -202,21 +219,46 @@ export class LibraryPapers {
   }
 
   /**
+   * All papers visible in the workspace so a `.bib` file assigns keys as the whole
+   * workspace does. Undefined where either the current list or the workspace could not be
+   * read whole, or the list was left for another.
+   */
+  async allForExport(signal: AbortSignal): Promise<readonly LibraryItemView[] | undefined> {
+    this.#allExportFailed = false;
+    if (!(await this.readWhole(signal))) return undefined;
+    if (this.#store.scope === 'all') return this.#papers;
+    if (this.listed.length === 0) return [];
+    const { items } = this.#store;
+    const pass = await this.#readScope('all', signal);
+    if (signal.aborted || items !== this.#store.items) return undefined;
+    if (pass.reach !== 'end') {
+      this.#allExportFailed = true;
+      return undefined;
+    }
+    if (this.needsNotes && !(await this.readWhole(signal))) return undefined;
+    return pass.papers;
+  }
+
+  /**
    * Reads all of the library until `signal` stops it: from its start, as `first`, the
    * papers the store read, may be of long ago. A list that changes under the reading is
    * read again from its start, and is said to have failed when it never holds still.
    */
   async readRest(first: readonly LibraryItemView[], signal: AbortSignal): Promise<void> {
-    const { scope } = this.#store;
-    let pass = await this.#pass(scope, signal);
-    for (let restarts = 0; pass.reach === 'moved' && restarts < RESTARTS_MAX; restarts += 1) {
-      pass = await this.#pass(scope, signal);
-    }
+    const pass = await this.#readScope(this.#store.scope, signal);
     if (signal.aborted) return;
     const reach = pass.reach === 'moved' ? 'failed' : pass.reach;
     // Of a reading that ended early the store's papers may be more.
     const papers = reach === 'end' || pass.papers.length > first.length ? pass.papers : first;
     this.#read = { after: first, papers, total: Math.max(pass.total, papers.length), reach };
+  }
+
+  async #readScope(scope: PaperScope, signal: AbortSignal): Promise<Pass> {
+    let pass = await this.#pass(scope, signal);
+    for (let restarts = 0; pass.reach === 'moved' && restarts < RESTARTS_MAX; restarts += 1) {
+      pass = await this.#pass(scope, signal);
+    }
+    return pass;
   }
 
   /**
@@ -246,18 +288,21 @@ export class LibraryPapers {
 
   /** Reads which papers have notes or highlights, until `signal` stops it. */
   async readNotes(signal: AbortSignal): Promise<void> {
+    const after = this.#store.items;
     const annotations: LibraryAnnotation[] = [];
-    let after: string | undefined;
+    let cursor: string | undefined;
     const reach = await this.#pages(signal, async () => {
       const page = await this.#store.listAnnotations(
-        { limit: PAGE, ...(after ? { after } : {}) },
+        { limit: PAGE, ...(cursor ? { after: cursor } : {}) },
         signal,
       );
       annotations.push(...page.annotations);
-      after = page.nextCursor ?? undefined;
-      return after === undefined ? 'end' : 'more';
+      cursor = page.nextCursor ?? undefined;
+      return cursor === undefined ? 'end' : 'more';
     });
-    if (!signal.aborted) this.#notes = { keys: keysOf(annotations), reach };
+    if (!signal.aborted && after === this.#store.items) {
+      this.#notes = { after, keys: keysOf(annotations), reach };
+    }
   }
 
   /** Runs `next` page after page while there is more, {@link PAGES_MAX} at most; a failure is told. */

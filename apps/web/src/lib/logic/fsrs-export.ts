@@ -37,8 +37,12 @@ export interface ExportedDeck {
   };
 }
 
-/** What of a line may have nothing escaped: code between backticks, and what begins as an address. */
-const KEPT = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|(?:(?:ftp|https?):\/\/|www\.)[^\s<>"`]+/gi;
+/** What may have nothing escaped: inline code (never across a blank line) and candidate URLs. */
+const KEPT =
+  /(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])+?)(?<!`)\1(?!`)|(?:(?:ftp|https?):\/\/|www\.)[^\s<>"`]+/gi;
+
+/** Continuation line inside a multiline code span that would interrupt a CommonMark/GFM paragraph. */
+const BLOCK_LINE = /^[ \t]*(?:[-+*#>~=_:<]|`{3,}|\d{1,9}[.)](?:\s|$)|\|)/;
 
 const escapeMarks = (text: string): string =>
   text
@@ -87,22 +91,19 @@ function unlinked(run: string): string {
   return escaped.replaceAll(':', '\\:').replace(/www\./gi, (www) => `${www.slice(0, -1)}\\.`);
 }
 
-function escapeProse(text: string): string {
-  let written = '';
-  let from = 0;
-  for (const kept of text.matchAll(KEPT)) {
-    const [run, isCode] = kept;
-    written += escapeMarks(text.slice(from, kept.index));
-    from = kept.index + run.length;
-    const address = isCode ? '' : addressOf(run, text[kept.index - 1]);
-    if (isCode) written += run;
-    else if (isAddress(address)) {
-      // Between `<` and `>` none of it is a mark; what was cut off its end is text again.
-      written += `<${address}>`;
-      from = kept.index + address.length;
-    } else written += unlinked(run);
+/**
+ * Keeps a multiline inline code span inside its paragraph: a continuation line starting
+ * with a CommonMark/GFM block marker joins the line before it with a space, which renders
+ * identically inside `<code>` while preventing block interruption.
+ */
+function safeCodeSpan(span: string): string {
+  if (!span.includes('\n')) return span;
+  const [first = '', ...rest] = span.split('\n');
+  let out = first;
+  for (const line of rest) {
+    out += (BLOCK_LINE.test(line) ? ' ' : '\n') + line;
   }
-  return written + escapeMarks(text.slice(from));
+  return out;
 }
 
 /**
@@ -118,6 +119,50 @@ const formula = (raw: string): string =>
     .map((part, at) => (at > 0 && /^[a-z/!?]/i.test(part) ? ` ${part}` : part))
     .join('<');
 
+function proseWithMath(text: string, keep: (value: string) => string): string {
+  if (text === '') return '';
+  return parseMathTokens(text)
+    .map((token) => (token.kind === 'text' ? escapeMarks(token.text) : keep(formula(token.raw))))
+    .join('');
+}
+
+/**
+ * Extracts inline code spans and URLs into single-line placeholders before math parsing,
+ * so `$x$` inside a URL is never split as math and multiline code spans are untouched by
+ * line-level escaping or hard line breaks.
+ */
+function extractKept(plain: string, keep: (value: string) => string): string {
+  const scanner = new RegExp(KEPT.source, KEPT.flags);
+  let out = '';
+  let from = 0;
+  for (let match = scanner.exec(plain); match !== null; match = scanner.exec(plain)) {
+    const [run, ticks] = match;
+    if (ticks !== undefined) {
+      // Three or more backticks across lines would open a CommonMark fenced code block.
+      if (ticks.length >= 3 && run.includes('\n')) {
+        scanner.lastIndex = match.index + ticks.length;
+        continue;
+      }
+      out += proseWithMath(plain.slice(from, match.index), keep);
+      out += keep(safeCodeSpan(run));
+      from = match.index + run.length;
+      continue;
+    }
+    out += proseWithMath(plain.slice(from, match.index), keep);
+    const address = addressOf(run, plain[match.index - 1]);
+    if (isAddress(address)) {
+      // Between `<` and `>` none of it is a mark; what was cut off its end is text again.
+      out += keep(`<${address}>`);
+      from = match.index + address.length;
+      scanner.lastIndex = from;
+    } else {
+      out += keep(unlinked(run));
+      from = match.index + run.length;
+    }
+  }
+  return out + proseWithMath(plain.slice(from), keep);
+}
+
 /** A line's indent as spaces that do not break (four of the others open a block of code), and no mark at its start. */
 function lineSafe(line: string): string {
   const text = line.trim();
@@ -129,9 +174,15 @@ function lineSafe(line: string): string {
 /** `text` as Markdown that reads back as it: its lines kept, an empty one between paragraphs. */
 export function textMarkdown(text: string): string {
   const plain = text.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '');
-  return parseMathTokens(plain)
-    .map((token) => (token.kind === 'text' ? escapeProse(token.text) : formula(token.raw)))
-    .join('')
+  let mark = 'FVOCITOK';
+  while (plain.includes(mark)) mark += 'X';
+  const stored: string[] = [];
+  const keep = (value: string): string => {
+    const id = stored.length;
+    stored.push(value);
+    return `${mark}${String(id)}Z`;
+  };
+  const shaped = extractKept(plain, keep)
     .split('\n')
     .map(lineSafe)
     .join('\n')
@@ -139,6 +190,10 @@ export function textMarkdown(text: string): string {
     .split(/\n{2,}/)
     .map((paragraph) => paragraph.replace(/\n/g, '  \n'))
     .join('\n\n');
+  return shaped.replace(
+    new RegExp(`${mark}(\\d+)Z`, 'g'),
+    (_, id: string) => stored[Number(id)] ?? '',
+  );
 }
 
 const lineMarkdown = (text: string): string => textMarkdown(text.replace(/\s+/g, ' ').trim());

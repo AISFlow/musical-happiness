@@ -3,10 +3,12 @@
  * (`FsrsSessionSummary`): the figures of its answers and another round of the missed cards.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { marked } from 'marked';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import FsrsDeckPanel from '$lib/features/fsrs/FsrsDeckPanel.svelte';
 import FsrsReviewSession from '$lib/features/fsrs/FsrsReviewSession.svelte';
+import { textMarkdown } from '$lib/logic/fsrs-export.ts';
 import { FsrsStore } from '$lib/state/fsrs.svelte.ts';
 import type { FsrsCardView } from '$lib/state/fsrs-types.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -247,5 +249,34 @@ describe('the end of a session', () => {
     expect(await screen.findByTestId('fsrs-session-pass-rate')).toHaveTextContent('100%');
     expect(screen.getByTestId('fsrs-session-total')).toHaveTextContent('1');
     expect(screen.queryByTestId('fsrs-review-missed')).toBeNull();
+  });
+});
+
+describe('exported card Markdown DOM safety', () => {
+  it('reads back as plain paragraphs, whatever it holds', () => {
+    const hostile = [
+      '<script>alert(1)</script>\n<!-- c -->\n&lt;b&gt;',
+      '| a | b |\n| - | - |\n| 1 | 2 |',
+      'title\n===\nsub\n---\n***\n___',
+      '- a\n  - b\n1. c\n\n\tcode\n\n    code',
+      '[a]: /x "t"\n![i](j) [l][a] <a:b> [l](/x)',
+      '**b** __b__ *i* _i_ ~~s~~ ~s~ `` ` ``` `c',
+      '```js\nlet a;\n```\n~~~\nb\n~~~',
+      '$<img src=x onerror=y>$ and $a<b c>d$',
+      '\\*a\\* \\<b> \\\\`c\\`',
+      '`one\n- two`',
+      '`one\n___\ntwo`',
+      '`one\n<script>alert(1)</script>\ntwo`',
+      '`a | b\n:--- | ---\nc`',
+    ];
+    const allowed = new Set(['P', 'BR', 'CODE']);
+    for (const text of hostile) {
+      const html = marked.parse(textMarkdown(text), { async: false });
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const disallowed = [...doc.body.querySelectorAll('*')]
+        .map((el) => el.tagName)
+        .filter((tag) => !allowed.has(tag));
+      expect(disallowed, `${text}\n${html}`).toEqual([]);
+    }
   });
 });

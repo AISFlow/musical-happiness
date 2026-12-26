@@ -192,11 +192,45 @@ describe('a paper as BibTeX', () => {
       kept('a', paper),
       kept('b', { ...paper, citekey: 'KIM2026attention' }),
     ]);
-    expect(file.match(/^@misc\{.*$/gm)).toEqual([
+    expect(file?.match(/^@misc\{.*$/gm)).toEqual([
       '@misc{kim2026attention-b,',
       '@misc{KIM2026attention,',
     ]);
     expect(bibtexFile([])).toBe('');
+  });
+
+  it('assigns keys over all workspace papers when exporting a filtered subset', () => {
+    const shared = kept('S', {
+      ownerId: 'other',
+      visibility: 'workspace',
+      year: 2025,
+      citekey: 'key',
+    });
+    const personal = kept('P', { visibility: 'owner', year: 2026, citekey: 'key' });
+    const file = bibtexFile([personal], [shared, { ...personal }]);
+    expect(file?.match(/^@misc\{.*$/gm)).toEqual(['@misc{key-b,']);
+  });
+
+  it('omits exhausted keys instead of emitting duplicates and returns undefined', () => {
+    const taken = Array.from({ length: 702 }, (_, at) =>
+      kept(`S${String(at)}`, {
+        ownerId: 'other',
+        visibility: 'workspace',
+        citekey: keyCandidate('key', at),
+        createdAt: at,
+      }),
+    );
+    const extra = kept('extra', { citekey: 'key', createdAt: 1000 });
+    const assigned = distinctCitekeys([...taken, extra]);
+    expect(assigned.has(extra)).toBe(false);
+    expect(assigned.size).toBe(702);
+    expect(new Set(assigned.values()).size).toBe(702);
+    expect(bibtexFile([extra], [...taken, extra])).toBeUndefined();
+    expect(bibtexFile([...taken, extra])).toBeUndefined();
+    const unrelated = kept('free', { citekey: 'free', createdAt: 1001 });
+    expect(bibtexFile([unrelated], [...taken, extra, unrelated])?.match(/^@misc\{.*$/gm)).toEqual([
+      '@misc{free,',
+    ]);
   });
 });
 

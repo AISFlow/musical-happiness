@@ -7,9 +7,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 import LibraryScreen from '$lib/features/library/LibraryScreen.svelte';
 import PaperCitationActions from '$lib/features/library/PaperCitationActions.svelte';
+import PaperDetailPanel from '$lib/features/library/PaperDetailPanel.svelte';
 import type { LibraryAnnotation, LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
+import { LibraryStore } from '$lib/state/library.svelte.ts';
 
 import { setup } from '../state/support.ts';
 
@@ -348,6 +351,92 @@ describe('the list of the library', () => {
     await fireEvent.click(screen.getByTestId('library-filter-all'));
     expect(notice).toHaveTextContent('');
   });
+
+  it('assigns filtered export keys across all workspace papers in both all and mine scopes', async () => {
+    const saved = savedFiles();
+    const shared = paper(1, {
+      ownerId: 'other',
+      visibility: 'workspace',
+      isOwner: false,
+      year: 2025,
+      citekey: 'key',
+      title: 'Shared 2025',
+    });
+    const personal = paper(2, {
+      ownerId: 'owner',
+      visibility: 'owner',
+      isOwner: true,
+      year: 2026,
+      citekey: 'key',
+      title: 'Personal 2026',
+    });
+    const allPapers = [shared, personal];
+    const { listItems } = await opened(allPapers);
+    listItems.mockImplementation((_, query = {}) => {
+      const subset =
+        query.scope === 'mine'
+          ? allPapers.filter((item) => item.isOwner)
+          : query.scope === 'shared'
+            ? allPapers.filter((item) => item.visibility === 'workspace')
+            : allPapers;
+      const from = query.offset ?? 0;
+      return Promise.resolve({
+        items: subset.slice(from, from + Math.min(query.limit ?? 100, 200)),
+        total: subset.length,
+      });
+    });
+
+    await choose('library-filter-year', '2026');
+    expect(titles()).toEqual(['Personal 2026']);
+    await fireEvent.click(screen.getByTestId('library-export-filtered'));
+    await waitFor(() => {
+      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('fvoci-library.bib');
+    });
+    expect((await saved.text()).match(/^@misc\{.*$/gm)).toEqual(['@misc{key-b,']);
+    // Already in scope: 'all' with the whole list loaded — zero extra listItems calls.
+    expect(listItems).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(screen.getByTestId('library-filter-all'));
+    await fireEvent.click(screen.getByTestId('library-scope-mine'));
+    await waitFor(() => {
+      expect(titles()).toEqual(['Personal 2026']);
+    });
+    await fireEvent.click(screen.getByTestId('library-export-filtered'));
+    await waitFor(() => {
+      expect(screen.getByTestId('library-export-notice')).toHaveTextContent('fvoci-library.bib');
+    });
+    expect(listItems).toHaveBeenLastCalledWith(
+      expect.any(String),
+      { scope: 'all', limit: 200, offset: 0 },
+      expect.any(AbortSignal),
+    );
+    expect((await saved.text()).match(/^@misc\{.*$/gm)).toEqual(['@misc{key-b,']);
+  });
+
+  it('re-reads annotations when the store list reloads so newly noted papers appear', async () => {
+    const items = [paper(1, { title: 'First' }), paper(2, { title: 'Second' })];
+    const { listAnnotations } = await opened(items);
+    listAnnotations
+      .mockResolvedValueOnce({
+        annotations: [annotation('PAPER1')] as LibraryAnnotation[],
+        nextCursor: null,
+      })
+      .mockResolvedValueOnce({
+        annotations: [annotation('PAPER1'), annotation('PAPER2')] as LibraryAnnotation[],
+        nextCursor: null,
+      });
+    await fireEvent.click(screen.getByTestId('library-filter-notes'));
+    await waitFor(() => {
+      expect(titles()).toEqual(['First']);
+    });
+    expect(listAnnotations).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(screen.getByTestId('library-scope-mine'));
+    await waitFor(() => {
+      expect(titles()).toEqual(['First', 'Second']);
+    });
+    expect(listAnnotations).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('the export of a library not read to its end', () => {
@@ -589,5 +678,52 @@ describe('the citation of a paper', () => {
     render(PaperCitationActions, { paper: { ...cited, citekey: null } });
     expect(screen.getByTestId('library-citation')).toHaveTextContent('[@kim2026zeta]');
     expect(screen.getByTestId('library-citation-made')).toBeVisible();
+  });
+
+  it('keeps the base citation visible and retryable when citation actions fail to load', async () => {
+    const made = setup();
+    const shared = (await made.backend.workspaces()).find((one) => one.kind !== 'personal');
+    if (!shared) throw new Error('no shared workspace');
+    await made.workspace.load(shared.id);
+    const store = new LibraryStore(shared.id, () =>
+      Promise.resolve({
+        listAnnotations: () => Promise.resolve({ annotations: [], nextCursor: null }),
+      } as unknown as LibraryApi),
+    );
+    store.selected = {
+      kind: 'item',
+      ownerId: cited.ownerId,
+      libraryId: cited.libraryId,
+      itemKey: cited.itemKey,
+    };
+    store.detail = { item: cited, backlinks: [] };
+    store.detailStatus = 'ready';
+
+    const loader = vi
+      .fn<() => Promise<{ default: typeof PaperCitationActions }>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ default: PaperCitationActions });
+    const citationChunk = new LazyChunk<typeof PaperCitationActions>(loader);
+
+    try {
+      render(PaperDetailPanel, {
+        workspace: made.workspace,
+        store,
+        onOpenBacklink: vi.fn(),
+        citationChunk,
+      });
+      const retry = await screen.findByTestId('library-citation-retry');
+      expect(screen.getByTestId('library-citation')).toHaveTextContent('[@kim2026zeta]');
+      expect(retry).toBeVisible();
+      expect(loader).toHaveBeenCalledTimes(1);
+
+      await fireEvent.click(retry);
+      expect(await screen.findByTestId('library-copy-citation')).toBeVisible();
+      expect(screen.queryByTestId('library-citation-retry')).toBeNull();
+      expect(screen.getByTestId('library-citation')).toHaveTextContent('[@kim2026zeta]');
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      store.dispose();
+    }
   });
 });

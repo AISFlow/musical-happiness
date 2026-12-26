@@ -172,23 +172,39 @@ describe('the text of a card in Markdown', () => {
     expect(html).toContain('http://[bad&amp;amp;');
   });
 
-  it('reads back as plain paragraphs, whatever it holds', () => {
-    const hostile = [
-      '<script>alert(1)</script>\n<!-- c -->\n&lt;b&gt;',
-      '| a | b |\n| - | - |\n| 1 | 2 |',
-      'title\n===\nsub\n---\n***\n___',
-      '- a\n  - b\n1. c\n\n\tcode\n\n    code',
-      '[a]: /x "t"\n![i](j) [l][a] <a:b> [l](/x)',
-      '**b** __b__ *i* _i_ ~~s~~ ~s~ `` ` ``` `c',
-      '```js\nlet a;\n```\n~~~\nb\n~~~',
-      '$<img src=x onerror=y>$ and $a<b c>d$',
-      '\\*a\\* \\<b> \\\\`c\\`',
-    ];
-    for (const text of hostile) {
-      const html = marked.parse(textMarkdown(text), { async: false });
-      const tags = new Set(html.match(/<[^\s>]*/g)?.map((tag) => tag.replace('/', '')));
-      for (const plain of ['<p', '<br', '<code']) tags.delete(plain);
-      expect([...tags], `${text}\n${html}`).toEqual([]);
-    }
+  it('keeps multiline inline code intact and prevents block interruption on continuation lines', () => {
+    const simple = textMarkdown('`one\ntwo`');
+    expect(simple).toBe('`one\ntwo`');
+    expect(marked.parse(simple, { async: false }).trim()).toBe('<p><code>one two</code></p>');
+
+    const withList = textMarkdown('`one\n- two`');
+    expect(marked.parse(withList, { async: false }).trim()).toBe('<p><code>one - two</code></p>');
+
+    const withRule = textMarkdown('`one\n___\ntwo`');
+    expect(marked.parse(withRule, { async: false }).trim()).toBe('<p><code>one ___ two</code></p>');
+
+    const withTag = textMarkdown('`one\n<script>alert(1)</script>\ntwo`');
+    expect(marked.parse(withTag, { async: false }).trim()).toBe(
+      '<p><code>one &lt;script&gt;alert(1)&lt;/script&gt; two</code></p>',
+    );
+
+    const withTable = textMarkdown('`a | b\n:--- | ---\nc`');
+    expect(marked.parse(withTable, { async: false }).trim()).toBe(
+      '<p><code>a | b :--- | --- c</code></p>',
+    );
+
+    const fenced = textMarkdown('```js\nlet a;\n```');
+    expect(marked.parse(fenced, { async: false })).not.toContain('<pre>');
+    expect(textMarkdown('FVOCITOK0Z `one\ntwo`')).toBe('FVOCITOK0Z `one\ntwo`');
+  });
+
+  it('protects $x$ inside URLs before math parsing while keeping standalone math', () => {
+    expect(textMarkdown('https://example.com/$x$/asset')).toBe('<https://example.com/$x$/asset>');
+    const mixed = textMarkdown('See https://example.com/$x$/asset and $y + 1$.');
+    expect(mixed).toBe('See <https://example.com/$x$/asset> and $y + 1$.');
+    const html = marked.parse(mixed, { async: false });
+    expect(html).toContain(
+      '<a href="https://example.com/$x$/asset">https://example.com/$x$/asset</a> and $y + 1$.',
+    );
   });
 });
