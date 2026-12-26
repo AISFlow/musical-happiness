@@ -267,6 +267,10 @@
     flex-wrap: wrap;
     gap: 0.375rem;
   }
+  /* A finger's room, for a finger and for the reader who chose it. */
+  :global([data-density='comfortable']) a.title {
+    line-height: 2.75rem;
+  }
   @media (pointer: coarse) {
     a.title {
       min-height: 2.75rem;

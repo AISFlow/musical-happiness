@@ -285,6 +285,10 @@
     font-size: 0.8125rem;
     color: var(--muted-foreground);
   }
+  /* A finger's room, for a finger and for the reader who chose it. */
+  :global([data-density='comfortable']) .title {
+    line-height: 2.75rem;
+  }
   @media (pointer: coarse) {
     .title {
       line-height: 2.75rem;

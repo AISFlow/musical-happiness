@@ -53,7 +53,8 @@ export function narrows({ kinds, links, search, isolated }: GraphNarrowing): boo
 /**
  * The nodes as much linked as they are in the whole graph (`whole`, by
  * identifier). An answer about some kinds, or about one container, counts the
- * links it holds itself: a card only a page names would be nobody's there.
+ * links it holds itself: a card only a page names would be an orphan there. So a
+ * hub may be drawn, as large as it is in the whole graph, with no line to it.
  */
 export function linkedAsWhole<N extends Node>(
   nodes: readonly N[],
