@@ -57,13 +57,19 @@
 
   async function exportListed(): Promise<void> {
     exporting = true;
-    const whole = await papers.readWhole(left.signal);
+    const all = await papers.allForExport(left.signal);
     exporting = false;
-    // What was not read is told beside the count. And a filter chosen meanwhile may leave none.
-    if (!whole || papers.listed.length === 0) return;
-    const file = new Blob([bibtexFile(papers.listed)], {
-      type: 'application/x-bibtex;charset=utf-8',
-    });
+    if (!all) {
+      if (papers.allExportFailed) exported = m.library_action_failed();
+      return;
+    }
+    if (papers.listed.length === 0) return;
+    const text = bibtexFile(papers.listed, all);
+    if (text === undefined) {
+      exported = m.library_action_failed();
+      return;
+    }
+    const file = new Blob([text], { type: 'application/x-bibtex;charset=utf-8' });
     triggerBlobDownload(file, FILE_NAME);
     exported = m.library_export_filtered_done({ count: papers.listed.length, name: FILE_NAME });
   }

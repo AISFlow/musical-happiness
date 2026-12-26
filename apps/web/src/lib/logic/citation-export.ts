@@ -98,12 +98,36 @@ function bibtexEntry(paper: CitedPaper, key: string): string {
   ].join('\n');
 }
 
-/** `papers` as a BibTeX file, in their order, no two under one key. */
-export function bibtexFile(papers: readonly (CitedPaper & LibraryPaper)[]): string {
-  const keys = distinctCitekeys(papers);
-  return papers
-    .map((paper) => `${bibtexEntry(paper, keys.get(paper) ?? citekeyOf(paper))}\n\n`)
-    .join('');
+const paperId = (paper: LibraryPaper): string =>
+  `${paper.ownerId}\0${paper.libraryId}\0${paper.itemKey}`;
+
+/**
+ * `papers` as a BibTeX file, in their order, no two under one key. Keys are assigned over
+ * `all` as well, so a filtered export keeps the keys the whole workspace gives each paper.
+ * Undefined where a paper has no free key left.
+ */
+export function bibtexFile(
+  papers: readonly (CitedPaper & LibraryPaper)[],
+  all: readonly LibraryPaper[] = papers,
+): string | undefined {
+  if (papers.length === 0) return '';
+  const pool = new Map<string, LibraryPaper>();
+  for (const paper of all) pool.set(paperId(paper), paper);
+  for (const paper of papers) {
+    const id = paperId(paper);
+    if (!pool.has(id)) pool.set(id, paper);
+  }
+  const byId = new Map<string, string>();
+  for (const [paper, key] of distinctCitekeys([...pool.values()])) {
+    byId.set(paperId(paper), key);
+  }
+  const entries: string[] = [];
+  for (const paper of papers) {
+    const key = byId.get(paperId(paper));
+    if (key === undefined) return undefined;
+    entries.push(`${bibtexEntry(paper, key)}\n\n`);
+  }
+  return entries.join('');
 }
 
 /** `paper` as one entry of BibTeX. */

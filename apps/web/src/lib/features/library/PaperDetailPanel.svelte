@@ -27,6 +27,7 @@
 
   import { PAPERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { citationOf } from '$lib/logic/citation-export.ts';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
   import { PAGE_WINDOW, type LibraryStore } from '$lib/state/library.svelte.ts';
@@ -42,9 +43,16 @@
     store: LibraryStore;
     onOpenBacklink: (backlink: PaperBacklinkView) => void;
     onBack?: (() => void) | undefined;
+    citationChunk?: typeof citationActionsChunk | undefined;
   }
 
-  let { workspace, store, onOpenBacklink, onBack }: Props = $props();
+  let {
+    workspace,
+    store,
+    onOpenBacklink,
+    onBack,
+    citationChunk = citationActionsChunk,
+  }: Props = $props();
 
   const item = $derived(store.detail?.item);
   const backlinks = $derived(
@@ -62,7 +70,7 @@
     item?.pieceKind ?? (store.selected?.kind === 'file' ? store.selected.pieceKind : undefined),
   );
   $effect(() => {
-    if (item) citationActionsChunk.load();
+    if (item) citationChunk.ensure();
   });
   /** The open paper, where it has a file to be like others: a space of a person has none. */
   const similarOf = $derived(
@@ -144,20 +152,11 @@
       parsed <= PAPERS.citationPageMax
         ? parsed
         : null;
+    const note = { page: parsedPage, quote: citeQuote.trim() || null };
     const request =
       sel.kind === 'item'
-        ? {
-            ownerId: sel.ownerId,
-            libraryId: sel.libraryId,
-            itemKey: sel.itemKey,
-            page: parsedPage,
-            quote: citeQuote.trim() || null,
-          }
-        : {
-            davNodeId: sel.davNodeId,
-            page: parsedPage,
-            quote: citeQuote.trim() || null,
-          };
+        ? { ownerId: sel.ownerId, libraryId: sel.libraryId, itemKey: sel.itemKey, ...note }
+        : { davNodeId: sel.davNodeId, ...note };
     const created = await store.citeToCard(cardId, request);
     if (created) {
       citePage = null;
@@ -212,9 +211,31 @@
                   : m.library_visibility_private()}
               </span>
             </div>
-            {#if citationActionsChunk.value}
-              {@const PaperCitationActions = citationActionsChunk.value}
+            {#if citationChunk.value}
+              {@const PaperCitationActions = citationChunk.value}
               <PaperCitationActions paper={item} />
+            {:else}
+              <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <code
+                  class="rounded bg-muted px-1.5 py-0.5 break-all"
+                  data-testid="library-citation"
+                >
+                  {citationOf(item)}
+                </code>
+                {#if citationChunk.failed}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="library-citation-retry"
+                    onclick={() => {
+                      citationChunk.retry();
+                    }}
+                  >
+                    {m.app_retry()}
+                  </Button>
+                {/if}
+              </div>
             {/if}
           {/if}
         </div>

@@ -154,7 +154,8 @@ function byClaim(first: LibraryPaper, second: LibraryPaper): number {
 /**
  * The key of each of `papers` in one file, whatever their order: its own, or one with a
  * suffix where another paper has the better claim to it. BibTeX takes two keys that differ
- * in case alone for one, and so does this. No suffix makes a key that is another paper's own.
+ * in case alone for one, and so does this. No suffix makes a key that is another paper's own,
+ * and a paper whose candidates are all taken is omitted rather than given a duplicate.
  */
 export function distinctCitekeys<P extends LibraryPaper>(
   papers: readonly P[],
@@ -172,6 +173,7 @@ export function distinctCitekeys<P extends LibraryPaper>(
     for (let attempt = 1; !isFree(key) && attempt <= LAST_ATTEMPT; attempt += 1) {
       key = keyCandidate(wanted, attempt);
     }
+    if (!isFree(key)) continue;
     taken.add(key.toLowerCase());
     keys.set(paper, key);
   }

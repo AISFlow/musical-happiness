@@ -107,8 +107,8 @@
     };
   });
   $effect(() => {
-    const active = papers;
-    if (!active.needsNotes) return;
+    const [active, after] = [papers, papers.notesAfter];
+    if (!after) return;
     const stop = new AbortController();
     void active.readNotes(stop.signal);
     return () => {
