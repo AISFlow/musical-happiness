@@ -5,15 +5,21 @@
  * mean of no values) is a dash.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import type { CalendarDate } from '$lib/logic/dates.ts';
 import { isGone, userDisplayName, type UserNames } from '$lib/logic/users.ts';
 
+import { DUE_SOON_DAYS, type AttentionId, type Throughput } from './insights-attention.ts';
 import type { HorizonId, InsightsNames, Kpis } from './insights-math.ts';
 
-/** How the insights write a count, a share, and any other number. */
+/** How the insights write a count, a share, any other number, a day and how far off it is. */
 export interface Formats {
   count: (value: number) => string;
   percent: (ratio: number) => string;
   number: (value: number) => string;
+  /** `Dec 13, 2026`: always with its year, so that it reads the same whenever it is read. */
+  day: (date: CalendarDate) => string;
+  /** `3 days ago`, `today`, `in 2 days`. */
+  daysAway: (days: number) => string;
 }
 
 const DASH = '—';
@@ -23,10 +29,14 @@ export function formatsOf(locale: string): Formats {
   const count = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
+  const away = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   return {
     count: (value) => (Number.isFinite(value) ? count.format(value) : DASH),
     percent: (ratio) => (Number.isFinite(ratio) ? percent.format(ratio) : DASH),
     number: (value) => (Number.isNaN(value) ? DASH : number.format(value)),
+    day: (date) => day.format(Date.parse(date)),
+    daysAway: (days) => away.format(days, 'day'),
   };
 }
 
@@ -66,6 +76,52 @@ export function horizonLabel(id: HorizonId): string {
     case 'noDate':
       return m.insights_horizon_no_date();
   }
+}
+
+/** The name of a group of the open cards that ask for attention. */
+export function attentionLabel(id: AttentionId): string {
+  switch (id) {
+    case 'overdue':
+      return m.insights_horizon_overdue();
+    case 'dueSoon':
+      return m.insights_risk_soon({ days: String(DUE_SOON_DAYS) });
+    case 'unassigned':
+      return m.insights_risk_unassigned();
+  }
+}
+
+/** What one of a person's two bars counts: their open cards, or those done. */
+export const loadLabel = (part: 'open' | 'done'): string =>
+  part === 'open' ? m.insights_load_open() : m.insights_kpi_completed();
+
+/** One line of the throughput: its name, its value, and what it is of or read by. */
+export interface FlowLine {
+  key: string;
+  label: string;
+  value: string;
+  detail?: string | undefined;
+}
+
+/** The share done, then the completions of each recent span, named for what they are read by. */
+export function flowLines(throughput: Throughput, format: Formats): FlowLine[] {
+  const { total, done, recent } = throughput;
+  const { by } = recent;
+  return [
+    {
+      key: 'rate',
+      label: m.insights_flow_rate(),
+      value: format.percent(total === 0 ? 0 : done / total),
+      detail: m.insights_kpi_of({ part: format.count(done), whole: format.count(total) }),
+    },
+    ...recent.spans.map(({ days, count }) => ({
+      key: `last-${String(days)}`,
+      label: by
+        ? m.insights_flow_completed({ days: format.count(days) })
+        : m.insights_flow_changed({ days: format.count(days) }),
+      value: format.count(count),
+      detail: by && m.insights_flow_by({ property: by.name }),
+    })),
+  ];
 }
 
 /** One headline count as it is shown: its name, its value, and what it is of. */

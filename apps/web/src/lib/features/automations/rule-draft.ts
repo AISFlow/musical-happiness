@@ -46,11 +46,14 @@ export const DAYS_MAX = AUTOMATIONS.daysMax;
 export const NOTIFY_MAX = AUTOMATIONS.notifyMax;
 
 const TEXT_TYPES: readonly PropertyType[] = ['text', 'number', 'url', 'email', 'phone', 'checkbox'];
+/** What the server keeps or computes by itself, which no part of a rule may name (`check.rs`). */
 const AUTOMATIC_TYPES: readonly PropertyType[] = [
   'createdTime',
   'createdBy',
   'updatedTime',
   'updatedBy',
+  'formula',
+  'rollup',
 ];
 const PEOPLE_TYPES: readonly PropertyType[] = ['person', 'multiPerson'];
 

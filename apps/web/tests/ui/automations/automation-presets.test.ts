@@ -1,0 +1,206 @@
+/**
+ * Starting a rule from a template, as a board's admin does: the templates that
+ * fit the board, each said in a sentence, and the ones that do not with what
+ * they need; one pressed fills in the editor and saves nothing, keeps a name
+ * the admin gave, and gives back what it took the place of; the sentence of
+ * the rule follows what is chosen.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import AutomationsPanel from '$lib/features/automations/AutomationsPanel.svelte';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
+import type { PropertyTemplate } from '$lib/logic/wire.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
+import type { Automation, BoardAutomations } from '$lib/state/board-automation-types.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+const STATUS: PropertyTemplate = {
+  id: 'status',
+  name: 'Status',
+  type: 'select',
+  options: [
+    { id: 'todo', label: 'To do', color: 'blue' },
+    { id: 'doing', label: 'Doing', color: 'yellow' },
+    { id: 'done', label: 'Done', color: 'green' },
+  ],
+};
+const OWNER: PropertyTemplate = { id: 'owner', name: 'Owner', type: 'person', options: [] };
+const DUE: PropertyTemplate = { id: 'due', name: 'Due', type: 'date', options: [] };
+const COMPLETED: PropertyTemplate = { id: 'on', name: 'Completed on', type: 'date', options: [] };
+
+async function newRule(properties = [STATUS, OWNER, DUE, COMPLETED]) {
+  const create = vi.fn<BoardAutomations['create']>((_ws, boardId, settings) =>
+    Promise.resolve({
+      ...settings,
+      ...{ id: 'rule-1', boardId, ownerId: 'user-1', createdBy: 'user-1' },
+      ...{ createdAt: 1, updatedAt: 1, paused: null },
+    } satisfies Automation),
+  );
+  const automations = { list: () => Promise.resolve([]), create } as unknown as BoardAutomations;
+  const workspace = {
+    info: { id: 'ws-1' },
+    me: { id: 'user-1' },
+    backend: { boardAutomations: () => Promise.resolve(automations) },
+    userName: (id: string) => (id === 'user-1' ? 'Hana' : undefined),
+    locale: 'en',
+    regional: { timeZone: 'Asia/Seoul', hourCycle: undefined },
+  } as unknown as Workspace;
+  const board = {
+    board: { id: 'board-1', cardProperties: properties, dueDatePropertyId: 'due' },
+    people: [{ id: 'user-1', username: 'hana', displayName: 'Hana' }],
+    realCards: [],
+    card: () => undefined,
+  } as unknown as BoardStore;
+  render(AutomationsPanel, { workspace, board });
+  const open = await screen.findByTestId<HTMLButtonElement>('automation-new');
+  await waitFor(() => {
+    expect(open.disabled).toBe(false);
+  });
+  await fireEvent.click(open);
+  return { create };
+}
+
+const preset = (id: string): HTMLButtonElement => {
+  const found = screen
+    .getAllByTestId<HTMLButtonElement>('automation-preset')
+    .find((one) => one.dataset.preset === id);
+  if (!found) throw new Error(`no template ${id}`);
+  return found;
+};
+const name = (): HTMLInputElement => screen.getByTestId<HTMLInputElement>('automation-name');
+const summary = (): string => screen.getByTestId('automation-summary').textContent.trim();
+const DONE_SENTENCE = 'When “Status” changes to “Done”, set “Completed on” to today.';
+
+afterEach(() => {
+  cleanup();
+  void setLocale('en', { reload: false });
+});
+
+describe('the templates of a new rule', () => {
+  it('say what each would do on this board, and what one that does not fit needs', async () => {
+    await newRule([STATUS, DUE]);
+    expect(preset('sort')).toBeEnabled();
+    expect(preset('sort')).toHaveTextContent(
+      'When a card is created, if “Status” is empty, move it to “To do” in “Status”.',
+    );
+    expect(preset('own')).toBeDisabled();
+    expect(preset('own')).toHaveTextContent('Needs a person property.');
+    expect(preset('done')).toBeDisabled();
+    expect(preset('done')).toHaveTextContent('The due date is left alone.');
+    // With nobody to assign, the deadline is told to the admin.
+    expect(preset('due')).toHaveTextContent('When the due date is reached, notify Hana.');
+  });
+
+  it('fill in the rule, which is saved as it then stands and not before', async () => {
+    const { create } = await newRule();
+    await fireEvent.click(preset('done'));
+    expect(screen.getByTestId('automation-preset-said')).toHaveTextContent(
+      'Filled in from “Mark finished cards as completed”.',
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(name().value).toBe('Mark finished cards as completed');
+    expect(screen.getByTestId<HTMLSelectElement>('automation-trigger-to').value).toBe('done');
+    expect(summary()).toBe(DONE_SENTENCE);
+
+    await fireEvent.click(screen.getByTestId('automation-save'));
+    await waitFor(() => {
+      expect(create).toHaveBeenCalledOnce();
+    });
+    expect(create.mock.calls[0]?.[2]).toEqual({
+      name: 'Mark finished cards as completed',
+      enabled: true,
+      trigger: { type: 'propertyChanged', propertyId: 'status', to: 'done' },
+      conditions: [],
+      actions: [{ type: 'setProperty', propertyId: 'on', value: { kind: 'today', days: 0 } }],
+      timeZone: 'Asia/Seoul',
+    });
+  });
+
+  it('take each other’s place, parts and name, with nothing to give back', async () => {
+    await newRule();
+    await fireEvent.click(preset('sort'));
+    expect(screen.getAllByRole('button', { name: /^Remove condition/ })).toHaveLength(1);
+    await fireEvent.click(preset('due'));
+    expect(screen.queryAllByRole('button', { name: /^Remove condition/ })).toHaveLength(0);
+    expect(name().value).toBe('Tell the assignees when a card is due');
+    expect(summary()).toBe("When the due date is reached, notify the card's assignees.");
+    expect(screen.queryByTestId('automation-preset-undo')).toBeNull();
+    // Filled in twice from the same one, the template itself is as it was.
+    await fireEvent.click(preset('sort'));
+    await fireEvent.click(screen.getByRole('button', { name: /^Remove condition/ }));
+    await fireEvent.click(preset('sort'));
+    expect(screen.getAllByRole('button', { name: /^Remove condition/ })).toHaveLength(1);
+  });
+
+  it('keep a name the admin gave, and give back what was written', async () => {
+    await newRule();
+    await fireEvent.input(name(), { target: { value: 'My rule' } });
+    await fireEvent.input(screen.getByTestId('automation-action-comment'), {
+      target: { value: 'A long comment' },
+    });
+    await fireEvent.click(preset('done'));
+    expect(name().value).toBe('My rule');
+    expect(screen.queryByTestId('automation-action-comment')).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('automation-preset-undo'));
+    expect(screen.getByTestId<HTMLTextAreaElement>('automation-action-comment').value).toBe(
+      'A long comment',
+    );
+    expect(name().value).toBe('My rule');
+    expect(summary()).toBe('When a card is created, comment “A long comment”.');
+    // The button is gone: the focus is on the line that says what it did.
+    expect(screen.queryByTestId('automation-preset-undo')).toBeNull();
+    expect(screen.getByTestId('automation-preset-said')).toHaveFocus();
+    expect(screen.getByTestId('automation-preset-said')).toHaveTextContent('as you had it');
+  });
+});
+
+describe('what was written before a template', () => {
+  const comment = () => screen.getByTestId<HTMLTextAreaElement>('automation-action-comment');
+  const undo = () => fireEvent.click(screen.getByTestId('automation-preset-undo'));
+
+  it('is given back after one template and another, and after each time again', async () => {
+    await newRule();
+    await fireEvent.input(comment(), { target: { value: 'Mine' } });
+    await fireEvent.click(preset('done'));
+    await fireEvent.click(preset('due'));
+    await undo();
+    expect(comment().value).toBe('Mine');
+    // Brought back, it is still somebody's writing.
+    await fireEvent.click(preset('sort'));
+    await undo();
+    expect(comment().value).toBe('Mine');
+  });
+});
+
+describe('the sentence of the rule', () => {
+  it('follows what is chosen, part by part', async () => {
+    await newRule();
+    expect(summary()).toBe('When a card is created, comment “(not set yet)”.');
+    await fireEvent.input(screen.getByTestId('automation-action-comment'), {
+      target: { value: 'Seen.' },
+    });
+    await fireEvent.change(screen.getByTestId('automation-trigger'), {
+      target: { value: 'commentAdded' },
+    });
+    await fireEvent.change(screen.getByTestId('automation-add-condition-kind'), {
+      target: { value: 'isChild' },
+    });
+    await fireEvent.click(screen.getByTestId('automation-add-condition'));
+    await fireEvent.click(screen.getByTestId('automation-add-action'));
+    expect(summary()).toBe(
+      'When a comment is added, if it is a sub-card, comment “Seen.”, then move it to “To do” in “Status”.',
+    );
+  });
+
+  it('is Korean for a Korean reader, the templates too', async () => {
+    void setLocale('ko', { reload: false });
+    await newRule();
+    expect(preset('own')).toHaveTextContent('새 카드의 담당자를 나로 지정');
+    await fireEvent.click(preset('own'));
+    expect(summary()).toBe(
+      '카드가 만들어지면, ‘Owner’ 속성이 비어 있는 카드일 때만 ‘Owner’ 속성을 Hana 님으로 지정합니다.',
+    );
+  });
+});

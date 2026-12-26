@@ -1,0 +1,156 @@
+/**
+ * The insights as a CSV file: one table whose rows all have the same columns
+ * (RFC 4180), told apart by the first one. The totals and recent completions
+ * come first, then the parts of the distribution, the people, the groups that
+ * ask for attention, and a row for each card counted. A spreadsheet can
+ * filter on the section and add up the counts within it, which are numbers;
+ * days are written `2026-12-16` in every locale. `csvText` quotes the texts
+ * and guards those a spreadsheet would run as a formula.
+ */
+import { m } from '$lib/i18n/paraglide/messages.js';
+import { statusOptionOf } from '$lib/logic/card-hierarchy.ts';
+import { csvText } from '$lib/logic/csv.ts';
+import { dateOfInstant, daysBetween } from '$lib/logic/dates.ts';
+import type { ExportCell } from '$lib/logic/properties.ts';
+import type { Card, PropertyTemplate } from '$lib/logic/wire.ts';
+
+import type { AssigneeLoad, Attention, Throughput } from './insights-attention.ts';
+import {
+  dueDayOf,
+  valuesOf,
+  type Distribution,
+  type InsightsClock,
+  type InsightsNames,
+} from './insights-math.ts';
+import { attentionLabel, flowLines, type Formats } from './insights-texts.ts';
+
+export interface CsvInput {
+  cards: readonly Card[];
+  /** Whether a card is done, where the board says. */
+  done: ((card: Card) => boolean) | undefined;
+  /** The board's status, where it is a select. */
+  status: PropertyTemplate | undefined;
+  due: PropertyTemplate | undefined;
+  person: PropertyTemplate | undefined;
+  names: InsightsNames;
+  clock: InsightsClock;
+  throughput: Throughput | undefined;
+  attention: Attention | undefined;
+  load: AssigneeLoad | undefined;
+  distribution: Distribution | undefined;
+}
+
+/** One row by its columns; what it does not have is an empty cell. */
+interface Row {
+  section: string;
+  name: string;
+  cards: number;
+  done?: number | undefined;
+  status?: string | undefined;
+  assignee?: string | undefined;
+  due?: string | undefined;
+  daysLeft?: number | undefined;
+  attention?: string | undefined;
+}
+
+const cells = (row: Row): ExportCell[] => [
+  row.section,
+  row.name,
+  row.cards,
+  row.done ?? '',
+  row.status ?? '',
+  row.assignee ?? '',
+  row.due ?? '',
+  row.daysLeft ?? '',
+  row.attention ?? '',
+];
+
+/** The rows of the counts: the totals, the recent completions, and every part that is counted. */
+function countRows(input: CsvInput, format: Formats): Row[] {
+  const { cards, done, throughput, attention, load, distribution } = input;
+  const finished = new Set(done ? cards.filter(done).map((card) => card.id) : []);
+  const summary = m.insights_kpis();
+  const rows: Row[] = [
+    {
+      section: summary,
+      name: m.insights_kpi_total(),
+      cards: cards.length,
+      done: done && finished.size,
+    },
+  ];
+  if (throughput) {
+    // The first line is the share done, which the totals' row holds.
+    const [, ...spans] = flowLines(throughput, format);
+    for (const [at, { label }] of spans.entries()) {
+      const count = throughput.recent.spans[at]?.count ?? 0;
+      rows.push({ section: summary, name: label, cards: count, done: count });
+    }
+  }
+  for (const bucket of distribution?.buckets ?? []) {
+    rows.push({
+      section: distribution?.property.name ?? '',
+      name: bucket.label,
+      cards: bucket.cardIds.length,
+      done: done && bucket.cardIds.filter((id) => finished.has(id)).length,
+    });
+  }
+  for (const row of load?.rows ?? []) {
+    rows.push({
+      section: m.insights_load(),
+      name: row.label,
+      cards: row.open.length + row.done.length,
+      done: row.done.length,
+    });
+  }
+  for (const group of attention?.groups ?? []) {
+    rows.push({
+      section: m.insights_risk(),
+      name: attentionLabel(group.id),
+      cards: group.cards.length,
+      done: 0,
+    });
+  }
+  return rows;
+}
+
+/** A row for each card counted, in the order given. */
+function cardRows(input: CsvInput): Row[] {
+  const { cards, done, status, due, person, names, clock, attention } = input;
+  const today = dateOfInstant(clock.nowMs, clock.timeZone);
+  const reasons = new Map<string, string[]>();
+  for (const group of attention?.groups ?? []) {
+    for (const { id } of group.cards) {
+      reasons.set(id, [...(reasons.get(id) ?? []), attentionLabel(group.id)]);
+    }
+  }
+  return cards.map((card) => {
+    const day = due && dueDayOf(card, due.id, clock.timeZone);
+    return {
+      section: m.insights_card(),
+      name: card.title,
+      cards: 1,
+      done: done && Number(done(card)),
+      status: statusOptionOf(card, status)?.label,
+      assignee: person && valuesOf(card, person).map(names.person).join(', '),
+      due: day,
+      daysLeft: day && daysBetween(today, day),
+      attention: reasons.get(card.id)?.join(', '),
+    };
+  });
+}
+
+/** The text of the file, its byte order mark first. */
+export function insightsCsv(input: CsvInput, format: Formats): string {
+  const headers = [
+    m.insights_csv_section(),
+    m.insights_csv_name(),
+    m.insights_count(),
+    m.insights_kpi_completed(),
+    m.insights_csv_status(),
+    m.insights_assignee(),
+    m.insights_deadline_property(),
+    m.insights_csv_days_left(),
+    m.insights_risk(),
+  ];
+  return csvText([headers, ...[...countRows(input, format), ...cardRows(input)].map(cells)]);
+}

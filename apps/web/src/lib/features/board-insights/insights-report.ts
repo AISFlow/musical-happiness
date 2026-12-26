@@ -1,7 +1,8 @@
 /**
- * The insights as a Markdown report: the headline counts as a list, and a
- * table for each of the distribution, the workload, the deadlines and the
- * numbers the board has. What a reader typed (a card's title, an option's
+ * The insights as a Markdown report: the headline counts as a list, how much
+ * is done, the open cards that ask for attention by name, and a table for
+ * each of the distribution, the workload, the deadlines and the numbers the
+ * board has. What a reader typed (a card's title, an option's
  * label) goes into a cell with its pipes escaped and its lines joined, so
  * that no label breaks a table; a heading's words (a board's title, a
  * property's name) are joined on one line as well, and a `#` at their end is
@@ -9,6 +10,13 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 
+import type {
+  AssigneeLoad,
+  Attention,
+  AttentionCard,
+  AttentionGroup,
+  Throughput,
+} from './insights-attention.ts';
 import {
   workloadStatuses,
   type Distribution,
@@ -17,7 +25,17 @@ import {
   type Workload,
 } from './insights-math.ts';
 import type { NumberLine, NumberStats } from './insights-stats.ts';
-import { horizonLabel, kpiTiles, type Formats } from './insights-texts.ts';
+import {
+  attentionLabel,
+  flowLines,
+  horizonLabel,
+  kpiTiles,
+  loadLabel,
+  type Formats,
+} from './insights-texts.ts';
+
+/** The cards of one group a report names; how many more there are is said under them. */
+export const LISTED_MAX = 20;
 
 /** The numbers of one number property: over all the cards, and per part of the distribution. */
 export interface NumbersReport {
@@ -32,6 +50,11 @@ export interface ReportInput {
   /** The reader's today, as it is written. */
   today: string;
   kpis: Kpis;
+  throughput?: Throughput | undefined;
+  attention?: Attention | undefined;
+  load?: AssigneeLoad | undefined;
+  /** By the board's status, where `distribution` is by another property. */
+  status?: Distribution | undefined;
   distribution?: Distribution | undefined;
   workload?: Workload | undefined;
   horizon?: Horizon | undefined;
@@ -64,6 +87,70 @@ export function markdownTable(
   const line = (cells: readonly string[]): string => `| ${cells.map(cell).join(' | ')} |`;
   const rule = headers.map((_, at) => (numeric.includes(at) ? '---:' : '---'));
   return [line(headers), `| ${rule.join(' | ')} |`, ...rows.map(line)].join('\n');
+}
+
+/** A line of a list: its name, its value, and what it is of. */
+const item = (line: { label: string; value: string; detail?: string | undefined }): string =>
+  `- ${line.label}: ${line.value}${line.detail ? ` (${line.detail})` : ''}`;
+
+function throughputSection(throughput: Throughput, format: Formats): string {
+  const lines = flowLines(throughput, format).map((line) =>
+    item({ ...line, detail: line.detail && cell(line.detail) }),
+  );
+  return `## ${m.insights_flow()}\n\n${lines.join('\n')}`;
+}
+
+/** The day a card is due and how far off it is: `Dec 13, 2026 (3 days ago)`. */
+export const dueText = ({ due, daysLeft }: AttentionCard, format: Formats): string =>
+  due === undefined || daysLeft === undefined
+    ? ''
+    : `${format.day(due)} (${format.daysAway(daysLeft)})`;
+
+/** The cards of a group by name, with the columns the board has; none for an empty group. */
+function groupTable(group: AttentionGroup, attention: Attention, format: Formats): string[] {
+  if (group.cards.length === 0) return [];
+  const { due, person } = attention;
+  const headers = [m.insights_card(), due?.name, person?.name].flatMap((name) => name ?? []);
+  const rows = group.cards
+    .slice(0, LISTED_MAX)
+    .map((card) => [
+      card.title || m['KanbanCard.untitled'](),
+      ...(due ? [dueText(card, format)] : []),
+      ...(person ? [card.people.join(', ')] : []),
+    ]);
+  const more = group.cards.length - rows.length;
+  return [
+    `### ${attentionLabel(group.id)}`,
+    markdownTable(headers, rows),
+    ...(more > 0 ? [m.insights_risk_more({ count: format.count(more) })] : []),
+  ];
+}
+
+function attentionSection(attention: Attention, format: Formats): string {
+  const counts = attention.groups.map((group) =>
+    item({ label: attentionLabel(group.id), value: format.count(group.cards.length) }),
+  );
+  return [
+    `## ${m.insights_risk()}`,
+    m.insights_risk_lead({
+      count: format.count(attention.flagged),
+      open: format.count(attention.open),
+    }),
+    counts.join('\n'),
+    ...attention.groups.flatMap((group) => groupTable(group, attention, format)),
+  ].join('\n\n');
+}
+
+function loadSection(load: AssigneeLoad, format: Formats): string {
+  const rows = load.rows.map((row) => [
+    row.label,
+    format.count(row.open.length),
+    format.count(row.done.length),
+  ]);
+  return [
+    `## ${heading(`${m.insights_load()}: ${load.person.name}`)}`,
+    markdownTable([load.person.name, loadLabel('open'), loadLabel('done')], rows, [1, 2]),
+  ].join('\n\n');
 }
 
 function distributionSection(distribution: Distribution, format: Formats): string {
@@ -160,9 +247,7 @@ function numbersSection(numbers: NumbersReport, format: Formats): string {
 
 /** The whole report, ending with a newline. */
 export function markdownReport(input: ReportInput, format: Formats): string {
-  const kpis = kpiTiles(input.kpis, format).map(
-    (tile) => `- ${tile.label}: ${tile.value}${tile.detail ? ` (${tile.detail})` : ''}`,
-  );
+  const kpis = kpiTiles(input.kpis, format).map(item);
   const sections = [
     `# ${heading(m.insights_report_title({ board: input.board }))}`,
     [
@@ -171,6 +256,10 @@ export function markdownReport(input: ReportInput, format: Formats): string {
     ].join(' · '),
     `## ${m.insights_kpis()}\n\n${kpis.join('\n')}`,
   ];
+  if (input.throughput) sections.push(throughputSection(input.throughput, format));
+  if (input.attention) sections.push(attentionSection(input.attention, format));
+  if (input.load) sections.push(loadSection(input.load, format));
+  if (input.status) sections.push(distributionSection(input.status, format));
   if (input.distribution) sections.push(distributionSection(input.distribution, format));
   if (input.workload) sections.push(workloadSection(input.workload, format));
   if (input.horizon) sections.push(horizonSection(input.horizon, format));

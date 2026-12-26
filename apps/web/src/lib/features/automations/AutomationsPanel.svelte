@@ -61,6 +61,7 @@
   import { Switch } from '$lib/ui/switch/index.js';
 
   import DryRunPanel from './DryRunPanel.svelte';
+  import { presetsFor } from './presets.ts';
   import { automationProblem } from './problems.ts';
   import { AUTOMATIONS_MAX, changeOf, namesOf, ruleSummary } from './rule-draft.ts';
   import RuleEditor from './RuleEditor.svelte';
@@ -104,6 +105,14 @@
   /** The board has a due date: the date property it names, or its first (`duePropertyOf`). */
   const hasDue = $derived(
     properties.some((property) => property.type === 'date' && property.id !== ''),
+  );
+  const presets = $derived(
+    presetsFor({
+      properties,
+      doneWhen: container?.doneWhen,
+      dueDatePropertyId: container?.dueDatePropertyId,
+      userId: workspace.me?.id ?? '',
+    }),
   );
   const personName = (id: string) => workspace.userName(id) ?? m['centerPanel.unknown-user']();
   const context = $derived<DisplayContext>({
@@ -290,6 +299,8 @@
     {personName}
     {hasDue}
     timeZone={workspace.regional.timeZone}
+    locale={workspace.locale}
+    {presets}
     onSave={(settings: AutomationSettings) =>
       save(screen.kind === 'edit' ? screen.rule : undefined, settings)}
     onCancel={() => {

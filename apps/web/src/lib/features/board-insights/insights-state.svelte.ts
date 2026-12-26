@@ -11,9 +11,12 @@
  * the cards as they change, and closes when its part is gone (one status of
  * a person's bar too, rather than widening to the whole bar).
  */
+import { completionDateOf } from '$lib/logic/board-insights-completion.ts';
 import { statusPropertyOf } from '$lib/logic/card-hierarchy.ts';
+import { DONE_FILTER_ID } from '$lib/logic/filter-done.ts';
 import type { FilterClause, PropertyTemplate } from '$lib/logic/wire.ts';
 
+import { assigneeLoadOf, attentionOf, throughputOf, type LoadRow } from './insights-attention.ts';
 import {
   FOLDED_KEY,
   foldParts,
@@ -23,7 +26,9 @@ import {
   type DonutPart,
   type LegendItem,
 } from './insights-chart.ts';
+import { clause } from './insights-filter.ts';
 import {
+  completionOf,
   defaultGrouping,
   distributionOf,
   doneByRuleOf,
@@ -42,11 +47,11 @@ import {
   type InsightsNames,
 } from './insights-math.ts';
 import { cardStats, statsByBucket } from './insights-stats.ts';
-import { horizonLabel } from './insights-texts.ts';
+import { horizonLabel, loadLabel } from './insights-texts.ts';
 
 export type Scope = 'all' | 'view';
 export type ChartKind = 'bar' | 'donut';
-export type SectionId = 'distribution' | 'workload' | 'deadlines';
+export type SectionId = 'distribution' | 'workload' | 'deadlines' | 'load';
 
 /** What the insights are counted from. */
 export interface InsightsSource {
@@ -92,6 +97,24 @@ const bucketBars = (buckets: readonly Bucket[]): BarInput[] =>
 /** The bars of the deadlines, named. */
 const horizonBars = (horizon: Horizon): BarInput[] =>
   bucketBars(horizon.buckets.map((bucket) => ({ ...bucket, label: horizonLabel(bucket.key) })));
+
+/** The parts of a person's bar: their open cards, then those done. */
+const LOAD_PARTS = [
+  { key: 'open', color: 'option-blue' },
+  { key: 'done', color: 'option-green' },
+] as const;
+
+/** A person's bar, its open and done cards stacked. */
+const loadBar = (row: LoadRow): BarInput => ({
+  key: row.key,
+  label: row.label,
+  parts: LOAD_PARTS.map(({ key, color }) => ({
+    key,
+    label: loadLabel(key),
+    count: row[key].length,
+    color,
+  })),
+});
 
 const byId = <T extends { id: string }>(list: readonly T[], id: string | undefined) =>
   id === undefined ? undefined : list.find((item) => item.id === id);
@@ -153,11 +176,14 @@ export class InsightsState {
   readonly people = $derived(this.properties.filter(isPeople));
   readonly person = $derived(byId(this.people, this.personId) ?? this.people[0]);
   readonly statuses = $derived(this.properties.filter((property) => property.type === 'select'));
+  /** The board's status, where it is one of options and no checkbox. */
+  readonly boardStatus = $derived.by((): PropertyTemplate | undefined => {
+    const board = statusPropertyOf(this.properties);
+    return board?.type === 'select' ? board : undefined;
+  });
   readonly status = $derived.by((): PropertyTemplate | undefined => {
     if (this.statusId === '') return undefined;
-    const board = statusPropertyOf(this.properties);
-    const fallback = board?.type === 'select' ? board : this.statuses[0];
-    return byId(this.statuses, this.statusId) ?? fallback;
+    return byId(this.statuses, this.statusId) ?? this.boardStatus ?? this.statuses[0];
   });
   readonly workload = $derived(
     this.person && workloadOf(this.cards, this.person, this.status, this.source.names),
@@ -185,6 +211,36 @@ export class InsightsState {
   readonly horizon = $derived(
     this.date &&
       horizonFor(this.cards, this.date, doneByRuleOf(this.source.board), this.source.clock),
+  );
+
+  /** Whether a card is done, by the board's rule or its status; none where it has neither. */
+  readonly done = $derived(completionOf(this.source.board));
+  /** The open cards that ask for attention, by the date and the person property chosen. */
+  readonly attention = $derived(
+    attentionOf(
+      this.cards,
+      { due: this.date, person: this.person, done: this.done },
+      this.source.names,
+      this.source.clock,
+    ),
+  );
+  readonly load = $derived(
+    this.person &&
+      this.done &&
+      assigneeLoadOf(this.cards, this.person, this.done, this.source.names),
+  );
+  readonly loadBars = $derived(this.load?.rows.map(loadBar) ?? []);
+  readonly loadLegend = $derived<LegendItem[]>(
+    LOAD_PARTS.map(({ key, color }) => ({ key, label: loadLabel(key), color })),
+  );
+  readonly throughput = $derived(
+    this.done &&
+      throughputOf(
+        this.cards,
+        this.done,
+        completionDateOf(this.properties, this.source.board.dueDatePropertyId),
+        this.source.clock,
+      ),
   );
 
   readonly horizonBars = $derived(this.horizon ? horizonBars(this.horizon) : []);
@@ -217,6 +273,7 @@ export class InsightsState {
     if (!selection) return undefined;
     if (selection.section === 'distribution') return this.#distributionDrill(selection);
     if (selection.section === 'workload') return this.#workloadDrill(selection);
+    if (selection.section === 'load') return this.#loadDrill(selection);
     const bucket = this.horizon?.buckets.find((one) => one.key === selection.key);
     return (
       bucket && { selection, label: horizonLabel(bucket.key), cardIds: bucket.cardIds, filters: [] }
@@ -257,6 +314,24 @@ export class InsightsState {
       cardIds: part.cardIds,
       // Where either part has no filter that matches its cards exactly, the view is not narrowed.
       filters: row.filter && part.filter ? [row.filter, part.filter] : [],
+    };
+  }
+
+  /** A person's cards, or the open or the done ones alone, which a filter says by the board's rule. */
+  #loadDrill(selection: Selection): Drill | undefined {
+    const row = this.load?.rows.find((one) => one.key === selection.key);
+    if (!row) return undefined;
+    const part = LOAD_PARTS.find((one) => one.key === selection.part)?.key;
+    if (part === undefined) {
+      const filters = row.filter ? [row.filter] : [];
+      return { selection, label: row.label, cardIds: [...row.open, ...row.done], filters };
+    }
+    const done = clause(DONE_FILTER_ID, part === 'done' ? 'isSet' : 'isNotSet', []);
+    return {
+      selection,
+      label: `${row.label} · ${loadLabel(part)}`,
+      cardIds: row[part],
+      filters: row.filter && doneByRuleOf(this.source.board) ? [row.filter, done] : [],
     };
   }
 
