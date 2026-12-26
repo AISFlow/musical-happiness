@@ -124,6 +124,34 @@ describe('the plan of the day', () => {
     expect(screen.queryByTestId('plan-overlap')).toBeNull();
   });
 
+  it('offers no move the end of the day has no room for, and says so where one is asked', async () => {
+    const made = await planning();
+    const late = (refId: string): TimeBlock => ({
+      kind: 'card',
+      refId,
+      startMin: 22 * 60 + 30,
+      durationMin: 30,
+    });
+    const blocks = [late(made.paper.id), late(made.email.id)];
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan(blocks)));
+    window.dispatchEvent(new StorageEvent('storage', { key: keyOf(made) }));
+    await waitFor(() => {
+      expect(rows()).toHaveLength(2);
+    });
+    const before = rows();
+    for (const title of ['Paper', 'Email']) {
+      for (const way of ['later', 'earlier']) {
+        const move = screen.getByRole('button', { name: `Move ${title} ${way}` });
+        expect(move).toHaveAttribute('aria-disabled', 'true');
+      }
+    }
+    const [settle] = screen.getAllByTestId('plan-settle');
+    if (!settle) throw new Error('nothing overlaps');
+    await fireEvent.click(settle);
+    expect(rows()).toEqual(before);
+    expect(screen.getByTestId('plan-said')).toHaveTextContent('stays where it is');
+  });
+
   it('follows another tab, and leaves alone what is of another day', async () => {
     const made = await planning();
     await add('Paper');

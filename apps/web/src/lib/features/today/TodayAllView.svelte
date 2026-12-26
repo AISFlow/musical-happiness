@@ -1,13 +1,15 @@
 <!--
   The "All" dashboard view of Today Hub (`/today`): the plan of the day, the focus
   timer and the review stand over the lists (`TodayTools`), closed until they are
-  wanted. Of the lists it keeps urgent unlock notices, check-ins, routines, and
+  wanted. They are there on a day with nothing due too, and while the lists are
+  read: a timer may be running, and a week is reviewed when all is done. Of the lists it keeps urgent unlock notices, check-ins, routines, and
   diary prompts first in DOM/mobile order, then places them in a sticky right rail
   on wide monitors (`>= 90rem`) via CSS Grid when the aside actually has rendered
   content alongside the primary agenda.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { on } from 'svelte/events';
   import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -81,6 +83,12 @@
   }: Props = $props();
 
   const data = $derived(store.data);
+  /** How often a routine was tapped in the strip, which says nothing itself of what it logs. */
+  let routineTaps = $state(0);
+  const countTaps = (aside: HTMLElement): (() => void) =>
+    on(aside, 'click', ({ target }) => {
+      if (target instanceof Element && target.closest('[data-routine-id]')) routineTaps += 1;
+    });
   const hasLoadedAside = $derived(
     routinesState === 'present' ||
       store.diaries.length > 0 ||
@@ -108,9 +116,7 @@
   );
 </script>
 
-{#if data && !isWelcomeState}
-  <TodayTools {store} {onOpenEntry} />
-{/if}
+<TodayTools {store} {onOpenEntry} {routineTaps} />
 
 <div
   class="today-columns"
@@ -118,6 +124,7 @@
 >
   <aside
     class="today-aside"
+    {@attach countTaps}
     aria-label={m.today_hub_title()}
     hidden={!hasAside}
     data-loading-only={asideLoading ? 'true' : undefined}

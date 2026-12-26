@@ -9,8 +9,9 @@
  * Time the tracker records and time it does not are kept apart. A focus with a
  * time entry running (`entry`) owes that entry its end (`closing`) once it is
  * paused, left or over; one without leaves a record the reader may still put
- * in the time log (`records`). So no minute is counted twice, and none is lost
- * with the page.
+ * in the time log (`records`), and so does what an entry turns out not to have
+ * (`withClosed`). So no minute is counted twice, and none is lost with the
+ * page.
  */
 import type { FocusTarget } from './today-plan-items.ts';
 
@@ -22,25 +23,30 @@ export interface FocusLengths {
   readonly longMin: number;
 }
 
-/** The time entry a focus runs, and how long it had run when the focus took it over. */
+/** The time entry a focus runs. */
 export interface FocusEntry {
   readonly id: string;
-  readonly leadMs: number;
+  /** How far the clock of the time log is ahead of this browser's, as its answers told. */
+  readonly aheadMs: number;
 }
 
-/** A time entry that is to end, `ms` after it started. */
+/** A time entry that is to end, and the focus it was run for, by the clock of the time log. */
 export interface ClosingEntry {
   readonly entryId: string;
-  readonly ms: number;
-  /** The space it is logged in, which may be locked by then; null for one with no target. */
-  readonly workspaceId: string | null;
+  readonly from: number;
+  readonly to: number;
+  readonly target: FocusTarget | null;
 }
 
 /** Focus the time log does not have. */
 export interface FocusRecord {
+  /** The same in every tab, each of which may be the one to see the focus end. */
+  readonly id: string;
   readonly endedAt: number;
   readonly ms: number;
   readonly target: FocusTarget | null;
+  /** The tab that is putting it in the time log, and since when; null while none is. */
+  readonly saving: { readonly by: string; readonly at: number } | null;
 }
 
 export interface FocusState {
@@ -112,11 +118,8 @@ export const remainingOf = (state: FocusState, now: number): number =>
 /** `state` with the entry it runs told its end: `ms` of focus since it was last set going. */
 function withEntryClosed(state: FocusState, ms: number): FocusState {
   if (!state.entry) return state;
-  const closing = {
-    entryId: state.entry.id,
-    ms: state.entry.leadMs + ms,
-    workspaceId: state.target?.workspaceId ?? null,
-  };
+  const from = (state.runningSince ?? 0) + state.entry.aheadMs;
+  const closing = { entryId: state.entry.id, from, to: from + ms, target: state.target };
   return {
     ...state,
     entry: null,
@@ -125,15 +128,26 @@ function withEntryClosed(state: FocusState, ms: number): FocusState {
   };
 }
 
+/** `state` with the focus on `target` between two moments as a record, if it is worth keeping. */
+function withRecordOf(
+  state: FocusState,
+  from: number,
+  to: number,
+  target: FocusTarget | null,
+): FocusState {
+  const id = `${from}-${to}-${target?.refId ?? ''}`;
+  if (to - from < WORTH_KEEPING_MS || state.records.some((one) => one.id === id)) return state;
+  const record = { id, endedAt: to, ms: to - from, target, saving: null };
+  return { ...state, records: [...state.records, record].slice(-MAX_RECORDS) };
+}
+
 /**
  * `state` with what no entry has of a focus of `spentMs` as a record, if it is worth keeping:
  * the whole of it untracked, and of a tracked one what ran while no entry could be started.
  */
 function withRecord(state: FocusState, spentMs: number, endedAt: number): FocusState {
-  const ms = spentMs - state.loggedMs;
-  if (state.phase !== 'focus' || ms < WORTH_KEEPING_MS) return state;
-  const record = { endedAt, ms, target: state.target };
-  return { ...state, records: [...state.records, record].slice(-MAX_RECORDS) };
+  if (state.phase !== 'focus') return state;
+  return withRecordOf(state, endedAt - (spentMs - state.loggedMs), endedAt, state.target);
 }
 
 /** A stretch that has not begun. */
@@ -234,12 +248,53 @@ export function withEntry(state: FocusState, entry: FocusEntry): FocusState {
   return state.status === 'running' && state.phase === 'focus' ? { ...state, entry } : state;
 }
 
-export function withoutClosing(state: FocusState, entryId: string): FocusState {
-  return { ...state, closing: state.closing.filter((one) => one.entryId !== entryId) };
+/** What the time log has of an entry; it is still running where it has no end. */
+export interface LoggedSpan {
+  readonly startedAt: number;
+  readonly endedAt: number | null;
 }
 
-export function withoutRecord(state: FocusState, endedAt: number): FocusState {
-  return { ...state, records: state.records.filter((one) => one.endedAt !== endedAt) };
+/**
+ * `state` with nothing owed to the entry of `closing` any more, which the log now has as
+ * `logged` (undefined where it has none): the reader may have stopped it, changed it or
+ * taken it away, and it may have started late. The focus it does not cover is a record.
+ */
+export function withClosed(
+  state: FocusState,
+  closing: ClosingEntry,
+  logged: LoggedSpan | undefined,
+): FocusState {
+  const { entryId, from, to, target } = closing;
+  if (!state.closing.some((one) => one.entryId === entryId)) return state;
+  const rest = { ...state, closing: state.closing.filter((one) => one.entryId !== entryId) };
+  const start = logged ? Math.max(from, logged.startedAt) : to;
+  const end = logged ? Math.min(to, logged.endedAt ?? to) : to;
+  if (start >= end) return withRecordOf(rest, from, to, target);
+  return withRecordOf(withRecordOf(rest, from, start, target), end, to, target);
+}
+
+/** How long a tab has to put a record in the time log before another may. */
+const SAVING_MS = 30_000;
+
+/** Whether a tab other than `tab` is putting `record` in the time log at `now`. */
+export const isSavedElsewhere = (record: FocusRecord, tab: string, now: number): boolean =>
+  record.saving !== null &&
+  record.saving.by !== tab &&
+  Math.abs(now - record.saving.at) < SAVING_MS;
+
+export function withSaving(
+  state: FocusState,
+  id: string,
+  saving: FocusRecord['saving'],
+): FocusState {
+  return {
+    ...state,
+    records: state.records.map((one) => (one.id === id ? { ...one, saving } : one)),
+  };
+}
+
+export function withoutRecord(state: FocusState, id: string): FocusState {
+  return { ...state, records: state.records.filter((one) => one.id !== id) };
 }
 
 /** The minutes left at which a stretch longer than twice that is worth a word. */

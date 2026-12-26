@@ -1,12 +1,14 @@
 /** A day of the hub of today to test its tools on, over the backend in memory. */
 import { vi } from 'vitest';
 
+import { FocusSession } from '$lib/features/today/focus-session.svelte.ts';
+import type { FocusTarget } from '$lib/logic/today-plan-items.ts';
 import type { Card, DoneRule } from '$lib/logic/wire.ts';
 import type { CardSummary } from '$lib/state/backend.ts';
 import { timeTracker, type TimeTracker } from '$lib/state/time.svelte.ts';
 import { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
 
-import { openFirstBoard, OWNER, STATUS, type Setup } from '../../state/support.ts';
+import { openFirstBoard, OWNER, settle, STATUS, type Setup } from '../../state/support.ts';
 
 /** Noon on Sunday, 27 December 2026 in Seoul, and still the 26th in Los Angeles. */
 export const NOON_IN_SEOUL = Date.UTC(2026, 11, 27, 3, 0);
@@ -75,4 +77,34 @@ export function startTracker({ workspace }: Pick<TodayMade, 'workspace'>): {
   const tracker = timeTracker(workspace);
   if (!tracker) throw new Error('the backend in memory logs time');
   return { tracker, stop: tracker.start() };
+}
+
+/**
+ * A card of today, the page's tracker and the focus timer, attached as the app has it. `stops`
+ * takes what lets the timer go, and then the tracker.
+ */
+export async function makeFocus(stops: (() => void)[]) {
+  const made = await makeToday();
+  const card = await made.addCard('Write the paper', '2026-12-27');
+  const { tracker, stop } = startTracker(made);
+  const session = new FocusSession(made.workspace, made.workspace.me?.id ?? '');
+  stops.push(session.attach(), stop);
+  await settle();
+  const target: FocusTarget = {
+    kind: 'card',
+    workspaceId: made.workspaceId,
+    containerId: made.boardId,
+    refId: card.id,
+  };
+  const entries = async () => (await made.backend.time.listTimeEntries({})).entries;
+  /** How long each entry of the time log is, in minutes. */
+  const logged = async () =>
+    (await entries()).map((entry) => ((entry.endedAt ?? Infinity) - entry.startedAt) / MINUTE);
+  return { ...made, card, tracker, session, target, entries, logged };
+}
+
+/** Lets `minutes` pass, the clock of the page ticking. */
+export async function pass(minutes: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(minutes * MINUTE);
+  await settle();
 }

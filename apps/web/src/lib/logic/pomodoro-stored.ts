@@ -37,6 +37,10 @@ const isId = (value: unknown): value is string =>
 const isSpan = (value: unknown): value is number =>
   typeof value === 'number' && value >= 0 && value <= MAX_SPAN_MS;
 
+/** How far one clock may be from another, either way. */
+const isShift = (value: unknown): value is number =>
+  typeof value === 'number' && isSpan(Math.abs(value));
+
 const isMoment = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
@@ -74,21 +78,31 @@ function readLengths(value: unknown): FocusLengths {
 
 function readEntry(value: unknown): FocusEntry | null {
   const fields = fieldsOf(value);
-  if (!fields || !isId(fields.id) || !isSpan(fields.leadMs)) return null;
-  return { id: fields.id, leadMs: fields.leadMs };
+  if (!fields || !isId(fields.id) || !isShift(fields.aheadMs)) return null;
+  return { id: fields.id, aheadMs: fields.aheadMs };
 }
 
 function readClosing(value: unknown): ClosingEntry | undefined {
   const fields = fieldsOf(value);
-  if (!fields || !isId(fields.entryId) || !isSpan(fields.ms)) return undefined;
-  const workspaceId = isId(fields.workspaceId) ? fields.workspaceId : null;
-  return { entryId: fields.entryId, ms: fields.ms, workspaceId };
+  if (!fields || !isId(fields.entryId) || !isMoment(fields.from) || !isMoment(fields.to)) {
+    return undefined;
+  }
+  const { entryId, from, to } = fields;
+  return isSpan(to - from) ? { entryId, from, to, target: readTarget(fields.target) } : undefined;
+}
+
+function readSaving(value: unknown): FocusRecord['saving'] {
+  const fields = fieldsOf(value);
+  return isId(fields?.by) && isMoment(fields.at) ? { by: fields.by, at: fields.at } : null;
 }
 
 function readRecord(value: unknown): FocusRecord | undefined {
   const fields = fieldsOf(value);
-  if (!fields || !isMoment(fields.endedAt) || !isSpan(fields.ms)) return undefined;
-  return { endedAt: fields.endedAt, ms: fields.ms, target: readTarget(fields.target) };
+  if (!fields || !isId(fields.id) || !isMoment(fields.endedAt) || !isSpan(fields.ms)) {
+    return undefined;
+  }
+  const { id, endedAt, ms } = fields;
+  return { id, endedAt, ms, target: readTarget(fields.target), saving: readSaving(fields.saving) };
 }
 
 function readEnded(value: unknown): FocusState['ended'] {

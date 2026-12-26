@@ -40,9 +40,11 @@
     store: TodayHubStore;
     /** Opens an entry of a journal of the workspace: the review just saved. */
     onOpenEntry: (journalId: string, entryId: string) => void;
+    /** Goes up as a routine is tapped on the hub: what is logged of today changes with it. */
+    routineTaps?: number;
   }
 
-  let { store, onOpenEntry }: Props = $props();
+  let { store, onOpenEntry, routineTaps = 0 }: Props = $props();
 
   const uid = $props.id();
   const workspace = $derived(store.workspace);
@@ -70,15 +72,18 @@
     if (showsPlan) plannerChunk.ensure();
   });
   $effect(() => {
-    if (showsTimer) timerChunk.ensure();
+    if (!showsTimer) return;
+    timerChunk.ensure();
+    // One that opened as it was under way stays, to say that it is over.
+    timerOpen = true;
   });
 
-  /** Today's list was read again: so are the routines, once something shows them. */
+  /** Today's list was read again, or a routine tapped: so are the routines, once something shows them. */
   $effect(() => {
     const current = items;
     if (!store.data || !current || !(showsPlan || showsTimer)) return;
     const stop = new AbortController();
-    void current.readRoutines(stop.signal);
+    void current.readRoutines(stop.signal, routineTaps);
     return () => {
       stop.abort();
     };

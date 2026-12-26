@@ -10,11 +10,16 @@ import { planItems, type PlanItem, type PlanRoutine } from '$lib/logic/today-pla
 import { isGuest } from '$lib/state/people.ts';
 import type { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
 
+/** The pauses before the reads after a tap: its log is on its way, and nobody says when it is there. */
+const LOOK_AGAIN_MS = [400, 1500, 5000, 15_000] as const;
+
 export class TodayItems {
   readonly #store: TodayHubStore;
   readonly #workspaceId: string;
   readonly #today: CalendarDate;
   #routines = $state.raw<readonly PlanRoutine[]>([]);
+  /** The taps whose logs the routines here have; undefined before they were read. */
+  #tapsRead: number | undefined;
   /** The routines could not be read: they are missing from what can be planned. */
   routinesFailed = $state(false);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read where `list` is, which changes as it does
@@ -48,21 +53,30 @@ export class TodayItems {
     return this.list.some((item) => item.key === key && !item.done);
   }
 
-  /** Reads the routines of today; none for a guest, who may not read them. */
-  async readRoutines(signal: AbortSignal): Promise<void> {
+  /**
+   * Reads the routines of today; none for a guest, who may not read them. After one more tap
+   * (`taps`) it reads them a few times, as the log is answered to whoever sent it alone.
+   */
+  async readRoutines(signal: AbortSignal, taps: number): Promise<void> {
     const { workspace } = this.#store;
     const load = workspace.backend.routines;
     if (!load || isGuest(workspace)) return;
     try {
       const api = await load();
-      const { routines } = await api.today(this.#workspaceId, signal);
-      if (signal.aborted) return;
-      this.#routines = routines.map(({ id, title, kind, targetValue, todayValue }) => ({
-        id,
-        title,
-        done: isDone(kind, targetValue, todayValue),
-      }));
-      this.routinesFailed = false;
+      const isTapped = this.#tapsRead !== undefined && taps !== this.#tapsRead;
+      for (const wait of isTapped ? LOOK_AGAIN_MS : [0]) {
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (signal.aborted) return;
+        const { routines } = await api.today(this.#workspaceId, signal);
+        if (signal.aborted) return;
+        this.#routines = routines.map(({ id, title, kind, targetValue, todayValue }) => ({
+          id,
+          title,
+          done: isDone(kind, targetValue, todayValue),
+        }));
+        this.routinesFailed = false;
+      }
+      this.#tapsRead = taps;
     } catch {
       if (!signal.aborted) this.routinesFailed = true;
     }

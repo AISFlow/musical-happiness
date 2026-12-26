@@ -7,13 +7,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FocusSession, focusSession } from '$lib/features/today/focus-session.svelte.ts';
-import type { FocusTarget } from '$lib/logic/today-plan-items.ts';
 import { BackendError } from '$lib/state/backend.ts';
 
 import { settle } from '../../state/support.ts';
-import { makeToday, MINUTE, NOON_IN_SEOUL, startTracker, stopClock } from './support.ts';
+import { makeFocus, MINUTE, NOON_IN_SEOUL, pass, stopClock } from './support.ts';
 
 const stops: (() => void)[] = [];
+const focusing = () => makeFocus(stops);
 
 beforeEach(() => {
   localStorage.clear();
@@ -25,33 +25,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-
-/** A card of today, the page's tracker and the focus timer, attached as the app has it. */
-async function focusing() {
-  const made = await makeToday();
-  const card = await made.addCard('Write the paper', '2026-12-27');
-  const { tracker, stop } = startTracker(made);
-  const session = new FocusSession(made.workspace, made.workspace.me?.id ?? '');
-  stops.push(session.attach(), stop);
-  await settle();
-  const target: FocusTarget = {
-    kind: 'card',
-    workspaceId: made.workspaceId,
-    containerId: made.boardId,
-    refId: card.id,
-  };
-  const entries = async () => (await made.backend.time.listTimeEntries({})).entries;
-  /** How long each entry of the time log is, in minutes. */
-  const logged = async () =>
-    (await entries()).map((entry) => ((entry.endedAt ?? Infinity) - entry.startedAt) / MINUTE);
-  return { ...made, card, tracker, session, target, entries, logged };
-}
-
-/** Lets `minutes` pass, the clock of the page ticking. */
-async function pass(minutes: number): Promise<void> {
-  await vi.advanceTimersByTimeAsync(minutes * MINUTE);
-  await settle();
-}
 
 describe('a focus that is logged as it goes', () => {
   it('runs one entry of the card, ended at the focused length when it is over', async () => {
@@ -97,7 +70,7 @@ describe('a focus that is logged as it goes', () => {
   });
 
   it('leaves alone a timer the reader started for something else meanwhile', async () => {
-    const { session, target, tracker } = await focusing();
+    const { session, target, tracker, logged } = await focusing();
     session.track(true);
     await session.focusOn(target, 'Write the paper');
     await pass(5);
@@ -105,6 +78,10 @@ describe('a focus that is logged as it goes', () => {
     await pass(20);
     expect(tracker.active?.kind).toBe('lecture');
     expect(session.state.closing).toEqual([]);
+    // The first five minutes are logged; the focus that went on is not, and is offered.
+    expect((await logged()).map(Math.round).toSorted((a, b) => a - b)).toEqual([5, Infinity]);
+    expect(session.state.records).toMatchObject([{ target }]);
+    expect(Math.round((session.state.records[0]?.ms ?? 0) / MINUTE)).toBe(20);
   });
 
   it('ends an entry at the focused length though the page was gone when it was over', async () => {

@@ -110,7 +110,8 @@ export function freeStart(
 
 /**
  * `blocks` with one changing places with the one before it (`-1`) or after it (`1`): the two
- * keep the time they take up together, so that nothing else of the day moves.
+ * keep the time they take up together, so that nothing else of the day moves. The same
+ * `blocks` where the day has no room for it: at its end two may both have to start at once.
  */
 export function swapBlock(
   blocks: readonly TimeBlock[],
@@ -125,11 +126,13 @@ export function swapBlock(
   const span = Math.max(endOf(first), endOf(second));
   const others = ordered.filter((one) => one !== first && one !== second);
   const later = Math.max(first.startMin + second.durationMin, span - first.durationMin);
-  return inOrder([
+  const swapped = inOrder([
     ...others,
     fitted({ ...second, startMin: first.startMin }),
     fitted({ ...first, startMin: later }),
   ]);
+  const now = swapped.findIndex((one) => blockKey(one) === key);
+  return Math.sign(now - at) === direction ? swapped : blocks;
 }
 
 /** The blocks each block shares time with, by `blockKey`; one that shares none is left out. */

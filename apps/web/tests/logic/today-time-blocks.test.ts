@@ -109,6 +109,15 @@ describe('changing places', () => {
     expect(swapBlock(plan, 'card:b', 1)).toBe(plan);
     expect(swapBlock(plan, 'card:none', 1)).toBe(plan);
   });
+
+  it('stays where the end of the day leaves no room for the other order', () => {
+    const plan = planOf(card('a', at(22, 30)), card('b', at(22, 30)));
+    expect(swapBlock(plan, 'card:a', 1)).toBe(plan);
+    expect(swapBlock(plan, 'card:b', -1)).toBe(plan);
+    // A longer one goes past a shorter: the order of the two is told by their lengths.
+    const uneven = planOf(card('long', at(22), 60), card('short', at(22, 30)));
+    expect(swapBlock(uneven, 'card:long', 1).map((one) => one.refId)).toEqual(['short', 'long']);
+  });
 });
 
 describe('overlaps and totals', () => {

@@ -11,6 +11,7 @@ import {
   aimAt,
   FIRST_FOCUS,
   focusOn,
+  isSavedElsewhere,
   lengthOf,
   MAX_RECORDS,
   milestonePassed,
@@ -21,10 +22,11 @@ import {
   skip,
   spentOf,
   start,
+  withClosed,
   withEntry,
   withLengths,
-  withoutClosing,
   withoutRecord,
+  withSaving,
   withTracks,
   type FocusState,
 } from '$lib/logic/pomodoro-timer.ts';
@@ -36,8 +38,8 @@ const CARD: FocusTarget = { kind: 'card', workspaceId: 'w', containerId: 'b', re
 const OTHER: FocusTarget = { ...CARD, refId: 'c2' };
 
 /** A focus set going at `now` that runs the time entry `id`. */
-const tracked = (state: FocusState, id: string, now: number, leadMs = 0): FocusState =>
-  withEntry(start(state, now), { id, leadMs });
+const tracked = (state: FocusState, id: string, now: number, aheadMs = 0): FocusState =>
+  withEntry(start(state, now), { id, aheadMs });
 
 describe('a stretch', () => {
   it('counts only while it runs', () => {
@@ -124,9 +126,11 @@ describe('focus without a time entry', () => {
   it('is offered to the time log once it is over: its focused time, pauses left out', () => {
     const paused = pause(start(aimed, T0), T0 + 10 * MIN);
     const done = settled(start(paused, T0 + 60 * MIN), T0 + 80 * MIN);
-    expect(done.records).toEqual([{ endedAt: T0 + 75 * MIN, ms: 25 * MIN, target: CARD }]);
+    expect(done.records).toMatchObject([
+      { endedAt: T0 + 75 * MIN, ms: 25 * MIN, target: CARD, saving: null },
+    ]);
     expect(done.closing).toEqual([]);
-    expect(withoutRecord(done, T0 + 75 * MIN).records).toEqual([]);
+    expect(withoutRecord(done, done.records[0]?.id ?? '').records).toEqual([]);
   });
 
   it('is offered when it is left after a minute, and not before', () => {
@@ -147,6 +151,16 @@ describe('focus without a time entry', () => {
     }
     expect(state.records).toHaveLength(MAX_RECORDS);
     expect(state.records[0]?.endedAt).toBe(T0 + 32 * MIN);
+  });
+
+  it('is one tab’s to put in the log for a while, and then any tab’s', () => {
+    const done = settled(start(aimed, T0), T0 + 25 * MIN);
+    const id = done.records[0]?.id ?? '';
+    const [claimed] = withSaving(done, id, { by: 'a', at: T0 }).records;
+    if (!claimed) throw new Error('nothing was offered to the time log');
+    expect(isSavedElsewhere(claimed, 'b', T0 + 5000)).toBe(true);
+    expect(isSavedElsewhere(claimed, 'a', T0 + 5000)).toBe(false);
+    expect(isSavedElsewhere(claimed, 'b', T0 + MIN)).toBe(false);
   });
 
   it('leaves what it was on when the reader takes up another thing', () => {
@@ -170,32 +184,62 @@ describe('focus with a time entry', () => {
     const paused = pause(tracked(aimed, 'e1', T0), T0 + 10 * MIN);
     expect(paused).toMatchObject({
       entry: null,
-      closing: [{ entryId: 'e1', ms: 10 * MIN, workspaceId: 'w' }],
+      closing: [{ entryId: 'e1', from: T0, to: T0 + 10 * MIN, target: CARD }],
     });
     const done = settled(tracked(paused, 'e2', T0 + 20 * MIN), T0 + 90 * MIN);
     expect(done.closing).toEqual([
-      { entryId: 'e1', ms: 10 * MIN, workspaceId: 'w' },
-      { entryId: 'e2', ms: 15 * MIN, workspaceId: 'w' },
+      { entryId: 'e1', from: T0, to: T0 + 10 * MIN, target: CARD },
+      { entryId: 'e2', from: T0 + 20 * MIN, to: T0 + 35 * MIN, target: CARD },
     ]);
     expect(done.records).toEqual([]);
-    expect(withoutClosing(done, 'e1').closing).toHaveLength(1);
   });
 
-  it('counts what an entry had run before the focus took it over', () => {
-    const done = settled(tracked(aimed, 'e1', T0, 30 * MIN), T0 + 25 * MIN);
-    expect(done.closing).toEqual([{ entryId: 'e1', ms: 55 * MIN, workspaceId: 'w' }]);
+  it('ends an entry by the clock of the log, which may be ahead of this one or behind', () => {
+    const done = settled(tracked(aimed, 'e1', T0, -7 * MIN), T0 + 25 * MIN);
+    expect(done.closing).toMatchObject([{ from: T0 - 7 * MIN, to: T0 + 18 * MIN }]);
+    expect(done.ended?.at).toBe(T0 + 25 * MIN);
+  });
+
+  it.each([
+    ['all of it', { startedAt: T0 - 9 * MIN, endedAt: T0 + 25 * MIN }, []],
+    ['all of it, running still', { startedAt: T0, endedAt: null }, []],
+    ['its first five minutes', { startedAt: T0, endedAt: T0 + 5 * MIN }, [[5, 25]]],
+    ['all but a slow start', { startedAt: T0 + 2 * MIN, endedAt: T0 + 25 * MIN }, [[0, 2]]],
+    [
+      'a part of it',
+      { startedAt: T0 + 5 * MIN, endedAt: T0 + 9 * MIN },
+      [
+        [0, 5],
+        [9, 25],
+      ],
+    ],
+    ['all but seconds', { startedAt: T0 + 9_000, endedAt: T0 + 25 * MIN - 9_000 }, []],
+    ['another time', { startedAt: T0 + 30 * MIN, endedAt: T0 + 40 * MIN }, [[0, 25]]],
+    ['nothing', undefined, [[0, 25]]],
+  ])('offers what the log does not have, where it has %s', (_, logged, left) => {
+    const done = settled(tracked(aimed, 'e1', T0), T0 + 25 * MIN);
+    const [closing] = done.closing;
+    if (!closing) throw new Error('the entry is owed its end');
+    const closed = withClosed(done, closing, logged);
+    expect(closed.closing).toEqual([]);
+    expect(
+      closed.records.map(({ endedAt, ms }) => [endedAt - ms, endedAt].map((at) => (at - T0) / MIN)),
+    ).toEqual(left);
+    expect(closed.records.every(({ target }) => target === CARD)).toBe(true);
+    // The other tabs hear that it is done, and offer nothing of it a second time.
+    expect(withClosed(closed, closing, undefined)).toBe(closed);
   });
 
   it('offers what ran while no entry could be started', () => {
     const paused = pause(start(aimed, T0), T0 + 10 * MIN);
     const done = settled(tracked(paused, 'e1', T0 + 10 * MIN), T0 + 25 * MIN);
-    expect(done.closing).toEqual([{ entryId: 'e1', ms: 15 * MIN, workspaceId: 'w' }]);
+    expect(done.closing).toMatchObject([{ from: T0 + 10 * MIN, to: T0 + 25 * MIN }]);
     expect(done.records).toMatchObject([{ ms: 10 * MIN }]);
   });
 
   it('takes no entry that comes once the focus is no longer running', () => {
     const paused = pause(start(aimed, T0), T0 + MIN);
-    expect(withEntry(paused, { id: 'late', leadMs: 0 })).toBe(paused);
+    expect(withEntry(paused, { id: 'late', aheadMs: 0 })).toBe(paused);
   });
 });
 
@@ -225,7 +269,7 @@ describe('the time log', () => {
   });
 
   it('writes a record as the time up to when it ended', () => {
-    const record = { endedAt: T0, ms: 25 * MIN, target: CARD };
+    const record = { id: 'r', endedAt: T0, ms: 25 * MIN, target: CARD, saving: null };
     expect(pastEntryOf(record, '')).toMatchObject({ startedAt: T0 - 25 * MIN, endedAt: T0 });
   });
 });
@@ -234,7 +278,10 @@ describe('the timer read back', () => {
   it('is the timer that was kept, still running', () => {
     const state = tracked(withTracks(aimAt(FIRST_FOCUS, CARD, T0), true), 'e1', T0);
     const done = settled(start(aimAt(FIRST_FOCUS, OTHER, T0), T0), T0 + 25 * MIN);
-    for (const one of [state, pause(state, T0 + MIN), done]) {
+    const saving = withSaving(done, done.records[0]?.id ?? '', { by: 'tab', at: T0 });
+    expect(saving.records[0]?.saving).not.toBeNull();
+    const behind = tracked(state, 'e2', T0, -9 * MIN);
+    for (const one of [state, pause(state, T0 + MIN), done, saving, behind]) {
       expect(readFocus(JSON.parse(JSON.stringify(one)))).toEqual(one);
     }
   });
@@ -252,14 +299,24 @@ describe('the timer read back', () => {
       lengths: { focusMin: 1e9, shortMin: 5, longMin: 15 },
       focusesDone: 99,
       target: { kind: 'diary', workspaceId: 'w', containerId: 'd', refId: 'x' },
-      closing: [{ entryId: 'e1', ms: 5 }, { entryId: 3, ms: 5 }, null],
-      records: 'none',
+      closing: [
+        { entryId: 'e1', from: T0, to: T0 + 5 },
+        { entryId: 3, from: T0, to: T0 + 5 },
+        { entryId: 'e2', from: T0, to: T0 - 5 },
+        { entryId: 'e3', from: T0, to: T0 + 999 * 86_400_000 },
+        null,
+      ],
+      records: [
+        { endedAt: T0, ms: 5 },
+        { id: 'r', endedAt: T0, ms: 5, saving: 'yes' },
+      ],
       ended: { phase: 'focus' },
     });
     expect(read).toEqual({
       ...FIRST_FOCUS,
       focusesDone: 4,
-      closing: [{ entryId: 'e1', ms: 5, workspaceId: null }],
+      closing: [{ entryId: 'e1', from: T0, to: T0 + 5, target: null }],
+      records: [{ id: 'r', endedAt: T0, ms: 5, target: null, saving: null }],
     });
   });
 });

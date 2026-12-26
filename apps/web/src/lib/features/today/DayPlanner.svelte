@@ -137,9 +137,12 @@
     control: PlanControl,
     change: (blocks: readonly TimeBlock[]) => readonly TimeBlock[],
   ): Promise<void> {
+    const before = plan.blocks;
     plan.change(change);
+    const title = titleOf(key);
     const block = plan.blocks.find((one) => blockKey(one) === key);
-    if (block) said = m.today_plan_moved({ title: titleOf(key), time: timeText(block.startMin) });
+    if (plan.blocks === before) said = m.today_plan_stays({ title });
+    else if (block) said = m.today_plan_moved({ title, time: timeText(block.startMin) });
     await tick();
     const row = Array.from(root?.querySelectorAll<HTMLElement>('[data-plan-key]') ?? []).find(
       (one) => one.dataset.planKey === key,
@@ -217,8 +220,8 @@
                         titles: over.map((one) => titleOf(blockKey(one))).join(', '),
                       })
                     : undefined}
-                  first={block === plan.blocks[0]}
-                  last={block === plan.blocks.at(-1)}
+                  first={swapBlock(plan.blocks, key, -1) === plan.blocks}
+                  last={swapBlock(plan.blocks, key, 1) === plan.blocks}
                   {starts}
                   {timeText}
                   onChange={(control: PlanControl, change: Partial<TimeBlock>) =>

@@ -26,7 +26,7 @@
   /** A timer of the log that runs while no focus does, whoever started it. */
   const leftRunning = $derived(timer.status === 'running' ? null : (tracker?.active ?? null));
 
-  let saving = $state<number>();
+  let saving = $state<string>();
   let problem = $state('');
 
   const isRunning = (record: FocusRecord): boolean => {
@@ -36,10 +36,10 @@
 
   async function save(record: FocusRecord): Promise<void> {
     if (saving !== undefined) return;
-    saving = record.endedAt;
+    saving = record.id;
     problem = '';
     try {
-      await session.save(record);
+      if ((await session.save(record)) === 'elsewhere') problem = m.pomodoro_save_elsewhere();
     } catch (error) {
       problem = problemLine(error, m.pomodoro_save_failed);
     } finally {
@@ -79,7 +79,7 @@
   <div class="grid gap-1.5" data-testid="focus-records">
     <h4 class="text-xs font-medium text-muted-foreground">{m.pomodoro_records()}</h4>
     <ul class="grid gap-1.5">
-      {#each timer.records as record (record.endedAt)}
+      {#each timer.records as record (record.id)}
         {@const title = session.titleOf(record.target)}
         {@const length = minutesText(Math.round(record.ms / 60_000))}
         <li class="flex flex-wrap items-center gap-2 rounded-md border py-1 pr-1 pl-3">
@@ -106,7 +106,7 @@
             variant="ghost"
             size="sm"
             class="roomy:min-h-touch"
-            disabled={saving === record.endedAt}
+            disabled={saving === record.id}
             aria-label={m.pomodoro_dismiss({ length })}
             data-testid="focus-dismiss"
             onclick={() => {
