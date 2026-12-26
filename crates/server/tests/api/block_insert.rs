@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use fvoci_model::{Block, BlockType, Card, JsonMap};
+use fvoci_model::{Block, BlockType, Card, JsonMap, JsonMapRef};
 use serde_json::{Value, json};
 
 use crate::common::Client;
@@ -199,9 +199,9 @@ async fn make_attachment(
     card_id: &str,
 ) -> Block {
     only_fields(block, &["fileId"]);
-    let file_id = if block.fields.contains_key("fileId") {
-        let file_id = block.fields["fileId"].as_str();
-        file_id.expect("a file is named by a text").to_owned()
+    let named = JsonMapRef::from(&block.fields).0.get("fileId");
+    let file_id = if let Some(file_id) = named.and_then(Value::as_str) {
+        file_id.to_owned()
     } else {
         let name = if block.title.is_empty() {
             "attached.txt"
