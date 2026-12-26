@@ -54,6 +54,8 @@
 
   /** The timer has a row of its own under the bar's (`ActiveTimerPill` wraps at the same width). */
   const timerBelow = $derived(pane.measured && !pane.expanded);
+  /** The running timer as `TimeHost` draws it, once that has loaded. */
+  let timerPill = $state.raw<Snippet>();
 
   const keys = shortcutsKeysLabel();
   let aiHost = $state<{ openAi: (seedQuery?: string, from?: HTMLElement) => boolean }>();
@@ -71,18 +73,8 @@
   }
 </script>
 
-{#snippet activeTimer()}
-  {#if workspace.backend.time}
-    <LazyView chunk={timeHostChunk} quiet>
-      {#snippet children(TimeHost)}
-        <TimeHost {workspace} {router} {openWorkspaces} {onOpenLinked} {onSso} />
-      {/snippet}
-    </LazyView>
-  {/if}
-{/snippet}
-
 {#if !timerBelow}
-  {@render activeTimer()}
+  {@render timerPill?.()}
 {/if}
 <WorkspaceSearch {workspace} {router} onAskAi={askWorkspaceAi} />
 <WorkspaceAiHost bind:this={aiHost} {workspace} {router} />
@@ -104,5 +96,21 @@
 {/if}
 {@render trailing?.()}
 {#if timerBelow}
-  {@render activeTimer()}
+  {@render timerPill?.()}
+{/if}
+{#if workspace.backend.time}
+  <LazyView chunk={timeHostChunk} quiet>
+    {#snippet children(TimeHost)}
+      <TimeHost
+        {workspace}
+        {router}
+        {openWorkspaces}
+        {onOpenLinked}
+        {onSso}
+        onPill={(pill: Snippet | undefined) => {
+          timerPill = pill;
+        }}
+      />
+    {/snippet}
+  </LazyView>
 {/if}

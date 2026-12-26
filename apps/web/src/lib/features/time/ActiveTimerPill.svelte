@@ -45,7 +45,7 @@
 <div class="flex w-full items-center border-t py-1 @expanded/pane:contents">
   <div
     data-testid="active-timer-pill"
-    class="flex max-w-full shrink-0 items-center overflow-hidden rounded-full border border-destructive/40 bg-destructive/10 text-xs text-foreground @expanded/pane:max-w-52 @wide/pane:max-w-72"
+    class="flex max-w-full shrink-0 items-center overflow-hidden rounded-full border border-destructive/40 bg-destructive/10 text-xs text-foreground @expanded/pane:max-w-44 @wide/pane:max-w-72"
   >
     <a
       {href}
