@@ -186,7 +186,8 @@
             <span role="status" data-testid="trip-rate-missing">
               {m.trip_rate_missing({ currency: code, home })}
             </span>
-          {:else if partOf(code) === 'some'}
+          {:else if !behind && partOf(code) === 'some'}
+            <!-- Not while a rate just saved is ahead of the sums: they do not count with it yet. -->
             <span role="status" data-testid="trip-rate-partial">
               {m.trip_rate_partial({ currency: code, home })}
             </span>

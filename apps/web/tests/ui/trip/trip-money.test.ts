@@ -296,6 +296,23 @@ describe('the sums by currency', () => {
   });
 });
 
+describe('a rate just saved', () => {
+  it('is not told as one that converts nothing while the sums are behind it', async () => {
+    const without = shownTrip({ settings: { ...shownTrip().settings, exchangeRates: {} } });
+    const { rerender, props } = show(without);
+    expect(screen.getByTestId('trip-rate-missing')).toBeVisible();
+    // The rate shows at once; the settlement is still the one worked out without it.
+    const ahead = { ...without, settings: shownTrip().settings };
+    for (const settlementState of ['updating', 'unread'] as const) {
+      await rerender({ ...props, trip: ahead, edit: editing({ settlementState }) });
+      expect(screen.queryByTestId('trip-rate-missing')).toBeNull();
+      expect(screen.queryByTestId('trip-rate-partial')).toBeNull();
+    }
+    await rerender({ ...props, trip: shownTrip(), edit: editing() });
+    expect(screen.queryByTestId('trip-rate-partial')).toBeNull();
+  });
+});
+
 describe('copying the settlement', () => {
   it('copies it as a message, and says so', async () => {
     const writeText = vi.fn(() => Promise.resolve());

@@ -37,7 +37,8 @@ function plain(text: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[\\\x60*_[\]|<>~#&]/g, (character) => `\\${character}`)
-    .replace(/^(?=[-+])|(?<=^\d+)(?=[.)])/, '\\');
+    .replace(/^([-+])/, '\\$1')
+    .replace(/^(\d+)([.)])/, '$1\\$2');
 }
 
 const section = (heading: string, lines: readonly string[]): string =>
