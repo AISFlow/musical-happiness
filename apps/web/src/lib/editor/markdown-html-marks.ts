@@ -12,6 +12,7 @@
  */
 import type { Token } from 'marked';
 
+import { tagAt } from '../logic/markdown-html.ts';
 import type { DocMark } from './schema.ts';
 
 type TaggedMark = 'bold' | 'italic' | 'strike';
@@ -28,36 +29,37 @@ const TYPES = Object.keys(MARK_TAGS) as TaggedMark[];
 interface MarkTag {
   readonly type: TaggedMark;
   readonly closes: boolean;
+  /** Whether it is its name alone, without an attribute, a space or a capital. */
+  readonly bare: boolean;
 }
 
-/** Each tag as it is written, and what it opens or closes. */
-const TAGS: ReadonlyMap<string, MarkTag> = new Map(
-  TYPES.flatMap((type): [string, MarkTag][] => [
-    [`<${MARK_TAGS[type]}>`, { type, closes: false }],
-    [`</${MARK_TAGS[type]}>`, { type, closes: true }],
-  ]),
-);
-
-const tagOf = (token: Token | undefined) =>
-  token?.type === 'html' ? TAGS.get(token.raw) : undefined;
+/** The tag of a mark that a token is, bare or not; none for any other token. */
+function tagOf(token: Token): MarkTag | undefined {
+  const tag = token.type === 'html' ? tagAt(token.raw, 0) : undefined;
+  const type = TYPES.find((each) => MARK_TAGS[each] === tag?.name);
+  if (!tag || !type) return undefined;
+  const bare = token.raw === `<${tag.closing ? '/' : ''}${tag.name}>`;
+  return { type, closes: tag.closing, bare };
+}
 
 export function withMark(marks: readonly DocMark[], mark: DocMark): readonly DocMark[] {
   return marks.some((existing) => existing.type === mark.type) ? marks : [...marks, mark];
 }
 
 /**
- * Where the tags that are a pair stand. A closing one takes the nearest of its name still open,
- * and those opened since have no other; it looks for one only where one is, so that each tag is
- * passed once, however many there are.
+ * Where the tags that are a mark stand: a bare pair. A closing one takes the nearest of its name
+ * still open, bare or not, so that the tag of a pair with an attribute closes no other; those
+ * opened since have no other. It looks for one only where one is, so that each tag is passed
+ * once, however many there are.
  */
 function pairedTags(tokens: readonly Token[]): ReadonlySet<number> {
   const paired = new Set<number>();
-  const open: { type: TaggedMark; at: number }[] = [];
+  const open: (MarkTag & { at: number })[] = [];
   const standing = { bold: 0, italic: 0, strike: 0 };
   for (const [at, token] of tokens.entries()) {
     const tag = tagOf(token);
     if (tag && !tag.closes) {
-      open.push({ type: tag.type, at });
+      open.push({ ...tag, at });
       standing[tag.type] += 1;
     }
     while (tag?.closes && standing[tag.type] > 0) {
@@ -65,7 +67,7 @@ function pairedTags(tokens: readonly Token[]): ReadonlySet<number> {
       if (!last) break;
       standing[last.type] -= 1;
       if (last.type !== tag.type) continue;
-      if (last.at < at - 1) paired.add(last.at).add(at);
+      if (last.bare && tag.bare && last.at < at - 1) paired.add(last.at).add(at);
       break;
     }
   }

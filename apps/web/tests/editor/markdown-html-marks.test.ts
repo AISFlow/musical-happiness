@@ -77,6 +77,12 @@ describe('any other tag is the text it is', () => {
 
   it('one that a pair around it leaves without its other', () => {
     expect(read('<strong>a<em>b</strong>c</em>')).toEqual(['bold:a<em>b', 'c</em>']);
+    // A pair with an attribute closes no pair around it.
+    expect(read('x <strong>a <strong class="n">b</strong> c</strong>')).toEqual([
+      'x ',
+      'bold:a <strong class="n">b</strong> c',
+    ]);
+    expect(read('<em>a <em id="n">b</em>')).toEqual(['<em>a <em id="n">b</em>']);
     // What opens in a link or a paragraph closes there.
     expect(read('<strong>[a</strong>](https://a.test/x)')).toEqual(['<strong>', 'link:a</strong>']);
     expect(read('<strong>a\n\nb</strong>')).toEqual(['<strong>a', 'b</strong>']);
