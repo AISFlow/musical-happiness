@@ -450,6 +450,17 @@ async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
         "{}",
         messages[0].decoded
     );
+    // Nothing of the board the booking became a card on, in the headers or the body.
+    for text in [&messages[0].message, &messages[0].decoded] {
+        assert!(!text.contains("Secret board title"), "{text}");
+    }
+    // The text part and the HTML part each say UTC once, in the row of its time.
+    assert_eq!(
+        messages[0].decoded.matches("UTC").count(),
+        2,
+        "{}",
+        messages[0].decoded
+    );
     ts.teardown().await;
     smtp.stop().await;
 }
