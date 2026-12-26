@@ -1,7 +1,8 @@
 <!--
   App-supplied top-bar tools rendered inside `AppShell`'s `search` slot:
   active personal timer pill, workspace search, notification bell, and desktop
-  keyboard shortcuts trigger (with idempotent intent prefetch on hover/focus).
+  keyboard shortcuts trigger (with idempotent intent prefetch on hover/focus),
+  which gives its room to the title where a finger needs larger buttons.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -36,7 +37,7 @@
     onOpenShortcuts?: (() => void) | undefined;
     /** Optional chunk override for intent-prefetch tests. */
     shortcutsChunk?: Pick<LazyChunk<unknown>, 'load'> | undefined;
-    /** Narrow-pane overflow trigger (`bar-menu`) placed before the wrapped timer row in DOM order. */
+    /** The bar's last buttons (undo, redo, a narrow pane's `bar-menu`), before a timer in a row of its own. */
     trailing?: Snippet | undefined;
   }
 
@@ -51,7 +52,8 @@
     trailing,
   }: Props = $props();
 
-  const narrow = $derived(pane.measured && !pane.columns);
+  /** The timer has a row of its own under the bar's (`ActiveTimerPill` wraps at the same width). */
+  const timerBelow = $derived(pane.measured && !pane.expanded);
 
   const keys = shortcutsKeysLabel();
   let aiHost = $state<{ openAi: (seedQuery?: string, from?: HTMLElement) => boolean }>();
@@ -79,7 +81,7 @@
   {/if}
 {/snippet}
 
-{#if !narrow}
+{#if !timerBelow}
   {@render activeTimer()}
 {/if}
 <WorkspaceSearch {workspace} {router} onAskAi={askWorkspaceAi} />
@@ -92,7 +94,7 @@
     data-testid="open-shortcuts"
     aria-haspopup="dialog"
     aria-keyshortcuts={shortcutsKeysNames()}
-    class="@max-view-row/pane:hidden"
+    class="@max-view-row/pane:hidden roomy:@max-header/pane:hidden"
     onpointerenter={warmShortcuts}
     onfocusin={warmShortcuts}
     onclick={() => onOpenShortcuts?.()}
@@ -101,6 +103,6 @@
   </IconButton>
 {/if}
 {@render trailing?.()}
-{#if narrow}
+{#if timerBelow}
   {@render activeTimer()}
 {/if}

@@ -1,9 +1,14 @@
 <!--
   Global top-bar pill for the single running personal timer.
   Clicking the pill navigates to the tracked card/unit (or My time when targetless);
-  the stop button stops the timer immediately. On a phone's narrow pane it is
-  the dot, the clock and the stop button alone: the target is in the link's
-  name, and shows from a pane of `medium` on.
+  the stop button stops the timer immediately.
+
+  Below a pane of `expanded` the bar has no room for it beside its tools: it has a
+  row of its own under them, where it says its kind and target from `columns` on.
+  From `expanded` it stands in the bar and leaves the room to the title there: the
+  dot, the clock and the stop button, from `header` the target too (where a finger
+  needs larger buttons, from `wide`), from `wide` the kind. What does not show is
+  in the link's name.
 -->
 <script lang="ts">
   import SquareIcon from '@lucide/svelte/icons/square';
@@ -37,10 +42,10 @@
   }
 </script>
 
-<div class="flex w-full items-center border-t py-1 @columns/pane:contents">
+<div class="flex w-full items-center border-t py-1 @expanded/pane:contents">
   <div
     data-testid="active-timer-pill"
-    class="flex max-w-full shrink-0 items-center overflow-hidden rounded-full border border-destructive/40 bg-destructive/10 text-xs text-foreground @columns/pane:max-w-72"
+    class="flex max-w-full shrink-0 items-center overflow-hidden rounded-full border border-destructive/40 bg-destructive/10 text-xs text-foreground @expanded/pane:max-w-52 @wide/pane:max-w-72"
   >
     <a
       {href}
@@ -58,7 +63,7 @@
       </span>
       <span
         class={[
-          'hidden shrink-0 rounded-full border px-1.5 py-0 text-[0.6875rem] leading-4 font-medium @columns/pane:inline-block',
+          'hidden shrink-0 rounded-full border px-1.5 py-0 text-[0.6875rem] leading-4 font-medium @columns/pane:inline-block @expanded/pane:hidden @wide/pane:inline-block',
           KIND_BADGE_CLASS[entry.kind],
         ]}
         data-testid="active-timer-kind"
@@ -66,7 +71,7 @@
         {kindLabel(entry.kind)}
       </span>
       <span
-        class="hidden min-w-0 truncate font-medium @medium/pane:block"
+        class="hidden min-w-0 truncate font-medium @columns/pane:block @expanded/pane:hidden @header/pane:block roomy:@expanded/pane:@max-wide/pane:hidden"
         data-testid="active-timer-title"
       >
         {label}

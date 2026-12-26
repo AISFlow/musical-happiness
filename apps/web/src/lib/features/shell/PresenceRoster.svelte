@@ -6,9 +6,10 @@
   readers of its public link) open the list of who is here and
   which cards they have open; with nobody else here there is no button for them. Beside them the number of the board's members opens
   the members of the sharing dialog (`onMembers`); it is there also when nobody
-  else is. A narrow pane (a phone) keeps one of the two, so the board's title keeps
-  its room: alone, the members as a figure and the number; with others, their faces,
-  whose list ends in the members. A screen reader hears both numbers together on the group.
+  else is. A pane narrower than `header` (a phone, a tablet) keeps one of the two, so the
+  board's title keeps its room: alone, the members as a figure and the number; with others,
+  their faces, whose list ends in the members. A screen reader hears both numbers together
+  on the group.
 -->
 <script lang="ts">
   import UsersIcon from '@lucide/svelte/icons/users';
@@ -44,7 +45,7 @@
    * A narrow pane, where the faces stand in for the members' button. Read by script for the
    * list: it opens in a popover or a sheet outside the pane, where no container query reaches.
    */
-  const narrow = $derived(pane.measured && !pane.columns);
+  const narrow = $derived(pane.measured && !pane.header);
 
   /**
    * The list closed after the last one left: its button is away now, so the focus it would get
@@ -103,17 +104,17 @@
                   locale={workspace.locale}
                   decorative
                   class={[
-                    'size-5 ring-2 ring-background @columns/pane:size-6',
+                    'size-5 ring-2 ring-background @header/pane:size-6',
                     index > 0 && '-ms-1',
-                    index >= NARROW_FACES && '@max-columns/pane:hidden',
+                    index >= NARROW_FACES && '@max-header/pane:hidden',
                   ]}
                 />
               {/each}
             </span>
-            {#if narrowMore > 0}<span class="@columns/pane:hidden">+{narrowMore}</span>{/if}
-            {#if more > 0}<span class="hidden @columns/pane:inline">+{more}</span>{/if}
+            {#if narrowMore > 0}<span class="@header/pane:hidden">+{narrowMore}</span>{/if}
+            {#if more > 0}<span class="hidden @header/pane:inline">+{more}</span>{/if}
             {#if presence.snapshot.anonymousCount > 0}
-              <span class="hidden @columns/pane:inline">
+              <span class="hidden @header/pane:inline">
                 {m.presence_anonymous({ count: presence.snapshot.anonymousCount })}
               </span>
             {/if}
@@ -177,13 +178,13 @@
         aria-label={membersLabel}
         class={[
           'flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch roomy:min-w-touch',
-          presence.count > 0 && '@max-columns/pane:hidden',
+          presence.count > 0 && '@max-header/pane:hidden',
         ]}
         {...Tooltip.mergeTipProps(tipProps, { type: 'button', onclick: onMembers })}
       >
-        <UsersIcon class="size-4 @columns/pane:hidden" aria-hidden="true" />
-        <span class="@columns/pane:hidden" aria-hidden="true">{members}</span>
-        <span class="hidden @columns/pane:inline" aria-hidden="true">{membersLabel}</span>
+        <UsersIcon class="size-4 @header/pane:hidden" aria-hidden="true" />
+        <span class="@header/pane:hidden" aria-hidden="true">{members}</span>
+        <span class="hidden @header/pane:inline" aria-hidden="true">{membersLabel}</span>
       </button>
     {/snippet}
   </Tooltip.Tip>

@@ -79,7 +79,7 @@
 @theme static {
   /* page: 600px. From here a strip of the sidebar stays, a card is a panel, a menu a popover. */
   --container-medium: 37.5rem;
-  /* page: 840px. From here the sidebar is fixed and a card is a dialog. */
+  /* page: 840px. From here the sidebar is fixed and a card is a dialog. pane: a running timer stands in the top bar. */
   --container-expanded: 52.5rem;
   /* page: 1440px. Wide desktop layout for 1920x1080 and 2560x1440 monitors (`page.wide`). */
   --container-wide: 90rem;
