@@ -5,8 +5,13 @@ use std::fmt::Write as _;
 use super::{Content, escape};
 use crate::app::language::Language;
 
-/// Marker inside the card cell where a trailing legal footer (such as PIPA Art. 20) is inserted.
-const FOOTER_SLOT: &str = "<!--fv-footer-->";
+/// What closes the card and the document. A trailing legal footer (such as PIPA Art. 20)
+/// goes right before it, inside the card.
+const CARD_END: &str = "</td></tr></table></td></tr></table></body></html>";
+
+/// The attributes of a body paragraph (`<p>`).
+pub(in crate::app::mail) const BODY_ATTRS: &str = "class=\"fv-body\" \
+    style=\"margin:0 0 14px;font-size:15px;line-height:1.65;color:#334155;\"";
 
 /// Shared dark-mode and base typography CSS injected into every HTML email `<head>`.
 const STYLE: &str = "\
@@ -29,6 +34,15 @@ const CARD_FONT: &str = "\
 padding:28px 28px 24px;\
 font-family:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Pretendard','Malgun Gothic','Segoe UI',Roboto,Helvetica,Arial,sans-serif;\
 word-break:keep-all;overflow-wrap:anywhere;";
+
+/// The rank of a heading in a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app::mail) enum Heading {
+    /// The one heading of the message (`<h1>`).
+    Title,
+    /// The heading of a later part of it (`<h2>`), such as the notice in another language.
+    Part,
+}
 
 /// Primary call-to-action button and copy-paste fallback URL rendered in an email card.
 #[derive(Debug, Clone, Copy)]
@@ -61,12 +75,7 @@ pub(in crate::app::mail) struct Card<'a> {
 /// Renders a structured [`Card`] into paired plain-text and light/dark branded HTML [`Content`].
 pub(in crate::app::mail) fn render_card(card: Card<'_>) -> Content {
     let mut inner = String::with_capacity(1024);
-    let _ = write!(
-        inner,
-        "<h1 class=\"fv-h1\" style=\"margin:12px 0 12px;font-size:20px;line-height:1.4;\
-         font-weight:600;color:#0F172A;\">{}</h1>",
-        escape(card.heading)
-    );
+    inner.push_str(&heading(Heading::Title, card.heading));
     for paragraph in card.paragraphs {
         inner.push_str(&body_paragraph(paragraph));
     }
@@ -125,32 +134,49 @@ pub(in crate::app::mail) fn document_shell(
          border-radius:14px;\"><tr><td style=\"{CARD_FONT}\">\
          <div class=\"fv-brand\" translate=\"no\" style=\"font-size:13px;font-weight:700;\
          letter-spacing:0.08em;color:#161F38;\">FVOCI</div>\
-         {inner_html}{FOOTER_SLOT}\
-         </td></tr></table></td></tr></table></body></html>"
+         {inner_html}{CARD_END}"
     )
 }
 
-/// Inserts `footer_html` inside the branded card's footer slot after an `<hr>` divider.
+/// Puts `footer_html` at the end of the card of `html`, after an `<hr>` divider.
+///
+/// # Panics
+///
+/// Panics if `html` is not a document of [`document_shell`], which writes every message.
 pub(in crate::app::mail) fn insert_html_footer(html: &str, footer_html: &str) -> String {
-    let block = format!(
-        "<div class=\"fv-foot\" style=\"margin-top:20px;font-size:12px;line-height:1.6;\
-         color:#64748B;\"><hr>{footer_html}</div>"
-    );
-    if let Some((before, after)) = html.split_once(FOOTER_SLOT) {
-        format!("{before}{block}{after}")
-    } else if let Some(body) = html.strip_suffix("</body></html>") {
-        format!("{body}<hr>{footer_html}</body></html>")
-    } else {
-        format!("{html}{block}")
-    }
+    let open = html
+        .strip_suffix(CARD_END)
+        .expect("every message is a document_shell, which ends in CARD_END");
+    format!(
+        "{open}<div class=\"fv-foot\" style=\"margin-top:20px;font-size:12px;line-height:1.6;\
+         color:#64748B;\"><hr>{footer_html}</div>{CARD_END}"
+    )
+}
+
+/// Renders a heading of `rank` with `.fv-h1` light/dark typography styling.
+pub(in crate::app::mail) fn heading(rank: Heading, text: &str) -> String {
+    let (tag, size) = match rank {
+        Heading::Title => ("h1", "margin:12px 0 12px;font-size:20px;"),
+        Heading::Part => ("h2", "margin:16px 0 12px;font-size:18px;"),
+    };
+    format!(
+        "<{tag} class=\"fv-h1\" style=\"{size}line-height:1.4;font-weight:600;\
+         color:#0F172A;\">{}</{tag}>",
+        escape(text)
+    )
 }
 
 /// Renders one body paragraph with `.fv-body` light/dark typography styling.
-pub(in crate::app::mail) fn body_paragraph(text: &str) -> String {
+fn body_paragraph(text: &str) -> String {
+    format!("<p {BODY_ATTRS}>{}</p>", escape(text))
+}
+
+/// Renders `url` as a link that shows the whole address, wherever it has to break.
+pub(in crate::app::mail) fn shown_link(url: &str) -> String {
+    let safe = escape(url);
     format!(
-        "<p class=\"fv-body\" style=\"margin:0 0 14px;font-size:15px;line-height:1.65;\
-         color:#334155;\">{}</p>",
-        escape(text)
+        "<a class=\"fv-link\" href=\"{safe}\" \
+         style=\"color:#161F38;word-break:break-all;\">{safe}</a>"
     )
 }
 
@@ -197,9 +223,9 @@ fn action_block(action: Action<'_>, language: Language) -> String {
          font-weight:600;line-height:20px;padding:12px 22px;border-radius:10px;\
          text-decoration:none;border:1px solid #161F38;\">{}</a></p>\
          <p class=\"fv-muted\" style=\"margin:0 0 16px;font-size:12px;line-height:1.6;\
-         color:#64748B;\">{fallback_hint}<br><a class=\"fv-link\" href=\"{safe_url}\" \
-         style=\"color:#161F38;word-break:break-all;\">{safe_url}</a></p>",
-        escape(action.label)
+         color:#64748B;\">{fallback_hint}<br>{}</p>",
+        escape(action.label),
+        shown_link(action.url)
     )
 }
 

@@ -43,6 +43,9 @@
 //! holds it, which keeps the next server from sending it again if it has not yet.
 
 mod attempt;
+mod prune;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -55,6 +58,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 use tracing::Instrument as _;
 
+use self::prune::{PRUNE_INTERVAL, PruneStop};
 use super::Letter;
 use crate::app::App;
 use crate::auth::now_millis;
@@ -74,8 +78,6 @@ const LONGEST_BACKOFF: Duration = Duration::from_hours(1);
 const RECOVERY_DEADLINE: Duration = Duration::from_mins(15);
 /// How long a message waits for a closed way before it is claimed again.
 const CLOSED_WAY_WAIT: Duration = Duration::from_mins(1);
-/// How often the outbox is pruned of what its retention passed.
-const PRUNE_INTERVAL: Duration = Duration::from_hours(1);
 /// The longest the drain rests without looking at the outbox.
 const LONGEST_REST: Duration = Duration::from_mins(5);
 /// How long the drain rests after the store failed it.
@@ -206,17 +208,6 @@ enum Claimed {
     },
 }
 
-/// How [`App::prune_mail_outbox`] ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PruneStop {
-    /// Pruning finished (or logged a store error and left the rest for the next pass).
-    Done,
-    /// Shutdown stopped the drain.
-    Stopped,
-    /// The server's advisory lock was lost.
-    LockLost,
-}
-
 /// What follows an attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ended {
@@ -312,8 +303,12 @@ impl App {
     /// queued, a sending is free, or the next is due. The messages that wait for their
     /// turns are let go of at `stop`, and at the loss of the lock.
     pub(in crate::app) async fn drain_mail(&self, fence: ServerFence, stop: CancellationToken) {
-        let mailer = &self.inner.mail;
-        let drain = Arc::clone(&mailer.drain);
+        let work = self.work_off_outbox(fence, stop);
+        self.inner.mail.forgetting_passed_hours(work).await;
+    }
+
+    async fn work_off_outbox(&self, fence: ServerFence, stop: CancellationToken) {
+        let drain = Arc::clone(&self.inner.mail.drain);
         let sends = stop.child_token();
         let lost = self.server_lock_lost();
         tokio::pin!(lost);
@@ -380,32 +375,6 @@ impl App {
                 () = &mut lost => return stop_sending(&sends),
                 () = drain.wake.notified() => {}
                 () = tokio::time::sleep(rest.min(until_prune)) => {}
-            }
-        }
-    }
-
-    /// Prunes expired `mail_outbox` rows periodically while outbound mail sending is
-    /// disabled, under the server lock `fence` proves, until `stop` or lock loss.
-    pub(in crate::app) async fn prune_mail_loop(
-        &self,
-        fence: ServerFence,
-        stop: CancellationToken,
-    ) {
-        let retention = self.inner.mail.drain.retention;
-        let lost = self.server_lock_lost();
-        tokio::pin!(lost);
-        loop {
-            match self
-                .prune_mail_outbox(&fence, retention, &stop, lost.as_mut())
-                .await
-            {
-                PruneStop::Done => {}
-                PruneStop::Stopped | PruneStop::LockLost => return,
-            }
-            tokio::select! {
-                () = stop.cancelled() => return,
-                () = &mut lost => return,
-                () = tokio::time::sleep(PRUNE_INTERVAL) => {}
             }
         }
     }
@@ -522,58 +491,5 @@ impl App {
             _other: other.filter(|_| mail.kind.lane() != MailLane::Recovery),
         };
         Ok(Claimed::Message(Box::new((mail, held))))
-    }
-
-    /// Removes the messages whose outcome is older than `retention`, and gives up those
-    /// that waited as long without one, one batch at a time under `fence`; stops before
-    /// or between batches if `stop` or `lost` fires. What fails is logged and left for
-    /// the next pass.
-    async fn prune_mail_outbox(
-        &self,
-        fence: &ServerFence,
-        retention: Duration,
-        stop: &CancellationToken,
-        mut lost: std::pin::Pin<&mut (impl Future<Output = ()> + Send)>,
-    ) -> PruneStop {
-        let now = now_millis();
-        let before = now.saturating_sub(millis(retention));
-        let mut removed = 0_u64;
-        let mut given_up = 0_u64;
-        let ended = loop {
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => break PruneStop::Stopped,
-                () = lost.as_mut() => break PruneStop::LockLost,
-                () = std::future::ready(()) => {}
-            }
-            match self
-                .store()
-                .prune_mail_outbox_batch(fence, before, now)
-                .await
-            {
-                Ok(batch) => {
-                    removed += batch.removed;
-                    for (kind, count) in batch.given_up {
-                        given_up += count;
-                        self.metrics().mail_outcomes(
-                            kind.as_str(),
-                            MailOutcome::GivenUp.as_str(),
-                            count,
-                        );
-                    }
-                    if !batch.more {
-                        break PruneStop::Done;
-                    }
-                }
-                Err(error) => {
-                    tracing::error!(%error, "the outbox could not be pruned");
-                    break PruneStop::Done;
-                }
-            }
-        };
-        if removed > 0 || given_up > 0 {
-            tracing::info!(removed, given_up, "the outbox was pruned");
-        }
-        ended
     }
 }

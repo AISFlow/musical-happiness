@@ -32,7 +32,7 @@ impl Content {
         layout::render_card(card)
     }
 
-    /// Inserts a trailing HTML footer block inside the branded card container.
+    /// Puts a footer block at the end of the branded card.
     pub(super) fn append_html_footer(&mut self, footer_html: &str) {
         self.html = layout::insert_html_footer(&self.html, footer_html);
     }

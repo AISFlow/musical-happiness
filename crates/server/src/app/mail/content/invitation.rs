@@ -31,9 +31,20 @@ pub(crate) struct Place<'a> {
 
 /// Sanitized single-line invitation fields shared by subject, heading, and metadata box.
 struct SanitizedInvited {
-    inviter: String,
-    organization: String,
-    place: Option<(&'static str, &'static str, String)>,
+    /// `None` for an inviter without a name: the summary says "Someone", and no row does.
+    inviter: Option<String>,
+    /// `None` for an organization that was given no name.
+    organization: Option<String>,
+    place: Option<SanitizedPlace>,
+}
+
+/// The place of a [`SanitizedInvited`], in the message's language.
+struct SanitizedPlace {
+    /// What it is, within a sentence ("board").
+    kind: &'static str,
+    /// What it is, as the label of its row ("Board").
+    label: &'static str,
+    title: String,
 }
 
 impl Content {
@@ -53,13 +64,13 @@ impl Content {
         let summary = parts.summary(language);
         let (intro, button, inviter_label, org_label) = match language {
             Language::English => (
-                "Use this invitation link to join:",
+                "Open the link below to join.",
                 "Accept invitation",
                 "Invited by",
                 "Organization",
             ),
             Language::Korean => (
-                "아래 버튼을 눌러 초대에 참여해 주세요.",
+                "아래 링크를 열어 초대에 참여해 주세요.",
                 "초대 수락하기",
                 "초대한 사람",
                 "조직",
@@ -85,26 +96,24 @@ impl Content {
                 "구성원으로 참여하는 링크이며 원래 설정된 만료일을 유지합니다. 초대를 기다리지 않으셨다면 이 메일을 무시하셔도 됩니다."
             }
         };
-        let mut details = Vec::with_capacity(3);
-        details.push(DetailRow {
-            label: inviter_label,
-            value: &parts.inviter,
-        });
-        details.push(DetailRow {
-            label: org_label,
-            value: &parts.organization,
-        });
-        if let Some((_, detail_label, ref title)) = parts.place {
-            details.push(DetailRow {
-                label: detail_label,
-                value: title,
-            });
-        }
+        let details: Vec<DetailRow<'_>> = [
+            (inviter_label, parts.inviter.as_deref()),
+            (org_label, parts.organization.as_deref()),
+        ]
+        .into_iter()
+        .chain(
+            parts
+                .place
+                .iter()
+                .map(|place| (place.label, Some(place.title.as_str()))),
+        )
+        .filter_map(|(label, value)| value.map(|value| DetailRow { label, value }))
+        .collect();
         Self::card(Card {
             language,
             subject: summary.clone(),
             heading: &summary,
-            preheader: intro,
+            preheader: &summary,
             paragraphs: &[intro],
             details: &details,
             action: Some(Action {
@@ -118,17 +127,10 @@ impl Content {
 }
 
 impl Invited<'_> {
-    /// Normalizes every user-authored field to one bounded line with language fallbacks.
+    /// Normalizes every user-authored field to one bounded line.
     fn sanitized(&self, language: Language) -> SanitizedInvited {
-        let inviter = match (one_line(self.inviter, INVITER_LONGEST), language) {
-            (name, _) if !name.is_empty() => name,
-            (_, Language::Korean) => "누군가".to_owned(),
-            (_, Language::English) => "Someone".to_owned(),
-        };
-        let organization = match (one_line(self.organization, PLACE_LONGEST), language) {
-            (name, _) if !name.is_empty() => name,
-            (_, Language::Korean) => "조직".to_owned(),
-            (_, Language::English) => "their organization".to_owned(),
+        let named = |name: &str, longest| {
+            Some(one_line(name, longest)).filter(|name: &String| !name.is_empty())
         };
         let place = self.place.map(|place| {
             let title = match (one_line(place.title, PLACE_LONGEST), language) {
@@ -136,12 +138,12 @@ impl Invited<'_> {
                 (_, Language::Korean) => "제목 없음".to_owned(),
                 (_, Language::English) => "Untitled".to_owned(),
             };
-            let (sentence_kind, detail_label) = place_labels(place.kind, language);
-            (sentence_kind, detail_label, title)
+            let (kind, label) = place_labels(place.kind, language);
+            SanitizedPlace { kind, label, title }
         });
         SanitizedInvited {
-            inviter,
-            organization,
+            inviter: named(self.inviter, INVITER_LONGEST),
+            organization: named(self.organization, PLACE_LONGEST),
             place,
         }
     }
@@ -156,30 +158,26 @@ impl Invited<'_> {
 
 impl SanitizedInvited {
     fn summary(&self, language: Language) -> String {
-        let Some((kind, _, title)) = &self.place else {
-            return match language {
-                Language::Korean => {
-                    format!("{} 님이 {}에 초대했습니다", self.inviter, self.organization)
-                }
-                Language::English => {
-                    format!("{} invited you to {}", self.inviter, self.organization)
-                }
-            };
+        let (someone, somewhere) = match language {
+            Language::Korean => ("누군가", "조직"),
+            Language::English => ("Someone", "their organization"),
         };
-        match language {
-            Language::Korean => format!(
-                "{} 님이 {}의 {kind} “{title}”에 초대했습니다",
-                self.inviter, self.organization
-            ),
-            Language::English => format!(
-                "{} invited you to the {kind} “{title}” of {}",
-                self.inviter, self.organization
-            ),
+        let inviter = self.inviter.as_deref().unwrap_or(someone);
+        let organization = self.organization.as_deref().unwrap_or(somewhere);
+        match (&self.place, language) {
+            (None, Language::Korean) => format!("{inviter} 님이 {organization}에 초대했습니다"),
+            (None, Language::English) => format!("{inviter} invited you to {organization}"),
+            (Some(SanitizedPlace { kind, title, .. }), Language::Korean) => {
+                format!("{inviter} 님이 {organization}의 {kind} “{title}”에 초대했습니다")
+            }
+            (Some(SanitizedPlace { kind, title, .. }), Language::English) => {
+                format!("{inviter} invited you to the {kind} “{title}” of {organization}")
+            }
         }
     }
 }
 
-/// Returns `(sentence_kind, detail_label)` for `kind` in `language`.
+/// What `kind` is called in `language`: within a sentence, and as the label of a row.
 const fn place_labels(kind: ContainerKind, language: Language) -> (&'static str, &'static str) {
     match (language, kind) {
         (Language::Korean, ContainerKind::Board) => ("보드", "보드"),

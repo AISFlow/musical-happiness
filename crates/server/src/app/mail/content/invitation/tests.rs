@@ -144,6 +144,13 @@ fn an_invitation_says_who_invites_and_to_what_in_its_subject_and_its_text() {
         assert!(
             content
                 .html
+                .contains(&format!("aria-hidden=\"true\">{said}</div>")),
+            "the preview says it too: {}",
+            content.html
+        );
+        assert!(
+            content
+                .html
                 .contains(&format!("lang=\"{}\"", language.tag())),
             "{}",
             content.html
@@ -190,6 +197,24 @@ fn an_invitation_without_names_says_so_without_naming_a_workspace() {
             &invited,
         );
         assert_eq!(content.subject, said);
+        // Who and which organization are not known, so no row says them; the board has one.
+        let (inviter, organization, board) = match language {
+            Language::English => ("Invited by", "Organization", "Board: Untitled"),
+            Language::Korean => ("초대한 사람", "조직", "보드: 제목 없음"),
+        };
+        for label in [inviter, organization] {
+            assert!(
+                !content.plain.contains(&format!("{label}: ")),
+                "{}",
+                content.plain
+            );
+            assert!(
+                !content.html.contains(&format!(">{label}</td>")),
+                "{}",
+                content.html
+            );
+        }
+        assert_eq!(content.plain.contains(board), invited.place.is_some());
     }
 }
 

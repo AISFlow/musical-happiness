@@ -2,11 +2,12 @@
 //! (`passkey_added`): queued in the same transaction that stores the passkey, and written
 //! in the account's language when its turn comes.
 
+use fvoci_model::USERNAME_MAX_LENGTH;
 use fvoci_model::passkey::PASSKEY_LABEL_MAX_CHARS;
 use fvoci_store::ClaimedMail;
 use serde::{Deserialize, Serialize};
 
-use super::content::{Card, Content, DetailRow, PLACE_LONGEST, one_line};
+use super::content::{Card, Content, DetailRow, one_line};
 use super::{Letter, Mailer, Written};
 use crate::app::App;
 use crate::app::language::Language;
@@ -51,7 +52,7 @@ impl App {
 impl Content {
     /// The security notice that a new passkey named `label` was added to `username`.
     pub(super) fn passkey_added(username: &str, label: &str, language: Language) -> Self {
-        let shown_account = one_line(username, PLACE_LONGEST);
+        let username = one_line(username, USERNAME_MAX_LENGTH);
         let shown_label = one_line(label, PASSKEY_LABEL_MAX_CHARS);
         let (subject, heading, account_label, passkey_label, said, ending) = match language {
             Language::English => {
@@ -68,7 +69,7 @@ impl Content {
                     "Account",
                     "Passkey",
                     said,
-                    "If you did not add this passkey, open FVOCI directly from your usual bookmark or browser, remove it in Account Settings → Security, and change your password right away.",
+                    "If you did not add this passkey, open FVOCI directly from your usual bookmark or browser, remove it in Settings → Account and security → Passkeys, and change your password right away.",
                 )
             }
             Language::Korean => {
@@ -85,15 +86,15 @@ impl Content {
                     "계정",
                     "패스키",
                     said,
-                    "직접 추가하지 않으셨다면 평소 사용하시는 브라우저나 북마크로 FVOCI에 직접 접속해 ‘계정 설정 → 보안’에서 해당 패스키를 삭제하고 즉시 비밀번호를 변경해 주세요.",
+                    "직접 추가하지 않으셨다면 평소 사용하시는 브라우저나 북마크로 FVOCI에 직접 접속해 ‘설정 → 계정·보안 → 패스키’에서 해당 패스키를 삭제하고 즉시 비밀번호를 변경해 주세요.",
                 )
             }
         };
         let mut details = Vec::with_capacity(2);
-        if !shown_account.is_empty() {
+        if !username.is_empty() {
             details.push(DetailRow {
                 label: account_label,
-                value: &shown_account,
+                value: &username,
             });
         }
         if !shown_label.is_empty() {
@@ -119,6 +120,23 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_longest_username_is_shown_whole_in_the_sentence_and_in_the_row() {
+        let longest = "a".repeat(USERNAME_MAX_LENGTH);
+        for language in Language::ALL {
+            let content = Content::passkey_added(&longest, "YubiKey", language);
+            let row = match language {
+                Language::English => format!("Account: {longest}\n"),
+                Language::Korean => format!("계정: {longest}\n"),
+            };
+            assert!(content.plain.contains(&row), "{}", content.plain);
+            assert_eq!(content.plain.matches(&longest).count(), 2, "{language:?}");
+            for text in [&content.plain, &content.html] {
+                assert!(!text.contains('…'), "{language:?}: {text}");
+            }
+        }
+    }
 
     #[test]
     fn passkey_added_notice_supports_both_languages_and_escapes_html() {

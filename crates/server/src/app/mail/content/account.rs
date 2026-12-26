@@ -12,14 +12,14 @@ impl Content {
                 "Reset your FVOCI password",
                 "Reset your password",
                 "Choose a new password",
-                "Use this link to choose a new password:",
+                "Open the link below to choose a new password.",
                 "This link expires in one hour and can be used once. If you did not ask for it, ignore this message.",
             ),
             Language::Korean => (
                 "FVOCI 비밀번호 재설정",
                 "비밀번호 재설정",
                 "새 비밀번호 설정",
-                "아래 버튼을 눌러 새 비밀번호를 설정해 주세요.",
+                "아래 링크를 열어 새 비밀번호를 설정해 주세요.",
                 "이 링크는 1시간 동안 한 번만 사용할 수 있습니다. 요청한 적이 없다면 이 메일을 무시하셔도 됩니다.",
             ),
         };
@@ -47,7 +47,9 @@ impl Content {
                 "Confirm your email address for FVOCI",
                 "Confirm your email address",
                 "Confirm email address",
-                format!("Use this link to confirm your email address and sign in as {username}:"),
+                format!(
+                    "Open the link below to confirm your email address and sign in as {username}."
+                ),
                 "This link expires in 24 hours and can be used once. In another browser than the one you signed up in, it asks for the password you chose. If you did not sign up, ignore this message: the sign-up is removed after seven days.",
             ),
             Language::Korean => (
@@ -55,7 +57,7 @@ impl Content {
                 "이메일 주소 확인",
                 "이메일 주소 확인",
                 format!(
-                    "아래 버튼을 눌러 이메일 주소를 확인하고 {username}(으)로 로그인해 주세요."
+                    "아래 링크를 열어 이메일 주소를 확인하고 {username}(으)로 로그인해 주세요."
                 ),
                 "이 링크는 24시간 동안 한 번만 사용할 수 있습니다. 가입한 브라우저가 아닌 곳에서 열면 가입할 때 정한 비밀번호를 묻습니다. 가입한 적이 없다면 이 메일을 무시하셔도 됩니다. 확인하지 않은 가입은 7일 뒤 지워집니다.",
             ),
@@ -85,7 +87,7 @@ impl Content {
                 "Confirm your new email address",
                 "Confirm new email address",
                 format!(
-                    "Use this link to make this the email address of the FVOCI account {username}:"
+                    "Open the link below to make this the email address of the FVOCI account {username}."
                 ),
                 "This link expires in 24 hours and can be used once. Until it is used, the account keeps the address it has. If you did not ask for this, ignore this message: nothing changes.",
             ),
@@ -94,7 +96,7 @@ impl Content {
                 "새 이메일 주소 확인",
                 "새 이메일 주소 확인",
                 format!(
-                    "아래 버튼을 눌러 이 주소를 FVOCI 계정 {username}의 새 이메일 주소로 확인해 주세요."
+                    "아래 링크를 열어 이 주소를 FVOCI 계정 {username}의 새 이메일 주소로 확인해 주세요."
                 ),
                 "이 링크는 24시간 동안 한 번만 사용할 수 있습니다. 확인을 마치기 전까지 계정의 주소는 그대로 유지됩니다. 요청한 적이 없다면 이 메일을 무시하셔도 됩니다. 아무것도 바뀌지 않습니다.",
             ),
@@ -126,7 +128,7 @@ impl Content {
                 "Email address changed",
                 "Restore this email address",
                 format!(
-                    "The email address of the FVOCI account {username} was changed. This address is no longer the account's: mail for it, a password reset link too, goes to the new address from now on. If you did not change it, somebody else knows the account's password: this link gives the account this address back and signs it out everywhere:"
+                    "The email address of the FVOCI account {username} was changed. This address is no longer the account's: mail for it, a password reset link too, goes to the new address from now on. If you did not change it, somebody else may know the account's password. Open the link below to give the account this address back and sign it out everywhere."
                 ),
                 "The link works for seven days and once, and opening it changes nothing until you press the button on its page. If you changed the address yourself, ignore this message.",
             ),
@@ -135,7 +137,7 @@ impl Content {
                 "계정 이메일 주소 변경 알림",
                 "이메일 주소 되돌리기",
                 format!(
-                    "FVOCI 계정 {username}의 이메일 주소가 바뀌었습니다. 이 주소는 더 이상 계정의 주소가 아니며, 비밀번호 재설정 링크를 비롯한 계정 메일은 이제 새 주소로 발송됩니다. 직접 바꾸지 않으셨다면 다른 사람이 계정 비밀번호를 알고 있을 수 있습니다. 아래 버튼을 눌러 계정 주소를 이 주소로 되돌리고 모든 기기에서 로그아웃해 주세요."
+                    "FVOCI 계정 {username}의 이메일 주소가 바뀌었습니다. 이 주소는 더 이상 계정의 주소가 아니며, 비밀번호 재설정 링크를 비롯한 계정 메일은 이제 새 주소로 발송됩니다. 직접 바꾸지 않으셨다면 다른 사람이 계정 비밀번호를 알고 있을 수 있습니다. 아래 링크를 열어 계정 주소를 이 주소로 되돌리고 모든 기기에서 로그아웃해 주세요."
                 ),
                 "이 링크는 7일 동안 한 번만 사용할 수 있으며, 링크를 열기만 해서는 아무것도 바뀌지 않고 열린 화면의 버튼을 눌러야 적용됩니다. 직접 바꾸셨다면 이 메일을 무시하셔도 됩니다.",
             ),
@@ -193,12 +195,7 @@ impl Content {
 
     /// Builds the localized EDU verification email carrying the single-use confirmation link.
     pub(crate) fn edu_verification(link: &SecretLink, org_name: &str, language: Language) -> Self {
-        let clean = one_line(org_name, PLACE_LONGEST);
-        let label = if clean.is_empty() {
-            "FVOCI"
-        } else {
-            clean.as_str()
-        };
+        let org = one_line(org_name, PLACE_LONGEST);
         let (subject, heading, org_label, button, intro, ending) = match language {
             Language::Korean => (
                 "FVOCI 교육(EDU) 플랜 인증",
@@ -206,8 +203,13 @@ impl Content {
                 "조직",
                 "교육 플랜 인증 완료",
                 format!(
-                    "“{label}” 조직의 교육(EDU) 플랜 적용을 완료하려면 아래 버튼을 눌러 주세요. \
-                     이 링크는 24시간 동안 한 번만 사용할 수 있습니다."
+                    "아래 링크를 열어 {}조직의 교육(EDU) 플랜 적용을 완료해 주세요. \
+                     이 링크는 24시간 동안 한 번만 사용할 수 있습니다.",
+                    if org.is_empty() {
+                        String::new()
+                    } else {
+                        format!("“{org}” ")
+                    }
                 ),
                 "이 요청을 하지 않으셨다면 이 메일을 무시하셔도 됩니다.",
             ),
@@ -217,15 +219,20 @@ impl Content {
                 "Organization",
                 "Verify academic email",
                 format!(
-                    "Open the link below to activate the EDU plan for “{label}”. \
-                     This link works once and expires after 24 hours."
+                    "Open the link below to activate the EDU plan for {}. \
+                     This link works once and expires after 24 hours.",
+                    if org.is_empty() {
+                        "your organization".to_owned()
+                    } else {
+                        format!("“{org}”")
+                    }
                 ),
                 "If you did not request EDU verification, you can ignore this email.",
             ),
         };
-        let details = [DetailRow {
+        let named = [DetailRow {
             label: org_label,
-            value: label,
+            value: &org,
         }];
         Self::card(Card {
             language,
@@ -233,7 +240,8 @@ impl Content {
             heading,
             preheader: &intro,
             paragraphs: &[&intro],
-            details: &details,
+            // An organization that was given no name has no row.
+            details: if org.is_empty() { &[] } else { &named },
             action: Some(Action {
                 label: button,
                 url: link.as_str(),
