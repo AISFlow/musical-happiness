@@ -26,6 +26,9 @@ use crate::error::AppError;
 const ENTRIES_GIVEN: u32 = 30;
 const ENTRIES_GIVEN_MAX: u32 = 100;
 
+/// The most words a search of the entries has: as many as `search_words` keeps.
+const SEARCH_WORDS_MAX: usize = 10;
+
 /// What a collection, and an entry, that is not there is called.
 const COLLECTION: &str = "catalog";
 const ENTRY: &str = "catalog entry";
@@ -47,7 +50,7 @@ pub(super) struct ListCatalogEntriesArguments {
     #[serde(default)]
     #[schema(minimum = 0.5, maximum = 5.0, multiple_of = 0.5)]
     min_rating: Option<f64>,
-    /// Only the entries that hold every word of it.
+    /// Only the entries that hold every word of it (at most 10 words).
     #[serde(default)]
     query: Option<String>,
     /// `nextCursor` of the page before.
@@ -256,6 +259,11 @@ pub(super) async fn list_catalog_entries(
     if !(1..=ENTRIES_GIVEN_MAX).contains(&limit) {
         return Err(ToolError::arguments("limit must be between 1 and 100"));
     }
+    let query = arguments.query.as_deref().unwrap_or_default();
+    // `search_words` drops the words past these, and would find what does not hold them.
+    if query.split_whitespace().nth(SEARCH_WORDS_MAX).is_some() {
+        return Err(ToolError::arguments("query has at most 10 words"));
+    }
     let ws = enter_worker(app, caller, &arguments.workspace_id, ApiTokenScope::Read).await?;
     let mut collections = collections_of(&ws, arguments.collection_id.as_deref()).await?;
     if let Some(category) = arguments.category {
@@ -267,7 +275,7 @@ pub(super) async fn list_catalog_entries(
         tag: None,
         year: None,
         has_location: None,
-        words: search_words(arguments.query.as_deref().unwrap_or_default()),
+        words: search_words(query),
         after,
         limit,
     };

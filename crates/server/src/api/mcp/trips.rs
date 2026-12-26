@@ -24,7 +24,7 @@ use utoipa::ToSchema;
 use self::currency::home_digits;
 use self::expenses::{ReadExpense, expenses_page};
 pub(super) use self::expenses::{SaveTripExpenseArguments, save_trip_expense};
-use self::notes::{ReadNote, ReadNotes, read_notes};
+use self::notes::{Bodies, ReadNote, ReadNotes, read_notes};
 pub(super) use self::notes::{SaveTripNoteArguments, save_trip_note};
 use super::reads::{from_one, to_json};
 use super::text_budget::TextBudget;
@@ -238,8 +238,13 @@ pub(super) async fn get_trip(
     let trip_id = arguments.trip_id.as_str();
     let (trip, records) = ws.app.trip_records_now(trip_id, &ws.caller.user_id).await?;
     let mut budget = TextBudget::new();
-    let of_bodies = (!arguments.compact).then_some(&mut budget);
-    let notes = read_notes(&ws, (trip_id, arguments.note_id.as_deref()), of_bodies).await?;
+    let bodies = if arguments.compact {
+        Bodies::LeftOut
+    } else {
+        Bodies::InMarkdown
+    };
+    let asked = (trip_id, arguments.note_id.as_deref());
+    let notes = read_notes(&ws, asked, bodies, &mut budget).await?;
     let read = read_trip((trip, records), notes, expense_page, &mut budget);
     Ok(to_json(&read)?)
 }

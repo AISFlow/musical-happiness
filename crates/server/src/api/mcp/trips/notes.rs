@@ -2,13 +2,15 @@
 //! the places they name, read a note at a time until the answer is full, and a note
 //! changed as an agent changes a card.
 
+mod reading;
+
 use fvoci_model::{
     ApiTokenScope, BodyChange, TripNote, TripNotePatch, TripNotePlace, TripSectionKind,
 };
-use fvoci_store::trips::TripNoteHead;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use self::reading::Reading;
 use crate::api::mcp::done::{Done, READ_AT_ALONE, one_body};
 use crate::api::mcp::reads::to_json;
 use crate::api::mcp::text_budget::TextBudget;
@@ -17,8 +19,9 @@ use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
 use crate::error::AppError;
 
-/// The most places one answer of `get_trip` holds.
-const PLACES_GIVEN: usize = 300;
+/// How much of the text of an answer of `get_trip` is kept for the places, so that long
+/// bodies leave room for them.
+const PLACES_TEXT_BYTES: usize = 8 * 1024;
 
 /// How much of the bodies of a trip's notes one answer is read from: the note that takes
 /// it past this is the last whose body is read. A body may be 8 MiB, and a trip holds
@@ -49,6 +52,15 @@ pub(in crate::api::mcp) struct SaveTripNoteArguments {
     /// `bodyMarkdown`.
     #[serde(default)]
     read_at: Option<i64>,
+}
+
+/// Whether the bodies of a trip's notes are given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bodies {
+    /// In Markdown, cut to what the answer holds.
+    InMarkdown,
+    /// They are read for the places they name alone.
+    LeftOut,
 }
 
 /// A note of a trip, its body in Markdown unless it was left out.
@@ -82,7 +94,7 @@ pub(super) struct ReadNotes {
     pub(super) notes: Vec<ReadNote>,
     /// The places their bodies name, in the order of the notes.
     pub(super) places: Vec<TripNotePlace>,
-    /// Whether there are more places, or notes that were not read for them.
+    /// Whether there are or may be more places, or a label was cut.
     pub(super) places_truncated: bool,
 }
 
@@ -143,50 +155,40 @@ async fn body_of(
     })
 }
 
-/// The notes of the trip `trip_id`, or its note `only`, with their bodies in Markdown
-/// cut to `budget` (none of them without one) and the places they name. A body is read
-/// only while there is room for its text or its places, and [`BODY_BYTES_READ`] of them
-/// at the most.
+/// The notes of the trip `trip_id`, or its note `only`, with their `bodies` and the
+/// places they name, cut to `budget`. The places have [`PLACES_TEXT_BYTES`] of it to
+/// themselves, and what they leave goes back to it. A body is read only while there is
+/// room for its text or its places, and [`BODY_BYTES_READ`] of them at the most.
 pub(super) async fn read_notes(
     ws: &InWorkspace,
     (trip_id, only): (&str, Option<&str>),
-    mut budget: Option<&mut TextBudget>,
+    bodies: Bodies,
+    budget: &mut TextBudget,
 ) -> Result<ReadNotes, AppError> {
     let heads = ws.app.trip_note_heads_now(trip_id, only).await?;
-    let mut read = ReadNotes::default();
-    let mut bytes_left = BODY_BYTES_READ;
-    for TripNoteHead { note, has_body } in heads {
-        let wants_places = read.places.len() <= PLACES_GIVEN;
-        let wants_text = budget.as_ref().is_some_and(|budget| !budget.is_spent());
-        if !has_body || bytes_left == 0 || !(wants_places || wants_text) {
-            read.places_truncated |= has_body;
-            let body = budget.is_some().then(|| {
-                if has_body {
-                    ReadBody::left_out()
-                } else {
-                    ReadBody::none()
-                }
-            });
-            read.notes.push(ReadNote::of(note, body));
+    let mut reading = Reading::new(budget.set_aside(PLACES_TEXT_BYTES), BODY_BYTES_READ);
+    for head in heads {
+        let Some(note) = reading.take_unread(head, bodies, budget) else {
             continue;
-        }
-        let stored = ws.app.trip_note_with_places(trip_id, &note.id).await;
-        let (note, places, bytes) = match stored {
+        };
+        let stored = match ws.app.trip_note_with_places(trip_id, &note.id).await {
             // Deleted since the notes were listed.
             Err(error) if error.is_not_found() => continue,
             stored => stored?,
         };
-        bytes_left = bytes_left.saturating_sub(bytes);
-        let body = match budget.as_deref_mut() {
-            Some(budget) => Some(body_of(ws, &note, budget).await?),
-            None => None,
+        let note = reading.take_places(stored);
+        if only.is_some() {
+            // No other note has places to give: its text takes what its own leave.
+            budget.take_back(&mut reading.of_places);
+        }
+        let body = match bodies {
+            Bodies::InMarkdown => Some(body_of(ws, &note, budget).await?),
+            Bodies::LeftOut => None,
         };
-        read.places.extend(places);
-        read.notes.push(ReadNote::of(note, body));
+        reading.read.notes.push(ReadNote::of(note, body));
     }
-    read.places_truncated |= read.places.len() > PLACES_GIVEN;
-    read.places.truncate(PLACES_GIVEN);
-    Ok(read)
+    budget.take_back(&mut reading.of_places);
+    Ok(reading.read)
 }
 
 /// Changes a note of a trip: its title and whole body first, then what is added.

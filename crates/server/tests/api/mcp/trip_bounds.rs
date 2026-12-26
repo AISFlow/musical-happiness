@@ -16,6 +16,9 @@ use crate::mcp::{agent_of, called, refused};
 /// The text one answer holds.
 const TEXT_BYTES: usize = 32 * 1024;
 
+/// How much of it is kept for the places of a trip.
+const PLACES_BYTES: usize = 8 * 1024;
+
 async fn trip_titled(client: &Client, workspace: &str, title: &str) -> String {
     let made: Container = client
         .post(
@@ -45,6 +48,14 @@ async fn write_day(agent: &Client, trip: &Trip, date: &str, markdown: &str) -> V
     let whole = json!({"noteId": note["id"], "bodyMarkdown": markdown,
                        "readAt": note["updatedAt"]});
     called(agent, "save_trip_note", &trip.with(&whole)).await
+}
+
+/// The bytes of every text of the places of `trip`.
+fn text_of_places(trip: &Value) -> usize {
+    ["noteId", "dayDate", "label", "time", "url"]
+        .into_iter()
+        .map(|member| text_of(trip, "places", member))
+        .sum()
 }
 
 /// The bytes of the member `member` of each of the list `list` of `trip`.
@@ -135,15 +146,17 @@ async fn a_trip_says_which_text_did_not_fit() {
     let ts = Setup::native().start().await.init_basic().await;
     let trip = a_trip(&ts).await;
     let agent = agent_writing(&ts, &ts.client).await;
-    // Three bytes a character: 24,000 of the 32,768 an answer holds.
+    // Three bytes a character: 24,000 of the 24,576 the bodies have.
     let long = "가".repeat(8000);
     for date in ["2026-07-10", "2026-07-11"] {
         let saved = write_day(&agent, &trip, date, &long).await;
         assert_eq!(saved["bodyTruncated"], false, "{date}");
     }
-    let dinner = json!({"title": "Dinner", "date": "2026-07-10", "amount": 1,
-                        "notes": "나".repeat(500)});
-    called(&agent, "save_trip_expense", &trip.with(&dinner)).await;
+    for title in ["Dinner", "Lunch", "Tea"] {
+        let paid = json!({"title": title, "date": "2026-07-10", "amount": 1,
+                          "notes": "나".repeat(1000)});
+        called(&agent, "save_trip_expense", &trip.with(&paid)).await;
+    }
 
     let read = called(&agent, "get_trip", &trip.with(&json!({}))).await;
     let (first, second) = (day_note(&read, "2026-07-10"), day_note(&read, "2026-07-11"));
@@ -151,12 +164,13 @@ async fn a_trip_says_which_text_did_not_fit() {
     assert_eq!(second["bodyTruncated"], true);
     let cut = second["bodyMarkdown"].as_str().expect("a body");
     assert!(!cut.is_empty() && long.starts_with(cut), "a part of it");
-    // The bodies took it all; what is left for a character of three bytes is under one.
-    let expense = &read["expenses"][0];
-    assert_eq!(
-        (&expense["notes"], &expense["notesTruncated"]),
-        (&json!(""), &json!(true))
-    );
+    // The bodies took theirs; the expenses have what the places, of which there are none,
+    // left: 8,192 bytes for 9,000.
+    assert_eq!(text_of(&read, "notes", "bodyMarkdown"), PLACES_BYTES * 3);
+    let cut: Vec<_> = (0..3)
+        .map(|at| &read["expenses"][at]["notesTruncated"])
+        .collect();
+    assert_eq!(cut, [&json!(false), &json!(false), &json!(true)]);
     let given = text_of(&read, "notes", "bodyMarkdown") + text_of(&read, "expenses", "notes");
     assert!(
         (TEXT_BYTES - 3..=TEXT_BYTES).contains(&given),
@@ -172,7 +186,7 @@ async fn a_trip_says_which_text_did_not_fit() {
             .is_none()
     );
     let expense = &compact["expenses"][0];
-    assert_eq!(expense["notes"], "나".repeat(500));
+    assert_eq!(expense["notes"], "나".repeat(1000));
     assert_eq!(expense["notesTruncated"], false);
     let alone = trip.with(&json!({"noteId": second["id"]}));
     let alone = called(&agent, "get_trip", &alone).await;
@@ -185,35 +199,82 @@ async fn a_trip_says_which_text_did_not_fit() {
         longer["bodyMarkdown"].as_str().map(str::len),
         Some(TEXT_BYTES / 3 * 3)
     );
+    let alone = trip.with(&json!({"noteId": longer["id"]}));
+    let alone = called(&agent, "get_trip", &alone).await;
+    assert_eq!(
+        alone["notes"][0]["bodyMarkdown"], longer["bodyMarkdown"],
+        "a note alone has what its places leave"
+    );
     ts.teardown().await;
 }
 
 #[tokio::test]
-async fn a_trip_gives_three_hundred_places_and_says_there_are_more() {
+async fn the_places_of_a_trip_are_the_first_that_fit_beside_its_bodies() {
     let ts = Setup::native().start().await.init_basic().await;
     let trip = a_trip(&ts).await;
     let agent = agent_writing(&ts, &ts.client).await;
-    let places = |count: u32| -> String {
-        (0..count)
-            .map(|place| {
-                let at = format!("37.{:04},126.9866", 1000 + place);
-                format!("[P{place}](https://www.google.com/maps/place/P{place}/@{at},17z)")
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
+    // Bare addresses of about 430 bytes, which no label shortens.
+    let address = |place: usize| {
+        let name = format!("P{place}-{}", "x".repeat(360));
+        format!("https://www.google.com/maps/place/{name}/@37.5512,126.9882,17z")
     };
-    write_day(&agent, &trip, "2026-07-10", &places(180)).await;
-    write_day(&agent, &trip, "2026-07-11", &places(120)).await;
-    let count = |read: &Value| read["places"].as_array().map(Vec::len);
+    let addresses: Vec<_> = (0..100).map(address).collect();
+    write_day(&agent, &trip, "2026-07-10", &addresses.join("\n\n")).await;
+    write_day(&agent, &trip, "2026-07-11", "37.5512, 126.9882").await;
+    let paid = json!({"title": "Dinner", "date": "2026-07-10", "amount": 1,
+                      "notes": "나".repeat(1000)});
+    called(&agent, "save_trip_expense", &trip.with(&paid)).await;
+
+    for compact in [false, true] {
+        let read = called(&agent, "get_trip", &trip.with(&json!({"compact": compact}))).await;
+        assert_eq!(read["placesTruncated"], true, "compact {compact}");
+        let places = read["places"].as_array().expect("places");
+        assert!(places.len() > 10, "a long body leaves room for them");
+        for (place, address) in places.iter().zip(&addresses) {
+            assert_eq!(place["url"], *address, "whole, and none skipped");
+        }
+        let of_places = text_of_places(&read);
+        assert!(of_places <= PLACES_BYTES, "{of_places} bytes of places");
+        let all = of_places
+            + text_of(&read, "notes", "bodyMarkdown")
+            + text_of(&read, "expenses", "notes");
+        assert!(all <= TEXT_BYTES, "{all} bytes of text, compact {compact}");
+    }
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_note_of_more_places_than_are_read_of_one_says_so() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let trip = a_trip(&ts).await;
+    let agent = agent_writing(&ts, &ts.client).await;
     let compact = trip.with(&json!({"compact": true}));
     let read = called(&agent, "get_trip", &compact).await;
-    assert_eq!(count(&read), Some(300));
-    assert_eq!(read["placesTruncated"], false, "all that there are");
-
-    write_day(&agent, &trip, "2026-07-12", &places(1)).await;
-    let read = called(&agent, "get_trip", &compact).await;
-    assert_eq!(count(&read), Some(300));
-    assert_eq!(read["placesTruncated"], true, "one more than is given");
+    let overview = read["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .find(|note| note["sectionKind"] == "overview")
+        .expect("an overview")
+        .clone();
+    // Of coordinates alone, so that two hundred of them have room.
+    for (named, given, truncated) in [(199, 199, false), (201, 200, true)] {
+        let lines: Vec<_> = (0..named)
+            .map(|place| format!("37.{}, 126.9866", 1000 + place))
+            .collect();
+        let alone = trip.with(&json!({"noteId": overview["id"], "compact": true}));
+        let now = called(&agent, "get_trip", &alone).await;
+        let whole = json!({"noteId": overview["id"], "bodyMarkdown": lines.join("\n\n"),
+                           "readAt": now["notes"][0]["updatedAt"]});
+        called(&agent, "save_trip_note", &trip.with(&whole)).await;
+        let read = called(&agent, "get_trip", &alone).await;
+        assert_eq!(read["places"].as_array().map(Vec::len), Some(given));
+        assert!(
+            text_of_places(&read) < PLACES_BYTES,
+            "there is room for more"
+        );
+        assert_eq!(read["placesTruncated"], truncated, "{named} places");
+    }
     ts.teardown().await;
 }
 

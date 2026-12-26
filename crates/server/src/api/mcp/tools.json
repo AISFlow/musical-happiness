@@ -1270,7 +1270,7 @@
         "readOnlyHint": true,
         "title": "Read a trip"
       },
-      "description": "A trip read whole: its notes in order (sectionKind overview, day with its dayDate, or plan_b) with their bodies in Markdown (bodyMarkdown, 32 KiB in all: one with bodyTruncated is read alone by noteId; compact leaves the bodies out), the places the notes name (places), the travelers, 200 expenses to a page, and the settlement in the home currency: what each traveler paid, owes and is owed (netHomeMinor), and the transfers that make them even.",
+      "description": "A trip read whole: its notes in order (sectionKind overview, day with its dayDate, or plan_b) with their bodies in Markdown (bodyMarkdown: one with bodyTruncated is read alone by noteId; compact leaves the bodies out), the places the notes name (places, the first of them with placesTruncated), 32 KiB of text in all, up to 8 of it for the places; the travelers, 200 expenses to a page, and the settlement in the home currency: what each traveler paid, owes and is owed (netHomeMinor), and the transfers that make them even.",
       "inputSchema": {
         "additionalProperties": false,
         "description": "Arguments for `get_trip`.",
@@ -1564,7 +1564,7 @@
             ]
           },
           "query": {
-            "description": "Only the entries that hold every word of it.",
+            "description": "Only the entries that hold every word of it (at most 10 words).",
             "type": [
               "string",
               "null"

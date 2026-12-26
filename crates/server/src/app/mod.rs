@@ -160,6 +160,7 @@ pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
 pub(crate) use trash::DavTrashScope;
+pub(crate) use trips::TripNoteWithPlaces;
 pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 pub use {about::ServerMetadata, accept_language::Device};

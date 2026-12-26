@@ -5,8 +5,8 @@
 //! trips of a workspace in short. None of it asks the map service.
 
 use fvoci_model::{
-    Container, NewTripExpense, TripExpense, TripExpensePatch, TripNote, TripNotePatch,
-    TripNotePlace, TripSettlementSummary, WorkspaceRole, compute_trip_settlement,
+    Container, NewTripExpense, TRIP_MAX_PLACES_PER_NOTE, TripExpense, TripExpensePatch, TripNote,
+    TripNotePatch, TripNotePlace, TripSettlementSummary, WorkspaceRole, compute_trip_settlement,
 };
 use fvoci_store::StoreError;
 use fvoci_store::trips::{TripExpensePatched, TripInShort, TripNoteHead, TripRecords};
@@ -18,6 +18,20 @@ use crate::app::workspaces::public_containers_of;
 use crate::app::{App, Caller};
 use crate::error::{AppError, OrMissing as _};
 use crate::permissions::ContainerPermission;
+
+/// A note of a trip as it is stored, with the places its body names.
+#[derive(Debug)]
+pub(crate) struct TripNoteWithPlaces {
+    /// The note.
+    pub(crate) note: TripNote,
+    /// The first [`TRIP_MAX_PLACES_PER_NOTE`] places its body names.
+    pub(crate) places: Vec<TripNotePlace>,
+    /// Whether it may name more than those: they are as many as are read of a note, and
+    /// whether another follows is not looked for.
+    pub(crate) may_name_more: bool,
+    /// The bytes of the body as it is stored.
+    pub(crate) body_bytes: usize,
+}
 
 impl App {
     /// The trips of `workspace_id` that `user_id`, of `role` there, reads, the newest
@@ -80,9 +94,8 @@ impl App {
         Ok(heads)
     }
 
-    /// The note `note_id` of the trip as it is stored, the places its body names and the
-    /// bytes of the body. Whether the asker may read the trip is the caller's to have
-    /// asked.
+    /// The note `note_id` of the trip as it is stored, with the places its body names.
+    /// Whether the asker may read the trip is the caller's to have asked.
     ///
     /// # Errors
     ///
@@ -91,7 +104,7 @@ impl App {
         &self,
         trip_id: &str,
         note_id: &str,
-    ) -> Result<(TripNote, Vec<TripNotePlace>, usize), AppError> {
+    ) -> Result<TripNoteWithPlaces, AppError> {
         let read = self
             .store()
             .trip_note(trip_id, note_id)
@@ -99,7 +112,12 @@ impl App {
             .or_missing("note")?;
         let (mut notes, plan) = places_off_thread(vec![read.note]).await?;
         let note = notes.pop().ok_or_else(|| AppError::not_found("note"))?;
-        Ok((note, plan.places, read.body_bytes))
+        Ok(TripNoteWithPlaces {
+            note,
+            may_name_more: plan.places.len() >= TRIP_MAX_PLACES_PER_NOTE,
+            places: plan.places,
+            body_bytes: read.body_bytes,
+        })
     }
 
     /// The note `note_id` of the trip as it is now, what its editors typed written

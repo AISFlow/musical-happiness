@@ -1,5 +1,7 @@
 //! How much text a tool that answers with many texts gives in all.
 
+use std::mem;
+
 use super::reads::{MAX_FILE_TEXT_BYTES, truncate_utf8_bytes};
 
 /// What is left of the 32 KiB of text one answer holds, given in the order asked: a
@@ -24,6 +26,27 @@ impl TextBudget {
         text.truncate(kept);
         self.left -= kept;
         truncated
+    }
+
+    /// Takes `bytes` of text that is given whole or not at all; whether there was room.
+    pub(super) fn takes(&mut self, bytes: usize) -> bool {
+        let Some(left) = self.left.checked_sub(bytes) else {
+            return false;
+        };
+        self.left = left;
+        true
+    }
+
+    /// Takes `bytes` of what is left, or all of it, apart for texts of their own.
+    pub(super) fn set_aside(&mut self, bytes: usize) -> Self {
+        let left = bytes.min(self.left);
+        self.left -= left;
+        Self { left }
+    }
+
+    /// Takes back what is left of `apart`, which has nothing after it.
+    pub(super) fn take_back(&mut self, apart: &mut Self) {
+        self.left += mem::take(&mut apart.left);
     }
 
     /// Whether nothing is left, so that a text need not be made to be cut.
@@ -52,5 +75,20 @@ mod tests {
         assert!(budget.cut(&mut fourth));
         assert_eq!(fourth, "");
         assert!(!budget.cut(&mut String::new()), "nothing is cut of nothing");
+    }
+
+    #[test]
+    fn what_is_set_aside_is_taken_whole_and_the_rest_of_it_goes_back() {
+        let mut budget = TextBudget::new();
+        let mut apart = budget.set_aside(10);
+        assert!(!budget.takes(MAX_FILE_TEXT_BYTES - 9), "ten are apart");
+        assert!(budget.takes(MAX_FILE_TEXT_BYTES - 10));
+        assert!(apart.takes(7));
+        assert!(!apart.takes(4), "three are left");
+        budget.take_back(&mut apart);
+        assert!(apart.is_spent());
+        assert!(budget.takes(3), "what was not used");
+        assert!(budget.is_spent());
+        assert!(budget.set_aside(10).is_spent(), "no more than there is");
     }
 }

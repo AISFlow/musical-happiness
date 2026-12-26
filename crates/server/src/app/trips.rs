@@ -7,6 +7,7 @@ mod agent_tools;
 mod expenses;
 mod notes;
 
+pub(crate) use agent_tools::TripNoteWithPlaces;
 use fvoci_model::{
     Container, ContainerKind, NewTripTraveler, SharedTripSnapshot, TripExpense, TripNote,
     TripSeedLanguage, TripSettings, TripSettingsUpdate, TripSnapshot, TripTraveler,

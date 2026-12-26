@@ -490,11 +490,17 @@ async fn entries_are_given_as_many_as_asked_and_say_whose_memo_was_cut() {
     let rest = called(&agent, "list_catalog_entries", &rest).await;
     assert_eq!(each(&rest, "entries", "title"), ["First"]);
     assert!(rest["nextCursor"].is_null(), "{rest}");
-    for limit in [0, 101] {
-        let wrong = here(&json!({"limit": limit}));
-        let code = rpc_code(&agent, "list_catalog_entries", &wrong).await;
-        assert_eq!(code, -32602, "{limit}");
+    for wrong in [
+        json!({"limit": 0}),
+        json!({"limit": 101}),
+        json!({"query": "a b c d e f g h i j k"}),
+    ] {
+        let code = rpc_code(&agent, "list_catalog_entries", &here(&wrong)).await;
+        assert_eq!(code, -32602, "{wrong}");
     }
+    let ten = here(&json!({"query": "a b c d e f g h i j"}));
+    let none = called(&agent, "list_catalog_entries", &ten).await;
+    assert_eq!(none["entries"], json!([]), "ten words are looked for");
     ts.teardown().await;
 }
 
