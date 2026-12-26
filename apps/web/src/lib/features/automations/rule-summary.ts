@@ -31,11 +31,13 @@ const TEXT_SHOWN = 80;
 /** The most people named one by one; past one more, the rest are counted. */
 const PEOPLE_NAMED = 3;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+let graphemes: Intl.Segmenter | undefined;
 
 /** A text on one line, cut with "…" and never inside a character. */
 function short(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim();
+  if (line.length <= TEXT_SHOWN) return line;
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const characters = Array.from(graphemes.segment(line), (part) => part.segment);
   if (characters.length <= TEXT_SHOWN) return line;
   return `${characters.slice(0, TEXT_SHOWN).join('').trimEnd()}…`;
