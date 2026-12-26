@@ -48,13 +48,13 @@ pub(in crate::api::mcp) struct SaveTripExpenseArguments {
     #[serde(default)]
     #[schema(minimum = 0.0)]
     amount: Option<f64>,
-    /// The amount in the currency's minor units (`1234` for 12.34 USD); not for HUF.
+    /// The amount in the currency's minor units (`1234` for 12.34 USD).
     #[serde(default)]
     #[schema(minimum = 0)]
     amount_minor: Option<i64>,
     /// Its ISO 4217 currency; the trip's own (`defaultTripCurrency`) for a new one that
-    /// says none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, IQD,
-    /// KMF, LYD, UYI, VUV, XAF, XOF and XPF.
+    /// says none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, HUF,
+    /// IQD, KMF, LYD, UYI, VUV, XAF, XOF and XPF.
     #[serde(default)]
     currency: Option<String>,
     /// The traveler who paid (`get_trip`); empty for nobody.
@@ -214,11 +214,6 @@ fn amount_of(given: Given, code: &str, member: &str) -> Result<Option<i64>, Tool
             .with_field(member)
             .into()),
         },
-        (None, Some(_)) if !currency.takes_minor() => Err(AppError::bad_request(format_args!(
-            "an amount of {code} is sent as people write it"
-        ))
-        .with_field(member)
-        .into()),
         (None, minor) => Ok(minor),
     }
 }

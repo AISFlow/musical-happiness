@@ -321,7 +321,7 @@ async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_dispute
             .extend(more.as_object().expect("an object").clone());
         arguments
     };
-    for code in ["FOOBAR", "XYZ", "IQD", "XOF", "KMF", "US", ""] {
+    for code in ["FOOBAR", "XYZ", "IQD", "XOF", "HUF", "US", ""] {
         for amount in [json!({"amount": 5}), json!({"amountMinor": 500})] {
             let mut arguments = bill(amount);
             arguments["currency"] = json!(code);
@@ -335,7 +335,6 @@ async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_dispute
         ("USD", 12.5, "12.50", 1250),
         ("usd", 12.5, "12.50", 1250),
         ("KWD", 1.234, "1.234", 1234),
-        ("HUF", 990.0, "990", 990),
     ] {
         let arguments = bill(json!({"currency": code, "amount": amount}));
         let saved = called(&agent, "save_trip_expense", &arguments).await;
@@ -348,12 +347,6 @@ async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_dispute
             "{code}: {saved}"
         );
     }
-    // The forint has two decimals by the standard and none here: no caller can tell which
-    // minor units are meant.
-    let forint = bill(json!({"currency": "HUF", "amountMinor": 99_000}));
-    let problem = refused(&agent, "save_trip_expense", &forint).await;
-    assert_eq!(problem["status"], 400, "{problem}");
-
     check_a_disputed_currency_is_read(&ts, &trip, &agent).await;
     ts.teardown().await;
 }

@@ -3,6 +3,7 @@
 //! holds, a search too long to be told apart, a feed of nobody here, and what is
 //! written all together or not at all.
 
+use fvoci_model::ContainerVisibility;
 use fvoci_model::catalog::{Catalog, CatalogEntry};
 use fvoci_model::goal::{GoalView, KeyResultView};
 use fvoci_model::routine::RoutineView;
@@ -174,6 +175,53 @@ async fn a_check_in_that_is_refused_sets_no_key_result() {
     let posted = called(&agent, "record_goal_checkin", &checkin).await;
     assert_eq!(posted["checkin"]["progressPercent"], 90, "{posted}");
     assert_eq!(read().await["keyResults"][0]["currentValue"], 9.0);
+    ts.teardown().await;
+}
+
+/// A key result read from a board is not set by hand: neither it nor the check-in that
+/// was to set it is written.
+#[tokio::test]
+async fn a_key_result_read_from_a_board_is_not_set_by_a_check_in() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (goal, _) = a_goal(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let results = format!("{TEST_WS}/goals/{goal}/key-results");
+    let live: KeyResultView = ts
+        .client
+        .post(
+            &results,
+            &json!({"title": "Cards done", "targetValue": 4,
+                    "sourceKind": "board_cards_done", "sourceContainerId": board.id}),
+        )
+        .await
+        .created_json();
+    let by_hand = ts
+        .client
+        .patch(
+            &format!("{results}/{}", live.id),
+            &json!({"currentValue": 3}),
+        )
+        .await;
+    by_hand.check_bad_request();
+    let agent = agent_writing(&ts, &ts.client).await;
+    let checkin = here(&json!({"goalId": goal, "status": "at_risk",
+                               "keyResultId": live.id, "currentValue": 3}));
+    let problem = refused(&agent, "record_goal_checkin", &checkin).await;
+    assert_eq!(problem["status"], 400, "{problem}");
+    assert_eq!(
+        problem["errors"],
+        by_hand.value()["errors"],
+        "as the route says it"
+    );
+    let listed = called(&agent, "list_goals", &here(&json!({}))).await;
+    let kept = &listed["goals"][0];
+    assert_eq!(
+        (&kept["goal"]["status"], &kept["latestCheckin"]),
+        (&json!("on_track"), &Value::Null),
+        "{kept}"
+    );
     ts.teardown().await;
 }
 

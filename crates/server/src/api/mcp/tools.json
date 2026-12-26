@@ -2635,7 +2635,7 @@
             ]
           },
           "amountMinor": {
-            "description": "The amount in the currency's minor units (`1234` for 12.34 USD); not for HUF.",
+            "description": "The amount in the currency's minor units (`1234` for 12.34 USD).",
             "format": "int64",
             "minimum": 0,
             "type": [
@@ -2665,7 +2665,7 @@
             ]
           },
           "currency": {
-            "description": "Its ISO 4217 currency; the trip's own (`defaultTripCurrency`) for a new one that\nsays none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, IQD,\nKMF, LYD, UYI, VUV, XAF, XOF and XPF.",
+            "description": "Its ISO 4217 currency; the trip's own (`defaultTripCurrency`) for a new one that\nsays none. A change of it is sent with the amount. Not one of BIF, DJF, GNF, HUF,\nIQD, KMF, LYD, UYI, VUV, XAF, XOF and XPF.",
             "type": [
               "string",
               "null"

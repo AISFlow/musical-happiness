@@ -23,22 +23,13 @@ const CENTS: &str = "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB
 /// The currencies of three decimals.
 const MILS: &str = "BHD JOD KWD OMR TND";
 
-/// The forint, of two decimals by ISO 4217 and of none in how people pay and in a
-/// trip's settlement: an amount is taken as people write it, and not in minor units,
-/// which say one thing there and another here.
-const FORINT: &str = "HUF";
-
 /// Real currencies whose minor units a trip's settlement counts otherwise.
-const COUNTED_OTHERWISE: &str = "BIF DJF GNF IQD KMF LYD UYI VUV XAF XOF XPF";
+const COUNTED_OTHERWISE: &str = "BIF DJF GNF HUF IQD KMF LYD UYI VUV XAF XOF XPF";
 
-/// A currency whose amounts are read, written and settled alike.
+/// A currency whose amounts are read, written and settled alike: how many digits of an
+/// amount in its minor units are its decimals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Currency {
-    /// How many digits of an amount in its minor units are its decimals.
-    decimals: usize,
-    /// Whether its minor units are those of ISO 4217 too.
-    minor_is_iso: bool,
-}
+pub(super) struct Currency(usize);
 
 /// Whether `list` holds `code`.
 fn has(list: &str, code: &str) -> bool {
@@ -50,17 +41,10 @@ impl Currency {
     /// amounts are not read alike everywhere.
     pub(super) fn of(code: &str) -> Option<Self> {
         let code = code.trim().to_ascii_uppercase();
-        let (decimals, minor_is_iso) = match code.as_str() {
-            FORINT => (0, false),
-            whole if has(WHOLE, whole) => (0, true),
-            cents if has(CENTS, cents) => (2, true),
-            mils if has(MILS, mils) => (3, true),
-            _ => return None,
-        };
-        Some(Self {
-            decimals,
-            minor_is_iso,
-        })
+        [(WHOLE, 0), (CENTS, 2), (MILS, 3)]
+            .into_iter()
+            .find(|(list, _)| has(list, &code))
+            .map(|(_, decimals)| Self(decimals))
     }
 
     /// The currency `code`, for an amount that is to be written in it.
@@ -82,30 +66,25 @@ impl Currency {
 
     /// How many decimals its amounts have.
     pub(super) fn decimals(self) -> usize {
-        self.decimals
-    }
-
-    /// Whether an amount may be given in its minor units.
-    pub(super) fn takes_minor(self) -> bool {
-        self.minor_is_iso
+        self.0
     }
 
     /// `minor` units as people write them (`12.34`).
     pub(super) fn major_of(self, minor: i64) -> String {
-        if self.decimals == 0 {
+        if self.0 == 0 {
             return minor.to_string();
         }
         let sign = if minor < 0 { "-" } else { "" };
-        let width = self.decimals + 1;
+        let width = self.0 + 1;
         let digits = format!("{:0>width$}", minor.unsigned_abs());
-        let (whole, fraction) = digits.split_at(digits.len() - self.decimals);
+        let (whole, fraction) = digits.split_at(digits.len() - self.0);
         format!("{sign}{whole}.{fraction}")
     }
 
     /// `amount` in minor units, read from its decimal digits so that no rounding comes
     /// in; `None` for one with more decimals than the currency has, or out of any range.
     pub(super) fn minor_of(self, amount: f64) -> Option<i64> {
-        let decimals = self.decimals;
+        let decimals = self.0;
         let text = amount.to_string();
         let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
         if fraction.len() > decimals {
@@ -138,7 +117,6 @@ mod tests {
             (0.0, "USD", 0, "0.00"),
             (12_000.0, "KRW", 12_000, "12000"),
             (980.0, "JPY", 980, "980"),
-            (4500.0, "HUF", 4500, "4500"),
             (1.234, "KWD", 1234, "1.234"),
             (0.5, "BHD", 500, "0.500"),
             (1_234_567_890.12, "USD", 123_456_789_012, "1234567890.12"),
@@ -166,7 +144,7 @@ mod tests {
     #[test]
     fn every_currency_has_the_decimals_it_is_settled_with() {
         let mut count = 0;
-        for list in [WHOLE, CENTS, MILS, FORINT] {
+        for list in [WHOLE, CENTS, MILS] {
             for code in list.split_ascii_whitespace() {
                 let decimals = known(code).decimals();
                 let settled = usize::try_from(currency_minor_exponent(code));
@@ -174,16 +152,16 @@ mod tests {
                 count += 1;
             }
         }
-        assert_eq!(count, 145, "each of the lists");
+        assert_eq!(count, 144, "each of the lists");
     }
 
     #[test]
     fn a_currency_that_is_none_or_is_settled_otherwise_is_refused() {
-        for code in ["IQD", "xof", "LYD", "VUV"] {
+        for code in ["IQD", "xof", "LYD", "HUF"] {
             let refused = Currency::to_write(code).expect_err(code);
             assert!(refused.to_string().contains("not recorded"), "{refused}");
         }
-        for code in ["FOOBAR", "", "XXX", "XAU", "CLF", "US", "원화"] {
+        for code in ["FOOBAR", "", "XXX", "XAU", "CLF", "US", "USD EUR", "원화"] {
             let refused = Currency::to_write(code).expect_err(code);
             assert!(refused.to_string().contains("no ISO 4217"), "{refused}");
         }
