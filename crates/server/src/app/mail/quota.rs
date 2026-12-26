@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use super::Mailer;
 use crate::auth::limiter::RetryAfter;
 
 /// The window the hourly limit counts messages in.
@@ -39,12 +40,58 @@ struct Entry {
 #[derive(Debug, Default)]
 pub(super) struct HourlyQuota {
     next_id: AtomicU64,
-    admitted: Mutex<HashMap<String, VecDeque<Entry>>>,
+    admitted: Mutex<Admitted>,
+}
+
+/// What each key was given within the hour, oldest first.
+type Admitted = HashMap<String, VecDeque<Entry>>;
+
+/// Drops the entries that left the window by `now`, and the keys with none left: the map
+/// stays as small as the keys that were given mail within the hour.
+fn forget_expired(admitted: &mut Admitted, now: Instant) {
+    admitted.retain(|_, entries| {
+        while entries
+            .front()
+            .is_some_and(|entry| now.saturating_duration_since(entry.at) >= WINDOW)
+        {
+            entries.pop_front();
+        }
+        !entries.is_empty()
+    });
+}
+
+impl Mailer {
+    /// Forgets every address, account, workspace and organization whose last message is an
+    /// hour old. A quota does so itself only as it takes the next message, and an
+    /// invitation tells its recipient that their address is kept for about an hour.
+    pub(super) fn forget_passed_hours(&self) {
+        let now = Instant::now();
+        for quota in [
+            &self.workspace_quota,
+            &self.org_quota,
+            &self.invitation_address_quota,
+            &self.reset_quota,
+            &self.verification_quota,
+            &self.verification_resend_quota,
+            &self.change_quota,
+            &self.due_reminder_quota,
+        ] {
+            quota.forget_expired(now);
+        }
+    }
 }
 
 impl HourlyQuota {
     fn next_reservation(&self) -> Reservation {
         Reservation(self.next_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Forgets the messages, and their keys, that left the window by `now`.
+    fn forget_expired(&self, now: Instant) {
+        forget_expired(
+            &mut self.admitted.lock().expect("mail quota lock poisoned"),
+            now,
+        );
     }
 
     /// Records `messages` for `key` if they fit within `per_hour` over the last hour
@@ -65,17 +112,7 @@ impl HourlyQuota {
         place: impl FnOnce() -> Result<T, E>,
     ) -> Result<(Reservation, T), Refusal<E>> {
         let mut admitted = self.admitted.lock().expect("mail quota lock poisoned");
-        // Forget keys with nothing in the window, so the map stays as small as the
-        // keys that were given mail within the hour.
-        admitted.retain(|_, entries| {
-            while entries
-                .front()
-                .is_some_and(|entry| now.saturating_duration_since(entry.at) >= WINDOW)
-            {
-                entries.pop_front();
-            }
-            !entries.is_empty()
-        });
+        forget_expired(&mut admitted, now);
         let earlier = admitted.get(key);
         let mut used: u32 = earlier.map_or(0, |entries| entries.iter().map(|e| e.count).sum());
         if used.saturating_add(messages) > per_hour {
@@ -115,15 +152,7 @@ impl HourlyQuota {
         now: Instant,
     ) -> Vec<Option<Reservation>> {
         let mut admitted = self.admitted.lock().expect("mail quota lock poisoned");
-        admitted.retain(|_, entries| {
-            while entries
-                .front()
-                .is_some_and(|entry| now.saturating_duration_since(entry.at) >= WINDOW)
-            {
-                entries.pop_front();
-            }
-            !entries.is_empty()
-        });
+        forget_expired(&mut admitted, now);
         keys.iter()
             .map(|key| {
                 let key = key.as_ref();
@@ -248,6 +277,53 @@ mod tests {
             None,
             "the first batch left the window"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_is_forgotten_once_its_last_message_is_an_hour_old() {
+        let quota = HourlyQuota::default();
+        let start = Instant::now();
+        let half = start + WINDOW / 2;
+        for (key, at) in [
+            ("old@example.test", start),
+            ("again@example.test", start),
+            ("again@example.test", half),
+        ] {
+            assert_eq!(take(&quota, key, 1, at), None, "{key}");
+        }
+        let kept = |now| {
+            quota.forget_expired(now);
+            let admitted = quota.admitted.lock().expect("lock");
+            let mut keys: Vec<String> = admitted.keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(kept(half), ["again@example.test", "old@example.test"]);
+        assert_eq!(kept(start + WINDOW), ["again@example.test"]);
+        assert!(kept(half + WINDOW).is_empty(), "no address is left behind");
+    }
+
+    /// What an invitation says of its address holds on a server that mails nobody after it.
+    #[tokio::test(start_paused = true)]
+    async fn a_mailer_forgets_the_addresses_of_a_passed_hour() {
+        let settings = crate::config::smtp::SmtpSettings::default();
+        let mailer = Mailer::with_outbound(
+            &settings,
+            None,
+            crate::metrics::Metrics::none(),
+            crate::auth::sealed::SecretKey::random(),
+        )
+        .expect("a mailer");
+        let kept = |quota: &HourlyQuota| quota.admitted.lock().expect("lock").len();
+        assert!(mailer.admit_invitation_addresses(&["pia@example.test".to_owned()])[0].is_some());
+        assert!(mailer.count_reset("pia@example.test"));
+        mailer.forget_passed_hours();
+        assert_eq!(kept(&mailer.invitation_address_quota), 1);
+        assert_eq!(kept(&mailer.reset_quota), 1);
+        tokio::time::advance(WINDOW).await;
+        mailer.forget_passed_hours();
+        assert_eq!(kept(&mailer.invitation_address_quota), 0);
+        assert_eq!(kept(&mailer.reset_quota), 0);
     }
 
     #[tokio::test(start_paused = true)]
