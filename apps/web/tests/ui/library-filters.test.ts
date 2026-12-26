@@ -1,0 +1,314 @@
+/**
+ * The list of the library's screen as the reader chooses it (`LibraryFilterBar`,
+ * `LibraryPapers`): filters and orders over the whole library, whose rest is read when one
+ * is chosen, and the export of what is listed. And a paper's citation, copied in three
+ * forms (`PaperCitationActions`).
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import LibraryScreen from '$lib/features/library/LibraryScreen.svelte';
+import PaperCitationActions from '$lib/features/library/PaperCitationActions.svelte';
+import type { LibraryAnnotation, LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
+
+import { setup } from '../state/support.ts';
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const paper = (at: number, over: Partial<LibraryItemView> = {}): LibraryItemView => ({
+  ownerId: 'owner',
+  libraryId: 'library',
+  itemKey: `PAPER${String(at)}`,
+  visibility: 'workspace',
+  isOwner: true,
+  canOpenFile: false,
+  title: `Paper ${String(at)}`,
+  authors: [{ family: 'Kim', given: 'Minji' }],
+  citekey: `kim${String(at)}`,
+  pageCount: 0,
+  ingestStatus: 'none',
+  backlinkCount: 0,
+  createdAt: 1000 - at,
+  updatedAt: 0,
+  ...over,
+});
+
+const annotation = (itemKey: string): Partial<LibraryAnnotation> => ({
+  ownerId: 'owner',
+  libraryId: 'library',
+  itemKey,
+});
+
+type ListItems = LibraryApi['listItems'];
+type ListAnnotations = NonNullable<LibraryApi['listAnnotations']>;
+
+/** The library's screen over `papers`, which the server gives as it is asked: at most 200 at a time. */
+async function opened(papers: LibraryItemView[], role?: 'guest') {
+  const made = setup();
+  const shared = (await made.backend.workspaces()).find((one) => one.kind !== 'personal');
+  if (!shared) throw new Error('no shared workspace');
+  await made.workspace.load(shared.id);
+  if (role && made.workspace.info) made.workspace.info = { ...made.workspace.info, role };
+  const listItems = vi.fn<ListItems>((_, query = {}) => {
+    const from = query.offset ?? 0;
+    const items = papers.slice(from, from + Math.min(query.limit ?? 100, 200));
+    return Promise.resolve({ items, total: papers.length });
+  });
+  const listAnnotations = vi.fn<ListAnnotations>();
+  render(LibraryScreen, {
+    workspace: made.workspace,
+    workspaceId: shared.id,
+    loadApi: () => Promise.resolve({ listItems, listAnnotations } as unknown as LibraryApi),
+    onOpenBacklink: vi.fn(),
+  });
+  await screen.findByTestId('library-items-list');
+  return { listItems, listAnnotations, workspaceId: shared.id };
+}
+
+const titles = () =>
+  screen
+    .queryAllByTestId('library-item-row')
+    .map((row) => row.querySelector('span')?.textContent.trim());
+
+const choose = (testId: string, value: string) =>
+  fireEvent.change(screen.getByTestId(testId), { target: { value } });
+
+describe('the list of the library', () => {
+  const few = [
+    paper(1, { year: 2024, title: 'Zeta', backlinkCount: 1 }),
+    paper(2, { year: 2026, title: 'Alpha', davNodeId: 'file', pieceKind: 'page' }),
+    paper(3, { year: 2025, title: 'Mu', backlinkCount: 3, davNodeId: 'f3', pieceKind: 'page' }),
+  ];
+
+  it('is narrowed by filters that add up, and all of it comes back at once', async () => {
+    const { listItems } = await opened(few);
+    expect(titles()).toEqual(['Zeta', 'Alpha', 'Mu']);
+    expect(screen.getByTestId('library-filter-all')).toHaveAttribute('aria-pressed', 'true');
+
+    await fireEvent.click(screen.getByTestId('library-filter-cited'));
+    expect(titles()).toEqual(['Zeta', 'Mu']);
+    await fireEvent.click(screen.getByTestId('library-filter-pdf'));
+    expect(titles()).toEqual(['Mu']);
+    expect(screen.getByTestId('library-shown-count')).toHaveTextContent('1 of 3 papers');
+    await choose('library-filter-year', '2024');
+    expect(screen.getByTestId('library-filter-empty')).toBeVisible();
+    expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
+
+    await fireEvent.click(screen.getByTestId('library-filter-all'));
+    expect(titles()).toHaveLength(3);
+    expect(screen.getByTestId('library-filter-cited')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId<HTMLSelectElement>('library-filter-year').value).toBe('');
+    // A library read whole at first is not read again.
+    expect(listItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('is ordered by year or title, and offers no year where all are of one', async () => {
+    await opened(few);
+    await choose('library-sort', 'year');
+    expect(titles()).toEqual(['Alpha', 'Mu', 'Zeta']);
+    await choose('library-sort', 'title');
+    expect(titles()).toEqual(['Alpha', 'Mu', 'Zeta']);
+    await choose('library-sort', 'added');
+    expect(titles()).toEqual(['Zeta', 'Alpha', 'Mu']);
+    cleanup();
+    await opened([paper(1, { year: 2024 }), paper(2, { year: 2024 }), paper(3)]);
+    expect(screen.queryByTestId('library-filter-year')).toBeNull();
+  });
+
+  it('reads the rest of a large library once a filter or an order asks for all of it', async () => {
+    const many = Array.from({ length: 450 }, (_, at) => paper(at, { year: 1500 + at }));
+    const { listItems, workspaceId } = await opened(many);
+    expect(titles()).toHaveLength(100);
+    expect(listItems).toHaveBeenCalledTimes(1);
+
+    await choose('library-sort', 'year');
+    await waitFor(() => {
+      expect(titles()[0]).toBe('Paper 449');
+    });
+    expect(listItems.mock.calls.slice(1).map(([, query]) => query)).toEqual([
+      { scope: 'all', limit: 200, offset: 100 },
+      { scope: 'all', limit: 200, offset: 300 },
+    ]);
+    expect(listItems.mock.calls[1]?.[0]).toBe(workspaceId);
+    expect(screen.getByTestId('library-shown-count')).toHaveTextContent('450 of 450 papers');
+    expect(titles()).toHaveLength(100);
+    await fireEvent.click(screen.getByTestId('library-show-more'));
+    expect(titles()).toHaveLength(200);
+  });
+
+  it('goes on past the first hundred without a filter', async () => {
+    const { listItems } = await opened(Array.from({ length: 130 }, (_, at) => paper(at)));
+    await fireEvent.click(screen.getByTestId('library-show-more'));
+    await waitFor(() => {
+      expect(titles()).toHaveLength(130);
+    });
+    expect(listItems).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('library-show-more')).toBeNull();
+  });
+
+  it('says that not all was read when the rest fails, and reads it again when asked', async () => {
+    const { listItems } = await opened(
+      Array.from({ length: 150 }, (_, at) => paper(at, { backlinkCount: at === 140 ? 1 : 0 })),
+    );
+    listItems.mockRejectedValueOnce(new Error('offline'));
+    await fireEvent.click(screen.getByTestId('library-filter-cited'));
+    await waitFor(() => {
+      expect(screen.getByTestId('library-shown-count')).toHaveTextContent('Only 100 of 150');
+    });
+    expect(titles()).toEqual([]);
+    await fireEvent.click(screen.getByTestId('library-filter-retry'));
+    await waitFor(() => {
+      expect(titles()).toEqual(['Paper 140']);
+    });
+    expect(screen.queryByTestId('library-filter-retry')).toBeNull();
+  });
+
+  it('drops what it reads of a list that was left for another', async () => {
+    const { listItems } = await opened(Array.from({ length: 150 }, (_, at) => paper(at)));
+    let signal: AbortSignal | undefined;
+    listItems.mockImplementationOnce((_, __, given) => {
+      signal = given;
+      return new Promise(() => undefined);
+    });
+    await choose('library-sort', 'title');
+    await waitFor(() => {
+      expect(signal).toBeDefined();
+    });
+    await fireEvent.click(screen.getByTestId('library-scope-mine'));
+    await waitFor(() => {
+      expect(signal?.aborted).toBe(true);
+      expect(listItems).toHaveBeenLastCalledWith(
+        expect.any(String),
+        { scope: 'mine', limit: 200, offset: 100 },
+        expect.any(AbortSignal),
+      );
+    });
+  });
+
+  it('tells the papers with notes from all their annotations, page after page, and hides that from a guest', async () => {
+    const { listAnnotations } = await opened(few);
+    listAnnotations
+      .mockResolvedValueOnce({
+        annotations: [annotation('PAPER1'), annotation('GONE')] as LibraryAnnotation[],
+        nextCursor: 'next',
+      })
+      .mockResolvedValueOnce({
+        annotations: [annotation('PAPER3')] as LibraryAnnotation[],
+        nextCursor: null,
+      });
+    expect(listAnnotations).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByTestId('library-filter-notes'));
+    await waitFor(() => {
+      expect(titles()).toEqual(['Zeta', 'Mu']);
+    });
+    expect(listAnnotations.mock.calls.map(([, query]) => query)).toEqual([
+      { limit: 200 },
+      { limit: 200, after: 'next' },
+    ]);
+    // Off and on again: they are kept.
+    await fireEvent.click(screen.getByTestId('library-filter-notes'));
+    await fireEvent.click(screen.getByTestId('library-filter-notes'));
+    expect(titles()).toEqual(['Zeta', 'Mu']);
+    expect(listAnnotations).toHaveBeenCalledTimes(2);
+    cleanup();
+
+    await opened(few, 'guest');
+    expect(screen.queryByTestId('library-filter-notes')).toBeNull();
+    expect(screen.getByTestId('library-filter-cited')).toBeVisible();
+  });
+
+  it('is exported as one BibTeX file of the papers listed, in their order', async () => {
+    let saved: Blob | undefined;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      if (blob instanceof Blob) saved = blob;
+      return 'blob:library';
+    });
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    await opened(few);
+    await fireEvent.click(screen.getByTestId('library-filter-cited'));
+    await choose('library-sort', 'title');
+    await fireEvent.click(screen.getByTestId('library-export-filtered'));
+    expect(names).toEqual(['fvoci-library.bib']);
+    expect((await saved?.text())?.match(/^@.*$/gm)).toEqual(['@misc{kim3,', '@misc{kim1,']);
+    const notice = screen.getByTestId('library-export-notice');
+    expect(notice).toHaveTextContent('Exported 2 papers to fvoci-library.bib.');
+    expect(notice).toHaveAttribute('role', 'status');
+    await fireEvent.click(screen.getByTestId('library-filter-all'));
+    expect(notice).toHaveTextContent('');
+  });
+});
+
+describe('the citation of a paper', () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>();
+  beforeEach(() => {
+    writeText.mockReset().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      'navigator',
+      Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+    );
+  });
+  const cited = paper(1, {
+    citekey: 'kim2026zeta',
+    title: 'Zeta & co',
+    year: 2026,
+    venue: 'Notes',
+  });
+
+  it('is copied as BibTeX, as APA and as [@key], and each says that it was', async () => {
+    render(PaperCitationActions, { paper: cited });
+    for (const [testId, text] of [
+      ['library-copy-citation', '[@kim2026zeta]'],
+      ['library-copy-apa', 'Kim, M. (2026). Zeta & co. Notes.'],
+      ['library-copy-bibtex', expect.stringContaining('  title = {Zeta \\& co},\n')],
+    ] as const) {
+      const button = screen.getByTestId(testId);
+      await fireEvent.click(button);
+      expect(writeText).toHaveBeenLastCalledWith(text);
+      await waitFor(() => {
+        expect(button).toHaveAttribute('data-copied');
+      });
+    }
+    const said = screen.getAllByRole('status').map((each) => each.textContent);
+    expect(said).toEqual(['Copied', 'Copied', 'Copied']);
+    expect(screen.queryByTestId('library-citation-made')).toBeNull();
+  });
+
+  it('is shown to be selected where the browser copies nothing, until another paper is open', async () => {
+    writeText.mockRejectedValue(new Error('refused'));
+    const { rerender } = render(PaperCitationActions, { paper: cited });
+    await fireEvent.click(screen.getByTestId('library-copy-apa'));
+    const byHand = await screen.findByTestId<HTMLTextAreaElement>('library-copy-by-hand');
+    expect(byHand.value).toBe('Kim, M. (2026). Zeta & co. Notes.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not copy');
+    await rerender({ paper: paper(2) });
+    expect(screen.queryByTestId('library-copy-by-hand')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('');
+  });
+
+  it('is by a key made of the paper where it has none, which is said', () => {
+    render(PaperCitationActions, { paper: { ...cited, citekey: null } });
+    expect(screen.getByTestId('library-citation')).toHaveTextContent('[@kim2026zeta]');
+    expect(screen.getByTestId('library-citation-made')).toBeVisible();
+  });
+});

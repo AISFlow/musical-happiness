@@ -1,8 +1,8 @@
 <!--
   Workspace Paper RAG Library view (`/w/{workspaceId}/library`): scope tabs
   (`All` / `My Items` / `Shared`), page-level Korean & multilingual search with
-  NFC snippet highlighting, 1-click DOI/arXiv ingest, `.bib`/`.ris` import,
-  and responsive master-detail layout down to 390px viewports.
+  NFC snippet highlighting, filters and orders of the list (`LibraryFilterBar`),
+  1-click DOI/arXiv ingest, `.bib`/`.ris` import, and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
@@ -12,8 +12,6 @@
   import DownloadIcon from '@lucide/svelte/icons/download';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
   import FileUpIcon from '@lucide/svelte/icons/file-up';
-  import GlobeIcon from '@lucide/svelte/icons/globe';
-  import LockIcon from '@lucide/svelte/icons/lock';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
 
@@ -23,21 +21,24 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace } from '$lib/state/backend.ts';
   import type {
-    IngestStatus,
     LibraryApi,
     LibraryItemView,
     PaperBacklinkView,
     PaperScope,
   } from '$lib/state/library-types.ts';
   import { LibraryStore } from '$lib/state/library.svelte.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
+  import { LibraryPapers } from './library-papers.svelte.ts';
   import './library-screen.css';
+  import LibraryFilterBar from './LibraryFilterBar.svelte';
+  import LibraryPaperRows from './LibraryPaperRows.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
   import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
-  import { formatAuthors, pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
+  import { pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -51,6 +52,7 @@
   let { workspace, workspaceId, loadApi, onOpenBacklink, quickImport }: Props = $props();
 
   const store = $derived.by(() => new LibraryStore(workspaceId, loadApi));
+  const papers = $derived.by(() => new LibraryPapers(store, loadApi, () => workspace.locale));
   const splitPane = new MediaQuery('min-width: 48rem');
   let searchInput = $state('');
   let identifierInput = $state('');
@@ -94,7 +96,28 @@
     });
   });
 
+  // The rest of the library, and which papers have notes, once the reader's choice needs them.
+  $effect(() => {
+    const [active, first] = [papers, papers.restAfter];
+    if (!first) return;
+    const stop = new AbortController();
+    void active.readRest(first, stop.signal);
+    return () => {
+      stop.abort();
+    };
+  });
+  $effect(() => {
+    const active = papers;
+    if (!active.needsNotes) return;
+    const stop = new AbortController();
+    void active.readNotes(stop.signal);
+    return () => {
+      stop.abort();
+    };
+  });
+
   function switchScope(next: PaperScope): void {
+    papers.toStart();
     void store.loadList(next);
     if (searchInput.trim() !== '') void store.runSearch(searchInput);
   }
@@ -121,22 +144,6 @@
     }
   }
 
-  function statusLabel(status: IngestStatus): string {
-    switch (status) {
-      case 'done':
-        return m.library_status_done();
-      case 'pending':
-      case 'running':
-        return m.library_status_indexing();
-      case 'skipped':
-        return m.library_status_skipped();
-      case 'dead_letter':
-        return m.library_status_failed();
-      default:
-        return '';
-    }
-  }
-
   const EXPORT_FORMATS = ['bibtex', 'ris'] as const;
   let exportMenuOpen = $state(false);
   const overflowActions = $derived<MenuAction[]>(
@@ -148,16 +155,6 @@
       run: () => void store.exportBibliography(format),
     })),
   );
-
-  function isSelectedItem(item: LibraryItemView): boolean {
-    const sel = store.selected;
-    return (
-      sel?.kind === 'item' &&
-      sel.ownerId === item.ownerId &&
-      sel.libraryId === item.libraryId &&
-      sel.itemKey === item.itemKey
-    );
-  }
 
   const showingSearch = $derived(store.searchStatus !== 'idle');
 
@@ -249,7 +246,7 @@
           </span>
         {/if}
       </div>
-      <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div class="flex min-w-0 flex-wrap items-center gap-1.5">
         {@render quickImport?.()}
         <Button
           type="button"
@@ -338,7 +335,7 @@
           aria-selected={store.scope === tab}
           variant={store.scope === tab ? 'default' : 'ghost'}
           size="sm"
-          class="roomy:min-h-touch"
+          class="min-w-11 roomy:min-h-touch"
           data-testid="library-scope-{tab}"
           onclick={() => {
             switchScope(tab);
@@ -361,7 +358,7 @@
 
   <div class="library-body min-h-0 flex-1" data-detail-open={mobileDetailOpen ? 'true' : 'false'}>
     <div
-      class="library-list-pane min-h-0 flex-col overflow-y-auto p-3"
+      class="library-list-pane min-h-0 flex-col gap-3 overflow-y-auto p-3"
       data-testid="library-list-pane"
     >
       {#if showingSearch}
@@ -423,54 +420,37 @@
           <p class="text-sm text-muted-foreground">{m.library_empty()}</p>
         </div>
       {:else}
-        <ul class="flex flex-col gap-2" data-testid="library-items-list">
-          {#each store.items as item (`${item.ownerId}:${item.libraryId}:${item.itemKey}`)}
-            {@const current = isSelectedItem(item)}
-            <li>
-              <button
-                type="button"
-                data-testid="library-item-row"
-                aria-current={current ? 'true' : undefined}
-                class={[
-                  'flex w-full flex-col gap-1 rounded-lg border p-3 text-left transition-colors hover:bg-muted roomy:min-h-touch',
-                  current ? 'border-foreground bg-accent' : 'bg-card',
-                ]}
-                onclick={(event: MouseEvent) => {
-                  openDetailFrom(event.currentTarget);
-                  void store.selectItem(item);
-                }}
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <span class="min-w-0 truncate text-sm font-medium text-foreground">
-                    {item.title || item.fileName || item.citekey || item.itemKey}
-                  </span>
-                  <span class="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                    {#if item.visibility === 'workspace'}
-                      <GlobeIcon class="size-3.5" aria-hidden="true" />
-                    {:else}
-                      <LockIcon class="size-3.5" aria-hidden="true" />
-                    {/if}
-                    {#if item.pageCount > 0}
-                      <span>{m.library_page_count({ count: String(item.pageCount) })}</span>
-                    {/if}
-                  </span>
-                </div>
-                <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  {#if formatAuthors(item.authors)}
-                    <span class="truncate">{formatAuthors(item.authors)}</span>
-                  {/if}
-                  {#if item.year}<span>{item.year}</span>{/if}
-                  {#if statusLabel(item.ingestStatus)}
-                    <span>{statusLabel(item.ingestStatus)}</span>
-                  {/if}
-                  {#if item.backlinkCount > 0}
-                    <span>{m.library_cited_count({ count: String(item.backlinkCount) })}</span>
-                  {/if}
-                </div>
-              </button>
-            </li>
-          {/each}
-        </ul>
+        <LibraryFilterBar {papers} withNotes={!isGuest(workspace)} />
+        {#if papers.needsNotes}
+          {@render listSkeleton(3)}
+        {:else if papers.listed.length === 0}
+          <p class="p-2 text-sm text-muted-foreground" data-testid="library-filter-empty">
+            {papers.restAfter ? m.library_filter_reading() : m.library_filter_empty()}
+          </p>
+        {:else}
+          <LibraryPaperRows
+            papers={papers.rows}
+            selected={store.selected}
+            onOpen={(item: LibraryItemView, row: EventTarget | null) => {
+              openDetailFrom(row);
+              void store.selectItem(item);
+            }}
+          />
+          {#if papers.more}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="self-center"
+              data-testid="library-show-more"
+              onclick={() => {
+                papers.showMore();
+              }}
+            >
+              {m.library_show_more()}
+            </Button>
+          {/if}
+        {/if}
       {/if}
     </div>
 

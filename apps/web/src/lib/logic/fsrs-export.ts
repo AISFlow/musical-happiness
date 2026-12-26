@@ -1,0 +1,145 @@
+/**
+ * Flashcards as Markdown (GitHub's) that any editor of notes reads: a heading for the
+ * deck and one for each card, its question, its answer and what it is.
+ *
+ * A card's text is text, never markup: what Markdown would read as a mark is escaped, at
+ * the start of a line too. Its formulas (`$…$`) and its code (`` `…` ``) are kept, as
+ * Markdown writes them the same way.
+ */
+import { parseClozeSegments } from './fsrs-cloze.ts';
+import { parseMathTokens } from './math-tokens.ts';
+
+/** A line of what a card or the deck is: `State`, `New`. */
+export type Detail = readonly [name: string, value: string];
+
+export interface ExportedCard {
+  /** What the card is, beside its number: `Cloze`. */
+  readonly kind: string;
+  readonly cloze: boolean;
+  readonly front: string;
+  readonly back: string;
+  readonly clozeIndex: number;
+  /** The words of its source, quoted. */
+  readonly quote?: string | undefined;
+  readonly details: readonly Detail[];
+}
+
+export interface ExportedDeck {
+  readonly title: string;
+  readonly details: readonly Detail[];
+  readonly cards: readonly ExportedCard[];
+  /** The names of the parts of a card. */
+  readonly words: {
+    readonly question: string;
+    readonly answer: string;
+    readonly notes: string;
+    readonly quote: string;
+  };
+}
+
+/**
+ * What of a line has nothing escaped: code between backticks, and an address, written
+ * between `<` and `>`, as a link made of a bare one takes in a `\` after it.
+ */
+const KEPT = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|https?:\/\/[^\s<>"'`$|*[\]\\]+(?<![.,;:!?)])/g;
+
+const escapeMarks = (text: string): string =>
+  text
+    .replace(/[\\`*[\]<>~$|]|&(?=#?\w+;)/g, '\\$&')
+    .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\_');
+
+function escapeProse(text: string): string {
+  let written = '';
+  let from = 0;
+  for (const kept of text.matchAll(KEPT)) {
+    written += escapeMarks(text.slice(from, kept.index)) + (kept[1] ? kept[0] : `<${kept[0]}>`);
+    from = kept.index + kept[0].length;
+  }
+  return written + escapeMarks(text.slice(from));
+}
+
+/**
+ * A formula on one line, without its comments, so that no line of it reads as a list or a
+ * heading; and with a space after a `<` that would open a tag, which changes no formula.
+ */
+const formula = (raw: string): string =>
+  raw
+    .replace(/(?<!\\)%[^\n]*(?=\n)/g, '')
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/<(?=[a-z/!?])/gi, '< ');
+
+/** A line's indent as spaces that do not break (four of the others open a block of code), and no mark at its start. */
+function lineSafe(line: string): string {
+  const text = line.trim();
+  const indent = line.slice(0, line.length - line.trimStart().length).replace(/\t/g, '    ');
+  const marked = text.replace(/^(?=[-+=#])/, '\\').replace(/^(\d{1,9})(?=[.)](?:\s|$))/, '$1\\');
+  return text === '' ? '' : '\u{a0}'.repeat(indent.length) + marked;
+}
+
+/** `text` as Markdown that reads back as it: its lines kept, an empty one between paragraphs. */
+export function textMarkdown(text: string): string {
+  const plain = text.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '');
+  return parseMathTokens(plain)
+    .map((token) => (token.kind === 'text' ? escapeProse(token.text) : formula(token.raw)))
+    .join('')
+    .split('\n')
+    .map(lineSafe)
+    .join('\n')
+    .replace(/^\n+|\n+$/g, '')
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.replace(/\n/g, '  \n'))
+    .join('\n\n');
+}
+
+const lineMarkdown = (text: string): string => textMarkdown(text.replace(/\s+/g, ' ').trim());
+
+const detailsMarkdown = (details: readonly Detail[]): string =>
+  details.map(([name, value]) => `- ${lineMarkdown(name)}: ${lineMarkdown(value)}`).join('\n');
+
+const part = (name: string, body: string): string[] =>
+  body === '' ? [] : [`**${lineMarkdown(name)}**`, body];
+
+const quoted = (markdown: string): string =>
+  markdown
+    .split('\n')
+    .map((line) => (line === '' ? '>' : `> ${line}`))
+    .join('\n');
+
+/** The question of a cloze card with its blank, `[…]` or its hint, and what the blank hides. */
+function clozeSides(card: ExportedCard): { question: string; answer: string } {
+  const segments = parseClozeSegments(card.front, card.clozeIndex);
+  const question = segments
+    .map((each) => {
+      if (each.kind === 'text') return each.text;
+      return each.active ? `[${each.hint ?? '…'}]` : each.answer;
+    })
+    .join('');
+  const answers = segments.flatMap((each) =>
+    each.kind === 'cloze' && each.active ? [each.answer] : [],
+  );
+  return { question, answer: answers.join(' / ') };
+}
+
+function cardMarkdown(card: ExportedCard, number: number, words: ExportedDeck['words']): string {
+  const { question, answer } = card.cloze
+    ? clozeSides(card)
+    : { question: card.front, answer: card.back };
+  return [
+    `## ${number}. ${lineMarkdown(card.kind)}`,
+    ...part(words.question, textMarkdown(question)),
+    ...part(words.answer, textMarkdown(answer)),
+    ...part(words.notes, card.cloze ? textMarkdown(card.back) : ''),
+    ...part(words.quote, card.quote ? quoted(textMarkdown(card.quote)) : ''),
+    detailsMarkdown(card.details),
+  ]
+    .filter((block) => block !== '')
+    .join('\n\n');
+}
+
+/** `deck` as one Markdown file. */
+export function deckMarkdown(deck: ExportedDeck): string {
+  const head = [`# ${lineMarkdown(deck.title)}`, detailsMarkdown(deck.details)]
+    .filter((block) => block !== '')
+    .join('\n\n');
+  return `${[head, ...deck.cards.map((card, at) => cardMarkdown(card, at + 1, deck.words))].join('\n\n---\n\n')}\n`;
+}
