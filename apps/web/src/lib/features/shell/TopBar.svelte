@@ -6,8 +6,8 @@
 
   What comes before the search is one group, the only thing here that gives way:
   the names in it are cut short before a tool is pushed out of the bar. What takes
-  a row of its own (a running timer below `expanded`, a narrow pane's badges) wraps
-  under it.
+  a row of its own (a running timer below `expanded`, the badges below `view-row`)
+  wraps under it.
 -->
 <script lang="ts">
   import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
@@ -162,7 +162,8 @@
     return undefined;
   });
   const hasTitle = $derived(screen !== undefined || container !== undefined);
-  const narrow = $derived(pane.measured && !pane.columns);
+  /** "Guest", "Read only" and a template's note have a row of their own ("Guest" is `SpaceBadge`'s above that). */
+  const badgesBelow = $derived(pane.measured && !pane.row);
   const guestBadge = $derived(isGuest(workspace) && !ownSpace);
   /** Public links, sites, and forms require server `canShare` on a non-template board. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
@@ -404,7 +405,7 @@
           />
         {/key}
       {/if}
-      {#if !narrow && (container.isTemplate || (store && !store.canEdit))}
+      {#if !badgesBelow && (container.isTemplate || (store && !store.canEdit))}
         {@render statusBadges()}
       {/if}
     {/if}
@@ -429,7 +430,7 @@
     {@render lastTools()}
   {/if}
 
-  {#if narrow && (guestBadge || container?.isTemplate || (store && !store.canEdit))}
+  {#if badgesBelow && (guestBadge || container?.isTemplate || (store && !store.canEdit))}
     <div class="flex w-full flex-wrap items-center gap-1.5 border-t py-1">
       {#if guestBadge}
         <span

@@ -8,9 +8,10 @@
  * registration is sent (`check`) and as one is refused for want of agreement
  * (`applyProblem`): an operator may change it while the form is open. None is
  * sent before the policy is known, so that it cannot go out without the
- * agreement because the first reading failed or was slow. A registration
- * without it is not sent; the form says why beside the box
- * (`TermsConsent.svelte`) and moves the focus to it.
+ * agreement because the first reading failed or was slow. The agreement is to
+ * the pages and versions on the page as the box was checked: any other policy
+ * asks for it anew. A registration without it is not sent; the form says why
+ * beside the box (`TermsConsent.svelte`) and moves the focus to it.
  */
 import { tick } from 'svelte';
 
@@ -34,6 +35,13 @@ export interface AccountConsent {
   acceptedTerms?: boolean;
   acceptedPrivacy?: boolean;
   confirmedAge?: boolean;
+}
+
+/** Whether the two name the same pages in the same versions: what is agreed to one is to the other. */
+function samePolicy(one: ConsentPolicy, other: ConsentPolicy): boolean {
+  return (['terms', 'privacy', 'termsVersion', 'privacyVersion'] as const).every(
+    (part) => (one[part]?.trim() ?? '') === (other[part]?.trim() ?? ''),
+  );
 }
 
 export class TermsAgreement {
@@ -78,18 +86,15 @@ export class TermsAgreement {
 
   /**
    * Reads the policy, and shows it unless a later reading was begun meanwhile.
-   * A box that now asks for more than it did when it was checked is unchecked.
+   * Where it is not the policy that was shown, the box is unchecked: whoever
+   * checked it agreed to the other.
    */
   async #refresh(reading?: PolicyReading): Promise<void> {
     const mine = ++this.#readings;
     const policy = (await this.#read(reading)) ?? {};
     if (mine !== this.#readings) return;
-    const expanded =
-      this.asked &&
-      ((requiresTerms(policy) && !this.requiresTerms) ||
-        (requiresPrivacy(policy) && !this.requiresPrivacy));
+    if (!samePolicy(policy, this.policy)) this.agreed = false;
     this.policy = policy;
-    if (expanded) this.agreed = false;
   }
 
   /**

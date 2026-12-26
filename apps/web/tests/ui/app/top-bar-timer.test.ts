@@ -2,7 +2,7 @@
  * The running timer of the top bar as the pane crosses the width where it leaves its own
  * row (the sidebar folds, a tablet turns): it is there throughout, and is not read again.
  */
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -32,7 +32,8 @@ function timerLeadsBell(): boolean {
   return Boolean(pill.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
-it('keeps a running timer as the pane crosses the width where it moves into the bar', async () => {
+/** The tools of the bar, a timer running, in a pane where it has a row of its own. */
+async function toolsWithTimer() {
   pane.width = 800;
   const { workspace, backend } = setup();
   await workspace.load();
@@ -49,6 +50,11 @@ it('keeps a running timer as the pane crosses the width where it moves into the 
   });
   await screen.findByTestId('active-timer-pill');
   await screen.findByTestId('open-notifications');
+  return { read };
+}
+
+it('keeps a running timer as the pane crosses the width where it moves into the bar', async () => {
+  const { read } = await toolsWithTimer();
   expect(timerLeadsBell()).toBe(false);
   const reads = read.mock.calls.length;
 
@@ -64,4 +70,32 @@ it('keeps a running timer as the pane crosses the width where it moves into the 
     expect(timerLeadsBell(), `${width}`).toBe(leads);
   }
   expect(read).toHaveBeenCalledTimes(reads);
+});
+
+it.each(['active-timer-link', 'active-timer-stop'])(
+  'leaves the focus on %s as the timer moves, either way',
+  async (control) => {
+    await toolsWithTimer();
+    screen.getByTestId(control).focus();
+    for (const width of [840, 839]) {
+      const before = screen.getByTestId(control);
+      flushSync(() => {
+        pane.width = width;
+      });
+      await tick();
+      expect(screen.getByTestId(control), `${width}: drawn anew`).not.toBe(before);
+      expect(screen.getByTestId(control), `${width}`).toHaveFocus();
+    }
+  },
+);
+
+it('takes the focus from nothing else as the timer moves', async () => {
+  await toolsWithTimer();
+  const bell = screen.getByTestId('open-notifications');
+  bell.focus();
+  flushSync(() => {
+    pane.width = 840;
+  });
+  await tick();
+  expect(bell).toHaveFocus();
 });

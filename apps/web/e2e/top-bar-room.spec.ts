@@ -8,9 +8,11 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { STORY_VIEWPORTS } from '../stories/screens/viewports.ts';
 
+import { switchTo } from './diary.support.ts';
 import { othersArrive } from './presence.support.ts';
 import { openApp, pane, topBar } from './shell.support.ts';
 import { topBarFaults } from './top-bar.support.ts';
+import { goInside } from './wiki.support.ts';
 
 const LONG_NAME = 'Prepare the quarterly report for the whole organization';
 
@@ -28,6 +30,14 @@ interface TimerDev {
   backend: {
     createCard(boardId: string, draft: { title: string; body: object }): Promise<{ id: string }>;
     time: { startTimeEntry(request: object): Promise<unknown> };
+  };
+}
+
+interface SpaceDev {
+  workspace: {
+    info: { id: string; role: string };
+    createBoard(draft: { title: string }): Promise<{ id: string } | undefined>;
+    board: { changeBoard(change: (board: object) => object, label: string): Promise<unknown> };
   };
 }
 
@@ -109,3 +119,64 @@ for (const readers of [0, 6]) {
     });
   });
 }
+
+/** A board with a long name, open in the reader's own space, whose badge has a lock. */
+async function openInOwnSpace(page: Page, title: string): Promise<void> {
+  await switchTo(page, 'My space');
+  const address = await page.evaluate(async (name) => {
+    const { workspace } = (window as unknown as { fvociDev: SpaceDev }).fvociDev;
+    const made = await workspace.createBoard({ title: name });
+    if (!made) throw new Error('no board made');
+    return `/w/${workspace.info.id}/boards/${made.id}`;
+  }, title);
+  await goInside(page, address);
+}
+
+/** The open board under a long name, read by a guest of the space, whose badge says so. */
+async function readAsGuest(page: Page, title: string): Promise<void> {
+  await page.evaluate(async (name) => {
+    const { workspace } = (window as unknown as { fvociDev: SpaceDev }).fvociDev;
+    await workspace.board.changeBoard((board) => ({ ...board, title: name }), 'changeBoardTitle');
+    workspace.info = { ...workspace.info, role: 'guest' };
+  }, title);
+}
+
+for (const [whose, open] of [
+  ['the reader’s own space', openInOwnSpace],
+  ['a space the reader is a guest of', readAsGuest],
+] as const) {
+  test(`the badge of ${whose} stays off a long name of a board`, async ({ page }) => {
+    await openApp(page);
+    await startTimer(page, LONG_NAME);
+    await open(page, LONG_NAME);
+    await expect(topBar(page).getByTestId('board-title')).toHaveValue(LONG_NAME);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(topBar(page).getByTestId(/^(own-space|guest)-badge$/)).toBeVisible();
+    for (const { width, height } of STORY_VIEWPORTS) {
+      await page.setViewportSize({ width, height });
+      await expectRoom(page, 56, `${String(width)}×${String(height)}`);
+    }
+    for (const { boundary, windows } of EDGES) {
+      for (const width of windows) {
+        await page.setViewportSize({ width, height: 900 });
+        await expectRoom(page, boundary === 'columns' ? 24 : 48, `a window of ${String(width)}`);
+      }
+    }
+  });
+}
+
+test('the focus on the timer stays there as it moves between its row and the bar', async ({
+  page,
+}) => {
+  await openApp(page);
+  await startTimer(page, LONG_NAME);
+  for (const control of ['active-timer-link', 'active-timer-stop']) {
+    await page.setViewportSize({ width: 1095, height: 900 });
+    await topBar(page).getByTestId(control).focus();
+    for (const width of [1096, 1095]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => (await pane(page).boundingBox())?.width).toBe(width - 256);
+      await expect(topBar(page).getByTestId(control)).toBeFocused();
+    }
+  }
+});

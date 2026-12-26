@@ -12,11 +12,12 @@
 
 <script lang="ts">
   import KeyboardIcon from '@lucide/svelte/icons/keyboard';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { shortcutsDialogBodyChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { shortcutsKeysLabel, shortcutsKeysNames } from '$lib/features/shell/shortcuts-keys.ts';
+  import { focusAdrift, focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
   import type { WorkspaceInfo } from '$lib/state/backend.ts';
@@ -56,6 +57,22 @@
   const timerBelow = $derived(pane.measured && !pane.expanded);
   /** The running timer as `TimeHost` draws it, once that has loaded. */
   let timerPill = $state.raw<Snippet>();
+
+  /**
+   * The timer is drawn anew where it moves to, and the focus on its link or its stop button
+   * goes with the old one: read before that, and put on the same control of the new one.
+   */
+  let drawnBelow: boolean | undefined;
+  $effect.pre(() => {
+    if (drawnBelow === timerBelow) return;
+    drawnBelow = timerBelow;
+    const control = document.activeElement?.getAttribute('data-testid');
+    if (control !== 'active-timer-link' && control !== 'active-timer-stop') return;
+    void tick().then(() => {
+      const moved = document.querySelector<HTMLElement>(`[data-testid="${control}"]`);
+      if (focusAdrift(moved)) focusRevealed(moved, { preventScroll: true });
+    });
+  });
 
   const keys = shortcutsKeysLabel();
   let aiHost = $state<{ openAi: (seedQuery?: string, from?: HTMLElement) => boolean }>();

@@ -22,7 +22,6 @@
   import { setViewedFileSource, viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { PolicyReading } from '$lib/logic/legal-links.ts';
   import { userDisplayName } from '$lib/logic/users.ts';
   import { fileSourceOf } from '$lib/state/file-source.ts';
   import {
@@ -121,6 +120,9 @@
     keepReturn(location.pathname);
     location.assign(address);
   }
+
+  /** What the pages that sign in and that make an account read and start. */
+  const ways = $derived(signInWays(account, (orgId: string) => toProvider(orgId), router.href({})));
 
   onMount(() => {
     resume(router, cameBack);
@@ -363,8 +365,8 @@
             location.reload();
           }}
           homeHref={router.href({})}
-          legalOf={(reading?: PolicyReading) => accounts.legalPolicy(reading)}
-          optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
+          legalOf={ways.legalOf}
+          optionsOf={ways.optionsOf}
           forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
         />
       {/snippet}
@@ -390,7 +392,7 @@
                 Promise.reject(new Error('Waitlist unavailable'))
             : undefined}
           forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-          {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
+          {...ways}
         />
       {/snippet}
     </LazyView>

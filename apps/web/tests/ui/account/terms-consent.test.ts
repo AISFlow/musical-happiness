@@ -21,10 +21,37 @@ import {
 import type { LegalLinks, PolicyReading } from '$lib/logic/legal-links.ts';
 import { BackendError, type NewAccount, type Registration } from '$lib/state/backend.ts';
 
+import { signInWays } from '../../../src/app/sign-in-organizations.ts';
+import { serverBackend } from '../../state/support.ts';
+
 afterEach(() => {
   cleanup();
   void setLocale('en', { reload: false });
 });
+
+/** What an operator changes while the form is open: each asks for the box to be checked anew. */
+const CHANGES: [string, ConsentPolicy, ConsentPolicy][] = [
+  [
+    'a new version of the terms',
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v1' },
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v2', privacyVersion: 'v1' },
+  ],
+  [
+    'a new version of the privacy policy',
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v1' },
+    { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v2' },
+  ],
+  [
+    'another page of the terms',
+    { terms: '/terms', privacy: '/privacy' },
+    { terms: '/terms-of-2027', privacy: '/privacy' },
+  ],
+  [
+    'another page of the privacy policy',
+    { terms: '/terms', privacy: '/privacy' },
+    { terms: '/terms', privacy: '/privacy-of-2027' },
+  ],
+];
 
 const BOTH: LegalLinks = { terms: 'https://fvoci.example/terms', privacy: '/privacy' };
 const AGREE = 'I am 14 or older, and I agree to the Terms of Service and the Privacy Policy.';
@@ -318,6 +345,74 @@ describe('the pages of the terms on the sign-in page', () => {
     },
   );
 
+  it.each(CHANGES)('asks again for %s published while the form is open', async (_what, v1, v2) => {
+    let policy = v1;
+    const { onRegister } = await registering(() => Promise.resolve(policy));
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    policy = v2;
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    expect(box).not.toBeChecked();
+    await waitFor(() => {
+      expect(box).toHaveFocus();
+    });
+    expect(onRegister).not.toHaveBeenCalled();
+    // What is agreed to now is what the page links to.
+    if (v2.terms) {
+      expect(screen.getByRole('link', { name: /Terms of Service/ })).toHaveAttribute(
+        'href',
+        v2.terms,
+      );
+    }
+    await fireEvent.click(box);
+    await fireEvent.submit(screen.getByTestId('register-form'));
+    await waitFor(() => {
+      expect(onRegister).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('asks the server itself for the policy as a registration is sent and as it is refused', async () => {
+    const policies = [
+      { termsUrl: '/terms', termsVersion: 'v1', privacyVersion: '' },
+      { termsUrl: '/terms', termsVersion: 'v2', privacyVersion: '' },
+      { termsUrl: '/terms', termsVersion: 'v2', privacyVersion: '' },
+      { termsUrl: '/terms', privacyUrl: '/privacy', termsVersion: 'v2', privacyVersion: '' },
+    ];
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', (request: string | URL) => {
+      asked.push(new URL(request, 'https://fvoci.example').pathname);
+      const policy = policies[asked.length - 1];
+      return policy
+        ? Promise.resolve(Response.json(policy))
+        : Promise.reject(new TypeError('Failed to fetch'));
+    });
+    try {
+      // As the app hands the backend's account to the page (`App.svelte`).
+      const { legalOf } = signInWays(serverBackend(''), () => Promise.resolve(), '/');
+      const { onRegister } = await registering(legalOf);
+      const terms = 'I am 14 or older, and I agree to the Terms of Service.';
+      await fireEvent.click(await screen.findByRole('checkbox', { name: terms }));
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      await screen.findByTestId('problem-consent');
+      expect(asked).toHaveLength(2);
+      expect(onRegister).not.toHaveBeenCalled();
+
+      onRegister.mockRejectedValueOnce(
+        new BackendError(400, {
+          detail: 'consent required',
+          errors: [{ pointer: '/acceptedPrivacy', reason: 'required' }],
+        }),
+      );
+      await fireEvent.click(screen.getByRole('checkbox', { name: terms }));
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      expect(await screen.findByRole('checkbox', { name: AGREE })).not.toBeChecked();
+      expect(asked).toEqual(Array(4).fill('/api/v1/client-config'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('names only the page the server names, in either language', async () => {
     await registering(() => Promise.resolve({ terms: '/terms' }));
     expect(
@@ -487,6 +582,27 @@ describe('the pages of the terms on the page of an invitation', () => {
     expect(accept).toHaveBeenLastCalledWith('the-token', sent);
   });
 
+  it.each(CHANGES)('makes no account for %s until it is agreed to', async (_what, v1, v2) => {
+    let policy = v1;
+    const { accept, onJoined } = invited(() => Promise.resolve(policy));
+    await screen.findByTestId('invite-summary');
+    await fill(/email/i, 'grace@example.test');
+    await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
+    const box = await screen.findByRole('checkbox', { name: AGREE });
+    await fireEvent.click(box);
+    policy = v2;
+    await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
+    expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
+    expect(box).not.toBeChecked();
+    expect(accept).not.toHaveBeenCalled();
+    await fireEvent.click(box);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Create account and join' }));
+    await waitFor(() => {
+      expect(onJoined).toHaveBeenCalledOnce();
+    });
+  });
+
   it('reserves iOS top and bottom safe-area clearance on the sign-in and invitation pages', async () => {
     await registering(() => Promise.resolve(BOTH));
     const signInMain = screen.getByRole('main');
@@ -602,13 +718,8 @@ describe('TermsAgreement unit behavior', () => {
       )
       .mockResolvedValueOnce(BOTH);
     const terms = new TermsAgreement(read);
+    expect(await terms.check()).toBe(false);
     terms.agreed = true;
-    expect(await terms.check()).toBe(true);
-    expect(terms.consent).toEqual({
-      acceptedTerms: true,
-      acceptedPrivacy: true,
-      confirmedAge: true,
-    });
     // Late stale empty warm-up response must not clobber the newer policy.
     resolveInitial({});
     // A whole task: the late response is several microtasks from what it would write.
@@ -619,6 +730,29 @@ describe('TermsAgreement unit behavior', () => {
       acceptedPrivacy: true,
       confirmedAge: true,
     });
+  });
+
+  it('forgets the agreement to a policy that went away, though the same one comes back', async () => {
+    let policy: ConsentPolicy = BOTH;
+    const terms = new TermsAgreement(() => Promise.resolve(policy));
+    expect(await terms.check()).toBe(false);
+    terms.agreed = true;
+    expect(await terms.check()).toBe(true);
+    policy = {};
+    expect(await terms.check()).toBe(true);
+    expect(terms.consent).toEqual({});
+    policy = BOTH;
+    expect(await terms.check()).toBe(false);
+    expect(terms.consent).toEqual({});
+  });
+
+  it('keeps the agreement to a policy that is read again as it was', async () => {
+    const wire = { terms: '/terms', termsVersion: 'v1', privacyVersion: '' };
+    const terms = new TermsAgreement(() => Promise.resolve({ ...wire }));
+    expect(await terms.check()).toBe(false);
+    terms.agreed = true;
+    expect(await terms.check()).toBe(true);
+    expect(terms.agreed).toBe(true);
   });
 
   it('tells a refusal by the policy it knows where the policy cannot be read again', async () => {

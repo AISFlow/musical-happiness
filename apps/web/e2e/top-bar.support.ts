@@ -12,14 +12,18 @@ export async function topBarFaults(page: Page): Promise<string[]> {
     const over = bar.scrollWidth - bar.clientWidth;
     if (over > 0) faults.push(`the bar runs over by ${String(over)}`);
     const edge = bar.getBoundingClientRect();
+    // Of the space's badge, each part and not the box around them, which its parts can run out of.
     const shown = [
-      ...bar.querySelectorAll<HTMLElement>(
-        'button, a, input, h1, [data-testid="board-title-text"], [data-testid="space-badge"], [data-testid="read-only"]',
+      ...bar.querySelectorAll<HTMLElement | SVGElement>(
+        'button, a, input, h1, [data-testid="board-title-text"], [data-testid="space-badge"] > *, [data-testid="space-badge"] svg, [data-board-icon], [data-testid="read-only"], [data-testid="template-note"]',
       ),
     ]
       .map((element) => ({
         element,
-        name: element.dataset.testid ?? element.tagName.toLowerCase(),
+        name:
+          element.dataset.testid ??
+          (element.closest('[data-testid="space-badge"]') ? 'part of space-badge' : undefined) ??
+          (element.hasAttribute('data-board-icon') ? 'the icon' : element.tagName.toLowerCase()),
         box: element.getBoundingClientRect(),
       }))
       // A pixel or less is what is for a screen reader alone (`sr-only`).

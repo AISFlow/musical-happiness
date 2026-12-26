@@ -1,8 +1,12 @@
 <!--
   Where the page is, at the head of the top bar: an understated lock badge for
   the reader's own space, a shared space by its organization's name
-  (`space-names.ts`, from where two kanban columns fit), and "Guest" for a
-  reader who is only a guest there.
+  (`space-names.ts`, from where two kanban columns fit; from `view-row` where a
+  finger needs larger buttons), and from `view-row` "Guest" for a reader who is only
+  a guest there (below it `TopBar` says so in a row of its own).
+
+  A name gives way to the title beside it, down to nothing; the lock, "Guest" and
+  the stroke after them do not, and nothing of the badge lies on the title.
 -->
 <script lang="ts">
   import LockIcon from '@lucide/svelte/icons/lock';
@@ -28,28 +32,39 @@
     spaceName(shown, workspace.workspaces, (orgId: string | undefined) => orgNames.of(orgId)),
   );
   const guest = $derived(isGuest(workspace));
-  const narrow = $derived(pane.measured && !pane.columns);
+  const guestBelow = $derived(pane.measured && !pane.row);
 </script>
 
-{#if shown && (isOwnSpace(shown) || (guest && !narrow) || pane.columns)}
-  <span class="flex min-w-0 shrink-[2] items-center gap-1 pl-1" data-testid="space-badge">
+{#snippet spaceTitle(when: string)}
+  <!-- The track is what lets the name shrink to nothing while the badge around it, by its own least width, keeps the rest. -->
+  <span class={['grid grid-cols-[minmax(0,max-content)] text-sm text-muted-foreground', when]}>
+    <span class="truncate">{name}</span>
+  </span>
+{/snippet}
+
+{#if shown && (isOwnSpace(shown) || (guest && !guestBelow) || pane.columns)}
+  <span
+    class={[
+      'flex shrink-[2] items-center gap-1 pl-1',
+      !isOwnSpace(shown) && 'roomy:@max-view-row/pane:hidden',
+    ]}
+    data-testid="space-badge"
+  >
     {#if isOwnSpace(shown)}
       <span
         data-own-space
         data-testid="own-space-badge"
-        class="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground"
+        class="flex items-center gap-1 text-muted-foreground"
       >
         <LockIcon class="size-4 shrink-0" aria-hidden="true" />
-        <span class="sr-only @columns/pane:not-sr-only">{name}</span>
+        {@render spaceTitle('@max-columns/pane:sr-only')}
       </span>
     {:else}
-      <span class="hidden min-w-0 truncate text-sm text-muted-foreground @columns/pane:inline">
-        {name}
-      </span>
+      {@render spaceTitle('@max-columns/pane:hidden')}
     {/if}
-    {#if guest}
+    {#if guest && !guestBelow}
       <span
-        class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+        class="shrink-0 rounded-md border px-1.5 py-0.5 text-xs whitespace-nowrap text-muted-foreground"
         data-testid="guest-badge"
       >
         {m.people_role_guest()}
