@@ -2,7 +2,7 @@
 # the web app's `check`, `test:storybook`, `test` (its three time zones, one per shard),
 # `build`, `e2e`, `e2e:apple` and `e2e:live` do on a developer's machine, by the same
 # commands, and the store's tests on the other majors of PostgreSQL the server supports,
-# cut into 28 jobs for runners of four processors. At most 25 run at once (`plan` and
+# cut into 29 jobs for runners of four processors. At most 26 run at once (`plan` and
 # `web build` end before the end-to-end jobs start, `ci-done` starts after all): one run
 # fits cleanly in the 40 concurrent jobs the Pro account runs, and concurrent runs contend
 # less for runners. `plan` says which jobs a run may skip, from what it changes
@@ -84,9 +84,10 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: .github/scripts/plan.sh
 
-  # The S3 tests and the checks of the workflows run whatever became of the check.
+  # Never skipped by the plan. The checks of the workflows run whatever became of the
+  # check. It takes about 32 minutes, and 40 on a slow runner.
   rust-check:
-    name: cargo xtask check, the S3 tests and the workflows
+    name: cargo xtask check and the workflows
     runs-on: ubuntu-26.04
     timeout-minutes: 55
     steps:
@@ -112,25 +113,6 @@ jobs:
       - run: cargo xtask check
         env:
           BEFORE: ${{ github.event.before }}
-      # xtask starts PostgreSQL and S3 itself, as on a developer's machine.
-      - name: S3 storage tests
-        if: ${{ !cancelled() }}
-        run: cargo xtask test --s3
-      # Cloudflare's local R2 (Wrangler, pinned in tools/r2-simulator) for the R2
-      # conformance tests. A simulator passing is not R2 passing: the run on a real
-      # bucket needs keys, which no workflow holds.
-      - name: Install Node, for the local R2
-        if: ${{ !cancelled() }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.13.1
-          package-manager-cache: false
-      - name: Install pnpm, for the local R2
-        if: ${{ !cancelled() }}
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: R2 conformance tests on the local R2
-        if: ${{ !cancelled() }}
-        run: cargo xtask r2-simulator
       # What the jobs are cut for: four processors and 16 GB when this was written.
       - name: The runner's processors, memory and disk
         if: ${{ !cancelled() }}
@@ -167,6 +149,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           "$RUNNER_TEMP/bin/zizmor" --color always .github
+
+  # The server's tests on an object store: the S3 storage tests, and the R2 conformance
+  # tests on Cloudflare's local R2, which run whatever became of the S3 tests. Beside
+  # `rust-check`, not in it: they took 12 to 15 minutes after it on the same runner.
+  rust-object-store:
+    name: cargo xtask test (S3 and local R2)
+    needs: plan
+    if: ${{ !contains(needs.plan.outputs.skip, '"rust-object-store"') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/rust
+        with:
+          # Read only: a third Rust cache does not fit in the repository's 10 GB, and
+          # would push out those of the other jobs. `rust-postgres` saves this one.
+          cache: workspace-tests
+          save: 'false'
+      # xtask starts PostgreSQL and S3 itself, as on a developer's machine.
+      - name: S3 storage tests
+        run: cargo xtask test --s3
+      # Cloudflare's local R2 (Wrangler, pinned in tools/r2-simulator) for the R2
+      # conformance tests. A simulator passing is not R2 passing: the run on a real
+      # bucket needs keys, which no workflow holds.
+      - name: Install Node, for the local R2
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+      - name: Install pnpm, for the local R2
+        if: ${{ !cancelled() }}
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: R2 conformance tests on the local R2
+        if: ${{ !cancelled() }}
+        run: cargo xtask r2-simulator
 
   # Every test of the workspace, on PostgreSQL 18.
   rust-postgres:
@@ -464,6 +484,7 @@ jobs:
     needs:
       - plan
       - rust-check
+      - rust-object-store
       - rust-postgres
       - rust-postgres-versions
       - web-check
