@@ -387,6 +387,8 @@ async fn only_a_board_admin_hosts_a_page_and_a_demoted_hosts_page_opens_nothing(
 
 #[tokio::test]
 async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
+    // Not ASCII: a header would carry it encoded, where only a decoded look finds it.
+    const BOARD_TITLE: &str = "비공개 채용 Secret board";
     let smtp = FakeSmtp::start_on(0).await;
     let ts = Setup::local_mode()
         .smtp(smtp.settings())
@@ -401,7 +403,7 @@ async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
             &json!({
                 "workspaceId": ROOT_WORKSPACE_ID,
                 "visibility": "open",
-                "title": "Secret board title",
+                "title": BOARD_TITLE,
                 "cardProperties": [
                     {"id": "due", "name": "Due", "type": "date", "options": []},
                     {"id": "who", "name": "Host", "type": "person", "options": []},
@@ -450,9 +452,16 @@ async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
         "{}",
         messages[0].decoded
     );
-    // Nothing of the board the booking became a card on, in the headers or the body.
-    for text in [&messages[0].message, &messages[0].decoded] {
-        assert!(!text.contains("Secret board title"), "{text}");
+    // Nothing of the board the booking became a card on, in the subject or either body.
+    let parsed = mail_parser::MessageParser::default()
+        .parse(messages[0].message.as_bytes())
+        .expect("valid MIME");
+    let subject = parsed.subject().expect("a subject");
+    assert_eq!(subject, "Your booking is confirmed: Office hours");
+    for text in [subject, &messages[0].decoded, &messages[0].message] {
+        for part in ["비공개", "채용", "Secret board"] {
+            assert!(!text.contains(part), "{part}: {text}");
+        }
     }
     // The text part and the HTML part each say UTC once, in the row of its time.
     assert_eq!(

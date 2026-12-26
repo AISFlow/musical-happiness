@@ -44,6 +44,8 @@
 
 mod attempt;
 mod prune;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -301,8 +303,12 @@ impl App {
     /// queued, a sending is free, or the next is due. The messages that wait for their
     /// turns are let go of at `stop`, and at the loss of the lock.
     pub(in crate::app) async fn drain_mail(&self, fence: ServerFence, stop: CancellationToken) {
-        let mailer = &self.inner.mail;
-        let drain = Arc::clone(&mailer.drain);
+        let work = self.work_off_outbox(fence, stop);
+        self.inner.mail.forgetting_passed_hours(work).await;
+    }
+
+    async fn work_off_outbox(&self, fence: ServerFence, stop: CancellationToken) {
+        let drain = Arc::clone(&self.inner.mail.drain);
         let sends = stop.child_token();
         let lost = self.server_lock_lost();
         tokio::pin!(lost);
@@ -320,9 +326,6 @@ impl App {
         let mut woken = Vec::new();
         let mut next_prune = tokio::time::Instant::now();
         loop {
-            // The drain never rests longer than `LONGEST_REST`, so what an hour counted
-            // is forgotten that soon after it, even if nobody is mailed again.
-            mailer.forget_passed_hours();
             if tokio::time::Instant::now() >= next_prune {
                 match self
                     .prune_mail_outbox(&fence, drain.retention, &stop, lost.as_mut())

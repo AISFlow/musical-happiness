@@ -624,10 +624,8 @@ async fn archives_of_the_former_formats_are_refused() {
         ("version 3", with_header(r#"{"version":3,"date":1}"#)),
         ("an empty header", with_header("{}")),
         ("a header without version", with_header(r#"{"date":1}"#)),
-        (
-            "a null version",
-            with_header(r#"{"version":null,"date":1}"#),
-        ),
+        ("a null version", with_header(r#"{"version":null}"#)),
+        ("an array for a header", with_header("[0]")),
         ("no version.json", without_version),
         ("non-zip jsonl", legacy.into_bytes()),
         ("legacy board line", legacy_board_line),

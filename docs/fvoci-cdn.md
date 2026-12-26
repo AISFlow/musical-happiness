@@ -186,7 +186,42 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
    ```
 
 3. **OCI NSG 또는 Security List로 오리진 직접 접근을 차단하고, 인증서 발급에 ACME DNS-01과 정확한 헤더 비밀값을 적용하십시오.** 인스턴스 VNIC 수신 규칙에는 2번의 `CLOUDFRONT_ORIGIN_FACING` 대역 TCP `443`만 여십시오. SSH는 관리 주소나 OCI Bastion에서만 허용하고 `0.0.0.0/0`의 80·443 포트는 열지 마십시오. NSG 한도(수신+송신 120개)를 넘지 않으려면 CloudFront Origin protocol policy를 `HTTPS only`로 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm)).
-   - **TLS 인증서 발급 방식 구분**: 공인 `:443` 호스트(직접 연결 Traefik 또는 Cloudflare DNS-only)에서는 기본 ACME TLS-ALPN-01(`tlsChallenge: {}`)이 포트 80 없이 `:443`만으로 발급·갱신됩니다. 반면 `:443`을 `CLOUDFRONT_ORIGIN_FACING`으로만 잠근 NSG 뒤에서는 Let's Encrypt 검증 서버가 `:443`에 닿지 못해 갱신이 실패하고 CloudFront가 502를 반환하므로, 반드시 **ACME DNS-01(`dnsChallenge`)**으로 전환하고 DNS 공급자 API 토큰을 Docker secret 파일(`CF_DNS_API_TOKEN_FILE` 또는 AWS IAM/Route 53 자격)로 전달하십시오(`docker/traefik/traefik.yaml` 참고):
+   - **TLS 인증서 발급 방식 구분**: 공인 `:443` 호스트(직접 연결 Traefik 또는 Cloudflare DNS-only)에서는 기본 ACME TLS-ALPN-01(`tlsChallenge: {}`)이 포트 80 없이 `:443`만으로 발급·갱신됩니다. 반면 `:443`을 `CLOUDFRONT_ORIGIN_FACING`으로만 잠근 NSG 뒤에서는 Let's Encrypt 검증 서버가 `:443`에 닿지 못해 갱신이 실패하고 CloudFront가 502를 반환하므로, 반드시 **ACME DNS-01(`dnsChallenge`)**으로 전환하십시오. Traefik은 정적 설정을 파일과 플래그 중 한 곳에서만 읽고, 파일이 있으면 플래그를 모두 무시합니다. 아래 둘 중 실제로 쓰는 쪽 하나만 고치십시오.
+
+     **Compose 프로필 `proxy`(플래그)**: `docker/compose.yaml`은 플래그만 넘기고 `docker/traefik/traefik.yaml`을 마운트하지 않으므로, 그 파일을 고쳐도 바뀌는 것이 없습니다. 저장소 밖의 `override.yaml`에 아래를 넣고 `docker compose -f docker/compose.yaml -f override.yaml --profile proxy up -d proxy`로 띄우십시오. `override.yaml`의 `command`는 기본 `command`를 통째로 덮어쓰므로 전체를 적습니다. 기본값과 다른 점은 `tlschallenge=true`를 빼고 `dnschallenge` 두 줄을 넣은 것뿐입니다.
+
+     ```yaml
+     services:
+       proxy:
+         command:
+           - --global.checknewversion=false
+           - --global.sendanonymoususage=false
+           - --log.level=ERROR
+           - --entrypoints.websecure.address=:443
+           - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=0s
+           - --entrypoints.websecure.transport.respondingtimeouts.idletimeout=180s
+           - --entrypoints.websecure.http.sanitizepath=false
+           - --entrypoints.websecure.http.tls.certresolver=letsencrypt
+           - --entrypoints.websecure.forwardedheaders.trustedips=${FVOCI_PROXY_TRUSTED_IPS:-}
+           - --entrypoints.ping.address=127.0.0.1:8082
+           - --ping=true
+           - --ping.entrypoint=ping
+           - --certificatesresolvers.letsencrypt.acme.email=${FVOCI_ACME_EMAIL:-ops@example.com}
+           - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+           - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider=cloudflare   # 또는 route53
+           - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=1.1.1.1:53,8.8.8.8:53
+           - --certificatesresolvers.letsencrypt.acme.keytype=EC384
+           - --certificatesresolvers.letsencrypt.acme.profile=tlsserver
+           - --certificatesresolvers.letsencrypt.acme.certificatesduration=1080
+           - --providers.file.directory=/etc/traefik/dynamic
+           - --providers.file.watch=true
+         environment:
+           CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:?}
+     ```
+
+     DNS 공급자 자격은 `docker/.env`에 적어 환경 변수로 넘깁니다. Cloudflare는 해당 영역의 `Zone:Read`와 `DNS:Edit` 권한만 준 API 토큰을 `CF_DNS_API_TOKEN`에 적습니다([출처](https://go-acme.github.io/lego/dns/cloudflare/)). Route 53은 `provider`를 `route53`으로 바꾸고 `CF_DNS_API_TOKEN` 줄 대신 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`을 적습니다([출처](https://go-acme.github.io/lego/dns/route53/)). 이 서비스는 `read_only`와 `cap_drop: [ALL]`로 돌아 Compose의 환경 변수 secret을 붙일 수 없고, 다른 사용자가 소유한 `0600` 파일도 읽지 못합니다.
+
+     **파일 기반 Traefik(정적 YAML)**: `docker/traefik/traefik.yaml`의 사본에서 `certificatesResolvers`를 아래로 바꾸고 `/etc/traefik/traefik.yaml`에 읽기 전용으로 마운트하십시오. 플래그와 함께 `FVOCI_ACME_EMAIL`, `FVOCI_PROXY_TRUSTED_IPS`도 쓰이지 않으므로 `email`과 `forwardedHeaders.trustedIPs`를 이 파일에 직접 적으십시오. DNS 공급자 자격은 위와 같은 환경 변수로 넘기거나, Traefik이 읽을 수 있는 파일의 경로를 `CF_DNS_API_TOKEN_FILE`로 넘깁니다.
 
      ```yaml
      certificatesResolvers:

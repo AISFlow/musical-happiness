@@ -33,6 +33,11 @@ impl App {
         fence: ServerFence,
         stop: CancellationToken,
     ) {
+        let work = self.prune_mail_every_hour(fence, stop);
+        self.inner.mail.forgetting_passed_hours(work).await;
+    }
+
+    async fn prune_mail_every_hour(&self, fence: ServerFence, stop: CancellationToken) {
         let retention = self.inner.mail.drain.retention;
         let lost = self.server_lock_lost();
         tokio::pin!(lost);

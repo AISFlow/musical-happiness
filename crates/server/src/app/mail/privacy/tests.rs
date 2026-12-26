@@ -70,6 +70,18 @@ fn an_invitation_says_where_its_address_came_from_in_both_parts() {
             };
             assert!(content.plain.contains(hour), "{}", content.plain);
             assert!(content.html.contains(hour), "{}", content.html);
+            // "Only" names both uses, and a guest's address has more of them.
+            let only = match language {
+                Language::English => {
+                    "This address is used only to deliver this invitation and to limit how many invitations it is sent:"
+                }
+                Language::Korean => {
+                    "이 주소는 이 초대를 전하고 한 주소로 보내는 초대 수를 제한하는 데에만 씁니다."
+                }
+            };
+            for part in [&content.plain, &content.html] {
+                assert_eq!(part.contains(only), role != WorkspaceRole::Guest, "{part}");
+            }
             if role == WorkspaceRole::Guest {
                 // What the kept address is for, and not what it is not: accepting the
                 // link does not look at the address.
@@ -92,8 +104,8 @@ fn an_invitation_says_where_its_address_came_from_in_both_parts() {
                     assert!(content.html.contains(said), "{language:?}: {said}");
                 }
                 assert!(!content.plain.contains(unsaid), "{language:?}: {unsaid}");
-                assert!(!content.plain.contains("only to deliver"));
-                assert!(!content.plain.contains("전하는 데에만"));
+                assert!(!content.plain.contains("used only"));
+                assert!(!content.plain.contains("데에만"));
             }
             let law = match language {
                 Language::English => "Articles 20 and 37",

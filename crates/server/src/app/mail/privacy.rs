@@ -127,7 +127,7 @@ impl Content {
                         "This address is kept with the one-use link made for you, so that the organization's administrators see it among their invitations, and so that an account made through this link at this address is told which organization gave the address. It stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask. For delivery, it is also kept with the message in the mail outbox until the message is sent or given up, and deleted {kept_days} days after that. This address is also kept temporarily, for about an hour, to limit how many invitations it is sent."
                     ),
                     WorkspaceRole::Admin | WorkspaceRole::Member => format!(
-                        "This address is used only to deliver this invitation: it is kept with the message until the message is sent or given up, and deleted {kept_days} days after that. This address is also kept temporarily, for about an hour, to limit how many invitations it is sent."
+                        "This address is used only to deliver this invitation and to limit how many invitations it is sent: it is kept with the message until the message is sent or given up, and deleted {kept_days} days after that. This address is also kept temporarily, for about an hour, to limit how many invitations it is sent."
                     ),
                 },
                 "To have the processing of this address stopped or the address deleted (Personal Information Protection Act, Articles 20 and 37):",
@@ -146,7 +146,7 @@ impl Content {
                         "이 주소는 받는 분을 위해 만든 1회용 링크와 함께 저장됩니다. 그 조직의 관리자가 초대 목록에서 보고, 이 링크로 이 주소의 계정을 만들면 어느 조직이 이 주소를 주었는지 그 계정에 알리기 위해서입니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다. 발송을 위해 메일 보낼함에도 메일이 보내지거나 보내기를 그만둘 때까지 두고 그 {kept_days}일 뒤에 지우며, 한 주소로 보내는 초대 수를 제한하려고 이 주소를 약 1시간 임시로 보관합니다."
                     ),
                     WorkspaceRole::Admin | WorkspaceRole::Member => format!(
-                        "이 주소는 이 초대를 전하는 데에만 씁니다. 메일이 보내지거나 보내기를 그만둘 때까지 메일과 함께 두고, 그 {kept_days}일 뒤에 지웁니다. 한 주소로 보내는 초대 수를 제한하려고 이 주소를 약 1시간 임시로 보관합니다."
+                        "이 주소는 이 초대를 전하고 한 주소로 보내는 초대 수를 제한하는 데에만 씁니다. 메일이 보내지거나 보내기를 그만둘 때까지 메일과 함께 두고, 그 {kept_days}일 뒤에 지웁니다. 한 주소로 보내는 초대 수를 제한하려고 이 주소를 약 1시간 임시로 보관합니다."
                     ),
                 },
                 "이 주소의 처리 정지나 삭제를 바라면(개인정보 보호법 제20조·제37조):",
