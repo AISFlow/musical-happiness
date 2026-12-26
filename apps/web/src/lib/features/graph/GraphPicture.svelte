@@ -2,7 +2,8 @@
   The knowledge graph drawn: an edge as a line (dashed for a card relation),
   a node as a dot as large as it is linked, colored by its kind, named where
   there is room or it is in question. Pointing at a node lights it and its
-  neighbors and dims the rest; a press selects it, a double press opens it.
+  neighbors and dims the rest, as a search does with what it finds (`found`),
+  each match ringed; a press selects a node, a double press opens it.
   The plane moves under the pointer or a finger, zooms with the wheel or two
   fingers.
 -->
@@ -18,12 +19,16 @@
     type Viewport,
     type ZoomRange,
   } from '$lib/logic/viewport.ts';
-  import type { GraphNode, WorkspaceGraph } from '$lib/state/graph-types.ts';
+  import type { GraphFound } from '$lib/logic/graph-filter.ts';
+  import type { GraphEdge, GraphNode } from '$lib/state/graph-types.ts';
 
+  import { KIND_FILLS } from './graph.ts';
   import { neighborhood, nodeRadius } from './layout.ts';
 
   interface Props {
-    graph: WorkspaceGraph;
+    graph: { readonly nodes: readonly GraphNode[]; readonly edges: readonly GraphEdge[] };
+    /** What is searched for: what it names, and what is one link from it. */
+    found?: GraphFound | undefined;
     positions: ReadonlyMap<string, Point>;
     viewport: Viewport;
     range: ZoomRange;
@@ -37,6 +42,7 @@
 
   let {
     graph,
+    found,
     positions,
     viewport,
     range,
@@ -50,29 +56,13 @@
 
   let hovered = $state<string | undefined>();
   const focus = $derived(hovered ?? selected);
-  const near = $derived(focus === undefined ? undefined : neighborhood(graph.edges, focus));
+  const near = $derived(focus === undefined ? found?.near : neighborhood(graph.edges, focus));
   const byId = $derived(new Map(graph.nodes.map((node) => [node.id, node])));
 
   const pointers = new Pressed();
   let last: Point | undefined;
   let spread = 0;
   let moved = 0;
-
-  /**
-   * A hue for each kind of container, the theme's own; a container is drawn larger than what
-   * is in it. Painted by the style of each shape, so that the app's stylesheet, which every
-   * page loads, has nothing of the graph.
-   */
-  const FILLS: Record<GraphNode['kind'], string> = {
-    board: 'var(--option-blue)',
-    card: 'var(--option-blue)',
-    wiki: 'var(--option-green)',
-    page: 'var(--option-green)',
-    course: 'var(--option-orange)',
-    unit: 'var(--option-orange)',
-    journal: 'var(--option-purple)',
-    journal_entry: 'var(--option-purple)',
-  };
 
   function at(event: PointerEvent | WheelEvent, surface: Element): Point {
     const rect = surface.getBoundingClientRect();
@@ -202,6 +192,12 @@
       : fullTitle;
   }
 
+  /** An edge of the node in question, or else of a match of the search. */
+  function isLit({ sourceId, targetId }: GraphEdge): boolean {
+    if (focus !== undefined) return sourceId === focus || targetId === focus;
+    return Boolean(found?.matches.has(sourceId) || found?.matches.has(targetId));
+  }
+
   function named(node: GraphNode): boolean {
     if (near) return near.has(node.id);
     return viewport.zoom >= 0.9 || node.degree >= 4 || isHub(node.kind);
@@ -213,8 +209,8 @@
   }
 
   /**
-   * Visible screen-space labels, placed greedily by priority (focused node,
-   * container hubs, then degree descending) while skipping unfocused labels
+   * Visible screen-space labels, placed greedily by priority (focused node, matches of the
+   * search, container hubs, then degree descending) while skipping unfocused labels
    * that would overlap an already-placed label or clip the viewport edges,
    * and clamping the focused label horizontally inside the viewport.
    */
@@ -224,6 +220,9 @@
       const aFocus = a.id === focus ? 0 : 1;
       const bFocus = b.id === focus ? 0 : 1;
       if (aFocus !== bFocus) return aFocus - bFocus;
+      const aFound = found?.matches.has(a.id) ? 0 : 1;
+      const bFound = found?.matches.has(b.id) ? 0 : 1;
+      if (aFound !== bFound) return aFound - bFound;
       const aHub = isHub(a.kind) ? 0 : 1;
       const bHub = isHub(b.kind) ? 0 : 1;
       if (aHub !== bHub) return aHub - bHub;
@@ -307,10 +306,7 @@
       {@const from = positions.get(edge.sourceId)}
       {@const to = positions.get(edge.targetId)}
       {#if from && to}
-        {@const lit =
-          near?.has(edge.sourceId) &&
-          near.has(edge.targetId) &&
-          (edge.sourceId === focus || edge.targetId === focus)}
+        {@const lit = isLit(edge)}
         <line
           x1={from.x}
           y1={from.y}
@@ -334,6 +330,7 @@
         {@const radius = nodeRadius(node)}
         {@const fullTitle = node.title || m['KanbanCard.untitled']()}
         {@const label = placedLabels.get(node.id)}
+        {@const matched = found?.matches.has(node.id) ?? false}
         <g
           transform="translate({place.x} {place.y})"
           data-node-id={node.id}
@@ -341,16 +338,17 @@
           data-kind={node.kind}
           data-dim={near && !near.has(node.id) ? '' : undefined}
           data-selected={node.id === selected ? '' : undefined}
+          data-match={matched ? '' : undefined}
           class="cursor-pointer transition-opacity"
           style:opacity={near && !near.has(node.id) ? 0.2 : undefined}
         >
           <title>{fullTitle}</title>
           <circle
             r={radius}
-            style:fill={FILLS[node.kind]}
-            style:stroke="var(--foreground)"
-            stroke-opacity={node.id === selected ? 1 : 0.5}
-            stroke-width={(node.id === selected ? 3 : 1) / viewport.zoom}
+            style:fill={KIND_FILLS[node.kind]}
+            style:stroke={matched ? 'var(--primary)' : 'var(--foreground)'}
+            stroke-opacity={matched || node.id === selected ? 1 : 0.5}
+            stroke-width={(matched || node.id === selected ? 3 : 1) / viewport.zoom}
           />
           {#if label !== undefined}
             <text
