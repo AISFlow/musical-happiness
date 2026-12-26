@@ -35,24 +35,8 @@ import type { SyncedBlocks } from '../state/synced-block-types.ts';
 import { settingsOf, userOf, workspacesOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { lazyClient } from './lazy-client.ts';
+import { accountOf } from './new-account.ts';
 import { orgDeletionsWaiting } from './org-deletions.ts';
-
-/**
- * The account as the server takes it: a handle or a display name that is empty is left
- * out, the handle for the server to make of the address.
- */
-function accountOf(account: NewAccount): Schemas['NewAccount'] {
-  const { acceptedTerms, acceptedPrivacy, confirmedAge } = account;
-  return {
-    ...(account.username?.trim() ? { username: account.username } : {}),
-    email: account.email,
-    password: account.password,
-    ...(account.displayName ? { displayName: account.displayName } : {}),
-    ...(acceptedTerms !== undefined ? { acceptedTerms } : {}),
-    ...(acceptedPrivacy !== undefined ? { acceptedPrivacy } : {}),
-    ...(confirmedAge !== undefined ? { confirmedAge } : {}),
-  };
-}
 
 /** Converts a `Me` wire payload into the domain `User` with self-only compliance fields. */
 function meOf(me: Schemas['Me']): User {

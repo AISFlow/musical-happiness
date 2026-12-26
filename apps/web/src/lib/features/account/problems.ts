@@ -27,9 +27,11 @@ const FIELD_ORDER: readonly AccountField[] = [
 
 /** The words for what is wrong with a field. */
 function fieldProblemOf(entry: InvalidInput, field: AccountField): string {
+  // Not given (`required`), or given to a version that was replaced (`invalid`): asked for anew.
+  if (field === 'consent') return m.account_consent_required();
   switch (entry.reason) {
     case 'required':
-      return field === 'consent' ? m.account_consent_required() : m.account_field_required();
+      return m.account_field_required();
     case 'too_short':
       return field === 'password' ? m.account_password_too_short() : m.account_field_invalid();
     case 'too_long':

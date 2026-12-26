@@ -21,8 +21,8 @@ fn pin_auth_ai_automations(p: &mut Pins) {
         AUTOMATION_NOTIFY_MAX as AUTO_NOTIFY, AUTOMATION_TEXT_MAX_CHARS as AUTO_TXT,
         DISPLAY_NAME_MAX_LENGTH as DISP_MAX, Language, MAX_CREDENTIALS as MAX_CRED,
         MINIMUM_PASSWORD_LENGTH as PW_MIN, NAME_PART_MAX_LENGTH as PART_MAX,
-        ORGANIZATION_NAME_MAX_LENGTH as ORG_MAX, USERNAME_MAX_LENGTH as USER_MAX, ai,
-        passkey::PASSKEY_LABEL_MAX_CHARS as PK_LABEL,
+        ORGANIZATION_NAME_MAX_LENGTH as ORG_MAX, POLICY_VERSION_MAX_CHARS as POLICY_MAX,
+        USERNAME_MAX_LENGTH as USER_MAX, ai, passkey::PASSKEY_LABEL_MAX_CHARS as PK_LABEL,
     };
     let (af_inst, af_cards) = (
         ai::AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS,
@@ -42,6 +42,11 @@ fn pin_auth_ai_automations(p: &mut Pins) {
         ("AccountChange", "customName", DISP_MAX),
         ("RegisterRequest NewAccount", "username", USER_MAX),
         ("RegisterRequest NewAccount", "displayName", DISP_MAX),
+        (
+            "RegisterRequest NewAccount",
+            "acceptedTermsVersion acceptedPrivacyVersion",
+            POLICY_MAX,
+        ),
         ("RegisterRequest", "organizationName", ORG_MAX),
         ("OrganizationPatch", "name", ORG_MAX),
         ("SettingsChange", "language", Language::MAX_LENGTH),

@@ -77,7 +77,11 @@ export function hasLegalLinks(links: LegalLinks): boolean {
   return links.terms !== undefined || links.privacy !== undefined;
 }
 
-/** Extracts safe legal links and active version tags from `getClientConfig`. */
+/**
+ * Extracts safe legal links and active version tags from `getClientConfig`. The
+ * versions stay as the server wrote them: a registration sends them back, and is
+ * refused where they are not the same.
+ */
 export function legalPolicyOf(config: {
   termsUrl?: string | null;
   privacyUrl?: string | null;
@@ -86,19 +90,19 @@ export function legalPolicyOf(config: {
 }): LegalPolicy {
   return {
     ...legalLinksOf(config),
-    termsVersion: (config.termsVersion ?? '').trim(),
-    privacyVersion: (config.privacyVersion ?? '').trim(),
+    termsVersion: config.termsVersion ?? '',
+    privacyVersion: config.privacyVersion ?? '',
   };
 }
 
 /** Whether an account agrees to the terms of service: the server names their page or a version. */
 export function requiresTerms(policy: Partial<LegalPolicy>): boolean {
-  return Boolean(policy.terms || policy.termsVersion?.trim());
+  return Boolean(policy.terms || policy.termsVersion);
 }
 
 /** Whether an account agrees to the privacy policy: the server names its page or a version. */
 export function requiresPrivacy(policy: Partial<LegalPolicy>): boolean {
-  return Boolean(policy.privacy || policy.privacyVersion?.trim());
+  return Boolean(policy.privacy || policy.privacyVersion);
 }
 
 /** The agreement an account gives to all the server asks for, with the 14+ age confirmation. */
@@ -126,8 +130,7 @@ export function reconsentStatusOf(
   if (!policy || !accepted || !hasLegalLinks(policy)) {
     return { required: false, termsChanged: false, privacyChanged: false };
   }
-  const activeTerms = policy.termsVersion.trim();
-  const activePrivacy = policy.privacyVersion.trim();
+  const { termsVersion: activeTerms, privacyVersion: activePrivacy } = policy;
   const termsChanged = activeTerms !== '' && (accepted.termsVersion ?? '') !== activeTerms;
   const privacyChanged = activePrivacy !== '' && (accepted.privacyVersion ?? '') !== activePrivacy;
   return {

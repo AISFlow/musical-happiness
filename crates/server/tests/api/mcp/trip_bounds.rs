@@ -370,7 +370,7 @@ async fn a_viewer_of_a_trip_reads_it_and_writes_nothing() {
 }
 
 #[tokio::test]
-async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_disputed() {
+async fn an_amount_is_taken_in_a_currency_by_its_decimals_and_in_no_unknown_one() {
     let ts = Setup::native().start().await.init_basic().await;
     let trip = a_trip(&ts).await;
     let agent = agent_writing(&ts, &ts.client).await;
@@ -382,7 +382,7 @@ async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_dispute
             .extend(more.as_object().expect("an object").clone());
         arguments
     };
-    for code in ["FOOBAR", "XYZ", "IQD", "XOF", "HUF", "US", ""] {
+    for code in ["FOOBAR", "XYZ", "XAU", "CLF", "US", ""] {
         for amount in [json!({"amount": 5}), json!({"amountMinor": 500})] {
             let mut arguments = bill(amount);
             arguments["currency"] = json!(code);
@@ -396,6 +396,9 @@ async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_dispute
         ("USD", 12.5, "12.50", 1250),
         ("usd", 12.5, "12.50", 1250),
         ("KWD", 1.234, "1.234", 1234),
+        ("IQD", 1.5, "1.500", 1500),
+        ("XOF", 12_000.0, "12000", 12_000),
+        ("HUF", 1234.5, "1234.50", 123_450),
     ] {
         let arguments = bill(json!({"currency": code, "amount": amount}));
         let saved = called(&agent, "save_trip_expense", &arguments).await;
@@ -408,19 +411,19 @@ async fn an_amount_is_taken_in_no_currency_whose_decimals_are_unknown_or_dispute
             "{code}: {saved}"
         );
     }
-    check_a_disputed_currency_is_read(&ts, &trip, &agent).await;
+    check_an_unknown_currency_is_read(&ts, &trip, &agent).await;
     ts.teardown().await;
 }
 
-/// What people recorded in a currency the tools take no amount in is read with its minor
-/// units alone, and its amount is not changed by an agent, while its title is.
-async fn check_a_disputed_currency_is_read(ts: &TestServer, trip: &Trip, agent: &Client) {
+/// What people recorded in a code that names no currency is read with its minor units
+/// alone, and its amount is not changed by an agent, while its title is.
+async fn check_an_unknown_currency_is_read(ts: &TestServer, trip: &Trip, agent: &Client) {
     let made: Value = ts
         .client
         .post(
             &format!("{}/expenses", trip.base),
             &json!({"title": "Market", "expenseDate": "2026-07-12", "amountMinor": 7000,
-                    "currency": "XOF"}),
+                    "currency": "POINTS"}),
         )
         .await
         .created_json();

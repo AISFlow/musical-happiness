@@ -17,14 +17,53 @@ import {
 import { settingsToSave } from '../../src/lib/features/trip/trip-format.ts';
 import { expense, traveler } from './support/trip-fixtures.ts';
 
+/** The payment currencies of ISO 4217 (list one of 2026-09-17) by how many decimals each has. */
+const DECIMALS = {
+  0: 'BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF',
+  2:
+    'AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BRL BSD BTN BWP BYN BZD ' +
+    'CAD CDF CHF CNY COP CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS ' +
+    'GIP GMD GTQ GYD HKD HNL HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP ' +
+    'LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK ' +
+    'NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SOS ' +
+    'SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD UYU UZS VED VES WST ' +
+    'XCD XCG YER ZAR ZMW ZWG',
+  3: 'BHD IQD JOD KWD LYD OMR TND',
+};
+
 const KRW = { homeCurrency: 'KRW', exchangeRates: { USD: 1350, JPY: 9.1 } };
 
 describe('money', () => {
-  it('knows the minor units of a currency', () => {
-    expect(currencyExponent('KRW')).toBe(0);
-    expect(currencyExponent('JPY')).toBe(0);
-    expect(currencyExponent('usd')).toBe(2);
-    expect(currencyExponent('BHD')).toBe(3);
+  it('counts the decimals of every payment currency as ISO 4217 and the server do', () => {
+    const counted = Object.entries(DECIMALS).flatMap(([decimals, codes]) =>
+      codes.split(' ').map((code) => [code, Number(decimals)] as const),
+    );
+    expect(new Set(counted.map(([code]) => code)).size).toBe(156);
+    for (const [code, decimals] of counted) {
+      expect(currencyExponent(code), code).toBe(decimals);
+      expect(currencyExponent(code.toLowerCase()), code).toBe(decimals);
+    }
+    expect(currencyExponent('POINTS')).toBe(2);
+  });
+
+  it('reads, writes and converts amounts by those decimals', () => {
+    for (const [text, code, minor, written] of [
+      ['12,000', 'XOF', 12_000, /^\D*12,000$/],
+      ['1234.5', 'HUF', 123_450, /^\D*1,234\.50$/],
+      ['1.5', 'IQD', 1500, /^\D*1\.500$/],
+      ['0.25', 'LYD', 250, /^\D*0\.250$/],
+    ] as const) {
+      expect(parseMoney(text, code), code).toBe(minor);
+      expect(formatMoney(minor, code, 'en-US')).toMatch(written);
+    }
+    expect(parseMoney('0.5', 'XAF')).toBeUndefined();
+    expect(parseMoney('1.234', 'HUF')).toBeUndefined();
+    // The amounts the server's own test converts (`trip_settlement/currency.rs`).
+    expect(toHomeMinor(1_000, 'XOF', 'KRW', { XOF: 2.3 })).toBe(2_300);
+    expect(toHomeMinor(123_450, 'HUF', 'KRW', { HUF: 3.8 })).toBe(4_691);
+    expect(toHomeMinor(1_500, 'LYD', 'USD', { LYD: 0.2 })).toBe(30);
+    expect(toHomeMinor(1_000, 'USD', 'HUF', { USD: 350 })).toBe(350_000);
+    expect(toHomeMinor(1_000, 'USD', 'XPF', { USD: 110 })).toBe(1_100);
   });
 
   it('converts into the home currency at one unit = rate home units', () => {

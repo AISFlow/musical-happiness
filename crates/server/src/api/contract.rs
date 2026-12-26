@@ -76,9 +76,9 @@ days a token made before it did: older, the token is answered 401 there with the
 `token_expired_for_organization`.
 
 An agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), \
-which takes a token and nothing else: its tools read and write as the operations above do, \
-for the same token, with the same limits and refusals, and a token that reads only is told \
-of no tool that writes.
+which takes a token and nothing else. Its 49 tools (31 read, 18 write; the tag `mcp` says of \
+what) serve the token with the limits and refusals of the operations above, and a token that \
+reads only is told of no tool that writes.
 
 ## Requests that change something
 

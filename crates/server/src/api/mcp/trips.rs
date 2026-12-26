@@ -143,7 +143,7 @@ impl From<TripTraveler> for Traveler {
 
 /// Who paid, who owes, and what is to be handed over to be even, in minor units of the
 /// home currency, whose last `home_minor_digits` digits are its decimals (`null` for a
-/// currency that is not counted alike everywhere).
+/// code that names no currency).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Settlement {
