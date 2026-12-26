@@ -86,7 +86,7 @@ async fn read(client: &Client, path: &str) -> Page {
 }
 
 fn body_of(page: &Page) -> Option<Value> {
-    page.body.as_ref().map(|body| body.document().clone())
+    page.body.as_ref().map(|body| body.document().0.clone())
 }
 
 /// Waits until the body of the page at `path` is `body`.
@@ -420,7 +420,7 @@ async fn deleting_a_page_or_its_wiki_closes_the_rooms_of_what_goes_with_it() {
         let trashed = th.app.store().get_deleted_block(&below.id).await;
         let kept = trashed.expect("in the trash").block.body;
         assert_eq!(
-            kept.map(|body| body.document().clone()),
+            kept.map(|body| body.document().0.clone()),
             wanted,
             "{target}: the trash keeps the last edit"
         );

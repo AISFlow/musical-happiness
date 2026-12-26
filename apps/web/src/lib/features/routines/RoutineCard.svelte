@@ -1,5 +1,6 @@
 <!--
-  One routine of the reader's: its name and streak, today's check in one tap
+  One routine of the reader's: its name and streak, the longest run of days and
+  how much of the last 30 days' target was met, today's check in one tap
   (a habit) or a stepper (a metric), the last 14 days to fill in or note
   (each opens the day: `onPickDay`), its grass of the year and, for a metric,
   its line of the last 30 or 90 days. In a shared workspace, how many of the
@@ -15,6 +16,7 @@
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { dateOfInstant } from '$lib/logic/dates.ts';
   import { addDays, BACKFILL_DAYS, isDone } from '$lib/logic/routine-days.ts';
   import { grassLevel } from '$lib/logic/routine-grass.ts';
   import type { RoutineView } from '$lib/state/routine-types.ts';
@@ -22,7 +24,7 @@
   import GrassHeatmap from './GrassHeatmap.svelte';
   import RoutineSparkline from './RoutineSparkline.svelte';
   import { amountText, dayLine, weekProgressText } from './routine-text.ts';
-  import { stepOf, valueText } from './routine-view.ts';
+  import { bestDayRun, completionRate, stepOf, valueText } from './routine-view.ts';
   import type { RoutinesStore } from './routines.svelte.ts';
 
   interface Props {
@@ -30,15 +32,19 @@
     routine: RoutineView;
     today: string;
     locale: string;
+    /** Of the reader's clock, for the day the routine was made. */
+    timeZone: string;
     onEdit: (routine: RoutineView, from: HTMLElement) => void;
     onPickDay: (routine: RoutineView, date: string, from?: HTMLElement | SVGElement) => void;
   }
 
-  let { store, routine, today, locale, onEdit, onPickDay }: Props = $props();
+  let { store, routine, today, locale, timeZone, onEdit, onPickDay }: Props = $props();
 
   const todayValue = $derived(routine.todayLog?.value ?? 0);
   const doneToday = $derived(isDone(routine.kind, routine.targetValue, todayValue));
   const step = $derived(stepOf(routine.targetValue));
+  const run = $derived(bestDayRun(routine, today));
+  const rate = $derived(completionRate(routine, today, dateOfInstant(routine.createdAt, timeZone)));
   const recent = $derived(
     Array.from({ length: BACKFILL_DAYS }, (_, back) => addDays(today, back - BACKFILL_DAYS + 1)),
   );
@@ -70,6 +76,12 @@
         <span data-testid="routine-week">
           {weekProgressText(routine.thisWeekDone, routine.targetDaysPerWeek)}
         </span>
+        {#if run > 0}
+          <span data-testid="routine-best-run">{m.routine_best_run({ count: run })}</span>
+        {/if}
+        {#if rate !== undefined}
+          <span data-testid="routine-rate">{m.routine_rate({ percent: rate })}</span>
+        {/if}
       </p>
     </div>
     {#if routine.canEdit}

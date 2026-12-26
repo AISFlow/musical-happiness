@@ -9,38 +9,14 @@
 
 use fvoci_model::{Container, OrgKind, Page, PageNode, UserWorkspace};
 use reqwest::StatusCode;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
-use crate::dav_vault_helpers::{check, check_hdr, enc, propfind, send, send_hdr};
-
-const LOCK_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
-<D:lockinfo xmlns:D="DAV:">
-  <D:lockscope><D:exclusive/></D:lockscope>
-  <D:locktype><D:write/></D:locktype>
-  <D:owner><D:href>mailto:alice@fvoci.test</D:href></D:owner>
-</D:lockinfo>"#;
-
-const PROPPATCH_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
-<D:propertyupdate xmlns:D="DAV:">
-  <D:set><D:prop><Z:custom xmlns:Z="http://example.test/ns">v</Z:custom></D:prop></D:set>
-</D:propertyupdate>"#;
-
-async fn user_id_of(client: &crate::common::Client) -> String {
-    let me: Value = client.get("/users/me").await.ok_json();
-    me["id"].as_str().expect("user id").to_owned()
-}
-
-async fn set_member_role(ts: &TestServer, container_id: &str, user_id: &str, role: &str) {
-    ts.client
-        .post(
-            &format!("{TEST_WS}/containers/{container_id}/members"),
-            &json!({"userId": user_id, "role": role}),
-        )
-        .await
-        .check_ok();
-}
+use crate::dav_vault_helpers::{
+    LOCK_XML, PROPPATCH_XML, check, check_hdr, enc, propfind, send, send_hdr, set_member_role,
+    user_id_of,
+};
 
 async fn create_private_wiki(ts: &TestServer, title: &str) -> Container {
     ts.client

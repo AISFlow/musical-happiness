@@ -1337,7 +1337,7 @@ fn total_changes_limit_refuses_source_body_and_source_state() {
     }))
     .expect("json");
     let baseline = BodyDoc::from_body_counted(Some(&Body::from_stored(
-        serde_json::from_slice(&two_paras).expect("value"),
+        serde_json::from_slice::<serde_json::Value>(&two_paras).expect("value"),
     )))
     .expect("baseline counts");
     worker.update_limits.total_changes = Some(baseline.counts.changes - 1);
@@ -1387,7 +1387,7 @@ fn total_changes_limit_refuses_live_take_and_preserves_document() {
     }))
     .expect("json");
     let baseline = BodyDoc::from_body_counted(Some(&Body::from_stored(
-        serde_json::from_slice(&two_paras).expect("value"),
+        serde_json::from_slice::<serde_json::Value>(&two_paras).expect("value"),
     )))
     .expect("baseline counts");
     let no_total = UpdateLimits {
@@ -1486,7 +1486,7 @@ fn retake_and_state_settle_preserve_logged_updates_past_total_changes() {
     }))
     .expect("json");
     let baseline = BodyDoc::from_body_counted(Some(&Body::from_stored(
-        serde_json::from_slice(&body).expect("value"),
+        serde_json::from_slice::<serde_json::Value>(&body).expect("value"),
     )))
     .expect("baseline counts");
     worker.update_limits.total_changes = Some(baseline.counts.changes);

@@ -178,7 +178,7 @@ pub(super) fn encode_body_with_plan(
 ) -> EncodedBody {
     let start_client = start_client_for(plan, writer);
     let mut builder = WireBuilder::new(start_client, plan, mode);
-    let root_nodes = content_of(body.document());
+    let root_nodes = content_of(&body.document().0);
     builder.emit_children(ParentRef::Root, root_nodes);
     builder.finish()
 }

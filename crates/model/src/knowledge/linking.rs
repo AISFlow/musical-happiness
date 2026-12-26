@@ -27,7 +27,7 @@ pub const WIKI_LINK_TITLE_MAX_CHARS: usize = 200;
 pub fn wiki_link_titles(body: &Body) -> Vec<String> {
     let mut titles = Vec::new();
     let mut seen = HashSet::new();
-    each_textblock(body.document(), &mut |content| {
+    each_textblock(&body.document().0, &mut |content| {
         for run in runs(content) {
             for link in links_in(&run) {
                 if titles.len() < WIKI_LINKS_MAX && seen.insert(name_key(&link.title)) {
@@ -88,7 +88,7 @@ pub fn find_body_mention(body: &Body, term: &str) -> Option<(String, (usize, usi
         return None;
     }
     let mut found = None;
-    each_textblock(body.document(), &mut |content| {
+    each_textblock(&body.document().0, &mut |content| {
         if found.is_some() {
             return;
         }
@@ -234,7 +234,7 @@ fn rewrite(
 ) -> Option<Body> {
     let mut document = body.document().clone();
     let mut changed = false;
-    rewrite_node(&mut document, target_id, find, &mut changed);
+    rewrite_node(&mut document.0, target_id, find, &mut changed);
     if !changed {
         return None;
     }

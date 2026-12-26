@@ -1,66 +1,48 @@
 //! Cross-container `COPY` and `MOVE` execution for `/dav/vault/**` with child-item
 //! protection, attachment-collision refusal, destination title preservation, and
 //! rollback on source-delete failure.
-
-use std::io::Cursor;
-use std::sync::Arc;
+//!
+//! A `MOVE` onto a note that exists in another container is refused (`409 Conflict`),
+//! whatever its `Overwrite`: writing the destination and trashing the source are two
+//! transactions, and a failure between them would leave the destination's own text and
+//! properties overwritten by a `MOVE` that is answered as failed. The client deletes the
+//! destination first, which keeps it in the Trash, or uses `COPY` and then `DELETE`.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use fvoci_webdav::Overwrite;
 
 use super::VaultContext;
-use super::put::attachment_locked_response;
-use super::transfer::TransferKind;
-use crate::api::dav::dav_error_response;
-use crate::app::dav_vault::parse::title_from_filename;
+use super::guard::check_subtree_locks;
+use super::put::put_error_response;
+use super::transfer::ItemTransfer;
+use crate::api::dav::{DavReject, dav_error_response};
+use crate::app::dav_vault::lock_path::{LockPath, PageHalf};
 use crate::app::dav_vault::tree::{ContainerTree, VaultNoteEntry};
-use crate::app::dav_vault::write::{AttachmentPutError, PutNoteOptions};
+use crate::app::dav_vault::write::{PutNoteOptions, VaultPutOutcome};
 use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, PreconditionMode, compatible_board_properties,
-    ensure_no_complex_blocks, is_markdown_filename,
+    CollabFlush, NoteDestination, PreconditionMode, TransferKind, compatible_board_properties,
+    ensure_no_complex_blocks,
 };
 use crate::permissions::ContainerPermission;
 
-/// Copies or moves `src_note` into a different destination container at `dst_segs`.
+/// Copies or moves `src_note` into a different destination container.
+///
+/// `COPY` with `Overwrite: T` replaces an existing note in its one transaction; `MOVE`
+/// never does (`409`, see the module's documentation).
+///
+/// Loading the destination and rendering the source take a while, in which another client
+/// may lock either end, so the locks are checked again right before the write.
 pub(super) async fn transfer_cross_container_note(
     ctx: &VaultContext,
-    src_tree: &ContainerTree,
-    src_note: &VaultNoteEntry,
-    dst_segs: &[String],
-    overwrite: Overwrite,
-    kind: TransferKind,
-) -> Result<(bool, String), Response> {
+    transfer: &ItemTransfer<'_>,
+    (src_tree, src_note, src_path): (&ContainerTree, &VaultNoteEntry, &LockPath),
+    submitted_tokens: &[String],
+) -> Result<VaultPutOutcome, Response> {
+    let kind = transfer.kind;
     validate_cross_source(ctx, src_tree, src_note, kind).await?;
-    let dst_tree = load_writable_destination_tree(ctx, &dst_segs[0]).await?;
-    let dst_rest = &dst_segs[1..];
-    let Some((dst_file, dst_parent_rel)) = dst_rest.split_last() else {
-        return Err(StatusCode::BAD_REQUEST.into_response());
-    };
-    if dst_tree.find_folder(dst_rest).is_some() {
-        return Err(StatusCode::METHOD_NOT_ALLOWED.into_response());
-    }
-    if dst_tree.parent_id_for_folder(dst_parent_rel).is_none() {
-        return Err(StatusCode::CONFLICT.into_response());
-    }
-    let existing_dst = dst_tree.find_note(
-        dst_rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    );
-    if existing_dst.is_some() && overwrite != Overwrite::Allowed {
-        return Err(StatusCode::PRECONDITION_FAILED.into_response());
-    }
-    if let Some(dst) = existing_dst {
-        ensure_no_complex_blocks(dst.block.body.as_ref()).map_err(IntoResponse::into_response)?;
-    }
-    let dst_snapshot = existing_dst.map(|d| d.block.clone());
-    let dst_title = existing_dst.map_or_else(
-        || title_from_filename(dst_tree.container.kind, dst_file, None),
-        |d| d.block.title.clone(),
-    );
+    let dst_tree = load_writable_destination_tree(ctx, &transfer.dst_segs[0]).await?;
+    let dst_rest = &transfer.dst_segs[1..];
+    let dst = cross_destination(ctx, transfer, &dst_tree)?;
     let render_ctx = ctx
         .vault
         .prepare_render_context(src_tree, &[src_note])
@@ -70,31 +52,66 @@ pub(super) async fn transfer_cross_container_note(
     let Ok(text) = String::from_utf8(rendered.bytes) else {
         return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     };
-    let board_properties = compatible_board_properties(src_tree, &dst_tree, src_note);
-    let put = ctx
-        .vault
-        .put_markdown_note(
-            &dst_tree,
-            dst_rest,
-            existing_dst,
-            &text,
-            PutNoteOptions {
-                precondition: PreconditionMode::Unconditional,
-                board_properties,
-                title_override: Some(dst_title),
-            },
-        )
+    let dst_path = ctx.vault.lock_path_of(&dst_tree, dst_rest);
+    let written = match kind {
+        TransferKind::Copy => vec![dst_path],
+        TransferKind::Move => [(src_path, src_tree), (&dst_path, &dst_tree)]
+            .into_iter()
+            .flat_map(|(path, tree)| path.with_other_half(tree.container.kind, PageHalf::Note))
+            .collect(),
+    };
+    check_subtree_locks(ctx, &written, submitted_tokens)
         .await
-        .map_err(IntoResponse::into_response)?;
+        .map_err(DavReject::into_response)?;
+    let options = PutNoteOptions {
+        precondition: PreconditionMode::Unconditional,
+        board_properties: compatible_board_properties(src_tree, &dst_tree, src_note),
+        title_override: Some(dst.title),
+        submitted_tokens,
+    };
+    let put = match ctx
+        .vault
+        .put_markdown_note(&dst_tree, dst_rest, dst.replaced, &text, options)
+        .await
+    {
+        Ok(put) => put,
+        Err(err) => return Err(put_error_response(ctx, err).await),
+    };
     if kind == TransferKind::Move
         && let Err(del_err) = ctx.vault.delete_note(src_tree, src_note).await
     {
         ctx.vault
-            .rollback_cross_container_write(&dst_tree, &put.block_id, dst_snapshot.as_ref())
+            .remove_failed_move_target(&dst_tree, &put.block_id)
             .await;
         return Err(del_err.into_response());
     }
-    Ok((put.created, put.etag))
+    Ok(put)
+}
+
+/// Where the transfer writes its note in `dst_tree`, refusing to `MOVE` onto one.
+fn cross_destination<'a>(
+    ctx: &VaultContext,
+    transfer: &ItemTransfer<'a>,
+    dst_tree: &'a ContainerTree,
+) -> Result<NoteDestination<'a>, Response> {
+    let dst_rest = &transfer.dst_segs[1..];
+    // Nothing of `dst_tree` is moved: the source is another container's.
+    let dst = ctx
+        .vault
+        .note_destination(dst_tree, None, dst_rest, transfer.overwrite)
+        .map_err(IntoResponse::into_response)?;
+    if let Some(replaced) = dst.replaced {
+        if transfer.kind == TransferKind::Move {
+            return Err(dav_error_response(
+                StatusCode::CONFLICT,
+                "cannot move a note onto an existing note of another container: \
+                 delete the destination first",
+            ));
+        }
+        ensure_no_complex_blocks(replaced.block.body.as_ref())
+            .map_err(IntoResponse::into_response)?;
+    }
+    Ok(dst)
 }
 
 async fn validate_cross_source(
@@ -167,83 +184,4 @@ async fn load_writable_destination_tree(
         .load_container_tree(dst_container, CollabFlush::Flush)
         .await
         .map_err(IntoResponse::into_response)
-}
-
-/// Promotes raw bytes from a quarantined atomic-save scratch file onto a live `.md` note
-/// (preserving existing block `id`) or attachment inside `dst_segs`.
-pub(super) async fn promote_scratch_bytes(
-    ctx: &VaultContext,
-    bytes: Arc<[u8]>,
-    dst_segs: &[String],
-    overwrite: Overwrite,
-) -> Result<(bool, String), Response> {
-    if dst_segs.len() < 2 {
-        return Err(StatusCode::FORBIDDEN.into_response());
-    }
-    let dst_container = match ctx.vault.find_container(&dst_segs[0]).await {
-        Ok(Some(e)) => e,
-        Ok(None) => return Err(StatusCode::CONFLICT.into_response()),
-        Err(err) => return Err(err.into_response()),
-    };
-    let dst_rest = &dst_segs[1..];
-    let dst_tree = ctx
-        .vault
-        .load_container_tree(dst_container, CollabFlush::Flush)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    if dst_tree.find_folder(dst_rest).is_some() {
-        return Err(StatusCode::METHOD_NOT_ALLOWED.into_response());
-    }
-    let outcome = if dst_rest[0] == ATTACHMENTS_FOLDER {
-        if dst_rest.len() != 2 {
-            return Err(StatusCode::CONFLICT.into_response());
-        }
-        let existing = dst_tree.find_attachment(&dst_rest[1]);
-        if existing.is_some() && overwrite != Overwrite::Allowed {
-            return Err(StatusCode::PRECONDITION_FAILED.into_response());
-        }
-        let mut cursor = Cursor::new(bytes);
-        match ctx
-            .vault
-            .put_attachment(&dst_tree, &dst_rest[1], existing, &mut cursor, None)
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(AttachmentPutError::Locked { path, kind }) => {
-                return Err(attachment_locked_response(ctx, &path, kind).await);
-            }
-            Err(AttachmentPutError::App(e)) => return Err(e.into_response()),
-        }
-    } else {
-        if !dst_rest.last().is_some_and(|f| is_markdown_filename(f)) {
-            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
-        }
-        let existing = dst_tree.find_note(
-            dst_rest,
-            ctx.vault.runtime(),
-            &ctx.vault.org_id,
-            &ctx.vault.workspace_id,
-            &ctx.vault.user_id,
-        );
-        if existing.is_some() && overwrite != Overwrite::Allowed {
-            return Err(StatusCode::PRECONDITION_FAILED.into_response());
-        }
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return Err(dav_error_response(
-                StatusCode::BAD_REQUEST,
-                "atomic-save temp file is not valid UTF-8",
-            ));
-        };
-        ctx.vault
-            .put_markdown_note(
-                &dst_tree,
-                dst_rest,
-                existing,
-                text,
-                PutNoteOptions::default(),
-            )
-            .await
-            .map_err(IntoResponse::into_response)?
-    };
-    Ok((outcome.created, outcome.etag))
 }

@@ -88,13 +88,13 @@ async fn a_thousand_updates_are_folded_into_the_state_and_the_document_stays_the
         taken.as_millis(),
         taken.as_micros() / 1050
     );
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     assert_eq!(stored().await, (1000, 1050, 50), "folded at the thousandth");
 
     collab.abandon().await;
     let (again, _) = joined(collab, &e.app, &e.card_id, 102).await;
     assert_eq!(
-        again.body().map(|body| body.document().clone()),
+        again.body().map(|body| body.document().0.clone()),
         wanted,
         "the folded state and the log after it"
     );
@@ -135,7 +135,7 @@ async fn a_document_near_its_limit_is_made_again_from_its_body() {
         (event.card_id, event.change),
         (e.card_id.clone(), DocChange::Remade)
     );
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     let stored = e
         .app
         .store()
@@ -159,7 +159,7 @@ async fn a_document_near_its_limit_is_made_again_from_its_body() {
         "written"
     );
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), wanted);
+    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
     for (late, who) in [
         (&editor, "the editor that wrote"),
         (&idle, "an editor that did not"),
@@ -254,9 +254,9 @@ async fn a_document_of_many_clients_is_made_again_from_its_body() {
         "a body of two lines: {} bytes",
         stored.state.len()
     );
-    let wanted = editor.body().map(|body| body.document().clone());
+    let wanted = editor.body().map(|body| body.document().0.clone());
     let (again, again_epoch) = joined(collab, &e.app, &e.card_id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), wanted);
+    assert_eq!(again.body().map(|body| body.document().0.clone()), wanted);
     let taken = collab
         .take(
             &e.app,

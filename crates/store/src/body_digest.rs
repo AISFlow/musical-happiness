@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 pub fn body_digest(body: Option<&Body>) -> Vec<u8> {
     let mut json = Vec::new();
     if let Some(body) = body {
-        write_canonical(body.document(), &mut json);
+        write_canonical(&body.document().0, &mut json);
     }
     Sha256::digest(&json).to_vec()
 }
@@ -50,6 +50,7 @@ fn write_canonical(value: &Value, out: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
+    use fvoci_model::BodyDocument;
     use serde_json::json;
 
     use super::*;
@@ -58,8 +59,10 @@ mod tests {
     fn the_digest_of_a_body_does_not_depend_on_the_order_of_its_members() {
         let one = Body::from_stored(json!({"type": "doc", "content": [{"type": "paragraph"}]}));
         let other = Body::from_stored(
-            serde_json::from_str(r#"{"content":[{"type":"paragraph"}],"type":"doc"}"#)
-                .expect("JSON"),
+            serde_json::from_str::<BodyDocument>(
+                r#"{"content":[{"type":"paragraph"}],"type":"doc"}"#,
+            )
+            .expect("JSON"),
         );
         assert_eq!(body_digest(Some(&one)), body_digest(Some(&other)));
         assert_ne!(

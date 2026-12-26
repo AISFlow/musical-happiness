@@ -115,7 +115,7 @@ async fn a_killed_worker_has_the_room_sent_the_document_again() {
         let whole = peer.taken.last().expect("a frame");
         assert_eq!(whole.sync, STEP_2, "{:?}", whole.sync);
         let alone = fvoci_collab::testing::Editor::join(104, &whole.payload);
-        let body = alone.body().map(|body| body.document().clone());
+        let body = alone.body().map(|body| body.document().0.clone());
         assert_eq!(lines_of(body.as_ref()), ["first", "before", "after"]);
     }
     assert_eq!(

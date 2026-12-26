@@ -3,6 +3,7 @@
 
 mod guard;
 mod guard_if;
+mod lock_path;
 mod locks;
 mod mutate;
 mod propfind;
@@ -11,8 +12,7 @@ mod read;
 mod read_headers;
 mod transfer;
 mod transfer_cross;
-
-use std::collections::HashMap;
+mod transfer_scratch;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
@@ -24,9 +24,9 @@ use fvoci_webdav::{
 
 use self::guard::{
     ScratchAccess, TargetState, VaultLockParts, build_lock_parts, check_scratch_container_access,
-    check_vault_write_locks, check_write_preconditions, classify_vault_scratch, evaluate_vault_if,
-    has_bracketed_if_etag, has_etag_precondition, header_has_wildcard, needs_target_etag,
-    parse_etag_match_spec, scratch_err_response, scratch_lock_path,
+    check_subtree_locks, check_vault_write_locks, check_write_preconditions,
+    classify_vault_scratch, evaluate_vault_if, has_bracketed_if_etag, has_etag_precondition,
+    header_has_wildcard, needs_target_etag, parse_etag_match_spec, scratch_err_response,
 };
 use super::options::{OptionsTarget, handle_options};
 use super::origin::{DavRoute, href_for_prefix};
@@ -37,9 +37,10 @@ use super::{
 };
 use crate::app::App;
 use crate::app::dav::VerifiedDavToken;
+use crate::app::dav_vault::lock_path::LockPath;
 use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, ScratchKey, ScratchKind, VaultKey, VaultWorkspace,
-    WriteLockScope, classify_scratch,
+    ATTACHMENTS_FOLDER, CollabFlush, ScratchKey, ScratchKind, TransferKind, VaultKey,
+    VaultWorkspace, WriteLockScope,
 };
 use crate::permissions::ContainerPermission;
 use crate::request_log::Peer;
@@ -55,24 +56,6 @@ pub(super) struct VaultContext {
     pub(super) segments: Vec<String>,
     pub(super) peer: Option<Peer>,
     pub(super) is_personal: bool,
-}
-
-/// Canonical lock key for a container root (`c:<id>`) or item inside it (`c:<id>/<rest>`).
-pub(super) fn container_lock_path(container_id: &str, rest: &[String]) -> String {
-    if rest.is_empty() {
-        format!("c:{container_id}")
-    } else {
-        format!("c:{container_id}/{}", rest.join("/"))
-    }
-}
-
-/// Canonical lock key for a root-level scratch or non-container path (`s:<raw>`).
-pub(super) fn root_scratch_lock_path(raw: &str) -> String {
-    if raw.is_empty() {
-        String::new()
-    } else {
-        format!("s:{raw}")
-    }
 }
 
 impl VaultContext {
@@ -103,99 +86,6 @@ impl VaultContext {
         kind: DavNodeKind,
     ) -> Result<Href, DavReject> {
         href_for_prefix(&self.base_path, &self.namespace_prefix, rel_segments, kind)
-    }
-
-    pub(super) fn href_for_path(&self, path: &str, kind: DavNodeKind) -> Result<Href, DavReject> {
-        let segs: Vec<String> = path
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
-        self.href(&segs, kind)
-    }
-
-    /// Resolves `segments` to its canonical lock key (`""`, `c:<container_id>...`, or `s:<raw>`).
-    pub(super) async fn resolve_lock_path(&self, segments: &[String]) -> Result<String, DavReject> {
-        if segments.is_empty() {
-            return Ok(String::new());
-        }
-        if segments[0].starts_with('.') && classify_scratch(&segments[..1]).is_some() {
-            return Ok(root_scratch_lock_path(&segments.join("/")));
-        }
-        if let Some(entry) = self
-            .vault
-            .find_container(&segments[0])
-            .await
-            .map_err(|e| reject(e.into_response()))?
-        {
-            return Ok(container_lock_path(&entry.container.id, &segments[1..]));
-        }
-        Ok(root_scratch_lock_path(&segments.join("/")))
-    }
-
-    /// Projects a canonical lock key back to the caller's visible `<D:href>`, returning `None`
-    /// if the locked container is not visible in `containers`.
-    pub(super) fn href_for_lock_path_with(
-        &self,
-        lock_path: &str,
-        kind: DavNodeKind,
-        containers: &HashMap<String, String>,
-    ) -> Result<Option<Href>, DavReject> {
-        if lock_path.is_empty() {
-            return self.href(&[], kind).map(Some);
-        }
-        if let Some(raw) = lock_path.strip_prefix("s:") {
-            return self.href_for_path(raw, kind).map(Some);
-        }
-        if let Some(cid_rest) = lock_path.strip_prefix("c:") {
-            let (cid, rest) = cid_rest
-                .split_once('/')
-                .map_or((cid_rest, None), |(c, r)| (c, Some(r)));
-            let Some(folder_name) = containers.get(cid) else {
-                return Ok(None);
-            };
-            let mut segs = vec![folder_name.clone()];
-            if let Some(tail) = rest {
-                segs.extend(tail.split('/').filter(|s| !s.is_empty()).map(str::to_owned));
-            }
-            return self.href(&segs, kind).map(Some);
-        }
-        self.href_for_path(lock_path, kind).map(Some)
-    }
-
-    /// Projects a canonical lock key back to the caller's visible `<D:href>`, loading the
-    /// caller's container map only when `lock_path` is container-scoped (`c:...`).
-    pub(super) async fn href_for_lock_path(
-        &self,
-        lock_path: &str,
-        kind: DavNodeKind,
-    ) -> Result<Option<Href>, DavReject> {
-        if !lock_path.starts_with("c:") {
-            return self.href_for_lock_path_with(lock_path, kind, &HashMap::new());
-        }
-        let list = self
-            .vault
-            .list_containers()
-            .await
-            .map_err(|e| reject(e.into_response()))?;
-        let map: HashMap<String, String> = list
-            .into_iter()
-            .map(|c| (c.container.id, c.folder_name))
-            .collect();
-        self.href_for_lock_path_with(lock_path, kind, &map)
-    }
-
-    /// Formats a `423 Locked` precondition `<D:href>` for `lock_path`, falling back safely to
-    /// the request target if the container disappeared concurrently.
-    pub(super) async fn lock_error_href(
-        &self,
-        lock_path: &str,
-        kind: DavNodeKind,
-    ) -> Result<Href, DavReject> {
-        match self.href_for_lock_path(lock_path, kind).await? {
-            Some(href) => Ok(href),
-            None => self.href(&self.segments, kind),
-        }
     }
 }
 
@@ -265,12 +155,8 @@ pub(in crate::api::dav) async fn handle_vault(
         Some(Method::Put) => put::handle_put(&ctx, &headers, body).await,
         Some(Method::Mkcol) => mutate::handle_mkcol(&ctx, &headers, body).await,
         Some(Method::Delete) => mutate::handle_delete(&ctx, &headers).await,
-        Some(Method::Copy) => {
-            transfer::handle_transfer(&ctx, transfer::TransferKind::Copy, &headers).await
-        }
-        Some(Method::Move) => {
-            transfer::handle_transfer(&ctx, transfer::TransferKind::Move, &headers).await
-        }
+        Some(Method::Copy) => transfer::handle_transfer(&ctx, TransferKind::Copy, &headers).await,
+        Some(Method::Move) => transfer::handle_transfer(&ctx, TransferKind::Move, &headers).await,
         Some(Method::Lock) => locks::handle_lock(&ctx, &headers, body).await,
         Some(Method::Unlock) => locks::handle_unlock(&ctx, &headers).await,
         None => method_not_allowed_response(),
@@ -354,14 +240,14 @@ async fn resolve_proppatch_target(
     ctx: &VaultContext,
     headers: &HeaderMap,
     path: &str,
-) -> Result<(DavNodeKind, Option<String>, String), DavReject> {
+) -> Result<(DavNodeKind, Option<String>, LockPath), DavReject> {
     if ctx.segments.is_empty() {
-        return Ok((DavNodeKind::Collection, None, String::new()));
+        return Ok((DavNodeKind::Collection, None, LockPath::Root));
     }
     if classify_vault_scratch(ctx, &ctx.segments).await?.is_some() {
         let container =
             check_scratch_container_access(ctx, &ctx.segments, ScratchAccess::Write).await?;
-        let lock_path = scratch_lock_path(container.as_ref(), &ctx.segments, path);
+        let lock_path = LockPath::resolve(&ctx.segments, container.as_ref());
         let entry = ctx
             .vault
             .runtime()
@@ -389,7 +275,7 @@ async fn resolve_proppatch_target(
         "access denied to modify vault properties",
     )
     .map_err(|e| reject(e.into_response()))?;
-    let lock_path = container_lock_path(&entry.container.id, &ctx.segments[1..]);
+    let lock_path = LockPath::resolve(&ctx.segments, Some(&entry));
     if ctx.segments.len() == 1 {
         return Ok((DavNodeKind::Collection, None, lock_path));
     }
@@ -418,14 +304,9 @@ async fn resolve_proppatch_target(
     if tree.find_folder(rest).is_some() {
         return Ok((DavNodeKind::Collection, None, lock_path));
     }
-    let note = tree
-        .find_note(
-            rest,
-            ctx.vault.runtime(),
-            &ctx.vault.org_id,
-            &ctx.vault.workspace_id,
-            &ctx.vault.user_id,
-        )
+    let note = ctx
+        .vault
+        .find_note(&tree, rest)
         .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
     let etag = if need_etag {
         let render_ctx = ctx
@@ -437,5 +318,6 @@ async fn resolve_proppatch_target(
     } else {
         None
     };
+    let lock_path = LockPath::inside(&tree.container.id, &note.rel_path);
     Ok((DavNodeKind::Resource, etag, lock_path))
 }

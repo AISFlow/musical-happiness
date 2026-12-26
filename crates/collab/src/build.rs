@@ -89,7 +89,7 @@ pub fn from_body(body: &Body) -> Doc {
 /// `reading_steps` at zero.
 #[must_use]
 pub fn from_body_by(body: &Body, writer: u64) -> Doc {
-    let plan = scan_body_plan(body.document());
+    let plan = scan_body_plan(&body.document().0);
     if plan.can_build_direct() {
         return build_unmarked_doc(body, writer & MAX_WRITER, None);
     }
@@ -100,11 +100,11 @@ pub fn from_body_by(body: &Body, writer: u64) -> Doc {
 /// Builds a [`Doc`] with prefilled [`DocCache`] when callers do not immediately need the
 /// encoded state bytes or [`StateCounts`] (`BodyDoc::from_body`).
 pub(crate) fn build_body_doc_fast(body: &Body) -> (Doc, Option<Box<DocCache>>) {
-    let plan = scan_body_plan(body.document());
+    let plan = scan_body_plan(&body.document().0);
     if plan.can_build_direct() {
         let mut top_ids = Vec::new();
         let doc = build_unmarked_doc(body, random_writer(), Some(&mut top_ids));
-        let cache = prefill_block_cache(body.document(), &top_ids).map(|blocks| {
+        let cache = prefill_block_cache(&body.document().0, &top_ids).map(|blocks| {
             Box::new(DocCache {
                 blocks,
                 reading: None,
@@ -117,7 +117,7 @@ pub(crate) fn build_body_doc_fast(body: &Body) -> (Doc, Option<Box<DocCache>>) {
     let reading = (!encoded.needs_verify)
         .then_some(encoded.reading_cache)
         .flatten();
-    let cache = prefill_block_cache(body.document(), &encoded.top_level_ids)
+    let cache = prefill_block_cache(&body.document().0, &encoded.top_level_ids)
         .map(|blocks| Box::new(DocCache { blocks, reading }));
     (doc, cache)
 }
@@ -131,7 +131,7 @@ pub(crate) fn build_body_doc_fast(body: &Body) -> (Doc, Option<Box<DocCache>>) {
 /// rules (e.g., an unvalidated `Body::from_stored` with >53-bit integers or deeply nested
 /// attributes).
 pub(crate) fn build_body_doc_counted(body: &Body) -> Result<BuiltBodyDoc, UpdateError> {
-    let plan = scan_body_plan(body.document());
+    let plan = scan_body_plan(&body.document().0);
     if plan.can_build_direct() {
         let mut top_ids = Vec::new();
         let doc = build_unmarked_doc(body, random_writer(), Some(&mut top_ids));
@@ -143,7 +143,7 @@ pub(crate) fn build_body_doc_counted(body: &Body) -> Result<BuiltBodyDoc, Update
             client_changes: read.walked.most,
             steps_ahead: read.ahead,
         };
-        let cache = prefill_block_cache(body.document(), &top_ids)
+        let cache = prefill_block_cache(&body.document().0, &top_ids)
             .map(|blocks| Box::new(DocCache { blocks, reading }));
         return Ok(BuiltBodyDoc {
             doc,
@@ -167,7 +167,7 @@ pub(crate) fn build_body_doc_counted(body: &Body) -> Result<BuiltBodyDoc, Update
     } else {
         (encoded.state, encoded.counts, encoded.reading_cache)
     };
-    let cache = prefill_block_cache(body.document(), &encoded.top_level_ids)
+    let cache = prefill_block_cache(&body.document().0, &encoded.top_level_ids)
         .map(|blocks| Box::new(DocCache { blocks, reading }));
     Ok(BuiltBodyDoc {
         doc,
@@ -187,7 +187,7 @@ fn build_unmarked_doc(body: &Body, client: u64, mut top_ids: Option<&mut Vec<ID>
         push_unmarked_nodes(
             &mut txn,
             &root,
-            content_of(body.document()),
+            content_of(&body.document().0),
             top_ids.as_deref_mut(),
         );
     }
@@ -388,7 +388,7 @@ mod tests {
         let body = Body::parse(doc_json)
             .expect("valid body")
             .expect("non-empty body");
-        let plan = scan_body_plan(body.document());
+        let plan = scan_body_plan(&body.document().0);
         assert!(
             plan.can_build_direct(),
             "unmarked small body uses direct path"
@@ -436,7 +436,7 @@ mod tests {
         let body = Body::parse(doc_json)
             .expect("valid marked body")
             .expect("non-empty body");
-        let plan = scan_body_plan(body.document());
+        let plan = scan_body_plan(&body.document().0);
         assert!(!plan.can_build_direct(), "marked body uses wire encoder");
         let encoded = encode_body_with_plan(&body, 42, plan, CacheMode::Full);
         let doc = doc_from_encoded(&encoded.state, encoded.last_client);

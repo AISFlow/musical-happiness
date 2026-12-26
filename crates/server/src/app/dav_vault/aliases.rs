@@ -7,7 +7,11 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::locks_scratch::{VaultRuntime, VaultState};
+use super::VaultWorkspace;
+use super::lock_path::LockPath;
+use super::locks_scratch::{
+    LockVisibility, VaultKey, VaultPathKey, VaultRuntime, VaultState, sweep_locks,
+};
 use super::scratch::ScratchError;
 
 /// Maximum remembered empty Wiki page directories across all vaults.
@@ -210,15 +214,57 @@ impl VaultRuntime {
         if !state.put_aliases.contains_key(&key) {
             ensure_alias_room(&mut state, org_id, user_id)?;
         }
+        // An alias kept for a lock (`keep_put_alias`) is not cut short by the next `PUT`.
+        let kept_until = state
+            .put_aliases
+            .get(&key)
+            .filter(|kept| kept.block_id == block_id)
+            .map_or(now, |kept| kept.expires_at);
         state.put_aliases.insert(
             key,
             PutAliasEntry {
                 block_id: block_id.to_owned(),
                 user_id: user_id.to_owned(),
-                expires_at: now + PUT_ALIAS_TTL,
+                expires_at: kept_until.max(now + PUT_ALIAS_TTL),
             },
         );
         Ok(())
+    }
+
+    /// Moves the lock `user_id` holds on `from` to `to`, and returns when it ends. A lock
+    /// that is on `to` already stays and the moved one is given up: a note has one
+    /// exclusive lock.
+    pub(super) fn move_lock(&self, from: VaultKey<'_>, to: &str, user_id: &str) -> Option<Instant> {
+        if from.path == to {
+            return None;
+        }
+        let mut state = self.state.lock().expect("vault runtime lock poisoned");
+        sweep_locks(&mut state.locks, Instant::now());
+        let held = from.owned_for_lock(user_id, LockVisibility::Shared);
+        if state.locks.get(&held)?.owner_user_id != user_id {
+            return None;
+        }
+        let mut lock = state.locks.remove(&held)?;
+        let moved = VaultPathKey {
+            path: to.to_owned(),
+            ..held
+        };
+        if state.locks.contains_key(&moved) {
+            return None;
+        }
+        to.clone_into(&mut lock.path);
+        let lock_ends = lock.expires_at;
+        state.locks.insert(moved, lock);
+        Some(lock_ends)
+    }
+
+    /// Keeps `alias`, if it is one, at least until `until`: a lock taken by it may last
+    /// longer than it would, and is refreshed and given back by it.
+    pub(super) fn keep_put_alias(&self, alias: &PutAliasKey, until: Instant) {
+        let mut state = self.state.lock().expect("vault runtime lock poisoned");
+        if let Some(entry) = state.put_aliases.get_mut(alias) {
+            entry.expires_at = entry.expires_at.max(until);
+        }
     }
 
     /// Resolves a short-lived `PUT` path alias owned by `user_id` to its `block_id`, if unexpired.
@@ -261,6 +307,44 @@ impl VaultRuntime {
                 && k.container_id == container_id
                 && v.block_id == block_id)
         });
+    }
+}
+
+impl VaultWorkspace {
+    /// Whether the caller's own `PUT` gave some note the path `rel` ([`Self::find_note`]).
+    #[must_use]
+    pub(crate) fn is_put_alias(&self, container_id: &str, rel: &[String]) -> bool {
+        self.runtime()
+            .lookup_put_alias(
+                &self.org_id,
+                &self.workspace_id,
+                container_id,
+                &self.user_id,
+                &rel.join("/"),
+            )
+            .is_some()
+    }
+
+    /// Keeps the alias `rel`, if there is one, at least until `until`.
+    pub(crate) fn keep_put_alias(&self, container_id: &str, rel: &[String], until: Instant) {
+        let alias = PutAliasKey {
+            org_id: self.org_id.clone(),
+            workspace_id: self.workspace_id.clone(),
+            container_id: container_id.to_owned(),
+            user_id: self.user_id.clone(),
+            rel_path: rel.join("/"),
+        };
+        self.runtime().keep_put_alias(&alias, until);
+    }
+
+    /// Moves the caller's lock on `from` to `to`, another path of the same note, and
+    /// returns when it ends; `None` if there is none to move.
+    pub(crate) fn move_lock(&self, from: &LockPath, to: &LockPath) -> Option<Instant> {
+        self.runtime().move_lock(
+            VaultKey::new(&self.org_id, &self.workspace_id, &from.key()),
+            &to.key(),
+            &self.user_id,
+        )
     }
 }
 

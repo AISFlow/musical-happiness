@@ -801,11 +801,11 @@ fn few_tests_connect_as_a_superuser() {
 /// migrations, and never to read or write rows past the wall.
 #[test]
 fn few_tests_act_as_the_administrator_of_the_tables() {
-    // Harnesses handing out the owner connection, `few_tests_connect_as_a_superuser`, and
-    // tests that fail/wait, analyze tables, or inspect catalogs past the wall; and this file.
-    const ALLOWED: [&str; 37] = [
+    // Harnesses handing out the owner connection, tests of failures, waits and plans; this file.
+    const ALLOWED: [&str; 38] = [
         "server/tests/api/administered_apart.rs",
         "server/tests/api/common.rs",
+        "server/tests/api/dav_vault_r3.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/import_notes.rs",
         "server/tests/api/metrics_work.rs",

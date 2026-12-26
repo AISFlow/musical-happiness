@@ -1,7 +1,7 @@
 /**
  * What the catalog screens work out without asking anybody: the stars of a rating, the
- * filters as the server reads them, the tags a field holds, what a form changed of an
- * entry, the map links of a place, and the bars of a recap.
+ * filters as the server reads them, the order of the entries, the tags a field holds, what a
+ * form changed of an entry, the map links of a place, and the bars of a recap.
  */
 import { CATALOG } from '$lib/api/contract-bounds.ts';
 import type {
@@ -42,6 +42,44 @@ export const COVER_MAX_BYTES = CATALOG.coverMaxBytes;
 /** How many entries a page asks for; the map asks for as many as a page holds. */
 export const PAGE_SIZE = 48;
 export const MAP_PAGE_SIZE = 500;
+/**
+ * The most entries read to sort them or to take them out: as many as one catalog may hold
+ * (`CATALOG_MAX_ENTRIES`, crates/model/src/catalog.rs), in some twenty pages. A workspace may
+ * hold fifty such catalogs, more than a page should keep.
+ */
+export const READ_MOST = 10_000;
+
+/** The half stars from which an entry is one of the best: the quick filter's. */
+export const TOP_RATED_HALF = 9;
+
+/** The orders of the entries, as the choice lists them. */
+export const CATALOG_SORTS = ['newest', 'rating', 'visited', 'name'] as const;
+export type CatalogSort = (typeof CATALOG_SORTS)[number];
+/** The order the server lists in, the latest day first: the only one read a page at a time. */
+export const SERVER_SORT: CatalogSort = 'visited';
+
+/**
+ * `entries`, listed as the server does, in the order `sort`: the last recorded, the best
+ * rated (those not rated last) or by name. Equals stay as the server has them.
+ */
+export function sortEntries(
+  entries: readonly CatalogEntry[],
+  sort: CatalogSort,
+  locale: string,
+): readonly CatalogEntry[] {
+  switch (sort) {
+    case 'visited':
+      return entries;
+    case 'newest':
+      return [...entries].sort((a, b) => b.createdAt - a.createdAt);
+    case 'rating':
+      return [...entries].sort((a, b) => (b.ratingHalf ?? 0) - (a.ratingHalf ?? 0));
+    case 'name': {
+      const names = new Intl.Collator(locale, { numeric: true });
+      return [...entries].sort((a, b) => names.compare(a.title, b.title));
+    }
+  }
+}
 
 /** The filters of the screen, as the reader set them. */
 export interface CatalogFilters {

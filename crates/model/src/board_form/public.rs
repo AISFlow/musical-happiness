@@ -10,6 +10,7 @@ use super::{
     BoardFormSettings, FORM_NOTE_MAX_CHARS, FieldCondition, consent_digest, is_asked_type,
 };
 use crate::block::BLOCK_TITLE_MAX_CHARS;
+use crate::json_types::PropertyValueRef;
 use crate::{
     Body, Card, CardPropertyDefinition, JsonMap, PropertyOption, PropertyType, RefusalReason,
     Refusals, clear_values_of_another_kind,
@@ -372,7 +373,7 @@ impl PublicFormField {
             options: self.options.clone(),
             ..CardPropertyDefinition::default()
         };
-        check_value(&definition, value)?;
+        check_value(&definition, PropertyValueRef(value))?;
         Ok(match value {
             Value::Array(items) => {
                 let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());

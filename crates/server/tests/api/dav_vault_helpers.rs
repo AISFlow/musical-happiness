@@ -1,9 +1,29 @@
-//! Shared WebDAV vault test helpers for `dav_vault` and `dav_vault_clients`.
+//! What the WebDAV vault tests (`dav_vault*`) share: requests, `PROPFIND` parsing, request
+//! bodies, and the users and roles of their containers.
 
+use std::time::Duration;
+
+use fvoci_store::{Store, StoreError};
 use reqwest::StatusCode;
+use serde_json::json;
+use tokio::task::JoinHandle;
 
-use crate::common::{TEST_WS, TestServer};
+use crate::common::{Client, TEST_WS, TestServer};
 use crate::dav_client::{DavResp, dav_send};
+
+/// The body of a `LOCK` that asks for an exclusive write lock.
+pub(crate) const LOCK_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
+<D:lockinfo xmlns:D="DAV:">
+  <D:lockscope><D:exclusive/></D:lockscope>
+  <D:locktype><D:write/></D:locktype>
+  <D:owner><D:href>mailto:owner@fvoci.test</D:href></D:owner>
+</D:lockinfo>"#;
+
+/// The body of a `PROPPATCH` that sets one dead property.
+pub(crate) const PROPPATCH_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
+<D:propertyupdate xmlns:D="DAV:">
+  <D:set><D:prop><Z:custom xmlns:Z="http://example.test/ns">ok</Z:custom></D:prop></D:set>
+</D:propertyupdate>"#;
 
 /// Minimal `<D:response>` metadata extracted from a WebDAV `PROPFIND` XML payload.
 #[derive(Debug, Clone)]
@@ -143,4 +163,146 @@ pub(crate) async fn upload_via_rest_multipart(
         .await
         .expect("multipart upload");
     assert_eq!(resp.status(), StatusCode::CREATED, "REST upload {name}");
+}
+
+/// The identifier of the account `client` is signed in to.
+pub(crate) async fn user_id_of(client: &Client) -> String {
+    client.me().await.id
+}
+
+/// Gives `user_id` the role `role` on a container of the test workspace, as the first user.
+pub(crate) async fn set_member_role(
+    ts: &TestServer,
+    container_id: &str,
+    user_id: &str,
+    role: &str,
+) {
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{container_id}/members"),
+            &json!({"userId": user_id, "role": role}),
+        )
+        .await
+        .check_ok();
+}
+
+/// Which statements a held table keeps waiting.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Held {
+    /// All that touch the table.
+    Whole,
+    /// Those that write to it: what reads it goes on.
+    ForWrites,
+}
+
+/// A table that statements do not get to for now: a request is stopped at a known point of
+/// its way, and what others do meanwhile is seen, or the statement it stands at fails.
+///
+/// The hold is a transaction of the server's own role, which a sleep keeps open and a
+/// cancel ends; the sleep bounds a gate that is left behind.
+pub(crate) struct TableGate {
+    store: Store,
+    table: &'static str,
+    held: Held,
+    pid: String,
+    holding: JoinHandle<Result<u64, StoreError>>,
+}
+
+impl TableGate {
+    pub(crate) async fn hold(ts: &TestServer, table: &'static str, held: Held) -> Self {
+        let gate = Self::queue(ts.system_store(), table, held).await;
+        gate.wait_for(&format!("granted AND pid = {}", gate.pid))
+            .await;
+        gate
+    }
+
+    /// Asks for the table, behind all who already wait for it.
+    async fn queue(store: Store, table: &'static str, held: Held) -> Self {
+        let mode = match held {
+            Held::Whole => "ACCESS EXCLUSIVE",
+            Held::ForWrites => "SHARE",
+        };
+        let marker = format!("table gate {}", fvoci_model::new_id());
+        let statement = format!(
+            "DO $$ BEGIN /* {marker} */ LOCK TABLE {table} IN {mode} MODE; \
+             PERFORM pg_sleep(60); END $$"
+        );
+        let connection = store.clone();
+        let holding = tokio::spawn(async move { connection.execute_unchecked(&statement).await });
+        let pid = first_text(
+            &store,
+            &format!(
+                "SELECT pid::text FROM pg_locks JOIN pg_stat_activity USING (pid) \
+                 WHERE relation = '{table}'::regclass AND query LIKE '%{marker}%' \
+                 AND pid <> pg_backend_pid()"
+            ),
+        )
+        .await;
+        Self {
+            store,
+            table,
+            held,
+            pid,
+            holding,
+        }
+    }
+
+    /// Waits until a request of the server has come to the table and stands before it.
+    pub(crate) async fn reached(&self) {
+        self.wait_for("NOT granted").await;
+    }
+
+    /// Fails the statement that stands before the table: the database cancels it.
+    pub(crate) async fn fail_waiting(&self) {
+        let pid = self.wait_for("NOT granted").await;
+        cancel(&self.store, &pid).await;
+    }
+
+    /// Lets the statement that stands before the table through, and keeps the next one that
+    /// comes: the queue of a table's lock is first come, first served.
+    pub(crate) async fn let_one_through(self) -> Self {
+        let next = Self::queue(self.store.clone(), self.table, self.held).await;
+        self.open().await;
+        next.wait_for(&format!("granted AND pid = {}", next.pid))
+            .await;
+        next
+    }
+
+    pub(crate) async fn open(self) {
+        cancel(&self.store, &self.pid).await;
+        let ended = self.holding.await.expect("the hold is not aborted");
+        assert!(ended.is_err(), "the table was held until now");
+    }
+
+    /// Waits for a lock of the table that `condition` picks, and returns whose it is.
+    async fn wait_for(&self, condition: &str) -> String {
+        let query = format!(
+            "SELECT pid::text FROM pg_locks WHERE relation = '{}'::regclass AND {condition} \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            self.table
+        );
+        first_text(&self.store, &query).await
+    }
+}
+
+/// The first row `query` finds, once it finds one.
+async fn first_text(store: &Store, query: &str) -> String {
+    let found = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let rows = store.texts_unchecked(query).await;
+            if let Some(row) = rows.expect("the locks are read").into_iter().next() {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    found.await.unwrap_or_else(|_| panic!("no row of {query}"))
+}
+
+async fn cancel(store: &Store, pid: &str) {
+    let cancelled = store
+        .texts_unchecked(&format!("SELECT pg_cancel_backend({pid})::text"))
+        .await
+        .expect("a statement of the server's own role is cancelled");
+    assert_eq!(cancelled, ["true"], "backend {pid} was still there");
 }

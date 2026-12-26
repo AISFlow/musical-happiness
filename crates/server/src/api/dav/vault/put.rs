@@ -17,17 +17,16 @@ use fvoci_webdav::{EntityTag, Precondition};
 use tokio_util::io::StreamReader;
 
 use super::{
-    DavNodeKind, ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
-    check_vault_write_locks, check_write_preconditions, classify_vault_scratch,
-    container_lock_path, evaluate_vault_if, has_bracketed_if_etag, has_etag_precondition,
-    header_has_wildcard, needs_target_etag, parse_etag_match_spec, scratch_err_response,
-    scratch_lock_path,
+    LockPath, ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
+    check_vault_write_locks, check_write_preconditions, classify_vault_scratch, evaluate_vault_if,
+    has_bracketed_if_etag, has_etag_precondition, header_has_wildcard, needs_target_etag,
+    parse_etag_match_spec, scratch_err_response,
 };
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
 use crate::app::PART_IDLE_TIMEOUT;
 use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry, VaultNoteEntry};
 use crate::app::dav_vault::write::{
-    AttachmentLockCheck, AttachmentPutError, PutNoteOptions, VaultPutOutcome,
+    AttachmentLockCheck, PutNoteOptions, VaultPutError, VaultPutOutcome,
 };
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, CollabFlush, ExpectedGeneration, PreconditionMode, ScratchClass,
@@ -79,11 +78,11 @@ pub(super) async fn handle_put(
         return err.into_response();
     }
     let rest = &ctx.segments[1..];
-    let lock_path = container_lock_path(&entry.container.id, rest);
+    let lock_path = LockPath::resolve(&ctx.segments, Some(&entry));
     if rest[0] == ATTACHMENTS_FOLDER {
         return handle_put_attachment(ctx, req_headers, body, entry, &rest[1..], &lock_path).await;
     }
-    handle_put_markdown(ctx, req_headers, body, entry, rest, &lock_path).await
+    handle_put_markdown(ctx, req_headers, body, entry, rest).await
 }
 
 async fn handle_put_scratch(
@@ -98,7 +97,7 @@ async fn handle_put_scratch(
             Ok(c) => c,
             Err(resp) => return resp.into_response(),
         };
-    let lock_path = scratch_lock_path(container.as_ref(), &ctx.segments, path);
+    let lock_path = LockPath::resolve(&ctx.segments, container.as_ref());
     let existing = ctx.vault.runtime().get_scratch(ctx.scratch_key(path));
     let (current_etag, target_state) = match existing.as_ref().map(|e| &e.kind) {
         None => (None, TargetState::Absent),
@@ -142,11 +141,12 @@ async fn handle_put_scratch(
     } else {
         ExpectedGeneration::Any
     };
+    let lock_key = lock_path.key();
     let guard = ScratchPutGuard {
         if_match: parse_etag_match_spec(req_headers, &IF_MATCH),
         if_none_match: parse_etag_match_spec(req_headers, &IF_NONE_MATCH),
         expected_generation,
-        lock_path: Some(&lock_path),
+        lock_path: Some(&lock_key),
         submitted_tokens: &tokens,
     };
     match ctx
@@ -172,7 +172,7 @@ async fn handle_put_attachment(
     body: Body,
     entry: VaultContainerEntry,
     after_attachments: &[String],
-    lock_path: &str,
+    lock_path: &LockPath,
 ) -> Response {
     if after_attachments.is_empty() {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -219,31 +219,29 @@ async fn handle_put_attachment(
     }
     let (timed_stream, timed_out) = TimedBodyStream::new(body);
     let mut reader = StreamReader::new(timed_stream);
+    let lock_key = lock_path.key();
     let lock_check = AttachmentLockCheck {
-        path: lock_path,
+        path: &lock_key,
         scope,
         submitted_tokens: &tokens,
     };
     match ctx
         .vault
-        .put_attachment(&tree, filename, existing, &mut reader, Some(lock_check))
+        .put_attachment(&tree, filename, existing, &mut reader, lock_check)
         .await
     {
         Ok(outcome) => put_outcome_response(&outcome),
-        Err(AttachmentPutError::Locked { path, kind }) => {
-            attachment_locked_response(ctx, &path, kind).await
-        }
-        Err(AttachmentPutError::App(_)) if timed_out.load(Ordering::Acquire) => {
+        Err(VaultPutError::App(_)) if timed_out.load(Ordering::Acquire) => {
             StatusCode::REQUEST_TIMEOUT.into_response()
         }
-        Err(AttachmentPutError::App(err))
+        Err(VaultPutError::App(err))
             if has_etag_precondition(req_headers)
                 && err.kind() == ErrorKind::Conflict
                 && err.reason().is_none() =>
         {
             StatusCode::PRECONDITION_FAILED.into_response()
         }
-        Err(AttachmentPutError::App(err)) => err.into_response(),
+        Err(err) => put_error_response(ctx, err).await,
     }
 }
 
@@ -253,7 +251,6 @@ async fn handle_put_markdown(
     body: Body,
     entry: VaultContainerEntry,
     rel_segments: &[String],
-    lock_path: &str,
 ) -> Response {
     let tree = match ctx
         .vault
@@ -278,14 +275,10 @@ async fn handle_put_markdown(
     let existing = if header_has_wildcard(req_headers, IF_NONE_MATCH) {
         tree.find_canonical_note(rel_segments)
     } else {
-        tree.find_note(
-            rel_segments,
-            ctx.vault.runtime(),
-            &ctx.vault.org_id,
-            &ctx.vault.workspace_id,
-            &ctx.vault.user_id,
-        )
+        ctx.vault.find_note(&tree, rel_segments)
     };
+    let listed = existing.map_or(rel_segments, |note| &note.rel_path);
+    let lock_path = &LockPath::inside(&tree.container.id, listed);
     let current_etag = match resolve_note_etag_if_needed(ctx, &tree, existing, req_headers).await {
         Ok(etag) => etag,
         Err(resp) => return resp,
@@ -334,6 +327,7 @@ async fn handle_put_markdown(
         },
         board_properties: None,
         title_override: None,
+        submitted_tokens: &tokens,
     };
     match ctx
         .vault
@@ -341,7 +335,7 @@ async fn handle_put_markdown(
         .await
     {
         Ok(outcome) => put_outcome_response(&outcome),
-        Err(err) => err.into_response(),
+        Err(err) => put_error_response(ctx, err).await,
     }
 }
 
@@ -396,16 +390,17 @@ fn put_response(status: StatusCode, unquoted_etag: &str) -> Response {
     (status, headers, Body::empty()).into_response()
 }
 
-pub(super) async fn attachment_locked_response(
-    ctx: &VaultContext,
-    path: &str,
-    kind: DavNodeKind,
-) -> Response {
-    match ctx.lock_error_href(path, kind).await {
-        Ok(href) => {
-            dav_precondition_response(StatusCode::LOCKED, &Precondition::LockTokenSubmitted(href))
-        }
-        Err(resp) => resp.into_response(),
+/// Answers a refused `PUT`, or a write of the same kind by `COPY` or `MOVE`.
+pub(super) async fn put_error_response(ctx: &VaultContext, err: VaultPutError) -> Response {
+    match err {
+        VaultPutError::Locked { path, kind } => match ctx.lock_error_href(&path, kind).await {
+            Ok(href) => dav_precondition_response(
+                StatusCode::LOCKED,
+                &Precondition::LockTokenSubmitted(href),
+            ),
+            Err(resp) => resp.into_response(),
+        },
+        VaultPutError::App(err) => err.into_response(),
     }
 }
 

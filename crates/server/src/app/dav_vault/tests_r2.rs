@@ -1,7 +1,7 @@
 //! Unit regression tests for PR #448 R2 hardening fixes:
 //! - Global per-`user_id` caps across orgs for scratch, locks, empty wiki dirs, and PUT aliases
 //! - `Arc<[u8]>` zero-copy sharing on scratch reads
-//! - Atomic `put_scratch` precondition & lock checks and `delete_scratch_if_generation`
+//! - Atomic `put_scratch` precondition & lock checks and `delete_promoted_scratch`
 //! - Recursive scratch collection `MOVE`/`COPY`, descendant cleanup, and self-descendant refusal
 //! - Truncated front matter rejection (`413`), Wiki property/kind preservation, and Trip date inference.
 
@@ -21,6 +21,7 @@ use super::parse::{
 use super::scratch::{
     EtagMatchSpec, ExpectedGeneration, ScratchClass, ScratchError, ScratchKind, ScratchPutGuard,
 };
+use super::scratch_transfer::{ScratchTransfer, TransferKind};
 
 #[test]
 fn scratch_arc_sharing_and_global_byte_cap_across_orgs() {
@@ -236,10 +237,22 @@ fn atomic_put_scratch_locks_and_generation_delete() {
     );
     let gen3 = rt.get_scratch(key).expect("entry3").generation;
 
-    // `delete_scratch_if_generation` refuses stale gen2 and deletes matching gen3.
-    assert!(!rt.delete_scratch_if_generation(key, gen2));
-    assert!(rt.get_scratch(key).is_some(), "v3 preserved on stale gen");
-    assert!(rt.delete_scratch_if_generation(key, gen3));
+    // `delete_promoted_scratch` keeps a source that is newer than the one promoted, or that
+    // is locked by now and the request holds no token of.
+    let mut promoted = ScratchTransfer {
+        kind: TransferKind::Move,
+        overwrite: Overwrite::Allowed,
+        expected_src_generation: None,
+        src_lock_path: ".note.md.tmp",
+        dst_lock_path: "c:wiki/note.md",
+        submitted_tokens: std::slice::from_ref(&lock.token),
+    };
+    assert!(!rt.delete_promoted_scratch(key, gen2, &promoted));
+    promoted.submitted_tokens = &[];
+    assert!(!rt.delete_promoted_scratch(key, gen3, &promoted));
+    assert!(rt.get_scratch(key).is_some(), "kept: newer, then locked");
+    promoted.submitted_tokens = std::slice::from_ref(&lock.token);
+    assert!(rt.delete_promoted_scratch(key, gen3, &promoted));
     assert!(rt.get_scratch(key).is_none(), "v3 deleted on matching gen");
 }
 
@@ -260,19 +273,32 @@ fn recursive_scratch_collection_move_copy_descendant_cleanup_and_self_refusal() 
         .is_ok()
     );
 
+    let moving = ScratchTransfer {
+        kind: TransferKind::Move,
+        overwrite: Overwrite::Allowed,
+        expected_src_generation: None,
+        src_lock_path: "s:source",
+        dst_lock_path: "s:destination",
+        submitted_tokens: &[],
+    };
+    let copying = ScratchTransfer {
+        kind: TransferKind::Copy,
+        ..moving
+    };
+
     // Moving or copying a collection into its own descendant returns Forbidden (403).
     assert_eq!(
-        rt.move_scratch(root, ".obsidian/plugins/sub", Overwrite::Allowed, None, 2),
+        rt.transfer_scratch(root, ".obsidian/plugins/sub", &moving, 2),
         Err(ScratchError::Forbidden)
     );
     assert_eq!(
-        rt.copy_scratch(root, ".obsidian/sub", Overwrite::Allowed, None, 3),
+        rt.transfer_scratch(root, ".obsidian/sub", &copying, 3),
         Err(ScratchError::Forbidden)
     );
 
     // Recursive COPY copies collection + all descendants.
     let created = rt
-        .copy_scratch(root, ".remotely-save-copy", Overwrite::Allowed, None, 4)
+        .transfer_scratch(root, ".remotely-save-copy", &copying, 4)
         .expect("recursive copy");
     assert!(created);
     let copied_leaf = ScratchKey::new(
@@ -286,7 +312,7 @@ fn recursive_scratch_collection_move_copy_descendant_cleanup_and_self_refusal() 
 
     // Recursive MOVE moves collection + all descendants and removes old paths.
     let moved_created = rt
-        .move_scratch(root, ".remotely-save-moved", Overwrite::Allowed, None, 5)
+        .transfer_scratch(root, ".remotely-save-moved", &moving, 5)
         .expect("recursive move");
     assert!(moved_created);
     assert!(rt.get_scratch(root).is_none());
@@ -310,13 +336,7 @@ fn recursive_scratch_collection_move_copy_descendant_cleanup_and_self_refusal() 
     )
     .expect("put single");
     let overwritten = rt
-        .move_scratch(
-            file_src,
-            ".remotely-save-moved",
-            Overwrite::Allowed,
-            None,
-            7,
-        )
+        .transfer_scratch(file_src, ".remotely-save-moved", &moving, 7)
         .expect("overwrite collection with resource");
     assert!(!overwritten);
     assert!(

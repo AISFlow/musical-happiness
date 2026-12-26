@@ -353,7 +353,7 @@ async fn naming_the_card_of_another_board_writes_nothing_of_its_document() {
     collab.write_body(app, &typed_in.id).await.expect("written");
     assert_eq!(
         body_of(&card(&th.client, &typed_in.id).await),
-        editor.body().map(|body| body.document().clone()),
+        editor.body().map(|body| body.document().0.clone()),
         "written once its editors write it"
     );
     let own_cards = th

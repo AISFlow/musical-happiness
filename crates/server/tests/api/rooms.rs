@@ -483,7 +483,7 @@ impl Peer {
 
     /// The body of the document it holds.
     pub(crate) fn body(&self) -> Option<Value> {
-        self.editor().body().map(|body| body.document().clone())
+        self.editor().body().map(|body| body.document().0.clone())
     }
 
     /// The texts of the paragraphs of the document it holds.
@@ -855,7 +855,7 @@ async fn readers_read_and_what_they_send_is_refused() {
             assert_eq!(frame.sync, STEP_2, "{frame:?}");
             let whole = Editor::join(104, &frame.payload);
             assert_eq!(
-                whole.body().map(|body| body.document().clone()),
+                whole.body().map(|body| body.document().0.clone()),
                 writer.body()
             );
         }
@@ -1046,7 +1046,7 @@ async fn a_card_of_another_organization_is_reached_through_its_workspace_only() 
     peer.leave().await;
     no_rooms(&th).await;
     let stored = theirs.get_block(&theirs_card.id).await.expect("their card");
-    assert_eq!(stored.body.map(|body| body.document().clone()), body);
+    assert_eq!(stored.body.map(|body| body.document().0.clone()), body);
     th.teardown().await;
 }
 

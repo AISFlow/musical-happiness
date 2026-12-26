@@ -1,7 +1,9 @@
 <!--
   The filters of the catalog screen and the choice of its view (gallery, list,
-  map). The words are taken a moment after the reader stops typing; the other
-  filters at once. A year narrows the recap as well as the entries.
+  map), with their order where they are listed. The words are taken a moment
+  after the reader stops typing; the other filters at once, two of them by one
+  press: the best rated, and those with a place. A year narrows the recap as
+  well as the entries.
 -->
 <script lang="ts">
   import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
@@ -13,20 +15,24 @@
   import { Input } from '$lib/ui/input/index.js';
 
   import {
+    CATALOG_SORTS,
     filtering,
     NO_FILTERS,
     recentYears,
     starsNumber,
+    TOP_RATED_HALF,
     type CatalogFilters,
+    type CatalogSort,
     type CatalogView,
   } from './catalog.ts';
 
   interface Props {
     filters: CatalogFilters;
+    sort: CatalogSort;
     view: CatalogView;
   }
 
-  let { filters = $bindable(), view = $bindable() }: Props = $props();
+  let { filters = $bindable(), sort = $bindable(), view = $bindable() }: Props = $props();
 
   const uid = $props.id();
   const years = recentYears(new Date());
@@ -35,6 +41,13 @@
     { id: 'list', label: () => m.catalog_view_list(), icon: LayoutListIcon },
     { id: 'map', label: () => m.catalog_view_map(), icon: MapPinnedIcon },
   ] as const;
+
+  const SORT_NAMES: Readonly<Record<CatalogSort, () => string>> = {
+    newest: () => m.catalog_sort_newest(),
+    rating: () => m.catalog_sort_rating(),
+    visited: () => m.catalog_sort_visited(),
+    name: () => m.catalog_sort_name(),
+  };
 
   let words = $state(filters.q);
   let typing: ReturnType<typeof setTimeout> | undefined;
@@ -98,7 +111,28 @@
       bind:value={filters.tag}
     />
   </label>
-  <label class="placed">
+  {#if view !== 'map'}
+    <label class="pick">
+      <span class="sr-only">{m.catalog_sort()}</span>
+      <select class="select" data-testid="catalog-sort" bind:value={sort}>
+        {#each CATALOG_SORTS as one (one)}
+          <option value={one}>{SORT_NAMES[one]()}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
+  <label class="chip">
+    <input
+      type="checkbox"
+      data-testid="catalog-top-rated"
+      bind:checked={
+        () => filters.minRatingHalf === TOP_RATED_HALF,
+        (on) => (filters.minRatingHalf = on ? TOP_RATED_HALF : 0)
+      }
+    />
+    {m.catalog_top_rated({ stars: starsNumber(TOP_RATED_HALF) })}
+  </label>
+  <label class="chip">
     <input type="checkbox" data-testid="catalog-placed" bind:checked={filters.placedOnly} />
     {m.catalog_placed_only()}
   </label>
@@ -168,17 +202,30 @@
     }
   }
   .select:focus-visible,
+  .chip:has(:focus-visible),
   .views button:focus-visible,
   .clear:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
-  .placed {
+  .chip {
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
     font-size: 0.875rem;
     white-space: nowrap;
+    cursor: pointer;
+  }
+  .chip input {
+    accent-color: var(--primary);
+  }
+  .chip:has(:checked) {
+    border-color: var(--primary);
+    background: var(--accent);
   }
   .clear {
     border: 0;
@@ -218,14 +265,14 @@
     height: 1rem;
   }
   /* Comfortable density / coarse pointer touch targets (`>= 44px`). */
-  :global([data-density='comfortable']) .bar :is(.select, .placed, .clear, .views button) {
+  :global([data-density='comfortable']) .bar :is(.select, .chip, .clear, .views button) {
     min-height: 2.75rem;
   }
   :global([data-density='comfortable']) .select {
     height: 2.75rem;
   }
   @media (pointer: coarse) {
-    :global(html:not([data-density])) .bar :is(.select, .placed, .clear, .views button) {
+    :global(html:not([data-density])) .bar :is(.select, .chip, .clear, .views button) {
       min-height: 2.75rem;
     }
     :global(html:not([data-density])) .select {
@@ -244,7 +291,7 @@
       height: 2.75rem;
       min-height: 2.75rem;
     }
-    .placed,
+    .chip,
     .clear {
       min-height: 2.75rem;
     }

@@ -503,5 +503,5 @@ fn finish_taken(
 
 /// The size of a body as JSON without whitespace, as its limit is measured.
 pub(crate) fn size_of(body: &Body) -> usize {
-    json_size_of(body.document())
+    json_size_of(&body.document().0)
 }

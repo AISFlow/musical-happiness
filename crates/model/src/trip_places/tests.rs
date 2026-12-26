@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{Block, BlockType, Body, JsonMap, note_field_map};
+use crate::{Block, BlockType, Body, BodyDocument, JsonMap, note_field_map};
 
 /// The cases of `contracts/trip-place-vectors.json`.
 fn vectors() -> Vec<Value> {
@@ -16,7 +16,7 @@ fn vectors() -> Vec<Value> {
 fn every_vector_reads_as_the_web_app_reads_it() {
     for case in vectors() {
         let name = case["name"].as_str().unwrap_or("");
-        let found = extract_note_places(&case["body"]);
+        let found = extract_note_places(&BodyDocument(case["body"].clone()));
         let expected = case["places"].as_array().expect("places");
         assert_eq!(found.len(), expected.len(), "{name}: {found:?}");
         for (place, want) in found.iter().zip(expected) {
@@ -49,7 +49,7 @@ fn every_vector_reads_as_the_web_app_reads_it() {
     }
 }
 
-fn note(id: &str, fields: JsonMap, body: Value) -> TripNote {
+fn note(id: &str, fields: JsonMap, body: BodyDocument) -> TripNote {
     TripNote::from(Block {
         id: id.to_owned(),
         container_id: "trip".to_owned(),
@@ -60,12 +60,12 @@ fn note(id: &str, fields: JsonMap, body: Value) -> TripNote {
     })
 }
 
-fn paragraphs(lines: &[&str]) -> Value {
+fn paragraphs(lines: &[&str]) -> BodyDocument {
     let content: Vec<Value> = lines
         .iter()
         .map(|line| json!({ "type": "paragraph", "content": [{ "type": "text", "text": line }] }))
         .collect();
-    json!({ "type": "doc", "content": content })
+    BodyDocument(json!({ "type": "doc", "content": content }))
 }
 
 #[test]

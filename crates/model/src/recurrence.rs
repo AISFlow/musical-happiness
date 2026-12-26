@@ -910,7 +910,7 @@ pub fn not_done_value(
 #[must_use]
 pub fn with_tasks_unchecked(body: &Body) -> Body {
     let mut document = body.document().clone();
-    uncheck(&mut document);
+    uncheck(&mut document.0);
     Body::from_stored(document)
 }
 

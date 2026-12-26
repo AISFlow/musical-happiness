@@ -4,6 +4,7 @@
   under them to bring back, and in a shared workspace the team's challenge
   beside them on a wide page and under them otherwise. A new routine, a
   change and a day are edited over the page (RoutineEditor, RoutineDayEditor).
+  The reader's days are saved as a CSV file to look back on (routine-csv.ts).
   The team docks beside the cards once the page is wide, and the cards stand
   in two columns once there is room beside it: measured, not queried, so the
   app's stylesheet gains no rule for it.
@@ -13,6 +14,7 @@
 
   import { onDestroy, untrack } from 'svelte';
 
+  import FileDownIcon from '@lucide/svelte/icons/file-down';
   import PlusIcon from '@lucide/svelte/icons/plus';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -26,6 +28,7 @@
   import RoutineDayEditor from './RoutineDayEditor.svelte';
   import RoutineEditor from './RoutineEditor.svelte';
   import RoutineTeamPanel from './RoutineTeamPanel.svelte';
+  import { logged, saveRoutineCsv } from './routine-csv.ts';
   import { RoutinesStore } from './routines.svelte.ts';
 
   let { workspace, workspaceId }: { workspace: Workspace; workspaceId: string } = $props();
@@ -97,17 +100,32 @@
         <h1>{m.routine_title()}</h1>
         <p>{m.routine_subtitle()}</p>
       </div>
-      <Button
-        class="roomy:min-h-touch"
-        disabled={!list}
-        data-testid="routine-new"
-        onclick={(event: MouseEvent) => {
-          edit(undefined, event.currentTarget as HTMLElement);
-        }}
-      >
-        <PlusIcon class="size-4" aria-hidden="true" />
-        {m.routine_new()}
-      </Button>
+      <div class="actions">
+        {#if list && logged(list)}
+          <Button
+            variant="outline"
+            class="roomy:min-h-touch"
+            data-testid="routine-export-csv"
+            onclick={() => {
+              saveRoutineCsv(list);
+            }}
+          >
+            <FileDownIcon class="size-4" aria-hidden="true" />
+            {m.routine_export_csv()}
+          </Button>
+        {/if}
+        <Button
+          class="roomy:min-h-touch"
+          disabled={!list}
+          data-testid="routine-new"
+          onclick={(event: MouseEvent) => {
+            edit(undefined, event.currentTarget as HTMLElement);
+          }}
+        >
+          <PlusIcon class="size-4" aria-hidden="true" />
+          {m.routine_new()}
+        </Button>
+      </div>
     </header>
 
     {#if store.writeFailed}
@@ -155,6 +173,7 @@
                   {routine}
                   today={list.today}
                   {locale}
+                  timeZone={workspace.regional.timeZone}
                   onEdit={edit}
                   onPickDay={(
                     picked: RoutineView,
@@ -239,6 +258,12 @@
     gap: 0.75rem;
     padding-bottom: 0.75rem;
     border-bottom: 1px solid var(--border);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   h1 {

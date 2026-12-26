@@ -51,7 +51,7 @@ fn named_in(document: &Value, named: &mut Named) {
 pub(crate) fn collect_named_ids<'a>(bodies: impl IntoIterator<Item = &'a Body>) -> Named {
     let mut named = Named::default();
     for body in bodies {
-        named_in(body.document(), &mut named);
+        named_in(&body.document().0, &mut named);
     }
     named
 }
@@ -89,7 +89,7 @@ impl App {
         preloaded: Option<&ContainerAttachments>,
     ) -> Result<Names, AppError> {
         let mut asked = Named::default();
-        named_in(body.document(), &mut asked);
+        named_in(&body.document().0, &mut asked);
         let Named {
             files,
             users,

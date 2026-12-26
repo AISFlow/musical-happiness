@@ -20,7 +20,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::card_property::{CardPropertyDefinition, PropertyType};
-use crate::{JsonMap, PropertyValue};
+use crate::{JsonMap, PropertyValue, RelationItem};
 
 /// The most cards one relation value names.
 pub const RELATION_LIMIT: usize = 50;
@@ -146,7 +146,7 @@ pub enum RelationLinkError {
     InvalidLagDays,
 }
 
-/// Validates and normalizes a single JSON value as a [`RelationLink`].
+/// Validates and normalizes one item of a relation value as a [`RelationLink`].
 ///
 /// Rejects non-objects (including legacy string card IDs), unknown fields, empty `card`,
 /// unknown or non-string `kind`, and non-integer or out-of-range `lagDays`.
@@ -154,8 +154,10 @@ pub enum RelationLinkError {
 /// # Errors
 ///
 /// Returns the [`RelationLinkError`] describing the first violation.
-pub fn parse_relation_link(value: &Value) -> Result<RelationLink, RelationLinkError> {
-    let Some(map) = value.as_object() else {
+pub fn parse_relation_link<'v>(
+    item: impl Into<RelationItem<'v>>,
+) -> Result<RelationLink, RelationLinkError> {
+    let Some(map) = item.into().0.as_object() else {
         return Err(RelationLinkError::NotAnObject);
     };
     for key in map.keys() {
@@ -163,12 +165,10 @@ pub fn parse_relation_link(value: &Value) -> Result<RelationLink, RelationLinkEr
             return Err(RelationLinkError::UnknownField { field: key.clone() });
         }
     }
-    let Some(card) = map.get("card").and_then(Value::as_str) else {
-        return Err(RelationLinkError::MissingOrInvalidCard);
+    let card = match map.get("card").and_then(Value::as_str) {
+        None | Some("") => return Err(RelationLinkError::MissingOrInvalidCard),
+        Some(card) => card,
     };
-    if card.is_empty() {
-        return Err(RelationLinkError::MissingOrInvalidCard);
-    }
     let kind = match map.get("kind") {
         None => RelationKind::Fs,
         Some(Value::String(raw)) => raw
@@ -198,8 +198,8 @@ pub fn parse_relation_link(value: &Value) -> Result<RelationLink, RelationLinkEr
 
 /// Extracts the `card` identifier string from a stored relation link JSON object, if present.
 #[must_use]
-pub fn relation_link_card(item: &Value) -> Option<&str> {
-    item.as_object()?.get("card")?.as_str()
+pub fn relation_link_card<'v>(item: impl Into<RelationItem<'v>>) -> Option<&'v str> {
+    item.into().0.as_object()?.get("card")?.as_str()
 }
 
 /// Converts a slice of [`RelationLink`] values into a normalized JSON array.

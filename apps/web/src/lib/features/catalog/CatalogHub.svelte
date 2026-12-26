@@ -18,7 +18,14 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { CatalogHub } from './catalog-hub.svelte.ts';
-  import { NO_FILTERS, queryOf, type CatalogFilters, type CatalogView } from './catalog.ts';
+  import {
+    NO_FILTERS,
+    queryOf,
+    SERVER_SORT,
+    type CatalogFilters,
+    type CatalogSort,
+    type CatalogView,
+  } from './catalog.ts';
   import CatalogDrawer from './CatalogDrawer.svelte';
   import CatalogEntries from './CatalogEntries.svelte';
   import CatalogFilterBar from './CatalogFilterBar.svelte';
@@ -39,6 +46,7 @@
   let selected = $state<string | undefined>(undefined);
   let view = $state<CatalogView>('gallery');
   let filters = $state<CatalogFilters>({ ...NO_FILTERS });
+  let sort = $state<CatalogSort>(SERVER_SORT);
 
   let entryOpen = $state(false);
   let editing = $state.raw<CatalogEntry | undefined>(undefined);
@@ -202,7 +210,7 @@
       onRetry={() => void hub?.loadCatalogs()}
     />
     {#if hub.catalogs.length > 0}
-      <CatalogFilterBar bind:filters bind:view />
+      <CatalogFilterBar bind:filters bind:sort bind:view />
       <RecapCard
         recap={hub.recap}
         status={hub.recapStatus}
@@ -216,6 +224,8 @@
         {workspace}
         {view}
         {filters}
+        {sort}
+        title={selectedCatalog?.title ?? m.catalog_title()}
         onOpen={openEntry}
         onAdd={addEntry}
         onRetry={() => void hub?.loadEntries(query)}

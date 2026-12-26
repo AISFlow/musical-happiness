@@ -22,7 +22,7 @@ pub const OPERATOR_REASON_MAX_CHARS: usize = 500;
 /// Maximum length in Unicode scalar values of an operator audit inspection `note`.
 pub const OPERATOR_NOTE_MAX_CHARS: usize = 500;
 
-/// Active terms of service and privacy policy version strings (`termsVersion` / `privacyVersion`).
+/// Maximum length in Unicode scalar values of a policy version (`termsVersion` / `privacyVersion`).
 pub const POLICY_VERSION_MAX_CHARS: usize = 64;
 
 /// Maximum length in Unicode scalar values of an operator user search query.
@@ -37,7 +37,7 @@ pub const OPERATOR_REGISTER_MAX_LIMIT: u32 = 200;
 /// Maximum results returned by an operator user search.
 pub const OPERATOR_SEARCH_MAX_RESULTS: u32 = 50;
 
-/// Validates an operator `reason` field: trimmed non-empty, bounded, no control chars.
+/// Trims and checks an operator `reason`: 1 to [`OPERATOR_REASON_MAX_CHARS`], no control chars.
 ///
 /// # Errors
 ///
@@ -68,7 +68,7 @@ pub fn operator_reason(raw: &str) -> Result<String, AuthParamError> {
     Ok(trimmed.to_owned())
 }
 
-/// Validates an optional operator audit inspection `note`: trimmed, bounded, no control chars.
+/// Trims and checks an inspection `note`: at most [`OPERATOR_NOTE_MAX_CHARS`], no control chars.
 ///
 /// # Errors
 ///

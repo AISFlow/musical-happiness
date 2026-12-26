@@ -15,28 +15,9 @@ use serde_json::{Value, json};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    check, check_hdr, enc, parse_propfind_entries, propfind, send, send_hdr,
+    PROPPATCH_XML, check, check_hdr, enc, parse_propfind_entries, propfind, send, send_hdr,
+    set_member_role, user_id_of,
 };
-
-const PROPPATCH_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
-<D:propertyupdate xmlns:D="DAV:">
-  <D:set><D:prop><Z:custom xmlns:Z="http://example.test/ns">ok</Z:custom></D:prop></D:set>
-</D:propertyupdate>"#;
-
-async fn user_id_of(client: &crate::common::Client) -> String {
-    let me: Value = client.get("/users/me").await.ok_json();
-    me["id"].as_str().expect("user id").to_owned()
-}
-
-async fn set_member_role(ts: &TestServer, container_id: &str, user_id: &str, role: &str) {
-    ts.client
-        .post(
-            &format!("{TEST_WS}/containers/{container_id}/members"),
-            &json!({"userId": user_id, "role": role}),
-        )
-        .await
-        .check_ok();
-}
 
 #[tokio::test]
 async fn dav_vault_preconditions_empty_range_416_and_transfer_rules() {
