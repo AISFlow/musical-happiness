@@ -38,6 +38,7 @@
 <IconButton
   label={m.calendar_copy_schedule()}
   data-testid="copy-schedule"
+  data-print-hide
   class="shrink-0"
   onclick={copy}
 >
@@ -45,6 +46,7 @@
 </IconButton>
 <div
   class="pointer-events-none fixed inset-x-0 top-[calc(var(--safe-top)+0.5rem)] z-60 flex justify-center px-3"
+  data-print-hide
 >
   <p
     role="status"

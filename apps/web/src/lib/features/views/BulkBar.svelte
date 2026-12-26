@@ -6,7 +6,7 @@
   "N selected", then whom the cards are given to, their status (what the view
   groups by, else the board's status) and their due date, each opening the
   editor a card has for it; then the other properties ("Properties"), the two
-  that copy the cards as a table (copy-cards.ts; the line above the bar says
+  that copy the cards as a table (cards-table.ts; the line above the bar says
   what came of it), Delete, and a button that lets the selection go. A property
   chosen from the menu stays in the bar as a button of its own until the
   selection goes.

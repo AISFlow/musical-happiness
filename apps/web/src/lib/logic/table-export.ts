@@ -4,7 +4,10 @@
  *
  * The CSV is the one a file of the view holds (csv.ts: RFC 4180, a text a
  * spreadsheet would run as a formula written after an apostrophe) without the
- * byte order mark, which a paste would put into the first cell. The Markdown is
+ * byte order mark, which a paste would put into the first cell, and with each
+ * text on one line. A spreadsheet reads a paste by its tabs and line breaks,
+ * whatever quotes they stand in: what follows one inside a text would be a cell
+ * of its own, and run where it starts like a formula. The Markdown is
  * a GitHub table: the marks in a text are escaped (view-markdown.ts), a line
  * break is a `<br>`, and a column of numbers stands to the right.
  */
@@ -18,9 +21,15 @@ export type TableFormat = 'csv' | 'markdown';
 
 type Rows = readonly (readonly ExportCell[])[];
 
+/** What a paste is cut into cells at. */
+const CELL_BREAKS = /[\t\r\n\v\f\u0085\u2028\u2029]+/g;
+
 /** The rows as CSV for the clipboard: lines between CRLF, no mark before them and no line after. */
 export function clipboardCsv(rows: Rows): string {
-  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+  // On one line before it is guarded: what a break at its start hid is then what it starts with.
+  const cellText = (cell: ExportCell): string =>
+    csvCell(typeof cell === 'string' ? cell.replace(CELL_BREAKS, ' ') : cell);
+  return rows.map((row) => row.map(cellText).join(',')).join('\r\n');
 }
 
 function markdownCell(cell: ExportCell): string {

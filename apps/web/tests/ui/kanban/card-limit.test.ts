@@ -264,6 +264,32 @@ describe('the keys of a board', () => {
     expect(board.cards).toHaveLength(4);
   });
 
+  it('make no card while the column is carried by the keyboard', async () => {
+    const { board, onOpenCard } = await mount();
+    const heading = (): HTMLElement => within('todo', '[data-column-heading]');
+    heading().focus();
+    await press(' ');
+    await waitFor(() => {
+      expect(heading()).toHaveAttribute('data-drag-carried');
+      expect(heading()).toHaveFocus();
+    });
+    expect(await press('n')).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(board.cards).toHaveLength(3);
+    expect(onOpenCard).not.toHaveBeenCalled();
+
+    // Put down again, the key is the column's.
+    await press('Escape');
+    await waitFor(() => {
+      expect(heading()).not.toHaveAttribute('data-drag-carried');
+    });
+    heading().focus();
+    await press('n');
+    await waitFor(() => {
+      expect(board.cards).toHaveLength(4);
+    });
+  });
+
   it('go by the order of a long column, to cards it has not drawn', async () => {
     const [seed] = PLAN.cards;
     if (!seed) throw new Error('the plan has no card');

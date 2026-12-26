@@ -11,7 +11,6 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
   import { offeredQuickFilters } from '$lib/logic/quick-filter.ts';
-  import { userDisplayName } from '$lib/logic/users.ts';
   import { filterNarrows } from '$lib/logic/view-filter.ts';
   import type { BoardView, FilterGroup } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -41,10 +40,8 @@
     doneWhen: board.board?.doneWhen,
     locale: board.workspace.locale,
     timeZone: board.workspace.regional.timeZone,
-    personName: (userId: string) => {
-      const user = board.workspace.user(userId);
-      return user ? userDisplayName(user) : m['centerPanel.unknown-user']();
-    },
+    personName: (userId: string) =>
+      board.workspace.userName(userId) ?? m['centerPanel.unknown-user'](),
   });
   const chips = $derived.by<FilterChip[]>(() => {
     const { filter } = view.fields;

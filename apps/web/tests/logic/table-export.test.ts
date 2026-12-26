@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import { CSV_BOM } from '$lib/logic/csv.ts';
+import { CSV_BOM, csvText } from '$lib/logic/csv.ts';
 import { clipboardCsv, markdownTable, viewTableText } from '$lib/logic/table-export.ts';
 import { markdownText } from '$lib/logic/view-markdown.ts';
 import type { RowsBoard } from '$lib/logic/view-rows.ts';
@@ -30,10 +30,24 @@ describe('a table as CSV for the clipboard', () => {
     expect(csv).toBe(
       [
         '"Title","Note","Hours"',
-        '"He said ""go"", then left","two\nlines",3.5',
+        '"He said ""go"", then left","two lines",3.5',
         `"'=HYPERLINK(""https://evil.test"")","'@SUM(A1)",-2`,
       ].join('\r\n'),
     );
+  });
+
+  it.each([
+    ['at its start, after a line break', '\n=SUM(A1:A2)', `"' =SUM(A1:A2)"`],
+    ['at its start, after a tab', '\t+1+1', `"' +1+1"`],
+    ['on a line of its own', 'ok\r\n=1+1\nend', '"ok =1+1 end"'],
+    ['behind a tab', 'ok\t=1+1', '"ok =1+1"'],
+    ['behind a line separator', 'ok\u2028@SUM(A1)', '"ok @SUM(A1)"'],
+  ])('gives a paste no cell of its own for a formula %s', (_, text, cell) => {
+    expect(clipboardCsv([['Title', text]])).toBe(`"Title",${cell}`);
+  });
+
+  it('leaves the file of the view its line breaks', () => {
+    expect(csvText([['two\nlines']])).toBe(`${CSV_BOM}"two\nlines"\r\n`);
   });
 
   it('has no byte order mark, which a paste would put into the first cell', () => {

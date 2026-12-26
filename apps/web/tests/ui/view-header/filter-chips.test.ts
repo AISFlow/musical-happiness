@@ -14,9 +14,11 @@ import { DONE_FILTER_ID } from '$lib/logic/filter-done.ts';
 import type { BoardView, FilterClause, FilterGroup } from '$lib/logic/wire.ts';
 import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { eraseUser } from '$lib/state/memory/users.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { openFirstBoard, setup } from '../../state/support.ts';
-import { fakeClipboard, PLAN, viewCalled } from '../views/plan-seed.ts';
+import { cardCalled, fakeClipboard, PLAN, viewCalled } from '../views/plan-seed.ts';
 
 import Harness from './Harness.svelte';
 
@@ -113,6 +115,34 @@ describe('the chips of a filter', () => {
     });
   });
 
+  it('name a person whose account was deleted as that, not with nothing', async () => {
+    const owner = { id: 'owner', name: 'Owner', type: 'person' as const, options: [] };
+    const plan = { ...PLAN, board: { ...PLAN.board } };
+    plan.board.cardProperties = [...PLAN.board.cardProperties, owner];
+    const made = setup([plan]);
+    await made.workspace.load();
+    const gone = [...made.world.users.keys()].find((id) => id !== made.workspace.me?.id) ?? '';
+    eraseUser(made.world, gone);
+    const workspace = new Workspace({
+      backend: made.backend,
+      locale: () => 'en',
+      goneUserName: () => 'Deleted user',
+    });
+    const { board } = await openFirstBoard({ ...made, workspace });
+    await workspace.learnUsers([gone]);
+    const view = viewCalled(board, 'Table');
+    await board.setViewFields(view.id, {
+      filter: group(
+        'and',
+        clause('owner', 'includes', gone),
+        clause('owner', 'includes', 'nobody'),
+      ),
+    });
+    render(Harness, { props: { board, viewId: view.id } });
+    expect(chips()).toEqual(['Owner: Deleted user', 'Owner: Unknown user']);
+    expect(clear('Owner: Deleted user')).toBeInTheDocument();
+  });
+
   it('are read, not changed, by a reader who may not change the view', async () => {
     await mount(group('and', TODO), true);
     expect(chips()).toEqual(['Status: To do']);
@@ -148,9 +178,14 @@ describe('a condition in words', () => {
 });
 
 describe('the copies in the "…" of a table', () => {
-  /** Opens "…" over a view that shows the cards to do, or as `fields` say. */
-  async function openMore(title: string, fields: Partial<BoardView['fields']> = {}): Promise<void> {
+  /** Opens "…" over a view that shows the cards to do, or as `fields` say, once `prepare` is through. */
+  async function openMore(
+    title: string,
+    fields: Partial<BoardView['fields']> = {},
+    prepare?: (board: BoardStore) => Promise<unknown>,
+  ): Promise<void> {
     const { board } = await openFirstBoard(setup([PLAN]));
+    await prepare?.(board);
     const view = viewCalled(board, title);
     const shown = {
       ...view,
@@ -223,6 +258,27 @@ describe('the copies in the "…" of a table', () => {
       expect(screen.getByTestId('copy-status')).toHaveTextContent('Cards: 1');
     });
     expect(titles()).toEqual(['"Title"', '"Gamma"']);
+  });
+
+  it('have a sub-card under its card, whatever stands between them on the board', async () => {
+    const writeText = fakeClipboard();
+    await openMore('Table', { filter: group('and') }, (board) =>
+      board.changeCard(cardCalled(board, 'Gamma').id, (card) => ({
+        ...card,
+        parentId: cardCalled(board, 'Alpha').id,
+      })),
+    );
+    await press('copy-csv');
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledOnce();
+    });
+    const rows = (writeText.mock.lastCall?.[0] ?? '').split('\r\n');
+    expect(rows.map((row) => row.split(',')[0])).toEqual([
+      '"Title"',
+      '"Alpha"',
+      '"Gamma"',
+      '"\'=1+1 | Beta"',
+    ]);
   });
 
   it('are not offered by a view that is no table, which still saves its file', async () => {

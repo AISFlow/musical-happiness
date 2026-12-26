@@ -4,8 +4,8 @@
  * the focus is in, as its "New" button does.
  *
  * They are the keys of a card or the heading of a column that has the focus
- * itself, never of a field or a button in one. While a card is carried the arrow
- * keys carry it: the sortable takes them first.
+ * itself, never of a field or a button in one, nor of one that is carried: the
+ * sortable has the keys then, and a card made meanwhile would open under them.
  *
  * Up and down go by the order of the column, not by what is drawn of it: a long
  * column draws only the cards near what is in sight (column-window.ts), and is
@@ -76,6 +76,7 @@ export class BoardKeys {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const from = event.target;
     if (!(from instanceof HTMLElement) || !from.matches(`${CARD}, ${HEADING}`)) return;
+    if (from.hasAttribute('data-drag-carried')) return;
     const column = from.closest<HTMLElement>('[data-column]');
     if (!column) return;
 

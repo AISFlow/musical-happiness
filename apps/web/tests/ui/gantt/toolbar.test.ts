@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Gantt from '$lib/features/views/gantt/Gantt.svelte';
 import Toolbar from '$lib/features/views/gantt/Toolbar.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
-import type { CalendarDate } from '$lib/logic/dates.ts';
+import { startOfDay, type CalendarDate } from '$lib/logic/dates.ts';
 
 import { openFirstBoard, setup } from '../../state/support.ts';
 import { contrast, over, parseOklch, type Color } from '../../support/color.ts';
@@ -128,7 +128,8 @@ describe('a Gantt chart', () => {
   const WIDTH = 600;
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 16, 3) });
+    // The 16th from Alaska to Kiritimati, whichever zone the tests run in.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 16, 9, 30) });
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(WIDTH);
   });
 
@@ -160,6 +161,19 @@ describe('a Gantt chart', () => {
     expect(scroller.scrollLeft).toBe(left);
     await fireEvent.scroll(scroller);
     expect(today()).not.toHaveAttribute('data-away');
+  });
+
+  it('goes to the new day as soon as it is midnight for the reader', async () => {
+    vi.useRealTimers();
+    // 15 seconds before the 17th in the reader's time zone, which is the device's here.
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const midnight = startOfDay(day('2026-12-17'), timeZone);
+    vi.useFakeTimers({ now: midnight - 15_000, shouldAdvanceTime: true });
+    const scroller = await mount();
+    await scrollTo(scroller, scroller.scrollLeft + WIDTH);
+    expect(today()).toHaveAccessibleName('Today, go to December 16');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(today()).toHaveAccessibleName('Today, go to December 17');
   });
 
   it('copies the cards of the days in sight, not those scrolled away', async () => {
