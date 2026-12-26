@@ -23,7 +23,14 @@ import {
   type ReviewWords,
 } from '$lib/logic/weekly-review-markdown.ts';
 import { reviewSpan } from '$lib/logic/weekly-review-period.ts';
-import { createCard, type Card, type Container } from '$lib/logic/wire.ts';
+import {
+  createCard,
+  isCardTemplate,
+  type Block,
+  type Card,
+  type Container,
+  type PropertyValue,
+} from '$lib/logic/wire.ts';
 
 const SEOUL = 'Asia/Seoul';
 const HOUR = 3_600_000;
@@ -72,12 +79,15 @@ describe('completed cards', () => {
   } as unknown as Container;
   const cardOf = (
     title: string,
-    properties: Card['fields']['properties'],
+    properties: Record<string, PropertyValue>,
     updatedAt = at('2026-12-23'),
-  ): Card => {
-    const card = createCard();
-    return { ...card, id: title, title, updatedAt, fields: { ...card.fields, properties } };
-  };
+    isTemplate = false,
+  ): Card => ({
+    ...createCard({ type: 'card', fields: { properties, isTemplate } } as unknown as Block),
+    id: title,
+    title,
+    updatedAt,
+  });
   const mine = { status: 'done', owner: 'me' };
   const read = (cards: Card[], changes: Partial<Container> = {}, leftOut = 0) =>
     completedFigures([{ board: { ...board, ...changes }, cards }], leftOut, {
@@ -104,8 +114,8 @@ describe('completed cards', () => {
       count: 0,
       boardsLeftOut: 1,
     });
-    const template = cardOf('Template', mine);
-    template.fields = { ...template.fields, isTemplate: true };
+    const template = cardOf('Template', mine, at('2026-12-23'), true);
+    expect(isCardTemplate(template)).toBe(true);
     expect(read([template]).count).toBe(0);
   });
 

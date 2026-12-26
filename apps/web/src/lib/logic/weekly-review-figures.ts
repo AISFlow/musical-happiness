@@ -15,7 +15,7 @@ import { isDoneValue } from './recurrence.ts';
 import { isDone, type DayValue, type RoutineKindWord } from './routine-days.ts';
 import { msInRange, TIME_ENTRY_KINDS, type TimeEntryKind } from './time.ts';
 import { isWithin, type ReviewSpan } from './weekly-review-period.ts';
-import { cardProperty, parseDateValue, type Card, type Container } from './wire.ts';
+import { cardProperty, isCardTemplate, parseDateValue, type Card, type Container } from './wire.ts';
 
 /** How many names a list of the review gives; the count beside it is of all. */
 export const NAMED = 10;
@@ -57,7 +57,7 @@ export function completedFigures(
     return cards
       .filter(
         (card) =>
-          !card.fields.isTemplate &&
+          !isCardTemplate(card) &&
           isDoneValue(rule, cardProperty(card, rule.propertyId)) &&
           isAssigned(board, card, userId),
       )

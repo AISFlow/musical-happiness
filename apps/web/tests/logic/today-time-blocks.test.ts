@@ -16,10 +16,10 @@ import {
   DAY_END_MIN,
   DAY_START_MIN,
   freeStart,
+  keptPlan,
   MAX_BLOCKS,
   overlapsOf,
   placeBlock,
-  planText,
   readPlan,
   removeBlock,
   swapBlock,
@@ -156,8 +156,8 @@ describe('a plan read back', () => {
   it('is the plan that was kept, with no title in it', () => {
     const plan = planOf(card('a', at(9)), { ...card('b', at(10)), kind: 'routine' });
     const named = plan.map((block) => ({ ...block, title: 'Secret name' }));
-    expect(planText(named)).not.toContain('Secret');
-    expect(readPlan(JSON.parse(planText(named)))).toEqual(plan);
+    expect(JSON.stringify(keptPlan(named))).not.toContain('Secret');
+    expect(readPlan(JSON.parse(JSON.stringify(keptPlan(named))))).toEqual(plan);
   });
 
   it.each([undefined, null, 'text', 7, [], {}, { blocks: 'x' }, { blocks: [null, 3, {}] }])(

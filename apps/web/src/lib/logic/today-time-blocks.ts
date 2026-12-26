@@ -171,16 +171,17 @@ export function dayTotals(blocks: readonly TimeBlock[], nowMin: number): DayTota
 export const dayPartOf = (startMin: number): DayPart =>
   DAY_PARTS.findLast(({ from }) => startMin >= from)?.part ?? 'morning';
 
-/** The text a plan is kept as. */
-export const planText = (blocks: readonly TimeBlock[]): string =>
-  JSON.stringify({
-    blocks: blocks.map(({ kind, refId, startMin, durationMin }) => ({
-      kind,
-      refId,
-      startMin,
-      durationMin,
-    })),
-  });
+/** What is kept of a plan, for `readPlan` to read back: what each block names, and no title. */
+export const keptPlan = (
+  blocks: readonly TimeBlock[],
+): { readonly blocks: readonly TimeBlock[] } => ({
+  blocks: blocks.map(({ kind, refId, startMin, durationMin }) => ({
+    kind,
+    refId,
+    startMin,
+    durationMin,
+  })),
+});
 
 function readBlock(value: unknown): TimeBlock | undefined {
   if (typeof value !== 'object' || value === null) return undefined;

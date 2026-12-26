@@ -1,5 +1,5 @@
 /**
- * The focus timer as it is kept in the browser (`FocusState` as JSON), and read
+ * The focus timer as it is kept in the browser (a `FocusState` as it is), read
  * back: another version of the app, another tab or a person may have written it,
  * so every part is checked, and one that is not as it should be starts over.
  */
@@ -137,5 +137,3 @@ export function readFocus(kept: unknown): FocusState {
     ended: readEnded(fields.ended),
   };
 }
-
-export const focusText = (state: FocusState): string => JSON.stringify(state);

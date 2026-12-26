@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { blockOf, entryRequestOf, pastEntryOf } from '$lib/logic/pomodoro-log.ts';
-import { focusText, readFocus } from '$lib/logic/pomodoro-stored.ts';
+import { readFocus } from '$lib/logic/pomodoro-stored.ts';
 import {
   aimAt,
   FIRST_FOCUS,
@@ -235,7 +235,7 @@ describe('the timer read back', () => {
     const state = tracked(withTracks(aimAt(FIRST_FOCUS, CARD, T0), true), 'e1', T0);
     const done = settled(start(aimAt(FIRST_FOCUS, OTHER, T0), T0), T0 + 25 * MIN);
     for (const one of [state, pause(state, T0 + MIN), done]) {
-      expect(readFocus(JSON.parse(focusText(one)))).toEqual(one);
+      expect(readFocus(JSON.parse(JSON.stringify(one)))).toEqual(one);
     }
   });
 

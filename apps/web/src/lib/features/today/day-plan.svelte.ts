@@ -11,7 +11,7 @@ import { on } from 'svelte/events';
 
 import { forgetStored, readStoredJson, writeStored } from '$lib/device-storage.ts';
 import { addDays, type CalendarDate } from '$lib/logic/dates.ts';
-import { planText, readPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
+import { keptPlan, readPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
 
 const PREFIX = 'fvoci:day-plan:';
 /** Days a plan is kept past its own: a reader who flies west is on the day before again. */
@@ -43,7 +43,7 @@ export class DayPlan {
     const next = edit(this.blocks);
     if (next === this.blocks) return;
     this.blocks = next;
-    this.kept = writeStored(this.#key, next.length > 0 ? planText(next) : null);
+    this.kept = writeStored(this.#key, next.length > 0 ? JSON.stringify(keptPlan(next)) : null);
   }
 
   /** Follows what other tabs make of the plan, and forgets this reader's old ones. */

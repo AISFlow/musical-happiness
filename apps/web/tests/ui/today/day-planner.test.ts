@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
 import TodayTools from '$lib/features/today/TodayTools.svelte';
-import { planText, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
+import { keptPlan, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
 import { isOwnSpace } from '$lib/state/backend.ts';
 
 import { makeToday, stopClock, type TodayMade } from './support.ts';
@@ -65,7 +65,7 @@ describe('the plan of the day', () => {
     cleanup();
 
     const block: TimeBlock = { kind: 'card', refId: card.id, startMin: 600, durationMin: 30 };
-    localStorage.setItem(keyOf(made), planText([block]));
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
     showTools(made);
     await screen.findByTestId('day-planner');
     expect(rows()).toEqual(['Paper 10:00 AM']);
@@ -133,7 +133,7 @@ describe('the plan of the day', () => {
       startMin: 840,
       durationMin: 45,
     };
-    localStorage.setItem(keyOf(made), planText([block]));
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
     window.dispatchEvent(new StorageEvent('storage', { key: keyOf(made, '2026-12-28') }));
     expect(rows()).toEqual(['Paper 12:00 PM']);
     window.dispatchEvent(new StorageEvent('storage', { key: keyOf(made) }));

@@ -20,7 +20,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { readStoredJson, writeStored } from '$lib/device-storage.ts';
 import type { DisplayContext } from '$lib/logic/format.ts';
 import { blockOf, entryRequestOf, pastEntryOf } from '$lib/logic/pomodoro-log.ts';
-import { focusText, readFocus } from '$lib/logic/pomodoro-stored.ts';
+import { readFocus } from '$lib/logic/pomodoro-stored.ts';
 import {
   aimAt,
   FIRST_FOCUS,
@@ -260,7 +260,7 @@ export class FocusSession {
   #set(next: FocusState): void {
     if (next === this.state) return;
     this.#take(next);
-    this.kept = writeStored(this.#key, focusText(next));
+    this.kept = writeStored(this.#key, JSON.stringify(next));
     if (next.closing.length > 0) void this.closeEntries();
   }
 
