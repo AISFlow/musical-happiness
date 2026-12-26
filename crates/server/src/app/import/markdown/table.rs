@@ -22,6 +22,7 @@ impl Converter<'_> {
         let Some(Frame::TableCell(inlines)) = self.frames.pop() else {
             return;
         };
+        let inlines = self.finish_run(inlines);
         if let Some(Frame::TableRow { cells, .. }) = self.frames.last_mut() {
             cells.push(inlines);
         }
