@@ -3,9 +3,10 @@
 use serde_json::Value;
 
 use super::suggestion::is_suggestion_meta;
+use crate::JsonMap;
 use crate::action_button::is_valid_action_button_actions;
 use crate::id::is_id;
-use crate::{JsonMap, PropertyValue};
+use crate::json_types::PropertyValueRef;
 
 /// The longest link or bookmark URL, in UTF-16 code units.
 pub(super) const HREF_MAX: usize = 2048;
@@ -243,8 +244,8 @@ pub(super) fn node_members_hold_nul(members: &JsonMap) -> bool {
 }
 
 /// Whether a property value holds U+0000, which PostgreSQL cannot store in `jsonb`.
-pub(crate) fn property_holds_nul(value: &PropertyValue) -> bool {
-    holds_nul_value(&value.0)
+pub(crate) fn property_holds_nul(value: PropertyValueRef<'_>) -> bool {
+    holds_nul_value(value.0)
 }
 
 fn holds_nul_value(value: &Value) -> bool {

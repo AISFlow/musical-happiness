@@ -361,6 +361,33 @@ fn a_body_shows_at_most_ten_board_views() {
     );
 }
 
+/// A body embeds at most twenty synced blocks and twenty action buttons, wherever they
+/// stand; two of one block count twice.
+#[test]
+fn a_body_embeds_at_most_twenty_synced_blocks_and_twenty_action_buttons() {
+    let id = "01a1c8e0-e250-735f-b851-4aaaa2ad0001";
+    let steps = json!([{"type": "create_card", "boardId": id, "title": "New"}]).to_string();
+    let synced = json!({"type": "syncedBlock", "attrs": {"id": id}});
+    let button = json!({"type": "actionButton", "attrs": {"label": "Go", "actionsJson": steps}});
+    let embeds = |body: &Body| (body.synced_block_count(), body.action_button_count());
+    for (embed, counts, refusal) in [
+        (synced, (20, 0), BodyError::TooManySyncedBlocks),
+        (button, (0, 20), BodyError::TooManyActionButtons),
+    ] {
+        let twenty = vec![embed.clone(); 20];
+        let parsed = Body::parse(document(&twenty))
+            .expect("twenty")
+            .expect("not empty");
+        assert_eq!(embeds(&parsed), counts, "{embed}");
+        let mut twenty_one = twenty;
+        twenty_one.push(json!({"type": "details", "content": [
+            {"type": "detailsSummary"},
+            {"type": "detailsContent", "content": [embed]},
+        ]}));
+        assert_eq!(Body::parse(document(&twenty_one)), Err(refusal));
+    }
+}
+
 /// A body shows at most twenty transclusions, wherever they stand; the twenty-first is
 /// refused once all else of the body is allowed.
 #[test]

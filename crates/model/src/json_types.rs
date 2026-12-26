@@ -1,7 +1,11 @@
 //! Named JSON payload newtypes shared across domain modules.
 //!
-//! Each wrapper is `#[serde(transparent)]` over [`serde_json::Value`] so wire JSON and
-//! OpenAPI schemas stay byte-identical while signatures name the domain payload they carry.
+//! They are of two kinds, so that signatures name the domain payload they carry:
+//!
+//! - Owned ([`BodyDocument`], [`BodyNode`], [`PropertyValue`]): `#[serde(transparent)]`
+//!   over [`serde_json::Value`], so wire JSON and OpenAPI schemas are those of the value.
+//! - Borrowed ([`BodyNodeRef`], [`RelationItem`], [`PropertyValueRef`]): a read-only view of
+//!   a value where it lies, to look at it without a copy. They are no part of the wire.
 
 use std::fmt;
 use std::ops::Index;
@@ -183,3 +187,7 @@ impl PartialEq<PropertyValue> for Value {
         *self == other.0
     }
 }
+
+/// A property value read where it lies, such as an answer not yet known to be kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PropertyValueRef<'v>(pub(crate) &'v Value);

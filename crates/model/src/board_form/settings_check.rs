@@ -9,10 +9,12 @@ use super::{
     FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_TEXT_MAX_CHARS, FieldCondition, FormField,
     RandomAssignment, is_asked_type,
 };
+use crate::allowlist::property_holds_nul;
+use crate::card_property::check_value_of;
+use crate::json_types::PropertyValueRef;
 use crate::{
-    CardPropertyDefinition, JsonMap, PropertyType, PropertyValue, RefusalReason, Refusals,
-    allowlist::property_holds_nul, clear_values_of_another_kind, validate_card_property_kinds,
-    validate_card_property_values,
+    CardPropertyDefinition, JsonMap, PropertyType, RefusalReason, Refusals,
+    clear_values_of_another_kind,
 };
 
 impl BoardFormSettings {
@@ -114,7 +116,7 @@ impl BoardFormSettings {
         defaults.retain(|id, value| {
             !value.is_null()
                 && asked_definition(definitions, id).is_some_and(|definition| {
-                    check_value(definition, PropertyValue(value.clone())).is_ok()
+                    check_value(definition, PropertyValueRef(value)).is_ok()
                 })
         });
         let set = |id: &str| asked.contains(id) || self.default_properties.contains_key(id);
@@ -272,7 +274,7 @@ fn check_defaults(
                 RefusalReason::Invalid,
                 "the form asks for this property",
             );
-        } else if let Err(detail) = check_value(definition, PropertyValue(value.clone())) {
+        } else if let Err(detail) = check_value(definition, PropertyValueRef(value)) {
             refused.refuse_within("defaultProperties", id, RefusalReason::Invalid, detail);
         }
     }
@@ -280,16 +282,17 @@ fn check_defaults(
 
 /// Checks `value` as the value of `definition`: its shape, its kind, and that no text of
 /// it is longer than an answer may be or holds U+0000. A text and a phone number are a
-/// text or nothing (`null`), never a list, and no choice of a `multiSelect` is empty.
+/// text or nothing (`null`), never a list, and no choice of a `multiSelect` is empty. The
+/// value is only read: an answer of a stranger is not copied before it is let in.
 ///
 /// # Errors
 ///
 /// Returns what is wrong with it, in English.
 pub(super) fn check_value(
     definition: &CardPropertyDefinition,
-    value: PropertyValue,
+    value: PropertyValueRef<'_>,
 ) -> Result<(), String> {
-    let texts: Vec<&str> = match &value.0 {
+    let texts: Vec<&str> = match value.0 {
         Value::String(text) => vec![text],
         Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
@@ -300,7 +303,7 @@ pub(super) fn check_value(
     {
         return Err(format!("at most {FORM_ANSWER_MAX_CHARS} characters"));
     }
-    if property_holds_nul(&value) {
+    if property_holds_nul(value) {
         return Err("the value holds the character U+0000".to_owned());
     }
     match definition.property_type {
@@ -317,11 +320,7 @@ pub(super) fn check_value(
         }
         _ => {}
     }
-    let mut one = JsonMap::new();
-    one.insert(definition.id.clone(), value.0);
-    validate_card_property_values(&one)
-        .and_then(|()| validate_card_property_kinds(&one, std::slice::from_ref(definition)))
-        .map_err(|error| error.to_string())
+    check_value_of(definition, value).map_err(|error| error.to_string())
 }
 
 fn check_assignment(

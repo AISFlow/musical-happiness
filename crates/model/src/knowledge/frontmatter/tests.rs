@@ -99,6 +99,10 @@ fn a_page_keeps_no_empty_front_matter_and_nothing_unknown() {
         json!({"properties": [{"key": "k", "type": "text", "value": "v", "x": 1}]})
     ));
     assert!(kept(json!({"tags": ["a/b"]})));
+    assert!(
+        !kept(json!({"tags": ["a", "A"]})),
+        "of the form, but one tag twice"
+    );
     let mut fields = JsonMap::new();
     fields.insert(PAGE_FRONTMATTER_FIELD.into(), json!({"aliases": ["X"]}));
     assert_eq!(frontmatter_of(&fields).aliases, ["X"]);
