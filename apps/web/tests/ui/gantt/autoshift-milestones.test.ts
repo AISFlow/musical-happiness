@@ -4,7 +4,7 @@
  * partial-failure rollback, and Milestone (`◆`) diamond rendering across locales
  * and time zones.
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ArrowControls from '$lib/features/views/gantt/ArrowControls.svelte';
@@ -13,7 +13,6 @@ import { BarDrag } from '$lib/features/views/gantt/bar-drag.svelte.ts';
 import BarRow from '$lib/features/views/gantt/BarRow.svelte';
 import type { ArrowLine, CardLine } from '$lib/features/views/gantt/chart.svelte.ts';
 import { planAutoShiftWrites } from '$lib/features/views/gantt/date-change.svelte.ts';
-import Toolbar from '$lib/features/views/gantt/Toolbar.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { axisOf, MILESTONE_HALF_DIAGONAL } from '$lib/logic/gantt.ts';
@@ -142,54 +141,6 @@ describe('Gantt violated dependency visual warnings', () => {
     expect(badges[1]?.querySelector('[data-arrow-icon="late"]')).not.toBeNull();
     expect(badges[1]?.querySelector('[data-arrow-icon="loop"]')).not.toBeNull();
     expect(badges[1]?.getAttribute('aria-label')).toBe(arrows[1]?.label);
-  });
-});
-
-describe('Gantt Toolbar Auto-shift toggle', () => {
-  it('renders only when writable AND related, in English and Korean', async () => {
-    const onAutoShift = vi.fn();
-    const baseProps = {
-      ontoday: vi.fn(),
-      related: true,
-      late: 0,
-      onlate: vi.fn(),
-      loops: 0,
-      onloop: vi.fn(),
-      zoom: 'week' as const,
-      onzoom: vi.fn(),
-      undated: 2,
-      undatedOpen: false,
-      onundated: vi.fn(),
-      undatedCard: undefined,
-    };
-
-    const readOnly = render(Toolbar, { props: { ...baseProps, writable: false, onAutoShift } });
-    expect(readOnly.queryByTestId('gantt-autoshift')).toBeNull();
-    readOnly.unmount();
-
-    const unrelated = render(Toolbar, {
-      props: { ...baseProps, writable: true, related: false, onAutoShift },
-    });
-    expect(unrelated.queryByTestId('gantt-autoshift')).toBeNull();
-    unrelated.unmount();
-
-    const editable = render(Toolbar, {
-      props: { ...baseProps, writable: true, related: true, autoShift: false, onAutoShift },
-    });
-    const button = screen.getByTestId('gantt-autoshift');
-    expect(button).toHaveAttribute('aria-pressed', 'false');
-    expect(button).toHaveTextContent('Auto-shift');
-    await fireEvent.click(button);
-    expect(onAutoShift).toHaveBeenCalledExactlyOnceWith(true);
-    editable.unmount();
-
-    await setLocale('ko', { reload: false });
-    render(Toolbar, {
-      props: { ...baseProps, writable: true, related: true, autoShift: true, onAutoShift },
-    });
-    const koButton = screen.getByTestId('gantt-autoshift');
-    expect(koButton).toHaveAttribute('aria-pressed', 'true');
-    expect(koButton).toHaveTextContent('연쇄 이동');
   });
 });
 

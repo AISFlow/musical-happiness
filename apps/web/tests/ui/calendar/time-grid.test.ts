@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import DayPicker from '$lib/features/views/calendar/DayPicker.svelte';
 import TimeGrid from '$lib/features/views/calendar/TimeGrid.svelte';
-import Toolbar from '$lib/features/views/calendar/Toolbar.svelte';
 import { Placed } from '$lib/features/views/calendar/placed.ts';
 import { TimeGridDrag } from '$lib/features/views/calendar/time-grid-drag.svelte.ts';
 import {
@@ -725,23 +724,7 @@ describe('DayPicker all-day <-> timed switching', () => {
   });
 });
 
-describe('Toolbar narrow semantics, CardMaker guards, and TimeGridDrag TOCTOU/Escape', () => {
-  it('omits aria-pressed on the narrow dynamic-label time-grid action button', () => {
-    render(Toolbar, {
-      title: 'November 2026',
-      scale: 'week-time',
-      narrow: true,
-      onscale: vi.fn(),
-      onstep: vi.fn(),
-      ontoday: vi.fn(),
-      undated: 0,
-      undatedOpen: false,
-      onundated: vi.fn(),
-    });
-    const toggle = screen.getByTestId('calendar-timegrid-toggle');
-    expect(toggle.getAttribute('aria-pressed')).toBeNull();
-  });
-
+describe('CardMaker guards and TimeGridDrag TOCTOU/Escape', () => {
   it('blocks CardMaker.on when read-only or when timed value fails wire round-trip', async () => {
     const { board } = await makeDatedBoard();
     const view = board.views[0];

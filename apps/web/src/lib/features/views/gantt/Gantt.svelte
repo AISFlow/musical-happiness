@@ -26,6 +26,7 @@
 
   import { MinuteClock } from '../calendar/clock.svelte.ts';
   import DayPicker from '../calendar/DayPicker.svelte';
+  import { scheduleOf, type ScheduleCopy } from '../calendar/schedule.ts';
   import { UndatedColumn } from '../calendar/undated-column.svelte.ts';
   import Undated from '../calendar/Undated.svelte';
   import type { ViewProps } from '../props.ts';
@@ -36,6 +37,7 @@
   import { GanttChart } from './chart.svelte.ts';
   import { GanttDateChange } from './date-change.svelte.ts';
   import { DaysHold } from './days-hold.svelte.ts';
+  import { DaysInSight } from './days-in-sight.svelte.ts';
   import GanttCanvas from './GanttCanvas.svelte';
   import { ganttCardMaker } from './making.ts';
   import { daysLabel } from './names.ts';
@@ -150,6 +152,12 @@
     rem,
   });
 
+  const sight = new DaysInSight({ axis: () => axis, room: daysRoom, rem });
+
+  /** The cards with a bar on the days in sight. */
+  const schedule = (): ScheduleCopy =>
+    scheduleOf(board, view, chart.placed, sight.days ?? axis, today, (id) => chart.bars.has(id));
+
   /** Starts with today in sight, closes the undated column on focusin, and wires bar drag. */
   function attachScroller(element: HTMLElement): () => void {
     scroller = element;
@@ -161,8 +169,10 @@
     };
     element.addEventListener('focusin', left);
     const detach = drag.attach(element);
+    const lookAway = sight.attach(element);
     return () => {
       detach();
+      lookAway();
       element.removeEventListener('focusin', left);
       scroller = undefined;
     };
@@ -287,6 +297,10 @@
     ontoday={() => {
       showDay(today);
     }}
+    {today}
+    shown={sight.days}
+    {locale}
+    {schedule}
     related={chart.dependency !== undefined}
     late={chart.relations.late.size}
     onlate={() => {

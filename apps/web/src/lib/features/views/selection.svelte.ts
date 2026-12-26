@@ -111,6 +111,11 @@ export class Selection {
   /** `ids` to look a card up in: every row and card of the view asks `has` as it is drawn. */
   readonly #taken = $derived(setOf(this.ids));
 
+  /** `ids` in the order the view shows them, whatever order they were pressed in. */
+  inViewOrder(): string[] {
+    return this.#shown().filter((id) => this.has(id));
+  }
+
   /**
    * A plain press selects instead of opening: after "Select", while a card
    * of the selection is in the view. One that left it (filtered out) ends

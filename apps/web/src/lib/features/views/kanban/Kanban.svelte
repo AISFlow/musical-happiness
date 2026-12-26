@@ -38,6 +38,7 @@
   import { Selection, type Activation } from '../selection.svelte.ts';
 
   import { addGroup, faceContextOf, propertiesForColumn } from './board-data.ts';
+  import { boardKeys } from './board-keys.ts';
   import ColumnTabs from './ColumnTabs.svelte';
   import DragLayer from './DragLayer.svelte';
   import { CARD_MESSAGES, COLUMN_MESSAGES } from './drag-messages.ts';
@@ -383,6 +384,7 @@
       ]}
       onscroll={paging.onScroll}
       {@attach attachDrag}
+      {@attach boardKeys}
     >
       {#each columnEntries as entry, drawnAt (entry.kind === 'gap' ? ' gap' : entry.group.option.id)}
         {#if entry.kind === 'column'}
@@ -458,7 +460,11 @@
       {/if}
     </div>
 
-    <p id="{uid}-card-help" class="sr-only">{m.kanban_drag_help()}</p>
+    <p id="{uid}-card-help" class="sr-only">
+      {m.kanban_drag_help()}
+      {m.kanban_keys_help()}
+      {#if settable}{m.kanban_keys_new_help()}{/if}
+    </p>
     <p id="{uid}-column-help" class="sr-only">{m.kanban_column_help()}</p>
     <div data-testid="announcer" class="sr-only" aria-live="assertive" aria-atomic="true">
       {cardSort.announcement}

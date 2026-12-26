@@ -1,10 +1,11 @@
 <!--
-  The "…" of a column: hide it, move it a place left or right, and, when the
+  The "…" of a column: hide it, say how many cards it should hold at most, move
+  it a place left or right, and, when the
   column is an option of a select property, rename it, give it another
   colour, or delete the option (after asking).
 
-  Renaming happens in the heading of the column, so this only says that it
-  was asked for. The colours open as a second surface at the same place.
+  Renaming happens in the heading of the column, and the limit is entered at
+  its badge (CardLimit.svelte), so this only says that they were asked for. The colours open as a second surface at the same place.
 -->
 <script lang="ts">
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
@@ -12,6 +13,7 @@
   import CheckIcon from '@lucide/svelte/icons/check';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
   import EyeOffIcon from '@lucide/svelte/icons/eye-off';
+  import GaugeIcon from '@lucide/svelte/icons/gauge';
   import PaletteIcon from '@lucide/svelte/icons/palette';
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import TrashIcon from '@lucide/svelte/icons/trash-2';
@@ -49,6 +51,7 @@
     onHide: () => void;
     onStep: (step: -1 | 1) => void;
     onRename: () => void;
+    onLimit: () => void;
   }
 
   let {
@@ -62,6 +65,7 @@
     onHide,
     onStep,
     onRename,
+    onLimit,
   }: Props = $props();
 
   const presentation = new PickerPresentation();
@@ -73,6 +77,7 @@
   const actions = $derived.by((): MenuAction[] => {
     const list: MenuAction[] = [
       { id: 'hide', label: m['BoardComponent.hide'](), icon: EyeOffIcon, run: onHide },
+      { id: 'limit', label: m.kanban_limit_set(), icon: GaugeIcon, afterClose: onLimit },
     ];
     if (isOption) {
       list.push(

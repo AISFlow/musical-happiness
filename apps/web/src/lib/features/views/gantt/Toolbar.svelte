@@ -1,7 +1,7 @@
 <!--
   The row above the chart: "Today" brings today into view, and two buttons
   zoom out and in a step (days, weeks, months), the step said between them
-  where the pane has room.
+  where the pane has room. Another copies the cards of the days in sight.
 
   At the far end, how many relations are out of order (a card starts before
   a card it comes after has ended) and how many cards are on a loop, each
@@ -30,12 +30,24 @@
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { CalendarDate } from '$lib/logic/dates.ts';
+  import type { Days } from '$lib/logic/dependencies.ts';
   import { GANTT_ZOOMS } from '$lib/logic/gantt.ts';
   import type { GanttZoom } from '$lib/logic/view-members.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import CopySchedule from '../calendar/CopySchedule.svelte';
+  import type { ScheduleCopy } from '../calendar/schedule.ts';
+  import TodayButton from '../calendar/TodayButton.svelte';
+
   interface Props {
     ontoday: () => void;
+    today: CalendarDate;
+    /** The days in sight; undefined before the chart is drawn. */
+    shown: Days | undefined;
+    locale: string;
+    /** The cards of the days in sight, to copy. */
+    schedule: () => ScheduleCopy;
     /** The view reads a card relation as its dependencies: there is something to count. */
     related: boolean;
     /** How many relations are out of order, and what goes to the next card of one. */
@@ -67,6 +79,10 @@
 
   let {
     ontoday,
+    today,
+    shown,
+    locale,
+    schedule,
     related,
     late,
     onlate,
@@ -140,14 +156,7 @@
     data-testid="gantt-tools"
     class="-mx-1 flex h-full min-w-0 flex-1 [scrollbar-width:none] items-center gap-1 overflow-x-auto px-1"
   >
-    <Button
-      variant="outline"
-      data-testid="gantt-today"
-      class="roomy:h-touch roomy:px-3"
-      onclick={ontoday}
-    >
-      {m.calendar_today()}
-    </Button>
+    <TodayButton {today} {shown} {locale} testId="gantt-today" {ontoday} />
     <!-- At an end of the steps a button stays where it is and does nothing: the focus is not lost. -->
     <IconButton
       label={m.gantt_zoom_out()}
@@ -180,12 +189,13 @@
       <ZoomInIcon />
     </IconButton>
     {#if writable && related && onAutoShift}
+      <!-- Pressed, it is another variant: the outline's own surface in dark wins over a class for `aria-pressed`. -->
       <Button
-        variant="outline"
+        variant={autoShift ? 'default' : 'outline'}
         data-testid="gantt-autoshift"
         aria-pressed={autoShift}
         title={m.gantt_autoshift_hint()}
-        class="shrink-0 gap-1.5 px-2.5 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary roomy:h-touch roomy:px-3"
+        class="shrink-0 gap-1.5 px-2.5 roomy:h-touch roomy:px-3"
         onclick={() => {
           onAutoShift(!autoShift);
         }}
@@ -194,6 +204,7 @@
         <span>{m.gantt_autoshift_label()}</span>
       </Button>
     {/if}
+    <CopySchedule {schedule} />
     <div class="min-w-1 flex-1"></div>
     <!-- Said when a count changes, also when it comes to nothing: the buttons come and go without a word. -->
     <span class="sr-only" aria-live="polite" data-testid="gantt-problems">

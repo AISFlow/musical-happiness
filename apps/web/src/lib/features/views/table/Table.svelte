@@ -10,7 +10,7 @@
   scrolled to) stays.
 
   The parts: HeaderCell (the menu and the width of a column), Row (a card),
-  GroupHeader, CalculationCell. What they need of the table is in the
+  GroupHeader, TableSummaryRow. What they need of the table is in the
   controller, table-controller.svelte.ts; this file lays them out and reads the keys.
 
   A long table draws a window of its rows (table-window.ts): those near what
@@ -32,8 +32,6 @@
   import { BULK_ROOM, cardAfter } from '../bulk-bar.ts';
   import type { ViewProps } from '../props.ts';
 
-  import CalculationCell from './CalculationCell.svelte';
-  import { calculationOf, calculationOptions, calculationResult } from './calculation-names.ts';
   import { gridTemplate, sortDirection } from './columns.ts';
   import { isMoveKey, movesAcross, rowTo, type MoveKey } from './grid-focus.ts';
   import GroupHeader from './GroupHeader.svelte';
@@ -41,6 +39,7 @@
   import { CELL_FOCUS, DROP_LINE_ROW, ROW, ROW_HEIGHT } from './host.ts';
   import Row from './Row.svelte';
   import { TableController, type RowList } from './table-controller.svelte.ts';
+  import TableSummaryRow from './TableSummaryRow.svelte';
   import { TableWindow } from './table-window.svelte.ts';
 
   let { board, view, cards, cardHref, onOpenCard }: ViewProps = $props();
@@ -389,32 +388,18 @@
         <div role="rowgroup">{@render addRow(undefined, win.layout.looseAddIndex)}</div>
       {/if}
 
-      <div role="rowgroup" data-sticky="bottom" class="sticky bottom-0 z-20">
-        <div
-          role="row"
-          aria-rowindex={windowed ? win.layout.totalsIndex : undefined}
-          data-nav-row
-          data-row="calculations"
-          class={['group/calculations', ROW]}
-        >
-          {#each [table.titleColumn, ...table.columns] as column (column.id)}
-            {@const option = calculationOf(view.fields.columnCalculations, column.template)}
-            <CalculationCell
-              id={column.id}
-              name={column.template.name}
-              pinned={column.id === TITLE_COLUMN_ID}
-              {option}
-              result={calculationResult(option, cards, column.template, table.context)}
-              options={calculationOptions(column.template)}
-              canEdit={table.canEdit}
-              onChoose={(chosen: CalculationOption) => {
-                table.chooseCalculation(column.id, chosen);
-              }}
-            />
-          {/each}
-          <div role="presentation" class="border-t bg-background"></div>
-        </div>
-      </div>
+      <TableSummaryRow
+        {view}
+        {cards}
+        columns={[table.titleColumn, ...table.columns]}
+        context={table.context}
+        reader={board.workspace.me?.id}
+        canEdit={table.canEdit}
+        rowIndex={windowed ? win.layout.totalsIndex : undefined}
+        onChoose={(columnId: string, option: CalculationOption) => {
+          table.chooseCalculation(columnId, option);
+        }}
+      />
       {#if selection.ids.length > 0}
         <!-- Room to scroll the last rows out from under the bar of the selection. -->
         <div role="presentation" class="h-[calc(var(--fab-room,0px)+var(--bulk-room,0px))]"></div>

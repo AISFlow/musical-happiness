@@ -9,12 +9,14 @@
  */
 import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
 import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
+import CopyIcon from '@lucide/svelte/icons/copy';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
 import FileTextIcon from '@lucide/svelte/icons/file-text';
 import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
 import ShuffleIcon from '@lucide/svelte/icons/shuffle';
 import SmilePlusIcon from '@lucide/svelte/icons/smile-plus';
+import TableIcon from '@lucide/svelte/icons/table-2';
 import Trash2Icon from '@lucide/svelte/icons/trash-2';
 import ZapIcon from '@lucide/svelte/icons/zap';
 
@@ -25,10 +27,13 @@ import {
   coverMenuActions,
   type CoverMenu,
 } from '$lib/components/page-banner/cover-menu.ts';
+import { copyWhenRead } from '$lib/editor/copy-text.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { displayProperty } from '$lib/logic/calendar.ts';
 import { randomEmoji } from '$lib/logic/random-emoji.ts';
 import { isRnrBoard } from '$lib/logic/rnr-schema.ts';
+import type { TableFormat } from '$lib/logic/table-export.ts';
+import type { CopyStatus } from '$lib/logic/view-copy-status.svelte.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
@@ -86,6 +91,53 @@ export function rnrStudioActions(
   if (!open || !(board.canEdit || isRnrBoard(board.board?.cardProperties ?? []))) return [];
   return [
     { id: 'rnr-studio', label: m.view_rnr_studio(), icon: GraduationCapIcon, separated, run: open },
+  ];
+}
+
+/**
+ * "Copy as CSV" and "Copy as Markdown table": the cards the view shows as they are
+ * when the line is pressed, on the clipboard, and what came of it said by `status`.
+ */
+function copyActions(
+  board: BoardStore,
+  view: BoardView,
+  exportCards: () => readonly Card[],
+  status: CopyStatus,
+): MenuAction[] {
+  const copy = (format: TableFormat): void => {
+    const cards = exportCards();
+    const count = cards.length;
+    const text = loadModule(
+      () => import('./view-csv.ts'),
+      (error) => {
+        board.workspace.report('load', error);
+      },
+    ).then((mod) => {
+      if (!mod) throw new Error('what writes a table did not load');
+      return mod.viewTable(board, view, cards, format);
+    });
+    void status.follow(copyWhenRead(text), {
+      copied: format === 'csv' ? m.table_copied_csv({ count }) : m.table_copied_markdown({ count }),
+      refused: m.table_copy_refused(),
+    });
+  };
+  return [
+    {
+      id: 'copy-csv',
+      label: m.table_copy_csv(),
+      icon: CopyIcon,
+      run: () => {
+        copy('csv');
+      },
+    },
+    {
+      id: 'copy-markdown',
+      label: m.table_copy_markdown(),
+      icon: TableIcon,
+      run: () => {
+        copy('markdown');
+      },
+    },
   ];
 }
 
@@ -232,6 +284,8 @@ function appearanceActions(
 /** What "…" offers beside the tools it holds. */
 export interface ViewMenuOptions {
   exportCards: (() => readonly Card[]) | undefined;
+  /** Says what came of a copy; without it, the copies are not offered. */
+  copying?: CopyStatus | undefined;
   cardHref: ((cardId: string) => string) | undefined;
   onImportSpreadsheet: (() => void) | undefined;
   onOpenRnrStudio: (() => void) | undefined;
@@ -249,9 +303,9 @@ export interface ViewMenuOptions {
 }
 
 /**
- * The lines of "…": the tools it holds (`tools`, an editor's), the imports,
- * the file of the view, then the board's insights, card templates, its automations,
- * and its icon and cover, each kind parted from the one before it.
+ * The lines of "…": the tools it holds (`tools`, an editor's), the imports, the
+ * file of the view and its copies, then the board's insights, card templates, its
+ * automations, and its icon and cover, each kind parted from the one before it.
  */
 export function viewMenuActions(
   board: BoardStore,
@@ -271,7 +325,16 @@ export function viewMenuActions(
   );
   const importing = [...spreadsheet, ...studio];
   const separated = tools.length > 0 && importing.length === 0;
-  const exports = viewExportActions(board, view, options.exportCards, options.cardHref, separated);
+  const { exportCards, copying } = options;
+  const [save, ...others] = viewExportActions(
+    board,
+    view,
+    exportCards,
+    options.cardHref,
+    separated,
+  );
+  const copies = exportCards && copying ? copyActions(board, view, exportCards, copying) : [];
+  const exports = save ? [save, ...copies, ...others] : [];
   const before = [...tools, ...importing, ...exports];
   const insights = insightsActions(before.length > 0, options.onOpenInsights);
   const cardTemplates = cardTemplatesActions(
