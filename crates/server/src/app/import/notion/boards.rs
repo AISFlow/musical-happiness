@@ -140,7 +140,7 @@ fn build_csv_card(
     body: Option<fvoci_model::Body>,
 ) -> Block {
     let mut fields = JsonMap::new();
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(properties));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(properties));
     fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
     fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
     Block {
@@ -201,7 +201,7 @@ fn build_csv_view(
         ),
     };
     let fields = match fields {
-        Value::Object(map) => map,
+        Value::Object(map) => map.into(),
         _ => JsonMap::new(),
     };
     Block {

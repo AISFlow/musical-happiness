@@ -299,6 +299,7 @@ impl App {
 /// What `card` holds of the property `property_id`, if anything.
 fn property_value(card: &Block, property_id: &str) -> Option<serde_json::Value> {
     card.fields
+        .0
         .get(CARD_VALUES_FIELD)
         .and_then(|values| values.get(property_id))
         .cloned()

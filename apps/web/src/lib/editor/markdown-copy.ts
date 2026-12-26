@@ -24,6 +24,7 @@ import { escapeXml } from '$lib/logic/xml.ts';
 import { formatAttachmentTarget, type AttachmentLookup } from './attachments-markdown.ts';
 import {
   attr,
+  breakAfter,
   codeSpan,
   destination,
   escaped,
@@ -157,8 +158,13 @@ class CopyWriter {
 
   #block(node: DocNode, marker: string): string {
     switch (node.type) {
-      case 'paragraph':
-        return this.#lines(childrenOf(node)).map(lineOf).join('\\\n');
+      case 'paragraph': {
+        const lines = this.#lines(childrenOf(node)).map(lineOf);
+        // Nothing is broken before the end of a paragraph: a backslash there is a letter.
+        while (lines.at(-1) === '') lines.pop();
+        const last = lines.pop() ?? '';
+        return lines.map((line) => line + breakAfter(line)).join('') + last;
+      }
       case 'heading': {
         const text = this.#lines(childrenOf(node)).join(' ').trim();
         const hashes = '#'.repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1))));
@@ -372,7 +378,7 @@ class CopyWriter {
         const around = marks.filter(({ opening }) => opening === '[');
         return [
           { written: escaped(text.slice(0, start)), marks: around },
-          { written: escaped(text.slice(start, end)), marks },
+          { written: escaped(text.slice(start, end)), marks, isText: around.length === 0 },
           { written: escaped(text.slice(end)), marks: around },
         ];
       }

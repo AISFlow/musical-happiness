@@ -76,7 +76,7 @@ async fn attachment(app: &App, user: &str, board: &str, card: &str, name: &str) 
         container_id: board.to_owned(),
         parent_id: card.to_owned(),
         block_type: BlockType::Attachment,
-        fields: json!({"fileId": name}).as_object().expect("fields").clone(),
+        fields: serde_json::from_value(json!({"fileId": name})).expect("fields"),
         ..Block::default()
     };
     app.store()

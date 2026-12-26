@@ -206,10 +206,8 @@ mod tests {
     fn a_value_of_no_shape_is_refused() {
         let batch = CardRevertBatch {
             cards: vec![CardRevertItem {
-                updated_properties: json!({"p": {"no": "shape"}})
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default(),
+                updated_properties: serde_json::from_value(json!({"p": {"no": "shape"}}))
+                    .expect("an object"),
                 ..item("c1")
             }],
         };

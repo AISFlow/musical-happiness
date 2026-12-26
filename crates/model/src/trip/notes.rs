@@ -92,14 +92,10 @@ impl From<Block> for TripNote {
 #[must_use]
 pub fn note_fields(fields: &JsonMap) -> (TripSectionKind, Option<String>) {
     let section = fields
-        .get(TRIP_SECTION_FIELD)
-        .and_then(Value::as_str)
+        .get_str(TRIP_SECTION_FIELD)
         .and_then(|text| text.parse().ok())
         .unwrap_or_default();
-    let day = fields
-        .get(TRIP_DAY_DATE_FIELD)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let day = fields.get_str(TRIP_DAY_DATE_FIELD).map(str::to_owned);
     (section, day)
 }
 
@@ -110,7 +106,7 @@ pub fn note_fields(fields: &JsonMap) -> (TripSectionKind, Option<String>) {
 ///
 /// Returns [`BlockError::InvalidNoteField`] for the first field that is wrong.
 pub fn check_note_fields(fields: &JsonMap) -> Result<(), BlockError> {
-    let section = match fields.get(TRIP_SECTION_FIELD) {
+    let section = match fields.0.get(TRIP_SECTION_FIELD) {
         Some(Value::String(text)) => text.parse::<TripSectionKind>().ok(),
         _ => None,
     };
@@ -120,7 +116,7 @@ pub fn check_note_fields(fields: &JsonMap) -> Result<(), BlockError> {
             expected: "overview, day or plan_b",
         });
     };
-    match fields.get(TRIP_DAY_DATE_FIELD) {
+    match fields.0.get(TRIP_DAY_DATE_FIELD) {
         None => Ok(()),
         Some(Value::String(day)) if section == TripSectionKind::Day && is_calendar_date(day) => {
             Ok(())
@@ -479,8 +475,8 @@ mod tests {
         .into_block_patch(&current);
         assert_eq!(patch.deleted_fields, [TRIP_DAY_DATE_FIELD]);
         assert_eq!(
-            patch.updated_fields.get(TRIP_SECTION_FIELD),
-            Some(&Value::from("plan_b"))
+            patch.updated_fields[TRIP_SECTION_FIELD],
+            Value::from("plan_b")
         );
         let refused = TripNotePatch {
             section_kind: Some(TripSectionKind::Overview),

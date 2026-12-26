@@ -406,7 +406,7 @@ fn raw_ics_time_of(params: &[(String, String)], value: &str) -> RawIcsTime {
 
 /// The day an event's date `from` falls on where the event is: its first occurrence.
 fn start_day(date_value: &JsonMap, tz: &TimeZone) -> Option<Date> {
-    match date_value.get("from")? {
+    match date_value.0.get("from")? {
         Value::String(day) => parse_ics_date(day),
         Value::Number(ms) => {
             let instant = Timestamp::from_millisecond(ms.as_i64()?).ok()?;

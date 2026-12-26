@@ -371,7 +371,7 @@ describe('the display name, on the server', () => {
     expect(sent).toEqual([account, account]);
   });
 
-  it('forwards acceptedTerms, acceptedPrivacy, and confirmedAge on register and acceptInvitation', async () => {
+  it('forwards the agreement and the versions it is to on register and acceptInvitation', async () => {
     const sent: { url: string; body: unknown }[] = [];
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
       sent.push({
@@ -392,6 +392,8 @@ describe('the display name, on the server', () => {
       acceptedTerms: true,
       acceptedPrivacy: true,
       confirmedAge: true,
+      acceptedTermsVersion: '2027-01',
+      acceptedPrivacyVersion: '',
     });
     await backend.register({
       ...account,
@@ -405,6 +407,7 @@ describe('the display name, on the server', () => {
       acceptedTerms: false,
       acceptedPrivacy: true,
       confirmedAge: true,
+      acceptedPrivacyVersion: '2027-02',
     });
     expect(sent).toEqual([
       {
@@ -415,6 +418,9 @@ describe('the display name, on the server', () => {
           acceptedTerms: true,
           acceptedPrivacy: true,
           confirmedAge: true,
+          acceptedTermsVersion: '2027-01',
+          // Shown without a version, which the server is told: not left out.
+          acceptedPrivacyVersion: '',
         },
       },
       {
@@ -436,6 +442,7 @@ describe('the display name, on the server', () => {
             acceptedTerms: false,
             acceptedPrivacy: true,
             confirmedAge: true,
+            acceptedPrivacyVersion: '2027-02',
           },
         },
       },

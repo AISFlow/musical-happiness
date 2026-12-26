@@ -162,8 +162,9 @@ fn autofill_value_to_json(value: &BoardAiAutofillValue) -> serde_json::Value {
 fn fits_with(card: &Block, property_id: &str, value: &serde_json::Value) -> bool {
     let mut fields = card.fields.clone();
     let values = fields
+        .0
         .entry(CARD_VALUES_FIELD)
-        .or_insert_with(|| serde_json::Value::Object(JsonMap::new()));
+        .or_insert_with(|| JsonMap::new().into());
     if let Some(values) = values.as_object_mut() {
         values.insert(property_id.to_owned(), value.clone());
     }

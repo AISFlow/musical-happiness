@@ -125,7 +125,7 @@ impl CardsFilter {
             })
             && self.value.as_ref().is_none_or(|(property, value)| {
                 holds(
-                    properties.and_then(|properties| properties.get(property)),
+                    properties.and_then(|properties| properties.0.get(property)),
                     value,
                 )
             })

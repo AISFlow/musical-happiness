@@ -238,8 +238,8 @@ impl App {
         };
         let stale = blocks.iter().filter(|block| {
             let fields = &block.fields;
-            fields.get(ATTACHMENT_FILE_FIELD).and_then(Value::as_str) == Some(file_id)
-                && fields.get(ATTACHMENT_SIZE_FIELD).and_then(Value::as_i64) != Some(size)
+            fields.get_str(ATTACHMENT_FILE_FIELD) == Some(file_id)
+                && fields.0.get(ATTACHMENT_SIZE_FIELD).and_then(Value::as_i64) != Some(size)
         });
         for block in stale {
             let mut updated_fields = JsonMap::new();

@@ -167,7 +167,7 @@ pub fn handle(raw: &str) -> Result<String, AuthParamError> {
 /// Returns an [`AuthParamError`] for `username`: [`RefusalReason::Invalid`] for what is no
 /// string, and what [`handle`] returns for a string it refuses.
 pub fn handle_member(members: &crate::JsonMap) -> Result<Option<String>, AuthParamError> {
-    match members.get("username") {
+    match members.0.get("username") {
         None => Ok(None),
         Some(serde_json::Value::String(raw)) => handle(raw).map(Some),
         Some(_) => Err(AuthParamError::new(

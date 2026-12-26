@@ -358,8 +358,8 @@ mod tests {
         let fine = card_from_stored_block(&card_block(json!({"p1": "v1"})), 5)
             .expect("a well-formed card is read");
         assert_eq!(
-            fine.properties.get("p1"),
-            Some(&json!("v1")),
+            fine.properties["p1"],
+            json!("v1"),
             "a well-formed card keeps its properties"
         );
 

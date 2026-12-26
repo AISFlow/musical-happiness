@@ -136,6 +136,7 @@ fn timeline_query(
 fn summary_from_row(row: &Row) -> Result<JournalEntrySummary, StoreError> {
     let fields = row.json_map(4, "fields")?;
     let tags = fields
+        .0
         .get(JOURNAL_TAGS_FIELD)
         .and_then(Value::as_array)
         .map_or_default(|arr| {

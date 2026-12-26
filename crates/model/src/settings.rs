@@ -12,7 +12,7 @@ use std::str::FromStr;
 
 use serde::Serialize;
 
-use crate::JsonMap;
+use crate::JsonMapRef;
 use crate::refusal::{RefusalReason, Refusals};
 
 /// The text is no value of the setting it was read as.
@@ -650,10 +650,10 @@ impl UserSettingsPatch {
     /// Returns every member, in the order of the names, that is no setting (the reason
     /// `unknown`) or whose value the setting cannot have (`invalid`), each with the
     /// words of its [`SettingsError`].
-    pub fn from_members(members: &JsonMap) -> Result<Self, Refusals> {
+    pub fn from_members<'v>(members: impl Into<JsonMapRef<'v>>) -> Result<Self, Refusals> {
         let mut patch = Self::default();
         let mut refused = Refusals::new();
-        for (name, value) in members {
+        for (name, value) in members.into().0 {
             match SettingChange::read(name, value) {
                 Ok(SettingChange::Set(setting, stored)) => {
                     patch.set.insert(setting, stored);

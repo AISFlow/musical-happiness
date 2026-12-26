@@ -33,7 +33,7 @@ fn a_board_view_is_grouped_by_its_property_and_shows_its_groups() {
     let shown = ["p".to_owned()];
     let view = board_view("board", "Board", "status", &groups, &shown);
     assert_eq!(
-        Value::Object(view.fields),
+        Value::from(view.fields),
         with_rest(json!({
             "viewType": "board",
             "groupBy": "status",
@@ -52,7 +52,7 @@ fn a_table_view_has_no_group_and_shows_its_properties() {
     let shown = ["p".to_owned(), "q".to_owned()];
     let view = table_view("board", "Table", &shown);
     assert_eq!(
-        Value::Object(view.fields),
+        Value::from(view.fields),
         with_rest(json!({
             "viewType": "table",
             "visibleGroups": [],

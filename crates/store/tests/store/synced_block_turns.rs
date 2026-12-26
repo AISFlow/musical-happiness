@@ -281,9 +281,7 @@ fn linking(board_id: &str, property: &str, card: &str) -> Block {
         container_id: board_id.to_owned(),
         block_type: BlockType::Card,
         title: "Links".to_owned(),
-        fields: json!({"properties": {property: [{"card": card}]}})
-            .as_object()
-            .cloned()
+        fields: serde_json::from_value(json!({"properties": {property: [{"card": card}]}}))
             .expect("an object"),
         ..Block::default()
     }

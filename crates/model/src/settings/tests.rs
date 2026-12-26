@@ -1,12 +1,10 @@
 use serde_json::json;
 
 use super::*;
+use crate::JsonMap;
 
 fn members(value: serde_json::Value) -> JsonMap {
-    match value {
-        serde_json::Value::Object(members) => members,
-        other => panic!("the test's body must be an object, not {other}"),
-    }
+    serde_json::from_value(value).expect("the test's body is an object")
 }
 
 fn patched(value: serde_json::Value) -> UserSettings {

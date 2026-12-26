@@ -255,7 +255,7 @@ mod tests {
             ..Block::default()
         };
         block.fields.insert(
-            "frontmatter".into(),
+            "frontmatter".to_owned(),
             serde_json::json!({"aliases": ["plan", "Roadmap"]}),
         );
         assert_eq!(mention_terms(&block), ["Plan", "Roadmap"]);

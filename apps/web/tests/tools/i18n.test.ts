@@ -3,9 +3,12 @@
  * key sets (tools/i18n/keys.ts). The message files are the source: they are
  * edited by hand, and paraglide compiles them.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import fc from 'fast-check';
+import { parse } from 'svelte/compiler';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -29,6 +32,44 @@ function textsOf(message: unknown): string[] {
     return Object.values(message).flatMap(textsOf);
   }
   return [];
+}
+
+/** The messages a TypeScript source names, `m.name` and `m['name']`, read from its syntax tree. */
+function calledInTypeScript(source: string): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    const isAccess = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+    if (isAccess && ts.isIdentifier(node.expression) && node.expression.text === 'm') {
+      const name = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+      if (ts.isIdentifier(name) || ts.isStringLiteral(name)) names.add(name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest));
+  return names;
+}
+
+/** What is read of a node of a component's syntax tree. */
+interface SvelteNode {
+  type?: string;
+  name?: string;
+  value?: string;
+  object?: SvelteNode;
+  property?: SvelteNode;
+}
+
+/** The same of a component. */
+function calledInSvelte(source: string): Set<string> {
+  const names = new Set<string>();
+  // What a reviver is given is every value of the tree, the innermost first.
+  JSON.parse(JSON.stringify(parse(source, { modern: true })), (_key, value: unknown) => {
+    const node = value as SvelteNode | null;
+    if (node?.type === 'MemberExpression' && node.object?.name === 'm') {
+      names.add(node.property?.name ?? node.property?.value ?? '');
+    }
+    return value;
+  });
+  return names;
 }
 
 describe('the values and tags of a message', () => {
@@ -227,8 +268,150 @@ describe('the message references of a source', () => {
   });
 
   it('does not read the properties of another object', () => {
-    expect(messageReferences('messages.foo(); someM.bar()')).toEqual([]);
+    expect(messageReferences('messages.foo(); someM.bar(); row.m.baz(); this.#m.qux()')).toEqual(
+      [],
+    );
+    expect(messageReferences("item['foo']; row.m['bar']")).toEqual([]);
+    expect(messageReferences('[...m.spread_key(), m?.maybe_key()]')).toEqual([
+      'spread_key',
+      'maybe_key',
+    ]);
   });
+
+  it.each<[string, string, string[]]>([
+    ['an escaped backtick', 'x(`a \\` m.fake() ${m.in()} \\``); m.after()', ['in', 'after']],
+    ['an escaped `${`', 'x(`\\${m.fake()} ${m.in()}`); m.after()', ['in', 'after']],
+    ['a backslash that is itself escaped', 'x(`a\\\\`); m.after()', ['after']],
+    ['a `$` and braces of the text', 'x(`$ { m.fake() } $${m.in()}}`); m.after()', ['in', 'after']],
+    [
+      'an object in an expression',
+      'x(`${f({ a: { b: m.in() } })} m.fake() ${m.next()}`); m.after()',
+      ['in', 'next', 'after'],
+    ],
+    [
+      'a brace in a string of an expression',
+      `x(\`\${f('}', "{", m.in())} m.fake()\`); m.after()`,
+      ['in', 'after'],
+    ],
+    [
+      'templates in one another',
+      'x(`${a ? `m.fake() ${b(`}${m.in()}`)} }` : m.other()} m.fake()`); m.after()',
+      ['in', 'other', 'after'],
+    ],
+    [
+      'the signs of a comment in the text',
+      'x(`// ${m.one()} /* ${m.two()} */ <!-- ${m.three()} -->`); m.after()',
+      ['one', 'two', 'three', 'after'],
+    ],
+    [
+      'a comment in an expression',
+      'x(`${/* } ` m.fake() */ m.one()} ${m.two() // } ` m.fake()\n}`); m.after()',
+      ['one', 'two', 'after'],
+    ],
+  ])('reads what a template calls, and what is after it: %s', (_kind, source, names) => {
+    expect(messageReferences(source)).toEqual(names);
+  });
+
+  it.each<[string, string, string[]]>([
+    ['a backtick', 'x.replace(/`/g, m.in()); y(`m.fake()`); m.after()', ['in', 'after']],
+    ['a quote', `x.replace(/['"]/g, m.in()); m.after()`, ['in', 'after']],
+    ['a `/` in brackets', 'x.split(/[/`]/, m.in()); m.after()', ['in', 'after']],
+    ['an escaped `/`', 'x.split(/\\/`/, m.in()); m.after()', ['in', 'after']],
+    [
+      'a brace, in a template',
+      'x(`${y.replace(/[`}]/g, m.in())} m.fake()`); m.after()',
+      ['in', 'after'],
+    ],
+    ['a backtick, after a word', 'return /`/.test(x) ? m.in() : m.after()', ['in', 'after']],
+  ])('takes no regular expression for the start of another text: %s', (_kind, source, names) => {
+    expect(messageReferences(source)).toEqual(names);
+  });
+
+  it('takes no division for a regular expression', () => {
+    expect(messageReferences('x = (a) / m.one() / b[0] / m.two()')).toEqual(['one', 'two']);
+    expect(messageReferences('x = `${a}` / m.one() / 2; i++ / m.two() / 2')).toEqual([
+      'one',
+      'two',
+    ]);
+    expect(messageReferences('x = amount! / m.one() / 2; y = f()! / m.two() / 2')).toEqual([
+      'one',
+      'two',
+    ]);
+    // A `!` before a value is none of its end.
+    expect(messageReferences('x = !/`/.test(m.one()); y = `m.fake()`; m.two()')).toEqual([
+      'one',
+      'two',
+    ]);
+  });
+
+  it('reads generated code as the parser of TypeScript does', () => {
+    const { expression } = fc.letrec<{ value: string; expression: string }>((tie) => ({
+      value: fc.oneof(
+        { depthSize: 'small' },
+        fc.constantFrom('a', '1', 'f()', 'b[0]', 'c!', 'i++', `'m.no()'`, '`m.no()`', '`\\``'),
+        fc.constantFrom('/`/g', `/['"]/u`, '/[/`]/', '/\\//', '!/`/.test(a)'),
+        fc.constantFrom('m.one()', 'm.two()', 'm.three()', `m['four.five']()`),
+        tie('expression').map((inner) => `(${inner})`),
+        tie('expression').map((inner) => `(${inner})!`),
+        tie('expression').map((inner) => `\`\${${inner}} m.no() }\``),
+        tie('expression').map((inner) => `f({ a: { b: (${inner}) } })`),
+        tie('expression').map((inner) => `(() => { return ${inner}; })()`),
+      ),
+      expression: fc
+        .tuple(tie('value'), fc.constantFrom('/', '*', '<', '&&', ',', '/* ` */ /'), tie('value'))
+        .map((parts) => parts.join(' ')),
+    }));
+    const statement = fc
+      .tuple(
+        fc.constantFrom('x = ', 'if (a) x = ', '// m.no() `\nx = ', 'f(); { a(); }\nx = '),
+        expression,
+      )
+      .map((parts) => `${parts.join('')};`);
+    fc.assert(
+      fc.property(fc.array(statement, { minLength: 1, maxLength: 3 }), (statements) => {
+        const source = statements.join('\n');
+        expect(new Set(messageReferences(source)), source).toEqual(calledInTypeScript(source));
+      }),
+      { numRuns: 1_000 },
+    );
+  });
+
+  it('reads the braces and the scripts of markup, whatever its text is', () => {
+    const source = [
+      '<script lang="ts" generics="T extends \'a\'">',
+      '  const text = $derived(a <b ? m.in_script() : `m.fake()`);',
+      '</script>',
+      "<!-- it's m.fake() -->",
+      "{#if /`/.test(text)}<p>don't say ` or m.fake() {m.in_text()}</p>{/if}",
+      '<a href=https://a.test/x title="it\'s {m.in_attribute()}">https://a.test {m.in_link()}</a>',
+      '<A // m.fake()',
+      '  onclick={() => { go(`${m.in_handler()}`); }} />{m.after()}',
+      "<style>p::before { content: 'm.fake()'; }</style>",
+    ].join('\n');
+    expect(new Set(messageReferences(source))).toEqual(
+      new Set(['in_script', 'in_text', 'in_attribute', 'in_link', 'in_handler', 'after']),
+    );
+  });
+
+  it(
+    'finds in every source what the parsers of TypeScript and Svelte find',
+    { timeout: 60_000 },
+    () => {
+      const sources = readdirSync(path.join(WEB_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+        .filter(
+          (file) => /\.(?:ts|js|svelte)$/.test(file) && !file.startsWith('lib/i18n/paraglide/'),
+        )
+        .map((file) => ({ file, source: readFileSync(path.join(WEB_ROOT, 'src', file), 'utf8') }));
+      const differ = sources.filter(({ file, source }) => {
+        const parsed = file.endsWith('.svelte')
+          ? calledInSvelte(source)
+          : calledInTypeScript(source);
+        return [...parsed].sort().join() !== messageReferences(source).sort().join();
+      });
+      expect(sources.length).toBeGreaterThan(1000);
+      expect(differ.map(({ file }) => file)).toEqual([]);
+    },
+  );
 });
 
 describe('the use of the keys', () => {

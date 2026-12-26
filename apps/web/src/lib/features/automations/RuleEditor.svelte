@@ -3,7 +3,10 @@
   "if" (what the card must be, all of it; none for every card) and "then"
   (what it does, in order). Nothing is sent until "Save"; what the server
   refuses is said above the buttons, by where it is, and the editor stays.
-  Saving a rule makes the admin who saves it the one it runs as.
+  Saving a rule makes the admin who saves it the one it runs as. What the rule
+  as it stands will do is said in a sentence under its parts. A new rule can
+  start from a template, which fills in the parts; a name the admin gave stays,
+  and what the template took the place of can be brought back.
 -->
 <script lang="ts">
   import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
@@ -26,7 +29,9 @@
 
   import ActionFields from './ActionFields.svelte';
   import AddPart from './AddPart.svelte';
+  import AutomationPresets from './AutomationPresets.svelte';
   import ConditionFields from './ConditionFields.svelte';
+  import type { Preset, PresetRule } from './presets.ts';
   import { automationProblem } from './problems.ts';
   import {
     ACTION_TYPES,
@@ -39,6 +44,7 @@
     newRule,
     ruleReady,
   } from './rule-draft.ts';
+  import { ruleSentence, type RuleParts } from './rule-summary.ts';
   import { ACTION_NAMES, CONDITION_NAMES } from './texts.ts';
   import TriggerFields from './TriggerFields.svelte';
 
@@ -51,13 +57,29 @@
     hasDue: boolean;
     /** The time zone of a new rule's `today`: the reader's. */
     timeZone: string;
+    /** The reader's language, for the days and lists of the sentence. */
+    locale: string;
+    /** The templates a new rule may start from. */
+    presets: readonly Preset[];
     /** Sends the settings; the editor is left once they are taken. */
     onSave: (settings: AutomationSettings) => Promise<void>;
     onCancel: () => void;
   }
 
-  let { rule, properties, people, personName, hasDue, timeZone, onSave, onCancel }: Props =
-    $props();
+  let {
+    rule,
+    properties,
+    people,
+    personName,
+    hasDue,
+    timeZone,
+    locale,
+    presets,
+    onSave,
+    onCancel,
+  }: Props = $props();
+
+  const uid = $props.id();
 
   function settingsOf(of: Automation | undefined): AutomationSettings {
     if (!of) return newRule(timeZone);
@@ -75,6 +97,41 @@
   let saving = $state(false);
   let failure = $state('');
   const ready = $derived(ruleReady(draft));
+  const sentence = (of: RuleParts): string => ruleSentence(of, { properties, personName, locale });
+
+  /** The draft as it was made or last filled in, to tell whether anybody has written in it since. */
+  let filled = JSON.stringify($state.snapshot(untrack(() => draft)));
+  /** The admin wrote the name: no template has filled it in since. */
+  let named = false;
+  /** What a template took the place of, where somebody had written in it, and whose its name was. */
+  let replaced = $state.raw<{ settings: AutomationSettings; named: boolean }>();
+
+  function fill(settings: AutomationSettings): void {
+    draft = settings;
+    filled = JSON.stringify(settings);
+    conditionKeys.splice(0, conditionKeys.length, ...keys(settings.conditions.length));
+    actionKeys.splice(0, actionKeys.length, ...keys(settings.actions.length));
+    failure = '';
+  }
+
+  /** Fills in the parts of a template; its name too, unless the admin gave the rule one. */
+  function start(preset: PresetRule): void {
+    const before = $state.snapshot(draft);
+    const written = JSON.stringify(before) !== filled;
+    named &&= before.name.trim() !== '';
+    fill({ ...before, ...structuredClone(preset), name: named ? before.name : preset.name });
+    // One template after another still leads back to what was written before the first.
+    if (written) replaced = { settings: before, named };
+  }
+
+  function bringBack(): void {
+    if (!replaced) return;
+    fill(replaced.settings);
+    named = replaced.named;
+    replaced = undefined;
+    // It is somebody's writing: the next template offers it back again.
+    filled = '';
+  }
 
   /** The kinds a part may be added as, each by its name. */
   const kindsOf = <Kind extends string>(
@@ -124,6 +181,14 @@
     <h3 class="text-base font-semibold">
       {rule ? m.automation_editor_edit() : m.automation_editor_new()}
     </h3>
+    {#if !rule}
+      <AutomationPresets
+        {presets}
+        {sentence}
+        onStart={start}
+        onUndo={replaced ? bringBack : undefined}
+      />
+    {/if}
     <label class="grid gap-1 text-sm">
       {m.automation_name()}
       <Input
@@ -132,6 +197,9 @@
         required
         maxlength={NAME_MAX}
         data-testid="automation-name"
+        oninput={() => {
+          named = true;
+        }}
       />
     </label>
 
@@ -237,6 +305,12 @@
         />
       {/if}
     </fieldset>
+    <section class="grid gap-1 text-sm" aria-labelledby="{uid}-summary">
+      <h4 id="{uid}-summary" class="font-semibold">{m.automations_summary_title()}</h4>
+      <p class="min-w-0 break-words text-muted-foreground" data-testid="automation-summary">
+        {sentence(draft)}
+      </p>
+    </section>
   </div>
   <div class="grid gap-2 border-t px-4 py-3">
     <p class="text-sm text-destructive empty:hidden" role="alert">

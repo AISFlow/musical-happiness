@@ -247,7 +247,7 @@ impl Row {
         column: &'static str,
     ) -> Result<fvoci_model::JsonMap, StoreError> {
         match self.json(index, column)? {
-            Value::Object(map) => Ok(map),
+            Value::Object(map) => Ok(map.into()),
             _ => Ok(fvoci_model::JsonMap::new()),
         }
     }

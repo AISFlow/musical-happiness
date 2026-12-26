@@ -242,7 +242,7 @@ async fn templates_without_the_onboarding_mark_are_imported_again() {
     let marked = |boards: &[Container]| {
         boards
             .iter()
-            .filter(|board| board.properties.get("onboarding") == Some(&serde_json::json!(true)))
+            .filter(|board| board.properties.0.get("onboarding") == Some(&serde_json::json!(true)))
             .map(|board| board.id.clone())
             .collect::<Vec<_>>()
     };
@@ -311,7 +311,7 @@ async fn a_built_in_template_cannot_be_joined_or_changed() {
         .ok_json::<Vec<Container>>();
     let welcome = templates
         .iter()
-        .find(|board| board.properties.get("onboarding") == Some(&json!(true)))
+        .find(|board| board.properties.0.get("onboarding") == Some(&json!(true)))
         .expect("the welcome template is built in");
 
     let response = ts
@@ -543,7 +543,7 @@ async fn the_templates_listed_are_the_files_of(ts: &crate::common::TestServer, l
         .collect();
     let mut keys: Vec<&str> = boards
         .iter()
-        .filter_map(|board| board.properties.get("templateKey").and_then(Value::as_str))
+        .filter_map(|board| board.properties.get_str("templateKey"))
         .collect();
     keys.sort_unstable();
     let mut expected: Vec<&str> = files
@@ -559,7 +559,7 @@ async fn the_templates_listed_are_the_files_of(ts: &crate::common::TestServer, l
     assert_eq!(
         boards
             .iter()
-            .filter(|board| board.properties.get("onboarding") == Some(&json!(true)))
+            .filter(|board| board.properties.0.get("onboarding") == Some(&json!(true)))
             .count(),
         1,
         "{language}: one is marked as the welcome board"
@@ -723,7 +723,7 @@ async fn templates_stored_again_remove_the_old_files() {
         .await
         .expect("the built-in templates")
         .into_iter()
-        .find(|board| board.properties.get("onboarding") == Some(&json!(true)))
+        .find(|board| board.properties.0.get("onboarding") == Some(&json!(true)))
         .expect("the marked one");
     let file = fvoci_model::FileRecord {
         id: fvoci_model::new_id(),
@@ -951,7 +951,7 @@ async fn a_board_made_from_a_template_has_its_own_files_and_names_its_own_cards(
         .ok_json::<Vec<Container>>();
     let welcome = templates
         .iter()
-        .find(|board| board.properties.get("onboarding") == Some(&json!(true)))
+        .find(|board| board.properties.0.get("onboarding") == Some(&json!(true)))
         .expect("the welcome template is built in");
     let of_template =
         cards_by_title(&ts.client, crate::common::TEST_WORKSPACE_ID, &welcome.id).await;

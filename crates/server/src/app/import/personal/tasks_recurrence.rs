@@ -186,7 +186,7 @@ pub(crate) fn parse_task_recurrence(
 
 /// The day a task's date value begins on: its `from` day, or the UTC day of its instant.
 pub(super) fn start_day(date_value: Option<&JsonMap>) -> Option<Date> {
-    match date_value?.get("from")? {
+    match date_value?.0.get("from")? {
         Value::String(day) => day.parse::<Date>().ok(),
         Value::Number(millis) => {
             let instant = Timestamp::from_millisecond(millis.as_i64()?).ok()?;

@@ -210,7 +210,8 @@ fn every_template_file_is_read_with_a_welcome_board_in_each_language() {
             .iter()
             .filter(|board| {
                 written_in(board) == Some(language)
-                    && board.properties.get(ONBOARDING_PROPERTY) == Some(&Value::Bool(true))
+                    && board.properties.contains_key(ONBOARDING_PROPERTY)
+                    && board.properties[ONBOARDING_PROPERTY] == true
             })
             .count();
         assert_eq!(marked, 1, "one welcome board in {}", language.tag());

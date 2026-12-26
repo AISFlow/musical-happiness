@@ -2,6 +2,8 @@
   In-app keyboard shortcuts cheat sheet, lazily loaded via `ShortcutsDialog.svelte`.
   Centered modal on desktop/medium panes and full-screen sheet on compact viewports
   (390px), honoring `closeOnBack` history cleanup and accessible focus trapping.
+  In two columns the groups after the editor's long list stand beside it, one
+  under another.
 -->
 <script lang="ts">
   import XIcon from '@lucide/svelte/icons/x';
@@ -24,6 +26,12 @@
   const uid = $props.id();
   const compact = $derived(page.stage === 'compact');
   const categories = $derived(shortcutCategories(platform));
+  const afterEditor = $derived(categories.findIndex(({ id }) => id === 'editor') + 1);
+  /** What stands in each cell of the columns. */
+  const cells = $derived([
+    ...categories.slice(0, afterEditor).map((category) => [category]),
+    categories.slice(afterEditor),
+  ]);
 
   closeOnBack(
     () => open,
@@ -65,46 +73,52 @@
     <div
       class="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto overscroll-contain p-4 sm:grid-cols-2"
     >
-      {#each categories as category (category.id)}
-        <section
-          class="grid content-start gap-2.5"
-          aria-labelledby="{uid}-cat-{category.id}"
-          data-testid="shortcuts-category-{category.id}"
-        >
-          <h3
-            id="{uid}-cat-{category.id}"
-            class="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
-          >
-            {category.title}
-          </h3>
-          <dl class="grid gap-1.5">
-            {#each category.items as item (item.id)}
-              <div
-                class="flex items-baseline justify-between gap-3 rounded-md py-1 text-sm"
-                data-shortcut={item.id}
+      {#each cells as cell (cell[0]?.id)}
+        <div class="grid content-start gap-6">
+          {#each cell as category (category.id)}
+            <section
+              class="grid content-start gap-2.5"
+              aria-labelledby="{uid}-cat-{category.id}"
+              data-testid="shortcuts-category-{category.id}"
+            >
+              <h3
+                id="{uid}-cat-{category.id}"
+                class="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
               >
-                <dt class="min-w-0 flex-1 text-foreground">{item.label}</dt>
-                <dd class="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                  {#each item.chords as chord, chordIndex (chord.join('+'))}
-                    {#if chordIndex > 0}
-                      <span class="px-0.5 text-xs text-muted-foreground" aria-hidden="true">/</span>
-                      <span class="sr-only">{m.shortcuts_key_or()}</span>
-                    {/if}
-                    <span class="inline-flex items-center gap-0.5">
-                      {#each chord as key (key)}
-                        <kbd
-                          class="inline-flex min-w-5 items-center justify-center rounded border bg-muted/60 px-1.5 py-0.5 font-sans text-xs font-medium text-foreground shadow-2xs"
-                        >
-                          {key}
-                        </kbd>
+                {category.title}
+              </h3>
+              <dl class="grid gap-1.5">
+                {#each category.items as item (item.id)}
+                  <div
+                    class="flex items-baseline justify-between gap-3 rounded-md py-1 text-sm"
+                    data-shortcut={item.id}
+                  >
+                    <dt class="min-w-20 flex-1 text-foreground">{item.label}</dt>
+                    <dd class="flex flex-wrap items-center justify-end gap-1">
+                      {#each item.chords as chord, chordIndex (chord.join('+'))}
+                        {#if chordIndex > 0}
+                          <span class="px-0.5 text-xs text-muted-foreground" aria-hidden="true">
+                            /
+                          </span>
+                          <span class="sr-only">{m.shortcuts_key_or()}</span>
+                        {/if}
+                        <span class="inline-flex items-center gap-0.5">
+                          {#each chord as key (key)}
+                            <kbd
+                              class="inline-flex min-w-5 items-center justify-center rounded border bg-muted/60 px-1.5 py-0.5 font-sans text-xs font-medium text-foreground shadow-2xs"
+                            >
+                              {key}
+                            </kbd>
+                          {/each}
+                        </span>
                       {/each}
-                    </span>
-                  {/each}
-                </dd>
-              </div>
-            {/each}
-          </dl>
-        </section>
+                    </dd>
+                  </div>
+                {/each}
+              </dl>
+            </section>
+          {/each}
+        </div>
       {/each}
     </div>
   </Dialog.Content>

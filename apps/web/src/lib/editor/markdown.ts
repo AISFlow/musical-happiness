@@ -16,6 +16,7 @@ import { parseMathTokens } from '../logic/math-tokens.ts';
 import { asInline, paragraphAttachments, type AttachmentResolver } from './markdown-attachments.ts';
 import { blocksOfRow, columnClosers, columnSlices } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
+import { marksByTags, withMark } from './markdown-html-marks.ts';
 import type { Conversion, ConversionNotes, NoteKind } from './markdown-notes.ts';
 import { FORMULA, joinsFormula, READING } from './markdown-reading.ts';
 import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
@@ -84,9 +85,11 @@ class Converter {
     return [marks.length > 0 ? { type: 'text', text, marks: [...marks] } : { type: 'text', text }];
   }
 
-  inline(tokens: readonly Token[] | undefined, marks: readonly DocMark[]): DocNode[] {
+  inline(tokens: readonly Token[] = [], outside: readonly DocMark[]): DocNode[] {
     const nodes: DocNode[] = [];
-    for (const [index, token] of (tokens ?? []).entries()) {
+    for (const [index, marks] of marksByTags(tokens, outside).entries()) {
+      const token = tokens[index];
+      if (!token || !marks) continue;
       switch (token.type) {
         case 'text': {
           const textToken = token as Tokens.Text;
@@ -123,7 +126,7 @@ class Converter {
           break;
         case FORMULA: {
           const latex = withReferencesRead(token.latex as string);
-          if (joinsFormula(tokens?.[index - 1], token.raw)) {
+          if (joinsFormula(tokens[index - 1], token.raw)) {
             const rest = marked.Lexer.lexInline(token.raw.slice(1), READING);
             nodes.push(...this.text('$', marks), ...this.inline(rest, marks));
           } else if (latex.length <= MAX_LATEX)
@@ -465,10 +468,6 @@ class Converter {
       (node) => node.type !== 'paragraph' || node.content === undefined || node.content.length > 0,
     );
   }
-}
-
-function withMark(marks: readonly DocMark[], mark: DocMark): DocMark[] {
-  return marks.some((existing) => existing.type === mark.type) ? [...marks] : [...marks, mark];
 }
 
 const sameMarks = (first: DocNode, second: DocNode): boolean =>

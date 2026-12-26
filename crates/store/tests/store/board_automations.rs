@@ -129,7 +129,7 @@ impl Scene {
     ) -> Result<(Block, Vec<Block>), StoreError> {
         let patch = BlockPatch {
             property_changes: PropertyChanges {
-                updated: values.as_object().cloned().unwrap_or_default(),
+                updated: serde_json::from_value(values).expect("an object"),
                 ..PropertyChanges::default()
             },
             ..BlockPatch::default()
@@ -183,7 +183,7 @@ impl Scene {
 pub(crate) fn value<'b>(card: &'b Block, property: &str) -> Option<&'b Value> {
     card.fields
         .card_values()
-        .and_then(|values| values.get(property))
+        .and_then(|values| values.0.get(property))
 }
 
 /// A rule of the board, a run of it and a deadline it took, for the tests that look
@@ -260,8 +260,8 @@ async fn a_rule_runs_in_the_write_as_its_own_doing_and_is_answered_with_it() {
     assert_eq!(comment.block_type, BlockType::Comment);
     assert_eq!(comment.parent_id, card.id);
     assert_eq!(
-        comment.fields.get("automation"),
-        Some(&json!({"id": rule.id, "name": "Triage bugs"})),
+        comment.fields["automation"],
+        json!({"id": rule.id, "name": "Triage bugs"}),
         "signed by the rule"
     );
     let by_rule: Vec<_> = events(&scene.test, &card.id)

@@ -174,7 +174,7 @@ fn the_names_of_files_are_taken_as_an_upload_names_them() {
         "7l": "..",
         "7m": "dir/.",
     }});
-    let names = file_names_of(&board);
+    let names = file_names_of(&serde_json::from_value(board).expect("a line"));
     let taken = |entry: &str, name: &str| {
         let name = CleanFilename::parse(name).expect("a name");
         (entry.to_owned(), name)
@@ -196,7 +196,8 @@ fn the_names_of_files_are_taken_as_an_upload_names_them() {
         serde_json::json!({"id": "b1"}),
         serde_json::json!({"id": "b1", "fileNames": ["7a.pdf"]}),
     ] {
-        assert!(file_names_of(&board).is_empty(), "no names: {board}");
+        let extras = serde_json::from_value(board.clone()).expect("a line");
+        assert!(file_names_of(&extras).is_empty(), "no names: {board}");
     }
     let by_dir = HashMap::from([(
         "b1".to_owned(),
@@ -215,7 +216,7 @@ fn the_names_of_files_are_taken_as_an_upload_names_them() {
 fn a_board_line_says_which_files_were_missing() {
     let board = serde_json::json!({"id": "b1", "missingFiles": ["7a.pdf", 7, null, "7b"]});
     assert_eq!(
-        missing_files_of(&board),
+        missing_files_of(&serde_json::from_value(board).expect("a line")),
         HashSet::from(["7a.pdf".to_owned(), "7b".to_owned()]),
         "the strings of the list"
     );
@@ -224,7 +225,8 @@ fn a_board_line_says_which_files_were_missing() {
         serde_json::json!({"id": "b1", "missingFiles": "7a.pdf"}),
         serde_json::json!({"id": "b1", "missingFiles": {"7a.pdf": true}}),
     ] {
-        assert!(missing_files_of(&board).is_empty(), "none: {board}");
+        let extras = serde_json::from_value(board.clone()).expect("a line");
+        assert!(missing_files_of(&extras).is_empty(), "none: {board}");
     }
 }
 

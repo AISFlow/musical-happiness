@@ -51,15 +51,14 @@ impl CategoryRequest {
     /// request.
     fn decode(body: &[u8]) -> Result<Self, AppError> {
         let mut members = decode_json_object(body)?;
-        let type_is_valid = match members.get("type") {
+        let type_is_valid = match members.0.get("type") {
             Some(Value::String(text)) => is_category_type(text),
             _ => true,
         };
         if !type_is_valid {
             members.remove("type");
         }
-        let category =
-            serde_json::from_value(Value::Object(members)).map_err(AppError::bad_request)?;
+        let category = serde_json::from_value(members.into()).map_err(AppError::bad_request)?;
         Ok(Self {
             category,
             type_is_valid,

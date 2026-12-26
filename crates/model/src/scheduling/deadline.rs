@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board_ops::{CardDuePoint, extract_card_due_point};
 use crate::date_value::utc_date;
-use crate::{CardPropertyDefinition, JsonMap, due_date_property_of};
+use crate::{CardPropertyDefinition, JsonMapRef, due_date_property_of};
 
 /// The offset of Anywhere on Earth, UTC−12, in hours.
 pub const AOE_OFFSET_HOURS: i8 = -12;
@@ -92,7 +92,7 @@ pub fn due_mode_of(definitions: &[CardPropertyDefinition], named: Option<&str>) 
 /// a whole day, the reader's where it is due at a time, or not at all.
 #[must_use]
 pub fn card_deadline_mode(
-    values: Option<&JsonMap>,
+    values: Option<JsonMapRef<'_>>,
     definitions: &[CardPropertyDefinition],
     named: Option<&str>,
 ) -> DeadlineTzMode {
@@ -107,8 +107,11 @@ pub fn card_deadline_mode(
 /// in milliseconds since the Unix epoch, which is due at its end; `None` for a single
 /// timestamp, a calendar date, or a date range.
 #[must_use]
-pub fn card_due_span_millis(values: &JsonMap, due_property_id: Option<&str>) -> Option<(i64, i64)> {
-    let obj = values.get(due_property_id?)?.as_object()?;
+pub fn card_due_span_millis<'v>(
+    values: impl Into<JsonMapRef<'v>>,
+    due_property_id: Option<&str>,
+) -> Option<(i64, i64)> {
+    let obj = values.into().0.get(due_property_id?)?.as_object()?;
     crate::date_value::check_date_value(obj).ok()?;
     Some((obj.get("from")?.as_i64()?, obj.get("to")?.as_i64()?))
 }
@@ -118,8 +121,8 @@ pub fn card_due_span_millis(values: &JsonMap, due_property_id: Option<&str>) -> 
 /// `AoE` turned into the moment it ends, and the day into that moment's day in UTC. A
 /// rule of `dueReached` keys it by [`deadline_key`], the same in every mode.
 #[must_use]
-pub fn deadline_point(
-    values: &JsonMap,
+pub fn deadline_point<'v>(
+    values: impl Into<JsonMapRef<'v>>,
     due_property_id: Option<&str>,
     mode: DeadlineTzMode,
 ) -> Option<CardDuePoint> {
@@ -169,7 +172,7 @@ mod tests {
     use serde_json::json;
 
     use super::{DeadlineTzMode, card_deadline_mode, deadline_key, deadline_point};
-    use crate::{CardPropertyDefinition, PropertyType};
+    use crate::{CardPropertyDefinition, JsonMapRef, PropertyType};
 
     fn millis_of(text: &str) -> i64 {
         text.parse::<jiff::Timestamp>()
@@ -293,7 +296,11 @@ mod tests {
         due.deadline_tz_mode = DeadlineTzMode::Aoe;
         let definitions = [due];
         let mode = |values: serde_json::Value| {
-            card_deadline_mode(values.as_object(), &definitions, Some("due"))
+            card_deadline_mode(
+                values.as_object().map(JsonMapRef),
+                &definitions,
+                Some("due"),
+            )
         };
         assert_eq!(
             mode(json!({"due": {"from": "2026-03-05"}})),

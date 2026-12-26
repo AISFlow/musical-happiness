@@ -4,8 +4,8 @@ use std::net::IpAddr;
 use std::time::Instant;
 
 use fvoci_model::{
-    CheckedAccount, PersonName, RegisterRequest, Registration, User, check_new_password_for,
-    derive_handle_base, new_id,
+    CheckedAccount, PersonName, RefusalReason, Refusals, RegisterRequest, Registration, User,
+    check_new_password_for, derive_handle_base, new_id,
 };
 use fvoci_store::{SignupLookup, StoreError, Taken};
 
@@ -209,7 +209,9 @@ impl App {
     /// # Errors
     ///
     /// Returns a conflict error if the handle it chose or the email address is taken, in
-    /// any letter case, and a 429 if the server has too much password work to do.
+    /// any letter case; 400 for an agreement that is missing or is to a version of a
+    /// policy that is not in force ([`App::consent_of`]); and a 429 if the server has too
+    /// much password work to do.
     pub(crate) async fn new_account(
         &self,
         account: &CheckedAccount,
@@ -255,39 +257,8 @@ impl App {
         if had || registered || kept {
             return Err(email_taken());
         }
-        let policies = self.store().instance_policies().await?;
-        let legal = self.settings().legal();
-        let terms_required = legal.terms.is_some() || !policies.terms_version.is_empty();
-        let privacy_required = legal.privacy.is_some() || !policies.privacy_version.is_empty();
-        let age_required = terms_required || privacy_required;
-        let mut refused = fvoci_model::Refusals::new();
-        if terms_required && !account.accepted_terms() {
-            refused.refuse(
-                "acceptedTerms",
-                fvoci_model::RefusalReason::Required,
-                "agreement to the terms of service is required",
-            );
-        }
-        if privacy_required && !account.accepted_privacy() {
-            refused.refuse(
-                "acceptedPrivacy",
-                fvoci_model::RefusalReason::Required,
-                "agreement to the privacy policy is required",
-            );
-        }
-        if age_required && !account.confirmed_age() {
-            refused.refuse(
-                "confirmedAge",
-                fvoci_model::RefusalReason::Required,
-                "confirmation of age 14 or older is required",
-            );
-        }
-        refused.into_result()?;
-
+        let consent = self.consent_of(account).await?;
         let consented_now = now_millis();
-        let record_terms = terms_required || account.accepted_terms();
-        let record_privacy = privacy_required || account.accepted_privacy();
-        let record_age = age_required || account.confirmed_age();
         Ok(User {
             id: new_id(),
             username: account.username().unwrap_or_default().to_owned(),
@@ -297,13 +268,123 @@ impl App {
                 ..PersonName::default()
             },
             password_hash: self.hash(account.password()).await?,
-            terms_version: record_terms.then(|| policies.terms_version.clone()),
-            terms_accepted_at: record_terms.then_some(consented_now),
-            privacy_version: record_privacy.then(|| policies.privacy_version.clone()),
-            privacy_accepted_at: record_privacy.then_some(consented_now),
-            age_confirmed_at: record_age.then_some(consented_now),
+            terms_accepted_at: consent.terms_version.is_some().then_some(consented_now),
+            terms_version: consent.terms_version,
+            privacy_accepted_at: consent.privacy_version.is_some().then_some(consented_now),
+            privacy_version: consent.privacy_version,
+            age_confirmed_at: consent.age_confirmed.then_some(consented_now),
             ..User::default()
         })
+    }
+
+    /// What `account` agrees to, by the policies in force now: those it is held to and
+    /// recorded with are of one reading, so that nobody is recorded as agreeing to a
+    /// version set in between.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 naming `acceptedTerms` and `acceptedPrivacy` (`required`) where the
+    /// server asks for the agreement and the account does not give it, or (`invalid`)
+    /// where it gives it to another version than the one in force; `confirmedAge`
+    /// (`required`) where either is asked for; and the store's error.
+    async fn consent_of(&self, account: &CheckedAccount) -> Result<Consent, AppError> {
+        let policies = self.store().instance_policies().await?;
+        let legal = self.settings().legal();
+        let terms = PolicyAgreement {
+            member: "acceptedTerms",
+            name: "terms of service",
+            has_page: legal.terms.is_some(),
+            in_force: &policies.terms_version,
+            accepted: account.accepted_terms(),
+            shown: account.accepted_terms_version(),
+        };
+        let privacy = PolicyAgreement {
+            member: "acceptedPrivacy",
+            name: "privacy policy",
+            has_page: legal.privacy.is_some(),
+            in_force: &policies.privacy_version,
+            accepted: account.accepted_privacy(),
+            shown: account.accepted_privacy_version(),
+        };
+        let age_required = terms.is_required() || privacy.is_required();
+        let mut refused = Refusals::new();
+        terms.check(&mut refused);
+        privacy.check(&mut refused);
+        if age_required && !account.confirmed_age() {
+            refused.refuse(
+                "confirmedAge",
+                RefusalReason::Required,
+                "confirmation of age 14 or older is required",
+            );
+        }
+        refused.into_result()?;
+        Ok(Consent {
+            terms_version: terms.agreed_version(),
+            privacy_version: privacy.agreed_version(),
+            age_confirmed: account.confirmed_age(),
+        })
+    }
+}
+
+/// What a new account agreed to, as it is recorded with it.
+struct Consent {
+    /// The version of the terms of service, empty for terms without one; `None` where
+    /// they were neither asked for nor agreed to.
+    terms_version: Option<String>,
+    /// The version of the privacy policy, as `terms_version` is that of the terms.
+    privacy_version: Option<String>,
+    age_confirmed: bool,
+}
+
+/// A policy of the server, and what a registration says of it.
+struct PolicyAgreement<'a> {
+    /// The member of the request that agrees to it.
+    member: &'static str,
+    /// What a refusal calls it.
+    name: &'static str,
+    /// Whether the server names a page of it.
+    has_page: bool,
+    /// Its version in force; empty for none.
+    in_force: &'a str,
+    /// Whether the registrant agreed to it.
+    accepted: bool,
+    /// The version the registrant was shown; `None` where the request does not say.
+    shown: Option<&'a str>,
+}
+
+impl PolicyAgreement<'_> {
+    /// Whether an account agrees to it: the server names its page, or a version of it.
+    fn is_required(&self) -> bool {
+        self.has_page || !self.in_force.is_empty()
+    }
+
+    /// Refuses a registration that does not agree to it where it must, and one that
+    /// agrees to another version than the one in force. A policy without a version in
+    /// force is agreed to whatever was shown: there is none to compare.
+    fn check(&self, refused: &mut Refusals) {
+        if self.is_required() && !self.accepted {
+            refused.refuse(
+                self.member,
+                RefusalReason::Required,
+                format!("agreement to the {} is required", self.name),
+            );
+        } else if !self.in_force.is_empty()
+            && self.shown.is_some_and(|shown| shown != self.in_force)
+        {
+            refused.refuse(
+                self.member,
+                RefusalReason::Invalid,
+                format!(
+                    "the {} changed since the version that was agreed to",
+                    self.name
+                ),
+            );
+        }
+    }
+
+    /// The version to record as agreed to; `None` without an agreement.
+    fn agreed_version(&self) -> Option<String> {
+        self.accepted.then(|| self.in_force.to_owned())
     }
 }
 
@@ -334,4 +415,54 @@ fn email_taken() -> AppError {
     AppError::conflict("the email already exists")
         .with_reason(Reason::EmailTaken)
         .with_field("email")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is refused of an agreement: `None` where it stands.
+    fn reason(agreement: &PolicyAgreement<'_>) -> Option<RefusalReason> {
+        let mut refused = Refusals::new();
+        agreement.check(&mut refused);
+        assert!(refused.len() <= 1, "one policy is refused once");
+        refused.iter().next().map(|refusal| refusal.reason)
+    }
+
+    #[test]
+    fn an_agreement_is_to_the_version_in_force_or_to_none() {
+        let (required, stale) = (Some(RefusalReason::Required), Some(RefusalReason::Invalid));
+        // The page, the version in force, the agreement, the version shown.
+        for (has_page, in_force, accepted, shown, expected) in [
+            // Nothing is asked for: nothing is refused.
+            (false, "", false, None, None),
+            (false, "", true, Some("v1"), None),
+            // Asked for, by the page or by the version, and not given.
+            (true, "", false, None, required),
+            (false, "v2", false, None, required),
+            (true, "v2", false, Some("v1"), required),
+            // Given by a client that does not say to what.
+            (true, "v2", true, None, None),
+            // Given to what is in force, and to what is no more.
+            (true, "v2", true, Some("v2"), None),
+            (false, "v2", true, Some("v1"), stale),
+            (true, "v2", true, Some(""), stale),
+            // A page without a version has none to compare.
+            (true, "", true, Some(""), None),
+            (true, "", true, Some("v1"), None),
+        ] {
+            let agreement = PolicyAgreement {
+                member: "acceptedTerms",
+                name: "terms of service",
+                has_page,
+                in_force,
+                accepted,
+                shown,
+            };
+            let case = (has_page, in_force, accepted, shown);
+            assert_eq!(reason(&agreement), expected, "{case:?}");
+            let recorded = accepted.then(|| in_force.to_owned());
+            assert_eq!(agreement.agreed_version(), recorded, "{case:?}");
+        }
+    }
 }

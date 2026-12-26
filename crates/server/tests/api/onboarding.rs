@@ -56,7 +56,9 @@ async fn marked_template(client: &Client) -> Container {
     let marked: Vec<Container> = templates
         .into_iter()
         .filter(|board| {
-            board.is_builtin && board.properties.get("onboarding") == Some(&json!(true))
+            board.is_builtin
+                && board.properties.contains_key("onboarding")
+                && board.properties["onboarding"] == true
         })
         .collect();
     assert_eq!(marked.len(), 1, "one built-in template is marked");
@@ -138,9 +140,8 @@ async fn onboarding_copies_the_built_in_board_whatever_users_made() {
         "templateLanguage",
         "templateBaseDate",
     ] {
-        assert_eq!(
-            copy.properties.get(mark),
-            None,
+        assert!(
+            !copy.properties.contains_key(mark),
             "the copy is a user's board and does not carry the mark {mark}"
         );
     }

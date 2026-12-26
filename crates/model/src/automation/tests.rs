@@ -233,7 +233,7 @@ fn a_plan_sets_what_changes_on_the_card_as_its_actions_leave_it() {
     let before = card(&json!({"status": "todo", "tags": ["later"], "owner": ANN, "people": [ANN]}));
     let planned = plan(&settings, &before, &board(), NOW).expect("it fits");
     assert_eq!(
-        Value::Object(planned.values.clone()),
+        Value::from(planned.values.clone()),
         json!({
             "status": "doing",
             "tags": ["later", "urgent"],
@@ -287,7 +287,7 @@ fn clearing_an_absent_property_plans_no_change() {
 
     let present_card = card(&json!({"owner": ANN}));
     let planned = plan(&clear, &present_card, &board(), NOW).expect("it fits");
-    assert_eq!(planned.values.get("owner"), Some(&Value::Null));
+    assert_eq!(planned.values["owner"], Value::Null);
     assert_eq!(
         planned.effects,
         [AutomationEffect::Set {
@@ -415,7 +415,7 @@ fn a_plan_refuses_a_stale_rule_and_completing_a_card_that_repeats() {
     let to_doing = rule(json!({"name": "doing", "trigger": {"type": "cardCreated"},
         "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}]}));
     let planned = plan(&to_doing, &repeating, &repeating_board, NOW).expect("not done");
-    assert_eq!(planned.values.get("status"), Some(&json!("doing")));
+    assert_eq!(planned.values["status"], json!("doing"));
     let mut done = card(&json!({"status": "done"}));
     done.fields
         .insert(RECURRENCE_FIELD.to_owned(), json!({"every": "week"}));

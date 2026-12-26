@@ -362,8 +362,8 @@ async fn cards_set_back_take_their_values_places_and_next_cards_back() {
     assert_eq!(reverted.deleted_next_ids, std::slice::from_ref(&next_id));
     let chore_now = &reverted.cards[0];
     assert_eq!(chore_now.fields["properties"][STATUS], json!(TODO));
-    assert_eq!(chore_now.fields.get("recurredTo"), None);
-    assert_eq!(chore_now.fields.get("recurredToNumber"), None);
+    assert!(!chore_now.fields.contains_key("recurredTo"));
+    assert!(!chore_now.fields.contains_key("recurredToNumber"));
     assert_eq!(
         Recurrence::of_fields(&chore_now.fields).map(|r| r.unit),
         Recurrence::of_fields(&chore.fields).map(|r| r.unit),
@@ -607,7 +607,7 @@ async fn a_place_longer_than_a_card_may_be_stored_with_is_refused_or_let_go() {
         .patch_block(&kept.id, &retitled, &user)
         .await
         .expect("a card with a place too long is changed");
-    assert_eq!(changed.fields.get("order"), None, "its place let go");
+    assert!(!changed.fields.contains_key("order"), "its place let go");
     test.teardown().await;
 }
 

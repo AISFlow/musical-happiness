@@ -712,18 +712,18 @@ async fn patch_block() {
         "the modifier is the patching user"
     );
     assert_eq!(
-        retrieved.fields.get("test"),
-        Some(&json!("new test value")),
+        retrieved.fields["test"],
+        json!("new test value"),
         "an existing field is replaced"
     );
     assert_eq!(
-        retrieved.fields.get("test2"),
-        Some(&json!("test value 2")),
+        retrieved.fields["test2"],
+        json!("test value 2"),
         "a field the patch does not name is kept"
     );
     assert_eq!(
-        retrieved.fields.get("test3"),
-        Some(&json!("new value")),
+        retrieved.fields["test3"],
+        json!("new value"),
         "a new field is added"
     );
 
@@ -741,19 +741,17 @@ async fn patch_block() {
         retrieved.modified_by, user2,
         "the modifier is the patching user"
     );
-    assert_eq!(
-        retrieved.fields.get("test"),
-        None,
+    assert!(
+        !retrieved.fields.contains_key("test"),
         "a deleted field is gone"
     );
     assert_eq!(
-        retrieved.fields.get("test2"),
-        Some(&json!("test value 2")),
+        retrieved.fields["test2"],
+        json!("test value 2"),
         "a field the patch does not name is kept"
     );
-    assert_eq!(
-        retrieved.fields.get("test3"),
-        None,
+    assert!(
+        !retrieved.fields.contains_key("test3"),
         "a deleted field is gone"
     );
 

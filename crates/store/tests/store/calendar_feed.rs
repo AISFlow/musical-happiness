@@ -323,10 +323,10 @@ async fn seed_boards_and_cards(store: &fvoci_store::Store, ws_id: &str, alice: &
             container_id: private_board.id.clone(),
             block_type: BlockType::Card,
             title: "Hidden Private Card".to_owned(),
-            fields: json!({"properties": {"assignee": bob, "due": {"from": "2026-12-05"}}})
-                .as_object()
-                .expect("object")
-                .clone(),
+            fields: serde_json::from_value(
+                json!({"properties": {"assignee": bob, "due": {"from": "2026-12-05"}}}),
+            )
+            .expect("object"),
             ..Block::default()
         },
         Block {
@@ -334,10 +334,10 @@ async fn seed_boards_and_cards(store: &fvoci_store::Store, ws_id: &str, alice: &
             container_id: open_board.id.clone(),
             block_type: BlockType::Card,
             title: "Visible Open Card".to_owned(),
-            fields: json!({"properties": {"assignee": bob, "due": {"from": "2026-12-06"}}})
-                .as_object()
-                .expect("object")
-                .clone(),
+            fields: serde_json::from_value(
+                json!({"properties": {"assignee": bob, "due": {"from": "2026-12-06"}}}),
+            )
+            .expect("object"),
             ..Block::default()
         },
     ];
@@ -538,10 +538,8 @@ fn make_due_card(board_id: &str, assignee: &str, title: String, due: &serde_json
         container_id: board_id.to_owned(),
         block_type: BlockType::Card,
         title,
-        fields: json!({"properties": {"assignee": assignee, "due": due}})
-            .as_object()
-            .expect("object")
-            .clone(),
+        fields: serde_json::from_value(json!({"properties": {"assignee": assignee, "due": due}}))
+            .expect("object"),
         ..Block::default()
     }
 }

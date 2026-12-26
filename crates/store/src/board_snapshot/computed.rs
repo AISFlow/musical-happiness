@@ -117,8 +117,8 @@ impl Store {
             let mut cards = Vec::new();
             for row in scope.fetch_all(sql).await? {
                 let mut fields = row.json_map(2, "fields")?;
-                let properties = match fields.remove("properties") {
-                    Some(Value::Object(properties)) => properties,
+                let properties = match fields.0.remove("properties") {
+                    Some(Value::Object(properties)) => properties.into(),
                     _ => JsonMap::new(),
                 };
                 cards.push(CardSource {

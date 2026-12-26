@@ -190,7 +190,7 @@ impl Properties {
         if let Some(id) = &self.dates
             && let Some(day) = date_value(issue.start.as_deref(), issue.due.as_deref())
         {
-            values.insert(id.clone(), Value::Object(day));
+            values.insert(id.clone(), Value::from(day));
         }
         values
     }

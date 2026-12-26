@@ -28,7 +28,7 @@ async fn template(client: &Client, key: &str) -> Container {
         .await
         .ok_json::<Vec<Container>>()
         .into_iter()
-        .find(|board| board.is_builtin && board.properties.get("templateKey") == Some(&json!(key)))
+        .find(|board| board.is_builtin && board.properties["templateKey"] == key)
         .unwrap_or_else(|| panic!("the built-in template {key}"))
 }
 
@@ -45,10 +45,10 @@ fn days_among(blocks: &[Block]) -> BTreeMap<String, Vec<Value>> {
         .iter()
         .filter(|block| block.block_type == BlockType::Card)
         .map(|card| {
-            let values = card.fields.get("properties").and_then(Value::as_object);
-            let days = values
+            let days = card
+                .card_values()
                 .into_iter()
-                .flat_map(|values| values.values())
+                .flat_map(|values| values.0.values())
                 .filter(|value| value.get("from").is_some())
                 .cloned()
                 .collect();
@@ -92,8 +92,8 @@ async fn a_board_made_from_a_built_in_template_has_its_days_moved_to_the_makers_
         .await;
     let schedule = template(&ts.client, "project-schedule").await;
     assert_eq!(
-        schedule.properties.get("templateBaseDate"),
-        Some(&json!("2026-12-01")),
+        schedule.properties["templateBaseDate"],
+        json!("2026-12-01"),
         "the day the template was written for"
     );
     let written = days_of(&ts.client, &schedule.id).await;
@@ -165,11 +165,11 @@ async fn a_board_made_from_a_built_in_template_is_unmarked_and_its_copy_keeps_it
     for key in ["welcome", "meeting-notes"] {
         let template = template(&ts.client, key).await;
         for mark in MARKS
-            .iter()
-            .filter(|mark| key == "welcome" || **mark != "onboarding")
+            .into_iter()
+            .filter(|mark| key == "welcome" || *mark != "onboarding")
         {
             assert!(
-                template.properties.contains_key(*mark),
+                template.properties.contains_key(mark),
                 "{key} is marked with {mark}"
             );
         }
@@ -184,9 +184,8 @@ async fn a_board_made_from_a_built_in_template_is_unmarked_and_its_copy_keeps_it
         };
         assert!(!board.is_template && !board.is_builtin, "{key}: a board");
         for mark in MARKS {
-            assert_eq!(
-                board.properties.get(mark),
-                None,
+            assert!(
+                !board.properties.contains_key(mark),
                 "{key}: answered without {mark}"
             );
         }

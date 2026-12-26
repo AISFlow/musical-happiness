@@ -471,7 +471,7 @@ fn build_cards(
         body_budget.charge(body.as_ref())?;
 
         let mut fields = JsonMap::new();
-        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(properties));
+        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(properties));
         fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
 
         id_map.insert(card.id, card_id.clone());
@@ -539,7 +539,7 @@ fn build_card_properties(
     if let Some(due_id) = due_prop_id
         && let Some(date_value) = trello_date_value(card.start.as_deref(), card.due.as_deref())
     {
-        properties.insert(due_id.to_owned(), Value::Object(date_value));
+        properties.insert(due_id.to_owned(), Value::from(date_value));
     }
     properties
 }
@@ -840,7 +840,7 @@ fn trello_date_value(start: Option<&str>, due: Option<&str>) -> Option<JsonMap> 
         (None, None) => return None,
     }
     check_date_value(&map).ok()?;
-    Some(map)
+    Some(map.into())
 }
 
 fn parse_iso_day(raw: &str) -> Option<String> {
@@ -879,7 +879,7 @@ fn normalize_title(
 
 fn json_object(value: Value) -> JsonMap {
     match value {
-        Value::Object(map) => map,
+        Value::Object(map) => map.into(),
         _ => JsonMap::new(),
     }
 }

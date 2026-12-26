@@ -62,7 +62,7 @@ pub(super) fn quoted(text: &str) -> String {
 pub(super) fn field_lines(block: &Block, fields: &[(&'static str, &str)]) -> FrontMatter {
     fields
         .iter()
-        .filter_map(|(key, field)| match block.fields.get(*field)? {
+        .filter_map(|(key, field)| match block.fields.0.get(*field)? {
             Value::String(text) => Some((*key, quoted(text))),
             Value::Number(number) => Some((*key, number.to_string())),
             _ => None,
@@ -178,7 +178,7 @@ impl App {
             ("weather", ENTRY_WEATHER_FIELD),
             ("place", ENTRY_PLACE_FIELD),
         ] {
-            if let Some(val) = block.fields.get(field).and_then(|v| v.as_str())
+            if let Some(val) = block.fields.get_str(field)
                 && !val.is_empty()
             {
                 push_line(&mut text, key, &quoted(val));

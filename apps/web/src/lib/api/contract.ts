@@ -3283,7 +3283,8 @@ export interface paths {
          *     name, where there is one, is read as a display name is; otherwise the
          *     request is 400, and `errors` names every member that is refused, each with
          *     its `reason`: `required`, `invalid_format`, `too_short`, `too_long` or
-         *     `invalid_characters`.
+         *     `invalid_characters`, or `invalid` for an agreement (`acceptedTerms`,
+         *     `acceptedPrivacy`) to a version of the policy that is not the one in force.
          */
         post: operations["register"];
         delete?: never;
@@ -20848,10 +20849,22 @@ export interface components {
              */
             acceptedPrivacy?: boolean;
             /**
+             * @description The version of the privacy policy the registrant was shown (`privacyVersion` of
+             *     `getClientConfig`), read as `acceptedTermsVersion` is, for `acceptedPrivacy`.
+             */
+            acceptedPrivacyVersion?: string | null;
+            /**
              * @description Whether the registrant agreed to the terms of service (required when `termsUrl`
              *     or `termsVersion` is configured).
              */
             acceptedTerms?: boolean;
+            /**
+             * @description The version of the terms of service the registrant was shown (`termsVersion` of
+             *     `getClientConfig`), empty for terms shown without one: where another is in force
+             *     by now, `acceptedTerms` is refused as `invalid`. Left out, the agreement is to the
+             *     version in force.
+             */
+            acceptedTermsVersion?: string | null;
             /**
              * @description Whether the registrant confirmed being at least 14 years old (required when policy
              *     consent is configured).
@@ -24694,10 +24707,22 @@ export interface components {
              */
             acceptedPrivacy?: boolean;
             /**
+             * @description The version of the privacy policy the registrant was shown (`privacyVersion` of
+             *     `getClientConfig`), read as `acceptedTermsVersion` is, for `acceptedPrivacy`.
+             */
+            acceptedPrivacyVersion?: string | null;
+            /**
              * @description Whether the registrant agreed to the terms of service (required when `termsUrl`
              *     or `termsVersion` is configured).
              */
             acceptedTerms?: boolean;
+            /**
+             * @description The version of the terms of service the registrant was shown (`termsVersion` of
+             *     `getClientConfig`), empty for terms shown without one: where another is in force
+             *     by now, `acceptedTerms` is refused as `invalid`. Left out, the agreement is to the
+             *     version in force.
+             */
+            acceptedTermsVersion?: string | null;
             /**
              * @description Whether the registrant confirmed being at least 14 years old (required when policy
              *     consent is configured).

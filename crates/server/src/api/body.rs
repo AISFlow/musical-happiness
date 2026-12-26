@@ -39,7 +39,7 @@ pub(crate) fn decode_json_object(body: &[u8]) -> Result<JsonMap, AppError> {
 /// Returns the JSON object that a request body must be.
 fn json_object(body: Value) -> Result<JsonMap, AppError> {
     match body {
-        Value::Object(object) => Ok(object),
+        Value::Object(object) => Ok(object.into()),
         _ => Err(not_an_object()),
     }
 }
@@ -141,7 +141,7 @@ pub(crate) fn decode_object_with<T: DeserializeOwned, R>(
 ) -> Result<(T, R), AppError> {
     let mut object = decode_json_object(body)?;
     let prepared = prepare(&mut object);
-    let decoded = serde_json::from_value(Value::Object(object)).map_err(AppError::bad_request)?;
+    let decoded = serde_json::from_value(object.into()).map_err(AppError::bad_request)?;
     Ok((decoded, prepared))
 }
 
@@ -164,7 +164,7 @@ fn body_refused(error: BodyError) -> AppError {
 pub(crate) fn decode_with_document<T: DeserializeOwned>(
     body: &[u8],
 ) -> Result<(T, BodyChange), AppError> {
-    let (decoded, document) = decode_object_with(body, |members| members.remove("body"))?;
+    let (decoded, document) = decode_object_with(body, |members| members.0.remove("body"))?;
     let change = match document {
         None => BodyChange::Keep,
         Some(value) => BodyChange::parse(value).map_err(body_refused)?,
@@ -194,7 +194,7 @@ pub(crate) fn decode_diary_entry_patch(body: &[u8]) -> Result<DiaryEntryPatch, A
 /// document fails body checks.
 pub(crate) fn decode_new_journal_entry(body: &[u8]) -> Result<NewJournalEntry, AppError> {
     let (mut entry, document): (NewJournalEntry, Option<Value>) =
-        decode_object_with(body, |members| members.remove("body"))?;
+        decode_object_with(body, |members| members.0.remove("body"))?;
     entry.body = match document {
         None | Some(Value::Null) => None,
         Some(value) => Body::parse(value).map_err(body_refused)?,
@@ -222,7 +222,7 @@ fn entry_patch<T: DeserializeOwned>(
 ) -> Result<(T, BodyChange, Option<Body>), AppError> {
     let (patch, (document, appended)): (T, (Option<Value>, Option<Value>)) =
         decode_object_with(body, |members| {
-            (members.remove("body"), members.remove("appendBody"))
+            (members.0.remove("body"), members.0.remove("appendBody"))
         })?;
     if document.is_some() && appended.is_some() {
         return Err(AppError::bad_request(

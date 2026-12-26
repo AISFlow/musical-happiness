@@ -107,10 +107,7 @@ fn write_wiki_front_matter(out: &mut String, block: &Block, title: &str) {
     let _ = writeln!(out, "title: {}", yaml_text(title));
     write_yaml_list(out, "aliases", &fm.aliases);
     write_yaml_list(out, "tags", &fm.tags);
-    if let Some(icon) = block
-        .fields
-        .get(PAGE_ICON_FIELD)
-        .and_then(serde_json::Value::as_str)
+    if let Some(icon) = block.fields.get_str(PAGE_ICON_FIELD)
         && !icon.is_empty()
     {
         let _ = writeln!(out, "icon: {}", yaml_text(icon));

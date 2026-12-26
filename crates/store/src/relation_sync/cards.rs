@@ -143,13 +143,7 @@ async fn with_next_cards(
     scope: &mut Scope<'_>,
     mut written: Vec<(Option<Block>, Block)>,
 ) -> Result<Vec<(Option<Block>, Block)>, StoreError> {
-    let next_of = |block: &Block| {
-        block
-            .fields
-            .get(RECURRED_TO_FIELD)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let next_of = |block: &Block| block.fields.get_str(RECURRED_TO_FIELD).map(str::to_owned);
     let made: Vec<String> = written
         .iter()
         .filter_map(|(before, after)| {
@@ -374,8 +368,9 @@ async fn apply_reciprocal_link(
     let mut updated = existing.clone();
     let props_obj = updated
         .fields
+        .0
         .entry(CARD_VALUES_FIELD.to_owned())
-        .or_insert_with(|| Value::Object(JsonMap::new()));
+        .or_insert_with(|| JsonMap::new().into());
     let Some(props) = props_obj.as_object_mut() else {
         return Ok(None);
     };
@@ -481,7 +476,7 @@ fn relation_card_ids(block: Option<&Block>, prop_id: &str) -> BTreeSet<String> {
     };
     block
         .card_values()
-        .and_then(|values| values.get(prop_id))
+        .and_then(|values| values.0.get(prop_id))
         .and_then(Value::as_array)
         .map_or_default(|items| {
             items

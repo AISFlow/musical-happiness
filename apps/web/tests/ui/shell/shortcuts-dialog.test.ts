@@ -10,6 +10,7 @@ import { createRawSnippet, flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+import { readerCommand } from '$lib/features/reader/reader-keys.ts';
 import AppShell from '$lib/features/shell/AppShell.svelte';
 import { shortcutCategories } from '$lib/features/shell/shortcuts-data.ts';
 import {
@@ -19,6 +20,7 @@ import {
 } from '$lib/features/shell/shortcuts-keys.ts';
 import ShortcutsDialog from '$lib/features/shell/ShortcutsDialog.svelte';
 import type ShortcutsDialogBody from '$lib/features/shell/ShortcutsDialogBody.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { isOverlayEntry } from '$lib/layout/back.svelte.ts';
 
 import { setup } from '../../state/support.ts';
@@ -160,7 +162,7 @@ describe('togglesShortcuts and platform formatting', () => {
   it('formats modifier symbols for Apple platforms and key names for Windows/Linux', () => {
     const mac = shortcutCategories('MacIntel');
     const linux = shortcutCategories('Linux x86_64');
-    expect(mac.map((c) => c.id)).toEqual(['global', 'board', 'editor', 'docs']);
+    expect(mac.map((c) => c.id)).toEqual(['global', 'board', 'editor', 'docs', 'reader']);
 
     const macFlat = mac.flatMap((c) => c.items.flatMap((item) => item.chords.flat()));
     const linuxFlat = linux.flatMap((c) => c.items.flatMap((item) => item.chords.flat()));
@@ -172,6 +174,22 @@ describe('togglesShortcuts and platform formatting', () => {
     expect(linuxFlat).toContain('Alt');
     expect(linuxFlat).toContain('Shift');
     expect(linuxFlat).not.toContain('⌘');
+  });
+
+  it('names every key of the reader, and only those it has', () => {
+    const reader = shortcutCategories().find(({ id }) => id === 'reader');
+    const commands = (key: string): string | undefined =>
+      readerCommand(new KeyboardEvent('keydown', { key: key.toLowerCase() }));
+    expect(
+      reader?.items.map(({ id, chords }) => [id, chords.map((chord) => commands(chord.join('')))]),
+    ).toEqual([
+      ['reader-move', ['next', 'previous']],
+      ['reader-star', ['star']],
+      ['reader-archive', ['archive']],
+    ]);
+    const listed = reader?.items.flatMap(({ chords }) => chords.flat()) ?? [];
+    const bound = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ[]').filter((key) => commands(key));
+    expect([...listed].sort()).toEqual(bound);
   });
 });
 
@@ -203,6 +221,14 @@ describe('ShortcutsDialog lazy boundary and platform rendering', () => {
     expect(within(dialog).getByTestId('shortcuts-category-board')).toBeInTheDocument();
     expect(within(dialog).getByTestId('shortcuts-category-editor')).toBeInTheDocument();
     expect(within(dialog).getByTestId('shortcuts-category-docs')).toBeInTheDocument();
+    const reader = within(dialog).getByRole('region', { name: m.shortcuts_cat_reader() });
+    expect(within(reader).getByText(m.shortcuts_reader_move())).toBeInTheDocument();
+    expect(Array.from(reader.querySelectorAll('kbd'), (key) => key.textContent.trim())).toEqual([
+      'J',
+      'K',
+      'S',
+      'E',
+    ]);
     expect(dialog.textContent).toContain('⌘');
     expect(dialog.textContent).toContain('⌥');
     expect(dialog.textContent).toContain('⇧');

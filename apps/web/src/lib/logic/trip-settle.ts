@@ -29,12 +29,22 @@ export function isValidTripCurrency(code: string): boolean {
   return TRIP_CURRENCY_PATTERN.test(code);
 }
 
-/** Decimal places of a currency's minor unit (`KRW` 0, `USD` 2, `KWD` 3). */
+/** The payment currencies of ISO 4217 without decimals, as the server counts them. */
+const WHOLE_CURRENCIES: ReadonlySet<string> = new Set(
+  'BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF'.split(' '),
+);
+
+/** Those of three decimals. */
+const MIL_CURRENCIES: ReadonlySet<string> = new Set('BHD IQD JOD KWD LYD OMR TND'.split(' '));
+
+/**
+ * Decimal places of a currency's minor unit (`KRW` 0, `USD` 2, `KWD` 3) by ISO 4217,
+ * as `currency_minor_exponent` on the server has them; 2 for a code that names none.
+ */
 export function currencyExponent(code: string): number {
   const upper = code.toUpperCase();
-  if (['KRW', 'JPY', 'VND', 'CLP', 'ISK', 'PYG', 'UGX', 'RWF', 'HUF'].includes(upper)) return 0;
-  if (['KWD', 'BHD', 'OMR', 'JOD', 'TND'].includes(upper)) return 3;
-  return 2;
+  if (WHOLE_CURRENCIES.has(upper)) return 0;
+  return MIL_CURRENCIES.has(upper) ? 3 : 2;
 }
 
 /** An amount in minor units, written in its currency for `locale`. */

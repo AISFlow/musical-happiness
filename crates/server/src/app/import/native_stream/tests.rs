@@ -16,7 +16,7 @@ fn every_field_set() -> Block {
         modified_by: "0197a5a0-0000-7000-8000-000000000004".to_owned(),
         block_type: BlockType::Card,
         title: "Every field".to_owned(),
-        fields: fields.as_object().expect("an object").clone(),
+        fields: serde_json::from_value(fields).expect("an object"),
         body: Some(Body::from_stored(json!({
             "type": "doc",
             "content": [{"type": "paragraph", "content": [{"type": "text", "text": "x"}]}],

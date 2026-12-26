@@ -2,7 +2,6 @@
 //! `Day One` personal converters.
 
 use fvoci_model::{RecurrenceAnchor, RecurrenceUnit, RecurrenceWeekday};
-use serde_json::Value;
 
 use super::TaskPriority;
 use super::dayone_days::build_day_imports_for_test;
@@ -44,13 +43,9 @@ fn converts_all_day_and_tzid_events_and_rrules() {
     };
     let (single, _, _) =
         build_ics_date_value(&start, Some(&next_day), None, None).expect("single day");
-    assert_eq!(
-        single.get("from").and_then(Value::as_str),
-        Some("2026-05-01"),
-        "from"
-    );
+    assert_eq!(single["from"], "2026-05-01", "from");
     assert!(
-        single.get("to").is_none(),
+        !single.contains_key("to"),
         "single-day exclusive DTEND omits `to`"
     );
 
@@ -61,11 +56,7 @@ fn converts_all_day_and_tzid_events_and_rrules() {
     };
     let (multi, _, _) =
         build_ics_date_value(&start, Some(&multi_end), None, None).expect("multi day");
-    assert_eq!(
-        multi.get("to").and_then(Value::as_str),
-        Some("2026-05-03"),
-        "inclusive end"
-    );
+    assert_eq!(multi["to"], "2026-05-03", "inclusive end");
 
     let kst_start = RawIcsTime {
         value: "20260501T090000".to_owned(),

@@ -34,6 +34,13 @@ export interface NewAccount {
   acceptedPrivacy?: boolean;
   /** Confirmed being 14 or older, where the server asks for policy consent. */
   confirmedAge?: boolean;
+  /**
+   * The version of the terms the person was shown, empty for terms without one: the
+   * server refuses the agreement (`acceptedTerms`) where another is in force by then.
+   */
+  acceptedTermsVersion?: string;
+  /** The version of the privacy policy the person was shown, held to as that of the terms. */
+  acceptedPrivacyVersion?: string;
 }
 
 /** An account that starts an organization: whoever signs up without an invitation. */

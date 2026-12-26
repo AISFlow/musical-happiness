@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::JsonMap;
+use crate::{JsonMap, JsonMapRef};
 
 mod check;
 mod planner;
@@ -315,9 +315,10 @@ impl AutomationSettings {
 }
 
 /// The values of a card's properties, an empty map for a card that has none.
-pub(crate) fn values_of(card: &crate::Block) -> &JsonMap {
+pub(crate) fn values_of(card: &crate::Block) -> JsonMapRef<'_> {
     static NONE: std::sync::LazyLock<JsonMap> = std::sync::LazyLock::new(JsonMap::new);
-    card.card_values().unwrap_or(&NONE)
+    card.card_values()
+        .unwrap_or_else(|| JsonMapRef::from(&*NONE))
 }
 
 #[cfg(test)]

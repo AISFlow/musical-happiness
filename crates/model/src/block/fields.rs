@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::{Block, BlockType};
-use crate::JsonMap;
+use crate::{JsonMap, JsonMapMut, JsonMapRef};
 
 /// The member that says whether a block is a template (for a card, a template of its
 /// board's cards): only the JSON `true` says so.
@@ -61,10 +61,10 @@ pub trait BlockFields: sealed::Sealed {
     fn says_template(&self) -> bool;
 
     /// The values of the card's properties, where `properties` is an object.
-    fn card_values(&self) -> Option<&JsonMap>;
+    fn card_values(&self) -> Option<JsonMapRef<'_>>;
 
     /// The values of the card's properties to change, where `properties` is an object.
-    fn card_values_mut(&mut self) -> Option<&mut JsonMap>;
+    fn card_values_mut(&mut self) -> Option<JsonMapMut<'_>>;
 
     /// The stored name of the file an attachment names: its `fileId`; `None` for an empty
     /// or non-string value.
@@ -92,29 +92,27 @@ pub trait BlockFields: sealed::Sealed {
     fn view_type(&self) -> Option<&str>;
 
     /// The filter group of a view, where `filter` is an object.
-    fn view_filter(&self) -> Option<&JsonMap>;
+    fn view_filter(&self) -> Option<JsonMapRef<'_>>;
 
     /// The filter group of a view to change, where `filter` is an object.
-    fn view_filter_mut(&mut self) -> Option<&mut JsonMap>;
+    fn view_filter_mut(&mut self) -> Option<JsonMapMut<'_>>;
 }
 
 impl BlockFields for JsonMap {
     fn says_template(&self) -> bool {
-        self.get(TEMPLATE_FIELD) == Some(&Value::Bool(true))
+        self.0.get(TEMPLATE_FIELD) == Some(&Value::Bool(true))
     }
 
-    fn card_values(&self) -> Option<&JsonMap> {
-        self.get(CARD_VALUES_FIELD).and_then(Value::as_object)
+    fn card_values(&self) -> Option<JsonMapRef<'_>> {
+        self.get_object(CARD_VALUES_FIELD)
     }
 
-    fn card_values_mut(&mut self) -> Option<&mut JsonMap> {
-        self.get_mut(CARD_VALUES_FIELD)
-            .and_then(Value::as_object_mut)
+    fn card_values_mut(&mut self) -> Option<JsonMapMut<'_>> {
+        self.get_object_mut(CARD_VALUES_FIELD)
     }
 
     fn attachment_file(&self) -> Option<&str> {
-        self.get(ATTACHMENT_FILE_FIELD)
-            .and_then(Value::as_str)
+        self.get_str(ATTACHMENT_FILE_FIELD)
             .filter(|name| !name.is_empty())
     }
 
@@ -123,7 +121,7 @@ impl BlockFields for JsonMap {
     }
 
     fn content_order(&self) -> Option<ContentOrder<'_>> {
-        let value = self.get(CONTENT_ORDER_FIELD)?;
+        let value = self.0.get(CONTENT_ORDER_FIELD)?;
         let Some(items) = value.as_array() else {
             return Some(ContentOrder::Malformed);
         };
@@ -139,33 +137,32 @@ impl BlockFields for JsonMap {
     }
 
     fn retain_content_order(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        if let Some(Value::Array(order)) = self.get_mut(CONTENT_ORDER_FIELD) {
+        if let Some(Value::Array(order)) = self.0.get_mut(CONTENT_ORDER_FIELD) {
             order.retain(|item| item.as_str().is_none_or(&mut keep));
         }
     }
 
     fn default_template_id(&self) -> Option<&str> {
-        self.get(DEFAULT_TEMPLATE_FIELD).and_then(Value::as_str)
+        self.get_str(DEFAULT_TEMPLATE_FIELD)
     }
 
     fn default_template_id_mut(&mut self) -> Option<&mut String> {
-        match self.get_mut(DEFAULT_TEMPLATE_FIELD) {
+        match self.0.get_mut(DEFAULT_TEMPLATE_FIELD) {
             Some(Value::String(id)) => Some(id),
             _ => None,
         }
     }
 
     fn view_type(&self) -> Option<&str> {
-        self.get(VIEW_TYPE_FIELD).and_then(Value::as_str)
+        self.get_str(VIEW_TYPE_FIELD)
     }
 
-    fn view_filter(&self) -> Option<&JsonMap> {
-        self.get(VIEW_FILTER_FIELD).and_then(Value::as_object)
+    fn view_filter(&self) -> Option<JsonMapRef<'_>> {
+        self.get_object(VIEW_FILTER_FIELD)
     }
 
-    fn view_filter_mut(&mut self) -> Option<&mut JsonMap> {
-        self.get_mut(VIEW_FILTER_FIELD)
-            .and_then(Value::as_object_mut)
+    fn view_filter_mut(&mut self) -> Option<JsonMapMut<'_>> {
+        self.get_object_mut(VIEW_FILTER_FIELD)
     }
 }
 
@@ -186,13 +183,13 @@ impl Block {
 
     /// The values of the card's properties, where its `properties` is an object.
     #[must_use]
-    pub fn card_values(&self) -> Option<&JsonMap> {
+    pub fn card_values(&self) -> Option<JsonMapRef<'_>> {
         self.fields.card_values()
     }
 
     /// The values of the card's properties to change, where its `properties` is an
     /// object.
-    pub fn card_values_mut(&mut self) -> Option<&mut JsonMap> {
+    pub fn card_values_mut(&mut self) -> Option<JsonMapMut<'_>> {
         self.fields.card_values_mut()
     }
 

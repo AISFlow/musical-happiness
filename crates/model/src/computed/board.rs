@@ -308,7 +308,11 @@ fn within(value: FormulaValue, left: &mut usize) -> FormulaValue {
 /// card's times, an option's label, the labels of options joined by `, `, and texts as
 /// they are.
 fn stored_value(definition: &CardPropertyDefinition, card: &ComputedCard<'_>) -> FormulaValue {
-    let value = card.properties.get(&definition.id).unwrap_or(&Value::Null);
+    let value = card
+        .properties
+        .0
+        .get(&definition.id)
+        .unwrap_or(&Value::Null);
     match definition.property_type {
         PropertyType::Number => value
             .as_str()

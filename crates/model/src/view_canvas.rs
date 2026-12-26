@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::JsonMap;
+use crate::JsonMapRef;
 use crate::id::is_id;
 
 /// The member of a canvas view that holds the positions of its cards, by card.
@@ -55,7 +55,8 @@ fn is_point(value: &Value) -> bool {
 /// Whether `positions` is what `canvasPositions` holds: an object of at most
 /// [`CANVAS_POSITIONS_MAX`] members, each named by the identifier of a card, whose
 /// values are [`CanvasPoint`]s.
-pub(crate) fn is_canvas_positions(positions: &JsonMap) -> bool {
+pub(crate) fn is_canvas_positions<'v>(positions: impl Into<JsonMapRef<'v>>) -> bool {
+    let positions = positions.into().0;
     positions.len() <= CANVAS_POSITIONS_MAX
         && positions
             .iter()

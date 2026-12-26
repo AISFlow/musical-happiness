@@ -9,10 +9,10 @@
   import type { Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { Button } from '$lib/ui/button/index.js';
 
   import BarChart from './BarChart.svelte';
   import ChartSection from './ChartSection.svelte';
+  import ChoiceButtons from './ChoiceButtons.svelte';
   import DonutChart from './DonutChart.svelte';
   import type { ChartKind, InsightsState, SectionId } from './insights-state.svelte.ts';
   import type { Formats } from './insights-texts.ts';
@@ -47,6 +47,17 @@
       ? { bar: undefined, donut: selection.key }
       : { bar: selection.key, donut: undefined };
   });
+
+  const kinds = $derived([
+    { value: 'bar', label: m.insights_bar(), testId: 'insights-chart-bar' },
+    {
+      value: 'donut',
+      label: m.insights_donut(),
+      testId: 'insights-chart-donut',
+      disabled: distribution?.multi,
+      describedBy: distribution?.multi ? `${uid}-multi` : undefined,
+    },
+  ] as const);
 
   const shareOf = (count: number): string => {
     const total = distribution?.total ?? 0;
@@ -96,23 +107,12 @@
           insights.selection = undefined;
         }}
       />
-      <div role="group" aria-label={m.insights_chart_kind()} class="flex gap-1">
-        {#each [['bar', m.insights_bar()], ['donut', m.insights_donut()]] as const as [kind, word] (kind)}
-          <Button
-            variant="outline"
-            aria-pressed={(kind === 'donut') === insights.donut}
-            aria-describedby={kind === 'donut' && distribution.multi ? `${uid}-multi` : undefined}
-            disabled={kind === 'donut' && distribution.multi}
-            data-testid="insights-chart-{kind}"
-            class="shrink-0 gap-1.5 px-2.5 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary roomy:h-touch roomy:px-3"
-            onclick={() => {
-              choose(kind);
-            }}
-          >
-            {word}
-          </Button>
-        {/each}
-      </div>
+      <ChoiceButtons
+        label={m.insights_chart_kind()}
+        choices={kinds}
+        value={insights.donut ? 'donut' : 'bar'}
+        onchange={choose}
+      />
     {/snippet}
     {#if distribution.multi}
       <p id="{uid}-multi" class="text-sm text-muted-foreground">{m.insights_donut_multi()}</p>

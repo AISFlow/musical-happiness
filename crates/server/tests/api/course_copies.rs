@@ -398,7 +398,7 @@ async fn verify_builtin_course_template_copy(ts: &TestServer) {
         .find(|c| {
             c.is_builtin
                 && c.kind == ContainerKind::Course
-                && c.properties.get("templateKey") == Some(&json!("course-study-plan"))
+                && c.properties["templateKey"] == "course-study-plan"
         })
         .expect("built-in Korean course template");
 

@@ -207,7 +207,7 @@ pub(super) fn make_card(
     ctx: KitContext<'_>,
 ) -> Block {
     let mut fields = JsonMap::new();
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(props));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(props));
     fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
     fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
     Block {

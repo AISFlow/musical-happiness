@@ -17,13 +17,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use thiserror::Error;
 
 use one_value::check_value_kind;
 pub use property_type::{ParsePropertyTypeError, PropertyType};
 
-use crate::JsonMap;
 use crate::block::{BlockFields, CARD_VALUES_FIELD};
 use crate::computed::{ComputedPlan, MAX_COMPUTED_PROPERTIES, RollupSettings};
 use crate::date_value::check_date_value;
@@ -31,6 +30,7 @@ use crate::json_types::PropertyValueRef;
 use crate::refusal::{RefusalReason, Refusals};
 use crate::relation::parse_relation_link;
 use crate::scheduling::deadline::DeadlineTzMode;
+use crate::{JsonMap, JsonMapMut, JsonMapRef};
 
 /// The `type` of a property definition whose values are date values.
 pub const DATE_PROPERTY_TYPE: &str = "date";
@@ -257,10 +257,11 @@ impl CardPropertyDefinition {
 /// Returns [`CardPropertyError::InvalidValue`] for the first value of another shape,
 /// [`CardPropertyError::InvalidDateValue`] for an object that is no date value, and
 /// [`CardPropertyError::InvalidRelationLink`] for an invalid relation link object.
-pub fn validate_card_property_values(values: &JsonMap) -> Result<(), CardPropertyError> {
-    values
-        .iter()
-        .try_for_each(|(id, v)| check_property_value(id, v))
+pub fn validate_card_property_values<'v>(
+    values: impl Into<JsonMapRef<'v>>,
+) -> Result<(), CardPropertyError> {
+    let mut members = values.into().0.iter();
+    members.try_for_each(|(id, value)| check_property_value(id, value))
 }
 
 /// Checks the value of one property of a card.
@@ -325,11 +326,11 @@ pub(crate) fn check_card_property_values_except(
 /// [`CardPropertyError::DateValueOfOtherProperty`], or
 /// [`CardPropertyError::RelationValueOfOtherProperty`] for the first value in the wrong
 /// place.
-pub fn validate_card_property_kinds(
-    values: &JsonMap,
+pub fn validate_card_property_kinds<'v>(
+    values: impl Into<JsonMapRef<'v>>,
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), CardPropertyError> {
-    values.iter().try_for_each(|(id, value)| {
+    values.into().0.iter().try_for_each(|(id, value)| {
         let definition = definitions.iter().find(|def| def.id == *id);
         check_value_kind(id, PropertyValueRef(value), definition)
     })
@@ -426,12 +427,12 @@ fn is_relation_links_array(value: &Value) -> bool {
 /// board no longer defines while holding a date or relation link value. For what is
 /// copied from stored cards, which may be older than a change of the definitions.
 /// Returns how many were cleared.
-pub fn clear_values_of_another_kind(
-    values: &mut JsonMap,
+pub fn clear_values_of_another_kind<'v>(
+    values: impl Into<JsonMapMut<'v>>,
     definitions: &[CardPropertyDefinition],
 ) -> usize {
     let mut cleared = 0;
-    for (id, value) in values.iter_mut() {
+    for (id, value) in values.into().0 {
         let definition = definitions.iter().find(|def| def.id == *id);
         let is_date = definition.is_some_and(|def| def.property_type == PropertyType::Date);
         let is_computed = definition.is_some_and(|def| def.property_type.is_computed());
@@ -487,7 +488,7 @@ pub fn clear_values_of_another_kind(
 /// Returns [`CardPropertyError::ValuesNotObject`] if `properties` is there and is not an
 /// object, or the error of [`validate_card_property_values`].
 pub fn validate_block_properties(fields: &JsonMap) -> Result<(), CardPropertyError> {
-    match fields.get(CARD_VALUES_FIELD) {
+    match fields.0.get(CARD_VALUES_FIELD) {
         None => Ok(()),
         Some(Value::Object(values)) => validate_card_property_values(values),
         Some(_) => Err(CardPropertyError::ValuesNotObject),
@@ -584,7 +585,7 @@ pub fn validate_card_property_shapes(
 /// checked to be a text alone, and what is read here is bound as an identifier.
 #[must_use]
 pub fn assigned_users<'v>(
-    values: &'v JsonMap,
+    JsonMapRef(values): JsonMapRef<'v>,
     definitions: &[CardPropertyDefinition],
 ) -> Vec<&'v str> {
     let mut users: Vec<&str> = Vec::new();
@@ -657,7 +658,7 @@ impl PersonProperties {
     /// text, and each text of a list the empty text. A value of a property the board no
     /// longer defines goes: a person property that was deleted leaves its users behind,
     /// and nothing shows such a value.
-    pub fn hide_values(&self, values: &mut JsonMap) {
+    pub fn hide_values(&self, JsonMapMut(values): JsonMapMut<'_>) {
         values.retain(|id, _| self.defined.contains(id));
         for (id, value) in values.iter_mut() {
             if self.people.contains(id) {
@@ -681,27 +682,26 @@ impl PersonProperties {
     /// anything else (or by nothing) is grouped by the app by a property of its choosing,
     /// a person property among them, whose users the lists may hold.
     pub fn hide_view_fields(&self, fields: &mut JsonMap) {
-        fields
-            .retain(|member, _| crate::view_fields::SHARED_VIEW_MEMBERS.contains(&member.as_str()));
+        let shared = crate::view_fields::SHARED_VIEW_MEMBERS;
+        fields.0.retain(|name, _| shared.contains(&name.as_str()));
         if let Some(filter) = fields.view_filter_mut() {
-            self.hide_filter_values(filter);
+            self.hide_filter_values(filter.0);
         }
         let options = fields
-            .get("groupBy")
-            .and_then(Value::as_str)
+            .get_str("groupBy")
             .and_then(|id| self.options.get(id))
             .cloned();
         let shown = |group: &str| {
             group.is_empty() || options.as_ref().is_some_and(|ids| ids.contains(group))
         };
         for list in VIEW_GROUP_LISTS {
-            if let Some(Value::Array(groups)) = fields.get_mut(list) {
+            if let Some(Value::Array(groups)) = fields.0.get_mut(list) {
                 groups.retain(|group| group.as_str().is_some_and(shown));
             } else {
                 fields.remove(list);
             }
         }
-        if let Some(Value::Object(groups)) = fields.get_mut(VIEW_GROUP_KEYED) {
+        if let Some(Value::Object(groups)) = fields.0.get_mut(VIEW_GROUP_KEYED) {
             groups.retain(|group, _| shown(group));
         } else {
             fields.remove(VIEW_GROUP_KEYED);
@@ -715,7 +715,7 @@ impl PersonProperties {
     }
 
     /// See [`Self::hide_view_fields`].
-    fn hide_filter_values(&self, filter: &mut JsonMap) {
+    fn hide_filter_values(&self, filter: &mut Map<String, Value>) {
         if let Some(filters) = filter.get_mut("filters").and_then(Value::as_array_mut) {
             for child in filters.iter_mut().filter_map(Value::as_object_mut) {
                 self.hide_filter_values(child);
