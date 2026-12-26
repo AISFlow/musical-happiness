@@ -9,6 +9,7 @@ import {
   apaReference,
   bibtexFile,
   bibtexOf,
+  canonicalDoi,
   citationOf,
   latex,
   type CitedPaper,
@@ -19,6 +20,7 @@ import {
   generatedCitekey,
   hasCitekey,
   keyCandidate,
+  type LibraryPaper,
 } from '$lib/logic/citation-export-key.ts';
 
 const person = (family: string, given: string) => ({ family, given });
@@ -71,9 +73,56 @@ describe('the key of a paper', () => {
     const cut = keyCandidate(`${'a'.repeat(98)}.x`, 30);
     expect(cut.length).toBeLessThanOrEqual(100);
     expect(hasCitekey({ citekey: cut })).toBe(true);
+  });
+});
+
+/** A paper of the library: the reader's own, unless shared. */
+const kept = (itemKey: string, over: Partial<CitedPaper & LibraryPaper> = {}) => ({
+  ownerId: 'reader',
+  libraryId: 'library',
+  itemKey,
+  visibility: 'owner' as const,
+  createdAt: 0,
+  ...over,
+});
+
+describe('the keys of the papers in one file', () => {
+  /** The key each paper gets, by its item, in the order given and in the reverse one. */
+  function keysOf(papers: readonly LibraryPaper[]): Record<string, string> {
+    const read = (list: readonly LibraryPaper[]) =>
+      Object.fromEntries([...distinctCitekeys(list)].map(([paper, key]) => [paper.itemKey, key]));
+    const keys = read(papers);
+    expect(read([...papers].reverse())).toEqual(keys);
+    return keys;
+  }
+
+  it('name the paper that a page’s citation names, however the papers are ordered', () => {
     expect(
-      distinctCitekeys([{ citekey: 'Kim2026' }, { citekey: 'kim2026' }, { citekey: 'KIM2026' }]),
-    ).toEqual(['Kim2026', 'kim2026-b', 'KIM2026-c']);
+      keysOf([
+        kept('mine', { citekey: 'key', createdAt: 1 }),
+        kept('later', { citekey: 'KEY', createdAt: 2 }),
+        kept('shared', { citekey: 'Key', createdAt: 3, ownerId: 'other', visibility: 'workspace' }),
+      ]),
+    ).toEqual({ shared: 'Key', mine: 'key-b', later: 'KEY-c' });
+  });
+
+  it('are never made of a suffix or of a title where they are another paper’s own', () => {
+    const attention = { authors: [person('Kim', 'Minji')], year: 2026, title: 'Attention' };
+    expect(
+      keysOf([
+        kept('first', { citekey: 'key', createdAt: 1 }),
+        kept('second', { citekey: 'key', createdAt: 2 }),
+        kept('suffixed', { citekey: 'key-b', createdAt: 3 }),
+        kept('keyless', { ...attention, createdAt: 0 }),
+        kept('keyed', { citekey: 'kim2026attention', createdAt: 4 }),
+      ]),
+    ).toEqual({
+      first: 'key',
+      second: 'key-c',
+      suffixed: 'key-b',
+      keyless: 'kim2026attention-b',
+      keyed: 'kim2026attention',
+    });
   });
 });
 
@@ -133,16 +182,19 @@ describe('a paper as BibTeX', () => {
     expect(bracesPair(written)).toBe(true);
     expect(written.match(/^@/gm)).toHaveLength(1);
     expect(written).not.toContain('\\input');
-    expect(written).toContain('doi = {10.1000/a_bcdef}');
+    expect(written).toContain('doi = {10.1000/a_b\\%7Bc\\%7D\\%25d\\%23e\\%5Cf}');
     expect(written).toContain('{Smith and Sons, Inc.}');
   });
 
   it('is a file of several entries, no two under one key', () => {
     const paper = { authors: [person('Kim', 'Minji')], year: 2026, title: 'Attention' };
-    const file = bibtexFile([paper, { ...paper, citekey: 'KIM2026attention' }]);
+    const file = bibtexFile([
+      kept('a', paper),
+      kept('b', { ...paper, citekey: 'KIM2026attention' }),
+    ]);
     expect(file.match(/^@misc\{.*$/gm)).toEqual([
-      '@misc{kim2026attention,',
-      '@misc{KIM2026attention-b,',
+      '@misc{kim2026attention-b,',
+      '@misc{KIM2026attention,',
     ]);
     expect(bibtexFile([])).toBe('');
   });
@@ -217,5 +269,20 @@ describe('a paper as a reference of APA', () => {
     expect(address('10.1002/(SICI)1097<1::AID#2>3.0;2-%')).toBe(
       'https://doi.org/10.1002/(SICI)1097%3C1::AID%232%3E3.0;2-%25',
     );
+  });
+
+  it('reads the escapes of an address once: the same DOI, and the same address again', () => {
+    const doi = 'https://doi.org/10.1000/chapter%28a%29%3C1%23?via=x#top';
+    expect(canonicalDoi(doi)).toBe('10.1000/chapter(a)<1#');
+    expect(apaReference({ title: 'T', year: 2026, doi })).toMatch(
+      / https:\/\/doi\.org\/10\.1000\/chapter\(a\)%3C1%23$/,
+    );
+    expect(bibtexOf({ citekey: 'a', doi: 'https://doi.org/10.1000/chapter%28a%29' })).toContain(
+      '  doi = {10.1000/chapter(a)},',
+    );
+    // Not an address: its `%28` is the DOI's own. And an address that escapes nothing.
+    expect(canonicalDoi('doi:10.1/x%28')).toBe('10.1/x%28');
+    expect(canonicalDoi('https://doi.org/10.1/100%')).toBe('10.1/100%');
+    expect(canonicalDoi('10.1/\ud800a')).toBe('10.1/a');
   });
 });

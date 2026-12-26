@@ -111,7 +111,7 @@
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#if years.length > 1 || !papers.whole}
+    {#if papers.yearsDiffer || papers.filter.year !== undefined}
       <select
         aria-label={m.library_filter_year()}
         value={papers.filter.year === undefined ? '' : String(papers.filter.year)}
@@ -182,7 +182,7 @@
       type="button"
       variant="outline"
       size="sm"
-      disabled={reading || papers.listed.length === 0}
+      disabled={reading || papers.failed || papers.listed.length === 0}
       class="gap-1.5 roomy:min-h-touch"
       data-testid="library-export-filtered"
       onclick={() => void exportListed()}

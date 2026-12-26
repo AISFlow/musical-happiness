@@ -37,23 +37,59 @@ export interface ExportedDeck {
   };
 }
 
-/**
- * What of a line has nothing escaped: code between backticks, and an address, written
- * between `<` and `>`, as a link made of a bare one takes in a `\` after it.
- */
-const KEPT = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|https?:\/\/[^\s<>"'`$|*[\]\\]+(?<![.,;:!?)])/g;
+/** What of a line may have nothing escaped: code between backticks, and an address. */
+const KEPT = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|https?:\/\/[^\s<>"`]+/gi;
 
 const escapeMarks = (text: string): string =>
   text
     .replace(/[\\`*[\]<>~$|]|&(?=#?\w+;)/g, '\\$&')
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\_');
 
+const count = (text: string, mark: string): number => text.split(mark).length - 1;
+
+/**
+ * `run` without what is not of the address but of the text around it: a `.` that ends the
+ * sentence, a `)` opened before it, a `*` where one stands `before` it too.
+ */
+function addressOf(run: string, before: string | undefined): string {
+  let end = run.length;
+  /** The brackets closed in what is left of `run` and never opened. */
+  const unopened = {
+    ')': count(run, ')') - count(run, '('),
+    ']': count(run, ']') - count(run, '['),
+  };
+  for (; end > 0; end -= 1) {
+    const last = run.charAt(end - 1);
+    if (last === ')' || last === ']') {
+      if (unopened[last] <= 0) break;
+      unopened[last] -= 1;
+    } else if (!/[.,;:!?']/.test(last) && !(/[*_~]/.test(last) && last === before)) break;
+  }
+  return run.slice(0, end);
+}
+
+function isAddress(text: string): boolean {
+  try {
+    return new URL(text).host !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An address between `<` and `>`, where none of it is a mark: a link made of a bare one
+ * takes in a `\` after it. One that leads nowhere is text, its `:` escaped against such a link.
+ */
+const linked = (address: string): string =>
+  isAddress(address) ? `<${address}>` : escapeMarks(address).replace(':', '\\:');
+
 function escapeProse(text: string): string {
   let written = '';
   let from = 0;
   for (const kept of text.matchAll(KEPT)) {
-    written += escapeMarks(text.slice(from, kept.index)) + (kept[1] ? kept[0] : `<${kept[0]}>`);
-    from = kept.index + kept[0].length;
+    const whole = kept[1] ? kept[0] : addressOf(kept[0], text[kept.index - 1]);
+    written += escapeMarks(text.slice(from, kept.index)) + (kept[1] ? whole : linked(whole));
+    from = kept.index + whole.length;
   }
   return written + escapeMarks(text.slice(from));
 }

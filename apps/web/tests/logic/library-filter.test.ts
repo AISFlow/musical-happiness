@@ -2,10 +2,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  joined,
   listedPapers,
-  newPapers,
   NO_FILTER,
   paperKey,
+  yearsDiffer,
   yearsOf,
   type PaperFilter,
   type PaperSort,
@@ -75,14 +76,30 @@ describe('the filters of the library', () => {
   it('offer each year once, the newest first', () => {
     expect(yearsOf(PAPERS)).toEqual([2026, 1999]);
   });
+
+  it('offer a year where it leaves a paper out, one of no year too', () => {
+    const [dated, undated] = [paper('a', { year: 2024 }), paper('b')];
+    expect(yearsDiffer([dated, undated])).toBe(true);
+    expect(yearsDiffer([dated, paper('c', { year: 2024 })])).toBe(false);
+    expect(yearsDiffer([undated, paper('d', { year: null })])).toBe(false);
+  });
 });
 
 describe('the rest of the library', () => {
-  it('leaves out what was read already and what comes twice', () => {
-    const [a, b, c] = ['a', 'b', 'c'].map((itemKey) => paper(itemKey));
-    const elsewhere = paper('a', { libraryId: 'another' });
-    if (!a || !b || !c) throw new Error('no papers');
-    expect(newPapers([a, b], [b, c, elsewhere, c])).toEqual([c, elsewhere]);
+  const [a, b, c, d] = [paper('a'), paper('b'), paper('c'), paper('d')];
+
+  it('goes on from the last paper read', () => {
+    expect(joined([], [a, b])).toEqual([a, b]);
+    expect(joined([a, b], [b, c, paper('a', { libraryId: 'another' })])).toHaveLength(4);
+    expect(joined([a, b], [b])).toEqual([a, b]);
+  });
+
+  it('is not told where the list changed in between', () => {
+    // One further down was changed and came to the top; one read was deleted; none is left.
+    expect(joined([a, b], [a, b, d])).toBeUndefined();
+    expect(joined([a, b], [c, d])).toBeUndefined();
+    expect(joined([a, b], [])).toBeUndefined();
+    expect(joined([a, b], [b, c, a])).toBeUndefined();
   });
 });
 

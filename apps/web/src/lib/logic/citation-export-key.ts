@@ -123,19 +123,57 @@ export function keyCandidate(key: string, attempt: number): string {
   return `${key.slice(0, KEY_MAX - suffix.length - 1).replace(/[:.+-]+$/, '')}-${suffix}`;
 }
 
+/** What tells which paper a key names where several have it. */
+export interface LibraryPaper extends KeyedPaper {
+  readonly ownerId: string;
+  readonly libraryId: string;
+  readonly itemKey: string;
+  readonly visibility: 'owner' | 'workspace';
+  readonly createdAt: number;
+}
+
+const compared = (first: string, second: string): number =>
+  first === second ? 0 : first < second ? -1 : 1;
+
 /**
- * The keys of `papers` in one file, in their order, each paper's own: BibTeX takes two
- * keys that differ in case alone for one, so a key already taken is given a suffix.
+ * Of papers with one key, the one a page's `[@key]` names comes first, as the server
+ * resolves it (`resolve_citekeys` in `crates/store/src/paper/citekeys.rs`): a paper shared
+ * with the workspace, then the one added first. A paper without a key comes after all.
  */
-export function distinctCitekeys(papers: readonly KeyedPaper[]): string[] {
+function byClaim(first: LibraryPaper, second: LibraryPaper): number {
+  return (
+    Number(hasCitekey(second)) - Number(hasCitekey(first)) ||
+    Number(second.visibility === 'workspace') - Number(first.visibility === 'workspace') ||
+    first.createdAt - second.createdAt ||
+    compared(first.ownerId, second.ownerId) ||
+    compared(first.libraryId, second.libraryId) ||
+    compared(first.itemKey, second.itemKey)
+  );
+}
+
+/**
+ * The key of each of `papers` in one file, whatever their order: its own, or one with a
+ * suffix where another paper has the better claim to it. BibTeX takes two keys that differ
+ * in case alone for one, and so does this. No suffix makes a key that is another paper's own.
+ */
+export function distinctCitekeys<P extends LibraryPaper>(
+  papers: readonly P[],
+): ReadonlyMap<P, string> {
+  const own = new Set(papers.filter(hasCitekey).map((paper) => citekeyOf(paper).toLowerCase()));
   const taken = new Set<string>();
-  return papers.map((paper) => {
+  const keys = new Map<P, string>();
+  for (const paper of [...papers].sort(byClaim)) {
     const wanted = citekeyOf(paper);
+    const isFree = (key: string): boolean => {
+      const folded = key.toLowerCase();
+      return !taken.has(folded) && (!own.has(folded) || (key === wanted && hasCitekey(paper)));
+    };
     let key = wanted;
-    for (let attempt = 1; taken.has(key.toLowerCase()) && attempt <= LAST_ATTEMPT; attempt += 1) {
+    for (let attempt = 1; !isFree(key) && attempt <= LAST_ATTEMPT; attempt += 1) {
       key = keyCandidate(wanted, attempt);
     }
     taken.add(key.toLowerCase());
-    return key;
-  });
+    keys.set(paper, key);
+  }
+  return keys;
 }

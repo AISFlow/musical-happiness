@@ -3,14 +3,17 @@
  * APA (7th edition), and the mark a page cites it by (`[@key]`).
  *
  * The BibTeX is the server's (`write_bibtex` in `crates/model/src/paper/export.rs`), so
- * that a file of the papers a filter leaves reads as one of the whole library does. Each
- * of LaTeX's special characters is escaped, a brace as a command whose own braces pair:
- * BibTeX finds where a value ends by counting braces, a `\}` too.
+ * that a file of the papers a filter leaves reads as one of the whole library does, but for
+ * two things a file ordered by its reader needs: which of two papers with one key keeps it
+ * does not depend on the order ({@link distinctCitekeys}), and a DOI is never cut short
+ * ({@link canonicalDoi}). Each of LaTeX's special characters is escaped, a brace as a command
+ * whose own braces pair: BibTeX finds where a value ends by counting braces, a `\}` too.
  */
 import {
   citekeyOf,
   distinctCitekeys,
   type KeyedPaper,
+  type LibraryPaper,
   type PaperAuthor,
 } from './citation-export-key.ts';
 
@@ -52,6 +55,29 @@ function bibtexName(author: PaperAuthor): string {
   return name ? `{${latex(name)}}` : '';
 }
 
+/**
+ * The DOI itself, however it is written: `10.…`, `doi:10.…`, or the address it resolves
+ * at, whose escapes (`%28`) are the address's and not the DOI's.
+ */
+export function canonicalDoi(doi: string | null | undefined): string {
+  const written = oneLine(doi).replace(/[\s\p{Cs}]/gu, '');
+  const address = /^https?:\/\/(?:dx\.|www\.)?doi\.org\/([^?#]*)/i.exec(written)?.[1];
+  if (address === undefined) return written.replace(/^doi:/i, '');
+  try {
+    return decodeURIComponent(address).replace(/[\s\p{Cc}]/gu, '');
+  } catch {
+    // dropped: an address with a stray `%` escapes nothing, and is the DOI as it is
+    return address;
+  }
+}
+
+/**
+ * `doi` as a value of BibTeX, which styles print and link as it is. What LaTeX or BibTeX
+ * would trip over is escaped as in an address, so that the link leads where the DOI does.
+ */
+const bibtexDoi = (doi: string): string =>
+  doi.replace(/[{}\\%#]/g, (mark) => `\\${encodeURIComponent(mark)}`);
+
 const isYear = (year: number | null | undefined): year is number =>
   typeof year === 'number' && year >= 0 && year <= 9999;
 
@@ -63,8 +89,7 @@ function bibtexEntry(paper: CitedPaper, key: string): string {
     ['title', latex(oneLine(paper.title))],
     ['journal', latex(venue)],
     ['year', isYear(paper.year) ? String(paper.year) : ''],
-    // A style prints a DOI as it is: what LaTeX or BibTeX would trip over is left out.
-    ['doi', oneLine(paper.doi).replace(/[{}\\%#\s]/g, '')],
+    ['doi', bibtexDoi(canonicalDoi(paper.doi))],
   ];
   return [
     `@${venue ? 'article' : 'misc'}{${key},`,
@@ -74,9 +99,11 @@ function bibtexEntry(paper: CitedPaper, key: string): string {
 }
 
 /** `papers` as a BibTeX file, in their order, no two under one key. */
-export function bibtexFile(papers: readonly CitedPaper[]): string {
+export function bibtexFile(papers: readonly (CitedPaper & LibraryPaper)[]): string {
   const keys = distinctCitekeys(papers);
-  return papers.map((paper, at) => `${bibtexEntry(paper, keys[at] ?? '')}\n\n`).join('');
+  return papers
+    .map((paper) => `${bibtexEntry(paper, keys.get(paper) ?? citekeyOf(paper))}\n\n`)
+    .join('');
 }
 
 /** `paper` as one entry of BibTeX. */
@@ -135,14 +162,9 @@ function apaAuthors(authors: readonly PaperAuthor[]): string {
   return sentence(names.length === 1 ? last : `${names.slice(0, -1).join(', ')}, & ${last}`);
 }
 
-/** The address of a DOI, however it is written (`doi:10.…`, `https://dx.doi.org/10.…`). */
-function doiAddress(doi: string | null | undefined): string {
-  const bare = oneLine(doi)
-    .replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:)/i, '')
-    .replace(/\s/g, '');
-  if (bare === '') return '';
-  return `https://doi.org/${encodeURI(bare).replace(/[?#]/g, encodeURIComponent)}`;
-}
+/** The address `doi` resolves at. */
+const doiAddress = (doi: string): string =>
+  doi && `https://doi.org/${encodeURI(doi).replace(/[?#]/g, encodeURIComponent)}`;
 
 /**
  * `paper` as a reference of APA's 7th edition, in plain text: who, when (`n.d.` where no
@@ -158,7 +180,7 @@ export function apaReference(paper: CitedPaper): string {
   return [
     ...(authors ? [authors, date, named] : [named, date]),
     venue && sentence(venue),
-    doiAddress(paper.doi),
+    doiAddress(canonicalDoi(paper.doi)),
   ]
     .filter((part) => part !== '')
     .join(' ');

@@ -143,8 +143,12 @@ describe('the list of the library', () => {
     await choose('library-sort', 'added');
     expect(titles()).toEqual(['Zeta', 'Alpha', 'Mu']);
     cleanup();
-    await opened([paper(1, { year: 2024 }), paper(2, { year: 2024 }), paper(3)]);
+    await opened([paper(1, { year: 2024 }), paper(2, { year: 2024 })]);
     expect(screen.queryByTestId('library-filter-year')).toBeNull();
+    cleanup();
+    await opened([paper(1, { year: 2024 }), paper(2)]);
+    await choose('library-filter-year', '2024');
+    expect(titles()).toEqual(['Paper 1']);
   });
 
   it('reads the rest of a large library once a filter or an order asks for all of it', async () => {
@@ -158,8 +162,8 @@ describe('the list of the library', () => {
       expect(titles()[0]).toBe('Paper 449');
     });
     expect(listItems.mock.calls.slice(1).map(([, query]) => query)).toEqual([
-      { scope: 'all', limit: 200, offset: 100 },
-      { scope: 'all', limit: 200, offset: 300 },
+      { scope: 'all', limit: 200, offset: 99 },
+      { scope: 'all', limit: 200, offset: 298 },
     ]);
     expect(listItems.mock.calls[1]?.[0]).toBe(workspaceId);
     expect(screen.getByTestId('library-shown-count')).toHaveTextContent('450 of 450 papers');
@@ -217,6 +221,34 @@ describe('the list of the library', () => {
     expect(screen.queryByTestId('library-filter-retry')).toBeNull();
   });
 
+  it('reads the list again where it changed under the reading, and misses no paper', async () => {
+    const papers = Array.from({ length: 130 }, (_, at) => paper(at));
+    const { listItems } = await opened(papers);
+    // Someone changes the 101st paper: it is the first now, and the hundredth begins the next page.
+    papers.unshift(...papers.splice(100, 1));
+    await choose('library-sort', 'title');
+    await fireEvent.click(await screen.findByTestId('library-show-more'));
+    expect(titles()).toHaveLength(130);
+    expect(titles()).toContain('Paper 100');
+    expect(listItems.mock.calls.map(([, query]) => query?.offset)).toEqual([undefined, 99, 0]);
+  });
+
+  it('says that not all was read of a list that never holds still', async () => {
+    const { listItems } = await opened(Array.from({ length: 150 }, (_, at) => paper(at)));
+    let turn = 0;
+    listItems.mockImplementation(() => {
+      turn += 1;
+      return Promise.resolve({ items: [paper(1000 + turn)], total: 150 });
+    });
+    await choose('library-sort', 'title');
+    await waitFor(() => {
+      expect(screen.getByTestId('library-shown-count')).toHaveTextContent('Only 100 of 150');
+    });
+    expect(titles()).toHaveLength(100);
+    expect(screen.getByTestId('library-filter-retry')).toBeVisible();
+    expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
+  });
+
   it('drops what it reads of a list that was left for another', async () => {
     const { listItems } = await opened(Array.from({ length: 150 }, (_, at) => paper(at)));
     let signal: AbortSignal | undefined;
@@ -233,7 +265,7 @@ describe('the list of the library', () => {
       expect(signal?.aborted).toBe(true);
       expect(listItems).toHaveBeenLastCalledWith(
         expect.any(String),
-        { scope: 'mine', limit: 200, offset: 100 },
+        { scope: 'mine', limit: 200, offset: 99 },
         expect.any(AbortSignal),
       );
     });
@@ -310,7 +342,10 @@ describe('the export of a library not read to its end', () => {
     const { listItems } = await opened(many);
     listItems.mockRejectedValueOnce(new Error('offline'));
     await fireEvent.click(screen.getByTestId('library-export-filtered'));
-    await fireEvent.click(await screen.findByTestId('library-filter-retry'));
+    const retry = await screen.findByTestId('library-filter-retry');
+    // Pressed again, it would save the hundred papers that were read as if they were all.
+    expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
+    await fireEvent.click(retry);
     await waitFor(() => {
       expect(screen.queryByTestId('library-filter-retry')).toBeNull();
       expect(screen.getByTestId('library-export-filtered')).toBeEnabled();
@@ -320,6 +355,32 @@ describe('the export of a library not read to its end', () => {
     await waitFor(() => {
       expect(screen.getByTestId('library-export-notice')).toHaveTextContent('Exported 130 papers');
     });
+  });
+});
+
+describe('the export of the papers with notes', () => {
+  it('waits for all the notes, where reading them failed too', async () => {
+    const { listAnnotations } = await opened([paper(1), paper(2)]);
+    listAnnotations
+      .mockResolvedValueOnce({
+        annotations: [annotation('PAPER1')] as LibraryAnnotation[],
+        nextCursor: 'next',
+      })
+      .mockRejectedValueOnce(new Error('offline'));
+    await fireEvent.click(screen.getByTestId('library-filter-notes'));
+    const retry = await screen.findByTestId('library-filter-retry');
+    expect(titles()).toEqual(['Paper 1']);
+    expect(screen.getByTestId('library-export-filtered')).toBeDisabled();
+
+    listAnnotations.mockResolvedValueOnce({
+      annotations: [annotation('PAPER1'), annotation('PAPER2')] as LibraryAnnotation[],
+      nextCursor: null,
+    });
+    await fireEvent.click(retry);
+    await waitFor(() => {
+      expect(titles()).toEqual(['Paper 1', 'Paper 2']);
+    });
+    expect(screen.getByTestId('library-export-filtered')).toBeEnabled();
   });
 });
 

@@ -29,17 +29,19 @@ export const keysOf = (list: readonly PaperIdentity[]): ReadonlySet<string> =>
   new Set(list.map(paperKey));
 
 /**
- * `next` without what is in `first` and without repeats: a paper changed while the list is
- * read moves to its top, and another down a page, into the next.
+ * `read` and the page after it, which starts with the last paper of `read`. Undefined where
+ * it does not, or repeats one: the list changed in between, each paper after the change
+ * moved by a place, and one of them may be in neither.
  */
-export function newPapers(
-  first: readonly LibraryItemView[],
-  next: readonly LibraryItemView[],
-): LibraryItemView[] {
-  const known = keysOf(first);
-  return [...new Map(next.map((paper) => [paperKey(paper), paper])).values()].filter(
-    (paper) => !known.has(paperKey(paper)),
-  );
+export function joined(
+  read: readonly LibraryItemView[],
+  page: readonly LibraryItemView[],
+): readonly LibraryItemView[] | undefined {
+  const [last, start] = [read.at(-1), page[0]];
+  if (!last) return page;
+  if (!start || paperKey(start) !== paperKey(last)) return undefined;
+  const papers = [...read, ...page.slice(1)];
+  return keysOf(papers).size === papers.length ? papers : undefined;
 }
 
 export const isFiltering = (filter: PaperFilter): boolean =>
@@ -51,6 +53,10 @@ function hasPdf({ davNodeId, pieceKind, fileName }: LibraryItemView): boolean {
   if (pieceKind) return pieceKind === 'page';
   return !fileName || fileName.toLowerCase().endsWith('.pdf');
 }
+
+/** Whether a year leaves out any of `papers`: they are of several, or of one and of none known. */
+export const yearsDiffer = (papers: readonly LibraryItemView[]): boolean =>
+  new Set(papers.map(({ year }) => year ?? undefined)).size > 1;
 
 /** The years of `papers`, the newest first, each once. */
 export const yearsOf = (papers: readonly LibraryItemView[]): number[] =>

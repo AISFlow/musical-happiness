@@ -130,8 +130,33 @@ describe('the text of a card in Markdown', () => {
       { async: false },
     );
     expect(html).toContain('&lt;<a href="https://x.dev/~a/b_c_?d=1&amp;e=2">');
-    expect(html).toContain('(<a href="http://y.dev/">http://y.dev/</a>*z*, ');
+    expect(html).toContain('(<a href="http://y.dev/*z*">http://y.dev/*z*</a>, ');
     expect(html).toContain('<a href="http://z.dev">http://z.dev</a>).');
+  });
+
+  it.each([
+    ['https://docs.example.org/files/page*.html', 'https://docs.example.org/files/page*.html'],
+    ['http://[::1]:8080/a|b', 'http://[::1]:8080/a|b'],
+    ['(https://x.dev/a_(b)_c)', 'https://x.dev/a_(b)_c'],
+    ['[https://x.dev/a[1]].', 'https://x.dev/a[1]'],
+    ['**https://x.dev/a**', 'https://x.dev/a'],
+    ['"https://x.dev/it\'s"', "https://x.dev/it's"],
+  ])('links the address in %s to where it leads', (text, address) => {
+    const written = textMarkdown(text);
+    const links: string[] = [];
+    void marked.walkTokens(marked.lexer(written), (token) => {
+      if (token.type === 'link') links.push(String(token.href));
+    });
+    expect(links).toEqual([address]);
+    expect(written.replace(`<${address}>`, address).replaceAll('\\', '')).toBe(text);
+  });
+
+  it('leaves what only begins as an address as text, not as a link', () => {
+    for (const text of ['https://[bad', 'http://a|b/c', 'https://']) {
+      const html = marked.parse(textMarkdown(text), { async: false });
+      expect(html).not.toContain('<a');
+      expect(html).toContain(text);
+    }
   });
 
   it('reads back as plain paragraphs, whatever it holds', () => {
