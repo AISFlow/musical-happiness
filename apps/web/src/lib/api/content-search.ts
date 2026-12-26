@@ -37,13 +37,19 @@ export class ClientConfig {
     this.#http = http;
   }
 
-  /** The settings, read once; a failed reading is tried again next time. */
-  read(): Promise<Schemas['ClientConfig']> {
-    this.#config ??= this.#http.request<Schemas['ClientConfig']>('/api/v1/client-config');
-    this.#config.catch(() => {
-      this.#config = undefined;
+  /**
+   * The settings, read once; a failed reading is tried again next time. `fresh` reads them
+   * again whatever is kept, and keeps what it reads for whoever asks after it.
+   */
+  read({ fresh = false }: { fresh?: boolean } = {}): Promise<Schemas['ClientConfig']> {
+    if (this.#config && !fresh) return this.#config;
+    const reading = this.#http.request<Schemas['ClientConfig']>('/api/v1/client-config');
+    this.#config = reading;
+    reading.catch(() => {
+      // Only its own: a reading that fails late forgets none begun after it.
+      if (this.#config === reading) this.#config = undefined;
     });
-    return this.#config;
+    return reading;
   }
 
   /** Drops the cached config so the next `read()` fetches updated policy versions. */

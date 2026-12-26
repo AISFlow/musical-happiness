@@ -1,4 +1,10 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/svelte';
+
+// `findBy…` and `waitFor` give up after a second by default. A runner with two processors
+// takes longer than that to load a lazy chunk (`body-versions`, `sort-editor`) now and then.
+// Under Vitest's five seconds for a test, so what is never found is still named.
+configure({ asyncUtilTimeout: 4000 });
 
 // jsdom has no pointer capture. As a browser does for a pointer that is not
 // down (a synthetic event's), capturing one is refused; a test that needs it

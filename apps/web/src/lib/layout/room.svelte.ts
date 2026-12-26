@@ -115,6 +115,7 @@ export class PaneRoom extends Room {
   readonly #columns = $derived(this.width >= containerBoundary('columns'));
   readonly #header = $derived(this.width >= containerBoundary('header'));
   readonly #row = $derived(this.width >= containerBoundary('view-row'));
+  readonly #expanded = $derived(this.width >= containerBoundary('expanded'));
 
   /** Two columns of a kanban fit side by side. */
   get columns(): boolean {
@@ -127,6 +128,10 @@ export class PaneRoom extends Room {
   /** The header of a view fits in one row, with every tool. */
   get row(): boolean {
     return this.#row;
+  }
+  /** The top bar has room for a running timer beside its tools. */
+  get expanded(): boolean {
+    return this.#expanded;
   }
 }
 

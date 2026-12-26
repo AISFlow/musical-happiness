@@ -14,9 +14,10 @@
   Where the server takes nobody without an invitation (it has its organization), the
   page offers no form to make an account, and says what to ask for instead.
 
-  Where the server names the pages of its terms, they are linked under the form,
-  and an account is made only with the box checked that says its person is 14 or
-  older and agrees to them (`TermsConsent.svelte`).
+  Where the server names the pages of its terms, they are linked under the form.
+  Where it names those or a version of its policies, an account is made only with
+  the box checked that says its person is 14 or older and agrees to them
+  (`TermsConsent.svelte`).
 
   Where the server confirms addresses, making an account makes nothing yet: the
   page says to check the mail, whose link makes the account and signs in. A
@@ -49,6 +50,7 @@
   import { isBackendError, type LoginOptions, type Registration } from '$lib/state/backend.ts';
   import type { JoinWaitlistRequest } from '$lib/state/compliance-types.ts';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
+  import type { PolicyReading } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -86,7 +88,7 @@
     /** What the page shows of the server (`Account.loginOptions`). */
     optionsOf?: (orgId: string | undefined) => Promise<LoginOptions>;
     /** The pages and versions of the server's terms (`Account.legalPolicy`); none without it. */
-    legalOf?: () => Promise<ConsentPolicy>;
+    legalOf?: (reading?: PolicyReading) => Promise<ConsentPolicy>;
     /**
      * Starts a sign-in through the provider and sends the browser to it
      * (`Account.startOidc`); a refusal of the start rejects.
@@ -155,8 +157,8 @@
     heldFor = undefined;
   }
 
-  /** What a registration agrees to, where the server names its terms. */
-  const terms = new TermsAgreement(() => legalOf?.());
+  /** What a registration agrees to, where the server has terms. */
+  const terms = new TermsAgreement((reading?: PolicyReading) => legalOf?.(reading));
 
   let mode = $state<'signIn' | 'register'>('signIn');
   nameWindow(() => [mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()]);
@@ -265,7 +267,7 @@
       // turns one form into the other is off while a request is under way.
       const said = formProblemsOf(error, FIELDS[mode]);
       fieldProblems = said.fields;
-      problem = terms.applyProblem(said.fields.consent, said.problem);
+      problem = await terms.applyProblem(said.fields.consent, said.problem);
       // The first field that is wrong is where to go on.
       if (said.first !== undefined) {
         await tick();
@@ -484,7 +486,7 @@
           {/await}
         {/if}
       {/await}
-      <LegalLinks links={terms.links} class="mt-2" />
+      <LegalLinks links={terms.policy} class="mt-2" />
     </div>
   </main>
 {/if}

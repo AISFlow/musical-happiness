@@ -22,8 +22,8 @@
   the page that resets a forgotten password, as the sign-in page does.
 
   Where the server names the pages of its terms, they are linked at the foot of
-  the page, and a new account is made only with the box checked that says its
-  person is 14 or older and agrees to them (`TermsConsent.svelte`).
+  the page; where it names those or a version of them, a new account is made only
+  with the box checked that agrees to them (`TermsConsent.svelte`).
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -43,6 +43,7 @@
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
+  import type { PolicyReading } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import AccountFields from './AccountFields.svelte';
@@ -83,7 +84,7 @@
     /** The address of the app's first page, for a link that lets nobody in. */
     homeHref: string;
     /** The pages and versions of the server's terms (`Account.legalPolicy`); none without it. */
-    legalOf?: () => Promise<ConsentPolicy>;
+    legalOf?: (reading?: PolicyReading) => Promise<ConsentPolicy>;
     /** What the server says of itself (`Account.loginOptions`): whether it mails decides the forgotten-password link. */
     optionsOf?: (orgId: string | undefined) => Promise<LoginOptions>;
     /** Where "Forgot your password?" leads; the link shows only while the server sends mail. */
@@ -106,8 +107,8 @@
     forgotHref,
   }: Props = $props();
 
-  /** What a new account agrees to, where the server names its terms. */
-  const terms = new TermsAgreement(() => legalOf?.());
+  /** What a new account agrees to, where the server has terms. */
+  const terms = new TermsAgreement((reading?: PolicyReading) => legalOf?.(reading));
 
   /** Whether the server mails a link to reset a password; false until it has said so. */
   const mails = $derived(
@@ -212,7 +213,7 @@
       if (ssoOrg !== undefined) return;
       const said = formProblemsOf(error, form ? FIELDS[form] : {});
       fieldProblems = said.fields;
-      problem = terms.applyProblem(said.fields.consent, said.problem);
+      problem = await terms.applyProblem(said.fields.consent, said.problem);
       if (said.first !== undefined) {
         await tick();
         document.getElementById(`account-${said.first}`)?.focus();
@@ -493,7 +494,7 @@
           </form>
         {/if}
       {/await}
-      <LegalLinks links={terms.links} class="mt-2" />
+      <LegalLinks links={terms.policy} class="mt-2" />
     </div>
   </main>
 {/if}

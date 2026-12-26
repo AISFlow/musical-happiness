@@ -10,6 +10,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { boardPath, WORKSPACE } from './address.ts';
 import { diaryPage, MORNING, openDiary, year } from './diary.support.ts';
 import { openApp, showSidebar, sidebar, strip } from './shell.support.ts';
+import { expectPaintedIn } from './theme.support.ts';
 import { goInside, wikiPath, wikiScreen } from './wiki.support.ts';
 
 interface PrintBoard {
@@ -152,8 +153,7 @@ async function startInDarkMode(page: Page): Promise<void> {
 
 async function expectDarkOnScreen(page: Page): Promise<void> {
   await expect(page.locator('html')).toHaveClass(/\bdark\b/);
-  const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(bodyBg).not.toBe('rgb(255, 255, 255)');
+  await expectPaintedIn(page, 'dark');
 }
 
 async function displayOf(page: Page, selector: string): Promise<string[]> {

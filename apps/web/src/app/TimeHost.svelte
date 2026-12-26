@@ -1,12 +1,13 @@
 <!--
   Global host for the active personal timer:
   - Starts/stops `TimeTracker` lifecycle sync (boot, focus/visibility, BroadcastChannel).
-  - Renders `ActiveTimerPill` in the top bar whenever a timer is running.
+  - Gives the top bar `ActiveTimerPill` to draw whenever a timer is running: the bar moves it
+    as its pane widens, and this host, whose going forgets the timer, stays where it is.
   - Shows a polite toast when starting a timer automatically stopped a previous one.
   - Reuses `OwnSpacePasswordForm` / `SsoRequired` dialogs when a mutation hits a 401 session wall.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import XIcon from '@lucide/svelte/icons/x';
 
   import OwnSpacePasswordForm from '$lib/features/account/OwnSpacePasswordForm.svelte';
@@ -28,9 +29,18 @@
     openWorkspaces: readonly (WorkspaceInfo & { href: string })[];
     onOpenLinked: () => void;
     onSso: (orgId: string) => Promise<void>;
+    /** Takes the pill to draw in the bar; nothing once this host is gone. */
+    onPill: (pill: Snippet | undefined) => void;
   }
 
-  let { workspace, router, openWorkspaces, onOpenLinked, onSso }: Props = $props();
+  let { workspace, router, openWorkspaces, onOpenLinked, onSso, onPill }: Props = $props();
+
+  $effect.pre(() => {
+    onPill(pill);
+    return () => {
+      onPill(undefined);
+    };
+  });
 
   const SWITCH_TOAST_MS = 6000;
 
@@ -71,19 +81,21 @@
   }
 </script>
 
-{#if tracker?.active}
-  {@const active = tracker.active}
-  <ActiveTimerPill
-    entry={active}
-    elapsedMs={tracker.elapsedMs}
-    busy={tracker.busy}
-    href={pillHref}
-    onOpen={() => {
-      openTimeEntryTarget(router, active);
-    }}
-    onStop={() => void tracker.stopTimer()}
-  />
-{/if}
+{#snippet pill()}
+  {#if tracker?.active}
+    {@const active = tracker.active}
+    <ActiveTimerPill
+      entry={active}
+      elapsedMs={tracker.elapsedMs}
+      busy={tracker.busy}
+      href={pillHref}
+      onOpen={() => {
+        openTimeEntryTarget(router, active);
+      }}
+      onStop={() => void tracker.stopTimer()}
+    />
+  {/if}
+{/snippet}
 
 {#if tracker?.lastSwitched}
   <div
