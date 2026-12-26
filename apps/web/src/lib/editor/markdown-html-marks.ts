@@ -25,9 +25,14 @@ export const MARK_TAGS: Readonly<Record<TaggedMark, string>> = {
 
 const TYPES = Object.keys(MARK_TAGS) as TaggedMark[];
 
+interface MarkTag {
+  readonly type: TaggedMark;
+  readonly closes: boolean;
+}
+
 /** Each tag as it is written, and what it opens or closes. */
-const TAGS: ReadonlyMap<string, { type: TaggedMark; closes: boolean }> = new Map(
-  TYPES.flatMap((type) => [
+const TAGS: ReadonlyMap<string, MarkTag> = new Map(
+  TYPES.flatMap((type): [string, MarkTag][] => [
     [`<${MARK_TAGS[type]}>`, { type, closes: false }],
     [`</${MARK_TAGS[type]}>`, { type, closes: true }],
   ]),

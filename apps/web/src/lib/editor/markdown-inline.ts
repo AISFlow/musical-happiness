@@ -79,7 +79,7 @@ export function codeSpan(code: string): string {
 
 /** What opens and closes the marks of a node, the outermost first. */
 export function marksOf(node: DocNode): Open[] {
-  return MARKS.flatMap(([type, opening]) => {
+  return MARKS.flatMap(([type, opening]): Open[] => {
     const mark = node.marks?.find((each) => each.type === type);
     if (!mark) return [];
     if (type === 'link') return [{ opening, closing: `](${destination(attr(mark, 'href'))})` }];
