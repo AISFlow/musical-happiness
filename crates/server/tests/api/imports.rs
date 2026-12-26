@@ -137,10 +137,7 @@ async fn an_archive_in_parts_is_imported_and_leaves_nothing() {
             parent_id: card_id.clone(),
             container_id: board.id.clone(),
             block_type: BlockType::Attachment,
-            fields: json!({"fileId": file_id})
-                .as_object()
-                .expect("an object")
-                .clone(),
+            fields: serde_json::from_value(json!({"fileId": file_id})).expect("an object"),
             created_at: 1,
             updated_at: 1,
             ..Block::default()
@@ -571,10 +568,7 @@ async fn with_s3_an_archive_is_received_on_the_disk() {
         parent_id: card["id"].as_str().expect("card id").to_owned(),
         container_id: board.id.clone(),
         block_type: BlockType::Attachment,
-        fields: json!({"fileId": file_id})
-            .as_object()
-            .expect("an object")
-            .clone(),
+        fields: serde_json::from_value(json!({"fileId": file_id})).expect("an object"),
         created_at: 1,
         updated_at: 1,
         ..Block::default()

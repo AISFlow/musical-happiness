@@ -471,7 +471,7 @@ fn views_of(board: &Container, language: Language) -> Vec<Block> {
 
 fn view_block(board_id: &str, title: &str, fields: Value) -> Block {
     let fields = match fields {
-        Value::Object(map) => map,
+        Value::Object(map) => map.into(),
         _ => JsonMap::new(),
     };
     Block {

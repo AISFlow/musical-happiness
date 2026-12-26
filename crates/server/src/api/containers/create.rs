@@ -43,7 +43,7 @@ pub(crate) fn check_closed_members(
         value.is_some_and(|value| !value.is_null() && T::deserialize(value).is_err())
     }
 
-    let visibility_value = object.get("visibility");
+    let visibility_value = object.0.get("visibility");
     let no_visibility = kind == BoardObject::Board && visibility_value.is_none_or(Value::is_null);
     if no_visibility || is_outside::<ContainerVisibility>(visibility_value) {
         return Err(
@@ -51,13 +51,13 @@ pub(crate) fn check_closed_members(
                 .with_pointer(format!("{at}/visibility")),
         );
     }
-    if is_outside::<MinimumRole>(object.get("minimumRole")) {
+    if is_outside::<MinimumRole>(object.0.get("minimumRole")) {
         return Err(AppError::bad_request(
             "the minimum role of a board is `viewer`, `commenter` or `editor`",
         )
         .with_pointer(format!("{at}/minimumRole")));
     }
-    if kind == BoardObject::Board && is_outside::<ContainerKind>(object.get("kind")) {
+    if kind == BoardObject::Board && is_outside::<ContainerKind>(object.0.get("kind")) {
         return Err(AppError::bad_request(
             "the kind of a board is `board`, `wiki`, `diary` or `course`",
         )
@@ -76,7 +76,7 @@ pub(super) fn decode_container_patch(body: &[u8]) -> Result<ContainerPatch, AppE
         return Err(AppError::bad_request("the kind of a board never changes").with_field("kind"));
     }
     check_closed_members(&patch, "", BoardObject::Patch)?;
-    serde_json::from_value(Value::Object(patch)).map_err(AppError::bad_request)
+    serde_json::from_value(patch.into()).map_err(AppError::bad_request)
 }
 
 /// A wiki to make.
@@ -107,14 +107,14 @@ pub(crate) struct NewWiki {
 /// What a new board starts with, as `scaffold` and `firstView` of its request say, taken
 /// out of `requested`.
 pub(super) fn board_start(requested: &mut JsonMap) -> Result<BoardStart, AppError> {
-    let scaffold = match requested.remove("scaffold") {
+    let scaffold = match requested.0.remove("scaffold") {
         None | Some(Value::Bool(false)) => false,
         Some(Value::Bool(true)) => true,
         Some(_) => {
             return Err(AppError::bad_request("scaffold must be a boolean").with_field("scaffold"));
         }
     };
-    let Some(first_view) = requested.remove("firstView") else {
+    let Some(first_view) = requested.0.remove("firstView") else {
         return Ok(if scaffold {
             BoardStart::Scaffolded
         } else {
@@ -144,7 +144,7 @@ pub(super) fn board_initial_members(
     requested: &mut JsonMap,
     creator_id: &str,
 ) -> Result<CheckedInitialMembers, AppError> {
-    let Some(raw) = requested.remove("members") else {
+    let Some(raw) = requested.0.remove("members") else {
         return Ok(CheckedInitialMembers::default());
     };
     if raw.is_null() {

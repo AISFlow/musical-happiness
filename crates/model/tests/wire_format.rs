@@ -204,10 +204,7 @@ fn block_patch_apply_updates_then_deletes() {
     patch.apply(&mut block);
 
     assert_eq!(block.title, "new");
-    assert_eq!(
-        Value::Object(block.fields),
-        json!({ "keep": 1, "added": 4 })
-    );
+    assert_eq!(Value::from(block.fields), json!({ "keep": 1, "added": 4 }));
 }
 
 #[test]
@@ -342,7 +339,7 @@ fn container_patch_apply_merges_card_properties_in_order() {
     assert_eq!(board.icon, "i");
     assert!(board.show_description, "showDescription is set");
     assert_eq!(
-        Value::Object(board.properties),
+        Value::from(board.properties),
         json!({ "keep": 1, "new": 3 })
     );
     assert_eq!(

@@ -62,7 +62,7 @@ impl Container {
     /// built in ([`Self::copied_schedule`]).
     pub fn make_copy(&mut self, copy: &ContainerCopy<'_>) {
         for name in copy.without_properties {
-            self.properties.remove(*name);
+            self.properties.remove(name);
         }
         let as_template = copy.made_as == DuplicateAs::Template;
         match copy.title {
@@ -125,7 +125,7 @@ impl Container {
             return without(None);
         }
         let source = if self.is_builtin {
-            let Some(raw) = self.properties.get(TEMPLATE_SCHEDULE_PROPERTY) else {
+            let Some(raw) = self.properties.0.get(TEMPLATE_SCHEDULE_PROPERTY) else {
                 return without(None);
             };
             let update: CourseScheduleUpdate = match serde_json::from_value(raw.clone()) {

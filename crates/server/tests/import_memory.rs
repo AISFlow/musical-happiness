@@ -597,7 +597,7 @@ async fn streaming_native_import_handles_empty_board_id_attachments_and_cross_bo
         .find(|b| b.block_type == BlockType::Attachment)
         .expect("attachment");
     assert_ne!(
-        att.fields.get("fileId").and_then(|v| v.as_str()),
+        att.attachment_file(),
         Some("old.png"),
         "attachment fileId pointed to newly stored file"
     );

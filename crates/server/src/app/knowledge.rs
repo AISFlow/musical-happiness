@@ -358,8 +358,7 @@ impl App {
                 let frontmatter = frontmatter_of(&page.fields);
                 let icon = page
                     .fields
-                    .get(PAGE_ICON_FIELD)
-                    .and_then(serde_json::Value::as_str)
+                    .get_str(PAGE_ICON_FIELD)
                     .unwrap_or_default()
                     .to_owned();
                 Some(NoteQueryRow {

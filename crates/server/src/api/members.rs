@@ -108,7 +108,7 @@ async fn handle_add_member(
         .require_add_member_permission(user_id, &container_id, MODIFY_MEMBERS_DENIED)
         .await?;
     let (request, raw_role): (AddMemberRequest, Option<Value>) =
-        decode_object_with(&body, |members| members.remove("role"))?;
+        decode_object_with(&body, |members| members.0.remove("role"))?;
     let requested_role = parse_member_role(raw_role)?;
     let added = ws
         .app
@@ -248,7 +248,7 @@ async fn handle_update_member(
         .await?
         .ok_or_else(|| AppError::not_found("board"))?;
     let (_, raw_role): (serde::de::IgnoredAny, Option<Value>) =
-        decode_object_with(&body, |members| members.remove("role"))?;
+        decode_object_with(&body, |members| members.0.remove("role"))?;
     let role = parse_member_role(raw_role)?;
     let updated = ws
         .app

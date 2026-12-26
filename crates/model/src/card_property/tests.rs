@@ -5,10 +5,7 @@ use crate::date_value::DateValueError;
 use crate::relation::RelationLinkError;
 
 fn object(value: Value) -> JsonMap {
-    match value {
-        Value::Object(object) => object,
-        other => panic!("not an object: {other}"),
-    }
+    serde_json::from_value(value).expect("an object")
 }
 
 fn def(value: Value) -> CardPropertyDefinition {
@@ -33,7 +30,7 @@ fn a_view_of_a_property_no_longer_defined_names_nobody_but_the_title_stays() {
     }));
     people.hide_view_fields(&mut fields);
     assert_eq!(
-        Value::Object(fields),
+        Value::from(fields),
         json!({
             "groupBy": "owner",
             "hiddenGroups": [""],
@@ -76,9 +73,9 @@ fn the_users_of_person_properties_are_emptied_one_by_one() {
     let mut values = object(json!({
         "owner": "u1", "people": ["u1", "u2"], "note": "u1", "deleted": "u1", "by": null,
     }));
-    people.hide_values(&mut values);
+    people.hide_values(JsonMapMut::from(&mut values));
     assert_eq!(
-        Value::Object(values),
+        Value::from(values),
         json!({"owner": "", "people": ["", ""], "note": "u1", "by": null}),
         "the count of people stays, who they are goes, and so do undefined values"
     );
@@ -100,7 +97,7 @@ fn the_users_of_person_properties_are_emptied_one_by_one() {
     }));
     people.hide_view_fields(&mut fields);
     assert_eq!(
-        Value::Object(fields),
+        Value::from(fields),
         json!({
             "groupBy": "owner",
             "hiddenGroups": [""],
@@ -125,7 +122,7 @@ fn the_users_of_person_properties_are_emptied_one_by_one() {
     let mut by_select = object(json!({"groupBy": "stage", "hiddenGroups": ["o1"]}));
     stages.hide_view_fields(&mut by_select);
     assert_eq!(
-        Value::Object(by_select),
+        Value::from(by_select),
         json!({"groupBy": "stage", "hiddenGroups": ["o1"]}),
         "groups of options stay"
     );

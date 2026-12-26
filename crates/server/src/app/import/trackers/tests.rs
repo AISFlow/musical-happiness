@@ -5,9 +5,7 @@
 
 use std::fmt::Write as _;
 
-use fvoci_model::{
-    Block, BlockType, CARD_VALUES_FIELD, CardPropertyDefinition, MAX_CARD_DEPTH, PropertyType,
-};
+use fvoci_model::{Block, BlockType, CardPropertyDefinition, MAX_CARD_DEPTH, PropertyType};
 use serde_json::{Value, json};
 
 use super::adf::RichText;
@@ -51,7 +49,7 @@ fn card<'a>(archive: &'a StagedArchive, title: &str) -> &'a Block {
 }
 
 fn value<'a>(block: &'a Block, property: &CardPropertyDefinition) -> Option<&'a Value> {
-    block.fields.get(CARD_VALUES_FIELD)?.get(&property.id)
+    block.card_values()?.0.get(&property.id)
 }
 
 fn option_label(property: &CardPropertyDefinition, id: &Value) -> String {
@@ -154,12 +152,9 @@ fn jira_csv_makes_a_board_with_keys_parents_relations_and_comments() {
     assert_eq!(views.len(), 2, "a Kanban and a Gantt view");
     let gantt = views
         .iter()
-        .find(|view| view.fields.get("viewType") == Some(&json!("gantt")))
+        .find(|view| view.fields["viewType"] == "gantt")
         .expect("gantt");
-    assert_eq!(
-        gantt.fields.get("dependencyPropertyId"),
-        Some(&json!(relation.id))
-    );
+    assert_eq!(gantt.fields["dependencyPropertyId"], json!(relation.id));
 }
 
 #[test]

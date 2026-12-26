@@ -26,11 +26,11 @@ use crate::recurrence::{
 };
 
 fn is_string_field(fields: &JsonMap, field: &str) -> bool {
-    fields.get(field).is_some_and(Value::is_string)
+    fields.0.get(field).is_some_and(Value::is_string)
 }
 
 fn is_bool_field(fields: &JsonMap, field: &str) -> bool {
-    fields.get(field).is_some_and(Value::is_boolean)
+    fields.0.get(field).is_some_and(Value::is_boolean)
 }
 
 fn is_absent(_fields: &JsonMap, _field: &str) -> bool {
@@ -148,7 +148,7 @@ pub(super) const CARD_FIELD_KINDS: [FieldKind; 6] = [
 
 /// Whether `field` in `fields` may be the value of that card field ([`CARD_FIELD_KINDS`]).
 pub(super) fn is_card_field_of_its_kind(fields: &JsonMap, field: &str) -> bool {
-    fields.get(field).is_none_or(Value::is_null)
+    fields.0.get(field).is_none_or(Value::is_null)
         || CARD_FIELD_KINDS
             .iter()
             .find(|(name, _, _)| *name == field)

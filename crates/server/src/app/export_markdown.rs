@@ -235,7 +235,7 @@ impl App {
                 if matches!(
                     property.property_type,
                     PropertyType::Person | PropertyType::MultiPerson
-                ) && let Some(value) = card.properties.get(&property.id)
+                ) && let Some(value) = card.properties.0.get(&property.id)
                 {
                     people.extend(ids_in(value));
                 }
@@ -373,7 +373,7 @@ fn file_places(
 
 /// The front matter's fields of `block`, by its type.
 fn fields_of(block: &Block, title: &str) -> Vec<(&'static str, String)> {
-    let text = |field: &str| match block.fields.get(field) {
+    let text = |field: &str| match block.fields.0.get(field) {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(number)) => number.to_string(),
         _ => String::new(),

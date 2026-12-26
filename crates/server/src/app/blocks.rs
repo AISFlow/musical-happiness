@@ -769,8 +769,7 @@ pub(super) fn cards_made_after(before: &[Block], after: &[Block]) -> Vec<String>
     let next_of = |block: &Block| {
         block
             .fields
-            .get(fvoci_model::RECURRED_TO_FIELD)
-            .and_then(serde_json::Value::as_str)
+            .get_str(fvoci_model::RECURRED_TO_FIELD)
             .map(str::to_owned)
     };
     after

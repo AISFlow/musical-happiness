@@ -33,10 +33,7 @@ fn sample_fields() -> JsonMap {
             "d9725d14-d5a8-48e5-8de1-6f8c004a9680": "3245a32d-f688-463b-87f4-8e7142c1b397"
         }
     });
-    match fields {
-        Value::Object(map) => map,
-        other => panic!("sample fields must be an object, got {other}"),
-    }
+    serde_json::from_value(fields).expect("the sample's fields are an object")
 }
 
 fn sample_block() -> Block {
@@ -81,7 +78,7 @@ fn card_from_block_good_block() {
     );
     assert_eq!(json!(card.icon), block.fields["icon"]);
     assert_eq!(json!(card.is_template), block.fields["isTemplate"]);
-    assert_eq!(Value::Object(card.properties), block.fields["properties"]);
+    assert_eq!(Value::from(card.properties), block.fields["properties"]);
 }
 
 /// `TestBlock2Card` / "Not a card"
@@ -135,12 +132,9 @@ fn card_from_block_rejects_fields_of_the_wrong_type() {
         (json!({ "properties": [] }), "properties"),
     ];
     for (fields, field) in cases {
-        let Value::Object(fields) = fields else {
-            panic!("case fields must be an object");
-        };
         let block = Block {
             block_type: BlockType::Card,
-            fields,
+            fields: serde_json::from_value(fields).expect("an object"),
             ..Block::default()
         };
         assert_eq!(
@@ -279,7 +273,7 @@ fn card_patch_apply_merges_properties() {
     assert_eq!(card.title, "new");
     assert_eq!(card.icon, "a");
     assert_eq!(
-        Value::Object(card.properties),
+        Value::from(card.properties),
         json!({ "kept": "1", "replaced": "3" }),
         "a property both set and deleted loses its value"
     );
@@ -299,12 +293,12 @@ fn card_patch_to_block_patch() {
     assert_eq!(block_patch.title.as_deref(), Some("new"));
     assert_eq!(block_patch.parent_id, None);
     assert_eq!(
-        Value::Object(block_patch.updated_fields),
+        Value::from(block_patch.updated_fields),
         json!({ "icon": "🎨" }),
         "the values are not set as a whole field"
     );
     assert_eq!(
-        Value::Object(block_patch.property_changes.updated.clone()),
+        Value::from(block_patch.property_changes.updated.clone()),
         json!({ "p": "v" }),
         "they are merged"
     );
@@ -360,11 +354,10 @@ fn a_card_hides_its_people() {
     let mut card = Card {
         created_by: "u1".to_owned(),
         modified_by: "u2".to_owned(),
-        properties: match json!({"owner": "u1", "people": ["u1", "u2"], "status": "done", "gone": "u3"})
-        {
-            Value::Object(map) => map,
-            _ => unreachable!("an object"),
-        },
+        properties: serde_json::from_value(
+            json!({"owner": "u1", "people": ["u1", "u2"], "status": "done", "gone": "u3"}),
+        )
+        .expect("an object"),
         ..Card::default()
     };
 
@@ -375,7 +368,7 @@ fn a_card_hides_its_people() {
         ("", "")
     );
     assert_eq!(
-        Value::Object(card.properties),
+        Value::from(card.properties),
         json!({"owner": "", "people": ["", ""], "status": "done"})
     );
 }

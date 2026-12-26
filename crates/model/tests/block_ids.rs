@@ -13,10 +13,7 @@ fn block(id: &str, board_id: &str, parent_id: &str) -> Block {
 }
 
 fn fields(value: Value) -> JsonMap {
-    match value {
-        Value::Object(map) => map,
-        other => panic!("test fields must be a JSON object, got {other}"),
-    }
+    serde_json::from_value(value).expect("the fields of a test are an object")
 }
 
 fn id() -> String {
@@ -276,7 +273,7 @@ fn generate_block_ids_leaves_fields_of_unexpected_type() {
 
     generate_block_ids(&mut blocks);
 
-    assert_eq!(Value::Object(blocks[0].fields.clone()), weird);
+    assert_eq!(Value::from(blocks[0].fields.clone()), weird);
 }
 
 /// Stamping who changed a block and when: base case.

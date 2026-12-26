@@ -223,7 +223,7 @@ fn rename_canvas_positions<S1: BuildHasher, S2: BuildHasher>(
     unmatched: UnmatchedRelation,
 ) {
     let board = &block.container_id;
-    let Some(Value::Object(positions)) = block.fields.get_mut(CANVAS_POSITIONS_FIELD) else {
+    let Some(Value::Object(positions)) = block.fields.0.get_mut(CANVAS_POSITIONS_FIELD) else {
         return;
     };
     *positions = std::mem::take(positions)
@@ -253,7 +253,7 @@ fn rewrite_block_non_relation_ids<S: BuildHasher>(
     renamed_or_same(&mut block.container_id);
     renamed_or_same(&mut block.parent_id);
 
-    if let Some(Value::Array(items)) = block.fields.get_mut(CONTENT_ORDER_FIELD) {
+    if let Some(Value::Array(items)) = block.fields.0.get_mut(CONTENT_ORDER_FIELD) {
         for item in items {
             match item {
                 Value::String(id) => renamed_or_same(id),
@@ -338,7 +338,7 @@ fn related_ids<'b>(block: &'b Block, relations: &RelationProperties) -> Vec<&'b 
     }
     properties
         .iter()
-        .filter_map(|property| values.get(property).and_then(Value::as_array))
+        .filter_map(|property| values.0.get(property).and_then(Value::as_array))
         .flatten()
         .filter_map(relation_link_card)
         .collect()
@@ -349,6 +349,7 @@ fn related_ids<'b>(block: &'b Block, relations: &RelationProperties) -> Vec<&'b 
 fn placed_ids(block: &Block) -> impl Iterator<Item = &str> {
     block
         .fields
+        .0
         .get(CANVAS_POSITIONS_FIELD)
         .and_then(Value::as_object)
         .into_iter()
@@ -375,7 +376,7 @@ fn rename_relations(
         return;
     };
     for property in properties {
-        let Some(Value::Array(items)) = values.get_mut(property) else {
+        let Some(Value::Array(items)) = values.0.get_mut(property) else {
             continue;
         };
         items.retain_mut(|item| {

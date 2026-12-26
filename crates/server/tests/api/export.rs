@@ -1207,10 +1207,7 @@ async fn a_large_file_is_whole_in_the_archive() {
         parent_id: card["id"].as_str().expect("card id").to_owned(),
         container_id: board.id.clone(),
         block_type: BlockType::Attachment,
-        fields: serde_json::json!({"fileId": file_id})
-            .as_object()
-            .expect("an object")
-            .clone(),
+        fields: serde_json::from_value(serde_json::json!({"fileId": file_id})).expect("an object"),
         created_at: 1,
         updated_at: 1,
         ..Block::default()
@@ -1305,10 +1302,10 @@ async fn board_with_large_archive(ts: &TestServer) -> Container {
             parent_id: card_id.clone(),
             container_id: board.id.clone(),
             block_type: BlockType::Attachment,
-            fields: serde_json::json!({"fileId": crate::files::uploaded_id(&response)})
-                .as_object()
-                .expect("an object")
-                .clone(),
+            fields: serde_json::from_value(
+                serde_json::json!({"fileId": crate::files::uploaded_id(&response)}),
+            )
+            .expect("an object"),
             created_at: 1,
             updated_at: 1,
             ..Block::default()

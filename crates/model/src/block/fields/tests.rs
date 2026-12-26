@@ -6,13 +6,10 @@ use super::*;
 use crate::block::BlockType;
 
 fn block(id: &str, block_type: BlockType, fields: Value) -> Block {
-    let Value::Object(fields) = fields else {
-        panic!("fields are an object: {fields}");
-    };
     Block {
         id: id.to_owned(),
         block_type,
-        fields,
+        fields: serde_json::from_value(fields).expect("an object"),
         ..Block::default()
     }
 }
@@ -33,7 +30,7 @@ fn only_the_json_true_makes_a_template() {
     let mut card = block("c", BlockType::Card, json!({"isTemplate": "true"}));
     card.mark_template();
     assert_eq!(
-        Value::Object(card.fields.clone()),
+        Value::from(card.fields.clone()),
         json!({"isTemplate": true})
     );
     assert!(card.is_template());
@@ -64,7 +61,7 @@ fn an_attachment_names_its_file_by_file_id_only() {
     );
     attachment.set_attachment_file("copy.png".to_owned());
     assert_eq!(
-        Value::Object(attachment.fields),
+        Value::from(attachment.fields),
         json!({"fileId": "copy.png", "size": 3})
     );
 }
@@ -84,7 +81,9 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
     assert_eq!(view.fields.default_template_id(), Some("t"));
     assert_eq!(
         view.fields.view_filter(),
-        json!({"operation": "and", "filters": []}).as_object()
+        json!({"operation": "and", "filters": []})
+            .as_object()
+            .map(JsonMapRef)
     );
     let odd = block(
         "v",
@@ -95,7 +94,8 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
     assert_eq!(odd.fields.default_template_id(), None);
     assert_eq!(odd.card_values(), None, "properties that are no object");
     let card = block("c", BlockType::Card, json!({"properties": {"p": "x"}}));
-    assert_eq!(card.card_values(), json!({"p": "x"}).as_object());
+    let values = json!({"p": "x"});
+    assert_eq!(card.card_values(), values.as_object().map(JsonMapRef));
 }
 
 #[test]

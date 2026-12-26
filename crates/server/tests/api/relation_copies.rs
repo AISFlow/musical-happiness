@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use fvoci_model::{Block, Card, Container, ContainersAndBlocks, new_id};
+use fvoci_model::{Block, Card, Container, ContainersAndBlocks, JsonMapRef, new_id};
 use serde_json::{Value, json};
 
 use crate::common::TEST_WS;
@@ -159,7 +159,7 @@ fn dependency_of(blocks: &[Block]) -> Option<&Value> {
     blocks
         .iter()
         .find(|block| block.block_type == fvoci_model::BlockType::View)
-        .and_then(|view| view.fields.get("dependencyPropertyId"))
+        .and_then(|view| JsonMapRef::from(&view.fields).0.get("dependencyPropertyId"))
 }
 
 #[tokio::test]
@@ -220,7 +220,7 @@ async fn a_template_and_a_board_made_from_it_name_their_own_cards() {
     let blocks = crate::blocks::blocks_of(&th.client, &made.id).await;
     let named_ids: Vec<&str> = blocks
         .iter()
-        .filter_map(|block| block.fields.get("properties")?.get(RELATION))
+        .filter_map(|block| block.card_values()?.0.get(RELATION))
         .filter_map(Value::as_array)
         .flatten()
         .filter_map(|link| link.get("card").and_then(Value::as_str))
@@ -325,7 +325,7 @@ async fn a_relation_value_of_a_block_that_is_no_card_does_not_stop_a_copy() {
         parent_id: cards["A"].clone(),
         block_type: fvoci_model::BlockType::Attachment,
         title: "Odd".to_owned(),
-        fields: fields.as_object().expect("an object").clone(),
+        fields: serde_json::from_value(fields).expect("an object"),
         created_at: 1,
         updated_at: 1,
         ..Block::default()

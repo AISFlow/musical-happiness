@@ -148,6 +148,7 @@ fn check_tags(refused: &mut Refusals, raw: &[String]) -> Vec<String> {
 /// Whether `field` in `fields` is a valid `recordedAt` timestamp in `Block::fields`.
 pub(crate) fn is_recorded_at_field(fields: &JsonMap, field: &str) -> bool {
     fields
+        .0
         .get(field)
         .and_then(Value::as_i64)
         .is_some_and(is_valid_recorded_at)
@@ -155,7 +156,7 @@ pub(crate) fn is_recorded_at_field(fields: &JsonMap, field: &str) -> bool {
 
 /// Whether `field` in `fields` is a valid normalized `tags` array in `Block::fields`.
 pub(crate) fn is_tags_field(fields: &JsonMap, field: &str) -> bool {
-    fields.get(field).is_some_and(is_tags_value)
+    fields.0.get(field).is_some_and(is_tags_value)
 }
 
 /// Whether `value` is a valid normalized `tags` array in `Block::fields`.
@@ -189,6 +190,7 @@ fn is_tags_value(value: &Value) -> bool {
 pub fn journal_entry_recorded_at(block: &Block) -> i64 {
     block
         .fields
+        .0
         .get(JOURNAL_RECORDED_AT_FIELD)
         .and_then(Value::as_i64)
         .unwrap_or(block.created_at)
@@ -199,6 +201,7 @@ pub fn journal_entry_recorded_at(block: &Block) -> i64 {
 pub fn journal_entry_tags(block: &Block) -> Vec<String> {
     block
         .fields
+        .0
         .get(JOURNAL_TAGS_FIELD)
         .and_then(Value::as_array)
         .map_or_default(|items| {
@@ -215,6 +218,7 @@ pub fn journal_entry_tags(block: &Block) -> Vec<String> {
 pub fn journal_entry_body_updated_at(block: &Block) -> i64 {
     block
         .fields
+        .0
         .get(JOURNAL_BODY_UPDATED_AT_FIELD)
         .and_then(Value::as_i64)
         .unwrap_or(if block.body.is_some() {

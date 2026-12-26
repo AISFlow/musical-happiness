@@ -353,6 +353,7 @@ pub fn name_key(name: &str) -> String {
 #[must_use]
 pub fn frontmatter_of(fields: &JsonMap) -> PageFrontmatter {
     fields
+        .0
         .get(PAGE_FRONTMATTER_FIELD)
         .filter(|value| !value.is_null())
         .and_then(|value| PageFrontmatter::deserialize(value).ok())
@@ -362,7 +363,7 @@ pub fn frontmatter_of(fields: &JsonMap) -> PageFrontmatter {
 /// Whether `field` holds front matter as a page keeps it: of the form, held to the
 /// limits, and not empty (a page without any has no such field).
 pub(crate) fn is_frontmatter_field(fields: &JsonMap, field: &str) -> bool {
-    fields.get(field).is_some_and(|value| {
+    fields.0.get(field).is_some_and(|value| {
         PageFrontmatter::deserialize(value)
             .is_ok_and(|frontmatter| !frontmatter.is_empty() && frontmatter.check().is_ok())
     })

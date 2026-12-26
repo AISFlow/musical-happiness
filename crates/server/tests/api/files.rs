@@ -670,8 +670,7 @@ async fn duplicating_a_board_copies_its_files() {
             .iter()
             .find(|block| block.block_type == BlockType::Attachment)
             .expect("the copy has an attachment block");
-        let new_file_id = image.fields.get("fileId").and_then(Value::as_str);
-        let new_file_id = new_file_id.expect("a copied file id");
+        let new_file_id = image.attachment_file().expect("a copied file id");
         assert_ne!(new_file_id, file_id, "the copy has a new file id");
         assert_ne!(new_file_id, "", "the copy names a file ({workspace})");
 
@@ -736,14 +735,10 @@ async fn duplicating_a_card_copies_its_files() {
             .ok_json();
         let attachment = copies.first().expect("a copied attachment block");
         if legacy_only {
-            assert_eq!(attachment.fields.get("fileId"), None, "{attachment:?}");
+            assert!(!attachment.fields.contains_key("fileId"), "{attachment:?}");
             continue;
         }
-        let new_file_id = attachment
-            .fields
-            .get("fileId")
-            .and_then(Value::as_str)
-            .expect("a copied file id");
+        let new_file_id = attachment.attachment_file().expect("a copied file id");
         assert_ne!(new_file_id, file_id, "a copy of the attachment's file");
         ts.client
             .get(&format!(
@@ -931,7 +926,7 @@ async fn a_file_of_another_board_is_neither_copied_nor_exported() {
         .iter()
         .filter(|block| block.block_type == BlockType::Attachment)
     {
-        let Some(name) = block.fields.get("fileId").and_then(Value::as_str) else {
+        let Some(name) = block.attachment_file() else {
             continue;
         };
         if name.is_empty() {

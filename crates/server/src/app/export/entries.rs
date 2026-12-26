@@ -14,8 +14,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use fvoci_model::{
-    ATTACHMENT_FILE_FIELD, Block, BlockType, CleanFilename, MAX_FILENAME_BYTES, is_file_id,
-    is_portable_path, split_extension,
+    Block, CleanFilename, MAX_FILENAME_BYTES, is_file_id, is_portable_path, split_extension,
 };
 
 /// The name of a container's own entry, which no file's may be.
@@ -117,16 +116,8 @@ impl Entries {
             {
                 continue;
             }
-            if block.block_type == BlockType::Attachment {
-                let entry = block
-                    .fields
-                    .get(ATTACHMENT_FILE_FIELD)
-                    .and_then(|value| renamed(value.as_str()?));
-                if let Some(entry) = entry {
-                    block
-                        .fields
-                        .insert(ATTACHMENT_FILE_FIELD.to_owned(), entry.into());
-                }
+            if let Some(entry) = block.attachment_file().and_then(renamed) {
+                block.set_attachment_file(entry);
             }
             // Every file has an entry, so nothing of the body goes.
             block.body = block.body.take().and_then(|body| {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fvoci_model::{Block, BlockType, Body, PageLimits, new_id};
-use serde_json::{Value, json};
+use serde_json::json;
 use unicode_normalization::UnicodeNormalization as _;
 use zip::write::SimpleFileOptions;
 
@@ -265,12 +265,13 @@ fn carry_over_225_nfd_file_references_match_nfc_entries() {
         "fileNames": { (decomposed): "보고서.png" },
         "missingFiles": [decomposed]
     });
-    let names = file_names_of(&board_json);
+    let extras = serde_json::from_value(board_json).expect("a line");
+    let names = file_names_of(&extras);
     assert!(
         names.contains_key(&composed),
         "fileNames keys normalized to NFC for entry lookup"
     );
-    let missing = missing_files_of(&board_json);
+    let missing = missing_files_of(&extras);
     assert!(
         missing.contains(&composed),
         "missingFiles normalized to NFC for entry lookup"
@@ -296,16 +297,11 @@ fn carry_over_225_nfd_file_references_match_nfc_entries() {
     };
     point_block_files_and_copies_for_test(&mut attachment, &file_map, &HashMap::new());
     assert_eq!(
-        attachment.fields.get("fileId").and_then(Value::as_str),
-        Some("stored123.png"),
+        attachment.fields["fileId"], "stored123.png",
         "NFD attachment fileId resolved against NFC file_map"
     );
     assert_eq!(
-        attachment
-            .fields
-            .get("attachmentId")
-            .and_then(Value::as_str),
-        Some(decomposed),
+        attachment.fields["attachmentId"], decomposed,
         "retired attachmentId is not rewritten as a file field"
     );
 

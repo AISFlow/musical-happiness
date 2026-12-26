@@ -161,10 +161,8 @@ async fn one_orgs_file_reference_cannot_prevent_another_orgs_attachment_edit() {
         .patch_block(
             &attachment.id,
             &BlockPatch {
-                updated_fields: serde_json::json!({"fileId": "B-file.txt"})
-                    .as_object()
-                    .expect("fields")
-                    .clone(),
+                updated_fields: serde_json::from_value(serde_json::json!({"fileId": "B-file.txt"}))
+                    .expect("fields"),
                 ..BlockPatch::default()
             },
             &b.user_id,

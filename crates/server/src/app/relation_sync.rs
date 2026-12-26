@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Block, Container, ContainerKind, ContainerPatch, JsonMap, PropertyType, RefusalReason,
+    Block, Container, ContainerKind, ContainerPatch, JsonMapRef, PropertyType, RefusalReason,
     Refusals, is_id,
 };
 
@@ -162,9 +162,10 @@ impl App {
         &self,
         user_id: &str,
         board: &Container,
-        updated: &JsonMap,
+        updated: impl Into<JsonMapRef<'_>>,
         deleted: &[String],
     ) -> Result<(), AppError> {
+        let updated = updated.into().0;
         if updated.is_empty() && deleted.is_empty() {
             return Ok(());
         }

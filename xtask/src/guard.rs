@@ -20,6 +20,13 @@ pub(crate) enum Switch {
     On,
     /// The places are counted and the step passes: the tree breaks the rule still, in
     /// places that wait for their own change.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "every guard is on; a new one is off while the tree still breaks it"
+        )
+    )]
     Off,
 }
 

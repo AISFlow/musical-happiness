@@ -230,7 +230,7 @@ pub use compliance::{
     AdminPrivilegeChannel, AdminPrivilegeEntry, AdminPrivilegePage, ConsentRecord, ConsentSource,
     OPERATOR_NOTE_MAX_CHARS, OPERATOR_REASON_MAX_CHARS, OPERATOR_REGISTER_DEFAULT_LIMIT,
     OPERATOR_REGISTER_MAX_LIMIT, OPERATOR_SEARCH_MAX_RESULTS, OPERATOR_SEARCH_QUERY_MAX_CHARS,
-    OperatorAuditChannel, OperatorAuditEntry, OperatorAuditInspectRequest,
+    OperatorAuditChannel, OperatorAuditDetail, OperatorAuditEntry, OperatorAuditInspectRequest,
     OperatorAuditInspectResult, OperatorAuditOutcome, OperatorAuditPage, OperatorOverview,
     OperatorPolicies, OperatorPoliciesRequest, OperatorReasonRequest, OperatorSuspensionRequest,
     OperatorSuspensionResult, OperatorUserOrganization, OperatorUserSearchRequest,
@@ -331,7 +331,7 @@ pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
-pub use json_types::{BodyDocument, BodyNode, BodyNodeRef, PropertyValue, RelationItem};
+pub use json_types::{BodyDocument, BodyNode, BodyNodeRef, JsonMapMut, JsonMapRef, PropertyValue};
 pub use mail_outbox::{MailClass, MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
@@ -483,7 +483,7 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
 pub use {allowlist::LATEX_MAX_CHARS, filename::split_extension, page_tree::spread_orders};
-pub use {allowlist::node_rule, diary::is_empty_entry, name::required_name, serde_util::JsonMap};
+pub use {allowlist::node_rule, diary::is_empty_entry, json_types::JsonMap, name::required_name};
 pub use {block_ids::renew_block_ids, compliance::DestroyedItems, subscription::Subscription};
 pub use {block_ids::rewrite_block_ids, client_config::ClientLimits, edu::RequestEduVerification};
 pub use {board_snapshot::BoardSnapshot, table_grid::TableTooLarge, trip_geo::parse_location_text};
@@ -493,8 +493,8 @@ pub use {body_markdown::ComplexBlock, client_config::ClientConfig, time_entry::T
 pub use {body_markdown::ComplexBlockReason, organization::WorkspaceRoleChange, refusal::Refusals};
 pub use {card_event::card_changes, edu::ParseDomainError, geo::is_geo_api_key, refusal::Refusal};
 pub use {comment_version::CommentVersion, container_teams::ContainerTeam, refusal::RefusalReason};
-pub use {compliance::OperatorAuditDetail, handle::random_handle, hidden::is_invisible_or_control};
 pub use {container_copy::move_copied_days, serde_util::non_null, subscription::SubscriptionError};
+pub use {handle::random_handle, hidden::is_invisible_or_control, json_types::RelationItem};
 pub use {id::is_id, person_name::UnknownCode, subscription::Subscriber, view_canvas::CanvasPoint};
 pub use {linked::LinkedBlock, linked::LinkedKind, org_kind::UnknownOrgKind, person_name::Title};
 pub use {name::Named, notification::classify_due_reminder, public_containers::PublicContainers};

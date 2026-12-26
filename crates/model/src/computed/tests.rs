@@ -52,10 +52,7 @@ fn rollup(
 }
 
 fn values(value: serde_json::Value) -> JsonMap {
-    match value {
-        serde_json::Value::Object(map) => map,
-        _ => JsonMap::new(),
-    }
+    serde_json::from_value(value).expect("an object")
 }
 
 /// A board's cards: `(id, parent, values)`.

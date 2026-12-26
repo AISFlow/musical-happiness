@@ -62,13 +62,13 @@ async fn two_patches_of_a_block_at_once_both_take_effect() {
 
         let stored = existing_block(store, &card.id).await;
         assert_eq!(
-            (stored.title.as_str(), stored.fields.get("mark")),
-            (title.as_str(), Some(&mark)),
+            (stored.title.as_str(), &stored.fields["mark"]),
+            (title.as_str(), &mark),
             "round {round}: the title of one patch and the field of the other"
         );
         assert_eq!(
-            stored.fields.get("kept"),
-            Some(&json!("as it is")),
+            stored.fields["kept"],
+            json!("as it is"),
             "round {round}: what neither patch named is as it was"
         );
     }

@@ -12,9 +12,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fvoci_model::{
-    BlockType, Container, GraphContainerKind, GraphDepth, GraphEdge, GraphEdgeKind, GraphKinds,
-    GraphNode, GraphNodeKind, JsonMap, RelationKind, WorkspaceGraph, parse_relation_link,
-    relation_property_ids,
+    BlockFields, BlockType, Container, GraphContainerKind, GraphDepth, GraphEdge, GraphEdgeKind,
+    GraphKinds, GraphNode, GraphNodeKind, JsonMap, RelationKind, WorkspaceGraph,
+    parse_relation_link, relation_property_ids,
 };
 use fvoci_store::{GraphBlock, GraphLink};
 
@@ -191,10 +191,9 @@ fn relation_links<'f>(
     relations: &'f HashSet<&str>,
 ) -> impl Iterator<Item = (String, RelationKind)> + 'f {
     fields
-        .get(fvoci_model::CARD_VALUES_FIELD)
-        .and_then(serde_json::Value::as_object)
+        .card_values()
         .into_iter()
-        .flatten()
+        .flat_map(|values| values.0)
         .filter(|(property, _)| relations.contains(property.as_str()))
         .flat_map(|(_, value)| value.as_array().into_iter().flatten())
         .filter_map(|link| parse_relation_link(link).ok())

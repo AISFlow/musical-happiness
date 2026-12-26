@@ -53,7 +53,7 @@ async fn a_write_of_many_cards_runs_the_rules_on_every_card() {
     }
     let bug = BlockPatch {
         property_changes: PropertyChanges {
-            updated: json!({"kind": "bug"}).as_object().cloned().expect("values"),
+            updated: serde_json::from_value(json!({"kind": "bug"})).expect("values"),
             ..PropertyChanges::default()
         },
         ..BlockPatch::default()
@@ -127,7 +127,7 @@ async fn a_rule_the_card_would_not_take_is_skipped_and_the_write_stands() {
     let (card, _) = scene.card("Full", Value::Object(values)).await;
     let request = AutomationDryRunRequest {
         card_id: card.id.clone(),
-        properties: json!({"kind": "bug"}).as_object().cloned(),
+        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
     };
     let dry = scene
         .test

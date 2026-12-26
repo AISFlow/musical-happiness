@@ -108,7 +108,7 @@ fn a_board_of_more_cards_than_its_room_is_refused_before_anything_is_stored() {
     assert!(refused.contains(&too_many.to_string()), "{refused}");
     // A template is not counted.
     if let Some(last) = archive.blocks.last_mut() {
-        last.fields.insert("isTemplate".to_owned(), true.into());
+        last.mark_template();
     }
     assert!(check(&archive, LIMITS).is_ok());
 }

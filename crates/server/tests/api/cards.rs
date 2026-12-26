@@ -1192,8 +1192,8 @@ async fn a_card_stored_with_a_malformed_field_is_written_and_copied_without_it()
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let card = create_card(&th.client, &board.id, &json!({"title": "old"})).await;
-    let stored = serde_json::from_value(json!({"icon": 5, "isTemplate": "yes", "properties": []}))
-        .expect("an object");
+    let stored = json!({"icon": 5, "isTemplate": "yes", "properties": []});
+    let stored: JsonMap = serde_json::from_value(stored).expect("an object");
     th.app
         .store()
         .set_block_fields_unchecked(&card.id, &stored)

@@ -127,7 +127,7 @@ async fn ics_import_creates_calendar_board_and_deduplicates_uid_on_reimport() {
         .get(&format!("/w/{TEST_WORKSPACE_ID}/boards/{board_id}/views"))
         .await
         .ok_json();
-    assert_eq!(views[0].fields.get("viewType"), Some(&json!("calendar")));
+    assert_eq!(views[0].fields["viewType"], json!("calendar"));
 
     let cards = list_cards(&ts.client, TEST_WORKSPACE_ID, board_id).await;
     assert_eq!(cards.len(), 2);

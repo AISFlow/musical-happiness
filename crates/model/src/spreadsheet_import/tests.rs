@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::block::{CARD_FIELDS_MAX_CHARS, CARD_VALUES_FIELD};
+use crate::block::CARD_FIELDS_MAX_CHARS;
 use crate::card_property::{CardPropertyDefinition, PropertyColor, PropertyOption};
 
 fn row(number: u32, title: &str, cells: &[&str]) -> ImportRow {
@@ -25,10 +25,7 @@ fn new_column(column: u32, name: &str, property_type: PropertyType) -> ImportCol
 }
 
 fn values_of(card: &crate::block::Block) -> &serde_json::Map<String, Value> {
-    card.fields
-        .get(CARD_VALUES_FIELD)
-        .and_then(Value::as_object)
-        .expect("a card has its values")
+    card.card_values().expect("a card has its values").0
 }
 
 fn status() -> CardPropertyDefinition {

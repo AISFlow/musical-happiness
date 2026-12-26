@@ -10,8 +10,8 @@ use super::{
     AutomationValue, CreatedFrom, values_of,
 };
 use crate::{
-    Block, CardPropertyDefinition, Container, JsonMap, PropertyType, RECURRENCE_FIELD, TimeZone,
-    add_days, assigned_users, day_at, is_card_done, is_id,
+    Block, CardPropertyDefinition, Container, JsonMap, JsonMapRef, PropertyType, RECURRENCE_FIELD,
+    TimeZone, add_days, assigned_users, day_at, is_card_done, is_id,
 };
 
 /// What happened to a card, that a rule may fire on.
@@ -109,8 +109,8 @@ impl AutomationTrigger {
             }),
             (Self::Assigned { property_id }, AutomationEvent::Written { before, .. }) => {
                 person_properties(property_id.as_deref(), definitions).any(|id| {
-                    let had = before.map_or_default(|before| users_of(values_of(before).get(id)));
-                    users_of(values_of(card).get(id))
+                    let had = before.map_or_default(|before| users_of(values_of(before).0.get(id)));
+                    users_of(values_of(card).0.get(id))
                         .iter()
                         .any(|user| !had.contains(user))
                 })
@@ -118,8 +118,8 @@ impl AutomationTrigger {
             (Self::Unassigned { property_id }, AutomationEvent::Written { before, .. }) => before
                 .is_some_and(|before| {
                     person_properties(property_id.as_deref(), definitions).any(|id| {
-                        let has = users_of(values_of(card).get(id));
-                        users_of(values_of(before).get(id))
+                        let has = users_of(values_of(card).0.get(id));
+                        users_of(values_of(before).0.get(id))
                             .iter()
                             .any(|user| !has.contains(user))
                     })
@@ -135,7 +135,7 @@ impl AutomationCondition {
     /// Whether the condition holds of `card`.
     #[must_use]
     pub fn holds(&self, card: &Block, definitions: &[CardPropertyDefinition]) -> bool {
-        let values = values_of(card);
+        let values = values_of(card).0;
         match self {
             Self::PropertyEquals { property_id, value } => is_value(
                 values.get(property_id),
@@ -163,8 +163,8 @@ fn changed_to(
     kind: Option<PropertyType>,
 ) -> bool {
     let (was, is) = (
-        values_of(before).get(property_id),
-        values_of(after).get(property_id),
+        values_of(before).0.get(property_id),
+        values_of(after).0.get(property_id),
     );
     if is_empty(was) && is_empty(is) || was == is {
         return false;
@@ -228,9 +228,9 @@ fn people<'c>(
     property_id: Option<&str>,
     definitions: &[CardPropertyDefinition],
 ) -> Vec<&'c str> {
-    let values = values_of(card);
+    let values = values_of(card).0;
     match property_id {
-        None => assigned_users(values, definitions),
+        None => assigned_users(JsonMapRef(values), definitions),
         Some(property_id) => users_of(values.get(property_id)),
     }
 }
@@ -267,7 +267,7 @@ pub fn plan(
     let definitions = &board.card_properties;
     let zone = &settings.time_zone;
     let before = values_of(card);
-    let mut values = before.clone();
+    let mut values = JsonMap::from(before);
     let mut plan = AutomationPlan::default();
     for action in &settings.actions {
         match action {
@@ -278,7 +278,7 @@ pub fn plan(
             } => {
                 let mut told: Vec<&str> = user_ids.iter().map(String::as_str).collect();
                 if *assignees {
-                    told.extend(assigned_users(&values, definitions));
+                    told.extend(assigned_users((&values).into(), definitions));
                 }
                 for user in told {
                     if !plan.notify.iter().any(|named| named == user) {
@@ -289,15 +289,15 @@ pub fn plan(
             _ => set_value(action, &mut values, definitions, (now, zone))?,
         }
     }
-    let done = |values: &JsonMap| is_card_done(values, definitions, board.done_when.as_ref());
-    if card.fields.contains_key(RECURRENCE_FIELD) && !done(before) && done(&values) {
+    let done = |values: JsonMapRef<'_>| is_card_done(values, definitions, board.done_when.as_ref());
+    if card.fields.contains_key(RECURRENCE_FIELD) && !done(before) && done((&values).into()) {
         return Err(PlanRefusal::CompletesRepeating);
     }
     let mut changed: HashMap<String, (Value, Value)> = values
         .iter()
-        .filter(|(property_id, value)| before.get(*property_id).unwrap_or(&Value::Null) != *value)
+        .filter(|(property_id, value)| before.0.get(*property_id).unwrap_or(&Value::Null) != *value)
         .map(|(property_id, value)| {
-            let was = before.get(property_id).cloned().unwrap_or(Value::Null);
+            let was = before.0.get(property_id).cloned().unwrap_or(Value::Null);
             plan.values.insert(property_id.clone(), value.clone());
             (property_id.clone(), (was, value.clone()))
         })
@@ -357,7 +357,7 @@ fn set_value(
                 AutomationValue::Option { option_id }
                     if kind_of(property_id)? == PropertyType::MultiSelect =>
                 {
-                    with_item(values.get(property_id), option_id)
+                    with_item(values.0.get(property_id), option_id)
                 }
                 AutomationValue::Option { option_id } => Value::from(option_id.as_str()),
                 AutomationValue::Now => serde_json::json!({ "from": now }),
@@ -377,7 +377,7 @@ fn set_value(
             user_id,
         } => {
             let new = if kind_of(property_id)? == PropertyType::MultiPerson {
-                with_item(values.get(property_id), user_id)
+                with_item(values.0.get(property_id), user_id)
             } else {
                 Value::from(user_id.as_str())
             };
@@ -387,7 +387,7 @@ fn set_value(
             property_id,
             user_id,
         } => {
-            let new = match values.get(property_id) {
+            let new = match values.0.get(property_id) {
                 Some(Value::String(user)) if user == user_id => Value::Null,
                 Some(Value::Array(items)) => Value::Array(
                     items

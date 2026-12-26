@@ -137,7 +137,7 @@ impl App {
         let submission = FormSubmission {
             title,
             note: feedback.message.clone(),
-            values: serde_json::Map::new(),
+            values: fvoci_model::JsonMap::new(),
             consent_accepted: false,
             consent_digest: None,
         };

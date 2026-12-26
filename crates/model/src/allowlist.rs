@@ -25,7 +25,7 @@ use crate::body::{
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BodyError,
 };
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
-use crate::{BodyDocument, BodyNode, JsonMap};
+use crate::{BodyDocument, BodyNode, JsonMapRef};
 
 /// The members a node may have. Any other, and any member that is `null`, is refused.
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
@@ -411,17 +411,15 @@ fn check_alone<'v>(
             return Err("node has a member that is null");
         }
     }
-    if rules::node_members_hold_nul(members) {
+    if rules::node_members_hold_nul(JsonMapRef(members)) {
         return Err("node holds the character U+0000");
     }
     let name = members.get("type").and_then(Value::as_str).unwrap_or("");
-    let Some(spec) = node_spec(name) else {
-        return Err("node type is not on the allowlist");
-    };
+    let spec = node_spec(name).ok_or("node type is not on the allowlist")?;
     if !allowed.contains(&name) {
         return Err("node may not stand here");
     }
-    check_member_attrs(members, spec.attrs)?;
+    check_member_attrs(JsonMapRef(members), spec.attrs)?;
     if name == "text" {
         check_text(members)?;
     } else if members.contains_key("text") || members.contains_key("marks") {
@@ -495,10 +493,12 @@ pub fn node_rule(name: &str) -> Option<NodeRule> {
 ///
 /// Returns what is wrong, as a refused document says it
 /// ([`BodyError::InvalidNode`]'s problem).
-pub fn check_node_attributes(name: &str, attrs: Option<&JsonMap>) -> Result<(), &'static str> {
-    let Some(spec) = node_spec(name) else {
-        return Err("node type is not on the allowlist");
-    };
+pub fn check_node_attributes<'v>(
+    name: &str,
+    attrs: Option<impl Into<JsonMapRef<'v>>>,
+) -> Result<(), &'static str> {
+    let spec = node_spec(name).ok_or("node type is not on the allowlist")?;
+    let attrs: Option<JsonMapRef<'v>> = attrs.map(Into::into);
     if attrs.is_some_and(map_holds_nul) {
         return Err("node holds the character U+0000");
     }
@@ -552,7 +552,7 @@ fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
         let Some(specs) = mark_spec(name) else {
             return Err("mark type is not on the allowlist");
         };
-        check_member_attrs(mark, specs)?;
+        check_member_attrs(JsonMapRef(mark), specs)?;
         if seen.contains(&name) {
             return Err("mark is given twice");
         }

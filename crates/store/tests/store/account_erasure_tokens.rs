@@ -224,8 +224,8 @@ async fn comments_by_agents(
         .await
         .expect("the founder changes it last");
     assert_eq!(
-        changed.fields.get("agentTokenName"),
-        Some(&json!(LEAVERS_TOKEN)),
+        changed.fields["agentTokenName"],
+        json!(LEAVERS_TOKEN),
         "a change of no text keeps who wrote it"
     );
     comment(

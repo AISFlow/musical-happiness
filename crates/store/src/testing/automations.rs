@@ -1,7 +1,7 @@
 //! What the tests of the automations of boards ask of the store beyond what a server
 //! asks: what the rules cost a write.
 
-use fvoci_model::{BlockPatch, JsonMap, PropertyChanges};
+use fvoci_model::{BlockPatch, JsonMapRef, PropertyChanges};
 
 use crate::Store;
 use crate::blocks;
@@ -53,12 +53,12 @@ impl Store {
     pub async fn rule_scans_of_a_write(
         &self,
         card_id: &str,
-        values: &JsonMap,
+        values: impl Into<JsonMapRef<'_>>,
         user_id: &str,
     ) -> Result<(i64, i64), StoreError> {
         let patch = BlockPatch {
             property_changes: PropertyChanges {
-                updated: values.clone(),
+                updated: values.into().into(),
                 ..PropertyChanges::default()
             },
             ..BlockPatch::default()

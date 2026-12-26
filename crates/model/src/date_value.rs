@@ -16,13 +16,13 @@
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::JsonMap;
 use crate::block::BlockFields;
 use crate::card_property::{CardPropertyDefinition, PropertyType};
 use crate::settings::TimeZone;
+use crate::{JsonMap, JsonMapRef};
 
 /// The last millisecond a time may be: 9999-12-31 23:59:59.999 UTC.
 pub(crate) const LAST_MILLISECOND: i64 = 253_402_300_799_999;
@@ -81,7 +81,8 @@ impl<'v> Point<'v> {
 /// # Errors
 ///
 /// Returns the first [`DateValueError`] the value has.
-pub fn check_date_value(value: &JsonMap) -> Result<(), DateValueError> {
+pub fn check_date_value<'v>(value: impl Into<JsonMapRef<'v>>) -> Result<(), DateValueError> {
+    let value = value.into().0;
     if value.keys().any(|key| key != "from" && key != "to") {
         return Err(DateValueError::UnknownMember);
     }
@@ -197,14 +198,14 @@ pub fn move_dates<S: BuildHasher>(fields: &mut JsonMap, dates: &HashSet<String, 
         return;
     }
     if let Some(values) = fields.card_values_mut() {
-        for (id, value) in values.iter_mut() {
+        for (id, value) in values.0 {
             let Value::Object(value) = value else {
                 continue;
             };
-            if !dates.contains(id) || check_date_value(value).is_err() {
+            if !dates.contains(id) || check_date_value(&*value).is_err() {
                 continue;
             }
-            let moved: Option<JsonMap> = value
+            let moved: Option<Map<String, Value>> = value
                 .iter()
                 .map(|(member, point)| Some((member.clone(), moved_point(point, days)?)))
                 .collect();
@@ -214,13 +215,17 @@ pub fn move_dates<S: BuildHasher>(fields: &mut JsonMap, dates: &HashSet<String, 
         }
     }
     if let Some(filter) = fields.view_filter_mut() {
-        move_filter(filter, dates, days);
+        move_filter(filter.0, dates, days);
     }
 }
 
 /// Moves the days that a view's filter group, and the groups within it, filter date
 /// properties by.
-fn move_filter<S: BuildHasher>(group: &mut JsonMap, dates: &HashSet<String, S>, days: i64) {
+fn move_filter<S: BuildHasher>(
+    group: &mut Map<String, Value>,
+    dates: &HashSet<String, S>,
+    days: i64,
+) {
     let Some(filters) = group.get_mut("filters").and_then(Value::as_array_mut) else {
         return;
     };
@@ -279,7 +284,7 @@ pub fn date_property_ids<'d>(
 }
 
 /// Whether a filter of a view compares a date property.
-fn is_date_filter<S: BuildHasher>(filter: &JsonMap, dates: &HashSet<String, S>) -> bool {
+fn is_date_filter<S: BuildHasher>(filter: &Map<String, Value>, dates: &HashSet<String, S>) -> bool {
     filter
         .get("propertyId")
         .and_then(Value::as_str)
@@ -411,7 +416,7 @@ mod tests {
     }
 
     fn fields(value: &Value) -> JsonMap {
-        value.as_object().expect("an object").clone()
+        serde_json::from_value(value.clone()).expect("an object")
     }
 
     #[test]
@@ -426,7 +431,7 @@ mod tests {
         let mut card = fields(&before);
         move_dates(&mut card, &dates, 60);
         assert_eq!(
-            Value::Object(card.clone()),
+            Value::from(card.clone()),
             json!({"properties": {
                 "due": {"from": "2027-02-28", "to": "2027-03-03"},
                 "met": {"from": 1_772_703_000_000_i64 + 60 * DAY_MILLIS},
@@ -435,7 +440,7 @@ mod tests {
             }})
         );
         move_dates(&mut card, &dates, -60);
-        assert_eq!(Value::Object(card), before);
+        assert_eq!(Value::from(card), before);
     }
 
     #[test]
@@ -451,7 +456,7 @@ mod tests {
         ]}}));
         move_dates(&mut view, &dates, 3);
         assert_eq!(
-            Value::Object(view),
+            Value::from(view),
             json!({"filter": {"operation": "and", "filters": [
                 {"propertyId": "due", "condition": "isBefore", "values": ["2027-01-02"]},
                 {"propertyId": "note", "condition": "is", "values": ["2026-12-30"]},
@@ -479,7 +484,7 @@ mod tests {
         ] {
             let mut card = fields(before);
             move_dates(&mut card, &dates, days);
-            assert_eq!(&Value::Object(card), before, "{what}");
+            assert_eq!(&Value::from(card), before, "{what}");
         }
     }
 }

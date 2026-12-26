@@ -433,8 +433,7 @@ async fn write_notes_over(
 fn order_of(block: &Block) -> String {
     block
         .fields
-        .get(fvoci_model::PAGE_ORDER_FIELD)
-        .and_then(serde_json::Value::as_str)
+        .get_str(fvoci_model::PAGE_ORDER_FIELD)
         .unwrap_or_default()
         .to_owned()
 }

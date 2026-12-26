@@ -688,10 +688,8 @@ async fn a_copied_file_is_marked_until_it_is_recorded() {
         id: new_id(),
         container_id: board_id.clone(),
         block_type: fvoci_model::BlockType::Attachment,
-        fields: serde_json::json!({ "fileId": file_id })
-            .as_object()
-            .expect("an object")
-            .clone(),
+        fields: serde_json::from_value(serde_json::json!({ "fileId": file_id }))
+            .expect("an object"),
         ..fvoci_model::Block::default()
     };
     let file_of = |block: &fvoci_model::Block| {

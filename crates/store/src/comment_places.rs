@@ -121,12 +121,12 @@ pub(crate) fn sign(
         crate::body_digest(existing.body.as_ref()) != crate::body_digest(block.body.as_ref())
     });
     let signed = match (existing, text_written) {
-        (Some(existing), false) => existing.fields.get(COMMENT_AGENT_TOKEN_NAME).cloned(),
+        (Some(existing), false) => existing.fields.0.get(COMMENT_AGENT_TOKEN_NAME).cloned(),
         _ => agent.map(|agent| Value::String(agent.token_name.to_owned())),
     };
     // An automation comment has no human author; preserve its attribution across edits.
     let by_rule = match existing {
-        Some(existing) => existing.fields.get(COMMENT_AUTOMATION_FIELD).cloned(),
+        Some(existing) => existing.fields.0.get(COMMENT_AUTOMATION_FIELD).cloned(),
         None => rule.map(|rule| serde_json::json!({ "id": rule.id, "name": rule.name })),
     };
     for (field, value) in [

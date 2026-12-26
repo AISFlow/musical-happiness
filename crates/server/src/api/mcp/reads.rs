@@ -580,8 +580,7 @@ pub(super) async fn listed_comment(
     Ok(ListedComment {
         agent_token_name: comment
             .fields
-            .get(COMMENT_AGENT_TOKEN_NAME)
-            .and_then(Value::as_str)
+            .get_str(COMMENT_AGENT_TOKEN_NAME)
             .map(str::to_owned),
         id: comment.id,
         created_by: comment.created_by,

@@ -426,7 +426,7 @@ fn value_of(
             let day = parse_day(cell).ok_or(dropped)?;
             let mut date = JsonMap::new();
             date.insert("from".to_owned(), Value::String(day));
-            Ok(Value::Object(date))
+            Ok(date.into())
         }
         PropertyType::Checkbox => parse_checkbox(cell)
             .map(|checked| Value::String(checked.to_string()))
@@ -500,7 +500,7 @@ fn card_of(
     validate_card_property_kinds(&values, definitions)
         .map_err(|source| SpreadsheetPlanError::InvalidValue { row, source })?;
     let mut fields = JsonMap::new();
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(values));
     fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
     let card = Block {
         id: new_id(),
@@ -586,7 +586,7 @@ fn fit_values(
             return changed;
         };
         let cuttable = is_text(&largest);
-        let fitted = match values.get_mut(&largest) {
+        let fitted = match values.0.get_mut(&largest) {
             Some(Value::String(text)) if cuttable && text.chars().count() > excess + 1 => {
                 let keep = text.chars().count() - excess - 1;
                 let end = text

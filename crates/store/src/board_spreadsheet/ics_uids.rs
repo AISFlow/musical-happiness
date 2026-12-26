@@ -5,7 +5,6 @@
 use std::collections::HashSet;
 
 use fvoci_model::{Block, BlockType, RECURRENCE_FIELD};
-use serde_json::Value;
 
 use super::personal_imports::ICS_UID_FIELD;
 use crate::db::{Id, Scope};
@@ -45,8 +44,7 @@ pub(super) fn filter_duplicate_ics_blocks(
         if block.block_type == BlockType::Card
             && let Some(uid) = block
                 .fields
-                .get(ICS_UID_FIELD)
-                .and_then(Value::as_str)
+                .get_str(ICS_UID_FIELD)
                 .filter(|u| !u.is_empty())
             && (existing_uids.contains(uid) || !seen_in_batch.insert(uid.to_owned()))
         {

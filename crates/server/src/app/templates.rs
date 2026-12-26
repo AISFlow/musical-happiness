@@ -722,18 +722,14 @@ async fn give_up_written_places(places: Vec<WrittenPlace>) {
 pub(crate) fn is_onboarding_template(board: &Container) -> bool {
     board.is_template
         && board.is_builtin
-        && board.properties.get(ONBOARDING_PROPERTY) == Some(&Value::Bool(true))
+        && board.properties.0.get(ONBOARDING_PROPERTY) == Some(&Value::Bool(true))
 }
 
 /// Returns whether `board` is the built-in personal-space welcome template (`welcome-personal`).
 pub(crate) fn is_personal_onboarding_template(board: &Container) -> bool {
     board.is_template
         && board.is_builtin
-        && board
-            .properties
-            .get(TEMPLATE_KEY_PROPERTY)
-            .and_then(Value::as_str)
-            == Some(PERSONAL_ONBOARDING_KEY)
+        && board.properties.get_str(TEMPLATE_KEY_PROPERTY) == Some(PERSONAL_ONBOARDING_KEY)
 }
 
 /// What a copy of `source` made on the day `today` (`YYYY-MM-DD`) does not take from it
@@ -744,10 +740,7 @@ pub(super) fn changes_of_copy(source: &Container, today: Option<&str>) -> CopyCh
     if !(source.is_template && source.is_builtin) {
         return CopyChanges::default();
     }
-    let written_for = source
-        .properties
-        .get(TEMPLATE_BASE_DATE_PROPERTY)
-        .and_then(Value::as_str);
+    let written_for = source.properties.get_str(TEMPLATE_BASE_DATE_PROPERTY);
     let days_later = written_for
         .zip(today)
         .and_then(|(written_for, today)| fvoci_model::days_between(written_for, today))
@@ -762,8 +755,7 @@ pub(super) fn changes_of_copy(source: &Container, today: Option<&str>) -> CopyCh
 pub(crate) fn written_in(board: &Container) -> Option<Language> {
     board
         .properties
-        .get(TEMPLATE_LANGUAGE_PROPERTY)
-        .and_then(Value::as_str)
+        .get_str(TEMPLATE_LANGUAGE_PROPERTY)
         .and_then(Language::written_in)
 }
 

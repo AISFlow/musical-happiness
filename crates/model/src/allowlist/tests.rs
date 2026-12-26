@@ -1,6 +1,9 @@
 use super::rules::{HREF_MAX, is_language};
 use super::*;
 
+/// A node without attributes.
+const NO_ATTRS: Option<JsonMapRef<'_>> = None;
+
 #[test]
 fn links_are_judged_as_the_web_app_judges_them() {
     for allowed in [
@@ -123,7 +126,7 @@ fn a_node_alone_passes_as_it_passes_in_a_document() {
             check_text_node(&BodyNode(node.clone())).is_ok()
         } else {
             match node.get("attrs") {
-                None => check_node_attributes(name, None).is_ok(),
+                None => check_node_attributes(name, NO_ATTRS).is_ok(),
                 Some(Value::Object(attrs)) => check_node_attributes(name, Some(attrs)).is_ok(),
                 Some(_) => false,
             }
@@ -131,7 +134,7 @@ fn a_node_alone_passes_as_it_passes_in_a_document() {
         assert_eq!(alone, parses(&node), "{node}");
     }
     assert!(check_text_node(&BodyNode(serde_json::json!({"type": "hardBreak"}))).is_err());
-    assert!(check_node_attributes("sparkle", None).is_err());
+    assert!(check_node_attributes("sparkle", NO_ATTRS).is_err());
 }
 
 #[test]

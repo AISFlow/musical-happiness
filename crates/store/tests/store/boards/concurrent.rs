@@ -627,7 +627,7 @@ async fn a_card_written_while_its_board_is_paired_is_linked_back() {
     let links = |block: &Block, prop: &str| -> Vec<String> {
         block
             .card_values()
-            .and_then(|values| values.get(prop))
+            .and_then(|values| values.0.get(prop))
             .and_then(Value::as_array)
             .map_or_default(|items| {
                 items

@@ -316,7 +316,7 @@ fn convert_cell(cell: &str, plan: &ColumnPlan) -> Option<Value> {
             .filter(|&checked| checked)
             .map(|_| Value::String("true".to_owned())),
         InferredKind::Number => parse_number(cell).map(Value::String),
-        InferredKind::Date => parse_notion_date(cell).map(Value::Object),
+        InferredKind::Date => parse_notion_date(cell).map(Value::from),
         InferredKind::Url | InferredKind::Email | InferredKind::Text => {
             Some(Value::String(cell.to_owned()))
         }
@@ -444,7 +444,7 @@ pub(crate) fn parse_notion_date(raw: &str) -> Option<JsonMap> {
         map.insert("from".to_owned(), Value::String(from));
     }
     check_date_value(&map).ok()?;
-    Some(map)
+    Some(map.into())
 }
 
 fn parse_single_day(raw: &str) -> Option<String> {

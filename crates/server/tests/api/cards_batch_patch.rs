@@ -80,7 +80,7 @@ async fn the_cards_are_changed_alike_and_answered_in_the_order_asked() {
     assert_eq!(ids, [second.id.as_str(), first.id.as_str()], "as asked");
     for card in &patched {
         assert_eq!(
-            Value::Object(card.properties.clone()),
+            Value::from(card.properties.clone()),
             json!({"note": "shared"}),
             "{card:?}"
         );

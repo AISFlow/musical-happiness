@@ -174,13 +174,11 @@ pub(super) async fn files_of_card(
         .app
         .blocks(board_id, Some(&card.id), Some(&BlockType::Attachment))
         .await?;
-    named.extend(attachments.iter().filter_map(|attachment| {
-        attachment
-            .fields
-            .get("fileId")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    }));
+    named.extend(
+        attachments
+            .iter()
+            .filter_map(|attachment| attachment.fields.get_str("fileId").map(str::to_owned)),
+    );
     let mut files = Vec::with_capacity(named.len());
     for file_id in named {
         if let Some(record) = ws.app.file_record(board_id, &file_id).await? {

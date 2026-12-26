@@ -36,7 +36,7 @@ fn source(kind: ContainerKind, of: Source) -> Container {
         visibility: ContainerVisibility::Open,
         created_by: "0197a5a0-0000-7000-8000-00000000000b".to_owned(),
         template_version: 3,
-        properties: properties.as_object().expect("an object").clone(),
+        properties: serde_json::from_value(properties).expect("an object"),
         ..Container::default()
     }
 }
@@ -95,7 +95,7 @@ fn a_copy_is_its_makers_private_one_without_the_marks() {
     );
     assert_eq!(copy.created_by, MAKER);
     assert_eq!(
-        Value::Object(copy.properties),
+        Value::from(copy.properties),
         json!({"kept": 1}),
         "without the marks, with the rest"
     );
@@ -237,7 +237,7 @@ fn what_is_no_course_has_no_schedule() {
 fn block(block_type: BlockType, fields: &Value) -> Block {
     Block {
         block_type,
-        fields: fields.as_object().expect("an object").clone(),
+        fields: serde_json::from_value(fields.clone()).expect("an object"),
         ..Block::default()
     }
 }
@@ -262,7 +262,7 @@ fn the_days_of_the_cards_views_and_units_of_a_copy_move() {
     ];
     move_copied_days(&mut blocks, &[due], 3, 2);
     assert_eq!(
-        Value::Object(blocks[0].fields.clone()),
+        Value::from(blocks[0].fields.clone()),
         json!({"properties": {"due": {"from": "2027-01-02"}, "note": "2026-12-30"}}),
         "the card's date, and nothing else of it"
     );

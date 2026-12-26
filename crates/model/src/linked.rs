@@ -100,7 +100,7 @@ impl LinkedBlock {
             LinkedKind::Unit | LinkedKind::JournalEntry | LinkedKind::View => None,
         };
         let icon = icon_field
-            .and_then(|field| block.fields.get(field))
+            .and_then(|field| block.fields.0.get(field))
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned();
@@ -138,8 +138,7 @@ impl LinkedBlock {
         }
         let view_type = view
             .fields
-            .get("viewType")
-            .and_then(serde_json::Value::as_str)
+            .get_str("viewType")
             .and_then(|written| written.parse::<ViewType>().ok())
             .unwrap_or_default();
         Some(Self {
@@ -170,10 +169,7 @@ mod tests {
             container_id: "0197a5a0-0000-7000-8000-000000000002".to_owned(),
             block_type,
             title: "Plan".to_owned(),
-            fields: json!({"icon": "📌", "order": "a"})
-                .as_object()
-                .expect("an object")
-                .clone(),
+            fields: serde_json::from_value(json!({"icon": "📌", "order": "a"})).expect("an object"),
             ..Block::default()
         }
     }

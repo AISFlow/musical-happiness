@@ -44,6 +44,7 @@ impl DoneRule {
             }
             (PropertyType::MultiSelect, Some(option)) => {
                 let chosen = vals
+                    .0
                     .entry(self.property_id.clone())
                     .or_insert_with(|| Value::Array(Vec::new()));
                 if let Value::Array(items) = chosen
@@ -64,7 +65,7 @@ impl DoneRule {
                 .as_str()
                 .is_some_and(|id| self.option_ids.iter().any(|done| done == id))
         };
-        let Some(value) = vals.get_mut(&self.property_id) else {
+        let Some(value) = vals.0.get_mut(&self.property_id) else {
             return false;
         };
         let (took, emptied) = match value {

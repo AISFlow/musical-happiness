@@ -5,10 +5,10 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
-    Block, BlockFields, BlockType, Body, CardPropertyDefinition, Container, PropertyType,
-    WorkspaceMember, clear_values_of_another_kind, drop_attachments,
+    Block, BlockFields, BlockType, Body, CardPropertyDefinition, Container, JsonMapMut,
+    PropertyType, WorkspaceMember, clear_values_of_another_kind, drop_attachments,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::super::language::Language;
 use crate::error::AppError;
@@ -91,10 +91,10 @@ pub(super) fn sanitize_card_properties(
     definitions: &[CardPropertyDefinition],
     present_users: &HashSet<String>,
 ) {
-    let Some(values) = fields.card_values_mut() else {
+    let Some(JsonMapMut(values)) = fields.card_values_mut() else {
         return;
     };
-    clear_values_of_another_kind(values, definitions);
+    clear_values_of_another_kind(&mut *values, definitions);
     for def in definitions {
         match def.property_type {
             PropertyType::CreatedTime
@@ -150,22 +150,21 @@ pub(super) fn sanitize_view_people(
         return;
     }
     if let Some(filter) = fields.view_filter_mut() {
-        retain_present_people(filter, &person_ids, present_users);
+        retain_present_people(filter.0, &person_ids, present_users);
     }
     let grouped_by_person = fields
-        .get("groupBy")
-        .and_then(Value::as_str)
+        .get_str("groupBy")
         .is_some_and(|id| person_ids.contains(id));
     if !grouped_by_person {
         return;
     }
     let kept = |group: &str| group.is_empty() || present_users.contains(group);
     for key in ["visibleGroups", "hiddenGroups", "collapsedGroups"] {
-        if let Some(Value::Array(groups)) = fields.get_mut(key) {
+        if let Some(Value::Array(groups)) = fields.0.get_mut(key) {
             groups.retain(|group| group.as_str().is_some_and(kept));
         }
     }
-    if let Some(Value::Object(calculations)) = fields.get_mut("groupCalculations") {
+    if let Some(Value::Object(calculations)) = fields.0.get_mut("groupCalculations") {
         calculations.retain(|group, _| kept(group));
     }
 }
@@ -173,7 +172,7 @@ pub(super) fn sanitize_view_people(
 /// Keeps, in the filter group `group` and in each group within it, only the values of its
 /// person filters (`person_ids`) that name the viewer (`me`) or somebody `present`.
 fn retain_present_people(
-    group: &mut fvoci_model::JsonMap,
+    group: &mut Map<String, Value>,
     person_ids: &HashSet<&str>,
     present: &HashSet<String>,
 ) {
@@ -353,7 +352,13 @@ fn coalesce_adjacent_plain_text(children: &mut Vec<Value>) {
 
 #[cfg(test)]
 mod tests {
+    use fvoci_model::JsonMap;
+
     use super::*;
+
+    fn object(value: Value) -> JsonMap {
+        serde_json::from_value(value).expect("an object")
+    }
 
     fn person(id: &str) -> CardPropertyDefinition {
         CardPropertyDefinition::new(id.to_owned(), "Owner", PropertyType::Person)
@@ -362,7 +367,7 @@ mod tests {
     #[test]
     fn a_copied_view_keeps_only_the_people_of_the_target_workspace() {
         let present: HashSet<String> = HashSet::from(["kept".to_owned()]);
-        let mut fields = json!({
+        let mut fields = object(json!({
             "groupBy": "owner",
             "visibleGroups": ["", "kept", "gone"],
             "hiddenGroups": ["gone"],
@@ -378,11 +383,8 @@ mod tests {
                     {"propertyId": "title", "condition": "contains", "values": ["gone"]}
                 ]}
             ]}
-        });
-        let Value::Object(map) = &mut fields else {
-            unreachable!("an object");
-        };
-        sanitize_view_people(map, &[person("owner")], &present);
+        }));
+        sanitize_view_people(&mut fields, &[person("owner")], &present);
 
         assert_eq!(fields["visibleGroups"], json!(["", "kept"]));
         assert_eq!(fields["hiddenGroups"], json!([]));
@@ -400,11 +402,8 @@ mod tests {
 
     #[test]
     fn a_view_grouped_by_another_property_keeps_its_groups() {
-        let mut fields = json!({"groupBy": "status", "hiddenGroups": ["gone"]});
-        let Value::Object(map) = &mut fields else {
-            unreachable!("an object");
-        };
-        sanitize_view_people(map, &[person("owner")], &HashSet::new());
+        let mut fields = object(json!({"groupBy": "status", "hiddenGroups": ["gone"]}));
+        sanitize_view_people(&mut fields, &[person("owner")], &HashSet::new());
         assert_eq!(fields["hiddenGroups"], json!(["gone"]));
     }
 }

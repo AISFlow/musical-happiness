@@ -104,7 +104,7 @@ fn a_page_keeps_no_empty_front_matter_and_nothing_unknown() {
         "of the form, but one tag twice"
     );
     let mut fields = JsonMap::new();
-    fields.insert(PAGE_FRONTMATTER_FIELD.into(), json!({"aliases": ["X"]}));
+    fields.insert(PAGE_FRONTMATTER_FIELD.to_owned(), json!({"aliases": ["X"]}));
     assert_eq!(frontmatter_of(&fields).aliases, ["X"]);
 }
 

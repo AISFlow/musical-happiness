@@ -94,6 +94,7 @@ fn page_file(page: &Block) -> MarkdownFile {
 fn diary_file(entry: &Block) -> MarkdownFile {
     let day = entry
         .fields
+        .0
         .get(ENTRY_DATE_FIELD)
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty());

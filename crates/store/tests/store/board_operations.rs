@@ -205,15 +205,14 @@ async fn verify_card_moves_and_batch_ops(
     assert!(moved.companions.is_empty(), "nothing numbered anew");
     let view = test.get_block(view_id).await.expect("the view");
     assert!(
-        view.fields.get("cardOrder").is_none(),
+        !view.fields.contains_key("cardOrder"),
         "the view is not written"
     );
     // Grouped by the property of the rule of done, the move may complete the card: it
     // is read as it was, in the move's transaction.
     let status_of = |card: &Block| {
-        card.fields
-            .get("properties")
-            .and_then(|values| values.get(&status_id))
+        card.card_values()
+            .and_then(|values| values.0.get(&status_id))
             .cloned()
     };
     assert_eq!(

@@ -42,7 +42,7 @@ fn block_of(board: &Container, parent_id: &str, kind: BlockType, files: &[&str])
     };
     if kind == BlockType::Attachment {
         let mut fields = JsonMap::new();
-        fields.insert("fileId".to_owned(), files[0].into());
+        fields.insert("fileId".to_owned(), json!(files[0]));
         block.fields = fields;
     } else {
         let images: Vec<Value> = files

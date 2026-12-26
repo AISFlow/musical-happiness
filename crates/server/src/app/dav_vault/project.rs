@@ -349,9 +349,5 @@ fn append_unreached_notes(
 }
 
 fn field_str<'a>(block: &'a Block, field: &str) -> &'a str {
-    block
-        .fields
-        .get(field)
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
+    block.fields.get_str(field).unwrap_or_default()
 }

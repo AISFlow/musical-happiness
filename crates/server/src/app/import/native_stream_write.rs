@@ -472,10 +472,7 @@ fn point_block_files_and_copies(
         };
     }
     if block.block_type == BlockType::Attachment
-        && let Some(old) = block
-            .fields
-            .get(fvoci_model::ATTACHMENT_FILE_FIELD)
-            .and_then(serde_json::Value::as_str)
+        && let Some(old) = block.fields.get_str(fvoci_model::ATTACHMENT_FILE_FIELD)
     {
         let new_name = container_files
             .and_then(|files| lookup_stored_file(files, old))

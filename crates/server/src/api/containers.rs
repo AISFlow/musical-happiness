@@ -13,7 +13,6 @@ use fvoci_model::{
     CopyContainerToWorkspaceRequest, DuplicateAs, MyContainerPermissions, Problem,
 };
 use serde::Deserialize;
-use serde_json::Value;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -91,7 +90,7 @@ async fn handle_create_board(ws: InWorkspace, headers: HeaderMap, body: Bytes) -
     let start = create::board_start(&mut requested)?;
     let initial_members = create::board_initial_members(&mut requested, user_id)?;
     let mut board: Container =
-        serde_json::from_value(Value::Object(requested)).map_err(AppError::bad_request)?;
+        serde_json::from_value(requested.into()).map_err(AppError::bad_request)?;
     ws.place_container(&mut board, "workspaceId")?;
     board.validate()?;
     App::reject_relation_pairings_on_create(&board)?;
