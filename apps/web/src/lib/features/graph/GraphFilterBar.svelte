@@ -3,7 +3,8 @@
   each kind of node it has, with how many and in its color, only what nothing
   links or only what much does, and only what the search names with what is one
   link from it; and what is shown, counted. The chips narrow the graph that
-  was read, at once.
+  was read, at once, and go by the links it holds: where those are not all
+  there are (`partial`), the bar says so.
 
   On a phone, and on a low screen, the chips are behind a button, for the
   picture to have the room; the counts are always seen.
@@ -30,10 +31,12 @@
     stats: GraphStats;
     /** How many nodes the search names; none while nothing is searched for. */
     matches: number | undefined;
+    /** Whether the graph read is a part of the workspace's: a node may have links it does not hold. */
+    partial: boolean;
     onNarrow: (narrowing: GraphNarrowing) => void;
   }
 
-  let { kinds, narrowing, stats, matches, onNarrow }: Props = $props();
+  let { kinds, narrowing, stats, matches, partial, onNarrow }: Props = $props();
 
   const uid = $props.id();
   let open = $state(false);
@@ -90,6 +93,7 @@
       class="chip"
       aria-pressed={narrowing.links === 'orphans'}
       title={m.graph_orphans_hint()}
+      aria-describedby={partial ? `${uid}-partial` : undefined}
       data-testid="graph-orphans"
       onclick={() => {
         toggleLinks('orphans');
@@ -102,6 +106,7 @@
       class="chip"
       aria-pressed={narrowing.links === 'hubs'}
       title={m.graph_hubs_hint()}
+      aria-describedby={partial ? `${uid}-partial` : undefined}
       data-testid="graph-hubs"
       onclick={() => {
         toggleLinks('hubs');
@@ -135,6 +140,9 @@
       </button>
     {/if}
   </div>
+  {#if partial}
+    <p id="{uid}-partial" class="partial" data-testid="graph-partial">{m.graph_partial()}</p>
+  {/if}
   <p class="stats" role="status" data-testid="graph-stats">
     {#if matches !== undefined}<span class="found">{m.graph_matches({ count: matches })}</span>{/if}
     {m.graph_stats({
@@ -226,6 +234,11 @@
   .clear:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+  .partial {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
   }
   .stats {
     margin: 0 0 0 auto;

@@ -5,7 +5,6 @@ import {
   EVERYTHING,
   graphStats,
   kindCounts,
-  linkedAsWhole,
   narrowGraph,
   narrows,
   type GraphNarrowing,
@@ -109,10 +108,17 @@ describe('the counts', () => {
     });
   });
 
-  it('hold a node linked from outside a narrower answer no orphan', () => {
-    const answer = [node('hub', 'page', 'Road plan', 0), node('new', 'page', 'New', 1)];
-    const linked = linkedAsWhole(answer, new Map([['hub', 2]]));
-    expect(linked.map((each) => each.degree)).toEqual([2, 1]);
-    expect(linked[1]).toBe(answer[1]);
+  it('hold no container an orphan that nothing can link to', () => {
+    const roots = ['wiki', 'course', 'journal', 'board'];
+    const graph = {
+      nodes: [
+        ...roots.map((kind) => node(kind, kind, 'Root', 0)),
+        ...['page', 'card', 'unit'].map((kind) => node(kind, kind, 'Alone', 0)),
+      ],
+      edges: [],
+    };
+    const orphans = narrowGraph(graph, { ...EVERYTHING, links: 'orphans' });
+    expect(ids(orphans.nodes)).toEqual(['board', 'page', 'card', 'unit']);
+    expect(graphStats(graph, graph).orphans).toBe(4);
   });
 });

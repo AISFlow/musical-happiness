@@ -23,7 +23,6 @@
     EVERYTHING,
     graphStats,
     kindCounts,
-    linkedAsWhole,
     narrowGraph,
     type GraphNarrowing,
   } from '$lib/logic/graph-filter.ts';
@@ -64,6 +63,8 @@
   let reloads = $state(0);
   let status = $state<'loading' | 'ready' | 'failed'>('loading');
   let graph = $state.raw<WorkspaceGraph | undefined>();
+  /** Whether that graph is of some kinds or about one container: it holds not every link. */
+  let scoped = $state(false);
   let positions = $state.raw<ReadonlyMap<string, Point>>(new Map());
   let viewport = $state<Viewport>(HOME_VIEWPORT);
   let selectedId = $state<string | undefined>();
@@ -87,8 +88,6 @@
 
   /** Which answer is the last asked for; an earlier one that comes after it is dropped. */
   let asked = 0;
-  /** How much each node is linked in the whole graph, as it was last read. */
-  let degrees: ReadonlyMap<string, number> = new Map();
   $effect(() => {
     const graphs = workspace.backend.graph;
     const { query } = asking;
@@ -99,10 +98,8 @@
     graphs.read(workspaceId, query, stop.signal).then(
       (answer) => {
         if (turn !== asked) return;
-        if (!query.kinds && query.containerId === undefined) {
-          degrees = new Map(answer.nodes.map((node) => [node.id, node.degree]));
-        }
-        graph = { ...answer, nodes: linkedAsWhole(answer.nodes, degrees) };
+        graph = answer;
+        scoped = query.kinds !== undefined || query.containerId !== undefined;
         positions = layoutGraph(answer.nodes, answer.edges);
         if (query.containerId === undefined) centers = containersOf(answer.nodes);
         status = 'ready';
@@ -248,6 +245,7 @@
       {narrowing}
       stats={graphStats(shown, graph)}
       matches={shown.found?.matches.size}
+      partial={scoped || graph.truncated}
       onNarrow={narrow}
     />
   {/if}
@@ -311,7 +309,7 @@
           {positions}
           {viewport}
           range={RANGE}
-          selected={selectedId}
+          selected={selected?.id}
           bind:width
           bind:height
           onLook={(next: Viewport) => {

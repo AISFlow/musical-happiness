@@ -46,10 +46,10 @@ async function shown(bodies: Record<string, (target: string) => DocNode>) {
   const store = new WikiStore(workspace, wiki.id);
   stores.push(store);
   await store.load();
-  render(WikiBacklinks, { props: { wiki: store, pageId: target.id } });
+  const { unmount } = render(WikiBacklinks, { props: { wiki: store, pageId: target.id } });
   const bodyOf = async (title: string) =>
     (await backend.wiki.page(wiki.id, ids[title] ?? '')).body?.content;
-  return { backend, wiki, target, ids, bodyOf };
+  return { backend, wiki, target, ids, bodyOf, unmount };
 }
 
 const openMentions = async (): Promise<HTMLElement> => {
@@ -71,6 +71,19 @@ describe('the backlinks of a page', () => {
     expect(context.querySelector('mark')).toHaveTextContent('Road plan');
     expect(context.querySelector('b')).toBeNull();
     expect(row(ids.Log)).not.toBeNull();
+  });
+
+  it('say of a text without the words that it shows the page whole, or could not be read', async () => {
+    const { backend, wiki, target, unmount } = await shown({
+      Log: (id) => doc({ type: 'transclusion', attrs: { id } }),
+    });
+    await screen.findByText('Shows this page in its body.');
+    unmount();
+    vi.spyOn(backend.wiki, 'page').mockRejectedValue(new BackendError(500));
+    const store = stores[0];
+    if (!store) throw new Error(`no store of ${wiki.id}`);
+    render(WikiBacklinks, { props: { wiki: store, pageId: target.id } });
+    await screen.findByText('Its text could not be loaded.');
   });
 
   it('take no room while nothing names the page', async () => {
@@ -218,6 +231,60 @@ describe('the mentions of a page', () => {
     expect(patched).not.toHaveBeenCalled();
   });
 
+  it('are read no more once the page is left, though the list comes after', async () => {
+    const { backend, unmount } = await shown({
+      Log: () => text('The road plan'),
+      Budget: () => text('Money of the road plan'),
+    });
+    const list = backend.knowledge.unlinkedMentions.bind(backend.knowledge);
+    let come = (): void => undefined;
+    const coming = new Promise<void>((resolve) => {
+      come = resolve;
+    });
+    const asked = vi
+      .spyOn(backend.knowledge, 'unlinkedMentions')
+      .mockImplementation(async (...of) => {
+        await coming;
+        return list(...of);
+      });
+    await openMentions();
+    expect(asked).toHaveBeenCalledTimes(1);
+    unmount();
+    const read = vi.spyOn(backend.wiki, 'page');
+    come();
+    expect(await asked.mock.results[0]?.value).toHaveLength(2);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('say so where the page lost the name meanwhile, and are listed anew', async () => {
+    const { backend, wiki, target, ids, bodyOf } = await shown({
+      Log: () => text('The scheme is late'),
+      Budget: () => text('Money of the road plan'),
+    });
+    const call = (...aliases: string[]) =>
+      backend.knowledge.putProperties(wiki.id, target.id, { aliases, tags: [], properties: [] });
+    await call('Scheme');
+    const section = await openMentions();
+    const button = await within(section).findByRole('button', { name: 'Link in Log' });
+    await call();
+    const patched = vi.spyOn(backend.wiki, 'patchPage');
+    await fireEvent.click(button);
+    expect(await within(section).findByRole('alert')).toHaveTextContent(
+      /no longer called “Scheme”/,
+    );
+    await waitFor(() => {
+      expect(row(ids.Log)).toBeNull();
+    });
+    expect(patched).not.toHaveBeenCalled();
+    expect(await bodyOf('Log')).toEqual([paragraph(words('The scheme is late'))]);
+    // What is still said of it is linked as before.
+    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Budget' }));
+    await waitFor(() => {
+      expect(row(ids.Budget)?.closest('[data-testid="card-backlinks"]')).not.toBeNull();
+    });
+  });
+
   it('are narrowed with the backlinks, by the words around the name', async () => {
     const { ids } = await shown({
       Log: () => text('The road plan slipped'),
@@ -235,14 +302,17 @@ describe('the mentions of a page', () => {
   });
 });
 
-it('a mention in a card is linked by the server, the first alone', async () => {
+/** The mentions of a page called as the seed's card "Alpha" says, with this body. */
+async function mentionedInCard(body: DocNode) {
   const { workspace, backend, world } = setup();
   await workspace.load();
   const wiki = await backend.wiki.createWiki(world.workspace.id, {
     title: 'Handbook',
     visibility: 'open',
   });
-  // The seed's card "Alpha" says "first body".
+  const card = [...world.blocks.values()].find((block) => block.title === 'Alpha');
+  if (!card) throw new Error('the seed has no card');
+  card.body = body;
   const target = await backend.wiki.createPage(wiki.id, { title: 'first body' });
   await workspace.load();
   const store = new WikiStore(workspace, wiki.id);
@@ -250,9 +320,23 @@ it('a mention in a card is linked by the server, the first alone', async () => {
   await store.load();
   const linked = vi.spyOn(backend.knowledge, 'linkMention');
   render(WikiBacklinks, { props: { wiki: store, pageId: target.id } });
-  const section = await openMentions();
+  return { linked, section: await openMentions() };
+}
+
+it('a mention in a card is linked by the server, the first alone', async () => {
+  const { linked, section } = await mentionedInCard(text('first body'));
   await fireEvent.click(await within(section).findByRole('button', { name: 'Link in Alpha' }));
   await screen.findByTestId('card-backlinks');
   expect(linked).toHaveBeenCalledTimes(1);
   expect(within(section).queryByTestId('mention-link-all')).toBeNull();
+});
+
+it('a card whose first mention is in the way shows that one, and has no button', async () => {
+  const { section } = await mentionedInCard(text('first body_v2, not the first body'));
+  await within(section).findByTestId('mention-kept');
+  const context = within(section).getByTestId('mention-context');
+  expect(context).toHaveTextContent('first body_v2, not the first body');
+  expect(context.firstChild?.textContent).toBe('');
+  expect(context.querySelector('mark')?.nextSibling?.textContent).toMatch(/^_v2/);
+  expect(within(section).queryByRole('button', { name: 'Link in Alpha' })).toBeNull();
 });

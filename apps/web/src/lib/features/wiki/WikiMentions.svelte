@@ -6,7 +6,9 @@
   "Link" puts a reference in the place of the first mention in the text, "Link
   all" of each one, where a page or a unit says the name more than once. Code,
   links, and what is a part of a longer name are left as they are, and a text
-  that says it in no other way has no button, and says why.
+  that says it in no other way has no button, and says why, around the words
+  that are in the way. In a card the server links what it finds first, so one
+  whose first mention is in the way has no button either.
 -->
 <script lang="ts">
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -26,7 +28,6 @@
   import MatchedText from './MatchedText.svelte';
   import MentionContext from './MentionContext.svelte';
   import type { PageMentions } from './page-mentions.svelte.ts';
-  import { linkable } from './source-texts.svelte.ts';
 
   interface Props {
     mentions: PageMentions;
@@ -46,7 +47,7 @@
     mention: UnlinkedMention;
     source: LinkedBlock;
     title: string;
-    contexts: TextContext[];
+    contexts: readonly TextContext[];
     /** How many of them may be linked at once; one until the text is read. */
     links: number;
   }
@@ -67,7 +68,6 @@
     (mentions.found ?? []).map((mention): Row => {
       const read = mentions.texts.of(mention.sourceId);
       const known = read === undefined || read === 'failed' ? undefined : read;
-      const safe = known?.filter((each) => each.safe).map((each) => each.context) ?? [];
       return {
         mention,
         source: {
@@ -79,8 +79,8 @@
           containerKind: CONTAINERS[mention.sourceKind],
         },
         title: mention.sourceTitle || m.editor_reference_untitled(),
-        contexts: safe.length > 0 ? safe : [toldBy(mention)],
-        links: known ? linkable(mention.sourceKind, known) : 1,
+        contexts: known && known.contexts.length > 0 ? known.contexts : [toldBy(mention)],
+        links: known ? known.links : 1,
       };
     }),
   );

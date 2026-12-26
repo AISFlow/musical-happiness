@@ -11,7 +11,7 @@ import {
   MENTIONS_MAX,
   mentionsIn,
   referencesIn,
-  serverLinksSafely,
+  serverLinks,
 } from '$lib/logic/wiki-mentions.ts';
 
 const ID = '01930000-0000-7000-8000-00000000b001';
@@ -78,6 +78,72 @@ describe('linking the mentions of a page', () => {
     expect(linkAll(body)).toEqual({ body, linked: 0 });
   });
 
+  it.each([
+    ['계획', '사업계획을 세우고'],
+    ['계획', '계획서와 계획표'],
+    ['일', '생일과 매일'],
+    // What looks like a particle and ends another word, or does not follow such a syllable.
+    ['회', '회의 결과'],
+    ['일', '일과 후'],
+    ['가', '가을 하늘'],
+    ['나라', '나라은 나라을'],
+    ['계획', '계획는 계획가'],
+    ['경인', '경인로 3가'],
+    ['경기', '경기도와 경기도 수원'],
+    ['만족', '만족도 조사'],
+    ['План', 'Планета и Генплан'],
+    ['Σχέδιο', 'Σχέδιου'],
+    ['計画', '事業計画を'],
+    ['Plan', '신규Plan과 Plan서버'],
+  ])('leaves %s in “%s”, a part of longer words in any script', (name, text) => {
+    const body = doc(p(t(text)));
+    expect(linkAll(body, name)).toEqual({ body, linked: 0 });
+  });
+
+  it('links a name in any script that stands on its own, with the particle after it kept', () => {
+    const linked = (text: string, name: string) => linkAll(doc(p(t(text))), name).body;
+    expect(linked('사업계획과 계획은, 계획에서는', '계획')).toEqual(
+      doc(p(t('사업계획과 '), reference(), t('은, '), reference(), t('에서는'))),
+    );
+    expect(linked('생일 매일 일을 한다', '일')).toEqual(
+      doc(p(t('생일 매일 '), reference(), t('을 한다'))),
+    );
+    expect(linked('회의를 하고 서울로, 서울에도', '서울')).toEqual(
+      doc(p(t('회의를 하고 '), reference(), t('로, '), reference(), t('에도'))),
+    );
+    expect(linked('Планета и План.', 'План')).toEqual(doc(p(t('Планета и '), reference(), t('.'))));
+  });
+
+  it.each([
+    'plan.ts',
+    'src/plan/x',
+    'src/plan',
+    'plan/',
+    String.raw`C:\plan`,
+    './plan',
+    '.plan',
+    'plan-v2.ts',
+    'src/my-plan',
+    'https://a.test/#plan',
+    'plan@a.test',
+    '@plan',
+    'v1.plan을',
+  ])('leaves %s, a file name or an address, as it is', (word) => {
+    const body = doc(p(t(`See (${word}), and ${word}`)));
+    expect(linkAll(body)).toEqual({ body, linked: 0 });
+  });
+
+  it('links a name at the end of a sentence, after an ellipsis and beside an address', () => {
+    const body = doc(p(t('A Plan. So...Plan, a.b/c (Plan) or Plan...')));
+    expect(linkAll(body).linked).toBe(4);
+  });
+
+  it('links a page called as a file is, but not in a longer path', () => {
+    const { body, linked } = linkAll(doc(p(t('See plan.ts, not src/plan.ts'))), 'plan.ts');
+    expect(linked).toBe(1);
+    expect(body).toEqual(doc(p(t('See '), reference(), t(', not src/plan.ts'))));
+  });
+
   it('leaves a word whose other half is code or a link', () => {
     const body = doc(
       p(t('plan'), t('ner', mark('code')), t(' and '), t('plan'), t('s', mark('link'))),
@@ -116,6 +182,42 @@ describe('linking the mentions of a page', () => {
     expect(body).toEqual(doc(p(t('See '), reference(), t(' and [[Other plan]]'))));
   });
 
+  const code = t('example', mark('code'));
+  const link = t('example', mark('link', { href: 'https://a.test' }));
+  const formula: BodyNode = { type: 'inlineMath', attrs: { latex: 'x' } };
+  const commented = t('example', mark('inlineComment', { threadId: 'c1' }));
+  const suggested = t('example', mark('suggestionInsert'));
+
+  it.each([
+    ['inline code', '#', code],
+    ['inline code', '|', code],
+    ['a link', '#', link],
+    ['a link', '|', link],
+    ['a formula', '|', formula],
+    ['a reference', '|', reference('other')],
+    ['a comment', '|', commented],
+    ['a suggestion', '#', suggested],
+  ])('loses no %s that stands in a [[Plan%s…]]', (_what, sign, held) => {
+    const rest = [t(`Plan, [[Plan${sign}`), held, t(']] after.')];
+    const { body, linked } = linkAll(doc(p(...rest)));
+    expect(linked).toBe(1);
+    expect(body).toEqual(doc(p(reference(), t(`, [[Plan${sign}`), held, t(']] after.'))));
+  });
+
+  it('makes one reference of a waiting link over plain texts of other marks', () => {
+    const body = doc(p(t('See [['), t('Pl', mark('bold')), t('an]] now')));
+    expect(linkAll(body).body).toEqual(doc(p(t('See '), reference(), t(' now'))));
+  });
+
+  it('tells the words around a mention past code as they are', () => {
+    const [mention] = mentionsIn(doc(p(t('Run '), code, t(' for the Plan now'))), 'Plan');
+    expect(mention?.context).toEqual({
+      before: 'Run example for the ',
+      matched: 'Plan',
+      after: ' now',
+    });
+  });
+
   it('reads on around a line break and an image, and no name over one', () => {
     const image: BodyNode = { type: 'inlineMath', attrs: { latex: 'x' } };
     const body = doc(p(t('Road'), { type: 'hardBreak' }, t('Plan'), image, t('Road Plan')));
@@ -149,8 +251,9 @@ describe('linking the mentions of a page', () => {
 });
 
 describe('what the server links in a card', () => {
-  const safely = (...content: BodyNode[]) =>
-    serverLinksSafely(mentionsIn(doc(p(...content)), 'Plan'));
+  const links = (...content: BodyNode[]) => serverLinks(doc(p(...content)), 'Plan');
+  const safely = (...content: BodyNode[]) => links(...content).safe;
+  const commented = (text: string) => t(text, mark('inlineComment', { threadId: 'c1' }));
 
   it('is asked for only where its first mention is safe', () => {
     expect(safely(t('The Plan and Plan_v2'))).toBe(true);
@@ -160,6 +263,41 @@ describe('what the server links in a card', () => {
 
   it('is each link by title, before any mention', () => {
     expect(safely(t('Plan_v2, then [[Plan]]'))).toBe(true);
+    expect(safely(t('The Plan, [[Plan]] and [['), commented('Plan'), t(']]'))).toBe(false);
+  });
+
+  it('is no link by title over code or a link, but the mention the server falls back to', () => {
+    const over = (held: BodyNode) => [t('Planété [[Plan|'), held, t(']]')];
+    expect(safely(...over(t('x', mark('code'))))).toBe(false);
+    expect(safely(...over(t('x', mark('link', { href: 'https://a.test' }))))).toBe(false);
+  });
+
+  it('is the first mention where a link by title over code is after it', () => {
+    expect(safely(t('The Plan, [[Plan|'), t('x', mark('code')), t(']]'))).toBe(true);
+  });
+
+  it('is looked for in the whole body, past the mentions a list shows', () => {
+    const [plain, about] = [p(t('[[Plan]]')), p(commented('[[Plan]]'))];
+    expect(serverLinks(doc(plain, about), 'Plan').safe).toBe(false);
+    expect(serverLinks(doc(plain, p(t('Plan_v2'))), 'Plan').safe).toBe(true);
+    const many = t('Plan '.repeat(MENTIONS_MAX + 20));
+    expect(safely(many)).toBe(true);
+    expect(safely(many, commented('Plan'))).toBe(true);
+    expect(safely(many, t('[['), commented('Plan'), t(']]'))).toBe(false);
+    expect(safely(many, t('[[Plan]]'))).toBe(true);
+    const links = '[[Plan]] '.repeat(MENTIONS_MAX + 20);
+    expect(safely(t(links), commented('[[Plan]]'))).toBe(false);
+  });
+
+  it('tells what is in the way of it, or else what is linked', () => {
+    const matched = (...content: BodyNode[]) =>
+      links(...content).mentions.map(({ context }) => context.before + context.matched);
+    expect(matched(t('A Plan_v2 and the Plan'))).toEqual(['A Plan']);
+    expect(matched(t('A Plan, [[Plan]], '), commented('[[Plan]]'))).toEqual([
+      'A Plan, [[Plan]], [[Plan]]',
+    ]);
+    expect(matched(t('A Plan and a [[Plan]]'))).toEqual(['A Plan and a [[Plan]]']);
+    expect(matched(t('Nothing'))).toEqual([]);
   });
 });
 

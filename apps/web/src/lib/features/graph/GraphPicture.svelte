@@ -55,9 +55,10 @@
   }: Props = $props();
 
   let hovered = $state<string | undefined>();
-  const focus = $derived(hovered ?? selected);
-  const near = $derived(focus === undefined ? found?.near : neighborhood(graph.edges, focus));
   const byId = $derived(new Map(graph.nodes.map((node) => [node.id, node])));
+  /** The node in question; one the graph has no longer dims nothing. */
+  const focus = $derived([hovered, selected].find((id) => id !== undefined && byId.has(id)));
+  const near = $derived(focus === undefined ? found?.near : neighborhood(graph.edges, focus));
 
   const pointers = new Pressed();
   let last: Point | undefined;

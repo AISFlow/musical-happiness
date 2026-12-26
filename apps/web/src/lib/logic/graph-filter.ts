@@ -22,7 +22,11 @@ export interface Graph<N extends Node, E extends Edge> {
   readonly edges: readonly E[];
 }
 
-/** By how much is linked to a node: any, nothing at all, or two links and more. */
+/**
+ * By how much is linked to a node: any, nothing at all, or two links and more, of the links
+ * the graph read holds. One of some kinds, about one container or cut short holds not all
+ * there are, which `GraphFilterBar` says.
+ */
 export type GraphLinks = 'any' | 'orphans' | 'hubs';
 
 /** From how many links on a node is a hub. */
@@ -50,22 +54,6 @@ export function narrows({ kinds, links, search, isolated }: GraphNarrowing): boo
   return kinds.size > 0 || links !== 'any' || (isolated && search.trim() !== '');
 }
 
-/**
- * The nodes as much linked as they are in the whole graph (`whole`, by
- * identifier). An answer about some kinds, or about one container, counts the
- * links it holds itself: a card only a page names would be an orphan there. So a
- * hub may be drawn, as large as it is in the whole graph, with no line to it.
- */
-export function linkedAsWhole<N extends Node>(
-  nodes: readonly N[],
-  whole: ReadonlyMap<string, number>,
-): N[] {
-  return nodes.map((node) => {
-    const degree = Math.max(node.degree, whole.get(node.id) ?? 0);
-    return degree === node.degree ? node : { ...node, degree };
-  });
-}
-
 /** What a search lights: the nodes whose title has it, and with them what is one link away. */
 export interface GraphFound {
   readonly matches: ReadonlySet<string>;
@@ -90,7 +78,14 @@ export function kindCounts<K extends string>(
   });
 }
 
-const isOrphan = (node: Pick<Node, 'degree'>): boolean => node.degree === 0;
+/**
+ * The containers no link ever leads to: a body names what is in them, and of containers a
+ * board alone, by its view. They are never linked, and so are no orphans.
+ */
+const NEVER_LINKED: ReadonlySet<string> = new Set(['wiki', 'course', 'journal']);
+
+const isOrphan = (node: Pick<Node, 'kind' | 'degree'>): boolean =>
+  node.degree === 0 && !NEVER_LINKED.has(node.kind);
 const isHub = (node: Pick<Node, 'degree'>): boolean => node.degree >= HUB_DEGREE;
 
 const LINKED: Record<GraphLinks, (node: Node) => boolean> = {

@@ -33,7 +33,7 @@
   import WikiMentions from './WikiMentions.svelte';
 
   interface Props {
-    wiki: Pick<WikiStore, 'workspace' | 'page'>;
+    wiki: Pick<WikiStore, 'workspace' | 'wikiId' | 'page'>;
     /** The page that is named: another page is another list, made anew. */
     pageId: string;
   }
@@ -49,7 +49,7 @@
   const workspace = $derived(wiki.workspace);
   const titles = $derived(referenceTitles(workspace));
   const title = $derived(wiki.page(pageId)?.title ?? '');
-  const mentions = $derived(new PageMentions(workspace, pageId, title));
+  const mentions = $derived(new PageMentions(workspace, { wikiId: wiki.wikiId, pageId }, title));
   const texts = untrack(
     () => new SourceTexts(workspace.backend, (body) => referencesIn(body, pageId)),
   );
@@ -93,7 +93,7 @@
   $effect(() => {
     const shown = mentions;
     return () => {
-      shown.texts.close();
+      shown.close();
     };
   });
 

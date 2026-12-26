@@ -66,6 +66,12 @@ const nodes = (having = ''): (string | null)[] =>
   [...document.querySelectorAll(`[data-node-id]${having}`)].map((each) =>
     each.getAttribute('data-node-id'),
   );
+async function select(id: string): Promise<void> {
+  const drawn = document.querySelector(`[data-node-id="${id}"]`);
+  if (!drawn) throw new Error(`no node ${id}`);
+  await fireEvent.pointerDown(drawn, { pointerId: 1, clientX: 100, clientY: 100 });
+  await fireEvent.pointerUp(drawn, { pointerId: 1, clientX: 100, clientY: 100 });
+}
 const press = (testId: string) => fireEvent.click(screen.getByTestId(testId));
 const search = (value: string) =>
   fireEvent.input(screen.getByTestId('graph-search'), { target: { value } });
@@ -113,13 +119,15 @@ describe('the bar of the graph', () => {
     expect(nodes()).toHaveLength(5);
   });
 
-  it('calls no node an orphan that is linked from what another kind of container has', async () => {
+  it('goes by the links of the graph read last, not of one before, and says what it leaves out', async () => {
+    // Two links in the whole graph, and none any more when the boards are read.
     const boards: WorkspaceGraph = {
       nodes: [node('near', 'card', 'Survey', 0), node('new', 'card', 'New', 0)],
       edges: [],
       truncated: false,
     };
     await page((kinds) => (kinds ? boards : GRAPH));
+    expect(screen.queryByTestId('graph-partial')).toBeNull();
     await press('graph-hubs');
     await press('graph-filter-boards');
     await waitFor(() => {
@@ -127,8 +135,66 @@ describe('the bar of the graph', () => {
     });
     // What was chosen of the other graph is chosen no more.
     expect(screen.getByTestId('graph-hubs')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('graph-partial')).toHaveTextContent(/this part of the graph only/);
+    expect(screen.getByTestId('graph-orphans')).toHaveAccessibleDescription(
+      /this part of the graph only/,
+    );
     await press('graph-orphans');
-    expect(nodes()).toEqual(['new']);
+    expect(nodes()).toEqual(['near', 'new']);
+    await press('graph-filter-all');
+    await waitFor(() => {
+      expect(nodes()).toHaveLength(5);
+    });
+    expect(screen.queryByTestId('graph-partial')).toBeNull();
+    await press('graph-orphans');
+    expect(nodes()).toEqual(['alone']);
+  });
+
+  it('says it leaves out links too where the first graph never came, or was cut short', async () => {
+    const { workspace, backend, world } = setup();
+    const read = vi
+      .spyOn(backend.graph, 'read')
+      .mockImplementation((_id, { kinds }) =>
+        kinds
+          ? Promise.resolve({ ...GRAPH, nodes: [node('near', 'card', 'Survey', 0)], edges: [] })
+          : new Promise<WorkspaceGraph>(() => undefined),
+      );
+    render(WorkspaceGraphPage, {
+      workspace,
+      workspaceId: world.workspace.id,
+      hrefOf: () => '#node',
+      onOpen: vi.fn(),
+    });
+    await press('graph-filter-boards');
+    await screen.findByTestId('graph-partial');
+    read.mockResolvedValue({ ...GRAPH, truncated: true });
+    await press('graph-filter-all');
+    await screen.findByTestId('graph-truncated');
+    expect(screen.getByTestId('graph-partial')).toBeInTheDocument();
+  });
+
+  it('dims nothing for a selected node it leaves out, and has it selected again after', async () => {
+    await page(() => GRAPH);
+    await select('hub');
+    expect(nodes('[data-selected]')).toEqual(['hub']);
+    expect(nodes('[data-dim]')).toEqual(['far', 'alone']);
+    await press('graph-orphans');
+    expect(nodes()).toEqual(['alone']);
+    expect(nodes('[data-dim]')).toEqual([]);
+    expect(document.querySelector('[data-node-id="alone"] text')).toHaveTextContent('Alone');
+    expect(screen.queryByTestId('graph-summary')).toBeNull();
+    await press('graph-orphans');
+    expect(nodes('[data-selected]')).toEqual(['hub']);
+  });
+
+  it('dims nothing for a node it leaves out that the pointer was on', async () => {
+    await page(() => GRAPH);
+    const hub = document.querySelector('[data-node-id="hub"]');
+    if (!hub) throw new Error('missing node');
+    await fireEvent.pointerMove(hub, { pointerId: 1, pointerType: 'mouse' });
+    expect(nodes('[data-dim]')).toEqual(['far', 'alone']);
+    await press('graph-orphans');
+    expect(nodes('[data-dim]')).toEqual([]);
   });
 });
 

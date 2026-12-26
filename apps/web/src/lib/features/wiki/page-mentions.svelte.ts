@@ -4,19 +4,18 @@
  * for a page that is renamed: what was found says its name of before.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { mentionsIn, type BodyMention } from '$lib/logic/wiki-mentions.ts';
 import type { UnlinkedMention } from '$lib/state/knowledge-types.ts';
 import { problemLine } from '$lib/state/problem-line.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-import { linkable, linkInSource, SourceTexts, sourceOf } from './source-texts.svelte.ts';
-import type { Linked, MentionSource } from './source-texts.svelte.ts';
+import { linkInSource, SourceTexts, sourceOf, tellMentions } from './source-texts.svelte.ts';
+import type { Linked, LinkTarget, MentionSource, ToldMentions } from './source-texts.svelte.ts';
 
 export class PageMentions {
   readonly #workspace: Workspace;
-  readonly #pageId: string;
-  /** The mentions in each text that says the name, all of them, once it is read. */
-  readonly texts: SourceTexts<MentionSource, BodyMention[]>;
+  readonly #target: LinkTarget;
+  /** What each text that is listed says of the page, once it is read. */
+  texts: SourceTexts<MentionSource, ToldMentions>;
 
   open = $state(false);
   found = $state.raw<readonly UnlinkedMention[] | undefined>();
@@ -26,14 +25,13 @@ export class PageMentions {
   /** What the last link did, for who does not see the list change. */
   said = $state('');
   #reading = false;
+  #closed = false;
 
   /** `_name`: what the page is called, for who makes this anew when that changes. */
-  constructor(workspace: Workspace, pageId: string, _name: string) {
+  constructor(workspace: Workspace, target: LinkTarget, _name: string) {
     this.#workspace = workspace;
-    this.#pageId = pageId;
-    this.texts = new SourceTexts(workspace.backend, (body, source) =>
-      mentionsIn(body, source.term),
-    );
+    this.#target = target;
+    this.texts = $state.raw(new SourceTexts(workspace.backend, tellMentions));
   }
 
   get offered(): boolean {
@@ -44,15 +42,30 @@ export class PageMentions {
     return this.#workspace.info?.id ?? '';
   }
 
+  /** Nobody looks any more: a list that comes later is not taken, and no text of it is read. */
+  close(): void {
+    this.#closed = true;
+    this.texts.close();
+  }
+
   /** Opens or closes the list; the first time it is opened, it is read. */
   async toggle(): Promise<void> {
     this.open = !this.open;
-    const { knowledge } = this.#workspace.backend;
-    if (!this.open || this.found || this.#reading || !knowledge) return;
-    this.#reading = true;
+    if (!this.open || this.found) return;
     this.problem = '';
+    await this.#read();
+  }
+
+  /** Reads the list, and each text of it anew: one read before was read for a name of before. */
+  async #read(): Promise<void> {
+    const { knowledge } = this.#workspace.backend;
+    if (this.#reading || !knowledge) return;
+    this.#reading = true;
     try {
-      const found = await knowledge.unlinkedMentions(this.#workspaceId, this.#pageId);
+      const found = await knowledge.unlinkedMentions(this.#workspaceId, this.#target.pageId);
+      if (this.#closed) return;
+      this.texts.close();
+      this.texts = new SourceTexts(this.#workspace.backend, tellMentions);
       this.found = found;
       for (const mention of found) this.texts.want(sourceOf(mention));
     } catch (error) {
@@ -65,7 +78,8 @@ export class PageMentions {
   /**
    * Links the first mention in the text, or all of them, and gives what became
    * of it; none where nothing was linked, which is told. A text with nothing
-   * more to link leaves the list.
+   * more to link leaves the list; where the page is no longer called what the
+   * text says, the list is read anew.
    */
   async link(mention: UnlinkedMention, which: 'first' | 'all'): Promise<Linked | undefined> {
     if (this.linking !== undefined) return undefined;
@@ -74,14 +88,19 @@ export class PageMentions {
     const source = sourceOf(mention);
     const { backend } = this.#workspace;
     try {
-      const done = await linkInSource(backend, this.#workspaceId, this.#pageId, source, which);
+      const done = await linkInSource(backend, this.#workspaceId, this.#target, source, which);
+      if (done.renamed) {
+        this.problem = m.wiki_mention_renamed({ name: source.term });
+        await this.#read();
+        return undefined;
+      }
       const { linked, body } = done;
-      const left = body === undefined ? [] : this.texts.hold(source, body);
+      const left = body === undefined ? 0 : this.texts.hold(source, body).links;
       if (linked === 0) {
         this.problem = m.wiki_mention_changed();
         return undefined;
       }
-      if (linkable(source.kind, left) === 0) {
+      if (left === 0) {
         this.found = this.found?.filter((each) => each.sourceId !== mention.sourceId);
       }
       const title = mention.sourceTitle || m.editor_reference_untitled();

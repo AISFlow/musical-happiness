@@ -7,11 +7,13 @@
 import { SvelteMap } from 'svelte/reactivity';
 
 import type { DocNode } from '$lib/editor/schema.ts';
+import { titleKey } from '$lib/logic/title-links.ts';
 import {
   linkMentions,
   mentionsIn,
-  serverLinksSafely,
+  serverLinks,
   type BodyMention,
+  type TextContext,
 } from '$lib/logic/wiki-mentions.ts';
 import { BackendError, isBackendError, type Backend } from '$lib/state/backend.ts';
 import type { UnlinkedMention } from '$lib/state/knowledge-types.ts';
@@ -61,6 +63,7 @@ export class SourceTexts<S extends Source, Told> {
   readonly #asked: Record<string, true> = {};
   readonly #waiting: S[] = [];
   #reading = 0;
+  #closed = false;
 
   constructor(backend: Backend, tell: (body: DocNode | null, source: S) => Told) {
     this.#backend = backend;
@@ -72,9 +75,9 @@ export class SourceTexts<S extends Source, Told> {
     return this.#told.get(id);
   }
 
-  /** Reads the text in its turn, unless it was asked for before. */
+  /** Reads the text in its turn, unless it was asked for before; nothing once it is closed. */
   want(source: S): void {
-    if (this.#asked[source.id]) return;
+    if (this.#closed || this.#asked[source.id]) return;
     this.#asked[source.id] = true;
     this.#waiting.push(source);
     this.#readOn();
@@ -88,8 +91,9 @@ export class SourceTexts<S extends Source, Told> {
     return told;
   }
 
-  /** Reads nothing more that is waiting for its turn. */
+  /** Nobody looks any more: nothing more is read, and what is being read is told to nobody. */
   close(): void {
+    this.#closed = true;
     this.#waiting.length = 0;
   }
 
@@ -102,10 +106,10 @@ export class SourceTexts<S extends Source, Told> {
         .then(
           ({ body }) => {
             // One linked meanwhile is known as it is since.
-            if (!this.#told.has(source.id)) this.hold(source, body);
+            if (!this.#closed && !this.#told.has(source.id)) this.hold(source, body);
           },
           () => {
-            this.#told.set(source.id, 'failed');
+            if (!this.#closed && !this.#told.has(source.id)) this.#told.set(source.id, 'failed');
           },
         )
         .finally(() => {
@@ -130,39 +134,86 @@ export function sourceOf(mention: UnlinkedMention): MentionSource {
   };
 }
 
-/** How many of the mentions one press may link: of a card the server links the first alone. */
-export function linkable(kind: Source['kind'], mentions: readonly BodyMention[]): number {
-  if (kind === 'card') return serverLinksSafely(mentions) ? 1 : 0;
-  return mentions.filter((mention) => mention.safe).length;
+/** What a text says of the page, for the line that tells it. */
+export interface ToldMentions {
+  /**
+   * The words around each mention that may be linked, what a press links first in a card before
+   * the others; or, where nothing may be, around what is in the way.
+   */
+  readonly contexts: readonly TextContext[];
+  /** How many of them one press may link: in a card only what the server does by itself. */
+  readonly links: number;
+}
+
+export function tellMentions(body: DocNode | null, { kind, term }: MentionSource): ToldMentions {
+  const mentions = mentionsIn(body, term);
+  const safe = mentions.filter((mention) => mention.safe);
+  const contextsOf = (told: readonly BodyMention[]) => told.map((mention) => mention.context);
+  if (kind !== 'card') {
+    return { contexts: contextsOf(safe.length > 0 ? safe : mentions), links: safe.length };
+  }
+  const server = serverLinks(body, term);
+  if (!server.safe) return { contexts: contextsOf(server.mentions), links: 0 };
+  const others = safe.filter(
+    ({ block, from }) =>
+      !server.mentions.some((each) => each.block === block && each.from === from),
+  );
+  return { contexts: contextsOf([...server.mentions, ...others]), links: 1 };
+}
+
+/** The page the references are to. */
+export interface LinkTarget {
+  readonly wikiId: string;
+  readonly pageId: string;
+}
+
+/** Whether the page is called `term` now, by its title or by another name of it. */
+async function isCalled(
+  backend: Backend,
+  { wikiId, pageId }: LinkTarget,
+  term: string,
+): Promise<boolean> {
+  if (!backend.wiki || !backend.knowledge) throw new BackendError(404);
+  const [{ title }, { aliases }] = await Promise.all([
+    backend.wiki.page(wikiId, pageId),
+    backend.knowledge.properties(wikiId, pageId),
+  ]);
+  const wanted = titleKey(term);
+  return [title, ...aliases].some((name) => titleKey(name) === wanted);
 }
 
 /** What became of a text: how many references were put in it, and its body since; none if not known. */
 export interface Linked {
   readonly linked: number;
   readonly body: DocNode | null | undefined;
+  /** The page is called so no longer, and nothing was linked: what listed the text is out of date. */
+  readonly renamed?: true;
 }
 
 /**
- * Puts a reference to the page `pageId` in the place of the first mention in
+ * Puts a reference to the page `target` in the place of the first mention in
  * the text, or of all of them. The text is read as it is now, and only what is
- * safe to replace in it is (logic/wiki-mentions.ts): none where nothing is.
+ * safe to replace in it is (logic/wiki-mentions.ts): none where nothing is, and
+ * none where the page is no longer called what the text says.
  *
  * A page's or a unit's body is written once, whole, against what was read; one
  * that was changed meanwhile is read again. A card's is written by the server,
- * a mention at a time.
+ * what it links by itself at a time.
  */
 export async function linkInSource(
   backend: Backend,
   workspaceId: string,
-  pageId: string,
+  target: LinkTarget,
   source: MentionSource,
   which: 'first' | 'all',
 ): Promise<Linked> {
+  const { pageId } = target;
   for (let tries = 1; ; tries += 1) {
     const { body, updatedAt } = await readSource(backend, source);
     if (source.kind === 'card') {
-      if (!backend.knowledge || !serverLinksSafely(mentionsIn(body, source.term))) {
-        return { linked: 0, body };
+      if (!backend.knowledge || !serverLinks(body, source.term).safe) return { linked: 0, body };
+      if (!(await isCalled(backend, target, source.term))) {
+        return { linked: 0, body, renamed: true };
       }
       await backend.knowledge.linkMention(workspaceId, pageId, source.id, source.term);
       // It is linked, whether or not it can be read again to tell what else is in it.
@@ -174,6 +225,9 @@ export async function linkInSource(
     }
     const written = body ? linkMentions(body, source.term, pageId, which) : undefined;
     if (!written || written.linked === 0) return { linked: 0, body };
+    if (!(await isCalled(backend, target, source.term))) {
+      return { linked: 0, body, renamed: true };
+    }
     try {
       const saved = await writeSource(backend, source, written.body, updatedAt);
       return { linked: written.linked, body: saved.body };
