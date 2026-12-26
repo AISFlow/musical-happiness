@@ -20,7 +20,21 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 
 import { formatAttachmentTarget, type AttachmentLookup } from './attachments-markdown.ts';
-import type { DocMark, DocNode } from './schema.ts';
+import {
+  attr,
+  codeSpan,
+  destination,
+  escaped,
+  inOneLine,
+  isBareAddress,
+  isCode,
+  joined,
+  longestRun,
+  marksOf,
+  writtenNodes,
+  type Piece,
+} from './markdown-inline.ts';
+import type { DocNode } from './schema.ts';
 
 export interface CopyNames {
   /** The name of a person mentioned. */
@@ -30,71 +44,47 @@ export interface CopyNames {
   readonly attachments: AttachmentLookup;
 }
 
-/** The marks Markdown has, a link outside the others, each with what opens and closes it. */
-const MARKS = [
-  ['link', '['],
-  ['bold', '**'],
-  ['italic', '*'],
-  ['strike', '~~'],
-] as const;
-
-interface Open {
-  readonly opening: string;
-  readonly closing: string;
-}
-
-/** A stretch of a line: what is written for it, and the marks around it. */
-interface Piece {
-  readonly written: string;
-  readonly marks: readonly Open[];
-}
-
 const ALERTS: Readonly<Record<string, string>> = {
   tip: 'TIP',
   warn: 'WARNING',
   danger: 'CAUTION',
 };
 
-const attr = (of: DocNode | DocMark, name: string): string => {
-  const value = of.attrs?.[name];
-  return typeof value === 'string' ? value : '';
-};
 const childrenOf = (node: DocNode | undefined): readonly DocNode[] => node?.content ?? [];
-const longestRun = (text: string): number =>
-  Math.max(0, ...[...text.matchAll(/`+/g)].map(([run]) => run.length));
-
-/** Text as Markdown reads it back: what it would read as a mark inside a line is escaped. */
-function escaped(text: string): string {
-  return text
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\\(?=[!-/:-@[-`{-~]|$)/g, '\\\\')
-    .replace(/[`*[\]~$]|<(?=[a-z/!?])|&(?=#?\w+;)/gi, '\\$&')
-    .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\_');
-}
-
 /** What would make a line another block than a paragraph: a heading, a list, a quote, a rule, a table. */
 const STARTS_A_BLOCK =
   /^(?:#{1,6}(?=\s|$)|[-+](?=\s|$)|>|\||:::|[-:](?=[\s|:-]*$)|=(?==*\s*$)|\d{1,9}(?=[.)](?:\s|$)))/;
 
 /** A whole line of a paragraph, its edges bare (Markdown drops the spaces there). */
 function lineOf(written: string): string {
-  const line = written.replace(/^[ \t]+|[ \t]+$/g, '');
-  return line.replace(STARTS_A_BLOCK, (start) => (/^\d/.test(start) ? `${start}\\` : `\\${start}`));
+  let [start, end] = [0, written.length];
+  while (/[ \t]/.test(written.charAt(start))) start += 1;
+  while (end > start && /[ \t]/.test(written.charAt(end - 1))) end -= 1;
+  return written
+    .slice(start, end)
+    .replace(STARTS_A_BLOCK, (mark) => (/^\d/.test(mark) ? `${mark}\\` : `\\${mark}`));
 }
 
-function destination(href: string): string {
-  const safe = href
-    .replace(/[<>\r\n]/g, (letter) => encodeURIComponent(letter))
-    .replace(/\\/g, '%5C')
-    .replace(/&(?=#?\w+;)/g, '\\&');
-  return /[\s()]/.test(safe) ? `<${safe}>` : safe;
+/** A backslash right before a `|`, itself behind none. */
+const BACKSLASH_AND_BAR = /(?<!\\)((?:\\\\)*)\\\|/;
+
+/**
+ * A formula in a line. In a cell `|` is written `\|`, and nothing writes a `\|` of the
+ * formula itself: `\Vert` is the same sign.
+ */
+function formulaOf(node: DocNode, inCell: boolean): string {
+  const latex = inOneLine(attr(node, 'latex'));
+  const each = new RegExp(BACKSLASH_AND_BAR, 'g');
+  return `$${inCell ? latex.replace(each, '$1\\Vert ').trim() : latex}$`;
 }
 
-function codeSpan(code: string): string {
-  const fence = '`'.repeat(longestRun(code) + 1);
-  const padded = /^`|`$/.test(code) || (/^ .* $/.test(code) && code.trim() !== '');
-  return padded ? `${fence} ${code} ${fence}` : fence + code + fence;
-}
+/** The text of a cell with its bars escaped: each `|` behind an odd number of backslashes. */
+const barsEscaped = (text: string): string =>
+  text.replace(/(?<!\\)\\*\|/g, (bar) => (bar.length % 2 === 1 ? `${bar.slice(0, -1)}\\|` : bar));
+
+/** Code in a line. No code in a cell holds `\|`, so it is written there as text, every letter of it. */
+const codeOf = (code: string, inCell: boolean): string =>
+  inCell && BACKSLASH_AND_BAR.test(code) ? escaped(code) : codeSpan(code);
 
 function codeBlock(node: DocNode): string {
   const code = childrenOf(node)
@@ -113,31 +103,6 @@ function prefixed(text: string, first: string, rest = first): string {
       return line === '' ? prefix.trimEnd() : prefix + line;
     })
     .join('\n');
-}
-
-/** What opens and closes the marks of a node, the outermost first. */
-function marksOf(node: DocNode): Open[] {
-  return MARKS.flatMap(([type, opening]) => {
-    const mark = node.marks?.find((each) => each.type === type);
-    if (!mark) return [];
-    const closing = type === 'link' ? `](${destination(attr(mark, 'href'))})` : opening;
-    return [{ opening, closing }];
-  });
-}
-
-/** Whether a link is its own address, which Markdown reads as one without brackets. */
-function isBareAddress(node: DocNode, before: DocNode | undefined, after: DocNode | undefined) {
-  const [mark] = node.marks ?? [];
-  const text = node.text ?? '';
-  if (node.marks?.length !== 1 || mark?.type !== 'link' || attr(mark, 'href') !== text)
-    return false;
-  const parted = (next: DocNode | undefined, edge: RegExp): boolean =>
-    next === undefined || next.type === 'hardBreak' || edge.test(next.text ?? '');
-  return (
-    /^https?:\/\/[^\s<>]*[\p{L}\p{N}/]$/u.test(text) &&
-    parted(before, /\s$/) &&
-    parted(after, /^\s/)
-  );
 }
 
 class CopyWriter {
@@ -174,7 +139,7 @@ class CopyWriter {
         const text = this.#lines(childrenOf(node)).join(' ').trim();
         const hashes = '#'.repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1))));
         // A run of `#` at its end would be read as the end of its mark.
-        return `${hashes} ${text.replace(/(^|\s)(#+)$/, '$1\\$2')}`.trimEnd();
+        return `${hashes} ${text.replace(/(?<!\S)#+$/, '\\$&')}`.trimEnd();
       }
       case 'bulletList':
       case 'orderedList':
@@ -245,7 +210,7 @@ class CopyWriter {
     const start = Number(node.attrs?.start ?? 1);
     return childrenOf(node)
       .map((item, index) => {
-        const inner = this.blocks(childrenOf(item), true);
+        const inner = this.#entry(childrenOf(item), node.type === 'taskList');
         if (node.type === 'orderedList') {
           const lead = `${String(start + index)}${marker} `;
           return prefixed(inner, lead, ' '.repeat(lead.length));
@@ -254,6 +219,19 @@ class CopyWriter {
         return prefixed(inner, `${marker} ${node.type === 'taskList' ? check : ''}`, '  ');
       })
       .join('\n');
+  }
+
+  /**
+   * What an entry of a list holds. A box is one only before words of its own line, so a
+   * task without any has a space there that shows nothing (and is read back as nothing).
+   */
+  #entry(nodes: readonly DocNode[], isTask: boolean): string {
+    const inner = this.blocks(nodes, true);
+    const [first] = nodes;
+    const starts = first?.type === 'paragraph' && this.#block(first, '').trim() !== '';
+    // `- ---` is a rule and no entry with one in it.
+    if (starts || !(isTask || inner.startsWith('---'))) return inner;
+    return inner === '' ? '&nbsp;' : `&nbsp;\n\n${inner}`;
   }
 
   /** A toggle in HTML, as GitHub has it: its line there is no Markdown, so it is words alone. */
@@ -333,56 +311,49 @@ class CopyWriter {
         const code = childrenOf(node)
           .map(({ text }) => text ?? '')
           .join('');
-        if (code.trim() !== '') parts.push(codeSpan(code.replace(/\s*\n\s*/g, ' ').trim()));
+        if (code.trim() !== '') parts.push(codeOf(inOneLine(code), true));
       } else if (['paragraph', 'heading', 'detailsSummary'].includes(node.type)) {
-        parts.push(this.#lines(childrenOf(node)).join(' ').trim());
+        parts.push(this.#lines(childrenOf(node), true).join(' ').trim());
       } else if (node.content) {
         node.content.forEach(visit);
       } else if (node.type === 'blockMath') {
-        parts.push(`$${attr(node, 'latex')}$`);
+        parts.push(formulaOf(node, true));
       } else {
         parts.push(this.#embed(node));
       }
     };
     childrenOf(cell).forEach(visit);
-    return parts
-      .filter((part) => part !== '')
-      .join(' ')
-      .replace(/\s*\n\s*/g, ' ')
-      .replace(/\|/g, '\\|');
+    return barsEscaped(inOneLine(parts.filter((part) => part !== '').join(' ')));
   }
 
   /** The lines of a run of inline nodes, their marks opened and closed as few times as they may be. */
-  #lines(nodes: readonly DocNode[]): string[] {
-    const shown = nodes.filter(
-      ({ marks }) => !marks?.some(({ type }) => type === 'suggestionInsert'),
-    );
-    while (shown.at(-1)?.type === 'hardBreak') shown.pop();
+  #lines(nodes: readonly DocNode[], inCell = false): string[] {
+    const shown = writtenNodes(nodes);
     const lines: Piece[][] = [[]];
     shown.forEach((node, index) => {
       if (node.type === 'hardBreak') lines.push([]);
-      else lines.at(-1)?.push(...this.#pieces(node, shown[index - 1], shown[index + 1]));
+      else if (isBareAddress(node, shown[index - 1], shown[index + 1])) {
+        lines.at(-1)?.push({ written: node.text ?? '', marks: [] });
+      } else lines.at(-1)?.push(...this.#pieces(node, inCell));
     });
     return lines.map(joined);
   }
 
-  #pieces(node: DocNode, before: DocNode | undefined, after: DocNode | undefined): Piece[] {
+  #pieces(node: DocNode, inCell: boolean): Piece[] {
     const marks = marksOf(node);
     switch (node.type) {
       case 'text': {
         const text = node.text ?? '';
-        if (node.marks?.some(({ type }) => type === 'code')) {
-          return [{ written: codeSpan(text), marks }];
-        }
-        if (isBareAddress(node, before, after)) return [{ written: text, marks: [] }];
+        if (isCode(node)) return [{ written: codeOf(text, inCell), marks }];
         // The spaces at the edges of marked text are outside its marks, which close on no space.
-        const [, lead = '', core = '', trail = ''] = /^(\s*)([^]*?)(\s*)$/.exec(text) ?? [];
+        const start = text.length - text.trimStart().length;
+        const end = Math.max(start, text.trimEnd().length);
         const around = marks.filter(({ opening }) => opening === '[');
         return [
-          { written: escaped(lead), marks: around },
-          { written: escaped(core), marks },
-          { written: escaped(trail), marks: around },
-        ].filter(({ written }) => written !== '');
+          { written: escaped(text.slice(0, start)), marks: around },
+          { written: escaped(text.slice(start, end)), marks },
+          { written: escaped(text.slice(end)), marks: around },
+        ];
       }
       case 'mention':
         return [{ written: escaped(this.#words(node)), marks }];
@@ -392,32 +363,11 @@ class CopyWriter {
           { written: this.#page(attr(node, 'id')), marks: marks.filter((o) => o.opening !== '[') },
         ];
       case 'inlineMath':
-        return [{ written: `$${attr(node, 'latex')}$`, marks }];
+        return [{ written: formulaOf(node, inCell), marks }];
       default:
         return [];
     }
   }
-}
-
-/** Pieces after one another, each mark closed only where the next piece is without it. */
-function joined(pieces: readonly Piece[]): string {
-  let out = '';
-  let open: readonly Open[] = [];
-  for (const { written, marks } of [...pieces, { written: '', marks: [] }]) {
-    let kept = 0;
-    while (
-      kept < open.length &&
-      open[kept]?.opening === marks[kept]?.opening &&
-      open[kept]?.closing === marks[kept]?.closing
-    ) {
-      kept += 1;
-    }
-    for (const { closing } of open.slice(kept).reverse()) out += closing;
-    for (const { opening } of marks.slice(kept)) out += opening;
-    out += written;
-    open = marks;
-  }
-  return out;
 }
 
 /** The blocks of a body in GitHub's Markdown, ending in a new line; empty for an empty body. */

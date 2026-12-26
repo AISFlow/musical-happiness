@@ -4,13 +4,29 @@
  * as before; and what is no address, or not one a link may open, is pasted.
  */
 import { Editor } from '@tiptap/core';
+import { AllSelection, NodeSelection } from '@tiptap/pm/state';
+import { CellSelection } from '@tiptap/pm/tables';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { bodyExtensions, type BodyExtensionOptions } from '$lib/editor/extensions.ts';
 import { linkedAddress } from '$lib/editor/link-address.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 
-import { code, doc, link, mention, paragraph, text } from '../support/body-docs.ts';
+import {
+  cell,
+  code,
+  doc,
+  header,
+  image,
+  lineBreak,
+  link,
+  math,
+  mention,
+  paragraph,
+  row,
+  table,
+  text,
+} from '../support/body-docs.ts';
 import { chooseIn, pasteInto, typeInto } from '../support/editor-input.ts';
 
 const ADDRESS = 'https://example.com/a?b=1#c';
@@ -36,6 +52,9 @@ const pasteText = (editor: Editor, value: string): void => {
 };
 
 describe('an address pasted over chosen text', () => {
+  const old = 'https://old.example/';
+  const person = '0190a0a0-0000-7000-8000-000000000001';
+
   it('links the text to it and leaves the text and the choice', () => {
     const editor = create(paragraph(text('read the plan today')));
     chooseIn(editor, 6, 14);
@@ -85,7 +104,6 @@ describe('an address pasted over chosen text', () => {
   });
 
   it('links the words around a person and code, and leaves both as they are', () => {
-    const person = '0190a0a0-0000-7000-8000-000000000001';
     const editor = create(
       paragraph(text('ask '), mention(person), text(' for'), text('x', 'code')),
     );
@@ -117,11 +135,89 @@ describe('an address pasted over chosen text', () => {
   });
 
   it('replaces chosen text that is an address itself', () => {
-    const old = 'https://old.example/';
     const editor = create(paragraph(text(old, link(old))));
     chooseIn(editor, 1, old.length + 1);
     pasteText(editor, ADDRESS);
     expect(stored(editor)).toEqual(doc(paragraph(text(ADDRESS, link(ADDRESS)))));
+  });
+
+  it.each<[string, DocNode[], DocNode[]]>([
+    ['a formula', [text(old), math('x')], [text(old, link(ADDRESS)), math('x')]],
+    ['a person', [mention(person), text(old)], [mention(person), text(old, link(ADDRESS))]],
+    [
+      'code',
+      [text(old, link(old)), text('x', 'code')],
+      [text(old, link(ADDRESS)), text('x', 'code')],
+    ],
+    [
+      'another line',
+      [text(old), lineBreak(), text('b')],
+      [text(old, link(ADDRESS)), lineBreak(), text('b', link(ADDRESS))],
+    ],
+  ])('takes nothing away that is chosen with an address: %s', (_kind, before, after) => {
+    const editor = create(paragraph(...before));
+    chooseIn(editor, 1, editor.state.doc.content.size - 1);
+    pasteText(editor, ADDRESS);
+    expect(stored(editor)).toEqual(doc(paragraph(...after)));
+    expect(validateDoc(stored(editor))).toEqual([]);
+  });
+
+  it('links all text of a body chosen whole (Ctrl+A), and leaves the rest of it', () => {
+    const file = '01930000-0000-7000-8000-00000000f001';
+    const editor = create(
+      paragraph(text('one')),
+      image(file, 'a'),
+      code('ts', 'const a = 1;'),
+      paragraph(text(old), mention(person)),
+    );
+    editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+    pasteText(editor, ADDRESS);
+    const linked = doc(
+      paragraph(text('one', link(ADDRESS))),
+      image(file, 'a'),
+      code('ts', 'const a = 1;'),
+      paragraph(text(old, link(ADDRESS)), mention(person)),
+    );
+    expect(stored(editor)).toEqual(linked);
+    editor.commands.undo();
+    expect(JSON.stringify(stored(editor))).not.toContain(ADDRESS);
+  });
+
+  it('replaces the address a body chosen whole is, once and with its link', () => {
+    const editor = create(paragraph(text(old, link(old))));
+    editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc)));
+    pasteText(editor, ADDRESS);
+    expect(stored(editor)).toEqual(doc(paragraph(text(ADDRESS, link(ADDRESS)))));
+  });
+
+  it('links the text of the cells chosen in a table, and of no other', () => {
+    const cells = (href?: string): DocNode => {
+      const words = (value: string): DocNode =>
+        paragraph(href === undefined ? text(value) : text(value, link(href)));
+      return table(
+        row(header({}, words('a')), header({}, paragraph(text('b')))),
+        row(cell({}, words(old)), cell({}, paragraph(text('d')))),
+      );
+    };
+    const editor = create(cells());
+    const places: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (['tableHeader', 'tableCell'].includes(node.type.name)) places.push(pos);
+    });
+    const [first = 0, , third = 0] = places;
+    const column = CellSelection.create(editor.state.doc, first, third);
+    editor.view.dispatch(editor.state.tr.setSelection(column));
+    pasteText(editor, ADDRESS);
+    expect(stored(editor)).toEqual(doc(cells(ADDRESS)));
+    expect(editor.state.selection).toBeInstanceOf(CellSelection);
+  });
+
+  it('goes in the place of a single person chosen, as any paste does', () => {
+    const editor = create(paragraph(text('ask '), mention(person)));
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 5)));
+    pasteText(editor, ADDRESS);
+    expect(editor.getText()).toBe(`ask ${ADDRESS}`);
+    expect(validateDoc(stored(editor))).toEqual([]);
   });
 
   it('links while suggesting too, and leaves what replaces an address to the suggestion', () => {
@@ -136,7 +232,6 @@ describe('an address pasted over chosen text', () => {
     pasteText(words, ADDRESS);
     expect(stored(words)).toEqual(doc(paragraph(text('the plan', link(ADDRESS)))));
 
-    const old = 'https://old.example/';
     const address = createWith({ suggest }, paragraph(text(old)));
     chooseIn(address, 1, old.length + 1);
     pasteText(address, ADDRESS);

@@ -33,4 +33,37 @@ describe('Markdown math conversion', () => {
       { type: 'codeBlock', attrs: { language: 'tex' }, content: [text('$z^2$')] },
     ]);
   });
+
+  const math = (latex: string): DocNode => ({ type: 'inlineMath', attrs: { latex } });
+
+  it.each<[string, string, DocNode[]]>([
+    ['backslashes', '집합 $\\{1,2\\}$ 하나', [text('집합 '), math('\\{1,2\\}'), text(' 하나')]],
+    ['what would be marks', '$a*b*c_1_$.', [math('a*b*c_1_'), text('.')]],
+    ['a dollar behind a backslash', '$x^2 \\$$', [math('x^2 \\$')]],
+    ['two signs in a line', 'so $$\\{a\\}$$ is', [text('so '), math('\\{a\\}'), text(' is')]],
+    ['one right after a letter written out', '\\*$x$', [text('*'), math('x')]],
+  ])('reads a formula with %s as it is written', (_kind, markdown, content) => {
+    expect(blocks(markdown)).toEqual([line(...content)]);
+  });
+
+  it.each([
+    'It costs $5 and $6.',
+    'US$5$ each',
+    '$5$6',
+    '$HOME/bin:$PATH',
+    'a $ b $ c',
+    'one $ alone',
+    '5$x$',
+  ])('reads no formula in %j', (markdown) => {
+    expect(blocks(markdown)).toEqual([line(text(markdown))]);
+  });
+
+  it('reads the marks between amounts of money', () => {
+    expect(blocks('US$5 *or* 6$')).toEqual([
+      line(text('US$5 '), { type: 'text', text: 'or', marks: [{ type: 'italic' }] }, text(' 6$')),
+    ]);
+    expect(blocks('US$5\\*b*c*$')).toEqual([
+      line(text('US$5*b'), { type: 'text', text: 'c', marks: [{ type: 'italic' }] }, text('$')),
+    ]);
+  });
 });

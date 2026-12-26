@@ -8,6 +8,7 @@ import type { Token, Tokens } from 'marked';
 import { withReferencesRead } from '../logic/markdown-html.ts';
 
 import { clipAlt } from './image-alt.ts';
+import { FORMULA } from './markdown-reading.ts';
 import type { DocNode } from './schema.ts';
 
 /** Result of resolving a relative Markdown image or link destination to an uploaded file. */
@@ -31,7 +32,7 @@ export function isValidAttachmentFileId(fileId: string): boolean {
 export function isPlainLinkTokens(tokens: readonly Token[] | undefined): boolean {
   if (!tokens || tokens.length === 0) return false;
   return tokens.every((token) => {
-    if (token.type === 'escape') return true;
+    if (token.type === 'escape' || token.type === FORMULA) return true;
     if (token.type !== 'text') return false;
     const inner = (token as Tokens.Text).tokens;
     return inner === undefined || isPlainLinkTokens(inner);
@@ -81,6 +82,13 @@ export function imageAltText(image: Tokens.Image): string {
   const raw =
     image.tokens.length > 0 ? tokensPlainText(image.tokens) : withReferencesRead(image.text);
   return clipAlt(raw);
+}
+
+/** An image as it is written; one whose address is elsewhere (`![a][plan]`), with its address. */
+export function asInline(image: Tokens.Image): string {
+  if (image.raw.endsWith(')')) return image.raw;
+  const shown = image.raw.replace(/(?<=\])\[(?:\\.|[^[\]\\])*\]$/, '');
+  return `${shown}(<${image.href.replace(/[<>\\]/g, (letter) => encodeURIComponent(letter))}>)`;
 }
 
 function attachmentBlockOf(resolved: AttachmentResolution, image: Tokens.Image): DocNode {

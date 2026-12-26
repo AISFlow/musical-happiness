@@ -14,13 +14,15 @@
   import CopyIcon from '@lucide/svelte/icons/copy';
   import type { Node as DocumentNode } from '@tiptap/pm/model';
   import { onDestroy } from 'svelte';
+  import { createSubscriber } from 'svelte/reactivity';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { fingerPointer, insets } from '$lib/layout/room.svelte.ts';
   import * as Popover from '$lib/ui/popover/index.js';
 
-  import { copyAsItArrives, goToHeading, markdownOf, type InfoNames } from './doc-info.ts';
+  import { copyWhenRead } from './copy-text.ts';
+  import { goToHeading, markdownOf, type InfoNames } from './doc-info.ts';
   import { docStats } from './doc-stats.ts';
   import { REFERENCE_ID_ATTRIBUTE } from './drawing.ts';
 
@@ -62,8 +64,22 @@
     const drawn = editor.view.dom.querySelector(`[${REFERENCE_ID_ATTRIBUTE}="${id}"]`);
     return drawn?.querySelector('.reference-title')?.textContent ?? drawn?.textContent ?? '';
   }
-  const statsOf = (current: DocumentNode, _open: boolean) => docStats(current, leafText);
-  const stats = $derived(statsOf(doc, open));
+  const stats = $derived(docStats(doc));
+  /** Read again each time a page named in the text is drawn anew: its title came, or is another. */
+  const drawnAnew = $derived(
+    createSubscriber((update) => {
+      const observer = new MutationObserver(update);
+      observer.observe(editor.view.dom, { subtree: true, attributeFilter: ['data-drawn'] });
+      return () => {
+        observer.disconnect();
+      };
+    }),
+  );
+  const outline = $derived.by(() => {
+    if (!open) return [];
+    drawnAnew();
+    return docStats(doc, leafText).headings;
+  });
 
   const counted = (value: number): string => value.toLocaleString(getLocale());
   // Korean counts a text by its letters, English by its words.
@@ -74,7 +90,7 @@
       : m.editor_info_summary({ length: counted(length), minutes: counted(stats.minutes) }),
   );
   /** The level the outline starts at: a body whose headings are all of level 2 is not indented. */
-  const top = $derived(Math.min(...stats.headings.map(({ level }) => level)));
+  const top = $derived(Math.min(...outline.map(({ level }) => level)));
 
   function say(what: 'copied' | 'failed'): void {
     clearTimeout(timer);
@@ -86,7 +102,7 @@
 
   function copy(): void {
     // Within the press, no `await` before the clipboard is asked (WebKit).
-    copyAsItArrives(markdownOf(editor, { person, references, loadAttachments })).then(
+    copyWhenRead(markdownOf(editor, { person, references, loadAttachments })).then(
       () => {
         say('copied');
       },
@@ -169,10 +185,10 @@
           </div>
         {/if}
       </dl>
-      {#if stats.headings.length > 0}
+      {#if outline.length > 0}
         <nav aria-label={m.editor_info_outline()}>
           <ul class="headings">
-            {#each stats.headings as { pos, level, text } (pos)}
+            {#each outline as { pos, level, text } (pos)}
               <li>
                 <button
                   type="button"
@@ -311,8 +327,7 @@
     min-height: var(--spacing-touch);
   }
   @media (pointer: coarse) {
-    .quiet,
-    .heading {
+    :global(html:not([data-density])) :is(.quiet, .heading) {
       min-width: var(--spacing-touch);
       min-height: var(--spacing-touch);
     }

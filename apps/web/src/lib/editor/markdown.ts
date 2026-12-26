@@ -13,10 +13,11 @@ import { marked, type Token, type Tokens } from 'marked';
 
 import { withReferencesRead } from '../logic/markdown-html.ts';
 import { parseMathTokens } from '../logic/math-tokens.ts';
-import { paragraphAttachments, type AttachmentResolver } from './markdown-attachments.ts';
+import { asInline, paragraphAttachments, type AttachmentResolver } from './markdown-attachments.ts';
 import { blocksOfRow, columnClosers, columnSlices } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
 import type { Conversion, ConversionNotes, NoteKind } from './markdown-notes.ts';
+import { FORMULA, joinsFormula, READING } from './markdown-reading.ts';
 import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
 
@@ -38,15 +39,15 @@ export interface MarkdownOptions {
   readonly keepImage?: ((href: string) => boolean) | undefined;
 }
 
-/** How the text is read: GitHub's Markdown, a single line break a line break. */
-const READING = { gfm: true, breaks: true } as const;
-
 /**
  * How many toggles one may be in: 28, and a line of text in the innermost is
  * as deep as a body goes (`MAX_DEPTH`, each toggle two levels). One deeper
  * is its lines as text, read no further.
  */
 export const MAX_TOGGLES = 28;
+
+/** What an entry holds that is empty (`&nbsp;`, markdown-copy.ts). */
+const EMPTY_ENTRY = '\u00a0';
 
 class Converter {
   readonly notes: ConversionNotes = {};
@@ -83,33 +84,15 @@ class Converter {
     return [marks.length > 0 ? { type: 'text', text, marks: [...marks] } : { type: 'text', text }];
   }
 
-  /** Splits plain inline text into text and `inlineMath` nodes when `$...$` tokens are present. */
-  mathText(text: string, marks: readonly DocMark[]): DocNode[] {
-    if (!text.includes('$') || marks.some((mark) => mark.type === 'code')) {
-      return this.text(text, marks);
-    }
-    const nodes: DocNode[] = [];
-    for (const token of parseMathTokens(text)) {
-      if (token.kind === 'text') {
-        nodes.push(...this.text(token.text, marks));
-      } else if (token.latex.length <= MAX_LATEX) {
-        nodes.push({ type: 'inlineMath', attrs: { latex: token.latex } });
-      } else {
-        nodes.push(...this.text(token.raw, marks));
-      }
-    }
-    return nodes;
-  }
-
   inline(tokens: readonly Token[] | undefined, marks: readonly DocMark[]): DocNode[] {
     const nodes: DocNode[] = [];
-    for (const token of tokens ?? []) {
+    for (const [index, token] of (tokens ?? []).entries()) {
       switch (token.type) {
         case 'text': {
           const textToken = token as Tokens.Text;
           const inner = textToken.tokens;
           const text = withReferencesRead(textToken.text);
-          nodes.push(...(inner ? this.inline(inner, marks) : this.mathText(text, marks)));
+          nodes.push(...(inner ? this.inline(inner, marks) : this.text(text, marks)));
           break;
         }
         case 'escape':
@@ -138,6 +121,16 @@ class Converter {
         case 'br':
           nodes.push({ type: 'hardBreak' });
           break;
+        case FORMULA: {
+          const latex = withReferencesRead(token.latex as string);
+          if (joinsFormula(tokens?.[index - 1], token.raw)) {
+            const rest = marked.Lexer.lexInline(token.raw.slice(1), READING);
+            nodes.push(...this.text('$', marks), ...this.inline(rest, marks));
+          } else if (latex.length <= MAX_LATEX)
+            nodes.push({ type: 'inlineMath', attrs: { latex } });
+          else nodes.push(...this.text(token.raw, marks));
+          break;
+        }
         case 'checkbox': // Of a task whose list has blank lines; the task says it (`list`).
           break;
         case 'link': {
@@ -158,7 +151,7 @@ class Converter {
           const image = token as Tokens.Image;
           const alone = !marks.some((mark) => mark.type === 'link');
           if (alone && this.#keepImage?.(withReferencesRead(image.href))) {
-            nodes.push(...this.text(token.raw, []));
+            nodes.push(...this.text(asInline(image), []));
             break;
           }
           this.note('image-by-address');
@@ -226,6 +219,9 @@ class Converter {
     }
     read();
     if (blocks[0]?.type !== 'paragraph') blocks.unshift({ type: 'paragraph' });
+    // An entry of nothing has to hold something for its box to be read as one.
+    const [only, more] = blocks[0]?.content ?? [];
+    if (only?.text === EMPTY_ENTRY && !more) blocks[0] = { type: 'paragraph' };
     if (prefix !== '') {
       const first = blocks[0];
       if (first)

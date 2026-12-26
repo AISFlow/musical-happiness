@@ -6,6 +6,7 @@
 import type { Editor } from '@tiptap/core';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BodyEditor from '$lib/editor/BodyEditor.svelte';
@@ -141,6 +142,44 @@ describe('what is known of a body', () => {
     expect(within(info).queryByRole('navigation')).toBeNull();
   });
 
+  it('names a page in a heading once its title is known, while it is open', async () => {
+    const titles = new SvelteMap<string, string>();
+    const references = {
+      shown: (id: string) => {
+        const title = titles.get(id);
+        return title === undefined ? undefined : { title, icon: '', kind: 'page' as const };
+      },
+      search: () => [],
+      named: () => undefined,
+      seen: () => Promise.resolve(true),
+    };
+    shown(doc(heading(1, text('On '), reference(PAGE)), paragraph(text('a'))), { references });
+    const info = await opened();
+    const entry = (): string => within(info).getByRole('button').textContent.trim();
+    expect(entry()).toBe('On …');
+    titles.set(PAGE, 'Goals');
+    await waitFor(() => {
+      expect(entry()).toBe('On Goals');
+    });
+    titles.set(PAGE, 'Aims');
+    await waitFor(() => {
+      expect(entry()).toBe('On Aims');
+    });
+  });
+
+  it('closes on Escape, with the focus back where it was opened', async () => {
+    const editor = shown(doc(heading(1, text('Title'))));
+    opener().focus();
+    const info = await opened();
+    await fireEvent.keyDown(info, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.activeElement).toBe(opener());
+    });
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(editor.state.selection.from).toBe(1);
+  });
+
   it('goes to a heading where it is now, in a closed toggle too', async () => {
     const editor = shown(
       doc(paragraph(text('x')), toggle([text('more')], paragraph(), heading(2, text('Hidden')))),
@@ -198,6 +237,38 @@ describe('a copy as Markdown', () => {
     expect(writeText).toHaveBeenCalledWith(
       `Now By @김하늘 in [Goals](${location.origin}/w/1/p/2)\n\n![Plan](<attachments/my plan.png>)\n`,
     );
+  });
+
+  it('waits for the title of a page that is still asked for, and copies without one', async () => {
+    const known = new Map<string, string>();
+    const references = {
+      shown: (id: string) => {
+        const title = known.get(id);
+        return title === undefined ? undefined : { title, icon: '', kind: 'page' as const };
+      },
+      search: () => [],
+      named: () => undefined,
+      seen: (id: string) => {
+        if (id !== PAGE) return Promise.reject(new Error('no connection'));
+        known.set(id, 'Goals');
+        return Promise.resolve(true);
+      },
+    };
+    shown(doc(paragraph(reference(PAGE), text(' and '), reference(FILE))), { references });
+    await fireEvent.click(copyButton());
+    await waitFor(() => {
+      expect(said()).toBe('Copied as Markdown');
+    });
+    expect(writeText.mock.calls[0]?.[0]).toMatch(/^Goals and \S/);
+  });
+
+  it('writes plain text where the browser takes no other', async () => {
+    vi.stubGlobal('ClipboardItem', vi.fn());
+    shown(doc(paragraph(text('hi'))));
+    await fireEvent.click(copyButton());
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('hi\n');
+    });
   });
 
   it('asks for the clipboard within the press, before the files are known', async () => {

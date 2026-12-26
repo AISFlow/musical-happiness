@@ -4,10 +4,15 @@
  * file it names; what names none, and any address the page draws no image
  * from, stays the text it is.
  */
-import { Editor } from '@tiptap/core';
+import { Editor, getSchema } from '@tiptap/core';
+import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
+import { render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 
 import { buildAttachmentLookup, type AttachmentInput } from '$lib/editor/attachments-markdown.ts';
+import { BODY_FIELD } from '$lib/editor/body-editor.ts';
+import BodyEditor from '$lib/editor/BodyEditor.svelte';
 import { bodyExtensions, type BodyExtensionOptions } from '$lib/editor/extensions.ts';
 import { setFileSource, type FileSource } from '$lib/editor/files.ts';
 import { markdownToBlocks } from '$lib/editor/markdown.ts';
@@ -27,6 +32,8 @@ import {
   paragraph,
   quote,
   row,
+  suggestedDelete,
+  suggestedInsert,
   table,
   text,
 } from '../support/body-docs.ts';
@@ -35,10 +42,12 @@ import { chooseIn, pasteInto, typeInto } from '../support/editor-input.ts';
 const PLAN = '01930000-0000-7000-8000-00000000f001';
 const SPACED = '01930000-0000-7000-8000-00000000f002';
 const REPORT = '01930000-0000-7000-8000-00000000f003';
+const README = '01930000-0000-7000-8000-00000000f004';
 const FILES: AttachmentInput[] = [
   { id: PLAN, name: 'plan.png' },
   { id: SPACED, name: '회의 화면 (1).png' },
   { id: REPORT, name: 'report.pdf' },
+  { id: README, name: 'README' },
 ];
 
 const loadAttachments = vi.fn(() => Promise.resolve(FILES));
@@ -114,6 +123,12 @@ describe('typing an image as Markdown', () => {
     const target = line();
     typeInto(target, written);
     expect(await settled(target)).toEqual(doc(image(id, alt), paragraph()));
+  });
+
+  it('is a file block for a file whose name does not say that it is a picture', async () => {
+    const target = line();
+    typeInto(target, '![read me](attachments/README)');
+    expect((await settled(target)).content?.[0]).toEqual(fileBlock(README));
   });
 
   it('is a file block for a file that is no picture', async () => {
@@ -226,6 +241,60 @@ describe('typing an image as Markdown', () => {
     expect(loadAttachments).not.toHaveBeenCalled();
   });
 
+  describe('where some of it is only suggested', () => {
+    let mode: 'suggest' | 'edit' = 'suggest';
+    const suggest = {
+      getMode: () => mode,
+      getAuthorId: () => '01930000-0000-7000-8000-00000000c001',
+    };
+    const marked = (target: Editor): string => JSON.stringify(stored(target));
+
+    it('stays text when the writer goes on to edit, and closes it', async () => {
+      mode = 'suggest';
+      const target = line({ suggest });
+      typeInto(target, '![a](attachments/plan.png');
+      mode = 'edit';
+      typeInto(target, ')');
+      await settled(target);
+      expect(target.getText()).toBe('![a](attachments/plan.png)');
+      expect(marked(target)).toContain('suggestionInsert');
+      expect(loadAttachments).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['words to go in, closed by another person', suggestedInsert],
+      ['words to go out', suggestedDelete],
+    ])('stays text: %s', async (_kind, suggestion) => {
+      const written = '![a](attachments/plan.png';
+      const target = create([paragraph(text(written, suggestion))]);
+      chooseIn(target, written.length + 1);
+      typeInto(target, ')');
+      await settled(target);
+      expect(target.getText()).toBe(`${written})`);
+      expect(marked(target)).toContain(suggestion.type);
+    });
+
+    it('stays text where only the space the image would take away is suggested', async () => {
+      const target = create([paragraph(text('x'), text(' ', suggestedInsert))]);
+      chooseIn(target, 3);
+      typeInto(target, '![a](attachments/plan.png)');
+      await settled(target);
+      expect(marked(target)).toContain('suggestionInsert');
+      expect(target.getText()).toContain('![a](');
+    });
+
+    it('stays text when it is suggested to go while the file is looked for', async () => {
+      const target = line();
+      typeInto(target, '![a](attachments/plan.png)');
+      const { state, schema } = target;
+      const gone = schema.marks.suggestionDelete?.create(suggestedDelete.attrs);
+      if (gone) target.view.dispatch(state.tr.addMark(1, 6, gone));
+      await settled(target);
+      expect(target.getText()).toBe('![a](attachments/plan.png)');
+      expect(marked(target)).toContain('suggestionDelete');
+    });
+  });
+
   it('is slow for no text', () => {
     const target = line();
     const long = '!['.repeat(2_000) + 'a'.repeat(4_000) + '![a](attachments/'.repeat(500);
@@ -278,6 +347,50 @@ describe('pasting an image as Markdown', () => {
     expect((await settled(target)).content?.[0]).toEqual(image(PLAN, 'a'));
   });
 
+  it('leaves an image that was text already when other words are moved across it', async () => {
+    const written = '![a](attachments/plan.png)';
+    const target = create([
+      paragraph(text('word')),
+      paragraph(text(written)),
+      paragraph(text('end')),
+    ]);
+    // A move as ProseMirror drops one: taken out there, put in here, in one transaction.
+    const { tr, schema } = target.state;
+    tr.delete(1, 5).insert(tr.doc.content.size - 1, schema.text('word'));
+    target.view.dispatch(tr.setMeta('uiEvent', 'drop'));
+    expect(await settled(target)).toEqual(
+      doc(paragraph(), paragraph(text(written)), paragraph(text('endword'))),
+    );
+    expect(loadAttachments).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the app's own address of the file", `![b](/api/v1/containers/board-1/files/${PLAN})`],
+    ['an address given further down', '![b][plan]\n\n[plan]: attachments/plan.png'],
+    ['one named by its own words', '![b]\n\n[b]: <attachments/plan.png>'],
+    [
+      "the app's own address further down",
+      `![b][p]\n\n[p]: ${location.origin}/api/v1/containers/board-1/files/${PLAN} "T"`,
+    ],
+  ])('is the image in a text that is Markdown, by %s', async (_kind, written) => {
+    const target = line();
+    pasteInto(target, { 'text/plain': `# Title\n\n${written}\n` });
+    expect((await settled(target)).content?.slice(0, 2)).toEqual([
+      heading(1, text('Title')),
+      image(PLAN, 'b'),
+    ]);
+  });
+
+  it.each([
+    ['another site', '![b][x]\n\n[x]: https://example.com/a.png'],
+    ['another board', `![b](/api/v1/containers/board-2/files/${PLAN})`],
+  ])('is no image in a text that is Markdown, of %s', async (_kind, written) => {
+    const target = line();
+    pasteInto(target, { 'text/plain': `# Title\n\n${written}\n` });
+    expect(JSON.stringify(await settled(target))).not.toContain('"image"');
+    expect(loadAttachments).not.toHaveBeenCalled();
+  });
+
   it('is text when it is pasted as plain text', async () => {
     const target = line();
     const written = '![a](attachments/plan.png)';
@@ -287,6 +400,126 @@ describe('pasting an image as Markdown', () => {
     );
     target.view.dispatch(target.state.tr.insertText(written).setMeta('uiEvent', 'paste'));
     expect(await settled(target)).toEqual(doc(paragraph(text(written))));
+  });
+});
+
+describe('an image written in a body others write in', () => {
+  const written = '![a](attachments/plan.png)';
+  let shared: Y.Doc;
+  let found: () => void;
+
+  /** An editor of a shared body with the image just written in its line, its file still looked for. */
+  async function waiting(...content: DocNode[]): Promise<Editor> {
+    shared = new Y.Doc();
+    const schema = getSchema(bodyExtensions());
+    prosemirrorJSONToYXmlFragment(schema, doc(...content), shared.getXmlFragment(BODY_FIELD));
+    const answer = new Promise<AttachmentInput[]>((resolve) => {
+      found = () => {
+        resolve(FILES);
+      };
+    });
+    const { container } = render(BodyEditor, {
+      doc: null,
+      collab: shared,
+      loadAttachments: () => answer,
+    });
+    const root = container.querySelector<HTMLElement & { editor?: Editor }>('.ProseMirror');
+    if (!root?.editor) throw new Error('no editor');
+    const target = root.editor;
+    let end = 0;
+    target.state.doc.descendants((node, pos) => {
+      if (node.isTextblock) end = pos + 1 + node.content.size;
+    });
+    chooseIn(target, end);
+    typeInto(target, written);
+    await Promise.resolve();
+    return target;
+  }
+  /** What another person writes: changes `line`, the text of the last line, in a copy sent back here. */
+  function other(change: (line: Y.XmlText, body: Y.XmlFragment) => void): void {
+    const theirs = new Y.Doc();
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(shared));
+    const before = Y.encodeStateVector(theirs);
+    const body = theirs.getXmlFragment(BODY_FIELD);
+    let last: Y.XmlFragment | Y.XmlText = body;
+    while (!(last instanceof Y.XmlText)) last = last.get(last.length - 1);
+    change(last, body);
+    Y.applyUpdate(shared, Y.encodeStateAsUpdate(theirs, before), 'room');
+    theirs.destroy();
+  }
+
+  it.each<[string, DocNode[], DocNode[]]>([
+    [
+      'a line',
+      [paragraph(text('mine '))],
+      [paragraph(text('theirs mine')), image(PLAN, 'a'), paragraph()],
+    ],
+    [
+      'an entry of a list',
+      [bullets(item(paragraph(text('mine '))))],
+      [bullets(item(paragraph(text('theirs mine')), image(PLAN, 'a'), paragraph()))],
+    ],
+  ])('goes in where it was written after somebody wrote before it, in %s', async (_k, was, is) => {
+    const target = await waiting(...was);
+    other((line) => {
+      line.insert(0, 'theirs ');
+    });
+    expect(target.getText()).toContain(`theirs mine ${written}`);
+    found();
+    const { content = [] } = await settled(target);
+    expect(content.slice(0, is.length)).toEqual(is);
+  });
+
+  it('goes in where it was written after somebody wrote right behind it', async () => {
+    const target = await waiting(paragraph(text('mine ')));
+    other((line) => {
+      line.insert(line.length, ' theirs');
+    });
+    found();
+    expect(await settled(target)).toEqual(
+      doc(paragraph(text('mine')), image(PLAN, 'a'), paragraph(text('theirs'))),
+    );
+  });
+
+  it('follows what both write, one after the other', async () => {
+    const target = await waiting(paragraph(text('mine ')));
+    target.view.dispatch(target.state.tr.insertText('X', 1));
+    other((line, body) => {
+      line.insert(1, 'Y');
+      const above = new Y.XmlElement('paragraph');
+      above.insert(0, [new Y.XmlText('above')]);
+      body.insert(0, [above]);
+    });
+    target.view.dispatch(target.state.tr.insertText('Z', 1));
+    found();
+    expect((await settled(target)).content?.slice(0, 3)).toEqual([
+      paragraph(text('Zabove')),
+      paragraph(text('XYmine')),
+      image(PLAN, 'a'),
+    ]);
+  });
+
+  it.each<[string, (line: Y.XmlText, body: Y.XmlFragment) => void, string]>([
+    [
+      'changed what it says',
+      (line) => {
+        line.insert(line.length - 2, 'x');
+      },
+      '![a](attachments/plan.pnxg)',
+    ],
+    [
+      'took its line away',
+      (_line, body) => {
+        body.delete(1, 1);
+      },
+      'first',
+    ],
+  ])('stays as it is when somebody %s', async (_kind, change, left) => {
+    const target = await waiting(paragraph(text('first')), paragraph(text('mine ')));
+    other(change);
+    found();
+    expect(JSON.stringify(await settled(target))).not.toContain('"image"');
+    expect(target.getText()).toContain(left);
   });
 });
 

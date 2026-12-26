@@ -6,7 +6,8 @@
  * Markdown, which leaves such an image as it is written: markdown-paste.ts).
  * Either way the body holds the text first. Whose file it is takes asking
  * (the files of the board or the wiki, `attachments`), so the text is held
- * where it is through what is written meanwhile, and gives way to the image
+ * where it is through what is written meanwhile, by others too
+ * (shared-place.ts), and gives way to the image, if it still says the same,
  * in a step of the undo of its own: undone, it is the text again, and stays.
  *
  * A document names an uploaded file and never an address (files.ts), and the
@@ -16,25 +17,34 @@
  * names no file there is, stays the text it is. A file no browser draws as a
  * picture becomes a file block, as it does when it is uploaded (uploads.ts).
  *
- * Not in code, nor in a line that is no paragraph, nor while suggesting (an
- * image takes no suggestion mark), nor in a text pasted as plain text.
+ * Not in code, nor in a line that is no paragraph, nor while suggesting, nor
+ * where any of it was suggested (an image takes no suggestion mark, and would
+ * take away whose words are still to be agreed to), nor in a text pasted as
+ * plain text.
  */
 import { Extension, InputRule } from '@tiptap/core';
 import type { Node as DocumentNode, Slice } from '@tiptap/pm/model';
-import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
+import {
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type EditorState,
+  type Transaction,
+} from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 
 import {
-  isAttachmentPath,
   resolveAttachmentsForBlocks,
   resolveAttachmentTarget,
   type AttachmentInput,
   type AttachmentLookup,
 } from './attachments-markdown.ts';
 import { dispatchIsolatedHistory } from './body-tidy.ts';
-import { fileDetails, fileUrl } from './files.ts';
+import { fileAt, mayNameFile } from './file-address.ts';
+import { fileDetails } from './files.ts';
 import { markdownToBlocks, type AttachmentResolution } from './markdown.ts';
 import { isFileId, type DocNode } from './schema.ts';
+import { fromShared, holdRange, onShared, rangeNow, type HeldRange } from './shared-place.ts';
 
 export interface ImageSyntaxOptions {
   /** The files a path under `attachments/` may name; those the body shows are known without it. */
@@ -60,9 +70,11 @@ const LEFT = undefined as unknown as Slice;
 /** What stands for a node in a line, as long as the node is there. */
 const LEAF = '\uFFFC';
 
+/** The marks of text that is suggested to go in or out (suggestion-marks.ts). */
+const SUGGESTED: ReadonlySet<string> = new Set(['suggestionInsert', 'suggestionDelete']);
+
 /** The kinds of picture that become images (uploads.ts), by the end of the file's name. */
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
-const HAS_EXTENSION = /\.[a-z0-9]{1,16}$/i;
 
 /** The block `written` is read as once its address is that of `file`: an image, or a file block. */
 function blockOf(written: string, file: AttachmentResolution): DocNode | undefined {
@@ -84,20 +96,6 @@ function addressOf(written: string): string | undefined {
   return address;
 }
 
-/** The file whose address in this app is `href`, whole or from the root of the site. */
-function fileAt(href: string): string | undefined {
-  try {
-    const { origin, pathname } = new URL(href, location.href);
-    const id = decodeURIComponent(pathname.slice(pathname.lastIndexOf('/') + 1));
-    const own = isFileId(id) ? fileUrl(id) : undefined;
-    if (origin !== location.origin || own === undefined) return undefined;
-    return new URL(own, location.href).pathname === pathname ? id : undefined;
-  } catch {
-    // No address, or one no file of this app has.
-    return undefined;
-  }
-}
-
 /** The file `href` names, and whether it is a picture; nothing where none is known. */
 async function fileOf(
   href: string,
@@ -113,16 +111,24 @@ async function fileOf(
     name = (await fileDetails(fileId))?.name;
   }
   if (!name || !fileId || !isFileId(fileId)) return undefined;
-  return { kind: PICTURE.test(name) || !HAS_EXTENSION.test(name) ? 'image' : 'file', fileId };
+  // A list of files says nothing of their kind but the name: without an ending it is no picture.
+  return { kind: PICTURE.test(name) ? 'image' : 'file', fileId };
+}
+
+interface Stretch {
+  from: number;
+  to: number;
 }
 
 /** An image written in the body, where it is now, while its file is being asked for. */
-interface Written {
+interface Written extends Stretch {
   key: number;
-  from: number;
-  to: number;
   text: string;
   href: string;
+  /** Where it is in the shared document; none in an editor bound to none. */
+  held: HeldRange | undefined;
+  /** Moved by the writer's own change: held again once that is in the shared document. */
+  stale: boolean;
 }
 
 type Change = { add: readonly Written[] } | { done: ReadonlySet<number> };
@@ -130,17 +136,37 @@ type Change = { add: readonly Written[] } | { done: ReadonlySet<number> };
 const heldKey = new PluginKey<readonly Written[]>('imageSyntax');
 let holds = 0;
 
-/** Whether `each` still says what it said, in a paragraph and not as code. */
-function stands(doc: DocumentNode, { from, to, text }: Pick<Written, 'from' | 'to' | 'text'>) {
+/** Where `each` is, as the shared document has it: its first letter tells, and how long it is. */
+function sharedPlace(state: EditorState, each: Written): Stretch | null | undefined {
+  const now = each.held && !each.stale ? rangeNow(state, each.held) : undefined;
+  return now && { from: now.from, to: now.from + each.text.length };
+}
+
+/** Where `each` is after a transaction; nothing once its first letter is gone. */
+function follow(each: Written, tr: Transaction, before: EditorState): Written | undefined {
+  if (!tr.docChanged) return each;
+  if (fromShared(tr)) {
+    const now = sharedPlace(before, each);
+    if (now === null) return undefined;
+    if (now) return { ...each, ...now };
+  }
+  const [from, to] = [tr.mapping.map(each.from, 1), tr.mapping.map(each.to, -1)];
+  return { ...each, from, to, stale: true };
+}
+
+/** Whether a text still says what it said, in a paragraph, not as code, and none of it suggested. */
+function stands(doc: DocumentNode, { from, to, text }: Stretch & { text: string }): boolean {
   if (from >= to || to > doc.content.size) return false;
   const $from = doc.resolve(from);
   if ($from.parent.type.name !== 'paragraph' || to > $from.end()) return false;
   if (doc.textBetween(from, to, undefined, LEAF) !== text) return false;
-  let code = false;
-  doc.nodesBetween(from, to, (node) => {
-    code ||= node.marks.some((mark) => mark.type.spec.code);
+  let taken = true;
+  // With the spaces that go with it.
+  const { start, end } = around(doc, from, to);
+  doc.nodesBetween(start, end, (node) => {
+    if (node.marks.some(({ type }) => type.spec.code || SUGGESTED.has(type.name))) taken = false;
   });
-  return !code;
+  return taken;
 }
 
 /** The images written between `from` and `to` whose address may be of a file here. */
@@ -157,26 +183,29 @@ function writtenIn(doc: DocumentNode, from: number, to: number): Written[] {
       const range = { from: start, to: start + text.length, text };
       if (range.to <= from || range.from >= to || !stands(doc, range)) continue;
       const href = addressOf(text);
-      if (href === undefined || !(isAttachmentPath(href) || fileAt(href) !== undefined)) continue;
+      if (href === undefined || !mayNameFile(href)) continue;
       holds += 1;
-      found.push({ key: holds, ...range, href });
+      found.push({ key: holds, ...range, href, held: undefined, stale: true });
     }
     return false;
   });
   return found;
 }
 
-/** Where what a transaction put in begins and ends in its document. */
-function putIn(tr: Transaction): { from: number; to: number } | undefined {
-  let [from, to] = [Infinity, -Infinity];
-  tr.mapping.maps.forEach((map, index) => {
+/**
+ * What a transaction put in, each stretch where it is in its document. One by one: text
+ * moved is taken out in one place and put in in another, and what is between is not new.
+ */
+function putIn(tr: Transaction): Stretch[] {
+  return tr.mapping.maps.flatMap((map, index) => {
     const rest = tr.mapping.slice(index + 1);
+    const stretches: Stretch[] = [];
     map.forEach((_from, _to, start, end) => {
-      from = Math.min(from, rest.map(start, -1));
-      to = Math.max(to, rest.map(end, 1));
+      const [from, to] = [rest.map(start, 1), rest.map(end, -1)];
+      if (from < to) stretches.push({ from, to });
     });
+    return stretches;
   });
-  return from < to ? { from, to } : undefined;
 }
 
 /** Where the line's words before `from` end, and those after `to` begin: the spaces and the line break between go. */
@@ -238,10 +267,11 @@ function settle(view: EditorView, found: ReadonlyMap<number, DocNode>): void {
     const tr = state.tr;
     const held = (heldKey.getState(state) ?? []).filter(({ key }) => found.has(key));
     // From the last to the first: the places before one stay where they are.
-    for (const each of held.sort((a, b) => b.from - a.from)) {
-      const block = found.get(each.key);
-      if (block && stands(tr.doc, each)) {
-        putInPlace(tr, each.from, each.to, state.schema.nodeFromJSON(block));
+    const places = held.map((each) => ({ ...each, ...(sharedPlace(state, each) ?? {}) }));
+    for (const { key, from, to, text } of places.sort((a, b) => b.from - a.from)) {
+      const block = found.get(key);
+      if (block && stands(tr.doc, { from, to, text })) {
+        putInPlace(tr, from, to, state.schema.nodeFromJSON(block));
       }
     }
     return tr;
@@ -311,33 +341,41 @@ export const ImageSyntax = Extension.create<ImageSyntaxOptions>({
         key: heldKey,
         state: {
           init: () => [],
-          apply(tr, held) {
-            let next = held;
-            if (tr.docChanged && held.length > 0) {
-              next = held.map((each) => ({
-                ...each,
-                from: tr.mapping.map(each.from, 1),
-                to: tr.mapping.map(each.to, -1),
-              }));
-            }
+          apply(tr, held, before) {
+            let next: readonly Written[] = held.flatMap((each) => follow(each, tr, before) ?? []);
             const change = tr.getMeta(heldKey) as Change | undefined;
             if (change && 'done' in change) next = next.filter(({ key }) => !change.done.has(key));
             if (change && 'add' in change) next = [...next, ...change.add];
             const from = tr.getMeta('uiEvent') as unknown;
             if ((from === 'paste' || from === 'drop') && !plainly && options.allowed()) {
-              const put = putIn(tr);
-              if (put) next = [...next, ...writtenIn(tr.doc, put.from, put.to)];
+              for (const { from: start, to } of putIn(tr)) {
+                const known = new Set(next.map((each) => each.from));
+                const written = writtenIn(tr.doc, start, to);
+                next = [...next, ...written.filter((each) => !known.has(each.from))];
+              }
             }
             return next;
           },
         },
-        view: () => ({
-          update: (view, before) => {
-            const was = new Set((heldKey.getState(before) ?? []).map(({ key }) => key));
-            const added = (heldKey.getState(view.state) ?? []).filter(({ key }) => !was.has(key));
-            if (added.length > 0) void find(view, added);
-          },
-        }),
+        view: (view) => {
+          const hold = (): void => {
+            for (const each of heldKey.getState(view.state) ?? []) {
+              if (!each.stale) continue;
+              each.held = holdRange(view.state, each.from, each.to);
+              each.stale = false;
+            }
+          };
+          return {
+            update: (_view, before) => {
+              // Typed: its letters are in the shared document already.
+              if (view.state.doc === before.doc) hold();
+              const was = new Set((heldKey.getState(before) ?? []).map(({ key }) => key));
+              const added = (heldKey.getState(view.state) ?? []).filter(({ key }) => !was.has(key));
+              if (added.length > 0) void find(view, added);
+            },
+            destroy: onShared(view, hold),
+          };
+        },
         props: {
           handleDOMEvents: { paste: anew, drop: anew },
           clipboardTextParser: (_text, _$context, plain) => {
