@@ -30,11 +30,11 @@ struct BookingMail {
 
 /// What a confirmation says of the slot.
 pub(in crate::app::mail) struct Booked<'a> {
-    /// The title of the page, on one line.
+    /// The title of the page, as its host wrote it.
     pub(in crate::app::mail) title: &'a str,
     /// Its start and end, in the page's time zone.
     pub(in crate::app::mail) local: String,
-    /// Its start, in UTC.
+    /// Its start in UTC, without saying so: the label of its row does.
     pub(in crate::app::mail) utc: String,
 }
 
@@ -58,16 +58,15 @@ impl App {
         let (Some(start), Some(end)) = (moment(slot.slot_start), moment(slot.slot_end)) else {
             return Ok(Written::Unreadable);
         };
-        let title = one_line(&page.title, TITLE_LONGEST);
         let booked = Booked {
-            title: &title,
+            title: &page.title,
             local: format!(
                 "{} – {} ({})",
                 zone.to_datetime(start).strftime("%Y-%m-%d %H:%M"),
                 zone.to_datetime(end).strftime("%H:%M"),
                 page.time_zone,
             ),
-            utc: start.strftime("%Y-%m-%d %H:%M UTC").to_string(),
+            utc: start.strftime("%Y-%m-%d %H:%M").to_string(),
         };
         let language = Language::first_of([Language::written_in(&fields.language)]);
         Ok(Written::Letter(
@@ -93,19 +92,18 @@ impl Content {
     ) -> Self {
         let title = one_line(booked.title, TITLE_LONGEST);
         let local = &booked.local;
-        let utc = &booked.utc;
         let (subject, intro, ending, booking_label, time_label, utc_label) = match language {
             Language::Korean => (
                 format!("예약이 확정되었습니다: {title}"),
-                format!("{title} 예약이 확정되었습니다. 시간: {local} ({utc})."),
+                format!("{title} 예약이 확정되었습니다. 시간: {local}."),
                 "시간을 바꾸거나 취소하려면 예약을 받은 분께 직접 연락해 주세요.",
                 "예약 항목",
                 "예약 일시",
-                "표준시(UTC)",
+                "협정 세계시(UTC)",
             ),
             Language::English => (
                 format!("Your booking is confirmed: {title}"),
-                format!("Your booking of {title} is confirmed for {local} ({utc})."),
+                format!("Your booking of {title} is confirmed for {local}."),
                 "To change or cancel it, please contact your host directly.",
                 "Booking",
                 "Time",
@@ -123,7 +121,7 @@ impl Content {
             },
             DetailRow {
                 label: utc_label,
-                value: utc,
+                value: &booked.utc,
             },
         ];
         Self::card(Card {
@@ -145,23 +143,23 @@ mod tests {
     use super::{Booked, Content, Language};
 
     #[test]
-    fn korean_booking_confirmation_does_not_repeat_utc() {
+    fn a_booking_confirmation_says_the_utc_time_once_in_either_language() {
         let booked = Booked {
-            title: "오피스 아워",
+            title: "Office hours",
             local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
-            utc: "2026-03-05 05:00 UTC".to_owned(),
+            utc: "2026-03-05 05:00".to_owned(),
         };
-        let content = Content::booking_confirmation(Language::Korean, &booked);
-        assert!(
-            content.plain.contains("(2026-03-05 05:00 UTC)"),
-            "{}",
-            content.plain
-        );
-        assert!(
-            !content.plain.contains("UTC 2026-03-05 05:00 UTC"),
-            "{}",
-            content.plain
-        );
+        for (language, row) in [
+            (Language::Korean, "협정 세계시(UTC): 2026-03-05 05:00\n"),
+            (Language::English, "\nUTC: 2026-03-05 05:00\n"),
+        ] {
+            let content = Content::booking_confirmation(language, &booked);
+            assert!(content.plain.contains(row), "{}", content.plain);
+            for text in [&content.plain, &content.html] {
+                assert_eq!(text.matches("2026-03-05 05:00").count(), 1, "{text}");
+                assert_eq!(text.matches("UTC").count(), 1, "{text}");
+            }
+        }
     }
 
     #[test]
@@ -169,7 +167,7 @@ mod tests {
         let booked = Booked {
             title: "<b>Office & Hours</b> 'Q&A'\r\nLine2",
             local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
-            utc: "2026-03-05 05:00 UTC".to_owned(),
+            utc: "2026-03-05 05:00".to_owned(),
         };
         for language in [Language::Korean, Language::English] {
             let content = Content::booking_confirmation(language, &booked);

@@ -5,7 +5,8 @@
 
 use fvoci_model::{CollectionSource, TimeZone, WorkspaceRole, day_at};
 
-use super::content::{Content, PLACE_LONGEST, escape, layout, one_line};
+use super::content::layout::{self, Heading};
+use super::content::{Content, PLACE_LONGEST, escape, one_line};
 use crate::app::language::Language;
 use crate::error::AppError;
 
@@ -56,9 +57,7 @@ impl Paragraph {
     }
 
     fn body_html(&self) -> String {
-        self.render_html(
-            "class=\"fv-body\" style=\"margin:0 0 14px;font-size:15px;line-height:1.65;color:#334155;\"",
-        )
+        self.render_html(layout::BODY_ATTRS)
     }
 
     fn footer_html(&self) -> String {
@@ -68,13 +67,7 @@ impl Paragraph {
     fn render_html(&self, attrs: &str) -> String {
         let text = escape(&self.text).replace('\n', "<br>");
         match &self.link {
-            Some(link) => {
-                let safe = escape(link);
-                format!(
-                    "<p {attrs}>{text}<br><a class=\"fv-link\" href=\"{safe}\" \
-                     style=\"color:#161F38;word-break:break-all;\">{safe}</a></p>"
-                )
-            }
+            Some(link) => format!("<p {attrs}>{text}<br>{}</p>", layout::shown_link(link)),
             None => format!("<p {attrs}>{text}</p>"),
         }
     }
@@ -131,10 +124,10 @@ impl Content {
                 ),
                 match role {
                     WorkspaceRole::Guest => format!(
-                        "This address is kept with the one-use link made for you, so that the organization's administrators see it among their invitations, and so that an account made through this link at this address is told which organization gave the address. It stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask. For delivery, it is also kept with the message in the mail outbox until the message is sent or given up, and deleted {kept_days} days after that; a temporary count used to prevent excessive invitations to one address is cleared after an hour."
+                        "This address is kept with the one-use link made for you, so that the organization's administrators see it among their invitations, and so that an account made through this link at this address is told which organization gave the address. It stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask. For delivery, it is also kept with the message in the mail outbox until the message is sent or given up, and deleted {kept_days} days after that. This address is also kept temporarily, for about an hour, to limit how many invitations it is sent."
                     ),
                     WorkspaceRole::Admin | WorkspaceRole::Member => format!(
-                        "This address is used only to deliver this invitation: it is kept with the message until the message is sent or given up, and deleted {kept_days} days after that. A temporary count used to prevent excessive invitations to one address is cleared after an hour."
+                        "This address is used only to deliver this invitation: it is kept with the message until the message is sent or given up, and deleted {kept_days} days after that. This address is also kept temporarily, for about an hour, to limit how many invitations it is sent."
                     ),
                 },
                 "To have the processing of this address stopped or the address deleted (Personal Information Protection Act, Articles 20 and 37):",
@@ -150,10 +143,10 @@ impl Content {
                 ),
                 match role {
                     WorkspaceRole::Guest => format!(
-                        "이 주소는 받는 분을 위해 만든 1회용 링크와 함께 저장됩니다. 그 조직의 관리자가 초대 목록에서 보고, 이 링크로 이 주소의 계정을 만들면 어느 조직이 이 주소를 주었는지 그 계정에 알리기 위해서입니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다. 발송을 위해 메일 보낼함에도 메일이 보내지거나 보내기를 그만둘 때까지 두고 그 {kept_days}일 뒤에 지우며, 한 주소로의 과다 발송을 막기 위한 발송 횟수 확인 기록은 1시간 뒤에 지웁니다."
+                        "이 주소는 받는 분을 위해 만든 1회용 링크와 함께 저장됩니다. 그 조직의 관리자가 초대 목록에서 보고, 이 링크로 이 주소의 계정을 만들면 어느 조직이 이 주소를 주었는지 그 계정에 알리기 위해서입니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다. 발송을 위해 메일 보낼함에도 메일이 보내지거나 보내기를 그만둘 때까지 두고 그 {kept_days}일 뒤에 지우며, 한 주소로 보내는 초대 수를 제한하려고 이 주소를 약 1시간 임시로 보관합니다."
                     ),
                     WorkspaceRole::Admin | WorkspaceRole::Member => format!(
-                        "이 주소는 이 초대를 전하는 데에만 씁니다. 메일이 보내지거나 보내기를 그만둘 때까지 메일과 함께 두고, 그 {kept_days}일 뒤에 지웁니다. 한 주소로의 과다 발송을 막기 위한 발송 횟수 확인 기록은 1시간 뒤에 지웁니다."
+                        "이 주소는 이 초대를 전하는 데에만 씁니다. 메일이 보내지거나 보내기를 그만둘 때까지 메일과 함께 두고, 그 {kept_days}일 뒤에 지웁니다. 한 주소로 보내는 초대 수를 제한하려고 이 주소를 약 1시간 임시로 보관합니다."
                     ),
                 },
                 "이 주소의 처리 정지나 삭제를 바라면(개인정보 보호법 제20조·제37조):",
@@ -169,7 +162,7 @@ impl Content {
     }
 
     /// Ends the message with `paragraphs`, after a rule: in the text after a line of
-    /// dashes, and in the HTML inside the branded card footer slot.
+    /// dashes, and in the HTML at the end of the branded card.
     fn add_footer(&mut self, paragraphs: &[Paragraph]) {
         let plain: Vec<String> = paragraphs.iter().map(Paragraph::plain).collect();
         self.plain = format!("{}\n--\n{}\n", self.plain.trim_end(), plain.join("\n\n"));
@@ -208,23 +201,17 @@ impl Content {
                 texts.join("\n\n")
             })
             .collect();
-        let html: Vec<String> = subjects
+        let ranks = std::iter::once(Heading::Title).chain(std::iter::repeat(Heading::Part));
+        let html: Vec<String> = languages
             .iter()
+            .zip(&subjects)
             .zip(&parts)
-            .enumerate()
-            .map(|(index, (heading, part))| {
-                let tag = if index == 0 { "h1" } else { "h2" };
-                let margin = if index == 0 {
-                    "margin:12px 0 12px;font-size:20px;"
-                } else {
-                    "margin:16px 0 12px;font-size:18px;"
-                };
+            .zip(ranks)
+            .map(|(((language, subject), part), rank)| {
+                let heading = layout::heading(rank, subject);
                 let body: String = part.iter().map(Paragraph::body_html).collect();
-                format!(
-                    "<{tag} class=\"fv-h1\" style=\"{margin}line-height:1.4;font-weight:600;\
-                     color:#0F172A;\">{}</{tag}>{body}",
-                    escape(heading)
-                )
+                // Read aloud in the voice of its own language, not of the document's.
+                format!("<div lang=\"{}\">{heading}{body}</div>", language.tag())
             })
             .collect();
         let first = languages.first().copied().unwrap_or(Language::English);

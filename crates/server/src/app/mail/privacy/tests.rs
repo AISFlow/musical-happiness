@@ -59,6 +59,17 @@ fn an_invitation_says_where_its_address_came_from_in_both_parts() {
             };
             assert!(content.plain.contains(kept), "{language:?} {role:?}");
             assert!(content.html.contains(kept), "{language:?} {role:?}");
+            // The address itself is what is kept to count its invitations.
+            let hour = match language {
+                Language::English => {
+                    "This address is also kept temporarily, for about an hour, to limit how many invitations it is sent."
+                }
+                Language::Korean => {
+                    "한 주소로 보내는 초대 수를 제한하려고 이 주소를 약 1시간 임시로 보관합니다."
+                }
+            };
+            assert!(content.plain.contains(hour), "{}", content.plain);
+            assert!(content.html.contains(hour), "{}", content.html);
             if role == WorkspaceRole::Guest {
                 // What the kept address is for, and not what it is not: accepting the
                 // link does not look at the address.
@@ -183,6 +194,14 @@ fn the_yearly_notice_tells_each_source_and_the_ways_to_stop_it() {
     assert!(both.subject.contains("2026년") && both.subject.contains("Your 2026"));
     assert!(both.plain.contains("제37조") && both.plain.contains("Article 37"));
     assert!(both.html.starts_with("<!doctype html><html lang=\"ko\">"));
+    // Each part is read aloud in its own language, whatever the document's.
+    let (korean, english) = both
+        .html
+        .split_once("</div><hr><div lang=\"en\"><h2 ")
+        .expect("the English part after the Korean one");
+    assert!(korean.contains("<div lang=\"ko\"><h1 "), "{korean}");
+    assert!(korean.contains("제37조") && !korean.contains("Article 37"));
+    assert!(english.contains("Article 37") && !english.contains("제37조"));
     assert!(
         both.plain
             .contains("이 서버의 운영자에게 문의해 주세요:\nhttps://fvoci.test")
