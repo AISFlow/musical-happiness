@@ -68,12 +68,17 @@ export function keepSiteReturn(path: string, now: number = Date.now()): void {
   if (isOwnPath(path)) writeStored(SITE_KEY, JSON.stringify({ path, at: now }), 'session');
 }
 
-/** Signed in, the reader goes back to the site's page kept for them, if it is one. */
+/**
+ * Signed in, the reader goes back to the site's page kept for them, if it is one. The page is
+ * loaded anew, as a site has an entry of its own (`main.ts`), at the address of the route read
+ * out of what was kept, never at the kept text itself.
+ */
 export function returnToSite(router: Router, now: number = Date.now()): void {
   const kept = readStoredJson(SITE_KEY, 'session');
   writeStored(SITE_KEY, null, 'session');
   if (typeof kept !== 'object' || kept === null) return;
   const { path, at } = kept as Record<string, unknown>;
   if (!isOwnPath(path) || typeof at !== 'number' || now - at < 0 || now - at >= KEPT_FOR) return;
-  if (parseRoute(path, router.basePath).kind === 'site') location.assign(path);
+  const route = parseRoute(path, router.basePath);
+  if (route.kind === 'site') router.restart(route);
 }
