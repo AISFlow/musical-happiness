@@ -109,17 +109,23 @@ export function titleProperty(name: string): PropertyTemplate {
   return { id: TITLE_COLUMN_ID, name, type: 'text', options: [] };
 }
 
+/** What a column says before a calculation is chosen for it: what most ask of its kind. */
+function firstCalculation(property: PropertyTemplate): CalculationOption {
+  if (property.id === TITLE_COLUMN_ID) return 'count';
+  return property.type === 'checkbox' ? 'percentChecked' : 'none';
+}
+
 /**
- * The calculation a column has: what the view stores for it, or, where it
- * stores none, the count for the title column and none for the others. A stored
- * name this app does not know, or one the kind of the column cannot have, is
- * none.
+ * The calculation a column has: what is stored for it, or, where nothing is, the
+ * count for the title column, how many are ticked for a checkbox and none for the
+ * others. A stored name this app does not know, or one the kind of the column
+ * cannot have, is none.
  */
 export function calculationOf(
   stored: Readonly<Record<string, string>>,
   property: PropertyTemplate,
 ): CalculationOption {
-  const value = stored[property.id] ?? (property.id === TITLE_COLUMN_ID ? 'count' : 'none');
+  const value = stored[property.id] ?? firstCalculation(property);
   return isOption(value) && calculationOptions(property).includes(value) ? value : 'none';
 }
 

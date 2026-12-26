@@ -20,9 +20,10 @@
     weeksOfMonth,
     type BarGrip,
   } from '$lib/logic/calendar.ts';
-  import { addDays, dateOfInstant, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
+  import { addDays, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
   import type { Card } from '$lib/logic/wire.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { registerNewCard } from '$lib/state/new-card.ts';
 
   import type { ViewProps } from '../props.ts';
@@ -40,9 +41,10 @@
   import { CardDrag } from './card-drag.svelte.ts';
   import { MinuteClock } from './clock.svelte.ts';
   import { CardMaker } from './making.svelte.ts';
-  import { periodTitle } from './period-title.ts';
+  import { periodTitle, shownDays } from './period-title.ts';
   import { isTimeGrid, Period, type Scale } from './period.svelte.ts';
   import { Placed } from './placed.ts';
+  import { scheduleOf } from './schedule.ts';
   import { TimeGridDrag } from './time-grid-drag.svelte.ts';
   import { buildTimeGridLayout } from './time-grid-layout.ts';
   import { UndatedColumn } from './undated-column.svelte.ts';
@@ -55,8 +57,8 @@
   const templates = $derived(board.board?.cardProperties ?? []);
   const template = $derived(displayProperty(view.fields.dateProperty, templates));
   const clock = new MinuteClock();
-  const nowMs = $derived(clock.now);
-  const today = $derived(dateOfInstant(nowMs, regional.timeZone));
+  const deviceToday = new DeviceToday(() => regional.timeZone);
+  const today = $derived(deviceToday.date);
 
   const period = new Period(
     untrack(() => view.id),
@@ -96,6 +98,7 @@
     return weeksOfMonth(month, regional.weekStart);
   });
   const visibleDays = $derived(weeks[0] ?? [selected]);
+  const shown = $derived(shownDays(scale, weeks, month));
   const placed = $derived(new Placed(cards, template, regional, locale, weeks.flat()));
   const timeLayout = $derived(
     timeGrid
@@ -145,8 +148,7 @@
   }
 
   function pick(date: CalendarDate): void {
-    undated.open = false;
-    select(date);
+    selectOnly(date);
     if (bars && !timeGrid) dayOpen = true;
   }
 
@@ -170,9 +172,7 @@
     users: board.workspace.users,
     cardHref,
     board,
-    onChangeDate: writable
-      ? (cardId: string, line: HTMLElement | undefined) => void changeDate(cardId, line)
-      : undefined,
+    onChangeDate: writable ? openDatePicker : undefined,
   });
   const fixed = $derived(
     writable
@@ -274,9 +274,9 @@
   const createOnTime = (date: CalendarDate, value: DateValue): void => {
     void maker.on(date, value);
   };
-  const openDatePicker = (cardId: string, line: HTMLElement | undefined): void => {
+  function openDatePicker(cardId: string, line: HTMLElement | undefined): void {
     void changeDate(cardId, line);
-  };
+  }
   const moveDays = (by: number): void => {
     void move(by);
   };
@@ -336,6 +336,10 @@
     onscale={setScale}
     onstep={step}
     ontoday={goToday}
+    {today}
+    {shown}
+    {locale}
+    schedule={() => scheduleOf(board, view, placed, shown, today)}
     undated={placed.undated.length}
     undatedOpen={undated.open}
     bind:undatedButton={undated.button}
@@ -363,7 +367,7 @@
           layout={timeLayout}
           {today}
           {selected}
-          {nowMs}
+          nowMs={clock.now}
           {finger}
           editable={creatable}
           {board}

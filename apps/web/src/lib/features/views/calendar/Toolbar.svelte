@@ -15,9 +15,14 @@
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { CalendarDate } from '$lib/logic/dates.ts';
+  import type { Days } from '$lib/logic/dependencies.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import CopySchedule from './CopySchedule.svelte';
   import { isTimeGrid, type Scale } from './period.svelte.ts';
+  import type { ScheduleCopy } from './schedule.ts';
+  import TodayButton from './TodayButton.svelte';
 
   interface Props {
     /** The name of the month, week, 3-day span, or day in view. */
@@ -27,6 +32,12 @@
     onscale: (scale: Scale) => void;
     onstep: (by: number) => void;
     ontoday: () => void;
+    today: CalendarDate;
+    /** The first and the last day in view. */
+    shown: Days;
+    locale: string;
+    /** The dated cards of the period in view, to copy. */
+    schedule: () => ScheduleCopy;
     /** How many cards have no date, whether their list is open, and what opens it. */
     undated: number;
     undatedOpen: boolean;
@@ -42,6 +53,10 @@
     onscale,
     onstep,
     ontoday,
+    today,
+    shown,
+    locale,
+    schedule,
     undated,
     undatedOpen,
     onundated,
@@ -106,14 +121,7 @@
   >
     <ChevronRightIcon />
   </IconButton>
-  <Button
-    variant="outline"
-    data-testid="calendar-today"
-    class="roomy:h-touch roomy:px-3"
-    onclick={ontoday}
-  >
-    {m.calendar_today()}
-  </Button>
+  <TodayButton {today} {shown} {locale} testId="calendar-today" {ontoday} />
   <h2
     data-testid="calendar-period"
     aria-live="polite"
@@ -135,7 +143,7 @@
           size="sm"
           aria-pressed={scale === choice.id}
           data-scale={choice.id}
-          class="h-7 px-2 active:not-aria-[haspopup]:translate-y-0 roomy:h-touch roomy:px-2"
+          class="h-7 px-2 active:not-aria-[haspopup]:translate-y-0 roomy:h-touch roomy:min-w-touch roomy:px-2"
           onclick={() => {
             onscale(choice.id);
           }}
@@ -165,6 +173,7 @@
     >
       <ClockIcon />
     </IconButton>
+    <CopySchedule {schedule} />
     <Button
       bind:ref={undatedButton}
       variant="ghost"
