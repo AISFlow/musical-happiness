@@ -37,6 +37,8 @@ import type { CopyStatus } from '$lib/logic/view-copy-status.svelte.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
+import { inRowOrder } from './row-order.ts';
+
 export interface ViewExportLoaders {
   csv?: () => Promise<{
     saveViewCsv: (board: BoardStore, view: BoardView, cards: readonly Card[]) => Promise<void>;
@@ -95,9 +97,9 @@ export function rnrStudioActions(
 }
 
 /**
- * "Copy as CSV" and "Copy as Markdown table", of a view that is a table: the cards
- * it shows as they are when the line is pressed, on the clipboard, and what came of
- * it said by `status`.
+ * "Copy as CSV" and "Copy as Markdown table", of a view that is a table: its rows
+ * as they are when the line is pressed, on the clipboard, and what came of it said
+ * by `status`.
  */
 function copyActions(
   board: BoardStore,
@@ -106,7 +108,7 @@ function copyActions(
   status: CopyStatus,
 ): MenuAction[] {
   const copy = (format: TableFormat): void => {
-    const cards = exportCards();
+    const cards = inRowOrder(board, view, exportCards());
     const count = cards.length;
     const text = loadModule(
       () => import('./view-csv.ts'),
@@ -117,7 +119,7 @@ function copyActions(
       if (!mod) throw new Error('what writes a table did not load');
       return mod.viewTable(board, view, cards, format);
     });
-    void status.follow(copyWhenRead(text), {
+    void status.copy(text, copyWhenRead, {
       copied: format === 'csv' ? m.table_copied_csv({ count }) : m.table_copied_markdown({ count }),
       refused: m.table_copy_refused(),
     });

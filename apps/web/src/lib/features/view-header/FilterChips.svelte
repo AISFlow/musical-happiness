@@ -1,8 +1,8 @@
 <!--
   What the view is narrowed by, a chip a condition or group of conditions of
   its filter (filter-text.ts has their words), beside the quick filters in the
-  strip under the header (HeaderStrip.svelte). A condition still without a value
-  narrows nothing and has no chip.
+  strip under the header (HeaderStrip.svelte). What narrows nothing, such as a
+  condition still without a value, has no chip.
 
   An editor takes one out with its ✕, or all of them with "Clear all": the
   view's own filter changes, for everyone who opens it, in one step of undo. The
@@ -70,7 +70,7 @@
   role="group"
   aria-label={m.view_filter_chips()}
   data-testid="filter-chips"
-  class="contents"
+  class="flex shrink-0 items-center gap-1.5"
 >
   {#if filter.operation === 'or' && chips.length > 1}
     <span class="shrink-0 text-sm text-muted-foreground">{m.view_filter_any()}</span>

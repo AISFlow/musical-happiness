@@ -18,13 +18,13 @@
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { page, pane, Room } from '$lib/layout/room.svelte.ts';
   import { datesWritable } from '$lib/logic/calendar.ts';
-  import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
+  import type { CalendarDate } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
   import { barBox, DAY_WIDTH, xOfDay, zoomOf, type Axis } from '$lib/logic/gantt.ts';
   import type { GanttZoom } from '$lib/logic/view-members.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { registerNewCard } from '$lib/state/new-card.ts';
 
-  import { MinuteClock } from '../calendar/clock.svelte.ts';
   import DayPicker from '../calendar/DayPicker.svelte';
   import { scheduleOf, type ScheduleCopy } from '../calendar/schedule.ts';
   import { UndatedColumn } from '../calendar/undated-column.svelte.ts';
@@ -47,9 +47,9 @@
   let { board, view, cards, cardHref, onOpenCard }: ViewProps = $props();
 
   const locale = $derived(board.workspace.locale);
-  const clock = new MinuteClock();
+  const deviceToday = new DeviceToday(() => board.workspace.regional.timeZone);
   /** Today, on the reader's calendar. */
-  const today = $derived(dateOfInstant(clock.now, board.workspace.regional.timeZone));
+  const today = $derived(deviceToday.date);
   /** The zoom a reader who may not change the view chose: theirs until another view is shown. */
   let ownZoom = $state<GanttZoom | undefined>(undefined);
   const zoom = $derived((board.canEdit ? undefined : ownZoom) ?? zoomOf(view.fields.ganttZoom));

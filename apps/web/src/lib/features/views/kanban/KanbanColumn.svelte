@@ -17,7 +17,7 @@
   import type { BoardStore } from '$lib/state/board.svelte.ts';
 
   import { badgesOf, changeOption, type FaceContext } from './board-data.ts';
-  import { cardLimitOf, setCardLimit, type LimitedColumn } from './card-limits.ts';
+  import { cardLimitOf, limitKey, setCardLimit, type LimitedColumn } from './card-limits.ts';
   import CardLimit from './CardLimit.svelte';
   import ColumnHeading from './ColumnHeading.svelte';
   import ColumnMenu from './ColumnMenu.svelte';
@@ -63,6 +63,8 @@
     carried: Card | undefined;
     carriedCount: number;
     selectedIds: readonly string[];
+    /** The card the arrow keys go to (board-keys.svelte.ts): drawn, if it is one of this column. */
+    wantedId: string | undefined;
     /** Hidden while dragged by pointer so touch events keep targeting it. */
     hidden: boolean;
     /** Carried by keyboard drag: heading stands in and holds focus. */
@@ -101,6 +103,7 @@
     carried,
     carriedCount,
     selectedIds,
+    wantedId,
     hidden,
     lifted,
     renaming,
@@ -198,7 +201,12 @@
     const inSight = cardsBetween(tops, scrollTop - screen, scrollTop + 2 * screen, gap, gapHeight);
     const pin = (cardId: string | undefined): number =>
       cardId === undefined ? -1 : (atOf.get(cardId) ?? -1);
-    const runs = drawnRuns(staying.length, inSight, [pin(focusId), gap, pin(opened)]);
+    const runs = drawnRuns(staying.length, inSight, [
+      pin(focusId),
+      gap,
+      pin(opened),
+      pin(wantedId),
+    ]);
     return piecesOf(group.cards, dragged, gap, runs, heights);
   });
 
@@ -249,7 +257,9 @@
     optionId: option.id,
   });
   const limit = $derived(cardLimitOf(limited));
-  let limitOpen = $state(false);
+  const limitedKey = $derived(limitKey(limited));
+  /** The field of the limit is open; closed as another column takes the place of this one. */
+  let limitOpen = $derived(limitedKey === '');
 </script>
 
 <section

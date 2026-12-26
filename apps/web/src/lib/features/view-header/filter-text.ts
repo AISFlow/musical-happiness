@@ -3,15 +3,15 @@
  * or Done", "Name contains draft". For the chips that say what a view is
  * narrowed by (FilterChips.svelte).
  *
- * A condition still without a value to compare with lets every card through
- * (logic/filter.ts): it says nothing, and has no words.
+ * What narrows nothing (logic/view-filter.ts), such as a condition still without
+ * a value, has no words: the chips say what cards are left out by.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { filterConditionDisplayString } from '$lib/logic/filter-conditions.ts';
 import { DONE_FILTER_ID } from '$lib/logic/filter-done.ts';
 import { isFilterPeriod } from '$lib/logic/filter-period.ts';
 import { displayCalendarDate } from '$lib/logic/format.ts';
-import type { Regional } from '$lib/logic/regional.ts';
+import { filterNarrows, type FilteredBoard } from '$lib/logic/view-filter.ts';
 import {
   DYNAMIC_FILTER_ME,
   DYNAMIC_FILTER_TODAY,
@@ -20,16 +20,13 @@ import {
   type FilterClause,
   type FilterCondition,
   type FilterGroup,
-  type PropertyTemplate,
 } from '$lib/logic/wire.ts';
 
 import { filterValueTypeOf, takesValue } from './filter-edit.ts';
 import { conditionNamesOf, PERIOD_NAMES, propertyName } from './texts.ts';
 
-export interface FilterReader {
-  templates: readonly PropertyTemplate[];
+export interface FilterReader extends FilteredBoard {
   locale: string;
-  timeZone: Regional['timeZone'];
   /** The name a person is shown by. */
   personName: (userId: string) => string;
   /** The current moment, which decides whether a day shows its year; the clock's when not given. */
@@ -47,10 +44,9 @@ function dayText(value: string, { locale, timeZone, now }: FilterReader): string
   );
 }
 
-/** What a condition compares with, in words; undefined where there is nothing yet. */
-function valueText(clause: FilterClause, reader: FilterReader): string | undefined {
-  const [first] = clause.values;
-  if (!first) return undefined;
+/** What a condition compares with, in words. */
+function valueText(clause: FilterClause, reader: FilterReader): string {
+  const [first = ''] = clause.values;
   const any = new Intl.ListFormat(reader.locale, { type: 'disjunction' });
   switch (filterValueTypeOf(clause.propertyId, reader.templates)) {
     case 'options': {
@@ -67,14 +63,14 @@ function valueText(clause: FilterClause, reader: FilterReader): string | undefin
         ),
       );
     case 'date':
-      if (clause.condition !== 'isWithin') return dayText(first, reader);
-      return isFilterPeriod(first) ? PERIOD_NAMES[first]() : undefined;
+      if (isFilterPeriod(first)) return PERIOD_NAMES[first]();
+      return dayText(first, reader) ?? first;
     default:
       return first;
   }
 }
 
-function clauseText(clause: FilterClause, reader: FilterReader): string | undefined {
+function clauseText(clause: FilterClause, reader: FilterReader): string {
   const { propertyId, condition } = clause;
   if (propertyId === DONE_FILTER_ID) {
     return condition === 'isNotSet' ? m.viewheader_quick_incomplete() : m.view_filter_done();
@@ -90,7 +86,6 @@ function clauseText(clause: FilterClause, reader: FilterReader): string | undefi
   );
   if (!takesValue(condition)) return m.view_filter_state({ property, condition: conditionText });
   const value = valueText(clause, reader);
-  if (value === undefined) return undefined;
   if (PLAIN.includes(condition)) return m.view_filter_value({ property, value });
   return m.view_filter_comparison({ property, condition: conditionText, value });
 }
@@ -100,13 +95,13 @@ export function filterText(
   part: FilterClause | FilterGroup,
   reader: FilterReader,
 ): string | undefined {
+  if (!filterNarrows(part, reader)) return undefined;
   if (!isFilterGroup(part)) return clauseText(part, reader);
   const texts = part.filters.flatMap((each) => {
     const text = filterText(each, reader);
     if (text === undefined) return [];
     return [isFilterGroup(each) ? `(${text})` : text];
   });
-  if (texts.length === 0) return undefined;
   const type = part.operation === 'or' ? 'disjunction' : 'conjunction';
   return new Intl.ListFormat(reader.locale, { type }).format(texts);
 }

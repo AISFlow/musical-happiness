@@ -28,7 +28,7 @@
 
   function copy(): void {
     const { text, count } = schedule();
-    void copying.follow(copyWhenRead(Promise.resolve(text)), {
+    void copying.copy(Promise.resolve(text), copyWhenRead, {
       copied: m.calendar_schedule_copied({ count }),
       refused: m.table_copy_refused(),
     });

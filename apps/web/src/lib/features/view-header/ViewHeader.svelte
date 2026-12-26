@@ -455,7 +455,9 @@
   {view}
   copySaid={copying.said}
   onFilterEmptied={() => {
-    header?.querySelector<HTMLElement>('[data-tool="filter"]')?.focus();
+    // While the search field stands over the folded row, the tools are out of reach.
+    const next = searchBar ? 'input[type="search"]' : '[data-tool="filter"]';
+    header?.querySelector<HTMLElement>(next)?.focus();
   }}
 />
 

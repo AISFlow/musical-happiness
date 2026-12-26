@@ -38,7 +38,7 @@
   import { Selection, type Activation } from '../selection.svelte.ts';
 
   import { addGroup, faceContextOf, propertiesForColumn } from './board-data.ts';
-  import { boardKeys } from './board-keys.ts';
+  import { BoardKeys } from './board-keys.svelte.ts';
   import ColumnTabs from './ColumnTabs.svelte';
   import DragLayer from './DragLayer.svelte';
   import { CARD_MESSAGES, COLUMN_MESSAGES } from './drag-messages.ts';
@@ -261,7 +261,6 @@
     },
     messages: COLUMN_MESSAGES,
     itemLabel: (id) => nameOfOption(optionIdOf(id)),
-    // The device buzzes when a resting finger has picked something up, unless the reader turned that off.
     pointer: readerPointer,
   });
 
@@ -279,6 +278,8 @@
       detachColumns?.();
     };
   };
+
+  const keys = new BoardKeys((optionId) => listsById.get(columnIdOf(optionId))?.items ?? NONE);
 
   const cardDrag = $derived(cardSort.active);
   const columnDrag = $derived(columnSort.active);
@@ -384,7 +385,7 @@
       ]}
       onscroll={paging.onScroll}
       {@attach attachDrag}
-      {@attach boardKeys}
+      {@attach keys.attach}
     >
       {#each columnEntries as entry, drawnAt (entry.kind === 'gap' ? ' gap' : entry.group.option.id)}
         {#if entry.kind === 'column'}
@@ -413,6 +414,7 @@
             carried={cardDrag?.mode === 'keyboard' ? draggedCard : undefined}
             carriedCount={cardDrag?.itemIds.length ?? 1}
             {selectedIds}
+            wantedId={keys.wanted}
             hidden={columnDrag?.mode === 'pointer' && columnDrag.itemId === id}
             lifted={columnDrag?.mode === 'keyboard' && columnDrag.itemId === id}
             renaming={renamingId === entry.group.option.id}

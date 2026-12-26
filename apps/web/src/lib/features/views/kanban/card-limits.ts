@@ -5,10 +5,12 @@
  * The reader's own: the view is not changed, and nothing of it goes to the
  * server. It is remembered on the device (lib/state/view-looks.ts) for each
  * column of each view, a key a column, so that two tabs that set two columns
- * keep both; a reader without an account keeps it for the visit. A view grouped
- * by another property has other columns, and theirs have limits of their own.
+ * keep both, and what another tab sets is followed here; a reader without an
+ * account keeps it for the visit. A view grouped by another property has other
+ * columns, and theirs have limits of their own.
  */
-import { SvelteMap } from 'svelte/reactivity';
+import { on } from 'svelte/events';
+import { createSubscriber, SvelteMap } from 'svelte/reactivity';
 
 import { readStored } from '$lib/device-storage.ts';
 import { keepLook, lookKey } from '$lib/state/view-looks.ts';
@@ -27,12 +29,27 @@ export interface LimitedColumn {
 
 const LOOK = 'kanban-limit';
 
-/** What was set on this page, by reader and column; undefined for a limit taken away. */
-const chosen = new SvelteMap<string, number | undefined>();
+/** What the device did not keep (no reader, storage off or full), by column: it lasts for the visit. */
+const unkept = new SvelteMap<string, number | undefined>();
+
+/** Has what is on the device read again, while a column shows its limit. */
+let reread: (() => void) | undefined;
+const followDevice = createSubscriber((update) => {
+  reread = update;
+  const off = on(window, 'storage', update);
+  return () => {
+    off();
+    reread = undefined;
+  };
+});
 
 const partOf = ({ viewId, propertyId, optionId }: LimitedColumn): string =>
   `${viewId}:${propertyId}:${optionId}`;
-const slotOf = (column: LimitedColumn): string => `${column.reader ?? ''}:${partOf(column)}`;
+
+/** Names a column for its reader: the key its limit is kept under. */
+export function limitKey(column: LimitedColumn): string {
+  return lookKey(column.reader ?? '', LOOK, partOf(column));
+}
 
 /** The limit a text says: a whole number from 1 to `MAX_CARD_LIMIT`; undefined for anything else. */
 export function parseCardLimit(text: string): number | undefined {
@@ -43,17 +60,16 @@ export function parseCardLimit(text: string): number | undefined {
 }
 
 export function cardLimitOf(column: LimitedColumn): number | undefined {
-  const slot = slotOf(column);
-  if (chosen.has(slot)) return chosen.get(slot);
-  const { reader } = column;
-  return reader
-    ? parseCardLimit(readStored(lookKey(reader, LOOK, partOf(column))) ?? '')
-    : undefined;
+  const key = limitKey(column);
+  if (unkept.has(key)) return unkept.get(key);
+  followDevice();
+  return column.reader ? parseCardLimit(readStored(key) ?? '') : undefined;
 }
 
 /** Gives the column a limit, or takes the one it has away (undefined). */
 export function setCardLimit(column: LimitedColumn, limit: number | undefined): void {
-  chosen.set(slotOf(column), limit);
-  // Storage off or full, no reader, or another signed in here since: kept for the visit.
-  keepLook(column.reader, LOOK, partOf(column), limit?.toString() ?? null);
+  const key = limitKey(column);
+  if (keepLook(column.reader, LOOK, partOf(column), limit?.toString() ?? null)) unkept.delete(key);
+  else unkept.set(key, limit);
+  reread?.();
 }

@@ -40,6 +40,7 @@
 
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import { copyWhenRead } from '$lib/editor/copy-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
   import { page, pane } from '$lib/layout/room.svelte.ts';
@@ -56,7 +57,7 @@
   import { useBoardAutofillOpener } from '$lib/state/board-autofill.svelte.ts';
   import { bulkProperties, cardAfter, sharedValue } from './bulk-bar.ts';
   import BulkValueEditor from './BulkValueEditor.svelte';
-  import { copyCards } from './copy-cards.ts';
+  import { cardsTable } from './cards-table.ts';
   import type { Selection } from './selection.svelte.ts';
 
   interface Props {
@@ -161,7 +162,7 @@
     const ids = selection.inViewOrder();
     const chosenCards = ids.flatMap((id) => board.cardsById.get(id) ?? []);
     const count = chosenCards.length;
-    void copying.follow(copyCards(board, view, chosenCards, format), {
+    void copying.copy(cardsTable(board, view, chosenCards, format), copyWhenRead, {
       copied: format === 'csv' ? m.table_copied_csv({ count }) : m.table_copied_markdown({ count }),
       refused: m.table_copy_refused(),
     });

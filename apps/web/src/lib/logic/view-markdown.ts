@@ -4,7 +4,9 @@
  *
  * Anyone who may write on a board writes these texts, and whoever copies them
  * pastes them somewhere else: what Markdown would read as a mark, a link, a
- * picture or HTML is escaped, so that a title says there what it says here.
+ * picture or HTML is escaped, so that a title says there what it says here. An
+ * address written out is left as it is: many places make a link of it, which
+ * goes where it says.
  */
 
 /** Every way a text breaks its line; a cell of a table and an item of a list have one line. */

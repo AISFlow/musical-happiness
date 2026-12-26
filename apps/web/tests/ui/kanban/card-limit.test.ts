@@ -1,6 +1,6 @@
 /**
  * The limit a reader gives a column of a board (features/views/kanban/CardLimit.svelte,
- * card-limits.ts) and the keys that go between its cards (board-keys.ts), over the
+ * card-limits.ts) and the keys that go between its cards (board-keys.svelte.ts), over the
  * real store and the in-memory backend. How the badge looks and how large it is
  * under a finger need a browser.
  */
@@ -9,6 +9,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   cardLimitOf,
+  limitKey,
   MAX_CARD_LIMIT,
   parseCardLimit,
 } from '$lib/features/views/kanban/card-limits.ts';
@@ -33,8 +34,8 @@ afterEach(() => {
   scrollIntoView.mockClear();
 });
 
-async function mount(readOnly = false) {
-  const { board } = await openFirstBoard(setup([PLAN]));
+async function mount(readOnly = false, plan = PLAN) {
+  const { board } = await openFirstBoard(setup([plan]));
   localStorage.setItem(VIEW_READER, board.workspace.me?.id ?? '');
   if (readOnly) board.permissions = { ...READ_ONLY_PERMISSIONS };
   const view = viewCalled(board, 'Board');
@@ -139,6 +140,48 @@ describe('the limit of a column', () => {
     expect(kept()).toEqual([]);
   });
 
+  it('follows what another tab sets and takes away', async () => {
+    const { board, viewId } = await mount();
+    await setLimit('3');
+    await waitFor(() => {
+      expect(badge()).toHaveTextContent('2 / 3');
+    });
+    const key = limitKey({
+      reader: board.workspace.me?.id,
+      viewId,
+      propertyId: 'status',
+      optionId: 'todo',
+    });
+    expect(localStorage.getItem(key)).toBe('3');
+    localStorage.setItem(key, '1');
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: '1' }));
+    await waitFor(() => {
+      expect(badge()).toHaveTextContent('2 / 1');
+    });
+    cleanup();
+
+    // With no board shown nothing hears it: it is read again as one is.
+    localStorage.setItem(key, '7');
+    render(KanbanHarness, { props: { board, viewId } });
+    expect(badge()).toHaveTextContent('2 / 7');
+  });
+
+  it('closes its field as a column of another property takes the place of its own', async () => {
+    const { board, viewId } = await mount();
+    const input = await askForLimit('');
+    await fireEvent.input(input, { target: { value: '4' } });
+    await board.setViewFields(
+      viewId,
+      { groupBy: 'stage', visibleGroups: ['', 'early'] },
+      'groupBy',
+    );
+    await waitFor(() => {
+      expect(within('early', '[data-column-heading]')).toBeInTheDocument();
+      expect(document.querySelector('[data-testid="card-limit-form"]')).toBeNull();
+    });
+    expect(document.querySelector('[data-card-limit]')).toBeNull();
+  });
+
   it('refuses what is no limit, and says what is', async () => {
     await mount();
     const input = await askForLimit();
@@ -206,6 +249,50 @@ describe('the keys of a board', () => {
     await waitFor(() => {
       expect(onOpenCard).toHaveBeenCalledOnce();
     });
+  });
+
+  it('make one card of an N held down', async () => {
+    const { board } = await mount();
+    card(board, 'Gamma').focus();
+    await press('n');
+    expect(await press('n', { repeat: true })).toBe(true);
+    expect(await press('n', { repeat: true })).toBe(true);
+    await waitFor(() => {
+      expect(board.cards).toHaveLength(4);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(board.cards).toHaveLength(4);
+  });
+
+  it('go by the order of a long column, to cards it has not drawn', async () => {
+    const [seed] = PLAN.cards;
+    if (!seed) throw new Error('the plan has no card');
+    const many = Array.from({ length: 200 }, (_, at) => ({
+      ...seed,
+      id: `m${at}`,
+      title: `Card ${at}`,
+      fields: { ...seed.fields, order: `V${String(at).padStart(3, '0')}V` },
+    }));
+    const { board } = await mount(false, { ...PLAN, cards: many });
+    const drawn = (title: string): HTMLElement | null =>
+      document.querySelector(`[data-card="${cardCalled(board, title).id}"]`);
+    expect(drawn('Card 0')).not.toBeNull();
+    expect(drawn('Card 199')).toBeNull();
+
+    // At the far end of the column, what is near its start is not drawn.
+    const list = within('todo', '[data-column-cards]');
+    const whole = list.querySelector<HTMLElement>(':scope > [aria-hidden]')?.style.height ?? '';
+    list.scrollTop = parseFloat(whole) - 100;
+    await fireEvent.scroll(list);
+    await waitFor(() => {
+      expect(drawn('Card 199')).not.toBeNull();
+      expect(drawn('Card 0')).toBeNull();
+    });
+    within('todo', '[data-column-heading]').focus();
+    await press('ArrowDown');
+    expect(drawn('Card 0')).toHaveFocus();
+    for (let step = 1; step <= 12; step += 1) await press('ArrowDown', { repeat: step > 1 });
+    expect(drawn('Card 12')).toHaveFocus();
   });
 
   it('are left to a button inside a card, and make nothing for a reader', async () => {

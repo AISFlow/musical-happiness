@@ -1,9 +1,15 @@
 /**
- * What the last copy of a view came to, as a live region says it: that it is on
- * the clipboard, or that the browser refused it. The words go after a while, and
- * those of a copy asked for later take the place of an earlier one's, however
- * late the earlier one ends.
+ * A copy of a view, and what it came to as a live region says it: that it is on
+ * the clipboard, or that the browser refused it. The words go after a while.
+ *
+ * A text may take a while to be read (the names of files, what writes a table),
+ * and the browser puts each copy on the clipboard as its text arrives. The copy
+ * asked for last is the one that is to stay there: an earlier one, of whichever
+ * control, whose text arrives later is given up without a word.
  */
+
+/** Counts the copies asked for, of every control: the last one's number is the highest. */
+let asked = 0;
 
 /** How long the words stay, in milliseconds: long enough to read a refusal. */
 const SHOWN_FOR = 4000;
@@ -19,22 +25,32 @@ export class CopyStatus {
   #turn = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Says how `copying` ends, once it has. */
-  async follow(copying: Promise<void>, words: CopyWords): Promise<void> {
+  /** Puts `text` on the clipboard by `write`, which is called at once, within the press, and says how it ends. */
+  async copy(
+    text: Promise<string>,
+    write: (text: Promise<string>) => Promise<void>,
+    words: CopyWords,
+  ): Promise<void> {
     this.stop();
     const turn = this.#turn;
-    const outcome = await copying.then(
+    asked += 1;
+    const mine = asked;
+    const read = text.then((ready) => {
+      if (mine !== asked) throw new Error('another copy was asked for since');
+      return ready;
+    });
+    const outcome = await write(read).then(
       () => words.copied,
       () => words.refused,
     );
-    if (turn !== this.#turn) return;
+    if (turn !== this.#turn || mine !== asked) return;
     this.said = outcome;
     this.#timer = setTimeout(() => {
       this.said = '';
     }, SHOWN_FOR);
   }
 
-  /** Says nothing more: another copy was asked for, or what shows the words is gone. */
+  /** Says nothing more: another copy was asked for here, or what shows the words is gone. */
   stop(): void {
     this.#turn += 1;
     clearTimeout(this.#timer);

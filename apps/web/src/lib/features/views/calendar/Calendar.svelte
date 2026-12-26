@@ -20,9 +20,10 @@
     weeksOfMonth,
     type BarGrip,
   } from '$lib/logic/calendar.ts';
-  import { addDays, dateOfInstant, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
+  import { addDays, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
   import type { Card } from '$lib/logic/wire.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import { registerNewCard } from '$lib/state/new-card.ts';
 
   import type { ViewProps } from '../props.ts';
@@ -56,8 +57,8 @@
   const templates = $derived(board.board?.cardProperties ?? []);
   const template = $derived(displayProperty(view.fields.dateProperty, templates));
   const clock = new MinuteClock();
-  const nowMs = $derived(clock.now);
-  const today = $derived(dateOfInstant(nowMs, regional.timeZone));
+  const deviceToday = new DeviceToday(() => regional.timeZone);
+  const today = $derived(deviceToday.date);
 
   const period = new Period(
     untrack(() => view.id),
@@ -366,7 +367,7 @@
           layout={timeLayout}
           {today}
           {selected}
-          {nowMs}
+          nowMs={clock.now}
           {finger}
           editable={creatable}
           {board}

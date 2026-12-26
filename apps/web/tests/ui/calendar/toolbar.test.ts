@@ -113,6 +113,18 @@ describe('a calendar', () => {
     expect(today()).not.toHaveAttribute('data-away');
   });
 
+  it('goes to the new day as soon as it is midnight for the reader', async () => {
+    vi.useRealTimers();
+    // 15 seconds before December ends in Seoul.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 14, 59, 45), shouldAdvanceTime: true });
+    await mount();
+    expect(today()).not.toHaveAttribute('data-away');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(today()).toHaveAttribute('data-away');
+    await fireEvent.click(today());
+    expect(screen.getByTestId('calendar-period')).toHaveTextContent('January 2027');
+  });
+
   it('copies the dated cards of the month in view, and says so', async () => {
     const writeText = fakeClipboard();
     await mount();

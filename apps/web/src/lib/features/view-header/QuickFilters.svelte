@@ -60,7 +60,7 @@
       quickFilters.opened(shown);
     });
   }}
-  class="contents"
+  class="flex shrink-0 items-center gap-1.5"
 >
   {#each offered as id (id)}
     <button

@@ -12,6 +12,7 @@
   import { pane } from '$lib/layout/room.svelte.ts';
   import { offeredQuickFilters } from '$lib/logic/quick-filter.ts';
   import { userDisplayName } from '$lib/logic/users.ts';
+  import { filterNarrows } from '$lib/logic/view-filter.ts';
   import type { BoardView, FilterGroup } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
 
@@ -37,6 +38,7 @@
 
   const reader = $derived<FilterReader>({
     templates: board.board?.cardProperties ?? [],
+    doneWhen: board.board?.doneWhen,
     locale: board.workspace.locale,
     timeZone: board.workspace.regional.timeZone,
     personName: (userId: string) => {
@@ -44,13 +46,16 @@
       return user ? userDisplayName(user) : m['centerPanel.unknown-user']();
     },
   });
-  const chips = $derived(
-    filterEntries(view.fields.filter).flatMap((entry): FilterChip[] => {
+  const chips = $derived.by<FilterChip[]>(() => {
+    const { filter } = view.fields;
+    // Where any one condition is enough, one still without a value lets every card through.
+    if (!filterNarrows(filter, reader)) return [];
+    return filterEntries(filter).flatMap((entry) => {
       if (entry.kind === 'kept') return [];
       const text = filterText(entry.kind === 'clause' ? entry.clause : entry.group, reader);
       return text === undefined ? [] : [{ entry, text }];
-    }),
-  );
+    });
+  });
 </script>
 
 {#if offered.length > 0 || chips.length > 0}

@@ -46,6 +46,12 @@ export const PLAN = {
       { id: 'ready', name: 'Ready', type: 'checkbox', options: [] },
       { id: 'due', name: 'Due', type: 'date', options: [] },
       { id: 'after', name: 'After', type: 'relation', options: [] },
+      {
+        id: 'stage',
+        name: 'Stage',
+        type: 'select',
+        options: [{ id: 'early', label: 'Early', color: 'gray' }],
+      },
     ],
   },
   views: [

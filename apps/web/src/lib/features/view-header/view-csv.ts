@@ -44,7 +44,7 @@ export async function saveViewCsv(
   saveBlob(csvBlob(csvText(rows)), csvFileName(boardTitle, viewTitle(view)));
 }
 
-/** The cards of the view, as it shows them, as a table to paste elsewhere. */
+/** `cards` with the properties the view shows, as a table to paste elsewhere. */
 export function viewTable(
   board: BoardStore,
   view: BoardView,

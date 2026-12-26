@@ -5,12 +5,13 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { filterText, type FilterReader } from '$lib/features/view-header/filter-text.ts';
 import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
+import { pane } from '$lib/layout/room.svelte.ts';
 import { DONE_FILTER_ID } from '$lib/logic/filter-done.ts';
-import type { FilterClause, FilterGroup } from '$lib/logic/wire.ts';
+import type { BoardView, FilterClause, FilterGroup } from '$lib/logic/wire.ts';
 import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
@@ -63,6 +64,13 @@ describe('the chips of a filter', () => {
     expect(screen.queryByTestId('filter-chips')).toBeNull();
   });
 
+  it('are not there where any one condition is enough and one has no value: every card shows', async () => {
+    const { board } = await mount(group('or', ALPHA, clause('title', 'contains')));
+    const shown = viewCalled(board, 'Table');
+    expect(board.cardsOf(shown)).toHaveLength(board.cards.length);
+    expect(chips()).toEqual([]);
+  });
+
   it('take one condition out in one step of undo, and hand the focus to the next', async () => {
     const { board, stored } = await mount(group('and', TODO, ALPHA));
     await fireEvent.click(clear('Status: To do'));
@@ -85,6 +93,26 @@ describe('the chips of a filter', () => {
     });
   });
 
+  it('hand the focus to the search field where it stands over the tools of a narrow pane', async () => {
+    const root = document.documentElement.style;
+    root.setProperty('--container-view-row', '40rem');
+    root.fontSize = '16px';
+    pane.width = 390;
+    onTestFinished(() => {
+      root.removeProperty('--container-view-row');
+      root.fontSize = '';
+      pane.width = 0;
+    });
+    const { stored } = await mount(group('and', ALPHA));
+    await fireEvent.click(screen.getByRole('button', { name: 'Search cards' }));
+    clear('Title contains Alpha').focus();
+    await fireEvent.click(clear('Title contains Alpha'));
+    expect(stored()?.filters).toEqual([]);
+    await waitFor(() => {
+      expect(screen.getByRole('searchbox', { name: 'Search cards' })).toHaveFocus();
+    });
+  });
+
   it('are read, not changed, by a reader who may not change the view', async () => {
     await mount(group('and', TODO), true);
     expect(chips()).toEqual(['Status: To do']);
@@ -97,6 +125,7 @@ describe('a condition in words', () => {
     templates: PLAN.board.cardProperties,
     locale: 'en',
     timeZone: 'Asia/Seoul',
+    doneWhen: { kind: 'option', propertyId: 'status', optionIds: ['done'] },
     personName: () => 'Someone',
     now: Date.UTC(2026, 11, 16, 3),
   };
@@ -119,11 +148,14 @@ describe('a condition in words', () => {
 });
 
 describe('the copies in the "…" of a table', () => {
-  /** Opens "…" over a view that shows the cards to do. */
-  async function openMore(title: string): Promise<void> {
+  /** Opens "…" over a view that shows the cards to do, or as `fields` say. */
+  async function openMore(title: string, fields: Partial<BoardView['fields']> = {}): Promise<void> {
     const { board } = await openFirstBoard(setup([PLAN]));
     const view = viewCalled(board, title);
-    const shown = { ...view, fields: { ...view.fields, filter: group('and', TODO) } };
+    const shown = {
+      ...view,
+      fields: { ...view.fields, filter: group('and', TODO), ...fields },
+    };
     render(ViewHeader, {
       props: {
         board,
@@ -142,13 +174,16 @@ describe('the copies in the "…" of a table', () => {
     await tick();
   }
   const line = (id: string) => document.querySelector<HTMLElement>(`[data-action="${id}"]`);
+  async function press(id: string): Promise<void> {
+    const found = line(id);
+    if (!found) throw new Error(`"…" offers no ${id}`);
+    await fireEvent.click(found);
+  }
 
   it('give the cards the view shows, those its filter leaves out left out, and say so', async () => {
     const writeText = fakeClipboard();
     await openMore('Table');
-    const copy = line('copy-markdown');
-    if (!copy) throw new Error('"…" offers no copy');
-    await fireEvent.click(copy);
+    await press('copy-markdown');
     await waitFor(() => {
       expect(screen.getByTestId('copy-status')).toHaveTextContent(
         'Copied as a Markdown table. Cards: 2',
@@ -158,6 +193,36 @@ describe('the copies in the "…" of a table', () => {
       '| Alpha | To do | 3 | TRUE |',
       '| =1+1 \\| Beta | To do | 5 | FALSE |',
     ]);
+  });
+
+  it('have the rows group by group, without a group the view hides, and count those', async () => {
+    const writeText = fakeClipboard();
+    const everything = group('and');
+    await openMore('Table', {
+      filter: everything,
+      groupBy: 'status',
+      visibleGroups: ['done', 'todo'],
+    });
+    await press('copy-csv');
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledOnce();
+    });
+    const titles = (): string[] =>
+      (writeText.mock.lastCall?.[0] ?? '').split('\r\n').map((row) => row.split(',')[0] ?? '');
+    expect(titles()).toEqual(['"Title"', '"Gamma"', '"Alpha"', '"\'=1+1 | Beta"']);
+    cleanup();
+
+    await openMore('Table', {
+      filter: everything,
+      groupBy: 'status',
+      visibleGroups: ['done'],
+      hiddenGroups: ['todo'],
+    });
+    await press('copy-csv');
+    await waitFor(() => {
+      expect(screen.getByTestId('copy-status')).toHaveTextContent('Cards: 1');
+    });
+    expect(titles()).toEqual(['"Title"', '"Gamma"']);
   });
 
   it('are not offered by a view that is no table, which still saves its file', async () => {
