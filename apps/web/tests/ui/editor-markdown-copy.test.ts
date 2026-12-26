@@ -299,6 +299,7 @@ describe('a body copied as Markdown', () => {
     expect(copied(paragraph(text('a', 'code'), text('b', 'code', suggestedDelete)))).toBe('`ab`\n');
     // Right before what is not text a `<` is escaped too.
     expect(copied(paragraph(text('<'), text('b', 'bold')))).toBe('\\<**b**\n');
+    expect(copied(paragraph(text('1 < 2')))).toBe('1 \\< 2\n');
   });
 
   it('writes formulas with every backslash of theirs', () => {

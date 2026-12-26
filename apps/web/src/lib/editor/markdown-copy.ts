@@ -19,6 +19,8 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 
+import { escapeXml } from '$lib/logic/xml.ts';
+
 import { formatAttachmentTarget, type AttachmentLookup } from './attachments-markdown.ts';
 import {
   attr,
@@ -68,12 +70,34 @@ function lineOf(written: string): string {
 /** A backslash right before a `|`, itself behind none. */
 const BACKSLASH_AND_BAR = /(?<!\\)((?:\\\\)*)\\\|/;
 
+/** A comment of a formula, behind any number of whole `\\`. */
+const COMMENT = /(?<!\\)((?:\\\\)*)%.*/g;
+
+/** A formula in one line, without its comments: they end with their lines, and would hide the rest. */
+const formulaLine = (latex: string): string =>
+  /[\r\n]/.test(latex) ? inOneLine(latex.replace(COMMENT, '$1')) : latex;
+
+/** What a line may start another block with, in the middle of a paragraph too. */
+const MAY_START_A_BLOCK = /^(?:[-+*#>|:~`_<]|=+$|\d+[.)])/;
+
+/**
+ * A formula of its own. It is one paragraph to Markdown, so a blank line would end it, and
+ * `+ b` in a line of its own be a list: no line is blank, and where one could start another
+ * block all are one. Neither says anything in a formula. One without a sign is not written.
+ */
+function displayOf(latex: string): string {
+  const lines = latex.split(/[\r\n]+/).filter((line) => line.trim() !== '');
+  const parted = lines.slice(1).some((line) => MAY_START_A_BLOCK.test(line.trim()));
+  const written = parted ? formulaLine(latex) : lines.join('\n');
+  return written === '' ? '' : `$$${written}$$`;
+}
+
 /**
  * A formula in a line. In a cell `|` is written `\|`, and nothing writes a `\|` of the
  * formula itself: `\Vert` is the same sign.
  */
 function formulaOf(node: DocNode, inCell: boolean): string {
-  const latex = inOneLine(attr(node, 'latex'));
+  const latex = formulaLine(attr(node, 'latex'));
   const each = new RegExp(BACKSLASH_AND_BAR, 'g');
   return `$${inCell ? latex.replace(each, '$1\\Vert ').trim() : latex}$`;
 }
@@ -157,7 +181,7 @@ class CopyWriter {
       case 'codeBlock':
         return codeBlock(node);
       case 'blockMath':
-        return `$$${attr(node, 'latex')}$$`;
+        return displayOf(attr(node, 'latex'));
       case 'horizontalRule':
         return '---';
       case 'table':
@@ -240,12 +264,9 @@ class CopyWriter {
     const words = childrenOf(summary)
       .map((child) => this.#words(child))
       .join('')
-      .trim()
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .trim();
     const inner = this.blocks(childrenOf(content));
-    const open = `<details>\n<summary>${words}</summary>\n\n`;
+    const open = `<details>\n<summary>${escapeXml(words)}</summary>\n\n`;
     return `${open}${inner === '' ? '' : `${inner}\n\n`}</details>`;
   }
 

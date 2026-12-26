@@ -56,7 +56,7 @@ export function escaped(text: string): string {
   return text
     .replace(/[\r\n]+/g, ' ')
     .replace(/\\(?=[!-/:-@[-`{-~]|$)/g, '\\\\')
-    .replace(/[`*[\]~$]|<(?=[a-z/!?]|$)|&(?=#?\w+;)/gi, '\\$&')
+    .replace(/[`*[\]~$<]|&(?=#?\w+;)/g, '\\$&')
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\_');
 }
 
