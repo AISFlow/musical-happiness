@@ -421,11 +421,7 @@ async fn verify_board_preserves_custom_properties(ts: &TestServer, base: &str, t
         .ok_json();
     assert_eq!(reloaded.title, "Pack Passport & JR Pass", "card title");
     assert_eq!(
-        reloaded
-            .properties
-            .get("prop_priority")
-            .and_then(Value::as_str),
-        Some("CRITICAL"),
+        reloaded.properties["prop_priority"], "CRITICAL",
         "board custom properties preserved on Markdown PUT"
     );
     assert!(

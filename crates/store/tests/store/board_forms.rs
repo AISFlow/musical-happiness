@@ -81,10 +81,7 @@ pub(crate) fn token(seed: char) -> String {
 pub(crate) fn sent(kind: &str) -> FormSubmission {
     FormSubmission {
         title: "It broke".to_owned(),
-        values: json!({"kind": kind})
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
+        values: serde_json::from_value(json!({"kind": kind})).expect("an object"),
         ..FormSubmission::default()
     }
 }

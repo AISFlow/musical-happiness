@@ -6,13 +6,10 @@ use super::*;
 use crate::block::BlockType;
 
 fn block(id: &str, block_type: BlockType, fields: Value) -> Block {
-    let Value::Object(fields) = fields else {
-        panic!("fields are an object: {fields}");
-    };
     Block {
         id: id.to_owned(),
         block_type,
-        fields,
+        fields: serde_json::from_value(fields).expect("an object"),
         ..Block::default()
     }
 }
@@ -33,7 +30,7 @@ fn only_the_json_true_makes_a_template() {
     let mut card = block("c", BlockType::Card, json!({"isTemplate": "true"}));
     card.mark_template();
     assert_eq!(
-        Value::Object(card.fields.clone()),
+        Value::from(card.fields.clone()),
         json!({"isTemplate": true})
     );
     assert!(card.is_template());
@@ -64,7 +61,7 @@ fn an_attachment_names_its_file_by_file_id_only() {
     );
     attachment.set_attachment_file("copy.png".to_owned());
     assert_eq!(
-        Value::Object(attachment.fields),
+        Value::from(attachment.fields),
         json!({"fileId": "copy.png", "size": 3})
     );
 }

@@ -583,9 +583,7 @@ async fn db_triggers_refuse_diary_source_and_usage() {
         container_id: diary.id.clone(),
         block_type: BlockType::Entry,
         title: "2026-12-09".to_owned(),
-        fields: serde_json::json!({"date": "2026-12-09"})
-            .as_object()
-            .cloned()
+        fields: serde_json::from_value(serde_json::json!({"date": "2026-12-09"}))
             .expect("fields object"),
         ..Block::default()
     };

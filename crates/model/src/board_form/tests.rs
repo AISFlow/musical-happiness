@@ -196,7 +196,7 @@ fn a_field_of_a_property_gone_or_shown_on_a_value_gone_is_left_out() {
 fn submission(values: &Value) -> FormSubmission {
     FormSubmission {
         title: "It broke".to_owned(),
-        values: values.as_object().cloned().unwrap_or_default(),
+        values: serde_json::from_value(values.clone()).expect("an object"),
         consent_accepted: true,
         ..FormSubmission::default()
     }
@@ -212,7 +212,7 @@ fn a_hidden_field_is_not_required_and_its_answer_is_dropped() {
         })))
         .expect("taken");
     assert_eq!(
-        Value::Object(answers),
+        Value::from(answers),
         json!({"kind": "idea", "tags": ["x", "y"]})
     );
 }
@@ -340,7 +340,7 @@ fn an_empty_list_is_no_answer_but_of_a_multi_select() {
         .map(|definition| (definition.id.clone(), json!([])))
         .collect();
     let refused = public
-        .answers(&submission(&Value::Object(empty)))
+        .answers(&submission(&Value::from(empty)))
         .expect_err("refused");
     let every_but_multi_select: Vec<_> = definitions
         .iter()
@@ -396,7 +396,7 @@ fn a_list_of_one_empty_text_answers_no_question() {
         .map(|definition| (definition.id.clone(), json!([""])))
         .collect();
     let refused = public
-        .answers(&submission(&Value::Object(values)))
+        .answers(&submission(&Value::from(values)))
         .expect_err("refused");
     let every: Vec<_> = definitions
         .iter()
@@ -540,7 +540,7 @@ fn an_assignment_without_options_goes_and_a_choice_set_unasked_keeps_what_is_lef
     assert_eq!(pruned.check(&definitions), Ok(()));
     assert_eq!(pruned.random_assignment, None);
     assert_eq!(
-        Value::Object(pruned.default_properties),
+        Value::from(pruned.default_properties),
         json!({"source": "web", "labels": ["p"]})
     );
 }
@@ -557,7 +557,7 @@ fn the_values_set_unasked_win_and_stale_ones_go() {
     let mut definitions = board();
     definitions[6].options.retain(|option| option.id != "paper");
     let values = submitted_values(answers, &defaults, &definitions);
-    assert_eq!(Value::Object(values), json!({"kind": "idea"}));
+    assert_eq!(Value::from(values), json!({"kind": "idea"}));
 }
 
 #[test]

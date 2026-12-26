@@ -210,7 +210,7 @@ async fn a_rule_tells_those_of_its_people_who_read_the_board_and_says_who() {
     };
     let request = AutomationDryRunRequest {
         card_id: card.id.clone(),
-        properties: Some(json!({"kind": "bug"}).as_object().expect("values").clone()),
+        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
     };
     let dry = scene
         .test
@@ -289,7 +289,7 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
     };
     let request = AutomationDryRunRequest {
         card_id: card.id.clone(),
-        properties: Some(json!({"kind": "bug"}).as_object().expect("values").clone()),
+        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
     };
     let dry = scene
         .test
@@ -299,10 +299,7 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
     assert_eq!(dry.rules[0].effects, [told(&[&ann])]);
     let to_bug = BlockPatch {
         property_changes: PropertyChanges {
-            updated: json!({"kind": "bug"})
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
+            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
             ..PropertyChanges::default()
         },
         ..BlockPatch::default()
@@ -398,7 +395,7 @@ async fn a_suspended_owner_or_assignee_pauses_the_rule() {
             &scene.board_id,
             &AutomationDryRunRequest {
                 card_id: card.id.clone(),
-                properties: Some(json!({"kind": "bug"}).as_object().expect("map").clone()),
+                properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("map")),
             },
         )
         .await
@@ -454,7 +451,7 @@ async fn a_suspended_reader_is_told_nothing() {
             &scene.board_id,
             &AutomationDryRunRequest {
                 card_id: card.id.clone(),
-                properties: Some(json!({"kind": "bug"}).as_object().expect("map").clone()),
+                properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("map")),
             },
         )
         .await
@@ -515,10 +512,7 @@ async fn a_rule_fired_by_an_agent_carries_no_agent_token_name() {
     });
     let patch = BlockPatch {
         property_changes: PropertyChanges {
-            updated: json!({"kind": "bug"})
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
+            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
             ..PropertyChanges::default()
         },
         ..BlockPatch::default()
@@ -580,7 +574,7 @@ async fn clearing_an_absent_property_leaves_the_card_and_its_editor_alone() {
             &scene.board_id,
             &AutomationDryRunRequest {
                 card_id: card.id.clone(),
-                properties: Some(json!({"kind": "bug"}).as_object().expect("map").clone()),
+                properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("map")),
             },
         )
         .await
@@ -682,8 +676,8 @@ async fn editing_an_automation_comment_preserves_its_automation_badge() {
         .find(|block| block.block_type == BlockType::Comment)
         .expect("automation comment");
     assert_eq!(
-        comment.fields.get("automation"),
-        Some(&json!({"id": rule.id, "name": "Auto note"}))
+        comment.fields["automation"],
+        json!({"id": rule.id, "name": "Auto note"})
     );
 
     let patch = BlockPatch {
@@ -699,8 +693,8 @@ async fn editing_an_automation_comment_preserves_its_automation_badge() {
         .await
         .expect("comment edited");
     assert_eq!(
-        edited.fields.get("automation"),
-        Some(&json!({"id": rule.id, "name": "Auto note"})),
+        edited.fields["automation"],
+        json!({"id": rule.id, "name": "Auto note"}),
         "editing an automation comment must preserve fields.automation"
     );
     scene.test.teardown().await;
@@ -782,10 +776,7 @@ async fn batch_patch_turning_card_into_template_fires_no_rule() {
 
     let make_bug = BlockPatch {
         property_changes: PropertyChanges {
-            updated: json!({"kind": "bug"})
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
+            updated: serde_json::from_value(json!({"kind": "bug"})).expect("an object"),
             ..PropertyChanges::default()
         },
         ..BlockPatch::default()

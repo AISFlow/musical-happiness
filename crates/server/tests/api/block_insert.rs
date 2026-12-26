@@ -128,8 +128,8 @@ async fn make_card(client: &Client, base: &str, block: &Block, parent_id: &str) 
         card.insert("parentId".to_owned(), json!(parent_id));
     }
     for key in CARD_FIELDS {
-        if let Some(value) = block.fields.get(key) {
-            card.insert(key.to_owned(), value.clone());
+        if block.fields.contains_key(key) {
+            card.insert(key.to_owned(), block.fields[key].clone());
         }
     }
     if let Some(body) = &block.body {
@@ -139,7 +139,7 @@ async fn make_card(client: &Client, base: &str, block: &Block, parent_id: &str) 
         );
     }
     let created: Card = client
-        .post(&format!("{base}/cards"), &Value::Object(card))
+        .post(&format!("{base}/cards"), &Value::from(card))
         .await
         .created_json();
     Block::from(created)
@@ -148,10 +148,11 @@ async fn make_card(client: &Client, base: &str, block: &Block, parent_id: &str) 
 async fn make_view(client: &Client, base: &str, block: &Block) -> Block {
     let mut fields = block.fields.clone();
     let order = fields.remove("order");
-    let view_type = fields
-        .get("viewType")
-        .cloned()
-        .unwrap_or_else(|| json!("board"));
+    let view_type = if fields.contains_key("viewType") {
+        fields["viewType"].clone()
+    } else {
+        json!("board")
+    };
     let write: Value = client
         .post(
             &format!("{base}/views"),
@@ -198,8 +199,9 @@ async fn make_attachment(
     card_id: &str,
 ) -> Block {
     only_fields(block, &["fileId"]);
-    let file_id = if let Some(file_id) = block.fields.get("fileId").and_then(Value::as_str) {
-        file_id.to_owned()
+    let file_id = if block.fields.contains_key("fileId") {
+        let file_id = block.fields["fileId"].as_str();
+        file_id.expect("a file is named by a text").to_owned()
     } else {
         let name = if block.title.is_empty() {
             "attached.txt"

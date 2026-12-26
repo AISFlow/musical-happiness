@@ -725,10 +725,9 @@ fn check_copied_attachments(seen: &str, blocks: &[Block], file_id: &str) {
         .iter()
         .find(|block| block.block_type == BlockType::Card)
         .expect("the card is copied");
-    let order: Vec<&str> = card
-        .fields
-        .get("contentOrder")
-        .and_then(Value::as_array)
+    assert!(card.fields.contains_key("contentOrder"), "{seen}: {card:?}");
+    let order: Vec<&str> = card.fields["contentOrder"]
+        .as_array()
         .unwrap_or_else(|| panic!("{seen}: the card's order: {:?}", card.fields))
         .iter()
         .filter_map(Value::as_str)

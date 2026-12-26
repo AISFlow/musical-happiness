@@ -194,7 +194,7 @@ async fn a_member_let_in_by_a_link_has_a_welcome_board_of_their_own() {
         "templateLanguage",
         "templateBaseDate",
     ] {
-        assert_eq!(board.properties.get(mark), None, "the mark {mark}");
+        assert!(!board.properties.contains_key(mark), "the mark {mark}");
     }
 
     let token = link(&ts, For::Members).await;

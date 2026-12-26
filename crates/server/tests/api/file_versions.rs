@@ -145,9 +145,9 @@ async fn attached_size(ts: &TestServer, board_id: &str, file_id: &str) -> Option
         .expect("the attachments are read");
     let block = blocks
         .iter()
-        .find(|block| block.fields.get("fileId").and_then(Value::as_str) == Some(file_id))
+        .find(|block| block.attachment_file() == Some(file_id))
         .expect("the file is attached");
-    block.fields.get("size").and_then(Value::as_i64)
+    block.fields["size"].as_i64()
 }
 
 /// The places in the file storage of the versions kept of a file, the newest first.
@@ -916,8 +916,7 @@ async fn a_copy_and_an_archive_carry_the_newest_version_only() {
     let copied = blocks
         .iter()
         .find(|block| block.block_type == BlockType::Attachment)
-        .and_then(|block| block.fields.get("fileId"))
-        .and_then(Value::as_str)
+        .and_then(Block::attachment_file)
         .expect("the copy's attachment");
     assert_ne!(copied, file_id);
     assert_eq!(file_bytes(&ts.client, copy_id, copied).await, b"the second");

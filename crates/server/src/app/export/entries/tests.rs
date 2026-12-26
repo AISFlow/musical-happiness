@@ -107,8 +107,8 @@ fn the_blocks_name_the_entries() {
         ]
     );
     assert_eq!(
-        blocks[4].fields.get("attachmentId"),
-        Some(&serde_json::json!("ignored.pdf")),
+        blocks[4].fields["attachmentId"],
+        serde_json::json!("ignored.pdf"),
         "retired attachmentId is ignored and untouched"
     );
     let names = BTreeMap::from([("report.".to_owned(), "report.".to_owned())]);

@@ -416,7 +416,7 @@ mod tests {
     }
 
     fn fields(value: &Value) -> JsonMap {
-        value.as_object().expect("an object").clone()
+        serde_json::from_value(value.clone()).expect("an object")
     }
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
         let mut card = fields(&before);
         move_dates(&mut card, &dates, 60);
         assert_eq!(
-            Value::Object(card.clone()),
+            Value::from(card.clone()),
             json!({"properties": {
                 "due": {"from": "2027-02-28", "to": "2027-03-03"},
                 "met": {"from": 1_772_703_000_000_i64 + 60 * DAY_MILLIS},
@@ -440,7 +440,7 @@ mod tests {
             }})
         );
         move_dates(&mut card, &dates, -60);
-        assert_eq!(Value::Object(card), before);
+        assert_eq!(Value::from(card), before);
     }
 
     #[test]
@@ -456,7 +456,7 @@ mod tests {
         ]}}));
         move_dates(&mut view, &dates, 3);
         assert_eq!(
-            Value::Object(view),
+            Value::from(view),
             json!({"filter": {"operation": "and", "filters": [
                 {"propertyId": "due", "condition": "isBefore", "values": ["2027-01-02"]},
                 {"propertyId": "note", "condition": "is", "values": ["2026-12-30"]},
@@ -484,7 +484,7 @@ mod tests {
         ] {
             let mut card = fields(before);
             move_dates(&mut card, &dates, days);
-            assert_eq!(&Value::Object(card), before, "{what}");
+            assert_eq!(&Value::from(card), before, "{what}");
         }
     }
 }

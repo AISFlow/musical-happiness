@@ -274,15 +274,15 @@ async fn completing_a_card_that_repeats_makes_the_next_one() {
         .as_str()
         .expect("the completed card names the next")
         .to_owned();
-    assert_eq!(completed.fields.get("recurrence"), None, "handed on");
+    assert!(!completed.fields.contains_key("recurrence"), "handed on");
     assert_eq!(
-        completed.fields.get("recurredToNumber"),
-        Some(&json!(2)),
+        completed.fields["recurredToNumber"],
+        json!(2),
         "the completed card names the next card's number too"
     );
     assert_eq!(
-        block(&test, &card.id).await.fields.get("recurredToNumber"),
-        Some(&json!(2)),
+        block(&test, &card.id).await.fields["recurredToNumber"],
+        json!(2),
         "stored in the same write"
     );
     let next = block(&test, &next_id).await;
@@ -296,7 +296,7 @@ async fn completing_a_card_that_repeats_makes_the_next_one() {
         json!({"every": 1, "unit": "week", "anchor": "due", "from": "2027-01-15"}),
         "counted from the due date of the first card"
     );
-    assert_eq!(next.fields.get("recurredTo"), None);
+    assert!(!next.fields.contains_key("recurredTo"));
     assert_eq!(
         next.fields["properties"],
         json!({STATUS: DOING, DUE: {"from": "2027-01-22"}}),
@@ -442,7 +442,7 @@ async fn a_done_card_changed_again_makes_no_other_next_card() {
     for patch in [renamed, set_status(DONE), moved] {
         let changed = set(&test, &completed, &patch, &user).await;
         assert_eq!(changed.fields["recurredTo"], completed.fields["recurredTo"]);
-        assert_eq!(changed.fields.get("recurrence"), None, "{patch:?}");
+        assert!(!changed.fields.contains_key("recurrence"), "{patch:?}");
     }
     assert_eq!(cards(&test, &board_id).await.len(), 2);
     test.teardown().await;
@@ -480,9 +480,8 @@ async fn a_completion_undone_and_done_again_makes_a_fresh_next_card() {
     undo.updated_fields
         .insert("recurrence".to_owned(), weekly());
     let undone = set(&test, &card, &undo, &user).await;
-    assert_eq!(
-        undone.fields.get("recurredTo"),
-        None,
+    assert!(
+        !undone.fields.contains_key("recurredTo"),
         "set again, it repeats anew"
     );
     test.delete_block(&first_next, &user)
@@ -606,7 +605,7 @@ async fn a_card_repeats_only_on_a_board_with_rules_and_never_as_a_template() {
         .insert("isTemplate".to_owned(), json!(true));
     set(&test, &template, &make_template, &user).await;
     let completed = set(&test, &template, &set_status(DONE), &user).await;
-    assert_eq!(completed.fields.get("recurredTo"), None);
+    assert!(!completed.fields.contains_key("recurredTo"));
     assert_eq!(completed.fields["recurrence"], weekly());
     assert_eq!(cards(&test, &ruled).await.len(), 1);
     test.teardown().await;
@@ -623,9 +622,8 @@ async fn a_copy_repeats_anew_and_the_server_alone_names_the_next_card() {
     let copies = common::duplicate_card(&test, &board_id, &card.id, &user, DuplicateAs::Copy)
         .await
         .expect("the completed card is copied");
-    assert_eq!(
-        copies[0].fields.get("recurredTo"),
-        None,
+    assert!(
+        !copies[0].fields.contains_key("recurredTo"),
         "a copy names no next card"
     );
 
@@ -741,7 +739,7 @@ async fn advance_due_updates_same_card_in_place_and_respects_until() {
     // 1st completion: Jan 31..Feb 2 -> Feb 28..Mar 2 (2-day span preserved), reset to TODO.
     let step1 = set(&test, &card, &set_status(DONE), &user).await;
     assert_eq!(step1.id, card.id);
-    assert_eq!(step1.fields.get("recurredTo"), None);
+    assert!(!step1.fields.contains_key("recurredTo"));
     assert_eq!(
         step1.fields["properties"],
         json!({STATUS: TODO, DUE: {"from": "2026-02-28", "to": "2026-03-02"}})
@@ -778,8 +776,8 @@ async fn advance_due_updates_same_card_in_place_and_respects_until() {
     // 3rd completion: Apr 30 exceeds until=2026-03-31 -> stays done, recurrence cleared.
     let finished = set(&test, &step2, &set_status(DONE), &user).await;
     assert_eq!(finished.fields["properties"][STATUS], json!(DONE));
-    assert_eq!(finished.fields.get("recurrence"), None);
-    assert_eq!(finished.fields.get("recurredTo"), None);
+    assert!(!finished.fields.contains_key("recurrence"));
+    assert!(!finished.fields.contains_key("recurredTo"));
     assert_eq!(cards(&test, &board_id).await.len(), 1);
 
     test.teardown().await;
@@ -961,8 +959,8 @@ async fn by_weekday_and_until_stop_spawn_next_cleanly() {
 
     // Wed 2026-04-08 -> Mon 2026-04-13 > until 2026-04-08 -> series ends, no 3rd card.
     let done2 = set(&test, &wed, &set_status(DONE), &user).await;
-    assert_eq!(done2.fields.get("recurrence"), None);
-    assert_eq!(done2.fields.get("recurredTo"), None);
+    assert!(!done2.fields.contains_key("recurrence"));
+    assert!(!done2.fields.contains_key("recurredTo"));
     assert_eq!(cards(&test, &board_id).await.len(), 2);
 
     test.teardown().await;

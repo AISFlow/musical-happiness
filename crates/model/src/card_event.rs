@@ -214,15 +214,12 @@ mod tests {
     use crate::block::BlockType;
 
     fn card(title: &str, fields: Value) -> Block {
-        let Value::Object(fields) = fields else {
-            panic!("fields are an object");
-        };
         Block {
             id: "card".to_owned(),
             container_id: "board".to_owned(),
             block_type: BlockType::Card,
             title: title.to_owned(),
-            fields,
+            fields: serde_json::from_value(fields).expect("an object"),
             ..Block::default()
         }
     }

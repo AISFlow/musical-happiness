@@ -68,10 +68,8 @@ async fn relation_of(client: &Client, card_id: &str) -> Value {
         .get(&format!("{TEST_WS}/cards/{card_id}"))
         .await
         .ok_json();
-    card.properties
-        .get(RELATION)
-        .cloned()
-        .unwrap_or(Value::Null)
+    // `null` where the card has no value of it.
+    Value::from(card.properties)[RELATION].clone()
 }
 
 /// Checks a refusal of a relation value: 400, the reason, and where in the request.

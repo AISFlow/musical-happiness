@@ -3,7 +3,7 @@
 //! leaves out, what an append onto a board gives up and says, and who wrote a note.
 
 use fvoci_model::{
-    CARD_VALUES_FIELD, CardPropertyDefinition, Container, DoneWhen, JsonMap, PropertyColor,
+    CardPropertyDefinition, Container, DoneWhen, JsonMap, JsonMapRef, PropertyColor,
     PropertyOption, PropertyType,
 };
 use jiff::Timestamp;
@@ -22,6 +22,7 @@ fn ics(events: &str) -> BoardDraft {
 }
 
 fn from_and_to(map: &JsonMap) -> (Option<&Value>, Option<&Value>) {
+    let map = JsonMapRef::from(map).0;
     (map.get("from"), map.get("to"))
 }
 
@@ -63,7 +64,7 @@ fn an_all_day_task_written_as_an_instant_is_due_on_its_day_where_the_task_is() {
     let days: Vec<Option<&Value>> = draft
         .cards
         .iter()
-        .map(|card| card.date_value.as_ref().and_then(|map| map.get("from")))
+        .map(|card| card.date_value.as_ref().map(|map| &map["from"]))
         .collect();
     let may_12 = Value::from("2026-05-12");
     assert_eq!(days, [Some(&may_12), Some(&may_12)], "{days:?}");
@@ -97,11 +98,14 @@ fn an_all_day_duration_needs_no_sign_and_a_timed_day_is_one_of_the_calendar() {
     ] {
         let (map, _, _) =
             build_ics_date_value(&before_dst, None, Some(duration), None).expect(duration);
-        assert_eq!(map.get("to"), Some(&millis(end)), "{duration}");
+        assert_eq!(map["to"], millis(end), "{duration}");
     }
     let (negative, _, _) =
         build_ics_date_value(&before_dst, None, Some("-P1D"), None).expect("-P1D");
-    assert_eq!(negative.get("to"), None, "an end before the start is none");
+    assert!(
+        !negative.contains_key("to"),
+        "an end before the start is none"
+    );
 }
 
 #[test]
@@ -277,9 +281,8 @@ fn a_done_task_appended_takes_the_done_option_of_the_board_whatever_its_name() {
             .find(|block| block.title == "Shipped")
             .expect("the card");
         let value = shipped
-            .fields
-            .get(CARD_VALUES_FIELD)
-            .and_then(|values| values.get("status"));
+            .card_values()
+            .and_then(|values| values.0.get("status"));
         assert_eq!(value, Some(&Value::from("done")), "{access:?}");
         let labels: Vec<&str> = plan.updated_properties[0]
             .options
@@ -313,10 +316,8 @@ fn a_utf16_ms_todo_export_is_read_and_its_due_dates_are_days() {
     )
     .expect("UTF-16 To Do JSON");
     let due = |at: usize| {
-        draft.cards[at]
-            .date_value
-            .as_ref()
-            .and_then(|map| map.get("from"))
+        let value = draft.cards[at].date_value.as_ref();
+        value.map(|map| &map["from"])
     };
     assert_eq!(due(0), Some(&Value::from("2026-06-01")), "a day");
     assert_eq!(due(1), Some(&millis("2026-06-01T15:00:00Z")), "an instant");

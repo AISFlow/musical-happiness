@@ -56,18 +56,13 @@ async fn a_card_sent_through_the_form_is_on_the_board_made_by_nobody() {
     assert_eq!(card.title, "A new view");
     assert_eq!(card.created_by, "", "made by nobody");
     let values = &card.properties;
-    assert_eq!(values.get("kind"), Some(&json!("idea")));
-    assert_eq!(
-        values.get("steps"),
-        None,
+    assert_eq!(values["kind"], json!("idea"));
+    assert!(
+        !values.contains_key("steps"),
         "a hidden field's answer is dropped"
     );
-    assert_eq!(
-        values.get("source"),
-        Some(&json!("web-intake")),
-        "set unasked"
-    );
-    let cohort = values.get("cohort").and_then(Value::as_str).expect("drawn");
+    assert_eq!(values["source"], json!("web-intake"), "set unasked");
+    let cohort = values["cohort"].as_str().expect("drawn");
     assert!(["group-a", "group-b"].contains(&cohort), "{cohort}");
     let message = socket.expect("blockChanged", "/block/id", &card.id).await;
     assert_eq!(message["block"]["title"], json!("A new view"), "{message}");
@@ -101,7 +96,7 @@ async fn a_balanced_assignment_draws_each_option_in_turn() {
     let mut drawn: Vec<String> = cards_of(&f)
         .await
         .iter()
-        .filter_map(|card| card.properties.get("cohort")?.as_str().map(str::to_owned))
+        .filter_map(|card| card.properties["cohort"].as_str().map(str::to_owned))
         .collect();
     drawn.sort_unstable();
     assert_eq!(drawn, ["group-a", "group-a", "group-b", "group-b"]);
@@ -142,8 +137,11 @@ async fn a_shown_field_is_required_and_consent_is_asked_for() {
     submit(&anonymous, &f, &bug).await.check_ok();
     let cards = cards_of(&f).await;
     assert_eq!(cards.len(), 1, "nothing was stored for the refused one");
-    assert_eq!(cards[0].properties.get("mail"), None, "hidden: not urgent");
-    assert_eq!(cards[0].properties.get("steps"), Some(&json!("Open it")));
+    assert!(
+        !cards[0].properties.contains_key("mail"),
+        "hidden: not urgent"
+    );
+    assert_eq!(cards[0].properties["steps"], json!("Open it"));
     let unknown = submit(&anonymous, &f, &json!({"title": "x", "extra": 1})).await;
     unknown.check_bad_request();
     f.ts.teardown().await;
@@ -237,7 +235,7 @@ async fn a_list_of_an_empty_text_answers_nothing_and_an_escape_written_out_is_te
     anonymous.post(&address, &written_out).await.check_ok();
     let cards = cards_of(&f).await;
     assert_eq!(cards.len(), 1, "nothing was stored for the refused ones");
-    assert_eq!(cards[0].properties.get("steps"), Some(&json!("\\u0000")));
-    assert_eq!(cards[0].properties.get("tags"), Some(&json!(["x", "y"])));
+    assert_eq!(cards[0].properties["steps"], json!("\\u0000"));
+    assert_eq!(cards[0].properties["tags"], json!(["x", "y"]));
     f.ts.teardown().await;
 }

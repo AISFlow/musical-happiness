@@ -1292,7 +1292,7 @@ fn test_diary_and_entry(own_ws: &str, title: &str, date: &str) -> (Container, Bl
         container_id: diary.id.clone(),
         block_type: BlockType::Entry,
         title: date.to_owned(),
-        fields: json!({"date": date}).as_object().expect("obj").clone(),
+        fields: serde_json::from_value(json!({"date": date})).expect("obj"),
         ..Block::default()
     };
     (diary, entry)

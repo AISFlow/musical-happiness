@@ -5,8 +5,8 @@
 use std::fmt::Write as _;
 
 use fvoci_model::{
-    Block, BlockType, CARD_VALUES_FIELD, CardPropertyDefinition, Container, DoneWhen, JsonMap,
-    PropertyColor, PropertyOption, PropertyType, is_card_done,
+    Block, BlockType, CardPropertyDefinition, Container, DoneWhen, JsonMap, PropertyColor,
+    PropertyOption, PropertyType, is_card_done,
 };
 use fvoci_store::personal_imports::PersonalBoardPlan;
 
@@ -69,12 +69,7 @@ fn board(properties: Vec<CardPropertyDefinition>, rule: (&str, &[&str])) -> Cont
 }
 
 fn values(block: &Block) -> JsonMap {
-    block
-        .fields
-        .get(CARD_VALUES_FIELD)
-        .and_then(|values| values.as_object())
-        .cloned()
-        .unwrap_or_default()
+    block.card_values().map_or_default(JsonMap::from)
 }
 
 /// Whether the card titled `title` is done by the board's rule after the append.

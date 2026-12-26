@@ -224,7 +224,7 @@ async fn an_authorized_archive_transfer_remaps_ids_files_and_members_into_the_de
         .expect("the imported blocks");
     let imported_name = blocks
         .iter()
-        .find_map(|block| block.fields.get("fileId").and_then(|value| value.as_str()))
+        .find_map(fvoci_model::Block::attachment_file)
         .expect("the imported attachment");
     assert_ne!(imported_name, name_b, "the file receives its own key");
     let file = scene

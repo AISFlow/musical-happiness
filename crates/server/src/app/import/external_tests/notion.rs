@@ -42,18 +42,17 @@ Task B,No,85%,\"May 14, 2026\",https://example.com/b,Beta,Done,Second detailed s
     let number_id = parsed.card_properties[1].id.as_str();
     let date_id = parsed.card_properties[2].id.as_str();
     assert_eq!(
-        parsed.rows[0].properties.get(checkbox_id),
-        Some(&Value::String("true".to_owned())),
+        parsed.rows[0].properties[checkbox_id],
+        Value::String("true".to_owned()),
         "checked checkbox stored as string \"true\""
     );
-    assert_eq!(
-        parsed.rows[1].properties.get(checkbox_id),
-        None,
+    assert!(
+        !parsed.rows[1].properties.contains_key(checkbox_id),
         "unchecked checkbox omitted"
     );
     assert_eq!(
-        parsed.rows[0].properties.get(number_id),
-        Some(&Value::String("1250".to_owned())),
+        parsed.rows[0].properties[number_id],
+        Value::String("1250".to_owned()),
         "number stored as normalized string"
     );
     assert_eq!(

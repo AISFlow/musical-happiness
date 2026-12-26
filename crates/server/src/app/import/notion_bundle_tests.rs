@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fvoci_model::{Block, BlockType, Body, PageLimits, new_id};
-use serde_json::{Value, json};
+use serde_json::json;
 use unicode_normalization::UnicodeNormalization as _;
 use zip::write::SimpleFileOptions;
 
@@ -296,16 +296,11 @@ fn carry_over_225_nfd_file_references_match_nfc_entries() {
     };
     point_block_files_and_copies_for_test(&mut attachment, &file_map, &HashMap::new());
     assert_eq!(
-        attachment.fields.get("fileId").and_then(Value::as_str),
-        Some("stored123.png"),
+        attachment.fields["fileId"], "stored123.png",
         "NFD attachment fileId resolved against NFC file_map"
     );
     assert_eq!(
-        attachment
-            .fields
-            .get("attachmentId")
-            .and_then(Value::as_str),
-        Some(decomposed),
+        attachment.fields["attachmentId"], decomposed,
         "retired attachmentId is not rewritten as a file field"
     );
 

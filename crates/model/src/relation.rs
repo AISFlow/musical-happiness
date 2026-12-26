@@ -443,10 +443,7 @@ mod tests {
     use super::*;
 
     fn object(value: Value) -> crate::JsonMap {
-        match value {
-            Value::Object(object) => object,
-            other => panic!("not an object: {other}"),
-        }
+        serde_json::from_value(value).expect("an object")
     }
 
     fn check_rel(
@@ -687,7 +684,7 @@ mod tests {
         }));
         tidy_copied_relations(&mut values, "me", &definitions);
         assert_eq!(
-            Value::Object(values),
+            Value::from(values),
             json!({
                 "rel": [
                     {"card": "a", "kind": "ss", "lagDays": -3},

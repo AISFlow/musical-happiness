@@ -691,7 +691,7 @@ async fn a_copy_of_a_card_with_an_attachment_below_it_begins_with_one_version() 
     )
     .await
     .created_json();
-    let mut fields = serde_json::Map::new();
+    let mut fields = fvoci_model::JsonMap::new();
     fields.insert("fileId".to_owned(), json!(file_id));
     let attachment = fvoci_model::Block {
         id: fvoci_model::new_id(),

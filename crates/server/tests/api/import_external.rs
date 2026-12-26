@@ -539,9 +539,8 @@ async fn assert_notion_wiki_body_and_files(
         .filter(|b| b.block_type == BlockType::Page)
     {
         assert!(
-            page.fields
-                .get(PAGE_ORDER_FIELD)
-                .and_then(Value::as_str)
+            page.fields[PAGE_ORDER_FIELD]
+                .as_str()
                 .is_some_and(|s| !s.is_empty()),
             "every wiki page carries a non-empty order key"
         );

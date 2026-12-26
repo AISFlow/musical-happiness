@@ -432,7 +432,7 @@ async fn a_dry_run_says_what_the_rules_would_do_and_writes_nothing() {
     let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
     let request = AutomationDryRunRequest {
         card_id: card.id.clone(),
-        properties: json!({"kind": "bug"}).as_object().cloned(),
+        properties: Some(serde_json::from_value(json!({"kind": "bug"})).expect("values")),
     };
     let dry = scene
         .test
@@ -559,7 +559,7 @@ async fn a_condition_naming_a_deleted_property_pauses_instead_of_returning_unmet
             &scene.board_id,
             &AutomationDryRunRequest {
                 card_id: card.id.clone(),
-                properties: Some(json!({"status": "doing"}).as_object().expect("map").clone()),
+                properties: Some(serde_json::from_value(json!({"status": "doing"})).expect("map")),
             },
         )
         .await

@@ -10,9 +10,9 @@ use fvoci_model::board_template::{
     NewBoardCardTemplate, TemplateRecurrence, TemplateRecurrenceKind,
 };
 use fvoci_model::{
-    Block, BlockPatch, BlockType, Body, CARD_VALUES_FIELD, CardPropertyDefinition, Container,
-    ContainerKind, ContainerPatch, ContainerVisibility, JsonMap, PropertyColor, PropertyOption,
-    PropertyType, RelationLink, new_id, relation_link_card,
+    Block, BlockPatch, BlockType, Body, CardPropertyDefinition, Container, ContainerKind,
+    ContainerPatch, ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType,
+    RelationLink, new_id, relation_link_card,
 };
 use fvoci_store::{DueCardTemplate, DueRun, Store, StoreError, TEMPLATE_SWEEP_LIMIT};
 use serde_json::{Value, json};
@@ -905,9 +905,8 @@ async fn assert_clear_and_disconnect(
     for project_card_id in cards_a {
         let ca = test.get_block(project_card_id).await.expect("reload a");
         let links: Vec<&str> = ca
-            .fields
-            .get(CARD_VALUES_FIELD)
-            .and_then(|v| v.get(prop_ab))
+            .card_values()
+            .and_then(|v| v.0.get(prop_ab))
             .and_then(Value::as_array)
             .map_or_default(|arr| arr.iter().filter_map(relation_link_card).collect());
         assert!(
@@ -967,17 +966,15 @@ async fn assert_symmetric_links(
         .collect();
     for ca in &all_a {
         let linked_b: Vec<&str> = ca
-            .fields
-            .get(CARD_VALUES_FIELD)
-            .and_then(|v| v.get(prop_ab))
+            .card_values()
+            .and_then(|v| v.0.get(prop_ab))
             .and_then(Value::as_array)
             .map_or_default(|arr| arr.iter().filter_map(relation_link_card).collect());
         for b_id in linked_b {
             let cb = &all_b[b_id];
             let back_links: Vec<&str> = cb
-                .fields
-                .get(CARD_VALUES_FIELD)
-                .and_then(|v| v.get(prop_ba))
+                .card_values()
+                .and_then(|v| v.0.get(prop_ba))
                 .and_then(Value::as_array)
                 .map_or_default(|arr| arr.iter().filter_map(relation_link_card).collect());
             assert!(
