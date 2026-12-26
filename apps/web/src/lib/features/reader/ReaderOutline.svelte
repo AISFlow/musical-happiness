@@ -14,9 +14,6 @@
   }
 
   let { entries, onGo }: Props = $props();
-
-  /** Headings of the third level stand in only where one of the second is above them. */
-  const nested = $derived(entries.some((entry) => entry.level === 2));
 </script>
 
 <details class="toc" data-testid="reader-outline">
@@ -24,7 +21,7 @@
   <nav aria-label={m.reader_outline_label()}>
     <ol>
       {#each entries as entry (entry.at)}
-        <li class={[nested && entry.level === 3 && 'under']}>
+        <li style:--under={entry.under}>
           <button
             type="button"
             data-testid="reader-outline-entry"
@@ -66,8 +63,8 @@
     list-style: none;
   }
 
-  .under {
-    padding-inline-start: 1rem;
+  li {
+    padding-inline-start: calc(var(--under) * 1rem);
   }
 
   button {

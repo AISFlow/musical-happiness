@@ -5,7 +5,7 @@
  * a list, the step and text of a value, and what the days read add up to: the
  * longest run of days, and how much of the last 30 days' target was met.
  */
-import { addDays, daysBetween, isDone, weeklyStreak } from '$lib/logic/routine-days.ts';
+import { addDays, daysBetween, isDone, mondayOf, weeklyStreak } from '$lib/logic/routine-days.ts';
 import type { RoutineLog, RoutineView } from '$lib/state/routine-types.ts';
 
 function streakOf(view: RoutineView, logs: readonly RoutineLog[], today: string) {
@@ -142,10 +142,13 @@ export function bestDayRun(view: Kept, today: string): number {
 export const RATE_DAYS = 30;
 
 /**
- * How much of what the routine asks for in the last 30 days was done, in percent, at most
- * 100: three days a week kept every week is all of it. A routine made since (`madeOn`)
- * counts from then, or from the first day filled in before; today counts once it is done.
- * Undefined while there is no day to count.
+ * How much of what the routine asks for in the last 30 days was done, in percent, week by week
+ * (from Monday): the days done in a week count up to the days it asks for, so that a week over
+ * its target makes up for no other, and one that met it lacks nothing, whichever days those
+ * were. Of a week that is not all there, the days missing are taken for done: those before the
+ * 30 days, before the routine was made (`madeOn`, or the first day filled in, done or not, if
+ * that is earlier) and those to come, today among them until it is done. What such a week still
+ * asks for is what could no longer be made up. Undefined while no week asks for a day.
  */
 export function completionRate(
   view: Kept & Pick<RoutineView, 'targetDaysPerWeek'>,
@@ -153,15 +156,26 @@ export function completionRate(
   madeOn: string,
 ): number | undefined {
   const done = doneDays(view, today);
+  const begun = earliest([madeOn, ...view.logs.map((log) => log.date)]);
   const window = addDays(today, 1 - RATE_DAYS);
-  const begun = done[0] !== undefined && done[0] < madeOn ? done[0] : madeOn;
   const from = begun > window ? begun : window;
-  const days = daysBetween(from, today) + (done.at(-1) === today ? 1 : 0);
-  if (days <= 0) return undefined;
-  const asked = (days * Math.min(7, Math.max(1, view.targetDaysPerWeek))) / 7;
-  const kept = done.filter((date) => date >= from).length;
-  return Math.min(100, Math.round((kept / asked) * 100));
+  const to = done.at(-1) === today ? today : addDays(today, -1);
+  const target = Math.min(7, Math.max(1, view.targetDaysPerWeek));
+  let asked = 0;
+  let kept = 0;
+  for (let monday = mondayOf(from); monday <= to; monday = addDays(monday, 7)) {
+    const sunday = addDays(monday, 6);
+    const first = monday > from ? monday : from;
+    const last = sunday < to ? sunday : to;
+    const due = Math.max(0, target - (6 - daysBetween(first, last)));
+    asked += due;
+    kept += Math.min(due, done.filter((date) => date >= first && date <= last).length);
+  }
+  return asked > 0 ? Math.round((kept / asked) * 100) : undefined;
 }
+
+const earliest = (dates: readonly string[]): string =>
+  dates.reduce((first, date) => (date < first ? date : first));
 
 /** What one tap of a metric's stepper adds: a fine step for a small target. */
 export function stepOf(target: number): number {

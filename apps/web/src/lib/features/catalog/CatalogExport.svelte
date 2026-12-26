@@ -1,7 +1,7 @@
 <!--
   Takes the entries the filters ask for out of the catalog, every page of them and in the
-  order shown: copied as Markdown, or saved as a CSV file. Those not shown yet are read
-  first (`readAll`); where one page cannot be read nothing is taken out, and it says so.
+  order chosen: copied as Markdown, or saved as a CSV file. Those not shown yet are read
+  first (`readAll`); where not all of them can be, nothing is taken out, and it says why.
 -->
 <script lang="ts">
   import ClipboardCopyIcon from '@lucide/svelte/icons/clipboard-copy';
@@ -9,18 +9,20 @@
   import { onDestroy } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { csvBlob } from '$lib/logic/csv.ts';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { fileName, saveBlob } from '$lib/save.ts';
   import type { CatalogEntry } from '$lib/state/catalog-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import type { EveryEntry } from './catalog-hub.svelte.ts';
   import { catalogCsv, catalogMarkdown } from './catalog-export.ts';
+  import { READ_MOST } from './catalog.ts';
 
   interface Props {
     /** What the entries are of: the catalog chosen, or all of them. */
     title: string;
-    /** Every entry the filters ask for, in the order shown; none where they could not all be read. */
-    readAll: () => Promise<readonly CatalogEntry[] | undefined>;
+    /** Every entry the filters ask for, in the order chosen as it is called, or why not. */
+    readAll: () => Promise<EveryEntry>;
     catalogName: (entry: CatalogEntry) => string;
     /** The entries of other filters are on their way: those shown are not these. */
     disabled: boolean;
@@ -33,59 +35,86 @@
 
   let said = $state('');
   let working = $state(false);
+  let gone = false;
   let quiet: ReturnType<typeof setTimeout> | undefined;
 
-  function say(text: string): void {
+  onDestroy(() => {
+    gone = true;
     clearTimeout(quiet);
-    said = text;
+  });
+
+  /** Does `take`, one press at a time, and says what became of it. */
+  async function out(take: () => Promise<string>): Promise<void> {
+    if (working) return;
+    working = true;
+    clearTimeout(quiet);
+    said = m.catalog_export_reading();
+    const outcome = await take();
+    working = false;
+    if (gone) return;
+    said = outcome;
     quiet = setTimeout(() => {
       said = '';
     }, SAID_FOR);
   }
 
-  onDestroy(() => {
-    clearTimeout(quiet);
-  });
-
-  /** Does `take` with every entry, one press at a time, and says what became of it. */
-  async function out(
-    take: (entries: Promise<readonly CatalogEntry[]>) => Promise<string>,
-  ): Promise<void> {
-    if (working) return;
-    working = true;
-    clearTimeout(quiet);
-    said = m.catalog_export_reading();
-    const reading = readAll();
-    const every = reading.then((all) => {
-      if (!all) throw new Error('not every entry could be read');
-      return all;
-    });
-    try {
-      say(await take(every));
-    } catch {
-      // Read, and yet not taken out: the browser let nothing write the clipboard.
-      say((await reading) ? m.catalog_export_refused() : m.catalog_export_failed());
-    } finally {
-      working = false;
+  function whyNot(why: Extract<EveryEntry, string>): string {
+    switch (why) {
+      case 'failed':
+        return m.catalog_export_failed();
+      case 'many':
+        return m.catalog_export_many({
+          count: new Intl.NumberFormat(getLocale()).format(READ_MOST),
+        });
+      case 'left':
+        return m.catalog_export_left();
     }
   }
 
   /** The clipboard is given the promise of the text within the press, as Safari wants it. */
-  async function copy(entries: Promise<readonly CatalogEntry[]>): Promise<string> {
-    const { clipboard } = navigator;
-    const text = entries.then((all) => catalogMarkdown(title, all));
+  async function write(clipboard: Clipboard, text: Promise<string>): Promise<void> {
     if (typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {
       await clipboard.writeText(await text);
-    } else {
-      const plain = text.then((markdown) => new Blob([markdown], { type: 'text/plain' }));
-      await clipboard.write([new ClipboardItem({ 'text/plain': plain })]);
+      return;
     }
-    return m.catalog_export_copied({ count: (await entries).length });
+    const plain = text.then((markdown) => new Blob([markdown], { type: 'text/plain' }));
+    const put = async () => {
+      await clipboard.write([new ClipboardItem({ 'text/plain': plain })]);
+    };
+    // Refused at once, the text is on its way still, and may fail with no one waiting for it.
+    await Promise.all([put(), plain]);
   }
 
-  async function save(entries: Promise<readonly CatalogEntry[]>): Promise<string> {
-    const all = await entries;
-    saveBlob(csvBlob(catalogCsv(all, catalogName)), fileName(title, '.csv', 'catalog'));
+  async function copy(): Promise<string> {
+    // Not there on a page that is not secure: nothing is read for it.
+    const clipboard = navigator.clipboard as Clipboard | undefined;
+    if (!clipboard) return m.catalog_export_refused();
+    const name = title;
+    const reading = readAll();
+    const text = reading.then((all) => {
+      if (typeof all === 'string') throw new Error(`not every entry was read: ${all}`);
+      return catalogMarkdown(name, all);
+    });
+    // Both are waited for: a clipboard that refuses at once leaves the text on its way.
+    const [written] = await Promise.allSettled([write(clipboard, text), text]);
+    const all = await reading;
+    if (typeof all === 'string') return whyNot(all);
+    return written.status === 'fulfilled'
+      ? m.catalog_export_copied({ count: all.length })
+      : m.catalog_export_refused();
+  }
+
+  async function save(): Promise<string> {
+    const name = title;
+    const all = await readAll();
+    if (typeof all === 'string') return whyNot(all);
+    // The screen was left while they were read: no file comes after that.
+    if (gone) return '';
+    try {
+      saveBlob(catalogCsv(all, catalogName), fileName(name, '.csv', 'catalog'));
+    } catch {
+      return m.catalog_export_unsaved();
+    }
     return m.catalog_export_saved({ count: all.length });
   }
 </script>

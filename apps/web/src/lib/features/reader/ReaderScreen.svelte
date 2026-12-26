@@ -14,13 +14,18 @@
   import { tick, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { wantsSnapshot, type ReaderApi, type ReaderItem } from '$lib/state/reader-types.ts';
+  import {
+    wantsSnapshot,
+    type ReaderApi,
+    type ReaderFilter,
+    type ReaderItem,
+  } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
   import ReaderRail from './ReaderRail.svelte';
-  import { neighbourAt, readerCommand } from './reader-keys.ts';
+  import { neighbourAt, readerCommand, sameList } from './reader-keys.ts';
   import { ReaderStore } from './reader-store.svelte.ts';
   import './reader-panes.css';
 
@@ -62,25 +67,40 @@
   let screen = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
 
-  /** Where the article open stood last in the list of `filter`: archived, it is no longer there. */
-  let stood: { at: number; filter: typeof store.filter } | undefined;
+  /** The article open and the rows of the list it was last in: archived, it is no longer there. */
+  let stood: { id: string; list: ReaderFilter; rows: readonly ReaderItem[] } | undefined;
   $effect(() => {
-    const at = store.items.findIndex((item) => item.id === itemId);
-    if (at >= 0) stood = { at, filter: store.filter };
+    const [rows, list] = [store.items, store.shown];
+    if (itemId && list && rows.some((row) => row.id === itemId)) stood = { id: itemId, list, rows };
   });
 
-  /** Opens the article after or before the one open, reading the next page of the list at its end. */
+  /**
+   * Opens the article after or before the one open. At the end of the list its next page is
+   * read, and the place looked up again: the article open may have left the list meanwhile.
+   */
   async function step(by: 1 | -1): Promise<void> {
-    const from = itemId;
-    const place = stood?.filter === store.filter ? stood.at : undefined;
-    const at = neighbourAt(store.items, from, place, by);
-    if (at >= store.items.length && store.nextCursor && !store.listing) {
-      await store.list(store.filter, true);
-      if (itemId !== from) return;
+    const [from, list] = [itemId, store.filter];
+    // The rows of another list are still shown while the first page of this one is read.
+    if (store.listing && store.shown !== list) return;
+    for (;;) {
+      const was =
+        stood && stood.id === from && sameList(stood.list, store.shown) ? stood : undefined;
+      const at = neighbourAt(store.items, from, was?.rows, by);
+      const next = store.items[at];
+      if (next) {
+        await goTo(next);
+        return;
+      }
+      const cursor = store.nextCursor;
+      if (by === -1 || !cursor) return;
+      await store.list(list, true);
+      // Another article or list was chosen meanwhile, or the page could not be read.
+      if (itemId !== from || store.filter !== list || store.nextCursor === cursor) return;
     }
-    const next = store.items[at];
-    if (!next) return;
-    onOpen(next.id);
+  }
+
+  async function goTo(item: ReaderItem): Promise<void> {
+    onOpen(item.id);
     await tick();
     const card = screen?.querySelector<HTMLElement>('.reader-list a[aria-current="page"]');
     card?.scrollIntoView({ block: 'nearest' });
@@ -90,21 +110,16 @@
     }
   }
 
-  /** Turns the star or the archive of the article the address names, and says which it is now. */
+  /** Turns the star or the archive of the article shown over, and says which it is now. */
   async function mark(what: 'star' | 'archive'): Promise<void> {
-    // Until the article asked for is read, the one before it is still the one open.
-    const item =
-      store.open?.item.id === itemId
-        ? store.open?.item
-        : store.items.find((one) => one.id === itemId);
-    if (!item) return;
-    const starring = what === 'star';
-    const on = starring ? !item.isStarred : !item.isArchived;
-    await store.change(item, starring ? { isStarred: on } : { isArchived: on });
-    const kept = store.open?.item;
-    if (kept?.id !== item.id || (starring ? kept.isStarred : kept.isArchived) !== on) return;
-    if (starring) store.say(on ? m.reader_notice_starred() : m.reader_notice_unstarred());
-    else store.say(on ? m.reader_notice_archived() : m.reader_notice_unarchived());
+    const item = store.open?.item;
+    const changed = item && (await store.marks.turn(item, what));
+    if (!changed) return;
+    if (what === 'star') {
+      store.say(changed.isStarred ? m.reader_notice_starred() : m.reader_notice_unstarred());
+    } else {
+      store.say(changed.isArchived ? m.reader_notice_archived() : m.reader_notice_unarchived());
+    }
   }
 
   function onkeydown(event: KeyboardEvent): void {

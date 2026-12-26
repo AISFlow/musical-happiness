@@ -226,7 +226,7 @@
 }
 
 /* A heading jumped to stands a little under the bar of what was read. */
-.reader-doc :where(h2, h3) {
+.reader-doc :where(h2, h3, h4) {
   scroll-margin-block-start: 1rem;
 }
 

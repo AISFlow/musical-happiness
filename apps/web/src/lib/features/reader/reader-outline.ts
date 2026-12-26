@@ -2,6 +2,7 @@
  * What the article open says of itself beside its text: how long it takes to read, the
  * headings a reader may jump to, and how far down the text they are.
  */
+import { HEADINGS } from './reader-markdown.ts';
 
 /** Letters of the scripts written without spaces: Hangul, kana and Chinese characters. */
 const DENSE = /[\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u4E00-\u9FFF\uAC00-\uD7AF]/g;
@@ -29,17 +30,21 @@ export function minutesToRead(text: string): number {
 export interface OutlineEntry {
   readonly at: number;
   readonly text: string;
-  readonly level: 2 | 3;
+  /** How far under the first level drawn it is: 0 to 2. */
+  readonly under: number;
 }
 
-/** The headings drawn in `root`; `reader-markdown.ts` draws the first level as the second. */
 const headingsOf = (root: HTMLElement): HTMLElement[] =>
-  Array.from(root.querySelectorAll<HTMLElement>('h2, h3'));
+  Array.from(root.querySelectorAll<HTMLElement>(HEADINGS));
+
+const levelOf = (heading: HTMLElement): number => Number(heading.tagName.slice(1));
 
 export function outlineOf(root: HTMLElement): OutlineEntry[] {
-  return headingsOf(root).flatMap((heading, at) => {
+  const headings = headingsOf(root);
+  const first = Math.min(...headings.map(levelOf));
+  return headings.flatMap((heading, at) => {
     const text = heading.textContent.replace(/\s+/g, ' ').trim();
-    return text ? [{ at, text, level: heading.tagName === 'H2' ? 2 : 3 }] : [];
+    return text ? [{ at, text, under: levelOf(heading) - first }] : [];
   });
 }
 

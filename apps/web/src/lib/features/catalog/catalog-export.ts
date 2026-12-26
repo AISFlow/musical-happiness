@@ -4,7 +4,7 @@
  * spreadsheet would run as a formula).
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { csvText } from '$lib/logic/csv.ts';
+import { CSV_BOM, csvText } from '$lib/logic/csv.ts';
 import type { ExportCell } from '$lib/logic/properties.ts';
 import type { CatalogEntry } from '$lib/state/catalog-types.ts';
 
@@ -47,11 +47,17 @@ export function catalogMarkdown(title: string, entries: readonly CatalogEntry[])
   return `# ${plain(title)}\n\n${entries.map(entryMarkdown).join('\n')}\n`;
 }
 
-/** The entries as the text of a CSV file, `catalogName` naming the catalog each is in. */
+/** How many rows of the file are one text. */
+const ROWS_AT_ONCE = 500;
+
+/**
+ * The entries as a CSV file, `catalogName` naming the catalog each is in. Made of many texts: as
+ * one, the notes of a full catalog may be longer than a text can be.
+ */
 export function catalogCsv(
   entries: readonly CatalogEntry[],
   catalogName: (entry: CatalogEntry) => string,
-): string {
+): Blob {
   const head: ExportCell[] = [
     m.catalog_entry_title(),
     m.catalog_csv_subtitle(),
@@ -66,7 +72,7 @@ export function catalogCsv(
     m.catalog_tag(),
     m.catalog_entry_notes(),
   ];
-  const rows = entries.map((entry): ExportCell[] => [
+  const rowOf = (entry: CatalogEntry): ExportCell[] => [
     entry.title,
     entry.subtitle,
     catalogName(entry),
@@ -79,6 +85,12 @@ export function catalogCsv(
     entry.lng ?? '',
     entry.tags.join(', '),
     entry.notes,
-  ]);
-  return csvText([head, ...rows]);
+  ];
+  const parts = [csvText([head])];
+  for (let from = 0; from < entries.length; from += ROWS_AT_ONCE) {
+    const rows = csvText(entries.slice(from, from + ROWS_AT_ONCE).map(rowOf));
+    // `csvText` begins every text as a file; this one goes on.
+    parts.push(rows.slice(CSV_BOM.length));
+  }
+  return new Blob(parts, { type: 'text/csv;charset=utf-8' });
 }

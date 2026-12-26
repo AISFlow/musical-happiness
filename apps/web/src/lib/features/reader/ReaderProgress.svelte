@@ -13,15 +13,18 @@
 
   function follow(node: HTMLElement): (() => void) | undefined {
     const pane = node.closest<HTMLElement>('.reader-pane');
+    const article = node.closest<HTMLElement>('.reader-article');
     const text = body;
-    if (!pane || !text) return undefined;
+    if (!pane || !article || !text) return undefined;
     const measure = (): void => {
       const end =
         text.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop;
       progress = readingProgress(pane.scrollTop, pane.clientHeight, end);
     };
-    // The text grows and shrinks without a scroll: its size, its typeface, the pane's width.
+    // The end of the text moves without a scroll: with its size and typeface, the pane's width,
+    // and what stands over it, as the list of headings does when it is unfolded.
     const resized = new ResizeObserver(measure);
+    resized.observe(article);
     resized.observe(text);
     resized.observe(pane);
     pane.addEventListener('scroll', measure, { passive: true });

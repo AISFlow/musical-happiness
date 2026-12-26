@@ -56,14 +56,20 @@
       new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(previous.createdAt),
   );
   const pulled = $derived(lastFocus !== '' && progressNote.includes(lastFocus));
-
-  /** Puts the last focus after what is written of the progress, to go on writing from there. */
-  async function pullLastFocus(): Promise<void> {
+  /** The progress with the last focus after what is written of it. */
+  const joined = $derived.by(() => {
     const written = progressNote.trimEnd();
-    // A value set here is not held to the field's `maxlength`; the server refuses a longer one.
-    progressNote = Array.from(written ? `${written}\n${lastFocus}` : lastFocus)
-      .slice(0, GOALS.checkinNoteMaxChars)
-      .join('');
+    return written ? `${written}\n${lastFocus}` : lastFocus;
+  });
+  /** How many characters `joined` is over what the server takes, which counts whole characters. */
+  const over = $derived(
+    pulled ? 0 : Math.max(0, Array.from(joined).length - GOALS.checkinNoteMaxChars),
+  );
+
+  /** Takes the last focus into the progress, whole or not at all, to go on writing from there. */
+  async function pullLastFocus(): Promise<void> {
+    if (pulled || over > 0) return;
+    progressNote = joined;
     await tick();
     progressField?.focus();
     progressField?.setSelectionRange(progressNote.length, progressNote.length);
@@ -98,13 +104,19 @@
         variant="outline"
         size="sm"
         class="roomy:min-h-touch"
-        disabled={pulled}
+        disabled={pulled || over > 0}
+        aria-describedby={over > 0 ? `${uid}-over` : undefined}
         data-testid="checkin-pull-focus"
         onclick={() => void pullLastFocus()}
       >
         <CornerDownLeftIcon aria-hidden="true" />
         {m.goals_checkin_pull_focus()}
       </Button>
+      {#if over > 0}
+        <p id="{uid}-over" data-testid="checkin-focus-over">
+          {m.goals_checkin_focus_over({ count: over })}
+        </p>
+      {/if}
     </div>
   {/if}
   <fieldset>

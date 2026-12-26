@@ -3,7 +3,8 @@
   photos, a list, or the map of every place (`CatalogMap.svelte`, fetched with
   the vector map only when it is first shown). A page at a time: "Load more"
   asks for the next. An order that is not the server's needs every entry: the
-  rest is read as it is chosen, and still drawn a page at a time.
+  rest is read as it is chosen, and until the last is there the entries stay in
+  the server's order, and it says so. Sorted, they are still drawn a page at a time.
 -->
 <script lang="ts" module>
   import type CatalogMapView from './CatalogMap.svelte';
@@ -26,10 +27,11 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import type { CatalogHub } from './catalog-hub.svelte.ts';
+  import type { CatalogHub, EveryEntry } from './catalog-hub.svelte.ts';
   import {
     filtering,
     PAGE_SIZE,
+    READ_MOST,
     SERVER_SORT,
     sortEntries,
     starsNumber,
@@ -62,7 +64,12 @@
   );
 
   const locale = getLocale();
-  const sorted = $derived(sortEntries(hub.entries, sort, locale));
+  /** Whether the order chosen can be shown: some of the entries, sorted, would pass for all of them. */
+  const whole = $derived(sort === SERVER_SORT || hub.next === null);
+  const sorted = $derived(whole ? sortEntries(hub.entries, sort, locale) : hub.entries);
+  const waiting = $derived(!whole && !hub.moreFailed && !hub.tooMany);
+  const busy = $derived(hub.entriesStatus === 'loading' || waiting);
+  const most = new Intl.NumberFormat(locale).format(READ_MOST);
   /**
    * How many are drawn: many more may have been read, to sort them or to take them out.
    * Another order, or other entries, start from the first page again.
@@ -72,8 +79,9 @@
 
   // Tried again only as it is asked for: a page that could not be read stops the reading.
   $effect(() => {
-    const rest = hub.entriesStatus === 'ready' && hub.next !== null && !hub.moreFailed;
-    if (rest && view !== 'map' && sort !== SERVER_SORT) untrack(() => void hub.readAll());
+    if (waiting && hub.entriesStatus === 'ready' && view !== 'map') {
+      untrack(() => void hub.readAll());
+    }
   });
 
   function more(): void {
@@ -81,9 +89,11 @@
     if (hub.moreFailed || drawn.count > hub.entries.length) void hub.loadMore();
   }
 
-  async function readAll(): Promise<readonly CatalogEntry[] | undefined> {
+  /** Every entry in the order chosen as it is asked, whatever is chosen while they are read. */
+  async function readAll(): Promise<EveryEntry> {
+    const order = view === 'map' ? SERVER_SORT : sort;
     const all = await hub.readAll();
-    return all && sortEntries(all, view === 'map' ? SERVER_SORT : sort, locale);
+    return typeof all === 'string' ? all : sortEntries(all, order, locale);
   }
 
   const coverOf = (entry: CatalogEntry) => hub.api.coverUrl(hub.workspaceId, entry);
@@ -103,6 +113,27 @@
 
 {#if hub.entriesStatus !== 'failed' && hub.entries.length > 0}
   <CatalogExport {title} {readAll} {catalogName} disabled={hub.entriesStatus !== 'ready'} />
+{/if}
+
+{#if view !== 'map' && !whole && hub.entriesStatus === 'ready'}
+  <!-- One region, there from the start of the wait: what it says last is heard too. -->
+  <div class="order" role="status" data-testid="catalog-sort-state">
+    {#if hub.tooMany}
+      <p>{m.catalog_sort_many({ count: most })}</p>
+    {:else if hub.moreFailed}
+      <p>{m.catalog_sort_failed()}</p>
+      <Button
+        variant="outline"
+        size="sm"
+        class="roomy:min-h-touch"
+        onclick={() => void hub.readAll()}
+      >
+        {m.app_retry()}
+      </Button>
+    {:else}
+      <p>{m.catalog_sort_reading()}</p>
+    {/if}
+  </div>
 {/if}
 
 {#if hub.entriesStatus === 'failed'}
@@ -168,7 +199,7 @@
     {/if}
   </div>
 {:else if view === 'gallery'}
-  <ul class="gallery" data-testid="catalog-gallery" aria-busy={hub.entriesStatus === 'loading'}>
+  <ul class="gallery" data-testid="catalog-gallery" aria-busy={busy}>
     {#each shown as entry (entry.id)}
       {@const cover = coverOf(entry)}
       {@const catalog = hub.catalogOf(entry.catalogId)}
@@ -207,7 +238,7 @@
     {/each}
   </ul>
 {:else}
-  <ul class="list" data-testid="catalog-list" aria-busy={hub.entriesStatus === 'loading'}>
+  <ul class="list" data-testid="catalog-list" aria-busy={busy}>
     {#each shown as entry (entry.id)}
       <li>
         <button
@@ -233,7 +264,7 @@
   </ul>
 {/if}
 
-{#if view !== 'map' && (hub.next !== null || sorted.length > drawn.count) && hub.entriesStatus === 'ready'}
+{#if view !== 'map' && (whole || hub.tooMany) && (hub.next !== null || sorted.length > drawn.count) && hub.entriesStatus === 'ready'}
   <div class="more">
     <Button variant="outline" data-testid="catalog-more" disabled={hub.loadingMore} onclick={more}>
       {m.catalog_load_more()}
@@ -247,6 +278,22 @@
 {/if}
 
 <style>
+  .order {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+  }
+  .order p {
+    margin: 0;
+  }
+  /* Only a long wait is seen to be one. */
+  [aria-busy='true']:is(.gallery, .list) {
+    opacity: 0.6;
+    transition: opacity 0.1s 0.3s;
+  }
   .gallery,
   .list {
     margin: 0;

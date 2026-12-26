@@ -52,6 +52,8 @@
   let drawnKey: string | undefined;
   let followedHash: string | undefined;
 
+  /** Heard and focused as ever, but not to be pressed (`ReaderMarks.free`). */
+  const held = $derived(!store.marks.free(item));
   const markdown = $derived(detail.contentMarkdown);
   const minutes = $derived(minutesToRead(markdown));
   const meta = $derived(
@@ -204,8 +206,9 @@
           tooltip="{m.reader_star()} (S)"
           aria-keyshortcuts="s"
           aria-pressed={item.isStarred}
+          aria-disabled={held}
           data-testid="reader-star"
-          onclick={() => void store.change(item, { isStarred: !item.isStarred })}
+          onclick={() => void store.marks.turn(item, 'star')}
         >
           <StarIcon />
         </IconButton>
@@ -214,15 +217,18 @@
           tooltip="{m.reader_archive()} (E)"
           aria-keyshortcuts="e"
           aria-pressed={item.isArchived}
+          aria-disabled={held}
           data-testid="reader-archive"
-          onclick={() => void store.change(item, { isArchived: !item.isArchived })}
+          onclick={() => void store.marks.turn(item, 'archive')}
         >
           <ArchiveIcon />
         </IconButton>
         <IconButton
           label={m.reader_mark_unread()}
           aria-pressed={!item.isRead}
-          onclick={() => void store.change(item, { isRead: !item.isRead })}
+          aria-disabled={held}
+          data-testid="reader-unread"
+          onclick={() => void store.marks.turn(item, 'read')}
         >
           <MailIcon />
         </IconButton>
@@ -245,7 +251,7 @@
         <span class="tools-sep" aria-hidden="true"></span>
         <IconButton
           label={m.reader_item_delete()}
-          disabled={store.busy}
+          disabled={store.busy || store.opening}
           data-testid="reader-delete"
           class="text-muted-foreground hover:text-destructive"
           onclick={() => (confirmingDelete = true)}
@@ -322,6 +328,12 @@
     flex-wrap: wrap;
     gap: 0.125rem;
     margin-inline-start: auto;
+  }
+
+  /* Only what is held for long is seen to be: a mark is most often taken at once. */
+  .tools :global([aria-disabled='true']) {
+    opacity: 0.5;
+    transition: opacity 0.1s 0.3s;
   }
 
   .tools :global([aria-pressed='true']) {

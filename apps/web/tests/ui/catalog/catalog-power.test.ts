@@ -1,90 +1,24 @@
-/** The order of a catalog's entries, the filters of one press, and its entries taken out. */
+/** The order of a catalog's entries, the filters of one press, and what is written of them. */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CatalogHub } from '$lib/features/catalog/catalog-hub.svelte.ts';
 import { catalogCsv, catalogMarkdown } from '$lib/features/catalog/catalog-export.ts';
 import {
-  NO_FILTERS,
   PAGE_SIZE,
+  READ_MOST,
   sortEntries,
   type CatalogSort,
 } from '$lib/features/catalog/catalog.ts';
-import CatalogEntries from '$lib/features/catalog/CatalogEntries.svelte';
 import CatalogFilterBar from '$lib/features/catalog/CatalogFilterBar.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
-import type { CatalogEntry, CatalogEntryQuery, CatalogsApi } from '$lib/state/catalog-types.ts';
-import type { Workspace } from '$lib/state/workspace.svelte.ts';
+import type { CatalogEntry } from '$lib/state/catalog-types.ts';
 
+import { entry, heldPages, hubOf, many, show, textOf } from './catalog-fixtures.ts';
 import { filtersHost } from './filters-host.svelte.ts';
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  Reflect.deleteProperty(navigator, 'clipboard');
-});
+afterEach(cleanup);
 
-function entry(id: string, change: Partial<CatalogEntry> = {}): CatalogEntry {
-  return {
-    id,
-    workspaceId: 'w',
-    catalogId: 'c',
-    title: id,
-    subtitle: '',
-    ratingHalf: null,
-    oneLiner: '',
-    notes: '',
-    experiencedOn: '',
-    tags: [],
-    lat: null,
-    lng: null,
-    placeName: '',
-    formattedAddress: '',
-    region: '',
-    countryCode: null,
-    mapsUrl: '',
-    cover: null,
-    createdBy: 'u',
-    createdAt: 1,
-    updatedAt: 1,
-    ...change,
-  };
-}
-
-const ids = (entries: readonly CatalogEntry[] | undefined) => entries?.map((one) => one.id);
-
-/** A catalog that answers `all` as the server does, a page of the size asked for at a time. */
-function hubOf(all: readonly CatalogEntry[], refuse: () => boolean = () => false) {
-  const listEntries = vi.fn((_ws: string, query: CatalogEntryQuery) => {
-    if (query.cursor && refuse()) return Promise.reject(new Error('refused'));
-    const from = Number(query.cursor ?? 0);
-    const end = from + (query.limit ?? PAGE_SIZE);
-    return Promise.resolve({
-      entries: all.slice(from, end),
-      nextCursor: end < all.length ? String(end) : null,
-    });
-  });
-  const api = { listEntries, coverUrl: () => undefined } as unknown as CatalogsApi;
-  return { hub: new CatalogHub(api, 'w'), listEntries };
-}
-
-const many = (count: number) =>
-  Array.from({ length: count }, (_, at) => entry(`e${String(at).padStart(3, '0')}`));
-
-function show(hub: CatalogHub, sort: CatalogSort) {
-  const workspace = { info: { role: 'admin' }, me: { id: 'u' } } as unknown as Workspace;
-  return render(CatalogEntries, {
-    hub,
-    workspace,
-    view: 'gallery',
-    filters: { ...NO_FILTERS },
-    sort,
-    title: 'Cafés',
-    onOpen: vi.fn(),
-    onAdd: vi.fn(),
-    onRetry: vi.fn(),
-  });
-}
+const ids = (entries: readonly CatalogEntry[]) => entries.map((one) => one.id);
 
 describe('the order of the entries', () => {
   const listed = [
@@ -102,6 +36,65 @@ describe('the order of the entries', () => {
   ])('lists by %s, equals as the server has them', (sort, order) => {
     expect(ids(sortEntries(listed, sort, 'en'))).toEqual(order);
     expect(ids(listed)).toEqual(['b10', 'none', 'b9', 'tie']);
+  });
+
+  it('does not show a page sorted as if it were all of them', async () => {
+    const all = many(PAGE_SIZE + 2);
+    const [fifth, last] = [all[5], all.at(-1)];
+    if (fifth) fifth.ratingHalf = 6;
+    if (last) last.ratingHalf = 10;
+    const { gate, letGo } = heldPages();
+    const { hub } = hubOf(all, gate);
+    await hub.loadEntries({ limit: PAGE_SIZE });
+    show(hub, 'rating');
+    const state = await screen.findByTestId('catalog-sort-state');
+    expect(state).toHaveTextContent(m.catalog_sort_reading());
+    expect(screen.getByTestId('catalog-gallery')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getAllByTestId('catalog-card')[0]).toHaveTextContent('e000');
+    expect(screen.queryByTestId('catalog-more')).toBeNull();
+    letGo();
+    await waitFor(() => {
+      expect(screen.getAllByTestId('catalog-card')[0]).toHaveTextContent('e049');
+    });
+    expect(screen.queryByTestId('catalog-sort-state')).toBeNull();
+    expect(screen.getByTestId('catalog-gallery')).toHaveAttribute('aria-busy', 'false');
+  });
+
+  it('says so where a page cannot be read, and sorts once it can', async () => {
+    let refused = true;
+    const all = many(PAGE_SIZE + 2);
+    const last = all.at(-1);
+    if (last) last.title = 'a first';
+    const { hub } = hubOf(all, () => {
+      if (refused) throw new Error('refused');
+    });
+    await hub.loadEntries({ limit: PAGE_SIZE });
+    show(hub, 'name');
+    await waitFor(() => {
+      expect(screen.getByTestId('catalog-sort-state')).toHaveTextContent(m.catalog_sort_failed());
+    });
+    expect(screen.getAllByTestId('catalog-card')[0]).toHaveTextContent('e000');
+    refused = false;
+    // A reader's press is a task of its own, never within the one that brought the answer.
+    await new Promise((resolve) => setTimeout(resolve));
+    await fireEvent.click(screen.getByRole('button', { name: m.app_retry() }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId('catalog-card')[0]).toHaveTextContent('a first');
+    });
+  });
+
+  it('reads no more than a full catalog, and says that it is not sorted', async () => {
+    const { hub, listEntries } = hubOf(many(READ_MOST + 600));
+    await hub.loadEntries({ limit: PAGE_SIZE });
+    show(hub, 'name');
+    await waitFor(() => {
+      expect(screen.getByTestId('catalog-sort-state')).toHaveTextContent('10,000');
+    });
+    expect(hub.next).not.toBeNull();
+    expect(listEntries.mock.calls.length).toBe(1 + Math.ceil((READ_MOST - PAGE_SIZE) / 500));
+    expect(screen.getByTestId('catalog-gallery')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByTestId('catalog-more')).toBeEnabled();
+    expect(await hub.readAll()).toBe('many');
   });
 
   it('reads every page before it sorts by what the server does not', async () => {
@@ -150,9 +143,11 @@ describe('every entry of a query', () => {
 
   it('is not given in part where a page fails, and is once it can be read', async () => {
     let refused = true;
-    const { hub } = hubOf(many(60), () => refused);
+    const { hub } = hubOf(many(60), () => {
+      if (refused) throw new Error('refused');
+    });
     await hub.loadEntries({ limit: PAGE_SIZE });
-    expect(await hub.readAll()).toBeUndefined();
+    expect(await hub.readAll()).toBe('failed');
     expect(hub.moreFailed).toBe(true);
     refused = false;
     expect(await hub.readAll()).toHaveLength(60);
@@ -163,8 +158,20 @@ describe('every entry of a query', () => {
     await hub.loadEntries({ q: 'old', limit: PAGE_SIZE });
     const old = hub.readAll();
     await hub.loadEntries({ q: 'new', limit: PAGE_SIZE });
-    expect(await old).toBeUndefined();
+    expect(await old).toBe('left');
     expect(hub.entries).toHaveLength(PAGE_SIZE);
+  });
+
+  it('is given up, and shown no more of, once the screen is left', async () => {
+    const { gate, letGo } = heldPages();
+    const { hub, listEntries } = hubOf(many(1100), gate);
+    await hub.loadEntries({ limit: PAGE_SIZE });
+    const all = hub.readAll();
+    hub.stop();
+    letGo();
+    expect(await all).toBe('left');
+    expect(hub.entries).toHaveLength(PAGE_SIZE);
+    expect(listEntries).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -219,7 +226,7 @@ describe('the entries taken out', () => {
     );
   });
 
-  it('writes a CSV a spreadsheet reads as text, with a byte order mark', () => {
+  it('writes a CSV a spreadsheet reads as text, with a byte order mark', async () => {
     const risky = entry('risky', {
       title: '=HYPERLINK("http://x")',
       subtitle: '+82 10',
@@ -228,7 +235,7 @@ describe('the entries taken out', () => {
       lat: -33.5,
       lng: 151,
     });
-    const text = catalogCsv([cafe, risky], () => 'Cafés');
+    const text = await textOf(catalogCsv([cafe, risky], () => 'Cafés'));
     expect(text.startsWith('\uFEFF')).toBe(true);
     const [, first, second] = text.split('\r\n');
     expect(first).toBe(
@@ -239,49 +246,29 @@ describe('the entries taken out', () => {
     );
   });
 
-  it('copies every page in the order shown, and says how many', async () => {
-    const writeText = vi.fn((_text: string) => Promise.resolve());
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const { hub } = hubOf(many(PAGE_SIZE + 2));
-    await hub.loadEntries({ limit: PAGE_SIZE });
-    show(hub, 'visited');
-    await fireEvent.click(screen.getByTestId('catalog-copy-markdown'));
-    const said = screen.getByTestId('catalog-export-said');
-    await waitFor(() => {
-      expect(said).toHaveTextContent(m.catalog_export_copied({ count: PAGE_SIZE + 2 }));
-    });
-    const lines = writeText.mock.calls[0]?.[0].trimEnd().split('\n') ?? [];
-    expect(lines).toHaveLength(PAGE_SIZE + 4);
-    expect(lines.at(-1)).toBe('- **e049**');
-    expect(screen.getAllByTestId('catalog-card')).toHaveLength(PAGE_SIZE);
-  });
-
-  it('takes nothing out where a page cannot be read, and says that', async () => {
-    const saved = vi.fn(() => 'blob:x');
-    URL.createObjectURL = saved;
-    const { hub } = hubOf(many(PAGE_SIZE + 2), () => true);
-    await hub.loadEntries({ limit: PAGE_SIZE });
-    show(hub, 'visited');
-    await fireEvent.click(screen.getByTestId('catalog-export-csv'));
-    await waitFor(() => {
-      expect(screen.getByTestId('catalog-export-said')).toHaveTextContent(
-        m.catalog_export_failed(),
-      );
-    });
-    expect(saved).not.toHaveBeenCalled();
-  });
-
-  it('says so where the browser refuses the clipboard', async () => {
-    const writeText = () => Promise.reject(new DOMException('no', 'NotAllowedError'));
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const { hub } = hubOf(many(2));
-    await hub.loadEntries({ limit: PAGE_SIZE });
-    show(hub, 'visited');
-    await fireEvent.click(screen.getByTestId('catalog-copy-markdown'));
-    await waitFor(() => {
-      expect(screen.getByTestId('catalog-export-said')).toHaveTextContent(
-        m.catalog_export_refused(),
-      );
-    });
+  it('is made of many texts, and is one file', async () => {
+    const parts: unknown[][] = [];
+    vi.stubGlobal(
+      'Blob',
+      class extends Blob {
+        constructor(texts: BlobPart[], options?: BlobPropertyBag) {
+          super(texts, options);
+          parts.push(texts);
+        }
+      },
+    );
+    const file = catalogCsv(many(1200), () => 'c');
+    vi.unstubAllGlobals();
+    expect(parts[0]).toHaveLength(4);
+    expect(file.type).toBe('text/csv;charset=utf-8');
+    const text = await textOf(file);
+    expect(text.lastIndexOf('\uFEFF')).toBe(0);
+    const lines = text.trimEnd().split('\r\n');
+    expect(lines).toHaveLength(1201);
+    expect([lines[500], lines[501], lines[1200]].map((line) => line?.slice(0, 6))).toEqual([
+      '"e499"',
+      '"e500"',
+      '"e1199',
+    ]);
   });
 });

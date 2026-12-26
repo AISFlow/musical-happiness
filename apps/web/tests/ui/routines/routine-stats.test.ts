@@ -7,7 +7,7 @@ import { bestDayRun, completionRate } from '$lib/features/routines/routine-view.
 import RoutineCard from '$lib/features/routines/RoutineCard.svelte';
 import { RoutinesStore } from '$lib/features/routines/routines.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { addDays } from '$lib/logic/routine-days.ts';
+import { addDays, isoWeekday } from '$lib/logic/routine-days.ts';
 import type { RoutineView } from '$lib/state/routine-types.ts';
 
 import { setup } from '../../state/support.ts';
@@ -72,48 +72,90 @@ describe('the longest run of days', () => {
 });
 
 describe('the rate of the last 30 days', () => {
-  it('is all of it where every day asked for was done, and never more', () => {
-    expect(completionRate(routine({ logs: logs(range(0, 40)) }), TODAY, LONG_AGO)).toBe(100);
-    const daily = routine({ targetDaysPerWeek: 3, logs: logs(range(0, 29)) });
-    expect(completionRate(daily, TODAY, LONG_AGO)).toBe(100);
+  /** The days before `TODAY`, a Tuesday, that fall on `weekdays` (0 for Monday), up to `most` back. */
+  const on = (weekdays: number[], most = 40) =>
+    range(0, most).filter((ago) => weekdays.includes(isoWeekday(addDays(TODAY, -ago))));
+  const rate = (change: Partial<RoutineView>, today = TODAY, madeOn = LONG_AGO) =>
+    completionRate(routine(change), today, madeOn);
+
+  it.each([
+    ['Monday to Friday', 5, [0, 1, 2, 3, 4]],
+    ['Friday to Sunday', 3, [4, 5, 6]],
+    ['Sunday', 1, [6]],
+    ['every day', 7, [0, 1, 2, 3, 4, 5, 6]],
+  ])('is all of it on every day of the week for %s, kept every week', (_name, target, weekdays) => {
+    const kept = logs(on(weekdays, 60));
+    for (const ago of range(0, 13)) {
+      const today = addDays(TODAY, -ago);
+      expect(rate({ targetDaysPerWeek: target, logs: kept }, today), today).toBe(100);
+    }
   });
 
-  it('is of the days a week asked for, not of every day', () => {
-    // 15 of the 30 days, at 5 days a week: 15 / (30 × 5 / 7) = 70%.
-    const view = routine({ targetDaysPerWeek: 5, logs: logs(range(0, 14)) });
-    expect(completionRate(view, TODAY, LONG_AGO)).toBe(70);
+  it('is not made up for by the days over the target of another week', () => {
+    // 9 November to 8 December: four whole weeks, two with no day and two with all seven.
+    const twoWeeks = logs([...range(2, 8), ...range(9, 15)]);
+    expect(rate({ targetDaysPerWeek: 5, logs: twoWeeks })).toBe(50);
+    expect(rate({ targetDaysPerWeek: 3, logs: twoWeeks })).toBe(50);
+  });
+
+  it('is of the days a week asked for', () => {
+    // The week of 9 November: 2 of 5 days. The three after it: all 5.
+    const weekdays = on([0, 1, 2, 3, 4], 22);
+    expect(rate({ targetDaysPerWeek: 5, logs: logs([...weekdays, 28, 29]) })).toBe(85);
   });
 
   it('looks back 30 days, today among them, and no further', () => {
-    const done = logs([0]);
-    const inside = routine({ logs: [...done, ...logs([29])] });
-    const outside = routine({ logs: [...done, ...logs([30])] });
-    expect(completionRate(inside, TODAY, LONG_AGO)).toBe(7);
-    expect(completionRate(outside, TODAY, LONG_AGO)).toBe(3);
+    expect(rate({ logs: logs([0, 29]) })).toBe(7);
+    expect(rate({ logs: logs([0, 30]) })).toBe(3);
   });
 
   it('does not hold today against the reader until it is done', () => {
     const made = addDays(TODAY, -4);
-    expect(completionRate(routine({ logs: logs(range(1, 4)) }), TODAY, made)).toBe(100);
-    expect(completionRate(routine({ logs: logs(range(0, 3)) }), TODAY, made)).toBe(80);
+    expect(rate({ logs: logs(range(1, 4)) }, TODAY, made)).toBe(100);
+    expect(rate({ logs: logs(range(0, 3)) }, TODAY, made)).toBe(80);
   });
 
-  it('counts a new routine from its first day, and one filled in before from there', () => {
-    expect(completionRate(routine(), TODAY, TODAY)).toBeUndefined();
-    expect(completionRate(routine(), TODAY, addDays(TODAY, -3))).toBe(0);
-    expect(completionRate(routine({ logs: logs([4]) }), TODAY, TODAY)).toBe(25);
+  it('holds what can no longer be made up in this week against the reader, and no more', () => {
+    // Asked for six days a week, on a Thursday with Monday and Tuesday missed: one too many.
+    const thursday = '2026-12-10';
+    const weeks = range(4, 32).map((ago) => ({
+      date: addDays(thursday, -ago),
+      value: 1,
+      note: '',
+    }));
+    const wednesday = { date: '2026-12-09', value: 1, note: '' };
+    const missed = [...weeks, wednesday];
+    expect(rate({ targetDaysPerWeek: 5, logs: missed }, thursday)).toBe(100);
+    expect(rate({ targetDaysPerWeek: 6, logs: missed }, thursday)).toBeLessThan(100);
+  });
+
+  it('counts a new routine from its first day', () => {
+    expect(rate({}, TODAY, TODAY)).toBeUndefined();
+    expect(rate({}, TODAY, addDays(TODAY, -3))).toBe(0);
+  });
+
+  it('counts from the first day filled in before it was made, done or not', () => {
+    // Made today, with the five days before it filled in: the 3rd to the 7th.
+    const filled = (first: number) => ({
+      kind: 'metric' as const,
+      targetValue: 30,
+      logs: [...logs([1, 3], 30), { date: addDays(TODAY, -5), value: first, note: '' }],
+    });
+    expect(rate(filled(30), TODAY, TODAY)).toBe(60);
+    // A little less on the first day takes that day away, and does not begin the count later.
+    expect(rate(filled(29), TODAY, TODAY)).toBe(40);
   });
 });
 
 describe('the card', () => {
-  function show(view: RoutineView) {
+  function show(view: RoutineView, timeZone = 'Asia/Seoul') {
     const { workspace, world } = setup();
     render(RoutineCard, {
       store: new RoutinesStore(workspace, world.workspace.id),
       routine: view,
       today: TODAY,
       locale: 'en',
-      timeZone: 'Asia/Seoul',
+      timeZone,
       onEdit: vi.fn(),
       onPickDay: vi.fn(),
     });
@@ -124,15 +166,24 @@ describe('the card', () => {
     expect(screen.getByTestId('routine-best-run')).toHaveTextContent(
       m.routine_best_run({ count: 15 }),
     );
-    expect(screen.getByTestId('routine-rate')).toHaveTextContent(m.routine_rate({ percent: 70 }));
+    expect(screen.getByTestId('routine-rate')).toHaveTextContent(m.routine_rate({ percent: 50 }));
   });
 
-  it('counts a routine from the day it was made on the clock of the reader', () => {
-    // 16:00 on the 7th in UTC is the 8th, today, in Seoul: no day has passed yet.
-    show(routine({ createdAt: Date.UTC(2026, 11, 7, 16) }));
-    expect(screen.queryByTestId('routine-best-run')).toBeNull();
-    expect(screen.queryByTestId('routine-rate')).toBeNull();
-  });
+  // 11:30 on the 7th in UTC: the 7th in Seoul too, and the 8th, today, on Kiritimati.
+  it.each([
+    ['UTC', 0],
+    ['Asia/Seoul', 0],
+    ['Pacific/Kiritimati', undefined],
+  ])(
+    'counts a routine from the day it was made on the clock of the reader: %s',
+    (zone, percent) => {
+      show(routine({ createdAt: Date.UTC(2026, 11, 7, 11, 30) }), zone);
+      expect(screen.queryByTestId('routine-best-run')).toBeNull();
+      const shown = screen.queryByTestId('routine-rate');
+      if (percent === undefined) expect(shown).toBeNull();
+      else expect(shown).toHaveTextContent(m.routine_rate({ percent }));
+    },
+  );
 });
 
 describe('the CSV file of the days', () => {

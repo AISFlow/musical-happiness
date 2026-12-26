@@ -12,9 +12,15 @@ import type {
   CatalogsApi,
 } from '$lib/state/catalog-types.ts';
 
-import { appendPage, MAP_PAGE_SIZE, matchesQuery } from './catalog.ts';
+import { appendPage, MAP_PAGE_SIZE, matchesQuery, READ_MOST } from './catalog.ts';
 
 export type Loading = 'loading' | 'ready' | 'failed';
+
+/**
+ * Every entry of a query, or why there are none to give: a page could not be read (`failed`),
+ * they are more than are read (`many`), or the reader went on to another query or screen (`left`).
+ */
+export type EveryEntry = readonly CatalogEntry[] | 'failed' | 'many' | 'left';
 
 export class CatalogHub {
   readonly api: CatalogsApi;
@@ -38,7 +44,7 @@ export class CatalogHub {
   #asked: CatalogEntryQuery = {};
   /** The next page on its way, and every page: who asks meanwhile waits for the same. */
   #more: Promise<void> | undefined;
-  #all: Promise<readonly CatalogEntry[] | undefined> | undefined;
+  #all: Promise<EveryEntry> | undefined;
   #catalogsStop: AbortController | undefined;
   #entriesStop: AbortController | undefined;
   #recapStop: AbortController | undefined;
@@ -97,23 +103,27 @@ export class CatalogHub {
     if (this.#more === reading) this.#more = undefined;
   }
 
-  /**
-   * Every entry of the query shown, the pages not read yet read first; undefined where one
-   * could not be read, or another query was asked for meanwhile.
-   */
-  async readAll(): Promise<readonly CatalogEntry[] | undefined> {
-    if (this.entriesStatus !== 'ready') return undefined;
+  /** Whether there are more entries than are read to sort them or to take them out. */
+  get tooMany(): boolean {
+    return this.next !== null && this.entries.length >= READ_MOST;
+  }
+
+  /** Every entry of the query shown, the pages not read yet read first. */
+  async readAll(): Promise<EveryEntry> {
+    if (this.entriesStatus !== 'ready') return 'left';
     const reading = (this.#all ??= this.#readRest());
     const all = await reading;
     if (this.#all === reading) this.#all = undefined;
     return all;
   }
 
-  async #readRest(): Promise<readonly CatalogEntry[] | undefined> {
+  async #readRest(): Promise<EveryEntry> {
     const turn = this.#entriesTurn;
     while (this.next !== null) {
+      if (this.tooMany) return 'many';
       await this.loadMore(MAP_PAGE_SIZE);
-      if (turn !== this.#entriesTurn || this.moreFailed) return undefined;
+      if (turn !== this.#entriesTurn) return 'left';
+      if (this.moreFailed) return 'failed';
     }
     return this.entries;
   }

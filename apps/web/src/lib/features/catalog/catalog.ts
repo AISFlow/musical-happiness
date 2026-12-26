@@ -42,6 +42,12 @@ export const COVER_MAX_BYTES = CATALOG.coverMaxBytes;
 /** How many entries a page asks for; the map asks for as many as a page holds. */
 export const PAGE_SIZE = 48;
 export const MAP_PAGE_SIZE = 500;
+/**
+ * The most entries read to sort them or to take them out: as many as one catalog may hold
+ * (`CATALOG_MAX_ENTRIES`, crates/model/src/catalog.rs), in some twenty pages. A workspace may
+ * hold fifty such catalogs, more than a page should keep.
+ */
+export const READ_MOST = 10_000;
 
 /** The half stars from which an entry is one of the best: the quick filter's. */
 export const TOP_RATED_HALF = 9;

@@ -4,11 +4,10 @@
  * the articles.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ReaderArticle from '$lib/features/reader/ReaderArticle.svelte';
-import ReaderScreen from '$lib/features/reader/ReaderScreen.svelte';
-import { neighbourAt } from '$lib/features/reader/reader-keys.ts';
 import { highlightsMarkdown } from '$lib/features/reader/reader-markdown.ts';
 import { minutesToRead, readingProgress } from '$lib/features/reader/reader-outline.ts';
 import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
@@ -22,38 +21,15 @@ import type {
   ReaderItemQuery,
 } from '$lib/state/reader-types.ts';
 
+import { item, showReader } from './reader-fixtures.ts';
+import { overlay } from '../layout/overlay-host.svelte.ts';
+
 afterEach(() => {
   cleanup();
   document.body.replaceChildren();
   Reflect.deleteProperty(navigator, 'clipboard');
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
 });
-
-function item(id: string, change: Partial<ReaderItem> = {}): ReaderItem {
-  return {
-    id,
-    workspaceId: 'ws',
-    feedId: null,
-    savedBy: 'u',
-    sourceKind: 'clip',
-    url: `https://example.com/${id}`,
-    canonicalUrl: `https://example.com/${id}`,
-    title: `Title ${id}`,
-    siteName: '',
-    author: '',
-    excerpt: '',
-    readingMinutes: 1,
-    publishedAt: null,
-    isRead: true,
-    isStarred: false,
-    isArchived: false,
-    tags: [],
-    highlightCount: 0,
-    createdAt: 1,
-    updatedAt: 1,
-    ...change,
-  };
-}
 
 function highlight(id: string, quoteText: string, startOffset: number, note = ''): ReaderHighlight {
   return {
@@ -109,15 +85,8 @@ function readerOf(items: ReaderItem[], pageSize = items.length) {
 }
 
 async function openReader(items: ReaderItem[], itemId: string | undefined, pageSize?: number) {
-  Element.prototype.scrollIntoView = vi.fn();
   const { api, patchItem } = readerOf(items, pageSize);
-  const reader = () => Promise.resolve(api);
-  const onOpen = vi.fn<(id: string | undefined) => void>();
-  const props = { reader, workspaceId: 'ws', hrefOf: () => '/reader', onOpen };
-  const { rerender } = render(ReaderScreen, { ...props, itemId });
-  onOpen.mockImplementation((id) => void rerender({ ...props, itemId: id }));
-  await screen.findAllByTestId('reader-card');
-  if (itemId) await screen.findByTestId('reader-article');
+  const { onOpen } = await showReader(api, itemId);
   return { onOpen, patchItem };
 }
 
@@ -164,6 +133,33 @@ describe('the highlights in Markdown', () => {
       ].join('\n\n'),
     );
   });
+
+  it.each([
+    ['- item', '\\- item'],
+    ['+ item', '\\+ item'],
+    ['# heading', '\\# heading'],
+    ['> quote', '\\> quote'],
+    ['1. first', '1\\. first'],
+    ['12) twelfth', '12\\) twelfth'],
+    ['Title\n===', 'Title\n\\==='],
+    ['Title\n---', 'Title\n\\---'],
+    ['    code', 'code'],
+    ['  * item', '\\* item'],
+    ['1.5 million - and #1 + more', '1.5 million - and #1 + more'],
+  ])('keeps %j the text it is, in a quote and in a note', (text, escaped) => {
+    const [, quote, note] = highlightsMarkdown('T', 'https://x.test', [
+      { quoteText: text, note: `n\n${text}` },
+    ])
+      .trimEnd()
+      .split('\n\n');
+    expect(quote).toBe(
+      escaped
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n'),
+    );
+    expect(note).toBe(`n\n${escaped}`);
+  });
 });
 
 describe('the article', () => {
@@ -192,6 +188,21 @@ describe('the article', () => {
     await fireEvent.click(second);
     expect(document.activeElement).toBe(screen.getByTestId('reader-body').querySelector('h3'));
     expect(scrolled).toHaveBeenCalledOnce();
+  });
+
+  it('lists every level a heading is drawn with, each under the highest there is', () => {
+    show('### One\n\nText.\n\n#### Two\n\nMore.\n\n###### Three\n\nEnd.');
+    const entries = screen.getAllByTestId('reader-outline-entry');
+    expect(
+      entries.map((entry) => [
+        entry.textContent.trim(),
+        entry.closest('li')?.style.getPropertyValue('--under'),
+      ]),
+    ).toEqual([
+      ['One', '0'],
+      ['Two', '1'],
+      ['Three', '1'],
+    ]);
   });
 
   it('has no jump list for one heading', () => {
@@ -268,43 +279,73 @@ describe('the keys of the reader', () => {
     ]);
   });
 
-  it('leaves a key typed into a field, held down, or pressed with a modifier alone', async () => {
+  it('leaves a key typed into a field alone', async () => {
     const { onOpen, patchItem } = await openReader([item('a'), item('b')], 'a');
-    const fields = [
-      document.createElement('input'),
-      document.createElement('textarea'),
-      document.createElement('select'),
-    ];
+    const fields = ['input', 'textarea', 'select'].map((tag) => document.createElement(tag));
     document.body.append(...fields);
     for (const field of fields) for (const key of ['j', 's', 'e']) await press(key, {}, field);
-    await press('j', { ctrlKey: true });
-    await press('s', { metaKey: true });
-    await press('e', { altKey: true });
-    await press('j', { repeat: true });
-    await press('j', { isComposing: true });
     expect(onOpen).not.toHaveBeenCalled();
     expect(patchItem).not.toHaveBeenCalled();
   });
 
-  it('works from the sidebar link that opened the reader, but not under a dialog', async () => {
+  it.each<[string, KeyboardEventInit]>([
+    ['with Control', { ctrlKey: true }],
+    ['with Command', { metaKey: true }],
+    ['with Alt', { altKey: true }],
+    ['with Shift', { shiftKey: true }],
+    ['held down', { repeat: true }],
+    ['while a syllable is composed', { isComposing: true }],
+  ])('leaves a key pressed %s alone', async (_name, more) => {
     const { onOpen } = await openReader([item('a'), item('b')], 'a');
-    const link = document.createElement('a');
-    const dialog = document.createElement('div');
-    dialog.setAttribute('role', 'dialog');
-    document.body.append(link, dialog);
-    await press('j', {}, link);
+    await press('j', more);
     expect(onOpen).not.toHaveBeenCalled();
-    dialog.remove();
-    await press('j', {}, link);
+  });
+
+  it('leaves a key alone that what has the focus took', async () => {
+    const { onOpen } = await openReader([item('a'), item('b')], 'a');
+    const button = document.createElement('button');
+    button.addEventListener('keydown', (event) => {
+      event.preventDefault();
+    });
+    document.body.append(button);
+    await press('j', {}, button);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it.each(['dialog', 'alertdialog', 'menu', 'listbox'])(
+    'works from the sidebar link that opened the reader, but not under an open %s',
+    async (role) => {
+      const { onOpen } = await openReader([item('a'), item('b')], 'a');
+      const link = document.createElement('a');
+      const over = document.createElement('div');
+      over.setAttribute('role', role);
+      document.body.append(link, over);
+      await press('j', {}, link);
+      expect(onOpen).not.toHaveBeenCalled();
+      // One that has closed may stay in the page.
+      over.dataset.state = 'closed';
+      await press('j', {}, link);
+      await waitFor(() => {
+        expect(onOpen).toHaveBeenCalledExactlyOnceWith('b');
+      });
+    },
+  );
+
+  it('leaves the keys to a drawer that the back button closes', async () => {
+    const { onOpen } = await openReader([item('a'), item('b')], 'a');
+    const drawer = overlay();
+    drawer.open = true;
+    flushSync();
+    await press('j');
+    expect(onOpen).not.toHaveBeenCalled();
+    drawer.destroy();
+  });
+
+  it('is the same key on the layout of Hangul', async () => {
+    const { onOpen } = await openReader([item('a'), item('b')], 'a');
+    await press('ㅓ', { code: 'KeyJ' });
     await waitFor(() => {
       expect(onOpen).toHaveBeenCalledExactlyOnceWith('b');
     });
-  });
-
-  it('goes on from where an article archived from the list stood', () => {
-    const left = [item('a'), item('c')];
-    expect(neighbourAt(left, 'b', 1, 1)).toBe(1);
-    expect(neighbourAt(left, 'b', 1, -1)).toBe(0);
-    expect(neighbourAt(left, 'b', undefined, 1)).toBe(0);
   });
 });

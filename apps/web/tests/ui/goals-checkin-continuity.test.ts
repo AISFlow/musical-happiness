@@ -4,7 +4,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GOALS } from '$lib/api/contract-bounds.ts';
 import CheckinComposer from '$lib/features/goals/CheckinComposer.svelte';
-import type { CreateGoalCheckinRequest, GoalCheckin } from '$lib/state/goal-types.ts';
+import GoalsWorkspace from '$lib/features/goals/GoalsWorkspace.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import type {
+  CreateGoalCheckinRequest,
+  GoalCheckin,
+  GoalsApi,
+  GoalView,
+} from '$lib/state/goal-types.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 afterEach(cleanup);
 
@@ -72,11 +80,82 @@ describe('the last focus over a check-in', () => {
     expect(screen.getByTestId('checkin-pull-focus')).toBeEnabled();
   });
 
-  it('makes a progress no longer than the server takes, and cuts no character in two', async () => {
-    compose(checkin('Ship'));
-    const written = '🚢'.repeat(GOALS.checkinNoteMaxChars - 2);
+  it('is taken whole or not at all: it says how much room it wants', async () => {
+    compose(checkin('Ship 🚢'));
+    const button = screen.getByTestId('checkin-pull-focus');
+    // The last focus and the end of a line are seven characters, a ship among them.
+    const written = '🚢'.repeat(GOALS.checkinNoteMaxChars - 6);
     await fireEvent.input(progress(), { target: { value: written } });
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId('checkin-focus-over')).toHaveTextContent(
+      m.goals_checkin_focus_over({ count: 1 }),
+    );
+    expect(button).toHaveAccessibleDescription(m.goals_checkin_focus_over({ count: 1 }));
     await pull();
-    expect(progress().value).toBe(`${written}\nS`);
+    expect(progress().value).toBe(written);
+
+    const shorter = '🚢'.repeat(GOALS.checkinNoteMaxChars - 7);
+    await fireEvent.input(progress(), { target: { value: shorter } });
+    expect(screen.queryByTestId('checkin-focus-over')).toBeNull();
+    await pull();
+    expect(progress().value).toBe(`${shorter}\nShip 🚢`);
+    expect(screen.queryByTestId('checkin-focus-over')).toBeNull();
+  });
+});
+
+describe('the page of a goal', () => {
+  const view: GoalView = {
+    goal: {
+      id: 'g-1',
+      workspaceId: 'w-1',
+      parentGoalId: null,
+      ownerUserId: 'u-bob',
+      createdBy: 'u-bob',
+      title: 'Grow the product',
+      description: '',
+      periodLabel: '2026',
+      startDate: null,
+      dueDate: null,
+      status: 'on_track',
+      sortOrder: 0,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    progressPercent: 40,
+    keyResults: [],
+    latestCheckin: checkin('Ship the drawers'),
+    needsCheckin: true,
+  };
+
+  function showGoal() {
+    const api = {
+      list: () => Promise.resolve({ goals: [view], periods: [], activeCount: 1, activeLimit: 200 }),
+      get: () => Promise.resolve({ view, childGoalIds: [], history: [] }),
+      checkins: () => Promise.resolve({ checkins: [], nextCursor: null }),
+    } as unknown as GoalsApi;
+    const workspace = {
+      me: { id: 'u-bob', username: 'bob', displayName: 'Bob' },
+      info: { id: 'w-1', name: 'Product', role: 'member' },
+      containers: [],
+      backend: { goals: () => Promise.resolve(api) },
+      learnUsers: () => Promise.resolve(),
+      report: vi.fn(),
+      userName: () => 'Bob',
+    } as unknown as Workspace;
+    render(GoalsWorkspace, {
+      workspace,
+      workspaceId: 'w-1',
+      goalId: 'g-1',
+      goalHref: () => '/w/w-1/goals/g-1',
+      containerHref: () => '/w/w-1/b/1',
+      onGoal: vi.fn(),
+      onOpenContainer: vi.fn(),
+    });
+  }
+
+  it('hands the composer the last check-in of the goal', async () => {
+    showGoal();
+    expect(await screen.findByTestId('checkin-last-focus')).toHaveTextContent('Ship the drawers');
   });
 });
