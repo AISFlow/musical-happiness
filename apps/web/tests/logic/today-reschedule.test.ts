@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { dateOfInstant, daysOf, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
 import { wallTimeOf } from '$lib/logic/date-entry.ts';
-import { dueOn, rescheduleDay } from '$lib/logic/today-reschedule.ts';
+import { dayDeadline } from '$lib/logic/deadline.ts';
+import { dueDay, dueOn, rescheduleDay } from '$lib/logic/today-reschedule.ts';
 
 const day = (text: string): CalendarDate => text as CalendarDate;
 const ZONES = ['UTC', 'Asia/Seoul', 'Pacific/Kiritimati', 'America/Los_Angeles'];
@@ -56,6 +57,50 @@ describe('a due date moved to a day', () => {
       hour: wallTimeOf(instant, zone).hour,
       minute: wallTimeOf(instant, zone).minute,
     });
+  });
+
+  it.each([
+    ['utc', 'UTC', '2027-01-04'],
+    ['utc', 'Asia/Seoul', '2027-01-03'],
+    ['utc', 'Pacific/Kiritimati', '2027-01-03'],
+    ['utc', 'America/Los_Angeles', '2027-01-04'],
+    ['aoe', 'UTC', '2027-01-03'],
+    ['aoe', 'Asia/Seoul', '2027-01-03'],
+    // 23:59 anywhere on earth is 01:59 there, two dates on.
+    ['aoe', 'Pacific/Kiritimati', '2027-01-02'],
+    ['aoe', 'America/Los_Angeles', '2027-01-03'],
+  ] as const)('of %s deadlines, read in %s, is stored as %s', (mode, zone, date) => {
+    const moved = dueOn({ from: { date: day('2026-12-20') } }, TARGET, zone, mode);
+    expect(moved).toEqual({ from: { date } });
+    expect(dateOfInstant(dayDeadline(day(date), mode), zone)).toBe(TARGET);
+    expect(dueDay(moved, zone, mode)).toBe(TARGET);
+  });
+
+  it('moves a range of such deadlines whole, and a time of day to the day itself', () => {
+    const range: DateValue = {
+      from: { date: day('2026-12-18') },
+      to: { date: day('2026-12-20') },
+    };
+    expect(dueOn(range, TARGET, 'Asia/Seoul', 'aoe')).toEqual({
+      from: { date: '2027-01-01' },
+      to: { date: '2027-01-03' },
+    });
+    const instant = Date.UTC(2026, 11, 20, 3, 0);
+    const moved = dueOn({ from: { instant } }, TARGET, 'Asia/Seoul', 'aoe');
+    expect(moved.from?.instant).toBe(Date.UTC(2027, 0, 4, 3, 0));
+    expect(dueDay(moved, 'Asia/Seoul', 'aoe')).toBe(TARGET);
+  });
+
+  it('is on each day of a year for every reader, whatever their clocks do', () => {
+    for (const zone of [...ZONES, 'America/New_York', 'Australia/Lord_Howe', 'Pacific/Apia']) {
+      for (const mode of ['utc', 'aoe'] as const) {
+        for (let at = 0; at < 366; at += 1) {
+          const target = dateOfInstant(Date.UTC(2026, 0, 1 + at, 12), 'UTC');
+          const moved = dueOn({ from: { date: day('2025-06-01') } }, target, zone, mode);
+          expect(dueDay(moved, zone, mode), `${zone} ${mode}`).toBe(target);
+        }
+      }
+    }
   });
 
   it('keeps the time of day over a change of the clocks', () => {

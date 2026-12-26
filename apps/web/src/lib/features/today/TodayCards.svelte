@@ -79,7 +79,7 @@
       {/if}
     </div>
     {#if showsBar}
-      <OverdueBar {batch} locale={store.workspace.locale} today={store.data?.today ?? ''} />
+      <OverdueBar {batch} locale={store.workspace.locale} />
     {/if}
     {#each groups as group (group.first.boardId)}
       {@const read = store.board(group.first.boardId)}

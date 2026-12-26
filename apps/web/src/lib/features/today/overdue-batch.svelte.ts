@@ -2,13 +2,24 @@
  * Overdue cards of today's list chosen together and moved to another day, each
  * by its own change: one that is refused stays chosen, and the next press
  * tries it again and nothing else.
+ *
+ * What is chosen is a card due on the day the list shows. One that somebody
+ * else has changed since is refused, and shown as it is now; if it is due on
+ * another day by then, it is no longer the one that was chosen.
  */
 import { SvelteSet } from 'svelte/reactivity';
 
 import { dueDateOf } from '$lib/logic/board-insights-completion.ts';
 import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
-import { dueOn, rescheduleDay, type ReschedulePreset } from '$lib/logic/today-reschedule.ts';
-import { cardProperty, formatDateValue, parseDateValue } from '$lib/logic/wire.ts';
+import { dueDay, dueOn } from '$lib/logic/today-reschedule.ts';
+import {
+  cardProperty,
+  formatDateValue,
+  parseDateValue,
+  type Container,
+  type PropertyTemplate,
+} from '$lib/logic/wire.ts';
+import { accessOf, containerOnly } from '$lib/state/authority-types.ts';
 import type { TodayCardItem } from '$lib/state/backend.ts';
 import { isBackendError } from '$lib/state/problems.ts';
 import type { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
@@ -26,8 +37,14 @@ export interface BatchRun {
   readonly over: boolean;
 }
 
+const choiceOf = (card: TodayCardItem): string => `${card.cardId} ${card.dueDate}`;
+
+const dueOfBoard = (board: Container): PropertyTemplate | undefined =>
+  dueDateOf(board.cardProperties, board.dueDatePropertyId);
+
 export class OverdueBatch {
   readonly #store: TodayHubStore;
+  /** The cards chosen, each with the day it was due on (`choiceOf`). */
   readonly #chosen = new SvelteSet<string>();
   /** The batch under way, or the last one. */
   run = $state.raw<BatchRun | undefined>(undefined);
@@ -37,7 +54,7 @@ export class OverdueBatch {
     (this.#store.data?.cards ?? []).filter((card) => card.overdueDays > 0),
   );
   readonly movable = $derived.by(() => this.overdue.filter((card) => this.canMove(card)));
-  readonly chosen = $derived.by(() => this.movable.filter((card) => this.#chosen.has(card.cardId)));
+  readonly chosen = $derived.by(() => this.movable.filter((card) => this.isChosen(card)));
 
   constructor(store: TodayHubStore) {
     this.#store = store;
@@ -50,34 +67,29 @@ export class OverdueBatch {
   /** Whether the reader may change when `card` is due: its board was read, and takes their changes. */
   canMove(card: TodayCardItem): boolean {
     const read = this.#store.board(card.boardId);
-    return (
-      read !== undefined &&
-      read.canEdit &&
-      dueDateOf(read.board.cardProperties, read.board.dueDatePropertyId) !== undefined
-    );
+    return read !== undefined && read.canEdit && dueOfBoard(read.board) !== undefined;
   }
 
   isChosen(card: TodayCardItem): boolean {
-    return this.#chosen.has(card.cardId);
+    return this.#chosen.has(choiceOf(card));
   }
 
   choose(card: TodayCardItem, chosen: boolean): void {
-    if (chosen) this.#chosen.add(card.cardId);
-    else this.#chosen.delete(card.cardId);
+    if (chosen) this.#chosen.add(choiceOf(card));
+    else this.#chosen.delete(choiceOf(card));
   }
 
   chooseAll(): void {
-    for (const card of this.movable) this.#chosen.add(card.cardId);
+    for (const card of this.movable) this.#chosen.add(choiceOf(card));
   }
 
   clear(): void {
     this.#chosen.clear();
   }
 
-  /** The day a preset is, for the reader now. */
-  dayOf(preset: ReschedulePreset, now: number): CalendarDate {
-    const { timeZone } = this.#store.workspace.regional;
-    return rescheduleDay(preset, dateOfInstant(now, timeZone));
+  /** The time zone the reader's days are in. */
+  get timeZone(): string {
+    return this.#store.workspace.regional.timeZone;
   }
 
   /** Moves the chosen cards so that they are due on `day`. */
@@ -86,15 +98,16 @@ export class OverdueBatch {
     if (this.busy || cards.length === 0) return;
     this.run = { day, total: cards.length, moved: 0, failed: 0, over: false };
     let refused: unknown;
+    const dueOf = this.#dues();
     await inTurns(cards, AT_ONCE, async (card) => {
-      const moved = await this.#move(card, day).then(
-        () => true,
-        (error: unknown) => {
-          if (isBackendError(error) && error.status === 401) refused ??= error;
-          return false;
-        },
-      );
-      if (moved) this.#chosen.delete(card.cardId);
+      let moved = false;
+      try {
+        await this.#move(card, day, await dueOf(card.boardId));
+        moved = true;
+      } catch (error) {
+        if (isBackendError(error) && error.status === 401) refused ??= error;
+      }
+      if (moved) this.#chosen.delete(choiceOf(card));
       this.#count(moved ? 'moved' : 'failed');
     });
     // A session that is over, or a space that locked, is the workspace's to say.
@@ -108,19 +121,53 @@ export class OverdueBatch {
     if (this.run) this.run = { ...this.run, [as]: this.run[as] + 1 };
   }
 
-  /** Moves one card from the due date it has now, refused if it changes meanwhile (`readAt`). */
-  async #move(item: TodayCardItem, day: CalendarDate): Promise<void> {
-    const { backend, regional } = this.#store.workspace;
-    const board = this.#store.board(item.boardId)?.board;
-    const due = board && dueDateOf(board.cardProperties, board.dueDatePropertyId);
-    if (!due) throw new Error('the board of the card has no due date');
+  /**
+   * Reads what the cards of a board are due by, once for each board and as it says now; the
+   * hub knows the board so from then on. Refused where the list was made by another property.
+   */
+  #dues(): (boardId: string) => Promise<PropertyTemplate> {
+    const { backend } = this.#store.workspace;
+    const read = async (boardId: string): Promise<PropertyTemplate> => {
+      const listed = this.#store.board(boardId)?.board;
+      const loaded = await backend.container(boardId);
+      const { canEdit, canManageProperties } = accessOf(loaded);
+      const board = containerOnly(loaded);
+      this.#store.boards = this.#store.boards.map((one) =>
+        one.board.id === boardId ? { board, canEdit, canChooseDone: canManageProperties } : one,
+      );
+      const due = dueOfBoard(board);
+      if (!due || !listed || dueOfBoard(listed)?.id !== due.id) {
+        throw new Error('the list was made by another due date than the board has');
+      }
+      return due;
+    };
+    const asked = new Map<string, Promise<PropertyTemplate>>();
+    return (boardId) => {
+      const due = asked.get(boardId) ?? read(boardId);
+      asked.set(boardId, due);
+      return due;
+    };
+  }
+
+  /**
+   * Moves one card that is still as the list has it: the change says which version it is of
+   * (`readAt`), so one made between the two requests refuses it too.
+   */
+  async #move(item: TodayCardItem, day: CalendarDate, due: PropertyTemplate): Promise<void> {
+    const { backend } = this.#store.workspace;
+    const { timeZone } = this;
     const card = await backend.card(item.boardId, item.cardId);
+    if (card.updatedAt !== item.updatedAt) throw new Error('the card changed meanwhile');
     const was = parseDateValue(cardProperty(card, due.id));
-    const value = formatDateValue(dueOn(was, day, regional.timeZone));
-    if (!was.from || !value) throw new Error('the card is no longer due on a day');
+    const wasDue = dueDay(was, timeZone, due.deadlineTzMode);
+    if (!wasDue || wasDue >= dateOfInstant(Date.now(), timeZone)) {
+      throw new Error('the card is not overdue any more');
+    }
+    const value = formatDateValue(dueOn(was, day, timeZone, due.deadlineTzMode));
+    if (!value) throw new Error('the day is none a card can be due on');
     await backend.patchCard(item.boardId, item.cardId, {
       updatedProperties: { [due.id]: value },
-      readAt: card.updatedAt,
+      readAt: item.updatedAt,
     });
   }
 }

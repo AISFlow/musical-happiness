@@ -7,9 +7,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import TodayCards from '$lib/features/today/TodayCards.svelte';
+import type { DeadlineTzMode } from '$lib/logic/wire.ts';
 import { BackendError } from '$lib/state/backend.ts';
 
-import { makeToday, stopClock, type TodayMade } from './support.ts';
+import { settle } from '../../state/support.ts';
+import { makeToday, NOON_IN_SEOUL, stopClock, type TodayMade } from './support.ts';
 
 beforeEach(() => {
   localStorage.clear();
@@ -80,6 +82,7 @@ describe('moving overdue cards together', () => {
     await made.backend.patchCard(made.boardId, made.late.id, {
       updatedProperties: { due: { from: '2026-12-18', to: '2026-12-20' } },
     });
+    await made.store.load();
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Late' }));
     await fireEvent.click(screen.getByTestId('overdue-to-tomorrow'));
     await waitFor(() => {
@@ -119,6 +122,113 @@ describe('moving overdue cards together', () => {
     expect(patch.mock.calls.map(([, cardId]) => cardId)).toEqual([late.id]);
     expect(await dueOf(made, late.id)).toEqual({ from: '2026-12-28' });
     expect(within(screen.getByTestId('today-hub-cards')).queryByTestId('overdue-check')).toBeNull();
+  });
+
+  it('writes over no change made since the list was read, and shows it', async () => {
+    const made = await choosing();
+    const { boardId, late, later, other } = made;
+    await fireEvent.click(screen.getByTestId('overdue-all'));
+    // Somebody else moves one of them, and names the other anew: the list has not heard of it.
+    await other.patchCard(boardId, late.id, { updatedProperties: { due: { from: '2027-02-01' } } });
+    await other.patchCard(boardId, later.id, { title: 'Later, renamed' });
+    const patch = vi.spyOn(made.backend, 'patchCard');
+    await fireEvent.click(screen.getByTestId('overdue-to-tomorrow'));
+    await waitFor(() => {
+      expect(outcome()).toContain('Moved: 0. Not moved: 2.');
+    });
+    expect(patch).not.toHaveBeenCalled();
+    expect(await dueOf(made, late.id)).toEqual({ from: '2027-02-01' });
+    expect(await dueOf(made, later.id)).toEqual({ from: '2026-12-22' });
+
+    // The one due elsewhere is not theirs to move any more; the other is, now that they see it.
+    const left = await screen.findByRole('checkbox', { name: 'Select Later, renamed' });
+    expect(screen.getAllByTestId('overdue-check')).toEqual([left]);
+    expect(left).toBeChecked();
+    await fireEvent.click(screen.getByTestId('overdue-to-tomorrow'));
+    await waitFor(() => {
+      expect(outcome()).toMatch(/^Moved to .*: 1$/);
+    });
+    expect(await dueOf(made, later.id)).toEqual({ from: '2026-12-28' });
+  });
+
+  it('chooses no card anew that somebody else gave another late day', async () => {
+    const made = await choosing();
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Late' }));
+    await made.other.patchCard(made.boardId, made.late.id, {
+      updatedProperties: { due: { from: '2026-12-24' } },
+    });
+    await made.store.load();
+    await waitFor(() => {
+      expect(screen.getByRole('checkbox', { name: 'Select Late' })).not.toBeChecked();
+    });
+  });
+
+  it('moves nothing where the board is due by another property than the list was made by', async () => {
+    const made = await choosing();
+    const read = made.backend.container.bind(made.backend);
+    vi.spyOn(made.backend, 'container').mockImplementation(async (id) => ({
+      ...(await read(id)),
+      dueDatePropertyId: 'finished',
+    }));
+    const patch = vi.spyOn(made.backend, 'patchCard');
+    await fireEvent.click(screen.getByTestId('overdue-all'));
+    await fireEvent.click(screen.getByTestId('overdue-to-tomorrow'));
+    await waitFor(() => {
+      expect(outcome()).toContain('Not moved: 2.');
+    });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['utc', '2026-12-27'],
+    ['aoe', '2026-12-27'],
+    [undefined, '2026-12-28'],
+  ] as const)(
+    'gives a card whose days end %s the date that ends tomorrow in Seoul: %s',
+    async (mode: DeadlineTzMode | undefined, date) => {
+      const made = await choosing();
+      const read = made.backend.container.bind(made.backend);
+      // Said by the board now, whatever it said when the hub read it.
+      vi.spyOn(made.backend, 'container').mockImplementation(async (id) => {
+        const board = await read(id);
+        const cardProperties = board.cardProperties.map((one) =>
+          one.id === 'due' && mode ? { ...one, deadlineTzMode: mode } : one,
+        );
+        return { ...board, cardProperties };
+      });
+      await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Late' }));
+      await fireEvent.click(screen.getByTestId('overdue-to-tomorrow'));
+      await waitFor(() => {
+        expect(outcome()).toMatch(/: 1$/);
+      });
+      expect(await dueOf(made, made.late.id)).toEqual({ from: date });
+    },
+  );
+
+  it('shows other days once it is midnight, and moves to the day it shows', async () => {
+    const made = await choosing();
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Late' }));
+    const tomorrow = screen.getByTestId('overdue-to-tomorrow');
+    const shown = tomorrow.textContent;
+    // Past midnight in Seoul, and the bar has not been told: what it says is what it does.
+    vi.setSystemTime(NOON_IN_SEOUL + 13 * 3_600_000);
+    expect(tomorrow.textContent).toBe(shown);
+    const patch = vi.spyOn(made.backend, 'patchCard');
+    patch.mockRejectedValueOnce(new BackendError(409));
+    await fireEvent.click(tomorrow);
+    await waitFor(() => {
+      expect(outcome()).toContain('Not moved: 1.');
+    });
+    expect(patch.mock.calls[0]?.[2].updatedProperties).toEqual({ due: { from: '2026-12-28' } });
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(tomorrow.textContent).not.toBe(shown);
+    await fireEvent.click(tomorrow);
+    await waitFor(() => {
+      expect(outcome()).toMatch(/: 1$/);
+    });
+    expect(await dueOf(made, made.late.id)).toEqual({ from: '2026-12-29' });
   });
 
   it('sends what it read of the card, so that a change made meanwhile is not written over', async () => {
