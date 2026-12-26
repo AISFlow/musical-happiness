@@ -44,6 +44,7 @@ describe('trip UI chrome renders SVG/ASCII marks without supplemental emoji pict
         notes,
         days: [],
         startDate: '2027-05-01',
+        today: '2027-04-01',
         selected: 'n2',
         onSelect: vi.fn(),
       },
