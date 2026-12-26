@@ -79,7 +79,9 @@ export class PageMentions {
    * Links one mention in the text (`which` of those told), or all of them, and gives what became
    * of it; none where nothing was linked, which is told. A text with nothing
    * more to link leaves the list; where the page is no longer called what the
-   * text says, the list is read anew.
+   * text says, the list is read anew. Where somebody changed the words around what is
+   * linked since they were told, nothing is written: the text is told as it is now, to be
+   * looked at and linked again.
    */
   async link(mention: UnlinkedMention, which: number | 'all'): Promise<Linked | undefined> {
     if (this.linking !== undefined) return undefined;
@@ -87,8 +89,11 @@ export class PageMentions {
     [this.problem, this.said] = ['', ''];
     const source = sourceOf(mention);
     const { backend } = this.#workspace;
+    const told = this.texts.of(source.id);
+    const contexts = told === undefined || told === 'failed' ? undefined : told.contexts;
     try {
-      const done = await linkInSource(backend, this.#workspaceId, this.#target, source, which);
+      const chosen = { which, contexts };
+      const done = await linkInSource(backend, this.#workspaceId, this.#target, source, chosen);
       if (done.renamed) {
         this.problem = m.wiki_mention_renamed({ name: source.term });
         await this.#read();
@@ -97,7 +102,7 @@ export class PageMentions {
       const { linked, body } = done;
       const left = body === undefined ? 0 : this.texts.hold(source, body).links;
       if (linked === 0) {
-        this.problem = m.wiki_mention_changed();
+        this.problem = left > 0 ? m.wiki_mention_conflict() : m.wiki_mention_changed();
         return undefined;
       }
       if (left === 0) {

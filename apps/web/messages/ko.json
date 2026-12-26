@@ -6348,5 +6348,6 @@
   "trip_geo_err_disabled": "이 여행 또는 조직에서 외부 지도 조회가 꺼져 있습니다.",
   "trip_geo_err_not_configured": "이 조직은 아직 지도 검색을 쓸 수 없습니다.",
   "trip_geo_err_rate_limited": "지도 조회 요청이 많습니다. 잠시 후 다시 시도해 주세요.",
-  "trip_geo_err_unavailable": "지금은 지도 서비스에서 응답하지 않습니다. 잠시 후 다시 시도해 주세요."
+  "trip_geo_err_unavailable": "지금은 지도 서비스에서 응답하지 않습니다. 잠시 후 다시 시도해 주세요.",
+  "wiki_mention_conflict": "목록을 불러온 뒤 내용이 바뀌어 연결하지 않았습니다. 지금 내용으로 다시 표시했으니 확인한 뒤 연결해 주세요."
 }

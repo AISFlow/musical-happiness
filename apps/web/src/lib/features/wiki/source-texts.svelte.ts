@@ -161,6 +161,41 @@ export function tellMentions(body: DocNode | null, { kind, term }: MentionSource
   return { contexts: contextsOf([...server.mentions, ...others]), links: 1 };
 }
 
+/** Which of the mentions told of a text are to be linked, and the words each was told with. */
+export interface Chosen {
+  /** Its place among `contexts`, or all of them. */
+  readonly which: number | 'all';
+  /** As `tellMentions` told them; none where the text was not read before it is linked. */
+  readonly contexts: readonly TextContext[] | undefined;
+}
+
+const sameContext = (a: TextContext | undefined, b: TextContext | undefined): boolean =>
+  a?.before === b?.before && a?.matched === b?.matched && a?.after === b?.after;
+
+/**
+ * Where what was chosen of the mentions told before stands among those told `now`; none
+ * where that cannot be said for certain, as the words around it were changed since. One
+ * said several times with the same words is known by its place among those, as long as
+ * there are as many of them. All are all only while they are the very ones told.
+ */
+function chosenNow(
+  { which, contexts: before }: Chosen,
+  now: readonly TextContext[],
+): number | 'all' | undefined {
+  if (!before) return which;
+  if (which === 'all') {
+    const same =
+      before.length === now.length && before.every((each, at) => sameContext(each, now[at]));
+    return same ? which : undefined;
+  }
+  const wanted = before[which];
+  if (!wanted) return undefined;
+  const placesIn = (contexts: readonly TextContext[]): number[] =>
+    contexts.flatMap((each, at) => (sameContext(each, wanted) ? [at] : []));
+  const [then, since] = [placesIn(before), placesIn(now)];
+  return then.length === since.length ? since[then.indexOf(which)] : undefined;
+}
+
 /** The page the references are to. */
 export interface LinkTarget {
   readonly wikiId: string;
@@ -182,7 +217,10 @@ async function isCalled(
   return [title, ...aliases].some((name) => titleKey(name) === wanted);
 }
 
-/** What became of a text: how many references were put in it, and its body since; none if not known. */
+/**
+ * What became of a text: how many references were put in it, and its body since; none if not
+ * known. Nothing is linked in one that no longer says what was chosen of it as it was told.
+ */
 export interface Linked {
   readonly linked: number;
   readonly body: DocNode | null | undefined;
@@ -192,15 +230,16 @@ export interface Linked {
 
 /**
  * Has the server link what it links by itself in a card (`serverLinks`), where
- * all of that is safe. The server looks for it in the card as it is by then, so
- * the page's names are asked for first, and nothing is between the look at the
- * card and the server's.
+ * all of that is safe and was told as it stands. The server looks for it in the
+ * card as it is by then, and writes nothing else of it, so the page's names are
+ * asked for first, and nothing is between the look at the card and the server's.
  */
 async function linkInCard(
   backend: Backend,
   workspaceId: string,
   target: LinkTarget,
   source: MentionSource,
+  told: readonly TextContext[] | undefined,
 ): Promise<Linked> {
   const { knowledge } = backend;
   if (!knowledge) return { linked: 0, body: undefined };
@@ -208,7 +247,10 @@ async function linkInCard(
     return { linked: 0, body: undefined, renamed: true };
   }
   const { body } = await readSource(backend, source);
-  if (!serverLinks(body, source.term).safe) return { linked: 0, body };
+  const { safe, mentions } = serverLinks(body, source.term);
+  // What the server links is told first (`tellMentions`), in its order.
+  const asTold = !told || mentions.every(({ context }, at) => sameContext(context, told[at]));
+  if (!safe || !asTold) return { linked: 0, body };
   await knowledge.linkMention(workspaceId, target.pageId, source.id, source.term);
   // It is linked, whether or not it can be read again to tell what else is in it.
   const since = await readSource(backend, source).then(
@@ -219,28 +261,36 @@ async function linkInCard(
 }
 
 /**
- * Puts a reference to the page `target` in the place of one mention in the
- * text (`which`, as `linkMentions` counts them), or of all of them. The text is
- * read as it is now, and only what is safe to replace in it is
- * (logic/wiki-mentions.ts): none where nothing is, and none where the page is
- * no longer called what the text says.
+ * Puts a reference to the page `target` in the place of what was chosen of the
+ * mentions in the text. The text is read as it is now, and only what is safe to
+ * replace in it is (logic/wiki-mentions.ts): none where nothing is, none where the
+ * page is no longer called what the text says, and none where the words around
+ * what was chosen are no longer those it was told with (`chosenNow`).
  *
  * A page's or a unit's body is written once, whole, against what was read; one
- * that was changed meanwhile is read again. A card's is written by the server,
- * which chooses the mention.
+ * that was changed meanwhile is read again, and what was chosen looked for anew
+ * in it. A card's is written by the server, which chooses the mention.
  */
 export async function linkInSource(
   backend: Backend,
   workspaceId: string,
   target: LinkTarget,
   source: MentionSource,
-  which: number | 'all',
+  chosen: Chosen,
 ): Promise<Linked> {
-  if (source.kind === 'card') return linkInCard(backend, workspaceId, target, source);
+  if (source.kind === 'card') {
+    return linkInCard(backend, workspaceId, target, source, chosen.contexts);
+  }
+  let told = chosen.contexts;
   for (let tries = 1; ; tries += 1) {
     const { body, updatedAt } = await readSource(backend, source);
-    const written = body ? linkMentions(body, source.term, target.pageId, which) : undefined;
-    if (!written || written.linked === 0) return { linked: 0, body };
+    const { contexts, links } = tellMentions(body, source);
+    // Not told before it was chosen: it is what the first reading says that was.
+    told ??= contexts;
+    const which = chosenNow({ which: chosen.which, contexts: told }, contexts);
+    if (!body || links === 0 || which === undefined) return { linked: 0, body };
+    const written = linkMentions(body, source.term, target.pageId, which);
+    if (written.linked === 0) return { linked: 0, body };
     if (!(await isCalled(backend, target, source.term))) {
       return { linked: 0, body, renamed: true };
     }

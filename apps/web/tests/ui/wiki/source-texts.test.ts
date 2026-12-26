@@ -10,6 +10,7 @@ import {
   linkInSource,
   SourceTexts,
   tellMentions,
+  type Chosen,
   type LinkTarget,
   type MentionSource,
   type Source,
@@ -49,8 +50,8 @@ async function made(body: DocNode = text('The Plan is late')) {
   const log = await backend.wiki.createPage(wiki.id, { title: 'Log' });
   await backend.wiki.patchPage(wiki.id, log.id, { body, readAt: log.updatedAt });
   const source: MentionSource = { id: log.id, kind: 'page', containerId: wiki.id, term: 'Plan' };
-  const link = (which: number | 'all' = 'all', from = source) =>
-    linkInSource(backend, workspaceId, target, from, which);
+  const link = (which: number | 'all' = 'all', from = source, contexts?: Chosen['contexts']) =>
+    linkInSource(backend, workspaceId, target, from, { which, contexts });
   const bodyOf = async () => (await backend.wiki.page(wiki.id, log.id)).body;
   return { backend, world, workspaceId, target, call, source, link, bodyOf };
 }

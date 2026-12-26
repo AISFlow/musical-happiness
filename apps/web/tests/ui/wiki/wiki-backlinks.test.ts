@@ -208,27 +208,30 @@ describe('the mentions of a page', () => {
     expect(mention && within(mention).queryByRole('button')).toBeNull();
   });
 
-  it('are linked in the text as it is now, read again when it was changed meanwhile', async () => {
+  it('are linked in the text as it is now, read again when it was changed around them', async () => {
     const { backend, wiki, ids, target, bodyOf } = await shown({
       Log: () => text('The road plan'),
     });
     const section = await openMentions();
+    await within(section).findByRole('button', { name: 'Link in Log' });
     const patch = backend.wiki.patchPage.bind(backend.wiki);
+    const added = paragraph(words('Written by somebody else meanwhile'));
     let changed = false;
     vi.spyOn(backend.wiki, 'patchPage').mockImplementation(async (wikiId, pageId, change) => {
       if (!changed) {
         changed = true;
-        const { updatedAt } = await backend.wiki.page(wiki.id, pageId);
-        await patch(wiki.id, pageId, { body: text('Now the road plan is new'), readAt: updatedAt });
+        const { body, updatedAt } = await backend.wiki.page(wiki.id, pageId);
+        await patch(wiki.id, pageId, {
+          body: doc(added, ...(body?.content ?? [])),
+          readAt: updatedAt,
+        });
         throw new BackendError(409);
       }
       return patch(wikiId, pageId, change);
     });
-    await fireEvent.click(await within(section).findByRole('button', { name: 'Link in Log' }));
+    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Log' }));
     await waitFor(async () => {
-      expect(await bodyOf('Log')).toEqual([
-        paragraph(words('Now the '), reference(target.id), words(' is new')),
-      ]);
+      expect(await bodyOf('Log')).toEqual([added, paragraph(words('The '), reference(target.id))]);
     });
     expect(row(ids.Log)).not.toBeNull();
   });

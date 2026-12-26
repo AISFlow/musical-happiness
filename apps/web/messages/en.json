@@ -6348,5 +6348,6 @@
   "trip_geo_err_disabled": "External map lookup is turned off for this trip or organization.",
   "trip_geo_err_not_configured": "Map search isn't set up for this organization yet.",
   "trip_geo_err_rate_limited": "Too many map lookups recently. Wait a moment and try again.",
-  "trip_geo_err_unavailable": "The map service did not answer right now. Try again shortly."
+  "trip_geo_err_unavailable": "The map service did not answer right now. Try again shortly.",
+  "wiki_mention_conflict": "The text has changed since it was listed, so nothing was linked. It is shown here as it is now: look at it again, then link it."
 }
