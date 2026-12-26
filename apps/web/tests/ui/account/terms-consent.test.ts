@@ -384,7 +384,8 @@ describe('the pages of the terms on the sign-in page', () => {
   });
 
   it('asks again for a policy that was replaced as the registration was on its way', async () => {
-    const [, v1, v2] = CHANGES[0]!;
+    const v1 = { terms: '/terms', privacy: '/privacy', termsVersion: 'v1', privacyVersion: 'v1' };
+    const v2 = { ...v1, termsVersion: 'v2' };
     let policy = v1;
     const legalOf = vi.fn((_reading?: PolicyReading) => Promise.resolve(policy));
     const { onRegister } = await registering(legalOf);
