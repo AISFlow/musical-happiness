@@ -14,6 +14,7 @@ import {
   recentPlaces,
   rememberRecent,
 } from '../../../src/app/recent-places.ts';
+import { parseRoute } from '../../../src/app/route-path.ts';
 import type { SearchHit } from '$lib/state/content-search.ts';
 
 import { settle } from '../../state/support.ts';
@@ -274,10 +275,31 @@ describe('the commands among what the search finds', () => {
 });
 
 describe('what a reader may do', () => {
-  const pages = (): string[] => {
-    const all = document.querySelectorAll<HTMLElement>('[data-command^="go-"]');
-    return Array.from(all, (row) => row.dataset.command?.slice(3) ?? '');
-  };
+  const rows = (): HTMLElement[] =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-command^="go-"]'));
+  const pages = (): string[] => rows().map((row) => row.dataset.command?.slice(3) ?? '');
+
+  it('goes to each page at the address the router reads as that page', async () => {
+    const made = await paletteWorld();
+    withEveryPage(made);
+    await made.workspace.load(made.shared);
+    await openPalette(made);
+    await typeIn('search-field', '>');
+    const kinds = rows().map((row) => {
+      const route = parseRoute(row.getAttribute('href') ?? '', '');
+      return [row.dataset.command, route.kind];
+    });
+    expect(kinds).toEqual([
+      ['go-today', 'todayHub'],
+      ['go-time', 'meTime'],
+      ['go-library', 'library'],
+      ['go-graph', 'graph'],
+      ['go-routines', 'routines'],
+      ['go-goals', 'goals'],
+      ['go-reader', 'reader'],
+      ['go-catalog', 'catalog'],
+    ]);
+  });
 
   it.each([
     ['member', ['today', 'time', 'library', 'graph', 'routines', 'goals', 'reader', 'catalog']],
@@ -370,17 +392,21 @@ describe('what a reader may do', () => {
 });
 
 describe('a diary', () => {
-  it('is never read, listed or written by the commands, in the space it is in', async () => {
+  it('is never asked for, listed or written by the commands, in the space it is in', async () => {
     const made = await paletteWorld();
     const diary = await made.backend.diary.createDiary(made.own, { title: 'Secret diary' });
     await placesIn(made, made.own);
     await made.workspace.load(made.own);
     made.router.go({ workspaceId: made.own, diaryId: diary.id });
     const asked = vi.spyOn(made.backend, 'myPermissions');
-    const writes = [
-      vi.spyOn(made.backend.diary, 'createEntry'),
-      vi.spyOn(made.backend.diary, 'createDiary'),
-    ];
+    const find = vi.spyOn(made.backend.search, 'find');
+    // Every call there is of a diary, whatever it does.
+    const { diary: calls } = made.backend;
+    const names = Object.getOwnPropertyNames(Object.getPrototypeOf(calls));
+    expect(names).toContain('createEntry');
+    const spies = names
+      .filter((name) => name !== 'constructor')
+      .map((name) => vi.spyOn(calls, name as 'createEntry'));
     await openPalette(made);
     await typeIn('search-field', '>');
     await waitFor(() => {
@@ -396,7 +422,8 @@ describe('a diary', () => {
     expect(screen.getByTestId('create-target')).not.toHaveTextContent('Secret diary');
     expect(screen.getByTestId('create-target')).toHaveTextContent('Lab log');
     expect(asked).not.toHaveBeenCalledWith(diary.id);
-    for (const write of writes) expect(write).not.toHaveBeenCalled();
+    expect(find).not.toHaveBeenCalled();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });
 

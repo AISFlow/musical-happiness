@@ -205,6 +205,28 @@ describe('an entry of a journal', () => {
   });
 });
 
+describe('an entry with one of its two alone', () => {
+  it.each([
+    ['a title', { 'create-title': 'Only a title' }, 'Only a title', null],
+    ['a note', { 'create-note': 'Only a note' }, '', 'Only a note'],
+  ])('is made of %s', async (_, typed, titled, noted) => {
+    const made = await loaded();
+    const journals = await made.backend.journals();
+    vi.spyOn(made.backend, 'journals').mockResolvedValue(journals);
+    const create = vi.spyOn(journals, 'createEntry');
+    await openPalette(made);
+    await openForm('journal_entry');
+    for (const [testId, text] of Object.entries(typed)) await typeIn(testId, text);
+    await fireEvent.click(screen.getByTestId('create-submit'));
+    expect(await screen.findByTestId('create-made')).toHaveTextContent('Only a');
+    const [id, draft] = create.mock.calls[0] ?? [];
+    expect(id).toBe(made.places.journal.id);
+    expect(draft?.title).toBe(titled);
+    // No empty paragraph for a note that is not there: the server has no use of one.
+    expect(draft?.body?.content?.[0]?.content?.[0]?.text ?? null).toBe(noted);
+  });
+});
+
 describe('an expense of a trip', () => {
   it('starts in the trip’s currency on a day of the trip, and is added to it', async () => {
     const made = await loaded();
