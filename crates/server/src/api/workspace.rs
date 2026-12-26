@@ -6,6 +6,8 @@
 //! workspace, and what is on it, is not there (404) as for a board that does not exist.
 //! For anybody else the workspace is not there (404), whether it exists or not.
 
+mod entry;
+
 use axum::body::Bytes;
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams, State};
@@ -133,47 +135,6 @@ impl InWorkspace {
 }
 
 impl InWorkspace {
-    /// The workspace for the caller, as the extractor finds it: for a route that looks
-    /// at something of the request (its body, its query) before it asks whether the
-    /// workspace is there.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 unless the user is a member of the workspace (and, for a token, one
-    /// it reaches), and the errors of `App::enter_workspace_as`.
-    pub(crate) async fn enter_as(
-        app: &App,
-        caller: Caller,
-        workspace_id: String,
-    ) -> Result<Self, AppError> {
-        let entered = app
-            .enter_workspace_as(caller.asker(), &workspace_id)
-            .await?
-            .ok_or_else(workspace_not_found)?;
-        entered.app.note_organization();
-        let actor = Actor {
-            org: entered.org_role,
-            workspace: Some(entered.role),
-        };
-        Ok(Self {
-            // What a route under a workspace is about is a board's, unless its extractor
-            // says otherwise (`InWiki`, `InContainer`).
-            app: entered
-                .app
-                .in_workspace_with_actor(
-                    &workspace_id,
-                    &caller.user_id,
-                    (actor, entered.read_after),
-                )
-                .reaching(ContainerKinds::BOARDS),
-            caller,
-            workspace_id,
-            role: entered.role,
-            org_role: entered.org_role,
-            kind: entered.kind,
-        })
-    }
-
     /// The same workspace, reaching boards of `kinds`.
     pub(crate) fn reaching(mut self, kinds: ContainerKinds) -> Self {
         self.app = self.app.reaching(kinds);

@@ -69,10 +69,16 @@ fn a_token_that_reads_is_told_of_every_tool_but_those_that_write() {
             "paper_ingest_identifier",
             "create_journal_entry",
             "update_journal_entry",
+            "save_trip_note",
+            "save_trip_expense",
+            "log_routine",
+            "record_goal_checkin",
+            "clip_reader_url",
+            "save_catalog_entry",
         ]
     );
-    assert_eq!(all.len(), 37);
-    assert_eq!(read.len(), 25);
+    assert_eq!(all.len(), 49);
+    assert_eq!(read.len(), 31);
     for tool in TOOLS {
         assert_eq!(
             read.iter().any(|name| name == tool.name()),

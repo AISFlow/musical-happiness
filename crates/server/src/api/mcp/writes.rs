@@ -14,8 +14,9 @@ use super::arguments::{
     ItemKind, OutlineEntry, PageOrUnit, PostCommentArguments, ProgressArguments, SaveCardArguments,
     SaveCardsArguments, SavePageOrUnitArguments,
 };
+use super::done::{Done, READ_AT_ALONE, one_body};
 use super::reads::{card_in_markdown, listed_comment, page_in_markdown, to_json, unit_in_markdown};
-use super::tools::{McpPayload, Partly, ToolError, WrittenItem, enter};
+use super::tools::{McpPayload, ToolError, enter};
 use crate::api::access::require_container_permission;
 use crate::api::board_ops::batch_patch_cards_with;
 use crate::api::card_markdown::append_to_card;
@@ -32,78 +33,6 @@ use crate::permissions::ContainerPermission;
 
 /// What a page or unit is changed with to be denied.
 const CHANGE_DENIED: &str = "access denied to change it";
-
-/// Why a `readAt` sent with nothing written whole is refused: it would be checked by a
-/// change of nothing.
-const READ_AT_ALONE: &str = "readAt is checked of what is written whole (the title, the \
-     body and the like); appendMarkdown keeps what changed since and takes none";
-
-/// Refuses the arguments that write a body two ways at once.
-fn one_body(
-    body_markdown: Option<&String>,
-    append_markdown: Option<&String>,
-) -> Result<(), ToolError> {
-    if body_markdown.is_some() && append_markdown.is_some() {
-        return Err(ToolError::arguments(
-            "bodyMarkdown writes the body whole and appendMarkdown adds to it: send one",
-        ));
-    }
-    Ok(())
-}
-
-/// What a tool wrote before what came after it was refused: told of with the refusal
-/// (`written`, its identifier and whether it was made or changed), so that an agent
-/// changes what is there by its identifier rather than make it again.
-struct Done {
-    /// The identifier of what is written.
-    id: String,
-    /// Whether it was made, or one that was there was changed.
-    made: bool,
-    /// Whether anything of it is written yet.
-    wrote: bool,
-}
-
-impl Done {
-    /// The card, page, unit or comment `id`, just made.
-    fn made(id: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            made: true,
-            wrote: true,
-        }
-    }
-
-    /// The card, page or unit `id`, which is there, before anything of it is changed.
-    fn changing(id: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            made: false,
-            wrote: false,
-        }
-    }
-
-    /// Something of it is written.
-    fn wrote(&mut self) {
-        self.wrote = true;
-    }
-
-    /// `error`, which refused what came after what is written, if anything is.
-    fn told(&self, error: AppError) -> ToolError {
-        if !self.wrote {
-            return error.into();
-        }
-        let was = if self.made { "made" } else { "changed" };
-        let written = WrittenItem {
-            id: self.id.clone(),
-            was,
-        };
-        ToolError::Partly(Box::new(Partly { error, written }))
-    }
-
-    fn finish(&self, result: Result<McpPayload, AppError>) -> Result<McpPayload, ToolError> {
-        result.map_err(|e| self.told(e))
-    }
-}
 
 /// The body `markdown` writes whole over `current` in the container `container_id`,
 /// checked as the routes check it before they write it.
@@ -708,44 +637,4 @@ async fn comment_on<K: CommentParentKind>(
         .await
         .map_err(|error| done.told(error))?;
     done.finish(to_json(&listed))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_after_a_write_names_what_was_written() {
-        let mut done = Done::changing("card-1");
-        assert!(matches!(
-            done.told(AppError::not_found("card")),
-            ToolError::App(_)
-        ));
-        done.wrote();
-        let ToolError::Partly(partly) = done.told(AppError::not_found("card")) else {
-            panic!("a refusal after a change is told of with it");
-        };
-        assert_eq!(
-            (partly.written.id.as_str(), partly.written.was),
-            ("card-1", "changed")
-        );
-        let ToolError::Partly(partly) = Done::made("page-1").told(AppError::conflict("late"))
-        else {
-            panic!("a refusal after a page is made is told of with it");
-        };
-        assert_eq!(
-            (partly.written.id.as_str(), partly.written.was),
-            ("page-1", "made")
-        );
-    }
-
-    #[test]
-    fn a_body_is_written_one_way() {
-        let markdown = "text".to_owned();
-        assert!(one_body(Some(&markdown), None).is_ok());
-        assert!(matches!(
-            one_body(Some(&markdown), Some(&markdown)),
-            Err(ToolError::Arguments(_))
-        ));
-    }
 }

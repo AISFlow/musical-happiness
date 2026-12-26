@@ -39,7 +39,7 @@ use crate::permissions::ContainerPermission;
 const CHILDREN_GIVEN: usize = 50;
 
 /// Maximum UTF-8 byte length of extracted file text returned by `get_file_text` (32 KiB).
-const MAX_FILE_TEXT_BYTES: usize = 32 * 1024;
+pub(super) const MAX_FILE_TEXT_BYTES: usize = 32 * 1024;
 
 /// A workspace as `list_workspaces` answers with it.
 #[derive(Debug, Serialize)]
@@ -625,7 +625,7 @@ struct FileTextAnswer<'a> {
 }
 
 /// Truncates `text` to at most `max_bytes` UTF-8 bytes without splitting a character.
-fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
+pub(super) fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
     if text.len() <= max_bytes {
         return (text, false);
     }

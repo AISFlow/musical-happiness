@@ -3,6 +3,7 @@
 //! it starts with, and the `tripChanged` broadcast of shared organizations. The notes
 //! are in `notes`, the expenses in `expenses`.
 
+mod agent_tools;
 mod expenses;
 mod notes;
 

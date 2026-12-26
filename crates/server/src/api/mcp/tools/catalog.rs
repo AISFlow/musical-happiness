@@ -15,9 +15,11 @@ use crate::api::mcp::arguments::{
     SavePageOrUnitArguments, SaveTimeEntryArguments, SearchArguments, WorkspaceArguments,
 };
 use crate::api::mcp::automations::{ListAutomationsArguments, SetAutomationEnabledArguments};
+use crate::api::mcp::catalog::{ListCatalogEntriesArguments, SaveCatalogEntryArguments};
 use crate::api::mcp::fsrs::{
     CreateReviewCardArguments, GetStudyUnitLinksArguments, ListDueReviewCardsArguments,
 };
+use crate::api::mcp::goals::{ListGoalsArguments, RecordGoalCheckinArguments};
 use crate::api::mcp::journals::{
     CreateJournalEntryArguments, GetJournalEntryArguments, ListJournalEntriesArguments,
     ListJournalsArguments, UpdateJournalEntryArguments,
@@ -25,6 +27,11 @@ use crate::api::mcp::journals::{
 use crate::api::mcp::papers::{
     PaperExportBibliographyArguments, PaperIngestIdentifierArguments, PaperReadPagesArguments,
     PaperResolveCitationsArguments, PaperSearchArguments, PaperSimilarArguments,
+};
+use crate::api::mcp::reader::{ClipReaderUrlArguments, ListReaderItemsArguments};
+use crate::api::mcp::routines::{ListRoutinesArguments, LogRoutineArguments};
+use crate::api::mcp::trips::{
+    GetTripArguments, ListTripsArguments, SaveTripExpenseArguments, SaveTripNoteArguments,
 };
 
 impl Tool {
@@ -68,6 +75,18 @@ impl Tool {
             Self::PaperIngestIdentifier => "Ingest a paper by DOI or arXiv",
             Self::CreateJournalEntry => "Create a journal entry",
             Self::UpdateJournalEntry => "Update a journal entry",
+            Self::ListTrips => "List trips",
+            Self::GetTrip => "Read a trip",
+            Self::ListRoutines => "List routines",
+            Self::ListGoals => "List goals",
+            Self::ListReaderItems => "List reader items",
+            Self::ListCatalogEntries => "List catalog entries",
+            Self::SaveTripNote => "Save a note of a trip",
+            Self::SaveTripExpense => "Save an expense of a trip",
+            Self::LogRoutine => "Log a routine",
+            Self::RecordGoalCheckin => "Check in on a goal",
+            Self::ClipReaderUrl => "Clip a page into the reader",
+            Self::SaveCatalogEntry => "Save a catalog entry",
         }
     }
 
@@ -295,7 +314,7 @@ impl Tool {
                 "Update an existing journal entry's title, recordedAt, tags, or body in Markdown \
                  (whole bodyMarkdown with readAt, or conflict-free appendMarkdown)."
             }
-            _ => unreachable!("only write tools reach write_description"),
+            other => other.record_description(),
         }
     }
 
@@ -338,6 +357,18 @@ impl Tool {
             Self::PaperIngestIdentifier => PaperIngestIdentifierArguments::schema(),
             Self::CreateJournalEntry => CreateJournalEntryArguments::schema(),
             Self::UpdateJournalEntry => UpdateJournalEntryArguments::schema(),
+            Self::ListTrips => ListTripsArguments::schema(),
+            Self::GetTrip => GetTripArguments::schema(),
+            Self::ListRoutines => ListRoutinesArguments::schema(),
+            Self::ListGoals => ListGoalsArguments::schema(),
+            Self::ListReaderItems => ListReaderItemsArguments::schema(),
+            Self::ListCatalogEntries => ListCatalogEntriesArguments::schema(),
+            Self::SaveTripNote => SaveTripNoteArguments::schema(),
+            Self::SaveTripExpense => SaveTripExpenseArguments::schema(),
+            Self::LogRoutine => LogRoutineArguments::schema(),
+            Self::RecordGoalCheckin => RecordGoalCheckinArguments::schema(),
+            Self::ClipReaderUrl => ClipReaderUrlArguments::schema(),
+            Self::SaveCatalogEntry => SaveCatalogEntryArguments::schema(),
         };
         McpPayload(serde_json::to_value(schema).expect("a schema is JSON"))
     }
@@ -356,9 +387,14 @@ impl Tool {
                     | Self::SaveTimeEntry
                     | Self::DeleteTimeEntry
                     | Self::UpdateJournalEntry
+                    | Self::SaveTripNote
+                    | Self::SaveTripExpense
+                    | Self::LogRoutine
+                    | Self::RecordGoalCheckin
+                    | Self::SaveCatalogEntry
             ),
             "idempotentHint": reads,
-            "openWorldHint": false,
+            "openWorldHint": self == Self::ClipReaderUrl,
         })
     }
 

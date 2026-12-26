@@ -11,7 +11,9 @@
 //! share: a user's own space has none, for what it fetches leaves the server.
 //!
 //! Nothing of the reader is told anybody else: no broadcast, webhook, search index or
-//! AI sees it.
+//! AI of the server sees it. Besides the workspace's routes, the MCP tools
+//! `list_reader_items` and `clip_reader_url` reach it, for a token let into the
+//! workspace; an agent's address is fetched through the same guard as a person's.
 
 mod article;
 pub(in crate::app) mod charset;

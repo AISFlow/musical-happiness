@@ -29,7 +29,7 @@ fn body_with_file(text: &str, file_id: &str) -> Value {
     })
 }
 
-async fn rpc_code(client: &Client, tool: &str, arguments: &Value) -> i64 {
+pub(super) async fn rpc_code(client: &Client, tool: &str, arguments: &Value) -> i64 {
     let params = json!({"name": tool, "arguments": arguments});
     let answer: Value = send(client, &request("tools/call", &params))
         .await
@@ -74,7 +74,7 @@ async fn create_unit(client: &Client, course_id: &str, kind: &str, title: &str) 
         .created_json()
 }
 
-async fn join_another_org(th: &TestServer) -> String {
+pub(super) async fn join_another_org(th: &TestServer) -> String {
     let (store, their_workspace, _) = another_organization(th).await;
     let user = th.client.me().await.id;
     store

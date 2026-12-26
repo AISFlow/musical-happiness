@@ -3,8 +3,10 @@
 //! ([`App::readable_workspace_containers`]), and shown with the value last synced
 //! otherwise.
 //!
-//! A goal is the workspace's and never leaves it: no broadcast, webhook, search index or
-//! AI reads it, so a personal space's goals stay its owner's.
+//! A goal is the workspace's: no broadcast, webhook, search index or AI of the server
+//! reads it, so a personal space's goals stay its owner's. Besides the workspace's
+//! routes, the MCP tools `list_goals` and `record_goal_checkin` reach it, for a token
+//! its owner let into the workspace.
 
 use std::collections::HashMap;
 
