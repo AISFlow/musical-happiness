@@ -7,12 +7,13 @@ use serde_json::Value;
 pub const ARCHIVE_MAX_ENTRIES: u64 = 10_000;
 
 /// The content of `version.json`, the first entry of an archive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveHeader {
-    /// The archive format version.
+    /// The archive format version. Required: 0 is a version, so a file that names none
+    /// must not read as one.
     pub version: i64,
     /// The export time in milliseconds since the Unix epoch.
+    #[serde(default)]
     pub date: i64,
 }
 

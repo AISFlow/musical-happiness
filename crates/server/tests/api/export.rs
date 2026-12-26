@@ -438,14 +438,7 @@ async fn import_of_an_empty_zip_is_a_bad_request() {
 #[tokio::test]
 async fn import_of_an_unsupported_version_is_a_bad_request() {
     let ts = Setup::native().start().await.init_basic().await;
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer
-        .start_file("version.json", zip::write::SimpleFileOptions::default())
-        .expect("start");
-    writer
-        .write_all(br#"{"version":99,"date":1}"#)
-        .expect("write");
-    let bytes = writer.finish().expect("finish").into_inner();
+    let bytes = zip_of(&[("version.json", r#"{"version":99,"date":1}"#.to_owned())]);
     let response = import(&ts.client, ROOT_WORKSPACE_ID, &bytes).await;
     response.check_bad_request();
     assert_eq!(
@@ -550,27 +543,30 @@ pub(crate) async fn boards_of(ts: &TestServer) -> Vec<Container> {
     ts.client.get(&format!("{TEST_WS}/boards")).await.ok_json()
 }
 
-/// Non-v0 archive versions (ZIP version 1, 2, or 3, line-based non-ZIP) and a ZIP without
-/// `version.json` are refused, and nothing of them is stored.
+/// A ZIP of `entries`, by name and content.
+fn zip_of(entries: &[(&str, String)]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in entries {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .expect("start");
+        writer.write_all(content.as_bytes()).expect("write");
+    }
+    writer.finish().expect("finish").into_inner()
+}
+
+/// Non-v0 archive versions (ZIP version 1, 2, or 3, line-based non-ZIP), a ZIP without
+/// `version.json` and one whose `version.json` names no version are refused, and nothing of
+/// them is stored.
 #[tokio::test]
 async fn archives_of_the_former_formats_are_refused() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = serde_json::json!({"type": "container", "data": {
         "id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Former", "createdAt": 1, "updatedAt": 1,
     }});
-    let zip_of = |entries: &[(&str, String)]| {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for (name, content) in entries {
-            writer
-                .start_file(*name, zip::write::SimpleFileOptions::default())
-                .expect("start");
-            writer.write_all(content.as_bytes()).expect("write");
-        }
-        writer.finish().expect("finish").into_inner()
-    };
-    let with_version = |v: i64| {
+    let with_header = |header: &str| {
         zip_of(&[
-            ("version.json", format!(r#"{{"version":{v},"date":1}}"#)),
+            ("version.json", header.to_owned()),
             ("b1/container.jsonl", format!("{board}\n")),
         ])
     };
@@ -623,9 +619,15 @@ async fn archives_of_the_former_formats_are_refused() {
     ]);
     let before = boards_of(&ts).await.len();
     for (what, bytes) in [
-        ("version 1", with_version(1)),
-        ("version 2", with_version(2)),
-        ("version 3", with_version(3)),
+        ("version 1", with_header(r#"{"version":1,"date":1}"#)),
+        ("version 2", with_header(r#"{"version":2,"date":1}"#)),
+        ("version 3", with_header(r#"{"version":3,"date":1}"#)),
+        ("an empty header", with_header("{}")),
+        ("a header without version", with_header(r#"{"date":1}"#)),
+        (
+            "a null version",
+            with_header(r#"{"version":null,"date":1}"#),
+        ),
         ("no version.json", without_version),
         ("non-zip jsonl", legacy.into_bytes()),
         ("legacy board line", legacy_board_line),
@@ -645,6 +647,12 @@ async fn archives_of_the_former_formats_are_refused() {
         );
     }
     assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
+    // The same board under version 0, its date left out, is an archive.
+    let current = with_header(r#"{"version":0}"#);
+    import(&ts.client, TEST_WORKSPACE_ID, &current)
+        .await
+        .check_ok();
+    assert_eq!(boards_of(&ts).await.len(), before + 1, "the board is made");
     ts.teardown().await;
 }
 
@@ -654,22 +662,13 @@ async fn archives_of_the_former_formats_are_refused() {
 #[tokio::test]
 async fn archive_with_retired_card_property_option_shapes_is_refused() {
     let ts = Setup::native().start().await.init_basic().await;
-    let zip_of = |container_line: serde_json::Value| {
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let opts = zip::write::SimpleFileOptions::default();
-        writer.start_file("version.json", opts).expect("start");
-        writer
-            .write_all(br#"{"version":0,"date":1}"#)
-            .expect("write");
-        writer
-            .start_file("b1/container.jsonl", opts)
-            .expect("start");
-        writer
-            .write_all(format!("{container_line}\n").as_bytes())
-            .expect("write");
-        writer.finish().expect("finish").into_inner()
+    let archive_of = |container_line: serde_json::Value| {
+        zip_of(&[
+            ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
+            ("b1/container.jsonl", format!("{container_line}\n")),
+        ])
     };
-    let retired_value_key = zip_of(serde_json::json!({
+    let retired_value_key = archive_of(serde_json::json!({
         "type": "container",
         "data": {
             "id": "b1",
@@ -686,7 +685,7 @@ async fn archive_with_retired_card_property_option_shapes_is_refused() {
             "updatedAt": 1,
         }
     }));
-    let retired_color_prefix = zip_of(serde_json::json!({
+    let retired_color_prefix = archive_of(serde_json::json!({
         "type": "container",
         "data": {
             "id": "b1",
