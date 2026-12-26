@@ -31,6 +31,8 @@ export interface TreeLabels {
   move: () => string;
   deleteItem: (item: TreeItem) => string;
   viewersOf?: 'page' | 'unit';
+  /** Names the box the pages are looked through with; without it there is none. */
+  filter?: () => string;
 }
 
 export const WIKI_TREE_LABELS: TreeLabels = {
@@ -42,6 +44,7 @@ export const WIKI_TREE_LABELS: TreeLabels = {
   move: () => m.wiki_move_page(),
   deleteItem: () => m.wiki_delete_page(),
   viewersOf: 'page',
+  filter: () => m.wiki_pages_filter(),
 };
 
 export const COURSE_TREE_LABELS: TreeLabels = {

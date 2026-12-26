@@ -438,6 +438,8 @@
             autofocus={made === page.pageId}
             body={outlinedBody}
             actions={pageActions}
+            {pageHref}
+            onOpenPage={show}
           />
         {/key}
       </OutlineColumns>
