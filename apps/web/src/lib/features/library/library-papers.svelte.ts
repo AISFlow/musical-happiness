@@ -5,7 +5,12 @@
  * asked: neither before. The screen runs the two readings (`restAfter`, `needsNotes`)
  * and stops them with a signal.
  */
-import type { LibraryAnnotation, LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
+import type {
+  LibraryAnnotation,
+  LibraryApi,
+  LibraryItemView,
+  PaperScope,
+} from '$lib/state/library-types.ts';
 import type { LibraryStore } from '$lib/state/library.svelte.ts';
 
 import {
@@ -24,20 +29,27 @@ import {
 const PAGE = 200;
 /** How often a list that changes while it is read is read again from its start. */
 const RESTARTS_MAX = 3;
-/** The most requests of one reading: ten thousand papers, or annotations. */
+/** The most requests of one reading from its start: ten thousand papers, or annotations. */
 const PAGES_MAX = 50;
 /** How many papers are listed at a time. */
 const ROWS = 100;
 
-/** How far a reading came: to the end, to {@link PAGES_MAX}, or to a request that failed. */
-type Reach = 'end' | 'bound' | 'failed';
+/**
+ * How far a reading came: to the end, to {@link PAGES_MAX}, to a request that failed, or to
+ * one that found the list changed since the one before.
+ */
+type Reach = 'end' | 'bound' | 'failed' | 'moved';
 
-interface Whole {
-  /** The store's papers these go on from: once it reads its list again, these are out of date. */
-  readonly after: readonly LibraryItemView[];
-  /** All that was read, the store's own among them. */
+interface Pass {
   readonly papers: readonly LibraryItemView[];
+  /** How many papers the server counted, as of the last request. */
+  readonly total: number;
   readonly reach: Reach;
+}
+
+interface Whole extends Pass {
+  /** The store's papers when these were read: once it reads its list again, these are out of date. */
+  readonly after: readonly LibraryItemView[];
 }
 
 interface Notes {
@@ -108,8 +120,9 @@ export class LibraryPapers {
     return this.#sort;
   }
 
+  /** How many papers there are, as of the last reading. */
   get total(): number {
-    return this.#store.total;
+    return this.#rest?.total ?? this.#store.total;
   }
 
   /** How many papers the reader's choice leaves: of no filter all there are, read or not. */
@@ -127,7 +140,12 @@ export class LibraryPapers {
     return this.#filter.notes && this.#notes !== undefined && this.#notes.reach !== 'end';
   }
 
-  /** Whether a reading that {@link listed} needs failed: papers may be missing from it. */
+  /** Whether papers may be missing from {@link listed}: no file is made of a part. */
+  get cut(): boolean {
+    return this.cutAt !== undefined || this.notesCut;
+  }
+
+  /** Whether they are missing for a request that failed, which can be tried again. */
   get failed(): boolean {
     return this.#rest?.reach === 'failed' || (this.notesCut && this.#notes?.reach === 'failed');
   }
@@ -172,41 +190,58 @@ export class LibraryPapers {
   }
 
   /**
-   * Reads the rest of the library where it was not, so that {@link listed} is of all of
-   * it. False when it is not: the reading failed, or the list was left for another.
+   * Reads what {@link listed} needs and was not read, the notes too where they were chosen
+   * meanwhile. False when papers may still be missing: a reading failed or stopped at its
+   * bound, or the list was left for another.
    */
   async readWhole(signal: AbortSignal): Promise<boolean> {
     const { items } = this.#store;
     if (this.#unread) await this.readRest(items, signal);
-    return !signal.aborted && items === this.#store.items && !this.failed;
+    if (this.needsNotes) await this.readNotes(signal);
+    return !signal.aborted && items === this.#store.items && !this.cut && !this.needsNotes;
   }
 
   /**
-   * Reads the papers after `first`, the store's own, until `signal` stops it. The server
-   * gives them by place, so each page starts at the last paper read: where that is no
-   * longer there, or there are fewer papers than the server counts, the list is read again.
+   * Reads all of the library until `signal` stops it: from its start, as `first`, the
+   * papers the store read, may be of long ago. A list that changes under the reading is
+   * read again from its start, and is said to have failed when it never holds still.
    */
   async readRest(first: readonly LibraryItemView[], signal: AbortSignal): Promise<void> {
-    const { workspaceId, scope } = this.#store;
-    let papers = first;
-    let restarts = 0;
+    const { scope } = this.#store;
+    let pass = await this.#pass(scope, signal);
+    for (let restarts = 0; pass.reach === 'moved' && restarts < RESTARTS_MAX; restarts += 1) {
+      pass = await this.#pass(scope, signal);
+    }
+    if (signal.aborted) return;
+    const reach = pass.reach === 'moved' ? 'failed' : pass.reach;
+    // Of a reading that ended early the store's papers may be more.
+    const papers = reach === 'end' || pass.papers.length > first.length ? pass.papers : first;
+    this.#read = { after: first, papers, total: Math.max(pass.total, papers.length), reach };
+  }
+
+  /**
+   * Reads the papers of `scope` once from their start. The server gives papers by place, so each page
+   * starts at the last paper read: where that is no longer there, or there are not as many
+   * papers as the server counts, the list has moved.
+   */
+  async #pass(scope: PaperScope, signal: AbortSignal): Promise<Pass> {
+    let papers: readonly LibraryItemView[] = [];
+    let { total } = this.#store;
     const reach = await this.#pages(signal, async (api) => {
       const offset = Math.max(papers.length - 1, 0);
-      const page = await api.listItems(workspaceId, { scope, limit: PAGE, offset }, signal);
+      const page = await api.listItems(
+        this.#store.workspaceId,
+        { scope, limit: PAGE, offset },
+        signal,
+      );
+      ({ total } = page);
       const longer = joined(papers, page.items);
-      const isStuck = longer?.length === papers.length && papers.length < page.total;
-      if (!longer || isStuck || longer.length > page.total) {
-        restarts += 1;
-        if (restarts > RESTARTS_MAX) throw new Error('the library changes faster than it is read');
-        papers = [];
-        return true;
-      }
+      const isStuck = longer?.length === papers.length && papers.length < total;
+      if (!longer || isStuck || longer.length > total) return 'moved';
       papers = longer;
-      return papers.length < page.total;
+      return papers.length < total ? 'more' : 'end';
     });
-    // Of a reading that failed as it began again, the store's papers are more.
-    if (papers.length < first.length && reach !== 'end') papers = first;
-    if (!signal.aborted) this.#read = { after: first, papers, reach };
+    return { papers, total, reach };
   }
 
   /** Reads which papers have notes or highlights, until `signal` stops it. */
@@ -220,17 +255,21 @@ export class LibraryPapers {
       );
       annotations.push(...page.annotations);
       after = page.nextCursor ?? undefined;
-      return after !== undefined;
+      return after === undefined ? 'end' : 'more';
     });
     if (!signal.aborted) this.#notes = { keys: keysOf(annotations), reach };
   }
 
-  /** Runs `next`, which says whether more is left, page after page; a failure ends it and is told. */
-  async #pages(signal: AbortSignal, next: (api: LibraryApi) => Promise<boolean>): Promise<Reach> {
+  /** Runs `next` page after page while there is more, {@link PAGES_MAX} at most; a failure is told. */
+  async #pages(
+    signal: AbortSignal,
+    next: (api: LibraryApi) => Promise<Reach | 'more'>,
+  ): Promise<Reach> {
     try {
       const api = await this.#loadApi();
       for (let page = 0; page < PAGES_MAX && !signal.aborted; page += 1) {
-        if (!(await next(api))) return 'end';
+        const step = await next(api);
+        if (step !== 'more') return step;
       }
       return 'bound';
     } catch {

@@ -151,12 +151,25 @@ describe('the text of a card in Markdown', () => {
     expect(written.replace(`<${address}>`, address).replaceAll('\\', '')).toBe(text);
   });
 
-  it('leaves what only begins as an address as text, not as a link', () => {
-    for (const text of ['https://[bad', 'http://a|b/c', 'https://']) {
-      const html = marked.parse(textMarkdown(text), { async: false });
-      expect(html).not.toContain('<a');
-      expect(html).toContain(text);
-    }
+  it.each([
+    'https://[bad',
+    'http://a|b/c',
+    'https://',
+    'http://localhost:PORT/callback?next=https://x.dev/a*b',
+    'http://[a:https://x.dev/a*b, http://c|d:https://y.dev/_z_.',
+    'www.x.dev/a*b and http://a|b/www.x.dev/a*b',
+    'www.[(www.x.dev/a*b',
+  ])('leaves %s as text, without a link or a stray backslash', (text) => {
+    const html = marked.parse(textMarkdown(text), { async: false });
+    expect(html.trim()).toBe(`<p>${text}</p>`);
+  });
+
+  it('links the address after a word and a colon, and reads an entity at the end as text', () => {
+    expect(textMarkdown('note:https://example.com')).toBe('note:<https://example.com>');
+    expect(textMarkdown('ftp://x.dev/a*b')).toBe('<ftp://x.dev/a*b>');
+    expect(textMarkdown('see www.x.dev/a, or note: b')).toBe('see www.x.dev/a, or note: b');
+    const html = marked.parse(textMarkdown('http://[bad&amp;'), { async: false });
+    expect(html).toContain('http://[bad&amp;amp;');
   });
 
   it('reads back as plain paragraphs, whatever it holds', () => {

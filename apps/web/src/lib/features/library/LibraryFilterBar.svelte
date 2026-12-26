@@ -59,8 +59,8 @@
     exporting = true;
     const whole = await papers.readWhole(left.signal);
     exporting = false;
-    // What could not be read is told beside the count, with a way to try again.
-    if (!whole) return;
+    // What was not read is told beside the count. And a filter chosen meanwhile may leave none.
+    if (!whole || papers.listed.length === 0) return;
     const file = new Blob([bibtexFile(papers.listed)], {
       type: 'application/x-bibtex;charset=utf-8',
     });
@@ -163,6 +163,7 @@
           {m.library_filter_partial({ loaded: papers.cutAt, total: papers.total })}
         {/if}
         {#if papers.notesCut}{m.library_filter_notes_partial()}{/if}
+        {#if papers.cut}{m.library_export_cut()}{/if}
       {/if}
     </p>
     {#if papers.failed}
@@ -182,7 +183,7 @@
       type="button"
       variant="outline"
       size="sm"
-      disabled={reading || papers.failed || papers.listed.length === 0}
+      disabled={reading || papers.cut || papers.listed.length === 0}
       class="gap-1.5 roomy:min-h-touch"
       data-testid="library-export-filtered"
       onclick={() => void exportListed()}

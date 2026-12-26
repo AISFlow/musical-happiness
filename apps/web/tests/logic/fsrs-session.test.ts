@@ -39,6 +39,18 @@ describe('the figures of a session', () => {
     expect(sessionStats([answer('a', 'good', 3_600_000)]).totalMs).toBe(ANSWER_MS_MAX);
   });
 
+  it('never read as all recalled where one was missed', () => {
+    const answered = (good: number, again: number) =>
+      sessionStats([
+        ...Array.from({ length: good }, () => ({ rating: 'good' as const, ms: 0 })),
+        ...Array.from({ length: again }, () => ({ rating: 'again' as const, ms: 0 })),
+      ]);
+    const shown = new Intl.NumberFormat('en', { style: 'percent' });
+    expect(shown.format(answered(299, 1).passRate)).toBe('99%');
+    expect(shown.format(answered(300, 0).passRate)).toBe('100%');
+    expect(shown.format(answered(2, 1).passRate)).toBe('67%');
+  });
+
   it('name each missed card once, as its last answer left it', () => {
     const missed = missedCards([
       answer('a', 'again', 1, 1),

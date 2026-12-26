@@ -37,8 +37,8 @@ export interface ExportedDeck {
   };
 }
 
-/** What of a line may have nothing escaped: code between backticks, and an address. */
-const KEPT = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|https?:\/\/[^\s<>"`]+/gi;
+/** What of a line may have nothing escaped: code between backticks, and what begins as an address. */
+const KEPT = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|(?:(?:ftp|https?):\/\/|www\.)[^\s<>"`]+/gi;
 
 const escapeMarks = (text: string): string =>
   text
@@ -77,19 +77,30 @@ function isAddress(text: string): boolean {
 }
 
 /**
- * An address between `<` and `>`, where none of it is a mark: a link made of a bare one
- * takes in a `\` after it. One that leads nowhere is text, its `:` escaped against such a link.
+ * `run`, which begins as an address and is none, as text. A reader that links a bare address
+ * takes in the `\` of a mark in it, so none in it is left bare: not one further in either.
+ * A `www.` without a mark can be linked as it is.
  */
-const linked = (address: string): string =>
-  isAddress(address) ? `<${address}>` : escapeMarks(address).replace(':', '\\:');
+function unlinked(run: string): string {
+  const escaped = escapeMarks(run);
+  if (escaped === run && /^www\./i.test(run)) return run;
+  return escaped.replaceAll(':', '\\:').replace(/www\./gi, (www) => `${www.slice(0, -1)}\\.`);
+}
 
 function escapeProse(text: string): string {
   let written = '';
   let from = 0;
   for (const kept of text.matchAll(KEPT)) {
-    const whole = kept[1] ? kept[0] : addressOf(kept[0], text[kept.index - 1]);
-    written += escapeMarks(text.slice(from, kept.index)) + (kept[1] ? whole : linked(whole));
-    from = kept.index + whole.length;
+    const [run, isCode] = kept;
+    written += escapeMarks(text.slice(from, kept.index));
+    from = kept.index + run.length;
+    const address = isCode ? '' : addressOf(run, text[kept.index - 1]);
+    if (isCode) written += run;
+    else if (isAddress(address)) {
+      // Between `<` and `>` none of it is a mark; what was cut off its end is text again.
+      written += `<${address}>`;
+      from = kept.index + address.length;
+    } else written += unlinked(run);
   }
   return written + escapeMarks(text.slice(from));
 }

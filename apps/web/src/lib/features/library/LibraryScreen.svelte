@@ -237,12 +237,12 @@
         >
           {m.library_title()}
         </h1>
-        {#if store.total > 0}
+        {#if papers.total > 0}
           <span
             class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums"
             data-testid="library-total-count"
           >
-            {store.total}
+            {papers.total}
           </span>
         {/if}
       </div>

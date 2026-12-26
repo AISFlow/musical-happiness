@@ -280,9 +280,15 @@ describe('a paper as a reference of APA', () => {
     expect(bibtexOf({ citekey: 'a', doi: 'https://doi.org/10.1000/chapter%28a%29' })).toContain(
       '  doi = {10.1000/chapter(a)},',
     );
-    // Not an address: its `%28` is the DOI's own. And an address that escapes nothing.
-    expect(canonicalDoi('doi:10.1/x%28')).toBe('10.1/x%28');
+    // An import takes the address off and keeps its escapes. And a `%` that escapes nothing.
+    for (const bare of ['10.1000/chapter%28a%29', 'doi:10.1000/chapter%28a%29']) {
+      expect(canonicalDoi(bare)).toBe('10.1000/chapter(a)');
+      expect(apaReference({ title: 'T', year: 2026, doi: bare })).toMatch(
+        / https:\/\/doi\.org\/10\.1000\/chapter\(a\)$/,
+      );
+    }
     expect(canonicalDoi('https://doi.org/10.1/100%')).toBe('10.1/100%');
+    expect(canonicalDoi('10.1/100%')).toBe('10.1/100%');
     expect(canonicalDoi('10.1/\ud800a')).toBe('10.1/a');
   });
 });

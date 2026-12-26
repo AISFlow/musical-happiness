@@ -24,7 +24,7 @@ export interface SessionStats {
   readonly counts: Readonly<Record<SessionRating, number>>;
   /** The answers not rated `again`. */
   readonly passed: number;
-  /** `passed` of `total`, 0 to 1; 0 of no answers. */
+  /** `passed` of `total`, 0 to 1; 0 of no answers, and never what rounds to 100% with one missed. */
   readonly passRate: number;
   readonly totalMs: number;
   readonly averageMs: number;
@@ -45,7 +45,7 @@ export function sessionStats(
     total,
     counts,
     passed,
-    passRate: total === 0 ? 0 : passed / total,
+    passRate: total === 0 ? 0 : Math.min(passed / total, counts.again > 0 ? 0.99 : 1),
     totalMs,
     averageMs: total === 0 ? 0 : totalMs / total,
   };

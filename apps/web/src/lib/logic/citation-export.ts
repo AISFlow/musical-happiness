@@ -56,18 +56,18 @@ function bibtexName(author: PaperAuthor): string {
 }
 
 /**
- * The DOI itself, however it is written: `10.…`, `doi:10.…`, or the address it resolves
- * at, whose escapes (`%28`) are the address's and not the DOI's.
+ * The DOI itself, however it is written: `10.…`, `doi:10.…`, or the address it resolves at.
+ * Its escapes (`%28`) are an address's: an import keeps them where it takes the address off.
  */
 export function canonicalDoi(doi: string | null | undefined): string {
   const written = oneLine(doi).replace(/[\s\p{Cs}]/gu, '');
   const address = /^https?:\/\/(?:dx\.|www\.)?doi\.org\/([^?#]*)/i.exec(written)?.[1];
-  if (address === undefined) return written.replace(/^doi:/i, '');
+  const bare = address ?? written.replace(/^doi:/i, '');
   try {
-    return decodeURIComponent(address).replace(/[\s\p{Cc}]/gu, '');
+    return decodeURIComponent(bare).replace(/[\s\p{Cc}]/gu, '');
   } catch {
-    // dropped: an address with a stray `%` escapes nothing, and is the DOI as it is
-    return address;
+    // dropped: text with a stray `%` escapes nothing, and is the DOI as it is
+    return bare;
   }
 }
 
