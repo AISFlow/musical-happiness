@@ -6,7 +6,7 @@
   Under the text and not over it: the editor comes in the place of the body
   as it was read, where a press put the caret, and nothing may move that
   text. The styles are here and not Tailwind's, whose classes would go into
-  the first screen's sheet.
+  the first screen's sheet; so no class here may have the name of one of them.
 -->
 <script lang="ts">
   import { isNodeEmpty, type Editor } from '@tiptap/core';
@@ -171,7 +171,7 @@
       </dl>
       {#if stats.headings.length > 0}
         <nav aria-label={m.editor_info_outline()}>
-          <ul class="outline">
+          <ul class="headings">
             {#each stats.headings as { pos, level, text } (pos)}
               <li>
                 <button
@@ -287,7 +287,7 @@
     margin: 0;
     font-variant-numeric: tabular-nums;
   }
-  .outline {
+  .headings {
     max-height: min(18rem, 40dvh);
     margin: 0;
     padding: 0.5rem 0 0;

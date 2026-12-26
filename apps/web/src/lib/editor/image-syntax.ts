@@ -2,7 +2,7 @@
  * An image written as Markdown writes one, `![what it shows](attachments/name.png)`,
  * in the body itself: the image, once the file it names is found.
  *
- * It is written with the last `)`, or pasted (alone, or in a text read as
+ * It is written with the last `)`, or pasted or dropped (alone, or in a text read as
  * Markdown, which leaves such an image as it is written: markdown-paste.ts).
  * Either way the body holds the text first. Whose file it is takes asking
  * (the files of the board or the wiki, `attachments`), so the text is held
@@ -281,6 +281,10 @@ export const ImageSyntax = Extension.create<ImageSyntaxOptions>({
     const { options } = this;
     /** What is pasted now is pasted as plain text (Ctrl+Shift+V): it stays as it is written. */
     let plainly = false;
+    const anew = (): boolean => {
+      plainly = false;
+      return false;
+    };
 
     async function find(view: EditorView, written: readonly Written[]): Promise<void> {
       let files: Promise<AttachmentLookup> | undefined;
@@ -319,9 +323,10 @@ export const ImageSyntax = Extension.create<ImageSyntaxOptions>({
             const change = tr.getMeta(heldKey) as Change | undefined;
             if (change && 'done' in change) next = next.filter(({ key }) => !change.done.has(key));
             if (change && 'add' in change) next = [...next, ...change.add];
-            if (tr.getMeta('paste') === true && !plainly && options.allowed()) {
-              const pasted = putIn(tr);
-              if (pasted) next = [...next, ...writtenIn(tr.doc, pasted.from, pasted.to)];
+            const from = tr.getMeta('uiEvent') as unknown;
+            if ((from === 'paste' || from === 'drop') && !plainly && options.allowed()) {
+              const put = putIn(tr);
+              if (put) next = [...next, ...writtenIn(tr.doc, put.from, put.to)];
             }
             return next;
           },
@@ -334,12 +339,7 @@ export const ImageSyntax = Extension.create<ImageSyntaxOptions>({
           },
         }),
         props: {
-          handleDOMEvents: {
-            paste: () => {
-              plainly = false;
-              return false;
-            },
-          },
+          handleDOMEvents: { paste: anew, drop: anew },
           clipboardTextParser: (_text, _$context, plain) => {
             plainly = plain;
             return LEFT;

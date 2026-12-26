@@ -271,6 +271,13 @@ describe('pasting an image as Markdown', () => {
     expect(target.getText()).toContain('![two](<attachments/회의 화면 (1).png>)');
   });
 
+  it('is the image when the text is dropped', async () => {
+    const target = line();
+    const written = '![a](attachments/plan.png)';
+    target.view.dispatch(target.state.tr.insertText(written).setMeta('uiEvent', 'drop'));
+    expect((await settled(target)).content?.[0]).toEqual(image(PLAN, 'a'));
+  });
+
   it('is text when it is pasted as plain text', async () => {
     const target = line();
     const written = '![a](attachments/plan.png)';
@@ -278,7 +285,7 @@ describe('pasting an image as Markdown', () => {
     target.view.someProp('clipboardTextParser', (parse) =>
       parse(written, target.state.selection.$from, true, target.view),
     );
-    target.view.dispatch(target.state.tr.insertText(written).setMeta('paste', true));
+    target.view.dispatch(target.state.tr.insertText(written).setMeta('uiEvent', 'paste'));
     expect(await settled(target)).toEqual(doc(paragraph(text(written))));
   });
 });
