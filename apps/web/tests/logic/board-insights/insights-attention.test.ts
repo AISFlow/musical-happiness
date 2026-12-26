@@ -142,7 +142,8 @@ describe('the throughput', () => {
   const counts = (cards: InsightsCard[], by?: PropertyTemplate) => {
     if (!done) throw new Error('the board says what is done');
     const { recent, ...whole } = throughputOf(cards, done, by, CLOCK);
-    return { ...whole, by: recent.by?.id, spans: recent.spans.map((span) => span.count) };
+    const spans = recent.spans.map((span) => span.count);
+    return { ...whole, by: recent.by?.id, undated: recent.undated, spans };
   };
 
   it('counts completions by the board’s own date, today and the days before it', () => {
@@ -160,11 +161,24 @@ describe('the throughput', () => {
       total: 8,
       done: 7,
       by: 'completed',
+      undated: 1,
       spans: [2, 4],
     });
   });
 
-  it('counts done cards by their last change where no date says, and does not call it theirs', () => {
+  it('reads the same days whichever cards are counted, and says how many have none', () => {
+    const undated = [finished('a', NOW), finished('b', NOW - 2 * DAY)];
+    const whole = [...undated, finished('c', NOW, '2026-12-15')];
+    // The board has the date: a view of cards without one never falls back to their last change.
+    expect(counts(undated, COMPLETED)).toMatchObject({
+      by: 'completed',
+      undated: 2,
+      spans: [0, 0],
+    });
+    expect(counts(whole, COMPLETED)).toMatchObject({ by: 'completed', undated: 2, spans: [1, 1] });
+  });
+
+  it('counts done cards by their last change on a board without the date', () => {
     const cards = [
       finished('now', NOW),
       // The server's clock may run a little ahead of the reader's.
@@ -173,13 +187,17 @@ describe('the throughput', () => {
       finished('long ago', NOW - 90 * DAY),
       { ...card('open', { status: 'doing' }), updatedAt: NOW },
     ];
-    expect(counts(cards)).toEqual({ total: 5, done: 4, by: undefined, spans: [2, 3] });
-    // The board has the date, but no done card holds one yet.
-    expect(counts(cards, COMPLETED).by).toBeUndefined();
+    expect(counts(cards)).toEqual({
+      total: 5,
+      done: 4,
+      by: undefined,
+      undated: 0,
+      spans: [2, 3],
+    });
   });
 
   it('is nothing of nothing on a board with no cards', () => {
-    expect(counts([])).toEqual({ total: 0, done: 0, by: undefined, spans: [0, 0] });
+    expect(counts([])).toEqual({ total: 0, done: 0, by: undefined, undated: 0, spans: [0, 0] });
   });
 });
 
@@ -197,8 +215,9 @@ describe('the date of completion a board keeps', () => {
       'Completed on',
       'Done',
       'Date closed',
+      'Done date',
+      'Finished at',
       '완료일',
-      '종료 날짜',
     ]) {
       expect(namesCompletion(name), name).toBe(true);
     }
@@ -210,6 +229,14 @@ describe('the date of completion a board keeps', () => {
       '완료 예정일',
       '미완료',
       '마감일',
+      // A planned end, the pair of a start: never the day a card was done.
+      'Start date',
+      'End date',
+      '시작일',
+      '종료일',
+      '종료 날짜',
+      '계약 종료일',
+      '시작 ~ 완료',
     ]) {
       expect(namesCompletion(name), name).toBe(false);
     }
@@ -222,5 +249,15 @@ describe('the date of completion a board keeps', () => {
     expect(completionDateOf(properties, 'due')?.id).toBe('on');
     expect(completionDateOf(properties, 'on')).toBeUndefined();
     expect(completionDateOf([{ ...date('x', 'Done'), type: 'checkbox' }], null)).toBeUndefined();
+  });
+
+  it('is never the date the board falls back to for its due date', () => {
+    const [on, start] = [date('on', 'Completed on'), date('start', 'Start')];
+    for (const named of [undefined, null, 'deleted', 'status']) {
+      expect(completionDateOf([STATUS, on], named), String(named)).toBeUndefined();
+      expect(completionDateOf([on, start], named), String(named)).toBeUndefined();
+      expect(completionDateOf([start, on], named)?.id, String(named)).toBe('on');
+    }
+    expect(completionDateOf([on, start], 'start')?.id).toBe('on');
   });
 });

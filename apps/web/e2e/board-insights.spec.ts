@@ -352,8 +352,9 @@ async function cardOpened(page: Page, before: string): Promise<void> {
 }
 
 /**
- * The view narrowed to a part's cards, the choices made before kept while the board is open;
- * not where the reader's quick filter hides some of them, which narrowing the view leaves on.
+ * The view narrowed to a part's cards, not where the reader's quick filter hides some of them,
+ * which narrowing the view leaves on. The choices made before are kept on the same view and
+ * start over on another.
  */
 async function viewNarrowed(page: Page): Promise<void> {
   await showView(page, 'Task table');
@@ -364,6 +365,13 @@ async function viewNarrowed(page: Page): Promise<void> {
   await notDone.click();
   await expect(cards(page)).toHaveCount(5);
   await openInsights(page, 'row');
+  // The whole board was counted on the view before: here the cards of this view are.
+  await expect(insights(page).getByTestId('insights-scope-view')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(kpi(page, 'total')).toContainText('5');
+  await insights(page).getByTestId('insights-scope-all').click();
   await insights(page).getByTestId('insights-group-by').selectOption({ label: 'Status' });
   await marks(page, 'insights-bars').filter({ hasText: 'Done' }).click();
   await expect(drill(page).getByTestId('insights-drill-card')).toHaveText(['Agree on the scope']);
@@ -376,7 +384,7 @@ async function viewNarrowed(page: Page): Promise<void> {
   await expect(cards(page)).toHaveCount(6);
 
   await openInsights(page, 'row');
-  // The choices made before are kept while the board is open: back to the status.
+  // The choices made before are kept while the view is open: back to the status.
   await expect(insights(page).getByTestId('insights-scope-all')).toHaveAttribute(
     'aria-pressed',
     'true',

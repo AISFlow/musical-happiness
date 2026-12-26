@@ -41,7 +41,7 @@
   import { narrowedFilter, showsEvery } from './insights-filter.ts';
   import { distributionOf, todayAndWeekEnd } from './insights-math.ts';
   import { markdownReport } from './insights-report.ts';
-  import { InsightsState, type SectionId } from './insights-state.svelte.ts';
+  import { InsightsState, type InsightsSource, type SectionId } from './insights-state.svelte.ts';
   import { saveChartSvg } from './insights-svg.ts';
   import { formatsOf, kpiTiles, namesOf } from './insights-texts.ts';
   import KpiStrip from './KpiStrip.svelte';
@@ -77,7 +77,7 @@
     weekStart: workspace.regional.weekStart,
   });
 
-  const insights = new InsightsState(() => ({
+  const source = (): InsightsSource => ({
     board: {
       properties: board.board?.cardProperties ?? [],
       doneWhen: board.board?.doneWhen,
@@ -93,7 +93,12 @@
     ),
     parents: new Set(board.cardsById.keys()),
     other: m.insights_other(),
-  }));
+  });
+  /** The view the insights are of; the same one, however often the board is read again. */
+  const shown = $derived(`${board.boardId} ${view.id}`);
+  /** What is counted and chosen: the dialog stays mounted, and on another view all of it starts over. */
+  const insightsOf = (_shown: string): InsightsState => new InsightsState(source);
+  const insights = $derived(insightsOf(shown));
 
   const scopes = $derived([
     { value: 'view', label: m.insights_scope_view(), testId: 'insights-scope-view' },
@@ -107,11 +112,15 @@
       ? distributionOf(insights.cards, insights.boardStatus, insights.source.names)
       : undefined,
   );
+  /** Which cards are counted, as the files taken along say it. */
+  const scope = $derived(
+    insights.scope === 'all' ? m.insights_scope_all() : m.insights_scope_view(),
+  );
   const report = $derived(
     markdownReport(
       {
         board: boardTitle,
-        scope: insights.scope === 'all' ? m.insights_scope_all() : m.insights_scope_view(),
+        scope,
         today,
         kpis: insights.kpis,
         throughput: insights.throughput,
@@ -184,6 +193,7 @@
   function downloadCsv(): void {
     const text = insightsCsv(
       {
+        scope,
         cards: insights.cards,
         done: insights.done,
         status: insights.boardStatus,
@@ -261,8 +271,8 @@
           label={m.insights_scope()}
           choices={scopes}
           value={insights.scope}
-          onchange={(scope: (typeof scopes)[number]['value']) => {
-            insights.scope = scope;
+          onchange={(chosen: (typeof scopes)[number]['value']) => {
+            insights.scope = chosen;
           }}
         />
         <div class="exports">

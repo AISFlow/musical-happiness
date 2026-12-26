@@ -21,12 +21,20 @@ import { LISTED_MAX, markdownReport } from '$lib/features/board-insights/insight
 import { formatsOf } from '$lib/features/board-insights/insights-texts.ts';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { CSV_BOM } from '$lib/logic/csv.ts';
+import type { PropertyTemplate } from '$lib/logic/wire.ts';
 
-import { BOARD, card, DUE, NAMES, OWNER, STATUS } from './fixtures.ts';
+import { BOARD, card, DUE, HELPERS, NAMES, OWNER, START, STATUS } from './fixtures.ts';
 
 const NOW = Date.UTC(2026, 11, 16, 3);
 const CLOCK = { nowMs: NOW, timeZone: 'Asia/Seoul', weekStart: 1 as const };
 const done = completionOf(BOARD);
+
+/** The properties the insights are read by: the board's own where none is chosen. */
+interface By {
+  due?: PropertyTemplate;
+  person?: PropertyTemplate;
+  completed?: PropertyTemplate;
+}
 
 const CARDS: InsightsCard[] = [
   card('a', { status: 'done', owner: 'ada', due: { from: '2026-12-03' } }),
@@ -34,13 +42,13 @@ const CARDS: InsightsCard[] = [
   { ...card('c', { status: 'planned', owner: 'grace', due: { from: '2026-12-18' } }), title: '' },
 ].map((one) => ({ ...one, updatedAt: NOW }));
 
-/** What both read of `cards`. */
-function read(cards: InsightsCard[]) {
+/** What both read of `cards`, by the properties chosen. */
+function read(cards: InsightsCard[], { due, person, completed }: By = {}) {
   if (!done) throw new Error('the board says what is done');
   return {
-    attention: attentionOf(cards, { due: DUE, person: OWNER, done }, NAMES, CLOCK),
-    load: assigneeLoadOf(cards, OWNER, done, NAMES),
-    throughput: throughputOf(cards, done, undefined, CLOCK),
+    attention: attentionOf(cards, { due: due ?? DUE, person: person ?? OWNER, done }, NAMES, CLOCK),
+    load: assigneeLoadOf(cards, person ?? OWNER, done, NAMES),
+    throughput: throughputOf(cards, done, completed, CLOCK),
   };
 }
 
@@ -57,15 +65,18 @@ const report = (cards: InsightsCard[], locale: string): string =>
     formatsOf(locale),
   );
 
-const csv = (cards: InsightsCard[], locale = 'en-US'): string =>
+const csv = (cards: InsightsCard[], by: By = {}, scope = 'Current view filter'): string =>
   insightsCsv(
     {
-      ...{ cards, done, status: STATUS, due: DUE, person: OWNER, names: NAMES, clock: CLOCK },
-      ...read(cards),
+      ...{ scope, cards, done, status: STATUS, names: NAMES, clock: CLOCK },
+      ...{ due: by.due ?? DUE, person: by.person ?? OWNER },
+      ...read(cards, by),
       distribution: distributionOf(cards, STATUS, NAMES),
     },
-    formatsOf(locale),
+    formatsOf('en-US'),
   );
+/** The lines of a file, its mark taken off. */
+const linesOf = (text: string): string[] => text.slice(CSV_BOM.length).split('\r\n');
 
 afterEach(() => {
   void setLocale('en', { reload: false });
@@ -80,8 +91,8 @@ describe('the report', () => {
         '## Throughput',
         '',
         '- Completion rate: 33.3% (1 of 3)',
-        '- Done cards changed in the last 7 days: 1',
-        '- Done cards changed in the last 30 days: 1',
+        '- Done cards changed in the last 7 days: 1 (By the last change of each card, not a completion date)',
+        '- Done cards changed in the last 30 days: 1 (By the last change of each card, not a completion date)',
         '',
         '## Needs attention',
         '',
@@ -146,19 +157,19 @@ describe('the CSV file', () => {
   it('holds the counts, then a row for each card, all of the same columns', () => {
     const text = csv(CARDS);
     expect(text.startsWith(CSV_BOM)).toBe(true);
-    expect(text.slice(CSV_BOM.length).split('\r\n')).toEqual([
-      '"Section","Name","Cards","Done","Status","Assignee","Due date","Days left","Needs attention"',
-      '"Summary","Cards",3,1,,,,,',
-      '"Summary","Done cards changed in the last 7 days",1,1,,,,,',
-      '"Summary","Done cards changed in the last 30 days",1,1,,,,,',
+    expect(linesOf(text)).toEqual([
+      '"Section","Name","Cards","Done","Status","Assignee (Owner)","Due date (Due)","Days left (Due)","Needs attention"',
+      '"Summary","Cards counted: Current view filter",3,1,,,,,',
+      '"Summary","Done cards changed in the last 7 days (By the last change of each card, not a completion date)",1,1,,,,,',
+      '"Summary","Done cards changed in the last 30 days (By the last change of each card, not a completion date)",1,1,,,,,',
       '"Status","Planned",1,0,,,,,',
       '"Status","In progress",1,0,,,,,',
       '"Status","In review",0,0,,,,,',
       '"Status","Blocked",0,0,,,,,',
       '"Status","Done",1,1,,,,,',
-      '"Open and done cards","Grace",1,0,,,,,',
-      '"Open and done cards","Ada",1,1,,,,,',
-      '"Open and done cards","Unassigned",1,0,,,,,',
+      '"Open and done cards (Owner)","Grace",1,0,,,,,',
+      '"Open and done cards (Owner)","Ada",1,1,,,,,',
+      '"Open and done cards (Owner)","Unassigned",1,0,,,,,',
       '"Needs attention","Overdue",1,0,,,,,',
       '"Needs attention","Due within 3 days",1,0,,,,,',
       '"Needs attention","Open and unassigned",1,0,,,,,',
@@ -167,6 +178,29 @@ describe('the CSV file', () => {
       '"Card",,1,0,"Planned","Grace","2026-12-18",2,"Due within 3 days"',
       '',
     ]);
+  });
+
+  it('names the cards, the date and the people it was read by', () => {
+    const completed: PropertyTemplate = { ...DUE, id: 'on', name: 'Completed on' };
+    const cards = [
+      card('a', { status: 'done', on: { from: '2026-12-15' }, helpers: ['grace'] }),
+      card('b', { status: 'done', start: { from: '2026-12-14' }, owner: 'ada' }),
+      card('c', { status: 'doing', start: { from: '2026-12-14' }, helpers: ['linus'] }),
+    ];
+    const [head, ...rows] = linesOf(
+      csv(cards, { due: START, person: HELPERS, completed }, 'All board cards'),
+    );
+    expect(head).toBe(
+      '"Section","Name","Cards","Done","Status","Assignee (Helpers)","Due date (Start)","Days left (Start)","Needs attention"',
+    );
+    expect(rows.slice(0, 4)).toEqual([
+      '"Summary","Cards counted: All board cards",3,2,,,,,',
+      '"Summary","Completed in the last 7 days (By “Completed on”)",1,1,,,,,',
+      '"Summary","Completed in the last 30 days (By “Completed on”)",1,1,,,,,',
+      '"Summary","Done cards with no “Completed on” date",1,1,,,,,',
+    ]);
+    expect(rows).toContain('"Open and done cards (Helpers)","Grace",1,1,,,,,');
+    expect(rows).toContain('"Card","c",1,0,"In progress","Linus","2026-12-14",-2,"Overdue"');
   });
 
   it('quotes what a text holds, and never lets one run as a formula', () => {
@@ -182,14 +216,16 @@ describe('the CSV file', () => {
   it('leaves the cells of what the board does not have empty', () => {
     const text = insightsCsv(
       {
-        ...{ cards: [card('a')], done: undefined, status: undefined, due: undefined },
+        ...{ scope: 'All board cards', cards: [card('a')], done: undefined },
+        ...{ status: undefined, due: undefined },
         ...{ person: undefined, names: NAMES, clock: CLOCK, throughput: undefined },
         ...{ attention: undefined, load: undefined, distribution: undefined },
       },
       formatsOf('en-US'),
     );
-    expect(text.split('\r\n').slice(1)).toEqual([
-      '"Summary","Cards",1,,,,,,',
+    expect(linesOf(text)).toEqual([
+      '"Section","Name","Cards","Done","Status","Assignee","Due date","Days left","Needs attention"',
+      '"Summary","Cards counted: All board cards",1,,,,,,',
       '"Card","a",1,,,,,,',
       '',
     ]);

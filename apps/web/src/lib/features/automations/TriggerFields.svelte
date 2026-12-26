@@ -59,7 +59,9 @@
     {#if property && fits.compared(property)}
       <ValueField
         {property}
-        label={m.automation_changed_to()}
+        label={property.type === 'multiSelect'
+          ? m.automations_option_added()
+          : m.automation_changed_to()}
         value={at.to ?? ''}
         any={m.automation_any_value()}
         testId="automation-trigger-to"

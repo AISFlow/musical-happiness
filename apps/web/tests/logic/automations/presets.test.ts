@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { presetsFor, type PresetBoard, type PresetId } from '$lib/features/automations/presets.ts';
 import { fits, NAME_MAX, newRule, ruleReady } from '$lib/features/automations/rule-draft.ts';
+import { dueDateOf } from '$lib/logic/board-insights-completion.ts';
 import type { PropertyTemplate, PropertyType } from '$lib/logic/wire.ts';
 
 const property = (
@@ -51,7 +52,7 @@ describe('a card moved to done', () => {
       { type: 'setProperty', propertyId: 'finished', value: { kind: 'text', text: 'true' } },
       { type: 'setProperty', propertyId: 'completed', value: { kind: 'today', days: 0 } },
     ]);
-    expect(preset('done', board([STATUS, COMPLETED])).rule?.actions).toHaveLength(1);
+    expect(preset('done', board([STATUS, DUE, COMPLETED])).rule?.actions).toHaveLength(1);
   });
 
   it('never has its due date or a box of another meaning written over', () => {
@@ -60,9 +61,92 @@ describe('a card moved to done', () => {
     expect(off.needs).toContain('Completed on');
   });
 
+  it('never has the date the board falls back to for its due date written over', () => {
+    // A board that names no due date is due by its first date, whatever that one is called.
+    for (const dueDatePropertyId of [undefined, null, 'deleted', 'status', 'completed']) {
+      const off = preset('done', board([STATUS, COMPLETED], { dueDatePropertyId }));
+      expect(off.rule, String(dueDatePropertyId)).toBeUndefined();
+      expect(off.needs).toBe(
+        '“Completed on” is the due date of this board, which is left alone. ' +
+          'Choose another date property as the due date first.',
+      );
+    }
+    const automatic = (properties: PropertyTemplate[]) =>
+      preset('done', board(properties, { dueDatePropertyId: undefined })).rule?.actions;
+    expect(automatic([STATUS, COMPLETED, DUE])).toBeUndefined();
+    expect(automatic([STATUS, DUE, COMPLETED])).toMatchObject([{ propertyId: 'completed' }]);
+    // The box is still ticked, the date beside it left alone.
+    expect(automatic([STATUS, COMPLETED, FINISHED])).toMatchObject([{ propertyId: 'finished' }]);
+  });
+
+  it('never has a planned end written over', () => {
+    for (const name of ['종료일', '계약 종료일', 'End date', '시작일', 'Start date']) {
+      const planned = board([STATUS, DUE, property('plan', 'date', name)]);
+      expect(preset('done', planned).rule, name).toBeUndefined();
+    }
+  });
+
+  it('has a template for each option that means done, which names it', () => {
+    const stage = property('stage', 'select', 'Stage', ['Doing', 'Done', 'Shipped']);
+    const of = (properties: PropertyTemplate[], optionIds: string[]) =>
+      presetsFor(
+        board(properties, { doneWhen: { kind: 'option', propertyId: 'stage', optionIds } }),
+      ).filter((one) => one.id === 'done');
+    const both = of([stage, DUE, COMPLETED], ['shipped', 'done', 'deleted']);
+    expect(both.map((one) => one.title)).toEqual([
+      'Mark finished cards as completed: “Done”',
+      'Mark finished cards as completed: “Shipped”',
+    ]);
+    expect(both.map((one) => one.rule?.name)).toEqual(both.map((one) => one.title));
+    expect(both.map((one) => one.rule?.trigger)).toEqual([
+      { type: 'propertyChanged', propertyId: 'stage', to: 'done' },
+      { type: 'propertyChanged', propertyId: 'stage', to: 'shipped' },
+    ]);
+    // Going on from "Done" to "Shipped" keeps the day the card was first done.
+    for (const { rule } of both) {
+      expect(rule?.conditions).toEqual([{ type: 'propertyEmpty', propertyId: 'completed' }]);
+    }
+    const [alone, ...none] = of([stage, DUE, COMPLETED], ['shipped']);
+    expect(none).toEqual([]);
+    expect(alone?.title).toBe('Mark finished cards as completed');
+    expect(alone?.rule).toMatchObject({ trigger: { to: 'shipped' }, conditions: [] });
+    // Without a rule, the status tells as many.
+    expect(
+      presetsFor(board([stage, DUE, COMPLETED])).flatMap((one) =>
+        one.id === 'done' ? [one.option] : [],
+      ),
+    ).toEqual(['done', 'shipped']);
+  });
+
+  it('is never told by a select of another meaning, whatever its colours', () => {
+    const priority: PropertyTemplate = {
+      ...property('priority', 'select', 'Priority', ['High', 'Medium']),
+      options: [
+        { id: 'high', label: 'High', color: 'red' },
+        { id: 'medium', label: 'Medium', color: 'yellow' },
+        { id: 'low', label: 'Low', color: 'green' },
+      ],
+    };
+    const plain = board([priority, OWNER, DUE, COMPLETED]);
+    expect(preset('done', plain).needs).toBe(
+      'Needs a status with an option for done, or a checkbox for it.',
+    );
+    expect(preset('start', plain).needs).toContain('a status property');
+    expect(preset('sort', plain).needs).toContain('a status property');
+    // The board's own rule makes columns of any select.
+    const ruled = board([priority, OWNER, DUE, COMPLETED], {
+      doneWhen: { kind: 'option', propertyId: 'priority', optionIds: ['low'] },
+    });
+    expect(preset('done', ruled).rule?.trigger).toMatchObject({
+      propertyId: 'priority',
+      to: 'low',
+    });
+    expect(preset('start', ruled).rule?.actions).toMatchObject([{ optionId: 'medium' }]);
+  });
+
   it('is known by the board’s rule before its status', () => {
     const stage = property('stage', 'select', 'Phase', ['Draft', 'Live']);
-    const byOption = board([STATUS, stage, COMPLETED], {
+    const byOption = board([STATUS, stage, DUE, COMPLETED], {
       doneWhen: { kind: 'option', propertyId: 'stage', optionIds: ['gone', 'live'] },
     });
     expect(preset('done', byOption).rule?.trigger).toMatchObject({
@@ -71,7 +155,7 @@ describe('a card moved to done', () => {
     });
     // Of a property of several options as well.
     const tags = property('tags', 'multiSelect', 'Tags', ['A', 'Shipped']);
-    const byTag = board([STATUS, tags, COMPLETED], {
+    const byTag = board([STATUS, tags, DUE, COMPLETED], {
       doneWhen: { kind: 'option', propertyId: 'tags', optionIds: ['shipped'] },
     });
     expect(preset('done', byTag).rule?.trigger).toMatchObject({
@@ -87,7 +171,7 @@ describe('a card moved to done', () => {
   });
 
   it('is told by a box alone on a board with no status', () => {
-    const { rule } = preset('done', board([FINISHED, COMPLETED]));
+    const { rule } = preset('done', board([FINISHED, DUE, COMPLETED]));
     expect(rule?.trigger).toEqual({ type: 'propertyChanged', propertyId: 'finished', to: 'true' });
     expect(rule?.actions).toMatchObject([{ propertyId: 'completed' }]);
     expect(preset('done', board([COMPLETED])).needs).toContain('status');
@@ -142,15 +226,24 @@ describe('a card that is assigned or due', () => {
 
 describe('the templates of any board', () => {
   const ALL = [STATUS, OWNER, DUE, COMPLETED, PAID, FINISHED];
+  /** Two options that mean done, of names as long as a board may give them. */
+  const LONG = property('long', 'select', 'Status', [
+    'Todo',
+    `Done ${'x'.repeat(NAME_MAX)}`,
+    'Shipped',
+  ]);
   const boards = [
     ...ALL.map((_, at) => ALL.filter((_, other) => other !== at)),
     ...ALL.map((one) => [one]),
     ALL,
+    [LONG, DUE, COMPLETED],
+    [COMPLETED, STATUS, FINISHED],
     [property('formula', 'formula'), property('made', 'createdTime')],
     [],
   ].flatMap((properties) => [
     board(properties),
     board(properties, { userId: '' }),
+    board(properties, { dueDatePropertyId: undefined }),
     board(properties, { doneWhen: { kind: 'checkbox', propertyId: 'finished' } }),
     board(properties, { doneWhen: { kind: 'option', propertyId: 'status', optionIds: ['done'] } }),
   ]);
@@ -172,7 +265,9 @@ describe('the templates of any board', () => {
         if ('propertyId' in rule.trigger && rule.trigger.propertyId) {
           holds(rule.trigger.propertyId, fits.any);
         }
+        const due = dueDateOf(of.properties, of.dueDatePropertyId);
         for (const action of rule.actions) {
+          if ('propertyId' in action) expect(action.propertyId).not.toBe(due?.id);
           if (action.type === 'setProperty') holds(action.propertyId, fits.set);
           if (action.type === 'moveToColumn') holds(action.propertyId, fits.column);
           if (action.type === 'addAssignee') holds(action.propertyId, fits.people);

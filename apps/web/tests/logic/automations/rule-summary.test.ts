@@ -82,6 +82,9 @@ describe('a rule as a sentence', () => {
       { type: 'propertyChanged', propertyId: 'paid', to: 'true' },
       'When “Paid” changes to “Checked”',
     ],
+    // Of a property of several options, one is added to those the card has.
+    [{ type: 'propertyChanged', propertyId: 'tags', to: 'ui' }, 'When “UI” is added to “Tags”'],
+    [{ type: 'propertyChanged', propertyId: 'tags', to: null }, 'When “Tags” changes'],
     [{ type: 'assigned', propertyId: null }, 'When someone is assigned'],
     [{ type: 'assigned', propertyId: 'owner' }, 'When someone is assigned in “Owner”'],
     [{ type: 'unassigned' }, 'When someone is unassigned'],
@@ -90,6 +93,13 @@ describe('a rule as a sentence', () => {
     [{ type: 'commentAdded' }, 'When a comment is added'],
   ])('says what fires it: %j', (trigger, clause) => {
     expect(said({ trigger })).toBe(`${clause}, clear “Note”.`);
+  });
+
+  it('says an option added in Korean as well', () => {
+    void setLocale('ko', { reload: false });
+    expect(said({ trigger: { type: 'propertyChanged', propertyId: 'tags', to: 'ui' } }, 'ko')).toBe(
+      '‘Tags’ 속성에 ‘UI’ 값이 추가되면 ‘Note’ 속성을 비웁니다.',
+    );
   });
 
   it.each<[AutomationCondition, string]>([

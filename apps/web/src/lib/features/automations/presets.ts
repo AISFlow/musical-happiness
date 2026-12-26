@@ -7,7 +7,11 @@
  * date is never the day a card was completed.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { completionDateOf, namesCompletion } from '$lib/logic/board-insights-completion.ts';
+import {
+  completionDateOf,
+  dueDateOf,
+  namesCompletion,
+} from '$lib/logic/board-insights-completion.ts';
 import { isCardCompleted, statusPropertyOf } from '$lib/logic/card-hierarchy.ts';
 import { doneRuleOf } from '$lib/logic/filter-done.ts';
 import {
@@ -16,9 +20,13 @@ import {
   type DoneRule,
   type PropertyTemplate,
 } from '$lib/logic/wire.ts';
-import type { AutomationAction, AutomationSettings } from '$lib/state/board-automation-types.ts';
+import type {
+  AutomationAction,
+  AutomationCondition,
+  AutomationSettings,
+} from '$lib/state/board-automation-types.ts';
 
-import { fits } from './rule-draft.ts';
+import { fits, NAME_MAX } from './rule-draft.ts';
 
 /** What a template reads of a board, and the admin it is offered to ('' where not known). */
 export interface PresetBoard {
@@ -33,15 +41,26 @@ export type PresetRule = Pick<AutomationSettings, 'name' | 'trigger' | 'conditio
 
 export type PresetId = 'done' | 'sort' | 'own' | 'start' | 'due';
 
-/** A template that fits the board, with its rule, or one that does not, with what it needs. */
-export type Preset =
-  | { id: PresetId; title: string; rule: PresetRule; needs?: undefined }
-  | { id: PresetId; title: string; rule?: undefined; needs: string };
+/**
+ * A template that fits the board, with its rule, or one that does not, with
+ * what it needs. `option` tells apart those of one kind, each for a value that
+ * means done.
+ */
+export type Preset = { id: PresetId; title: string; option?: string } & (
+  { rule: PresetRule; needs?: undefined } | { rule?: undefined; needs: string }
+);
 
-/** The board's status, else its first property of one option: the columns cards move along. */
-function columnsOf(properties: readonly PropertyTemplate[]): PropertyTemplate | undefined {
+/**
+ * The property whose options are the columns cards move along: the board's
+ * status, else the one its rule of done reads. A select of another meaning
+ * (a priority, a category) is none: "changes to Low" finishes no card.
+ */
+function columnsOf({ properties, doneWhen }: PresetBoard): PropertyTemplate | undefined {
   const status = statusPropertyOf(properties);
-  return status && fits.column(status) ? status : properties.find(fits.column);
+  if (status && fits.column(status)) return status;
+  return properties.find(
+    (property) => property.id === doneWhen?.propertyId && fits.column(property),
+  );
 }
 
 /** Whether a card with this option of `property` counts as done: by the board's rule, else its progress. */
@@ -55,17 +74,21 @@ function isDoneOption(board: PresetBoard, property: PropertyTemplate, optionId: 
   return isCardCompleted(card, board.properties, property);
 }
 
-/** The value that says a card is done, of the property that holds it. */
-function doneValueOf(board: PresetBoard): { propertyId: string; to: string } | undefined {
-  const rule = doneRuleOf(board.doneWhen, board.properties);
-  const columns = columnsOf(board.properties);
-  const asked = rule && board.properties.find((property) => property.id === rule.propertyId);
-  for (const property of [asked, columns]) {
-    const option = property?.options.find((one) => isDoneOption(board, property, one.id));
-    if (property && option) return { propertyId: property.id, to: option.id };
+/** What says a card is done: a property, and every value of it that means so. */
+interface DoneValues {
+  propertyId: string;
+  values: { id: string; label: string }[];
+}
+
+/** The options that mean done, of the board's rule before its status; else a ticked box. */
+function doneValuesOf(board: PresetBoard): DoneValues | undefined {
+  const asked = board.properties.find((property) => property.id === board.doneWhen?.propertyId);
+  for (const property of [asked, columnsOf(board)]) {
+    const values = property?.options.filter((one) => isDoneOption(board, property, one.id)) ?? [];
+    if (property && values.length > 0) return { propertyId: property.id, values };
   }
   const box = doneBoxOf(board);
-  return box && { propertyId: box.id, to: 'true' };
+  return box && { propertyId: box.id, values: [{ id: 'true', label: m.automation_checked() }] };
 }
 
 /** The checkbox that says a card is done: the one the board's rule reads, else one named for it. */
@@ -77,15 +100,29 @@ function doneBoxOf({ properties, doneWhen }: PresetBoard): PropertyTemplate | un
   );
 }
 
-/** A card moved to done is dated, and its box ticked: whichever the board has. */
-function donePreset(board: PresetBoard): Preset {
-  const preset = { id: 'done', title: m.automations_preset_done() } as const;
-  const done = doneValueOf(board);
-  if (!done) return { ...preset, needs: m.automations_preset_done_needs_status() };
+/** What a board with neither a date nor a box to write lacks: a due date is not written over. */
+function doneNeeds({ properties, dueDatePropertyId }: PresetBoard): string {
+  const due = dueDateOf(properties, dueDatePropertyId);
+  return due && namesCompletion(due.name)
+    ? m.automations_preset_done_needs_other_due({ property: due.name })
+    : m.automations_preset_done_needs_date();
+}
+
+/**
+ * A card moved to done is dated, and its box ticked: whichever the board has.
+ * A rule fires on one option, so a board with several that mean done gets a
+ * template for each, which names it. There a card may go on from one to the
+ * next ("Done", then "Shipped"): only the first of them dates it.
+ */
+function donePresets(board: PresetBoard): Preset[] {
+  const general = { id: 'done', title: m.automations_preset_done() } as const;
+  const done = doneValuesOf(board);
+  if (!done) return [{ ...general, needs: m.automations_preset_done_needs_status() }];
+  const { propertyId, values } = done;
   const date = completionDateOf(board.properties, board.dueDatePropertyId);
   const box = doneBoxOf(board);
   const actions: AutomationAction[] = [];
-  if (box && box.id !== done.propertyId) {
+  if (box && box.id !== propertyId) {
     actions.push({
       type: 'setProperty',
       propertyId: box.id,
@@ -95,21 +132,29 @@ function donePreset(board: PresetBoard): Preset {
   if (date) {
     actions.push({ type: 'setProperty', propertyId: date.id, value: { kind: 'today', days: 0 } });
   }
-  if (actions.length === 0) return { ...preset, needs: m.automations_preset_done_needs_date() };
-  return {
-    ...preset,
-    rule: {
-      name: preset.title,
-      trigger: { type: 'propertyChanged', ...done },
-      conditions: [],
-      actions,
-    },
-  };
+  if (actions.length === 0) return [{ ...general, needs: doneNeeds(board) }];
+  const several = values.length > 1;
+  const conditions: AutomationCondition[] =
+    several && date ? [{ type: 'propertyEmpty', propertyId: date.id }] : [];
+  return values.map(({ id: to, label }) => {
+    const title = several ? m.automations_preset_done_option({ value: label }) : general.title;
+    return {
+      ...general,
+      title,
+      option: to,
+      rule: {
+        name: title.length > NAME_MAX ? general.title : title,
+        trigger: { type: 'propertyChanged', propertyId, to },
+        conditions,
+        actions,
+      },
+    };
+  });
 }
 
 /** The columns' property and its options before done, in the board's order. */
 function stepsOf(board: PresetBoard): { propertyId: string; steps: string[] } | undefined {
-  const columns = columnsOf(board.properties);
+  const columns = columnsOf(board);
   if (!columns) return undefined;
   const ids = columns.options.map((option) => option.id);
   return {
@@ -203,7 +248,7 @@ function duePreset({ properties, userId }: PresetBoard): Preset {
 /** The templates for a board: those that fit it first, then those that need something it lacks. */
 export function presetsFor(board: PresetBoard): Preset[] {
   const presets = [
-    donePreset(board),
+    ...donePresets(board),
     sortPreset(board),
     ownPreset(board),
     startPreset(board),

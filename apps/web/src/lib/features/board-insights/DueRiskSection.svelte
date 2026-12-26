@@ -4,7 +4,8 @@
   nobody (each group a line that opens the list of its cards), and who holds
   how many open and done cards. A card listed opens on the board where the
   caller opens cards (`onOpen`); else its line only says it. The date and the
-  person property are those chosen for the deadlines and the workload.
+  person property are those chosen for the deadlines and the workload, further
+  down: a line names them.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -19,7 +20,7 @@
   import { doneByRuleOf } from './insights-math.ts';
   import { dueText } from './insights-report.ts';
   import type { InsightsState, SectionId } from './insights-state.svelte.ts';
-  import { attentionLabel, flowLines, loadLabel, type Formats } from './insights-texts.ts';
+  import { attentionLabel, flowLines, loadLabel, readBy, type Formats } from './insights-texts.ts';
 
   interface Props {
     insights: InsightsState;
@@ -33,8 +34,9 @@
 
   const uid = $props.id();
   let svg = $state<SVGSVGElement | undefined>(undefined);
-  /** The groups whose cards are listed. */
-  let listed = $state<Partial<Record<AttentionId, boolean>>>({});
+  /** The groups whose cards are listed: none at first, and none again for the insights of another view. */
+  const noneOf = (_insights: InsightsState): Partial<Record<AttentionId, boolean>> => ({});
+  let listed = $derived(noneOf(insights));
 
   const attention = $derived(insights.attention);
   const load = $derived(insights.load);
@@ -97,7 +99,7 @@
         aria-controls={open ? `${uid}-${group.id}` : undefined}
         data-testid="insights-risk-toggle"
         onclick={() => {
-          listed[group.id] = !open;
+          listed = { ...listed, [group.id]: !open };
         }}
       >
         {@render head(group)}
@@ -139,6 +141,9 @@
               count: format.count(attention.flagged),
               open: format.count(attention.open),
             })}
+      </p>
+      <p class="text-sm text-muted-foreground" data-testid="insights-risk-read">
+        {readBy(attention)}
       </p>
       <ul class="groups">
         {#each attention.groups as group (group.id)}

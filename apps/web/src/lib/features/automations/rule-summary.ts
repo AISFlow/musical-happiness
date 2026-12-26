@@ -108,7 +108,10 @@ function triggerClause(trigger: AutomationTrigger, words: Words): string {
       const property = words.property(trigger.propertyId);
       if (!trigger.to) return m.automations_when_changed({ property });
       const value = words.value(trigger.propertyId, trigger.to);
-      return m.automations_when_changed_to({ property, value });
+      // Of a property of several options, the server fires once this one is newly among them.
+      return words.typeOf(trigger.propertyId) === 'multiSelect'
+        ? m.automations_when_added({ property, value })
+        : m.automations_when_changed_to({ property, value });
     }
     case 'assigned':
       return trigger.propertyId

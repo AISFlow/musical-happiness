@@ -186,16 +186,20 @@ export interface Throughput {
   recent: {
     /** The date property that says when a card was completed; none where the cards' last change is read. */
     by: PropertyTemplate | undefined;
+    /** The done cards with no date in `by`, which no span counts. */
+    undated: number;
     spans: { days: number; count: number }[];
   };
 }
 
 /**
  * How many of `cards` are done, and how many since lately. The day a card was
- * completed is the one in `completed`, the board's own property for it, where
- * a done card holds one. A card has no such stamp from the server: without the
- * property, the day a done card was last changed is counted, which is that day
- * or a later one, and `recent.by` is none so that it is named for what it is.
+ * completed is the one it holds in `completed`, the board's own property for
+ * it: the board alone decides what the days are read by, never which cards are
+ * counted, and those done with no such day are said to be so (`undated`). A
+ * card has no such stamp from the server: on a board without the property, the
+ * day a done card was last changed is counted, which is that day or a later
+ * one, and `recent.by` is none so that it is named for what it is.
  */
 export function throughputOf(
   cards: readonly Card[],
@@ -205,19 +209,21 @@ export function throughputOf(
 ): Throughput {
   const finished = cards.filter(done);
   const today = dateOfInstant(clock.nowMs, clock.timeZone);
-  const stamped = completed
-    ? finished.flatMap((card) => {
-        const { from } = parseDateValue(cardProperty(card, completed.id));
-        return from ? [dateOfPoint(from, clock.timeZone)] : [];
-      })
-    : [];
-  const by = stamped.length > 0 ? completed : undefined;
-  const days = by
-    ? stamped
-    : finished.map((card) => dateOfInstant(Math.min(card.updatedAt, clock.nowMs), clock.timeZone));
+  const days = finished.flatMap((card) => {
+    if (!completed) {
+      return [dateOfInstant(Math.min(card.updatedAt, clock.nowMs), clock.timeZone)];
+    }
+    const { from } = parseDateValue(cardProperty(card, completed.id));
+    return from ? [dateOfPoint(from, clock.timeZone)] : [];
+  });
   const spans = RECENT_DAYS.map((span) => {
     const first = addDays(today, 1 - span);
     return { days: span, count: days.filter((day) => day >= first && day <= today).length };
   });
-  return { total: cards.length, done: finished.length, recent: { by, spans } };
+  const undated = finished.length - days.length;
+  return {
+    total: cards.length,
+    done: finished.length,
+    recent: { by: completed, undated, spans },
+  };
 }

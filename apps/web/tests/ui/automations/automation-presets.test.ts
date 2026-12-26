@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AutomationsPanel from '$lib/features/automations/AutomationsPanel.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
-import type { PropertyTemplate } from '$lib/logic/wire.ts';
+import type { DoneRule, PropertyTemplate } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import type { Automation, BoardAutomations } from '$lib/state/board-automation-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -29,7 +29,10 @@ const OWNER: PropertyTemplate = { id: 'owner', name: 'Owner', type: 'person', op
 const DUE: PropertyTemplate = { id: 'due', name: 'Due', type: 'date', options: [] };
 const COMPLETED: PropertyTemplate = { id: 'on', name: 'Completed on', type: 'date', options: [] };
 
-async function newRule(properties = [STATUS, OWNER, DUE, COMPLETED]) {
+async function newRule(
+  properties = [STATUS, OWNER, DUE, COMPLETED],
+  more: { doneWhen?: DoneRule; dueDatePropertyId?: string | null } = {},
+) {
   const create = vi.fn<BoardAutomations['create']>((_ws, boardId, settings) =>
     Promise.resolve({
       ...settings,
@@ -47,7 +50,7 @@ async function newRule(properties = [STATUS, OWNER, DUE, COMPLETED]) {
     regional: { timeZone: 'Asia/Seoul', hourCycle: undefined },
   } as unknown as Workspace;
   const board = {
-    board: { id: 'board-1', cardProperties: properties, dueDatePropertyId: 'due' },
+    board: { id: 'board-1', cardProperties: properties, dueDatePropertyId: 'due', ...more },
     people: [{ id: 'user-1', username: 'hana', displayName: 'Hana' }],
     realCards: [],
     card: () => undefined,
@@ -117,6 +120,30 @@ describe('the templates of a new rule', () => {
     });
   });
 
+  it('are one for each option that means done, each naming it', async () => {
+    await newRule(undefined, {
+      doneWhen: { kind: 'option', propertyId: 'status', optionIds: ['doing', 'done'] },
+    });
+    const done = screen
+      .getAllByTestId<HTMLButtonElement>('automation-preset')
+      .filter((one) => one.dataset.preset === 'done');
+    expect(done.map((one) => one.textContent.trim().replace(/\s+/g, ' '))).toEqual([
+      'Mark finished cards as completed: “Doing” When “Status” changes to “Doing”, if “Completed on” is empty, set “Completed on” to today.',
+      'Mark finished cards as completed: “Done” When “Status” changes to “Done”, if “Completed on” is empty, set “Completed on” to today.',
+    ]);
+    const [, second] = done;
+    if (!second) throw new Error('no second template');
+    await fireEvent.click(second);
+    expect(name().value).toBe('Mark finished cards as completed: “Done”');
+    expect(screen.getByTestId<HTMLSelectElement>('automation-trigger-to').value).toBe('done');
+  });
+
+  it('leave the date the board is due by alone, though it is named for completion', async () => {
+    await newRule([STATUS, OWNER, COMPLETED], { dueDatePropertyId: null });
+    expect(preset('done')).toBeDisabled();
+    expect(preset('done')).toHaveTextContent('“Completed on” is the due date of this board');
+  });
+
   it('take each other’s place, parts and name, with nothing to give back', async () => {
     await newRule();
     await fireEvent.click(preset('sort'));
@@ -175,6 +202,20 @@ describe('what was written before a template', () => {
 });
 
 describe('the sentence of the rule', () => {
+  it('says an option is added to a property of several, and so does its field', async () => {
+    const tags: PropertyTemplate = { ...STATUS, id: 'tags', name: 'Tags', type: 'multiSelect' };
+    await newRule([STATUS, tags, DUE, COMPLETED], {
+      doneWhen: { kind: 'option', propertyId: 'tags', optionIds: ['done'] },
+    });
+    await fireEvent.click(preset('done'));
+    expect(summary()).toBe('When “Done” is added to “Tags”, set “Completed on” to today.');
+    expect(screen.getByLabelText('Option added')).toBe(screen.getByTestId('automation-trigger-to'));
+    await fireEvent.change(screen.getByTestId('automation-trigger-property'), {
+      target: { value: 'status' },
+    });
+    expect(screen.queryByLabelText('Option added')).toBeNull();
+  });
+
   it('follows what is chosen, part by part', async () => {
     await newRule();
     expect(summary()).toBe('When a card is created, comment “(not set yet)”.');

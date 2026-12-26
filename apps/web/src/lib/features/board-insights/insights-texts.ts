@@ -8,7 +8,12 @@ import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { isGone, userDisplayName, type UserNames } from '$lib/logic/users.ts';
 
-import { DUE_SOON_DAYS, type AttentionId, type Throughput } from './insights-attention.ts';
+import {
+  DUE_SOON_DAYS,
+  type Attention,
+  type AttentionId,
+  type Throughput,
+} from './insights-attention.ts';
 import type { HorizonId, InsightsNames, Kpis } from './insights-math.ts';
 
 /** How the insights write a count, a share, any other number, a day and how far off it is. */
@@ -94,22 +99,38 @@ export function attentionLabel(id: AttentionId): string {
 export const loadLabel = (part: 'open' | 'done'): string =>
   part === 'open' ? m.insights_load_open() : m.insights_kpi_completed();
 
+/**
+ * What the attention is read by, named as the fields it is chosen in are:
+ * "Due date: Period · Person: Owner".
+ */
+export const readBy = ({ due, person }: Pick<Attention, 'due' | 'person'>): string =>
+  [
+    ...(due ? [`${m.insights_deadline_property()}: ${due.name}`] : []),
+    ...(person ? [`${m.insights_workload_person()}: ${person.name}`] : []),
+  ].join(' · ');
+
 /** One line of the throughput: its name, its value, and what it is of or read by. */
 export interface FlowLine {
   key: string;
   label: string;
+  /** The done cards it counts, which `value` says in words or as a share. */
+  count: number;
   value: string;
   detail?: string | undefined;
 }
 
-/** The share done, then the completions of each recent span, named for what they are read by. */
+/**
+ * The share done, then the completions of each recent span, named for what they
+ * are read by, then the done cards the spans could not count, where there are.
+ */
 export function flowLines(throughput: Throughput, format: Formats): FlowLine[] {
   const { total, done, recent } = throughput;
-  const { by } = recent;
-  return [
+  const { by, undated } = recent;
+  const lines: FlowLine[] = [
     {
       key: 'rate',
       label: m.insights_flow_rate(),
+      count: done,
       value: format.percent(total === 0 ? 0 : done / total),
       detail: m.insights_kpi_of({ part: format.count(done), whole: format.count(total) }),
     },
@@ -118,10 +139,20 @@ export function flowLines(throughput: Throughput, format: Formats): FlowLine[] {
       label: by
         ? m.insights_flow_completed({ days: format.count(days) })
         : m.insights_flow_changed({ days: format.count(days) }),
+      count,
       value: format.count(count),
-      detail: by && m.insights_flow_by({ property: by.name }),
+      detail: by ? m.insights_flow_by({ property: by.name }) : m.insights_flow_by_change(),
     })),
   ];
+  if (by && undated > 0) {
+    lines.push({
+      key: 'undated',
+      label: m.insights_flow_undated({ property: by.name }),
+      count: undated,
+      value: format.count(undated),
+    });
+  }
+  return lines;
 }
 
 /** One headline count as it is shown: its name, its value, and what it is of. */
