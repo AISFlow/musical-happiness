@@ -1,9 +1,27 @@
-//! Shared WebDAV vault test helpers for `dav_vault` and `dav_vault_clients`.
+//! What the WebDAV vault tests (`dav_vault*`) share: requests, `PROPFIND` parsing, request
+//! bodies, and the users and roles of their containers.
+
+use std::time::Duration;
 
 use reqwest::StatusCode;
+use serde_json::json;
 
-use crate::common::{TEST_WS, TestServer};
+use crate::common::{Client, TEST_WS, TestServer};
 use crate::dav_client::{DavResp, dav_send};
+
+/// The body of a `LOCK` that asks for an exclusive write lock.
+pub(crate) const LOCK_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
+<D:lockinfo xmlns:D="DAV:">
+  <D:lockscope><D:exclusive/></D:lockscope>
+  <D:locktype><D:write/></D:locktype>
+  <D:owner><D:href>mailto:owner@fvoci.test</D:href></D:owner>
+</D:lockinfo>"#;
+
+/// The body of a `PROPPATCH` that sets one dead property.
+pub(crate) const PROPPATCH_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
+<D:propertyupdate xmlns:D="DAV:">
+  <D:set><D:prop><Z:custom xmlns:Z="http://example.test/ns">ok</Z:custom></D:prop></D:set>
+</D:propertyupdate>"#;
 
 /// Minimal `<D:response>` metadata extracted from a WebDAV `PROPFIND` XML payload.
 #[derive(Debug, Clone)]
@@ -143,4 +161,87 @@ pub(crate) async fn upload_via_rest_multipart(
         .await
         .expect("multipart upload");
     assert_eq!(resp.status(), StatusCode::CREATED, "REST upload {name}");
+}
+
+/// The identifier of the account `client` is signed in to.
+pub(crate) async fn user_id_of(client: &Client) -> String {
+    client.me().await.id
+}
+
+/// Gives `user_id` the role `role` on a container of the test workspace, as the first user.
+pub(crate) async fn set_member_role(
+    ts: &TestServer,
+    container_id: &str,
+    user_id: &str,
+    role: &str,
+) {
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{container_id}/members"),
+            &json!({"userId": user_id, "role": role}),
+        )
+        .await
+        .check_ok();
+}
+
+/// Runs `during` while every statement that touches `table` waits: a request is stopped at
+/// a known point of its way, and what others do meanwhile is seen. `during` is given a
+/// [`TableGate`] to wait on; the table is free again once it is done.
+pub(crate) async fn while_table_is_held<T>(
+    ts: &TestServer,
+    table: &str,
+    during: impl AsyncFnOnce(&TableGate<'_>) -> T,
+) -> T {
+    ts.execute_as_administrator("CREATE TABLE gate_opened (at timestamptz)")
+        .await;
+    let hold = format!(
+        "DO $$ BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; \
+         WHILE NOT EXISTS (SELECT 1 FROM gate_opened) LOOP PERFORM pg_sleep(0.02); END LOOP; \
+         END $$"
+    );
+    let gate = TableGate { ts, table };
+    let ((), done) = tokio::join!(ts.execute_as_administrator(&hold), async {
+        gate.wait_for("mode = 'AccessExclusiveLock' AND granted")
+            .await;
+        let done = during(&gate).await;
+        ts.execute_as_administrator("INSERT INTO gate_opened VALUES (now())")
+            .await;
+        done
+    });
+    ts.execute_as_administrator("DROP TABLE gate_opened").await;
+    done
+}
+
+/// A table no statement gets to, for now.
+pub(crate) struct TableGate<'a> {
+    ts: &'a TestServer,
+    table: &'a str,
+}
+
+impl TableGate<'_> {
+    /// Waits until a request of the server has come to the table and stands before it.
+    pub(crate) async fn reached(&self) {
+        self.wait_for("NOT granted").await;
+    }
+
+    async fn wait_for(&self, condition: &str) {
+        let query = format!(
+            "SELECT 1::text FROM pg_locks WHERE relation = '{}'::regclass AND {condition} \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            self.table
+        );
+        let store = self.ts.system_store();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while store
+                .texts_unchecked(&query)
+                .await
+                .expect("the locks are read")
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no lock of {} with {condition}", self.table));
+    }
 }

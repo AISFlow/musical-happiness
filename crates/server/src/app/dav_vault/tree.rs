@@ -87,6 +87,16 @@ impl VaultNoteEntry {
     }
 }
 
+/// Whether two names cannot stand side by side in one projected folder.
+///
+/// Folds case as [`Folder`] does when it gives the names out (Unicode lowercase, not ASCII
+/// alone): a name let past here that `Folder` holds to be taken would come out under another
+/// name (`план (2)`) than the client wrote.
+#[must_use]
+pub(super) fn is_same_folded_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// Complete virtual tree projection of one container.
 #[derive(Debug)]
 pub(crate) struct ContainerTree {
@@ -144,6 +154,25 @@ impl ContainerTree {
     #[must_use]
     pub(crate) fn find_folder(&self, rel_segments: &[String]) -> Option<&VaultFolderEntry> {
         self.folders.iter().find(|f| f.rel_path == rel_segments)
+    }
+
+    /// The folder beside the Wiki page `note`, if it shows one (`Guide/` beside `Guide.md`):
+    /// both are the one page, so what trashes or moves the note takes the folder along.
+    #[must_use]
+    pub(crate) fn folder_beside(&self, note: &VaultNoteEntry) -> Option<&VaultFolderEntry> {
+        self.folders.iter().find(|folder| {
+            matches!(&folder.kind, VaultFolderKind::WikiPageFolder { page_id }
+                if *page_id == note.block.id)
+        })
+    }
+
+    /// The note of the Wiki page `folder` is beside: [`Self::folder_beside`] the other way.
+    #[must_use]
+    pub(crate) fn note_beside(&self, folder: &VaultFolderEntry) -> Option<&VaultNoteEntry> {
+        let VaultFolderKind::WikiPageFolder { page_id } = &folder.kind else {
+            return None;
+        };
+        self.notes.iter().find(|note| note.block.id == *page_id)
     }
 
     /// Resolves an attachment filename inside `attachments/` by exact NFC display name.
@@ -358,4 +387,32 @@ fn build_attachment_entries(
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folded_names_collide_exactly_when_the_projection_renames_one() {
+        for (taken, asked) in [
+            ("Проект", "проект"),
+            ("ÉTUDE", "étude"),
+            ("Σχέδιο", "σχέδιο"),
+            ("Plan", "pLAN"),
+            ("Straße", "STRASSE"),
+            ("일정", "일정 2"),
+        ] {
+            let mut folder = Folder::default();
+            assert_eq!(folder.take(taken, ""), taken, "the first keeps its name");
+            let renamed = folder.take(asked, "") != asked;
+            assert_eq!(
+                is_same_folded_name(taken, asked),
+                renamed,
+                "{taken} beside {asked}"
+            );
+        }
+        assert!(is_same_folded_name("Проект", "проект"), "Cyrillic folds");
+        assert!(!is_same_folded_name("Straße", "STRASSE"), "ß is no ss");
+    }
 }

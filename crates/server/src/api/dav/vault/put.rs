@@ -17,11 +17,10 @@ use fvoci_webdav::{EntityTag, Precondition};
 use tokio_util::io::StreamReader;
 
 use super::{
-    DavNodeKind, ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
-    check_vault_write_locks, check_write_preconditions, classify_vault_scratch,
-    container_lock_path, evaluate_vault_if, has_bracketed_if_etag, has_etag_precondition,
+    DavNodeKind, LockPath, ScratchAccess, TargetState, VaultContext,
+    check_scratch_container_access, check_vault_write_locks, check_write_preconditions,
+    classify_vault_scratch, evaluate_vault_if, has_bracketed_if_etag, has_etag_precondition,
     header_has_wildcard, needs_target_etag, parse_etag_match_spec, scratch_err_response,
-    scratch_lock_path,
 };
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
 use crate::app::PART_IDLE_TIMEOUT;
@@ -79,7 +78,7 @@ pub(super) async fn handle_put(
         return err.into_response();
     }
     let rest = &ctx.segments[1..];
-    let lock_path = container_lock_path(&entry.container.id, rest);
+    let lock_path = LockPath::resolve(&ctx.segments, Some(&entry));
     if rest[0] == ATTACHMENTS_FOLDER {
         return handle_put_attachment(ctx, req_headers, body, entry, &rest[1..], &lock_path).await;
     }
@@ -98,7 +97,7 @@ async fn handle_put_scratch(
             Ok(c) => c,
             Err(resp) => return resp.into_response(),
         };
-    let lock_path = scratch_lock_path(container.as_ref(), &ctx.segments, path);
+    let lock_path = LockPath::resolve(&ctx.segments, container.as_ref());
     let existing = ctx.vault.runtime().get_scratch(ctx.scratch_key(path));
     let (current_etag, target_state) = match existing.as_ref().map(|e| &e.kind) {
         None => (None, TargetState::Absent),
@@ -142,11 +141,12 @@ async fn handle_put_scratch(
     } else {
         ExpectedGeneration::Any
     };
+    let lock_key = lock_path.key();
     let guard = ScratchPutGuard {
         if_match: parse_etag_match_spec(req_headers, &IF_MATCH),
         if_none_match: parse_etag_match_spec(req_headers, &IF_NONE_MATCH),
         expected_generation,
-        lock_path: Some(&lock_path),
+        lock_path: Some(&lock_key),
         submitted_tokens: &tokens,
     };
     match ctx
@@ -172,7 +172,7 @@ async fn handle_put_attachment(
     body: Body,
     entry: VaultContainerEntry,
     after_attachments: &[String],
-    lock_path: &str,
+    lock_path: &LockPath,
 ) -> Response {
     if after_attachments.is_empty() {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -219,14 +219,15 @@ async fn handle_put_attachment(
     }
     let (timed_stream, timed_out) = TimedBodyStream::new(body);
     let mut reader = StreamReader::new(timed_stream);
+    let lock_key = lock_path.key();
     let lock_check = AttachmentLockCheck {
-        path: lock_path,
+        path: &lock_key,
         scope,
         submitted_tokens: &tokens,
     };
     match ctx
         .vault
-        .put_attachment(&tree, filename, existing, &mut reader, Some(lock_check))
+        .put_attachment(&tree, filename, existing, &mut reader, lock_check)
         .await
     {
         Ok(outcome) => put_outcome_response(&outcome),
@@ -253,7 +254,7 @@ async fn handle_put_markdown(
     body: Body,
     entry: VaultContainerEntry,
     rel_segments: &[String],
-    lock_path: &str,
+    lock_path: &LockPath,
 ) -> Response {
     let tree = match ctx
         .vault

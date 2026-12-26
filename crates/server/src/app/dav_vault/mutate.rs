@@ -13,7 +13,7 @@ use fvoci_webdav::Overwrite;
 use super::parse::title_from_filename;
 use super::tree::{
     ContainerTree, VaultAttachmentEntry, VaultContainerEntry, VaultFolderEntry, VaultFolderKind,
-    VaultNoteEntry,
+    VaultNoteEntry, is_same_folded_name,
 };
 use super::write_items::{rename_note_title, trash_note};
 use super::{PreconditionMode, VaultWorkspace};
@@ -178,9 +178,7 @@ impl VaultWorkspace {
         }
         let existing = self.list_containers().await?;
         if existing.iter().any(|e| {
-            e.container.id != entry.container.id
-                && (e.folder_name.eq_ignore_ascii_case(new_title)
-                    || e.folder_name.eq_ignore_ascii_case(&projected))
+            e.container.id != entry.container.id && is_same_folded_name(&e.folder_name, new_title)
         }) {
             return Err(AppError::precondition_failed(
                 "destination container folder already exists",

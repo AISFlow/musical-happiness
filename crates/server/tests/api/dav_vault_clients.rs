@@ -12,14 +12,9 @@ use serde_json::{Value, json};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
-use crate::dav_vault_helpers::{check, check_hdr, enc, parse_propfind_entries, propfind, send};
-
-const LOCK_XML: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
-<D:lockinfo xmlns:D="DAV:">
-  <D:lockscope><D:exclusive/></D:lockscope>
-  <D:locktype><D:write/></D:locktype>
-  <D:owner><D:href>mailto:tester@fvoci.test</D:href></D:owner>
-</D:lockinfo>"#;
+use crate::dav_vault_helpers::{
+    LOCK_XML, check, check_hdr, enc, parse_propfind_entries, propfind, send,
+};
 
 async fn setup_personal_diary_and_wiki(ts: &TestServer) -> String {
     let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();

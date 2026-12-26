@@ -17,8 +17,7 @@ use fvoci_webdav::{
 
 use super::locks::encode_vault_item;
 use super::{
-    ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
-    container_lock_path, root_scratch_lock_path,
+    LockPath, ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
 };
 use crate::api::dav::{
     DavReject, body_error_response, header_error_response, read_bounded_xml, reject, xml_response,
@@ -32,7 +31,7 @@ use crate::auth::now_millis;
 /// Metadata for one `<D:response>` entry emitted by vault `PROPFIND`.
 pub(super) struct VaultPropItem {
     pub(super) href: Href,
-    pub(super) lock_path: String,
+    pub(super) lock_path: LockPath,
     pub(super) is_collection: bool,
     pub(super) display_name: String,
     pub(super) content_type: String,
@@ -46,7 +45,7 @@ impl VaultPropItem {
     fn collection(
         ctx: &VaultContext,
         segs: &[String],
-        lock_path: String,
+        lock_path: LockPath,
         display: String,
         created_at: i64,
         updated_at: i64,
@@ -68,7 +67,7 @@ impl VaultPropItem {
     fn resource(
         ctx: &VaultContext,
         segs: &[String],
-        lock_path: String,
+        lock_path: LockPath,
         display: String,
         content_type: String,
         size: u64,
@@ -252,7 +251,7 @@ async fn collect_root_items(
     let mut items = vec![VaultPropItem::collection(
         ctx,
         &[],
-        String::new(),
+        LockPath::Root,
         "vault".to_owned(),
         latest,
         latest,
@@ -263,7 +262,7 @@ async fn collect_root_items(
             items.push(VaultPropItem::collection(
                 ctx,
                 &segs,
-                container_lock_path(&c.container.id, &[]),
+                LockPath::inside(&c.container.id, &[]),
                 c.folder_name,
                 c.container.created_at,
                 c.container.updated_at,
@@ -294,7 +293,7 @@ async fn collect_folder_items(
     let mut items = vec![VaultPropItem::collection(
         ctx,
         &self_segs,
-        container_lock_path(&tree.container.id, rel_dir),
+        LockPath::inside(&tree.container.id, rel_dir),
         display,
         created_at,
         updated_at,
@@ -307,7 +306,7 @@ async fn collect_folder_items(
             items.push(VaultPropItem::collection(
                 ctx,
                 &segs,
-                container_lock_path(&tree.container.id, &sub.rel_path),
+                LockPath::inside(&tree.container.id, &sub.rel_path),
                 sub.name.clone(),
                 sub.created_at,
                 sub.updated_at,
@@ -340,7 +339,7 @@ fn collect_attachment_items(
         let mut items = vec![VaultPropItem::collection(
             ctx,
             &dir_segs,
-            container_lock_path(&tree.container.id, &dir_segs[1..]),
+            LockPath::inside(&tree.container.id, &dir_segs[1..]),
             ATTACHMENTS_FOLDER.to_owned(),
             tree.container.created_at,
             tree.container.updated_at,
@@ -381,7 +380,7 @@ fn note_prop_item(
         &canonical_segs
     };
     let display = segs.last().cloned().unwrap_or_else(|| note.name.clone());
-    let lock_path = container_lock_path(&tree.container.id, segs.get(1..).unwrap_or(&[]));
+    let lock_path = LockPath::inside(&tree.container.id, segs.get(1..).unwrap_or(&[]));
     VaultPropItem::resource(
         ctx,
         segs,
@@ -408,7 +407,7 @@ fn attachment_prop_item(
     VaultPropItem::resource(
         ctx,
         &segs,
-        container_lock_path(&tree.container.id, &segs[1..]),
+        LockPath::inside(&tree.container.id, &segs[1..]),
         att.display_name.clone(),
         att.content_type.to_owned(),
         u64::try_from(att.record.size.max(0)).unwrap_or(0),
@@ -444,8 +443,8 @@ fn scratch_prop_item(
     entry: &ScratchEntry,
 ) -> Result<VaultPropItem, DavReject> {
     let lock_path = match container_id {
-        Some(cid) => container_lock_path(cid, segs.get(1..).unwrap_or(&[])),
-        None => root_scratch_lock_path(&segs.join("/")),
+        Some(cid) => LockPath::inside(cid, segs.get(1..).unwrap_or(&[])),
+        None => LockPath::resolve(segs, None),
     };
     match &entry.kind {
         ScratchKind::Collection => VaultPropItem::collection(

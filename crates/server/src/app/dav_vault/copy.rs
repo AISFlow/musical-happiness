@@ -4,8 +4,7 @@ use std::collections::HashMap;
 
 use fvoci_model::knowledge::frontmatter_of;
 use fvoci_model::{
-    Block, BlockPatch, BodyChange, ContainerKind, JsonMap, NewPage, PAGE_ICON_FIELD, PagePatch,
-    PropertyType,
+    BodyChange, ContainerKind, JsonMap, NewPage, PAGE_ICON_FIELD, PagePatch, PropertyType,
 };
 use fvoci_webdav::Overwrite;
 
@@ -145,76 +144,28 @@ impl VaultWorkspace {
         Ok(true)
     }
 
-    /// Compensates a destination note write during a failed cross-container `MOVE`:
-    /// trashes a newly created block, or restores an overwritten block's pre-write snapshot
-    /// (`title`, `body`, and `fields`).
-    pub(crate) async fn rollback_cross_container_write(
+    /// Trashes the note a cross-container `MOVE` created at its destination, once trashing
+    /// the source has failed: the note is where it was, and nowhere else.
+    pub(crate) async fn remove_failed_move_target(
         &self,
         dst_tree: &ContainerTree,
-        written_block_id: &str,
-        previous: Option<&Block>,
+        created_block_id: &str,
     ) {
         self.runtime().clear_put_aliases_for_block(
             &self.org_id,
             &self.workspace_id,
             &dst_tree.container.id,
-            written_block_id,
+            created_block_id,
         );
-        let Some(prev) = previous else {
-            if let Err(err) = self
-                .app
-                .delete_block(written_block_id, &self.user_id, ChangeNotification::Send)
-                .await
-            {
-                tracing::error!(
-                    block_id = written_block_id,
-                    error = %err,
-                    "failed to roll back newly created cross-container MOVE target"
-                );
-            }
-            return;
-        };
-        let current_fields = match self.app.block(&prev.id).await {
-            Ok(b) => b.fields,
-            Err(err) => {
-                tracing::warn!(
-                    block_id = %prev.id,
-                    error = %err,
-                    "failed to read overwritten block fields before rollback; restoring snapshot fields"
-                );
-                JsonMap::new()
-            }
-        };
-        let deleted_fields: Vec<String> = current_fields
-            .keys()
-            .filter(|k| !prev.fields.contains_key(*k))
-            .cloned()
-            .collect();
-        let patch = BlockPatch {
-            title: Some(prev.title.clone()),
-            body: match prev.body.clone() {
-                Some(b) => BodyChange::Set(b),
-                None => BodyChange::Clear,
-            },
-            updated_fields: prev.fields.clone(),
-            deleted_fields,
-            ..BlockPatch::default()
-        };
         if let Err(err) = self
             .app
-            .patch_block_as(
-                &prev.id,
-                &patch,
-                &self.user_id,
-                ChangeNotification::Send,
-                None,
-            )
+            .delete_block(created_block_id, &self.user_id, ChangeNotification::Send)
             .await
         {
             tracing::error!(
-                block_id = %prev.id,
+                block_id = created_block_id,
                 error = %err,
-                "failed to restore overwritten cross-container MOVE target snapshot"
+                "failed to remove the target of a failed cross-container MOVE"
             );
         }
     }

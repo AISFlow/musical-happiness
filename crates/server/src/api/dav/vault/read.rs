@@ -22,8 +22,8 @@ use super::read_headers::{
     read_preconditions,
 };
 use super::{
-    ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
-    container_lock_path, evaluate_vault_if, scratch_lock_path,
+    LockPath, ScratchAccess, VaultContext, check_scratch_container_access, classify_vault_scratch,
+    evaluate_vault_if,
 };
 use crate::api::dav::read_write::ReadKind;
 use crate::api::disposition::{Disposition, content_disposition};
@@ -47,7 +47,7 @@ pub(super) async fn handle_get_or_head(
         return serve_scratch(ctx, kind, req_headers, &path).await;
     }
     if ctx.segments.is_empty() {
-        return serve_collection(ctx, req_headers, "").await;
+        return serve_collection(ctx, req_headers, &LockPath::Root).await;
     }
     let entry = match ctx.vault.find_container(&ctx.segments[0]).await {
         Ok(Some(e)) => e,
@@ -55,7 +55,7 @@ pub(super) async fn handle_get_or_head(
         Err(err) => return err.into_response(),
     };
     let rest = &ctx.segments[1..];
-    let lock_path = container_lock_path(&entry.container.id, rest);
+    let lock_path = LockPath::resolve(&ctx.segments, Some(&entry));
     if rest.is_empty() {
         return serve_collection(ctx, req_headers, &lock_path).await;
     }
@@ -116,7 +116,7 @@ pub(super) async fn handle_get_or_head(
 async fn serve_collection(
     ctx: &VaultContext,
     req_headers: &HeaderMap,
-    lock_path: &str,
+    lock_path: &LockPath,
 ) -> Response {
     if let Err(resp) = evaluate_vault_if(ctx, req_headers, lock_path, None, CollabFlush::Skip).await
     {
@@ -139,7 +139,7 @@ async fn serve_scratch(
             Ok(c) => c,
             Err(resp) => return resp.into_response(),
         };
-    let lock_path = scratch_lock_path(container.as_ref(), &ctx.segments, path);
+    let lock_path = LockPath::resolve(&ctx.segments, container.as_ref());
     let Some(entry) = ctx.vault.runtime().get_scratch(ctx.scratch_key(path)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -201,11 +201,17 @@ async fn serve_in_memory(
     ctx: &VaultContext,
     kind: ReadKind,
     req_headers: &HeaderMap,
-    path: &str,
+    lock_path: &LockPath,
     res: InMemoryResource<'_>,
 ) -> Response {
-    if let Err(resp) =
-        evaluate_vault_if(ctx, req_headers, path, Some(res.etag), CollabFlush::Skip).await
+    if let Err(resp) = evaluate_vault_if(
+        ctx,
+        req_headers,
+        lock_path,
+        Some(res.etag),
+        CollabFlush::Skip,
+    )
+    .await
     {
         return resp.into_response();
     }
@@ -308,11 +314,17 @@ async fn serve_attachment(
     ctx: &VaultContext,
     kind: ReadKind,
     req_headers: &HeaderMap,
-    path: &str,
+    lock_path: &LockPath,
     att: &VaultAttachmentEntry,
 ) -> Response {
-    if let Err(resp) =
-        evaluate_vault_if(ctx, req_headers, path, Some(&att.etag), CollabFlush::Skip).await
+    if let Err(resp) = evaluate_vault_if(
+        ctx,
+        req_headers,
+        lock_path,
+        Some(&att.etag),
+        CollabFlush::Skip,
+    )
+    .await
     {
         return resp.into_response();
     }

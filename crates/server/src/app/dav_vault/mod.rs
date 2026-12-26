@@ -34,6 +34,7 @@ pub(crate) use self::scratch::{
     EtagMatchSpec, ExpectedGeneration, ScratchClass, ScratchEntry, ScratchError, ScratchKind,
     ScratchPutGuard, classify_scratch,
 };
+pub(crate) use self::scratch_transfer::{ScratchTransfer, TransferKind};
 pub(crate) use self::tree::CollabFlush;
 pub(crate) use self::write::PreconditionMode;
 use super::App;

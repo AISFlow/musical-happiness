@@ -6,7 +6,9 @@ use fvoci_model::{
 
 use super::VaultWorkspace;
 use super::parse::{ParsedMarkdown, parse_markdown, strip_md_ext, title_from_filename};
-use super::tree::{CollabFlush, ContainerTree, VaultContainerEntry, VaultNoteEntry};
+use super::tree::{
+    CollabFlush, ContainerTree, VaultContainerEntry, VaultNoteEntry, is_same_folded_name,
+};
 pub(crate) use super::write_attachments::{AttachmentLockCheck, AttachmentPutError};
 use super::write_items::{
     upsert_board_card, upsert_course_unit, upsert_journal_entry, upsert_trip_note, upsert_wiki_note,
@@ -48,7 +50,7 @@ pub(crate) struct VaultPutOutcome {
     pub(crate) created: bool,
     /// Unquoted strong entity tag of the resulting resource.
     pub(crate) etag: String,
-    /// Identifier of the written block or file record (for rollback on failed cross-MOVE).
+    /// Identifier of the written block or file record.
     pub(crate) block_id: String,
 }
 
@@ -90,10 +92,10 @@ impl VaultWorkspace {
             ));
         }
         let existing = self.list_containers().await?;
-        if existing.iter().any(|e| {
-            e.folder_name.eq_ignore_ascii_case(folder_name)
-                || e.folder_name.eq_ignore_ascii_case(&projected)
-        }) {
+        if existing
+            .iter()
+            .any(|e| is_same_folded_name(&e.folder_name, folder_name))
+        {
             return Err(AppError::conflict("container folder already exists"));
         }
         let container = Container {
@@ -132,10 +134,10 @@ impl VaultWorkspace {
         let Some((leaf, parent_rel)) = rel_segments.split_last() else {
             return Err((MkcolError::AlreadyExists, None));
         };
-        if leaf.eq_ignore_ascii_case(ATTACHMENTS_FOLDER)
+        if is_same_folded_name(leaf, ATTACHMENTS_FOLDER)
             || parent_rel
                 .first()
-                .is_some_and(|s| s.eq_ignore_ascii_case(ATTACHMENTS_FOLDER))
+                .is_some_and(|s| is_same_folded_name(s, ATTACHMENTS_FOLDER))
         {
             return Err((MkcolError::AlreadyExists, None));
         }
@@ -484,14 +486,14 @@ fn is_guaranteed_canonical(
     if strip_md_ext(file_name) != stem || file_name != &format!("{stem}.md") {
         return false;
     }
-    if parent_rel.is_empty() && file_name.eq_ignore_ascii_case("attachments.md") {
+    if parent_rel.is_empty() && is_same_folded_name(file_name, "attachments.md") {
         return false;
     }
     let (sibling_folders, sibling_notes) = tree.direct_children(parent_rel);
     !sibling_notes
         .iter()
-        .any(|n| n.name.eq_ignore_ascii_case(file_name))
+        .any(|n| is_same_folded_name(&n.name, file_name))
         && !sibling_folders
             .iter()
-            .any(|f| f.name.eq_ignore_ascii_case(&stem))
+            .any(|f| is_same_folded_name(&f.name, &stem))
 }
