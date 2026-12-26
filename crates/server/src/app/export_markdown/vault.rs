@@ -140,6 +140,7 @@ pub(super) fn vault_front_matter(block: &Block, title: &str) -> String {
     }
     if let Some(icon) = block
         .fields
+        .0
         .get(PAGE_ICON_FIELD)
         .and_then(|icon| icon.as_str())
         && !icon.is_empty()
@@ -343,7 +344,7 @@ mod tests {
             ..Block::default()
         };
         block.fields.insert(
-            "frontmatter".into(),
+            "frontmatter".to_owned(),
             json!({
                 "aliases": ["Roadmap"],
                 "tags": ["work/q3"],

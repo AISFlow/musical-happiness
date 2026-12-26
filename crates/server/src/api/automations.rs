@@ -31,8 +31,7 @@ use crate::permissions::ContainerPermission;
 fn decode_rule<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
     let (decoded, unknown_zone) = decode_object_with(body, |members| {
         let unknown = members
-            .get("timeZone")
-            .and_then(serde_json::Value::as_str)
+            .get_str("timeZone")
             .is_some_and(|zone| zone.parse::<TimeZone>().is_err());
         if unknown {
             members.remove("timeZone");

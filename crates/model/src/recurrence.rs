@@ -344,9 +344,7 @@ impl Recurrence {
     /// whose member is no recurrence.
     #[must_use]
     pub fn of_fields(fields: &JsonMap) -> Option<Self> {
-        fields
-            .get(RECURRENCE_FIELD)
-            .and_then(|value| Self::deserialize(value).ok())
+        Self::deserialize(fields.0.get(RECURRENCE_FIELD)?).ok()
     }
 
     /// The recurrence as a card's fields hold it.
@@ -849,18 +847,18 @@ fn time_value(millis: i64) -> Option<i64> {
 
 /// Whether `field` in `fields` is how a card repeats, as a card's fields hold it.
 pub(crate) fn is_recurrence_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(v) if Recurrence::deserialize(v).is_ok())
+    matches!(fields.0.get(field), Some(v) if Recurrence::deserialize(v).is_ok())
 }
 
 /// Whether `field` in `fields` may name the card made after a completed one.
 pub(crate) fn is_recurred_to_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::String(s)) if crate::id::is_id(s))
+    matches!(fields.0.get(field), Some(Value::String(s)) if crate::id::is_id(s))
 }
 
 /// Whether `field` in `fields` may be the number of the card made after a completed one:
 /// a card number, from 1.
 pub(crate) fn is_recurred_to_number_field(fields: &JsonMap, field: &str) -> bool {
-    let number = fields.get(field).and_then(Value::as_u64);
+    let number = fields.0.get(field).and_then(Value::as_u64);
     number.is_some_and(|n| n >= 1 && u32::try_from(n).is_ok())
 }
 

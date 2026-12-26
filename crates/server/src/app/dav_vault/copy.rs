@@ -90,8 +90,7 @@ impl VaultWorkspace {
         let block = self.app.page_of(cid, &src.block.id).await?;
         let icon = block
             .fields
-            .get(PAGE_ICON_FIELD)
-            .and_then(serde_json::Value::as_str)
+            .get_str(PAGE_ICON_FIELD)
             .unwrap_or_default()
             .to_owned();
         let fm = frontmatter_of(&block.fields);

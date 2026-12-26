@@ -81,9 +81,9 @@ fn public_link_change(body: &Bytes) -> Result<PublicLinkChange, AppError> {
             "the server makes the read token; a request cannot set it",
         );
     }
-    members.retain(|_, member| !member.is_null());
+    members.0.retain(|_, member| !member.is_null());
     let mut flag = |name: &'static str, absent: Option<bool>| {
-        let (read, reason) = match members.get(name) {
+        let (read, reason) = match members.0.get(name) {
             Some(Value::Bool(flag)) => (Some(*flag), RefusalReason::Invalid),
             None | Some(Value::Null) => (absent, RefusalReason::Required),
             Some(_) => (None, RefusalReason::Invalid),

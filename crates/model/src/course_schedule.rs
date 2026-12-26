@@ -203,6 +203,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for FieldChange<T> {
 /// Whether `field` in `fields` is a valid stored unit amount (`1..=100_000`).
 pub(crate) fn is_unit_amount_field(fields: &JsonMap, field: &str) -> bool {
     fields
+        .0
         .get(field)
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
@@ -211,13 +212,14 @@ pub(crate) fn is_unit_amount_field(fields: &JsonMap, field: &str) -> bool {
 
 /// Whether `field` in `fields` is a valid stored [`AmountUnit`] string.
 pub(crate) fn is_amount_unit_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::String(s)) if s.parse::<AmountUnit>().is_ok())
+    matches!(fields.0.get(field), Some(Value::String(s)) if s.parse::<AmountUnit>().is_ok())
 }
 
 /// Reads the optional study amount from a block's `fields`.
 #[must_use]
 pub(crate) fn unit_amount(fields: &JsonMap) -> Option<u32> {
     fields
+        .0
         .get(UNIT_AMOUNT_FIELD)
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
@@ -228,8 +230,7 @@ pub(crate) fn unit_amount(fields: &JsonMap) -> Option<u32> {
 #[must_use]
 pub(crate) fn unit_amount_unit(fields: &JsonMap) -> Option<AmountUnit> {
     fields
-        .get(UNIT_AMOUNT_UNIT_FIELD)
-        .and_then(Value::as_str)
+        .get_str(UNIT_AMOUNT_UNIT_FIELD)
         .and_then(|text| text.parse().ok())
 }
 
@@ -237,8 +238,7 @@ pub(crate) fn unit_amount_unit(fields: &JsonMap) -> Option<AmountUnit> {
 #[must_use]
 pub(crate) fn unit_scheduled_date(fields: &JsonMap) -> Option<String> {
     fields
-        .get(UNIT_SCHEDULED_DATE_FIELD)
-        .and_then(Value::as_str)
+        .get_str(UNIT_SCHEDULED_DATE_FIELD)
         .filter(|text| text.parse::<DiaryDate>().is_ok())
         .map(str::to_owned)
 }
@@ -355,7 +355,7 @@ pub fn shift_unit_scheduled_date(fields: &mut JsonMap, days: i64) {
     let Ok(delta) = i32::try_from(days) else {
         return;
     };
-    let Some(Value::String(raw)) = fields.get_mut(UNIT_SCHEDULED_DATE_FIELD) else {
+    let Some(Value::String(raw)) = fields.0.get_mut(UNIT_SCHEDULED_DATE_FIELD) else {
         return;
     };
     if let Ok(date) = raw.parse::<DiaryDate>()

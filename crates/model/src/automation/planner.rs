@@ -357,7 +357,7 @@ fn set_value(
                 AutomationValue::Option { option_id }
                     if kind_of(property_id)? == PropertyType::MultiSelect =>
                 {
-                    with_item(values.get(property_id), option_id)
+                    with_item(values.0.get(property_id), option_id)
                 }
                 AutomationValue::Option { option_id } => Value::from(option_id.as_str()),
                 AutomationValue::Now => serde_json::json!({ "from": now }),
@@ -377,7 +377,7 @@ fn set_value(
             user_id,
         } => {
             let new = if kind_of(property_id)? == PropertyType::MultiPerson {
-                with_item(values.get(property_id), user_id)
+                with_item(values.0.get(property_id), user_id)
             } else {
                 Value::from(user_id.as_str())
             };
@@ -387,7 +387,7 @@ fn set_value(
             property_id,
             user_id,
         } => {
-            let new = match values.get(property_id) {
+            let new = match values.0.get(property_id) {
                 Some(Value::String(user)) if user == user_id => Value::Null,
                 Some(Value::Array(items)) => Value::Array(
                     items

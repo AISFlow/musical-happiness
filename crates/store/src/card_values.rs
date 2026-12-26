@@ -187,8 +187,7 @@ fn gantt_dep_of(fields: &JsonMap) -> Option<&str> {
         return None;
     }
     fields
-        .get("dependencyPropertyId")
-        .and_then(Value::as_str)
+        .get_str("dependencyPropertyId")
         .filter(|id| !id.is_empty())
 }
 
@@ -472,9 +471,8 @@ fn predecessors_of<'a>(
         None
     } else {
         fields
-            .get("properties")
-            .and_then(Value::as_object)
-            .and_then(|props| props.get(property_id))
+            .card_values()
+            .and_then(|values| values.0.get(property_id))
             .and_then(Value::as_array)
     };
     items.into_iter().flatten().filter_map(relation_link_card)

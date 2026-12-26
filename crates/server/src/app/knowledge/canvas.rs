@@ -69,6 +69,7 @@ impl App {
         });
         let placed = view
             .fields
+            .0
             .get(CANVAS_POSITIONS_FIELD)
             .and_then(Value::as_object);
         let (width, height, _) = CANVAS_CARD_SIZE;
@@ -128,7 +129,7 @@ impl App {
         let canvas = canvas.checked().map_err(refused)?;
         if let Some(view_id) = view_id {
             let view = self.canvas_view(on, view_id).await?;
-            if view.fields.get(VIEW_TYPE_FIELD).and_then(Value::as_str) != Some("canvas") {
+            if view.fields.get_str(VIEW_TYPE_FIELD) != Some("canvas") {
                 return Err(AppError::bad_request(
                     "viewId names no canvas view of the board",
                 ));
@@ -205,6 +206,7 @@ impl App {
     ) -> Result<bool, AppError> {
         let mut held = view
             .fields
+            .0
             .get(CANVAS_POSITIONS_FIELD)
             .and_then(Value::as_object)
             .cloned()

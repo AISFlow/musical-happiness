@@ -143,13 +143,7 @@ async fn with_next_cards(
     scope: &mut Scope<'_>,
     mut written: Vec<(Option<Block>, Block)>,
 ) -> Result<Vec<(Option<Block>, Block)>, StoreError> {
-    let next_of = |block: &Block| {
-        block
-            .fields
-            .get(RECURRED_TO_FIELD)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let next_of = |block: &Block| block.fields.get_str(RECURRED_TO_FIELD).map(str::to_owned);
     let made: Vec<String> = written
         .iter()
         .filter_map(|(before, after)| {
@@ -374,6 +368,7 @@ async fn apply_reciprocal_link(
     let mut updated = existing.clone();
     let props_obj = updated
         .fields
+        .0
         .entry(CARD_VALUES_FIELD.to_owned())
         .or_insert_with(|| JsonMap::new().into());
     let Some(props) = props_obj.as_object_mut() else {

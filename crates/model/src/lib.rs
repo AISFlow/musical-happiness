@@ -483,7 +483,7 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
 pub use {allowlist::LATEX_MAX_CHARS, filename::split_extension, page_tree::spread_orders};
-pub use {allowlist::node_rule, diary::is_empty_entry, name::required_name, serde_util::JsonMap};
+pub use {allowlist::node_rule, diary::is_empty_entry, json_types::JsonMap, name::required_name};
 pub use {block_ids::renew_block_ids, compliance::DestroyedItems, subscription::Subscription};
 pub use {block_ids::rewrite_block_ids, client_config::ClientLimits, edu::RequestEduVerification};
 pub use {board_snapshot::BoardSnapshot, table_grid::TableTooLarge, trip_geo::parse_location_text};

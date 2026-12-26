@@ -213,9 +213,8 @@ impl Block {
         }
         let of_another_kind = |kinds: &[FieldKind]| {
             kinds.iter().copied().find(|(field, _, is_of_kind)| {
-                self.fields
-                    .get(*field)
-                    .is_some_and(|value| !value.is_null() && !is_of_kind(&self.fields, field))
+                let value = self.fields.0.get(*field);
+                value.is_some_and(|value| !value.is_null() && !is_of_kind(&self.fields, field))
             })
         };
         match self.block_type {
@@ -234,7 +233,7 @@ impl Block {
                     return Err(BlockError::InvalidEntryField { field, expected });
                 }
                 // An entry is of a day, and is called by it.
-                let date = self.fields.get(ENTRY_DATE_FIELD).and_then(Value::as_str);
+                let date = self.fields.get_str(ENTRY_DATE_FIELD);
                 let (field, expected) = match date {
                     None => (ENTRY_DATE_FIELD, "a day, as `2026-11-21`"),
                     Some(date) if date != self.title => ("title", "the day of the entry"),
@@ -307,11 +306,8 @@ impl Block {
     pub fn drop_malformed_fields(&mut self) -> Vec<String> {
         if self.block_type == BlockType::View {
             let mut dropped = drop_malformed_view_fields(&mut self.fields);
-            if self
-                .fields
-                .get(CARD_VALUES_FIELD)
-                .is_some_and(|v| !v.is_object())
-            {
+            let values = self.fields.0.get(CARD_VALUES_FIELD);
+            if values.is_some_and(|values| !values.is_object()) {
                 self.fields.remove(CARD_VALUES_FIELD);
                 dropped.push(CARD_VALUES_FIELD.to_owned());
             }

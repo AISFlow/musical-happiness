@@ -10,7 +10,6 @@ use fvoci_model::{
     Block, BlockType, ContainerKind, ENTRY_DATE_FIELD, PAGE_ORDER_FIELD, TripSectionKind,
     note_fields,
 };
-use serde_json::Value;
 
 use super::names::{Folder, name_of};
 use crate::app::body_markdown::ATTACHMENTS_FOLDER;
@@ -326,11 +325,7 @@ fn with(folder: &[String], name: &str) -> Vec<String> {
 
 /// The text of a field of a block; empty for none.
 fn text<'a>(block: &'a Block, field: &str) -> &'a str {
-    block
-        .fields
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
+    block.fields.get_str(field).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -346,10 +341,7 @@ mod tests {
             block_type,
             parent_id: parent_id.to_owned(),
             title: title.to_owned(),
-            fields: json!({"order": order})
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
+            fields: serde_json::from_value(json!({"order": order})).expect("an object"),
             ..Block::default()
         }
     }
@@ -424,14 +416,14 @@ mod tests {
         let mut day_one = block("d1", BlockType::Page, "", "", "b");
         day_one
             .fields
-            .insert(TRIP_SECTION_FIELD.into(), json!("day"));
+            .insert(TRIP_SECTION_FIELD.to_owned(), json!("day"));
         day_one
             .fields
-            .insert(TRIP_DAY_DATE_FIELD.into(), json!("2026-07-10"));
+            .insert(TRIP_DAY_DATE_FIELD.to_owned(), json!("2026-07-10"));
         let mut day_two = block("d2", BlockType::Page, "", "", "c");
         day_two
             .fields
-            .insert(TRIP_SECTION_FIELD.into(), json!("day"));
+            .insert(TRIP_SECTION_FIELD.to_owned(), json!("day"));
         let blocks = [
             block("n2", BlockType::Page, "", "Flights", "a"),
             day_one,

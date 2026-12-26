@@ -54,11 +54,7 @@ where
     }
     let delta = days_between(&due_date, today_str).unwrap_or(0);
     let overdue_days = i32::try_from(delta).unwrap_or(if delta > 0 { i32::MAX } else { i32::MIN });
-    let icon = fields
-        .get("icon")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let icon = fields.get_str("icon").unwrap_or_default().to_owned();
     let recurrence = Recurrence::of_fields(&fields);
     let properties = card_properties_from_row(row, 10)?;
     let named = row.opt_text(11)?;

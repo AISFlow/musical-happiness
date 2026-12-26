@@ -196,8 +196,9 @@ async fn write_back(
     }
     let mut rule = patch
         .updated_fields
+        .0
         .get(RECURRENCE_FIELD)
-        .or_else(|| existing.fields.get(RECURRENCE_FIELD))
+        .or_else(|| existing.fields.0.get(RECURRENCE_FIELD))
         .cloned();
     let due = board.effective_due_date_property_id();
     if moves_off_chain(scope, existing, &after, due, user_id).await? {
@@ -256,7 +257,7 @@ fn completes_in_place(board: &Container, existing: &Block, after: &Block) -> boo
 /// where it named another or none before (`live`).
 fn next_cards_made(live: &HashMap<String, Block>, cards: &[Block]) -> Vec<String> {
     fn next_of(card: &Block) -> Option<&str> {
-        card.fields.get(RECURRED_TO_FIELD).and_then(Value::as_str)
+        card.fields.get_str(RECURRED_TO_FIELD)
     }
     cards
         .iter()
@@ -333,10 +334,7 @@ async fn take_back_next(
     let Some(take) = &item.take_back_next else {
         return Ok(None);
     };
-    let named = existing
-        .fields
-        .get(RECURRED_TO_FIELD)
-        .and_then(Value::as_str);
+    let named = existing.fields.get_str(RECURRED_TO_FIELD);
     if named != Some(take.next_id.as_str()) {
         let mut refused = Refusals::new();
         refused.refuse_at(

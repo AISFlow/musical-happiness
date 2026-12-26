@@ -206,7 +206,7 @@ impl PublicBoardForm {
                             && earlier.property_id == condition.property_id
                             && answer_is(
                                 earlier.property_type,
-                                submission.values.get(&earlier.property_id),
+                                submission.values.0.get(&earlier.property_id),
                                 condition,
                             )
                     })
@@ -217,6 +217,7 @@ impl PublicBoardForm {
             }
             let answer = submission
                 .values
+                .0
                 .get(&field.property_id)
                 .filter(|value| !is_blank(field.property_type, value));
             match answer {

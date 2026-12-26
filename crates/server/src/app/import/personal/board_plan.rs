@@ -357,7 +357,7 @@ pub(super) fn materialize_blocks(
             }
         }
         let mut fields = JsonMap::new();
-        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(values));
         fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
         if mode == BlockOrderMode::NewBoard || card.parent_temp_id.is_some() {
             fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
@@ -419,7 +419,7 @@ fn build_card_values(card: &DraftCard, binding: &PropertyBinding) -> JsonMap {
         vals.insert(pid.clone(), Value::String(opt_id.clone()));
     }
     if let (Some(pid), Some(dv)) = (&binding.date_prop_id, &card.date_value) {
-        vals.insert(pid.clone(), Value::Object(dv.clone()));
+        vals.insert(pid.clone(), Value::from(dv.clone()));
     }
     if let (Some(pid), Some(loc)) = (&binding.location_prop_id, &card.location) {
         vals.insert(pid.clone(), Value::String(loc.clone()));
@@ -440,7 +440,7 @@ fn build_card_values(card: &DraftCard, binding: &PropertyBinding) -> JsonMap {
 
 fn json_map(val: Value) -> JsonMap {
     match val {
-        Value::Object(m) => m,
+        Value::Object(m) => m.into(),
         _ => JsonMap::new(),
     }
 }

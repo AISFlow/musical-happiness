@@ -234,7 +234,7 @@ fn card_block(
     let body = left_out_where_past(body, &issue.key, "its description", summary)?.flatten();
     budget.charge(body.as_ref())?;
     let mut fields = JsonMap::new();
-    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(card.values));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(card.values));
     fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
     Ok(Block {
         id: card.id.to_owned(),
@@ -423,7 +423,7 @@ fn view_block(board_id: &str, title: &str, fields: JsonMap) -> Block {
 
 fn object(value: Value) -> JsonMap {
     match value {
-        Value::Object(map) => map,
+        Value::Object(map) => map.into(),
         _ => JsonMap::new(),
     }
 }

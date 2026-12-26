@@ -467,11 +467,7 @@ async fn assign_shared_unit_dates(
             continue;
         };
         let new_date = date.to_string();
-        let same = row
-            .fields
-            .get(UNIT_SCHEDULED_DATE_FIELD)
-            .and_then(Value::as_str)
-            == Some(new_date.as_str());
+        let same = row.fields.get_str(UNIT_SCHEDULED_DATE_FIELD) == Some(new_date.as_str());
         if same {
             continue;
         }

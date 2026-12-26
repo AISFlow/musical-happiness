@@ -45,22 +45,18 @@ const CONTENT_CONTROL_CHARS: &str =
 /// [`DEFAULT_REVIEW_INTERVALS`] when absent or invalid.
 #[must_use]
 pub fn course_review_intervals(properties: &JsonMap) -> Vec<u32> {
-    let custom = properties
-        .get(COURSE_REVIEW_INTERVALS_PROPERTY)
-        .and_then(Value::as_array)
-        .map(|items| {
-            let mut intervals: Vec<u32> = items
-                .iter()
-                .filter_map(Value::as_u64)
-                .filter_map(|value| u32::try_from(value).ok())
-                .filter(|&days| {
-                    (MIN_REVIEW_INTERVAL_DAYS..=MAX_REVIEW_INTERVAL_DAYS).contains(&days)
-                })
-                .collect();
-            intervals.sort_unstable();
-            intervals.dedup();
-            intervals
-        });
+    let custom = properties.0.get(COURSE_REVIEW_INTERVALS_PROPERTY);
+    let custom = custom.and_then(Value::as_array).map(|items| {
+        let mut intervals: Vec<u32> = items
+            .iter()
+            .filter_map(Value::as_u64)
+            .filter_map(|value| u32::try_from(value).ok())
+            .filter(|&days| (MIN_REVIEW_INTERVAL_DAYS..=MAX_REVIEW_INTERVAL_DAYS).contains(&days))
+            .collect();
+        intervals.sort_unstable();
+        intervals.dedup();
+        intervals
+    });
     match custom {
         Some(intervals) if !intervals.is_empty() => intervals,
         _ => DEFAULT_REVIEW_INTERVALS.to_vec(),
@@ -567,7 +563,7 @@ fn validate_note_content(raw: &str) -> Result<String, Refusals> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Map, json};
+    use serde_json::json;
 
     use super::*;
 
@@ -595,7 +591,7 @@ mod tests {
     #[test]
     fn course_review_intervals_reads_valid_property_or_falls_back() {
         assert_eq!(
-            course_review_intervals(&Map::new()),
+            course_review_intervals(&JsonMap::new()),
             DEFAULT_REVIEW_INTERVALS.to_vec()
         );
         let props: JsonMap = serde_json::from_value(json!({

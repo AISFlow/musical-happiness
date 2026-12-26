@@ -22,7 +22,7 @@ use crate::production::Source;
 
 pub(crate) const GUARD: Guard = Guard {
     name: "untyped JSON in signatures",
-    switch: Switch::Off,
+    switch: Switch::On,
     fix: "give the JSON a struct or an enum, or hold a payload that is JSON by nature in a \
           named newtype (`struct Payload(serde_json::Value);`)",
 };

@@ -387,11 +387,7 @@ async fn merge_into_existing_diary_entry(
         (ENTRY_WEATHER_FIELD, day_import.weather),
         (ENTRY_PLACE_FIELD, day_import.place),
     ] {
-        let had = existing
-            .fields
-            .get(field)
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let had = existing.fields.get_str(field).unwrap_or_default();
         if had.is_empty() && !incoming.is_empty() {
             patch
                 .updated_fields

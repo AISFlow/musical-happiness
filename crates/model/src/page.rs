@@ -128,7 +128,7 @@ fn halfway(low: &[usize], high: &[usize]) -> Vec<usize> {
 
 /// Whether `field` in `fields` is an order: a string [`order_between`] takes as a bound.
 pub(crate) fn is_order_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::String(s)) if is_order(s))
+    matches!(fields.0.get(field), Some(Value::String(s)) if is_order(s))
 }
 
 /// Whether `order` is an order [`order_between`] takes as a bound: one it made.
@@ -152,11 +152,7 @@ fn digits_of(order: &str) -> Result<Vec<usize>, OrderError> {
 
 /// The text of a field of a block; empty if the block has none, or one that is no text.
 pub(crate) fn text_field(fields: &JsonMap, field: &str) -> String {
-    fields
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    fields.get_str(field).unwrap_or_default().to_owned()
 }
 
 /// A page as the tree of its wiki lists it: without its body.
@@ -658,10 +654,7 @@ mod tests {
         assert_eq!(patch.check_request(), Ok(()));
         let of_block = patch.into_block_patch();
         assert_eq!(of_block.title.as_deref(), Some("Start"));
-        assert_eq!(
-            of_block.updated_fields.get(PAGE_ICON_FIELD),
-            Some(&json!(""))
-        );
+        assert_eq!(of_block.updated_fields[PAGE_ICON_FIELD], json!(""));
         assert!(of_block.parent_id.is_none());
 
         let long = "t".repeat(BLOCK_TITLE_MAX_CHARS + 1);

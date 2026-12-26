@@ -723,7 +723,7 @@ fn may_expand_fields_on_rewrite(block: &Block, container: Pass1Container) -> boo
         && block.fields.contains_key(ATTACHMENT_FILE_FIELD);
     let has_rewritten_field = [CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD]
         .iter()
-        .any(|field| block.fields.contains_key(*field))
+        .any(|field| block.fields.contains_key(field))
         || has_attachment_file
         || (has_card_relations && block.fields.contains_key(CARD_VALUES_FIELD));
     if !has_rewritten_field {

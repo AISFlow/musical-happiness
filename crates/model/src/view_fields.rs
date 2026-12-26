@@ -513,8 +513,7 @@ pub fn gantt_dependency_property_ids<'a>(
             continue;
         }
         if let Some(dep_id) = fields
-            .get("dependencyPropertyId")
-            .and_then(Value::as_str)
+            .get_str("dependencyPropertyId")
             .filter(|id| !id.is_empty())
             && let Some(&matched) = relation_ids.get(dep_id)
         {
@@ -545,8 +544,7 @@ pub fn sort_board_views(views: &mut [Block]) {
 #[must_use]
 pub fn view_order_of(fields: &JsonMap) -> Option<&str> {
     fields
-        .get(PAGE_ORDER_FIELD)
-        .and_then(Value::as_str)
+        .get_str(PAGE_ORDER_FIELD)
         .filter(|order| is_order(order))
 }
 

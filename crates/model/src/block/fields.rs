@@ -100,24 +100,19 @@ pub trait BlockFields: sealed::Sealed {
 
 impl BlockFields for JsonMap {
     fn says_template(&self) -> bool {
-        self.get(TEMPLATE_FIELD) == Some(&Value::Bool(true))
+        self.0.get(TEMPLATE_FIELD) == Some(&Value::Bool(true))
     }
 
     fn card_values(&self) -> Option<JsonMapRef<'_>> {
-        self.get(CARD_VALUES_FIELD)
-            .and_then(Value::as_object)
-            .map(JsonMapRef)
+        self.get_object(CARD_VALUES_FIELD)
     }
 
     fn card_values_mut(&mut self) -> Option<JsonMapMut<'_>> {
-        self.get_mut(CARD_VALUES_FIELD)
-            .and_then(Value::as_object_mut)
-            .map(JsonMapMut)
+        self.get_object_mut(CARD_VALUES_FIELD)
     }
 
     fn attachment_file(&self) -> Option<&str> {
-        self.get(ATTACHMENT_FILE_FIELD)
-            .and_then(Value::as_str)
+        self.get_str(ATTACHMENT_FILE_FIELD)
             .filter(|name| !name.is_empty())
     }
 
@@ -126,7 +121,7 @@ impl BlockFields for JsonMap {
     }
 
     fn content_order(&self) -> Option<ContentOrder<'_>> {
-        let value = self.get(CONTENT_ORDER_FIELD)?;
+        let value = self.0.get(CONTENT_ORDER_FIELD)?;
         let Some(items) = value.as_array() else {
             return Some(ContentOrder::Malformed);
         };
@@ -142,36 +137,32 @@ impl BlockFields for JsonMap {
     }
 
     fn retain_content_order(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        if let Some(Value::Array(order)) = self.get_mut(CONTENT_ORDER_FIELD) {
+        if let Some(Value::Array(order)) = self.0.get_mut(CONTENT_ORDER_FIELD) {
             order.retain(|item| item.as_str().is_none_or(&mut keep));
         }
     }
 
     fn default_template_id(&self) -> Option<&str> {
-        self.get(DEFAULT_TEMPLATE_FIELD).and_then(Value::as_str)
+        self.get_str(DEFAULT_TEMPLATE_FIELD)
     }
 
     fn default_template_id_mut(&mut self) -> Option<&mut String> {
-        match self.get_mut(DEFAULT_TEMPLATE_FIELD) {
+        match self.0.get_mut(DEFAULT_TEMPLATE_FIELD) {
             Some(Value::String(id)) => Some(id),
             _ => None,
         }
     }
 
     fn view_type(&self) -> Option<&str> {
-        self.get(VIEW_TYPE_FIELD).and_then(Value::as_str)
+        self.get_str(VIEW_TYPE_FIELD)
     }
 
     fn view_filter(&self) -> Option<JsonMapRef<'_>> {
-        self.get(VIEW_FILTER_FIELD)
-            .and_then(Value::as_object)
-            .map(JsonMapRef)
+        self.get_object(VIEW_FILTER_FIELD)
     }
 
     fn view_filter_mut(&mut self) -> Option<JsonMapMut<'_>> {
-        self.get_mut(VIEW_FILTER_FIELD)
-            .and_then(Value::as_object_mut)
-            .map(JsonMapMut)
+        self.get_object_mut(VIEW_FILTER_FIELD)
     }
 }
 

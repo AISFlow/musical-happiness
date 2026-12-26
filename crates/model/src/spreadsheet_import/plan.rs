@@ -586,7 +586,7 @@ fn fit_values(
             return changed;
         };
         let cuttable = is_text(&largest);
-        let fitted = match values.get_mut(&largest) {
+        let fitted = match values.0.get_mut(&largest) {
             Some(Value::String(text)) if cuttable && text.chars().count() > excess + 1 => {
                 let keep = text.chars().count() - excess - 1;
                 let end = text

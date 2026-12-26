@@ -10,8 +10,6 @@
 
 use std::cmp::Ordering;
 
-use serde_json::Value;
-
 use crate::JsonMap;
 use crate::page::{OrderError, PAGE_ORDER_FIELD, is_order, order_between};
 use crate::view_fields::spread_view_orders;
@@ -35,10 +33,7 @@ pub fn is_card_order(order: &str) -> bool {
 
 /// Whether `field` in `fields` may be the `order` of a card ([`is_card_order`]).
 pub(crate) fn is_card_order_field(fields: &JsonMap, field: &str) -> bool {
-    fields
-        .get(field)
-        .and_then(Value::as_str)
-        .is_some_and(is_card_order)
+    fields.get_str(field).is_some_and(is_card_order)
 }
 
 /// The place of a card among the cards of its board (`order`), where its fields hold
@@ -46,8 +41,7 @@ pub(crate) fn is_card_order_field(fields: &JsonMap, field: &str) -> bool {
 #[must_use]
 pub fn card_order_of(fields: &JsonMap) -> Option<&str> {
     fields
-        .get(PAGE_ORDER_FIELD)
-        .and_then(Value::as_str)
+        .get_str(PAGE_ORDER_FIELD)
         .filter(|order| is_card_order(order))
 }
 

@@ -169,7 +169,7 @@ pub(crate) async fn settle_change(
         return Ok(None);
     }
     for field in [RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD] {
-        match existing.fields.get(field) {
+        match existing.fields.0.get(field) {
             Some(next) => block.fields.insert(field.to_owned(), next.clone()),
             None => block.fields.remove(field),
         };
@@ -229,7 +229,7 @@ pub(crate) async fn moves_off_chain(
     user_id: &str,
 ) -> Result<bool, StoreError> {
     let due_changed =
-        due_prop.is_some_and(|due| values_of(existing).get(due) != values_of(block).get(due));
+        due_prop.is_some_and(|due| values_of(existing).0.get(due) != values_of(block).0.get(due));
     if !due_changed {
         return Ok(false);
     }
@@ -238,7 +238,7 @@ pub(crate) async fn moves_off_chain(
 }
 
 fn due_of(values: &JsonMap, prop: Option<&str>) -> Option<PropertyValue> {
-    values.get(prop?).cloned().map(PropertyValue)
+    values.0.get(prop?).cloned().map(PropertyValue)
 }
 
 /// Whether `block`, whose due date (`due_prop`) a write changed, is now due on a date of
@@ -298,8 +298,7 @@ async fn complete_repeating_card(
             let before = board
                 .done_when
                 .as_ref()
-                .and_then(|rule| values_of(existing).remove(&rule.property_id))
-                .map(PropertyValue);
+                .and_then(|rule| values_of(existing).remove(&rule.property_id));
             let id = new_id();
             let fields = &mut block.fields;
             fields.remove(RECURRENCE_FIELD);
@@ -324,7 +323,7 @@ fn reset_done_property(board: &Container, values: &mut JsonMap, before: Option<&
             .iter()
             .find(|definition| definition.id == rule.property_id)
     {
-        let current = values.get(&rule.property_id).cloned().map(PropertyValue);
+        let current = values.0.get(&rule.property_id).cloned().map(PropertyValue);
         match not_done_value(definition, rule, current.as_ref(), before) {
             Some(value) => values.insert(rule.property_id.clone(), value.0),
             None => values.remove(&rule.property_id),
@@ -385,7 +384,7 @@ pub(crate) async fn make_next(
         };
     }
     let mut fields = JsonMap::new();
-    if let Some(icon) = completed.fields.get(CARD_ICON_FIELD) {
+    if let Some(icon) = completed.fields.0.get(CARD_ICON_FIELD) {
         fields.insert(CARD_ICON_FIELD.to_owned(), icon.clone());
     }
     fields.insert(CARD_VALUES_FIELD.to_owned(), Value::from(values));

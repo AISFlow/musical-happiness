@@ -97,7 +97,7 @@ pub(super) fn board_csv(
 
 /// What the cell of `property` says of `card`.
 fn cell(card: &Card, property: &CardPropertyDefinition, names: &CellNames) -> String {
-    let value = card.properties.get(&property.id).unwrap_or(&Value::Null);
+    let value = card.properties.0.get(&property.id).unwrap_or(&Value::Null);
     let called = |ids: Vec<&str>, of: &HashMap<String, String>| {
         ids.into_iter()
             .map(|id| of.get(id).map_or(id, String::as_str).to_owned())
@@ -223,16 +223,14 @@ mod tests {
         let card = Card {
             number: Some(3),
             title: "Plan, \"big\"".to_owned(),
-            properties: json!({
+            properties: serde_json::from_value(json!({
                 "s": "o1",
                 "d": {"from": "2026-12-03", "to": "2026-12-05"},
                 "p": ["u1", "u2"],
                 "c": "true",
                 "t": "=HYPERLINK()",
-            })
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
+            }))
+            .expect("an object"),
             ..Card::default()
         };
         let names = CellNames {
@@ -242,10 +240,7 @@ mod tests {
         // A checkbox as it is stored (`"false"`, `""`), and as a boolean of before.
         let checked = |number: u32, value: serde_json::Value| Card {
             number: Some(number),
-            properties: json!({ "c": value })
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
+            properties: serde_json::from_value(json!({ "c": value })).expect("an object"),
             ..Card::default()
         };
         let cards = [

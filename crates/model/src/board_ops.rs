@@ -405,11 +405,8 @@ impl BoardViewPatch {
     /// `viewType` of `updatedFields` when it is null or no text.
     pub fn check_request(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
-        if self
-            .updated_fields
-            .get("viewType")
-            .is_some_and(|value| !value.is_string())
-        {
+        let view_type = self.updated_fields.0.get("viewType");
+        if view_type.is_some_and(|value| !value.is_string()) {
             refused.refuse_at(
                 "/updatedFields/viewType",
                 RefusalReason::Invalid,

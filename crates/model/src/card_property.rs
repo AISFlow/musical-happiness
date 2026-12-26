@@ -257,10 +257,11 @@ impl CardPropertyDefinition {
 /// Returns [`CardPropertyError::InvalidValue`] for the first value of another shape,
 /// [`CardPropertyError::InvalidDateValue`] for an object that is no date value, and
 /// [`CardPropertyError::InvalidRelationLink`] for an invalid relation link object.
-pub fn validate_card_property_values(values: &JsonMap) -> Result<(), CardPropertyError> {
-    values
-        .iter()
-        .try_for_each(|(id, v)| check_property_value(id, v))
+pub fn validate_card_property_values<'v>(
+    values: impl Into<JsonMapRef<'v>>,
+) -> Result<(), CardPropertyError> {
+    let mut members = values.into().0.iter();
+    members.try_for_each(|(id, value)| check_property_value(id, value))
 }
 
 /// Checks the value of one property of a card.
@@ -487,7 +488,7 @@ pub fn clear_values_of_another_kind<'v>(
 /// Returns [`CardPropertyError::ValuesNotObject`] if `properties` is there and is not an
 /// object, or the error of [`validate_card_property_values`].
 pub fn validate_block_properties(fields: &JsonMap) -> Result<(), CardPropertyError> {
-    match fields.get(CARD_VALUES_FIELD) {
+    match fields.0.get(CARD_VALUES_FIELD) {
         None => Ok(()),
         Some(Value::Object(values)) => validate_card_property_values(values),
         Some(_) => Err(CardPropertyError::ValuesNotObject),
@@ -681,27 +682,26 @@ impl PersonProperties {
     /// anything else (or by nothing) is grouped by the app by a property of its choosing,
     /// a person property among them, whose users the lists may hold.
     pub fn hide_view_fields(&self, fields: &mut JsonMap) {
-        fields
-            .retain(|member, _| crate::view_fields::SHARED_VIEW_MEMBERS.contains(&member.as_str()));
+        let shared = crate::view_fields::SHARED_VIEW_MEMBERS;
+        fields.0.retain(|name, _| shared.contains(&name.as_str()));
         if let Some(filter) = fields.view_filter_mut() {
             self.hide_filter_values(filter.0);
         }
         let options = fields
-            .get("groupBy")
-            .and_then(Value::as_str)
+            .get_str("groupBy")
             .and_then(|id| self.options.get(id))
             .cloned();
         let shown = |group: &str| {
             group.is_empty() || options.as_ref().is_some_and(|ids| ids.contains(group))
         };
         for list in VIEW_GROUP_LISTS {
-            if let Some(Value::Array(groups)) = fields.get_mut(list) {
+            if let Some(Value::Array(groups)) = fields.0.get_mut(list) {
                 groups.retain(|group| group.as_str().is_some_and(shown));
             } else {
                 fields.remove(list);
             }
         }
-        if let Some(Value::Object(groups)) = fields.get_mut(VIEW_GROUP_KEYED) {
+        if let Some(Value::Object(groups)) = fields.0.get_mut(VIEW_GROUP_KEYED) {
             groups.retain(|group, _| shown(group));
         } else {
             fields.remove(VIEW_GROUP_KEYED);

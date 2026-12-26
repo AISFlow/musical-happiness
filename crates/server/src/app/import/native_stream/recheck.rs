@@ -160,10 +160,7 @@ fn recheck_planned_fields_blocking(
             UnmatchedRelation::Dropped,
         );
         if block.block_type == BlockType::Attachment
-            && let Some(old) = block
-                .fields
-                .get(fvoci_model::ATTACHMENT_FILE_FIELD)
-                .and_then(Value::as_str)
+            && let Some(old) = block.fields.get_str(fvoci_model::ATTACHMENT_FILE_FIELD)
         {
             let simulated = staged_names.get(old).cloned().unwrap_or_default();
             block.fields.insert(

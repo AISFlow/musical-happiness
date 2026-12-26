@@ -270,24 +270,24 @@ impl FromStr for Mood {
 
 /// Whether `field` in `fields` is the day of an entry: a string [`DiaryDate`] reads.
 pub(crate) fn is_date_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::String(s)) if s.parse::<DiaryDate>().is_ok())
+    matches!(fields.0.get(field), Some(Value::String(s)) if s.parse::<DiaryDate>().is_ok())
 }
 
 /// Whether `field` in `fields` is the mood of an entry: a string that names one.
 pub(crate) fn is_mood_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::String(s)) if s.parse::<Mood>().is_ok())
+    matches!(fields.0.get(field), Some(Value::String(s)) if s.parse::<Mood>().is_ok())
 }
 
 /// Whether `field` in `fields` is the weather or the place of an entry: a string of at
 /// most [`ENTRY_NOTE_MAX_CHARS`] characters, none of them U+0000.
 pub(crate) fn is_note_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::String(s)) if is_note(s))
+    matches!(fields.0.get(field), Some(Value::String(s)) if is_note(s))
 }
 
 /// Whether `field` in `fields` is the body-change timestamp of an entry: a non-negative
 /// integer in milliseconds since the Unix epoch.
 pub(crate) fn is_body_updated_at_field(fields: &JsonMap, field: &str) -> bool {
-    matches!(fields.get(field), Some(Value::Number(n)) if n.as_i64().is_some_and(|t| t >= 0))
+    matches!(fields.0.get(field), Some(Value::Number(n)) if n.as_i64().is_some_and(|t| t >= 0))
 }
 
 fn is_note(text: &str) -> bool {
@@ -299,8 +299,7 @@ fn is_note(text: &str) -> bool {
 pub fn entry_date(block: &Block) -> Option<DiaryDate> {
     block
         .fields
-        .get(ENTRY_DATE_FIELD)
-        .and_then(Value::as_str)
+        .get_str(ENTRY_DATE_FIELD)
         .and_then(|text| text.parse().ok())
 }
 
@@ -309,8 +308,7 @@ pub fn entry_date(block: &Block) -> Option<DiaryDate> {
 pub fn entry_mood(block: &Block) -> Option<Mood> {
     block
         .fields
-        .get(ENTRY_MOOD_FIELD)
-        .and_then(Value::as_str)
+        .get_str(ENTRY_MOOD_FIELD)
         .and_then(|text| text.parse().ok())
 }
 
@@ -321,6 +319,7 @@ pub fn entry_mood(block: &Block) -> Option<Mood> {
 pub fn entry_body_updated_at(block: &Block) -> i64 {
     block
         .fields
+        .0
         .get(ENTRY_BODY_UPDATED_AT_FIELD)
         .and_then(Value::as_i64)
         .unwrap_or(if block.body.is_some() {
@@ -341,11 +340,7 @@ pub fn is_empty_entry(block: &Block) -> bool {
 }
 
 fn text_field(fields: &JsonMap, field: &str) -> String {
-    fields
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    fields.get_str(field).unwrap_or_default().to_owned()
 }
 
 /// Whether a diary is made whatever the space has, or only as its first.
@@ -833,10 +828,7 @@ mod tests {
             patch.deleted_fields,
             [ENTRY_MOOD_FIELD, ENTRY_WEATHER_FIELD]
         );
-        assert_eq!(
-            Value::Object(patch.updated_fields),
-            json!({"place": "Seoul"})
-        );
+        assert_eq!(Value::from(patch.updated_fields), json!({"place": "Seoul"}));
         assert_eq!(patch.title, None);
     }
 
@@ -847,10 +839,10 @@ mod tests {
             container_id: "d".to_owned(),
             block_type: crate::BlockType::Entry,
             title: "2026-11-21".to_owned(),
-            fields: json!({"date": "2026-11-21", "mood": "great", "place": "home"})
-                .as_object()
-                .expect("an object")
-                .clone(),
+            fields: serde_json::from_value(
+                json!({"date": "2026-11-21", "mood": "great", "place": "home"}),
+            )
+            .expect("an object"),
             ..Block::default()
         };
         assert_eq!(entry_date(&block), Some(day("2026-11-21")));
@@ -873,10 +865,7 @@ mod tests {
             container_id: "d".to_owned(),
             block_type: crate::BlockType::Entry,
             title: "2026-11-21".to_owned(),
-            fields: json!({"date": "2026-11-21"})
-                .as_object()
-                .expect("object")
-                .clone(),
+            fields: serde_json::from_value(json!({"date": "2026-11-21"})).expect("object"),
             created_at: 100,
             updated_at: 250,
             ..Block::default()
