@@ -2,9 +2,11 @@
   The cards the hub of today names, by board: each opened by its title, and
   made done at a press where its board says what done is. A board that does
   not say offers the choices of its properties in its heading, to whoever may
-  choose.
+  choose. The overdue ones can be chosen, and moved to another day together
+  (`OverdueBar`).
 -->
 <script lang="ts">
+  import CalendarArrowDownIcon from '@lucide/svelte/icons/calendar-arrow-down';
   import CheckIcon from '@lucide/svelte/icons/check';
   import RepeatIcon from '@lucide/svelte/icons/repeat';
 
@@ -18,6 +20,10 @@
   import type { TodayCardItem } from '$lib/state/backend.ts';
   import type { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import { Checkbox } from '$lib/ui/checkbox/index.js';
+
+  import { OverdueBatch } from './overdue-batch.svelte.ts';
+  import OverdueBar from './OverdueBar.svelte';
 
   interface Props {
     store: TodayHubStore;
@@ -27,6 +33,11 @@
   }
 
   let { store, spaceOf, onOpen }: Props = $props();
+
+  const batch = $derived(new OverdueBatch(store));
+  let choosing = $state(false);
+  /** The bar stays once every overdue card was moved, to say that they were. */
+  const showsBar = $derived(choosing && (batch.overdue.length > 0 || batch.run !== undefined));
 
   const groups = $derived.by(() => {
     const cards = store.data?.cards ?? [];
@@ -44,16 +55,39 @@
   }
 </script>
 
-{#if groups.length > 0}
-  <section class="grid gap-3" data-testid="today-hub-cards">
-    <h3 class="text-sm font-medium text-muted-foreground">{m.today_hub_cards()}</h3>
+{#if groups.length > 0 || showsBar}
+  <section class="grid grid-cols-1 gap-3" data-testid="today-hub-cards">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h3 class="text-sm font-medium text-muted-foreground">{m.today_hub_cards()}</h3>
+      {#if batch.overdue.length > 0 || showsBar}
+        <Button
+          variant="outline"
+          size="sm"
+          class="roomy:min-h-touch"
+          aria-expanded={showsBar}
+          disabled={batch.busy}
+          data-print-hide
+          data-testid="overdue-choose"
+          onclick={() => {
+            choosing = !showsBar;
+            batch.clear();
+          }}
+        >
+          <CalendarArrowDownIcon class="size-4" aria-hidden="true" />
+          {showsBar ? m.today_move_close() : m.today_move_title()}
+        </Button>
+      {/if}
+    </div>
+    {#if showsBar}
+      <OverdueBar {batch} locale={store.workspace.locale} today={store.data?.today ?? ''} />
+    {/if}
     {#each groups as group (group.first.boardId)}
       {@const read = store.board(group.first.boardId)}
       {@const choices =
         read && !read.board.doneWhen && read.canChooseDone
           ? doneChoices(read.board.cardProperties)
           : []}
-      <div class="grid gap-1.5" data-testid="today-hub-board">
+      <div class="grid grid-cols-1 gap-1.5" data-testid="today-hub-board">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="text-sm font-medium">
             {group.first.boardTitle || m['Sidebar.untitled-board']()}
@@ -76,10 +110,24 @@
             </span>
           {/if}
         </div>
-        <ul class="grid gap-1.5">
+        <ul class="grid grid-cols-1 gap-1.5">
           {#each group.cards as card (card.cardId)}
             {@const title = card.title || m['KanbanCard.untitled']()}
             <li class="flex items-center gap-1 rounded-md border pr-1">
+              {#if showsBar && card.overdueDays > 0}
+                <Checkbox
+                  class="ml-3"
+                  checked={batch.isChosen(card)}
+                  disabled={batch.busy || !batch.canMove(card)}
+                  aria-label={batch.canMove(card)
+                    ? m.today_move_choose({ title })
+                    : m.today_move_refused({ title })}
+                  data-testid="overdue-check"
+                  onCheckedChange={(chosen: boolean) => {
+                    batch.choose(card, chosen);
+                  }}
+                />
+              {/if}
               <button
                 type="button"
                 class="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-3 py-2 text-left hover:bg-accent/50 roomy:min-h-touch"

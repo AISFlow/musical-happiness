@@ -405,6 +405,10 @@
               workspaceId: meeting.workspace.workspaceId,
             });
           }}
+          onOpenEntry={(journalId: string, entryId: string) => {
+            const at = workspace.info?.id;
+            if (at) router.go({ workspaceId: at, journalId, entryId });
+          }}
         >
           {#snippet routines()}
             {#if routinesAt}

@@ -1,0 +1,49 @@
+/* The focus timer (`FocusTimer.svelte`), in a chunk of its own. */
+
+.focus-timer {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+  padding: 0.875rem 1rem;
+}
+
+.focus-clock {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+}
+
+.focus-clock-time {
+  font-size: 3rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.focus-clock-bar {
+  width: 100%;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.focus-clock-bar::before {
+  content: '';
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform: scaleX(var(--spent));
+  transform-origin: left;
+}
+
+.focus-timer:not([data-phase='focus']) .focus-clock-bar::before {
+  background: var(--muted-foreground);
+}
+
+.focus-lengths {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  align-items: end;
+}
