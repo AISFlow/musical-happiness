@@ -85,11 +85,11 @@ jobs:
         run: .github/scripts/plan.sh
 
   # Never skipped by the plan. The checks of the workflows run whatever became of the
-  # check.
+  # check. It takes about 32 minutes, and 40 on a slow runner.
   rust-check:
     name: cargo xtask check and the workflows
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,8 +165,10 @@ jobs:
           persist-credentials: false
       - uses: $/.github/actions/rust
         with:
-          cache: object-store
-          save: 'true'
+          # Read only: a third Rust cache does not fit in the repository's 10 GB, and
+          # would push out those of the other jobs. `rust-postgres` saves this one.
+          cache: workspace-tests
+          save: 'false'
       # xtask starts PostgreSQL and S3 itself, as on a developer's machine.
       - name: S3 storage tests
         run: cargo xtask test --s3
