@@ -104,10 +104,13 @@ export function isBareAddress(
     return false;
   const parted = (next: DocNode | undefined, edge: RegExp): boolean =>
     next === undefined || next.type === 'hardBreak' || edge.test(next.text ?? '');
+  // The space that starts code or another link is behind its sign, which the address would take.
+  const isSigned = after?.marks?.some(({ type }) => type === 'code' || type === 'link') ?? false;
   return (
     /^https?:\/\/[^\s<>]*[\p{L}\p{N}/]$/u.test(text) &&
     parted(before, /\s$/) &&
-    parted(after, /^\s/)
+    parted(after, /^[\t-\r ]/) &&
+    !isSigned
   );
 }
 
@@ -255,17 +258,20 @@ function readable(pieces: readonly Piece[]): readonly Piece[] {
 /** The signs Markdown leaves out of the end of a bare address. */
 const NO_SIGN_AFTER_ADDRESS = /[^?!.,:*_~'"]/;
 
-/** Whether an address right before the chunk `from` goes on into it: it does up to a space or a `<`. */
+/**
+ * Whether an address right before the chunk `from` goes on into it: it does up to a `<` or a
+ * space, which to GitHub is one of ASCII alone, not a no-break or an ideographic one.
+ */
 function goesOn(chunks: readonly string[], from: number): boolean {
   for (let index = from; index < chunks.length; index += 1) {
     const next = NO_SIGN_AFTER_ADDRESS.exec(chunks[index] ?? '')?.[0];
-    if (next !== undefined) return !/[\s<]/.test(next);
+    if (next !== undefined) return !/[\t-\r <]/.test(next);
   }
   return false;
 }
 
 /** An address Markdown makes a link of without brackets: all up to a space or a `<`. */
-const ADDRESS = /(?:(?:https?|ftp):\/\/|www\.)[^\s<]*/gi;
+const ADDRESS = /(?:(?:https?|ftp):\/\/|www\.)[^\t-\r <]*/gi;
 
 /**
  * `text` in which no address takes more than itself: a backslash of an escaped sign, which it
@@ -277,6 +283,19 @@ function withoutLinks(text: string, isGoingOn: () => boolean): string {
       ? address.replace(/(?:https?|ftp)(?=:\/\/)|www(?=\.)/gi, '$&\\')
       : address,
   );
+}
+
+/** The end of a link in brackets or of code, and of the marks around it: no address goes on past it. */
+const ENDS_IN_LINK_OR_CODE = /(?<!\\)(?:\]\([^()]*\)|`)[*_~]*$/;
+
+/**
+ * What breaks a line after `line`: a backslash, which is seen, or two spaces after an address,
+ * which would take the backslash. One line at a time: a paragraph may have any number.
+ */
+export function breakAfter(line: string): string {
+  const last = line.split(/[\t-\r <]/).at(-1) ?? '';
+  const isAddress = /(?:https?|ftp):\/\/|www\./i.test(last) && !ENDS_IN_LINK_OR_CODE.test(line);
+  return isAddress ? '  \n' : '\\\n';
 }
 
 /** Pieces after one another, each mark closed only where the next piece is without it. */

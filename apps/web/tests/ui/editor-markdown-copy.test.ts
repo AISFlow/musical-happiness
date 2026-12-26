@@ -56,6 +56,7 @@ import {
   toggle,
   transclusion,
 } from '../support/body-docs.ts';
+import { growthOverLinear } from '../support/growth.ts';
 import { templateDocuments } from '../support/templates.ts';
 
 const ID = '01930000-0000-7000-8000-00000000f001';
@@ -88,6 +89,12 @@ function canonical(content: readonly DocNode[]): DocNode[] {
   editor.destroy();
   return held ?? [];
 }
+
+/** The addresses GitHub links in text: each up to a `<` or a space of ASCII, less the signs at its end. */
+const linkedByGitHub = (markdown: string): string[] =>
+  Array.from(markdown.matchAll(/(?:https?:\/\/|www\.)[^\t-\r <]*/gi), ([address]) =>
+    address.replace(/[?!.,:*_~'"]+$/, ''),
+  );
 
 function readBack(markdown: string): DocNode[] {
   const { content } = markdownToBlocks(markdown, {
@@ -335,6 +342,17 @@ describe('a body copied as Markdown', () => {
     ['a mark after it', [text('www.b.test'), text('굵게', 'bold')], 'www\\.b.test**굵게**'],
     ['code after it', [text('http://b.test'), text('x', 'code')], 'http\\://b.test`x`'],
     ['a sign escaped in it', [text('https://b.test/~user')], 'https\\://b.test/\\~user'],
+    // Neither space ends an address to GitHub.
+    [
+      'a mark after a no-break space',
+      [text('https://b.test/a\u00A0'), text('굵게', 'bold')],
+      'https\\://b.test/a\u00A0**굵게**',
+    ],
+    [
+      'a mark after an ideographic space',
+      [text('https://b.test/a\u3000'), text('굵게', 'bold')],
+      'https\\://b.test/a\u3000**굵게**',
+    ],
   ])('makes no link of an address in the text that would take %s', (_kind, line, written) => {
     expect(copied(paragraph(...line))).toBe(`${written}\n`);
     expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
@@ -352,6 +370,66 @@ describe('a body copied as Markdown', () => {
     }
   });
 
+  it.each<[string, DocNode, string]>([
+    ['text', text('\u00A0뒤'), '\u00A0뒤'],
+    ['code', text(' x', 'code'), '` x`'],
+    ['another link', text(' x', link(ADDRESS)), `[ x](${ADDRESS})`],
+  ])(
+    'writes a link in brackets where a space does not end its address: %s',
+    (_kind, next, written) => {
+      const address = 'https://b.test/a';
+      const line = paragraph(text(address, link(address)), next);
+      expect(copied(line)).toBe(`[${address}](${address})${written}\n`);
+      expect(readBack(copied(line))).toEqual(canonical([line]));
+    },
+  );
+
+  describe('a line break', () => {
+    const address = 'https://b.test/a';
+    const next = [lineBreak(), text('next')];
+
+    it.each<[string, DocNode[], DocNode[], string]>([
+      ['plain', [text(address)], [text(address, link(address))], address],
+      ['linked', [text(address, link(address))], [text(address, link(address))], address],
+      ['bold', [text(address, 'bold')], [text(address, 'bold', link(address))], `**${address}**`],
+    ])('leaves the address before it alone: %s', (_kind, line, pasted, written) => {
+      const title = heading(2, text('Links'));
+      const markdown = copied(title, paragraph(text('see '), ...line, ...next));
+      // Two spaces: a backslash would be the end of the address, and hide the signs of the mark.
+      expect(markdown).toBe(`## Links\n\nsee ${written}  \nnext\n`);
+      expect(linkedByGitHub(markdown)).toEqual([address]);
+      const schema = getSchema(bodyExtensions());
+      expect(pastedMarkdown(markdown, schema)?.map((node) => node.toJSON() as DocNode)).toEqual(
+        canonical([title, paragraph(text('see '), ...pasted, ...next)]).map(
+          (node) => schema.nodeFromJSON(node).toJSON() as DocNode,
+        ),
+      );
+    });
+
+    it.each<[string, DocNode[], string]>([
+      ['an address and a space', [text(`${address} `)], `${address}  `],
+      ['an address and signs', [text(`(${address}).`)], `(${address}).  `],
+      [
+        'an address with a no-break space in it',
+        [text(`${address}\u00A0x`)],
+        `${address}\u00A0x  `,
+      ],
+      ['words after an address', [text(`${address} x`)], `${address} x\\`],
+      ['a link', [text('plan', link(address), 'bold')], `[**plan**](${address})\\`],
+      ['code', [text(address, 'code')], `\`${address}\`\\`],
+      ['words', [text('a')], 'a\\'],
+    ])('is a backslash but after an address: %s', (_kind, line, written) => {
+      expect(copied(paragraph(...line, ...next))).toBe(`${written}\nnext\n`);
+    });
+
+    it('is not written where only spaces are after it', () => {
+      expect(copied(paragraph(text('a'), lineBreak(), text(' '), lineBreak(), text(' ')))).toBe(
+        'a\n',
+      );
+      expect(copied(paragraph(lineBreak(), text(' ')), paragraph(text('b')))).toBe('b\n');
+    });
+  });
+
   it('closes every mark, whatever letters, signs and addresses stand around it', () => {
     const letters = fc.constantFrom(
       ...Array.from('가는a1!?.,"()“”、€*_~<&\\ '),
@@ -361,14 +439,16 @@ describe('a body copied as Markdown', () => {
       words: fc.string({ unit: letters, minLength: 1, maxLength: 4 }),
       marks: fc.subarray(['bold', 'italic', 'strike']),
       linked: fc.boolean(),
+      broken: fc.boolean(),
     });
     /**
-     * Each letter of a line with its marks. A space has none, and none is kept at the line's
-     * ends. An address in the text may come back as a link to itself.
+     * Each letter of a paragraph with its marks. A space has none, and none is kept at the ends
+     * of a line, nor a break at the end. An address in the text may come back as a link to itself.
      */
     const lettersOf = (nodes: readonly DocNode[] = []): string =>
       nodes
-        .flatMap(({ text: words = '', marks = [] }) => {
+        .flatMap(({ type: kind, text: words = '', marks = [] }) => {
+          if (kind === 'hardBreak') return ['\n'];
           const names = marks
             .filter(({ type, attrs }) => type !== 'link' || attrs?.href === ADDRESS)
             .map(({ type }) => type)
@@ -378,12 +458,14 @@ describe('a body copied as Markdown', () => {
           );
         })
         .join('')
-        .trim();
+        .replace(/ *\n */g, '\n')
+        .replace(/^ +|[ \n]+$/g, '');
     fc.assert(
       fc.property(fc.array(run, { minLength: 1, maxLength: 5 }), (runs) => {
-        const line = runs.map(({ words, marks, linked }) =>
+        const line = runs.flatMap(({ words, marks, linked, broken }) => [
           text(words, ...marks, ...(linked ? [link(ADDRESS)] : [])),
-        );
+          ...(broken ? [lineBreak()] : []),
+        ]);
         const written = copied(paragraph(...line));
         expect(written).not.toMatch(/&#/);
         const { content } = markdownToBlocks(written);
@@ -455,6 +537,19 @@ describe('a body copied as Markdown', () => {
     const long = '` a '.repeat(160_000);
     expect(copied(code('md', long))).toBe(`\`\`\`md\n${long}\n\`\`\`\n`);
   });
+
+  it('copies any number of links and of lines in one pass', () => {
+    const times = (count: number, ...nodes: DocNode[]): DocNode[] =>
+      Array.from({ length: count }, () => nodes).flat();
+    const links = (count: number): DocNode =>
+      paragraph(...times(count, text('a '), text('b', link(ADDRESS))));
+    const lines = (count: number): DocNode =>
+      paragraph(...times(count, text(ADDRESS), lineBreak()), text('end'));
+    expect(copied(links(2))).toBe(`a [b](${ADDRESS})a [b](${ADDRESS})\n`);
+    for (const make of [links, lines]) {
+      expect(growthOverLinear(make, 16_000, copied), make.name).toBeLessThan(4);
+    }
+  }, 30_000);
 
   it.each<[string, DocNode[], string]>([
     [
