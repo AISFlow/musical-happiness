@@ -24,11 +24,10 @@ use fvoci_webdav::{
 
 use self::guard::{
     ScratchAccess, TargetState, VaultLockParts, build_lock_parts, check_scratch_container_access,
-    check_twin_locks, check_vault_write_locks, check_write_preconditions, classify_vault_scratch,
-    evaluate_vault_if, has_bracketed_if_etag, has_etag_precondition, header_has_wildcard,
-    needs_target_etag, parse_etag_match_spec, scratch_err_response,
+    check_subtree_locks, check_vault_write_locks, check_write_preconditions,
+    classify_vault_scratch, evaluate_vault_if, has_bracketed_if_etag, has_etag_precondition,
+    header_has_wildcard, needs_target_etag, parse_etag_match_spec, scratch_err_response,
 };
-use self::lock_path::LockPath;
 use super::options::{OptionsTarget, handle_options};
 use super::origin::{DavRoute, href_for_prefix};
 use super::read_write::ReadKind;
@@ -38,6 +37,7 @@ use super::{
 };
 use crate::app::App;
 use crate::app::dav::VerifiedDavToken;
+use crate::app::dav_vault::lock_path::LockPath;
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, CollabFlush, ScratchKey, ScratchKind, TransferKind, VaultKey,
     VaultWorkspace, WriteLockScope,
@@ -304,14 +304,9 @@ async fn resolve_proppatch_target(
     if tree.find_folder(rest).is_some() {
         return Ok((DavNodeKind::Collection, None, lock_path));
     }
-    let note = tree
-        .find_note(
-            rest,
-            ctx.vault.runtime(),
-            &ctx.vault.org_id,
-            &ctx.vault.workspace_id,
-            &ctx.vault.user_id,
-        )
+    let note = ctx
+        .vault
+        .find_note(&tree, rest)
         .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
     let etag = if need_etag {
         let render_ctx = ctx
@@ -323,5 +318,6 @@ async fn resolve_proppatch_target(
     } else {
         None
     };
+    let lock_path = LockPath::inside(&tree.container.id, &note.rel_path);
     Ok((DavNodeKind::Resource, etag, lock_path))
 }

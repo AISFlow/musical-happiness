@@ -10,6 +10,7 @@ use fvoci_model::{ContainerKind, ContainerPatch, PageMove, UnitMove, UnitPatch};
 use fvoci_store::DeleteFileOutcome;
 use fvoci_webdav::Overwrite;
 
+use super::destination::NoteDestination;
 use super::parse::title_from_filename;
 use super::tree::{
     ContainerTree, VaultAttachmentEntry, VaultContainerEntry, VaultFolderEntry, VaultFolderKind,
@@ -199,9 +200,8 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `405` if destination is a folder, `409` on missing destination parent
-    /// or overwriting a note with children, `412` when destination exists and
-    /// `overwrite == false`, or store errors.
+    /// Returns `403`, `409` on overwriting a note with children, what
+    /// [`Self::note_destination`] refuses, or store errors.
     pub(crate) async fn move_note(
         &self,
         tree: &ContainerTree,
@@ -210,38 +210,22 @@ impl VaultWorkspace {
         overwrite: Overwrite,
     ) -> Result<bool, AppError> {
         self.require_write()?;
-        if tree.find_folder(dst_rel).is_some() {
-            return Err(AppError::method_not_allowed());
-        }
-        let (dst_file, dst_parent_rel) = dst_rel
-            .split_last()
-            .ok_or_else(|| AppError::bad_request("missing destination filename"))?;
-        let dst_parent_id = tree
-            .parent_id_for_folder(dst_parent_rel)
-            .ok_or_else(|| AppError::conflict("destination parent does not exist"))?;
         let on = self.app.reach(&self.user_id, &tree.container.id).await?;
         on.require(
             ContainerPermission::ManageCards,
             "access denied to move note",
         )?;
-        let existing_dst = tree
-            .find_note(
-                dst_rel,
-                self.runtime(),
-                &self.org_id,
-                &self.workspace_id,
-                &self.user_id,
-            )
-            .filter(|n| n.block.id != src.block.id);
-        if existing_dst.is_some() && overwrite != Overwrite::Allowed {
-            return Err(AppError::precondition_failed("destination already exists"));
-        }
+        let NoteDestination {
+            file: dst_file,
+            parent_id: dst_parent_id,
+            replaced: existing_dst,
+        } = self.note_destination(tree, Some(src), dst_rel, overwrite)?;
         if let Some(dst) = existing_dst
             && tree.notes.iter().any(|n| n.block.parent_id == dst.block.id)
         {
             return Err(AppError::conflict("cannot overwrite note with child items"));
         }
-        let rename_to = (dst_file != &src.name)
+        let rename_to = (dst_file != src.name)
             .then(|| title_from_filename(tree.container.kind, dst_file, src.block.shown_number()))
             .filter(|t| !t.is_empty() && t != &src.block.title);
         let replace_id = existing_dst.map(|dst| dst.block.id.clone());
@@ -302,7 +286,8 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `409`, or store errors.
+    /// Returns `403`, `409` if the destination's parent is missing or another item has the
+    /// name (for a Wiki page also that of the note beside the folder), or store errors.
     pub(crate) async fn move_folder(
         &self,
         tree: &ContainerTree,
@@ -318,6 +303,7 @@ impl VaultWorkspace {
             ContainerPermission::ManageCards,
             "access denied to move folder",
         )?;
+        self.check_folder_destination(tree, src, dst_rel)?;
         match &src.kind {
             VaultFolderKind::Attachments => Err(AppError::forbidden(
                 "cannot move built-in attachments folder",

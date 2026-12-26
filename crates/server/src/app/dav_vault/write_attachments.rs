@@ -3,13 +3,12 @@
 
 use std::ops::Range;
 
-use fvoci_model::dav::DavNodeKind;
 use fvoci_model::{CleanFilename, FileRecord};
 use fvoci_store::DeleteFileOutcome;
 use tokio::io::AsyncRead;
 
 use super::tree::{ContainerTree, VaultAttachmentEntry};
-use super::write::VaultPutOutcome;
+use super::write::{VaultPutError, VaultPutOutcome};
 use super::{VaultKey, VaultWorkspace, WriteLockScope, attachment_etag};
 use crate::app::App;
 use crate::error::AppError;
@@ -22,15 +21,6 @@ pub(crate) struct AttachmentLockCheck<'a> {
     pub(crate) path: &'a str,
     pub(crate) scope: WriteLockScope,
     pub(crate) submitted_tokens: &'a [String],
-}
-
-/// Why a streaming attachment `PUT` failed.
-#[derive(Debug)]
-pub(crate) enum AttachmentPutError {
-    /// An active exclusive write lock appeared before promotion/commit (`423 Locked`).
-    Locked { path: String, kind: DavNodeKind },
-    /// Application, storage, or database error.
-    App(AppError),
 }
 
 /// Cancel-safe RAII drop guard that cleans up an upload row and blob nothing keeps via a
@@ -121,7 +111,7 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns [`AttachmentPutError::Locked`] (`423`) or [`AttachmentPutError::App`].
+    /// Returns [`VaultPutError::Locked`] (`423`) or [`VaultPutError::App`].
     pub(crate) async fn put_attachment(
         &self,
         tree: &ContainerTree,
@@ -129,31 +119,24 @@ impl VaultWorkspace {
         existing: Option<&VaultAttachmentEntry>,
         reader: &mut (dyn AsyncRead + Send + Unpin),
         lock_check: AttachmentLockCheck<'_>,
-    ) -> Result<VaultPutOutcome, AttachmentPutError> {
-        self.require_write().map_err(AttachmentPutError::App)?;
-        let on = self
-            .app
-            .reach(&self.user_id, &tree.container.id)
-            .await
-            .map_err(AttachmentPutError::App)?;
+    ) -> Result<VaultPutOutcome, VaultPutError> {
+        self.require_write()?;
+        let on = self.app.reach(&self.user_id, &tree.container.id).await?;
         on.require(
             ContainerPermission::ManageCards,
             "access denied to upload attachment",
-        )
-        .map_err(AttachmentPutError::App)?;
+        )?;
         let clean = CleanFilename::parse_exact_segment(filename)
-            .map_err(|unfit| AppError::bad_request(format_args!("invalid filename: {unfit}")))
-            .map_err(AttachmentPutError::App)?;
+            .map_err(|unfit| AppError::bad_request(format_args!("invalid filename: {unfit}")))?;
         if !clean.is_windows_safe() {
-            return Err(AttachmentPutError::App(AppError::bad_request(
+            return Err(VaultPutError::App(AppError::bad_request(
                 "attachment filename is not portable across operating systems",
             )));
         }
         let upload_id = self
             .app
             .save_file_by(reader, &tree.container.id, &clean, &self.user_id)
-            .await
-            .map_err(AttachmentPutError::App)?;
+            .await?;
         let mut guard = OrphanUploadGuard::new(
             self.app.clone(),
             tree.container.id.clone(),
@@ -166,7 +149,7 @@ impl VaultWorkspace {
             lock_check.submitted_tokens,
         ) {
             guard.remove_upload().await;
-            return Err(AttachmentPutError::Locked { path, kind });
+            return Err(VaultPutError::Locked { path, kind });
         }
         if let Some(att) = existing {
             return self
@@ -180,17 +163,14 @@ impl VaultWorkspace {
             .await
         {
             guard.remove_upload().await;
-            return Err(AttachmentPutError::App(err.into()));
+            return Err(VaultPutError::App(err.into()));
         }
         guard.disarm();
         let record = self
             .app
             .file_record(&tree.container.id, &upload_id)
-            .await
-            .map_err(AttachmentPutError::App)?
-            .ok_or_else(|| {
-                AttachmentPutError::App(AppError::internal("uploaded file record missing"))
-            })?;
+            .await?
+            .ok_or_else(|| AppError::internal("uploaded file record missing"))?;
         Ok(VaultPutOutcome {
             created: true,
             etag: attachment_etag(&record),
@@ -209,7 +189,7 @@ impl VaultWorkspace {
         att: &VaultAttachmentEntry,
         upload_id: &str,
         guard: &mut OrphanUploadGuard,
-    ) -> Result<VaultPutOutcome, AttachmentPutError> {
+    ) -> Result<VaultPutOutcome, VaultPutError> {
         if let Err(err) = self
             .app
             .store()
@@ -217,7 +197,7 @@ impl VaultWorkspace {
             .await
         {
             guard.remove_upload().await;
-            return Err(AttachmentPutError::App(err.into()));
+            return Err(VaultPutError::App(err.into()));
         }
         let promoted = self
             .app
@@ -231,15 +211,14 @@ impl VaultWorkspace {
             .await;
         if let Err(err) = promoted {
             guard.remove_upload().await;
-            return Err(AttachmentPutError::App(err));
+            return Err(VaultPutError::App(err));
         }
         guard.disarm();
         let updated = self
             .app
             .file_record(&tree.container.id, &att.record.stored_name)
-            .await
-            .map_err(AttachmentPutError::App)?
-            .ok_or_else(|| AttachmentPutError::App(AppError::not_found("file")))?;
+            .await?
+            .ok_or_else(|| AppError::not_found("file"))?;
         Ok(VaultPutOutcome {
             created: false,
             etag: attachment_etag(&updated),

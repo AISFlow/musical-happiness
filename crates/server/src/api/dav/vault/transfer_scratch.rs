@@ -8,17 +8,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_webdav::Overwrite;
 
-use super::lock_path::LockPath;
-use super::put::attachment_locked_response;
-use super::transfer::{check_transfer_guards, transfer_response};
+use super::put::put_error_response;
+use super::transfer::{check_transfer_guards, transfer_response, written_paths};
 use super::{
     ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
     classify_vault_scratch, has_etag_precondition, scratch_err_response,
 };
 use crate::api::dav::{DavReject, dav_error_response};
-use crate::app::dav_vault::write::{
-    AttachmentLockCheck, AttachmentPutError, PutNoteOptions, VaultPutOutcome,
-};
+use crate::app::dav_vault::lock_path::LockPath;
+use crate::app::dav_vault::write::{AttachmentLockCheck, PutNoteOptions, VaultPutOutcome};
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, CollabFlush, ScratchKind, ScratchTransfer, TransferKind, WriteLockScope,
     is_markdown_filename,
@@ -47,11 +45,16 @@ pub(super) async fn transfer_from_scratch(
         ScratchKind::Resource { etag, .. } => TargetState::Resource(Some(etag.as_str())),
         ScratchKind::Collection => TargetState::Collection,
     };
+    let written = written_paths(
+        kind,
+        vec![src_lock_path.clone()],
+        vec![dst_lock_path.clone()],
+    );
     let tokens = match check_transfer_guards(
         ctx,
         kind,
         req_headers,
-        (&src_lock_path, &dst_lock_path),
+        (&src_lock_path, &written),
         src_state,
     )
     .await
@@ -181,22 +184,13 @@ async fn promote_scratch_bytes(
             .await
         {
             Ok(outcome) => Ok(outcome),
-            Err(AttachmentPutError::Locked { path, kind }) => {
-                Err(attachment_locked_response(ctx, &path, kind).await)
-            }
-            Err(AttachmentPutError::App(e)) => Err(e.into_response()),
+            Err(err) => Err(put_error_response(ctx, err).await),
         };
     }
     if !dst_rest.last().is_some_and(|f| is_markdown_filename(f)) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
     }
-    let existing = dst_tree.find_note(
-        dst_rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    );
+    let existing = ctx.vault.find_note(&dst_tree, dst_rest);
     if existing.is_some() && transfer.overwrite != Overwrite::Allowed {
         return Err(StatusCode::PRECONDITION_FAILED.into_response());
     }
@@ -206,14 +200,16 @@ async fn promote_scratch_bytes(
             "atomic-save temp file is not valid UTF-8",
         ));
     };
-    ctx.vault
-        .put_markdown_note(
-            &dst_tree,
-            dst_rest,
-            existing,
-            text,
-            PutNoteOptions::default(),
-        )
+    let options = PutNoteOptions {
+        submitted_tokens: transfer.submitted_tokens,
+        ..PutNoteOptions::default()
+    };
+    match ctx
+        .vault
+        .put_markdown_note(&dst_tree, dst_rest, existing, text, options)
         .await
-        .map_err(IntoResponse::into_response)
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(err) => Err(put_error_response(ctx, err).await),
+    }
 }

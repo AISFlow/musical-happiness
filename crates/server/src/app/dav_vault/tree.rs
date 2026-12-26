@@ -8,8 +8,11 @@ use std::sync::Arc;
 
 use fvoci_model::{Block, Container, ContainerKind, FileRecord};
 
-use super::project::{project_board, project_course, project_journal, project_trip, project_wiki};
-use super::{VaultRuntime, VaultWorkspace, attachment_etag, guess_attachment_content_type};
+use super::lock_path::PageHalf;
+use super::project::{
+    CONTAINER_RESERVED, project_board, project_course, project_journal, project_trip, project_wiki,
+};
+use super::{VaultWorkspace, attachment_etag, guess_attachment_content_type};
 use crate::app::body_markdown::{
     ATTACHMENTS_FOLDER, ContainerAttachments, ExportMode, ExportPlaces, collect_named_ids,
 };
@@ -49,6 +52,18 @@ pub(crate) enum VaultFolderKind {
     WikiPageFolder { page_id: String },
     /// Chapter subcollection inside a Course container.
     CourseChapter { chapter_id: String },
+}
+
+impl VaultFolderKind {
+    /// The page or chapter the folder shows; `None` for `attachments/`, which is no block.
+    pub(super) fn block_id(&self) -> Option<&str> {
+        match self {
+            Self::Attachments => None,
+            Self::WikiPageFolder { page_id: id } | Self::CourseChapter { chapter_id: id } => {
+                Some(id)
+            }
+        }
+    }
 }
 
 /// One projected subfolder inside a container.
@@ -125,54 +140,52 @@ impl ContainerTree {
         self.notes.iter().find(|n| n.rel_path == rel_segments)
     }
 
-    /// Resolves a note path relative to the container root (exact canonical path first,
-    /// then the caller's own short-lived `PUT` creation alias).
-    #[must_use]
-    pub(crate) fn find_note(
-        &self,
-        rel_segments: &[String],
-        runtime: &VaultRuntime,
-        org_id: &str,
-        workspace_id: &str,
-        user_id: &str,
-    ) -> Option<&VaultNoteEntry> {
-        if let Some(note) = self.find_canonical_note(rel_segments) {
-            return Some(note);
-        }
-        let rel_joined = rel_segments.join("/");
-        let aliased_id = runtime.lookup_put_alias(
-            org_id,
-            workspace_id,
-            &self.container.id,
-            user_id,
-            &rel_joined,
-        )?;
-        self.notes.iter().find(|n| n.block.id == aliased_id)
-    }
-
     /// Resolves a subfolder path relative to the container root.
     #[must_use]
     pub(crate) fn find_folder(&self, rel_segments: &[String]) -> Option<&VaultFolderEntry> {
         self.folders.iter().find(|f| f.rel_path == rel_segments)
     }
 
-    /// The folder beside the Wiki page `note`, if it shows one (`Guide/` beside `Guide.md`):
-    /// both are the one page, so what trashes or moves the note takes the folder along.
+    /// Whether an item in the folder `parent_rel` keeps another from being called `name`,
+    /// by the rule the projection gives names out by ([`is_same_folded_name`]); the blocks
+    /// `ignoring` (the one renamed, the one replaced) do not.
     #[must_use]
-    pub(crate) fn folder_beside(&self, note: &VaultNoteEntry) -> Option<&VaultFolderEntry> {
-        self.folders.iter().find(|folder| {
-            matches!(&folder.kind, VaultFolderKind::WikiPageFolder { page_id }
-                if *page_id == note.block.id)
-        })
+    pub(crate) fn is_name_taken(
+        &self,
+        parent_rel: &[String],
+        name: &str,
+        ignoring: &[&str],
+    ) -> bool {
+        let (folders, notes) = self.direct_children(parent_rel);
+        let folders = folders.iter().map(|f| (&f.name, f.kind.block_id()));
+        let notes = notes.iter().map(|n| (&n.name, Some(n.block.id.as_str())));
+        let is_reserved = parent_rel.is_empty()
+            && CONTAINER_RESERVED
+                .iter()
+                .any(|reserved| is_same_folded_name(reserved, name));
+        is_reserved
+            || folders.chain(notes).any(|(taken, id)| {
+                is_same_folded_name(taken, name) && !id.is_some_and(|id| ignoring.contains(&id))
+            })
     }
 
-    /// The note of the Wiki page `folder` is beside: [`Self::folder_beside`] the other way.
+    /// Whether an item other than the blocks `ignoring` keeps what is written to `rel` from
+    /// being listed there. A Wiki page takes the name of its note and that of its folder,
+    /// of which `rel` is the half `named`.
     #[must_use]
-    pub(crate) fn note_beside(&self, folder: &VaultFolderEntry) -> Option<&VaultNoteEntry> {
-        let VaultFolderKind::WikiPageFolder { page_id } = &folder.kind else {
-            return None;
+    pub(crate) fn is_destination_taken(
+        &self,
+        rel: &[String],
+        named: PageHalf,
+        ignoring: &[&str],
+    ) -> bool {
+        let Some((leaf, parent_rel)) = rel.split_last() else {
+            return false;
         };
-        self.notes.iter().find(|note| note.block.id == *page_id)
+        let other = (self.container.kind == ContainerKind::Wiki).then(|| named.other_name(leaf));
+        std::iter::once(leaf)
+            .chain(&other)
+            .any(|name| self.is_name_taken(parent_rel, name, ignoring))
     }
 
     /// Resolves an attachment filename inside `attachments/` by exact NFC display name.
@@ -248,6 +261,27 @@ impl ContainerTree {
 }
 
 impl VaultWorkspace {
+    /// The note `rel` names for the caller: the one listed there, else the one their own
+    /// recent `PUT` to that path wrote, which is listed under a name of its own (an alias).
+    #[must_use]
+    pub(crate) fn find_note<'tree>(
+        &self,
+        tree: &'tree ContainerTree,
+        rel: &[String],
+    ) -> Option<&'tree VaultNoteEntry> {
+        if let Some(note) = tree.find_canonical_note(rel) {
+            return Some(note);
+        }
+        let aliased_id = self.runtime().lookup_put_alias(
+            &self.org_id,
+            &self.workspace_id,
+            &tree.container.id,
+            &self.user_id,
+            &rel.join("/"),
+        )?;
+        tree.notes.iter().find(|n| n.block.id == aliased_id)
+    }
+
     /// Batch-resolves workspace user names (for `@mention`) and board-view names across
     /// `notes` so rendering every note in `PROPFIND Depth: 1` executes zero per-note queries.
     ///

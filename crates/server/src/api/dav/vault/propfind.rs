@@ -163,13 +163,7 @@ async fn collect_propfind_items(
         let items = collect_folder_items(ctx, &tree, rest, depth, Some(folder)).await?;
         return Ok((items, containers));
     }
-    if let Some(note) = tree.find_note(
-        rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    ) {
+    if let Some(note) = ctx.vault.find_note(&tree, rest) {
         let _ = parse_depth(ResourceKind::Resource, depth_hdr)?;
         let render_ctx = ctx
             .vault
@@ -380,7 +374,7 @@ fn note_prop_item(
         &canonical_segs
     };
     let display = segs.last().cloned().unwrap_or_else(|| note.name.clone());
-    let lock_path = LockPath::inside(&tree.container.id, segs.get(1..).unwrap_or(&[]));
+    let lock_path = LockPath::inside(&tree.container.id, &note.rel_path);
     VaultPropItem::resource(
         ctx,
         segs,

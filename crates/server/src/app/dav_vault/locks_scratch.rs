@@ -67,7 +67,11 @@ impl<'a> VaultKey<'a> {
         }
     }
 
-    fn owned_for_lock(self, owner_user_id: &str, visibility: LockVisibility) -> VaultPathKey {
+    pub(super) fn owned_for_lock(
+        self,
+        owner_user_id: &str,
+        visibility: LockVisibility,
+    ) -> VaultPathKey {
         let scratch_owner = match visibility {
             LockVisibility::Shared => None,
             LockVisibility::ScratchPrivate => Some(owner_user_id.to_owned()),

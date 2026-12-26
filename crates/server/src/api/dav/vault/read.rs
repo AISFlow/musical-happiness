@@ -84,15 +84,10 @@ pub(super) async fn handle_get_or_head(
     if tree.find_folder(rest).is_some() {
         return serve_collection(ctx, req_headers, &lock_path).await;
     }
-    let Some(note) = tree.find_note(
-        rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    ) else {
+    let Some(note) = ctx.vault.find_note(&tree, rest) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let lock_path = LockPath::inside(&tree.container.id, &note.rel_path);
     let render_ctx = match ctx.vault.prepare_render_context(&tree, &[note]).await {
         Ok(r) => r,
         Err(err) => return err.into_response(),

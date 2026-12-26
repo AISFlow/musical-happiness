@@ -13,10 +13,10 @@ use fvoci_webdav::{
 
 use super::VaultContext;
 pub(super) use super::guard_if::{evaluate_vault_if, resolve_vault_etag};
-use super::lock_path::{LockPath, is_root_metadata};
 use crate::api::dav::{DavReject, dav_error_response, dav_precondition_response, reject};
 use crate::api::etag::if_none_match_matches;
-use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry};
+use crate::app::dav_vault::lock_path::{LockPath, is_root_metadata};
+use crate::app::dav_vault::tree::VaultContainerEntry;
 use crate::app::dav_vault::{
     EtagMatchSpec, ScratchClass, ScratchError, VaultLock, WriteLockScope, classify_scratch,
 };
@@ -132,21 +132,18 @@ pub(super) async fn check_vault_write_locks(
     Ok(())
 }
 
-/// Checks the write locks on `beside`, the other half of a Wiki page that shows as a note
-/// and a folder (`Guide.md` and `Guide/`), before a request that trashes or moves both by
-/// naming one: a lock inside `Guide/` is no lock on or below `Guide.md`.
-pub(super) async fn check_twin_locks(
+/// Checks the write locks on, above and below each of `paths`: what a `DELETE` or `MOVE`
+/// takes away or puts in place.
+pub(super) async fn check_subtree_locks(
     ctx: &VaultContext,
-    tree: &ContainerTree,
-    beside: Option<&Vec<String>>,
+    paths: impl IntoIterator<Item = &LockPath>,
     submitted_tokens: &[String],
 ) -> Result<(), DavReject> {
-    let Some(rel_path) = beside else {
-        return Ok(());
-    };
-    let lock_path = LockPath::inside(&tree.container.id, rel_path);
-    let scope = WriteLockScope::SubtreeAndParent;
-    check_vault_write_locks(ctx, &lock_path, scope, submitted_tokens).await
+    for path in paths {
+        let scope = WriteLockScope::SubtreeAndParent;
+        check_vault_write_locks(ctx, path, scope, submitted_tokens).await?;
+    }
+    Ok(())
 }
 
 /// Enforces RFC 9110 `If-Match` and `If-None-Match` preconditions for write requests (`412`),

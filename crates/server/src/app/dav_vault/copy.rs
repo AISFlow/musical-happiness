@@ -8,9 +8,10 @@ use fvoci_model::{
 };
 use fvoci_webdav::Overwrite;
 
+use super::destination::NoteDestination;
 use super::parse::title_from_filename;
 use super::tree::{ContainerTree, VaultNoteEntry};
-use super::write::PutNoteOptions;
+use super::write::{PutNoteOptions, VaultPutError};
 use super::{PreconditionMode, VaultWorkspace};
 use crate::app::ChangeNotification;
 use crate::app::body_markdown::ensure_no_complex_blocks;
@@ -23,44 +24,30 @@ impl VaultWorkspace {
     ///
     /// # Errors
     ///
-    /// Returns `403`, `405` if destination is a folder, `409` on missing parent or
-    /// complex blocks, `412`, or store errors.
+    /// Returns `403`, `409` on complex blocks, what [`Self::note_destination`] refuses, or
+    /// store errors.
     pub(crate) async fn copy_note(
         &self,
         tree: &ContainerTree,
         src: &VaultNoteEntry,
         dst_rel: &[String],
         overwrite: Overwrite,
-    ) -> Result<bool, AppError> {
+    ) -> Result<bool, VaultPutError> {
         self.require_write()?;
-        if tree.find_folder(dst_rel).is_some() {
-            return Err(AppError::method_not_allowed());
-        }
-        let (dst_file, dst_parent_rel) = dst_rel
-            .split_last()
-            .ok_or_else(|| AppError::bad_request("missing destination filename"))?;
-        let dst_parent_id = tree
-            .parent_id_for_folder(dst_parent_rel)
-            .ok_or_else(|| AppError::conflict("destination parent does not exist"))?;
         let on = self.app.reach(&self.user_id, &tree.container.id).await?;
         on.require(
             ContainerPermission::ManageCards,
             "access denied to copy note",
         )?;
-        let existing_dst = tree.find_note(
-            dst_rel,
-            self.runtime(),
-            &self.org_id,
-            &self.workspace_id,
-            &self.user_id,
-        );
-        if existing_dst.is_some() && overwrite != Overwrite::Allowed {
-            return Err(AppError::precondition_failed("destination already exists"));
-        }
+        let NoteDestination {
+            file: dst_file,
+            parent_id: dst_parent_id,
+            replaced: existing_dst,
+        } = self.note_destination(tree, None, dst_rel, overwrite)?;
         if tree.container.kind == ContainerKind::Wiki {
-            return self
+            return Ok(self
                 .copy_wiki_single_page(&on, tree, src, dst_file, dst_parent_id, existing_dst)
-                .await;
+                .await?);
         }
         ensure_no_complex_blocks(src.block.body.as_ref())?;
         let board_properties = (tree.container.kind == ContainerKind::Board)
@@ -84,6 +71,8 @@ impl VaultWorkspace {
                     precondition: PreconditionMode::Unconditional,
                     board_properties,
                     title_override: Some(dst_title),
+                    // The title stays, so no lock but those checked is in the way.
+                    submitted_tokens: &[],
                 },
             )
             .await?;

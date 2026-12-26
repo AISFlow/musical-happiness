@@ -8,9 +8,9 @@ use axum::response::IntoResponse;
 use fvoci_webdav::{EntityTag, IfHeader, LockToken, PathMode, ResourceState, ResourceTag};
 
 use super::VaultContext;
-use super::lock_path::{LockPath, is_root_metadata};
 use crate::api::dav::origin::{DavRoute, parse_dav_uri};
 use crate::api::dav::{DavReject, dav_error_response, header_error_response, reject};
+use crate::app::dav_vault::lock_path::{LockPath, is_root_metadata};
 use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry};
 use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, ScratchKind, classify_scratch};
 
@@ -55,6 +55,24 @@ impl IfEvalCache {
             Some(folder) if !is_root_metadata(segments) => self.find_container(ctx, folder).await,
             _ => Ok(None),
         }
+    }
+
+    /// [`VaultContext::resolve_lock_path`] with what this has loaded.
+    async fn lock_path_of(
+        &mut self,
+        ctx: &VaultContext,
+        segments: &[String],
+        flush: CollabFlush,
+    ) -> Result<LockPath, DavReject> {
+        let container = self.container_of(ctx, segments).await?;
+        if let Some(entry) = &container
+            && let [folder, rest @ ..] = segments
+            && ctx.vault.is_put_alias(&entry.container.id, rest)
+            && let Some(tree) = self.load_tree(ctx, folder, flush).await?
+        {
+            return Ok(ctx.vault.lock_path_of(tree, rest));
+        }
+        Ok(LockPath::resolve(segments, container.as_ref()))
     }
 
     async fn load_tree(
@@ -137,13 +155,7 @@ async fn resolve_vault_etag_cached(
     if tree.find_folder(rest).is_some() {
         return Ok(None);
     }
-    let Some(note) = tree.find_note(
-        rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    ) else {
+    let Some(note) = ctx.vault.find_note(tree, rest) else {
         return Ok(None);
     };
     let render_ctx = ctx
@@ -244,8 +256,7 @@ async fn tagged_state_for_uri(
         } if !ctx.is_personal && workspace_id == ctx.vault.workspace_id => segments,
         _ => return Ok((None, Vec::new())),
     };
-    let container = cache.container_of(ctx, &segs).await?;
-    let lock_path = LockPath::resolve(&segs, container.as_ref());
+    let lock_path = cache.lock_path_of(ctx, &segs, flush).await?;
     let locks = ctx
         .vault
         .runtime()

@@ -12,7 +12,7 @@ use crate::app::export_markdown::names::{Folder, name_of};
 
 /// Reserved names inside every container root so no `.md` note or subfolder collides with
 /// the built-in `attachments/` collection.
-const CONTAINER_RESERVED: [&str; 2] = [ATTACHMENTS_FOLDER, "attachments.md"];
+pub(super) const CONTAINER_RESERVED: [&str; 2] = [ATTACHMENTS_FOLDER, "attachments.md"];
 
 pub(super) fn project_wiki(
     root: &[String],

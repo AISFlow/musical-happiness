@@ -8,19 +8,21 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_webdav::{Depth, EntityTag, Method, Overwrite, ResourceKind};
 
-use super::lock_path::LockPath;
+use super::put::put_error_response;
 use super::transfer_cross::transfer_cross_container_note;
 use super::transfer_scratch::transfer_from_scratch;
 use super::{
-    TargetState, VaultContext, check_twin_locks, check_vault_write_locks,
-    check_write_preconditions, classify_vault_scratch, evaluate_vault_if, needs_target_etag,
+    TargetState, VaultContext, check_subtree_locks, check_write_preconditions,
+    classify_vault_scratch, evaluate_vault_if, needs_target_etag,
 };
 use crate::api::dav::origin::{DavRoute, DestinationError, parse_destination};
 use crate::api::dav::{DavReject, dav_error_response, header_error_response, reject};
-use crate::app::dav_vault::tree::{ContainerTree, VaultContainerEntry, VaultNoteEntry};
-use crate::app::dav_vault::{
-    ATTACHMENTS_FOLDER, CollabFlush, TransferKind, WriteLockScope, is_markdown_filename,
+use crate::app::dav_vault::lock_path::{LockPath, PageHalf};
+use crate::app::dav_vault::tree::{
+    ContainerTree, VaultContainerEntry, VaultFolderEntry, VaultNoteEntry,
 };
+use crate::app::dav_vault::write::VaultPutError;
+use crate::app::dav_vault::{ATTACHMENTS_FOLDER, CollabFlush, TransferKind, is_markdown_filename};
 
 /// Handles `MOVE` and `COPY`, including atomic-save temp-file promotion onto existing `.md`
 /// notes (preserving block `id`) and attachments.
@@ -79,13 +81,27 @@ fn check_transfer_depth(
         .map_err(|err| reject(header_error_response(&err)))
 }
 
-/// Checks `Depth`, `If`, write locks and `ETag` preconditions of a transfer, and returns
-/// the lock tokens it submits.
+/// Every path a transfer writes to, of those at its two ends: a `COPY` leaves its source.
+#[must_use]
+pub(super) fn written_paths(
+    kind: TransferKind,
+    src: Vec<LockPath>,
+    dst: Vec<LockPath>,
+) -> Vec<LockPath> {
+    match kind {
+        TransferKind::Move => [src, dst].concat(),
+        TransferKind::Copy => dst,
+    }
+}
+
+/// Checks `Depth`, `If` (untagged, of the source `src`), the write locks in the way of
+/// writing to `written` and the `ETag` preconditions of a transfer, and returns the lock
+/// tokens it submits.
 pub(super) async fn check_transfer_guards(
     ctx: &VaultContext,
     kind: TransferKind,
     req_headers: &HeaderMap,
-    (src_lock_path, dst_lock_path): (&LockPath, &LockPath),
+    (src, written): (&LockPath, &[LockPath]),
     src_state: TargetState<'_>,
 ) -> Result<Vec<String>, DavReject> {
     let (res_kind, src_etag) = match src_state {
@@ -93,30 +109,8 @@ pub(super) async fn check_transfer_guards(
         TargetState::Absent | TargetState::Collection => (ResourceKind::Collection, None),
     };
     check_transfer_depth(kind, res_kind, req_headers)?;
-    let tokens = evaluate_vault_if(
-        ctx,
-        req_headers,
-        src_lock_path,
-        src_etag,
-        CollabFlush::Flush,
-    )
-    .await?;
-    if kind == TransferKind::Move {
-        check_vault_write_locks(
-            ctx,
-            src_lock_path,
-            WriteLockScope::SubtreeAndParent,
-            &tokens,
-        )
-        .await?;
-    }
-    check_vault_write_locks(
-        ctx,
-        dst_lock_path,
-        WriteLockScope::SubtreeAndParent,
-        &tokens,
-    )
-    .await?;
+    let tokens = evaluate_vault_if(ctx, req_headers, src, src_etag, CollabFlush::Flush).await?;
+    check_subtree_locks(ctx, written, &tokens).await?;
     check_write_preconditions(req_headers, src_state)?;
     Ok(tokens)
 }
@@ -125,6 +119,37 @@ pub(super) async fn check_transfer_guards(
 enum TransferScope {
     SameContainer,
     CrossContainer,
+}
+
+/// A `MOVE` or `COPY` of something inside a container to `dst_segs`, inside one too.
+pub(super) struct ItemTransfer<'a> {
+    pub(super) kind: TransferKind,
+    pub(super) overwrite: Overwrite,
+    pub(super) dst_segs: &'a [String],
+    req_headers: &'a HeaderMap,
+    scope: TransferScope,
+    dst_path: LockPath,
+}
+
+impl ItemTransfer<'_> {
+    /// Every path this writes to from `src_path`, the half `named` of an item of `src_tree`.
+    ///
+    /// Moving a Wiki page moves its note and its folder, whichever is named, so both names
+    /// are given up at the source and taken at the destination. Another container is loaded
+    /// later, and what is written there checked then ([`transfer_cross_container_note`]).
+    fn written_paths(
+        &self,
+        src_tree: &ContainerTree,
+        src_path: &LockPath,
+        named: PageHalf,
+    ) -> Vec<LockPath> {
+        let both = |path: &LockPath| path.with_other_half(src_tree.container.kind, named);
+        let dst = match (self.kind, self.scope) {
+            (TransferKind::Move, TransferScope::SameContainer) => both(&self.dst_path),
+            _ => vec![self.dst_path.clone()],
+        };
+        written_paths(self.kind, both(src_path), dst)
+    }
 }
 
 async fn transfer_vault_item(
@@ -139,23 +164,8 @@ async fn transfer_vault_item(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(err) => return err.into_response(),
     };
-    let src_lock_path = LockPath::resolve(&ctx.segments, Some(&src_container));
-    let dst_lock_path = if dst_segs[0] == src_container.folder_name {
-        LockPath::resolve(dst_segs, Some(&src_container))
-    } else {
-        match ctx.resolve_lock_path(dst_segs).await {
-            Ok(p) => p,
-            Err(resp) => return resp.into_response(),
-        }
-    };
-    let locks = (&src_lock_path, &dst_lock_path);
     if ctx.segments.len() == 1 {
-        if let Err(resp) =
-            check_transfer_guards(ctx, kind, req_headers, locks, TargetState::Collection).await
-        {
-            return resp.into_response();
-        }
-        return rename_container_if_free(ctx, kind, &src_container, dst_segs).await;
+        return transfer_container(ctx, kind, req_headers, &src_container, dst_segs).await;
     }
     if dst_segs.len() < 2 {
         return StatusCode::FORBIDDEN.into_response();
@@ -177,61 +187,70 @@ async fn transfer_vault_item(
     if src_rest[0] == ATTACHMENTS_FOLDER || dst_rest[0] == ATTACHMENTS_FOLDER {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let dst_path = match scope {
+        TransferScope::SameContainer => ctx.vault.lock_path_of(&src_tree, dst_rest),
+        TransferScope::CrossContainer => match ctx.resolve_lock_path(dst_segs).await {
+            Ok(path) => path,
+            Err(resp) => return resp.into_response(),
+        },
+    };
+    let transfer = ItemTransfer {
+        kind,
+        overwrite,
+        dst_segs,
+        req_headers,
+        scope,
+        dst_path,
+    };
     if let Some(folder) = src_tree.find_folder(src_rest) {
-        let guards = async {
-            let tokens =
-                check_transfer_guards(ctx, kind, req_headers, locks, TargetState::Collection)
-                    .await?;
-            // Renaming the folder of a Wiki page renames the note beside it.
-            let beside = src_tree.note_beside(folder).map(|note| &note.rel_path);
-            check_twin_locks(ctx, &src_tree, beside, &tokens).await
-        };
-        if let Err(resp) = guards.await {
-            return resp.into_response();
-        }
-        if kind != TransferKind::Move || scope != TransferScope::SameContainer {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        if src_tree.find_folder(dst_rest).is_some() {
-            return StatusCode::PRECONDITION_FAILED.into_response();
-        }
-        return match ctx.vault.move_folder(&src_tree, folder, dst_rest).await {
-            Ok(()) => StatusCode::CREATED.into_response(),
-            Err(err) => err.into_response(),
-        };
+        return transfer_folder_entry(ctx, &transfer, &src_tree, folder).await;
     }
-    let Some(src_note) = src_tree.find_note(
-        src_rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    ) else {
+    let Some(src_note) = ctx.vault.find_note(&src_tree, src_rest) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    transfer_note_entry(
+    transfer_note_entry(ctx, &transfer, &src_tree, src_note).await
+}
+
+async fn transfer_folder_entry(
+    ctx: &VaultContext,
+    transfer: &ItemTransfer<'_>,
+    src_tree: &ContainerTree,
+    folder: &VaultFolderEntry,
+) -> Response {
+    let dst_rest = &transfer.dst_segs[1..];
+    let src_path = LockPath::inside(&src_tree.container.id, &folder.rel_path);
+    let written = transfer.written_paths(src_tree, &src_path, PageHalf::Folder);
+    if let Err(resp) = check_transfer_guards(
         ctx,
-        kind,
-        req_headers,
-        (&src_tree, src_note),
-        (&src_lock_path, dst_segs, &dst_lock_path),
-        scope,
-        overwrite,
+        transfer.kind,
+        transfer.req_headers,
+        (&src_path, &written),
+        TargetState::Collection,
     )
     .await
+    {
+        return resp.into_response();
+    }
+    if transfer.kind != TransferKind::Move || transfer.scope != TransferScope::SameContainer {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if src_tree.find_folder(dst_rest).is_some() {
+        return StatusCode::PRECONDITION_FAILED.into_response();
+    }
+    match ctx.vault.move_folder(src_tree, folder, dst_rest).await {
+        Ok(()) => StatusCode::CREATED.into_response(),
+        Err(err) => err.into_response(),
+    }
 }
 
 async fn transfer_note_entry(
     ctx: &VaultContext,
-    kind: TransferKind,
-    req_headers: &HeaderMap,
-    (src_tree, src_note): (&ContainerTree, &VaultNoteEntry),
-    (src_path, dst_segs, dst_path): (&LockPath, &[String], &LockPath),
-    scope: TransferScope,
-    overwrite: Overwrite,
+    transfer: &ItemTransfer<'_>,
+    src_tree: &ContainerTree,
+    src_note: &VaultNoteEntry,
 ) -> Response {
-    let dst_rest = &dst_segs[1..];
-    let src_etag = if needs_target_etag(req_headers) {
+    let dst_rest = &transfer.dst_segs[1..];
+    let src_etag = if needs_target_etag(transfer.req_headers) {
         let render_ctx = match ctx
             .vault
             .prepare_render_context(src_tree, &[src_note])
@@ -244,53 +263,80 @@ async fn transfer_note_entry(
     } else {
         None
     };
-    let guards = async {
-        let src_state = TargetState::Resource(src_etag.as_deref());
-        let tokens =
-            check_transfer_guards(ctx, kind, req_headers, (src_path, dst_path), src_state).await?;
-        let beside = match kind {
-            TransferKind::Move => src_tree.folder_beside(src_note).map(|f| &f.rel_path),
-            TransferKind::Copy => None,
-        };
-        check_twin_locks(ctx, src_tree, beside, &tokens).await
+    let src_path = LockPath::inside(&src_tree.container.id, &src_note.rel_path);
+    let written = transfer.written_paths(src_tree, &src_path, PageHalf::Note);
+    let tokens = match check_transfer_guards(
+        ctx,
+        transfer.kind,
+        transfer.req_headers,
+        (&src_path, &written),
+        TargetState::Resource(src_etag.as_deref()),
+    )
+    .await
+    {
+        Ok(tokens) => tokens,
+        Err(resp) => return resp.into_response(),
     };
-    if let Err(resp) = guards.await {
-        return resp.into_response();
-    }
     if !dst_rest.last().is_some_and(|f| is_markdown_filename(f)) {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
-    let (created, etag) = if scope == TransferScope::SameContainer {
-        let done = match kind {
-            TransferKind::Move => {
-                ctx.vault
-                    .move_note(src_tree, src_note, dst_rest, overwrite)
-                    .await
-            }
+    let (created, etag) = if transfer.scope == TransferScope::SameContainer {
+        let done = match transfer.kind {
+            TransferKind::Move => ctx
+                .vault
+                .move_note(src_tree, src_note, dst_rest, transfer.overwrite)
+                .await
+                .map_err(VaultPutError::App),
             TransferKind::Copy => {
                 ctx.vault
-                    .copy_note(src_tree, src_note, dst_rest, overwrite)
+                    .copy_note(src_tree, src_note, dst_rest, transfer.overwrite)
                     .await
             }
         };
         match done {
             Ok(created) => (created, None),
-            Err(err) => return err.into_response(),
+            Err(err) => return put_error_response(ctx, err).await,
         }
     } else {
-        match transfer_cross_container_note(ctx, src_tree, src_note, dst_segs, overwrite, kind)
-            .await
-        {
+        let src = (src_tree, src_note, &src_path);
+        match transfer_cross_container_note(ctx, transfer, src, &tokens).await {
             Ok(put) => (put.created, Some(put.etag)),
             Err(resp) => return resp,
         }
     };
+    if transfer.kind == TransferKind::Move && src_path != transfer.dst_path {
+        ctx.return_lock(&src_path);
+    }
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::NO_CONTENT
     };
     transfer_response(status, etag.as_deref())
+}
+
+async fn transfer_container(
+    ctx: &VaultContext,
+    kind: TransferKind,
+    req_headers: &HeaderMap,
+    src_container: &VaultContainerEntry,
+    dst_segs: &[String],
+) -> Response {
+    let guards = async {
+        let src_path = LockPath::resolve(&ctx.segments, Some(src_container));
+        let dst_path = if dst_segs[0] == src_container.folder_name {
+            LockPath::resolve(dst_segs, Some(src_container))
+        } else {
+            ctx.resolve_lock_path(dst_segs).await?
+        };
+        let written = written_paths(kind, vec![src_path.clone()], vec![dst_path]);
+        let locks = (&src_path, written.as_slice());
+        check_transfer_guards(ctx, kind, req_headers, locks, TargetState::Collection).await
+    };
+    match guards.await {
+        Ok(_tokens) => rename_container_if_free(ctx, kind, src_container, dst_segs).await,
+        Err(resp) => resp.into_response(),
+    }
 }
 
 async fn rename_container_if_free(

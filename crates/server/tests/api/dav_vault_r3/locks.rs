@@ -8,28 +8,29 @@ use super::{mv, new_container};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    LOCK_XML, check, check_hdr, send, send_hdr, set_member_role, user_id_of, while_table_is_held,
+    Held, LOCK_XML, TableGate, check, check_hdr, send, send_hdr, set_member_role, user_id_of,
 };
 
-/// A wiki `Shared` two users write in: its path, and the token of each.
-async fn shared_wiki(ts: &TestServer) -> (String, String, String) {
-    let wiki = new_container(ts, "wikis", "Shared").await;
-    set_member_role(ts, &wiki.id, &user_id_of(&ts.client2).await, "editor").await;
+/// A container of `kind` called `title` that two users write in: its path, and the token of
+/// each.
+pub(super) async fn shared(ts: &TestServer, kind: &str, title: &str) -> (String, String, String) {
+    let container = new_container(ts, kind, title).await;
+    set_member_role(ts, &container.id, &user_id_of(&ts.client2).await, "editor").await;
     let pinned = json!({"name": "Locks", "workspaceId": TEST_WORKSPACE_ID});
     let alice = issue_dav_token(&ts.client, pinned.clone()).await.token;
     let bob = issue_dav_token(&ts.client2, pinned).await.token;
-    let path = format!("/dav/vault/w/{TEST_WORKSPACE_ID}/Shared");
+    let path = format!("/dav/vault/w/{TEST_WORKSPACE_ID}/{title}");
     (path, alice, bob)
 }
 
 /// Locks `path`, and returns the lock's token as the `Lock-Token` header has it.
-async fn lock(ts: &TestServer, path: &str, tok: &str) -> String {
+pub(super) async fn lock(ts: &TestServer, path: &str, tok: &str) -> String {
     let locked = send(ts, "LOCK", path, tok, LOCK_XML).await;
     assert_eq!(locked.status, StatusCode::OK, "LOCK {path}");
     locked.header("lock-token").expect("lock-token").to_owned()
 }
 
-async fn unlock(ts: &TestServer, path: &str, tok: &str, token: &str) {
+pub(super) async fn unlock(ts: &TestServer, path: &str, tok: &str, token: &str) {
     let header = [("lock-token", token)];
     check_hdr(
         ts,
@@ -48,7 +49,7 @@ async fn unlock(ts: &TestServer, path: &str, tok: &str, token: &str) {
 #[tokio::test]
 async fn dav_vault_r3_lock_in_the_folder_of_a_page_keeps_the_page() {
     let ts = Setup::native().start().await.init_basic().await;
-    let (wiki, alice, bob) = shared_wiki(&ts).await;
+    let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
     let (page, folder) = (format!("{wiki}/Guide.md"), format!("{wiki}/Guide"));
     let below = format!("{folder}/Sub.md");
     check(&ts, "MKCOL", &folder, &alice, &[], StatusCode::CREATED).await;
@@ -110,7 +111,7 @@ async fn dav_vault_r3_lock_in_the_folder_of_a_page_keeps_the_page() {
 #[tokio::test]
 async fn dav_vault_r3_atomic_save_is_stopped_by_a_lock_taken_while_it_is_under_way() {
     let ts = Setup::native().start().await.init_basic().await;
-    let (wiki, alice, bob) = shared_wiki(&ts).await;
+    let (wiki, alice, bob) = shared(&ts, "wikis", "Shared").await;
     for (temporary, target) in [
         (format!("{wiki}/.Plan.md.tmp"), format!("{wiki}/Plan.md")),
         (
@@ -123,14 +124,13 @@ async fn dav_vault_r3_atomic_save_is_stopped_by_a_lock_taken_while_it_is_under_w
         let to_target = [("destination", target.as_str())];
         let mut saving = Box::pin(send_hdr(&ts, "MOVE", &temporary, &alice, &to_target, &[]));
         // The files of the container are read once the request's own locks were looked at.
-        let bobs = while_table_is_held(&ts, "files", async |gate| {
-            tokio::select! {
-                answer = &mut saving => panic!("answered {} past a held table", answer.status),
-                () = gate.reached() => {}
-            }
-            lock(&ts, &wiki, &bob).await
-        })
-        .await;
+        let gate = TableGate::hold(&ts, "files", Held::Whole).await;
+        tokio::select! {
+            answer = &mut saving => panic!("answered {} past a held table", answer.status),
+            () = gate.reached() => {}
+        }
+        let bobs = lock(&ts, &wiki, &bob).await;
+        gate.open().await;
         assert_eq!(saving.await.status, StatusCode::LOCKED, "MOVE to {target}");
         let kept = send(&ts, "GET", &target, &alice, &[]).await.text();
         assert!(kept.contains("old"), "{target} was written: {kept}");
@@ -145,12 +145,55 @@ async fn dav_vault_r3_atomic_save_is_stopped_by_a_lock_taken_while_it_is_under_w
     ts.teardown().await;
 }
 
+/// A `MOVE` or `COPY` to another container loads that once the locks were looked at. A lock
+/// another takes meanwhile, at either end that is written to, still stops it.
+#[tokio::test]
+async fn dav_vault_r3_transfer_between_containers_is_stopped_by_a_lock_taken_while_it_is_under_way()
+{
+    let ts = Setup::native().start().await.init_basic().await;
+    let (from, alice, bob) = shared(&ts, "wikis", "From").await;
+    let (to, ..) = shared(&ts, "wikis", "To").await;
+    let (src, dst) = (format!("{from}/Note.md"), format!("{to}/Note.md"));
+    check(&ts, "PUT", &src, &alice, b"text\n", StatusCode::CREATED).await;
+    let to_dst = [("destination", dst.as_str())];
+    for (method, locked) in [("COPY", &to), ("MOVE", &to), ("MOVE", &from)] {
+        let mut sent = Box::pin(send_hdr(&ts, method, &src, &alice, &to_dst, &[]));
+        let mut gate = TableGate::hold(&ts, "files", Held::Whole).await;
+        // The files of the source are read before the locks are looked at, those of the
+        // destination after.
+        for reading in ["the source", "the destination"] {
+            tokio::select! {
+                answer = &mut sent => panic!("answered {} before {reading}", answer.status),
+                () = gate.reached() => {}
+            }
+            if reading == "the source" {
+                gate = gate.let_one_through().await;
+            }
+        }
+        let bobs = lock(&ts, locked, &bob).await;
+        gate.open().await;
+        let refused = sent.await;
+        assert_eq!(
+            refused.status,
+            StatusCode::LOCKED,
+            "{method}, {locked} locked"
+        );
+        let why = refused.text();
+        assert!(why.contains(locked.as_str()), "names what is locked: {why}");
+        check(&ts, "GET", &dst, &alice, &[], StatusCode::NOT_FOUND).await;
+        check(&ts, "GET", &src, &alice, &[], StatusCode::OK).await;
+        unlock(&ts, locked, &bob, &bobs).await;
+    }
+    mv(&ts, &src, &dst, &alice, StatusCode::CREATED).await;
+    ts.teardown().await;
+}
+
 /// A lock is kept for scratch of the caller's own and for what is in a container they see;
 /// a name that is neither has none to take or give back.
 #[tokio::test]
 async fn dav_vault_r3_name_that_is_nothing_has_no_lock() {
     let ts = Setup::native().start().await.init_basic().await;
-    let (wiki, alice, _) = shared_wiki(&ts).await;
+    let (wiki, alice, _) = shared(&ts, "wikis", "Shared").await;
     let root = wiki.trim_end_matches("/Shared");
     for scratch in [".obsidian/app.json", "draft.tmp", "Shared/.a.md.tmp"] {
         let path = format!("{root}/{scratch}");

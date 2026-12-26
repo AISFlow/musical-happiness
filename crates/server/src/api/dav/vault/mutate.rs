@@ -10,12 +10,14 @@ use fvoci_webdav::{Depth, Method, ResourceKind};
 
 use super::{
     LockPath, ScratchAccess, TargetState, VaultContext, check_scratch_container_access,
-    check_twin_locks, check_vault_write_locks, check_write_preconditions, classify_vault_scratch,
-    evaluate_vault_if, has_etag_precondition, needs_target_etag, scratch_err_response,
+    check_subtree_locks, check_vault_write_locks, check_write_preconditions,
+    classify_vault_scratch, evaluate_vault_if, has_etag_precondition, needs_target_etag,
+    scratch_err_response,
 };
 use crate::api::dav::{DavReject, header_error_response, read_bounded_xml};
+use crate::app::dav_vault::lock_path::PageHalf;
+use crate::app::dav_vault::mkcol::MkcolError;
 use crate::app::dav_vault::tree::{ContainerTree, VaultNoteEntry};
-use crate::app::dav_vault::write::MkcolError;
 use crate::app::dav_vault::{
     ATTACHMENTS_FOLDER, CollabFlush, PreconditionMode, ScratchError, ScratchKind, WriteLockScope,
 };
@@ -180,22 +182,15 @@ pub(super) async fn handle_delete(ctx: &VaultContext, req_headers: &HeaderMap) -
             Err(err) => err.into_response(),
         };
     }
-    let Some(note) = tree.find_note(
-        rest,
-        ctx.vault.runtime(),
-        &ctx.vault.org_id,
-        &ctx.vault.workspace_id,
-        &ctx.vault.user_id,
-    ) else {
+    let Some(note) = ctx.vault.find_note(&tree, rest) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    delete_note_item(ctx, req_headers, &lock_path, &tree, note, depth_hdr).await
+    delete_note_item(ctx, req_headers, &tree, note, depth_hdr).await
 }
 
 async fn delete_note_item(
     ctx: &VaultContext,
     req_headers: &HeaderMap,
-    lock_path: &LockPath,
     tree: &ContainerTree,
     note: &VaultNoteEntry,
     depth_hdr: Option<&[u8]>,
@@ -212,18 +207,22 @@ async fn delete_note_item(
     } else {
         None
     };
+    let lock_path = LockPath::inside(&tree.container.id, &note.rel_path);
     let guards = async {
         let target = TargetState::Resource(etag.as_deref());
-        let tokens = check_delete_guards(ctx, req_headers, lock_path, target).await?;
+        let tokens = check_delete_guards(ctx, req_headers, &lock_path, target).await?;
         // A Wiki page is trashed with the pages below it, which lie in the folder beside it.
-        let beside = tree.folder_beside(note).map(|folder| &folder.rel_path);
-        check_twin_locks(ctx, tree, beside, &tokens).await
+        let folder = lock_path.other_half(tree.container.kind, PageHalf::Note);
+        check_subtree_locks(ctx, &folder, &tokens).await
     };
     if let Err(resp) = guards.await {
         return resp.into_response();
     }
     match ctx.vault.delete_note(tree, note).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            ctx.return_lock(&lock_path);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(err) => err.into_response(),
     }
 }

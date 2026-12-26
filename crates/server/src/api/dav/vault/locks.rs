@@ -100,34 +100,36 @@ pub(super) async fn handle_lock(
                 owner_xml,
                 ttl,
             };
-            match ctx
-                .vault
-                .runtime()
-                .acquire_lock(ctx.key(&target.lock_path.key()), spec)
-            {
-                Ok(lock) => {
-                    let token_hdr = LockToken::from_id(&lock.token).map(|t| format!("<{t}>"));
-                    encode_lock_reply(
-                        ctx,
-                        StatusCode::OK,
-                        token_hdr.as_deref(),
-                        &target.containers,
-                        &[lock],
-                    )
-                }
-                Err(AcquireLockError::Conflict { path, kind }) => {
-                    let href = ctx.href_for_lock_key(&path, kind).await.ok().flatten();
-                    dav_precondition_response(
-                        StatusCode::LOCKED,
-                        &Precondition::NoConflictingLock(href),
-                    )
-                }
-                Err(AcquireLockError::StorageFull) => dav_precondition_response(
-                    StatusCode::INSUFFICIENT_STORAGE,
-                    &Precondition::SufficientDiskSpace,
-                ),
-            }
+            acquire_lock(ctx, &target, spec).await
         }
+    }
+}
+
+async fn acquire_lock(ctx: &VaultContext, target: &LockTarget, spec: LockSpec<'_>) -> Response {
+    match ctx
+        .vault
+        .runtime()
+        .acquire_lock(ctx.key(&target.lock_path.key()), spec)
+    {
+        Ok(lock) => {
+            ctx.keep_alias(&target.lock_path, lock.expires_at);
+            let token_hdr = LockToken::from_id(&lock.token).map(|t| format!("<{t}>"));
+            encode_lock_reply(
+                ctx,
+                StatusCode::OK,
+                token_hdr.as_deref(),
+                &target.containers,
+                &[lock],
+            )
+        }
+        Err(AcquireLockError::Conflict { path, kind }) => {
+            let href = ctx.href_for_lock_key(&path, kind).await.ok().flatten();
+            dav_precondition_response(StatusCode::LOCKED, &Precondition::NoConflictingLock(href))
+        }
+        Err(AcquireLockError::StorageFull) => dav_precondition_response(
+            StatusCode::INSUFFICIENT_STORAGE,
+            &Precondition::SufficientDiskSpace,
+        ),
     }
 }
 
@@ -190,21 +192,22 @@ async fn resolve_lock_target(ctx: &VaultContext, path: &str) -> Result<LockTarge
             containers,
         });
     }
-    let kind = if rest.len() == 1 && rest[0] == ATTACHMENTS_FOLDER {
-        DavNodeKind::Collection
+    let (kind, lock_path) = if rest.len() == 1 && rest[0] == ATTACHMENTS_FOLDER {
+        (DavNodeKind::Collection, lock_path)
     } else if rest[0] == ATTACHMENTS_FOLDER {
-        DavNodeKind::Resource
+        (DavNodeKind::Resource, lock_path)
     } else {
         let tree = ctx
             .vault
             .load_container_tree(entry, CollabFlush::Skip)
             .await
             .map_err(|e| reject(e.into_response()))?;
-        if tree.find_folder(rest).is_some() {
+        let kind = if tree.find_folder(rest).is_some() {
             DavNodeKind::Collection
         } else {
             DavNodeKind::Resource
-        }
+        };
+        (kind, ctx.vault.lock_path_of(&tree, rest))
     };
     Ok(LockTarget {
         kind,
@@ -303,7 +306,10 @@ async fn handle_refresh(
         &submitted,
         ttl,
     ) {
-        Ok(Some(lock)) => encode_lock_reply(ctx, StatusCode::OK, None, &target.containers, &[lock]),
+        Ok(Some(lock)) => {
+            ctx.keep_alias(&target.lock_path, lock.expires_at);
+            encode_lock_reply(ctx, StatusCode::OK, None, &target.containers, &[lock])
+        }
         Ok(None) => StatusCode::PRECONDITION_FAILED.into_response(),
         Err(LockAuthError::Forbidden) => StatusCode::FORBIDDEN.into_response(),
     }

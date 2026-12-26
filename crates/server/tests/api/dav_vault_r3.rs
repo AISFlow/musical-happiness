@@ -8,10 +8,13 @@
 //!   vault attachment create + overwrite pinning.
 //! - Attachments: the pin against the collection of unreferenced files, what a failed or
 //!   abandoned pin leaves behind, and a stored object its record does not describe.
-//! - `MOVE` between containers and Unicode names ([`moves`]), locks at the edges ([`locks`]).
+//! - `MOVE` between containers ([`moves`]), locks at the edges ([`locks`]), the two names of
+//!   a Wiki page ([`pages`]), and names that differ in case or are aliases ([`names`]).
 
 mod locks;
 mod moves;
+mod names;
+mod pages;
 
 use fvoci_model::{Card, Container, FileRecord, Page, PageNode, UnitNode};
 use reqwest::StatusCode;
@@ -20,8 +23,8 @@ use serde_json::{Value, json};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::dav_vault_helpers::{
-    LOCK_XML, check, check_hdr, enc, propfind, send, set_member_role, upload_via_rest_multipart,
-    user_id_of, while_table_is_held,
+    Held, LOCK_XML, TableGate, check, check_hdr, enc, propfind, send, set_member_role,
+    upload_via_rest_multipart, user_id_of,
 };
 
 async fn new_container(ts: &TestServer, kind: &str, title: &str) -> Container {
@@ -504,29 +507,23 @@ async fn dav_vault_r3_attachment_whose_pin_fails_leaves_nothing_behind() {
     let (wiki, folder, tok) = attachment_wiki(&ts).await;
     let kept = format!("{folder}/kept.pdf");
     check(&ts, "PUT", &kept, &tok, b"%PDF v1", StatusCode::CREATED).await;
-    ts.execute_as_administrator(
-        "CREATE FUNCTION pins_nothing() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN RAISE EXCEPTION 'pinning is refused'; END $$",
-    )
-    .await;
-    ts.execute_as_administrator(
-        "CREATE TRIGGER pins_nothing BEFORE INSERT ON file_refs \
-         FOR EACH ROW EXECUTE FUNCTION pins_nothing()",
-    )
-    .await;
-
-    let failed = StatusCode::INTERNAL_SERVER_ERROR;
     let fresh = format!("{folder}/fresh.pdf");
-    check(&ts, "PUT", &fresh, &tok, b"%PDF new", failed).await;
+    for (path, bytes) in [(&fresh, b"%PDF new"), (&kept, b"%PDF v2 ")] {
+        // The pin is the first the `PUT` writes to this table.
+        let gate = TableGate::hold(&ts, "file_refs", Held::ForWrites).await;
+        let (answer, ()) = tokio::join!(send(&ts, "PUT", path, &tok, bytes), async {
+            gate.fail_waiting().await;
+            gate.open().await;
+        });
+        let failed = StatusCode::INTERNAL_SERVER_ERROR;
+        assert_eq!(answer.status, failed, "PUT {path} without its pin");
+    }
     check(&ts, "GET", &fresh, &tok, &[], StatusCode::NOT_FOUND).await;
-    check(&ts, "PUT", &kept, &tok, b"%PDF v2", failed).await;
     assert_bytes(&ts, &kept, &tok, b"%PDF v1").await;
     let files = stored_files(&ts, &wiki.id).await;
     assert_eq!(files.len(), 1, "no upload is left: {files:?}");
     assert_eq!(files[0].version, 1, "no version was written: {files:?}");
 
-    ts.execute_as_administrator("DROP TRIGGER pins_nothing ON file_refs")
-        .await;
     check(&ts, "PUT", &kept, &tok, b"%PDF v2", StatusCode::NO_CONTENT).await;
     assert_bytes(&ts, &kept, &tok, b"%PDF v2").await;
     ts.teardown().await;
@@ -538,16 +535,15 @@ async fn dav_vault_r3_attachment_given_up_while_it_is_pinned_is_removed() {
     let ts = Setup::native().start().await.init_basic().await;
     let (wiki, folder, tok) = attachment_wiki(&ts).await;
     let path = format!("{folder}/given-up.pdf");
-    while_table_is_held(&ts, "file_refs", async |gate| {
-        tokio::select! {
-            answer = send(&ts, "PUT", &path, &tok, b"%PDF") => {
-                panic!("answered {} past a held table", answer.status)
-            }
-            () = gate.reached() => {}
+    let gate = TableGate::hold(&ts, "file_refs", Held::ForWrites).await;
+    tokio::select! {
+        answer = send(&ts, "PUT", &path, &tok, b"%PDF") => {
+            panic!("answered {} past a held table", answer.status)
         }
-        assert_eq!(stored_files(&ts, &wiki.id).await.len(), 1, "uploaded");
-    })
-    .await;
+        () = gate.reached() => {}
+    }
+    assert_eq!(stored_files(&ts, &wiki.id).await.len(), 1, "uploaded");
+    gate.open().await;
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         while !stored_files(&ts, &wiki.id).await.is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -596,8 +592,11 @@ async fn dav_vault_r3_attachment_get_refuses_what_its_record_does_not_describe()
     // same is answered by the storage's refusal.
     ts.execute_as_administrator("ALTER TABLE files DROP CONSTRAINT files_path_check")
         .await;
-    ts.execute_as_administrator("UPDATE files SET path = '../outside.pdf'")
-        .await;
+    ts.app
+        .store()
+        .execute_unchecked("UPDATE files SET path = '../outside.pdf'")
+        .await
+        .expect("the record names no place of the storage");
     check(&ts, "GET", &path, &tok, &[], StatusCode::NOT_FOUND).await;
     check_hdr(&ts, "GET", &path, &tok, &range, &[], StatusCode::NOT_FOUND).await;
     ts.teardown().await;
