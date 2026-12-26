@@ -13,11 +13,9 @@ mod notes;
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    ApiTokenScope, Container, TripCategoryTotal, TripCurrencyTotal, TripNotePlace,
-    TripSettlementSummary, TripSettlementTransfer, TripTraveler, TripTravelerBalance,
-    compute_trip_settlement,
+    ApiTokenScope, TripCategoryTotal, TripCurrencyTotal, TripNotePlace, TripSettlementSummary,
+    TripSettlementTransfer, TripTraveler, TripTravelerBalance, compute_trip_settlement,
 };
-use fvoci_store::trips::TripRecords;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -29,7 +27,7 @@ pub(super) use self::notes::{SaveTripNoteArguments, save_trip_note};
 use super::reads::{from_one, to_json};
 use super::text_budget::TextBudget;
 use super::tools::{McpPayload, ToolError, enter_trips};
-use crate::app::{App, Caller};
+use crate::app::{App, Caller, TripWithoutNotes};
 
 /// How many trips a page of `list_trips` holds unless told, and at most.
 const TRIPS_GIVEN: u32 = 20;
@@ -236,7 +234,7 @@ pub(super) async fn get_trip(
     let expense_page = from_one(arguments.expense_page)?.unwrap_or(0);
     let ws = enter_trips(app, caller, &arguments.workspace_id, ApiTokenScope::Read).await?;
     let trip_id = arguments.trip_id.as_str();
-    let (trip, records) = ws.app.trip_records_now(trip_id, &ws.caller.user_id).await?;
+    let trip = ws.app.trip_records_now(trip_id, &ws.caller.user_id).await?;
     let mut budget = TextBudget::new();
     let bodies = if arguments.compact {
         Bodies::LeftOut
@@ -245,23 +243,24 @@ pub(super) async fn get_trip(
     };
     let asked = (trip_id, arguments.note_id.as_deref());
     let notes = read_notes(&ws, asked, bodies, &mut budget).await?;
-    let read = read_trip((trip, records), notes, expense_page, &mut budget);
+    let read = read_trip(trip, notes, expense_page, &mut budget);
     Ok(to_json(&read)?)
 }
 
 /// `trip` as `get_trip` answers with it, `notes` what is given of its notes and `page`
 /// of its expenses, their notes cut to what is left of `budget`.
 fn read_trip(
-    (trip, records): (Container, TripRecords),
+    trip: TripWithoutNotes,
     notes: ReadNotes,
     page: u32,
     budget: &mut TextBudget,
 ) -> ReadTrip {
-    let TripRecords {
+    let TripWithoutNotes {
+        trip,
         settings,
         travelers,
         expenses,
-    } = records;
+    } = trip;
     let settlement = compute_trip_settlement(&settings, &travelers, &expenses);
     ReadTrip {
         id: trip.id,

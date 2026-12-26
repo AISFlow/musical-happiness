@@ -165,10 +165,10 @@ pub(super) async fn read_notes(
     bodies: Bodies,
     budget: &mut TextBudget,
 ) -> Result<ReadNotes, AppError> {
-    let heads = ws.app.trip_note_heads_now(trip_id, only).await?;
+    let listed = ws.app.trip_note_heads_now(trip_id, only).await?;
     let mut reading = Reading::new(budget.set_aside(PLACES_TEXT_BYTES), BODY_BYTES_READ);
-    for head in heads {
-        let Some(note) = reading.take_unread(head, bodies, budget) else {
+    for note in listed {
+        let Some(note) = reading.take_unread(note, bodies, budget) else {
             continue;
         };
         let stored = match ws.app.trip_note_with_places(trip_id, &note.id).await {

@@ -2,12 +2,11 @@
 //! places they name.
 
 use fvoci_model::{TripNote, TripNotePlace};
-use fvoci_store::trips::TripNoteHead;
 
 use super::{Bodies, ReadBody, ReadNote, ReadNotes};
 use crate::api::mcp::reads::truncate_utf8_bytes;
 use crate::api::mcp::text_budget::TextBudget;
-use crate::app::TripNoteWithPlaces;
+use crate::app::{ListedTripNote, TripNoteWithPlaces};
 
 /// The most places one answer of `get_trip` holds.
 const PLACES_GIVEN: usize = 300;
@@ -44,11 +43,11 @@ impl Reading {
     /// `of_bodies`, or for its places. One that is not is given without it.
     pub(super) fn take_unread(
         &mut self,
-        head: TripNoteHead,
+        listed: ListedTripNote,
         bodies: Bodies,
         of_bodies: &TextBudget,
     ) -> Option<TripNote> {
-        let TripNoteHead { note, has_body } = head;
+        let ListedTripNote { note, has_body } = listed;
         let wants_text = bodies == Bodies::InMarkdown && !of_bodies.is_spent();
         if has_body && self.bytes_left > 0 && (wants_text || !self.places_full) {
             return Some(note);
@@ -117,8 +116,8 @@ mod tests {
         }
     }
 
-    fn head(id: &str) -> TripNoteHead {
-        TripNoteHead {
+    fn listed(id: &str) -> ListedTripNote {
+        ListedTripNote {
             note: note(id),
             has_body: true,
         }
@@ -160,12 +159,12 @@ mod tests {
             let budget = TextBudget::new();
             let mut reading = Reading::new(TextBudget::new(), 15);
             for id in ["a", "b"] {
-                let read = reading.take_unread(head(id), bodies, &budget);
+                let read = reading.take_unread(listed(id), bodies, &budget);
                 assert!(read.is_some(), "{id}: under fifteen bytes were read");
                 reading.take_places(stored(id, &[("Cafe", "u")]));
             }
             assert!(!reading.read.places_truncated);
-            assert_eq!(reading.take_unread(head("c"), bodies, &budget), None);
+            assert_eq!(reading.take_unread(listed("c"), bodies, &budget), None);
             assert!(reading.read.places_truncated, "its places are not known");
             assert_eq!(labels(&reading), ["Cafe", "Cafe"]);
             let [left_out] = reading.read.notes.as_slice() else {
@@ -180,9 +179,9 @@ mod tests {
     #[test]
     fn a_note_without_a_body_leaves_nothing_out() {
         let mut reading = Reading::new(TextBudget::new(), 0);
-        let empty = TripNoteHead {
+        let empty = ListedTripNote {
             has_body: false,
-            ..head("a")
+            ..listed("a")
         };
         let read = reading.take_unread(empty, Bodies::InMarkdown, &TextBudget::new());
         assert_eq!(read, None);
@@ -202,12 +201,12 @@ mod tests {
         assert!(reading.read.places_truncated);
 
         let spent = TextBudget::new().set_aside(0);
-        let read = reading.take_unread(head("b"), Bodies::InMarkdown, &spent);
+        let read = reading.take_unread(listed("b"), Bodies::InMarkdown, &spent);
         assert_eq!(
             read, None,
             "there is room for neither its text nor its places"
         );
-        let read = reading.take_unread(head("c"), Bodies::InMarkdown, &TextBudget::new());
+        let read = reading.take_unread(listed("c"), Bodies::InMarkdown, &TextBudget::new());
         assert!(read.is_some(), "it is read for its text");
         reading.take_places(stored("c", &[("", "")]));
         assert_eq!(labels(&reading), ["Cafe"], "though it would fit");
@@ -232,7 +231,7 @@ mod tests {
         reading.take_places(many);
         assert!(reading.read.places_truncated);
         assert_eq!(labels(&reading), ["Cafe"]);
-        let next = reading.take_unread(head("b"), Bodies::LeftOut, &TextBudget::new());
+        let next = reading.take_unread(listed("b"), Bodies::LeftOut, &TextBudget::new());
         assert!(next.is_some(), "the places of the next note have room");
     }
 }

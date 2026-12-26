@@ -6,10 +6,11 @@
 
 use fvoci_model::{
     Container, NewTripExpense, TRIP_MAX_PLACES_PER_NOTE, TripExpense, TripExpensePatch, TripNote,
-    TripNotePatch, TripNotePlace, TripSettlementSummary, WorkspaceRole, compute_trip_settlement,
+    TripNotePatch, TripNotePlace, TripSettings, TripSettlementSummary, TripTraveler, WorkspaceRole,
+    compute_trip_settlement,
 };
 use fvoci_store::StoreError;
-use fvoci_store::trips::{TripExpensePatched, TripInShort, TripNoteHead, TripRecords};
+use fvoci_store::trips::{TripExpensePatched, TripInShort, TripRecords};
 
 use super::READ_DENIED;
 use crate::app::blocks::ChangeNotification;
@@ -18,6 +19,28 @@ use crate::app::workspaces::public_containers_of;
 use crate::app::{App, Caller};
 use crate::error::{AppError, OrMissing as _};
 use crate::permissions::ContainerPermission;
+
+/// A trip and what it keeps besides its notes.
+#[derive(Debug)]
+pub(crate) struct TripWithoutNotes {
+    /// The trip.
+    pub(crate) trip: Container,
+    /// Its settings.
+    pub(crate) settings: TripSettings,
+    /// Its travelers, in their order.
+    pub(crate) travelers: Vec<TripTraveler>,
+    /// Its expenses, in their order.
+    pub(crate) expenses: Vec<TripExpense>,
+}
+
+/// A note of a trip as the trip's notes are listed.
+#[derive(Debug)]
+pub(crate) struct ListedTripNote {
+    /// The note, its body left out: `tasks_total` and `tasks_done` are the body's.
+    pub(crate) note: TripNote,
+    /// Whether it has a body.
+    pub(crate) has_body: bool,
+}
 
 /// A note of a trip as it is stored, with the places its body names.
 #[derive(Debug)]
@@ -63,11 +86,20 @@ impl App {
         &self,
         trip_id: &str,
         user_id: &str,
-    ) -> Result<(Container, TripRecords), AppError> {
+    ) -> Result<TripWithoutNotes, AppError> {
         let on = self.reach(user_id, trip_id).await?;
         let trip = on.require(ContainerPermission::View, READ_DENIED)?.clone();
-        let records = self.store().read_trip_records(trip_id).await?;
-        Ok((trip, records))
+        let TripRecords {
+            settings,
+            travelers,
+            expenses,
+        } = self.store().read_trip_records(trip_id).await?;
+        Ok(TripWithoutNotes {
+            trip,
+            settings,
+            travelers,
+            expenses,
+        })
     }
 
     /// The notes of the trip in their order without their bodies, or its note `only`,
@@ -82,7 +114,7 @@ impl App {
         &self,
         trip_id: &str,
         only: Option<&str>,
-    ) -> Result<Vec<TripNoteHead>, AppError> {
+    ) -> Result<Vec<ListedTripNote>, AppError> {
         let mut heads = self.store().trip_note_heads(trip_id, only).await?;
         let ids: Vec<String> = heads.iter().map(|head| head.note.id.clone()).collect();
         if !ids.is_empty() && self.collab().write_bodies(self, &ids).await? {
@@ -91,7 +123,11 @@ impl App {
         if heads.is_empty() && only.is_some() {
             return Err(AppError::not_found("note"));
         }
-        Ok(heads)
+        let listed = heads.into_iter().map(|head| ListedTripNote {
+            note: head.note,
+            has_body: head.has_body,
+        });
+        Ok(listed.collect())
     }
 
     /// The note `note_id` of the trip as it is stored, with the places its body names.
@@ -257,11 +293,11 @@ impl App {
         trip_id: &str,
         user_id: &str,
     ) -> Result<TripSettlementSummary, AppError> {
-        let (_, records) = self.trip_records_now(trip_id, user_id).await?;
+        let read = self.trip_records_now(trip_id, user_id).await?;
         Ok(compute_trip_settlement(
-            &records.settings,
-            &records.travelers,
-            &records.expenses,
+            &read.settings,
+            &read.travelers,
+            &read.expenses,
         ))
     }
 }
