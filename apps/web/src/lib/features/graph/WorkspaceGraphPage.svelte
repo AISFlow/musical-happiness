@@ -2,8 +2,10 @@
   The knowledge graph of a workspace (`/w/{workspaceId}/graph`): its boards,
   wikis and courses the reader reads, their cards, pages and units, and what
   links them (graph-types.ts). Chips narrow it to a kind of container, a
-  container centers it on one, a search finds a node and selects it. The
-  selected node's summary tells what links to it and opens it.
+  container centers it on one; the bar below them narrows what was read
+  (GraphFilterBar.svelte). A search lights what it names as it is typed, and
+  Enter selects the first of it. The selected node's summary tells what links
+  to it and opens it.
 
   An answer asked for before the last one is not shown: the filter, the
   center or the workspace changed in between. The layout of an answer is
@@ -18,6 +20,13 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
+    EVERYTHING,
+    graphStats,
+    kindCounts,
+    narrowGraph,
+    type GraphNarrowing,
+  } from '$lib/logic/graph-filter.ts';
+  import {
     HOME_VIEWPORT,
     boxOf,
     fitBox,
@@ -26,10 +35,11 @@
     type Viewport,
     type ZoomRange,
   } from '$lib/logic/viewport.ts';
-  import type { GraphNode, WorkspaceGraph } from '$lib/state/graph-types.ts';
+  import { GRAPH_NODE_KINDS, type GraphNode, type WorkspaceGraph } from '$lib/state/graph-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import GraphFilterBar from './GraphFilterBar.svelte';
   import GraphPicture from './GraphPicture.svelte';
   import GraphSummary from './GraphSummary.svelte';
   import { containersOf, GRAPH_FILTERS, kindsOf, searchNode, type GraphFilter } from './graph.ts';
@@ -53,10 +63,13 @@
   let reloads = $state(0);
   let status = $state<'loading' | 'ready' | 'failed'>('loading');
   let graph = $state.raw<WorkspaceGraph | undefined>();
+  /** Whether that graph is of some kinds or about one container: it holds not every link. */
+  let scoped = $state(false);
   let positions = $state.raw<ReadonlyMap<string, Point>>(new Map());
   let viewport = $state<Viewport>(HOME_VIEWPORT);
   let selectedId = $state<string | undefined>();
-  let search = $state('');
+  /** What of the graph read is shown, and what is searched for in it. */
+  let narrowing = $state.raw<GraphNarrowing>(EVERYTHING);
   let missed = $state<string | undefined>();
   let width = $state(0);
   let height = $state(0);
@@ -65,7 +78,8 @@
   /** The containers a center may be chosen from: those of the last graph not centered. */
   let centers = $state.raw<GraphNode[]>([]);
 
-  const selected = $derived(graph?.nodes.find((node) => node.id === selectedId));
+  const shown = $derived(graph && narrowGraph(graph, narrowing));
+  const selected = $derived(shown?.nodes.find((node) => node.id === selectedId));
   const hasGraph = $derived(status !== 'failed' && Boolean(graph && graph.nodes.length > 0));
   const showSummary = $derived(hasGraph && Boolean(selected));
 
@@ -85,6 +99,7 @@
       (answer) => {
         if (turn !== asked) return;
         graph = answer;
+        scoped = query.kinds !== undefined || query.containerId !== undefined;
         positions = layoutGraph(answer.nodes, answer.edges);
         if (query.containerId === undefined) centers = containersOf(answer.nodes);
         status = 'ready';
@@ -108,7 +123,8 @@
 
   function fit(): void {
     const room = { x: 0, y: 0 };
-    const box = boxOf(positions.values(), room);
+    const places = (shown?.nodes ?? []).flatMap((node) => positions.get(node.id) ?? []);
+    const box = boxOf(places, room);
     viewport = fitBox(
       box && { minX: box.minX - 20, minY: box.minY - 20, maxX: box.maxX + 20, maxY: box.maxY + 30 },
       width,
@@ -122,8 +138,26 @@
     viewport = zoomAt(viewport, factor, { x: width / 2, y: height / 2 }, RANGE);
   }
 
-  /** Selects the node and brings it to the middle, as near as the screen allows. */
+  /** Shows what is narrowed to, fitted to the screen anew. */
+  function narrow(next: GraphNarrowing): void {
+    narrowing = next;
+    fitting = true;
+  }
+
+  /** Another graph is asked for: its kinds are others, and what was selected may not be in it. */
+  function reset(): void {
+    narrowing = { ...EVERYTHING, search: narrowing.search };
+    selectedId = undefined;
+  }
+
+  /**
+   * Selects the node and brings it to the middle, as near as the screen allows. One that is
+   * left out (a neighbor in the summary of a node) is shown, and all else with it.
+   */
   function show(node: GraphNode | undefined): void {
+    if (node && !shown?.nodes.some((each) => each.id === node.id)) {
+      narrowing = { ...EVERYTHING, search: narrowing.search };
+    }
     selectedId = node?.id;
     const place = node && positions.get(node.id);
     if (!place) return;
@@ -133,9 +167,20 @@
 
   function find(event: SubmitEvent): void {
     event.preventDefault();
-    const found = graph && searchNode(graph.nodes, search);
-    missed = found || search.trim() === '' ? undefined : search.trim();
+    const wanted = narrowing.search.trim();
+    // What is shown first; a node the bar leaves out is there all the same.
+    const found = searchNode(shown?.nodes ?? [], wanted) ?? searchNode(graph?.nodes ?? [], wanted);
+    missed = found || wanted === '' ? undefined : wanted;
     if (found) show(found);
+  }
+
+  /** As it is typed: lit in the picture, which a node selected before would keep from being seen. */
+  function look(search: string): void {
+    missed = undefined;
+    selectedId = undefined;
+    const next = { ...narrowing, search, isolated: narrowing.isolated && search.trim() !== '' };
+    if (narrowing.isolated) narrow(next);
+    else narrowing = next;
   }
 </script>
 
@@ -153,7 +198,7 @@
           onclick={() => {
             filter = each;
             center = undefined;
-            selectedId = undefined;
+            reset();
           }}
         >
           {FILTER_NAMES[each]()}
@@ -169,7 +214,7 @@
       onchange={(event: Event) => {
         const value = (event.currentTarget as HTMLSelectElement).value;
         center = value === '' ? undefined : value;
-        selectedId = undefined;
+        reset();
       }}
     >
       <option value="">{m.graph_center_all()}</option>
@@ -184,7 +229,7 @@
       />
       <input
         type="search"
-        bind:value={search}
+        bind:value={() => narrowing.search, look}
         aria-label={m.graph_search()}
         aria-describedby="{uid}-search-hint"
         placeholder={m.graph_search()}
@@ -194,6 +239,16 @@
       <span id="{uid}-search-hint" class="sr-only">{m.graph_keyboard_hint()}</span>
     </form>
   </header>
+  {#if hasGraph && graph && shown}
+    <GraphFilterBar
+      kinds={kindCounts(graph.nodes, GRAPH_NODE_KINDS)}
+      {narrowing}
+      stats={graphStats(shown, graph)}
+      matches={shown.found?.matches.size}
+      partial={scoped || graph.truncated}
+      onNarrow={narrow}
+    />
+  {/if}
   {#if missed}
     <p
       role="status"
@@ -247,13 +302,14 @@
         >
           {m.graph_empty()}
         </p>
-      {:else}
+      {:else if shown}
         <GraphPicture
-          {graph}
+          graph={shown}
+          found={shown.found}
           {positions}
           {viewport}
           range={RANGE}
-          selected={selectedId}
+          selected={selected?.id}
           bind:width
           bind:height
           onLook={(next: Viewport) => {
@@ -264,6 +320,19 @@
           }}
           {onOpen}
         />
+        {#if shown.nodes.length === 0}
+          <div class="none" role="status" data-testid="graph-narrow-none">
+            <p class="text-muted-foreground">{m.graph_narrow_none()}</p>
+            <Button
+              variant="outline"
+              onclick={() => {
+                narrow({ ...EVERYTHING, search: narrowing.search });
+              }}
+            >
+              {m.graph_narrow_clear()}
+            </Button>
+          </div>
+        {/if}
         <div
           class="pointer-events-none absolute bottom-3 left-2.5 flex gap-3 rounded-md border bg-background/95 px-2 py-1 text-xs text-muted-foreground"
           aria-hidden="true"
@@ -343,6 +412,18 @@
 
   .graph-canvas {
     min-width: 0;
+  }
+
+  .none {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 1.5rem 3.5rem;
+    text-align: center;
   }
 
   .summary {

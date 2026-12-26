@@ -7,6 +7,9 @@
   Editors can drag nodes (`tree-drag.svelte.ts`), move with Alt+Arrow keys
   (respecting `rules`, such as course depth-2 and chapter-only parenting), or
   use the row menu.
+
+  While its pages are looked through (`TreeHead`) the tree has those found and
+  the ones above them, all unfolded, and nothing is moved by its place in it.
 -->
 <script lang="ts" generics="P extends TreeItem">
   import { tick, type Snippet } from 'svelte';
@@ -14,8 +17,6 @@
 
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
-  import FileUpIcon from '@lucide/svelte/icons/file-up';
-  import PlusIcon from '@lucide/svelte/icons/plus';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
@@ -26,9 +27,11 @@
   import { fingerPointer, page as roomPage, pane } from '$lib/layout/room.svelte.ts';
   import { stepped, type MoveStep, type PagePlace, type TreeRules } from '$lib/logic/page-moves.ts';
   import { pageRows, type PageRow } from '$lib/logic/page-tree.ts';
+  import { filterTree } from '$lib/logic/wiki-tree-filter.ts';
   import type { TreeItem, TreeSource } from '$lib/state/tree-source.ts';
   import type { PageDraft } from '$lib/state/wiki-types.ts';
 
+  import MatchedText from './MatchedText.svelte';
   import { viewersByPageOf } from './page-viewers.ts';
   import PageViewers from './PageViewers.svelte';
   import {
@@ -38,6 +41,7 @@
     type TreeLabels,
   } from './tree-actions.ts';
   import { NARROW_INDENT_MAX, TreeDrag } from './tree-drag.svelte.ts';
+  import TreeHead from './TreeHead.svelte';
   import type { TreeOpen } from './tree-open.svelte.ts';
 
   interface Props {
@@ -113,7 +117,12 @@
   const ROW_MENU_CLASS =
     'absolute top-0 right-0 text-muted-foreground can-hover:opacity-0 can-hover:group-focus-within/page:opacity-100 can-hover:group-hover/page:opacity-100 can-hover:aria-expanded:opacity-100';
   const uid = $props.id();
-  const rows = $derived(pageRows(wiki.tree, (pageId) => open.has(pageId)));
+  const titleOf = (page: P): string => page.title || labels.untitled(page);
+  const unasked = (_wiki: TreeSource<P>): string => '';
+  /** What the pages are looked through for: nothing yet in another wiki. */
+  let query = $derived(unasked(wiki));
+  const found = $derived(query.trim() === '' ? undefined : filterTree(wiki.tree, query, titleOf));
+  const rows = $derived(found?.rows ?? pageRows(wiki.tree, (pageId) => open.has(pageId)));
   const rowIndexById = $derived(new Map(rows.map((row, index) => [row.page.id, index])));
   const viewersByPage = $derived(viewersByPageOf(wiki));
   let moved = $derived<string | undefined>(currentId);
@@ -136,7 +145,7 @@
     }
     menuOf = pageId;
   }
-  const mayMove = $derived(wiki.canEdit && onMove !== undefined);
+  const mayMove = $derived(wiki.canEdit && onMove !== undefined && !found);
   const drag = new TreeDrag<P>({
     rows: () => rows,
     pages: () => wiki.pages,
@@ -151,7 +160,6 @@
     },
   });
 
-  const titleOf = (page: P): string => page.title || labels.untitled(page);
   const rowId = (pageId: string): string => `${uid}-${pageId}`;
   const draggedTitle = $derived.by(() => {
     const page = wiki.page(drag.dragged);
@@ -222,6 +230,12 @@
     onOpenPage(pageId);
   }
 
+  /** A page just made has no name to be found by: it is shown in the whole tree. */
+  function create(draft: PageDraft): void {
+    query = '';
+    onCreate(draft);
+  }
+
   const actionsOf = (row: PageRow<P>): MenuAction[] =>
     buildTreeActions({
       row,
@@ -234,7 +248,7 @@
       unfold: (id) => {
         open.set([id]);
       },
-      onCreate,
+      onCreate: create,
       onImportUnder: onImportDocument,
       onRename,
       onMoveBy: (id, step) => {
@@ -253,41 +267,24 @@
   data-testid={testId}
   data-settling={wiki.settling ? '' : undefined}
 >
-  <div class="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1">
-    <h2 id="{uid}-title" class="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
-      {labels.heading()}
-    </h2>
-    {#if wiki.canEdit}
-      {#if headerActions}
-        {@render headerActions()}
-      {:else}
-        {#if onImportDocument}
-          <IconButton
-            label={m.wiki_import_document()}
-            data-testid="import-document-page"
-            disabled={busy}
-            class="text-muted-foreground"
-            onclick={() => {
-              onImportDocument('');
-            }}
-          >
-            <FileUpIcon />
-          </IconButton>
-        {/if}
-        <IconButton
-          label={m.wiki_new_page()}
-          data-testid="new-page"
-          disabled={busy}
-          class="text-muted-foreground"
-          onclick={() => {
-            onCreate({});
-          }}
-        >
-          <PlusIcon />
-        </IconButton>
-      {/if}
-    {/if}
-  </div>
+  <TreeHead
+    id="{uid}-title"
+    {labels}
+    pages={wiki.pages.length}
+    found={found?.matches.size ?? 0}
+    bind:query
+    canEdit={wiki.canEdit}
+    {busy}
+    actions={headerActions}
+    onNew={() => {
+      create({});
+    }}
+    onImport={onImportDocument &&
+      (() => {
+        onImportDocument('');
+      })}
+    onEnter={() => void focusOn(rows.find(({ page }) => found?.matches.has(page.id))?.page.id)}
+  />
   {#if rows.length > 0}
     <ul
       role="tree"
@@ -400,7 +397,7 @@
                   </span>
                 {/if}
                 <span class={['min-w-0 flex-1 truncate', !page.title && 'text-muted-foreground']}>
-                  {title}
+                  <MatchedText text={title} {query} />
                 </span>
                 {@render itemTrailing?.(page)}
               </a>
@@ -466,6 +463,8 @@
         </li>
       {/each}
     </ul>
+  {:else if found}
+    <p class="px-3 text-sm text-muted-foreground">{m.wiki_filter_none()}</p>
   {/if}
   <p class="sr-only" aria-live="polite">{said}</p>
   {#if drag.dragged && drag.at}

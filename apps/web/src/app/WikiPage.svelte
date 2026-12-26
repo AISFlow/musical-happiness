@@ -21,7 +21,6 @@
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { wikiRevisionsDialogChunk } from './wiki-revisions-chunk.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
-  import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
   import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';
   import CardComments from '$lib/features/card/CardComments.svelte';
@@ -30,6 +29,7 @@
   import FavoriteToggle from '$lib/components/favorite-toggle/FavoriteToggle.svelte';
   import WatchToggle from '$lib/features/card/WatchToggle.svelte';
   import PageMenu from '$lib/features/wiki/PageMenu.svelte';
+  import WikiBacklinks from '$lib/features/wiki/WikiBacklinks.svelte';
   import { wikiSettingsDialogChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import WikiLoadingSkeleton from '$lib/features/wiki/WikiLoadingSkeleton.svelte';
@@ -337,7 +337,7 @@
             <CommentReactions reactions={page.comments} blockId={page.pageId} />
           {/if}
           <!-- WikiScreen draws each page anew: the list is read for the page it is drawn for. -->
-          <CardBacklinks {workspace} blockId={page.pageId} of="page" heading="h2" />
+          <WikiBacklinks {wiki} pageId={page.pageId} />
           {@const comments = page.comments}
           {#if page.status === 'ready' && comments.status === 'ready'}
             <CardComments

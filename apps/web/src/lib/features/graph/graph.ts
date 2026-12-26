@@ -3,7 +3,24 @@
  * answer: the kinds each filter chip asks for, which node a search finds,
  * and what links to a node.
  */
+import { foldText } from '$lib/logic/wiki-text-match.ts';
 import type { GraphEdge, GraphNode, GraphNodeKind } from '$lib/state/graph-types.ts';
+
+/**
+ * A hue for each kind of container, the theme's own, and what is in it the same. Painted by
+ * the style of each shape, so that the app's stylesheet, which every page loads, has nothing
+ * of the graph.
+ */
+export const KIND_FILLS: Record<GraphNodeKind, string> = {
+  board: 'var(--option-blue)',
+  card: 'var(--option-blue)',
+  wiki: 'var(--option-green)',
+  page: 'var(--option-green)',
+  course: 'var(--option-orange)',
+  unit: 'var(--option-orange)',
+  journal: 'var(--option-purple)',
+  journal_entry: 'var(--option-purple)',
+};
 
 /** The filter chips: everything, boards and their cards, wikis and pages, courses and units. */
 export type GraphFilter = 'all' | 'boards' | 'wikis' | 'learning';
@@ -24,20 +41,15 @@ export function kindsOf(filter: GraphFilter): GraphNodeKind[] | undefined {
   }
 }
 
-/** Text as a search compares it: composed alike, without case. */
-function folded(text: string): string {
-  return text.normalize('NFC').toLocaleLowerCase();
-}
-
 /**
  * The node a search finds: one whose title is the text, else the first that
  * begins with it, else the first that has it, by the order of the graph (the
  * most linked first). Nothing for empty text.
  */
 export function searchNode(nodes: readonly GraphNode[], text: string): GraphNode | undefined {
-  const wanted = folded(text.trim());
+  const wanted = foldText(text.trim());
   if (wanted === '') return undefined;
-  const titles = nodes.map((node) => folded(node.title));
+  const titles = nodes.map((node) => foldText(node.title));
   const at =
     [
       titles.indexOf(wanted),
