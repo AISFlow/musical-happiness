@@ -176,43 +176,139 @@ interface Scan {
   readonly source: string;
   /** The message names found so far. */
   readonly names: Set<string>;
-  /** The source with comments and the inside of strings and templates blanked out. */
-  readonly cleaned: string[];
-  /** The last non-space characters written, to know a quote is a message key of `m[`. */
+  /** The code of the source: comments, and the text of strings, regular expressions, templates and markup, left out. */
+  readonly code: string[];
+  /** The end of `code`, white space as one space, to know what a quote or a `/` after it is. */
   tail: string;
 }
 
-/** Write text to the cleaned source, keeping the tail of what was written. */
+/** As much of the code as says what comes after it: the longest word of `BEFORE_VALUE`, and what is before it. */
+const TAIL_LENGTH = 16;
+
+/** The messages, `m`, and no property (`x.m`) or longer name that ends so; `...m` is them. */
+const MESSAGES = String.raw`(?<![\w$#]|(?<!\.\.)\.)m\s*`;
+const NAME_AFTER = new RegExp(String.raw`${MESSAGES}\??\.\s*([A-Za-z_$][\w$]*)`, 'g');
+const ID_OPENS = new RegExp(String.raw`${MESSAGES}(?:\?\.\s*)?\[\s*$`);
+
+/**
+ * The end of a value, the `!` of `value!` among it: a `/` after it divides, and after anything
+ * else opens a regular expression. The `)` of `if (a) /b/.test(c)` is taken for a value's: no
+ * source starts a statement so, and one that did could only have a message called unused.
+ */
+const VALUE = /(?:[\p{L}\p{N}_$)\]"]!*|\+\+|--) ?$/u;
+/** The words that are no value, but come before one. */
+const BEFORE_VALUE =
+  /(?<![\w$.])(?:await|case|delete|do|else|if|in|instanceof|new|of|return|throw|typeof|void|yield) ?$/;
+/** A regular expression, in one line; a `/` in its brackets does not end it. */
+const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
+
+/** Write to the code, keeping its tail. */
 function emit(scan: Scan, text: string): void {
-  scan.cleaned.push(text);
+  scan.code.push(text);
   for (const character of text) {
-    if (!/\s/.test(character)) scan.tail = (scan.tail + character).slice(-8);
+    if (!/\s/.test(character)) scan.tail = (scan.tail + character).slice(-TAIL_LENGTH);
+    else if (!scan.tail.endsWith(' ')) scan.tail += ' ';
   }
 }
 
+/** Stand a value without words in the code, for one whose words are no code. */
+const emitValue = (scan: Scan): void => {
+  emit(scan, '""');
+};
+
+/** Where `closing` ends, looked for from `from`; the end of the source without one. */
+function past(source: string, closing: string, from: number): number {
+  const at = source.indexOf(closing, from);
+  return at === -1 ? source.length : at + closing.length;
+}
+
+/** Skip the comment that opens at `start` (`//` or `/*`). */
+function scanComment(scan: Scan, start: number): number {
+  emit(scan, ' ');
+  const isLine = scan.source[start + 1] === '/';
+  return past(scan.source, isLine ? '\n' : '*/', start + 2);
+}
+
+const opensComment = (source: string, at: number): boolean =>
+  source[at] === '/' && (source[at + 1] === '/' || source[at + 1] === '*');
+
 /**
  * Skip a quoted string. A string right after `m[` is the id of a message, so
- * it is kept as a reference; every other string is blanked out, since a
- * message named inside one is not a call of it.
+ * it is kept as a reference; every other string is left out, since a message
+ * named inside one is not a call of it.
  */
 function scanString(scan: Scan, start: number, quote: string): number {
+  const { source } = scan;
   let index = start + 1;
-  while (index < scan.source.length) {
-    const character = scan.source[index];
-    if (character === '\\') index += 2;
-    else if (character === quote) {
-      index += 1;
-      break;
-    } else if (character === '\n') break;
-    else index += 1;
+  while (index < source.length && source[index] !== quote && source[index] !== '\n') {
+    index += source[index] === '\\' ? 2 : 1;
   }
-  const closed = scan.source[index - 1] === quote;
-  if (scan.tail.endsWith('m[')) {
-    const key = scan.source.slice(start + 1, closed ? index - 1 : index);
+  if (ID_OPENS.test(scan.tail)) {
+    const key = source.slice(start + 1, index);
     if (key !== '') scan.names.add(key.replace(/\\(.)/g, '$1'));
   }
-  emit(scan, ' ');
+  emitValue(scan);
+  return source[index] === quote ? index + 1 : index;
+}
+
+/** Skip a regular expression, whose quotes and backticks open nothing; or pass a `/` that divides. */
+function scanSlash(scan: Scan, start: number): number {
+  PATTERN.lastIndex = start;
+  const opens = !VALUE.test(scan.tail) || BEFORE_VALUE.test(scan.tail);
+  if (opens && PATTERN.test(scan.source)) {
+    emitValue(scan);
+    return PATTERN.lastIndex;
+  }
+  emit(scan, '/');
+  return start + 1;
+}
+
+/** Skip a template literal, keeping the expressions its `${...}` parts hold. */
+function scanTemplate(scan: Scan, start: number): number {
+  const { source } = scan;
+  let index = start + 1;
+  while (index < source.length && source[index] !== '`') {
+    if (source.startsWith('${', index)) {
+      emit(scan, '{');
+      index = scanCode(scan, index + 2);
+    } else index += source[index] === '\\' ? 2 : 1;
+  }
+  emitValue(scan);
+  return index + 1;
+}
+
+/**
+ * Scan code from `start` to `end`, or past the brace that closes it where it is
+ * the expression of a template or of markup: what is in it is source and can
+ * call a message, unlike the text around it.
+ */
+function scanCode(scan: Scan, start: number, end = scan.source.length): number {
+  let index = start;
+  let depth = 1;
+  while (index < end) {
+    const character = scan.source.charAt(index);
+    if (opensComment(scan.source, index)) index = scanComment(scan, index);
+    else if (character === '/') index = scanSlash(scan, index);
+    else if (character === '"' || character === "'") index = scanString(scan, index, character);
+    else if (character === '`') index = scanTemplate(scan, index);
+    else {
+      emit(scan, character);
+      index += 1;
+      if (character === '{') depth += 1;
+      else if (character === '}') depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
   return index;
+}
+
+/** Scan what stands in braces in markup: an expression, or a block's (`{#if …}`, `{/if}`, `{@html …}`). */
+function scanBraces(scan: Scan, start: number): number {
+  const { source } = scan;
+  emit(scan, '{');
+  const inside = start + 1;
+  const isBlock = /[#:@/]/.test(source.charAt(inside)) && !opensComment(source, inside);
+  return scanCode(scan, isBlock ? inside + 1 : inside);
 }
 
 /**
@@ -222,139 +318,66 @@ function scanString(scan: Scan, start: number, quote: string): number {
  */
 function scanAttribute(scan: Scan, start: number, quote: string): number {
   let index = start + 1;
-  emit(scan, ' ');
-  while (index < scan.source.length) {
-    const character = scan.source[index];
-    if (character === quote) {
-      emit(scan, ' ');
-      return index + 1;
-    }
-    if (character === '{') {
-      emit(scan, '{');
-      index = scanExpression(scan, index + 1);
-    } else {
-      index += 1;
-    }
+  while (index < scan.source.length && scan.source[index] !== quote) {
+    index = scan.source[index] === '{' ? scanBraces(scan, index) : index + 1;
   }
-  return index;
+  return index + 1;
 }
 
-function scanLineComment(scan: Scan, start: number): number {
-  let index = start + 2;
-  while (index < scan.source.length && scan.source[index] !== '\n') index += 1;
-  emit(scan, ' ');
-  return index;
-}
-
-function scanBlockComment(scan: Scan, start: number): number {
-  const end = scan.source.indexOf('*/', start + 2);
-  const index = end === -1 ? scan.source.length : end + 2;
-  emit(scan, ' ');
-  return index;
-}
-
-function scanHtmlComment(scan: Scan, start: number): number {
-  const end = scan.source.indexOf('-->', start + 4);
-  const index = end === -1 ? scan.source.length : end + 3;
-  emit(scan, ' ');
-  return index;
-}
-
-/**
- * Scan an expression inside `${...}` of a template, up to its closing brace.
- * What is in it is source and can call a message, unlike the text around it.
- */
-function scanExpression(scan: Scan, start: number): number {
-  let index = start;
-  let depth = 1;
-  while (index < scan.source.length) {
-    const character = scan.source[index];
-    const next = scan.source[index + 1];
-    if (character === '/' && next === '/') index = scanLineComment(scan, index);
-    else if (character === '/' && next === '*') index = scanBlockComment(scan, index);
-    else if (character === '"' || character === "'") index = scanString(scan, index, character);
-    else if (character === '`') index = scanTemplate(scan, index);
-    else if (character === '{') {
-      emit(scan, character);
-      depth += 1;
-      index += 1;
-    } else if (character === '}') {
-      depth -= 1;
-      index += 1;
-      if (depth === 0) {
-        emit(scan, ' ');
-        return index;
-      }
-      emit(scan, '}');
-    } else {
-      emit(scan, character ?? '');
-      index += 1;
-    }
-  }
-  return index;
-}
-
-/** Skip a template literal, keeping the expressions its `${...}` parts hold. */
-function scanTemplate(scan: Scan, start: number): number {
+/** Scan a tag from its `<` past its `>`. */
+function scanTag(scan: Scan, start: number): number {
+  const { source } = scan;
   let index = start + 1;
-  emit(scan, ' ');
-  while (index < scan.source.length) {
-    const character = scan.source[index];
-    if (character === '\\') index += 2;
-    else if (character === '`') {
-      emit(scan, ' ');
-      return index + 1;
-    } else if (character === '$' && scan.source[index + 1] === '{') {
-      emit(scan, '${');
-      index = scanExpression(scan, index + 2);
+  while (index < source.length && source[index] !== '>') {
+    const character = source.charAt(index);
+    // The `//` of an address without quotes is no comment.
+    const parted = /\s/.test(source.charAt(index - 1));
+    if (character === '{') index = scanBraces(scan, index);
+    else if (character === '"' || character === "'") index = scanAttribute(scan, index, character);
+    else if (parted && opensComment(source, index)) index = scanComment(scan, index);
+    else index += 1;
+  }
+  return index + 1;
+}
+
+/** Scan Svelte markup: its scripts and what stands in braces are code, and its text is not. */
+function scanMarkup(scan: Scan): void {
+  const { source } = scan;
+  let index = 0;
+  while (index < source.length) {
+    if (source.startsWith('<!--', index)) index = past(source, '-->', index + 4);
+    else if (source[index] === '{') index = scanBraces(scan, index);
+    else if (/^<[A-Za-z/]/.test(source.slice(index, index + 2))) {
+      const raw = /^<(script|style)\b/.exec(source.slice(index, index + 8))?.[1];
+      index = scanTag(scan, index);
+      if (raw === undefined) continue;
+      const closing = source.indexOf(`</${raw}`, index);
+      const end = closing === -1 ? source.length : closing;
+      while (raw === 'script' && index < end) index = scanCode(scan, index, end);
+      index = end;
     } else index += 1;
   }
-  return index;
 }
 
 /**
  * The names a source text refers to messages by: `m.name`, `m['name']`, or
  * `m["name"]`. Comments (JavaScript, and the HTML comments of Svelte markup),
- * the inside of strings and the text of template literals are left out first,
- * so `// m.gone()` or `"m.gone()"` does not keep a message alive. The
- * expressions of a template's `${...}` are source and are read.
+ * the text of markup, and the inside of strings, regular expressions and
+ * template literals are left out first, so `// m.gone()` or `"m.gone()"` does
+ * not keep a message alive, and a quote or a backtick in any of them opens
+ * nothing that would hide the calls after it. The expressions of a template's
+ * `${...}` are source and are read. A source that starts with a tag, a comment
+ * of HTML or a brace is markup, as every component is.
  *
  * Paraglide exports every message under its id only: a legacy id with a dot is
  * reached as `m['ContentBlock.Delete']`, and no shorter generated name exists.
  */
 export function messageReferences(source: string): string[] {
-  const scan: Scan = { source, names: new Set(), cleaned: [], tail: '' };
-  let index = 0;
-  /** Whether the scan is in an HTML/Svelte tag, where quotes delimit attributes. */
-  let inTag = false;
-  while (index < source.length) {
-    const character = source[index];
-    const next = source[index + 1];
-    if (character === '/' && next === '/') index = scanLineComment(scan, index);
-    else if (character === '/' && next === '*') index = scanBlockComment(scan, index);
-    else if (character === '<' && source.startsWith('<!--', index))
-      index = scanHtmlComment(scan, index);
-    else if (character === '<' && /[A-Za-z/]/.test(next ?? '')) {
-      inTag = true;
-      emit(scan, character);
-      index += 1;
-    } else if (character === '>' && inTag) {
-      inTag = false;
-      emit(scan, character);
-      index += 1;
-    } else if (character === '{' && inTag) {
-      emit(scan, character);
-      index = scanExpression(scan, index + 1);
-    } else if (character === '"' || character === "'") {
-      index = inTag ? scanAttribute(scan, index, character) : scanString(scan, index, character);
-    } else if (character === '`') index = scanTemplate(scan, index);
-    else {
-      emit(scan, character ?? '');
-      index += 1;
-    }
-  }
-  for (const match of scan.cleaned.join('').matchAll(/\bm\.([A-Za-z_$][\w$]*)/g)) {
-    if (match[1]) scan.names.add(match[1]);
+  const scan: Scan = { source, names: new Set(), code: [], tail: '' };
+  if (/^\s*[<{]/.test(source)) scanMarkup(scan);
+  else for (let index = 0; index < source.length;) index = scanCode(scan, index);
+  for (const [, name] of scan.code.join('').matchAll(NAME_AFTER)) {
+    if (name) scan.names.add(name);
   }
   return [...scan.names];
 }

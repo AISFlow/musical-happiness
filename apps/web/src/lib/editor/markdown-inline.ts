@@ -6,10 +6,11 @@
  * Markdown reads `**` as a mark by the letters on its two sides: after a
  * bracket or a quotation mark and right before a letter it closes nothing.
  * English parts words by spaces and seldom meets this; Korean writes
- * `"단어"` in bold and `는` right after it. There the letter outside is
- * written as its number (`**"단어"**&#45716;`), which every reader of
- * Markdown shows as the letter, and which is no letter to that rule.
+ * `"단어"` in bold and `는` right after it. There the mark is written in HTML
+ * (`<strong>"단어"</strong>는`), which GitHub's Markdown has too: its words
+ * stay as they are read, and a tag stands next to any letter.
  */
+import { MARK_TAGS } from './markdown-html-marks.ts';
 import type { DocMark, DocNode } from './schema.ts';
 
 /** The marks Markdown has, a link outside the others, each with what opens and closes it. */
@@ -23,12 +24,16 @@ const MARKS = [
 export interface Open {
   readonly opening: string;
   readonly closing: string;
+  /** The tag that is the same mark in HTML; none for what is a mark wherever it stands. */
+  readonly tag?: string;
 }
 
 /** A stretch of a line: what is written for it, and the marks around it. */
 export interface Piece {
   readonly written: string;
   readonly marks: readonly Open[];
+  /** Whether it is neither code nor between a link's brackets: Markdown links an address in it. */
+  readonly isText?: boolean;
 }
 
 export const attr = (of: DocNode | DocMark, name: string): string => {
@@ -76,11 +81,11 @@ export function codeSpan(code: string): string {
 
 /** What opens and closes the marks of a node, the outermost first. */
 export function marksOf(node: DocNode): Open[] {
-  return MARKS.flatMap(([type, opening]) => {
+  return MARKS.flatMap(([type, opening]): Open[] => {
     const mark = node.marks?.find((each) => each.type === type);
     if (!mark) return [];
-    const closing = type === 'link' ? `](${destination(attr(mark, 'href'))})` : opening;
-    return [{ opening, closing }];
+    if (type === 'link') return [{ opening, closing: `](${destination(attr(mark, 'href'))})` }];
+    return [{ opening, closing: opening, tag: MARK_TAGS[type] }];
   });
 }
 
@@ -99,10 +104,13 @@ export function isBareAddress(
     return false;
   const parted = (next: DocNode | undefined, edge: RegExp): boolean =>
     next === undefined || next.type === 'hardBreak' || edge.test(next.text ?? '');
+  // The space that starts code or another link is behind its sign, which the address would take.
+  const isSigned = after?.marks?.some(({ type }) => type === 'code' || type === 'link') ?? false;
   return (
     /^https?:\/\/[^\s<>]*[\p{L}\p{N}/]$/u.test(text) &&
     parted(before, /\s$/) &&
-    parted(after, /^\s/)
+    parted(after, /^[\t-\r ]/) &&
+    !isSigned
   );
 }
 
@@ -136,9 +144,6 @@ export function writtenNodes(nodes: readonly DocNode[]): DocNode[] {
   return kept;
 }
 
-/** Backslashes in a row that are counted. */
-const MAX_SLASHES = 1000;
-
 /** A space, or the edge of a line. */
 const isSpace = (letter: string): boolean => letter === '' || /\s/.test(letter);
 /** Punctuation to some readers of Markdown at least: the older ones take no symbol for it. */
@@ -148,14 +153,6 @@ const parts = (letter: string): boolean => isSpace(letter) || /[\p{P}!-/:-@[-`{-
 
 const firstOf = (text: string): string => /^[^]/u.exec(text)?.[0] ?? '';
 const lastOf = (text: string): string => /[^]$/u.exec(text.slice(-2))?.[0] ?? '';
-const numbered = (letter: string): string => `&#${String(letter.codePointAt(0) ?? 0)};`;
-
-/** `text` with its last letter as a number, which a backslash before it may not take for a sign. */
-function endNumbered(text: string, letter: string): string {
-  const rest = text.slice(0, -letter.length);
-  const slashes = /\\*$/.exec(rest.slice(-MAX_SLASHES))?.[0].length ?? 0;
-  return rest + (slashes % 2 === 1 ? '\\' : '') + numbered(letter);
-}
 
 /**
  * Pieces whose italics open and close with `_` where bold text and italic text touch: the
@@ -172,73 +169,153 @@ function unmixed(pieces: readonly Piece[]): readonly Piece[] {
     return here !== '' && next && starred(next) !== '' && starred(next) !== here;
   });
   if (!mixed) return pieces;
-  return pieces.map(({ written, marks }) => ({
-    written,
-    marks: marks.map((mark) => (mark.opening === '*' ? { opening: '_', closing: '_' } : mark)),
+  return pieces.map((piece) => ({
+    ...piece,
+    marks: piece.marks.map((mark) =>
+      mark.opening === '*' ? { ...mark, opening: '_', closing: '_' } : mark,
+    ),
   }));
 }
 
-/** Which of the letters around marks that close and open there has to be written as its number. */
-function toNumber(
-  before: string,
-  closing: string,
-  opening: string,
-  after: string,
-): { before: boolean; after: boolean } {
-  const marks = closing + opening;
-  const first = /^([*~_])\1*/.exec(marks)?.[0] ?? '';
-  const last = /([*~_])\1*$/.exec(marks)?.[0] ?? '';
-  // What is on the other side of the marks of one kind that stand next to the letter.
-  const pastFirst = marks.charAt(first.length) || after;
-  const pastLast = marks.charAt(marks.length - last.length - 1) || before;
-  // `_` inside a word is never a mark, whatever it stands around.
-  const needs = (run: string, past: string): boolean => run.startsWith('_') || mayPart(past);
+/** What closes and what opens before piece `index`, and how many marks go on over that edge. */
+function edgeAt(
+  pieces: readonly Piece[],
+  index: number,
+): { kept: number; closing: string; opening: string } {
+  const [open, marks] = [pieces[index - 1]?.marks ?? [], pieces[index]?.marks ?? []];
+  let kept = 0;
+  while (
+    kept < open.length &&
+    open[kept]?.opening === marks[kept]?.opening &&
+    open[kept]?.closing === marks[kept]?.closing
+  ) {
+    kept += 1;
+  }
+  const closed = open.slice(kept).reverse();
   return {
-    before: first.length > closing.length && needs(first, pastFirst) && !parts(before),
-    after: last.length > opening.length && needs(last, pastLast) && !parts(after),
+    kept,
+    closing: closed.map(({ closing }) => closing).join(''),
+    opening: marks
+      .slice(kept)
+      .map(({ opening }) => opening)
+      .join(''),
   };
+}
+
+/**
+ * Which mark Markdown takes for letters before piece `index`: the outermost that closes there or
+ * the outermost that opens. It does where the mark is between a letter outside and a sign inside.
+ */
+function refusedAt(pieces: readonly Piece[], index: number): 'closing' | 'opening' | undefined {
+  const { closing, opening } = edgeAt(pieces, index);
+  // Marks of one kind in a row are read as one, so the sign inside is past all of them.
+  const closes = /([*~_])\1*$/.exec(closing)?.[0] ?? '';
+  const opens = /^([*~_])\1*/.exec(opening)?.[0] ?? '';
+  const before = lastOf(pieces[index - 1]?.written ?? '');
+  const after = firstOf(pieces[index]?.written ?? '');
+  // GitHub looks past the `~` beside a `*` or a `_` for the letter outside.
+  const next = closes.startsWith('~') ? opening : opening.replace(/^~+/, '');
+  const last = opens.startsWith('~') ? closing : closing.replace(/~+$/, '');
+  // `_` inside a word is never a mark, whatever it stands around.
+  const isLetters = (run: string, inside: string, outside: string): boolean =>
+    run !== '' && !parts(outside) && (run.startsWith('_') || mayPart(inside));
+  if (isLetters(closes, closing.at(-closes.length - 1) ?? before, next.at(0) ?? after))
+    return 'closing';
+  if (isLetters(opens, opening.at(opens.length) ?? after, last.at(-1) ?? before)) return 'opening';
+  return undefined;
+}
+
+/**
+ * Pieces whose marks are read as marks: one that would be letters where it opens or closes is
+ * written in HTML at both its ends. Its tags are signs to a mark right outside or inside it,
+ * which may be letters for that, so the edges from where it opens are looked at again.
+ */
+function readable(pieces: readonly Piece[]): readonly Piece[] {
+  const written = [...pieces];
+  for (let index = 0; index <= written.length; index += 1) {
+    const refused = refusedAt(written, index);
+    if (!refused) continue;
+    const { kept } = edgeAt(written, index);
+    let from = refused === 'closing' ? index - 1 : index;
+    let to = from;
+    while (edgeAt(written, from).kept > kept) from -= 1;
+    while (edgeAt(written, to + 1).kept > kept) to += 1;
+    for (let at = from; at <= to; at += 1) {
+      const piece = written[at];
+      if (!piece) continue;
+      const marks = piece.marks.map((mark, depth) =>
+        depth === kept && mark.tag !== undefined
+          ? { opening: `<${mark.tag}>`, closing: `</${mark.tag}>` }
+          : mark,
+      );
+      written[at] = { ...piece, marks };
+    }
+    index = from - 1;
+  }
+  return written;
+}
+
+/** The signs Markdown leaves out of the end of a bare address. */
+const NO_SIGN_AFTER_ADDRESS = /[^?!.,:*_~'"]/;
+
+/**
+ * Whether an address right before the chunk `from` goes on into it: it does up to a `<` or a
+ * space, which to GitHub is one of ASCII alone, not a no-break or an ideographic one.
+ */
+function goesOn(chunks: readonly string[], from: number): boolean {
+  for (let index = from; index < chunks.length; index += 1) {
+    const next = NO_SIGN_AFTER_ADDRESS.exec(chunks[index] ?? '')?.[0];
+    if (next !== undefined) return !/[\t-\r <]/.test(next);
+  }
+  return false;
+}
+
+/** An address Markdown makes a link of without brackets: all up to a space or a `<`. */
+const ADDRESS = /(?:(?:https?|ftp):\/\/|www\.)[^\t-\r <]*/gi;
+
+/**
+ * `text` in which no address takes more than itself: a backslash of an escaped sign, which it
+ * would show, or, where it goes on past the end, the marks and the link right after it.
+ */
+function withoutLinks(text: string, isGoingOn: () => boolean): string {
+  return text.replace(ADDRESS, (address, at: number) =>
+    address.includes('\\') || (at + address.length === text.length && isGoingOn())
+      ? address.replace(/(?:https?|ftp)(?=:\/\/)|www(?=\.)/gi, '$&\\')
+      : address,
+  );
+}
+
+/** The end of a link in brackets or of code, and of the marks around it: no address goes on past it. */
+const ENDS_IN_LINK_OR_CODE = /(?<!\\)(?:\]\([^()]*\)|`)[*_~]*$/;
+
+/**
+ * What breaks a line after `line`: a backslash, which is seen, or two spaces after an address,
+ * which would take the backslash. One line at a time: a paragraph may have any number.
+ */
+export function breakAfter(line: string): string {
+  const last = line.split(/[\t-\r <]/).at(-1) ?? '';
+  const isAddress = /(?:https?|ftp):\/\/|www\./i.test(last) && !ENDS_IN_LINK_OR_CODE.test(line);
+  return isAddress ? '  \n' : '\\\n';
 }
 
 /** Pieces after one another, each mark closed only where the next piece is without it. */
 export function joined(pieces: readonly Piece[]): string {
-  const shown = unmixed(pieces.filter(({ written }) => written !== ''));
-  const texts = shown.map(({ written }) => written);
-  // The marks that close and open before each piece, and after the last.
-  const edges = Array.from({ length: shown.length + 1 }, (_, index) => {
-    const [open, marks] = [shown[index - 1]?.marks ?? [], shown[index]?.marks ?? []];
-    let kept = 0;
-    while (
-      kept < open.length &&
-      open[kept]?.opening === marks[kept]?.opening &&
-      open[kept]?.closing === marks[kept]?.closing
-    ) {
-      kept += 1;
+  const shown = readable(unmixed(pieces.filter(({ written }) => written !== '')));
+  const edges = Array.from({ length: shown.length + 1 }, (_, index) => edgeAt(shown, index));
+  // The marks before each piece, then the piece; the marks after the last, then nothing.
+  const chunks = edges.flatMap(({ closing, opening }, index) => [
+    closing + opening,
+    shown[index]?.written ?? '',
+  ]);
+  for (const [index, { written, isText }] of shown.entries()) {
+    const at = 2 * index + 1;
+    const next = (edges[index + 1]?.opening ?? '') + (shown[index + 1]?.written ?? '');
+    let text = written;
+    // `![` would start an image.
+    if (text.endsWith('!') && edges[index + 1]?.closing === '' && next.startsWith('[')) {
+      text = `${text.slice(0, -1)}\\!`;
     }
-    const closed = open.slice(kept).reverse();
-    return {
-      closing: closed.map((mark) => mark.closing).join(''),
-      opening: marks
-        .slice(kept)
-        .map((mark) => mark.opening)
-        .join(''),
-    };
-  });
-  for (let index = 0; index < edges.length; index += 1) {
-    const { closing = '', opening = '' } = edges[index] ?? {};
-    const [last = '', next = ''] = [texts[index - 1], texts[index]];
-    const [before, after] = [lastOf(last), firstOf(next)];
-    const number = toNumber(before, closing, opening, after);
-    if (number.after) texts[index] = numbered(after) + next.slice(after.length);
-    if (number.before) {
-      texts[index - 1] = endNumbered(last, before);
-      // All of that piece was the one letter: what is before it has another neighbour now.
-      if (last === before) index -= 2;
-    } else if (before === '!' && closing === '' && (opening + next).startsWith('[')) {
-      // `![` would start an image.
-      texts[index - 1] = `${last.slice(0, -1)}\\!`;
-    }
+    chunks[at] = isText ? withoutLinks(text, () => goesOn(chunks, at + 1)) : text;
   }
-  return edges
-    .map(({ closing, opening }, index) => closing + opening + (texts[index] ?? ''))
-    .join('');
+  return chunks.join('');
 }

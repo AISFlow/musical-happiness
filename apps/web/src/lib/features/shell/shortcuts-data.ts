@@ -10,7 +10,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isApplePlatform } from '$lib/keys.ts';
 
-export type ShortcutCategoryId = 'global' | 'board' | 'editor' | 'docs';
+export type ShortcutCategoryId = 'global' | 'board' | 'editor' | 'docs' | 'reader';
 
 /** One key chord rendered as a sequence of `<kbd>` keycaps (e.g. `['⌘', 'K']` or `['Ctrl', 'K']`). */
 export type KeyChord = readonly string[];
@@ -210,9 +210,28 @@ function docsCategory(k: ChordBuilder): ShortcutCategory {
   };
 }
 
+/** The keys of `features/reader/reader-keys.ts`, which take no modifier. */
+function readerCategory(): ShortcutCategory {
+  return {
+    id: 'reader',
+    title: m.shortcuts_cat_reader(),
+    items: [
+      { id: 'reader-move', label: m.shortcuts_reader_move(), chords: [['J'], ['K']] },
+      { id: 'reader-star', label: m.shortcuts_reader_star(), chords: [['S']] },
+      { id: 'reader-archive', label: m.shortcuts_reader_archive(), chords: [['E']] },
+    ],
+  };
+}
+
 /** Builds all shortcut categories formatted for `platform` (defaults to `navigator.platform`). */
 export function shortcutCategories(platform?: string): readonly ShortcutCategory[] {
   const apple = isApplePlatform(platform);
   const k: ChordBuilder = (key, options) => combo(apple, key, options);
-  return [globalCategory(k), boardCategory(k), editorCategory(k), docsCategory(k)];
+  return [
+    globalCategory(k),
+    boardCategory(k),
+    editorCategory(k),
+    docsCategory(k),
+    readerCategory(),
+  ];
 }
