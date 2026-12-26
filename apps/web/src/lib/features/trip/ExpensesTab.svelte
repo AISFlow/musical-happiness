@@ -5,7 +5,7 @@
   link without its expenses (`share_hide_expenses`) says so instead.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
@@ -77,6 +77,20 @@
     trip.travelers.find((one) => one.id === id)?.name ?? m.trip_nobody_yet();
   const filter = $derived(standingFilter(chosenFilter, trip.expenses, trip.travelers));
   const shown = $derived(filterExpenses(trip.expenses, filter, trip.travelers));
+  let list = $state<HTMLElement | null>(null);
+  let listHeading = $state<HTMLElement | null>(null);
+  const listed = $derived(trip.expenses.length > 0);
+  /**
+   * The filters and the rows go with the last expense, which another may delete while one of
+   * them has the focus: it is then kept at the list's heading.
+   */
+  $effect.pre(() => {
+    const section = list;
+    if (listed || !section?.contains(document.activeElement)) return;
+    void tick().then(() => {
+      if (!section.contains(document.activeElement)) listHeading?.focus();
+    });
+  });
   /** The expenses the filter leaves by their day, the days in order. */
   const byDay = $derived.by(() => {
     const days: [day: string, expenses: TripExpense[]][] = [];
@@ -183,9 +197,11 @@
     <p class="muted">{m.trip_expenses_hidden()}</p>
   {/if}
 
-  <section class="block" aria-labelledby="expenses-title">
+  <section bind:this={list} class="block" aria-labelledby="expenses-title">
     <div class="block-head">
-      <h2 id="expenses-title" class="block-title">{m.trip_expense_list()}</h2>
+      <h2 bind:this={listHeading} id="expenses-title" class="block-title" tabindex="-1">
+        {m.trip_expense_list()}
+      </h2>
       {#if canEdit}
         <button
           type="button"
@@ -199,7 +215,7 @@
         </button>
       {/if}
     </div>
-    {#if trip.expenses.length > 0}
+    {#if listed}
       <ExpenseFilters
         expenses={trip.expenses}
         {shown}
@@ -240,7 +256,7 @@
       </ul>
     {:else}
       <p class="muted" data-testid="trip-expenses-none">
-        {trip.expenses.length > 0 ? m.trip_filter_empty() : m.trip_expenses_empty()}
+        {listed ? m.trip_filter_empty() : m.trip_expenses_empty()}
       </p>
     {/each}
   </section>

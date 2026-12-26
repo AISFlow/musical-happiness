@@ -199,6 +199,27 @@ describe('a filter whose expenses are gone', () => {
     });
   });
 
+  it('keeps the focus at the list when its last expense is deleted elsewhere', async () => {
+    const { rerender, props } = show();
+    const heading = screen.getByRole('heading', { name: 'Expenses' });
+    for (const held of [
+      () => screen.getByTestId('trip-filter-search'),
+      () => screen.getByText('Example Inn').closest('button') ?? expect.fail('no row'),
+    ]) {
+      held().focus();
+      await rerender({ ...props, trip: shownTrip({ expenses: [] }) });
+      await waitFor(() => {
+        expect(heading).toHaveFocus();
+      });
+      await rerender({ ...props, trip: shownTrip() });
+    }
+    // The button beside the heading stays, and the focus with it.
+    screen.getByTestId('trip-add-expense').focus();
+    await rerender({ ...props, trip: shownTrip({ expenses: [] }) });
+    await tick();
+    expect(screen.getByTestId('trip-add-expense')).toHaveFocus();
+  });
+
   it('leaves the focus where it is while its control stays', async () => {
     const { rerender, props } = show();
     screen.getByTestId('trip-filter-payer').focus();

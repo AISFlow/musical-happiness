@@ -17,8 +17,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** The money of a trip on its third day, whose note was deleted, opened on a phone. */
-async function expenseDayAt(asked: 'first' | undefined): Promise<string> {
+/**
+ * The money of a trip on its third day, opened on a phone: with that day's note deleted, or
+ * (`dates: false`) there, in a trip whose settings have no dates, as New trip makes one.
+ */
+async function expenseDayAt(
+  asked: 'first' | undefined,
+  { dates = true }: { dates?: boolean } = {},
+): Promise<string> {
   // Noon of the third day where the device is, whatever its time zone.
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2031, 4, 3, 12) });
   const { world, backend, workspace } = setup();
@@ -34,7 +40,10 @@ async function expenseDayAt(asked: 'first' | undefined): Promise<string> {
   const { notes } = await trips.snapshot(workspaceId, tripId);
   const noteOf = (day: string): string =>
     notes.find((note) => note.dayDate === day)?.id ?? expect.fail(`no note of ${day}`);
-  await trips.removeNote(workspaceId, tripId, noteOf('2031-05-03'));
+  if (dates) await trips.removeNote(workspaceId, tripId, noteOf('2031-05-03'));
+  else await trips.putSettings(workspaceId, tripId, { startDate: '', endDate: '' });
+  const { settings } = await trips.snapshot(workspaceId, tripId);
+  expect(Boolean(settings.startDate)).toBe(dates);
   const router = {
     route: {
       kind: 'trip',
@@ -54,6 +63,10 @@ async function expenseDayAt(asked: 'first' | undefined): Promise<string> {
 describe('a new expense at the money of a trip on a phone', () => {
   it('is of today where the address asks for no note', async () => {
     expect(await expenseDayAt(undefined)).toBe('2031-05-03');
+  });
+
+  it('is of today on a trip without dates of its own, whose note of today is open', async () => {
+    expect(await expenseDayAt(undefined, { dates: false })).toBe('2031-05-03');
   });
 
   it('is of the day whose note the address asks for', async () => {

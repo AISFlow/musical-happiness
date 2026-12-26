@@ -97,9 +97,14 @@
   const today = $derived(clock.date);
   /** Wide enough for the note to be beside the money (as the styles below have it). */
   const wide = new MediaQuery('min-width: 1024px');
-  /** The day of the note the reader is at, chosen or on the screen: not of one the page chose behind the money. */
+  /**
+   * The day of the note the reader is at, chosen or on the screen, or today's: not of
+   * another the page chose behind the money. Today's counts, as a trip whose days are
+   * its notes' alone has no dates to say that it is on.
+   */
   const activeDayDate = $derived(
-    note?.sectionKind === 'day' && (noteAsked || tab === 'notes' || wide.current)
+    note?.sectionKind === 'day' &&
+      (noteAsked || tab === 'notes' || wide.current || note.dayDate === today)
       ? note.dayDate
       : undefined,
   );

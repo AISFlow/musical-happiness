@@ -259,6 +259,10 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  .note-tasks {
+    /* Holds its words for a screen reader, or the row that scrolls does not clip them. */
+    position: relative;
+  }
   .note-today,
   .note-tasks[data-done] {
     background: color-mix(in oklab, var(--primary) 12%, transparent);
