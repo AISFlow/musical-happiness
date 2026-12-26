@@ -16,6 +16,7 @@ import {
 } from '../../../src/app/recent-places.ts';
 import { parseRoute } from '../../../src/app/route-path.ts';
 import type { SearchHit } from '$lib/state/content-search.ts';
+import { MemoryDiaries } from '$lib/state/memory/diaries.ts';
 
 import { settle } from '../../state/support.ts';
 import {
@@ -220,7 +221,9 @@ describe('running a command', () => {
     await typeIn('search-field', '>단축키');
     await press(field(), 'Enter');
     expect(await screen.findByTestId('shortcuts-dialog', {}, { timeout: 5000 })).toBeVisible();
-    expect(screen.queryByTestId('search-dialog')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('search-dialog')).toBeNull();
+    });
   });
 });
 
@@ -402,11 +405,13 @@ describe('a diary', () => {
     const find = vi.spyOn(made.backend.search, 'find');
     // Every call there is of a diary, whatever it does.
     const { diary: calls } = made.backend;
-    const names = Object.getOwnPropertyNames(Object.getPrototypeOf(calls));
-    expect(names).toContain('createEntry');
-    const spies = names
-      .filter((name) => name !== 'constructor')
-      .map((name) => vi.spyOn(calls, name as 'createEntry'));
+    const members = Object.getOwnPropertyDescriptors(MemoryDiaries.prototype);
+    const spies = Object.entries(members)
+      .filter(([name, member]) => name !== 'constructor' && typeof member.value === 'function')
+      .map(([name]) => vi.spyOn(calls, name as 'createEntry'));
+    // The versions of its bodies are behind a getter.
+    const versions = vi.spyOn(calls, 'bodyVersions', 'get');
+    expect(spies.length).toBeGreaterThan(10);
     await openPalette(made);
     await typeIn('search-field', '>');
     await waitFor(() => {
@@ -423,7 +428,7 @@ describe('a diary', () => {
     expect(screen.getByTestId('create-target')).toHaveTextContent('Lab log');
     expect(asked).not.toHaveBeenCalledWith(diary.id);
     expect(find).not.toHaveBeenCalled();
-    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    for (const spy of [...spies, versions]) expect(spy).not.toHaveBeenCalled();
   });
 });
 

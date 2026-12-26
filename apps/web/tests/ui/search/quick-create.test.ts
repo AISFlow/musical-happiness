@@ -171,7 +171,9 @@ describe('a page of a wiki', () => {
     const pages = await made.backend.wiki.pages(made.places.wiki.id);
     const page = pages.find((one) => one.title === 'Onboarding');
     expect(made.router.route).toMatchObject({ pageId: page?.id });
-    expect(screen.queryByTestId('search-dialog')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('search-dialog')).toBeNull();
+    });
   });
 });
 
@@ -507,6 +509,8 @@ describe('a palette closed before the answer', () => {
     page.resolve({ id: 'made-late' } as Awaited<typeof page.promise>);
     await settle();
     expect(made.router.route).toBe(before);
-    expect(screen.queryByTestId('search-dialog')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('search-dialog')).toBeNull();
+    });
   });
 });
