@@ -196,8 +196,11 @@ pub(super) const TAGS: [(&str, &str); 33] = [
     (
         tag::MCP,
         "The Model Context Protocol server, by which an agent with a personal API token \
-         reads and writes what the token reaches through tools, as the operations above \
-         do.",
+         reads and writes what the token reaches, through 49 tools: 31 read and 18 write. \
+         They cover the workspaces, their search and activity; boards with their cards, \
+         comments, files and automations; wikis and their pages; journals; courses with \
+         their units, reviews and review cards; trips; routines; goals; the reader; \
+         catalogs; the paper library; and time entries. No tool reaches a diary.",
     ),
     (
         tag::CATALOGS,
@@ -222,3 +225,52 @@ pub(super) const TAGS: [(&str, &str); 33] = [
          personal spaces, or diaries.",
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::{TAGS, tag};
+    use crate::api::contract::DESCRIPTION;
+
+    /// What `tools/list` answers a token that writes, which a test of the MCP server holds
+    /// to the tools there are.
+    const LISTED: &str = include_str!("../mcp/tools.json");
+
+    #[derive(Deserialize)]
+    struct Listing {
+        tools: Vec<ListedTool>,
+    }
+
+    #[derive(Deserialize)]
+    struct ListedTool {
+        annotations: Annotations,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Annotations {
+        read_only_hint: bool,
+    }
+
+    /// A tool that is added or taken away changes the numbers people are told.
+    #[test]
+    fn the_contract_counts_the_tools_there_are() {
+        let listing: Listing = serde_json::from_str(LISTED).expect("the listing of the tools");
+        let all = listing.tools.len();
+        let read = listing
+            .tools
+            .iter()
+            .filter(|tool| tool.annotations.read_only_hint)
+            .count();
+        let write = all - read;
+        let (_, about) = TAGS
+            .into_iter()
+            .find(|(name, _)| *name == tag::MCP)
+            .expect("the tag of the MCP server");
+        let counted = format!("{all} tools: {read} read and {write} write");
+        assert!(about.contains(&counted), "{counted:?} in {about}");
+        let counted = format!("{all} tools ({read} read, {write} write");
+        assert!(DESCRIPTION.contains(&counted), "{counted:?} in the head");
+    }
+}

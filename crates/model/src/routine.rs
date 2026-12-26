@@ -4,8 +4,12 @@
 //! A routine is the workspace's: in a shared workspace every member who is no guest sees
 //! it and logs their own days, and the team sees who checked in; in a user's own space it
 //! is the owner's alone. A member's log of a day (`YYYY-MM-DD` in their time zone) holds a
-//! value and a short note; teammates see values, never notes. Nothing of a routine leaves
-//! the server: no AI, webhook, search index, public link or broadcast reads it.
+//! value and a short note; teammates see values, never notes.
+//!
+//! No AI assistant, webhook, search index, public link or broadcast reads a routine. An
+//! agent with a member's personal API token does, as that member: the MCP tool
+//! `list_routines` gives the routines with the member's own days and notes, and
+//! `log_routine` writes one of those days.
 
 mod assemble;
 mod requests;
