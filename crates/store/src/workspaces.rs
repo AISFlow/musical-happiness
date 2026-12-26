@@ -361,13 +361,16 @@ async fn search_containers_for_user_in_workspace(
     user_id: &str,
     kinds: ContainerKinds,
 ) -> Result<Vec<Container>, StoreError> {
+    // The user's own membership of each board is one row at most: what every other member of
+    // the boards is, is not read, and no board is found twice.
     let mut sql = scope.sql([
-        "SELECT DISTINCT ",
+        "SELECT ",
         containers::CONTAINER_SELECT_B,
         " FROM containers AS b LEFT JOIN container_members AS bm ON b.id = bm.container_id \
-         WHERE b.is_template = ",
+         AND bm.user_id = ",
     ]);
-    sql.bind(false)
+    sql.bind(Id(user_id))
+        .push_bind(" WHERE b.is_template = ", false)
         .push_bind(" AND b.workspace_id = ", Id(workspace_id));
     container_kinds::push_kinds(&mut sql, "b.kind", kinds);
     sql.push_bind(" AND (b.visibility = ", ContainerVisibility::Open.as_str())
@@ -375,8 +378,7 @@ async fn search_containers_for_user_in_workspace(
             " OR (b.visibility = ",
             ContainerVisibility::Private.as_str(),
         )
-        .push_bind(" AND bm.user_id = ", Id(user_id))
-        .push(") OR ");
+        .push(" AND bm.user_id IS NOT NULL) OR ");
     crate::container_team_access::push_has_team_role(&mut sql, scope, user_id);
     sql.push(")");
     sql.push(containers::OLDEST_CONTAINER_FIRST);

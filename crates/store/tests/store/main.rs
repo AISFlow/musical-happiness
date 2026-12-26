@@ -64,6 +64,7 @@ mod course_schedules;
 mod courses;
 mod dav;
 mod dav_credentials;
+mod dav_paths;
 mod dav_trash_isolation;
 mod dav_tree;
 mod diaries;

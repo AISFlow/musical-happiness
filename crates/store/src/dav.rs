@@ -11,6 +11,7 @@ pub(crate) mod guard;
 pub mod library_sync;
 pub mod locks;
 pub mod nodes;
+pub mod paths;
 pub mod props;
 pub mod put;
 pub mod tokens;
@@ -30,7 +31,8 @@ use crate::oidc::{Identity, StoredProvider};
 
 pub use acquire::{DavLockOutcome, DavLockPlace, NewDavLock};
 pub use copy_move::{CopyDavParams, CopyMoveOutcome, MoveDavParams};
-pub use nodes::{DavPathLookup, DeleteDavOutcome};
+pub use nodes::DeleteDavOutcome;
+pub use paths::DavPathLookup;
 pub use props::DavPropOp;
 pub use put::{CommitDavShortHit, CommitDavUploaded, PutDavOutcome, PutEmptyDav};
 pub use tokens::{DavTokenIssuance, NewDavTokenRow};

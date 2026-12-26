@@ -82,56 +82,91 @@ impl Store {
     }
 }
 
-async fn write_prop_ops_in_tx(
-    scope: &mut Scope<'_>,
-    node_id: &str,
-    ops: &[DavPropOp<'_>],
-    now: i64,
-) -> Result<(), StoreError> {
-    for &op in ops {
-        match op {
+/// What `ops`, applied in their order, leave of each property they name: its value, or
+/// `None` for one they remove.
+fn outcome_of<'a>(ops: &[DavPropOp<'a>]) -> BTreeMap<(&'a str, &'a str), Option<&'a str>> {
+    ops.iter()
+        .map(|&op| match op {
             DavPropOp::Set {
                 namespace,
                 local_name,
                 value_xml,
-            } => {
-                let mut upsert = scope.sql(
-                    "INSERT INTO dav_props \
-                     (node_id, namespace, local_name, value_xml, updated_at) VALUES (",
-                );
-                upsert
-                    .bind(Id(node_id))
-                    .push_bind(", ", namespace)
-                    .push_bind(", ", local_name)
-                    .push_bind(", ", value_xml)
-                    .push_bind(", ", Time(now))
-                    .push(
-                        ") ON CONFLICT (org_id, node_id, namespace, local_name) \
-                         DO UPDATE SET value_xml = EXCLUDED.value_xml, \
-                         updated_at = EXCLUDED.updated_at",
-                    );
-                scope.execute(upsert).await?;
-            }
+            } => ((namespace, local_name), Some(value_xml)),
             DavPropOp::Remove {
                 namespace,
                 local_name,
-            } => {
-                let mut del = scope.sql("DELETE FROM dav_props WHERE org_id = ");
-                del.bind(scope.org()?)
-                    .push_bind(" AND node_id = ", Id(node_id))
-                    .push_bind(" AND namespace = ", namespace)
-                    .push_bind(" AND local_name = ", local_name);
-                scope.execute(del).await?;
-            }
-        }
+            } => ((namespace, local_name), None),
+        })
+        .collect()
+}
+
+/// The names of properties as the columns of one statement: their namespaces and their
+/// local names.
+fn columns_of<'a>(names: impl Iterator<Item = &'a (&'a str, &'a str)>) -> [Param; 2] {
+    let (namespaces, local_names) = names
+        .map(|&(namespace, local_name)| (namespace.to_owned(), local_name.to_owned()))
+        .unzip();
+    [namespaces, local_names].map(|column| Param::OptTexts(Some(column)))
+}
+
+/// Writes `props` of `node_id`, the value of each by its namespace and local name, over the
+/// ones it has: one statement however many there are.
+pub(crate) async fn put_props_in_tx(
+    scope: &mut Scope<'_>,
+    node_id: &str,
+    props: &BTreeMap<(&str, &str), &str>,
+    now: i64,
+) -> Result<(), StoreError> {
+    if props.is_empty() {
+        return Ok(());
     }
+    let [namespaces, local_names] = columns_of(props.keys());
+    let values = props.values().map(|&value| value.to_owned()).collect();
+    let mut sql = scope.sql(
+        "INSERT INTO dav_props (node_id, namespace, local_name, value_xml, updated_at) SELECT ",
+    );
+    sql.bind(Id(node_id))
+        .push_bind("::uuid, namespace, local_name, value_xml, ", Time(now))
+        .push_bind("::timestamptz FROM unnest(", namespaces)
+        .push_bind("::text[], ", local_names)
+        .push_bind("::text[], ", Param::OptTexts(Some(values)))
+        .push(
+            "::text[]) AS put (namespace, local_name, value_xml) \
+             ON CONFLICT (org_id, node_id, namespace, local_name) \
+             DO UPDATE SET value_xml = EXCLUDED.value_xml, updated_at = EXCLUDED.updated_at",
+        );
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Removes the properties `names` of `node_id`, those of them it has.
+async fn remove_props_in_tx(
+    scope: &mut Scope<'_>,
+    node_id: &str,
+    names: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let [namespaces, local_names] = columns_of(names.iter());
+    let mut sql = scope.sql("DELETE FROM dav_props AS had USING unnest(");
+    sql.bind(namespaces)
+        .push_bind("::text[], ", local_names)
+        .push_bind(
+            "::text[]) AS gone (namespace, local_name) WHERE had.org_id = ",
+            scope.org()?,
+        )
+        .push_bind(" AND had.node_id = ", Id(node_id))
+        .push(" AND had.namespace = gone.namespace AND had.local_name = gone.local_name");
+    scope.execute(sql).await?;
     Ok(())
 }
 
 impl Store {
-    /// Atomically applies `ops` in document order (and optional live-property changes) on
-    /// `node_id`. Verifies the post-patch dead-property total stays `<= 64 KiB` before
-    /// modifying any row; rolls back completely on [`StoreError::DavPropsTooLarge`].
+    /// Atomically applies what `ops` leave of the properties they name, in document order
+    /// (and optional live-property changes), on `node_id`. Verifies the post-patch
+    /// dead-property total stays `<= 64 KiB` before modifying any row; rolls back completely
+    /// on [`StoreError::DavPropsTooLarge`].
     ///
     /// # Errors
     ///
@@ -152,44 +187,40 @@ impl Store {
             };
 
             let org = scope.org()?;
-            let mut existing_sql =
-                scope.sql("SELECT namespace, local_name, value_xml FROM dav_props WHERE org_id = ");
+            let mut existing_sql = scope.sql(
+                "SELECT namespace, local_name, octet_length(value_xml)::bigint \
+                 FROM dav_props WHERE org_id = ",
+            );
             existing_sql
                 .bind(org.clone())
                 .push_bind(" AND node_id = ", Id(node_id));
-            let mut props: BTreeMap<(String, String), String> = BTreeMap::new();
+            let outcome = outcome_of(ops);
+            let mut bytes: usize = outcome.values().flatten().map(|value| value.len()).sum();
             for row in scope.fetch_all(existing_sql).await? {
-                props.insert((row.text(0)?, row.text(1)?), row.text(2)?);
-            }
-
-            for &op in ops {
-                match op {
-                    DavPropOp::Set {
-                        namespace,
-                        local_name,
-                        value_xml,
-                    } => {
-                        props.insert(
-                            (namespace.to_owned(), local_name.to_owned()),
-                            value_xml.to_owned(),
-                        );
-                    }
-                    DavPropOp::Remove {
-                        namespace,
-                        local_name,
-                    } => {
-                        props.remove(&(namespace.to_owned(), local_name.to_owned()));
-                    }
+                let (namespace, local_name) = (row.text(0)?, row.text(1)?);
+                if !outcome.contains_key(&(namespace.as_str(), local_name.as_str())) {
+                    bytes =
+                        bytes.saturating_add(usize::try_from(row.int(2)?).unwrap_or(usize::MAX));
                 }
             }
-            if props.values().map(String::len).sum::<usize>() > DAV_MAX_PROPS_BYTES_PER_NODE {
+            if bytes > DAV_MAX_PROPS_BYTES_PER_NODE {
                 return Err(StoreError::DavPropsTooLarge {
                     limit: DAV_MAX_PROPS_BYTES_PER_NODE,
                 });
             }
 
             let now = scope.now_millis();
-            write_prop_ops_in_tx(scope, node_id, ops, now).await?;
+            let removed: Vec<_> = outcome
+                .iter()
+                .filter(|(_, value)| value.is_none())
+                .map(|(&name, _)| name)
+                .collect();
+            remove_props_in_tx(scope, node_id, &removed).await?;
+            let set = outcome
+                .into_iter()
+                .filter_map(|(name, value)| Some((name, value?)))
+                .collect();
+            put_props_in_tx(scope, node_id, &set, now).await?;
 
             let next_display = live.display_name.unwrap_or(current.display_name.as_deref());
             let next_ct = live.content_type.unwrap_or(current.content_type.as_str());
