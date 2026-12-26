@@ -41,6 +41,8 @@ export class CommandPalette {
 
   /** Whether commands alone are listed. */
   readonly on = $derived(this.typed !== undefined);
+  /** Whether they are listed whole, by their groups: nothing is typed after the mark yet. */
+  readonly whole = $derived(this.typed !== undefined && commandText(this.typed) === '');
   readonly #commands = $derived.by((): PaletteCommand[] => [
     ...CREATE_KINDS.filter((kind) => this.#targets(kind).length > 0).map((kind) =>
       createCommand(kind, this.#access.kind(kind), () => void this.create(kind)),
@@ -59,7 +61,7 @@ export class CommandPalette {
   /** By their groups before anything is typed; then the nearest first, in one. */
   readonly sections = $derived.by(() => {
     if (this.listed.length === 0) return [];
-    if (commandText(this.typed ?? '') !== '') return [{ group: undefined, commands: this.listed }];
+    if (!this.whole) return [{ group: undefined, commands: this.listed }];
     return COMMAND_GROUPS.map((group) => ({
       group,
       commands: this.listed.filter((command) => command.group === group),
@@ -70,7 +72,7 @@ export class CommandPalette {
     this.host = host;
     this.#session = session;
     this.#workspaceId = host.workspace.info?.id;
-    this.#access = new WriteAccess(host.workspace);
+    this.#access = new WriteAccess(host.workspace, this.#over);
   }
 
   readonly #over = (): boolean =>
@@ -92,13 +94,12 @@ export class CommandPalette {
     if (commandText(text) === undefined) {
       this.typed = undefined;
       this.#session.type(text);
-      const wanted = offeredCommands(this.#commands, text, SPELLING);
-      this.#ask(CREATE_KINDS.filter((kind) => wanted.some(({ id }) => id === `create-${kind}`)));
+      this.#ask(offeredCommands(this.#commands, text, SPELLING));
       return;
     }
     if (this.typed === undefined) this.#session.type('');
     this.typed = text;
-    this.#ask(CREATE_KINDS);
+    this.#ask(this.listed);
   }
 
   /** Lists commands alone, or searches again, for the same words. */
@@ -106,19 +107,19 @@ export class CommandPalette {
     this.type(withCommands(this.typed ?? this.#session.query, !this.on));
   }
 
-  /** Asks what the reader may write in, once for each kind there is a place for. */
-  #ask(kinds: readonly CreateKind[]): void {
-    for (const kind of kinds) {
-      const targets = this.#targets(kind);
-      if (targets.length > 0) void this.#access.first(kind, targets);
+  /** Asks what the reader may write in, once for each kind to make among `commands`. */
+  #ask(commands: readonly PaletteCommand[]): void {
+    for (const kind of CREATE_KINDS) {
+      if (!commands.some(({ id }) => id === `create-${kind}`)) continue;
+      void this.#access.first(kind, this.#targets(kind));
     }
   }
 
   /** Opens the form of a kind, once the reader is known to may; not over words typed meanwhile. */
   async create(kind: CreateKind): Promise<void> {
     const typed = this.typed;
-    const targets = this.#targets(kind);
-    const first = await this.#access.first(kind, targets);
+    const targets = (): Container[] => this.#targets(kind);
+    const first = await this.#access.first(kind, targets());
     if (!first || this.#over() || this.form || this.typed !== typed) return;
     const { workspace } = this.host;
     const form =

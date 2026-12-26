@@ -25,6 +25,7 @@
   import { CommandPalette } from './command-palette.svelte.ts';
   import CommandList from './CommandList.svelte';
   import CreateForm from './CreateForm.svelte';
+  import { LateEnter } from './late-enter.ts';
   import type { PaletteCommand, PaletteHost } from './palette-host.ts';
   import { listMove } from './search-keys.ts';
   import {
@@ -39,6 +40,7 @@
   import type { SearchChip, SearchSession, SearchStatus } from './search-session.svelte.ts';
   import SearchAskAi from './SearchAskAi.svelte';
   import SearchField from './SearchField.svelte';
+  import SearchHint from './SearchHint.svelte';
   import SearchHitRow from './SearchHitRow.svelte';
   import SearchKinds from './SearchKinds.svelte';
   import SearchPlaceRow from './SearchPlaceRow.svelte';
@@ -85,6 +87,7 @@
   let list = $state<HTMLElement | null>(null);
   let chosen = $state<string | undefined>(undefined);
   let went = false;
+  const late = new LateEnter();
 
   /** The commands of this opening: made anew with its session, and only then. */
   const commands = $derived.by(() => {
@@ -143,11 +146,10 @@
     },
   );
 
+  /** The row the keys went to, whichever it is: the reader's own choice from then on. */
   function choose(index: number): void {
-    const row = rows[index];
-    if (!row) return;
-    chosen = rowKey(row);
-    row.place?.warm?.();
+    late.drop();
+    point(index);
     list?.querySelector(`#${CSS.escape(optionId(index))}`)?.scrollIntoView({ block: 'nearest' });
   }
 
@@ -155,11 +157,19 @@
   function point(index: number): void {
     const row = rows[index];
     if (!row) return;
+    if (index !== activeIndex) late.drop();
     chosen = rowKey(row);
     row.place?.warm?.();
   }
 
+  /** No row is the reader's choice any more: other words, or another list. */
+  function unchoose(): void {
+    late.drop();
+    chosen = undefined;
+  }
+
   function go(row: SearchRow): void {
+    late.drop();
     // A command says itself whether the page is left (`PaletteHost`).
     if (row.command) {
       row.command.run();
@@ -177,7 +187,7 @@
   }
 
   function type(text: string): void {
-    chosen = undefined;
+    unchoose();
     if (commands) commands.type(text);
     else session.type(text);
   }
@@ -204,13 +214,22 @@
     field?.select();
   }
 
+  /** What an Enter waited for has come: to the first hit, or the command offered where there is none. */
+  function goToFirst([first]: SearchHit[]): void {
+    if (!open || commands?.form) return;
+    const command = rows[activeIndex]?.command;
+    if (first) go({ hit: first });
+    else if (command && !placesPending) go({ command });
+  }
+
   const RETRIED: SearchStatus[] = ['unavailable', 'failed', 'stillLimited'];
 
   /**
    * The places are of the words in the field as they are; the hits shown while
    * newer words are searched for are not: Enter on one of those (or on nothing
    * yet) goes to the first of what the newer words find, once found, and
-   * ⌘/Ctrl+Enter opens none of them in a new tab.
+   * ⌘/Ctrl+Enter opens none of them in a new tab. A command that only came
+   * first waits for the boards of other workspaces too, one of which may be meant.
    */
   function onkeydown(event: KeyboardEvent): void {
     // The key shown beside "Ask workspace AI" asks it from here too, rather than doing
@@ -220,24 +239,14 @@
       if (!event.repeat) onAskAi(session.query.trim());
       return;
     }
-    const move = listMove(event);
+    const move = listMove(event, commands?.on && (commands.whole || chosen !== undefined));
     const row = rows[activeIndex];
-    // A command the reader chose is run at once; one that only came first waits for the hits.
-    const settled = row?.place ?? (row?.command && (commands?.on || chosen === rowKey(row)));
-    const stale = session.status === 'searching' && !settled;
-    if (move === 'goNewTab' && stale) {
+    // A command the reader chose is run at once; one that only came first waits for what is found.
+    const offered = row?.command !== undefined && !commands?.on && chosen !== rowKey(row);
+    const stale = session.status === 'searching' && !row?.place && (offered || !row?.command);
+    if ((move === 'go' || move === 'goNewTab') && (stale || (offered && placesPending))) {
       event.preventDefault();
-      return;
-    }
-    if (move === 'go' && stale) {
-      event.preventDefault();
-      void session.answered().then((found) => {
-        if (!found || !open) return;
-        const first = found[0];
-        const command = rows[activeIndex]?.command;
-        if (first) go({ hit: first });
-        else if (command) go({ command });
-      });
+      if (move === 'go' && stale) late.wait(session.answered(), goToFirst);
       return;
     }
     if (move === undefined || !row) return;
@@ -286,7 +295,7 @@
       event.preventDefault();
       went = false;
       // An opening chooses afresh: not the row chosen when it was last closed.
-      chosen = undefined;
+      unchoose();
       field?.focus();
     }}
     onCloseAutoFocus={(event: Event) => {
@@ -330,7 +339,7 @@
           activeId={listed ? optionId(activeIndex) : undefined}
           onType={type}
           onToggle={() => {
-            chosen = undefined;
+            unchoose();
             commands?.toggle();
           }}
           {onkeydown}
@@ -342,7 +351,7 @@
           chip={session.chip}
           {withEntries}
           onChoose={(chip: SearchChip) => {
-            chosen = undefined;
+            unchoose();
             session.choose(chip);
           }}
         />
@@ -432,14 +441,10 @@
             <p class="px-2 py-3 text-muted-foreground" aria-hidden="true">{m.command_none()}</p>
           {/if}
         {:else if session.status === 'empty'}
-          {#if palette?.hasRecents}
-            <button type="button" class="clear" data-testid="search-clear-recent" onclick={forget}>
-              {m.command_clear_recent()}
-            </button>
-          {/if}
-          <p class="px-2 py-3 text-muted-foreground" data-testid="search-hint">
-            {session.searches ? m.search_hint() : m.search_hint_titles()}
-          </p>
+          <SearchHint
+            searches={session.searches}
+            onForget={palette?.hasRecents ? forget : undefined}
+          />
         {:else if session.status === 'limited'}
           <p class="px-2 py-3 text-muted-foreground" aria-hidden="true">{m.search_limited()}</p>
         {:else if RETRIED.includes(session.status)}
@@ -471,26 +476,3 @@
     {/if}
   </Dialog.Content>
 </Dialog.Root>
-
-<style>
-  /* Its own rules, not the utilities': the boot's style sheet stays as it is. */
-  .clear {
-    padding: 0.5rem;
-    border-radius: var(--radius-md);
-    color: var(--muted-foreground);
-    font-size: var(--text-xs);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .clear:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 1px;
-  }
-
-  @media (pointer: coarse) {
-    .clear {
-      min-height: 2.75rem;
-    }
-  }
-</style>

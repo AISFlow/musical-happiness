@@ -65,6 +65,9 @@ function inOrder(letters: string, wanted: string): boolean {
 /** How far a name is from what is typed, 0 the nearest; undefined where it is not found by it. */
 function distance(name: string, typed: string, spelling: Spelling): number | undefined {
   const wanted = spelling.letters(typed);
+  const parts = wordsOf(typed).map((part) => spelling.letters(part));
+  // Only what stands between words (`/`): every name would have all of none.
+  if (wanted === '' || parts.length === 0) return undefined;
   const letters = spelling.letters(name);
   if (letters === wanted) return 0;
   if (letters.startsWith(wanted)) return 1;
@@ -72,7 +75,6 @@ function distance(name: string, typed: string, spelling: Spelling): number | und
   const words = wordsOf(name);
   const tails = words.map((_, at) => spelling.letters(words.slice(at).join('')));
   if (tails.some((tail) => tail.startsWith(wanted))) return 2;
-  const parts = wordsOf(typed).map((part) => spelling.letters(part));
   if (parts.every((part) => tails.some((tail) => tail.startsWith(part)))) return 3;
   if (CONSONANTS.test(wanted) && spelling.initials(name).includes(wanted)) return 3;
   if (letters.includes(wanted)) return 4;

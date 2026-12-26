@@ -52,6 +52,11 @@ describe('the mark of the commands', () => {
 });
 
 describe('the commands found', () => {
+  it.each(['/', '---', ':::', ' · - '])('are none for %j, which has no word', (typed) => {
+    expect(found(typed)).toEqual([]);
+    expect(offered(typed)).toEqual([]);
+  });
+
   it('are all of them, in their order, before anything is typed', () => {
     expect(found(' ')).toEqual(COMMANDS.map(({ id }) => id));
   });

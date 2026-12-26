@@ -292,8 +292,8 @@ describe('the keys of the search', () => {
       expect(opensSearch(press({ key: 'k', code: 'KeyK', metaKey: true }), platform)).toBe(true);
       // On a Mac, Ctrl+K in a field deletes to the end of the line: it is the field's.
       expect(opensSearch(press({ key: 'k', code: 'KeyK', ctrlKey: true }), platform)).toBe(false);
-      expect(listMove(press({ key: 'Enter', metaKey: true }), platform)).toBe('goNewTab');
-      expect(listMove(press({ key: 'Enter', ctrlKey: true }), platform)).toBeUndefined();
+      expect(listMove(press({ key: 'Enter', metaKey: true }), false, platform)).toBe('goNewTab');
+      expect(listMove(press({ key: 'Enter', ctrlKey: true }), false, platform)).toBeUndefined();
     }
   });
 
@@ -331,6 +331,13 @@ describe('the keys of the search', () => {
     expect(listMove(press({ key: 'Enter', keyCode: 229 }))).toBeUndefined();
     expect(listMove(press({ key: 'ArrowDown', isComposing: true }))).toBeUndefined();
     expect(listMove(press({ key: 'a' }))).toBeUndefined();
+  });
+
+  it('goes to the ends of the list where the reader is in it: the caret’s keys otherwise', () => {
+    for (const key of ['Home', 'End']) expect(listMove(press({ key }))).toBeUndefined();
+    expect(listMove(press({ key: 'Home' }), true)).toBe('first');
+    expect(listMove(press({ key: 'End' }), true)).toBe('last');
+    expect(listMove(press({ key: 'End', shiftKey: true }), true)).toBeUndefined();
   });
 
   it('are named as the keyboard of the device names them', () => {

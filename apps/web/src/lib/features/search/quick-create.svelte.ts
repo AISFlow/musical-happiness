@@ -14,6 +14,7 @@ import {
   EMPTY_DRAFT,
   expenseDay,
   expenseOf,
+  noteLines,
   type CreateDraft,
   type CreateKind,
   type DraftProblem,
@@ -31,6 +32,7 @@ import type { Access, WriteAccess } from './write-access.svelte.ts';
 const PROBLEMS: Record<DraftProblem, () => string> = {
   title: m.command_problem_title,
   entry: m.command_problem_entry,
+  note: m.command_problem_note,
   date: m.command_problem_date,
   amount: m.command_problem_amount,
   currency: m.command_problem_currency,
@@ -38,81 +40,100 @@ const PROBLEMS: Record<DraftProblem, () => string> = {
 
 /** What was typed as a body: a paragraph a line, the empty ones left out. */
 function bodyOf(note: string): DocNode | undefined {
-  const lines = note.split(/\r?\n/).filter((line) => line.trim() !== '');
-  if (lines.length === 0) return undefined;
-  const content = lines.map((text): DocNode => ({
+  const content = noteLines(note).map((text): DocNode => ({
     type: 'paragraph',
-    content: [{ type: 'text', text: text.trimEnd() }],
+    content: [{ type: 'text', text }],
   }));
-  return { type: 'doc', content };
+  return content.length > 0 ? { type: 'doc', content } : undefined;
 }
 
-/** Makes it, and says what was made and where. */
-async function make(
-  workspace: Workspace,
-  kind: CreateKind,
-  target: Container,
-  draft: CreateDraft,
-): Promise<Made> {
-  const { backend } = workspace;
-  const title = draft.title.trim();
-  const containerId = target.id;
+/** Makes it in `target`, sent as soon as it is called; what was made and where. */
+type Write = (target: Container, draft: CreateDraft) => Promise<Made>;
+
+/**
+ * The call that makes a kind, once those of the kind are fetched: a journal's
+ * and a trip's come with their own code, and the workspace may be left while
+ * they do, which who asks looks at before calling it.
+ */
+async function writeOf({ backend }: Workspace, kind: CreateKind): Promise<Write> {
   if (kind === 'card') {
-    const properties = cardValues(target, draft);
-    const { id } = await backend.createCard(containerId, { title, properties });
-    return { kind, id, containerId };
+    return async (target, draft) => {
+      const properties = cardValues(target, draft);
+      const { id } = await backend.createCard(target.id, { title: draft.title.trim(), properties });
+      return { kind, id, containerId: target.id };
+    };
   }
   if (kind === 'page') {
-    if (!backend.wiki) throw new Error('a wiki without the calls of one');
-    const { id } = await backend.wiki.createPage(containerId, { title });
-    return { kind, id, containerId };
+    const { wiki } = backend;
+    if (!wiki) throw new Error('a wiki without the calls of one');
+    return async (target, draft) => {
+      const { id } = await wiki.createPage(target.id, { title: draft.title.trim() });
+      return { kind, id, containerId: target.id };
+    };
   }
   if (kind === 'journal_entry') {
     const journals = await backend.journals?.();
     if (!journals) throw new Error('a journal without the calls of one');
-    const { id } = await journals.createEntry(containerId, { title, body: bodyOf(draft.note) });
-    return { kind, id, containerId };
+    return async (target, { title, note }) => {
+      const entry = { title: title.trim(), body: bodyOf(note) };
+      const { id } = await journals.createEntry(target.id, entry);
+      return { kind, id, containerId: target.id };
+    };
   }
   const trips = await backend.trips?.();
-  const expense = expenseOf(draft);
-  if (!trips || !expense) throw new Error('a trip without its calls, or a draft not checked');
-  await trips.add(target.workspaceId, containerId, 'expenses', expense);
-  return { kind: 'trip', id: containerId, containerId };
+  if (!trips) throw new Error('a trip without the calls of one');
+  return async (target, draft) => {
+    const expense = expenseOf(draft);
+    if (!expense) throw new Error('a draft that was not checked');
+    await trips.add(target.workspaceId, target.id, 'expenses', expense);
+    return { kind: 'trip', id: target.id, containerId: target.id };
+  };
 }
+
+/** What a trip says an expense of it starts with. */
+type Defaults = Pick<CreateDraft, 'currency' | 'date'>;
+const NO_DEFAULTS: Defaults = { currency: '', date: '' };
+const NOT_TYPED = { currency: false, date: false };
 
 export class QuickCreate {
   readonly kind: CreateKind;
-  /** Where it can go, the one shown first. */
-  readonly targets: readonly Container[];
   targetId = $state('');
   draft = $state<CreateDraft>({ ...EMPTY_DRAFT });
   busy = $state(false);
-  /** Said beside the fields: what is missing, or why it was not made. */
-  problem = $state<string | undefined>(undefined);
+  #said = $state<string | undefined>(undefined);
   /** What was made last, and its title: said, with the way to it. */
   made = $state.raw<{ made: Made; title: string; place: Container } | undefined>(undefined);
 
+  /** Where it can go, the one shown first, each as the workspace has it now. */
+  readonly targets = $derived.by(() => this.#places());
   readonly target = $derived.by(() => this.targets.find((one) => one.id === this.targetId));
+  /** Said beside the fields: what is missing, or why it was not made. */
+  readonly problem = $derived.by(() => (this.target ? this.#said : m.command_problem_gone()));
   /** A card is due only on a board that has a date to say it by. */
   readonly hasDue = $derived(this.target !== undefined && duePropertyOf(this.target) !== undefined);
 
+  readonly #places: () => readonly Container[];
   readonly #workspace: Workspace;
   readonly #access: WriteAccess;
   /** Whether the palette this is in is over: closed, or its workspace left or locked. */
   readonly #over: () => boolean;
-  /** What the fields of an expense were filled with, by the trip: typed over, they stay. */
-  #filled: Pick<CreateDraft, 'currency' | 'date'> = { currency: '', date: '' };
+  /** What the trip chosen says an expense starts with; nothing until it has. */
+  #defaults = NO_DEFAULTS;
+  /** Which of the two the reader typed: theirs, whatever trip is chosen. */
+  #typed = NOT_TYPED;
+  /** The reading of a trip's settings that counts: the last one asked for. */
+  #filling = 0;
 
   constructor(options: {
     kind: CreateKind;
-    targets: readonly Container[];
+    targets: () => readonly Container[];
     first: Container;
     workspace: Workspace;
     access: WriteAccess;
     over: () => boolean;
   }) {
     this.kind = options.kind;
-    this.targets = options.targets;
+    this.#places = options.targets;
     this.#workspace = options.workspace;
     this.#access = options.access;
     this.#over = options.over;
@@ -122,11 +143,17 @@ export class QuickCreate {
   /** Puts it in another container; one the reader may only read is said at once. */
   choose(id: string): void {
     this.targetId = id;
-    this.problem = undefined;
+    this.#said = undefined;
     const target = this.target;
     if (!target) return;
     void this.#accessTo(target);
     if (this.kind === 'expense') void this.#fill(target);
+  }
+
+  /** The currency or the day of an expense, as the reader types it. */
+  type(field: keyof Defaults, value: string): void {
+    this.draft[field] = value;
+    this.#typed = { ...this.#typed, [field]: true };
   }
 
   /** What the reader may do there, a place only read said beside the fields. */
@@ -134,13 +161,25 @@ export class QuickCreate {
     // dropped: unanswered, the write itself is refused where the reader may not, and says so
     const access = await this.#access.of(target).catch(() => undefined);
     if (access === 'read' && this.targetId === target.id) {
-      this.problem = m.command_problem_read_only();
+      this.#said = m.command_problem_read_only();
     }
     return access;
   }
 
-  /** The trip's own currency, and the day an expense of it starts on. */
+  /**
+   * The trip's own currency, and the day an expense of it starts on. Until it
+   * has answered there are none: those of the trip chosen before would be
+   * written to this one, a sum of yen in dollars.
+   */
   async #fill(trip: Container): Promise<void> {
+    const turn = (this.#filling += 1);
+    // Emptied by the reader, a field is this trip's to fill.
+    const { currency, date } = this.draft;
+    this.#typed = {
+      currency: this.#typed.currency && currency !== '',
+      date: this.#typed.date && date !== '',
+    };
+    this.#start(NO_DEFAULTS);
     const { backend, regional } = this.#workspace;
     const today = dateOfInstant(Date.now(), regional.timeZone);
     const settings = await backend
@@ -149,14 +188,22 @@ export class QuickCreate {
       .then((snapshot) => snapshot.settings)
       // dropped: the fields only start empty, to be typed in all the same
       .catch(() => undefined);
-    if (this.#over() || this.targetId !== trip.id) return;
-    const filled = {
+    if (this.#over() || turn !== this.#filling) return;
+    const missing = draftProblem(this.kind, this.draft);
+    this.#start({
       currency: settings?.defaultTripCurrency ?? '',
       date: settings ? expenseDay(settings, today) : today,
-    };
-    if (this.draft.currency === this.#filled.currency) this.draft.currency = filled.currency;
-    if (this.draft.date === this.#filled.date) this.draft.date = filled.date;
-    this.#filled = filled;
+    });
+    // Said to be missing by a try that came before it: it is here now.
+    const filled = missing !== draftProblem(this.kind, this.draft);
+    if (missing && filled && this.#said === PROBLEMS[missing]()) this.#said = undefined;
+  }
+
+  /** Starts the fields the reader has not typed in with what the trip says. */
+  #start(defaults: Defaults): void {
+    this.#defaults = defaults;
+    if (!this.#typed.currency) this.draft.currency = defaults.currency;
+    if (!this.#typed.date) this.draft.date = defaults.date;
   }
 
   /** Whether the workspace it is for was left or locked: nothing more is written to it. */
@@ -173,21 +220,25 @@ export class QuickCreate {
     const target = this.target;
     if (this.busy || !target) return undefined;
     const wrong = draftProblem(this.kind, this.draft);
-    this.problem = wrong && PROBLEMS[wrong]();
+    this.#said = wrong && PROBLEMS[wrong]();
     if (wrong) return undefined;
     const draft = { ...this.draft };
     this.busy = true;
     try {
+      const write = await writeOf(this.#workspace, this.kind);
       const access = await this.#accessTo(target);
       if (access === 'read' || this.#left(target)) return undefined;
       if (access === 'join') {
         await this.#workspace.backend.joinContainer(target.id);
         if (this.#left(target)) return undefined;
       }
-      const made = await make(this.#workspace, this.kind, target, draft);
+      // The place as it is by now: a card has the properties its board has.
+      const now = this.targets.find((one) => one.id === target.id) ?? target;
+      const made = await write(now, draft);
       if (this.#over()) return undefined;
       this.made = { made, title: draft.title.trim() || draft.note.trim(), place: target };
-      this.draft = { ...EMPTY_DRAFT, ...this.#filled };
+      this.draft = { ...EMPTY_DRAFT, ...this.#defaults };
+      this.#typed = NOT_TYPED;
       return made;
     } catch (error) {
       this.#refused(error, target);
@@ -202,7 +253,7 @@ export class QuickCreate {
     if (this.#over()) {
       if (!this.#left(target)) this.#workspace.report('save', error);
     } else if (!this.#workspace.ends(error)) {
-      this.problem = problemLine(error, () => m.command_failed());
+      this.#said = problemLine(error, () => m.command_failed());
     }
   }
 

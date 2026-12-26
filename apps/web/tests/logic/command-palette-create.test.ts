@@ -5,9 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { MAX_BODY_BYTES, MAX_NODES, storedSize } from '$lib/editor/schema.ts';
 import {
   CREATE_KINDS,
   EMPTY_DRAFT,
+  NOTE_MAX_CHARS,
+  NOTE_MAX_LINES,
   cardValues,
   createTargets,
   draftProblem,
@@ -90,6 +93,30 @@ describe('what is missing of a draft', () => {
     ['expense', { title: 'A', amount: '1.5', currency: 'usd', date: '2026-01-02' }, undefined],
   ] as const)('of a %s with %j is %s', (kind, typed, problem) => {
     expect(draftProblem(kind, draft(typed))).toBe(problem);
+  });
+});
+
+describe('a note as long as a body may be', () => {
+  const lines = (count: number): string => Array.from({ length: count }, () => 'x').join('\n');
+
+  it.each([
+    ['as many lines as there is room for', lines(NOTE_MAX_LINES), undefined],
+    ['blank lines besides, which are left out', `${lines(NOTE_MAX_LINES)}\n\n \n`, undefined],
+    ['a line more', lines(NOTE_MAX_LINES + 1), 'note'],
+    ['as much text as there is room for', 'x'.repeat(NOTE_MAX_CHARS), undefined],
+    ['a character more', 'x'.repeat(NOTE_MAX_CHARS + 1), 'note'],
+  ])('has %s', (_, note, problem) => {
+    expect(draftProblem('journal_entry', draft({ note }))).toBe(problem);
+  });
+
+  it('fits in a body the server stores, by its nodes and its bytes', () => {
+    // The document, and a paragraph and its text for each line.
+    expect(1 + 2 * NOTE_MAX_LINES).toBeLessThanOrEqual(MAX_NODES);
+    expect(1 + 2 * (NOTE_MAX_LINES + 1)).toBeGreaterThan(MAX_NODES);
+    // Of the scripts of one unit a character, Hangul takes the most bytes: three.
+    const line = '가'.repeat(Math.ceil(NOTE_MAX_CHARS / NOTE_MAX_LINES));
+    const paragraph = { type: 'paragraph', content: [{ type: 'text', text: line }] };
+    expect((storedSize(paragraph) + 1) * NOTE_MAX_LINES).toBeLessThan(MAX_BODY_BYTES);
   });
 });
 

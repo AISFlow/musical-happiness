@@ -15,6 +15,7 @@ import {
   rememberRecent,
 } from '../../../src/app/recent-places.ts';
 import { parseRoute } from '../../../src/app/route-path.ts';
+import { BackendError } from '$lib/state/backend.ts';
 import type { SearchHit } from '$lib/state/content-search.ts';
 import { MemoryDiaries } from '$lib/state/memory/diaries.ts';
 
@@ -138,6 +139,38 @@ describe('the commands alone', () => {
     await press(field(), 'Home');
     expect(chosen()).toBe(all[0]);
   });
+
+  it('leave Home and End to the words typed, until the arrows go into the list', async () => {
+    await openPalette(await loaded());
+    await typeIn('search-field', '>theme');
+    const all = options();
+    expect(all.length).toBeGreaterThan(1);
+    // Not taken (`preventDefault`): the caret moves, as in any field.
+    expect(await press(field(), 'End')).toBe(true);
+    expect(await press(field(), 'Home')).toBe(true);
+    expect(chosen()).toBe(all[0]);
+    await press(field(), 'ArrowDown');
+    expect(await press(field(), 'End')).toBe(false);
+    expect(chosen()).toBe(all.at(-1));
+  });
+});
+
+describe('the field of the search', () => {
+  it('has Home and End to itself, whatever is found', async () => {
+    const made = await loaded();
+    vi.spyOn(made.backend.search, 'enabled').mockResolvedValue(true);
+    vi.spyOn(made.backend.search, 'find').mockResolvedValue([HIT, { ...HIT, id: `${HIT.id}2` }]);
+    await openPalette(made);
+    await typeIn('search-field', 'cardigans');
+    await waitFor(() => {
+      expect(options()).toHaveLength(2);
+    });
+    expect(await press(field(), 'End')).toBe(true);
+    expect(chosen()).toBe(options()[0]);
+    await press(field(), 'ArrowDown');
+    expect(await press(field(), 'Home')).toBe(true);
+    expect(chosen()).toBe(options()[1]);
+  });
 });
 
 describe('running a command', () => {
@@ -256,6 +289,110 @@ describe('the commands among what the search finds', () => {
       expect(made.workspace.settings.theme).toBe('dark');
     });
     expect(find).toHaveBeenCalledOnce();
+  });
+
+  /** `new card` in the field, its Enter pressed, and the search yet to answer it. */
+  async function enteredEarly() {
+    const made = await loaded();
+    vi.spyOn(made.backend.search, 'enabled').mockResolvedValue(true);
+    let answer: (hits: SearchHit[]) => void = () => undefined;
+    const find = vi.spyOn(made.backend.search, 'find').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await openPalette(made);
+    await screen.findByTestId('search-kinds');
+    await typeIn('search-field', 'new card');
+    await waitFor(() => {
+      expect(command('create-card')).not.toBeNull();
+      expect(find).toHaveBeenCalledOnce();
+    });
+    await press(field(), 'Enter');
+    const before = made.router.route;
+    /** The answer comes; what it does to the page is done. */
+    const answered = async (): Promise<void> => {
+      answer([HIT]);
+      await settle();
+    };
+    return { made, before, answered };
+  }
+
+  it('go to the hit an Enter waited for, where nothing else was done', async () => {
+    const { made, answered } = await enteredEarly();
+    await answered();
+    expect(made.router.route).toMatchObject({ cardId: HIT.id });
+  });
+
+  it('keep the form opened, and its words, from an Enter pressed before', async () => {
+    const { made, before, answered } = await enteredEarly();
+    await press(field(), 'ArrowDown');
+    await press(field(), 'Enter');
+    await screen.findByTestId('create-form');
+    await typeIn('create-title', 'Typed meanwhile');
+    await answered();
+    expect(made.router.route).toBe(before);
+    expect(screen.getByTestId('create-title')).toHaveValue('Typed meanwhile');
+  });
+
+  it.each([
+    ['the arrows', () => press(field(), 'ArrowDown')],
+    ['a kind of hit', () => fireEvent.click(screen.getByRole('radio', { name: 'Boards' }))],
+    ['the button of the commands', () => fireEvent.click(screen.getByTestId('command-mode'))],
+    ['other words', () => typeIn('search-field', 'new cards')],
+  ])('take no one away by an Enter pressed before %s', async (_, act) => {
+    const { made, before, answered } = await enteredEarly();
+    await act();
+    await answered();
+    expect(made.router.route).toBe(before);
+    expect(screen.getByTestId('search-dialog')).toHaveAttribute('data-state', 'open');
+  });
+
+  it('wait to be chosen while boards are still asked for', async () => {
+    const made = await loaded();
+    vi.spyOn(made.backend.search, 'enabled').mockResolvedValue(true);
+    const find = vi.spyOn(made.backend.search, 'find').mockResolvedValue([]);
+    let answer: (boards: never[]) => void = () => undefined;
+    vi.spyOn(made.workspace, 'searchBoards').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await openPalette(made);
+    await screen.findByTestId('search-kinds');
+    await typeIn('search-field', 'dark mode');
+    // Before the hits, and once there are none: a board of that name may still come.
+    await press(field(), 'Enter');
+    await waitFor(() => {
+      expect(find).toHaveBeenCalledOnce();
+      expect(screen.getByTestId('search-dialog')).toHaveAttribute('data-status', 'none');
+    });
+    await settle();
+    expect(chosen()).toHaveAttribute('data-command', 'theme-dark');
+    await press(field(), 'Enter');
+    await settle();
+    expect(made.workspace.settings.theme).toBe('auto');
+    expect(screen.getByTestId('search-dialog')).toHaveAttribute('data-state', 'open');
+    answer([]);
+    await settle();
+    await press(field(), 'Enter');
+    await waitFor(() => {
+      expect(made.workspace.settings.theme).toBe('dark');
+    });
+  });
+
+  it('run at once when chosen, whatever is still asked for', async () => {
+    const made = await loaded();
+    vi.spyOn(made.workspace, 'searchBoards').mockReturnValue(new Promise(() => undefined));
+    await openPalette(made);
+    await typeIn('search-field', 'dark mode');
+    await press(field(), 'ArrowDown');
+    await press(field(), 'Enter');
+    await waitFor(() => {
+      expect(made.workspace.settings.theme).toBe('dark');
+    });
   });
 
   // Words the end-to-end tests and people search for: none of them starts a command.
@@ -391,6 +528,94 @@ describe('what a reader may do', () => {
     await press(field(), 'Enter');
     expect(await screen.findByTestId('create-form')).toBeInTheDocument();
     expect(ask.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it.each([404, 403] as const)(
+    'looks past a board that answers %i, to the next',
+    async (status) => {
+      const made = await loaded();
+      const [gone] = made.workspace.sidebar.flatMap((entry) => entry.containers);
+      const permissions = made.backend.myPermissions.bind(made.backend);
+      vi.spyOn(made.backend, 'myPermissions').mockImplementation((id) =>
+        id === gone?.id ? Promise.reject(new BackendError(status)) : permissions(id),
+      );
+      await openPalette(made);
+      await typeIn('search-field', '>new card');
+      await waitFor(() => {
+        expect(command('create-card')).not.toHaveAttribute('aria-disabled');
+      });
+      await press(field(), 'Enter');
+      await screen.findByTestId('create-form');
+      const target = screen.getByTestId<HTMLSelectElement>('create-target');
+      expect(target.value).not.toBe(gone?.id);
+      expect(target.value).not.toBe('');
+    },
+  );
+
+  it.each([
+    ['the connection', new BackendError(0)],
+    ['the server', new BackendError(503)],
+    [
+      'the account, on every board alike',
+      new BackendError(403, { reason: 'processing_suspended' }),
+    ],
+  ])('could not check where the refusal is of %s, not of a board', async (_, refused) => {
+    const made = await loaded();
+    const ask = vi.spyOn(made.backend, 'myPermissions').mockRejectedValue(refused);
+    await openPalette(made);
+    await typeIn('search-field', '>new card');
+    await waitFor(() => {
+      expect(command('create-card')).toHaveTextContent('Could not check');
+    });
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it('is asked of no board after the search closes', async () => {
+    const made = await loaded();
+    const boards = made.workspace.containers.filter((one) => one.kind === 'board');
+    expect(boards.length).toBeGreaterThan(2);
+    for (const { id } of boards) {
+      const members = made.world.members.get(id) ?? [];
+      made.world.members.set(
+        id,
+        members.map((one) => ({ ...one, role: 'viewer' as const })),
+      );
+    }
+    const permissions = made.backend.myPermissions.bind(made.backend);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const ask = vi.spyOn(made.backend, 'myPermissions').mockImplementation(async (id) => {
+      await answered;
+      return permissions(id);
+    });
+    await openPalette(made);
+    await typeIn('search-field', '>');
+    expect(ask).toHaveBeenCalledOnce();
+    await press(field(), 'Escape');
+    await waitFor(() => {
+      expect(screen.queryByTestId('search-dialog')).toBeNull();
+    });
+    answer();
+    await settle();
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it('is asked for the kinds the words find alone', async () => {
+    const made = await paletteWorld();
+    await placesIn(made, made.shared);
+    await made.workspace.load(made.shared);
+    const ask = vi.spyOn(made.backend, 'myPermissions');
+    await openPalette(made);
+    await typeIn('search-field', '>theme dark');
+    await settle();
+    expect(ask).not.toHaveBeenCalled();
+    await typeIn('search-field', '>wiki page');
+    await waitFor(() => {
+      expect(command('create-page')).not.toHaveAttribute('aria-disabled');
+    });
+    expect(ask).toHaveBeenCalledOnce();
   });
 });
 

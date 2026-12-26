@@ -40,8 +40,24 @@ export const EMPTY_DRAFT: Readonly<CreateDraft> = {
   currency: '',
 };
 
-/** The field that keeps a draft from being written. */
-export type DraftProblem = 'title' | 'entry' | 'date' | 'amount' | 'currency';
+/** The field that keeps a draft from being written; `note` for one too long. */
+export type DraftProblem = 'title' | 'entry' | 'note' | 'date' | 'amount' | 'currency';
+
+/**
+ * The most a note may hold: a body the server stores has 100,000 nodes, the
+ * document and two for each line, and 8 MiB, which this much text of any
+ * script is within, with what is written around that many lines.
+ */
+export const NOTE_MAX_LINES = 49_999;
+export const NOTE_MAX_CHARS = 1_000_000;
+
+/** The lines of a note, each a paragraph of what is made of it; the empty ones left out. */
+export function noteLines(note: string): string[] {
+  return note
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '');
+}
 
 /**
  * The containers one of `kind` can be made in, each once in the order given,
@@ -68,7 +84,12 @@ const codeOf = (draft: CreateDraft): string => draft.currency.trim().toUpperCase
 
 export function draftProblem(kind: CreateKind, draft: CreateDraft): DraftProblem | undefined {
   const untitled = draft.title.trim() === '';
-  if (kind === 'journal_entry') return untitled && draft.note.trim() === '' ? 'entry' : undefined;
+  if (kind === 'journal_entry') {
+    if (untitled && draft.note.trim() === '') return 'entry';
+    const long =
+      draft.note.length > NOTE_MAX_CHARS || noteLines(draft.note).length > NOTE_MAX_LINES;
+    return long ? 'note' : undefined;
+  }
   if (untitled) return 'title';
   const dated = parseCalendarDate(draft.date) !== undefined;
   if (kind === 'card') return draft.date === '' || dated ? undefined : 'date';

@@ -124,8 +124,13 @@
     outline-offset: 1px;
   }
 
+  /* As high as the field beside it, whose `roomy:` is this: the density chosen, or a finger. */
+  :global([data-density='comfortable']) .mode {
+    min-height: 2.75rem;
+  }
+
   @media (pointer: coarse) {
-    .mode {
+    :global(html:not([data-density])) .mode {
       min-height: 2.75rem;
     }
   }

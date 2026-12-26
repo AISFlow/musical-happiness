@@ -287,6 +287,101 @@ describe('an expense of a trip', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Write the amount as a number');
     expect(value('create-amount')).toBe('about ten');
   });
+
+  /** Two trips, each with a currency and days of its own, the first shown; the second’s settings held. */
+  async function twoTrips() {
+    const made = await paletteWorld();
+    const { trip: dollars } = await placesIn(made, made.shared);
+    const trips = await made.backend.trips();
+    vi.spyOn(made.backend, 'trips').mockResolvedValue(trips);
+    const yen = await trips.createTrip(made.shared, { title: 'Osaka', visibility: 'private' });
+    const days = { startDate: '2031-05-01', endDate: '2031-05-09' };
+    await trips.putSettings(made.shared, dollars.id, { defaultTripCurrency: 'USD', ...days });
+    await trips.putSettings(made.shared, yen.id, {
+      defaultTripCurrency: 'JPY',
+      startDate: '2032-06-01',
+      endDate: '2032-06-09',
+    });
+    await made.workspace.load(made.shared);
+    made.router.go({ workspaceId: made.shared, tripId: dollars.id });
+    const slow = held<undefined>();
+    const snapshot = trips.snapshot.bind(trips);
+    vi.spyOn(trips, 'snapshot').mockImplementation(async (workspaceId, id) => {
+      if (id === yen.id) await slow.promise;
+      return snapshot(workspaceId, id);
+    });
+    await openPalette(made);
+    await openForm('expense');
+    await waitFor(() => {
+      expect(value('create-currency')).toBe('USD');
+    });
+    const choose = (id: string) =>
+      fireEvent.change(screen.getByTestId('create-target'), { target: { value: id } });
+    return { made, yen, dollars, slow, choose, add: vi.spyOn(trips, 'add') };
+  }
+
+  it('is not written with the currency and the day of the trip chosen before', async () => {
+    const { made, yen, slow, choose, add } = await twoTrips();
+    await typeIn('create-title', 'Ramen');
+    await typeIn('create-amount', '1200');
+    await choose(yen.id);
+    expect(value('create-currency')).toBe('');
+    expect(value('create-date')).toBe('');
+    await make();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Write the currency as a code');
+    expect(add).not.toHaveBeenCalled();
+
+    // Its own come, and what was said of there being none goes.
+    slow.resolve(undefined);
+    await waitFor(() => {
+      expect(value('create-currency')).toBe('JPY');
+    });
+    expect(value('create-date')).toBe('2032-06-01');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await make();
+    await screen.findByTestId('create-made');
+    expect(add).toHaveBeenCalledExactlyOnceWith(made.shared, yen.id, 'expenses', {
+      title: 'Ramen',
+      amountMinor: 1200,
+      currency: 'JPY',
+      expenseDate: '2032-06-01',
+    });
+  });
+
+  it('starts as the trip chosen last says, though another answers after it', async () => {
+    const { yen, dollars, slow, choose } = await twoTrips();
+    await choose(yen.id);
+    await choose(dollars.id);
+    await waitFor(() => {
+      expect(value('create-currency')).toBe('USD');
+    });
+    slow.resolve(undefined);
+    await settle();
+    expect(value('create-currency')).toBe('USD');
+    expect(value('create-date')).toBe('2031-05-01');
+  });
+
+  it('keeps what was typed on another trip, though the trip before starts with the same', async () => {
+    const { made, yen, slow, choose, add } = await twoTrips();
+    await typeIn('create-title', 'Card fee');
+    await typeIn('create-amount', '3');
+    await typeIn('create-currency', 'USD');
+    await typeIn('create-date', '2031-05-01');
+    await choose(yen.id);
+    expect(value('create-currency')).toBe('USD');
+    expect(value('create-date')).toBe('2031-05-01');
+    slow.resolve(undefined);
+    await settle();
+    expect(value('create-currency')).toBe('USD');
+    await make();
+    await screen.findByTestId('create-made');
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      made.shared,
+      yen.id,
+      'expenses',
+      expect.objectContaining({ currency: 'USD', expenseDate: '2031-05-01' }),
+    );
+  });
 });
 
 describe('a refusal', () => {
@@ -339,6 +434,142 @@ describe('a refusal', () => {
     await make();
     expect(await screen.findByRole('alert')).toHaveTextContent('Write a title.');
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe('a form being sent', () => {
+  it.each(['card', 'page', 'journal_entry', 'expense'] as const)(
+    'takes no more of a %s, which the answer would throw away, until it is refused',
+    async (kind) => {
+      const made = await loaded();
+      const answer = held<never>();
+      await openPalette(made);
+      await openForm(kind);
+      if (kind === 'expense') {
+        await waitFor(() => {
+          expect(value('create-date')).not.toBe('');
+        });
+        await typeIn('create-amount', '42');
+        await typeIn('create-currency', 'USD');
+      }
+      await typeIn('create-title', 'Sent');
+      vi.spyOn(made.backend, 'createCard').mockReturnValue(answer.promise);
+      vi.spyOn(made.backend.wiki, 'createPage').mockReturnValue(answer.promise);
+      vi.spyOn(made.backend, 'journals').mockReturnValue(answer.promise);
+      vi.spyOn(made.backend, 'trips').mockReturnValue(answer.promise);
+      const form = screen.getByTestId('create-form');
+      const typed = [...form.querySelectorAll<HTMLInputElement>('input, textarea')];
+      expect(typed.length).toBeGreaterThan(0);
+      expect(typed.filter((one) => one.readOnly)).toEqual([]);
+      await make();
+      await waitFor(() => {
+        expect(typed.filter((one) => !one.readOnly)).toEqual([]);
+      });
+      expect(screen.getByTestId('create-target')).toBeDisabled();
+      // The focus stays: the reader is told there what comes of it.
+      expect(title()).toHaveFocus();
+
+      answer.reject(offline());
+      await screen.findByRole('alert');
+      expect(typed.filter((one) => one.readOnly)).toEqual([]);
+      expect(screen.getByTestId('create-target')).toBeEnabled();
+      expect(value('create-title')).toBe('Sent');
+    },
+  );
+
+  it('is not sent with a note no entry has room for, which stays to be shortened', async () => {
+    const made = await loaded();
+    const journals = await made.backend.journals();
+    vi.spyOn(made.backend, 'journals').mockResolvedValue(journals);
+    const create = vi.spyOn(journals, 'createEntry');
+    await openPalette(made);
+    await openForm('journal_entry');
+    const long = 'line\n'.repeat(50_000);
+    await typeIn('create-note', long);
+    await make();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The note is too long');
+    expect(create).not.toHaveBeenCalled();
+    expect(value('create-note')).toBe(long);
+    await typeIn('create-note', 'line');
+    await make();
+    await screen.findByTestId('create-made');
+    expect(create).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the place chosen, as it is changed by another meanwhile', () => {
+  it('has the due date it has now: none once its column is gone', async () => {
+    const made = await loaded();
+    const board = made.workspace.containers.find((one) => one.title === 'Content calendar');
+    if (!board) throw new Error('the seed has no calendar');
+    made.router.go({ workspaceId: made.shared, boardId: board.id });
+    const create = vi.spyOn(made.backend, 'createCard');
+    await openPalette(made);
+    await openForm('card');
+    await typeIn('create-title', 'Undated');
+    await typeIn('create-date', '2026-12-30');
+    const dates = board.cardProperties.filter((one) => one.type === 'date').map(({ id }) => id);
+    await made.other.patchContainer(board.id, { deletedCardProperties: dates });
+    await waitFor(() => {
+      expect(screen.queryByTestId('create-date')).toBeNull();
+    });
+    await make();
+    await screen.findByTestId('create-made');
+    expect(create).toHaveBeenCalledExactlyOnceWith(board.id, { title: 'Undated', properties: {} });
+  });
+
+  it('is written as it is once the reader has joined it, not as it was when they asked', async () => {
+    const made = await paletteWorld();
+    const { board: open } = await made.other.createBoard(
+      made.shared,
+      { title: 'Open board', visibility: 'open' },
+      firstKanban([], 'Board'),
+    );
+    await made.other.patchContainer(open.id, {
+      updatedCardProperties: [{ id: 'due', name: 'Due', type: 'date', options: [] }],
+    });
+    await made.workspace.load(made.shared);
+    made.router.go({ workspaceId: made.shared, boardId: open.id });
+    const joins = made.backend.joinContainer.bind(made.backend);
+    vi.spyOn(made.backend, 'joinContainer').mockImplementation(async (id) => {
+      const member = await joins(id);
+      // Told to its members, of whom the reader is one by now.
+      await made.other.patchContainer(open.id, { deletedCardProperties: ['due'] });
+      await settle();
+      return member;
+    });
+    const create = vi.spyOn(made.backend, 'createCard');
+    await openPalette(made);
+    await openForm('card');
+    await typeIn('create-title', 'Undated');
+    await typeIn('create-date', '2026-12-30');
+    await make();
+    await screen.findByTestId('create-made');
+    expect(create).toHaveBeenCalledExactlyOnceWith(open.id, { title: 'Undated', properties: {} });
+  });
+
+  it('is said to be gone once it is deleted, and another is taken instead', async () => {
+    const made = await loaded();
+    const doomed = made.workspace.containers.find((one) => one.title === 'Content calendar');
+    if (!doomed) throw new Error('the seed has no calendar');
+    made.router.go({ workspaceId: made.shared, boardId: doomed.id });
+    const create = vi.spyOn(made.backend, 'createCard');
+    await openPalette(made);
+    await openForm('card');
+    await typeIn('create-title', 'Moved');
+    await made.backend.deleteContainer(doomed.id);
+    expect(await screen.findByRole('alert')).toHaveTextContent('This place is no longer here.');
+    await make();
+    await settle();
+    expect(create).not.toHaveBeenCalled();
+    expect(value('create-title')).toBe('Moved');
+
+    const { value: next } = screen.getByTestId('create-target').querySelector('option') ?? {};
+    await fireEvent.change(screen.getByTestId('create-target'), { target: { value: next } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await make();
+    await screen.findByTestId('create-made');
+    expect(create.mock.calls.map(([id]) => id)).toEqual([next]);
   });
 });
 
@@ -494,6 +725,45 @@ describe('a palette closed before the answer', () => {
     expect(made.router.route).toBe(before);
     expect(report).toHaveBeenCalledWith('save', expect.any(BackendError));
   });
+
+  it.each(['journal_entry', 'expense'] as const)(
+    'writes no %s in a workspace left while the calls of its kind are fetched',
+    async (kind) => {
+      const made = await loaded();
+      const [journals, trips] = await Promise.all([made.backend.journals(), made.backend.trips()]);
+      const entry = vi.spyOn(journals, 'createEntry');
+      const expense = vi.spyOn(trips, 'add');
+      await openPalette(made);
+      await openForm(kind);
+      await typeIn('create-title', 'Late');
+      if (kind === 'expense') {
+        await waitFor(() => {
+          expect(value('create-date')).not.toBe('');
+        });
+        await typeIn('create-amount', '42');
+        await typeIn('create-currency', 'USD');
+      }
+      const fetched = held<undefined>();
+      const asked = [
+        vi.spyOn(made.backend, 'journals').mockImplementation(async () => {
+          await fetched.promise;
+          return journals;
+        }),
+        vi.spyOn(made.backend, 'trips').mockImplementation(async () => {
+          await fetched.promise;
+          return trips;
+        }),
+      ];
+      await make();
+      await settle();
+      expect(asked.flatMap((spy) => spy.mock.calls)).toHaveLength(1);
+      await made.workspace.enter(made.own);
+      fetched.resolve(undefined);
+      await settle();
+      expect(entry).not.toHaveBeenCalled();
+      expect(expense).not.toHaveBeenCalled();
+    },
+  );
 
   it('takes no one to what was made in a workspace they left', async () => {
     const made = await loaded();

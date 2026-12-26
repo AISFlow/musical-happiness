@@ -4,7 +4,9 @@
   else it needs. Enter in a field makes it, but never the Enter that ends a
   syllable an input method is putting together; in the note Enter is a new
   line, and ⌘/Ctrl+Enter makes it. Backspace in an empty title goes back to the
-  commands. Refused, what was typed stays, and why is said below it.
+  commands. Refused, what was typed stays, and why is said below it. While it is
+  being made the fields only show what was sent: anything typed then would go
+  with the answer.
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
@@ -141,6 +143,7 @@
       <select
         data-testid="create-target"
         value={form.targetId}
+        disabled={form.busy}
         onchange={(event) => {
           form.choose(event.currentTarget.value);
         }}
@@ -154,6 +157,7 @@
       <span>{m.command_title()}</span>
       <Input
         bind:value={form.draft.title}
+        readonly={form.busy}
         maxlength={TITLE_MAX[kind]}
         autocomplete="off"
         enterkeyhint="done"
@@ -165,12 +169,21 @@
     {#if kind === 'card' && form.hasDue}
       <label class="field">
         <span>{m.command_due()}</span>
-        <Input type="date" bind:value={form.draft.date} data-testid="create-date" />
+        <Input
+          type="date"
+          bind:value={form.draft.date}
+          readonly={form.busy}
+          data-testid="create-date"
+        />
       </label>
     {:else if kind === 'journal_entry'}
       <label class="field">
         <span>{m.command_note()}</span>
-        <textarea rows="4" bind:value={form.draft.note} data-testid="create-note"></textarea>
+        <textarea
+          rows="4"
+          bind:value={form.draft.note}
+          readonly={form.busy}
+          data-testid="create-note"></textarea>
       </label>
     {:else if kind === 'expense'}
       <div class="sum">
@@ -180,6 +193,7 @@
             inputmode="decimal"
             autocomplete="off"
             bind:value={form.draft.amount}
+            readonly={form.busy}
             data-testid="create-amount"
           />
         </label>
@@ -189,14 +203,30 @@
             autocomplete="off"
             autocapitalize="characters"
             maxlength={TRIP.currencyMaxChars}
-            bind:value={form.draft.currency}
+            bind:value={
+              () => form.draft.currency,
+              (value: string) => {
+                form.type('currency', value);
+              }
+            }
+            readonly={form.busy}
             data-testid="create-currency"
           />
         </label>
       </div>
       <label class="field">
         <span>{m.command_day()}</span>
-        <Input type="date" bind:value={form.draft.date} data-testid="create-date" />
+        <Input
+          type="date"
+          bind:value={
+            () => form.draft.date,
+            (value: string) => {
+              form.type('date', value);
+            }
+          }
+          readonly={form.busy}
+          data-testid="create-date"
+        />
       </label>
     {/if}
     {#if form.problem}
