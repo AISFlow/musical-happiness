@@ -7,17 +7,25 @@
   the list, and the article beside them), and one below that (a phone): the
   list, and the article over the whole pane once one is chosen, with a way
   back. The address says which article is open (`itemId`).
+
+  With a keyboard the articles are gone through without a mouse (`reader-keys.ts`).
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { wantsSnapshot, type ReaderApi, type ReaderItem } from '$lib/state/reader-types.ts';
+  import {
+    wantsSnapshot,
+    type ReaderApi,
+    type ReaderFilter,
+    type ReaderItem,
+  } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
   import ReaderRail from './ReaderRail.svelte';
+  import { neighbourAt, readerCommand, sameList } from './reader-keys.ts';
   import { ReaderStore } from './reader-store.svelte.ts';
   import './reader-panes.css';
 
@@ -56,7 +64,71 @@
     untrack(() => void current.show(id));
   });
 
+  let screen = $state<HTMLElement>();
   let pane = $state<HTMLElement>();
+
+  /** The article open and the rows of the list it was last in: archived, it is no longer there. */
+  let stood: { id: string; list: ReaderFilter; rows: readonly ReaderItem[] } | undefined;
+  $effect(() => {
+    const [rows, list] = [store.items, store.shown];
+    if (itemId && list && rows.some((row) => row.id === itemId)) stood = { id: itemId, list, rows };
+  });
+
+  /**
+   * Opens the article after or before the one open. At the end of the list its next page is
+   * read, and the place looked up again: the article open may have left the list meanwhile.
+   */
+  async function step(by: 1 | -1): Promise<void> {
+    const [from, list] = [itemId, store.filter];
+    // The rows of another list are still shown while the first page of this one is read.
+    if (store.listing && store.shown !== list) return;
+    for (;;) {
+      const was =
+        stood && stood.id === from && sameList(stood.list, store.shown) ? stood : undefined;
+      const at = neighbourAt(store.items, from, was?.rows, by);
+      const next = store.items[at];
+      if (next) {
+        await goTo(next);
+        return;
+      }
+      const cursor = store.nextCursor;
+      if (by === -1 || !cursor) return;
+      await store.list(list, true);
+      // Another article or list was chosen meanwhile, or the page could not be read.
+      if (itemId !== from || store.filter !== list || store.nextCursor === cursor) return;
+    }
+  }
+
+  async function goTo(item: ReaderItem): Promise<void> {
+    onOpen(item.id);
+    await tick();
+    const card = screen?.querySelector<HTMLElement>('.reader-list a[aria-current="page"]');
+    card?.scrollIntoView({ block: 'nearest' });
+    // The focus on a card goes along: Enter opens the card it is on.
+    if (card?.closest('.reader-list')?.contains(document.activeElement)) {
+      card.focus({ preventScroll: true });
+    }
+  }
+
+  /** Turns the star or the archive of the article shown over, and says which it is now. */
+  async function mark(what: 'star' | 'archive'): Promise<void> {
+    const item = store.open?.item;
+    const changed = item && (await store.marks.turn(item, what));
+    if (!changed) return;
+    if (what === 'star') {
+      store.say(changed.isStarred ? m.reader_notice_starred() : m.reader_notice_unstarred());
+    } else {
+      store.say(changed.isArchived ? m.reader_notice_archived() : m.reader_notice_unarchived());
+    }
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    const command = readerCommand(event);
+    if (!command) return;
+    event.preventDefault();
+    if (command === 'star' || command === 'archive') void mark(command);
+    else void step(command === 'next' ? 1 : -1);
+  }
 
   /**
    * Fetches the page of `item`, the article open. Focus stays where it was: on the button
@@ -82,7 +154,9 @@
   }
 </script>
 
-<div class="reader-screen" bind:clientWidth={width} data-testid="reader-screen">
+<svelte:window {onkeydown} />
+
+<div class="reader-screen" bind:this={screen} bind:clientWidth={width} data-testid="reader-screen">
   <h1 class="reader-heading">{m.reader_title()}</h1>
   <div class="reader-layout" data-open={itemId ? 'true' : 'false'}>
     <section class="reader-rail" aria-label={m.reader_views_label()}>
@@ -137,6 +211,7 @@
         <!-- The way back stands with what is said, on the first screen of a phone. -->
         <div class="article-empty">
           <p>{m.reader_open_empty()}</p>
+          <p class="keys" data-testid="reader-keys">{m.reader_keys()}</p>
           {#if itemId}
             <!-- An article that could not be read covers the list on a phone: the way back. -->
             <div class="reader-back">
@@ -191,6 +266,18 @@
 
   .article-empty p {
     margin: 0;
+  }
+
+  /* Said to those who likely have a keyboard. */
+  .article-empty .keys {
+    display: none;
+    font-size: 0.8125rem;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .article-empty .keys {
+      display: block;
+    }
   }
 
   .reader-pane:focus-visible {

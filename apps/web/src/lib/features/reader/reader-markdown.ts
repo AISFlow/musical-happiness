@@ -16,6 +16,9 @@ const OPTIONS = { gfm: true, breaks: false } as const;
 /** How deep lists and quotes are drawn; deeper is drawn as its text. */
 const MOST_DEPTH = 24;
 
+/** The headings an article is drawn with. */
+export const HEADINGS = 'h2, h3, h4';
+
 /** `href` where it is an http(s) address, as the browser reads it; otherwise nothing. */
 export function safeHref(href: string): string | undefined {
   try {
@@ -123,6 +126,7 @@ class Drawing {
         return;
       case 'heading': {
         const heading = token as Tokens.Heading;
+        // The first level is the title's, over the text (`HEADINGS`).
         const level = Math.min(Math.max(heading.depth, 2), 4);
         this.inline(heading.tokens, this.#el(`h${level}` as 'h2' | 'h3' | 'h4', parent));
         return;
@@ -250,14 +254,55 @@ export function markHighlights(root: HTMLElement, highlights: readonly Marked[])
   }
 }
 
-/** The quote of a passage in Markdown: `> quote — [title](url)`. */
-export function quoteMarkdown(quote: string, title: string, url: string): string {
-  const lines = quote
+/** The lines of `text`, each quoted. */
+const quoted = (text: string): string[] =>
+  text
     .trim()
     .split(/\r?\n/)
     .map((line) => `> ${line}`);
+
+/** `[title](url)`, whatever the title and the address hold. */
+function linkMarkdown(title: string, url: string): string {
   const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
   const href = url.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll(' ', '%20');
+  return `[${label}](${href})`;
+}
+
+/** The quote of a passage in Markdown: `> quote — [title](url)`. */
+export function quoteMarkdown(quote: string, title: string, url: string): string {
+  const lines = quoted(quote);
   const last = lines.pop() ?? '>';
-  return [...lines, `${last} — [${label}](${href})`].join('\n');
+  return [...lines, `${last} — ${linkMarkdown(title, url)}`].join('\n');
+}
+
+/**
+ * `text` with what Markdown would read as markup escaped: what a page or a note says is text.
+ * At the start of a line that is a heading (`#`, or `=` and `-` under a text), an item of a list
+ * (`-`, `+`, `1.`, `1)`) and the spaces that make a line code, which are left out.
+ */
+const asText = (text: string): string =>
+  text.replace(
+    /^[ \t]*(?:([-+=#])|(\d{1,9})([.)])(?=\s|$))|^[ \t]+|[\\`*_[\]<>~$]/gm,
+    (found: string, sign?: string, number?: string, stop?: string) => {
+      if (sign !== undefined) return `\\${sign}`;
+      if (number !== undefined) return `${number}\\${stop ?? ''}`;
+      return found.trim() && `\\${found}`;
+    },
+  );
+
+/**
+ * The highlights of an article in Markdown, to paste into a page, a diary or a card: a heading
+ * that links to where it is from, then each passage quoted with its note under it, in the
+ * order given.
+ */
+export function highlightsMarkdown(
+  title: string,
+  url: string,
+  highlights: readonly { quoteText: string; note: string }[],
+): string {
+  const parts = highlights.flatMap(({ quoteText, note }) => [
+    quoted(asText(quoteText)).join('\n'),
+    ...(note.trim() ? [asText(note.trim())] : []),
+  ]);
+  return `${[`## ${linkMarkdown(title, url)}`, ...parts].join('\n\n')}\n`;
 }

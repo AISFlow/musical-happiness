@@ -1,4 +1,7 @@
-<!-- Open reader article: title, tools, Markdown body with highlights, and `#hl-{id}` scroll. -->
+<!--
+  Open reader article: title, tools, the way to its headings and how far it was read,
+  Markdown body with highlights, and `#hl-{id}` scroll.
+-->
 <script lang="ts">
   import { untrack } from 'svelte';
   import ArchiveIcon from '@lucide/svelte/icons/archive';
@@ -16,7 +19,10 @@
 
   import ReaderHighlightPopover from './ReaderHighlightPopover.svelte';
   import ReaderHighlights from './ReaderHighlights.svelte';
+  import ReaderOutline from './ReaderOutline.svelte';
+  import ReaderProgress from './ReaderProgress.svelte';
   import { drawMarkdown, markHighlights, safeHref, selectionIn } from './reader-markdown.ts';
+  import { goToHeading, minutesToRead, outlineOf, type OutlineEntry } from './reader-outline.ts';
   import type { ReaderStore } from './reader-store.svelte.ts';
   import { readTypography, writeTypography } from './typography.ts';
 
@@ -41,9 +47,15 @@
   let pressingMark = false;
   let confirmingDelete = $state(false);
   let at = $state.raw<{ top: number; left: number }>({ top: 0, left: 0 });
+  /** The headings of the text as it was drawn last. */
+  let outline = $state.raw<readonly OutlineEntry[]>([]);
   let drawnKey: string | undefined;
   let followedHash: string | undefined;
 
+  /** Heard and focused as ever, but not to be pressed (`ReaderMarks.free`). */
+  const held = $derived(!store.marks.free(item));
+  const markdown = $derived(detail.contentMarkdown);
+  const minutes = $derived(minutesToRead(markdown));
   const meta = $derived(
     [
       item.siteName,
@@ -51,7 +63,7 @@
       item.publishedAt === null
         ? ''
         : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(item.publishedAt),
-      m.reader_minutes({ minutes: Math.max(item.readingMinutes, 1) }),
+      m.reader_reading_time({ minutes }),
     ]
       .filter(Boolean)
       .join(' · '),
@@ -69,6 +81,9 @@
   function draw(node: HTMLElement): void {
     const key = renderKey;
     if (drawnKey === key) return;
+    // The pane is the same for every article: a new one is read from its top.
+    const pane = drawnKey === undefined ? node.closest('.reader-pane') : null;
+    if (pane) pane.scrollTop = 0;
     drawnKey = key;
     drawMarkdown(
       untrack(() => detail.contentMarkdown),
@@ -78,6 +93,7 @@
       node,
       untrack(() => detail.highlights),
     );
+    outline = outlineOf(node);
     followHash();
   }
 
@@ -176,6 +192,7 @@
   data-serif={typography.serif ? 'true' : undefined}
   data-large={typography.large ? 'true' : undefined}
 >
+  <ReaderProgress {body} />
   <header class="reader-head">
     <div class="head-row">
       <span class="reader-back">
@@ -186,24 +203,32 @@
       <div class="tools" role="toolbar" aria-label={m.reader_title()}>
         <IconButton
           label={m.reader_star()}
+          tooltip="{m.reader_star()} (S)"
+          aria-keyshortcuts="s"
           aria-pressed={item.isStarred}
+          aria-disabled={held}
           data-testid="reader-star"
-          onclick={() => void store.change(item, { isStarred: !item.isStarred })}
+          onclick={() => void store.marks.turn(item, 'star')}
         >
           <StarIcon />
         </IconButton>
         <IconButton
           label={m.reader_archive()}
+          tooltip="{m.reader_archive()} (E)"
+          aria-keyshortcuts="e"
           aria-pressed={item.isArchived}
+          aria-disabled={held}
           data-testid="reader-archive"
-          onclick={() => void store.change(item, { isArchived: !item.isArchived })}
+          onclick={() => void store.marks.turn(item, 'archive')}
         >
           <ArchiveIcon />
         </IconButton>
         <IconButton
           label={m.reader_mark_unread()}
           aria-pressed={!item.isRead}
-          onclick={() => void store.change(item, { isRead: !item.isRead })}
+          aria-disabled={held}
+          data-testid="reader-unread"
+          onclick={() => void store.marks.turn(item, 'read')}
         >
           <MailIcon />
         </IconButton>
@@ -226,7 +251,7 @@
         <span class="tools-sep" aria-hidden="true"></span>
         <IconButton
           label={m.reader_item_delete()}
-          disabled={store.busy}
+          disabled={store.busy || store.opening}
           data-testid="reader-delete"
           class="text-muted-foreground hover:text-destructive"
           onclick={() => (confirmingDelete = true)}
@@ -236,7 +261,7 @@
       </div>
     </div>
     <h2 class="title" data-testid="reader-article-title">{item.title}</h2>
-    <p class="meta">{meta}</p>
+    <p class="meta" data-testid="reader-meta">{meta}</p>
     <p class="source">
       <span class="badge" title={m.reader_snapshot_hint()} data-testid="reader-snapshot">
         {m.reader_snapshot()}
@@ -252,6 +277,14 @@
         <ExternalLinkIcon aria-hidden="true" />
       </a>
     </p>
+    {#if outline.length >= 2}
+      <ReaderOutline
+        entries={outline}
+        onGo={(at: number) => {
+          if (body) goToHeading(body, at);
+        }}
+      />
+    {/if}
   </header>
 
   <div class="reader-columns">
@@ -295,6 +328,12 @@
     flex-wrap: wrap;
     gap: 0.125rem;
     margin-inline-start: auto;
+  }
+
+  /* Only what is held for long is seen to be: a mark is most often taken at once. */
+  .tools :global([aria-disabled='true']) {
+    opacity: 0.5;
+    transition: opacity 0.1s 0.3s;
   }
 
   .tools :global([aria-pressed='true']) {

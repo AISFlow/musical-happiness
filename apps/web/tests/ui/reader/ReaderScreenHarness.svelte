@@ -9,12 +9,14 @@
 
   interface Props {
     reader: () => Promise<ReaderApi>;
-    itemId: string;
+    itemId: string | undefined;
     /** Is given the way to open another article, as following its link does. */
-    opens: (open: (id: string) => void) => void;
+    opens: (open: (id: string | undefined) => void) => void;
+    /** Told of the article the screen asks for, which it does not open by itself. */
+    onOpen?: (id: string | undefined) => void;
   }
 
-  let { reader, itemId: first, opens }: Props = $props();
+  let { reader, itemId: first, opens, onOpen = () => undefined }: Props = $props();
 
   let itemId = $state(untrack(() => first));
   untrack(() => {
@@ -24,10 +26,4 @@
   });
 </script>
 
-<ReaderScreen
-  {reader}
-  workspaceId="ws"
-  {itemId}
-  hrefOf={() => '/reader'}
-  onOpen={() => undefined}
-/>
+<ReaderScreen {reader} workspaceId="ws" {itemId} hrefOf={() => '/reader'} {onOpen} />

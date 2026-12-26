@@ -142,6 +142,10 @@
   );
 </script>
 
+{#snippet composer(previous: GoalCheckin | null)}
+  <CheckinComposer {current} {manualPercent} {previous} saving={store.saving} onPost={checkIn} />
+{/snippet}
+
 <div
   class="goals"
   data-testid="goals-page"
@@ -287,7 +291,7 @@
           {m.goals_checkin_open()}
         </Button>
       {:else}
-        <CheckinComposer {current} {manualPercent} saving={store.saving} onPost={checkIn} />
+        {@render composer(detail.view.latestCheckin)}
       {/if}
       <h3>{m.goals_timeline_title()}</h3>
       <CheckinTimeline
@@ -308,7 +312,7 @@
 {#if compact && detail && !archived && !dropped}
   <BottomSheet bind:open={sheet} title={m.goals_checkin_title()} subtitle={detail.view.goal.title}>
     <div class="sheet">
-      <CheckinComposer {current} {manualPercent} saving={store.saving} onPost={checkIn} />
+      {@render composer(detail.view.latestCheckin)}
     </div>
   </BottomSheet>
 {/if}

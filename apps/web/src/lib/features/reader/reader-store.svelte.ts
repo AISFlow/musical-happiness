@@ -26,11 +26,13 @@ import {
   type ReaderImported,
 } from '$lib/state/reader-types.ts';
 
+import { ReaderMarks } from './reader-marks.svelte.ts';
 import { readerProblem } from './reader-problem.ts';
 
 export class ReaderStore {
   readonly workspaceId: string;
   readonly #api: () => Promise<ReaderApi>;
+  readonly marks = new ReaderMarks(this);
 
   feeds = $state.raw<ReaderFeed[]>([]);
   counts = $state.raw(NO_READER_COUNTS);
@@ -47,7 +49,7 @@ export class ReaderStore {
 
   #doingCount = $state(0);
   /** The filter `items` and `nextCursor` are of: the last whose first page was read. */
-  #shown: ReaderFilter | undefined;
+  shown = $state.raw<ReaderFilter | undefined>(undefined);
   /** The items deleted here: a list asked for before a deletion never shows one again. */
   readonly #removed: Partial<Record<string, true>> = {};
   #listAsked = 0;
@@ -57,7 +59,7 @@ export class ReaderStore {
   /** The latest succeeded mutation per item so stale list/snapshot reads never clobber it. */
   readonly #mutated: Partial<Record<string, { at: number; item: ReaderItem }>> = {};
   /** Per-item serialization tail for overlapping `change()` writes. */
-  readonly #changeQueue: Partial<Record<string, Promise<void>>> = {};
+  readonly #changeQueue: Partial<Record<string, Promise<ReaderItem | undefined>>> = {};
   #changes = 0;
   #left = false;
   #feeding: AbortController | undefined;
@@ -130,7 +132,7 @@ export class ReaderStore {
     this.#listing?.abort();
     const listing = new AbortController();
     [this.#listing, this.filter, this.listing] = [listing, filter, true];
-    const paging = more && this.#shown === filter;
+    const paging = more && this.shown === filter;
     try {
       const api = await this.#api();
       if (this.#isLeft() || asked !== this.#listAsked) return;
@@ -151,7 +153,7 @@ export class ReaderStore {
         return drop ? [] : [next];
       });
       this.items = paging ? [...this.items, ...kept] : kept;
-      [this.nextCursor, this.#shown] = [page.nextCursor, filter];
+      [this.nextCursor, this.shown] = [page.nextCursor, filter];
     } catch (error) {
       if (!this.#isLeft() && asked === this.#listAsked && !listing.signal.aborted) {
         this.say(readerProblem(error));
@@ -208,23 +210,25 @@ export class ReaderStore {
     if (this.open?.item.id === item.id) this.open = { ...this.open, item };
   }
 
-  /** Changes an item; overlapping writes to the same item run in order so a later failure keeps an earlier write. */
-  change(item: ReaderItem, change: ReaderItemChange): Promise<void> {
-    if (this.#isLeft()) return Promise.resolve();
+  /** Changes an item, and gives it as it is then, or none. Overlapping writes to one run in order: a later failure keeps an earlier write. */
+  change(item: ReaderItem, change: ReaderItemChange): Promise<ReaderItem | undefined> {
+    if (this.#isLeft()) return Promise.resolve(undefined);
     const prev = this.#changeQueue[item.id] ?? Promise.resolve();
     const tracked = prev
       .then(async () => {
-        if (this.#isLeft() || this.#removed[item.id]) return;
+        if (this.#isLeft() || this.#removed[item.id]) return undefined;
         try {
           const api = await this.#api();
-          if (this.#isLeft() || this.#removed[item.id]) return;
+          if (this.#isLeft() || this.#removed[item.id]) return undefined;
           const changed = await api.patchItem(this.workspaceId, item.id, change);
-          if (this.#isLeft() || this.#removed[item.id]) return;
+          if (this.#isLeft() || this.#removed[item.id]) return undefined;
           this.#mutated[item.id] = { at: ++this.#changes, item: changed };
           this.#replace(changed);
           void this.loadFeeds();
+          return changed;
         } catch (error) {
           if (!this.#isLeft()) this.say(readerProblem(error));
+          return undefined;
         }
       })
       .finally(() => {

@@ -3,13 +3,23 @@
   week, what is in the way, what next week is about). The progress it keeps is
   the goal's as the server reads it for the poster from its key results; a goal
   without them takes the progress set here. The fields empty once it is posted.
-  On a compact page it sits in a bottom sheet (`GoalDetailPane`).
+  Over them stands what the last check-in said this week would be about, to be
+  answered: one press puts it into the progress. On a compact page it sits in a
+  bottom sheet (`GoalsWorkspace`).
 -->
 <script lang="ts">
+  import { tick } from 'svelte';
+  import CornerDownLeftIcon from '@lucide/svelte/icons/corner-down-left';
+
   import { GOALS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { CHECKIN_STATUSES, toneOf } from '$lib/logic/goal-view.ts';
-  import type { CheckinStatus, CreateGoalCheckinRequest } from '$lib/state/goal-types.ts';
+  import type {
+    CheckinStatus,
+    CreateGoalCheckinRequest,
+    GoalCheckin,
+  } from '$lib/state/goal-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { statusLabel } from './goal-labels.ts';
@@ -22,12 +32,14 @@
      * absent where key results make it.
      */
     manualPercent: number | undefined;
+    /** The check-in before this one, whose focus for the week is looked back on. */
+    previous?: GoalCheckin | null | undefined;
     saving: boolean;
     /** Posts the check-in; whether it was posted. */
     onPost: (request: CreateGoalCheckinRequest) => Promise<boolean>;
   }
 
-  let { current, manualPercent, saving, onPost }: Props = $props();
+  let { current, manualPercent, previous, saving, onPost }: Props = $props();
 
   const uid = $props.id();
   let status = $derived<CheckinStatus>(current);
@@ -36,6 +48,32 @@
   let blockersNote = $state('');
   let nextFocusNote = $state('');
   let failed = $state(false);
+  let progressField = $state<HTMLTextAreaElement>();
+
+  const lastFocus = $derived(previous?.nextFocusNote.trim() ?? '');
+  const lastDay = $derived(
+    previous &&
+      new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(previous.createdAt),
+  );
+  const pulled = $derived(lastFocus !== '' && progressNote.includes(lastFocus));
+  /** The progress with the last focus after what is written of it. */
+  const joined = $derived.by(() => {
+    const written = progressNote.trimEnd();
+    return written ? `${written}\n${lastFocus}` : lastFocus;
+  });
+  /** How many characters `joined` is over what the server takes, which counts whole characters. */
+  const over = $derived(
+    pulled ? 0 : Math.max(0, Array.from(joined).length - GOALS.checkinNoteMaxChars),
+  );
+
+  /** Takes the last focus into the progress, whole or not at all, to go on writing from there. */
+  async function pullLastFocus(): Promise<void> {
+    if (pulled || over > 0) return;
+    progressNote = joined;
+    await tick();
+    progressField?.focus();
+    progressField?.setSelectionRange(progressNote.length, progressNote.length);
+  }
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -58,6 +96,29 @@
 </script>
 
 <form class="composer" data-testid="checkin-composer" onsubmit={submit}>
+  {#if lastFocus}
+    <div class="last" data-testid="checkin-last-focus">
+      <p class="last-day">{m.goals_checkin_last_focus({ date: lastDay ?? '' })}</p>
+      <p class="last-note">{lastFocus}</p>
+      <Button
+        variant="outline"
+        size="sm"
+        class="roomy:min-h-touch"
+        disabled={pulled || over > 0}
+        aria-describedby={over > 0 ? `${uid}-over` : undefined}
+        data-testid="checkin-pull-focus"
+        onclick={() => void pullLastFocus()}
+      >
+        <CornerDownLeftIcon aria-hidden="true" />
+        {m.goals_checkin_pull_focus()}
+      </Button>
+      {#if over > 0}
+        <p id="{uid}-over" data-testid="checkin-focus-over">
+          {m.goals_checkin_focus_over({ count: over })}
+        </p>
+      {/if}
+    </div>
+  {/if}
   <fieldset>
     <legend>{m.goals_checkin_light()}</legend>
     <div class="lights">
@@ -95,6 +156,7 @@
       rows="2"
       maxlength={GOALS.checkinNoteMaxChars}
       bind:value={progressNote}
+      bind:this={progressField}
       data-testid="checkin-progress"></textarea>
   </label>
   <label class="line">
@@ -125,6 +187,30 @@
   .composer {
     display: grid;
     gap: 0.75rem;
+  }
+  .last {
+    display: grid;
+    justify-items: start;
+    gap: 0.375rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--border);
+    border-inline-start: 3px solid var(--primary);
+    border-radius: var(--radius);
+    font-size: 0.875rem;
+  }
+  .last p {
+    margin: 0;
+  }
+  .last-day {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+  }
+  .last-note {
+    max-width: 100%;
+    max-height: 7.5rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   fieldset {
     margin: 0;
