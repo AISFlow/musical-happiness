@@ -104,6 +104,12 @@ describe('the link to a section', () => {
     expect(screen.getAllByTestId('site-section-copy')).toHaveLength(2);
     expect(screen.getByRole('heading', { name: 'Tools' })).toBe(link('Tools').closest('h2'));
     expect(screen.getByRole('heading', { name: 'See Other page' })).toBeInTheDocument();
+    // A browser reads the button's name out with the heading's; the names worked out here do not.
+    const named = screen.getAllByRole('heading', { level: 2 });
+    expect(named.map((each) => each.getAttribute('aria-label'))).toEqual([
+      'Tools',
+      'See Other page',
+    ]);
   });
 
   it('is made for many headings by looking through the body once', async () => {
