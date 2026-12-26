@@ -372,7 +372,7 @@ class CopyWriter {
         const around = marks.filter(({ opening }) => opening === '[');
         return [
           { written: escaped(text.slice(0, start)), marks: around },
-          { written: escaped(text.slice(start, end)), marks },
+          { written: escaped(text.slice(start, end)), marks, isText: around.length === 0 },
           { written: escaped(text.slice(end)), marks: around },
         ];
       }

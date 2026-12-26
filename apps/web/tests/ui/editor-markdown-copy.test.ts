@@ -325,18 +325,54 @@ describe('a body copied as Markdown', () => {
     }
   });
 
-  it('closes every mark, whatever letters and signs stand around it', () => {
-    const letters = fc.constantFrom(...Array.from('가는a1!?.,"()“”、€*_~<&\\ '));
+  it.each<[string, DocNode[], string]>([
+    [
+      'a link after it',
+      [text('중요!', 'bold'), text('https://b.test'), text('manual', link(ADDRESS))],
+      `<strong>중요!</strong>https\\://b.test[manual](${ADDRESS})`,
+    ],
+    ['a mark it ends in', [text('https://b.test', 'bold'), text('는')], '**https\\://b.test**는'],
+    ['a mark after it', [text('www.b.test'), text('굵게', 'bold')], 'www\\.b.test**굵게**'],
+    ['code after it', [text('http://b.test'), text('x', 'code')], 'http\\://b.test`x`'],
+    ['a sign escaped in it', [text('https://b.test/~user')], 'https\\://b.test/\\~user'],
+  ])('makes no link of an address in the text that would take %s', (_kind, line, written) => {
+    expect(copied(paragraph(...line))).toBe(`${written}\n`);
+    expect(readBack(written)).toEqual(canonical([paragraph(...line)]));
+  });
+
+  it('leaves an address as it is where nothing would be taken', () => {
+    for (const line of [
+      [text('see https://b.test now')],
+      [text('https://b.test', 'bold'), text(' 는')],
+      [text('https://b.test', 'bold'), text(', 꼭')],
+      // A tag ends an address.
+      [text('https://b.test'), text('(a)', 'bold')],
+    ]) {
+      expect(copied(paragraph(...line))).toContain('https://b.test');
+    }
+  });
+
+  it('closes every mark, whatever letters, signs and addresses stand around it', () => {
+    const letters = fc.constantFrom(
+      ...Array.from('가는a1!?.,"()“”、€*_~<&\\ '),
+      ...['https://b.test', 'www.b.test', 'http://b.test/a_b'],
+    );
     const run = fc.record({
       words: fc.string({ unit: letters, minLength: 1, maxLength: 4 }),
       marks: fc.subarray(['bold', 'italic', 'strike']),
       linked: fc.boolean(),
     });
-    /** Each letter of a line with its marks. A space has none, and none is kept at the line's ends. */
+    /**
+     * Each letter of a line with its marks. A space has none, and none is kept at the line's
+     * ends. An address in the text may come back as a link to itself.
+     */
     const lettersOf = (nodes: readonly DocNode[] = []): string =>
       nodes
         .flatMap(({ text: words = '', marks = [] }) => {
-          const names = marks.map(({ type }) => type).sort();
+          const names = marks
+            .filter(({ type, attrs }) => type !== 'link' || attrs?.href === ADDRESS)
+            .map(({ type }) => type)
+            .sort();
           return Array.from(words, (letter) =>
             letter === ' ' ? ' ' : `${letter}${names.join('+')};`,
           );

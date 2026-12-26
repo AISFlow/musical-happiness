@@ -32,6 +32,8 @@ export interface Open {
 export interface Piece {
   readonly written: string;
   readonly marks: readonly Open[];
+  /** Whether it is neither code nor between a link's brackets: Markdown links an address in it. */
+  readonly isText?: boolean;
 }
 
 export const attr = (of: DocNode | DocMark, name: string): string => {
@@ -164,9 +166,9 @@ function unmixed(pieces: readonly Piece[]): readonly Piece[] {
     return here !== '' && next && starred(next) !== '' && starred(next) !== here;
   });
   if (!mixed) return pieces;
-  return pieces.map(({ written, marks }) => ({
-    written,
-    marks: marks.map((mark) =>
+  return pieces.map((piece) => ({
+    ...piece,
+    marks: piece.marks.map((mark) =>
       mark.opening === '*' ? { ...mark, opening: '_', closing: '_' } : mark,
     ),
   }));
@@ -250,18 +252,51 @@ function readable(pieces: readonly Piece[]): readonly Piece[] {
   return written;
 }
 
+/** The signs Markdown leaves out of the end of a bare address. */
+const NO_SIGN_AFTER_ADDRESS = /[^?!.,:*_~'"]/;
+
+/** Whether an address right before the chunk `from` goes on into it: it does up to a space or a `<`. */
+function goesOn(chunks: readonly string[], from: number): boolean {
+  for (let index = from; index < chunks.length; index += 1) {
+    const next = NO_SIGN_AFTER_ADDRESS.exec(chunks[index] ?? '')?.[0];
+    if (next !== undefined) return !/[\s<]/.test(next);
+  }
+  return false;
+}
+
+/** An address Markdown makes a link of without brackets: all up to a space or a `<`. */
+const ADDRESS = /(?:(?:https?|ftp):\/\/|www\.)[^\s<]*/gi;
+
+/**
+ * `text` in which no address takes more than itself: a backslash of an escaped sign, which it
+ * would show, or, where it goes on past the end, the marks and the link right after it.
+ */
+function withoutLinks(text: string, isGoingOn: () => boolean): string {
+  return text.replace(ADDRESS, (address, at: number) =>
+    address.includes('\\') || (at + address.length === text.length && isGoingOn())
+      ? address.replace(/(?:https?|ftp)(?=:\/\/)|www(?=\.)/gi, '$&\\')
+      : address,
+  );
+}
+
 /** Pieces after one another, each mark closed only where the next piece is without it. */
 export function joined(pieces: readonly Piece[]): string {
   const shown = readable(unmixed(pieces.filter(({ written }) => written !== '')));
-  let line = '';
-  for (let index = 0; index <= shown.length; index += 1) {
-    const { closing, opening } = edgeAt(shown, index);
-    const next = opening + (shown[index]?.written ?? '');
+  const edges = Array.from({ length: shown.length + 1 }, (_, index) => edgeAt(shown, index));
+  // The marks before each piece, then the piece; the marks after the last, then nothing.
+  const chunks = edges.flatMap(({ closing, opening }, index) => [
+    closing + opening,
+    shown[index]?.written ?? '',
+  ]);
+  for (const [index, { written, isText }] of shown.entries()) {
+    const at = 2 * index + 1;
+    const next = (edges[index + 1]?.opening ?? '') + (shown[index + 1]?.written ?? '');
+    let text = written;
     // `![` would start an image.
-    if (closing === '' && next.startsWith('[') && line.endsWith('!')) {
-      line = `${line.slice(0, -1)}\\!`;
+    if (text.endsWith('!') && edges[index + 1]?.closing === '' && next.startsWith('[')) {
+      text = `${text.slice(0, -1)}\\!`;
     }
-    line += closing + next;
+    chunks[at] = isText ? withoutLinks(text, () => goesOn(chunks, at + 1)) : text;
   }
-  return line;
+  return chunks.join('');
 }
