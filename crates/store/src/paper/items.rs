@@ -7,9 +7,7 @@ use fvoci_model::dav::library_item::{
     LibraryItem, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::paper::passages::PieceKind;
-use fvoci_model::paper::{
-    IngestStatus, PaperScope, PaperVisibilityKind, ParsedBibEntry, SkipReason,
-};
+use fvoci_model::paper::{IngestStatus, PaperVisibilityKind, ParsedBibEntry, SkipReason};
 
 use crate::Store;
 use crate::dav::DAV_NODE_COLUMNS;
@@ -141,63 +139,7 @@ pub(crate) fn push_item_visible_sql(sql: &mut Sql, caller_id: &str, workspace_id
         .push("))");
 }
 
-fn push_scope_where(sql: &mut Sql, caller_id: &str, workspace_id: &str, scope_filter: PaperScope) {
-    match scope_filter {
-        PaperScope::All => push_item_visible_sql(sql, caller_id, workspace_id),
-        PaperScope::Mine => {
-            sql.push_bind("(li.owner_id = ", Id(caller_id))
-                .push_bind(
-                    " AND (li.visibility = 'owner' OR li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push("))");
-        }
-        PaperScope::Shared => {
-            sql.push_bind(
-                "(li.visibility = 'workspace' AND li.workspace_id = ",
-                Id(workspace_id),
-            )
-            .push(")");
-        }
-    }
-}
-
 impl Store {
-    /// Lists library items visible to `caller_id` within `workspace_id`, filtered by `scope_filter`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] on failure.
-    pub async fn list_visible_library_items(
-        &self,
-        caller_id: &str,
-        workspace_id: &str,
-        scope_filter: PaperScope,
-        limit: i64,
-        offset: i64,
-    ) -> Result<(Vec<VisibleLibraryItemRow>, i64), StoreError> {
-        self.with_conn(async |scope| {
-            let org = scope.org()?;
-            let mut count_sql =
-                scope.sql("SELECT count(*)::bigint FROM library_items AS li WHERE li.org_id = ");
-            count_sql.bind(org.clone()).push(" AND ");
-            push_scope_where(&mut count_sql, caller_id, workspace_id, scope_filter);
-            let total: i64 = scope.first(count_sql).await?.unwrap_or(0);
-
-            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.org_id = "]);
-            sql.bind(org).push(" AND ");
-            push_scope_where(&mut sql, caller_id, workspace_id, scope_filter);
-            sql.push_bind(
-                " ORDER BY li.updated_at DESC, li.library_id, li.item_key LIMIT ",
-                limit.clamp(1, 200),
-            )
-            .push_bind(" OFFSET ", offset.max(0));
-            let rows = scope.all(sql).await?;
-            Ok((rows, total))
-        })
-        .await
-    }
-
     /// Reads one library item by `(owner_id, library_id, item_key)` if visible to `caller_id`
     /// in `workspace_id`. Returns `Ok(None)` if missing or private to another user.
     ///
