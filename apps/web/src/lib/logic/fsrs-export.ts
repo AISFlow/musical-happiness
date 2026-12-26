@@ -96,13 +96,16 @@ function escapeProse(text: string): string {
 
 /**
  * A formula on one line, without its comments, so that no line of it reads as a list or a
- * heading; and with a space after a `<` that would open a tag, which changes no formula.
+ * heading; and with a space between a `<` and a letter or mark after it, which changes no
+ * formula and keeps the two from being taken for a tag.
  */
 const formula = (raw: string): string =>
   raw
     .replace(/(?<!\\)%[^\n]*(?=\n)/g, '')
     .replace(/\s*\n\s*/g, ' ')
-    .replace(/<(?=[a-z/!?])/gi, '< ');
+    .split('<')
+    .map((part, at) => (at > 0 && /^[a-z/!?]/i.test(part) ? ` ${part}` : part))
+    .join('<');
 
 /** A line's indent as spaces that do not break (four of the others open a block of code), and no mark at its start. */
 function lineSafe(line: string): string {
