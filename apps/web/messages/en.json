@@ -5276,7 +5276,7 @@
   "goals_checkin_next": "Focus next week",
   "goals_checkin_last_focus": "Last focus · {date}",
   "goals_checkin_pull_focus": "Pull last focus",
-  "goals_checkin_focus_over": "No room for it: shorten the progress by {count} characters first.",
+  "goals_checkin_focus_over": "To pull the last focus, first shorten the progress by {count} characters.",
   "goals_checkin_submit": "Post check-in",
   "goals_checkin_by": "{name} · {date}",
   "goals_checkin_delete": "Delete check-in",

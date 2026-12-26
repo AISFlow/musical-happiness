@@ -83,6 +83,23 @@ describe('the order of the entries', () => {
     });
   });
 
+  it('is of the entries of other filters chosen while the first were still read', async () => {
+    const all = many(PAGE_SIZE + 2);
+    const last = all.at(-1);
+    if (last) last.title = 'a first';
+    const { gate, letGo } = heldPages();
+    const { hub } = hubOf(all, gate);
+    await hub.loadEntries({ limit: PAGE_SIZE });
+    show(hub, 'name');
+    await screen.findByTestId('catalog-sort-state');
+    await hub.loadEntries({ q: 'e', limit: PAGE_SIZE });
+    letGo();
+    await waitFor(() => {
+      expect(screen.queryByTestId('catalog-sort-state')).toBeNull();
+    });
+    expect(screen.getAllByTestId('catalog-card')[0]).toHaveTextContent('a first');
+  });
+
   it('reads no more than a full catalog, and says that it is not sorted', async () => {
     const { hub, listEntries } = hubOf(many(READ_MOST + 600));
     await hub.loadEntries({ limit: PAGE_SIZE });

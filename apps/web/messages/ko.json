@@ -5276,7 +5276,7 @@
   "goals_checkin_next": "다음 주 집중",
   "goals_checkin_last_focus": "지난 계획 · {date}",
   "goals_checkin_pull_focus": "지난 계획 불러오기",
-  "goals_checkin_focus_over": "자리가 모자랍니다. 이번 주 진척을 {count}자 줄이면 불러올 수 있습니다.",
+  "goals_checkin_focus_over": "이번 주 진척을 {count}자 줄이면 지난 계획을 불러올 수 있습니다.",
   "goals_checkin_submit": "체크인 올리기",
   "goals_checkin_by": "{name} · {date}",
   "goals_checkin_delete": "체크인 삭제",
