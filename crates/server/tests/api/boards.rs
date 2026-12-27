@@ -252,893 +252,33 @@ pub(crate) fn sorted_ids(boards: &[Container]) -> Vec<String> {
     ids
 }
 
-// -- the boards of a workspace --------------------------------------------------------
-
-/// Unauthenticated `GET /boards` is rejected.
-#[tokio::test]
-async fn get_boards_a_non_authenticated_client_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-    board_without_members(
-        &th,
-        new_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open, ""),
-        &th.stranger().await,
-    )
-    .await;
-
-    let response = th.anonymous().get(&format!("{ROOT_WS}/boards")).await;
-
-    response.check_unauthorized();
-    th.teardown().await;
+/// A board of the second workspace with `admin` as its administrator.
+async fn board_of(th: &TestServer, visibility: ContainerVisibility, admin: &str) -> Container {
+    let board = new_board(TEST_WORKSPACE_ID, visibility, "title");
+    board_with_admin(th, board, admin).await
 }
 
-/// `GET /boards` returns only the boards the authenticated user is a member of.
-#[tokio::test]
-async fn get_boards_should_only_return_the_boards_that_the_user_is_a_member_of() {
-    let th = Setup::native().start().await.init_basic().await;
-    let workspace_id = ROOT_WORKSPACE_ID;
-    let other_workspace_id = TEST_WORKSPACE_ID;
-    let user1 = th.me_as_no_admin(&th.client).await;
-    let user2 = th.client2.me().await;
-
-    let board1 = board_with_admin(
-        &th,
-        new_board(workspace_id, ContainerVisibility::Open, "Board 1"),
-        &user1.id,
-    )
-    .await;
-    let board2 = board_without_members(
-        &th,
-        new_board(workspace_id, ContainerVisibility::Open, "Board 2"),
-        &user2.id,
-    )
-    .await;
-    let board3 = board_with_admin(
-        &th,
-        new_board(workspace_id, ContainerVisibility::Private, "Board 3"),
-        &user1.id,
-    )
-    .await;
-    board_without_members(
-        &th,
-        new_board(workspace_id, ContainerVisibility::Private, "Board 4"),
-        &user1.id,
-    )
-    .await;
-    board_with_admin(
-        &th,
-        new_board(workspace_id, ContainerVisibility::Private, "Board 5"),
-        &user2.id,
-    )
-    .await;
-    let board6 = board_with_admin(
-        &th,
-        new_board(other_workspace_id, ContainerVisibility::Open, ""),
-        &user1.id,
-    )
-    .await;
-
-    let mut listed: Vec<Container> = th
-        .client
-        .get(&format!("/w/{workspace_id}/boards"))
-        .await
-        .ok_json();
-    listed.sort_by(|a, b| a.title.cmp(&b.title));
-    assert_eq!(
-        listed,
-        vec![board1, board2, board3],
-        "the user's boards and the open boards of the workspace"
-    );
-
-    let from_other_workspace: Vec<Container> = th
-        .client
-        .get(&format!("/w/{other_workspace_id}/boards"))
-        .await
-        .ok_json();
-    assert_eq!(
-        sorted_ids(&from_other_workspace),
-        vec![board6.id],
-        "only the board of the other workspace"
-    );
-
-    th.teardown().await;
+/// A board of the second workspace that has no members.
+async fn board_of_nobody(th: &TestServer, visibility: ContainerVisibility) -> Container {
+    let board = new_board(TEST_WORKSPACE_ID, visibility, "title");
+    board_without_members(th, board, &th.stranger().await).await
 }
 
-/// A workspace without boards returns an empty JSON array (not `null`), and the workspace
-/// must exist.
-#[tokio::test]
-async fn get_boards_of_a_workspace_without_boards_is_an_empty_list() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    let response = th.client.get(&format!("{TEST_WS}/boards")).await;
-
-    response.check_ok();
-    assert_eq!(response.text(), "[]", "an empty JSON list");
-
-    for no_workspace in [UNKNOWN_ID, "empty-workspace"] {
-        th.client
-            .get(&format!("/w/{no_workspace}/boards"))
-            .await
-            .check_error(StatusCode::NOT_FOUND, "workspace not found");
-    }
-    th.teardown().await;
+async fn cards_of(client: &Client, board_id: &str) -> ApiResponse {
+    let path = format!("{TEST_WS}/boards/{board_id}/cards");
+    client.get(&path).await
 }
 
-// -- creating a board -----------------------------------------------------------------
-
-/// Unauthenticated `POST /boards` is rejected.
-#[tokio::test]
-async fn create_board_a_non_authenticated_user_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    let response = th
-        .anonymous()
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "board title",
-        ))
-        .await;
-
-    response.check_unauthorized();
-    th.teardown().await;
+async fn delete_board(client: &Client, board_id: &str) -> ApiResponse {
+    let path = format!("{TEST_WS}/containers/{board_id}");
+    client.delete(&path).await
 }
 
-/// Creating a public (open) board sets expected metadata and creator membership.
-/// Assertions about the board's blocks are in
-/// [`create_board_create_public_board_and_its_blocks`].
-#[tokio::test]
-async fn create_board_create_public_board() {
-    let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-    let title = "board title 1";
-
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            title,
-        ))
+pub(crate) async fn undelete_board(client: &Client, board_id: &str) -> ApiResponse {
+    client
+        .post_empty(&format!("{TEST_WS}/containers/{board_id}/restore"))
         .await
-        .created_json();
-    assert!(
-        is_id(&board.id),
-        "the board got an identifier: {}",
-        board.id
-    );
-    assert_eq!(board.title, title, "the title is kept");
-    assert_eq!(
-        board.visibility,
-        ContainerVisibility::Open,
-        "the type is kept"
-    );
-    assert_eq!(
-        board.workspace_id, TEST_WORKSPACE_ID,
-        "the workspace is kept"
-    );
-    assert_eq!(board.created_by, me.id, "created by the session's user");
-    assert_eq!(board.modified_by, me.id, "modified by the session's user");
-
-    // "creating a board should make the creator an admin"
-    let members = members_of(&th, &board.id).await;
-    assert_eq!(members.len(), 1, "one member: {members:?}");
-    assert_eq!(members[0].user_id, me.id, "the creator is the member");
-    assert_eq!(members[0].container_id, board.id, "of this board");
-    assert_eq!(members[0].role, ContainerRole::Admin, "as an admin");
-
-    // "creator should be able to access the public board and its blocks"
-    let read: Container = get_board(&th.client, &board.id).await.ok_json();
-    assert_eq!(read, board, "the creator reads the board back");
-
-    // "A non-member user should be able to access the public board but not its blocks"
-    let read: Container = get_board(&th.client2, &board.id).await.ok_json();
-    assert_eq!(
-        read, board,
-        "another user of the workspace reads an open board"
-    );
-
-    th.teardown().await;
 }
-
-/// Blocks on a newly created public board are readable by workspace members.
-#[tokio::test]
-async fn create_board_create_public_board_and_its_blocks() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "board title 1",
-        ))
-        .await
-        .created_json();
-
-    // "creator should be able to access the public board and its blocks"
-    let blocks = th
-        .client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await;
-    assert_eq!(
-        blocks.ok_json::<Vec<Value>>(),
-        Vec::<Value>::new(),
-        "no cards yet"
-    );
-
-    // Workspace members can read an open board's blocks without joining, while creating cards is refused until joined.
-    th.client2
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .check_ok();
-    th.client2
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "nope"}),
-        )
-        .await
-        .check_forbidden();
-
-    th.teardown().await;
-}
-
-/// Creating a private board restricts visibility to members.
-#[tokio::test]
-async fn create_board_create_private_board() {
-    let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-    let title = "private board title";
-
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            title,
-        ))
-        .await
-        .created_json();
-    assert!(
-        is_id(&board.id),
-        "the board got an identifier: {}",
-        board.id
-    );
-    assert_eq!(board.title, title, "the title is kept");
-    assert_eq!(
-        board.visibility,
-        ContainerVisibility::Private,
-        "the type is kept"
-    );
-    assert_eq!(
-        board.workspace_id, TEST_WORKSPACE_ID,
-        "the workspace is kept"
-    );
-    assert_eq!(board.created_by, me.id, "created by the session's user");
-    assert_eq!(board.modified_by, me.id, "modified by the session's user");
-
-    // "creating a board should make the creator an admin"
-    let members = members_of(&th, &board.id).await;
-    assert_eq!(members.len(), 1, "one member: {members:?}");
-    assert_eq!(members[0].user_id, me.id, "the creator is the member");
-    assert_eq!(members[0].container_id, board.id, "of this board");
-    assert_eq!(members[0].role, ContainerRole::Admin, "as an admin");
-
-    // "creator should be able to access the private board and its blocks"
-    let read: Container = get_board(&th.client, &board.id).await.ok_json();
-    assert_eq!(read, board, "the creator reads the board back");
-
-    // "unauthorized user should not be able to access the private board or its blocks":
-    // for them it does not exist.
-    get_board(&th.client2, &board.id)
-        .await
-        .check_error(StatusCode::NOT_FOUND, "board not found");
-
-    th.teardown().await;
-}
-
-/// Blocks on a newly created private board are accessible only to members.
-#[tokio::test]
-async fn create_board_create_private_board_and_its_blocks() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Private,
-            "private",
-        ))
-        .await
-        .created_json();
-
-    // "creator should be able to access the private board and its blocks"
-    let blocks = th
-        .client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await;
-    assert_eq!(
-        blocks.ok_json::<Vec<Value>>(),
-        Vec::<Value>::new(),
-        "no cards yet"
-    );
-
-    // "unauthorized user should not be able to access the private board or its blocks":
-    // for them it does not exist.
-    th.client2
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .check_error(StatusCode::NOT_FOUND, "board not found");
-
-    th.teardown().await;
-}
-
-async fn assert_no_boards(th: &TestServer, user_id: &str) {
-    let boards = th
-        .app
-        .containers_for_user_and_workspace(user_id, TEST_WORKSPACE_ID, PublicContainers::Include)
-        .await
-        .expect("the boards are read");
-    assert!(boards.is_empty(), "no board was created: {boards:?}");
-}
-
-/// Rejects creating a board with an invalid board type.
-#[tokio::test]
-async fn create_board_create_invalid_board_invalid_board_type() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-
-    let response = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "invalid board title", "workspaceId": TEST_WORKSPACE_ID, "visibility": "invalid"}),
-        )
-        .await;
-
-    response.check_bad_request();
-    assert_eq!(response.error_message(), TYPE_REFUSAL);
-    assert_eq!(
-        response.refused_at(),
-        "/visibility",
-        "the member, not its value"
-    );
-    assert_no_boards(&th, &user1.id).await;
-    th.teardown().await;
-}
-
-/// Rejects creating a board when `visibility` is empty, missing, or `null`.
-#[tokio::test]
-async fn create_board_create_invalid_board_no_type() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-
-    for body in [
-        json!({"title": "invalid board title", "workspaceId": TEST_WORKSPACE_ID, "visibility": ""}),
-        json!({"title": "invalid board title", "workspaceId": TEST_WORKSPACE_ID}),
-        json!({"title": "invalid board title", "workspaceId": TEST_WORKSPACE_ID, "visibility": null}),
-    ] {
-        let response = th.client.post(&format!("{TEST_WS}/boards"), &body).await;
-        response.check_bad_request();
-        assert_eq!(response.error_message(), TYPE_REFUSAL, "{body}");
-    }
-
-    assert_no_boards(&th, &user1.id).await;
-    th.teardown().await;
-}
-
-/// Workspace ID validation on board creation: a body naming a different, nonexistent, or
-/// malformed workspace is a bad request, while omitting `workspaceId` uses the path workspace.
-#[tokio::test]
-async fn create_board_create_invalid_board_no_workspace_id() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-
-    for body in [
-        json!({"title": "x", "workspaceId": ROOT_WORKSPACE_ID, "visibility": "open"}),
-        json!({"title": "x", "workspaceId": UNKNOWN_ID, "visibility": "open"}),
-        json!({"title": "x", "workspaceId": "nope", "visibility": "open"}),
-    ] {
-        let response = th.client.post(&format!("{TEST_WS}/boards"), &body).await;
-        response.check_error(
-            StatusCode::BAD_REQUEST,
-            "the board is made in the workspace of the path",
-        );
-        assert_eq!(
-            response.refused_at(),
-            "/workspaceId",
-            "the member at fault: {body}"
-        );
-    }
-    assert_no_boards(&th, &user1.id).await;
-
-    let made: Container = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"title": "x", "visibility": "open"}),
-        )
-        .await
-        .created_json();
-    assert_eq!(made.workspace_id, TEST_WORKSPACE_ID, "the path's workspace");
-    th.teardown().await;
-}
-
-/// Additional body validation cases for `POST /boards`.
-#[tokio::test]
-async fn create_board_validates_the_body() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-
-    // Not JSON, or JSON of the wrong shape: a bad request.
-    for body in [
-        "{\"workspaceId\":",
-        "",
-        "{\"workspaceId\":\"t\",\"visibility\":5}",
-        "[]",
-        "5",
-        "null",
-    ] {
-        let response = th
-            .client
-            .send_raw_body(Method::POST, &format!("{TEST_WS}/boards"), body)
-            .await;
-        response.check_bad_request();
-        assert_eq!(response.problem_type(), "/problems/bad-request", "{body}");
-    }
-
-    for role in ["boss", "", "admin"] {
-        let response = th
-            .client
-            .post(
-                &format!("{TEST_WS}/boards"),
-                &json!({"workspaceId": TEST_WORKSPACE_ID, "visibility": "open", "minimumRole": role}),
-            )
-            .await;
-        response.check_bad_request();
-        assert_eq!(response.error_message(), ROLE_REFUSAL, "{role:?}");
-    }
-
-    // The visibility is checked before the minimum role.
-    let response = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"workspaceId": TEST_WORKSPACE_ID, "visibility": "X", "minimumRole": "boss"}),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(response.error_message(), TYPE_REFUSAL, "visibility first");
-
-    // A new board cannot specify its own identifier.
-    let response = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"id": "my-id", "workspaceId": TEST_WORKSPACE_ID, "visibility": "open"}),
-        )
-        .await;
-    response.check_error(StatusCode::BAD_REQUEST, "new board cannot have an ID");
-    assert_eq!(response.refused_at(), "/id", "the member at fault");
-
-    assert_no_boards(&th, &user1.id).await;
-    th.teardown().await;
-}
-
-/// Checks the JSON wire format of a board: unset `properties` and `cardProperties` are
-/// serialized as empty values rather than `null`, there is no `channelId`, and template
-/// and kind fields are included.
-#[tokio::test]
-async fn create_board_wire_format() {
-    let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-
-    let response = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({"workspaceId": TEST_WORKSPACE_ID, "visibility": "open", "title": "open one"}),
-        )
-        .await;
-    let value = response.value();
-    response.check_created();
-
-    assert_eq!(
-        value,
-        json!({
-            "id": value["id"],
-            "workspaceId": TEST_WORKSPACE_ID,
-            "createdBy": me.id,
-            "modifiedBy": me.id,
-            "visibility": "open", "kind": "board",
-            "minimumRole": "editor",
-            "title": "open one",
-            "description": "",
-            "icon": "",
-            "showDescription": false,
-            "isTemplate": false,
-            "isBuiltin": false,
-            "templateVersion": 0,
-            "properties": {},
-            "cardProperties": [],
-            "createdAt": value["createdAt"],
-            "updatedAt": value["createdAt"],
-        }),
-        "the members of a board on the wire"
-    );
-    assert!(value["createdAt"].as_i64() > Some(0), "stamped: {value}");
-    th.teardown().await;
-}
-
-/// Board creation files the board under the creator's default category; templates are not filed.
-#[tokio::test]
-async fn create_board_adds_the_board_to_the_default_category() {
-    let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "filed",
-        ))
-        .await
-        .created_json();
-    let template: Container = th
-        .client
-        .create_board(&Container {
-            is_template: true,
-            ..new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "a template")
-        })
-        .await
-        .created_json();
-
-    assert_eq!(
-        category_name_of(&th, &me.id, TEST_WORKSPACE_ID, &board.id).await,
-        Some("Boards".to_owned()),
-        "the board is in the default category"
-    );
-    assert_eq!(
-        category_name_of(&th, &me.id, TEST_WORKSPACE_ID, &template.id).await,
-        None,
-        "the template is in no category"
-    );
-    th.teardown().await;
-}
-
-// -- creating a board template --------------------------------------------------------
-
-/// Creating a public (open) board template sets template metadata and visibility.
-#[tokio::test]
-async fn create_board_template_create_public_board_template() {
-    let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-    let title = "board template 1";
-
-    let board: Container = th
-        .client
-        .create_board(&Container {
-            is_template: true,
-            ..new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, title)
-        })
-        .await
-        .created_json();
-    assert!(
-        is_id(&board.id),
-        "the board got an identifier: {}",
-        board.id
-    );
-    assert_eq!(board.title, title, "the title is kept");
-    assert_eq!(
-        board.visibility,
-        ContainerVisibility::Open,
-        "the type is kept"
-    );
-    assert_eq!(
-        board.workspace_id, TEST_WORKSPACE_ID,
-        "the workspace is kept"
-    );
-    assert_eq!(board.created_by, me.id, "created by the session's user");
-    assert_eq!(board.modified_by, me.id, "modified by the session's user");
-    assert!(board.is_template, "a template");
-
-    // "creating a board template should make the creator an admin"
-    let members = members_of(&th, &board.id).await;
-    assert_eq!(members.len(), 1, "one member: {members:?}");
-    assert_eq!(members[0].user_id, me.id, "the creator is the member");
-    assert_eq!(members[0].container_id, board.id, "of this board");
-    assert_eq!(members[0].role, ContainerRole::Admin, "as an admin");
-
-    // "creator should be able to access the public board template and its blocks"
-    let read: Container = get_board(&th.client, &board.id).await.ok_json();
-    assert_eq!(read, board, "the creator reads the template back");
-
-    // "another user should be able to access the public board template and its blocks"
-    let read: Container = get_board(&th.client2, &board.id).await.ok_json();
-    assert_eq!(read, board, "another user reads an open template");
-
-    th.teardown().await;
-}
-
-/// Blocks on a public board template are readable by workspace members.
-#[tokio::test]
-async fn create_board_template_create_public_board_template_and_its_blocks() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board: Container = th
-        .client
-        .create_board(&Container {
-            is_template: true,
-            ..new_board(
-                TEST_WORKSPACE_ID,
-                ContainerVisibility::Open,
-                "board template 1",
-            )
-        })
-        .await
-        .created_json();
-
-    // "creator should be able to access the public board template and its blocks"
-    th.client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .check_ok();
-
-    // "another user should be able to access the public board template and its blocks"
-    th.client2
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .check_ok();
-
-    th.teardown().await;
-}
-
-/// Creating a private board template restricts visibility to members.
-#[tokio::test]
-async fn create_board_template_create_private_board_template() {
-    let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-    let title = "private board template title";
-
-    let board: Container = th
-        .client
-        .create_board(&Container {
-            is_template: true,
-            ..new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, title)
-        })
-        .await
-        .created_json();
-    assert!(
-        is_id(&board.id),
-        "the board got an identifier: {}",
-        board.id
-    );
-    assert_eq!(board.title, title, "the title is kept");
-    assert_eq!(
-        board.visibility,
-        ContainerVisibility::Private,
-        "the type is kept"
-    );
-    assert_eq!(
-        board.workspace_id, TEST_WORKSPACE_ID,
-        "the workspace is kept"
-    );
-    assert_eq!(board.created_by, me.id, "created by the session's user");
-    assert_eq!(board.modified_by, me.id, "modified by the session's user");
-
-    // "creating a board template should make the creator an admin"
-    let members = members_of(&th, &board.id).await;
-    assert_eq!(members.len(), 1, "one member: {members:?}");
-    assert_eq!(members[0].user_id, me.id, "the creator is the member");
-    assert_eq!(members[0].container_id, board.id, "of this board");
-    assert_eq!(members[0].role, ContainerRole::Admin, "as an admin");
-
-    // "creator should be able to access the private board template and its blocks"
-    let read: Container = get_board(&th.client, &board.id).await.ok_json();
-    assert_eq!(read, board, "the creator reads the template back");
-
-    // "unauthorized user should not be able to access the private board template or its
-    // blocks": for them it does not exist.
-    get_board(&th.client2, &board.id)
-        .await
-        .check_error(StatusCode::NOT_FOUND, "board not found");
-
-    th.teardown().await;
-}
-
-/// Blocks on a private board template are accessible only to members.
-#[tokio::test]
-async fn create_board_template_create_private_board_template_and_its_blocks() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board: Container = th
-        .client
-        .create_board(&Container {
-            is_template: true,
-            ..new_board(
-                TEST_WORKSPACE_ID,
-                ContainerVisibility::Private,
-                "private template",
-            )
-        })
-        .await
-        .created_json();
-
-    // "creator should be able to access the private board template and its blocks"
-    th.client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .check_ok();
-
-    // "unauthorized user should not be able to access the private board template or its
-    // blocks": for them it does not exist.
-    th.client2
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .check_error(StatusCode::NOT_FOUND, "board not found");
-
-    th.teardown().await;
-}
-
-// -- reading a board ------------------------------------------------------------------
-
-/// Unauthenticated `GET /boards/{board_id}` is rejected.
-#[tokio::test]
-async fn get_container_a_non_authenticated_user_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    let response = get_board(&th.anonymous(), "boar-id").await;
-
-    response.check_unauthorized();
-    assert_eq!(
-        response.error_message(),
-        "no session token",
-        "the session check's refusal: the board's routes need a session"
-    );
-    th.teardown().await;
-}
-
-/// A valid share read token allows fetching a board without authentication.
-#[tokio::test]
-async fn get_container_valid_read_token_should_be_enough_to_get_the_board() {
-    let th = Setup::local_mode().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "public board where user1 is admin",
-        ),
-        &user1.id,
-    )
-    .await;
-    let sharing_token = th.share(&board.id).await;
-
-    // Without a session the board cannot be read...
-    let anonymous = th.anonymous();
-    get_board(&anonymous, &board.id).await.check_unauthorized();
-    anonymous
-        .get(&format!("/shared/{}?readToken=wrong", board.id))
-        .await
-        .check_not_found();
-
-    // ...but it can by its link. Who reads by the link is not told who made the board,
-    // nor its workspace.
-    let shared_path = format!("/shared/{}?readToken={sharing_token}", board.id);
-    let read: Container = anonymous.get(&shared_path).await.ok_json();
-    assert_eq!(
-        read,
-        Container {
-            workspace_id: String::new(),
-            created_by: String::new(),
-            modified_by: String::new(),
-            ..board.clone()
-        },
-        "the shared board, without its workspace, creator and modifier"
-    );
-
-    // Whoever is signed in reads by the link as its reader, a member of the board too;
-    // without the link, the member reads as a member.
-    for client in [&th.client, &th.client2] {
-        let read: Container = client.get(&shared_path).await.ok_json();
-        assert_eq!(
-            (read.created_by.as_str(), read.modified_by.as_str()),
-            ("", ""),
-            "by the link, as its reader"
-        );
-    }
-    let read: Container = th
-        .client2
-        .get(&format!("{TEST_WS}/containers/{}", board.id))
-        .await
-        .ok_json();
-    assert_eq!(
-        read.created_by, user1.id,
-        "without it, as a user of the workspace"
-    );
-
-    th.teardown().await;
-}
-
-/// Fetching a nonexistent board returns 404.
-#[tokio::test]
-async fn get_container_nonexisting_board() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    for board_id in [UNKNOWN_ID, "nonexistent board"] {
-        let response = get_board(&th.client, board_id).await;
-        response.check_error(StatusCode::NOT_FOUND, "board not found");
-    }
-    th.teardown().await;
-}
-
-/// A user without permissions to a private board cannot retrieve it.
-#[tokio::test]
-async fn get_container_a_user_without_permissions_to_a_private_board_cannot_retrieve_it() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, ""),
-        &user1.id,
-    )
-    .await;
-
-    let response = get_board(&th.client, &board.id).await;
-
-    // Non-members receive the same 404 response as for a nonexistent board.
-    response.check_error(StatusCode::NOT_FOUND, "board not found");
-    for board_id in [UNKNOWN_ID, "nonexistent board"] {
-        let missing = get_board(&th.client, board_id).await;
-        assert_eq!(response.status, missing.status, "the same status");
-        assert_eq!(
-            response.error_message(),
-            missing.error_message(),
-            "and the same message"
-        );
-    }
-    th.teardown().await;
-}
-
-/// A user with permissions to a private board can retrieve it.
-#[tokio::test]
-async fn get_container_a_user_with_permissions_to_a_private_board_can_retrieve_it() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, ""),
-        &user1.id,
-    )
-    .await;
-
-    let read: Container = get_board(&th.client, &board.id).await.ok_json();
-
-    assert_eq!(read, board, "the member reads the board");
-    th.teardown().await;
-}
-
-/// A workspace member without explicit board membership can retrieve an open board.
-#[tokio::test]
-async fn get_container_a_user_with_permissions_to_the_workspace_can_retrieve_a_public_board() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &user1.id,
-    )
-    .await;
-
-    let read: Container = get_board(&th.client, &board.id).await.ok_json();
-
-    assert_eq!(read, board, "a user of the workspace reads an open board");
-    th.teardown().await;
-}
-
-// -- board metadata -------------------------------------------------------------------
-//
-// There is no board metadata route; `admin::routes_of_the_host_application_do_not_exist`
-// checks that retired routes answer 404 like any other unknown path.
-
-// -- patching a board -----------------------------------------------------------------
 
 fn title_patch(title: &str) -> ContainerPatch {
     ContainerPatch {
@@ -1161,137 +301,419 @@ async fn stored_board(th: &TestServer, board_id: &str) -> Container {
     th.app.container(board_id).await.expect("the board exists")
 }
 
-/// Unauthenticated `PATCH /boards/{board_id}` is rejected.
+/// Deletes a board past its route, as the stranger.
+async fn put_away(th: &TestServer, board_id: &str) {
+    let stranger = th.stranger().await;
+    let deleted = th.app.delete_container(board_id, &stranger).await;
+    deleted.expect("the board is deleted");
+}
+
+async fn assert_board_is_gone(th: &TestServer, board_id: &str) {
+    let error = th.app.container(board_id).await;
+    let error = error.expect_err("the board stays deleted");
+    assert!(error.is_not_found(), "not found: {error:?}");
+}
+
+// -- who is refused whatever they ask -------------------------------------------------
+
+/// Without a session no route of the boards answers, and nothing changes.
 #[tokio::test]
-async fn patch_container_a_non_authenticated_user_should_be_rejected() {
+async fn a_client_without_a_session_is_refused_by_every_route_of_the_boards() {
     let th = Setup::native().start().await.init_basic().await;
-    let initial_title = "title 1";
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, initial_title),
-        &th.stranger().await,
-    )
-    .await;
+    let open = ContainerVisibility::Open;
+    let elsewhere = new_board(ROOT_WORKSPACE_ID, open, "");
+    board_without_members(&th, elsewhere, &th.stranger().await).await;
+    let board = board_of_nobody(&th, open).await;
+    let deleted = board_of_nobody(&th, open).await;
+    put_away(&th, &deleted.id).await;
 
-    let response = patch_board(&th.anonymous(), &board.id, &title_patch("a new title 1")).await;
+    let anonymous = th.anonymous();
+    let made = new_board(TEST_WORKSPACE_ID, open, "board title");
+    for (route, response) in [
+        ("list", anonymous.get(&format!("{ROOT_WS}/boards")).await),
+        ("create", anonymous.create_board(&made).await),
+        ("read none", get_board(&anonymous, "boar-id").await),
+        ("read", get_board(&anonymous, &board.id).await),
+        (
+            "patch",
+            patch_board(&anonymous, &board.id, &title_patch("new")).await,
+        ),
+        ("delete", delete_board(&anonymous, &board.id).await),
+        ("restore", undelete_board(&anonymous, &deleted.id).await),
+    ] {
+        response.check_unauthorized();
+        assert_eq!(response.error_message(), "no session token", "{route}");
+    }
 
-    response.check_unauthorized();
-    assert_eq!(
-        stored_board(&th, &board.id).await.title,
-        initial_title,
-        "the board is unchanged"
-    );
+    assert_eq!(stored_board(&th, &board.id).await, board, "unchanged");
+    assert_board_is_gone(&th, &deleted.id).await;
     th.teardown().await;
 }
 
-/// Patching a nonexistent board returns 404.
+/// A board that does not exist is not found, whether its identifier could be one or not.
 #[tokio::test]
-async fn patch_container_non_existing_board() {
+async fn a_board_that_does_not_exist_is_not_found_by_any_route() {
     let th = Setup::native().start().await.init_basic().await;
-
-    for board_id in [UNKNOWN_ID, "non-existing-board"] {
-        let response = patch_board(&th.client, board_id, &title_patch("a new title 2")).await;
-        response.check_error(StatusCode::NOT_FOUND, "board not found");
+    for id in [UNKNOWN_ID, "nonexistent board"] {
+        for response in [
+            get_board(&th.client, id).await,
+            patch_board(&th.client, id, &title_patch("a new title 2")).await,
+            delete_board(&th.client, id).await,
+            undelete_board(&th.client, id).await,
+        ] {
+            response.check_error(StatusCode::NOT_FOUND, "board not found");
+        }
     }
     th.teardown().await;
 }
 
-/// Rejects an invalid patch on a board when the caller has permission.
+// -- the boards of a workspace --------------------------------------------------------
+
+/// `GET /boards` answers the boards the user is a member of and the open ones, of the
+/// workspace of the path alone.
+#[tokio::test]
+async fn get_boards_should_only_return_the_boards_that_the_user_is_a_member_of() {
+    use ContainerVisibility::{Open, Private};
+    let th = Setup::native().start().await.init_basic().await;
+    let user1 = th.me_as_no_admin(&th.client).await.id;
+    let user2 = th.client2.me().await.id;
+    let mut boards = Vec::new();
+    for (workspace_id, visibility, title, creator, joins) in [
+        (ROOT_WORKSPACE_ID, Open, "Board 1", &user1, true),
+        (ROOT_WORKSPACE_ID, Open, "Board 2", &user2, false),
+        (ROOT_WORKSPACE_ID, Private, "Board 3", &user1, true),
+        (ROOT_WORKSPACE_ID, Private, "Board 4", &user1, false),
+        (ROOT_WORKSPACE_ID, Private, "Board 5", &user2, true),
+        (TEST_WORKSPACE_ID, Open, "", &user1, true),
+    ] {
+        let board = new_board(workspace_id, visibility, title);
+        boards.push(if joins {
+            board_with_admin(&th, board, creator).await
+        } else {
+            board_without_members(&th, board, creator).await
+        });
+    }
+
+    let mut listed: Vec<Container> = th.client.get(&format!("{ROOT_WS}/boards")).await.ok_json();
+    listed.sort_by(|a, b| a.title.cmp(&b.title));
+    assert_eq!(listed, boards[..3], "the user's boards and the open ones");
+    let elsewhere: Vec<Container> = th.client.get(&format!("{TEST_WS}/boards")).await.ok_json();
+    assert_eq!(elsewhere, boards[5..], "only the other workspace's");
+    th.teardown().await;
+}
+
+/// A workspace without boards returns an empty JSON array (not `null`), and the workspace
+/// must exist.
+#[tokio::test]
+async fn get_boards_of_a_workspace_without_boards_is_an_empty_list() {
+    let th = Setup::native().start().await.init_basic().await;
+    let response = th.client.get(&format!("{TEST_WS}/boards")).await;
+    response.check_ok();
+    assert_eq!(response.text(), "[]", "an empty JSON list");
+
+    for no_workspace in [UNKNOWN_ID, "empty-workspace"] {
+        let response = th.client.get(&format!("/w/{no_workspace}/boards")).await;
+        response.check_error(StatusCode::NOT_FOUND, "workspace not found");
+    }
+    th.teardown().await;
+}
+
+// -- creating a board -----------------------------------------------------------------
+
+/// A board and a template, open and private: the creator is its administrator and reads
+/// it and its cards. Another user of the workspace reads the open one without joining and
+/// makes no card in it; for them the private one does not exist.
+#[tokio::test]
+async fn create_board_makes_its_creator_the_admin_and_shows_it_to_who_may_read_it() {
+    use ContainerVisibility::{Open, Private};
+    let th = Setup::native().start().await.init_basic().await;
+    let me = th.client.me().await.id;
+    for (visibility, is_template, title) in [
+        (Open, false, "board title 1"),
+        (Private, false, "private board title"),
+        (Open, true, "board template 1"),
+        (Private, true, "private board template title"),
+    ] {
+        let asked = Container {
+            is_template,
+            ..new_board(TEST_WORKSPACE_ID, visibility, title)
+        };
+        let board: Container = th.client.create_board(&asked).await.created_json();
+        assert!(is_id(&board.id), "{title}: an identifier: {}", board.id);
+        assert_eq!(board.title, title, "the title is kept");
+        assert_eq!(board.visibility, visibility, "{title}: the type is kept");
+        assert_eq!(board.workspace_id, TEST_WORKSPACE_ID, "{title}");
+        assert_eq!(board.is_template, is_template, "{title}");
+        assert_eq!(board.created_by, me, "{title}: the session's user");
+        assert_eq!(board.modified_by, me, "{title}: the session's user");
+
+        let members = members_of(&th, &board.id).await;
+        assert_eq!(members.len(), 1, "{title}: one member: {members:?}");
+        assert_eq!(members[0].user_id, me, "{title}: the creator");
+        assert_eq!(members[0].container_id, board.id, "{title}: of this board");
+        assert_eq!(members[0].role, ContainerRole::Admin, "{title}: as admin");
+
+        let read: Container = get_board(&th.client, &board.id).await.ok_json();
+        assert_eq!(read, board, "{title}: the creator reads it back");
+        let cards: Vec<Value> = cards_of(&th.client, &board.id).await.ok_json();
+        assert_eq!(cards, Vec::<Value>::new(), "{title}: no cards yet");
+
+        let read = get_board(&th.client2, &board.id).await;
+        let cards = cards_of(&th.client2, &board.id).await;
+        if visibility == Open {
+            assert_eq!(read.ok_json::<Container>(), board, "{title}: open");
+            cards.check_ok();
+            let path = format!("{TEST_WS}/boards/{}/cards", board.id);
+            let card = th.client2.post(&path, &json!({"title": "nope"})).await;
+            card.check_forbidden();
+        } else {
+            read.check_error(StatusCode::NOT_FOUND, "board not found");
+            cards.check_error(StatusCode::NOT_FOUND, "board not found");
+        }
+
+        let category = category_name_of(&th, &me, TEST_WORKSPACE_ID, &board.id).await;
+        let default = (!is_template).then(|| "Boards".to_owned());
+        assert_eq!(category, default, "{title}: only a template is not filed");
+    }
+    th.teardown().await;
+}
+
+/// What `POST /boards` refuses, with the member at fault and not its value; no board is
+/// made of any. The visibility is checked before the minimum role, and a body that names
+/// no workspace is of the path's.
+#[tokio::test]
+async fn create_board_validates_the_body() {
+    const ELSEWHERE: &str = "the board is made in the workspace of the path";
+    let th = Setup::native().start().await.init_basic().await;
+    let path = format!("{TEST_WS}/boards");
+    let of = TEST_WORKSPACE_ID;
+    for (body, message, place) in [
+        (
+            json!({"workspaceId": of, "visibility": "invalid"}),
+            TYPE_REFUSAL,
+            "/visibility",
+        ),
+        (
+            json!({"workspaceId": of, "visibility": ""}),
+            TYPE_REFUSAL,
+            "/visibility",
+        ),
+        (json!({"workspaceId": of}), TYPE_REFUSAL, "/visibility"),
+        (
+            json!({"workspaceId": of, "visibility": null}),
+            TYPE_REFUSAL,
+            "/visibility",
+        ),
+        (
+            json!({"visibility": "X", "minimumRole": "boss"}),
+            TYPE_REFUSAL,
+            "/visibility",
+        ),
+        (
+            json!({"visibility": "open", "minimumRole": "boss"}),
+            ROLE_REFUSAL,
+            "/minimumRole",
+        ),
+        (
+            json!({"visibility": "open", "minimumRole": ""}),
+            ROLE_REFUSAL,
+            "/minimumRole",
+        ),
+        (
+            json!({"visibility": "open", "minimumRole": "admin"}),
+            ROLE_REFUSAL,
+            "/minimumRole",
+        ),
+        (
+            json!({"workspaceId": ROOT_WORKSPACE_ID, "visibility": "open"}),
+            ELSEWHERE,
+            "/workspaceId",
+        ),
+        (
+            json!({"workspaceId": UNKNOWN_ID, "visibility": "open"}),
+            ELSEWHERE,
+            "/workspaceId",
+        ),
+        (
+            json!({"workspaceId": "nope", "visibility": "open"}),
+            ELSEWHERE,
+            "/workspaceId",
+        ),
+        (
+            json!({"id": "my-id", "visibility": "open"}),
+            "new board cannot have an ID",
+            "/id",
+        ),
+    ] {
+        let response = th.client.post(&path, &body).await;
+        response.check_error(StatusCode::BAD_REQUEST, message);
+        assert_eq!(response.refused_at(), place, "{body}");
+    }
+    let wrong_type = "{\"workspaceId\":\"t\",\"visibility\":5}";
+    for body in ["{\"workspaceId\":", "", wrong_type, "[]", "5", "null"] {
+        let response = th.client.send_raw_body(Method::POST, &path, body).await;
+        response.check_bad_request();
+        assert_eq!(response.problem_type(), "/problems/bad-request", "{body}");
+    }
+    let user1 = th.client.me().await.id;
+    let boards = th
+        .app
+        .containers_for_user_and_workspace(&user1, of, PublicContainers::Include);
+    let boards = boards.await.expect("the boards are read");
+    assert!(boards.is_empty(), "no board was created: {boards:?}");
+
+    let made = json!({"title": "x", "visibility": "open"});
+    let made: Container = th.client.post(&path, &made).await.created_json();
+    assert_eq!(made.workspace_id, of, "the path's workspace");
+    th.teardown().await;
+}
+
+/// Checks the JSON wire format of a board: unset `properties` and `cardProperties` are
+/// serialized as empty values rather than `null`, there is no `channelId`, and template
+/// and kind fields are included.
+#[tokio::test]
+async fn create_board_wire_format() {
+    let th = Setup::native().start().await.init_basic().await;
+    let me = th.client.me().await;
+    let asked =
+        json!({"workspaceId": TEST_WORKSPACE_ID, "visibility": "open", "title": "open one"});
+    let value: Value = th
+        .client
+        .post(&format!("{TEST_WS}/boards"), &asked)
+        .await
+        .created_json();
+    assert_eq!(
+        value,
+        json!({
+            "id": value["id"], "workspaceId": TEST_WORKSPACE_ID,
+            "createdBy": me.id, "modifiedBy": me.id,
+            "visibility": "open", "kind": "board", "minimumRole": "editor",
+            "title": "open one", "description": "", "icon": "", "showDescription": false,
+            "isTemplate": false, "isBuiltin": false, "templateVersion": 0,
+            "properties": {}, "cardProperties": [],
+            "createdAt": value["createdAt"], "updatedAt": value["createdAt"],
+        }),
+        "the members of a board on the wire"
+    );
+    assert!(value["createdAt"].as_i64() > Some(0), "stamped: {value}");
+    th.teardown().await;
+}
+
+// -- reading a board ------------------------------------------------------------------
+
+/// A valid share read token allows fetching a board without authentication.
+#[tokio::test]
+async fn get_container_valid_read_token_should_be_enough_to_get_the_board() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let user1 = th.client.me().await.id;
+    let board = board_of(&th, ContainerVisibility::Open, &user1).await;
+    let sharing_token = th.share(&board.id).await;
+
+    // Without a session the board cannot be read...
+    let anonymous = th.anonymous();
+    get_board(&anonymous, &board.id).await.check_unauthorized();
+    let wrong = format!("/shared/{}?readToken=wrong", board.id);
+    anonymous.get(&wrong).await.check_not_found();
+
+    // ...but it can by its link. Who reads by the link is not told who made the board,
+    // nor its workspace.
+    let shared_path = format!("/shared/{}?readToken={sharing_token}", board.id);
+    let read: Container = anonymous.get(&shared_path).await.ok_json();
+    let shown = Container {
+        workspace_id: String::new(),
+        created_by: String::new(),
+        modified_by: String::new(),
+        ..board.clone()
+    };
+    assert_eq!(read, shown, "without its workspace, creator and modifier");
+
+    // Whoever is signed in reads by the link as its reader, a member of the board too;
+    // without the link, the member reads as a member.
+    for client in [&th.client, &th.client2] {
+        let read: Container = client.get(&shared_path).await.ok_json();
+        assert_eq!(read, shown, "by the link, as its reader");
+    }
+    let read: Container = get_board(&th.client2, &board.id).await.ok_json();
+    assert_eq!(read.created_by, user1, "as a user of the workspace");
+    th.teardown().await;
+}
+
+/// A private board is read by its members, and answers everybody else as one that does
+/// not exist; a user of the workspace reads an open one without joining it.
+#[tokio::test]
+async fn get_container_answers_by_the_visibility_of_the_board_and_the_membership() {
+    let th = Setup::native().start().await.init_basic().await;
+    let user1 = th.client.me().await.id;
+    let private = ContainerVisibility::Private;
+    let made_by_user1 = new_board(TEST_WORKSPACE_ID, private, "");
+    let hidden = board_without_members(&th, made_by_user1, &user1).await;
+    let missing = get_board(&th.client, UNKNOWN_ID).await;
+    let response = get_board(&th.client, &hidden.id).await;
+    response.check_error(StatusCode::NOT_FOUND, "board not found");
+    assert_eq!(response.status, missing.status, "the same status");
+    assert_eq!(
+        response.error_message(),
+        missing.error_message(),
+        "and message"
+    );
+
+    for board in [
+        board_of(&th, private, &user1).await,
+        board_of_nobody(&th, ContainerVisibility::Open).await,
+    ] {
+        let read: Container = get_board(&th.client, &board.id).await.ok_json();
+        assert_eq!(read, board, "a member, or a user of the workspace");
+    }
+    th.teardown().await;
+}
+
+// -- board metadata -------------------------------------------------------------------
+//
+// There is no board metadata route; `admin::routes_of_the_host_application_do_not_exist`
+// checks that retired routes answer 404 like any other unknown path.
+
+// -- patching a board -----------------------------------------------------------------
+
+/// Rejects an invalid patch on a board when the caller has permission, which is checked
+/// before the patch is.
 #[tokio::test]
 async fn patch_container_invalid_patch_on_a_board_with_permissions() {
     let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &user1.id,
-    )
-    .await;
-
-    let response = patch_board(&th.client, &board.id, &json!({"visibility": "invalid"})).await;
-    response.check_bad_request();
-    assert_eq!(response.error_message(), TYPE_REFUSAL, "the visibility");
+    let user1 = th.client.me().await.id;
+    let board = board_of(&th, ContainerVisibility::Open, &user1).await;
 
     // Empty is no minimum role, and neither is admin: nobody becomes an administrator of
     // a board by joining it.
-    for role in ["boss", "", "admin", "Editor"] {
-        let response = patch_board(&th.client, &board.id, &json!({"minimumRole": role})).await;
-        response.check_bad_request();
-        assert_eq!(response.error_message(), ROLE_REFUSAL, "{role:?}");
+    for (patch, message) in [
+        (json!({"visibility": "invalid"}), TYPE_REFUSAL),
+        (json!({"minimumRole": "boss"}), ROLE_REFUSAL),
+        (json!({"minimumRole": ""}), ROLE_REFUSAL),
+        (json!({"minimumRole": "admin"}), ROLE_REFUSAL),
+        (json!({"minimumRole": "Editor"}), ROLE_REFUSAL),
+    ] {
+        let response = patch_board(&th.client, &board.id, &patch).await;
+        response.check_error(StatusCode::BAD_REQUEST, message);
     }
-    assert_eq!(
-        stored_board(&th, &board.id).await.minimum_role,
-        MinimumRole::Editor,
-        "the board keeps the minimum role it started with"
-    );
+    // Malformed bodies (including `null`) are rejected as bad requests.
+    let path = format!("{TEST_WS}/containers/{}", board.id);
+    for body in ["{bad", "", "[]", "null", "{\"visibility\":5}"] {
+        let response = th.client.send_raw_body(Method::PATCH, &path, body).await;
+        response.check_bad_request();
+    }
+    // Neither who is no member nor who made the board without joining it patches it.
+    let made_by_user1 = new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title");
+    let unjoined = board_without_members(&th, made_by_user1, &user1).await;
+    for (client, refused) in [(&th.client2, &board), (&th.client, &unjoined)] {
+        for patch in [json!({"visibility": "invalid"}), json!({"title": "new"})] {
+            let response = patch_board(client, &refused.id, &patch).await;
+            let message = "access denied to modifying board properties";
+            response.check_error(StatusCode::FORBIDDEN, message);
+        }
+        assert_eq!(&stored_board(&th, &refused.id).await, refused, "unchanged");
+    }
 
-    // Permission is checked before validating the patch body.
-    let response = patch_board(&th.client2, &board.id, &json!({"visibility": "invalid"})).await;
-    response.check_error(
-        StatusCode::FORBIDDEN,
-        "access denied to modifying board properties",
-    );
-
-    assert_eq!(
-        stored_board(&th, &board.id).await,
-        board,
-        "the board is unchanged"
-    );
-    th.teardown().await;
-}
-
-/// Applies a valid patch to a board when the caller has permission.
-#[tokio::test]
-async fn patch_container_valid_patch_on_a_board_with_permissions() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &user1.id,
-    )
-    .await;
-    let new_title = "a new title";
-
-    let patched: Container = patch_board(&th.client, &board.id, &title_patch(new_title))
-        .await
-        .ok_json();
-
-    assert_eq!(patched.title, new_title, "the new title is answered");
-    assert_eq!(
-        stored_board(&th, &board.id).await,
-        patched,
-        "and stored as answered"
-    );
-    th.teardown().await;
-}
-
-/// Rejects a valid patch when the caller lacks permission on the board.
-#[tokio::test]
-async fn patch_container_valid_patch_on_a_board_without_permissions() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let initial_title = "title";
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, initial_title),
-        &user1.id,
-    )
-    .await;
-
-    let response = patch_board(&th.client, &board.id, &title_patch("a new title")).await;
-
-    response.check_forbidden();
-    assert_eq!(
-        response.error_message(),
-        "access denied to modifying board properties",
-        "why"
-    );
-    assert_eq!(
-        stored_board(&th, &board.id).await.title,
-        initial_title,
-        "the board is unchanged"
-    );
+    let stored = stored_board(&th, &board.id).await;
+    assert_eq!(stored.minimum_role, MinimumRole::Editor, "as it started");
     th.teardown().await;
 }
 
@@ -1300,305 +722,102 @@ async fn patch_container_valid_patch_on_a_board_without_permissions() {
 #[tokio::test]
 async fn patch_container_permissions_by_what_the_patch_touches() {
     let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let user2 = th.client2.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &user1.id,
-    )
-    .await;
-    add_member(&th, &editor(&board.id, &user2.id)).await;
+    let user2 = th.client2.me().await.id;
+    let board = board_with_users(&th).await;
 
-    let patched: Container = patch_board(&th.client2, &board.id, &title_patch("by the editor"))
-        .await
-        .ok_json();
-    assert_eq!(
-        patched.title, "by the editor",
-        "an editor changes the title"
-    );
-    assert_eq!(patched.modified_by, user2.id, "and is recorded as modifier");
+    let title = title_patch("by the editor");
+    let patched: Container = patch_board(&th.client2, &board.id, &title).await.ok_json();
+    assert_eq!(patched.title, "by the editor", "an editor changes it");
+    assert_eq!(patched.modified_by, user2, "and is recorded as modifier");
+    let stored = stored_board(&th, &board.id).await;
+    assert_eq!(stored, patched, "and stored as answered");
 
-    for (patch, message) in [
-        (
-            json!({"visibility": "private"}),
-            "access denied to modifying board type",
-        ),
-        (
-            json!({"minimumRole": "viewer"}),
-            "access denied to modifying board type",
-        ),
+    for patch in [
+        json!({"visibility": "private"}),
+        json!({"minimumRole": "viewer"}),
     ] {
         let response = patch_board(&th.client2, &board.id, &patch).await;
-        response.check_forbidden();
-        assert_eq!(response.error_message(), message, "{patch}");
+        let message = "access denied to modifying board type";
+        response.check_error(StatusCode::FORBIDDEN, message);
     }
 
-    // The admin may do all of it.
-    let patched: Container = patch_board(
-        &th.client,
-        &board.id,
-        &json!({"visibility": "private", "minimumRole": "viewer", "channelId": "channel"}),
-    )
-    .await
-    .ok_json();
+    // The admin may do all of it. Unknown fields like `channelId` are ignored: neither
+    // refused, stored, nor returned.
+    let patch = json!({
+        "title": "a new title", "visibility": "private", "minimumRole": "viewer",
+        "channelId": "channel",
+    });
+    let patched: Container = patch_board(&th.client, &board.id, &patch).await.ok_json();
+    assert_eq!(patched.title, "a new title", "the title");
     assert_eq!(patched.visibility, ContainerVisibility::Private, "the type");
-    assert_eq!(
-        patched.minimum_role,
-        MinimumRole::Viewer,
-        "the minimum role"
-    );
-    // Unknown fields like `channelId` are ignored: neither refused, stored, nor returned.
+    assert_eq!(patched.minimum_role, MinimumRole::Viewer, "the role");
+    let stored = stored_board(&th, &board.id).await;
+    assert_eq!(stored, patched, "and stored as answered");
     let answered: Value = get_board(&th.client, &board.id).await.value();
     assert!(answered.get("channelId").is_none(), "{answered}");
 
     // The minimum role is the board's: a membership does not repeat it.
-    let members: Value = get_members(&th.client, &board.id).await.value();
-    assert!(
-        members.as_array().is_some_and(|members| members
-            .iter()
-            .all(|member| member.get("minimumRole").is_none())),
-        "{members}"
-    );
-
-    // Malformed bodies (including `null`) are rejected as bad requests.
-    for body in ["{bad", "", "[]", "null", "{\"visibility\":5}"] {
-        th.client
-            .send_raw_body(
-                Method::PATCH,
-                &format!("{TEST_WS}/containers/{}", board.id),
-                body,
-            )
-            .await
-            .check_bad_request();
-    }
-
-    th.teardown().await;
-}
-
-// -- deleting a board -----------------------------------------------------------------
-
-/// Unauthenticated `DELETE /boards/{board_id}` is rejected.
-#[tokio::test]
-async fn delete_container_a_non_authenticated_user_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &th.stranger().await,
-    )
-    .await;
-
-    let response = th
-        .anonymous()
-        .delete(&format!("{TEST_WS}/containers/{}", board.id))
-        .await;
-
-    response.check_unauthorized();
-    assert_eq!(stored_board(&th, &board.id).await, board, "still there");
-    th.teardown().await;
-}
-
-/// Rejects deleting a board without permission.
-#[tokio::test]
-async fn delete_container_a_user_without_permissions_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &th.stranger().await,
-    )
-    .await;
-
-    let response = th
-        .client
-        .delete(&format!("{TEST_WS}/containers/{}", board.id))
-        .await;
-
-    response.check_forbidden();
-    assert_eq!(
-        response.error_message(),
-        "access denied to delete board",
-        "why"
-    );
-    assert_eq!(stored_board(&th, &board.id).await, board, "still there");
-    th.teardown().await;
-}
-
-/// Deleting a nonexistent board returns 404.
-#[tokio::test]
-async fn delete_container_non_existing_board() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    for board_id in [UNKNOWN_ID, "non-existing-board"] {
-        let response = th
-            .client
-            .delete(&format!("{TEST_WS}/containers/{board_id}"))
-            .await;
-        response.check_error(StatusCode::NOT_FOUND, "board not found");
+    let members: Vec<Value> = get_members(&th.client, &board.id).await.ok_json();
+    assert_eq!(members.len(), 2, "{members:?}");
+    for member in members {
+        assert!(member.get("minimumRole").is_none(), "{member}");
     }
     th.teardown().await;
 }
 
-/// Deleting an existing board succeeds and removes it from active listings.
+// -- deleting and restoring a board ---------------------------------------------------
+
+/// Who is no administrator of a board does not delete it; its administrator does, once.
 #[tokio::test]
-async fn delete_container_an_existing_board_should_be_correctly_deleted() {
+async fn delete_container_is_for_the_administrators_of_the_board() {
     let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &user1.id,
-    )
-    .await;
+    let board = board_of_nobody(&th, ContainerVisibility::Open).await;
+    let response = delete_board(&th.client, &board.id).await;
+    response.check_error(StatusCode::FORBIDDEN, "access denied to delete board");
+    assert_eq!(stored_board(&th, &board.id).await, board, "still there");
 
-    let response = th
-        .client
-        .delete(&format!("{TEST_WS}/containers/{}", board.id))
-        .await;
-
-    response.check_no_content();
-    let error = th
-        .app
-        .container(&board.id)
-        .await
-        .expect_err("the board is gone");
-    assert!(error.is_not_found(), "not found: {error:?}");
-
+    let user1 = th.client.me().await.id;
+    let own = board_of(&th, ContainerVisibility::Open, &user1).await;
+    delete_board(&th.client, &own.id).await.check_no_content();
+    assert_board_is_gone(&th, &own.id).await;
     // Deleting an already-deleted board returns 404.
-    th.client
-        .delete(&format!("{TEST_WS}/containers/{}", board.id))
-        .await
-        .check_not_found();
+    delete_board(&th.client, &own.id).await.check_not_found();
     th.teardown().await;
 }
 
-// -- restoring a board ----------------------------------------------------------------
-
-pub(crate) async fn undelete_board(client: &Client, board_id: &str) -> ApiResponse {
-    client
-        .post_empty(&format!("{TEST_WS}/containers/{board_id}/restore"))
-        .await
-}
-
-async fn assert_board_is_gone(th: &TestServer, board_id: &str) {
-    let error = th
-        .app
-        .container(board_id)
-        .await
-        .expect_err("the board stays deleted");
-    assert!(error.is_not_found(), "not found: {error:?}");
-}
-
-/// Unauthenticated `POST /boards/{board_id}/restore` is rejected.
+/// A deleted board stays deleted for who is no administrator of it: it answers as one
+/// that never existed if they were no member, and as forbidden if they were an editor.
 #[tokio::test]
-async fn undelete_container_a_non_authenticated_user_should_be_rejected() {
+async fn undelete_container_is_refused_to_who_is_no_administrator_of_the_board() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &th.stranger().await,
-    )
-    .await;
-    th.app
-        .delete_container(&board.id, &th.stranger().await)
-        .await
-        .expect("the board is deleted");
-
-    let response = undelete_board(&th.anonymous(), &board.id).await;
-
-    response.check_unauthorized();
-    assert_board_is_gone(&th, &board.id).await;
-    th.teardown().await;
-}
-
-/// Rejects undeleting a board when the user has no membership on it.
-#[tokio::test]
-async fn undelete_container_a_user_without_membership_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &th.stranger().await,
-    )
-    .await;
-    th.app
-        .delete_container(&board.id, &th.stranger().await)
-        .await
-        .expect("the board is deleted");
-
+    let board = board_of_nobody(&th, ContainerVisibility::Open).await;
+    put_away(&th, &board.id).await;
     let response = undelete_board(&th.client, &board.id).await;
-
-    // A deleted board the user was no member of answers as one that never existed.
     response.check_error(StatusCode::NOT_FOUND, "board not found");
     assert_board_is_gone(&th, &board.id).await;
-    th.teardown().await;
-}
 
-/// Rejects undeleting a board when the user is a member (editor) without delete/restore permission.
-#[tokio::test]
-async fn undelete_container_a_user_with_membership_but_without_permissions_should_be_rejected() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let stranger = th.stranger().await;
-    let board = board_without_members(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &stranger,
-    )
-    .await;
-    add_member(&th, &editor(&board.id, &stranger)).await;
-    add_member(&th, &editor(&board.id, &user1.id)).await;
-    th.app
-        .delete_container(&board.id, &stranger)
+    let board = board_with_users(&th).await;
+    put_away(&th, &board.id).await;
+    undelete_board(&th.client2, &board.id)
         .await
-        .expect("the board is deleted");
-
-    let response = undelete_board(&th.client, &board.id).await;
-
-    response.check_forbidden();
+        .check_forbidden();
     assert_board_is_gone(&th, &board.id).await;
     th.teardown().await;
 }
 
-/// Undeleting a nonexistent board returns 404.
-#[tokio::test]
-async fn undelete_container_non_existing_board() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    for board_id in [UNKNOWN_ID, "non-existing-board"] {
-        let response = undelete_board(&th.client, board_id).await;
-        response.check_error(StatusCode::NOT_FOUND, "board not found");
-    }
-    th.teardown().await;
-}
-
-/// Undeleting a previously deleted board restores it.
+/// Undeleting a previously deleted board restores it; one that is not deleted is not in
+/// the trash, and there is nothing to restore.
 #[tokio::test]
 async fn undelete_container_an_existing_deleted_board_should_be_correctly_undeleted() {
     let th = Setup::native().start().await.init_basic().await;
-    let user1 = th.client.me().await;
-    let board = board_with_admin(
-        &th,
-        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Open, "title"),
-        &user1.id,
-    )
-    .await;
-
-    // A board that is not deleted is not in the trash: there is nothing to restore.
-    undelete_board(&th.client, &board.id)
-        .await
-        .check_error(StatusCode::NOT_FOUND, "board not found");
-
-    th.app
-        .delete_container(&board.id, &th.stranger().await)
-        .await
-        .expect("the board is deleted");
+    let user1 = th.client.me().await.id;
+    let board = board_of(&th, ContainerVisibility::Open, &user1).await;
+    let response = undelete_board(&th.client, &board.id).await;
+    response.check_error(StatusCode::NOT_FOUND, "board not found");
+    put_away(&th, &board.id).await;
     assert_board_is_gone(&th, &board.id).await;
 
-    let response = undelete_board(&th.client, &board.id).await;
-
-    let answered: Container = response.ok_json();
+    let answered: Container = undelete_board(&th.client, &board.id).await.ok_json();
     assert_eq!(answered.id, board.id, "the answer is the board");
     assert_eq!(answered.deleted_at, None, "as it is after the restoring");
     let restored = stored_board(&th, &board.id).await;
