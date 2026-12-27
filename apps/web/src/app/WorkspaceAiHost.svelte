@@ -16,6 +16,7 @@
   import { opensWorkspaceAi, workspaceAiKeysLabel, workspaceAiKeysNames } from '$lib/keys.ts';
   import { overlayOpen } from '$lib/layout/back.svelte.ts';
   import { offersAssistant, type WorkspaceAiCitation } from '$lib/state/assistant.ts';
+  import { leavePaperJump } from '$lib/state/paper-jump.svelte.ts';
   import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -107,11 +108,10 @@
     const workspaceId = workspace.info?.id;
     if (!workspaceId) return;
     const { ownerId, libraryId, itemKey } = source;
-    // With the library's code: only who opens a paper needs it.
-    const { requestPaper } = await import('$lib/features/library/requested.ts');
     open = false;
     await tick();
-    requestPaper(workspaceId, { ownerId, libraryId, itemKey });
+    // Taken by the library that is shown already, as by one that comes.
+    leavePaperJump({ workspaceId, ref: { kind: 'item', ownerId, libraryId, itemKey }, page: 1 });
     router.go({ kind: 'library', workspaceId });
   }
 

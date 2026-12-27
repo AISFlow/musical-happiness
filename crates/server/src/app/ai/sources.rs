@@ -7,7 +7,7 @@ use fvoci_model::ai::{
     WorkspaceAiAskRequest, WorkspaceAiCitation, WorkspaceAiPaperCitation,
 };
 use fvoci_store::org_ai::WorkspaceAiSnippet;
-use fvoci_store::paper::PaperPassage;
+use fvoci_store::paper::{PaperPassage, PassageMatch};
 
 use super::terms::{build_citation_excerpt, build_prompt_snippet};
 use crate::ai::{Prompt, WorkspaceAsk, WorkspaceSource};
@@ -30,10 +30,19 @@ pub(super) struct QaAsk {
 }
 
 impl QaSources {
-    /// The sources of one answer, at most [`AI_WORKSPACE_MAX_SNIPPETS`]: the documents
-    /// that matched least make room for the papers.
-    pub(super) fn new(mut documents: Vec<WorkspaceAiSnippet>, papers: Vec<PaperPassage>) -> Self {
-        documents.truncate(AI_WORKSPACE_MAX_SNIPPETS.saturating_sub(papers.len()));
+    /// The sources of one answer, at most [`AI_WORKSPACE_MAX_SNIPPETS`]. The documents
+    /// that matched least make room for the papers that hold every word of the question;
+    /// those that hold some of them take what room is left.
+    pub(super) fn new(
+        mut documents: Vec<WorkspaceAiSnippet>,
+        mut papers: Vec<PaperPassage>,
+    ) -> Self {
+        let whole = papers
+            .iter()
+            .filter(|paper| paper.matched == PassageMatch::EveryWord)
+            .count();
+        documents.truncate(AI_WORKSPACE_MAX_SNIPPETS.saturating_sub(whole));
+        papers.truncate(AI_WORKSPACE_MAX_SNIPPETS.saturating_sub(documents.len()));
         Self { documents, papers }
     }
 
@@ -129,4 +138,45 @@ impl QaSources {
 
 fn excerpt_of(text: &str, title: &str, terms: &[String]) -> String {
     build_citation_excerpt(text, title, terms, AI_WORKSPACE_EXCERPT_MAX_CHARS)
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::ai::WorkspaceAiKind;
+
+    use super::*;
+
+    #[test]
+    fn only_a_paper_that_holds_every_word_takes_the_place_of_a_document() {
+        let document = |number: usize| WorkspaceAiSnippet {
+            block_id: number.to_string(),
+            container_id: String::new(),
+            container_kind: WorkspaceAiKind::Wiki,
+            container_title: String::new(),
+            title: String::new(),
+            body_text: String::new(),
+        };
+        let paper = |matched| PaperPassage {
+            citekey: String::new(),
+            title: String::new(),
+            owner_id: String::new(),
+            library_id: String::new(),
+            item_key: String::new(),
+            text: String::new(),
+            matched,
+        };
+        for (documents, matched, kept) in [
+            (AI_WORKSPACE_MAX_SNIPPETS, PassageMatch::EveryWord, (5, 3)),
+            (AI_WORKSPACE_MAX_SNIPPETS, PassageMatch::SomeWords, (8, 0)),
+            (6, PassageMatch::SomeWords, (6, 2)),
+            (0, PassageMatch::SomeWords, (0, 3)),
+        ] {
+            let sources = QaSources::new(
+                (0..documents).map(document).collect(),
+                vec![paper(matched); MAX_PAPERS],
+            );
+            let held = (sources.documents.len(), sources.papers.len());
+            assert_eq!(held, kept, "{documents} documents, {matched:?}");
+        }
+    }
 }

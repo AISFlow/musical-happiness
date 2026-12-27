@@ -176,6 +176,7 @@
     suggestion = undefined;
     problem = '';
     notice = '';
+    wordless = undefined;
     try {
       const answer = await assistant.suggest(
         workspaceId,
@@ -201,13 +202,20 @@
   /** What the dialog of drafts was last opened for; each opening is an ask of its own. */
   let drafted = $state.raw<{ of: 'actions' | 'flashcards'; ask: AiDraftAsk }>();
   let draftsOpen = $state(false);
+  /** What drafts were asked for of a part of the body that holds no words. */
+  let wordless = $state<'actions' | 'flashcards'>();
   const cardable = $derived(
     target.kind !== 'journal_entry' && drafts?.workspace.backend.fsrs !== undefined,
   );
 
-  /** Closes the panel and asks for drafts in their dialog: of what is picked, or of the whole body. */
-  async function draft(of: 'actions' | 'flashcards'): Promise<void> {
-    const excerpt = drafts?.picked();
+  /**
+   * Closes the panel and asks for drafts in their dialog: of what is picked, or of the whole
+   * body where nothing is, or where the reader says so (`whole`).
+   */
+  async function draft(of: 'actions' | 'flashcards', whole = false): Promise<void> {
+    const excerpt = whole ? undefined : drafts?.picked();
+    wordless = excerpt === '' ? of : undefined;
+    if (wordless) return;
     const ask: AiDraftAsk = {
       target,
       prompt,
@@ -275,6 +283,7 @@
       () => availability.open,
       (next: boolean) => {
         availability.open = next;
+        wordless = undefined;
         if (!next) stop();
       }
     }
@@ -368,6 +377,21 @@
           {/if}
         {/if}
       </div>
+      {#if wordless}
+        {@const of = wordless}
+        <p class="text-sm text-destructive" role="alert" data-testid="ai-assist-wordless">
+          {m.ai_drafts_wordless()}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          class="self-start roomy:min-h-touch"
+          data-testid="ai-assist-whole"
+          onclick={() => void draft(of, true)}
+        >
+          {m.ai_drafts_whole()}
+        </Button>
+      {/if}
       {#if asking !== undefined || text !== ''}
         <div
           class="max-h-64 overflow-y-auto rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap"

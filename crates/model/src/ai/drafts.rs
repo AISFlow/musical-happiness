@@ -201,7 +201,9 @@ impl TryFrom<WrittenFlashcard> for AiFlashcardDraft {
 }
 
 /// Reads the list of `answer` item by item, at most `max` of them, so that one item that
-/// is not as asked, or a list that breaks off, takes nothing from those before it.
+/// is not as asked, or a list that breaks off, takes nothing from those before it. `None`
+/// for a list whose items are not set apart by one comma each: it is no list of JSON, and
+/// what it was to hold is not known.
 fn read_list<Written, Item>(answer: &str, max: usize) -> Option<(Vec<Item>, DraftsRead)>
 where
     Written: DeserializeOwned,
@@ -209,24 +211,32 @@ where
 {
     let mut rest = list_of(answer)?;
     let mut items = Vec::new();
+    if rest.trim_start().starts_with(']') {
+        return Some((items, DraftsRead::Whole));
+    }
     loop {
-        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
-        if rest.starts_with(']') {
-            return Some((items, DraftsRead::Whole));
-        }
         if items.len() == max {
             return Some((items, DraftsRead::Beginning));
         }
         let mut elements = serde_json::Deserializer::from_str(rest).into_iter::<&RawValue>();
-        let Some(Ok(element)) = elements.next() else {
-            return Some((items, DraftsRead::Beginning));
+        let element = match elements.next() {
+            Some(Ok(element)) => element,
+            Some(Err(error)) if !error.is_eof() => return None,
+            // It breaks off within an item, or where one was to come.
+            Some(Err(_)) | None => return Some((items, DraftsRead::Beginning)),
         };
         if let Ok(written) = serde_json::from_str::<Written>(element.get())
             && let Ok(item) = Item::try_from(written)
         {
             items.push(item);
         }
-        rest = &rest[elements.byte_offset()..];
+        rest = rest[elements.byte_offset()..].trim_start();
+        match rest.strip_prefix(',') {
+            Some(after) => rest = after,
+            None if rest.starts_with(']') => return Some((items, DraftsRead::Whole)),
+            None if rest.is_empty() => return Some((items, DraftsRead::Beginning)),
+            None => return None,
+        }
     }
 }
 
@@ -249,10 +259,15 @@ fn list_of(answer: &str) -> Option<&str> {
     })
 }
 
-/// `text` with its spaces and line breaks each made one space.
+/// `text` with its spaces and line breaks each made one space, and no control character: one
+/// of those alone is no word.
 fn on_one_line(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    printable(&words.join(" "))
+    let written: String = text
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect();
+    let words: Vec<&str> = written.split_whitespace().collect();
+    words.join(" ")
 }
 
 /// `text` without control characters but line breaks and tabs.
@@ -287,6 +302,7 @@ pub fn excerpt_of(body: &str, excerpt: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{AI_MAX_CONTEXT_CHARS, AiAction, AiAssistRequest};
     use super::*;
 
     fn item(title: &str, notes: Option<&str>, due: Option<&str>) -> AiActionItem {
@@ -332,7 +348,17 @@ mod tests {
                 r#"[{"title":"배포"},{"title":"문서 정"#,
                 Some((vec![ship()], Beginning)),
             ),
-            (r#"[{"title":"배포"} oops"#, Some((vec![ship()], Beginning))),
+            (r#"[{"title":"배포"}, "#, Some((vec![ship()], Beginning))),
+            // One comma sets two items apart: what is written otherwise is no list.
+            (r#"[{"title":"배포"} oops"#, None),
+            (r#"[{"title":"배포"},,{"title":"배포"}]"#, None),
+            (r#"[{"title":"배포"} {"title":"배포"}]"#, None),
+            (r#"[{"title":"배포"},]"#, None),
+            // Control characters are no words, however they are set apart.
+            (
+                r#"[{"title":"\u0001 \u0002"},{"title":"배\u0007포"}]"#,
+                Some((vec![ship()], Whole)),
+            ),
             (
                 r#"[{"title":"회의","notes":" 3층\u0007 ","dueDate":"2027-02-28"},
                     {"title":"검토","notes":"","dueDate":"2027-02-30"},
@@ -372,6 +398,14 @@ mod tests {
             let notes = item.notes.expect("notes");
             assert_eq!(notes.chars().count(), AI_ACTION_ITEM_NOTES_MAX_CHARS);
         }
+        let cards = r#"{"kind":"qa","front":"질문","back":"답"},"#.repeat(30);
+        let Some((AiDrafts::Flashcards { items }, read)) =
+            AiDraftKind::Flashcards.read(&format!("[{cards}]"))
+        else {
+            panic!("flashcards");
+        };
+        let expected = (AI_FLASHCARD_DRAFTS_MAX, DraftsRead::Beginning);
+        assert_eq!((items.len(), read), expected);
         // Nesting no parser follows ends the list; it does not end the server.
         let nested = format!(r#"[{{"title":"배포"}},{}"#, "[".repeat(100_000));
         let read = AiDraftKind::ActionItems.read(&nested).expect("a list");
@@ -411,6 +445,27 @@ mod tests {
             (" \n ", None),
         ] {
             assert_eq!(excerpt_of(body, excerpt).as_deref(), expected, "{excerpt}");
+        }
+    }
+
+    #[test]
+    fn drafts_are_made_of_an_excerpt_no_longer_than_a_document_and_a_rewrite_of_none() {
+        for (action, chars, taken) in [
+            (AiAction::ExtractActions, AI_MAX_CONTEXT_CHARS, true),
+            (AiAction::DraftFlashcards, AI_MAX_CONTEXT_CHARS + 1, false),
+            (AiAction::Improve, 1, false),
+        ] {
+            let request = AiAssistRequest {
+                container_id: crate::new_id(),
+                block_id: crate::new_id(),
+                action,
+                prompt: None,
+                language: None,
+                include_attachments: false,
+                conversation_id: None,
+                excerpt: Some("가".repeat(chars)),
+            };
+            assert_eq!(request.validate().is_ok(), taken, "{action:?} of {chars}");
         }
     }
 }

@@ -10,7 +10,6 @@ mod client_tests;
 mod events;
 #[cfg(test)]
 mod guard_tests;
-mod instructions;
 mod limits;
 #[cfg(test)]
 mod loopback_http;

@@ -71,7 +71,7 @@ export class AssistedBody {
       workspace,
       picked: () => {
         const editor = this.#editorOf(id);
-        return (editor && pickedText(editor)) || undefined;
+        return !editor || editor.state.selection.empty ? undefined : pickedText(editor);
       },
       hrefOf: (to) => router.href(to === 'review' ? review : routeOfPlace(router, placeOf(to))),
       go: (to) => {

@@ -118,10 +118,8 @@
     field?.select();
   }
 
-  async function submit(): Promise<void> {
-    const current = session;
-    await current.submit(assistant, workspace.locale);
-    await current.findWikis(workspace);
+  function submit(): void {
+    void session.submit(assistant, workspace.locale);
   }
 
   function handleFieldKeydown(event: KeyboardEvent): void {
@@ -129,7 +127,7 @@
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       // A held Enter asks once.
-      if (!event.repeat) void submit();
+      if (!event.repeat) submit();
     }
   }
 
@@ -223,7 +221,7 @@
         class="flex flex-col gap-2"
         onsubmit={(event) => {
           event.preventDefault();
-          void submit();
+          submit();
         }}
       >
         <Textarea
@@ -380,21 +378,22 @@
           <p class="px-1 py-4 text-sm text-muted-foreground" data-testid="workspace-ai-no-match">
             {m.ai_qa_no_match()}
           </p>
-        {:else if session.result && session.saving && session.wikis}
-          <SaveBriefing
-            {workspace}
-            answer={session.result}
-            question={session.asked}
-            wikis={session.wikis}
-            bind:made={session.page}
-            onCancel={() => {
-              session.saving = false;
-            }}
-            onSaved={(saved: WikiPage) => {
-              leave();
-              onSaved(saved);
-            }}
-          />
+        {:else if session.result && session.saving}
+          {#key session.result}
+            <SaveBriefing
+              {workspace}
+              answer={session.result}
+              question={session.asked}
+              wikis={session.wikis}
+              onCancel={() => {
+                session.saving = false;
+              }}
+              onSaved={(saved: WikiPage) => {
+                leave();
+                onSaved(saved);
+              }}
+            />
+          {/key}
         {:else if session.result}
           <div class="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
             <WorkspaceAiAnswerView
@@ -413,12 +412,14 @@
                 {/if}
               </div>
               <div class="flex items-center gap-1.5">
-                {#if session.wikis?.length || session.wikisFailed}
+                {#if workspace.backend.wiki}
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     class="h-7 px-2 text-xs roomy:min-h-touch"
+                    disabled={session.finding}
+                    aria-busy={session.finding ? true : undefined}
                     data-testid="workspace-ai-save"
                     onclick={() => void session.save(workspace)}
                   >

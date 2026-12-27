@@ -20,6 +20,7 @@
   import { Checkbox } from '$lib/ui/checkbox/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
+  import { answerLost } from './ai-problem.ts';
   import type {
     AiDraftPlaces,
     DraftDestination,
@@ -188,7 +189,9 @@
               {@render row(draft)}
               {#if draft.refusal}
                 <p class="text-xs text-destructive" role="alert">
-                  {problemLine(draft.refusal, m.ai_drafts_not_made)}
+                  {answerLost(draft.refusal)
+                    ? m.ai_drafts_answer_lost()
+                    : problemLine(draft.refusal, m.ai_drafts_not_made)}
                 </p>
               {/if}
             </div>

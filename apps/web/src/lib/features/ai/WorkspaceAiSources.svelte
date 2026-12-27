@@ -75,7 +75,9 @@
               [{source.index}]
             </span>
             <span class="min-w-0 flex-1">
-              <span class="block truncate font-medium">{source.title}</span>
+              <span class="block truncate font-medium">
+                {source.title.trim() || m.editor_reference_untitled()}
+              </span>
               <span class="block truncate text-xs text-muted-foreground">
                 {whereOf(source)}
               </span>

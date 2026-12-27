@@ -21,9 +21,9 @@ pub use assisting::{Assisting, Suggesting};
 
 use fvoci_model::ai::{OpencodeApprovalRecord, excerpt_of};
 use fvoci_model::{
-    AI_MAX_ATTACHMENTS_BYTES, AI_MAX_OUTPUT_TOKENS, AiAction, AiAssistRequest, AiAssistResult,
-    AiKeySource, AiProvider, AiStatus, Block, BlockType, OrgKind, RefusalReason, Refusals,
-    is_model_name_for, utc_date,
+    AI_MAX_ATTACHMENTS_BYTES, AI_MAX_OUTPUT_TOKENS, AiAssistRequest, AiAssistResult, AiKeySource,
+    AiProvider, AiStatus, Block, BlockType, OrgKind, RefusalReason, Refusals, is_model_name_for,
+    utc_date,
 };
 use fvoci_store::OrgAiSettings;
 
@@ -424,15 +424,7 @@ impl App {
     ) -> Result<Assisting, AppError> {
         request.validate()?;
         let block = self.ai_block(user_id, request).await?;
-        if request.action == AiAction::Quiz && block.block_type != BlockType::Unit {
-            let mut refused = Refusals::new();
-            refused.refuse(
-                "action",
-                RefusalReason::Invalid,
-                "quiz is only available for course units",
-            );
-            return Err(refused.into());
-        }
+        self.check_ai_action(request.action, &block).await?;
         let resolved = self
             .resolve_ai(user_id, kind, request.conversation_id.as_deref())
             .await?;

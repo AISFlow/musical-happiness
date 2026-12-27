@@ -37,7 +37,7 @@ import {
   checkInitialMemoryMembers,
   memberRole,
 } from './container-access.ts';
-import { checkedWhole } from './bodies.ts';
+import { checkedBody, checkedWhole } from './bodies.ts';
 import { MemoryBodyVersions, writtenWhole } from './body-versions.ts';
 import { MemoryPageComments, type OnPage } from './page-comments.ts';
 import { DEFAULT_LIMITS, PageTree, type PageLimits, type Place } from './page-tree.ts';
@@ -254,7 +254,9 @@ export class MemoryWikis extends MemoryPageComments implements Wikis {
 
   async createPage(wikiId: string, draft: PageDraft): Promise<WikiPageDetail> {
     await this.#enter('createPage');
-    return this.#insertPage(wikiId, draft, null);
+    this.#mayWrite(wikiId);
+    const body = draft.body ? checkedBody(this.#world, wikiId, draft.body) : null;
+    return this.#insertPage(wikiId, draft, body);
   }
 
   async importDocumentPage(

@@ -31,7 +31,9 @@ pub use items::{BatchImportBibliographyResult, VisibleLibraryItemRow};
 pub use jobs::{ClaimedIngestJob, IngestFailure, IngestJobKind, NodeIngestInfo, ReadPieces};
 pub use listing::{ExportKey, ExportedItem, ItemToExport, LibraryToExport, MAX_EXPORT_ITEMS};
 pub use pages::{PreparedPage, ReadPagesResult, StaleAnalyzerNode, prepare_pages_for_storage};
-pub use search::{PaperPassage, PaperPassageQuery, PaperSearchInput, PaperSearchResult};
+pub use search::{
+    PaperPassage, PaperPassageQuery, PaperSearchInput, PaperSearchResult, PassageMatch,
+};
 pub use snippet::extract_nfc_snippet;
 pub use visibility::BatchVisibilityResult;
 

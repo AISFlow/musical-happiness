@@ -1,15 +1,13 @@
 /**
  * UI tests for `WorkspaceAiDialog.svelte`: unconfigured calm empty state,
  * non-diary scope chips, grounded Markdown answer with clickable `[1]` citation
- * chips, expandable `<ol>` source cards, and 1-click navigation; and of an answer saved as
- * a wiki page (`briefing-page.ts`, `SaveBriefing.svelte`).
+ * chips, expandable `<ol>` source cards, and 1-click navigation; and of its host in the top
+ * bar (`WorkspaceAiHost.svelte`).
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { validateDoc } from '$lib/editor/schema.ts';
-import { briefingBody, type AnswerSource } from '$lib/features/ai/briefing-page.ts';
-import SaveBriefing from '$lib/features/ai/SaveBriefing.svelte';
+import type { AnswerSource } from '$lib/features/ai/briefing-page.ts';
 import WorkspaceAiDialog from '$lib/features/ai/WorkspaceAiDialog.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type {
@@ -23,9 +21,10 @@ import type { MyContainerPermissions } from '$lib/state/authority-types.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
+import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
-
-import { setup } from '../../state/support.ts';
+import { Router } from '../../../src/app/router.svelte.ts';
+import WorkspaceAiHost from '../../../src/app/WorkspaceAiHost.svelte';
 
 afterEach(cleanup);
 
@@ -334,116 +333,41 @@ describe('WorkspaceAiDialog', () => {
   });
 });
 
-const BLOCK = '0190a0a0-0000-7000-8000-000000000001';
-const REFERENCE = { type: 'reference', attrs: { id: BLOCK } };
+describe('WorkspaceAiHost', () => {
+  it('leaves a cited paper for the library, and looks for the wikis at each save', async () => {
+    const paper = { citekey: 'kim2026', title: 'Attention', excerpt: '', itemKey: 'k' };
+    const answer: WorkspaceAiAskResult = {
+      answerMarkdown: '근거 [1].',
+      citations: [],
+      papers: [{ index: 1, ...paper, ownerId: 'o', libraryId: 'l' }],
+      model: 'm',
+      provider: 'p',
+      truncated: false,
+    };
+    const { workspace } = makeWorkspace(true, () => Promise.resolve(answer));
+    const editable = vi.spyOn(workspace.backend, 'myPermissions');
+    editable.mockResolvedValueOnce({ canEdit: false } as MyContainerPermissions);
+    editable.mockResolvedValue({ canEdit: true } as MyContainerPermissions);
+    workspace.entered = 'ready';
+    const router = new Router('');
+    render(WorkspaceAiHost, { props: { workspace, router } });
+    await fireEvent.click(screen.getByTestId('open-workspace-ai'));
+    const field = await screen.findByTestId('workspace-ai-input');
+    await fireEvent.input(field, { target: { value: '배포' } });
+    await fireEvent.click(await screen.findByTestId('workspace-ai-submit'));
+    const save = await screen.findByTestId('workspace-ai-save');
+    await fireEvent.click(save);
+    await screen.findByText(m.ai_page_no_wiki());
+    await fireEvent.click(save);
+    await screen.findByTestId('ai-page-form');
+    await fireEvent.click(screen.getByRole('button', { name: m.shared_cancel() }));
 
-function answerOf(answerMarkdown: string, citekey = 'kim2026'): WorkspaceAiAskResult {
-  const document = {
-    blockId: BLOCK,
-    containerId: 'c',
-    containerKind: 'board' as const,
-    containerTitle: '비공개 보드',
-    title: '배포 일정',
-    excerpt: '비밀 발췌',
-  };
-  const paper = { citekey, title: 'Attention', ownerId: 'o', libraryId: 'l', itemKey: 'k' };
-  return {
-    answerMarkdown,
-    citations: [
-      { index: 1, ...document },
-      { index: 2, ...document, blockId: BLOCK.replace(/1$/, '2'), title: '안 쓴 문서' },
-    ],
-    papers: [{ index: 3, ...paper, excerpt: '논문 발췌' }],
-    model: 'm',
-    provider: 'p',
-    truncated: false,
-  };
-}
-
-describe('briefingBody', () => {
-  it('cites as a body does, lists what is cited, and names no document', () => {
-    const body = briefingBody(
-      answerOf('## 요약\n\n**배포**는 14일 [1], 근거 [3] [9].'),
-      '참고 문헌',
-    );
-    expect(validateDoc(body)).toEqual([]);
-    const [, line, heading, list] = body.content ?? [];
-    expect(line?.content).toEqual([
-      { type: 'text', text: '배포', marks: [{ type: 'bold' }] },
-      { type: 'text', text: '는 14일 ' },
-      REFERENCE,
-      { type: 'text', text: ', 근거 ' },
-      { type: 'text', text: '[@kim2026]' },
-      { type: 'text', text: ' [9].' },
-    ]);
-    expect(heading?.content).toEqual([{ type: 'text', text: '참고 문헌' }]);
-    expect(list?.content?.map((item) => item.content?.[0]?.content?.[0])).toEqual([
-      REFERENCE,
-      { type: 'text', text: '[@kim2026]' },
-    ]);
-    const written = JSON.stringify(body);
-    for (const secret of ['비공개 보드', '배포 일정', '비밀 발췌', '안 쓴 문서']) {
-      expect(written).not.toContain(secret);
-    }
-  });
-
-  it('leaves code as it is, no link that leads out, and no list where nothing is cited', () => {
-    const answer = answerOf('`[1]` [밖](https://evil.example/?q=1) [안](/w/a)\n\n```\n[1]\n```');
-    const body = briefingBody(answer, '참고 문헌');
-    expect(validateDoc(body)).toEqual([]);
-    expect(body.content?.map((node) => node.type)).toEqual(['paragraph', 'codeBlock']);
-    const written = JSON.stringify(body);
-    expect(written).not.toContain('evil.example');
-    expect(written).toContain('"href":"/w/a"');
-    expect(written).not.toContain('reference');
-  });
-});
-
-describe('SaveBriefing', () => {
-  it('makes one page, and writes into it again where the body failed the first time', async () => {
-    const { workspace, backend, world } = setup();
-    await workspace.load();
-    const wiki = await backend.wiki.createWiki(world.workspace.id, {
-      title: '운영 위키',
-      visibility: 'open',
-    });
-    const onSaved = vi.fn();
-    const answer = { ...answerOf('답은 이것입니다.'), citations: [] };
-    render(SaveBriefing, {
-      props: {
-        workspace,
-        answer,
-        question: '배포  일정은?',
-        wikis: [wiki],
-        onCancel: vi.fn(),
-        onSaved,
-      },
-    });
-    expect(screen.getByTestId('ai-page-title')).toHaveValue('배포 일정은?');
-    backend.wiki.failNext('patchPage', new BackendError(503, { detail: 'busy' }));
-    await fireEvent.click(screen.getByTestId('ai-page-submit'));
-    expect((await screen.findByTestId('ai-page-problem')).textContent).toContain(
-      m.ai_page_body_missing(),
-    );
-    expect(onSaved).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByTestId('ai-page-submit'));
+    await fireEvent.click(await screen.findByTestId('ai-qa-jump-1'));
     await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(router.route.kind).toBe('library');
     });
-    const pages = await backend.wiki.pages(wiki.id);
-    expect(pages.map((page) => page.title)).toEqual(['배포 일정은?']);
-    const page = await backend.wiki.page(wiki.id, pages[0]?.id ?? '');
-    expect(JSON.stringify(page.body)).toContain('답은 이것입니다.');
-
-    // A page with a body by now is opened as it is: nothing in it is written over.
-    cleanup();
-    const other = { ...answer, answerMarkdown: '다른 답' };
-    const props = { workspace, answer: other, question: 'q', wikis: [wiki], onCancel: vi.fn() };
-    render(SaveBriefing, { props: { ...props, onSaved, made: page } });
-    await fireEvent.click(screen.getByTestId('ai-page-submit'));
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledTimes(2);
-    });
-    expect((await backend.wiki.page(wiki.id, page.id)).body).toEqual(page.body);
+    const ref = { kind: 'item', ownerId: 'o', libraryId: 'l', itemKey: 'k' };
+    const workspaceId = workspace.info?.id ?? '';
+    expect(takePaperJump(workspaceId)).toEqual({ workspaceId, ref, page: 1 });
   });
 });

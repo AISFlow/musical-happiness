@@ -3,14 +3,18 @@
 //! any of it is answered, only what the document says is sent, and nothing of a diary or
 //! of a library of one's own.
 
+use std::time::{Duration, Instant};
+
 use fvoci_model::ai::{AiActionItem, AiDrafts, WorkspaceAiAskResult};
 use fvoci_model::{AiAssistResult, fsrs::FsrsCardKind};
+use fvoci_store::paper::{PaperPassageQuery, PassageMatch};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::ai::{Place, a_page, asked, assist, server_with, set};
-use crate::common::{ApiResponse, Client, ROOT_WS};
+use crate::ai::{Place, a_page, asked, assist, server_with, set, with_key};
+use crate::common::{ApiResponse, Client, ROOT_WS, Setup, UNKNOWN_ID};
 use crate::fake_anthropic::FakeAnthropic;
+use crate::plans::{check_plan_limit, on as entitlements_on, set_plan};
 
 async fn assist_of(client: &Client, place: &Place, action: &str, excerpt: &str) -> ApiResponse {
     let mut request = asked(place, action);
@@ -192,6 +196,48 @@ async fn an_answer_cites_the_papers_everyone_reads_and_none_of_ones_own() {
     assert!(sent.contains("[2] (paper / shared2024)"), "{sent}");
     assert!(!sent.contains("Unpublished"), "one's own paper: {sent}");
 
+    // The papers are read for who works in the workspace now, whoever asks the store.
+    let guest = ts.add_user("papers-guest").await.me().await.id;
+    client
+        .put(
+            &format!("{ROOT_WS}/members/{guest}"),
+            &json!({"role": "guest"}),
+        )
+        .await
+        .check_ok();
+    let store = ts.app.store().for_org(&org_id).expect("the store");
+    let passages = async |caller: &str, words: &[&str]| {
+        let query = PaperPassageQuery {
+            caller_id: caller.to_owned(),
+            workspace_id: ROOT_WS.trim_start_matches("/w/").to_owned(),
+            terms: words.iter().map(|&word| word.to_owned()).collect(),
+            limit: 3,
+        };
+        let in_time = Instant::now() + Duration::from_secs(30);
+        let read = store.paper_passages(&query, in_time).await.expect("read");
+        let found = read.expect("in time").into_iter();
+        found.map(|paper| paper.matched).collect::<Vec<_>>()
+    };
+    let me = client.me().await.id;
+    for (caller, words, matched) in [
+        (&*me, ["회의", "alignment"], vec![PassageMatch::EveryWord]),
+        (&*me, ["회의", "펭귄"], vec![PassageMatch::SomeWords]),
+        (&*guest, ["회의", "alignment"], vec![]),
+        (UNKNOWN_ID, ["회의", "alignment"], vec![]),
+    ] {
+        assert_eq!(
+            passages(caller, &words).await,
+            matched,
+            "{caller} {words:?}"
+        );
+    }
+
+    // Papers that are not read in time take no document from the answer.
+    let held = crate::search_bounds::hold(&ts, "library_pages").await;
+    let late = ask(json!({"question": "회의 alignment는?"})).await;
+    assert_eq!((late.citations.len(), late.papers.len()), (1, 0));
+    held.await.expect("let go");
+
     // A question asked of some containers or kinds of them is answered from those alone.
     for scoped in [
         json!({"question": "회의 alignment는?", "includeKinds": ["wiki"]}),
@@ -202,4 +248,62 @@ async fn an_answer_cites_the_papers_everyone_reads_and_none_of_ones_own() {
 
     ts.stop().await.expect("the server stops");
     fake.stop();
+}
+
+#[tokio::test]
+async fn flashcards_the_plan_has_none_of_are_refused_before_anything_is_sent() {
+    let fake = FakeAnthropic::start().await;
+    fake.set_answer("[]");
+    let ts = Setup::local_mode()
+        .ai(fake.settings())
+        .configure(with_key)
+        .configure(entitlements_on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "can_use_fsrs", "false").await;
+    let org_id = crate::oidc::org_of(&ts).await;
+    let client = &ts.client;
+    set(client, &org_id, &json!({"enabled": true})).await;
+    let page = a_page(client, ROOT_WS).await;
+
+    let refused = assist(client, &page, "draft_flashcards").await;
+    check_plan_limit(&refused, "can_use_fsrs");
+    assert_eq!(fake.count(), 0, "nothing was sent");
+    assist(client, &page, "extract_actions").await.check_ok();
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// What an answer is saved as: the page and its body, or neither.
+#[tokio::test]
+async fn a_page_is_made_with_its_body_or_not_at_all() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let client = &ts.client;
+    let pages = format!(
+        "{ROOT_WS}/wikis/{}/pages",
+        a_page(client, ROOT_WS).await.container
+    );
+    let doc = |node: &str| {
+        json!({"type": "doc", "content": [
+            {"type": node, "content": [{"type": "text", "text": "근거"}]},
+        ]})
+    };
+    let whole = json!({"title": "답", "body": doc("paragraph")});
+    let made: Value = client.post(&pages, &whole).await.created_json();
+    let id = made["id"].as_str().expect("an id");
+    let read: Value = client.get(&format!("{pages}/{id}")).await.ok_json();
+    assert_eq!(read["body"], whole["body"]);
+
+    let refused = json!({"title": "거절", "body": doc("script")});
+    let refused = client.post(&pages, &refused).await;
+    refused.check_bad_request();
+    let pointer = refused.check_problem()["errors"][0]["pointer"].to_string();
+    assert!(pointer.starts_with("\"/body"), "{pointer}");
+    let listed: Vec<Value> = client.get(&pages).await.ok_json();
+    assert_eq!(listed.len(), 2, "the page of the setup and the one made");
+
+    ts.stop().await.expect("the server stops");
 }

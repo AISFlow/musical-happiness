@@ -9,7 +9,8 @@
 //! assistant may hold of them), within the time of a search, or a 503
 //! (`search_unavailable`), and then its turn is given back: a reading cut off costs
 //! what a search costs. Papers are among the sources only of a question asked of the
-//! whole workspace, and only those everyone in it reads (`Store::paper_passages`). When
+//! whole workspace, and only those everyone in it reads (`Store::paper_passages`); where
+//! they are not read in time, the documents that were are answered from. When
 //! nothing readable matches, the answer is empty and no citation is given, and the
 //! provider is not asked. The answer is written within the deadline of a question
 //! (`AiService::ask_deadline`); what was written by then is the answer, marked truncated.
@@ -22,9 +23,9 @@ use std::collections::HashSet;
 
 use fvoci_model::ai::{AI_WORKSPACE_MAX_SNIPPETS, WorkspaceAiAskRequest, WorkspaceAiAskResult};
 use fvoci_model::{ContainerKinds, OrgKind};
-use fvoci_store::StoreError;
 use fvoci_store::org_ai::WorkspaceAiQuery;
 use fvoci_store::paper::PaperPassageQuery;
+use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -146,12 +147,14 @@ impl App {
     /// once one of the searches that may run at once is free (of the fewer the assistant
     /// may hold), within the time of a search, in a task of its own that holds that turn
     /// until its statements end (the request may be given up sooner; a statement is
-    /// stopped by the time all the same).
+    /// stopped by the time all the same). Documents that were read are not lost with
+    /// papers that were not in time: the answer is written from them alone.
     ///
     /// # Errors
     ///
     /// Returns 503 (`search_unavailable`) when no turn is free, no connection is given,
-    /// or the statements do not end in time, and the store's error otherwise.
+    /// or the documents, or papers without any document, are not read in time, and the
+    /// store's error otherwise.
     async fn read_qa_sources(
         &self,
         documents: WorkspaceAiQuery,
@@ -163,34 +166,48 @@ impl App {
             return Err(search::unavailable());
         };
         let store = self.store().clone();
+        let (found, documents_found) = oneshot::channel();
         let reading = crate::scheduler::spawn_inheriting_scope(async move {
             let _turn = turn;
             let by = by.into_std();
-            let Some(documents) = store.retrieve_workspace_ai_snippets(&documents, by).await?
-            else {
-                return Ok(None);
-            };
-            let passages = match papers {
-                Some(papers) => store.paper_passages(&papers, by).await?,
-                None => Some(Vec::new()),
-            };
-            Ok::<_, StoreError>(passages.map(|passages| QaSources::new(documents, passages)))
-        });
-        let Ok(read) = tokio::time::timeout_at(by, reading).await else {
-            tracing::warn!("the workspace assistant's sources were not read in time");
-            return Err(search::unavailable());
-        };
-        match read
-            .map_err(|error| AppError::internal(format_args!("the reading failed: {error}")))?
-        {
-            Ok(Some(sources)) => Ok(sources),
-            Ok(None) => {
-                tracing::warn!("the workspace assistant's sources were not read in time");
-                Err(search::unavailable())
+            let read = store.retrieve_workspace_ai_snippets(&documents, by).await;
+            let papers = papers.filter(|_| matches!(read, Ok(Some(_))));
+            // Whoever gave the question up waits for no papers either.
+            let waited_for = found.send(read).is_ok();
+            match papers.filter(|_| waited_for) {
+                Some(papers) => store.paper_passages(&papers, by).await,
+                None => Ok(Some(Vec::new())),
             }
-            Err(error) if error.is_pool_timeout() => Err(search::unavailable()),
-            Err(error) => Err(AppError::from(error)),
+        });
+        let documents = match tokio::time::timeout_at(by, documents_found).await {
+            Ok(Ok(Ok(Some(documents)))) => documents,
+            Ok(Ok(Err(error))) if !error.is_pool_timeout() => return Err(AppError::from(error)),
+            Ok(Err(error)) => {
+                return Err(AppError::internal(format_args!(
+                    "the reading failed: {error}"
+                )));
+            }
+            Ok(Ok(_)) | Err(_) => {
+                tracing::warn!("the workspace assistant's documents were not read in time");
+                return Err(search::unavailable());
+            }
+        };
+        let papers = match tokio::time::timeout_at(by, reading).await {
+            Ok(read) => match read
+                .map_err(|error| AppError::internal(format_args!("the reading failed: {error}")))?
+            {
+                Err(error) if !error.is_pool_timeout() => return Err(AppError::from(error)),
+                read => read.ok().flatten(),
+            },
+            Err(_) => None,
+        };
+        if papers.is_none() {
+            tracing::warn!("the workspace assistant's papers were not read in time");
+            if documents.is_empty() {
+                return Err(search::unavailable());
+            }
         }
+        Ok(QaSources::new(documents, papers.unwrap_or_default()))
     }
 
     /// Verifies that every explicit container ID in `scope_container_ids` names a live,

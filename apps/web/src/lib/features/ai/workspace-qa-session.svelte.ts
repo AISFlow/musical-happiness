@@ -1,8 +1,8 @@
 /**
  * Reactive Q&A session state of one workspace for `WorkspaceAiDialog.svelte`.
  * Encapsulates abortable ask requests, scope/kind toggles, citation focus, the wikis an
- * answer may be saved in, and clipboard copy with sequence guards; `dispose` stops its request and drops what
- * comes back, once another workspace's session replaces it.
+ * answer may be saved in, and clipboard copy with sequence guards; `dispose` stops its
+ * request and drops what comes back, once another workspace's session replaces it.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
@@ -14,7 +14,6 @@ import {
   type WorkspaceAiKind,
   newConversationId,
 } from '$lib/state/assistant.ts';
-import type { WikiPage } from '$lib/state/wiki-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { assistProblem } from './ai-problem.ts';
@@ -30,13 +29,12 @@ export class WorkspaceQaSession {
   readonly sources = $derived(sourcesOf(this.result ?? { citations: [], papers: [] }));
   /** What the answer shown was asked: the field may say something else by now. */
   asked = $state('');
-  /** The wikis the reader may save an answer in, looked for once there is one to save. */
-  wikis = $state.raw<readonly Container[]>();
-  wikisFailed = $state(false);
+  /** The wikis the reader may edit, as they were when the answer was last to be saved. */
+  wikis = $state.raw<readonly Container[]>([]);
+  /** Whether they are being looked for. */
+  finding = $state(false);
   /** Whether the answer is being saved as a page: its form stands in the answer's place. */
   saving = $state(false);
-  /** The page made of the answer, once there is one, though its body may not be in it. */
-  page = $state.raw<WikiPage>();
   problem = $state('');
   notice = $state('');
   activeCitation = $state<number | undefined>(undefined);
@@ -146,7 +144,6 @@ export class WorkspaceQaSession {
       if (this.#disposed || seq !== this.#askSeq || this.asking !== control) return;
       this.result = answered;
       this.asked = trimmed;
-      this.page = undefined;
     } catch (error) {
       if (control.signal.aborted || this.#disposed || seq !== this.#askSeq) return;
       this.problem = assistProblem(error);
@@ -155,26 +152,27 @@ export class WorkspaceQaSession {
     }
   }
 
-  /** Looks for the wikis an answer may be saved in, once. */
-  async findWikis(workspace: Workspace): Promise<void> {
-    if (!this.result || this.sources.size === 0 || this.wikis) return;
-    if (!workspace.backend.wiki) return;
-    this.wikisFailed = false;
-    try {
-      const found = await editableContainers(workspace, 'wiki');
-      if (!this.#disposed) this.wikis = found;
-    } catch {
-      // The button is shown all the same, and looks again.
-      if (!this.#disposed) this.wikisFailed = true;
-    }
-  }
-
-  /** Opens the form that saves the answer as a page. */
+  /**
+   * Opens the form that saves the answer as a page, in a wiki the reader may edit by now:
+   * each time they are looked for anew, as one may have been made or shared meanwhile.
+   */
   async save(workspace: Workspace): Promise<void> {
+    const answer = this.result;
+    if (!answer || this.finding) return;
+    this.finding = true;
     this.notice = '';
-    await this.findWikis(workspace);
-    if (this.wikis?.length) this.saving = true;
-    else this.notice = this.wikisFailed ? m.ai_page_wikis_failed() : m.ai_page_no_wiki();
+    let problem = m.ai_page_no_wiki;
+    try {
+      this.wikis = await editableContainers(workspace, 'wiki');
+    } catch {
+      this.wikis = [];
+      problem = m.ai_page_wikis_failed;
+    }
+    this.finding = false;
+    // Another question was asked meanwhile, or the answer cleared.
+    if (this.#disposed || this.asking || this.result !== answer) return;
+    this.saving = this.wikis.length > 0;
+    if (!this.saving) this.notice = problem();
   }
 
   async copyAnswer(): Promise<void> {

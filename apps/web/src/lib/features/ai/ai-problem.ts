@@ -19,6 +19,7 @@ export function assistProblem(error: unknown): string {
     ai_provider_not_allowed: m.ai_refused_provider_not_allowed,
     ai_member_required: m.ai_refused_member_required,
     ai_model_not_allowed: m.ai_refused_model_not_allowed,
+    plan_limit: m.problem_plan,
     // Only the workspace assistant reads like a search: what it read was cut off.
     search_unavailable: m.ai_qa_search_too_large,
   };
@@ -27,4 +28,13 @@ export function assistProblem(error: unknown): string {
   if (error.status === 429) return m.ai_refused_too_often();
   if (error.status === 404) return m.app_problem_load();
   return m.ai_refused_failed();
+}
+
+/**
+ * Whether what was sent may have been done all the same: no answer came, or a gateway's in
+ * its place (no problem of the server's own).
+ */
+export function answerLost(error: unknown): boolean {
+  if (!isBackendError(error)) return true;
+  return error.status === 0 || (error.status >= 500 && error.type === 'about:blank');
 }

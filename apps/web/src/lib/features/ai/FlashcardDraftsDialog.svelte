@@ -102,7 +102,10 @@
     });
   }
 
-  onMount(draw);
+  onMount(() => {
+    // Closed while its code was loading: nothing is asked for nobody.
+    if (open) draw();
+  });
   onDestroy(() => {
     drafts.dispose();
   });

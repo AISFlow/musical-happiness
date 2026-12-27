@@ -8,9 +8,11 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use fvoci_model::paper::{PaperScope, PaperVisibilityKind};
+use fvoci_model::{OrgKind, WorkspaceRole};
 
 use super::{PaperSearchInput, RawHit, prepare_query, run_fts};
 use crate::Store;
+use crate::db::{Id, Scope};
 use crate::error::StoreError;
 
 /// How many hits are read of each search: several pages of one paper are one passage.
@@ -45,12 +47,23 @@ pub struct PaperPassage {
     pub item_key: String,
     /// The text that matched, whole.
     pub text: String,
+    /// How much of the question it holds.
+    pub matched: PassageMatch,
+}
+
+/// How many of the words of a question a passage holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassageMatch {
+    /// Every one.
+    EveryWord,
+    /// Some: no paper holds every one.
+    SomeWords,
 }
 
 impl PaperPassage {
     /// The passage of `hit`; `None` for a file that is no item of a library, an item that
     /// is cited by no key, and one that is not the workspace's to read.
-    fn of(hit: RawHit) -> Option<Self> {
+    fn of(hit: RawHit, matched: PassageMatch) -> Option<Self> {
         if hit.visibility != PaperVisibilityKind::Workspace {
             return None;
         }
@@ -61,6 +74,7 @@ impl PaperPassage {
             library_id: hit.library_id?,
             item_key: hit.item_key?,
             text: hit.source_text,
+            matched,
         })
     }
 }
@@ -68,7 +82,9 @@ impl PaperPassage {
 impl Store {
     /// The passages of papers shared with the workspace that answer `query`, the best
     /// first, one of each paper: those that hold every word, or where none does, those
-    /// that hold any. `None` if the database did not answer by `by`, which stopped it.
+    /// that hold any. None for who does not work in the workspace now, as its documents
+    /// are not read for them either. `None` if the database did not answer by `by`, which
+    /// stopped it.
     ///
     /// # Errors
     ///
@@ -92,8 +108,16 @@ impl Store {
             by,
         };
         self.with_conn(async |scope| {
-            for matched in [every, any.clone()] {
-                let tsquery = (matched, any.clone());
+            match works_in(scope, query, by).await? {
+                Some(true) => {}
+                Some(false) => return Ok(Some(Vec::new())),
+                None => return Ok(None),
+            }
+            for (words, matched) in [
+                (every, PassageMatch::EveryWord),
+                (any.clone(), PassageMatch::SomeWords),
+            ] {
+                let tsquery = (words, any.clone());
                 let mut hits = Vec::new();
                 for function in ["paper_search_pages_fts(", "paper_search_items_fts("] {
                     let Some(found) =
@@ -103,7 +127,7 @@ impl Store {
                     };
                     hits.extend(found);
                 }
-                let passages = best_of_each(hits, query.limit);
+                let passages = best_of_each(hits, query.limit, matched);
                 if !passages.is_empty() {
                     return Ok(Some(passages));
                 }
@@ -114,12 +138,36 @@ impl Store {
     }
 }
 
+/// Whether who asks works in the workspace now: a member of it who is no guest, the
+/// workspace and its organization live, and no personal space. The helpers of the search
+/// do not ask it. `None` if the database did not answer by `by`.
+async fn works_in(
+    scope: &mut Scope<'_>,
+    query: &PaperPassageQuery,
+    by: Instant,
+) -> Result<Option<bool>, StoreError> {
+    let org = scope.org()?;
+    let mut sql = scope.sql(
+        "SELECT 1 FROM workspaces AS w JOIN organizations AS o ON o.id = w.org_id \
+         JOIN workspace_members AS wm ON wm.workspace_id = w.id",
+    );
+    sql.push(&scope.same_organization(&[("wm", "w")]))
+        .push_bind(" AND wm.user_id = ", Id(&query.caller_id))
+        .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str())
+        .push_bind(" WHERE w.id = ", Id(&query.workspace_id))
+        .push_bind(" AND w.org_id = ", org)
+        .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
+        .push_bind(" AND o.kind <> ", OrgKind::Personal.as_str());
+    let rows = scope.fetch_all_by(sql, by).await?;
+    Ok(rows.map(|rows| !rows.is_empty()))
+}
+
 /// The best passage of each paper among `hits`, at most `limit` of them.
-fn best_of_each(mut hits: Vec<RawHit>, limit: usize) -> Vec<PaperPassage> {
+fn best_of_each(mut hits: Vec<RawHit>, limit: usize, matched: PassageMatch) -> Vec<PaperPassage> {
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut cited = HashSet::new();
     hits.into_iter()
-        .filter_map(PaperPassage::of)
+        .filter_map(|hit| PaperPassage::of(hit, matched))
         .filter(|passage| cited.insert(passage.citekey.clone()))
         .take(limit)
         .collect()

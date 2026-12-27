@@ -28,7 +28,7 @@ use crate::search_text::has_trigram;
 
 mod passages;
 
-pub use passages::{PaperPassage, PaperPassageQuery};
+pub use passages::{PaperPassage, PaperPassageQuery, PassageMatch};
 
 /// The most characters of what was typed that a substring search (`ILIKE`, and the
 /// `word_similarity` that ranks it) looks for: a substring longer than this is no

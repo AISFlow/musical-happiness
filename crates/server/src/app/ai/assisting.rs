@@ -7,15 +7,45 @@
 use std::time::Duration;
 
 use fvoci_model::ai::{AiDraftKind, DraftsRead};
-use fvoci_model::{AiAssistResult, AiUsage};
+use fvoci_model::{AiAction, AiAssistResult, AiUsage, Block, BlockType, RefusalReason, Refusals};
 use tokio::time::Instant;
 
+use super::super::App;
 use super::ai_failure;
 use crate::ai::{Answering, CUT_SHORT, Failure, Finished, Piece};
 use crate::error::AppError;
 
 /// What is said of an answer that was to be drafts and holds none.
 const NO_DRAFTS: &str = "the answer holds no list of drafts";
+
+impl App {
+    /// Refuses an `action` that what it makes of `block` could not be used for, before
+    /// anything is sent or paid for.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 at `action` for a quiz of what is no course unit, and 403 (`plan_limit`)
+    /// for flashcards where the organization's plan has none.
+    pub(super) async fn check_ai_action(
+        &self,
+        action: AiAction,
+        block: &Block,
+    ) -> Result<(), AppError> {
+        match action {
+            AiAction::Quiz if block.block_type != BlockType::Unit => {
+                let mut refused = Refusals::new();
+                refused.refuse(
+                    "action",
+                    RefusalReason::Invalid,
+                    "quiz is only available for course units",
+                );
+                Err(refused.into())
+            }
+            AiAction::DraftFlashcards => Ok(self.store().check_can_use_fsrs().await?),
+            _ => Ok(()),
+        }
+    }
+}
 
 /// A piece of what the assistant suggests, as it comes.
 #[derive(Debug, Clone, PartialEq, Eq)]

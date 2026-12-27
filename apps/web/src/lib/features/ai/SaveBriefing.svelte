@@ -1,25 +1,32 @@
 <!--
   Saving an answer of the workspace's assistant as a wiki page: its title, the wiki it goes
-  in (one the reader may edit), and the page as it will read. The page is made first and
-  its body written into it: where the body fails, another try writes into the same page
-  (`made`), unless something was written into it meanwhile.
+  in (one the reader may edit), and the page as it will read. The page is made with its body
+  in one request. Where no answer to that came, another try looks for the page it may have
+  made before it makes one.
 -->
+<script module lang="ts">
+  import type { WorkspaceAiAskResult } from '$lib/state/assistant.ts';
+
+  /** What an answer was last saved as, where nothing says whether it was: kept past its form. */
+  const unanswered = new WeakMap<WorkspaceAiAskResult, { wikiId: string; title: string }>();
+</script>
+
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
 
-  import { validateDoc } from '$lib/editor/schema.ts';
+  import { sameDocNode } from '$lib/editor/same-doc.ts';
+  import { validateDoc, type DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { cutText } from '$lib/logic/canvas-items.ts';
   import { PAGE_TITLE_MAX } from '$lib/logic/page-tree.ts';
   import type { Container } from '$lib/logic/wire.ts';
-  import type { WorkspaceAiAskResult } from '$lib/state/assistant.ts';
   import { problemLine } from '$lib/state/problem-line.ts';
-  import { isBackendError } from '$lib/state/problems.ts';
   import type { WikiPage, Wikis } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
+  import { answerLost } from './ai-problem.ts';
   import { briefingBody, citedAs, citedSources, sourcesOf } from './briefing-page.ts';
   import WorkspaceAiAnswerView from './WorkspaceAiAnswerView.svelte';
 
@@ -30,61 +37,73 @@
     question: string;
     /** The wikis the reader may edit; never empty. */
     wikis: readonly Container[];
-    /** The page, once it is made and while its body may not be in it. */
-    made?: WikiPage | undefined;
     onCancel: () => void;
     onSaved: (page: WikiPage) => void;
   }
 
-  let {
-    workspace,
-    answer,
-    question,
-    wikis,
-    made = $bindable(),
-    onCancel,
-    onSaved,
-  }: Props = $props();
+  let { workspace, answer, question, wikis, onCancel, onSaved }: Props = $props();
 
   const uid = $props.id();
   let title = $state(untrack(() => cutText(question.replace(/\s+/g, ' '), PAGE_TITLE_MAX)));
-  let wikiId = $state(untrack(() => made?.wikiId ?? wikis[0]?.id ?? ''));
+  let wikiId = $state(untrack(() => wikis[0]?.id ?? ''));
   let saving = $state(false);
   let problem = $state('');
   let gone = false;
   const listed = $derived(citedSources(answer));
 
   /**
-   * The page of the answer. A page made by a try before is read again: with a body, the
-   * answer of that try was lost or somebody wrote in it, and it is left as it is.
+   * The page a save whose answer was lost made after all: one of its title that says the
+   * same. No time is compared, as the reader's clock is not the server's.
    */
-  async function write(api: Wikis, named: string): Promise<WikiPage> {
-    const body = briefingBody(answer, m.ai_page_references());
-    const [wrong] = validateDoc(body);
-    // Found before the page is made: no page is left without its body for it.
-    if (wrong !== undefined) throw new Error(`no body of a page: ${wrong}`);
-    if (made) {
-      const now = await api.page(made.wikiId, made.id);
-      if (now.body?.content?.some((block) => block.content?.length)) return now;
-      made = now;
+  async function madeBefore(
+    api: Wikis,
+    into: string,
+    title: string,
+    body: DocNode,
+  ): Promise<WikiPage | undefined> {
+    for (const page of await api.pages(into)) {
+      if (page.title !== title) continue;
+      const read = await api.page(into, page.id);
+      if (sameDocNode(read.body, body)) return read;
     }
-    made ??= await api.createPage(wikiId, { title: named });
-    return api.patchPage(made.wikiId, made.id, { title: named, body, readAt: made.updatedAt });
+    return undefined;
+  }
+
+  async function write(
+    api: Wikis,
+    of: WorkspaceAiAskResult,
+    into: string,
+    title: string,
+  ): Promise<WikiPage> {
+    const body = briefingBody(of, m.ai_page_references());
+    const [wrong] = validateDoc(body);
+    if (wrong !== undefined) throw new Error(`no body of a page: ${wrong}`);
+    const before = unanswered.get(of);
+    if (before?.wikiId === into && before.title === title) {
+      const made = await madeBefore(api, into, title, body);
+      if (made) return made;
+    }
+    try {
+      return await api.createPage(into, { title, body });
+    } catch (error) {
+      if (answerLost(error)) unanswered.set(of, { wikiId: into, title });
+      throw error;
+    }
   }
 
   async function save(): Promise<void> {
     const api = workspace.backend.wiki;
     const named = title.trim();
     if (saving || !api || !wikiId || named === '') return;
+    const of = answer;
     saving = true;
     problem = '';
     try {
-      const page = await write(api, named);
-      if (!gone) onSaved(page);
+      const page = await write(api, of, wikiId, named);
+      // Of an answer that is not shown any more, the reader is taken nowhere.
+      if (!gone && answer === of) onSaved(page);
     } catch (error) {
-      // Deleted meanwhile: another try makes another.
-      if (isBackendError(error) && error.status === 404) made = undefined;
-      if (!workspace.ends(error)) {
+      if (!workspace.ends(error) && answer === of) {
         problem = problemLine(error, m.ai_page_not_saved);
       }
     } finally {
@@ -119,7 +138,7 @@
     id="{uid}-wiki"
     class="min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm"
     bind:value={wikiId}
-    disabled={saving || made !== undefined}
+    disabled={saving}
     data-testid="ai-page-wiki"
   >
     {#each wikis as wiki (wiki.id)}
@@ -149,7 +168,6 @@
   {#if problem}
     <p class="text-sm text-destructive" role="alert" data-testid="ai-page-problem">
       {problem}
-      {#if made}{m.ai_page_body_missing()}{/if}
     </p>
   {/if}
   <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">

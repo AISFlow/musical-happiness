@@ -173,7 +173,8 @@ pub struct AiAssistRequest {
     pub conversation_id: Option<String>,
     /// The part of the body the member picked, a line for each piece of its text: only
     /// this is sent of the body. Refused (`invalid`) unless the body holds each line, in
-    /// this order. Left out, the whole body.
+    /// this order, and of `improve`, which rewrites the whole body. Left out, the whole
+    /// body.
     #[serde(default)]
     #[schema(nullable = false, max_length = 60_000)]
     pub excerpt: Option<String>,
@@ -186,7 +187,8 @@ impl AiAssistRequest {
     ///
     /// Returns every member that is refused: an identifier that is none, a prompt
     /// longer than [`AI_MAX_PROMPT_CHARS`], a language that is no tag, and an excerpt
-    /// longer than [`AI_MAX_CONTEXT_CHARS`].
+    /// longer than [`AI_MAX_CONTEXT_CHARS`], or of a body that is to be rewritten: the
+    /// rewrite of a part is not to pass for one of the whole.
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
         for (member, id) in [
@@ -212,6 +214,13 @@ impl AiAssistRequest {
                     format!("{member} must be at most {max} characters"),
                 );
             }
+        }
+        if self.action == AiAction::Improve && self.excerpt.is_some() {
+            refused.refuse(
+                "excerpt",
+                RefusalReason::Invalid,
+                "a body is rewritten whole, not an excerpt of it",
+            );
         }
         if let Some(language) = &self.language
             && !is_ai_language_tag(language)

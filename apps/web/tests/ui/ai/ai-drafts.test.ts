@@ -10,12 +10,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import ActionItemsDialog from '$lib/features/ai/ActionItemsDialog.svelte';
 import AiAssist from '$lib/features/ai/AiAssist.svelte';
-import type { AiDraftPlaces } from '$lib/features/ai/draft-rows.svelte.ts';
+import { DraftRows, type AiDraftPlaces } from '$lib/features/ai/draft-rows.svelte.ts';
 import FlashcardDraftsDialog from '$lib/features/ai/FlashcardDraftsDialog.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { AiAsk, AiDrafts, AiTarget, Assistant } from '$lib/state/assistant.ts';
 import { BackendError } from '$lib/state/backend.ts';
-import { pickedText } from '../../../src/app/assisted-body.ts';
+import { AssistedBody, pickedText } from '../../../src/app/assisted-body.ts';
+import { Router } from '../../../src/app/router.svelte.ts';
 
 import { setup, SMALL, type Setup } from '../../state/support.ts';
 
@@ -59,6 +60,49 @@ async function opened(drafts: AiDrafts, templates = [SMALL]) {
   const ask = { target: TARGET, includeAttachments: false };
   return { ...made, asks, go, props: { open: true, assistant, workspaceId, ask, places } };
 }
+
+const refused = (status: 400 | 403, pointer = '/title') =>
+  new BackendError(status, { errors: [{ pointer, reason: 'invalid' }] });
+
+describe('DraftRows', () => {
+  it.each([
+    ['goes on after a draft that is refused', refused(400), 3, [true]],
+    ['stops where no more cards are held', refused(400, '/cards'), 1, [true, true, true]],
+    ['stops where the reader may not write', refused(403), 1, [true, true, true]],
+    ['unticks what may have been made', new BackendError(0), 1, [false, true, true]],
+    ['stops once its dialog goes', undefined, 1, [true, true]],
+  ])('%s', async (_, error, calls, ticked) => {
+    const { workspace, props } = await opened(ACTIONS);
+    const rows = new DraftRows<{ n: number }>(workspace, props.workspaceId);
+    await rows.ask(() =>
+      Promise.resolve({ items: [{ n: 1 }, { n: 2 }, { n: 3 }], truncated: false }),
+    );
+    const write = vi.fn(() => Promise.resolve());
+    if (error) write.mockRejectedValueOnce(error);
+    else {
+      write.mockImplementationOnce(() => {
+        rows.dispose();
+        return Promise.resolve();
+      });
+    }
+    await rows.make(write);
+    expect(write).toHaveBeenCalledTimes(calls);
+    expect(rows.rows.map((row) => row.checked)).toEqual(ticked);
+    expect(rows.rows[0]?.refusal).toBe(error);
+    expect(rows.last).toEqual({ made: 3 - ticked.length, left: ticked.length });
+  });
+
+  it.each([ActionItemsDialog, FlashcardDraftsDialog])(
+    'asks for nothing in a dialog closed while its code was loading',
+    async (dialog) => {
+      const made = await opened(ACTIONS);
+      const permissions = vi.spyOn(made.backend, 'myPermissions');
+      render(dialog, { props: { ...made.props, open: false } });
+      await Promise.resolve();
+      expect([made.asks.length, permissions.mock.calls.length]).toEqual([0, 0]);
+    },
+  );
+});
 
 const dated = {
   ...SMALL,
@@ -185,10 +229,26 @@ describe('drafting from the assistant’s panel', () => {
       includeAttachments: false,
     });
   });
+
+  it('asks nothing of a part without words, until the reader takes the whole body', async () => {
+    const made = await opened(ACTIONS);
+    const { assistant, workspaceId } = made.props;
+    const drafts = { ...made.props.places, picked: () => '' };
+    render(AiAssist, { props: { assistant, workspaceId, target: TARGET, canEdit: true, drafts } });
+    await fireEvent.click(await screen.findByTestId('ai-assist'));
+    await fireEvent.click(await screen.findByTestId('ai-assist-extract_actions'));
+    await screen.findByTestId('ai-assist-wordless');
+    expect(made.asks).toHaveLength(0);
+    await fireEvent.click(screen.getByTestId('ai-assist-whole'));
+    await waitFor(() => {
+      expect(made.asks).toHaveLength(1);
+    });
+    expect(made.asks[0]).not.toHaveProperty('excerpt');
+  });
 });
 
 describe('what is picked of a body', () => {
-  it('is its text a line a block, formulas by their LaTeX, and no reference', () => {
+  it('is its text a line a block, formulas by their LaTeX, and no reference', async () => {
     const paragraph = (...content: object[]) => ({ type: 'paragraph', content });
     const editor = new Editor({
       element: document.createElement('div'),
@@ -207,8 +267,17 @@ describe('what is picked of a body', () => {
     });
     editor.commands.setTextSelection({ from: 3, to: editor.state.doc.content.size });
     expect(pickedText(editor)).toBe('다라\n식 x^2');
+    // Nothing picked is the whole body; a part without words is not.
+    const { workspace } = await opened(ACTIONS);
+    const body = new AssistedBody();
+    body.hold('p', editor);
+    const places = body.drafts(workspace, new Router(''), 'p');
+    expect(places.picked()).toBe('다라\n식 x^2');
     editor.commands.setTextSelection(1);
-    expect(pickedText(editor)).toBe('');
+    expect(places.picked()).toBeUndefined();
+    const { size } = editor.state.doc.content;
+    editor.commands.setTextSelection({ from: size - 2, to: size - 1 });
+    expect(places.picked()).toBe('');
     editor.destroy();
   });
 });
