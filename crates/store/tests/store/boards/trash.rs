@@ -4,314 +4,111 @@
 use super::*;
 use fvoci_store::testing::time_sql;
 
-/// Deleting and restoring a board moves its blocks to the trash and back with it.
-#[tokio::test]
-async fn delete_and_undelete_container_take_the_blocks_along() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let deleter_id = common::user(&test, "deleter").await;
-    let restorer_id = common::user(&test, "restorer").await;
-    let workspace_id = common::workspace(&test).await;
-    let board_id = new_id();
-    let card_id = new_id();
-    let text_id = new_id();
-
-    let mut board = new_board(&board_id, &workspace_id, ContainerVisibility::Open);
-    test.insert_container(&mut board, &user_id)
-        .await
-        .expect("the board is inserted");
-    let mut blocks = vec![
-        Block {
-            id: card_id.clone(),
-            container_id: board_id.clone(),
-            parent_id: String::new(),
-            ..Block::default()
-        },
-        Block {
-            id: text_id.clone(),
-            container_id: board_id.clone(),
-            parent_id: card_id.clone(),
-            ..Block::default()
-        },
-    ];
-    common::insert_blocks(&test, &mut blocks, &user_id).await;
-    let member = ContainerMember {
-        container_id: board_id.clone(),
-        user_id: user_id.clone(),
-        role: fvoci_model::ContainerRole::Admin,
-        synthetic: false,
-        inherited_role: None,
-    };
-    test.save_member(&member)
-        .await
-        .expect("the member is saved");
-
-    test.delete_container(&board_id, &deleter_id)
-        .await
-        .expect("the board is deleted");
-    let left = test
-        .get_blocks(&BlockFilter::container(&board_id))
-        .await
-        .expect("the blocks are read");
-    assert!(left.is_empty(), "got {left:?}");
-    // Memberships move to the trash with a deleted board.
-    let members = test
-        .get_members_for_container(&board_id)
-        .await
-        .expect("the members are read");
-    assert!(members.is_empty(), "got {members:?}");
-    // The deleted board is recorded in the trash along with who deleted it.
-    let deleted = test
-        .get_deleted_container(&board_id)
-        .await
-        .expect("the board is in the trash");
-    assert_eq!(deleted.deleted_by, deleter_id, "who deleted the board");
-    assert_eq!(
-        deleted.container.modified_by, user_id,
-        "the board as it was"
-    );
-    let deleted_at = deleted.container.deleted_at.expect("deletion time");
-    assert!(
-        deleted_at >= board.updated_at,
-        "deleted at {deleted_at} after the last modification at {}",
-        board.updated_at
-    );
-    assert_eq!(
-        sorted_user_ids(&deleted.members),
-        [user_id.as_str()],
-        "the membership is kept with the board"
-    );
-
-    test.undelete_container(&board_id, &restorer_id)
-        .await
-        .expect("the board is restored");
-    let restored = test
-        .get_container(&board_id)
-        .await
-        .expect("the board is back");
-    assert_eq!(restored.modified_by, user_id, "the last editor stays");
-    assert_eq!(restored.created_by, user_id, "the creator stays");
-    assert_eq!(
-        restored.created_at, board.created_at,
-        "the creation time stays"
-    );
-    assert_eq!(restored.deleted_at, None, "the board is not deleted");
-    let back = test
-        .get_blocks(&BlockFilter::container(&board_id))
-        .await
-        .expect("the blocks are read");
-    assert_eq!(
-        common::sorted_ids(&back),
-        sorted([&card_id, &text_id]),
-        "both blocks are back"
-    );
-
-    test.teardown().await;
+/// Deletes the board as `by`, an instant after whatever went before it.
+async fn delete_later(store: &Store, board_id: &str, by: &str) {
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let deleted = store.delete_container(board_id, by).await;
+    deleted.expect("the board is deleted");
 }
 
-/// What a board is made of is not found once the board is deleted, and is in the trash.
+/// What a board is made of is not found once the board is deleted, and is in the trash as
+/// it was, marked as deleted when the board was, and by whom.
 #[tokio::test]
 async fn delete_container_moves_the_board_and_what_is_its_own_to_the_trash() {
     let test = common::setup().await;
     let full = FullBoard::store(&test).await;
-    let deleter_id = common::user(&test, "deleter").await;
+    let by = common::user(&test, "deleter").await;
     let board_id = full.board.id.as_str();
+    full.delete(&test, &by).await;
 
-    test.delete_container(board_id, &deleter_id)
-        .await
-        .expect("the board is deleted");
+    not_found(test.get_container(board_id).await);
+    assert_eq!(blocks_of(&test, board_id).await, []);
+    assert_eq!(members_of(&test, board_id).await, []);
+    let of_admin = test.get_members_for_user(&full.admin_id).await.unwrap();
+    assert_eq!(of_admin, [], "the user is left a member");
+    let stored_name = &full.file.stored_name;
+    not_found(test.get_file_record(board_id, stored_name).await);
 
-    let error = test
-        .get_container(board_id)
-        .await
-        .expect_err("the board is gone");
-    assert!(error.is_not_found(), "got {error:?}");
-    let left = blocks_of(&test, board_id).await;
-    assert!(left.is_empty(), "blocks are left: {left:?}");
-    let members = members_of(&test, board_id).await;
-    assert!(members.is_empty(), "memberships are left: {members:?}");
-    let of_admin = test
-        .get_members_for_user(&full.admin_id)
-        .await
-        .expect("the memberships are read");
+    let deleted = test.get_deleted_container(board_id).await.unwrap();
+    let deleted_at = deleted.container.deleted_at;
     assert!(
-        of_admin.is_empty(),
-        "the user is left a member: {of_admin:?}"
-    );
-    let error = test
-        .get_file_record(board_id, &full.file.stored_name)
-        .await
-        .expect_err("the file record is gone");
-    assert!(error.is_not_found(), "got {error:?}");
-
-    let deleted = test
-        .get_deleted_container(board_id)
-        .await
-        .expect("the board is in the trash");
-    let deleted_at = deleted.container.deleted_at.expect("deletion time");
-    assert!(
-        deleted_at >= full.board.updated_at,
-        "deleted at {deleted_at}, after the board was stored at {}",
+        deleted_at >= Some(full.board.updated_at),
+        "deleted at {deleted_at:?}, stored at {}",
         full.board.updated_at
     );
-    assert_eq!(
-        deleted.container,
-        Container {
-            deleted_at: Some(deleted_at),
-            ..full.board.clone()
-        },
-        "the board as it was, marked as deleted"
-    );
-    assert_eq!(deleted.deleted_by, deleter_id, "who deleted the board");
-    assert_eq!(
-        sorted_members(deleted.members),
-        full.members,
-        "the memberships as they were"
-    );
+    let as_it_was = Container {
+        deleted_at,
+        ..full.board.clone()
+    };
+    assert_eq!(deleted.container, as_it_was);
+    assert_eq!(deleted.deleted_by, by, "who deleted the board");
+    assert_eq!(sorted_members(deleted.members), full.members);
 
     for block in &full.blocks {
-        let error = test
-            .get_block(&block.id)
-            .await
-            .expect_err("the block is gone");
-        assert!(error.is_not_found(), "block {}: got {error:?}", block.title);
-        let in_trash = test
-            .get_deleted_block(&block.id)
-            .await
-            .expect("the block is in the trash");
-        assert_eq!(
-            in_trash.block,
-            Block {
-                deleted_at: Some(deleted_at),
-                ..block.clone()
-            },
-            "{} as it was, deleted when its board was",
-            block.title
-        );
-        assert_eq!(
-            in_trash.deleted_by, deleter_id,
-            "who deleted {}",
-            block.title
-        );
+        not_found(test.get_block(&block.id).await);
+        let in_trash = test.get_deleted_block(&block.id).await.unwrap();
+        let as_it_was = Block {
+            deleted_at,
+            ..block.clone()
+        };
+        assert_eq!(in_trash.block, as_it_was);
+        assert_eq!(in_trash.deleted_by, by, "who deleted {}", block.title);
     }
-
-    test.teardown().await;
 }
 
 #[tokio::test]
 async fn delete_container_ends_sharing_category_filing_and_subscriptions() {
     let test = common::setup().await;
     let full = FullBoard::store(&test).await;
-
     // Before: the board is shared, filed and subscribed to.
-    test.get_public_link(&full.board.id)
-        .await
-        .expect("the board is shared");
-    let categories = test
-        .get_user_category_containers(&full.editor_id, &full.workspace_id)
-        .await
-        .expect("the categories are read");
-    assert_eq!(
-        categories[0].container_metadata.len(),
-        1,
-        "the board is filed under the category: {categories:?}"
-    );
-    assert_eq!(
-        subscribed_block_ids(&test, &full.editor_id).await,
-        [full.card_id.as_str()],
-        "the editor subscribes to the card"
-    );
+    test.get_public_link(&full.board.id).await.expect("shared");
+    let board_id = std::slice::from_ref(&full.board.id);
+    assert_eq!(full.filed_by_editor(&test).await, board_id);
+    let subscribed = subscribed_block_ids(&test, &full.editor_id).await;
+    assert_eq!(subscribed, [full.card_id.as_str()]);
 
-    test.delete_container(&full.board.id, &full.admin_id)
-        .await
-        .expect("the board is deleted");
-
+    full.delete(&test, &full.admin_id).await;
     full.assert_unshared_and_watchers(&test, &[]).await;
-    assert_eq!(
-        full.filed_by_editor(&test).await,
-        Vec::<String>::new(),
-        "the board is filed nowhere while in the trash"
-    );
-
-    test.teardown().await;
+    assert_eq!(full.filed_by_editor(&test).await, Vec::<String>::new());
 }
 
+/// The board comes back as it was, changed only in when it was modified last: its last
+/// editor stays, and so does each block on its board and its parent, the file record, path
+/// included, and the memberships. Nothing of it stays in the trash.
 #[tokio::test]
 async fn undelete_container_brings_back_the_board_its_blocks_files_and_members() {
     let test = common::setup().await;
     let full = FullBoard::store(&test).await;
-    let restorer_id = common::user(&test, "restorer").await;
+    let by = common::user(&test, "restorer").await;
     let board_id = full.board.id.as_str();
+    full.delete(&test, &full.admin_id).await;
+    let returned = full.restore(&test, &by).await;
 
-    test.delete_container(board_id, &full.admin_id)
-        .await
-        .expect("the board is deleted");
-    let returned = test
-        .undelete_container(board_id, &restorer_id)
-        .await
-        .expect("the board is restored");
-
-    let restored = test
-        .get_container(board_id)
-        .await
-        .expect("the board is back");
+    let restored = test.get_container(board_id).await.unwrap();
     assert_eq!(returned, restored, "what is returned is what is stored");
-    assert!(
-        restored.updated_at >= full.board.updated_at,
-        "restoring is a modification: {} after {}",
-        restored.updated_at,
-        full.board.updated_at
-    );
-    assert_eq!(
-        restored,
-        Container {
-            updated_at: restored.updated_at,
-            ..full.board.clone()
-        },
-        "the board as it was, keeping its last editor"
-    );
-
-    // Each block is back where it was: on its board, on its parent.
-    let expected: Vec<Block> = full
-        .blocks
-        .iter()
-        .map(|block| Block {
-            updated_at: restored.updated_at,
-            ..block.clone()
-        })
-        .collect();
-    assert_eq!(
-        blocks_of(&test, board_id).await,
-        expected,
-        "the blocks as they were, keeping their last editor"
-    );
-
-    let file = test
-        .get_file_record(board_id, &full.file.stored_name)
-        .await
-        .expect("the file record is back");
-    assert_eq!(file, full.file, "the file record as it was, path included");
-    assert_eq!(
-        members_of(&test, board_id).await,
-        full.members,
-        "the memberships as they were"
-    );
-
-    // Nothing of the board stays in the trash.
-    let error = test
-        .get_deleted_container(board_id)
-        .await
-        .expect_err("the board is out of the trash");
-    assert!(error.is_not_found(), "got {error:?}");
-    for block in &full.blocks {
-        let error = test
-            .get_deleted_block(&block.id)
-            .await
-            .expect_err("the block is out of the trash");
-        assert!(error.is_not_found(), "block {}: got {error:?}", block.title);
+    let updated_at = restored.updated_at;
+    assert!(updated_at >= full.board.updated_at, "a modification");
+    let as_it_was = Container {
+        updated_at,
+        ..full.board.clone()
+    };
+    assert_eq!(restored, as_it_was);
+    let mut blocks = full.blocks.clone();
+    for block in &mut blocks {
+        block.updated_at = updated_at;
     }
+    assert_eq!(blocks_of(&test, board_id).await, blocks);
+    let file = test.get_file_record(board_id, &full.file.stored_name).await;
+    assert_eq!(file.unwrap(), full.file);
+    assert_eq!(members_of(&test, board_id).await, full.members);
 
-    test.teardown().await;
+    not_found(test.get_deleted_container(board_id).await);
+    for block in &full.blocks {
+        not_found(test.get_deleted_block(&block.id).await);
+    }
+    // It is not in the trash any more, to be restored again.
+    not_found(test.undelete_container(board_id, &by).await);
+    assert_eq!(test.get_container(board_id).await.unwrap(), restored);
 }
 
 /// The places in the sidebars and the subscriptions to its blocks come back with the board,
@@ -320,120 +117,51 @@ async fn undelete_container_brings_back_the_board_its_blocks_files_and_members()
 async fn undelete_container_brings_back_category_filing_subscriptions_and_its_link_turned_off() {
     let test = common::setup().await;
     let full = FullBoard::store(&test).await;
+    full.delete(&test, &full.admin_id).await;
+    full.restore(&test, &full.admin_id).await;
 
-    test.delete_container(&full.board.id, &full.admin_id)
-        .await
-        .expect("the board is deleted");
-    test.undelete_container(&full.board.id, &full.admin_id)
-        .await
-        .expect("the board is restored");
-
-    test.get_block(&full.card_id)
-        .await
-        .expect("the card is back");
-    let link = test
-        .get_public_link(&full.board.id)
-        .await
-        .expect("the link is back");
-    assert!(
-        !link.enabled && link.token.is_empty(),
-        "turned off, the old token forgotten: {link:?}"
-    );
-    full.assert_unshared_and_watchers(&test, &[&full.admin_id, &full.editor_id])
-        .await;
-    assert_eq!(
-        full.filed_by_editor(&test).await,
-        std::slice::from_ref(&full.board.id),
-        "the editor has it where it was"
-    );
-
-    test.teardown().await;
+    test.get_block(&full.card_id).await.expect("the card");
+    let link = test.get_public_link(&full.board.id).await;
+    let link = link.expect("the link is back");
+    assert!(!link.enabled && link.token.is_empty(), "turned off");
+    let watchers = [full.admin_id.as_str(), &full.editor_id];
+    full.assert_unshared_and_watchers(&test, &watchers).await;
+    let board_id = std::slice::from_ref(&full.board.id);
+    assert_eq!(full.filed_by_editor(&test).await, board_id);
 }
 
 /// The row of a user may be gone by the time a board comes back: their membership stays
-/// behind.
+/// behind. A user who is only deactivated still has a row: theirs comes back.
 #[tokio::test]
-async fn undelete_container_leaves_out_the_membership_of_a_user_who_is_gone() {
+async fn undelete_container_leaves_out_the_membership_of_a_user_who_is_gone_alone() {
     let test = common::setup().await;
     let full = FullBoard::store(&test).await;
     let board_id = full.board.id.as_str();
-    // A member who made and changed nothing: the row of a user whom a board or a block
+    // Members who made and changed nothing: the row of a user whom a board or a block
     // names cannot be deleted.
-    let leaver_id = common::user(&test, "leaver").await;
-    test.save_member(&editor_of(board_id, &leaver_id))
-        .await
-        .expect("the member is stored");
+    let [leaver, deactivated] = rows::users(&test, ["leaver", "deactivated"]).await;
+    save_members(&test, &[editor_of(board_id, &deactivated)]).await;
+    let who_stay = members_of(&test, board_id).await;
+    assert_eq!(who_stay.len(), 3, "got {who_stay:?}");
+    save_members(&test, &[editor_of(board_id, &leaver)]).await;
 
-    test.delete_container(board_id, &full.admin_id)
-        .await
-        .expect("the board is deleted");
-    let deleted = test
-        .get_deleted_container(board_id)
-        .await
-        .expect("the board is in the trash");
+    full.delete(&test, &full.admin_id).await;
+    let deleted = test.get_deleted_container(board_id).await.unwrap();
     assert_eq!(
         sorted_user_ids(&deleted.members),
-        sorted([&full.admin_id, &full.editor_id, &leaver_id]),
-        "all three memberships are in the trash"
+        sorted([&full.admin_id, &full.editor_id, &leaver, &deactivated]),
+        "every membership is in the trash"
     );
+    common::delete_user_row(&test, &leaver).await;
+    let at = time_sql(1_700_000_000_000);
+    let deactivate = format!("UPDATE users SET deleted_at = {at} WHERE id = '{deactivated}'");
+    common::execute_raw(&test.database_connection(), &deactivate).await;
+    for user in [&leaver, &deactivated] {
+        not_found(test.get_user_by_id(user).await);
+    }
 
-    common::delete_user_row(&test, &leaver_id).await;
-    test.get_user_by_id(&leaver_id)
-        .await
-        .expect_err("the user is gone");
-
-    test.undelete_container(board_id, &full.admin_id)
-        .await
-        .expect("the board is restored");
-    assert_eq!(
-        members_of(&test, board_id).await,
-        full.members,
-        "the memberships of the users who still exist"
-    );
-
-    test.teardown().await;
-}
-
-/// A user who is only deactivated still has a row, and a membership can refer to it:
-/// it comes back with the board.
-#[tokio::test]
-async fn undelete_container_brings_back_the_membership_of_a_user_who_was_deactivated() {
-    let test = common::setup().await;
-    let full = FullBoard::store(&test).await;
-    let board_id = full.board.id.as_str();
-    let deactivated_id = common::user(&test, "deactivated").await;
-    let membership = editor_of(board_id, &deactivated_id);
-    test.save_member(&membership)
-        .await
-        .expect("the member is stored");
-    let members_before = members_of(&test, board_id).await;
-    assert_eq!(members_before.len(), 3, "got {members_before:?}");
-
-    test.delete_container(board_id, &full.admin_id)
-        .await
-        .expect("the board is deleted");
-    common::execute_raw(
-        &test.database_connection(),
-        &format!(
-            "UPDATE users SET deleted_at = {} WHERE id = '{deactivated_id}'",
-            time_sql(1_700_000_000_000)
-        ),
-    )
-    .await;
-    test.get_user_by_id(&deactivated_id)
-        .await
-        .expect_err("a deactivated user is not found");
-
-    test.undelete_container(board_id, &full.admin_id)
-        .await
-        .expect("the board is restored");
-    assert_eq!(
-        members_of(&test, board_id).await,
-        members_before,
-        "all three memberships are back, the deactivated user's among them"
-    );
-
-    test.teardown().await;
+    full.restore(&test, &full.admin_id).await;
+    assert_eq!(members_of(&test, board_id).await, who_stay);
 }
 
 /// What is in the trash refers to nothing, so the row of the user who made a board can
@@ -441,208 +169,109 @@ async fn undelete_container_brings_back_the_membership_of_a_user_who_was_deactiv
 #[tokio::test]
 async fn undelete_container_restores_a_board_whose_creator_is_gone_as_made_by_nobody() {
     let test = common::setup().await;
-    let creator_id = common::user(&test, "creator").await;
-    let editor_id = common::user(&test, "editor").await;
-    let workspace_id = common::workspace_of(&test, &[&creator_id]).await;
-
-    let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Open);
-    test.insert_container_with_admin(&mut board, &creator_id)
-        .await
-        .expect("the board and its administrator are stored");
-    test.save_member(&editor_of(&board.id, &editor_id))
-        .await
-        .expect("the editor is stored");
+    let [creator, editor] = rows::users(&test, ["creator", "editor"]).await;
+    let workspace = common::workspace_of(&test, &[&creator]).await;
+    let mut board = open_board(&workspace);
+    let made = test.insert_container_with_admin(&mut board, &creator).await;
+    made.expect("the board and its administrator are stored");
+    save_members(&test, &[editor_of(&board.id, &editor)]).await;
     let mut card = new_block(&board.id, "", BlockType::Card);
-    test.insert_block(&mut card, &creator_id)
-        .await
-        .expect("the creator's card is stored");
-    let mut paragraph = new_block(&board.id, &card.id, BlockType::Attachment);
-    test.insert_block(&mut paragraph, &editor_id)
-        .await
-        .expect("the editor's text is stored");
+    test.insert_block(&mut card, &creator).await.unwrap();
+    let mut words = new_block(&board.id, &card.id, BlockType::Attachment);
+    test.insert_block(&mut words, &editor).await.unwrap();
 
-    test.delete_container(&board.id, &editor_id)
-        .await
-        .expect("the board is deleted");
+    test.delete_container(&board.id, &editor).await.unwrap();
     // Nothing that exists names the creator any more.
-    common::delete_user_row(&test, &creator_id).await;
-
-    let returned = test
-        .undelete_container(&board.id, &editor_id)
-        .await
-        .expect("the board is restored though its creator is gone");
-    assert_eq!(returned.created_by, "", "the board was made by nobody");
-    let restored = test
-        .get_container(&board.id)
-        .await
-        .expect("the board is back");
+    common::delete_user_row(&test, &creator).await;
+    let returned = test.undelete_container(&board.id, &editor).await;
+    let returned = returned.expect("the board is restored though its creator is gone");
+    let as_it_was = Container {
+        created_by: String::new(),
+        modified_by: String::new(),
+        updated_at: returned.updated_at,
+        ..board.clone()
+    };
+    assert_eq!(returned, as_it_was, "but for its creator");
+    let restored = test.get_container(&board.id).await.unwrap();
     assert_eq!(returned, restored, "what is returned is what is stored");
-    assert_eq!(
-        restored,
-        Container {
-            created_by: String::new(),
-            modified_by: String::new(),
-            updated_at: restored.updated_at,
-            ..board.clone()
-        },
-        "the board as it was, but for its creator"
-    );
 
-    let restored_card = test.get_block(&card.id).await.expect("the card is back");
+    let card = test.get_block(&card.id).await.unwrap();
+    assert_eq!(card.created_by, "", "the card of the user who is gone");
+    let words = test.get_block(&words.id).await.unwrap();
     assert_eq!(
-        restored_card.created_by, "",
-        "the card of the user who is gone was made by nobody"
+        (words.created_by, words.parent_id),
+        (editor.clone(), card.id)
     );
-    let restored_paragraph = test
-        .get_block(&paragraph.id)
-        .await
-        .expect("the text is back");
-    assert_eq!(
-        restored_paragraph.created_by, editor_id,
-        "the text keeps its creator, who still exists"
-    );
-    assert_eq!(
-        restored_paragraph.parent_id, card.id,
-        "the text is on the card"
-    );
-
-    assert_eq!(
-        members_of(&test, &board.id).await,
-        [editor_of(&board.id, &editor_id)],
-        "the editor is a member again; the creator, who is gone, is not"
-    );
-
-    test.teardown().await;
+    let members = members_of(&test, &board.id).await;
+    assert_eq!(members, [editor_of(&board.id, &editor)], "not the creator");
 }
 
 /// As for a board: a block whose creator's row went while the block was in the trash
 /// comes back as made by nobody.
 #[tokio::test]
 async fn undelete_block_restores_a_block_whose_creator_is_gone_as_made_by_nobody() {
-    let test = common::setup().await;
-    let owner_id = common::user(&test, "owner").await;
-    let author_id = common::user(&test, "author").await;
-    let workspace_id = common::workspace(&test).await;
-    let board_id = stored_board(&test, &workspace_id, &owner_id).await;
-
+    let (test, owner, workspace) = start().await;
+    let author = common::user(&test, "author").await;
+    let board_id = stored_board(&test, &workspace, &owner).await;
     let mut card = new_block(&board_id, "", BlockType::Card);
-    test.insert_block(&mut card, &author_id)
-        .await
-        .expect("the author's card is stored");
-    let mut paragraph = new_block(&board_id, &card.id, BlockType::Attachment);
-    test.insert_block(&mut paragraph, &owner_id)
-        .await
-        .expect("the owner's text is stored");
+    test.insert_block(&mut card, &author).await.unwrap();
+    let mut words = new_block(&board_id, &card.id, BlockType::Attachment);
+    test.insert_block(&mut words, &owner).await.unwrap();
 
     // The card goes with the text on it. Nothing that exists names the author then.
-    test.delete_block(&card.id, &owner_id)
-        .await
-        .expect("the card is deleted");
-    common::delete_user_row(&test, &author_id).await;
-    let in_trash = test
-        .get_deleted_block(&card.id)
-        .await
-        .expect("the card is in the trash");
-    assert_eq!(
-        in_trash.block.created_by, author_id,
-        "the trash describes what was"
-    );
+    test.delete_block(&card.id, &owner).await.unwrap();
+    common::delete_user_row(&test, &author).await;
+    let in_trash = test.get_deleted_block(&card.id).await.unwrap();
+    assert_eq!(in_trash.block.created_by, author, "the trash says what was");
 
-    let returned = test
-        .undelete_block(&card.id, &owner_id)
-        .await
-        .expect("the card is restored though its creator is gone");
-    assert_eq!(returned.created_by, "", "the card was made by nobody");
-    let restored = test.get_block(&card.id).await.expect("the card is back");
+    let returned = test.undelete_block(&card.id, &owner).await;
+    let returned = returned.expect("the card is restored though its creator is gone");
+    let as_it_was = Block {
+        created_by: String::new(),
+        modified_by: String::new(),
+        updated_at: returned.updated_at,
+        ..card.clone()
+    };
+    assert_eq!(returned, as_it_was, "but for its creator");
+    let restored = test.get_block(&card.id).await.unwrap();
     assert_eq!(returned, restored, "what is returned is what is stored");
-    assert_eq!(
-        restored,
-        Block {
-            created_by: String::new(),
-            modified_by: String::new(),
-            updated_at: restored.updated_at,
-            ..card.clone()
-        },
-        "the card as it was, but for its creator"
-    );
-    let restored_paragraph = test
-        .get_block(&paragraph.id)
-        .await
-        .expect("the text is back with its card");
-    assert_eq!(
-        restored_paragraph.created_by, owner_id,
-        "the text keeps its creator, who still exists"
-    );
-
-    test.teardown().await;
+    let words = test.get_block(&words.id).await.unwrap();
+    assert_eq!(words.created_by, owner, "the text's creator still exists");
 }
 
 /// A block that was deleted on its own is a deletion of its own: it does not come back
 /// with the board, and it can be restored once the board is back.
 #[tokio::test]
 async fn a_block_deleted_before_its_board_stays_in_the_trash_when_the_board_is_restored() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace(&test).await;
-    let board_id = stored_board(&test, &workspace_id, &user_id).await;
-
+    let (test, user, workspace) = start().await;
+    let board_id = stored_board(&test, &workspace, &user).await;
     let card = new_block(&board_id, "", BlockType::Card);
-    let paragraph = new_block(&board_id, &card.id, BlockType::Card);
-    let checkbox = new_block(&board_id, &paragraph.id, BlockType::Attachment);
-    let (card_id, text_id, checkbox_id) =
-        (card.id.clone(), paragraph.id.clone(), checkbox.id.clone());
-    let mut blocks = [card, paragraph, checkbox];
-    test.insert_blocks(&mut blocks, &user_id)
-        .await
-        .expect("the blocks are stored");
+    let words = new_block(&board_id, &card.id, BlockType::Card);
+    let checkbox = new_block(&board_id, &words.id, BlockType::Attachment);
+    let mut blocks = [card, words, checkbox];
+    test.insert_blocks(&mut blocks, &user).await.unwrap();
+    let [card, words, checkbox] = blocks.map(|block| block.id);
 
     // The text goes, with the checkbox on it; then the board, with the card.
-    test.delete_block(&text_id, &user_id)
-        .await
-        .expect("the text is deleted");
-    test.delete_container(&board_id, &user_id)
-        .await
-        .expect("the board is deleted");
-
+    test.delete_block(&words, &user).await.unwrap();
+    test.delete_container(&board_id, &user).await.unwrap();
     // While its board is in the trash a block has nothing to come back to.
-    let error = test
-        .undelete_block(&text_id, &user_id)
-        .await
-        .expect_err("the board of the text does not exist");
-    assert!(error.is_not_found(), "got {error:?}");
+    not_found(test.undelete_block(&words, &user).await);
 
-    test.undelete_container(&board_id, &user_id)
-        .await
-        .expect("the board is restored");
-    assert_eq!(
-        common::sorted_ids(&blocks_of(&test, &board_id).await),
-        [card_id.as_str()],
-        "only the card went with the board, and only the card is back"
-    );
-    for block_id in [&text_id, &checkbox_id] {
-        test.get_deleted_block(block_id)
-            .await
-            .expect("what was deleted on its own is still in the trash");
+    test.undelete_container(&board_id, &user).await.unwrap();
+    let back = common::sorted_ids(&blocks_of(&test, &board_id).await);
+    assert_eq!(back, [card.as_str()], "only the card went with the board");
+    for block_id in [&words, &checkbox] {
+        test.get_deleted_block(block_id).await.unwrap();
     }
 
-    let restored = test
-        .undelete_block(&text_id, &user_id)
-        .await
-        .expect("the text is restored");
-    assert_eq!(restored.parent_id, card_id, "the text is back on its card");
+    let restored = test.undelete_block(&words, &user).await.unwrap();
+    assert_eq!(restored.parent_id, card, "the text is back on its card");
     let back = blocks_of(&test, &board_id).await;
-    assert_eq!(
-        common::sorted_ids(&back),
-        sorted([&card_id, &text_id, &checkbox_id]),
-        "the text and the checkbox on it are back"
-    );
-    let checkbox = back
-        .iter()
-        .find(|block| block.id == checkbox_id)
-        .expect("the checkbox is among the blocks");
-    assert_eq!(checkbox.parent_id, text_id, "the checkbox is on the text");
-
-    test.teardown().await;
+    let ids = common::sorted_ids(&back);
+    assert_eq!(ids, sorted([&card, &words, &checkbox]));
+    let on_the_text = back.iter().find(|block| block.id == checkbox);
+    assert_eq!(on_the_text.expect("the checkbox").parent_id, words);
 }
 
 /// Only what is in the trash is restored: a board that exists, an identifier no board
@@ -650,346 +279,131 @@ async fn a_block_deleted_before_its_board_stays_in_the_trash_when_the_board_is_r
 #[tokio::test]
 async fn undelete_container_of_what_is_not_in_the_trash_is_not_found_and_writes_nothing() {
     let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let other_user_id = common::user(&test, "other-user").await;
-    let workspace_id = common::workspace_of(&test, &[&user_id, &other_user_id]).await;
-    let board_id = stored_board(&test, &workspace_id, &user_id).await;
+    let [user, other] = rows::users(&test, ["user", "other-user"]).await;
+    let workspace = common::workspace_of(&test, &[&user, &other]).await;
+    let board_id = stored_board(&test, &workspace, &user).await;
     let mut card = new_block(&board_id, "", BlockType::Card);
-    test.insert_block(&mut card, &user_id)
-        .await
-        .expect("the card is stored");
-    let board_before = test
-        .get_container(&board_id)
-        .await
-        .expect("the board exists");
+    test.insert_block(&mut card, &user).await.unwrap();
+    let board_before = test.get_container(&board_id).await.unwrap();
     let blocks_before = blocks_of(&test, &board_id).await;
 
     // A later modification time would show.
     tokio::time::sleep(Duration::from_millis(5)).await;
-    let error = test
-        .undelete_container(&board_id, &other_user_id)
-        .await
-        .expect_err("a board that exists is not in the trash");
-    assert!(error.is_not_found(), "got {error:?}");
-    let board_after = test
-        .get_container(&board_id)
-        .await
-        .expect("the board exists");
+    not_found(test.undelete_container(&board_id, &other).await);
+    let board_after = test.get_container(&board_id).await.unwrap();
     assert_eq!(board_after, board_before, "the board is as it was");
-    assert_eq!(
-        blocks_of(&test, &board_id).await,
-        blocks_before,
-        "its blocks are as they were"
-    );
+    assert_eq!(blocks_of(&test, &board_id).await, blocks_before);
 
-    for unknown_id in [new_id(), NOT_AN_ID.to_owned()] {
-        let error = test
-            .undelete_container(&unknown_id, &user_id)
-            .await
-            .expect_err("no such board is in the trash");
-        assert!(error.is_not_found(), "board {unknown_id}: got {error:?}");
-        let error = test
-            .get_container(&unknown_id)
-            .await
-            .expect_err("no board was made");
-        assert!(error.is_not_found(), "board {unknown_id}: got {error:?}");
-        let error = test
-            .get_deleted_container(&unknown_id)
-            .await
-            .expect_err("nothing was put in the trash");
-        assert!(error.is_not_found(), "board {unknown_id}: got {error:?}");
+    for unknown in of_nothing() {
+        not_found(test.delete_container(&unknown, &user).await);
+        not_found(test.undelete_container(&unknown, &user).await);
+        not_found(test.get_container(&unknown).await);
+        not_found(test.get_deleted_container(&unknown).await);
     }
-    let boards = test
-        .get_containers_for_user_and_workspace(
-            &user_id,
-            &workspace_id,
-            PublicContainers::Include,
-            ContainerKinds::BOARDS,
-        )
-        .await
-        .expect("the boards are read");
-    assert_eq!(
-        sorted_board_ids(&boards),
-        [board_id.as_str()],
-        "the one board of the workspace"
-    );
-
-    test.teardown().await;
+    let boards = boards_seen(&test, (&user, &workspace), PublicContainers::Include).await;
+    assert_eq!(sorted_board_ids(&boards), [board_id.as_str()]);
 }
 
+/// Purged is what was deleted before the cutoff: a board with its blocks, those deleted
+/// on their own before it too, and the file records of the board, handed back whole, for
+/// nothing else says where those files are. What is newer comes back, with its files.
 #[tokio::test]
 async fn purge_trash_removes_an_old_deleted_board_with_its_blocks_and_keeps_newer_trash() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace(&test).await;
-    let (old_id, old_card_id, old_text_id) =
-        board_with_card_and_text(&test, &workspace_id, &user_id).await;
-    let (newer_id, newer_card_id, newer_text_id) =
-        board_with_card_and_text(&test, &workspace_id, &user_id).await;
-
-    test.delete_container(&old_id, &user_id)
-        .await
-        .expect("the old board is deleted");
-    let cutoff = deleted_at(&test, &old_id).await + 1;
-    // What follows is deleted at the cutoff or later.
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    test.delete_container(&newer_id, &user_id)
-        .await
-        .expect("the newer board is deleted");
-
-    let purged = test.purge_trash(cutoff).await.expect("the trash is purged");
-    assert_eq!(
-        purged,
-        common::purged_without_files(3),
-        "the old board and its two blocks"
-    );
-
-    let error = test
-        .get_deleted_container(&old_id)
-        .await
-        .expect_err("the old board is gone for good");
-    assert!(error.is_not_found(), "got {error:?}");
-    for block_id in [&old_card_id, &old_text_id] {
-        let error = test
-            .get_deleted_block(block_id)
-            .await
-            .expect_err("the blocks of the old board are gone for good");
-        assert!(error.is_not_found(), "block {block_id}: got {error:?}");
+    let (test, user, workspace) = start().await;
+    let (old, old_card, old_text) = board_with_card_and_text(&test, &workspace, &user).await;
+    let (newer, newer_card, newer_text) = board_with_card_and_text(&test, &workspace, &user).await;
+    let (kept, ..) = board_with_card_and_text(&test, &workspace, &user).await;
+    let mut of_old = vec![file_of(&old, "7a.png"), file_of(&old, "7b.png")];
+    of_old.sort_by(|a, b| a.id.cmp(&b.id));
+    let of_others = [file_of(&newer, "7a.png"), file_of(&kept, "7a.png")];
+    for file in of_old.iter().chain(&of_others) {
+        test.save_file_record(file).await.unwrap();
     }
-    let error = test
-        .undelete_container(&old_id, &user_id)
-        .await
-        .expect_err("there is nothing to restore");
-    assert!(error.is_not_found(), "got {error:?}");
 
-    test.undelete_container(&newer_id, &user_id)
-        .await
-        .expect("what is newer than the cutoff is restored");
-    assert_eq!(
-        common::sorted_ids(&blocks_of(&test, &newer_id).await),
-        sorted([&newer_card_id, &newer_text_id]),
-        "the blocks of the newer board are back"
-    );
+    // One block on its own, then its board with the other.
+    test.delete_block(&old_text, &user).await.unwrap();
+    test.delete_container(&old, &user).await.unwrap();
+    let cutoff = deleted_at(&test, &old).await + 1;
+    delete_later(&test, &newer, &user).await;
 
-    test.teardown().await;
-}
-
-#[tokio::test]
-async fn purge_trash_removes_a_block_deleted_on_its_own_with_its_purged_board() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace(&test).await;
-    let (board_id, card_id, text_id) =
-        board_with_card_and_text(&test, &workspace_id, &user_id).await;
-
-    test.delete_block(&text_id, &user_id)
-        .await
-        .expect("the text is deleted on its own");
-    test.delete_container(&board_id, &user_id)
-        .await
-        .expect("the board is deleted");
-    let cutoff = deleted_at(&test, &board_id).await + 1;
-
-    let purged = test.purge_trash(cutoff).await.expect("the trash is purged");
-    assert_eq!(
-        purged,
-        common::purged_without_files(3),
-        "the board, its card and the text deleted before"
-    );
-    for block_id in [&card_id, &text_id] {
-        let error = test
-            .get_deleted_block(block_id)
-            .await
-            .expect_err("the block is gone for good");
-        assert!(error.is_not_found(), "block {block_id}: got {error:?}");
+    let purged = test.purge_trash(cutoff).await.unwrap();
+    let Purged {
+        records,
+        mut files,
+        zeroed_blob_paths,
+    } = purged;
+    files.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(records, 3, "the old board and its two blocks");
+    assert_eq!(files, of_old, "as they were stored");
+    assert!(zeroed_blob_paths.is_empty(), "none of these has a blob");
+    not_found(test.get_deleted_container(&old).await);
+    for block_id in [&old_card, &old_text] {
+        not_found(test.get_deleted_block(block_id).await);
     }
-    let again = test
-        .purge_trash(cutoff)
-        .await
-        .expect("the trash is purged again");
-    assert_eq!(
-        again,
-        common::purged_without_files(0),
-        "nothing is left to purge"
-    );
+    not_found(test.undelete_container(&old, &user).await);
 
-    test.teardown().await;
+    test.undelete_container(&newer, &user).await.unwrap();
+    let back = common::sorted_ids(&blocks_of(&test, &newer).await);
+    assert_eq!(back, sorted([&newer_card, &newer_text]));
+    for file in &of_others {
+        let stored = test.get_file_record(&file.container_id, &file.stored_name);
+        assert_eq!(&stored.await.unwrap(), file, "as it was stored");
+    }
+    let again = test.purge_trash(cutoff).await.unwrap();
+    assert_eq!(again, common::purged_without_files(0), "nothing twice");
 }
 
 /// The cutoff itself is not old: what was deleted at that very millisecond stays.
 #[tokio::test]
 async fn purge_trash_keeps_what_was_deleted_at_the_cutoff_or_later() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace(&test).await;
-    let (kept_board_id, kept_card_id, lone_text_id) =
-        board_with_card_and_text(&test, &workspace_id, &user_id).await;
-    let (board_id, card_id, text_id) =
-        board_with_card_and_text(&test, &workspace_id, &user_id).await;
+    let (test, user, workspace) = start().await;
+    let (kept, kept_card, lone_text) = board_with_card_and_text(&test, &workspace, &user).await;
+    let (board_id, card, words) = board_with_card_and_text(&test, &workspace, &user).await;
 
     // A block deleted on its own on a board that stays, and a board deleted whole.
-    test.delete_block(&lone_text_id, &user_id)
-        .await
-        .expect("the text is deleted");
-    let lone_deleted_at = test
-        .get_deleted_block(&lone_text_id)
-        .await
-        .expect("the text is in the trash")
-        .block
-        .deleted_at
-        .expect("deletion time");
-    test.delete_container(&board_id, &user_id)
-        .await
-        .expect("the board is deleted");
+    test.delete_block(&lone_text, &user).await.unwrap();
+    let lone = test.get_deleted_block(&lone_text).await.unwrap().block;
+    let lone_deleted_at = lone.deleted_at.expect("deletion time");
+    test.delete_container(&board_id, &user).await.unwrap();
     let cutoff = lone_deleted_at.min(deleted_at(&test, &board_id).await);
 
-    let purged = test.purge_trash(cutoff).await.expect("the trash is purged");
-    assert_eq!(
-        purged,
-        common::purged_without_files(0),
-        "nothing was deleted before the cutoff {cutoff}"
-    );
-
-    let restored = test
-        .undelete_block(&lone_text_id, &user_id)
-        .await
-        .expect("the text is restored");
-    assert_eq!(
-        restored.parent_id, kept_card_id,
-        "the text is back on its card"
-    );
-    assert_eq!(
-        common::sorted_ids(&blocks_of(&test, &kept_board_id).await),
-        sorted([&kept_card_id, &lone_text_id]),
-        "the board that stayed has both blocks again"
-    );
-    test.undelete_container(&board_id, &user_id)
-        .await
-        .expect("the board is restored");
-    assert_eq!(
-        common::sorted_ids(&blocks_of(&test, &board_id).await),
-        sorted([&card_id, &text_id]),
-        "the blocks of the deleted board are back"
-    );
-
-    test.teardown().await;
+    let purged = test.purge_trash(cutoff).await.unwrap();
+    assert_eq!(purged, common::purged_without_files(0), "at {cutoff}");
+    let restored = test.undelete_block(&lone_text, &user).await.unwrap();
+    assert_eq!(restored.parent_id, kept_card, "back on its card");
+    test.undelete_container(&board_id, &user).await.unwrap();
+    for (board, blocks) in [
+        (&kept, sorted([&kept_card, &lone_text])),
+        (&board_id, sorted([&card, &words])),
+    ] {
+        assert_eq!(common::sorted_ids(&blocks_of(&test, board).await), blocks);
+    }
 }
 
 /// A built-in template is removed past the trash. A block of it that was deleted before
 /// has nothing to come back to, and goes with the next purge however new it is.
 #[tokio::test]
 async fn purge_trash_removes_deleted_blocks_of_a_board_that_is_gone_for_good() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace(&test).await;
-
+    let (test, user, workspace) = start().await;
     let mut template = Container {
         is_template: true,
-        ..new_board(&new_id(), &workspace_id, ContainerVisibility::Open)
+        ..open_board(&workspace)
     };
-    test.insert_container(&mut template, "")
-        .await
-        .expect("the built-in template is stored");
+    test.insert_container(&mut template, "").await.unwrap();
     let mut orphan = new_block(&template.id, "", BlockType::Card);
-    test.insert_block(&mut orphan, "")
-        .await
-        .expect("the card of the template is stored");
-    let (_, _, kept_text_id) = board_with_card_and_text(&test, &workspace_id, &user_id).await;
-
-    test.delete_block(&orphan.id, &user_id)
-        .await
-        .expect("the card of the template is deleted");
-    test.delete_block(&kept_text_id, &user_id)
-        .await
-        .expect("the text of the other board is deleted");
-    test.remove_builtin_templates()
-        .await
-        .expect("the built-in templates are removed");
-    test.get_deleted_block(&orphan.id)
-        .await
-        .expect("the card is still in the trash");
+    test.insert_block(&mut orphan, "").await.unwrap();
+    let (_, _, kept_text) = board_with_card_and_text(&test, &workspace, &user).await;
+    for block_id in [&orphan.id, &kept_text] {
+        test.delete_block(block_id, &user).await.unwrap();
+    }
+    test.remove_builtin_templates().await.unwrap();
+    let still = test.get_deleted_block(&orphan.id).await;
+    still.expect("the card is still in the trash");
 
     // Nothing is older than the beginning of time.
-    let purged = test.purge_trash(0).await.expect("the trash is purged");
-    assert_eq!(
-        purged,
-        common::purged_without_files(1),
-        "the card whose board is gone for good"
-    );
-    let error = test
-        .get_deleted_block(&orphan.id)
-        .await
-        .expect_err("the card is gone for good");
-    assert!(error.is_not_found(), "got {error:?}");
-    test.undelete_block(&kept_text_id, &user_id)
-        .await
-        .expect("a deleted block of a board that exists stays, and is restored");
-
-    test.teardown().await;
-}
-
-/// A purge hands back the file records of the boards it removed for good, whole, and of
-/// no other board: nothing else says where those files are.
-#[tokio::test]
-async fn purge_trash_returns_the_file_records_of_the_boards_it_removed() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace(&test).await;
-    let (old_id, ..) = board_with_card_and_text(&test, &workspace_id, &user_id).await;
-    let (newer_id, ..) = board_with_card_and_text(&test, &workspace_id, &user_id).await;
-    let (kept_id, ..) = board_with_card_and_text(&test, &workspace_id, &user_id).await;
-
-    let mut of_old = vec![file_of(&old_id, "7a.png"), file_of(&old_id, "7b.png")];
-    of_old.sort_by(|a, b| a.id.cmp(&b.id));
-    let of_newer = file_of(&newer_id, "7a.png");
-    let of_kept = file_of(&kept_id, "7a.png");
-    for file in of_old.iter().chain([&of_newer, &of_kept]) {
-        test.save_file_record(file)
-            .await
-            .expect("the file record is stored");
-    }
-
-    test.delete_container(&old_id, &user_id)
-        .await
-        .expect("the old board is deleted");
-    let cutoff = deleted_at(&test, &old_id).await + 1;
-    // What follows is deleted at the cutoff or later.
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    test.delete_container(&newer_id, &user_id)
-        .await
-        .expect("the newer board is deleted");
-
-    let Purged {
-        records, mut files, ..
-    } = test.purge_trash(cutoff).await.expect("the trash is purged");
-    files.sort_by(|a, b| a.id.cmp(&b.id));
-    assert_eq!(records, 3, "the old board and its two blocks");
-    assert_eq!(
-        files, of_old,
-        "the file records of the board that went, as they were stored"
-    );
-
-    // The files of the board that is still in the trash come back with it, and those
-    // of the board that exists were never touched.
-    test.undelete_container(&newer_id, &user_id)
-        .await
-        .expect("what is newer than the cutoff is restored");
-    for file in [&of_newer, &of_kept] {
-        let stored = test
-            .get_file_record(&file.container_id, &file.stored_name)
-            .await
-            .expect("the file record is there");
-        assert_eq!(&stored, file, "as it was stored");
-    }
-    let again = test
-        .purge_trash(cutoff)
-        .await
-        .expect("the trash is purged again");
-    assert_eq!(
-        again,
-        common::purged_without_files(0),
-        "nothing is left to purge, and no file record is handed back twice"
-    );
-
-    test.teardown().await;
+    let purged = test.purge_trash(0).await.unwrap();
+    assert_eq!(purged, common::purged_without_files(1), "the orphan alone");
+    not_found(test.get_deleted_block(&orphan.id).await);
+    let restored = test.undelete_block(&kept_text, &user).await;
+    restored.expect("a deleted block of a board that exists stays");
 }

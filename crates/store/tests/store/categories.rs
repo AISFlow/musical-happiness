@@ -2,47 +2,23 @@
 //! Every identifier is generated, and the user, workspace, and boards referenced by a
 //! category are stored first.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use fvoci_model::{Category, CategoryContainerMetadata, CategoryPatch, CategoryType, new_id};
+use fvoci_model::{
+    Category, CategoryContainerMetadata, CategoryContainerUpdate, CategoryPatch, CategoryType,
+    new_id,
+};
 use fvoci_store::categories::CategoryPatchOutcome;
+use fvoci_store::testing::time_sql;
 use fvoci_store::{Store, StoreError};
 
-use crate::common::{self, TestStore};
-use fvoci_store::testing::time_sql;
-
-/// `utils.GetMillis`.
-pub(crate) fn now_millis() -> i64 {
-    let since_epoch = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the clock is past 1970");
-    i64::try_from(since_epoch.as_millis()).expect("the time fits 64 bits")
-}
-
-/// New identifiers, as many as the pattern they are bound to names.
-pub(crate) fn new_ids<const N: usize>() -> [String; N] {
-    std::array::from_fn(|_| new_id())
-}
-
-/// Stores `N` open boards of the workspace on behalf of the user and returns their
-/// identifiers.
-pub(crate) async fn create_boards<const N: usize>(
-    store: &Store,
-    workspace_id: &str,
-    user_id: &str,
-) -> [String; N] {
-    let boards = common::create_test_boards(store, workspace_id, user_id, N).await;
-    let ids: Vec<String> = boards.into_iter().map(|board| board.id).collect();
-    ids.try_into()
-        .expect("as many boards are stored as were asked for")
-}
+use crate::calls::{exact_not_found, not_found, run};
+use crate::common;
 
 /// Owned identifiers from borrowed ones.
 pub(crate) fn ids(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|&id| id.to_owned()).collect()
 }
 
-/// `model.CategoryBoardMetadata{BoardID: board_id, Hidden: false}`.
+/// A board as it is filed and shown.
 pub(crate) fn visible(board_id: &str) -> CategoryContainerMetadata {
     CategoryContainerMetadata {
         container_id: board_id.to_owned(),
@@ -50,100 +26,201 @@ pub(crate) fn visible(board_id: &str) -> CategoryContainerMetadata {
     }
 }
 
-/// The identifiers of the categories, in the given order.
-fn category_ids(categories: &[Category]) -> Vec<&str> {
-    categories
-        .iter()
-        .map(|category| category.id.as_str())
-        .collect()
+/// A board that is hidden where it is filed.
+pub(crate) fn hidden(board_id: &str) -> CategoryContainerMetadata {
+    CategoryContainerMetadata {
+        hidden: true,
+        ..visible(board_id)
+    }
 }
 
-/// The sort orders of the categories, in the given order.
-fn sort_orders(categories: &[Category]) -> Vec<i64> {
-    categories
-        .iter()
-        .map(|category| category.sort_order)
-        .collect()
+/// Hides a board where it is filed, or shows it.
+pub(crate) const HIDE: CategoryContainerUpdate = CategoryContainerUpdate {
+    index: None,
+    hidden: Some(true),
+};
+pub(crate) const SHOW: CategoryContainerUpdate = CategoryContainerUpdate {
+    index: None,
+    hidden: Some(false),
+};
+
+/// The sidebar of a user in a workspace.
+pub(crate) struct Sidebar {
+    pub(crate) store: Store,
+    pub(crate) user: String,
+    pub(crate) workspace: String,
 }
 
-/// Runs statements on the test's database, bypassing the store, to stage rows the store
-/// itself never writes.
-async fn execute_raw(test: &TestStore, sql: &str) {
-    common::execute_raw(&test.database_connection(), sql).await;
+impl Sidebar {
+    /// Stores a user and a workspace.
+    pub(crate) async fn start(store: &Store) -> Self {
+        let user = common::user(store, "user").await;
+        let workspace = common::workspace(store).await;
+        Self::of(store, &user, &workspace)
+    }
+
+    pub(crate) fn of(store: &Store, user_id: &str, workspace_id: &str) -> Self {
+        Self {
+            store: store.clone(),
+            user: user_id.to_owned(),
+            workspace: workspace_id.to_owned(),
+        }
+    }
+
+    /// The sidebar of somebody else in the same workspace.
+    pub(crate) async fn of_another(&self, name: &str) -> Self {
+        let user = common::user(&self.store, name).await;
+        Self::of(&self.store, &user, &self.workspace)
+    }
+
+    fn new_category(&self, name: &str, category_type: CategoryType) -> Category {
+        Category {
+            id: new_id(),
+            name: name.to_owned(),
+            user_id: self.user.clone(),
+            workspace_id: self.workspace.clone(),
+            created_at: 1000,
+            updated_at: 1000,
+            category_type,
+            ..Category::default()
+        }
+    }
+
+    /// Stores a category and returns it as it is stored.
+    async fn stored(&self, category: &Category) -> Category {
+        let created = self.store.create_category(category).await;
+        created.expect("the category is created");
+        self.category(&category.id).await
+    }
+
+    /// Stores a custom category: its identifier.
+    pub(crate) async fn custom(&self, name: &str) -> String {
+        let category = self.new_category(name, CategoryType::Custom);
+        self.stored(&category).await.id
+    }
+
+    /// Stores the category that boards go to by default: its identifier.
+    pub(crate) async fn default(&self) -> String {
+        let category = self.new_category("Default", CategoryType::System);
+        self.stored(&category).await.id
+    }
+
+    async fn category(&self, category_id: &str) -> Category {
+        let found = self.store.get_category(category_id).await;
+        found.expect("the category is found")
+    }
+
+    /// Stores `N` open boards of the workspace: their identifiers.
+    pub(crate) async fn boards<const N: usize>(&self) -> [String; N] {
+        let (store, workspace, user) = (&self.store, &self.workspace, &self.user);
+        let boards = common::create_test_boards(store, workspace, user, N).await;
+        let ids: Vec<String> = boards.into_iter().map(|board| board.id).collect();
+        ids.try_into().expect("as many as were asked for")
+    }
+
+    /// Files the boards in the category.
+    pub(crate) async fn file(&self, category_id: &str, boards: &[&str]) {
+        let (user, boards) = (&self.user, ids(boards));
+        let filed = self
+            .store
+            .add_update_category_container(user, category_id, &boards);
+        filed.await.expect("the boards are filed");
+    }
+
+    /// Files a board in the category, hides it there or shows it, as the update says.
+    pub(crate) async fn put(
+        &self,
+        category_id: &str,
+        board_id: &str,
+        update: &CategoryContainerUpdate,
+    ) -> Result<(), StoreError> {
+        let (user, workspace) = (&self.user, &self.workspace);
+        let put = self
+            .store
+            .put_category_container(user, workspace, category_id, board_id, update);
+        put.await.map(drop)
+    }
+
+    /// The categories in the order of the sidebar, each with its boards.
+    pub(crate) async fn listed(&self) -> Vec<(Category, Vec<CategoryContainerMetadata>)> {
+        let listed = self
+            .store
+            .get_user_category_containers(&self.user, &self.workspace);
+        let listed = listed.await.expect("the categories are listed").into_iter();
+        listed
+            .map(|one| (one.category, one.container_metadata))
+            .collect()
+    }
+
+    /// The categories without their boards, as `(identifier, sort order)`.
+    async fn order(&self) -> Vec<(String, i64)> {
+        let listed = self.store.get_user_categories(&self.user, &self.workspace);
+        let listed = listed.await.expect("the categories are listed").into_iter();
+        listed.map(|one| (one.id, one.sort_order)).collect()
+    }
+
+    /// Every board that is filed: its category and itself, in the order of the sidebar.
+    pub(crate) async fn filed(&self) -> Vec<(String, String)> {
+        let listed = self.listed().await.into_iter();
+        let filed = listed.flat_map(|(category, boards)| {
+            let boards = boards.into_iter().map(|board| board.container_id);
+            boards.map(move |board| (category.id.clone(), board))
+        });
+        filed.collect()
+    }
+
+    async fn rename(
+        &self,
+        category_id: &str,
+        name: Option<&str>,
+    ) -> Result<CategoryPatchOutcome, StoreError> {
+        let patch = CategoryPatch {
+            name: name.map(str::to_owned),
+        };
+        let (user, workspace) = (&self.user, &self.workspace);
+        let patched = self
+            .store
+            .patch_category(workspace, category_id, user, &patch);
+        patched.await
+    }
+
+    pub(crate) async fn delete(&self, category_id: &str) {
+        let (user, workspace) = (&self.user, &self.workspace);
+        let deleted = self.store.delete_category(category_id, user, workspace);
+        deleted.await.expect("deleting succeeds, if only nothing");
+    }
+
+    async fn reorder(&self, order: &[&str]) -> Result<Vec<String>, StoreError> {
+        let (user, workspace) = (&self.user, &self.workspace);
+        self.store
+            .reorder_categories(user, workspace, ids(order))
+            .await
+    }
 }
 
-/// Creating, fetching, and looking up missing sidebar categories.
+/// Creating, listing and fetching categories, two of one name among them, and looking up
+/// missing ones, whose error names what was asked for.
 #[tokio::test]
 async fn get_create_category() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    // "save category"
-    {
-        let now = now_millis();
-        let category = Category {
-            id: new_id(),
-            name: "Category".to_owned(),
-            user_id: user_id.clone(),
-            workspace_id: workspace_id.clone(),
-            created_at: now,
-            updated_at: now,
-            deleted_at: None,
-            ..Category::default()
+    let sidebar = Sidebar::start(&test).await;
+    for name in ["Category 1", "Category 2", "Category 2"] {
+        let category = sidebar.new_category(name, CategoryType::Custom);
+        let created = sidebar.stored(&category).await;
+        let expected = Category {
+            sort_order: created.sort_order,
+            ..category
         };
-
-        store
-            .create_category(&category)
-            .await
-            .expect("the category is created");
-
-        let created_category = store
-            .get_category(&category.id)
-            .await
-            .expect("the category is found");
-        assert_eq!(created_category.name, "Category", "the name");
-        assert_eq!(created_category.user_id, user_id, "the user");
-        assert_eq!(created_category.workspace_id, workspace_id, "the workspace");
+        assert_eq!(created, expected);
     }
-
-    // "get nonexistent category"
-    {
-        // A missing category ID returns a not-found error.
-        let nonexistent = new_id();
-        let error = store
-            .get_category(&nonexistent)
-            .await
-            .expect_err("there is no such category");
+    assert_eq!(sidebar.listed().await.len(), 3, "a name may come twice");
+    // Text that is not a UUID identifier names no category either.
+    for missing in [&*new_id(), "nonexistent"] {
+        let error = test.get_category(missing).await;
+        let error = error.expect_err("there is no such category");
         assert!(matches!(error, StoreError::NotFound(_)), "got {error:?}");
-        assert!(error.is_not_found(), "got {error:?}");
-        assert_eq!(
-            error.to_string(),
-            format!("{{category ID={nonexistent}}} not found"),
-            "the error names the category"
-        );
-
-        // Text that is not a UUID identifier names no category either.
-        let error = store
-            .get_category("nonexistent")
-            .await
-            .expect_err("text that is not an identifier names no category");
-        assert!(matches!(error, StoreError::NotFound(_)), "got {error:?}");
-        assert_eq!(
-            error.to_string(),
-            "{category ID=nonexistent} not found",
-            "the error names what was asked for"
-        );
-    }
-
-    test.teardown().await;
-}
-
-/// The patch of a category whose fields a change names, the name trimmed.
-fn patch(name: Option<&str>) -> CategoryPatch {
-    CategoryPatch {
-        name: name.map(str::to_owned),
+        let named = format!("{{category ID={missing}}} not found");
+        assert_eq!(error.to_string(), named);
     }
 }
 
@@ -151,327 +228,47 @@ fn patch(name: Option<&str>) -> CategoryPatch {
 #[tokio::test]
 async fn patch_category() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    let now = now_millis();
-    let category = Category {
-        id: new_id(),
-        name: "Category 1".to_owned(),
-        user_id: user_id.clone(),
-        workspace_id: workspace_id.clone(),
-        created_at: now,
-        updated_at: now,
-        ..Category::default()
-    };
-    store
-        .create_category(&category)
-        .await
-        .expect("the category is created");
-
-    let changed = store
-        .patch_category(
-            &workspace_id,
-            &category.id,
-            &user_id,
-            &patch(Some(" Category 1 New ")),
-        )
-        .await
-        .expect("the category is changed");
-    let CategoryPatchOutcome::Updated(changed) = changed else {
-        panic!("rename should report Updated, got {changed:?}");
-    };
-    let fetched = store
-        .get_category(&category.id)
-        .await
-        .expect("the category is found");
-    assert_eq!(fetched, changed, "the answer is what is stored");
-    assert_eq!(fetched.name, "Category 1 New", "the new name, trimmed");
-
+    let sidebar = Sidebar::start(&test).await;
+    let id = sidebar.custom("Category 1").await;
+    let changed = sidebar.rename(&id, Some(" Category 1 New ")).await;
+    let stored = sidebar.category(&id).await;
+    assert_eq!(stored.name, "Category 1 New", "the new name, trimmed");
+    let updated = CategoryPatchOutcome::Updated(stored.clone());
+    assert_eq!(changed.expect("changed"), updated, "what is stored");
     // An empty patch or identical trimmed name skips UPDATE and returns Unchanged.
-    for noop in [patch(None), patch(Some("  Category 1 New  "))] {
-        let outcome = store
-            .patch_category(&workspace_id, &category.id, &user_id, &noop)
-            .await
-            .expect("no-op patch succeeds");
-        assert_eq!(
-            outcome,
-            CategoryPatchOutcome::Unchanged(fetched.clone()),
-            "no-op patch must not update the row"
-        );
+    for name in [None, Some("  Category 1 New  ")] {
+        let outcome = sidebar.rename(&id, name).await.expect("a no-op");
+        assert_eq!(outcome, CategoryPatchOutcome::Unchanged(stored.clone()));
     }
-    let after = store
-        .get_category(&category.id)
-        .await
-        .expect("the category is found");
-    assert_eq!(after, fetched, "updated_at and name stay unchanged");
-
-    test.teardown().await;
+    assert_eq!(sidebar.category(&id).await, stored, "nothing is updated");
 }
 
-/// Deleting a category.
-#[tokio::test]
-async fn delete_category() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    let now = now_millis();
-    let category = Category {
-        id: new_id(),
-        name: "Category 1".to_owned(),
-        user_id: user_id.clone(),
-        workspace_id: workspace_id.clone(),
-        created_at: now,
-        updated_at: now,
-        deleted_at: None,
-        ..Category::default()
-    };
-
-    store
-        .create_category(&category)
-        .await
-        .expect("the category is created");
-
-    store
-        .delete_category(&category.id, &user_id, &workspace_id)
-        .await
-        .expect("the category is deleted");
-
-    // A deleted category is removed and no longer found.
-    let error = store
-        .get_category(&category.id)
-        .await
-        .expect_err("a deleted category is not found");
-    assert!(matches!(error, StoreError::NotFound(_)), "got {error:?}");
-
-    test.teardown().await;
-}
-
-/// Listing a user's categories in a workspace, excluding deleted ones.
-#[tokio::test]
-async fn get_user_categories() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    let now = now_millis();
-    let category1 = Category {
-        id: new_id(),
-        name: "Category 1".to_owned(),
-        user_id: user_id.clone(),
-        workspace_id: workspace_id.clone(),
-        created_at: now,
-        updated_at: now,
-        deleted_at: None,
-        ..Category::default()
-    };
-    store
-        .create_category(&category1)
-        .await
-        .expect("category 1 is created");
-
-    let category2 = Category {
-        id: new_id(),
-        name: "Category 2".to_owned(),
-        user_id: user_id.clone(),
-        workspace_id: workspace_id.clone(),
-        created_at: now,
-        updated_at: now,
-        deleted_at: None,
-        ..Category::default()
-    };
-    store
-        .create_category(&category2)
-        .await
-        .expect("category 2 is created");
-
-    // Duplicate category names are allowed; this third category shares "Category 2".
-    let category3 = Category {
-        id: new_id(),
-        name: "Category 2".to_owned(),
-        user_id: user_id.clone(),
-        workspace_id: workspace_id.clone(),
-        created_at: now,
-        updated_at: now,
-        deleted_at: None,
-        ..Category::default()
-    };
-    store
-        .create_category(&category3)
-        .await
-        .expect("category 3 is created");
-
-    let user_categories = store
-        .get_user_category_containers(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(user_categories.len(), 3, "got {user_categories:?}");
-
-    test.teardown().await;
-}
-
-/// Reordering the categories of a user.
+/// Reordering the categories of a user: the latest comes first, until an order is given,
+/// and an identifier of nothing in it is ignored.
 #[tokio::test]
 async fn reorder_categories() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    // setup
-    let [category1, category2, category3] = new_ids();
-    for (id, name) in [
-        (&category1, "Category 1"),
-        (&category2, "Category 2"),
-        (&category3, "Category 3"),
+    let sidebar = Sidebar::start(&test).await;
+    let mut created = Vec::new();
+    for name in ["Category 1", "Category 2", "Category 3"] {
+        created.push(sidebar.custom(name).await);
+    }
+    let [first, second, third] = &created[..] else {
+        panic!("three categories");
+    };
+    let shown = async || {
+        let order = sidebar.order().await.into_iter();
+        order.map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(shown().await, ids(&[third, second, first]), "latest first");
+    let unknown = new_id();
+    for (order, expected) in [
+        (&[&**second, third, first][..], [second, third, first]),
+        (&[first, second, third, &unknown], [first, second, third]),
     ] {
-        store
-            .create_category(&Category {
-                id: id.clone(),
-                name: name.to_owned(),
-                category_type: CategoryType::Custom,
-                user_id: user_id.clone(),
-                workspace_id: workspace_id.clone(),
-                ..Category::default()
-            })
-            .await
-            .expect("the category is created");
+        sidebar.reorder(order).await.expect("reordered");
+        assert_eq!(shown().await, expected.map(String::clone), "as asked for");
     }
-
-    // verify the current order
-    let categories = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-
-    // the categories should show up in reverse insertion order (latest one first)
-    assert_eq!(
-        category_ids(&categories),
-        [&category3, &category2, &category1],
-        "the latest category comes first"
-    );
-
-    // re-ordering categories normally
-    store
-        .reorder_categories(
-            &user_id,
-            &workspace_id,
-            ids(&[&category2, &category3, &category1]),
-        )
-        .await
-        .expect("the categories are reordered");
-
-    // verify the board order
-    let categories = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(
-        category_ids(&categories),
-        [&category2, &category3, &category1],
-        "the order asked for"
-    );
-
-    // lets try specifying a non existing category ID.
-    // It shouldn't cause any problem
-    store
-        .reorder_categories(
-            &user_id,
-            &workspace_id,
-            ids(&[&category1, &category2, &category3, &new_id()]),
-        )
-        .await
-        .expect("an unknown identifier is ignored");
-
-    let categories = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(
-        category_ids(&categories),
-        [&category1, &category2, &category3],
-        "the order asked for, without the unknown category"
-    );
-
-    test.teardown().await;
-}
-
-/// Reordering the boards of a category.
-#[tokio::test]
-async fn reorder_category_containers() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    // setup
-    // Boards filed in a category must exist first.
-    let category_id = new_id();
-    store
-        .create_category(&Category {
-            id: category_id.clone(),
-            name: "Category 1".to_owned(),
-            category_type: CategoryType::Custom,
-            user_id: user_id.clone(),
-            workspace_id: workspace_id.clone(),
-            ..Category::default()
-        })
-        .await
-        .expect("the category is created");
-
-    let [board1, board2, board3, board4] = create_boards(store, &workspace_id, &user_id).await;
-
-    store
-        .add_update_category_container(
-            &user_id,
-            &category_id,
-            &ids(&[&board1, &board2, &board3, &board4]),
-        )
-        .await
-        .expect("the boards are added");
-
-    // verify current order
-    let category_boards = store
-        .get_user_category_containers(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(category_boards.len(), 1, "got {category_boards:?}");
-    let metadata = &category_boards[0].container_metadata;
-    assert_eq!(metadata.len(), 4, "got {metadata:?}");
-    for board_id in [&board1, &board2, &board3, &board4] {
-        assert!(
-            metadata.contains(&visible(board_id)),
-            "board {board_id} is not in {metadata:?}"
-        );
-    }
-
-    // reordering
-    let order = ids(&[&board3, &board1, &board2, &board4]);
-    let new_order = store
-        .reorder_category_containers(&category_id, order.clone())
-        .await
-        .expect("the boards are reordered");
-    assert_eq!(new_order, order, "the order is returned as it was given");
-
-    // verify new order
-    let category_boards = store
-        .get_user_category_containers(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(category_boards.len(), 1, "got {category_boards:?}");
-    let metadata = &category_boards[0].container_metadata;
-    let listed: Vec<&String> = metadata.iter().map(|board| &board.container_id).collect();
-    assert_eq!(
-        listed,
-        [&board3, &board1, &board2, &board4],
-        "the boards are listed in the new order"
-    );
-
-    test.teardown().await;
 }
 
 /// The sort-order arithmetic of creating and reordering, and which rows each statement
@@ -479,94 +276,36 @@ async fn reorder_category_containers() {
 #[tokio::test]
 async fn sort_orders_of_created_and_reordered_categories() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let other_user_id = common::user(store, "other").await;
-    let workspace_id = common::workspace(store).await;
-    let [a, b, c, other] = new_ids();
-
-    let category = |id: &str, user_id: &str, sort_order: i64| Category {
-        id: id.to_owned(),
-        name: format!("Category {id}"),
-        user_id: user_id.to_owned(),
-        workspace_id: workspace_id.clone(),
-        sort_order,
-        ..Category::default()
-    };
-    let sort_order = async |id: &str| {
-        store
-            .get_category(id)
-            .await
-            .expect("the category is found")
-            .sort_order
-    };
-
+    let sidebar = Sidebar::start(&test).await;
+    let others = sidebar.of_another("other").await;
+    let other = others.custom("another user's").await;
     // A new category is bumped together with the ones that were there before it.
-    store
-        .create_category(&category(&other, &other_user_id, 0))
-        .await
-        .expect("another user's category is created");
-    store
-        .create_category(&category(&a, &user_id, 0))
-        .await
-        .expect("a is created");
-    assert_eq!(sort_order(&a).await, 10, "a moves down with itself");
-    store
-        .create_category(&category(&b, &user_id, 70))
-        .await
-        .expect("b is created");
-    assert_eq!(sort_order(&a).await, 20, "a moves down for b");
-    assert_eq!(sort_order(&b).await, 80, "b moves down with itself");
-    assert_eq!(
-        sort_order(&other).await,
-        10,
-        "another user's categories stay where they are"
-    );
+    let a = sidebar.custom("a").await;
+    assert_eq!(sidebar.order().await, [(a.clone(), 10)]);
+    let b = Category {
+        sort_order: 70,
+        ..sidebar.new_category("b", CategoryType::Custom)
+    };
+    let b = sidebar.stored(&b).await.id;
+    assert_eq!(sidebar.order().await, [(a.clone(), 20), (b.clone(), 80)]);
+    assert_eq!(others.order().await, [(other.clone(), 10)], "out of reach");
 
     // A deleted category is gone. An order that still names it leaves its place empty.
-    store
-        .delete_category(&a, &user_id, &workspace_id)
-        .await
-        .expect("a is deleted");
-    store
-        .create_category(&category(&c, &user_id, 0))
-        .await
-        .expect("c is created");
-    assert_eq!(sort_order(&b).await, 90, "b moves down for c");
-    assert_eq!(sort_order(&c).await, 10, "c moves down with itself");
-
-    let order = ids(&[&b, &a, &c, &other]);
-    let echoed = store
-        .reorder_categories(&user_id, &workspace_id, order.clone())
-        .await
-        .expect("the categories are reordered");
+    sidebar.delete(&a).await;
+    let c = sidebar.custom("c").await;
+    assert_eq!(sidebar.order().await, [(c.clone(), 10), (b.clone(), 90)]);
+    let order = [&*b, &a, &c, &other];
+    let echoed = sidebar.reorder(&order).await.expect("reordered");
     assert_eq!(echoed, order, "the order comes back as it was given");
-    assert_eq!(sort_order(&b).await, 10, "b is first, from the first gap");
-    assert_eq!(
-        sort_order(&c).await,
-        30,
-        "c is third: the deleted category is named second"
-    );
-    let error = store
-        .get_category(&a)
-        .await
-        .expect_err("an order that names a deleted category does not bring it back");
-    assert!(error.is_not_found(), "got {error:?}");
-    assert_eq!(
-        sort_order(&other).await,
-        10,
-        "another user's category is out of reach"
-    );
+    let ordered = [(b, 10), (c, 30)];
+    assert_eq!(sidebar.order().await, ordered, "b is first, c is third");
+    exact_not_found(test.get_category(&a).await);
+    assert_eq!(others.order().await, [(other, 10)], "out of reach");
 
     // An empty order changes nothing.
-    let echoed = store
-        .reorder_categories(&user_id, &workspace_id, Vec::new())
-        .await
-        .expect("an empty order is accepted");
-    assert!(echoed.is_empty(), "got {echoed:?}");
-    assert_eq!(sort_order(&c).await, 30, "c stays third");
-
-    test.teardown().await;
+    let echoed = sidebar.reorder(&[]).await.expect("an empty order");
+    assert_eq!(echoed, [""; 0]);
+    assert_eq!(sidebar.order().await, ordered);
 }
 
 /// Category reorder statements bind identifiers as data parameters, and non-UUID text is
@@ -574,83 +313,23 @@ async fn sort_orders_of_created_and_reordered_categories() {
 #[tokio::test]
 async fn reorder_categories_treats_identifiers_as_data() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    let [first, second] = new_ids();
-    for id in [&first, &second] {
-        store
-            .create_category(&Category {
-                id: id.clone(),
-                name: id.clone(),
-                user_id: user_id.clone(),
-                workspace_id: workspace_id.clone(),
-                ..Category::default()
-            })
-            .await
-            .expect("the category is created");
-    }
-
+    let sidebar = Sidebar::start(&test).await;
+    let first = sidebar.custom("first").await;
+    let second = sidebar.custom("second").await;
+    let created = [(second.clone(), 10), (first.clone(), 20)];
     // Spliced into `CASE id WHEN '<id>' THEN <n> ...`, the first entry would move every
     // category of the user to position 5.
     let spliced = "x' THEN 5 ELSE 5 END --";
-    let error = store
-        .reorder_categories(&user_id, &workspace_id, ids(&[spliced, &first, &second]))
-        .await
-        .expect_err("text that is not an identifier is refused");
+    let refused = sidebar.reorder(&[spliced, &first, &second]).await;
     assert!(
-        matches!(&error, StoreError::InvalidId(refused) if refused == spliced),
-        "got {error:?}"
+        matches!(&refused, Err(StoreError::InvalidId(refused)) if refused == spliced),
+        "got {refused:?}"
     );
-
-    // Nothing moved, the categories the order names after the refused entry included.
-    let categories = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(
-        category_ids(&categories),
-        [&second, &first],
-        "the later category still comes first"
-    );
-    assert_eq!(sort_orders(&categories), [10, 20], "as they were created");
-
-    // An identifier with nothing behind it is ignored, wherever the order names it.
-    store
-        .reorder_categories(&user_id, &workspace_id, ids(&[&new_id(), &first, &second]))
-        .await
-        .expect("an identifier that names no category is accepted");
-    let categories = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(
-        category_ids(&categories),
-        [&first, &second],
-        "the order asked for"
-    );
-    assert_eq!(
-        sort_orders(&categories),
-        [20, 30],
-        "the unknown identifier takes the first place with it"
-    );
-
-    test.teardown().await;
-}
-
-/// A system category of the user in the workspace, for the tests below.
-fn boards_category(user_id: &str, workspace_id: &str) -> Category {
-    Category {
-        id: new_id(),
-        name: "Boards".to_owned(),
-        user_id: user_id.to_owned(),
-        workspace_id: workspace_id.to_owned(),
-        created_at: 1000,
-        updated_at: 1000,
-        category_type: CategoryType::System,
-        ..Category::default()
-    }
+    assert_eq!(sidebar.order().await, created, "nothing moved");
+    // An identifier with nothing behind it takes the first place with it.
+    let reordered = sidebar.reorder(&[&new_id(), &first, &second]).await;
+    reordered.expect("an identifier that names no category");
+    assert_eq!(sidebar.order().await, [(first, 20), (second, 30)]);
 }
 
 /// A patch writes the name and the modification time, and nothing else; a system category
@@ -659,167 +338,47 @@ fn boards_category(user_id: &str, workspace_id: &str) -> Category {
 #[tokio::test]
 async fn patch_category_leaves_other_members_and_rows_alone() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let someone_else = common::user(store, "someone-else").await;
-    let workspace_id = common::workspace(store).await;
-    let another_workspace = common::workspace(store).await;
+    let sidebar = Sidebar::start(&test).await;
+    let elsewhere = common::workspace(&test).await;
+    let elsewhere = Sidebar::of(&test, &sidebar.user, &elsewhere);
+    let id = sidebar.custom("Boards").await;
+    let created = sidebar.category(&id).await;
+    let renamed = Some("Renamed");
+    not_found(sidebar.of_another("other").await.rename(&id, renamed).await);
+    not_found(elsewhere.rename(&id, renamed).await);
+    not_found(sidebar.rename(&new_id(), renamed).await);
+    assert_eq!(sidebar.category(&id).await, created, "none changed it");
 
-    let category = Category {
-        category_type: CategoryType::Custom,
-        ..boards_category(&user_id, &workspace_id)
+    let changed = sidebar.rename(&id, renamed).await.expect("changed");
+    let changed = changed.into_category();
+    let expected = Category {
+        name: "Renamed".to_owned(),
+        updated_at: changed.updated_at,
+        ..created
     };
-    store
-        .create_category(&category)
-        .await
-        .expect("the category is created");
-    let created = store
-        .get_category(&category.id)
-        .await
-        .expect("the category is found");
-    let renamed = patch(Some("Renamed"));
-    for (workspace, user, id) in [
-        (&workspace_id, &someone_else, &category.id),
-        (&another_workspace, &user_id, &category.id),
-        (&workspace_id, &user_id, &new_id()),
-    ] {
-        let error = store
-            .patch_category(workspace, id, user, &renamed)
-            .await
-            .expect_err("no such category");
-        assert!(error.is_not_found(), "got {error:?}");
-    }
-    let unchanged = store
-        .get_category(&category.id)
-        .await
-        .expect("the category is found");
-    assert_eq!(unchanged, created, "none of those changed the category");
+    assert_eq!(changed, expected, "the name and when it changed");
 
-    let changed = store
-        .patch_category(&workspace_id, &category.id, &user_id, &renamed)
-        .await
-        .expect("the category is changed")
-        .into_category();
-    assert_eq!(
-        changed,
-        Category {
-            name: "Renamed".to_owned(),
-            updated_at: changed.updated_at,
-            ..unchanged
-        },
-        "only the name and the modification time change"
-    );
-
-    let system = boards_category(&user_id, &another_workspace);
-    store
-        .create_category(&system)
-        .await
-        .expect("the category is created");
-    let system_before = store
-        .get_category(&system.id)
-        .await
-        .expect("the system category is stored");
-    let kept = store
-        .patch_category(&another_workspace, &system.id, &user_id, &renamed)
-        .await
-        .expect("the system category patch succeeds");
-    assert_eq!(
-        kept,
-        CategoryPatchOutcome::Unchanged(system_before),
-        "a system category keeps its name without updating"
-    );
-
-    test.teardown().await;
+    let system = elsewhere.default().await;
+    let before = elsewhere.category(&system).await;
+    let kept = elsewhere.rename(&system, renamed).await.expect("answered");
+    assert_eq!(kept, CategoryPatchOutcome::Unchanged(before));
 }
 
-/// A deletion needs the owner and the workspace to match. A deleted category is gone: it
-/// is not found and not listed, changing it finds nothing, and deleting it again
-/// succeeds and brings nothing back.
+/// A deleted category is gone: it is not found and not listed, changing it finds nothing,
+/// and deleting it again succeeds and brings nothing back.
 #[tokio::test]
-async fn delete_category_matches_owner_and_workspace_and_happens_once() {
+async fn a_category_is_deleted_once() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let someone_else = common::user(store, "someone-else").await;
-    let workspace_id = common::workspace(store).await;
-    let another_workspace = common::workspace(store).await;
-
-    let category = boards_category(&user_id, &workspace_id);
-    store
-        .create_category(&category)
-        .await
-        .expect("the category is created");
-    let created = store
-        .get_category(&category.id)
-        .await
-        .expect("the category is found");
-
-    store
-        .delete_category(&category.id, &someone_else, &workspace_id)
-        .await
-        .expect("deleting nothing succeeds");
-    store
-        .delete_category(&category.id, &user_id, &another_workspace)
-        .await
-        .expect("deleting nothing succeeds");
-    let stored = store
-        .get_category(&category.id)
-        .await
-        .expect("the category is found");
-    assert_eq!(
-        stored, created,
-        "neither another user nor another workspace deletes the category"
-    );
-    let listed = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(category_ids(&listed), [&category.id], "still listed");
-
-    store
-        .delete_category(&category.id, &user_id, &workspace_id)
-        .await
-        .expect("the category is deleted");
-    let error = store
-        .get_category(&category.id)
-        .await
-        .expect_err("a deleted category is not found");
-    assert!(matches!(error, StoreError::NotFound(_)), "got {error:?}");
-    let listed = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert!(
-        listed.is_empty(),
-        "a deleted category is not listed: {listed:?}"
-    );
-
-    let error = store
-        .patch_category(
-            &workspace_id,
-            &category.id,
-            &user_id,
-            &patch(Some("Renamed again")),
-        )
-        .await
-        .expect_err("a deleted category is not changed");
-    assert!(error.is_not_found(), "got {error:?}");
-    store
-        .delete_category(&category.id, &user_id, &workspace_id)
-        .await
-        .expect("deleting a deleted category succeeds");
-    let error = store
-        .get_category(&category.id)
-        .await
-        .expect_err("neither brings the deleted category back");
-    assert!(matches!(error, StoreError::NotFound(_)), "got {error:?}");
-    let listed = store
-        .get_user_category_containers(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert!(listed.is_empty(), "still not listed: {listed:?}");
-
-    test.teardown().await;
+    let sidebar = Sidebar::start(&test).await;
+    let id = sidebar.default().await;
+    for _ in 0..2 {
+        sidebar.delete(&id).await;
+        let gone = test.get_category(&id).await;
+        assert!(matches!(gone, Err(StoreError::NotFound(_))), "got {gone:?}");
+        assert_eq!(sidebar.order().await, []);
+        assert_eq!(sidebar.listed().await, []);
+        not_found(sidebar.rename(&id, Some("Renamed again")).await);
+    }
 }
 
 /// A category belongs to an existing user in an existing workspace: without either, it is
@@ -827,48 +386,21 @@ async fn delete_category_matches_owner_and_workspace_and_happens_once() {
 #[tokio::test]
 async fn a_category_of_a_user_or_a_workspace_that_does_not_exist_is_refused() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-
-    let existing = boards_category(&user_id, &workspace_id);
-    store
-        .create_category(&existing)
-        .await
-        .expect("a category of a user in a workspace is created");
-    let before = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-
-    let of_nobody = boards_category(&new_id(), &workspace_id);
-    let in_no_workspace = boards_category(&user_id, &new_id());
-    for (category, what) in [
-        (&of_nobody, "no such user"),
-        (&in_no_workspace, "no such workspace"),
+    let sidebar = Sidebar::start(&test).await;
+    sidebar.custom("Boards").await;
+    let before = sidebar.listed().await;
+    for nowhere in [
+        Sidebar::of(&test, &new_id(), &sidebar.workspace),
+        Sidebar::of(&test, &sidebar.user, &new_id()),
     ] {
-        let error = store
-            .create_category(category)
-            .await
-            .expect_err("a category that refers to nothing is refused");
-        assert!(
-            common::refused_over_a_foreign_key(&error),
-            "{what}: got {error:?}"
-        );
-        let error = store
-            .get_category(&category.id)
-            .await
-            .expect_err("the refused category is not stored");
-        assert!(error.is_not_found(), "{what}: got {error:?}");
+        let category = nowhere.new_category("Boards", CategoryType::Custom);
+        let refused = test.create_category(&category).await;
+        let refused = refused.expect_err("it refers to nothing");
+        let is_refused = common::refused_over_a_foreign_key(&refused);
+        assert!(is_refused, "got {refused:?}");
+        exact_not_found(test.get_category(&category.id).await);
     }
-
-    let after = store
-        .get_user_categories(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(after, before, "the refused categories changed nothing");
-
-    test.teardown().await;
+    assert_eq!(sidebar.listed().await, before, "nothing changed");
 }
 
 /// Rows inserted with column defaults read back with sort order zero, and
@@ -877,65 +409,37 @@ async fn a_category_of_a_user_or_a_workspace_that_does_not_exist_is_refused() {
 #[tokio::test]
 async fn categories_written_by_others() {
     let test = common::setup().await;
-    let store = &test.store;
-    let user_id = common::user(store, "user").await;
-    let workspace_id = common::workspace(store).await;
-    let [board_id] = create_boards(store, &workspace_id, &user_id).await;
-    let [custom_type, system_type] = new_ids();
-
-    execute_raw(
-        &test,
-        &format!(
-            "INSERT INTO categories (id, name, user_id, workspace_id, created_at, updated_at, type) \
-             VALUES \
-             ('{custom_type}', 'A', '{user_id}', '{workspace_id}', {at}, {at}, 'custom'), \
-             ('{system_type}', 'B', '{user_id}', '{workspace_id}', {at}, {at}, 'system')",
-            at = time_sql(1)
+    let sidebar = Sidebar::start(&test).await;
+    let (user, workspace, at) = (&sidebar.user, &sidebar.workspace, time_sql(1));
+    let [board] = sidebar.boards().await;
+    let [custom, system, filing] = [new_id(), new_id(), new_id()];
+    let of = format!("'{user}', '{workspace}', {at}, {at}");
+    for insert in [
+        format!(
+            "INSERT INTO categories (id, name, user_id, workspace_id, created_at, updated_at, \
+             type) VALUES ('{custom}', 'A', {of}, 'custom'), ('{system}', 'B', {of}, 'system')"
         ),
-    )
-    .await;
-    execute_raw(
-        &test,
-        &format!(
-            "INSERT INTO category_containers (id, user_id, category_id, container_id, created_at, \
-             updated_at) VALUES ('{}', '{user_id}', '{custom_type}', '{board_id}', {at}, {at})",
-            new_id(),
-            at = time_sql(1)
+        format!(
+            "INSERT INTO category_containers (id, user_id, category_id, container_id, \
+             created_at, updated_at) VALUES ('{filing}', '{user}', '{custom}', '{board}', \
+             {at}, {at})"
         ),
-    )
-    .await;
-
-    let listed = store
-        .get_user_category_containers(&user_id, &workspace_id)
-        .await
-        .expect("the categories are listed");
-    assert_eq!(listed.len(), 2, "got {listed:?}");
-    for entry in &listed {
-        let category = &entry.category;
-        let expected_type = if category.id == system_type {
-            CategoryType::System
-        } else {
-            CategoryType::Custom
-        };
-        assert_eq!(category.category_type, expected_type, "{category:?}");
-        assert_eq!(category.sort_order, 0, "{category:?}");
-        assert_eq!(category.deleted_at, None, "{category:?}");
+    ] {
+        run(&test, insert).await;
     }
-    let with_board = listed
-        .iter()
-        .find(|entry| entry.category.id == custom_type)
-        .expect("the category is listed");
-    assert_eq!(
-        with_board.container_metadata,
-        [visible(&board_id)],
-        "the board of the category"
-    );
-    for category_id in [&custom_type, &system_type] {
-        store
-            .get_category(category_id)
-            .await
-            .expect("each row is read on its own too");
+    let mut listed = sidebar.listed().await;
+    listed.sort_by(|(one, _), (other, _)| one.name.cmp(&other.name));
+    let [(a, of_a), (b, of_b)] = &listed[..] else {
+        panic!("two categories: {listed:?}");
+    };
+    for (category, id, category_type) in [
+        (a, custom, CategoryType::Custom),
+        (b, system, CategoryType::System),
+    ] {
+        let read = (&category.id, category.category_type);
+        assert_eq!(read, (&id, category_type));
+        assert_eq!((category.sort_order, category.deleted_at), (0, None));
+        assert_eq!(sidebar.category(&id).await, *category, "read on its own");
     }
-
-    test.teardown().await;
+    assert_eq!((&of_a[..], &of_b[..]), (&[visible(&board)][..], &[][..]));
 }

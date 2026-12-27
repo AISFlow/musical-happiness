@@ -3,14 +3,20 @@
 //! cover photos' blob references and storage bytes, given back on replace, delete,
 //! catalog delete, workspace purge and account erasure with nothing left to drift.
 
+use std::ops::Deref;
+
 use fvoci_model::catalog::{
-    CatalogCategory, CatalogCoverTarget, CatalogEntryChange, CatalogEntryCursor, CatalogEntryDraft,
-    CatalogEntryFilter, CatalogLocation, CoverImageType, LocationChange, NewCatalog,
+    Catalog, CatalogCategory, CatalogChange, CatalogCoverTarget, CatalogEntryChange,
+    CatalogEntryCursor, CatalogEntryDraft, CatalogEntryFilter, CatalogEntryPage, CatalogLocation,
+    CoverImageType, LocationChange, NewCatalog,
 };
 use fvoci_model::{BlobKey, Sha256Digest, WorkspaceRole, new_id, sha256_hex};
-use fvoci_store::{BlobAttach, SettleReservation, Store, StoreError};
+use fvoci_store::{BlobAttach, Erasing, SettleReservation, Store, StoreError};
 
+use crate::account_erasure::erase;
+use crate::calls::{exact_not_found, read, run};
 use crate::common::{self, TestStore};
+use crate::staged_blob_refs::{BLOB, Gate, STORAGE};
 
 const T0: i64 = 1_760_000_000_000;
 const CAP: i64 = 1 << 40;
@@ -40,591 +46,435 @@ pub(crate) fn draft(title: &str, day: &str, rating: Option<u8>) -> CatalogEntryD
     }
 }
 
-/// Commits `bytes` as the cover of the entry, as the upload of a photo does, and
-/// returns the blob it is: on a short upload whose digest is stored already, by the hit.
-pub(crate) async fn put_cover(
-    store: &Store,
-    target: (&str, &str, &str, &str),
-    bytes: &[u8],
-) -> Result<String, StoreError> {
-    let (workspace_id, catalog_id, entry_id, user_id) = target;
-    let target = CatalogCoverTarget {
-        workspace_id: workspace_id.to_owned(),
-        catalog_id: catalog_id.to_owned(),
-        entry_id: entry_id.to_owned(),
-        user_id: user_id.to_owned(),
-        content_type: CoverImageType::Png,
-    };
-    let digest: Sha256Digest = sha256_hex(bytes).parse().expect("a digest");
-    let size = i64::try_from(bytes.len()).expect("a size");
-    let expires = T0 * 2;
-    let reservation = store.reserve_storage(size, CAP, expires).await?;
-    let settle = Some(SettleReservation::new(&reservation.id, CAP));
-    let attach = Some(BlobAttach::CatalogCover(&target));
-    if let Some(hit) = store
-        .commit_short_blob_hit(digest, size, settle, attach)
-        .await?
-    {
-        return Ok(hit.blob_id);
+/// A user who keeps catalogs in a workspace.
+struct Keeper {
+    store: Store,
+    user: String,
+    ws: String,
+}
+
+impl Keeper {
+    /// A new user with a workspace of their own making.
+    async fn start(test: &TestStore, name: &str) -> Self {
+        let user = common::user(test, name).await;
+        let ws = common::workspace_of(test, &[&user]).await;
+        Self::of(test, &user, &ws)
     }
-    let blob_id = new_id();
-    store
-        .mark_writing(&BlobKey::for_id(&blob_id), expires)
-        .await?;
-    let outcome = store
-        .commit_uploaded_blob(&blob_id, digest, size, settle, attach)
-        .await?;
-    Ok(outcome.blob_ref().blob_id.clone())
+
+    fn of(store: &Store, user_id: &str, workspace_id: &str) -> Self {
+        Self {
+            store: store.clone(),
+            user: user_id.to_owned(),
+            ws: workspace_id.to_owned(),
+        }
+    }
+
+    async fn make(&self, title: &str) -> Result<Catalog, StoreError> {
+        let (ws, user, new) = (&self.ws, &self.user, new_catalog(title));
+        self.store.create_catalog(ws, user, &new, T0).await
+    }
+
+    async fn catalog(&self, title: &str) -> String {
+        self.make(title).await.expect("the catalog is made").id
+    }
+
+    /// Records an entry in the catalog at this time: its place.
+    async fn record(&self, catalog_id: &str, entry: &CatalogEntryDraft, at: i64) -> Entry {
+        let (ws, user) = (&self.ws, &self.user);
+        let made = self
+            .store
+            .create_catalog_entry(ws, catalog_id, user, entry, at);
+        Entry(CatalogCoverTarget {
+            workspace_id: ws.clone(),
+            catalog_id: catalog_id.to_owned(),
+            entry_id: made.await.expect("the entry is recorded").id,
+            user_id: user.clone(),
+            content_type: CoverImageType::Png,
+        })
+    }
+
+    async fn entry(&self, catalog_id: &str) -> Entry {
+        self.record(catalog_id, &draft("e", "", None), T0).await
+    }
+
+    async fn delete(&self, catalog_id: &str) -> Result<(), StoreError> {
+        let (ws, user) = (&self.ws, &self.user);
+        let deleted = self.store.delete_catalog(ws, catalog_id, user).await;
+        deleted.map(drop)
+    }
+
+    async fn found(&self, filter: &CatalogEntryFilter) -> CatalogEntryPage {
+        let page = self.store.catalog_entries(&self.ws, filter).await;
+        page.expect("a page")
+    }
+}
+
+/// An entry of a catalog, as whoever puts a cover on it names it.
+#[derive(Clone)]
+struct Entry(CatalogCoverTarget);
+
+impl Deref for Entry {
+    type Target = CatalogCoverTarget;
+
+    fn deref(&self) -> &CatalogCoverTarget {
+        &self.0
+    }
+}
+
+impl Entry {
+    /// Commits `bytes` as the cover of the entry, as the upload of a photo does, and
+    /// returns the blob it is: on a short upload whose digest is stored already, by the
+    /// hit.
+    async fn cover(&self, store: &Store, bytes: &[u8]) -> Result<String, StoreError> {
+        let (digest, size) = content(bytes);
+        let expires = T0 * 2;
+        let reservation = store.reserve_storage(size, CAP, expires).await?;
+        let settle = Some(SettleReservation::new(&reservation.id, CAP));
+        let attach = Some(BlobAttach::CatalogCover(&self.0));
+        let hit = store.commit_short_blob_hit(digest, size, settle, attach);
+        if let Some(hit) = hit.await? {
+            return Ok(hit.blob_id);
+        }
+        let blob_id = new_id();
+        let path = BlobKey::for_id(&blob_id);
+        store.mark_writing(&path, expires).await?;
+        let outcome = store.commit_uploaded_blob(&blob_id, digest, size, settle, attach);
+        Ok(outcome.await?.blob_ref().blob_id.clone())
+    }
+
+    async fn covered(&self, store: &Store, bytes: &[u8]) -> String {
+        self.cover(store, bytes).await.expect("a cover")
+    }
+}
+
+/// The digest and the size of the bytes.
+fn content(bytes: &[u8]) -> (Sha256Digest, i64) {
+    let digest = sha256_hex(bytes).parse().expect("a digest");
+    (digest, i64::try_from(bytes.len()).expect("a size"))
 }
 
 /// Seeds a catalog and an entry with a cover in the workspace, for
 /// `tenancy_tables::what_two_organizations_store_stays_apart_in_every_table`.
 pub(crate) async fn seed_tenancy(store: &Store, workspace_id: &str, user_id: &str) {
     common::works_in(store, workspace_id, user_id).await;
-    let catalog = store
-        .create_catalog(workspace_id, user_id, &new_catalog("seen apart"), T0)
+    let keeper = Keeper::of(store, user_id, workspace_id);
+    let catalog = keeper.catalog("seen apart").await;
+    keeper
+        .entry(&catalog)
         .await
-        .expect("a catalog");
-    let entry = store
-        .create_catalog_entry(
-            workspace_id,
-            &catalog.id,
-            user_id,
-            &draft("a", "", None),
-            T0,
-        )
-        .await
-        .expect("an entry");
-    put_cover(
-        store,
-        (workspace_id, &catalog.id, &entry.id, user_id),
-        &png(7, 64),
-    )
-    .await
-    .expect("a cover");
+        .covered(store, &png(7, 64))
+        .await;
 }
 
-/// The bytes the organization counts, after a recount that finds no drift.
-async fn used_without_drift(test: &TestStore) -> i64 {
+/// Asserts how many covers are the blob, and the bytes the organization counts, after a
+/// recount that finds no drift.
+async fn holds(test: &TestStore, blob_id: &str, refs: Option<i64>, bytes: i64) {
+    let held = test.blob_ref_count(blob_id).await.expect("read");
+    assert_eq!(held, refs, "the covers of the blob");
     let report = test.recompute_all_org_storage().await.expect("recounted");
     assert_eq!(report.total_abs_drift_bytes, 0, "no drift: {report:?}");
-    test.org_storage_counters()
-        .await
-        .expect("counters")
-        .used_bytes
+    let counters = test.org_storage_counters().await.expect("counters");
+    assert_eq!(counters.used_bytes, bytes, "the bytes");
 }
 
 #[tokio::test]
 async fn a_writer_makes_changes_and_deletes_by_role() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let other = common::user(&test, "other").await;
-    let guest = common::user(&test, "guest").await;
-    let ws = common::workspace_of(&test, &[&maker, &other]).await;
-    test.add_workspace_member(&ws, &guest, WorkspaceRole::Guest)
-        .await
-        .expect("a guest");
+    let maker = Keeper::start(&test, "maker").await;
+    let ws = &maker.ws;
+    let member = async |name: &str, role: Option<WorkspaceRole>| {
+        let user = common::user(&test, name).await;
+        if let Some(role) = role {
+            let added = test.add_workspace_member(ws, &user, role).await;
+            added.expect("in the workspace");
+        }
+        Keeper::of(&test, &user, ws)
+    };
+    let other = member("other", Some(WorkspaceRole::Member)).await;
+    let guest = member("guest", Some(WorkspaceRole::Guest)).await;
+    let stranger = member("stranger", None).await;
 
-    let catalog = test
-        .create_catalog(&ws, &maker, &new_catalog("Ramen"), T0)
-        .await
-        .expect("made");
-    assert_eq!((catalog.entry_count, catalog.sort_order), (0, 0));
-    let refused = test
-        .create_catalog(&ws, &guest, &new_catalog("no"), T0)
-        .await;
-    assert!(
-        matches!(refused, Err(StoreError::NotFound(_))),
-        "{refused:?}"
-    );
-    let stranger = common::user(&test, "stranger").await;
-    let refused = test
-        .create_catalog(&ws, &stranger, &new_catalog("no"), T0)
-        .await;
-    assert!(
-        matches!(refused, Err(StoreError::NotFound(_))),
-        "{refused:?}"
-    );
-
-    let change = fvoci_model::catalog::CatalogChange {
+    let made = maker.make("Ramen").await.expect("made");
+    assert_eq!((made.entry_count, made.sort_order), (0, 0));
+    exact_not_found(guest.make("no").await);
+    exact_not_found(stranger.make("no").await);
+    let change = CatalogChange {
         title: Some("Ramen 2026".to_owned()),
         sort_order: Some(5),
-        ..Default::default()
+        ..CatalogChange::default()
     };
-    let changed = test
-        .update_catalog(&ws, &catalog.id, &other, &change, T0 + 1)
-        .await
-        .expect("a member changes it");
-    assert_eq!(
-        (changed.title.as_str(), changed.sort_order),
-        ("Ramen 2026", 5)
-    );
+    let changed = test.update_catalog(ws, &made.id, &other.user, &change, T0 + 1);
+    let changed = changed.await.expect("a member changes it");
+    let now = (changed.title.as_str(), changed.sort_order);
+    assert_eq!(now, ("Ramen 2026", 5));
 
-    let entry = test
-        .create_catalog_entry(&ws, &catalog.id, &maker, &draft("Ichiran", "", Some(8)), T0)
-        .await
-        .expect("recorded");
-    let refused = test
-        .delete_catalog_entry(&ws, &catalog.id, &entry.id, &other)
-        .await;
-    assert!(
-        matches!(refused, Err(StoreError::NotFound(_))),
-        "not the maker's: {refused:?}"
-    );
-    let refused = test.delete_catalog(&ws, &catalog.id, &other).await;
-    assert!(
-        matches!(refused, Err(StoreError::NotFound(_))),
-        "not the maker's: {refused:?}"
-    );
-    test.change_workspace_role(
-        &ws,
-        &other,
-        (WorkspaceRole::Member, WorkspaceRole::Admin),
-        &maker,
-    )
-    .await
-    .expect("made an administrator");
-    test.delete_catalog(&ws, &catalog.id, &other)
-        .await
-        .expect("an administrator deletes it");
-    assert_eq!(test.list_catalogs(&ws).await.expect("listed"), Vec::new());
-    test.teardown().await;
+    let ichiran = draft("Ichiran", "", Some(8));
+    let entry = maker.record(&made.id, &ichiran, T0).await.entry_id.clone();
+    let deleted = test.delete_catalog_entry(ws, &made.id, &entry, &other.user);
+    exact_not_found(deleted.await);
+    exact_not_found(other.delete(&made.id).await);
+    let to_admin = (WorkspaceRole::Member, WorkspaceRole::Admin);
+    let changed = test.change_workspace_role(ws, &other.user, to_admin, &maker.user);
+    changed.await.expect("made an administrator");
+    let deleted = other.delete(&made.id).await;
+    deleted.expect("an administrator deletes it");
+    assert_eq!(test.list_catalogs(ws).await.expect("listed"), []);
 }
 
 #[tokio::test]
 async fn a_workspace_holds_fifty_catalogs_and_no_more() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
+    let maker = Keeper::start(&test, "maker").await;
     for index in 0..50 {
-        test.create_catalog(&ws, &maker, &new_catalog(&format!("c{index}")), T0)
-            .await
-            .expect("made");
+        maker.catalog(&format!("c{index}")).await;
     }
-    let refused = test
-        .create_catalog(&ws, &maker, &new_catalog("51"), T0)
-        .await;
-    assert!(
-        matches!(refused, Err(StoreError::Refused(_))),
-        "{refused:?}"
-    );
-    let listed = test.list_catalogs(&ws).await.expect("listed");
-    assert_eq!(listed.len(), 50);
-    assert_eq!(listed.last().map(|c| c.sort_order), Some(49));
-    test.teardown().await;
+    let refused = maker.make("51").await;
+    let is_refused = matches!(refused, Err(StoreError::Refused(_)));
+    assert!(is_refused, "{refused:?}");
+    let listed = test.list_catalogs(&maker.ws).await.expect("listed");
+    let last = listed.last().map(|catalog| catalog.sort_order);
+    assert_eq!((listed.len(), last), (50, Some(49)));
 }
 
 #[tokio::test]
 async fn entries_page_by_day_and_narrow_by_every_filter() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
-    let catalog = test
-        .create_catalog(&ws, &maker, &new_catalog("Cafés"), T0)
-        .await
-        .expect("made");
-    let other = test
-        .create_catalog(&ws, &maker, &new_catalog("Books"), T0)
-        .await
-        .expect("made");
-    let mut seoul = draft("Café Onion", "2026-03-04", Some(9));
-    seoul.tags = vec!["coffee".to_owned(), "seoul".to_owned()];
-    seoul.region = "Seongsu".to_owned();
-    seoul.location = Some(CatalogLocation {
-        lat: 37.54,
-        lng: 127.05,
-    });
-    let mut tokyo = draft("Fuglen", "2025-11-20", Some(6));
-    tokyo.tags = vec!["coffee".to_owned()];
-    tokyo.one_liner = "NORDIC café in Shibuya".to_owned();
-    let undated = draft("Someday", "", None);
-    let book = draft("Pachinko", "2026-01-02", Some(10));
-    for (catalog_id, entry, at) in [
-        (&catalog.id, &seoul, T0),
-        (&catalog.id, &tokyo, T0 + 1),
-        (&catalog.id, &undated, T0 + 2),
-        (&other.id, &book, T0 + 3),
-    ] {
-        test.create_catalog_entry(&ws, catalog_id, &maker, entry, at)
-            .await
-            .expect("recorded");
-    }
-    let titles = |page: &fvoci_model::catalog::CatalogEntryPage| {
-        page.entries
-            .iter()
-            .map(|e| e.title.clone())
-            .collect::<Vec<_>>()
+    let maker = Keeper::start(&test, "maker").await;
+    let cafes = maker.catalog("Cafés").await;
+    let books = maker.catalog("Books").await;
+    let texts = |texts: &[&str]| texts.iter().map(|&text| text.to_owned()).collect();
+    let seoul = CatalogEntryDraft {
+        tags: texts(&["coffee", "seoul"]),
+        region: "Seongsu".to_owned(),
+        location: Some(CatalogLocation {
+            lat: 37.54,
+            lng: 127.05,
+        }),
+        ..draft("Café Onion", "2026-03-04", Some(9))
     };
+    let tokyo = CatalogEntryDraft {
+        tags: texts(&["coffee"]),
+        one_liner: "NORDIC café in Shibuya".to_owned(),
+        ..draft("Fuglen", "2025-11-20", Some(6))
+    };
+    maker.record(&cafes, &seoul, T0).await;
+    maker.record(&cafes, &tokyo, T0 + 1).await;
+    maker
+        .record(&cafes, &draft("Someday", "", None), T0 + 2)
+        .await;
+    let book = draft("Pachinko", "2026-01-02", Some(10));
+    maker.record(&books, &book, T0 + 3).await;
+    let titles = |page: &CatalogEntryPage| {
+        let titles = page.entries.iter().map(|entry| entry.title.clone());
+        titles.collect::<Vec<_>>()
+    };
+
     let mut filter = CatalogEntryFilter {
-        catalog_id: Some(catalog.id.clone()),
+        catalog_id: Some(cafes),
         limit: 2,
         ..CatalogEntryFilter::default()
     };
-    let first = test.catalog_entries(&ws, &filter).await.expect("page");
+    let first = maker.found(&filter).await;
     assert_eq!(titles(&first), ["Café Onion", "Fuglen"]);
     let cursor: CatalogEntryCursor = first.next_cursor.expect("more").parse().expect("ours");
     filter.after = Some(cursor);
-    let second = test.catalog_entries(&ws, &filter).await.expect("page");
-    assert_eq!(
-        (titles(&second), second.next_cursor),
-        (vec!["Someday".to_owned()], None)
-    );
+    let second = maker.found(&filter).await;
+    assert_eq!(titles(&second), ["Someday"]);
+    assert_eq!(second.next_cursor, None);
 
-    let all = |filter: CatalogEntryFilter| CatalogEntryFilter {
+    let all = || CatalogEntryFilter {
         limit: 50,
-        ..filter
+        ..CatalogEntryFilter::default()
     };
-    let found =
-        |filter| async { titles(&test.catalog_entries(&ws, &all(filter)).await.expect("page")) };
+    let by_words = |words: &[&str]| CatalogEntryFilter {
+        words: texts(words),
+        ..all()
+    };
     let by_rating = CatalogEntryFilter {
         min_rating_half: Some(7),
-        ..Default::default()
+        ..all()
     };
-    assert_eq!(found(by_rating).await, ["Café Onion", "Pachinko"]);
     let by_tag = CatalogEntryFilter {
         tag: Some("coffee".to_owned()),
-        ..Default::default()
+        ..all()
     };
-    assert_eq!(found(by_tag).await, ["Café Onion", "Fuglen"]);
     let by_year = CatalogEntryFilter {
         year: Some(2026),
-        ..Default::default()
+        ..all()
     };
-    assert_eq!(found(by_year).await, ["Café Onion", "Pachinko"]);
     let placed = CatalogEntryFilter {
         has_location: Some(true),
-        ..Default::default()
+        ..all()
     };
-    assert_eq!(found(placed).await, ["Café Onion"]);
-    let words = CatalogEntryFilter {
-        words: vec!["nordic".to_owned(), "café".to_owned()],
-        ..Default::default()
-    };
-    assert_eq!(found(words).await, ["Fuglen"]);
-    let decomposed = CatalogEntryFilter {
-        words: vec!["Cafe\u{301}".to_owned()],
-        ..Default::default()
-    };
-    assert_eq!(found(decomposed).await, ["Café Onion", "Fuglen"]);
-    let region = CatalogEntryFilter {
-        words: vec!["seongsu".to_owned()],
-        ..Default::default()
-    };
-    assert_eq!(found(region).await, ["Café Onion"]);
-    test.teardown().await;
+    for (filter, expected, what) in [
+        (by_rating, &["Café Onion", "Pachinko"][..], "rating"),
+        (by_tag, &["Café Onion", "Fuglen"], "tag"),
+        (by_year, &["Café Onion", "Pachinko"], "year"),
+        (placed, &["Café Onion"], "place"),
+        (by_words(&["nordic", "café"]), &["Fuglen"], "two words"),
+        (
+            by_words(&["Cafe\u{301}"]),
+            &["Café Onion", "Fuglen"],
+            "a word in another normal form",
+        ),
+        (by_words(&["seongsu"]), &["Café Onion"], "a region"),
+    ] {
+        assert_eq!(titles(&maker.found(&filter).await), expected, "by {what}");
+    }
 }
 
 #[tokio::test]
 async fn a_change_moves_clears_or_keeps_the_place() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
-    let catalog = test
-        .create_catalog(&ws, &maker, &new_catalog("c"), T0)
-        .await
-        .expect("made");
-    let entry = test
-        .create_catalog_entry(&ws, &catalog.id, &maker, &draft("e", "", Some(4)), T0)
-        .await
-        .expect("recorded");
-    let change = |location, rating| CatalogEntryChange {
-        location,
-        rating_half: rating,
-        country_code: Some(Some("JP".to_owned())),
-        ..CatalogEntryChange::default()
-    };
+    let maker = Keeper::start(&test, "maker").await;
+    let catalog = maker.catalog("c").await;
+    let entry = maker.record(&catalog, &draft("e", "", Some(4)), T0).await;
     let set = LocationChange::Set(CatalogLocation {
         lat: 35.0,
         lng: 139.0,
     });
-    let moved = test
-        .update_catalog_entry(
-            &ws,
-            &catalog.id,
-            &entry.id,
-            &maker,
-            &change(set, Some(None)),
-            T0 + 1,
-        )
-        .await
-        .expect("moved");
-    assert_eq!(
-        (moved.lat, moved.lng, moved.rating_half),
-        (Some(35.0), Some(139.0), None)
-    );
-    assert_eq!(moved.country_code.as_deref(), Some("JP"));
-    let kept = test
-        .update_catalog_entry(
-            &ws,
-            &catalog.id,
-            &entry.id,
-            &maker,
-            &change(LocationChange::Keep, None),
-            T0 + 2,
-        )
-        .await
-        .expect("kept");
-    assert_eq!(kept.lat, Some(35.0));
-    let cleared = test
-        .update_catalog_entry(
-            &ws,
-            &catalog.id,
-            &entry.id,
-            &maker,
-            &change(LocationChange::Clear, None),
-            T0 + 3,
-        )
-        .await
-        .expect("cleared");
-    assert_eq!((cleared.lat, cleared.lng), (None, None));
-    let listed = test.list_catalogs(&ws).await.expect("listed");
+    let place = Some((35.0, 139.0));
+    for (location, rating_half, expected, at) in [
+        (set, Some(None), place, T0 + 1),
+        (LocationChange::Keep, None, place, T0 + 2),
+        (LocationChange::Clear, None, None, T0 + 3),
+    ] {
+        let change = CatalogEntryChange {
+            location,
+            rating_half,
+            country_code: Some(Some("JP".to_owned())),
+            ..CatalogEntryChange::default()
+        };
+        let (ws, id, user) = (&maker.ws, &entry.entry_id, &maker.user);
+        let changed = test.update_catalog_entry(ws, &catalog, id, user, &change, at);
+        let changed = changed.await.expect("changed");
+        assert_eq!(changed.lat.zip(changed.lng), expected, "{location:?}");
+        assert_eq!(changed.lat.is_some(), changed.lng.is_some());
+        assert_eq!(changed.rating_half, None);
+        assert_eq!(changed.country_code.as_deref(), Some("JP"));
+    }
+    let listed = test.list_catalogs(&maker.ws).await.expect("listed");
     assert_eq!(listed[0].placed_count, 0, "{listed:?}");
-    test.teardown().await;
 }
 
 #[tokio::test]
 async fn the_recap_counts_a_year() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
-    let catalog = test
-        .create_catalog(&ws, &maker, &new_catalog("c"), T0)
-        .await
-        .expect("made");
-    let mut kyoto = draft("Kyoto", "2026-04-01", Some(10));
-    kyoto.country_code = Some("JP".to_owned());
-    kyoto.region = "Kyoto".to_owned();
-    kyoto.location = Some(CatalogLocation {
-        lat: 35.0,
-        lng: 135.7,
-    });
-    let mut osaka = draft("Osaka", "2026-04-20", Some(7));
-    osaka.country_code = Some("JP".to_owned());
-    let paris = draft("Paris", "2026-12-24", Some(7));
-    let old = draft("Old", "2024-01-01", Some(2));
-    for (index, entry) in [kyoto, osaka, paris, old].iter().enumerate() {
-        let at = T0 + i64::try_from(index).expect("small");
-        test.create_catalog_entry(&ws, &catalog.id, &maker, entry, at)
-            .await
-            .expect("recorded");
+    let maker = Keeper::start(&test, "maker").await;
+    let catalog = maker.catalog("c").await;
+    let in_japan = |entry| CatalogEntryDraft {
+        country_code: Some("JP".to_owned()),
+        ..entry
+    };
+    let kyoto = CatalogEntryDraft {
+        region: "Kyoto".to_owned(),
+        location: Some(CatalogLocation {
+            lat: 35.0,
+            lng: 135.7,
+        }),
+        ..in_japan(draft("Kyoto", "2026-04-01", Some(10)))
+    };
+    for (entry, at) in [
+        (kyoto, T0),
+        (in_japan(draft("Osaka", "2026-04-20", Some(7))), T0 + 1),
+        (draft("Paris", "2026-12-24", Some(7)), T0 + 2),
+        (draft("Old", "2024-01-01", Some(2)), T0 + 3),
+    ] {
+        maker.record(&catalog, &entry, at).await;
     }
-    let recap = test
-        .catalog_recap(&ws, Some(&catalog.id), Some(2026))
-        .await
-        .expect("recap");
-    assert_eq!(
-        (recap.total_count, recap.placed_count, recap.rated_count),
-        (3, 1, 3)
-    );
+    let recap = test.catalog_recap(&maker.ws, Some(&catalog), Some(2026));
+    let recap = recap.await.expect("recap");
+    let counts = (recap.total_count, recap.placed_count, recap.rated_count);
+    assert_eq!(counts, (3, 1, 3));
     assert_eq!(recap.average_rating_half, Some(8.0));
     assert_eq!(recap.rating_histogram, [0, 0, 0, 0, 0, 0, 2, 0, 0, 1]);
     assert_eq!(recap.monthly_counts, [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1]);
-    assert_eq!(
-        recap.top_entries.first().map(|e| e.title.as_str()),
-        Some("Kyoto")
-    );
-    assert_eq!(
-        recap
-            .top_countries
-            .first()
-            .map(|t| (t.name.as_str(), t.count)),
-        Some(("JP", 2))
-    );
-    assert_eq!(
-        (recap.first_day.as_str(), recap.last_day.as_str()),
-        ("2026-04-01", "2026-12-24")
-    );
-    let all_time = test.catalog_recap(&ws, None, None).await.expect("recap");
-    assert_eq!(all_time.total_count, 4);
-    let missing = test.catalog_recap(&ws, Some(&new_id()), None).await;
-    assert!(
-        matches!(missing, Err(StoreError::NotFound(_))),
-        "{missing:?}"
-    );
-    test.teardown().await;
+    assert_eq!(recap.top_entries[0].title, "Kyoto");
+    let country = &recap.top_countries[0];
+    assert_eq!((country.name.as_str(), country.count), ("JP", 2));
+    let days = (recap.first_day.as_str(), recap.last_day.as_str());
+    assert_eq!(days, ("2026-04-01", "2026-12-24"));
+    let all_time = test.catalog_recap(&maker.ws, None, None).await;
+    assert_eq!(all_time.expect("recap").total_count, 4);
+    let missing = new_id();
+    exact_not_found(test.catalog_recap(&maker.ws, Some(&missing), None).await);
 }
 
 #[tokio::test]
 async fn covers_are_counted_once_and_given_back_on_every_way_out() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
-    let catalog = test
-        .create_catalog(&ws, &maker, &new_catalog("c"), T0)
-        .await
-        .expect("made");
-    let mut entries = Vec::new();
-    for title in ["one", "two", "three"] {
-        let entry = test
-            .create_catalog_entry(&ws, &catalog.id, &maker, &draft(title, "", None), T0)
-            .await
-            .expect("recorded");
-        entries.push(entry.id);
-    }
+    let maker = Keeper::start(&test, "maker").await;
+    let catalog = maker.catalog("c").await;
+    let one = maker.entry(&catalog).await;
+    let two = maker.entry(&catalog).await;
+    let three = maker.entry(&catalog).await;
     let (a, b) = (png(1, 300), png(2, 500));
-    let first = (
-        ws.as_str(),
-        catalog.id.as_str(),
-        entries[0].as_str(),
-        maker.as_str(),
-    );
-    let blob_a = put_cover(&test, first, &a).await.expect("a cover");
-    assert_eq!(test.blob_ref_count(&blob_a).await.expect("read"), Some(1));
-    assert_eq!(used_without_drift(&test).await, 300);
+    let blob_a = one.covered(&test, &a).await;
+    holds(&test, &blob_a, Some(1), 300).await;
 
     // Replaced: the old photo is given back, the new one counted.
-    let blob_b = put_cover(&test, first, &b).await.expect("replaced");
-    assert_eq!(
-        test.blob_ref_count(&blob_a).await.expect("read"),
-        None,
-        "a is gone"
-    );
-    assert_eq!(used_without_drift(&test).await, 500);
+    let blob_b = one.covered(&test, &b).await;
+    holds(&test, &blob_a, None, 500).await;
     // The same photo again on the same entry changes nothing.
-    assert_eq!(put_cover(&test, first, &b).await.expect("again"), blob_b);
-    assert_eq!(test.blob_ref_count(&blob_b).await.expect("read"), Some(1));
-    assert_eq!(used_without_drift(&test).await, 500);
-
+    assert_eq!(one.covered(&test, &b).await, blob_b);
+    holds(&test, &blob_b, Some(1), 500).await;
     // The same photo on two more entries: one blob, counted at each.
-    for entry in &entries[1..] {
-        let target = (
-            ws.as_str(),
-            catalog.id.as_str(),
-            entry.as_str(),
-            maker.as_str(),
-        );
-        let same = put_cover(&test, target, &b).await.expect("deduplicated");
-        assert_eq!(same, blob_b);
+    for entry in [&two, &three] {
+        assert_eq!(entry.covered(&test, &b).await, blob_b);
     }
-    assert_eq!(test.blob_ref_count(&blob_b).await.expect("read"), Some(3));
-    assert_eq!(used_without_drift(&test).await, 1_500);
+    holds(&test, &blob_b, Some(3), 1_500).await;
 
-    test.remove_catalog_cover(&ws, &catalog.id, &entries[0], &maker)
-        .await
-        .expect("taken off");
-    assert!(
-        test.catalog_entry(&ws, &catalog.id, &entries[0])
-            .await
-            .expect("read")
-            .cover
-            .is_none()
-    );
-    test.delete_catalog_entry(&ws, &catalog.id, &entries[1], &maker)
-        .await
-        .expect("deleted");
-    assert_eq!(test.blob_ref_count(&blob_b).await.expect("read"), Some(1));
-    assert_eq!(used_without_drift(&test).await, 500);
-    test.delete_catalog(&ws, &catalog.id, &maker)
-        .await
-        .expect("deleted");
-    assert_eq!(test.blob_ref_count(&blob_b).await.expect("read"), None);
-    assert_eq!(used_without_drift(&test).await, 0);
-    let gone = put_cover(&test, first, &a).await;
-    assert!(matches!(gone, Err(StoreError::NotFound(_))), "{gone:?}");
-    assert_eq!(
-        used_without_drift(&test).await,
-        0,
-        "the reservation was given back"
-    );
-    test.teardown().await;
+    let (ws, user) = (&maker.ws, &maker.user);
+    let removed = test.remove_catalog_cover(ws, &catalog, &one.entry_id, user);
+    removed.await.expect("taken off");
+    let entry = test.catalog_entry(ws, &catalog, &one.entry_id).await;
+    assert!(entry.expect("read").cover.is_none());
+    holds(&test, &blob_b, Some(2), 1_000).await;
+    let deleted = test.delete_catalog_entry(ws, &catalog, &two.entry_id, user);
+    deleted.await.expect("deleted");
+    holds(&test, &blob_b, Some(1), 500).await;
+    maker.delete(&catalog).await.expect("deleted");
+    holds(&test, &blob_b, None, 0).await;
+    // The reservation of a cover of nothing is given back.
+    exact_not_found(one.cover(&test, &a).await);
+    holds(&test, &blob_a, None, 0).await;
 }
 
 #[tokio::test]
 async fn a_purged_workspace_and_an_erased_space_give_their_covers_back() {
     let test = common::setup().await;
-    let admin = common::user(&test, "admin").await;
-    test.execute_unchecked(&format!(
-        "UPDATE organization_members SET role = 'admin' WHERE user_id = '{admin}'"
-    ))
-    .await
-    .expect("the user administers the organization");
-    let ws = common::workspace_of(&test, &[&admin]).await;
-    let catalog = test
-        .create_catalog(&ws, &admin, &new_catalog("c"), T0)
-        .await
-        .expect("made");
-    let entry = test
-        .create_catalog_entry(&ws, &catalog.id, &admin, &draft("e", "", None), T0)
-        .await
-        .expect("recorded");
-    let blob = put_cover(&test, (&ws, &catalog.id, &entry.id, &admin), &png(3, 700))
-        .await
-        .expect("a cover");
-    assert_eq!(used_without_drift(&test).await, 700);
-    test.trash_workspace(&ws, &admin).await.expect("trashed");
-    test.purge_workspace(&ws, i64::MAX).await.expect("purged");
-    assert_eq!(test.blob_ref_count(&blob).await.expect("read"), None);
-    assert_eq!(used_without_drift(&test).await, 0);
+    let admin = Keeper::start(&test, "admin").await;
+    let (ws, user) = (&admin.ws, &admin.user);
+    let update = "UPDATE organization_members SET role = 'admin'";
+    let update = format!("{update} WHERE user_id = '{user}'");
+    assert_eq!(run(&test, update).await, 1);
+    let entry = admin.entry(&admin.catalog("c").await).await;
+    let blob = entry.covered(&test, &png(3, 700)).await;
+    holds(&test, &blob, Some(1), 700).await;
+    test.trash_workspace(ws, user).await.expect("trashed");
+    test.purge_workspace(ws, i64::MAX).await.expect("purged");
+    holds(&test, &blob, None, 0).await;
 
     // The one administrator of an organization is not erased: one who only works in it is.
     let owner = common::user(&test, "owner").await;
     let (own, own_ws) = common::in_own_space(&test, &owner).await;
-    let catalog = own
-        .create_catalog(&own_ws, &owner, &new_catalog("mine"), T0)
-        .await
-        .expect("made");
-    let entry = own
-        .create_catalog_entry(&own_ws, &catalog.id, &owner, &draft("e", "", None), T0)
-        .await
-        .expect("recorded");
-    let blob = put_cover(
-        &own,
-        (&own_ws, &catalog.id, &entry.id, &owner),
-        &png(4, 900),
-    )
-    .await
-    .expect("a cover");
+    let keeper = Keeper::of(&own, &owner, &own_ws);
+    let entry = keeper.entry(&keeper.catalog("mine").await).await;
+    let blob = entry.covered(&own, &png(4, 900)).await;
     assert_eq!(own.blob_ref_count(&blob).await.expect("read"), Some(1));
-    crate::account_erasure::erase(&test, &owner, fvoci_store::Erasing::AtOnce, T0 + 1).await;
-    let left = test
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT CAST(ref_count AS TEXT) FROM blobs WHERE blob_id = '{blob}'"
-        ))
-        .await
-        .expect("read");
-    assert!(
-        left.is_empty(),
-        "the erased space's cover is given back: {left:?}"
-    );
-    let doomed = test
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT state FROM loose_objects WHERE path = '{}'",
-            BlobKey::for_id(&blob)
-        ))
-        .await
-        .expect("read");
-    assert_eq!(doomed, ["doomed"]);
-    test.teardown().await;
+    erase(&test, &owner, Erasing::AtOnce, T0 + 1).await;
+    let left = format!("SELECT ref_count::text FROM blobs WHERE blob_id = '{blob}'");
+    let left = read(&test.system(), left).await;
+    assert_eq!(left, [""; 0], "the erased space's cover is given back");
+    let path = BlobKey::for_id(&blob);
+    let doomed = format!("SELECT state FROM loose_objects WHERE path = '{path}'");
+    assert_eq!(read(&test.system(), doomed).await, ["doomed"]);
 }
 
-/// Waits until at least `expected` backend sessions on this test's database are blocked on
-/// a lock, so a deterministic AB-BA lock ordering test exercises real lock contention.
-async fn wait_for_lock_waiters(database_connection: &str, expected: i64) {
-    let mut conn = common::connect_past_the_store(database_connection).await;
-    for _ in 0..80 {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity \
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(&mut conn)
-        .await
-        .expect("pg_stat_activity readable");
-        if waiting >= expected {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-    }
-    let _ = sqlx::Connection::close(conn).await;
-}
-
-/// Returns two PNG payloads whose SHA-256 digests are in strictly descending order
-/// (`sha256(first) > sha256(second)`), so uploading `first` before `second` produces
-/// `blob_id_first < blob_id_second` with inverted digest order.
+/// Two photos whose digests sort against their blobs: `sha256(first) > sha256(second)`,
+/// and `first`, uploaded before `second`, has the lesser blob identifier.
 fn inverted_digest_pngs() -> (Vec<u8>, Vec<u8>) {
-    let a = png(1, 300);
-    let b = png(2, 500);
+    let (a, b) = (png(1, 300), png(2, 500));
     if sha256_hex(&a) > sha256_hex(&b) {
         (a, b)
     } else {
@@ -632,230 +482,91 @@ fn inverted_digest_pngs() -> (Vec<u8>, Vec<u8>) {
     }
 }
 
-/// Opens a raw connection inside a transaction holding `FOR UPDATE` on the given query.
-async fn hold_row_lock(
-    database_connection: &str,
-    sql: &'static str,
-    id: &str,
-) -> sqlx::PgConnection {
-    let mut conn = common::connect_past_the_store(database_connection).await;
-    sqlx::raw_sql("BEGIN")
-        .execute(&mut conn)
-        .await
-        .expect("begin");
-    sqlx::query(sql)
-        .bind(id.to_owned())
-        .fetch_one(&mut conn)
-        .await
-        .expect("hold row lock");
-    conn
-}
-
-/// Rolls back and closes a raw lock-holding connection.
-async fn release_row_lock(mut conn: sqlx::PgConnection) {
-    use sqlx::Connection as _;
-    sqlx::raw_sql("ROLLBACK")
-        .execute(&mut conn)
-        .await
-        .expect("rollback");
-    conn.close().await.expect("close blocker");
-}
-
 #[tokio::test]
 async fn cover_replacement_and_catalog_delete_lock_blobs_in_canonical_blob_id_order() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
-    let c1 = test
-        .create_catalog(&ws, &maker, &new_catalog("one"), T0)
-        .await
-        .expect("c1");
-    let c2 = test
-        .create_catalog(&ws, &maker, &new_catalog("two"), T0)
-        .await
-        .expect("c2");
-    let e1 = test
-        .create_catalog_entry(&ws, &c1.id, &maker, &draft("e1", "", None), T0)
-        .await
-        .expect("e1");
-    let e1_b = test
-        .create_catalog_entry(&ws, &c1.id, &maker, &draft("e1b", "", None), T0)
-        .await
-        .expect("e1b");
-    let e2 = test
-        .create_catalog_entry(&ws, &c2.id, &maker, &draft("e2", "", None), T0)
-        .await
-        .expect("e2");
-    let e3 = test
-        .create_catalog_entry(&ws, &c2.id, &maker, &draft("e3", "", None), T0)
-        .await
-        .expect("e3");
-
+    let maker = Keeper::start(&test, "maker").await;
+    let one = maker.catalog("one").await;
+    let two = maker.catalog("two").await;
     let (bytes_a, bytes_b) = inverted_digest_pngs();
-    let blob_a = put_cover(&test, (&ws, &c1.id, &e1.id, &maker), &bytes_a)
-        .await
-        .expect("blob A");
+    let replaced = maker.entry(&one).await;
+    let blob_a = replaced.covered(&test, &bytes_a).await;
     tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-    let blob_b = put_cover(&test, (&ws, &c1.id, &e1_b.id, &maker), &bytes_b)
-        .await
-        .expect("blob B");
+    let blob_b = maker.entry(&one).await.covered(&test, &bytes_b).await;
     assert!(blob_a < blob_b, "UUIDv7 order: {blob_a} < {blob_b}");
     assert!(sha256_hex(&bytes_a) > sha256_hex(&bytes_b));
-    assert_eq!(
-        put_cover(&test, (&ws, &c2.id, &e2.id, &maker), &bytes_a)
-            .await
-            .expect("c2 A"),
-        blob_a
-    );
-    assert_eq!(
-        put_cover(&test, (&ws, &c2.id, &e3.id, &maker), &bytes_b)
-            .await
-            .expect("c2 B"),
-        blob_b
-    );
+    for (bytes, blob) in [(&bytes_a, &blob_a), (&bytes_b, &blob_b)] {
+        let same = maker.entry(&two).await.covered(&test, bytes).await;
+        assert_eq!(same, *blob);
+    }
 
-    // Hold `blob_b` so `delete_catalog(c2)` locks `blob_a` first and blocks on `blob_b`.
-    // Cover replacement (`A -> B`) must also lock `blob_a` first (blocking behind
-    // `delete_catalog` rather than grabbing `blob_b` first and deadlocking 40P01).
-    let blocker = hold_row_lock(
-        &test.database_connection(),
-        "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE",
-        &blob_b,
-    )
-    .await;
-    let (del_store, del_ws, del_c2, del_maker) =
-        (test.store.clone(), ws.clone(), c2.id.clone(), maker.clone());
-    let del_task =
-        tokio::spawn(async move { del_store.delete_catalog(&del_ws, &del_c2, &del_maker).await });
-    wait_for_lock_waiters(&test.database_connection(), 1).await;
-
-    let (swap_store, swap_ws, swap_catalog, swap_entry, swap_maker, swap_bytes) = (
-        test.store.clone(),
-        ws.clone(),
-        c1.id.clone(),
-        e1.id.clone(),
-        maker.clone(),
-        bytes_b.clone(),
-    );
-    let swap_handle = tokio::spawn(async move {
-        put_cover(
-            &swap_store,
-            (&swap_ws, &swap_catalog, &swap_entry, &swap_maker),
-            &swap_bytes,
-        )
-        .await
-    });
-    wait_for_lock_waiters(&test.database_connection(), 2).await;
-    release_row_lock(blocker).await;
-
-    del_task
-        .await
-        .expect("join delete")
-        .expect("delete succeeds without 40P01 deadlock");
-    let replaced = swap_handle
-        .await
-        .expect("join replace")
-        .expect("replace succeeds without 40P01 deadlock");
+    // Hold `blob_b` so that the deletion of the second catalog locks `blob_a` first and
+    // blocks on `blob_b`. Cover replacement (`A -> B`) must also lock `blob_a` first
+    // (blocking behind the deletion rather than grabbing `blob_b` first and deadlocking
+    // 40P01).
+    let mut gate = Gate::open(&test).await;
+    gate.hold(BLOB, &blob_b).await;
+    let deleting = tokio::spawn(async move { maker.delete(&two).await });
+    gate.wait_for(1, &deleting).await;
+    let (store, size) = (test.store.clone(), content(&bytes_b).1);
+    let replacing = tokio::spawn(async move { replaced.cover(&store, &bytes_b).await });
+    gate.wait_for(2, &replacing).await;
+    gate.let_go().await;
+    let deleted = deleting.await.expect("it ends");
+    deleted.expect("delete succeeds without 40P01 deadlock");
+    let replaced = replacing.await.expect("it ends");
+    let replaced = replaced.expect("replace succeeds without 40P01 deadlock");
     assert_eq!(replaced, blob_b);
-    assert_eq!(test.blob_ref_count(&blob_a).await.expect("a"), None);
-    assert_eq!(test.blob_ref_count(&blob_b).await.expect("b"), Some(2));
-    assert_eq!(
-        used_without_drift(&test).await,
-        i64::try_from(bytes_b.len() * 2).expect("len")
-    );
-    test.teardown().await;
+    holds(&test, &blob_a, None, size * 2).await;
+    holds(&test, &blob_b, Some(2), size * 2).await;
 }
 
 #[tokio::test]
 async fn cover_replacement_settles_reservation_before_org_storage_without_deadlock() {
     let test = common::setup().await;
-    let maker = common::user(&test, "maker").await;
-    let ws = common::workspace_of(&test, &[&maker]).await;
-    let catalog = test
-        .create_catalog(&ws, &maker, &new_catalog("c"), T0)
-        .await
-        .expect("catalog");
-    let entry = test
-        .create_catalog_entry(&ws, &catalog.id, &maker, &draft("e", "", None), T0)
-        .await
-        .expect("entry");
-    let e2 = test
-        .create_catalog_entry(&ws, &catalog.id, &maker, &draft("e2", "", None), T0)
-        .await
-        .expect("e2");
+    let maker = Keeper::start(&test, "maker").await;
+    let catalog = maker.catalog("c").await;
+    let entry = maker.entry(&catalog).await;
     let (old_bytes, new_bytes) = (png(11, 300), png(12, 500));
-    let new_size = i64::try_from(new_bytes.len()).expect("len");
-    put_cover(&test, (&ws, &catalog.id, &entry.id, &maker), &old_bytes)
-        .await
-        .expect("initial");
-    put_cover(&test, (&ws, &catalog.id, &e2.id, &maker), &new_bytes)
-        .await
-        .expect("seed new");
+    let old_blob = entry.covered(&test, &old_bytes).await;
+    let new_blob = maker.entry(&catalog).await.covered(&test, &new_bytes).await;
 
     // Reserve with `expires_at = T0`, hold `org_storage` so `reap_expired_reservations`
     // deletes `storage_reservations` first and blocks on `org_storage`, then run cover
     // replacement concurrently: it must also lock `storage_reservations` before
     // `org_storage` (failing cleanly with NotFound, never deadlocking 40P01).
-    let res = test
-        .reserve_storage(new_size, CAP, T0)
-        .await
-        .expect("reservation");
-    let blocker = hold_row_lock(
-        &test.database_connection(),
-        "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE",
-        &test.org_id,
-    )
-    .await;
-    let reaper = test.store.clone();
-    let reap_handle = tokio::spawn(async move { reaper.reap_expired_reservations(T0).await });
-    wait_for_lock_waiters(&test.database_connection(), 1).await;
-
-    let swapper = test.store.clone();
-    let target = CatalogCoverTarget {
-        workspace_id: ws.clone(),
-        catalog_id: catalog.id.clone(),
-        entry_id: entry.id.clone(),
-        user_id: maker.clone(),
-        content_type: CoverImageType::Png,
-    };
-    let digest: Sha256Digest = sha256_hex(&new_bytes).parse().expect("digest");
-    let res_id = res.id.clone();
-    let swap_handle = tokio::spawn(async move {
-        swapper
-            .commit_short_blob_hit(
-                digest,
-                new_size,
-                Some(SettleReservation::new(&res_id, CAP)),
-                Some(BlobAttach::CatalogCover(&target)),
-            )
-            .await
+    let (digest, size) = content(&new_bytes);
+    let reserved = test.reserve_storage(size, CAP, T0).await;
+    let reservation = reserved.expect("reservation").id;
+    let mut gate = Gate::open(&test).await;
+    gate.hold(STORAGE, &test.org_id).await;
+    let store = test.store.clone();
+    let reaping = tokio::spawn(async move { store.reap_expired_reservations(T0).await });
+    gate.wait_for(1, &reaping).await;
+    let (store, target) = (test.store.clone(), entry.clone());
+    let replacing = tokio::spawn(async move {
+        let settle = SettleReservation::new(&reservation, CAP);
+        let attach = BlobAttach::CatalogCover(&target);
+        let hit = store.commit_short_blob_hit(digest, size, Some(settle), Some(attach));
+        hit.await
     });
-    wait_for_lock_waiters(&test.database_connection(), 2).await;
-    release_row_lock(blocker).await;
-
-    assert_eq!(
-        reap_handle
-            .await
-            .expect("join reap")
-            .expect("reap succeeds")
-            .count,
-        1
-    );
-    let swap_result = swap_handle.await.expect("join replace");
-    assert!(
-        matches!(swap_result, Err(StoreError::NotFound(_))),
-        "reaped reservation fails cleanly with NotFound (never 40P01): {swap_result:?}"
-    );
-    assert_eq!(used_without_drift(&test).await, 800);
+    gate.wait_for(2, &replacing).await;
+    gate.let_go().await;
+    let reaped = reaping.await.expect("it ends").expect("reap succeeds");
+    assert_eq!(reaped.count, 1);
+    // The reaped reservation fails cleanly, never as 40P01.
+    exact_not_found(replacing.await.expect("it ends"));
+    holds(&test, &old_blob, Some(1), 800).await;
 
     // A live replacement racing an unrelated expired reservation succeeds with zero drift.
-    let _expired = test.reserve_storage(128, CAP, T0).await.expect("expired");
-    let (reaped_live, live_cover) = tokio::join!(
+    let expired = test.reserve_storage(128, CAP, T0).await;
+    expired.expect("expired");
+    let (reaped, replaced) = tokio::join!(
         test.reap_expired_reservations(T0),
-        put_cover(&test, (&ws, &catalog.id, &entry.id, &maker), &new_bytes),
+        entry.cover(&test, &new_bytes),
     );
-    assert_eq!(reaped_live.expect("reap").count, 1);
-    live_cover.expect("live replacement succeeds");
-    assert_eq!(used_without_drift(&test).await, 1_000);
-    test.teardown().await;
+    assert_eq!(reaped.expect("reap").count, 1);
+    assert_eq!(replaced.expect("live replacement succeeds"), new_blob);
+    holds(&test, &new_blob, Some(2), 1_000).await;
+    holds(&test, &old_blob, None, 1_000).await;
 }

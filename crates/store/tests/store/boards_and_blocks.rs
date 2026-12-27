@@ -3,16 +3,18 @@
 //! first, and atomic rollback is asserted.
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockPatch, BlockType, Container, ContainerKinds,
-    ContainerMember, ContainerVisibility, ContainersAndBlocks, DeleteContainersAndBlocks, is_id,
-    new_id,
+    BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockPatch, BlockType, Container, ContainerMember,
+    ContainerRole, ContainerVisibility, ContainersAndBlocks, DeleteContainersAndBlocks,
+    DuplicateAs, PublicContainers, is_id, new_id,
 };
-use fvoci_model::{DuplicateAs, PublicContainers};
 use fvoci_store::{
     BlockFilter, CopyChanges, CopyTitles, Creator, NewContainers, Store, StoreError,
 };
 
-use crate::common;
+use crate::boards::{new_board, sorted_board_ids};
+use crate::calls::not_found;
+use crate::common::{self, TestStore};
+use crate::rows::{blocks_of, boards_seen, member, stored_board};
 
 /// The titles of copies, in English, as a caller of the store brings them.
 const TITLES: CopyTitles = CopyTitles {
@@ -25,20 +27,10 @@ fn new_ids<const N: usize>() -> [String; N] {
     std::array::from_fn(|_| new_id())
 }
 
-/// The identifiers, sorted.
-fn sorted(ids: &[&str]) -> Vec<String> {
-    let mut ids: Vec<String> = ids.iter().map(|&id| id.to_owned()).collect();
+fn sorted<const N: usize>(ids: [&String; N]) -> Vec<String> {
+    let mut ids = ids.map(String::clone).to_vec();
     ids.sort();
     ids
-}
-
-fn new_board(id: &str, workspace_id: &str, board_type: ContainerVisibility) -> Container {
-    Container {
-        id: id.to_owned(),
-        workspace_id: workspace_id.to_owned(),
-        visibility: board_type,
-        ..Container::default()
-    }
 }
 
 fn new_card(id: &str, board_id: &str) -> Block {
@@ -50,46 +42,145 @@ fn new_card(id: &str, board_id: &str) -> Block {
     }
 }
 
-fn sorted_board_ids(boards: &[Container]) -> Vec<String> {
-    let mut ids: Vec<String> = boards.iter().map(|board| board.id.clone()).collect();
-    ids.sort();
-    ids
+/// A block on the block `parent_id`.
+fn on(parent_id: &str, block_type: BlockType, block: Block) -> Block {
+    Block {
+        parent_id: parent_id.to_owned(),
+        block_type,
+        ..block
+    }
 }
 
-fn is_title_size_limit_exceeded(error: &StoreError) -> bool {
-    matches!(
-        error,
-        StoreError::InvalidBlock {
-            source: BlockError::TitleSizeLimitExceeded,
-            ..
-        }
-    )
+/// A test's store, with a workspace and a user who does not work in it.
+async fn start() -> (TestStore, String, String) {
+    let test = common::setup().await;
+    let workspace = common::workspace(&test).await;
+    let user = common::user(&test, "user").await;
+    (test, workspace, user)
 }
 
-/// Inserts a new open board of the workspace on behalf of the user and returns its
-/// identifier.
-async fn insert_new_board(store: &Store, workspace_id: &str, user_id: &str) -> String {
-    let mut board = new_board(&new_id(), workspace_id, ContainerVisibility::Open);
+/// An open, a private and an open board of the workspace, with `blocks` on them.
+fn three_boards(workspace_id: &str, ids: &[String; 3], blocks: Vec<Block>) -> ContainersAndBlocks {
+    use ContainerVisibility::{Open, Private};
+    let boards = ids.iter().zip([Open, Private, Open]);
+    ContainersAndBlocks {
+        containers: boards
+            .map(|(id, visibility)| new_board(id, workspace_id, visibility))
+            .collect(),
+        blocks,
+    }
+}
+
+/// Creates the boards and blocks, with an administrator of each board if `creator` is one.
+async fn create(
+    store: &Store,
+    made: &mut ContainersAndBlocks,
+    creator: Creator,
+    user_id: &str,
+) -> Result<Vec<ContainerMember>, StoreError> {
+    let new = NewContainers::whole(made).creator(creator);
+    let created = store.create_containers(new, user_id).await;
+    created.map_err(StoreError::from)
+}
+
+/// Copies the board, with its administrator.
+async fn duplicate(
+    store: &Store,
+    board_id: &str,
+    user_id: &str,
+    workspace_id: Option<&str>,
+    duplicate_as: DuplicateAs,
+) -> Result<(ContainersAndBlocks, Vec<ContainerMember>), StoreError> {
+    let changes = CopyChanges::default();
     store
-        .insert_container(&mut board, user_id)
+        .duplicate_container(
+            board_id,
+            user_id,
+            workspace_id,
+            duplicate_as,
+            &TITLES,
+            changes,
+        )
         .await
-        .expect("the board is inserted");
-    board.id
 }
 
 /// Inserts a new block of the given board on behalf of the user and returns its
-/// identifier.
-async fn insert_new_block(store: &Store, board_id: &str, user_id: &str) -> String {
+/// identifier. It is on the block `parent_id`, or on the board if that is empty.
+async fn insert_new_block(store: &Store, board_id: &str, parent_id: &str, user_id: &str) -> String {
     let mut block = Block {
         id: new_id(),
         container_id: board_id.to_owned(),
+        parent_id: parent_id.to_owned(),
         ..Block::default()
     };
-    store
-        .insert_block(&mut block, user_id)
-        .await
-        .expect("the block is inserted");
+    let inserted = store.insert_block(&mut block, user_id).await;
+    inserted.expect("the block is inserted");
     block.id
+}
+
+/// The boards and blocks keep their identifiers, and each board gets its creator as its
+/// administrator if they are to be one.
+#[tokio::test]
+async fn create_containers_and_blocks() {
+    let test = common::setup().await;
+    let user = common::user(&test, "user").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let seen = boards_seen(&test, (&user, &workspace), PublicContainers::Include).await;
+    assert_eq!(seen, []);
+
+    for creator in [Creator::Nobody, Creator::Admin] {
+        let boards = new_ids();
+        let [card, other] = new_ids();
+        let blocks = vec![new_card(&card, &boards[0]), new_card(&other, &boards[1])];
+        let mut made = three_boards(&workspace, &boards, blocks);
+        let members = create(&test, &mut made, creator, &user).await.unwrap();
+        let ids = sorted(boards.each_ref());
+        assert_eq!(sorted_board_ids(&made.containers), ids, "{creator:?}");
+        assert_eq!(common::sorted_ids(&made.blocks), sorted([&card, &other]));
+        if creator == Creator::Admin {
+            let mut administered = Vec::new();
+            for member in members {
+                assert_eq!(member.user_id, user, "the creator is the member");
+                administered.push(member.container_id);
+            }
+            administered.sort_unstable();
+            assert_eq!(administered, ids, "one membership per board");
+        }
+    }
+    let memberships = test.get_members_for_user(&user).await.unwrap();
+    assert_eq!(memberships.len(), 3, "of the three boards made so");
+}
+
+/// If one block is refused, neither a board nor a block is stored.
+#[tokio::test]
+async fn create_containers_and_blocks_stores_nothing_if_one_block_is_refused() {
+    let (test, workspace, user) = start().await;
+    common::works_in(&test, &workspace, &user).await;
+    let boards = new_ids();
+    let [good, bad] = new_ids();
+    let too_long = Block {
+        title: "A".repeat(BLOCK_TITLE_MAX_CHARS + 1),
+        ..new_card(&bad, &boards[1])
+    };
+    for (block, reason) in [
+        (new_card(&bad, ""), BlockError::EmptyContainerId),
+        (too_long, BlockError::TitleSizeLimitExceeded),
+    ] {
+        for creator in [Creator::Nobody, Creator::Admin] {
+            let blocks = vec![new_card(&good, &boards[0]), block.clone()];
+            let mut made = three_boards(&workspace, &boards, blocks);
+            let error = create(&test, &mut made, creator, &user).await.unwrap_err();
+            assert!(
+                matches!(&error, StoreError::InvalidBlock { source, .. } if *source == reason),
+                "{creator:?}: got {error:?}"
+            );
+            for board in &boards {
+                not_found(test.get_container(board).await);
+            }
+            not_found(test.get_block(&good).await);
+            assert_eq!(test.get_members_for_user(&user).await.unwrap(), []);
+        }
+    }
 }
 
 /// Two boards with two blocks each, used by the batch-deletion test cases.
@@ -107,995 +198,366 @@ impl TwoBoards {
         user_id: &str,
         last_block_board_id: Option<&str>,
     ) -> Self {
-        let board1 = insert_new_board(store, workspace_id, user_id).await;
-        let block1 = insert_new_block(store, &board1, user_id).await;
-        let block2 = insert_new_block(store, &board1, user_id).await;
-        let board2 = insert_new_board(store, workspace_id, user_id).await;
-        let block3 = insert_new_block(store, &board2, user_id).await;
-        let block4 = insert_new_block(store, last_block_board_id.unwrap_or(&board2), user_id).await;
+        let one = stored_board(store, workspace_id, user_id).await;
+        let two = stored_board(store, workspace_id, user_id).await;
+        let mut block_ids =
+            [&one, &one, &two, last_block_board_id.unwrap_or(&two)].map(str::to_owned);
+        for id in &mut block_ids {
+            *id = insert_new_block(store, id, "", user_id).await;
+        }
         Self {
-            board_ids: [board1, board2],
-            block_ids: [block1, block2, block3, block4],
+            board_ids: [one, two],
+            block_ids,
         }
     }
 
-    /// "all the entities should still exist"
-    async fn assert_all_exist(&self, store: &Store) {
-        for board_id in &self.board_ids {
-            let result = store.get_container(board_id).await;
-            assert!(result.is_ok(), "board {board_id}: {result:?}");
-        }
-        for block_id in &self.block_ids {
-            let result = store.get_block(block_id).await;
-            assert!(result.is_ok(), "block {block_id}: {result:?}");
+    /// The request that deletes all of them, and `more`.
+    fn all_and(&self, more: &DeleteContainersAndBlocks) -> DeleteContainersAndBlocks {
+        DeleteContainersAndBlocks {
+            containers: [&self.board_ids[..], &more.containers].concat(),
+            blocks: [&self.block_ids[..], &more.blocks].concat(),
         }
     }
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential batch-creation cases share one store fixture"
-)]
-async fn create_containers_and_blocks() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "user").await;
-    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
-
-    let stored = test
-        .get_containers_for_user_and_workspace(
-            &user_id,
-            &workspace_id,
-            PublicContainers::Include,
-            ContainerKinds::BOARDS,
-        )
-        .await
-        .expect("the query succeeds");
-    assert!(stored.is_empty(), "got {stored:?}");
-
-    // "create boards and blocks"
-    {
-        let [board1, board2, board3] = new_ids();
-        let [block1, block2] = new_ids();
-        let mut new_bab = ContainersAndBlocks {
-            containers: vec![
-                new_board(&board1, &workspace_id, ContainerVisibility::Open),
-                new_board(&board2, &workspace_id, ContainerVisibility::Private),
-                new_board(&board3, &workspace_id, ContainerVisibility::Open),
-            ],
-            blocks: vec![new_card(&block1, &board1), new_card(&block2, &board2)],
-        };
-
-        test.create_containers(
-            NewContainers::whole(&mut new_bab).creator(Creator::Nobody),
-            &user_id,
-        )
-        .await
-        .map_err(StoreError::from)
-        .expect("the boards and blocks are created");
-        assert_eq!(new_bab.containers.len(), 3, "got {:?}", new_bab.containers);
-        assert_eq!(new_bab.blocks.len(), 2, "got {:?}", new_bab.blocks);
-
-        assert_eq!(
-            sorted_board_ids(&new_bab.containers),
-            sorted(&[&board1, &board2, &board3]),
-            "the boards keep their identifiers"
-        );
-        assert_eq!(
-            common::sorted_ids(&new_bab.blocks),
-            sorted(&[&block1, &block2]),
-            "the blocks keep their identifiers"
-        );
-    }
-
-    // "create boards and blocks with admin"
-    {
-        let [board4, board5, board6] = new_ids();
-        let [block3, block4] = new_ids();
-        let mut new_bab = ContainersAndBlocks {
-            containers: vec![
-                new_board(&board4, &workspace_id, ContainerVisibility::Open),
-                new_board(&board5, &workspace_id, ContainerVisibility::Private),
-                new_board(&board6, &workspace_id, ContainerVisibility::Open),
-            ],
-            blocks: vec![new_card(&block3, &board4), new_card(&block4, &board5)],
-        };
-
-        let members = test
-            .create_containers(NewContainers::whole(&mut new_bab), &user_id)
-            .await
-            .map_err(StoreError::from)
-            .expect("the boards, blocks and admins are created");
-        assert_eq!(new_bab.containers.len(), 3, "got {:?}", new_bab.containers);
-        assert_eq!(new_bab.blocks.len(), 2, "got {:?}", new_bab.blocks);
-        assert_eq!(members.len(), 3, "got {members:?}");
-
-        assert_eq!(
-            sorted_board_ids(&new_bab.containers),
-            sorted(&[&board4, &board5, &board6]),
-            "the boards keep their identifiers"
-        );
-        assert_eq!(
-            common::sorted_ids(&new_bab.blocks),
-            sorted(&[&block3, &block4]),
-            "the blocks keep their identifiers"
-        );
-
-        let mut member_board_ids = Vec::new();
-        for member in &members {
-            assert_eq!(user_id, member.user_id, "the creator is the member");
-            member_board_ids.push(member.container_id.clone());
-        }
-        member_board_ids.sort_unstable();
-        assert_eq!(
-            member_board_ids,
-            sorted(&[&board4, &board5, &board6]),
-            "one membership per board"
-        );
-    }
-
-    // The two subtests that follow name the same boards and blocks: neither stores any.
-    let [board7, board8, board9] = new_ids();
-    let [block5, block6] = new_ids();
-
-    // "on failure, nothing should be saved"
-    {
-        // one of the blocks is invalid as it doesn't have BoardID
-        let mut new_bab = ContainersAndBlocks {
-            containers: vec![
-                new_board(&board7, &workspace_id, ContainerVisibility::Open),
-                new_board(&board8, &workspace_id, ContainerVisibility::Private),
-                new_board(&board9, &workspace_id, ContainerVisibility::Open),
-            ],
-            blocks: vec![new_card(&block5, &board7), new_card(&block6, "")],
-        };
-
-        let error = test
-            .create_containers(
-                NewContainers::whole(&mut new_bab).creator(Creator::Nobody),
-                &user_id,
-            )
-            .await
-            .map_err(StoreError::from)
-            .expect_err("a block without a board is rejected");
-        assert!(
-            matches!(
-                error,
-                StoreError::InvalidBlock {
-                    source: BlockError::EmptyContainerId,
-                    ..
-                }
-            ),
-            "got {error:?}"
-        );
-
-        let error = test
-            .create_containers(NewContainers::whole(&mut new_bab), &user_id)
-            .await
-            .map_err(StoreError::from)
-            .expect_err("a block without a board is rejected");
-        assert!(
-            matches!(error, StoreError::InvalidBlock { .. }),
-            "got {error:?}"
-        );
-
-        // Verify rollback on both databases: neither the boards nor the blocks are saved.
-        for board_id in [&board7, &board8, &board9] {
-            let error = test
-                .get_container(board_id)
-                .await
-                .expect_err("the board was not saved");
-            assert!(error.is_not_found(), "board {board_id}: {error:?}");
-        }
-        let error = test
-            .get_block(&block5)
-            .await
-            .expect_err("the block was not saved");
-        assert!(error.is_not_found(), "got {error:?}");
-        let members = test
-            .get_members_for_user(&user_id)
-            .await
-            .expect("the memberships are read");
-        assert_eq!(members.len(), 3, "only the three of the previous subtest");
-    }
-
-    // "should apply block size limits"
-    {
-        // one of the blocks is invalid as it has a title too large
-        let mut new_bab = ContainersAndBlocks {
-            containers: vec![
-                new_board(&board7, &workspace_id, ContainerVisibility::Open),
-                new_board(&board8, &workspace_id, ContainerVisibility::Private),
-                new_board(&board9, &workspace_id, ContainerVisibility::Open),
-            ],
-            blocks: vec![
-                new_card(&block5, &board7),
-                Block {
-                    title: "A".repeat(BLOCK_TITLE_MAX_CHARS + 1),
-                    ..new_card(&block6, &board8)
-                },
-            ],
-        };
-
-        let error = test
-            .create_containers(
-                NewContainers::whole(&mut new_bab).creator(Creator::Nobody),
-                &user_id,
-            )
-            .await
-            .map_err(StoreError::from)
-            .expect_err("a block with an oversized title is rejected");
-        assert!(is_title_size_limit_exceeded(&error), "got {error:?}");
-
-        let error = test
-            .create_containers(NewContainers::whole(&mut new_bab), &user_id)
-            .await
-            .map_err(StoreError::from)
-            .expect_err("a block with an oversized title is rejected");
-        assert!(is_title_size_limit_exceeded(&error), "got {error:?}");
-    }
-
-    test.teardown().await;
-}
-
+/// A request that names a board or a block that is not there, or a block of a board it does
+/// not name, deletes nothing. One whose entities are all related deletes them all.
 #[tokio::test]
 async fn delete_containers_and_blocks() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    // "should not delete anything if a block doesn't belong to any of the boards"
-    {
-        // Place the fourth block on an existing third board not included in the delete request.
-        let different_board_id = insert_new_board(&test, &workspace_id, &user_id).await;
-        let entities =
-            TwoBoards::insert(&test, &workspace_id, &user_id, Some(&different_board_id)).await;
-
-        let dbab = DeleteContainersAndBlocks {
-            containers: entities.board_ids.to_vec(),
-            blocks: entities.block_ids.to_vec(),
-        };
-
-        let expected_error_msg = format!(
-            "block {} doesn't belong to any of the boards in the delete request",
-            entities.block_ids[3]
-        );
-        let error = test
-            .delete_containers_and_blocks(&dbab, &user_id)
-            .await
-            .expect_err("the fourth block belongs to another board");
-        assert_eq!(error.to_string(), expected_error_msg, "got {error:?}");
-
-        // all the entities should still exist
-        entities.assert_all_exist(&test).await;
-    }
-
-    // "should not delete anything if a board doesn't exist"
-    {
-        let entities = TwoBoards::insert(&test, &workspace_id, &user_id, None).await;
-
-        let mut boards = entities.board_ids.to_vec();
-        boards.push(new_id());
-        let dbab = DeleteContainersAndBlocks {
-            containers: boards,
-            blocks: entities.block_ids.to_vec(),
-        };
-
-        let error = test
-            .delete_containers_and_blocks(&dbab, &user_id)
-            .await
-            .expect_err("the third board does not exist");
-        assert!(error.is_not_found(), "got {error:?}");
-
-        // all the entities should still exist
-        entities.assert_all_exist(&test).await;
-    }
-
-    // "should not delete anything if a block doesn't exist"
-    {
-        let entities = TwoBoards::insert(&test, &workspace_id, &user_id, None).await;
-
-        let mut blocks = entities.block_ids.to_vec();
-        blocks.push(new_id());
-        let dbab = DeleteContainersAndBlocks {
-            containers: entities.board_ids.to_vec(),
-            blocks,
-        };
-
-        let error = test
-            .delete_containers_and_blocks(&dbab, &user_id)
-            .await
-            .expect_err("the fifth block does not exist");
-        assert!(error.is_not_found(), "got {error:?}");
-
-        // all the entities should still exist
-        entities.assert_all_exist(&test).await;
-    }
-
-    // "should work properly if all the entities are related"
-    {
-        let entities = TwoBoards::insert(&test, &workspace_id, &user_id, None).await;
-
-        let dbab = DeleteContainersAndBlocks {
-            containers: entities.board_ids.to_vec(),
-            blocks: entities.block_ids.to_vec(),
-        };
-
-        test.delete_containers_and_blocks(&dbab, &user_id)
-            .await
-            .expect("the boards and blocks are deleted");
-
-        for board_id in &entities.board_ids {
-            let error = test
-                .get_container(board_id)
-                .await
-                .expect_err("the board is gone");
-            assert!(error.is_not_found(), "board {board_id}: {error:?}");
-        }
-        for block_id in &entities.block_ids {
-            let error = test
-                .get_block(block_id)
-                .await
-                .expect_err("the block is gone");
-            assert!(error.is_not_found(), "block {block_id}: {error:?}");
-        }
-
-        // Verify the deleted boards landed in the trash.
-        for board_id in &entities.board_ids {
-            let deleted = test
-                .get_deleted_container(board_id)
-                .await
-                .expect("the board is in the trash");
-            assert_eq!(deleted.deleted_by, user_id, "who deleted board {board_id}");
-        }
-        for block_id in &entities.block_ids {
-            let deleted = test
-                .get_deleted_block(block_id)
-                .await
-                .expect("the block is in the trash");
-            assert_eq!(deleted.deleted_by, user_id, "who deleted block {block_id}");
-        }
-    }
-
-    test.teardown().await;
-}
-
-#[tokio::test]
-async fn duplicate_container() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    let [board1, board2, board3] = new_ids();
-    let [block1, block1a, block2] = new_ids();
-    let mut new_bab = ContainersAndBlocks {
-        containers: vec![
-            new_board(&board1, &workspace_id, ContainerVisibility::Open),
-            new_board(&board2, &workspace_id, ContainerVisibility::Private),
-            new_board(&board3, &workspace_id, ContainerVisibility::Open),
-        ],
-        blocks: vec![
-            new_card(&block1, &board1),
-            Block {
-                block_type: BlockType::Comment,
-                parent_id: block1.clone(),
-                ..new_card(&block1a, &board1)
-            },
-            new_card(&block2, &board2),
-        ],
+    let (test, workspace, user) = start().await;
+    let elsewhere = stored_board(&test, &workspace, &user).await;
+    let more = |containers: &[String], blocks: &[String]| DeleteContainersAndBlocks {
+        containers: containers.to_vec(),
+        blocks: blocks.to_vec(),
     };
-
-    test.create_containers(
-        NewContainers::whole(&mut new_bab).creator(Creator::Nobody),
-        &user_id,
-    )
-    .await
-    .map_err(StoreError::from)
-    .expect("the boards and blocks are created");
-    assert_eq!(new_bab.containers.len(), 3, "got {:?}", new_bab.containers);
-    assert_eq!(new_bab.blocks.len(), 3, "got {:?}", new_bab.blocks);
-
-    // "duplicate existing board as no template"
-    {
-        common::works_in(&test, &workspace_id, &user_id).await;
-        let (bab, members) = test
-            .duplicate_container(
-                &board1,
-                &user_id,
-                Some(&workspace_id),
-                DuplicateAs::Copy,
-                &TITLES,
-                CopyChanges::default(),
-            )
-            .await
-            .expect("the board is duplicated");
-        assert_eq!(members.len(), 1, "got {members:?}");
-        assert_eq!(bab.containers.len(), 1, "got {:?}", bab.containers);
-        assert_eq!(bab.blocks.len(), 1, "got {:?}", bab.blocks);
-        assert!(
-            !bab.containers[0].is_template,
-            "got {:?}",
-            bab.containers[0]
-        );
+    let unrelated = "doesn't belong to any of the boards in the delete request";
+    for (last_block_board, more, message) in [
+        (Some(elsewhere.as_str()), more(&[], &[]), Some(unrelated)),
+        (None, more(&[new_id()], &[]), None),
+        (None, more(&[], &[new_id()]), None),
+    ] {
+        let entities = TwoBoards::insert(&test, &workspace, &user, last_block_board).await;
+        let request = entities.all_and(&more);
+        let refused = test.delete_containers_and_blocks(&request, &user).await;
+        let error = refused.expect_err("one of the entities is not to be deleted");
+        if let Some(message) = message {
+            let block = &entities.block_ids[3];
+            assert_eq!(error.to_string(), format!("block {block} {message}"));
+        } else {
+            assert!(error.is_not_found(), "got {error:?}");
+        }
+        for board in &entities.board_ids {
+            test.get_container(board).await.expect("the board stays");
+        }
+        for block in &entities.block_ids {
+            test.get_block(block).await.expect("the block stays");
+        }
     }
 
-    // "duplicate existing board as template"
-    {
-        let (bab, members) = test
-            .duplicate_container(
-                &board1,
-                &user_id,
-                Some(&workspace_id),
-                DuplicateAs::Template,
-                &TITLES,
-                CopyChanges::default(),
-            )
-            .await
-            .expect("the board is duplicated");
-        assert_eq!(members.len(), 1, "got {members:?}");
-        assert_eq!(bab.containers.len(), 1, "got {:?}", bab.containers);
-        assert_eq!(bab.blocks.len(), 1, "got {:?}", bab.blocks);
-        assert!(bab.containers[0].is_template, "got {:?}", bab.containers[0]);
+    let entities = TwoBoards::insert(&test, &workspace, &user, None).await;
+    let request = entities.all_and(&more(&[], &[]));
+    let deleted = test.delete_containers_and_blocks(&request, &user).await;
+    deleted.expect("the boards and blocks are deleted");
+    for board in &entities.board_ids {
+        not_found(test.get_container(board).await);
+        let deleted = test.get_deleted_container(board).await.unwrap();
+        assert_eq!(deleted.deleted_by, user, "who deleted board {board}");
     }
-
-    // "duplicate not existing board"
-    {
-        let error = test
-            .duplicate_container(
-                &new_id(),
-                &user_id,
-                Some(&workspace_id),
-                DuplicateAs::Copy,
-                &TITLES,
-                CopyChanges::default(),
-            )
-            .await
-            .expect_err("there is no such board");
-        assert!(error.is_not_found(), "got {error:?}");
+    for block in &entities.block_ids {
+        not_found(test.get_block(block).await);
+        let deleted = test.get_deleted_block(block).await.unwrap();
+        assert_eq!(deleted.deleted_by, user, "who deleted block {block}");
     }
-
-    test.teardown().await;
 }
-
-// Additional batch-operation and duplication invariants.
 
 /// Duplicating a board copies its blocks, rewrites internal references, omits comments,
 /// and applies template/title options.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the four kinds of duplication build on one another"
-)]
 async fn duplicate_container_copies_under_new_ids_as_a_private_board_of_the_user() {
     let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let other_workspace_id = common::workspace(&test).await;
-    let author = common::user(&test, "author").await;
-    let copier = common::user(&test, "copier").await;
-
-    let source_id = new_id();
-    let [card_id, text_id, comment_id] = new_ids();
-    let mut source = ContainersAndBlocks {
+    let workspace = common::workspace(&test).await;
+    let [author, user] = crate::rows::users(&test, ["author", "copier"]).await;
+    let [source, card, words, comment] = new_ids();
+    let titled = |id: &str, title: &str| Block {
+        title: title.to_owned(),
+        ..new_card(id, &source)
+    };
+    let mut made = ContainersAndBlocks {
         containers: vec![Container {
             title: "Roadmap".to_owned(),
             description: "Plans".to_owned(),
             icon: "🗺".to_owned(),
-            ..new_board(&source_id, &workspace_id, ContainerVisibility::Open)
+            ..new_board(&source, &workspace, ContainerVisibility::Open)
         }],
         blocks: vec![
-            Block {
-                title: "Card".to_owned(),
-                ..new_card(&card_id, &source_id)
-            },
-            Block {
-                parent_id: card_id.clone(),
-                block_type: BlockType::Attachment,
-                title: "Text".to_owned(),
-                ..new_card(&text_id, &source_id)
-            },
-            Block {
-                parent_id: card_id.clone(),
-                block_type: BlockType::Comment,
-                ..new_card(&comment_id, &source_id)
-            },
+            titled(&card, "Card"),
+            on(&card, BlockType::Attachment, titled(&words, "Text")),
+            on(&card, BlockType::Comment, titled(&comment, "")),
         ],
     };
-    test.create_containers(
-        NewContainers::whole(&mut source).creator(Creator::Nobody),
-        &author,
-    )
-    .await
-    .map_err(StoreError::from)
-    .expect("the board and its blocks are created");
+    let created = create(&test, &mut made, Creator::Nobody, &author).await;
+    created.expect("the board and its blocks are created");
 
     // board -> board, same workspace
-    common::works_in(&test, &workspace_id, &copier).await;
-    let (copy, members) = test
-        .duplicate_container(
-            &source_id,
-            &copier,
-            None,
-            DuplicateAs::Copy,
-            &TITLES,
-            CopyChanges::default(),
-        )
-        .await
-        .expect("the board is duplicated");
-    let board = &copy.containers[0];
-    assert_ne!(board.id, source_id, "the copy has an identifier of its own");
+    common::works_in(&test, &workspace, &user).await;
+    let copied = duplicate(&test, &source, &user, None, DuplicateAs::Copy).await;
+    let (copy, members) = copied.expect("the board is duplicated");
+    let [board] = &copy.containers[..] else {
+        panic!("one board: {:?}", copy.containers);
+    };
+    assert_ne!(board.id, source, "the copy has an identifier of its own");
     assert!(is_id(&board.id), "got {}", board.id);
-    assert_eq!(board.title, "Roadmap copy", "the title says it is a copy");
-    assert_eq!(board.description, "Plans", "the description is copied");
-    assert_eq!(board.icon, "🗺", "the icon is copied");
+    let expected = Container {
+        id: board.id.clone(),
+        title: "Roadmap copy".to_owned(),
+        visibility: ContainerVisibility::Private,
+        created_by: user.clone(),
+        modified_by: user.clone(),
+        is_template: false,
+        is_builtin: false,
+        ..board.clone()
+    };
+    assert_eq!(board, &expected, "the copier's private board");
     assert_eq!(
-        board.visibility,
-        ContainerVisibility::Private,
-        "a copy is private"
+        (&*board.description, &*board.icon, &board.workspace_id),
+        ("Plans", "🗺", &workspace),
+        "copied, into the workspace it was in"
     );
-    assert_eq!(
-        board.workspace_id, workspace_id,
-        "the copy stays in the workspace"
-    );
-    assert_eq!(board.created_by, copier, "the copier made the copy");
-    assert_eq!(board.modified_by, copier, "the copier made the copy");
-    assert!(!board.is_template, "a copy of a board is a board");
-    assert!(
-        !board.is_builtin,
-        "a user's copy is not a built-in template"
-    );
-    assert_eq!(
-        members,
-        [ContainerMember {
-            container_id: board.id.clone(),
-            user_id: copier.clone(),
-            role: fvoci_model::ContainerRole::Admin,
-            synthetic: false,
-            inherited_role: None
-        }],
-        "the copier administers the copy"
-    );
+    let administrator = member(&board.id, &user, ContainerRole::Admin);
+    assert_eq!(members, [administrator]);
 
     // The blocks keep their shape under new identifiers; the comment is left behind.
     assert_eq!(copy.blocks.len(), 2, "got {:?}", copy.blocks);
-    let card = copy
-        .blocks
-        .iter()
-        .find(|block| block.block_type == BlockType::Card)
-        .expect("the card is copied");
-    let paragraph = copy
-        .blocks
-        .iter()
-        .find(|block| block.block_type == BlockType::Attachment)
-        .expect("the text is copied");
-    assert_ne!(card.id, card_id, "the card has an identifier of its own");
-    assert!(is_id(&card.id), "got {}", card.id);
-    assert_eq!(card.container_id, board.id, "the card is on the copy");
-    assert_eq!(
-        card.parent_id, "",
-        "a block directly on its board is copied without a parent"
-    );
-    assert_eq!(paragraph.parent_id, card.id, "the text follows its card");
-    assert_eq!(paragraph.container_id, board.id, "the text is on the copy");
-    assert_eq!(card.created_by, copier, "the copier made the card");
+    let of_type = |block_type| {
+        let copied = copy.blocks.iter().find(|one| one.block_type == block_type);
+        copied.expect("the block is copied")
+    };
+    let (card_copy, words_copy) = (of_type(BlockType::Card), of_type(BlockType::Attachment));
+    assert_ne!(card_copy.id, card, "the card has an identifier of its own");
+    assert!(is_id(&card_copy.id), "got {}", card_copy.id);
+    assert_eq!(card_copy.container_id, board.id, "the card is on the copy");
+    assert_eq!(card_copy.parent_id, "", "directly on its board");
+    assert_eq!(card_copy.created_by, user, "the copier made the card");
+    assert_eq!(words_copy.parent_id, card_copy.id, "it follows its card");
+    assert_eq!(words_copy.container_id, board.id, "the text is on the copy");
 
-    // What is returned is what is stored.
-    let stored_board = test
-        .get_container(&board.id)
-        .await
-        .expect("the copy exists");
-    assert_eq!(&stored_board, board, "the stored copy");
-    let stored_blocks = test
-        .get_blocks(&BlockFilter::container(&board.id))
-        .await
-        .expect("the blocks are read");
-    assert_eq!(
-        common::sorted_ids(&stored_blocks),
-        common::sorted_ids(&copy.blocks),
-        "the stored blocks of the copy"
-    );
-    // The source is untouched.
-    let source_board = test
-        .get_container(&source_id)
-        .await
-        .expect("the source exists");
-    assert_eq!(source_board, source.containers[0], "the source board");
+    // What is returned is what is stored, and the source is untouched.
+    assert_eq!(&test.get_container(&board.id).await.unwrap(), board);
+    let stored = common::sorted_ids(&blocks_of(&test, &board.id).await);
+    assert_eq!(stored, common::sorted_ids(&copy.blocks));
+    let untouched = test.get_container(&source).await.unwrap();
+    assert_eq!(untouched, made.containers[0], "the source board");
+}
 
-    // board -> template, other workspace
-    common::works_in(&test, &other_workspace_id, &copier).await;
-    let (template, _) = test
-        .duplicate_container(
-            &source_id,
-            &copier,
-            Some(&other_workspace_id),
-            DuplicateAs::Template,
-            &TITLES,
-            CopyChanges::default(),
-        )
-        .await
-        .expect("the board is duplicated");
-    let template = &template.containers[0];
-    assert_eq!(template.title, "New board template", "a new template");
-    assert_eq!(
-        template.workspace_id, other_workspace_id,
-        "in the workspace asked for"
-    );
-    assert!(template.is_template, "got {template:?}");
+/// What a copy is, a board or a template, in which workspace and under which title, by what
+/// it is a copy of. There is no copy of a board that does not exist.
+#[tokio::test]
+async fn duplicate_container_makes_boards_and_templates_of_each_other() {
+    let (test, workspace, user) = start().await;
+    let other_workspace = common::workspace_of(&test, &[&user]).await;
+    common::works_in(&test, &workspace, &user).await;
+    let boards = new_ids();
+    let [card, comment, other] = new_ids();
+    let blocks = vec![
+        new_card(&card, &boards[0]),
+        on(&card, BlockType::Comment, new_card(&comment, &boards[0])),
+        new_card(&other, &boards[1]),
+    ];
+    let mut made = three_boards(&workspace, &boards, blocks);
+    made.containers[0].title = "Roadmap".to_owned();
+    let created = create(&test, &mut made, Creator::Nobody, &user).await;
+    created.expect("the boards and blocks are created");
 
-    // template -> template
-    let (template_copy, _) = test
-        .duplicate_container(
-            &template.id,
-            &copier,
-            None,
-            DuplicateAs::Template,
-            &TITLES,
-            CopyChanges::default(),
-        )
-        .await
-        .expect("the template is duplicated");
+    let copy = async |of: &str, to: Option<&str>, duplicate_as| {
+        let copied = duplicate(&test, of, &user, to, duplicate_as).await;
+        let (copy, members) = copied.expect("the board is duplicated");
+        assert_eq!(members.len(), 1, "got {members:?}");
+        assert_eq!(copy.blocks.len(), 1, "the card: {:?}", copy.blocks);
+        let [board] = &copy.containers[..] else {
+            panic!("one board: {:?}", copy.containers);
+        };
+        board.clone()
+    };
+    let described = |board: &Container| {
+        let what = (board.title.clone(), board.is_template);
+        (what, board.workspace_id.clone())
+    };
+    let is = |title: &str, is_template, workspace: &str| {
+        ((title.to_owned(), is_template), workspace.to_owned())
+    };
+    let (as_board, as_template) = (DuplicateAs::Copy, DuplicateAs::Template);
+
+    let board = copy(&boards[0], Some(&workspace), as_board).await;
+    assert_eq!(described(&board), is("Roadmap copy", false, &workspace));
+    let template = copy(&boards[0], Some(&other_workspace), as_template).await;
+    let new_template = "New board template";
     assert_eq!(
-        template_copy.containers[0].title, "New board template copy",
-        "a copy of a template"
+        described(&template),
+        is(new_template, true, &other_workspace)
     );
+    let of_template = copy(&template.id, None, as_template).await;
     assert_eq!(
-        template_copy.containers[0].workspace_id, other_workspace_id,
+        described(&of_template),
+        is("New board template copy", true, &other_workspace),
         "in the workspace of the template"
     );
-
-    // template -> board
-    let (from_template, _) = test
-        .duplicate_container(
-            &template.id,
-            &copier,
-            None,
-            DuplicateAs::Copy,
-            &TITLES,
-            CopyChanges::default(),
-        )
-        .await
-        .expect("the template is duplicated");
+    let board = copy(&template.id, None, as_board).await;
     assert_eq!(
-        from_template.containers[0].title, "New board template",
+        described(&board),
+        is(new_template, false, &other_workspace),
         "a board made from a template keeps the title"
     );
-    assert!(
-        !from_template.containers[0].is_template,
-        "got {:?}",
-        from_template.containers[0]
-    );
-
-    test.teardown().await;
+    not_found(duplicate(&test, &new_id(), &user, Some(&workspace), as_board).await);
 }
 
 /// A board without blocks, or with comments only, is copied as a board without blocks.
 #[tokio::test]
 async fn duplicate_container_copies_a_board_without_blocks() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    let empty_id = insert_new_board(&test, &workspace_id, &user_id).await;
-    let only_comments_id = insert_new_board(&test, &workspace_id, &user_id).await;
-    let mut card = new_card(&new_id(), &only_comments_id);
-    test.insert_block(&mut card, &user_id)
-        .await
-        .expect("the card is inserted");
-    let card_id = card.id;
-    let mut comment = Block {
-        block_type: BlockType::Comment,
-        parent_id: card_id.clone(),
-        ..new_card(&new_id(), &only_comments_id)
-    };
-    test.insert_block(&mut comment, &user_id)
-        .await
-        .expect("the comment is inserted");
+    let (test, workspace, user) = start().await;
+    let empty = stored_board(&test, &workspace, &user).await;
+    let only_comments = stored_board(&test, &workspace, &user).await;
+    let card = insert_new_block(&test, &only_comments, "", &user).await;
+    let mut comment = on(
+        &card,
+        BlockType::Comment,
+        new_card(&new_id(), &only_comments),
+    );
+    test.insert_block(&mut comment, &user).await.unwrap();
     // A comment stored before a comment had to be on a card: on the board itself, the
     // card gone.
-    common::execute_raw(
-        &test.database_connection(),
-        &format!(
-            "UPDATE blocks SET parent_id = NULL WHERE id = '{}'",
-            comment.id
-        ),
-    )
-    .await;
-    test.delete_block(&card_id, &user_id)
-        .await
-        .expect("the card is deleted");
+    let onto_the_board = format!(
+        "UPDATE blocks SET parent_id = NULL WHERE id = '{}'",
+        comment.id
+    );
+    common::execute_raw(&test.database_connection(), &onto_the_board).await;
+    test.delete_block(&card, &user).await.unwrap();
 
-    common::works_in(&test, &workspace_id, &user_id).await;
-    for (board_id, what) in [(&empty_id, "empty"), (&only_comments_id, "comments only")] {
-        let (copy, members) = test
-            .duplicate_container(
-                board_id,
-                &user_id,
-                None,
-                DuplicateAs::Copy,
-                &TITLES,
-                CopyChanges::default(),
-            )
-            .await
-            .expect("a board without blocks to copy is copied");
+    common::works_in(&test, &workspace, &user).await;
+    for (board, what) in [(&empty, "empty"), (&only_comments, "comments only")] {
+        let copied = duplicate(&test, board, &user, None, DuplicateAs::Copy).await;
+        let (copy, members) = copied.expect(what);
         assert_eq!(copy.containers.len(), 1, "{what}: one board");
-        assert_ne!(&copy.containers[0].id, board_id, "{what}: a new identifier");
-        assert!(copy.blocks.is_empty(), "{what}: no blocks");
+        assert_ne!(&copy.containers[0].id, board, "{what}: a new identifier");
+        assert_eq!(copy.blocks, [], "{what}: no blocks");
         assert_eq!(members.len(), 1, "{what}: the copying user");
-        let stored = test
-            .get_blocks(&BlockFilter::container(&copy.containers[0].id))
-            .await
-            .expect("the copy's blocks are read");
-        assert!(stored.is_empty(), "{what}: nothing was stored");
+        assert_eq!(blocks_of(&test, &copy.containers[0].id).await, [], "{what}");
     }
-
-    test.teardown().await;
 }
 
-/// Listed blocks are validated before deletion begins, so listing a child block after its
-/// parent succeeds regardless of order.
-#[tokio::test]
-async fn delete_containers_and_blocks_accepts_a_block_listed_after_its_parent() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    for (order, child_first) in [("the parent first", false), ("the child first", true)] {
-        let board_id = insert_new_board(&test, &workspace_id, &user_id).await;
-        let card_id = insert_new_block(&test, &board_id, &user_id).await;
-        let mut child = Block {
-            id: new_id(),
-            container_id: board_id.clone(),
-            parent_id: card_id.clone(),
-            ..Block::default()
-        };
-        test.insert_block(&mut child, &user_id)
-            .await
-            .expect("the child is inserted");
-
-        let mut blocks = vec![card_id.clone(), child.id.clone()];
-        if child_first {
-            blocks.reverse();
-        }
-        let request = DeleteContainersAndBlocks {
-            containers: vec![board_id.clone()],
-            blocks,
-        };
-        test.delete_containers_and_blocks(&request, &user_id)
-            .await
-            .unwrap_or_else(|error| panic!("{order}: the request is refused: {error:?}"));
-
-        let error = test
-            .get_container(&board_id)
-            .await
-            .expect_err("the board is gone");
-        assert!(error.is_not_found(), "{order}: got {error:?}");
-        for block_id in [&card_id, &child.id] {
-            let error = test
-                .get_block(block_id)
-                .await
-                .expect_err("the block is gone");
-            assert!(
-                error.is_not_found(),
-                "{order}, block {block_id}: got {error:?}"
-            );
-        }
-    }
-
-    test.teardown().await;
-}
-
-/// A board goes to the trash with all its blocks, listed or not, as one deletion: they
-/// come back together when the board is restored.
+/// A board goes to the trash with all its blocks, listed or not, in whatever order, as one
+/// deletion: they come back together when the board is restored.
 #[tokio::test]
 async fn delete_containers_and_blocks_takes_every_block_of_the_boards_to_the_trash() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
+    let (test, workspace, user) = start().await;
+    for (what, listed) in [
+        ("the parent first", &[0, 1][..]),
+        ("the child first", &[1, 0]),
+        ("neither of them", &[2]),
+    ] {
+        let board = stored_board(&test, &workspace, &user).await;
+        let parent = insert_new_block(&test, &board, "", &user).await;
+        let child = insert_new_block(&test, &board, &parent, &user).await;
+        let other = insert_new_block(&test, &board, "", &user).await;
+        let all = [&parent, &child, &other];
 
-    let board_id = insert_new_board(&test, &workspace_id, &user_id).await;
-    let listed_id = insert_new_block(&test, &board_id, &user_id).await;
-    let unlisted_id = insert_new_block(&test, &board_id, &user_id).await;
-    let mut child_of_unlisted = Block {
-        id: new_id(),
-        container_id: board_id.clone(),
-        parent_id: unlisted_id.clone(),
-        ..Block::default()
-    };
-    test.insert_block(&mut child_of_unlisted, &user_id)
-        .await
-        .expect("the child is inserted");
-    let all_block_ids = sorted(&[&listed_id, &unlisted_id, &child_of_unlisted.id]);
+        let request = DeleteContainersAndBlocks {
+            containers: vec![board.clone()],
+            blocks: listed.iter().map(|&at| all[at].clone()).collect(),
+        };
+        let deleted = test.delete_containers_and_blocks(&request, &user).await;
+        deleted.unwrap_or_else(|error| panic!("{what}: the request is refused: {error:?}"));
+        not_found(test.get_container(&board).await);
+        assert_eq!(blocks_of(&test, &board).await, [], "{what}");
+        for block in all {
+            not_found(test.get_block(block).await);
+            let in_trash = test.get_deleted_block(block).await;
+            in_trash.unwrap_or_else(|error| panic!("{what}: {block}: {error:?}"));
+        }
 
-    let request = DeleteContainersAndBlocks {
-        containers: vec![board_id.clone()],
-        blocks: vec![listed_id.clone()],
-    };
-    test.delete_containers_and_blocks(&request, &user_id)
-        .await
-        .expect("the board and its blocks are deleted");
-
-    let left = test
-        .get_blocks(&BlockFilter::container(&board_id))
-        .await
-        .expect("the blocks are read");
-    assert!(left.is_empty(), "blocks are left: {left:?}");
-    for block_id in &all_block_ids {
-        test.get_deleted_block(block_id)
-            .await
-            .unwrap_or_else(|error| panic!("block {block_id} is not in the trash: {error:?}"));
+        test.undelete_container(&board, &user).await.unwrap();
+        let back = blocks_of(&test, &board).await;
+        assert_eq!(common::sorted_ids(&back), sorted(all), "{what}");
+        let on_its_parent = back.iter().find(|block| block.id == child);
+        assert_eq!(on_its_parent.expect("the child").parent_id, parent);
     }
-
-    test.undelete_container(&board_id, &user_id)
-        .await
-        .expect("the board is restored");
-    let back = test
-        .get_blocks(&BlockFilter::container(&board_id))
-        .await
-        .expect("the blocks are read");
-    assert_eq!(
-        common::sorted_ids(&back),
-        all_block_ids,
-        "every block is back with the board"
-    );
-    let child = back
-        .iter()
-        .find(|block| block.id == child_of_unlisted.id)
-        .expect("the child is among the blocks");
-    assert_eq!(child.parent_id, unlisted_id, "the child is on its parent");
-
-    test.teardown().await;
 }
 
 /// A block in the trash is no block of the board: a request that lists one is refused,
 /// and nothing is deleted.
 #[tokio::test]
 async fn delete_containers_and_blocks_refuses_a_block_that_is_in_the_trash() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    let board_id = insert_new_board(&test, &workspace_id, &user_id).await;
-    let kept_id = insert_new_block(&test, &board_id, &user_id).await;
-    let deleted_id = insert_new_block(&test, &board_id, &user_id).await;
-    test.delete_block(&deleted_id, &user_id)
-        .await
-        .expect("the block is deleted");
+    let (test, workspace, user) = start().await;
+    let board = stored_board(&test, &workspace, &user).await;
+    let kept = insert_new_block(&test, &board, "", &user).await;
+    let deleted = insert_new_block(&test, &board, "", &user).await;
+    test.delete_block(&deleted, &user).await.unwrap();
 
     let request = DeleteContainersAndBlocks {
-        containers: vec![board_id.clone()],
-        blocks: vec![kept_id.clone(), deleted_id],
+        containers: vec![board.clone()],
+        blocks: vec![kept.clone(), deleted],
     };
-    let error = test
-        .delete_containers_and_blocks(&request, &user_id)
-        .await
-        .expect_err("the second block does not exist");
-    assert!(error.is_not_found(), "got {error:?}");
-    test.get_container(&board_id)
-        .await
-        .expect("the board stays");
-    test.get_block(&kept_id).await.expect("its block stays");
-
-    test.teardown().await;
+    not_found(test.delete_containers_and_blocks(&request, &user).await);
+    test.get_container(&board).await.expect("the board stays");
+    test.get_block(&kept).await.expect("its block stays");
 }
 
 /// The blocks of one request are stored parents first, wherever in the list each appears,
 /// so foreign-key parent checks accept a child listed before its parent.
 #[tokio::test]
 async fn create_containers_and_blocks_accepts_a_block_listed_before_its_parent() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    let [board_id, card_id, text_id, checkbox_id] = new_ids();
-    let mut new_bab = ContainersAndBlocks {
-        containers: vec![new_board(
-            &board_id,
-            &workspace_id,
-            ContainerVisibility::Open,
-        )],
+    let (test, workspace, user) = start().await;
+    let [board, card, words, checkbox] = new_ids();
+    let block = |id: &str| new_card(id, &board);
+    let mut made = ContainersAndBlocks {
+        containers: vec![new_board(&board, &workspace, ContainerVisibility::Open)],
         blocks: vec![
-            Block {
-                parent_id: text_id.clone(),
-                block_type: BlockType::Attachment,
-                ..new_card(&checkbox_id, &board_id)
-            },
-            Block {
-                parent_id: card_id.clone(),
-                ..new_card(&text_id, &board_id)
-            },
-            new_card(&card_id, &board_id),
+            on(&words, BlockType::Attachment, block(&checkbox)),
+            on(&card, BlockType::Card, block(&words)),
+            block(&card),
         ],
     };
-    test.create_containers(
-        NewContainers::whole(&mut new_bab).creator(Creator::Nobody),
-        &user_id,
-    )
-    .await
-    .map_err(StoreError::from)
-    .expect("children listed before their parents are accepted");
-    assert_eq!(
-        new_bab
-            .blocks
-            .iter()
-            .map(|block| block.id.as_str())
-            .collect::<Vec<_>>(),
-        [&checkbox_id, &text_id, &card_id],
-        "the request keeps its order"
-    );
+    let created = create(&test, &mut made, Creator::Nobody, &user).await;
+    created.expect("children listed before their parents are accepted");
+    let order: Vec<&str> = made.blocks.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(order, [&checkbox, &words, &card], "as in the request");
 
-    let stored = test
-        .get_blocks(&BlockFilter::container(&board_id))
-        .await
-        .expect("the blocks are read");
-    let mut parents: Vec<(&str, &str)> = stored
-        .iter()
-        .map(|block| (block.id.as_str(), block.parent_id.as_str()))
-        .collect();
-    parents.sort_unstable();
+    let stored = blocks_of(&test, &board).await;
+    let parents = stored.into_iter().map(|one| (one.id, one.parent_id));
     let mut expected = [
-        (card_id.as_str(), ""),
-        (text_id.as_str(), card_id.as_str()),
-        (checkbox_id.as_str(), text_id.as_str()),
+        (card.clone(), String::new()),
+        (words.clone(), card),
+        (checkbox, words),
     ];
     expected.sort_unstable();
-    assert_eq!(parents, expected, "each block is on its parent");
-
-    test.teardown().await;
+    assert_eq!(parents.collect::<Vec<_>>(), expected, "each on its parent");
 }
 
 /// A block may be older than the block it is on: one that was moved there. The copies
 /// must be stored parent first all the same.
 #[tokio::test]
 async fn duplicate_container_copies_a_block_that_is_older_than_its_parent() {
-    let test = common::setup().await;
-    let workspace_id = common::workspace(&test).await;
-    let user_id = common::user(&test, "user").await;
-
-    let board_id = insert_new_board(&test, &workspace_id, &user_id).await;
-    let text_id = insert_new_block(&test, &board_id, &user_id).await;
-    let card_id = insert_new_block(&test, &board_id, &user_id).await;
+    let (test, workspace, user) = start().await;
+    let board = stored_board(&test, &workspace, &user).await;
+    let words = insert_new_block(&test, &board, "", &user).await;
+    let card = insert_new_block(&test, &board, "", &user).await;
     let onto_the_card = BlockPatch {
-        parent_id: Some(card_id.clone()),
+        parent_id: Some(card.clone()),
         ..BlockPatch::default()
     };
-    test.patch_block(&text_id, &onto_the_card, &user_id)
-        .await
-        .expect("the text is moved onto the card");
-    let source = test
-        .get_blocks(&BlockFilter::container(&board_id))
-        .await
-        .expect("the blocks are read");
-    assert_eq!(
-        source.iter().map(|block| &block.id).collect::<Vec<_>>(),
-        [&text_id, &card_id],
-        "the board lists the text before the card it is on"
-    );
+    let moved = test.patch_block(&words, &onto_the_card, &user).await;
+    moved.expect("the text is moved onto the card");
+    let source = test.get_blocks(&BlockFilter::container(&board)).await;
+    let order: Vec<String> = source.unwrap().into_iter().map(|one| one.id).collect();
+    assert_eq!(order, [words, card], "the text before the card it is on");
 
-    common::works_in(&test, &workspace_id, &user_id).await;
-    let (copy, _) = test
-        .duplicate_container(
-            &board_id,
-            &user_id,
-            None,
-            DuplicateAs::Copy,
-            &TITLES,
-            CopyChanges::default(),
-        )
-        .await
-        .expect("the board is duplicated");
-    let stored = test
-        .get_blocks(&BlockFilter::container(&copy.containers[0].id))
-        .await
-        .expect("the blocks of the copy are read");
-    assert_eq!(stored.len(), 2, "both blocks are copied: {stored:?}");
-    let card = stored
-        .iter()
-        .find(|block| block.parent_id.is_empty())
-        .expect("the copy of the card is directly on the board");
-    let paragraph = stored
-        .iter()
-        .find(|block| !block.parent_id.is_empty())
-        .expect("the copy of the text is on a block");
-    assert_eq!(paragraph.parent_id, card.id, "the text follows its card");
-
-    test.teardown().await;
+    common::works_in(&test, &workspace, &user).await;
+    let copied = duplicate(&test, &board, &user, None, DuplicateAs::Copy).await;
+    let (copy, _) = copied.expect("the board is duplicated");
+    let stored = blocks_of(&test, &copy.containers[0].id).await;
+    let (cards, on_a_block): (Vec<_>, Vec<_>) =
+        stored.iter().partition(|one| one.parent_id.is_empty());
+    let ([card], [words]) = (&cards[..], &on_a_block[..]) else {
+        panic!("both blocks are copied, one directly on the board: {stored:?}");
+    };
+    assert_eq!(words.parent_id, card.id, "the text follows its card");
 }

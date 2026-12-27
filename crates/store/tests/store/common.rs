@@ -17,7 +17,26 @@ pub(crate) struct TestStore {
     pub(crate) org_id: String,
     /// The first workspace of that organization, its default one.
     pub(crate) workspace_id: String,
-    database: TestDatabase,
+    /// There until it is removed.
+    database: Option<TestDatabase>,
+}
+
+impl Drop for TestStore {
+    /// Removes the database of a test that passed. One that failed leaves its own to look
+    /// into; a later run removes it.
+    fn drop(&mut self) {
+        let Some(database) = self.database.take().filter(|_| !std::thread::panicking()) else {
+            return;
+        };
+        // On a thread of its own: the test's runtime is busy with the test.
+        let removal = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            runtime.expect("a runtime").block_on(database.remove());
+        });
+        removal.join().expect("the database is removed");
+    }
 }
 
 impl std::ops::Deref for TestStore {
@@ -31,16 +50,15 @@ impl std::ops::Deref for TestStore {
 /// Connects a store to a fresh database.
 pub(crate) async fn setup() -> TestStore {
     let database = TestDatabase::create().await;
-    let store = Store::connect(database.database_connection())
-        .await
-        .expect("a store connects to a fresh database");
+    let store = Store::connect(database.database_connection()).await;
+    let store = store.expect("a store connects to a fresh database");
     let (org_id, workspace_id) = organization(&store, "").await;
     let store = store.for_org(&org_id).expect("an identifier");
     TestStore {
         store,
         org_id,
         workspace_id,
-        database,
+        database: Some(database),
     }
 }
 
@@ -50,11 +68,8 @@ pub(crate) async fn organization(store: &Store, name: &str) -> (String, String) 
         id: new_id(),
         ..Workspace::default()
     };
-    let org_id = store
-        .create_organization(name, &workspace)
-        .await
-        .expect("the organization is made");
-    (org_id, workspace.id)
+    let org_id = store.create_organization(name, &workspace).await;
+    (org_id.expect("the organization is made"), workspace.id)
 }
 
 /// Creates a database without a table, whose tables the superuser is to make
@@ -213,30 +228,30 @@ pub(crate) async fn delete_user_row(test: &TestStore, user_id: &str) {
 
 /// Runs statements on a connection of its own, past the store.
 pub(crate) async fn execute_raw(database_connection: &str, sql: &str) {
-    let sql = sqlx::AssertSqlSafe(sql.to_owned());
-    let mut conn = connect_past_the_store(database_connection).await;
-    sqlx::raw_sql(sql)
-        .execute(&mut conn)
-        .await
-        .expect("the statement runs");
-    conn.close().await.expect("the connection closes");
+    let ran = try_execute_raw(database_connection, sql).await;
+    ran.expect("the statement runs");
 }
 
 impl TestStore {
+    fn database(&self) -> &TestDatabase {
+        self.database.as_ref().expect("there until it is removed")
+    }
+
     /// The URL of this test's database, as the role of the tests connects to it.
     pub(crate) fn database_connection(&self) -> String {
-        self.database.database_connection().to_owned()
+        self.database().database_connection().to_owned()
     }
 
     /// The URL of this test's database, as the owner of its tables connects to it.
     pub(crate) fn administrator_database_connection(&self) -> String {
-        self.database.administrator_database_connection().to_owned()
+        self.database()
+            .administrator_database_connection()
+            .to_owned()
     }
 
-    /// Closes the store and removes its database.
+    /// Closes the store; its database goes with it, as it does at the end of any test.
     pub(crate) async fn teardown(self) {
         self.store.close().await;
-        self.database.remove().await;
     }
 }
 
@@ -249,10 +264,8 @@ pub(crate) async fn user(store: &Store, username: &str) -> String {
         email: format!("{username}@example.com"),
         ..User::default()
     };
-    store
-        .create_user(&mut user)
-        .await
-        .expect("the user is stored");
+    let stored = store.create_user(&mut user).await;
+    stored.expect("the user is stored");
     user.id
 }
 
@@ -262,10 +275,8 @@ pub(crate) async fn workspace(store: &Store) -> String {
         id: new_id(),
         ..Workspace::default()
     };
-    store
-        .create_workspace(&workspace)
-        .await
-        .expect("the workspace is stored");
+    let stored = store.create_workspace(&workspace).await;
+    stored.expect("the workspace is stored");
     workspace.id
 }
 
@@ -274,10 +285,7 @@ pub(crate) async fn workspace(store: &Store) -> String {
 pub(crate) async fn workspace_of(store: &Store, users: &[&str]) -> String {
     let workspace_id = workspace(store).await;
     for user_id in users {
-        store
-            .add_workspace_member(&workspace_id, user_id, fvoci_model::WorkspaceRole::Member)
-            .await
-            .expect("the user is let into the workspace");
+        works_in(store, &workspace_id, user_id).await;
     }
     workspace_id
 }
@@ -293,27 +301,23 @@ pub(crate) async fn works_in(store: &Store, workspace_id: &str, user_id: &str) {
         .await
         .expect("the membership is looked for");
     if found.is_empty() {
-        store
-            .add_workspace_member(workspace_id, user_id, fvoci_model::WorkspaceRole::Member)
-            .await
-            .expect("the user is let into the workspace");
+        let role = fvoci_model::WorkspaceRole::Member;
+        let added = store.add_workspace_member(workspace_id, user_id, role);
+        added.await.expect("the user is let into the workspace");
     }
 }
 
 /// `storetests.InsertBlocks`: inserts each block on its own.
 pub(crate) async fn insert_blocks(store: &Store, blocks: &mut [Block], user_id: &str) {
     for block in blocks {
-        store
-            .insert_block(block, user_id)
-            .await
-            .expect("the block is inserted");
+        let inserted = store.insert_block(block, user_id).await;
+        inserted.expect("the block is inserted");
     }
 }
 
 /// Copies the card `card_id` of `board_id` with what is below it, as `duplicateCard`
-/// stores a copy: read in one snapshot, then written in one transaction. The copy has
-/// no files of its own, so it is for a card whose body shows none. Returns the copies,
-/// the copy of the card first.
+/// stores a copy: read in one snapshot, then written in one transaction. The card's body
+/// shows no files, so the copy has none. Returns the copies, that of the card first.
 pub(crate) async fn duplicate_card(
     store: &Store,
     board_id: &str,
@@ -332,10 +336,8 @@ pub(crate) async fn duplicate_card(
 /// `storetests.DeleteBlocks`: deletes each block on its own.
 pub(crate) async fn delete_blocks(store: &Store, blocks: &[Block], modified_by: &str) {
     for block in blocks {
-        store
-            .delete_block(&block.id, modified_by)
-            .await
-            .expect("the block is deleted");
+        let deleted = store.delete_block(&block.id, modified_by).await;
+        deleted.expect("the block is deleted");
     }
 }
 
@@ -368,10 +370,8 @@ pub(crate) async fn create_test_boards(
             title: format!("board {index}"),
             ..Container::default()
         };
-        store
-            .insert_container(&mut board, user_id)
-            .await
-            .expect("the board is inserted");
+        let inserted = store.insert_container(&mut board, user_id).await;
+        inserted.expect("the board is inserted");
         boards.push(board);
     }
     boards

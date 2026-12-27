@@ -5,26 +5,28 @@
 //! - An organization's purge once its deletion was asked (`purge_organization`)
 //! - Signup Valve state + waitlist persistence/erasure + native feedback submissions.
 
+use std::num::NonZeroU32;
+
 use fvoci_model::feedback::{FeedbackCategory, ValidatedFeedback};
 use fvoci_model::signup_valve::SignupValve;
 use fvoci_model::{
-    BlobKey, ContainerKind, ContainerKinds, EntitlementGrantRequest, EntitlementMode,
-    EntitlementOverrides, OperatorAuditChannel, OperatorAuditOutcome, OrgRole,
-    PrivacyDestructionChannel, PrivacyDestructionKind, Sha256Digest, Tier, Upload, UploadPurpose,
-    Workspace, new_id,
+    BlobKey, BlockType, Container, ContainerKind, ContainerKinds, EntitlementGrantRequest,
+    EntitlementMode, EntitlementOverrides, OperatorAuditChannel, OperatorAuditOutcome, OrgRole,
+    PrivacyDestructionChannel, PrivacyDestructionEntry, PrivacyDestructionKind, Tier, Upload,
+    UploadPurpose, Workspace, new_id,
 };
-use fvoci_store::dav::{
-    CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavRestoreOutcome, DavTrashTarget,
-    MoveDavParams, PutEmptyDav,
-};
+use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget, PutEmptyDav};
+use fvoci_store::testing::time_sql;
 use fvoci_store::{
     NewOperatorAudit, OrgDeletionAsked, OrgPurger, Paging, PlanGrant, PlanGrantOutcome,
-    RegisterQuery, RemovedOrganization, Store, Tenant, subject_ref_hash,
+    RegisterQuery, Store, Tenant, subject_ref_hash,
 };
 use serde_json::json;
 
+use crate::calls::run;
 use crate::common::{self, TestStore};
-use crate::dav::FREE;
+use crate::dav::{Drive, FREE, Over};
+use crate::rows::new_block;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -44,144 +46,59 @@ fn sample_audit<'a>(actor: &'a str, action: &'a str, now: i64) -> NewOperatorAud
     }
 }
 
-async fn upload_dav(
-    store: &fvoci_store::Store,
-    parent_id: &str,
-    user_id: &str,
-    name: &str,
-    byte: u8,
-    size: i64,
-) -> (String, String) {
-    let sha = Sha256Digest::from([byte; 32]);
-    let expires = store.now_millis() + 60_000;
-    let blob_id = new_id();
-    store
-        .mark_writing(&BlobKey::for_id(&blob_id), expires)
-        .await
-        .expect("mark writing");
-    let res = store
-        .reserve_storage(size, 10_000_000, expires)
-        .await
-        .expect("reserve storage");
-    let committed = store
-        .commit_dav_uploaded_blob(CommitDavUploaded {
-            parent_id,
-            name,
-            content_type: "text/plain",
-            actor_id: user_id,
-            mtime: None,
-            new_blob_id: &blob_id,
-            sha256: sha,
-            size,
-            reservation_id: &res.id,
-            cap: 10_000_000,
-            complete_upload: None,
-            guard: FREE,
-        })
-        .await
-        .expect("commit dav upload");
-    (committed.node.id, committed.node.blob_id.expect("blob id"))
+impl Drive {
+    /// Restores the node from the personal Trash.
+    async fn restore(&self, node_id: &str) -> DavRestoreOutcome {
+        let target = DavTrashTarget::Personal(&self.user);
+        let restored = self.store.restore_deleted_dav_node(target, node_id).await;
+        restored.expect("answered")
+    }
+
+    /// The names at the top of the personal Trash, sorted.
+    async fn trashed(&self) -> Vec<String> {
+        let target = DavTrashTarget::Personal(&self.user);
+        let page = Paging {
+            page: 0,
+            per_page: const { NonZeroU32::new(50).unwrap() },
+        };
+        let trashed = self.store.list_deleted_dav_nodes(target, Some(page));
+        let trashed = trashed.await;
+        let trashed = trashed.expect("the Trash").into_iter();
+        let mut names: Vec<String> = trashed.map(|item| item.name).collect();
+        names.sort();
+        names
+    }
+
+    async fn is_live(&self, node_id: &str) -> bool {
+        let node = self.store.get_dav_node(node_id).await;
+        node.expect("read").is_some()
+    }
 }
 
 #[tokio::test]
 async fn dav_soft_delete_retains_quota_validates_restore_and_purges_zeroed_blobs() {
     let test = common::setup().await;
     let user = common::user(&test, "dav_trash_user").await;
-    let root = test.ensure_personal_root(&user).await.expect("root");
-    let dir = test
-        .create_dav_collection(&root.id, "papers", &user, None, &[], &FREE)
-        .await
-        .expect("mkcol");
-    let (file_id, blob_id) = upload_dav(&test, &dir.id, &user, "notes.txt", 0x33, 2048).await;
+    let drive = Drive::personal(&test, &user).await;
+    let papers = drive.folder("papers").await;
+    let (file, blob) = papers.upload("notes.txt", 0x33, 2048).await;
+    drive.trash(&file).await;
+    drive.holds(&blob, Some(1), 2048, "the soft-delete").await;
+    assert!(!drive.is_live(&file).await, "a trashed node is hidden");
 
-    test.delete_dav_node(&file_id, &user, &FREE)
-        .await
-        .expect("soft-delete file");
-    assert_eq!(
-        test.org_storage_counters().await.expect("cnt").used_bytes,
-        2048,
-        "soft-deleted DAV file remains counted in org_storage.used_bytes"
-    );
-    assert_eq!(
-        test.blob_ref_count(&blob_id).await.expect("rc"),
-        Some(1),
-        "blob ref_count stays 1 while in Trash"
-    );
-    assert!(
-        test.get_dav_node(&file_id).await.expect("get").is_none(),
-        "trashed node is hidden from active get_dav_node"
-    );
+    drive.trash(&papers.at).await;
+    let parent_in_trash = DavRestoreOutcome::ParentInTrash;
+    assert_eq!(drive.restore(&file).await, parent_in_trash);
+    let restored = drive.restore(&papers.at).await;
+    assert!(matches!(restored, DavRestoreOutcome::Restored(_)));
+    let (sibling, _) = papers.upload("notes.txt", 0x44, 512).await;
+    let conflict = drive.restore(&file).await;
+    assert_eq!(conflict, DavRestoreOutcome::NameConflict, "a live sibling");
 
-    test.delete_dav_node(&dir.id, &user, &FREE)
-        .await
-        .expect("soft-delete dir");
-    let target = DavTrashTarget::Personal(&user);
-    assert_eq!(
-        test.restore_deleted_dav_node(target, &file_id)
-            .await
-            .expect("restore child"),
-        DavRestoreOutcome::ParentInTrash,
-        "child cannot be restored while its parent is still in Trash"
-    );
-    assert!(
-        matches!(
-            test.restore_deleted_dav_node(target, &dir.id)
-                .await
-                .expect("restore dir"),
-            DavRestoreOutcome::Restored(_)
-        ),
-        "parent folder restores cleanly"
-    );
-    let (conflict_id, _) = upload_dav(&test, &dir.id, &user, "notes.txt", 0x44, 512).await;
-    assert_eq!(
-        test.restore_deleted_dav_node(target, &file_id)
-            .await
-            .expect("restore conflicting file"),
-        DavRestoreOutcome::NameConflict,
-        "restore refuses to overwrite a live sibling sharing the same name"
-    );
-
-    let purged = test
-        .purge_deleted_dav_node(target, &file_id)
-        .await
-        .expect("purge file")
-        .expect("file existed in trash");
-    assert_eq!(
-        purged.zeroed_blob_paths,
-        vec![BlobKey::for_id(&blob_id)],
-        "manual purge returns zeroed blob key for post-commit object deletion"
-    );
-    assert_eq!(
-        test.blob_ref_count(&blob_id).await.expect("rc"),
-        None,
-        "purged blob row deleted at ref_count 0"
-    );
-    assert_eq!(
-        test.org_storage_counters().await.expect("cnt").used_bytes,
-        512,
-        "only the live sibling's bytes remain counted"
-    );
-    assert!(
-        test.get_dav_node(&conflict_id)
-            .await
-            .expect("get live")
-            .is_some(),
-        "live sibling stays intact"
-    );
-    test.teardown().await;
-}
-
-/// The names at the top of the personal Trash of `user`, sorted.
-async fn trashed_names(test: &TestStore, user: &str) -> Vec<String> {
-    let mut names: Vec<String> = test
-        .list_deleted_dav_nodes(DavTrashTarget::Personal(user), None)
-        .await
-        .expect("trash")
-        .into_iter()
-        .map(|item| item.name)
-        .collect();
-    names.sort();
-    names
+    let zeroed = drive.purge(&file).await;
+    assert_eq!(zeroed, [BlobKey::for_id(&blob)], "the object to delete");
+    drive.holds(&blob, None, 512, "the purge").await;
+    assert!(drive.is_live(&sibling).await, "it stays intact");
 }
 
 /// `Overwrite: T` deletes the destination as `DELETE` does (RFC 4918 §9.8.4, §9.9.3):
@@ -192,83 +109,32 @@ async fn trashed_names(test: &TestStore, user: &str) -> Vec<String> {
 async fn dav_overwrite_by_move_or_copy_sends_the_destination_to_the_trash() {
     let test = common::setup().await;
     let user = common::user(&test, "dav_overwrite_user").await;
-    let root = test.ensure_personal_root(&user).await.expect("root");
-    let docs = test
-        .create_dav_collection(&root.id, "Docs", &user, None, &[], &FREE)
-        .await
-        .expect("mkcol Docs");
-    let (report, report_blob) = upload_dav(&test, &docs.id, &user, "report.pdf", 0x61, 1000).await;
-    let (_, kept_blob) = upload_dav(&test, &docs.id, &user, "kept.txt", 0x62, 300).await;
-    test.delete_dav_node(&report, &user, &FREE)
-        .await
-        .expect("trash report.pdf");
-    let tmp = test
-        .create_dav_collection(&root.id, "Docs.tmp", &user, None, &[], &FREE)
-        .await
-        .expect("mkcol Docs.tmp");
-    let (_, new_blob) = upload_dav(&test, &tmp.id, &user, "new.txt", 0x63, 200).await;
+    let drive = Drive::personal(&test, &user).await;
+    let docs = drive.folder("Docs").await;
+    let (report, report_blob) = docs.upload("report.pdf", 0x61, 1000).await;
+    let (_, kept_blob) = docs.upload("kept.txt", 0x62, 300).await;
+    drive.trash(&report).await;
+    let tmp = drive.folder("Docs.tmp").await;
+    let (_, new_blob) = tmp.upload("new.txt", 0x63, 200).await;
 
-    let moved = test
-        .move_dav_subtree(MoveDavParams {
-            source_id: &tmp.id,
-            dest_parent_id: &root.id,
-            dest_name: "Docs",
-            overwrite: true,
-            actor_id: &user,
-            guard: FREE,
-        })
-        .await
-        .expect("move over Docs");
-    let replaced = matches!(moved, CopyMoveOutcome::Done { created: false, .. });
-    assert!(replaced, "the move replaced Docs");
-    let trashed = trashed_names(&test, &user).await;
+    drive.move_over(&tmp.at, "Docs").await;
+    let trashed = drive.trashed().await;
     assert_eq!(
         trashed,
         ["Docs", "report.pdf"],
-        "Docs and what was in its trash"
+        "with what was in its trash"
     );
     for blob in [&report_blob, &kept_blob, &new_blob] {
-        let rc = test.blob_ref_count(blob).await.expect("rc");
-        assert_eq!(rc, Some(1), "every blob keeps its reference");
+        drive.holds(blob, Some(1), 1500, "the move").await;
     }
-    assert_eq!(
-        test.org_storage_counters().await.expect("cnt").used_bytes,
-        1500,
-        "what the move replaced is counted while it is in the Trash"
-    );
 
-    let other = test
-        .create_dav_collection(&root.id, "Other", &user, None, &[], &FREE)
-        .await
-        .expect("mkcol Other");
-    let (_, other_blob) = upload_dav(&test, &other.id, &user, "x.txt", 0x64, 100).await;
-    let copied = test
-        .copy_dav_subtree(CopyDavParams {
-            source_id: &tmp.id,
-            dest_parent_id: &root.id,
-            dest_name: "Other",
-            actor_id: &user,
-            depth_zero: false,
-            overwrite: true,
-            storage_cap: 10_000_000,
-            guard: FREE,
-        })
-        .await
-        .expect("copy over Other");
-    let replaced = matches!(copied, CopyMoveOutcome::Done { created: false, .. });
-    assert!(replaced, "the copy replaced Other");
-    let trashed = trashed_names(&test, &user).await;
-    assert_eq!(trashed, ["Docs", "Other", "report.pdf"], "and Other");
-    let rc = test.blob_ref_count(&other_blob).await.expect("rc");
-    assert_eq!(rc, Some(1), "the replaced file keeps its reference");
-    let rc = test.blob_ref_count(&new_blob).await.expect("rc");
-    assert_eq!(rc, Some(2), "the copy adds a reference");
-    assert_eq!(
-        test.org_storage_counters().await.expect("cnt").used_bytes,
-        1800,
-        "the copy adds its bytes; what it replaced keeps its own in the Trash"
-    );
-    test.teardown().await;
+    let other = drive.folder("Other").await;
+    let (_, other_blob) = other.upload("x.txt", 0x64, 100).await;
+    drive.copy(&tmp.at, "Other", Over::Something).await;
+    assert_eq!(drive.trashed().await, ["Docs", "Other", "report.pdf"]);
+    // The copy adds its bytes; what it replaced keeps its own in the Trash.
+    drive.holds(&other_blob, Some(1), 1800, "the copy").await;
+    drive.holds(&new_blob, Some(2), 1800, "the copy").await;
 }
 
 /// A node comes back from the Trash with the modification time clients read and the
@@ -277,541 +143,317 @@ async fn dav_overwrite_by_move_or_copy_sends_the_destination_to_the_trash() {
 async fn dav_restore_keeps_the_modification_time_and_the_etag() {
     let test = common::setup().await;
     let user = common::user(&test, "dav_restore_mtime_user").await;
-    let root = test.ensure_personal_root(&user).await.expect("root");
-    let solo = test
-        .put_dav_empty_resource(PutEmptyDav {
-            parent_id: &root.id,
-            name: "solo.txt",
-            content_type: "text/plain",
-            actor_id: &user,
-            mtime: Some(1_700_000_000_000),
-            reservation: None,
-            complete_upload: None,
-            guard: FREE,
-        })
-        .await
-        .expect("put solo.txt")
-        .node;
-    test.delete_dav_node(&solo.id, &user, &FREE)
-        .await
-        .expect("trash solo.txt");
-    let target = DavTrashTarget::Personal(&user);
-    let DavRestoreOutcome::Restored(back) = test
-        .restore_deleted_dav_node(target, &solo.id)
-        .await
-        .expect("restore solo.txt")
-    else {
+    let drive = Drive::personal(&test, &user).await;
+    let solo = test.put_dav_empty_resource(PutEmptyDav {
+        parent_id: &drive.at,
+        name: "solo.txt",
+        content_type: "text/plain",
+        actor_id: &user,
+        mtime: Some(1_700_000_000_000),
+        reservation: None,
+        complete_upload: None,
+        guard: FREE,
+    });
+    let solo = solo.await.expect("put solo.txt").node;
+    drive.trash(&solo.id).await;
+    let DavRestoreOutcome::Restored(back) = drive.restore(&solo.id).await else {
         panic!("solo.txt restores");
     };
-    assert_eq!(
-        back.updated_at, 1_700_000_000_000,
-        "the client's mtime stays"
-    );
-    assert_eq!(back.etag, solo.etag, "the etag stays, as the content did");
-    test.teardown().await;
+    let kept = (back.updated_at, back.etag);
+    assert_eq!(kept, (1_700_000_000_000, solo.etag));
 }
 
 async fn grant_tier(test: &TestStore, op: &str, org_id: &str, tier: Tier, now: i64) {
-    let req = EntitlementGrantRequest {
+    let grant = EntitlementGrantRequest {
         tier: Some(tier),
         overrides: EntitlementOverrides::default(),
         reason: format!("set {tier}"),
         ..EntitlementGrantRequest::default()
-    }
-    .checked()
-    .expect("valid grant");
-    let mut a = sample_audit(op, "grant_org_entitlements", now);
-    a.target_org_id = Some(org_id);
-    let out = test
-        .for_org(org_id)
-        .expect("org")
-        .grant_plan(&PlanGrant {
-            grant: &req,
-            granted_by: Some(op),
-            audit: &a,
-        })
-        .await
-        .expect("grant");
-    assert!(
-        matches!(out, PlanGrantOutcome::Granted(_)),
-        "expected Granted, got {out:?}"
-    );
+    };
+    let audit = NewOperatorAudit {
+        target_org_id: Some(org_id),
+        ..sample_audit(op, "grant_org_entitlements", now)
+    };
+    let grant = PlanGrant {
+        grant: &grant.checked().expect("valid grant"),
+        granted_by: Some(op),
+        audit: &audit,
+    };
+    let org = test.for_org(org_id).expect("org");
+    let granted = org.grant_plan(&grant).await.expect("asked");
+    assert!(matches!(granted, PlanGrantOutcome::Granted(_)), "{tier}");
+}
+
+/// A new organization with this administrator: its store, itself and its workspace.
+async fn organization_of(test: &TestStore, name: &str, admin: &str) -> (Store, [String; 2]) {
+    let unset = test.scoped(Tenant::Unset);
+    let (org_id, workspace_id) = common::organization(&unset, name).await;
+    let org = test.for_org(&org_id).expect("org");
+    let joined = org.add_organization_member(admin, OrgRole::Admin).await;
+    joined.expect("the administrator joins");
+    (org, [org_id, workspace_id])
+}
+
+/// Uploads a file that went to the Trash at that time: the file and its blob.
+async fn trashed_at(
+    test: &TestStore,
+    drive: &Drive,
+    (name, content): (&str, u8),
+    at: i64,
+) -> (String, String) {
+    let (file, blob) = drive.upload(name, content, 512).await;
+    drive.trash(&file).await;
+    let at = time_sql(at);
+    let stamped = format!("UPDATE dav_nodes SET deleted_at = {at} WHERE id = '{file}'");
+    let stamped = run(&test.system(), stamped).await;
+    assert_eq!(stamped, 1, "the file in the Trash");
+    (file, blob)
 }
 
 #[tokio::test]
 async fn dav_auto_purge_respects_entitlement_trash_retention_days() {
     let test = common::setup().await;
     test.set_entitlement_mode(EntitlementMode::On);
-    let unset = test.scoped(Tenant::Unset);
     let owner = common::user(&test, "ret_owner").await;
-    let (free_org, _) = common::organization(&unset, "FreeOrg").await;
-    let (ent_org, _) = common::organization(&unset, "EnterpriseOrg").await;
     let now = 2_000_000_000_000_i64;
     let t0 = now - 10 * DAY_MS;
-    grant_tier(&test, &owner, &free_org, Tier::Free, t0).await;
-    grant_tier(&test, &owner, &ent_org, Tier::Enterprise, t0).await;
-
-    let mut free_blob = String::new();
-    let mut ent_file = String::new();
-    for (org_id, byte, is_free) in [(&free_org, 0x61_u8, true), (&ent_org, 0x62_u8, false)] {
-        let scoped = test.for_org(org_id).expect("scoped");
-        scoped
-            .add_organization_member(&owner, OrgRole::Admin)
-            .await
-            .expect("join org");
-        let root = scoped.ensure_personal_root(&owner).await.expect("root");
-        let (fid, bid) = upload_dav(&scoped, &root.id, &owner, "old.bin", byte, 1024).await;
-        scoped
-            .delete_dav_node(&fid, &owner, &FREE)
-            .await
-            .expect("soft-delete");
-        test.system()
-            .execute_unchecked(&format!(
-                "UPDATE dav_nodes SET deleted_at = to_timestamp({t0}::double precision / 1000.0) \
-                 WHERE id = '{fid}'"
-            ))
-            .await
-            .expect("stamp deleted_at");
-        if is_free {
-            free_blob = bid;
-        } else {
-            ent_file = fid;
-        }
+    let mut trashed = Vec::new();
+    for (name, tier, content) in [
+        ("FreeOrg", Tier::Free, 0x61),
+        ("EnterpriseOrg", Tier::Enterprise, 0x62),
+    ] {
+        let (org, [org_id, _]) = organization_of(&test, name, &owner).await;
+        grant_tier(&test, &owner, &org_id, tier, t0).await;
+        let drive = Drive::personal(&org, &owner).await;
+        let (_, blob) = trashed_at(&test, &drive, ("old.bin", content), t0).await;
+        trashed.push((drive, blob));
     }
-
-    let purged = test
-        .system()
-        .purge_dav_trash_due(now, 30 * DAY_MS, 200)
-        .await
-        .expect("purge dav trash due");
-    assert_eq!(
-        purged.deleted_nodes, 1,
-        "only FREE org's trashed file is purged"
-    );
-    assert_eq!(
-        purged.zeroed_blob_paths,
-        vec![BlobKey::for_id(&free_blob)],
-        "FREE org's zeroed blob returned for post-commit delete"
-    );
-    let page = Paging {
-        page: 0,
-        per_page: std::num::NonZeroU32::new(50).expect("page size"),
+    let [(free, free_blob), (enterprise, _)] = &trashed[..] else {
+        panic!("two organizations");
     };
-    let free_items = test
-        .for_org(&free_org)
-        .expect("free")
-        .list_deleted_dav_nodes(DavTrashTarget::Personal(&owner), Some(page))
-        .await
-        .expect("list free");
-    assert!(free_items.is_empty(), "FREE org's expired trash is gone");
-    let ent_items = test
-        .for_org(&ent_org)
-        .expect("ent")
-        .list_deleted_dav_nodes(DavTrashTarget::Personal(&owner), Some(page))
-        .await
-        .expect("list ent");
-    assert_eq!(
-        ent_items.len(),
-        1,
-        "ENTERPRISE keeps trashed file indefinitely"
-    );
-    assert_eq!(ent_items[0].id, ent_file, "enterprise item preserved");
-    test.teardown().await;
+    let system = test.system();
+    let purged = system.purge_dav_trash_due(now, 30 * DAY_MS, 200).await;
+    let purged = purged.expect("purged");
+    assert_eq!(purged.deleted_nodes, 1, "only of the FREE org");
+    assert_eq!(purged.zeroed_blob_paths, [BlobKey::for_id(free_blob)]);
+    assert_eq!(free.trashed().await, [""; 0], "its expired trash is gone");
+    let kept = enterprise.trashed().await;
+    assert_eq!(kept, ["old.bin"], "ENTERPRISE keeps it indefinitely");
 }
 
 /// Removes the organization of `scoped` for good, as its administrator `admin` asks to
-/// delete it by its `name` and the housekeeping purges it once its wait ends at `now`.
-async fn purged(scoped: &Store, admin: &str, name: &str, now: i64) -> RemovedOrganization {
-    let asked = scoped
-        .ask_org_deletion(admin, name, now, now)
-        .await
-        .expect("asked");
+/// delete it by its `name` and the housekeeping purges it once its wait ends at `now`:
+/// the objects to delete.
+async fn purged(scoped: &Store, admin: &str, name: &str, now: i64) -> Vec<String> {
+    let asked = scoped.ask_org_deletion(admin, name, now, now).await;
+    let asked = asked.expect("asked");
     assert!(matches!(asked, OrgDeletionAsked::Scheduled(_)), "{asked:?}");
-    scoped
-        .purge_organization(OrgPurger::Housekeeping, now)
-        .await
-        .expect("purged")
-        .expect("the organization is removed")
+    let purger = OrgPurger::Housekeeping;
+    let removed = scoped.purge_organization(purger, now).await;
+    let removed = removed.expect("purged").expect("it is removed");
+    removed.purged.zeroed_blob_paths
+}
+
+/// Stores a board of the workspace.
+async fn board(store: &Store, workspace_id: &str, user_id: &str) -> String {
+    let mut board = Container {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        kind: ContainerKind::Board,
+        title: "Old board".to_owned(),
+        ..Container::default()
+    };
+    let stored = store.insert_container(&mut board, user_id).await;
+    stored.expect("a board");
+    board.id
+}
+
+/// The register of what was destroyed.
+async fn destructions(test: &TestStore) -> Vec<PrivacyDestructionEntry> {
+    let system = test.system();
+    let page = system.list_privacy_destructions(RegisterQuery::default());
+    page.await.expect("the register").entries
 }
 
 #[tokio::test]
 async fn org_purge_and_empty_workspace_trash_free_blobs() {
     let test = common::setup().await;
-    let unset = test.scoped(Tenant::Unset);
     let admin = common::user(&test, "org_purge_admin").await;
-    let (org_id, ws_id) = common::organization(&unset, "EphemeralLab").await;
-    let scoped = test.for_org(&org_id).expect("org");
-    scoped
-        .add_organization_member(&admin, OrgRole::Admin)
-        .await
-        .expect("join org");
-    let ws_root = scoped
-        .ensure_workspace_root(&ws_id, &admin)
-        .await
-        .expect("ws root");
-    let (f1, b1) = upload_dav(&scoped, &ws_root.id, &admin, "draft.pdf", 0x71, 4096).await;
-    let (f2, b2) = upload_dav(&scoped, &ws_root.id, &admin, "live.pdf", 0x72, 2048).await;
+    let (org, [_, ws_id]) = organization_of(&test, "EphemeralLab", &admin).await;
+    let drive = Drive::shared(&org, &ws_id, &admin).await;
+    let (draft, draft_blob) = drive.upload("draft.pdf", 0x71, 4096).await;
+    let (live, live_blob) = drive.upload("live.pdf", 0x72, 2048).await;
+    let board = board(&org, &ws_id, &admin).await;
+    let trashed = org.delete_container(&board, &admin).await;
+    trashed.expect("trash board");
+    drive.trash(&draft).await;
 
-    let mut board = fvoci_model::Container {
-        id: new_id(),
-        workspace_id: ws_id.clone(),
-        kind: ContainerKind::Board,
-        title: "Old board".to_owned(),
-        ..fvoci_model::Container::default()
+    let target = DavTrashTarget::Workspace {
+        workspace_id: &ws_id,
+        also_personal_of: None,
     };
-    scoped
-        .insert_container(&mut board, &admin)
-        .await
-        .expect("insert board");
-    scoped
-        .delete_container(&board.id, &admin)
-        .await
-        .expect("trash board");
-    scoped
-        .delete_dav_node(&f1, &admin, &FREE)
-        .await
-        .expect("trash f1");
+    let emptied = org.empty_workspace_trash(&ws_id, None, ContainerKinds::EVERY, Some(target));
+    let emptied = emptied.await.expect("empty trash");
+    let purged_counts = (emptied.purged_containers, emptied.purged_files);
+    assert_eq!(purged_counts, (1, 1), "one board, one DAV file");
+    let zeroed = emptied.zeroed_blob_paths;
+    assert_eq!(zeroed, [BlobKey::for_id(&draft_blob)]);
+    drive.holds(&live_blob, Some(1), 2048, "emptying").await;
+    assert!(drive.is_live(&live).await, "live.pdf is untouched");
 
-    let emptied = scoped
-        .empty_workspace_trash(
-            &ws_id,
-            None,
-            ContainerKinds::EVERY,
-            Some(DavTrashTarget::Workspace {
-                workspace_id: &ws_id,
-                also_personal_of: None,
-            }),
-        )
-        .await
-        .expect("empty trash");
-    assert_eq!(emptied.purged_containers, 1, "one trashed board purged");
-    assert_eq!(emptied.purged_files, 1, "one trashed DAV file purged");
-    assert_eq!(
-        emptied.zeroed_blob_paths,
-        vec![BlobKey::for_id(&b1)],
-        "empty workspace trash returns zeroed DAV blob"
-    );
-    assert_eq!(
-        scoped.org_storage_counters().await.expect("cnt").used_bytes,
-        2048,
-        "only live.pdf remains counted after empty trash"
-    );
-    assert!(
-        scoped.get_dav_node(&f2).await.expect("get f2").is_some(),
-        "live.pdf untouched by empty trash"
-    );
-
-    let removed = purged(&scoped, &admin, "EphemeralLab", test.now_millis()).await;
-    assert_eq!(
-        removed.purged.zeroed_blob_paths,
-        vec![BlobKey::for_id(&b2)],
-        "the purge returns the live DAV blob for its delete after the commit"
-    );
-    let destructions = test
-        .system()
-        .list_privacy_destructions(RegisterQuery::default())
-        .await
-        .expect("destructions");
-    assert!(
-        destructions
-            .entries
-            .iter()
-            .any(|e| e.kind == PrivacyDestructionKind::OrgPurgedGrace),
-        "the purge is recorded in the 0%-PII privacy_destruction_log"
-    );
-    test.teardown().await;
+    let zeroed = purged(&org, &admin, "EphemeralLab", test.now_millis()).await;
+    assert_eq!(zeroed, [BlobKey::for_id(&live_blob)], "the live blob");
+    let destroyed = destructions(&test).await;
+    let mut destroyed = destroyed.iter().map(|entry| entry.kind);
+    let is_recorded = destroyed.any(|kind| kind == PrivacyDestructionKind::OrgPurgedGrace);
+    assert!(is_recorded, "in the 0%-PII privacy_destruction_log");
 }
 
 #[tokio::test]
 async fn signup_valve_waitlist_and_feedback_lifecycle() {
     let test = common::setup().await;
     let user = common::user(&test, "feedback_user").await;
+    let system = test.system();
     let now = test.now_millis();
 
-    assert_eq!(
-        test.system()
-            .signup_valve()
-            .await
-            .expect("default valve")
-            .valve,
-        SignupValve::Open,
-        "default signup valve is open"
-    );
-    let a1 = sample_audit(&user, "update_signup_valve", now);
-    let updated = test
-        .system()
-        .set_signup_valve(SignupValve::Waitlist, now, &a1)
-        .await
-        .expect("set waitlist");
-    assert_eq!(updated.valve, SignupValve::Waitlist, "valve persisted");
-    assert_eq!(updated.updated_at, Some(now), "updated_at recorded");
+    let valve = system.signup_valve().await.expect("default valve").valve;
+    assert_eq!(valve, SignupValve::Open, "default signup valve is open");
+    let audit = sample_audit(&user, "update_signup_valve", now);
+    let set = system.set_signup_valve(SignupValve::Waitlist, now, &audit);
+    let set = set.await.expect("set waitlist");
+    let expected = (SignupValve::Waitlist, Some(now));
+    assert_eq!((set.valve, set.updated_at), expected);
 
-    let created = test
-        .system()
-        .join_waitlist("Waiter@Example.Edu", "Research lab", "ko", now)
-        .await
-        .expect("record waitlist");
-    assert!(created, "first waitlist insert returns true");
-    let dup = test
-        .system()
-        .join_waitlist("waiter@example.edu", "Research lab", "ko", now + 1000)
-        .await
-        .expect("duplicate waitlist");
-    assert!(!dup, "case-insensitive duplicate insert is idempotent");
-
-    let page = test
-        .system()
-        .list_waitlist(RegisterQuery::default())
-        .await
-        .expect("list waitlist");
-    assert_eq!(page.total, 1, "one waitlist row stored");
-    let entry_id = page.entries[0].id.clone();
-
-    let a2 = sample_audit(&user, "erase_waitlist_entry", now + 2000);
-    let erased = test
-        .system()
-        .erase_waitlist_entry(&entry_id, &user, now + 2000, &a2)
-        .await
-        .expect("erase waitlist");
-    assert!(erased, "waitlist entry erased");
-    let destructions = test
-        .system()
-        .list_privacy_destructions(RegisterQuery::default())
-        .await
-        .expect("destructions");
-    let erasure = destructions
-        .entries
-        .iter()
-        .find(|e| e.kind == PrivacyDestructionKind::WaitlistErased)
-        .expect("waitlist erasure logged in privacy_destruction_log");
+    for (email, at, is_new) in [
+        ("Waiter@Example.Edu", now, true),
+        ("waiter@example.edu", now + 1000, false),
+    ] {
+        let joined = system.join_waitlist(email, "Research lab", "ko", at).await;
+        assert_eq!(joined.expect("asked"), is_new, "of either case");
+    }
+    let waiting = system.list_waitlist(RegisterQuery::default()).await;
+    let waiting = waiting.expect("list waitlist");
+    assert_eq!(waiting.total, 1, "one waitlist row stored");
+    let entry = &waiting.entries[0].id;
+    let audit = sample_audit(&user, "erase_waitlist_entry", now + 2000);
+    let erased = system.erase_waitlist_entry(entry, &user, now + 2000, &audit);
+    assert!(erased.await.expect("asked"), "waitlist entry erased");
+    let destroyed = destructions(&test).await.into_iter();
+    let mut destroyed = destroyed.filter(|e| e.kind == PrivacyDestructionKind::WaitlistErased);
+    let erasure = destroyed.next().expect("the erasure is logged");
     // Nothing derived from the address: a digest of it is found again by hashing a guess.
-    let by_row = subject_ref_hash("waitlist", &entry_id);
-    assert_eq!(
-        erasure.subject_ref, by_row,
-        "the digest is of the row's identifier"
-    );
+    let by_row = subject_ref_hash("waitlist", entry);
+    assert_eq!(erasure.subject_ref, by_row, "of the row's identifier");
     for address in ["waiter@example.edu", "Waiter@Example.Edu"] {
         let guess = subject_ref_hash("waitlist", address);
         assert_ne!(erasure.subject_ref, guess, "no digest of the address");
     }
 
-    let fb = ValidatedFeedback {
+    let feedback = ValidatedFeedback {
         category: FeedbackCategory::Bug,
         summary: "Trash dialog shortcut".to_owned(),
         message: "Escape closes cleanly.".to_owned(),
         contact_email: "reply@example.edu".to_owned(),
     };
-    let submitted = test
-        .system()
-        .create_feedback_submission(&user, &fb, now + 3000)
-        .await
-        .expect("create feedback");
-    let fb_page = test
-        .system()
-        .list_feedback_submissions(RegisterQuery::default())
-        .await
-        .expect("list feedback");
-    assert_eq!(fb_page.entries.len(), 1, "one feedback row listed");
-    assert_eq!(fb_page.entries[0].id, submitted.id, "matching feedback id");
-    let a3 = sample_audit(&user, "delete_feedback", now + 4000);
-    assert!(
-        test.system()
-            .delete_feedback_submission(&submitted.id, &a3)
-            .await
-            .expect("delete feedback"),
-        "operator feedback delete succeeds"
-    );
-    test.teardown().await;
+    let submitted = system.create_feedback_submission(&user, &feedback, now + 3000);
+    let submitted = submitted.await.expect("create feedback").id;
+    let listed = system.list_feedback_submissions(RegisterQuery::default());
+    let listed = listed.await.expect("list feedback").entries;
+    let listed: Vec<&str> = listed.iter().map(|one| &*one.id).collect();
+    assert_eq!(listed, [&submitted]);
+    let audit = sample_audit(&user, "delete_feedback", now + 4000);
+    let deleted = system.delete_feedback_submission(&submitted, &audit).await;
+    assert!(deleted.expect("asked"), "operator feedback delete succeeds");
+}
+
+/// Creates a further workspace of the organization.
+async fn workspace(store: &Store, title: &str, creator: &str) -> String {
+    let workspace = Workspace {
+        id: new_id(),
+        title: title.to_owned(),
+        ..Workspace::default()
+    };
+    let created = store.create_named_workspace(&workspace, creator).await;
+    created.expect("create workspace");
+    workspace.id
 }
 
 #[tokio::test]
 async fn multi_workspace_org_purge_holds_lock_rank_and_frees_all_blobs() {
     let test = common::setup().await;
-    let unset = test.scoped(Tenant::Unset);
     let admin = common::user(&test, "multi_ws_org_admin").await;
-    let (org_id, ws1) = common::organization(&unset, "MultiWsLab").await;
-    let scoped = test.for_org(&org_id).expect("org");
-    scoped
-        .add_organization_member(&admin, OrgRole::Admin)
-        .await
-        .expect("join org");
-
-    let ws2 = new_id();
-    scoped
-        .create_named_workspace(
-            &Workspace {
-                id: ws2.clone(),
-                title: "Second Workspace".to_owned(),
-                ..Workspace::default()
-            },
-            &admin,
-        )
-        .await
-        .expect("create second workspace");
-
+    let (org, [_, first]) = organization_of(&test, "MultiWsLab", &admin).await;
+    let second = workspace(&org, "Second Workspace", &admin).await;
     // Seed boards + blocks + WebDAV files across BOTH workspaces + personal drive,
     // including a deduplicated blob shared across workspaces.
-    let mut expected_blobs = Vec::new();
-    for (ws, byte, file) in [(&ws1, 0x81_u8, "a.bin"), (&ws2, 0x82_u8, "b.bin")] {
-        let mut board = fvoci_model::Container {
-            id: new_id(),
-            workspace_id: ws.clone(),
-            kind: ContainerKind::Board,
-            title: format!("Board {file}"),
-            ..fvoci_model::Container::default()
-        };
-        scoped
-            .insert_container(&mut board, &admin)
-            .await
-            .expect("insert board");
-        let mut card = fvoci_model::Block {
-            id: new_id(),
-            container_id: board.id.clone(),
-            block_type: fvoci_model::BlockType::Card,
-            title: "Card".to_owned(),
-            ..fvoci_model::Block::default()
-        };
-        scoped
-            .insert_block(&mut card, &admin)
-            .await
-            .expect("insert card");
-        let root = scoped
-            .ensure_workspace_root(ws, &admin)
-            .await
-            .expect("root");
-        let (_, b_unique) = upload_dav(&scoped, &root.id, &admin, file, byte, 1024).await;
-        expected_blobs.push(BlobKey::for_id(&b_unique));
-        let (_, b_shared) = upload_dav(&scoped, &root.id, &admin, "shared.bin", 0x83, 512).await;
-        expected_blobs.push(BlobKey::for_id(&b_shared));
+    let personal = Drive::personal(&org, &admin).await;
+    let mut blobs = vec![personal.upload("mine.bin", 0x84, 256).await.1];
+    for (ws, content, name) in [(&first, 0x81, "a.bin"), (&second, 0x82, "b.bin")] {
+        let board = board(&org, ws, &admin).await;
+        let mut card = [new_block(&board, "", BlockType::Card)];
+        common::insert_blocks(&org, &mut card, &admin).await;
+        let drive = Drive::shared(&org, ws, &admin).await;
+        blobs.push(drive.upload(name, content, 1024).await.1);
+        blobs.push(drive.upload("shared.bin", 0x83, 512).await.1);
     }
-    let personal_root = scoped.ensure_personal_root(&admin).await.expect("personal");
-    let (_, b_personal) =
-        upload_dav(&scoped, &personal_root.id, &admin, "mine.bin", 0x84, 256).await;
-    expected_blobs.push(BlobKey::for_id(&b_personal));
-    expected_blobs.sort_unstable();
-    expected_blobs.dedup();
-
-    let removed = purged(&scoped, &admin, "MultiWsLab", test.now_millis()).await;
+    let mut expected: Vec<String> = blobs.iter().map(|id| BlobKey::for_id(id)).collect();
+    expected.sort_unstable();
+    expected.dedup();
+    assert_eq!(expected.len(), 4, "one is shared");
+    let zeroed = purged(&org, &admin, "MultiWsLab", test.now_millis()).await;
     assert_eq!(
-        removed.purged.zeroed_blob_paths, expected_blobs,
-        "all blobs across both workspaces and personal drive are zeroed and returned"
+        zeroed, expected,
+        "of both workspaces and the personal drive"
     );
-    test.teardown().await;
 }
 
 #[tokio::test]
 async fn dav_auto_purge_skips_soft_deleted_workspaces_without_starving_active_orgs() {
     let test = common::setup().await;
-    let unset = test.scoped(Tenant::Unset);
     let owner = common::user(&test, "starve_owner").await;
-    let (org_a, _) = common::organization(&unset, "StarveOrgA").await;
-    let (org_b, ws_b) = common::organization(&unset, "StarveOrgB").await;
     let now = 2_000_000_000_000_i64;
-    let older = now - 60 * DAY_MS;
-    let newer = now - 40 * DAY_MS;
+    let (older, newer) = (now - 60 * DAY_MS, now - 40 * DAY_MS);
 
-    let scoped_a = test.for_org(&org_a).expect("org_a");
-    scoped_a
-        .add_organization_member(&owner, OrgRole::Admin)
-        .await
-        .expect("join a");
-    let trashed_ws = new_id();
-    scoped_a
-        .create_named_workspace(
-            &Workspace {
-                id: trashed_ws.clone(),
-                title: "TrashedWs".to_owned(),
-                ..Workspace::default()
-            },
-            &owner,
-        )
-        .await
-        .expect("create ws in org A");
-    let root_a = scoped_a
-        .ensure_workspace_root(&trashed_ws, &owner)
-        .await
-        .expect("root A");
-    for i in 0..5_u8 {
-        let (fid, _) = upload_dav(
-            &scoped_a,
-            &root_a.id,
-            &owner,
-            &format!("f{i}.txt"),
-            0x90 + i,
-            256,
-        )
-        .await;
-        scoped_a
-            .delete_dav_node(&fid, &owner, &FREE)
-            .await
-            .expect("trash A file");
-        test.system()
-            .execute_unchecked(&format!(
-                "UPDATE dav_nodes SET deleted_at = to_timestamp({older}::double precision / 1000.0) \
-                 WHERE id = '{fid}'"
-            ))
-            .await
-            .expect("stamp A deleted_at");
+    let (starving, _) = organization_of(&test, "StarveOrgA", &owner).await;
+    let trashed_ws = workspace(&starving, "TrashedWs", &owner).await;
+    let drive = Drive::shared(&starving, &trashed_ws, &owner).await;
+    for (name, content) in [
+        ("f0.txt", 0x90),
+        ("f1.txt", 0x91),
+        ("f2.txt", 0x92),
+        ("f3.txt", 0x93),
+        ("f4.txt", 0x94),
+    ] {
+        trashed_at(&test, &drive, (name, content), older).await;
     }
-    scoped_a
-        .trash_workspace(&trashed_ws, &owner)
-        .await
-        .expect("soft-delete ws in org A");
+    let trashed = starving.trash_workspace(&trashed_ws, &owner).await;
+    trashed.expect("soft-delete ws in org A");
+    let (active, [_, ws]) = organization_of(&test, "StarveOrgB", &owner).await;
+    let drive = Drive::shared(&active, &ws, &owner).await;
+    let (_, blob) = trashed_at(&test, &drive, ("due.txt", 0x99), newer).await;
 
-    let scoped_b = test.for_org(&org_b).expect("org_b");
-    scoped_b
-        .add_organization_member(&owner, OrgRole::Admin)
-        .await
-        .expect("join b");
-    let root_b = scoped_b
-        .ensure_workspace_root(&ws_b, &owner)
-        .await
-        .expect("root B");
-    let (fid_b, bid_b) = upload_dav(&scoped_b, &root_b.id, &owner, "due.txt", 0x99, 512).await;
-    scoped_b
-        .delete_dav_node(&fid_b, &owner, &FREE)
-        .await
-        .expect("trash B file");
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE dav_nodes SET deleted_at = to_timestamp({newer}::double precision / 1000.0) \
-             WHERE id = '{fid_b}'"
-        ))
-        .await
-        .expect("stamp B deleted_at");
-
-    let purged = test
-        .system()
-        .purge_dav_trash_due(now, 30 * DAY_MS, 5)
-        .await
-        .expect("purge dav trash due");
+    let system = test.system();
+    let purged = system.purge_dav_trash_due(now, 30 * DAY_MS, 5).await;
+    let purged = purged.expect("purged");
     assert_eq!(
         purged.deleted_nodes, 1,
-        "Org B's active-workspace expired DAV node is purged without starvation by Org A's trashed workspace"
+        "Org A's five do not starve Org B's"
     );
-    assert_eq!(
-        purged.zeroed_blob_paths,
-        vec![BlobKey::for_id(&bid_b)],
-        "Org B's zeroed blob returned"
-    );
-    test.teardown().await;
+    assert_eq!(purged.zeroed_blob_paths, [BlobKey::for_id(&blob)]);
 }
 
 #[tokio::test]
 async fn uploads_trigger_blocks_trashed_dav_collection() {
     let test = common::setup().await;
     let user = common::user(&test, "upload_guard_user").await;
-    let root = test.ensure_personal_root(&user).await.expect("root");
-    let folder = test
-        .create_dav_collection(&root.id, "incoming", &user, None, &[], &FREE)
-        .await
-        .expect("mkcol");
+    let drive = Drive::personal(&test, &user).await;
+    let folder = drive.folder("incoming").await;
     let now = test.now_millis();
-    let live_upload = Upload {
+    let live = Upload {
         id: new_id(),
         user_id: user.clone(),
         workspace_id: String::new(),
-        container_id: folder.id.clone(),
+        container_id: folder.at.clone(),
         name: "a.txt".to_owned(),
         size: 100,
         content_type: "text/plain".to_owned(),
@@ -835,99 +477,54 @@ async fn uploads_trigger_blocks_trashed_dav_collection() {
         completed_file_id: String::new(),
         client_mtime: None,
     };
-    test.create_tus_upload(&live_upload, Some(10_000_000))
-        .await
-        .expect("upload against live DAV collection succeeds");
-    test.delete_dav_node(&folder.id, &user, &FREE)
-        .await
-        .expect("soft-delete collection");
-
+    let opened = test.create_tus_upload(&live, Some(10_000_000)).await;
+    opened.expect("upload against live DAV collection succeeds");
+    drive.trash(&folder.at).await;
     // Existing in-flight upload can still be closed/updated after its parent is trashed.
-    let closed_rows = test
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE uploads SET closed_at = to_timestamp({now}::double precision / 1000.0) \
-             WHERE id = '{}'",
-            live_upload.id
-        ))
-        .await
-        .expect("updating closed_at on existing upload succeeds");
-    assert_eq!(closed_rows, 1, "existing upload updated cleanly");
-
+    let (id, at) = (&live.id, time_sql(now));
+    let closed = format!("UPDATE uploads SET closed_at = {at} WHERE id = '{id}'");
+    assert_eq!(run(&test.system(), closed).await, 1);
     // Opening a NEW upload against the soft-deleted DAV collection is rejected by DB trigger.
-    let mut late_upload = live_upload.clone();
-    late_upload.id = new_id();
-    let err = test
-        .create_tus_upload(&late_upload, Some(10_000_000))
-        .await
-        .expect_err("new upload against soft-deleted DAV collection must be rejected");
-    assert!(
-        err.to_string().contains("WebDAV collection")
-            || matches!(err, fvoci_store::StoreError::Database(_)),
-        "trigger rejected trashed DAV collection: {err}"
-    );
-    test.teardown().await;
+    let late = Upload {
+        id: new_id(),
+        ..live
+    };
+    let refused = test.create_tus_upload(&late, Some(10_000_000)).await;
+    let refused = refused.expect_err("it is in the Trash");
+    let is_by_trigger = refused.to_string().contains("WebDAV collection");
+    assert!(is_by_trigger, "the trigger rejects it: {refused}");
 }
 
 #[tokio::test]
 async fn waitlist_retention_ttl_purges_expired_and_logs_zero_pii() {
     let test = common::setup().await;
+    let system = test.system();
     let now = test.now_millis();
-    let old_ts = now - 200 * DAY_MS;
-    let fresh_ts = now - 10 * DAY_MS;
-    test.system()
-        .join_waitlist("old1@example.test", "old", "en", old_ts)
-        .await
-        .expect("insert old1");
-    test.system()
-        .join_waitlist("old2@example.test", "old", "ko", old_ts + 1000)
-        .await
-        .expect("insert old2");
-    test.system()
-        .join_waitlist("fresh@example.test", "fresh", "en", fresh_ts)
-        .await
-        .expect("insert fresh");
-
-    let purged = test
-        .system()
-        .purge_waitlist_due(now, 180 * DAY_MS, 500)
-        .await
-        .expect("purge waitlist due");
-    assert_eq!(purged, 2, "two expired waitlist entries purged");
-    let remaining = test
-        .system()
-        .list_waitlist(RegisterQuery::default())
-        .await
-        .expect("list remaining");
+    let old = now - 200 * DAY_MS;
+    for (email, role, language, at) in [
+        ("old1@example.test", "old", "en", old),
+        ("old2@example.test", "old", "ko", old + 1000),
+        ("fresh@example.test", "fresh", "en", now - 10 * DAY_MS),
+    ] {
+        let joined = system.join_waitlist(email, role, language, at).await;
+        joined.expect("on the waitlist");
+    }
+    let purged = system.purge_waitlist_due(now, 180 * DAY_MS, 500).await;
+    assert_eq!(purged.expect("purged"), 2, "two expired entries");
+    let remaining = system.list_waitlist(RegisterQuery::default()).await;
+    let remaining = remaining.expect("list remaining");
     assert_eq!(remaining.total, 1, "fresh waitlist entry preserved");
-    assert_eq!(
-        remaining.entries[0].email, "fresh@example.test",
-        "only fresh waitlist email remains"
-    );
-    let destructions = test
-        .system()
-        .list_privacy_destructions(RegisterQuery::default())
-        .await
-        .expect("destructions");
-    let row = destructions
-        .entries
-        .iter()
-        .find(|e| {
-            e.kind == PrivacyDestructionKind::WaitlistErased
-                && e.actor_channel == PrivacyDestructionChannel::Housekeeping
-        })
-        .expect("housekeeping waitlist destruction recorded");
-    assert!(
-        !row.subject_ref.contains("old1@example.test")
-            && !row
-                .destroyed_items
-                .to_string()
-                .contains("old1@example.test"),
-        "0% PII in privacy_destruction_log: {row:?}"
-    );
-    assert_eq!(
-        row.destroyed_items["waitlistEntries"], 2,
-        "destruction log records purged count"
-    );
-    test.teardown().await;
+    assert_eq!(remaining.entries[0].email, "fresh@example.test");
+    let destroyed = destructions(&test).await.into_iter();
+    let mut destroyed = destroyed.filter(|entry| {
+        entry.kind == PrivacyDestructionKind::WaitlistErased
+            && entry.actor_channel == PrivacyDestructionChannel::Housekeeping
+    });
+    let row = destroyed.next().expect("housekeeping's is recorded");
+    let items = row.destroyed_items.to_string();
+    for address in ["old1@example.test", "old2@example.test"] {
+        let is_told = row.subject_ref.contains(address) || items.contains(address);
+        assert!(!is_told, "0% PII in privacy_destruction_log: {row:?}");
+    }
+    assert_eq!(row.destroyed_items["waitlistEntries"], 2, "the count");
 }
