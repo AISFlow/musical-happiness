@@ -12,15 +12,19 @@
   The body is the caller's (`body`): the page's room is opened by what is put
   there; so is what the head offers to do with the page (`actions`). Where
   other pages may be opened from it, those around it are at the top
-  (`PageNeighbors`).
+  (`PageNeighbors`). A wiki's page may be shown as slides, where the app gives
+  what shows them (`slidesChunk`): from the head, and from the page's menu.
 -->
 <script lang="ts">
+  import PresentationIcon from '@lucide/svelte/icons/presentation';
   import ShuffleIcon from '@lucide/svelte/icons/shuffle';
   import SmilePlusIcon from '@lucide/svelte/icons/smile-plus';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import { onDestroy, untrack, type Snippet } from 'svelte';
 
   import { autosize } from '$lib/components/autosize.ts';
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
   import { isComposing } from '$lib/keys.ts';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
@@ -36,6 +40,7 @@
   import type { WikiStore } from '$lib/state/wiki.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { providePageSlides, slidesChunk } from './dialog-chunks.ts';
   import PageNeighbors from './PageNeighbors.svelte';
   import PageViewers from './PageViewers.svelte';
 
@@ -61,6 +66,19 @@
     pageHref,
     onOpenPage,
   }: Props = $props();
+
+  const slides = slidesChunk();
+  let presenting = $state(false);
+  const presentable = $derived(slides !== undefined && wiki.container?.kind === 'wiki');
+  const present = (): void => {
+    presenting = presentable;
+  };
+  providePageSlides({
+    get offered() {
+      return presentable;
+    },
+    present,
+  });
 
   /** How long the typing has to pause before the title is stored, in milliseconds. */
   const PAUSE = 800;
@@ -245,6 +263,16 @@
       <div class="min-w-0 flex-1"></div>
       <PageViewers {wiki} pageId={page.id} large />
       <WideContentToggle />
+      {#if presentable}
+        <IconButton
+          label={m.wiki_slides_present()}
+          data-testid="page-present"
+          onpointerenter={() => slides?.prefetch()}
+          onclick={present}
+        >
+          <PresentationIcon aria-hidden="true" />
+        </IconButton>
+      {/if}
       {@render actions?.(store)}
     </div>
     {#if editable}
@@ -280,3 +308,11 @@
   </header>
   {@render body(store)}
 </article>
+
+{#if slides && presentable}
+  <LazyDialog chunk={slides} bind:open={presenting}>
+    {#snippet children(WikiSlidesModal)}
+      <WikiSlidesModal bind:open={presenting} {store} {page} />
+    {/snippet}
+  </LazyDialog>
+{/if}

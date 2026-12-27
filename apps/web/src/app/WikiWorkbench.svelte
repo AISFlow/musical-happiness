@@ -13,6 +13,8 @@
 
   Which page is beside is not in the address: it is the screen's, closed when
   the wiki changes, and not shown while it is the page shown.
+
+  It also gives the pages of the wiki what shows one as slides.
 -->
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
@@ -20,6 +22,7 @@
 
   import { REFERENCE_ID_ATTRIBUTE } from '$lib/editor/drawing.ts';
   import { REFERENCE_SELECTOR } from '$lib/editor/reference-chip.ts';
+  import { provideSlidesChunk } from '$lib/features/wiki/dialog-chunks.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { clampWidth } from '$lib/layout/pane-widths.svelte.ts';
@@ -29,6 +32,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import type { Router } from './router.svelte.ts';
+  import { wikiSlidesChunk } from './wiki-slides-chunk.ts';
   import WikiSplitPane from './WikiSplitPane.svelte';
 
   interface Props {
@@ -39,6 +43,8 @@
   }
 
   let { workspace, wiki, router, children }: Props = $props();
+
+  provideSlidesChunk(wikiSlidesChunk);
 
   /** The narrowest each of the two is drawn side by side, in pixels. */
   const NARROWEST = 320;

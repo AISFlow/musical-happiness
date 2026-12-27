@@ -1,0 +1,59 @@
+<!--
+  What the speaker wrote for themselves on the slide shown: beside it, or
+  below it where there is little width.
+-->
+<script lang="ts">
+  import BodyView from '$lib/editor/BodyView.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { BodyNode } from '$lib/logic/body-nodes.ts';
+
+  import type { SlideDrawing } from './slide-drawing.ts';
+
+  interface Props {
+    notes: BodyNode | null | undefined;
+    drawing: SlideDrawing;
+  }
+
+  let { notes, drawing }: Props = $props();
+</script>
+
+<aside class="notes" aria-label={m.wiki_slides_notes()} data-testid="wiki-slides-notes">
+  <h2>{m.wiki_slides_notes()}</h2>
+  {#if notes}
+    <BodyView doc={notes} zoomImages={false} {...drawing}>
+      {#snippet invalid()}<p role="alert">{m.wiki_slides_invalid()}</p>{/snippet}
+    </BodyView>
+  {:else}
+    <p class="none">{m.wiki_slides_notes_empty()}</p>
+  {/if}
+</aside>
+
+<style>
+  .notes {
+    display: flex;
+    width: clamp(18rem, 24vw, 32rem);
+    flex: none;
+    flex-direction: column;
+    gap: 0.75rem;
+    overflow-y: auto;
+    border-inline-start: 1px solid var(--border);
+    padding: 1rem 1.25rem;
+  }
+  h2 {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+  .none {
+    font-size: 0.875rem;
+    color: var(--muted-foreground);
+  }
+  @media (width < 48rem) {
+    .notes {
+      width: auto;
+      max-height: 38%;
+      border-block-start: 1px solid var(--border);
+      border-inline-start: 0;
+    }
+  }
+</style>
