@@ -17,6 +17,16 @@ use crate::error::{AppError, ErrorKind};
 
 const DEFAULT_EXPORT_NAME: &str = "fsrs-cards.tsv";
 
+/// One learner's FSRS cards in a workspace, counted at one moment.
+#[derive(Debug)]
+pub(crate) struct FsrsCounts {
+    pub(crate) due_count: u64,
+    pub(crate) total_count: u64,
+    pub(crate) can_use_fsrs: bool,
+    /// Of the deck asked for, or of all: a state, the cards in it, and those of them due.
+    pub(crate) by_state: Vec<(FsrsState, u64, u64)>,
+}
+
 impl App {
     /// Lists the caller's personal FSRS cards in `workspace_id`, attaching backend-computed
     /// next-interval previews for all four ratings (`again`, `hard`, `good`, `easy`).
@@ -47,22 +57,28 @@ impl App {
         })
     }
 
-    /// How many personal FSRS cards the caller has in `workspace_id`, or in its deck
-    /// `deck_container_id`, by their state, each with how many of them are due at `now_ms`.
+    /// Counts the caller's personal FSRS cards in `workspace_id`, and by their state those
+    /// of its deck `deck_container_id`, or all of them.
     ///
     /// # Errors
     ///
     /// Returns the store's error if the query fails.
-    pub(crate) async fn count_my_fsrs_cards_by_state(
+    pub(crate) async fn count_my_fsrs_cards(
         &self,
         (workspace_id, user_id): (&str, &str),
         deck_container_id: Option<&str>,
         now_ms: i64,
-    ) -> Result<Vec<(FsrsState, u64, u64)>, AppError> {
-        Ok(self
+    ) -> Result<FsrsCounts, AppError> {
+        let (by_state, due_count, total_count, can_use_fsrs) = self
             .store()
-            .count_my_fsrs_cards_by_state(workspace_id, user_id, deck_container_id, now_ms)
-            .await?)
+            .count_my_fsrs_cards(workspace_id, user_id, deck_container_id, now_ms)
+            .await?;
+        Ok(FsrsCounts {
+            due_count,
+            total_count,
+            can_use_fsrs,
+            by_state,
+        })
     }
 
     /// Creates one personal FSRS flashcard after verifying live read permission on any

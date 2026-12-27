@@ -10,9 +10,11 @@ use fvoci_model::{
     BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
 };
 
+mod held;
 mod rows;
 mod tokens;
 
+use held::CardsHeld;
 use rows::{card_from_row, exam_from_row, meeting_from_row, review_from_row};
 pub(crate) use tokens::revoke_of_user;
 pub use tokens::{
@@ -33,9 +35,9 @@ pub struct CalendarFeedWindow<'a> {
     pub max_date: &'a str,
     /// Anchor "today" calendar date (`YYYY-MM-DD`) used to prioritize upcoming items.
     pub today_date: &'a str,
-    /// Lower-bound epoch milliseconds for timestamped meetings (inclusive).
+    /// Lower-bound epoch milliseconds for what has a time (inclusive).
     pub min_millis: i64,
-    /// Upper-bound epoch milliseconds for timestamped meetings (inclusive).
+    /// Upper-bound epoch milliseconds for what has a time (inclusive).
     pub max_millis: i64,
     /// Anchor "now" epoch milliseconds used to prioritize upcoming meetings.
     pub now_millis: i64,
@@ -172,8 +174,10 @@ impl Store {
         self.feed_items(of, window, CardsHeld::DueIn).await
     }
 
-    /// As [`Store::workspace_calendar_feed_items`], with every card whose due range has a
-    /// day in the window: one that is under way in it too, due after its end.
+    /// As [`Store::workspace_calendar_feed_items`], for a `window` of the reader's own days,
+    /// whose milliseconds run from the first of its dates to the last where they are: with
+    /// every card that has a day in it, one under way in it and due after it too, and no
+    /// other, before the limit.
     ///
     /// # Errors
     ///
@@ -206,15 +210,6 @@ impl Store {
     }
 }
 
-/// Which cards a window holds.
-#[derive(Debug, Clone, Copy)]
-enum CardsHeld {
-    /// Those due in it.
-    DueIn,
-    /// Those due in it or after it whose range began by its end.
-    UnderWayIn,
-}
-
 async fn query_cards(
     scope: &mut Scope<'_>,
     (workspace_id, user_id): (&str, &str),
@@ -245,13 +240,9 @@ async fn query_cards(
         .push(" AND c.is_template = false")
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
         .push(" AND b.is_done = false AND b.due_date IS NOT NULL AND ")
-        .push(&scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD))
-        .push_bind(" AND b.due_date >= ", window.min_date)
-        .push_bind(" AND (b.due_date <= ", window.max_date);
-    if let CardsHeld::UnderWayIn = held {
-        push_or_begun_by_the_end(&mut sql, window);
-    }
-    sql.push_bind(") AND w.org_id = ", org.clone())
+        .push(&scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD));
+    held.push_filter(&mut sql, window);
+    sql.push_bind(" AND w.org_id = ", org.clone())
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
         .push_bind(" AND o.is_system = ", false)
         .push_bind(" AND w.is_system = ", false)
@@ -283,25 +274,6 @@ async fn query_cards(
     rows.iter()
         .filter_map(|row| card_from_row(row).transpose())
         .collect()
-}
-
-/// Appends, for the cards due later, that the due range of the card `b` began by the end
-/// of the window: the `from` of its value of the property its board `c` takes for the due
-/// date ([`fvoci_model::due_date_property_of`]), a day or a time. No column holds it.
-fn push_or_begun_by_the_end(sql: &mut Sql, window: &CalendarFeedWindow<'_>) {
-    sql.push(" OR (SELECT CASE jsonb_typeof(due.value -> 'from') WHEN 'string' THEN ")
-        .push_bind("due.value ->> 'from' <= ", window.max_date)
-        .push(" WHEN 'number' THEN (due.value -> 'from')::numeric <= ")
-        .bind(window.max_millis)
-        .push(" ELSE false END FROM (SELECT b.fields -> '")
-        .push(fvoci_model::CARD_VALUES_FIELD)
-        .push(
-            "' -> (SELECT p.value ->> 'id' \
-             FROM jsonb_array_elements(c.card_properties) WITH ORDINALITY AS p(value, place) \
-             WHERE p.value ->> 'type' = 'date' \
-             ORDER BY p.value ->> 'id' = c.due_date_property_id DESC NULLS LAST, p.place \
-             LIMIT 1) AS value) AS due)",
-        );
 }
 
 async fn query_meetings(

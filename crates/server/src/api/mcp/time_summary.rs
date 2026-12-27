@@ -27,6 +27,8 @@ const DAY_MILLIS: i64 = 24 * 60 * MINUTE_MILLIS;
 const WINDOW_DAYS_MAX: i64 = 92;
 /// The most pages of [`MAX_PER_PAGE`] entries it breaks down.
 const ENTRY_PAGES_MAX: u32 = 5;
+/// The most entries on those pages.
+const ENTRIES_READ_MAX: u32 = ENTRY_PAGES_MAX * MAX_PER_PAGE.get();
 /// The most boards and courses, and the most cards and units, it names.
 const TARGETS_GIVEN_MAX: usize = 50;
 
@@ -136,8 +138,10 @@ pub(super) async fn get_time_summary(
         if !full {
             break;
         }
-        spent.truncated = page == ENTRY_PAGES_MAX;
-        if !spent.truncated {
+        if page == ENTRY_PAGES_MAX {
+            // Each page is read with the number of all there are, at one moment.
+            spent.truncated = read.summary.count > i64::from(ENTRIES_READ_MAX);
+        } else {
             read = entries_page(&ws, &query, page).await?;
         }
     }

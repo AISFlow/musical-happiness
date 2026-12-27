@@ -159,13 +159,10 @@ impl App {
         let Some((first, last)) = Self::span_of((from, to), zone) else {
             return Ok((Vec::new(), false));
         };
-        // A day wider on either side than what is asked for, which is in `zone`: a card due
-        // at a time is indexed by its day in UTC.
-        let min_date = add_days(from, -1).unwrap_or_else(|| from.to_owned());
-        let max_date = add_days(to, 1).unwrap_or_else(|| to.to_owned());
+        // What is asked for and nothing beside it, which would take places under the limit.
         let window = CalendarFeedWindow {
-            min_date: &min_date,
-            max_date: &max_date,
+            min_date: from,
+            max_date: to,
             today_date: &today,
             min_millis: first,
             max_millis: last,

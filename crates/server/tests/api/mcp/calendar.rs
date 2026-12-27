@@ -216,6 +216,81 @@ async fn a_card_due_over_days_is_told_of_while_it_is_under_way() {
     ts.teardown().await;
 }
 
+/// Makes the card `card`, given to `user`, one of 301: more than a calendar reads of a kind.
+async fn crowded(ts: &TestServer, card: &str, user: &str) {
+    let copies = format!(
+        "WITH made AS (INSERT INTO blocks (id, org_id, container_id, type, title, fields, \
+             created_at, updated_at, due_date, due_at) \
+         SELECT gen_random_uuid(), org_id, container_id, type, title, fields, \
+             created_at, updated_at, due_date, due_at \
+         FROM blocks CROSS JOIN generate_series(1, 300) WHERE id = '{card}' \
+         RETURNING org_id, container_id, id) \
+         INSERT INTO card_assignees (org_id, container_id, card_id, user_id) \
+         SELECT org_id, container_id, id, '{user}' FROM made"
+    );
+    let store = ts.app.store().system();
+    let given = store.execute_unchecked(&copies).await.expect("copied");
+    assert_eq!(given, 300, "the copies given to somebody");
+}
+
+#[tokio::test]
+async fn a_day_is_told_whole_between_two_with_more_than_is_read() {
+    const HALF_HOUR: i64 = 1_800_000;
+    let ts = Setup::native().start().await.init_basic().await;
+    let owner = &ts.client;
+    let me = owner.me().await.id;
+    let settings = json!({"timeZone": "Asia/Seoul"});
+    let set = owner.patch("/users/me/settings", &settings).await;
+    set.check_ok();
+    // The days asked for, and the midnight in Seoul the second begins with: the day before
+    // it in UTC.
+    let days = [day(12), day(13), day(14)];
+    let since = fvoci_model::days_between("1970-01-01", &days[1]).expect("days");
+    let midnight = since * 86_400_000 - 18 * HALF_HOUR;
+    let board = due_board(owner, TEST_WS, "private", "Release").await;
+    let mut crowd = Vec::new();
+    for (title, due) in [
+        ("the day before", json!(days[0])),
+        ("the day", json!(days[1])),
+        ("before midnight", json!(midnight - HALF_HOUR)),
+        ("after midnight", json!(midnight + HALF_HOUR)),
+    ] {
+        let due = json!({"from": due});
+        crowd.push(create_card(owner, TEST_WS, &board, title, &me, due, "todo").await);
+    }
+    crowded(&ts, &crowd[0], &me).await;
+    // Due on the same day anywhere on Earth, which ends on the next one in Seoul.
+    let properties = json!([
+        {"id": "due", "name": "Due", "type": "date", "deadlineTzMode": "aoe"},
+        {"id": "assignee", "name": "Assignee", "type": "person"},
+    ]);
+    let anywhere = json!({"title": "Anywhere", "visibility": "private",
+                          "dueDatePropertyId": "due", "cardProperties": properties});
+    let anywhere = made(owner, "boards", &anywhere).await;
+    let card = json!({"title": "the day after",
+                      "properties": {"assignee": me, "due": {"from": days[1]}}});
+    let card = made(owner, &format!("boards/{anywhere}/cards"), &card).await;
+    crowded(&ts, &card, &me).await;
+
+    let agent = agent_of(&ts, owner, "read", &[TEST_WORKSPACE_ID]).await;
+    let of_day = async |day: &str| {
+        let window = here(&json!({"from": day, "to": day}));
+        called(&agent, "list_calendar_events", &window).await
+    };
+    let told = of_day(&days[1]).await;
+    assert_eq!(
+        each(&told, "events", "title"),
+        ["the day", "after midnight"]
+    );
+    assert_eq!(told["truncated"], false);
+    for (day, title) in [(&days[0], "the day before"), (&days[2], "the day after")] {
+        let told = of_day(day).await;
+        assert_eq!(told["events"][0]["title"], title);
+        assert_eq!(told["truncated"], true, "{title}");
+    }
+    ts.teardown().await;
+}
+
 #[tokio::test]
 async fn a_calendar_names_a_review_beside_its_unit_and_counts_as_one_request() {
     let ts = Setup::native().start().await.init_basic().await;

@@ -250,3 +250,35 @@ async fn the_running_timer_is_told_of_whatever_was_logged_to_a_time_to_come() {
     assert_eq!(running["entry"]["endedAt"], Value::Null, "{running}");
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn a_time_summary_leaves_an_entry_out_past_the_five_thousandth_alone() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let writer = agent_writing(&ts, &ts.client).await;
+    let from = 100 * DAY;
+    let save = async |minute: i64| {
+        let start = from + minute * MINUTE;
+        let entry = json!({"kind": "work", "startedAt": start, "endedAt": start + MINUTE});
+        called(&writer, "save_time_entry", &here(&entry)).await
+    };
+    save(0).await;
+    let store = ts.app.store().system();
+    let seeded = store.execute_unchecked(
+        "INSERT INTO time_entries (id, org_id, user_id, workspace_id, kind, started_at, \
+             ended_at, created_at, updated_at) \
+         SELECT gen_random_uuid(), org_id, user_id, workspace_id, kind, \
+             started_at + n * interval '1 minute', ended_at + n * interval '1 minute', \
+             created_at, updated_at \
+         FROM time_entries CROSS JOIN generate_series(1, 4999) AS n",
+    );
+    assert_eq!(seeded.await.expect("seeded"), 4_999);
+    let window = here(&json!({"from": from, "to": from + 10 * DAY}));
+    for (minutes, truncated) in [(5_000, false), (5_001, true)] {
+        let told = called(&writer, "get_time_summary", &window).await;
+        assert_eq!(told["totalMinutes"], minutes);
+        assert_eq!(told["byContainer"][0]["minutes"], 5_000);
+        assert_eq!(told["truncated"], truncated, "{minutes}");
+        save(minutes).await;
+    }
+    ts.teardown().await;
+}

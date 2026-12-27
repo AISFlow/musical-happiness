@@ -4,7 +4,7 @@
 //! They enter as the tools of [`super::fsrs`] do. The two that write ask the plan
 //! (`can_use_fsrs`) where the routes ask it: in the transaction that writes.
 
-use fvoci_model::fsrs::{FsrsCardFilter, FsrsCardView, FsrsRating, FsrsState, PatchFsrsCard};
+use fvoci_model::fsrs::{FsrsCardView, FsrsRating, FsrsState, PatchFsrsCard};
 use fvoci_model::{ApiTokenScope, ContainerKinds};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -129,25 +129,13 @@ pub(super) async fn get_fsrs_stats(
     {
         return Err(AppError::not_found("deck container").into());
     }
-    let now = now_millis();
-    let one = FsrsCardFilter {
-        due_only: true,
-        deck_container_id: None,
-        source_kind: None,
-        source_target_id: None,
-        tag: None,
-        limit: 1,
-    };
+    let who = (ws.workspace_id.as_str(), user_id);
     let all = ws
         .app
-        .list_my_fsrs_cards(&ws.workspace_id, user_id, &one, now)
+        .count_my_fsrs_cards(who, deck.as_deref(), now_millis())
         .await?;
     let mut counted = StateCounts::default();
-    for state in ws
-        .app
-        .count_my_fsrs_cards_by_state((&ws.workspace_id, user_id), deck.as_deref(), now)
-        .await?
-    {
+    for state in all.by_state {
         counted.add(state);
     }
     Ok(to_json(&FsrsStats {

@@ -123,27 +123,33 @@ impl Store {
         .await
     }
 
-    /// How many personal FSRS cards `user_id` has in `workspace_id`, or of them in the deck
-    /// `deck_container_id`, by their state: each state with how many are in it and how many
-    /// of those are due at `now_ms`. A state no card is in is left out.
+    /// Counts `user_id`'s personal FSRS cards in `workspace_id` by their state, of all or of
+    /// the deck `deck_container_id` alone: each state with how many are in it and how many
+    /// of those are due at `now_ms`, one no card is in left out. With it the workspace-wide
+    /// due/total counts and whether the plan enables `can_use_fsrs`, as
+    /// [`Store::list_my_fsrs_cards`] gives them, all of one snapshot.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
     /// [`StoreError::Database`] or [`StoreError::Corrupt`] if the query fails.
-    pub async fn count_my_fsrs_cards_by_state(
+    pub async fn count_my_fsrs_cards(
         &self,
         workspace_id: &str,
         user_id: &str,
         deck_container_id: Option<&str>,
         now_ms: i64,
-    ) -> Result<Vec<(FsrsState, u64, u64)>, StoreError> {
+    ) -> Result<(Vec<(FsrsState, u64, u64)>, u64, u64, bool), StoreError> {
         if !is_id(workspace_id) || !is_id(user_id) || deck_container_id.is_some_and(|id| !is_id(id))
         {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0, 0, false));
         }
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             let org = scope.org()?;
+            let allowed = can_use_fsrs(scope).await?;
+            let (due_count, total_count) =
+                count_user_cards(scope, workspace_id, user_id, org.clone(), now_ms).await?;
             let mut sql = scope.sql("SELECT fc.state, COUNT(*), COUNT(*) FILTER (WHERE ");
             sql.push_bind("fc.due_at <= ", Time(now_ms))
                 .push(
@@ -173,7 +179,12 @@ impl Store {
                     decode_u64(row.int(2)?, "fsrs_cards.due_count")?,
                 ))
             };
-            scope.fetch_all(sql).await?.iter().map(counted).collect()
+            let rows = scope.fetch_all(sql).await?;
+            let by_state = rows
+                .iter()
+                .map(counted)
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            Ok((by_state, due_count, total_count, allowed))
         })
         .await
     }
