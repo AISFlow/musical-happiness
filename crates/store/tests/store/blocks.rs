@@ -5,7 +5,6 @@
 //! referenced parents and boards are stored first. Deleted blocks move to the trash
 //! tables rather than keeping a full per-edit history.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

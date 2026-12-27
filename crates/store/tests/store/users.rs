@@ -206,7 +206,10 @@ async fn a_name_or_an_address_in_another_letter_case_is_taken() {
     // names, and `_` is no wildcard.
     create_user(&test, user_of("han_solo", "han_solo@example.com")).await;
     create_user(&test, user_of("han.sol", "han@example.co")).await;
-    assert_eq!(count().await, 3);
+    for (name, users) in [("leia", 4), ("luke", 5)] {
+        create_user(&test, new_user(name)).await;
+        assert_eq!(count().await, users, "each user made is counted");
+    }
 }
 
 /// Lookups by name and by email address ignore the case of ASCII letters, and find the

@@ -16,7 +16,7 @@ use fvoci_store::personal_export::{OwnBlocks, TrashedTripSnapshot, WatermarkScop
 use fvoci_store::{MemberChange, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, Store, StoreError};
 use serde_json::json;
 
-use crate::calls::{not_found, read};
+use crate::calls::{exact_not_found, not_found, read};
 use crate::categories::{Sidebar, ids};
 use crate::common;
 use crate::rows::{member, new_block, save_members, users};
@@ -156,7 +156,7 @@ async fn remove_member_cleans_up_sidebar_categories_unless_team_access_remains()
     granted.await.expect("team grant");
     let removed = test.remove_member(&other, &user).await;
     assert_eq!(removed.expect("asked"), MemberChange::Done);
-    not_found(test.get_member_for_container(&other, &user).await);
+    exact_not_found(test.get_member_for_container(&other, &user).await);
     assert_eq!(of_member.filed().await, filed, "team access remains");
 }
 
@@ -189,7 +189,7 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
     // Deleting custom category moves its filing into the default one atomically.
     let moved = sidebar.delete_to(&custom, &default).await;
     assert_eq!(moved, std::slice::from_ref(&board));
-    not_found(test.get_category(&custom).await);
+    exact_not_found(test.get_category(&custom).await);
     assert_eq!(sidebar.listed().await.len(), 1, "the default one");
     assert_eq!(sidebar.filed().await, [(default, board)]);
 }

@@ -6,7 +6,7 @@ use fvoci_model::{Block, BlockPatch, BlockType, Body, BodyChange, FileRecord, ne
 use fvoci_store::{Store, StoreError, Tenant};
 use serde_json::json;
 
-use crate::calls::not_found;
+use crate::calls::exact_not_found;
 use crate::common::{self, TestStore};
 use crate::rows::new_block;
 
@@ -57,7 +57,7 @@ impl Boards {
     }
 
     async fn lacks(&self, board_id: &str, stored_name: &str) {
-        not_found(self.get_file_record(board_id, stored_name).await);
+        exact_not_found(self.get_file_record(board_id, stored_name).await);
     }
 
     async fn insert(&self, block: &mut Block) {
@@ -509,7 +509,7 @@ async fn a_boards_files_are_of_its_workspaces_organization() {
     let test = Boards::start(1).await;
     let ours = test.org_of_container(&test.ids[0]).await;
     assert_eq!(ours.expect("found"), test.org_id);
-    not_found(test.org_of_container(&new_id()).await);
+    exact_not_found(test.org_of_container(&new_id()).await);
 
     let unset = test.scoped(Tenant::Unset);
     let (org, workspace) = common::organization(&unset, "the other").await;
@@ -519,5 +519,5 @@ async fn a_boards_files_are_of_its_workspaces_organization() {
     let board = &boards[0].id;
     let found = theirs.org_of_container(board).await;
     assert_eq!(found.expect("found"), org, "theirs by their handle");
-    not_found(test.org_of_container(board).await);
+    exact_not_found(test.org_of_container(board).await);
 }

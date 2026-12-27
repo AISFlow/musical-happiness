@@ -6,7 +6,7 @@ use fvoci_model::{Block, BlockType, ContainerRole, Subscription, new_id};
 use fvoci_store::testing::time_sql;
 use fvoci_store::{BlockFilter, MemberChange, Store, StoreError};
 
-use crate::calls::{not_found, run};
+use crate::calls::{exact_not_found, run};
 use crate::common::{self, TestStore};
 use crate::rows::{member, new_block, save_members, users};
 
@@ -85,7 +85,10 @@ impl Followed {
     async fn follow(&self, users: &[&String], blocks: &[&Block]) {
         for user_id in users {
             for block in blocks {
-                self.subscribe(subscription(block, user_id)).await;
+                let made = self.subscribe(subscription(block, user_id)).await;
+                let is_stamped = made.created_at > 0 && made.notified_at > 0;
+                let is_live = is_stamped && made.deleted_at.is_none();
+                assert!(is_live, "stamped, and not deleted");
             }
         }
     }
@@ -168,9 +171,9 @@ async fn subscriptions_are_listed_by_their_subscriber_and_by_their_block() {
     for id in ["bogus", &nothing] {
         assert_eq!(test.listed(id).await, []);
         assert_eq!(test.followers(id).await, NOBODY);
-        not_found(test.get_subscription(id, id).await);
+        exact_not_found(test.get_subscription(id, id).await);
     }
-    not_found(test.delete_subscription(&nothing, &nothing).await);
+    exact_not_found(test.delete_subscription(&nothing, &nothing).await);
     let refused = test.delete_subscription("bogus", "bogus").await;
     assert!(
         matches!(&refused, Err(StoreError::InvalidId(refused)) if refused == "bogus"),
@@ -329,7 +332,7 @@ async fn a_subscription_to_no_block_or_by_no_user_is_refused() {
             matches!(refused, Err(StoreError::NotFound(_))),
             "{what}: got {refused:?}"
         );
-        not_found(test.get_subscription(block_id, user_id).await);
+        exact_not_found(test.get_subscription(block_id, user_id).await);
     }
     for (block_type, block_id) in [
         (BlockType::default(), ""),

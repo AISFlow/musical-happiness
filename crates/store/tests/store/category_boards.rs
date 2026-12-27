@@ -5,7 +5,7 @@
 use fvoci_model::{CategoryContainerMetadata, new_id};
 use fvoci_store::StoreError;
 
-use crate::calls::not_found;
+use crate::calls::{exact_not_found, not_found};
 use crate::categories::{HIDE, SHOW, Sidebar, hidden, ids, visible};
 use crate::common;
 
@@ -201,7 +201,7 @@ async fn deleting_a_category_files_its_boards_under_nothing() {
     let hide = sidebar.put(&doomed, &one, &HIDE).await;
     hide.expect("the board is hidden");
     sidebar.delete(&doomed).await;
-    not_found(test.get_category(&doomed).await);
+    exact_not_found(test.get_category(&doomed).await);
     assert_eq!(sidebar.filed().await, [(kept.clone(), three.clone())]);
     assert_eq!(sidebar.listed().await.len(), 1, "the one that stays");
     for board in [&one, &two] {

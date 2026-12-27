@@ -51,7 +51,7 @@ async fn a_member_is_saved_read_saved_again_and_deleted() {
         assert_eq!(members_of(&test, &board).await, [member], "one alone");
     }
     test.delete_member(&board, &user).await.unwrap();
-    not_found(test.get_member_for_container(&board, &user).await);
+    exact_not_found(test.get_member_for_container(&board, &user).await);
 }
 
 #[tokio::test]

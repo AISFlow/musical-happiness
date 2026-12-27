@@ -10,7 +10,7 @@ use fvoci_store::categories::CategoryPatchOutcome;
 use fvoci_store::testing::time_sql;
 use fvoci_store::{Store, StoreError};
 
-use crate::calls::{not_found, run};
+use crate::calls::{exact_not_found, not_found, run};
 use crate::common;
 
 /// Owned identifiers from borrowed ones.
@@ -299,7 +299,7 @@ async fn sort_orders_of_created_and_reordered_categories() {
     assert_eq!(echoed, order, "the order comes back as it was given");
     let ordered = [(b, 10), (c, 30)];
     assert_eq!(sidebar.order().await, ordered, "b is first, c is third");
-    not_found(test.get_category(&a).await);
+    exact_not_found(test.get_category(&a).await);
     assert_eq!(others.order().await, [(other, 10)], "out of reach");
 
     // An empty order changes nothing.
@@ -398,7 +398,7 @@ async fn a_category_of_a_user_or_a_workspace_that_does_not_exist_is_refused() {
         let refused = refused.expect_err("it refers to nothing");
         let is_refused = common::refused_over_a_foreign_key(&refused);
         assert!(is_refused, "got {refused:?}");
-        not_found(test.get_category(&category.id).await);
+        exact_not_found(test.get_category(&category.id).await);
     }
     assert_eq!(sidebar.listed().await, before, "nothing changed");
 }

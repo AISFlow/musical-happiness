@@ -651,7 +651,7 @@ async fn purging_a_workspace_forgets_what_was_told_of_its_boards() {
 async fn a_row_joins_no_line_of_another_organization() {
     let test = Desk::start().await;
     let named = &test.named;
-    let block = test.name(&test.board).await.id;
+    test.name(&test.board).await;
     let event = test.event().await;
     let system = test.system();
     // The person's own space.
@@ -663,8 +663,12 @@ async fn a_row_joins_no_line_of_another_organization() {
     let line = format!(
         "INSERT INTO notifications (id, org_id, recipient_id, kind, source_id, block_id, \
          container_id, created_at, updated_at, times, doers, counted, read_at) VALUES \
-         ('{theirs}', '{other_org}', '{named}', 'mention', '{block}', '{block}', \
-         '{container}', {at}, {at}, 1, '[]', '[]', NULL)"
+         ('{theirs}', '{other_org}', '{}', '{}', '{}', '{}', \
+         '{container}', {at}, {at}, 1, '[]', '[]', NULL)",
+        event.recipient_id,
+        event.kind.as_str(),
+        event.source_id,
+        event.block_id,
     );
     run(&system.for_org(&other_org).expect("an identifier"), line).await;
 

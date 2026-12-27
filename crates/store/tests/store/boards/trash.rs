@@ -328,11 +328,14 @@ async fn purge_trash_removes_an_old_deleted_board_with_its_blocks_and_keeps_newe
 
     let purged = test.purge_trash(cutoff).await.unwrap();
     let Purged {
-        records, mut files, ..
+        records,
+        mut files,
+        zeroed_blob_paths,
     } = purged;
     files.sort_by(|a, b| a.id.cmp(&b.id));
     assert_eq!(records, 3, "the old board and its two blocks");
     assert_eq!(files, of_old, "as they were stored");
+    assert!(zeroed_blob_paths.is_empty(), "none of these has a blob");
     not_found(test.get_deleted_container(&old).await);
     for block_id in [&old_card, &old_text] {
         not_found(test.get_deleted_block(block_id).await);

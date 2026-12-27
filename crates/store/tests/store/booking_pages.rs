@@ -19,7 +19,7 @@ use fvoci_store::{
 };
 
 use crate::account_erasure::erase;
-use crate::calls::{not_found, read, run};
+use crate::calls::{exact_not_found, not_found, read, run};
 use crate::common::{self, TestStore};
 
 mod room;
@@ -119,9 +119,11 @@ async fn book(
 }
 
 /// A page of the board and a slot booked through it: what every table of an
-/// organization holds in `tenancy_tables`.
+/// organization holds in `tenancy_tables`. The host, a member of the board, administers it
+/// only meanwhile.
 pub(crate) async fn a_booking_of(store: &Store, board_id: &str, user_id: &str) {
-    let prior = store.get_member_for_container(board_id, user_id).await.ok();
+    let prior = store.get_member_for_container(board_id, user_id).await;
+    let prior = prior.expect("the host is a member of the board");
     let host = ContainerMember::new(board_id, user_id, ContainerRole::Admin);
     let shared = store.save_member(&host).await;
     shared.expect("host shares board");
@@ -133,9 +135,7 @@ pub(crate) async fn a_booking_of(store: &Store, board_id: &str, user_id: &str) {
     let made = made.expect("the page is made");
     let booked = book(store, &made, "guest", TWO_PM).await;
     booked.expect("a slot is booked");
-    if let Some(previous) = prior {
-        store.save_member(&previous).await.expect("restore member");
-    }
+    store.save_member(&prior).await.expect("restore member");
 }
 
 /// A store whose members keep office hours.
@@ -495,7 +495,7 @@ async fn guest_demotion_and_suspended_or_deleting_hosts_cannot_serve_or_book() {
     let left = office.has(host).await;
     assert_eq!(left, (0, 0), "demotion to Guest must wipe the pages");
     let another = page(&demoted.board_id, host, 'r');
-    not_found(office.create_booking_page(&another).await);
+    exact_not_found(office.create_booking_page(&another).await);
 
     let asked = "deleted_at = NOW()";
     office.set_user(&deleting.host_id, asked).await;
@@ -504,6 +504,6 @@ async fn guest_demotion_and_suspended_or_deleting_hosts_cannot_serve_or_book() {
     office.set_user(&suspended.host_id, ordered).await;
     for page in &pages {
         assert!(!office.opens(&page.token).await, "it opens no more");
-        not_found(book(&office, page, "ada", TWO_PM).await);
+        exact_not_found(book(&office, page, "ada", TWO_PM).await);
     }
 }

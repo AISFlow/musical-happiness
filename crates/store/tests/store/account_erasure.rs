@@ -671,10 +671,7 @@ async fn an_organization_forgets_a_maker_who_left_it_and_is_erased() {
     made_by(&test, &test.org_id, &maker).await;
     let places = test.organizations_of_account(&maker).await.expect("listed");
     let made = &test.org_id;
-    assert!(
-        places.contains(made),
-        "what it has something in: {places:?}"
-    );
+    assert!(places.contains(made), "it has something in what it made");
     let people = async || test.count_rows("organization_members").await.unwrap();
     let people_before = people().await;
 
@@ -713,17 +710,17 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         run(&test, record).await;
     }
     let of = |user_id: &str| format!("actor_id = '{user_id}' AND identity IS NOT NULL");
-    let refused = async |statement: String| {
+    let refused = async |what: &str, statement: String| {
         let answer = test.execute_unchecked(&statement).await;
-        let error = answer.expect_err(&statement).to_string();
+        let error = answer.expect_err(what).to_string();
         let guard = "a record of the audit log is not changed or removed";
-        assert!(error.contains(guard), "{statement}: {error}");
+        assert!(error.contains(guard), "{what}: {error}");
     };
     let forget = |whose: String| format!("UPDATE audit_log SET identity = NULL WHERE {whose}");
 
     // Nobody is being erased: no record gives anything up.
     for user_id in [&leaver, &stays] {
-        refused(forget(of(user_id))).await;
+        refused("nobody is being erased", forget(of(user_id))).await;
     }
     begin(&test, &leaver, T0, Erasing::AtOnce).await;
     // Of the record about the account being erased, every other change is refused: of
@@ -747,17 +744,17 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         format!("workspace_id = '{workspace}', action = 'org_admin_joined', issuer = NULL"),
     ] {
         let (theirs, sets_identity) = (of(&leaver), change.starts_with("identity"));
-        refused(format!("UPDATE audit_log SET {change} WHERE {theirs}")).await;
+        let column = change.split(' ').next().unwrap_or_default();
+        let alone = format!("UPDATE audit_log SET {change} WHERE {theirs}");
+        refused(column, alone).await;
         if !sets_identity {
-            let and_identity = format!("{change}, identity = NULL");
-            refused(format!(
-                "UPDATE audit_log SET {and_identity} WHERE {theirs}"
-            ))
-            .await;
+            let with = format!("UPDATE audit_log SET {change}, identity = NULL WHERE {theirs}");
+            refused(&format!("{column} with the identity"), with).await;
         }
     }
-    refused(format!("DELETE FROM audit_log WHERE {}", of(&leaver))).await;
-    refused(forget(of(&stays))).await;
+    let removal = format!("DELETE FROM audit_log WHERE {}", of(&leaver));
+    refused("a removal", removal).await;
+    refused("another account's", forget(of(&stays))).await;
     for (act, col, val, change) in [
         (
             "org_ai_updated",
@@ -780,10 +777,8 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         );
         run(&test, record).await;
         for with in ["", ", identity = NULL"] {
-            refused(format!(
-                "UPDATE audit_log SET {change}{with} WHERE id = '{id}'"
-            ))
-            .await;
+            let changed = format!("UPDATE audit_log SET {change}{with} WHERE id = '{id}'");
+            refused(col, changed).await;
         }
     }
     assert_eq!(run(&test, forget(of(&leaver))).await, 1, "the leaver's");

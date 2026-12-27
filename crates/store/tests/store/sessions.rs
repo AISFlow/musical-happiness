@@ -331,7 +331,7 @@ async fn change_user_password_keeps_one_session_and_ends_the_others() {
             assert_eq!(found, is_valid, "changed: {is_changed}, session {row}");
         }
         let kept_now = sessions.found("alice-anew").await.id;
-        assert_eq!(kept_now, kept.id, "{next}: the same session");
+        assert_eq!(kept_now, kept.id, "changed: {is_changed}, the same session");
         sessions.has_hash(&alice, "new-hash").await;
     }
 }

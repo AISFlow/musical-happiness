@@ -14,7 +14,7 @@ use fvoci_model::{BlobKey, Sha256Digest, WorkspaceRole, new_id, sha256_hex};
 use fvoci_store::{BlobAttach, Erasing, SettleReservation, Store, StoreError};
 
 use crate::account_erasure::erase;
-use crate::calls::{not_found, read, run};
+use crate::calls::{exact_not_found, read, run};
 use crate::common::{self, TestStore};
 use crate::staged_blob_refs::{BLOB, Gate, STORAGE};
 
@@ -196,8 +196,8 @@ async fn a_writer_makes_changes_and_deletes_by_role() {
 
     let made = maker.make("Ramen").await.expect("made");
     assert_eq!((made.entry_count, made.sort_order), (0, 0));
-    not_found(guest.make("no").await);
-    not_found(stranger.make("no").await);
+    exact_not_found(guest.make("no").await);
+    exact_not_found(stranger.make("no").await);
     let change = CatalogChange {
         title: Some("Ramen 2026".to_owned()),
         sort_order: Some(5),
@@ -211,8 +211,8 @@ async fn a_writer_makes_changes_and_deletes_by_role() {
     let ichiran = draft("Ichiran", "", Some(8));
     let entry = maker.record(&made.id, &ichiran, T0).await.entry_id.clone();
     let deleted = test.delete_catalog_entry(ws, &made.id, &entry, &other.user);
-    not_found(deleted.await);
-    not_found(other.delete(&made.id).await);
+    exact_not_found(deleted.await);
+    exact_not_found(other.delete(&made.id).await);
     let to_admin = (WorkspaceRole::Member, WorkspaceRole::Admin);
     let changed = test.change_workspace_role(ws, &other.user, to_admin, &maker.user);
     changed.await.expect("made an administrator");
@@ -397,7 +397,7 @@ async fn the_recap_counts_a_year() {
     let all_time = test.catalog_recap(&maker.ws, None, None).await;
     assert_eq!(all_time.expect("recap").total_count, 4);
     let missing = new_id();
-    not_found(test.catalog_recap(&maker.ws, Some(&missing), None).await);
+    exact_not_found(test.catalog_recap(&maker.ws, Some(&missing), None).await);
 }
 
 #[tokio::test]
@@ -436,7 +436,7 @@ async fn covers_are_counted_once_and_given_back_on_every_way_out() {
     maker.delete(&catalog).await.expect("deleted");
     holds(&test, &blob_b, None, 0).await;
     // The reservation of a cover of nothing is given back.
-    not_found(one.cover(&test, &a).await);
+    exact_not_found(one.cover(&test, &a).await);
     holds(&test, &blob_a, None, 0).await;
 }
 
@@ -555,7 +555,7 @@ async fn cover_replacement_settles_reservation_before_org_storage_without_deadlo
     let reaped = reaping.await.expect("it ends").expect("reap succeeds");
     assert_eq!(reaped.count, 1);
     // The reaped reservation fails cleanly, never as 40P01.
-    not_found(replacing.await.expect("it ends"));
+    exact_not_found(replacing.await.expect("it ends"));
     holds(&test, &old_blob, Some(1), 800).await;
 
     // A live replacement racing an unrelated expired reservation succeeds with zero drift.

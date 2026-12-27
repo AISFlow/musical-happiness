@@ -14,6 +14,13 @@ pub(crate) fn not_found<T: Debug>(answer: Result<T, StoreError>) {
     assert!(error.is_not_found(), "refused, but as {error:?}");
 }
 
+/// Asserts that the store named what there is not, and did not only read no row.
+#[track_caller]
+pub(crate) fn exact_not_found<T: Debug>(answer: Result<T, StoreError>) {
+    let error = answer.expect_err("there is no such thing");
+    assert!(matches!(error, StoreError::NotFound(_)), "got {error:?}");
+}
+
 /// Asserts that the plan of the organization has not the capability. What an answer holds
 /// that should have been refused is not printed: it may be a secret.
 #[track_caller]

@@ -192,13 +192,17 @@ async fn get_blocks_by_ids_wants_one_block_per_identifier() {
 #[tokio::test]
 async fn get_blocks_filters_and_pages_the_result() {
     let test = start().await;
-    let views = [("view-a", "", "view"), ("view-b", "", "view")];
-    let sample = [&TYPED_SAMPLE[..], &views].concat();
+    let more = [
+        ("card6", "", "card"),
+        ("view-a", "", "view"),
+        ("view-b", "", "view"),
+    ];
+    let sample = [&TYPED_SAMPLE[..], &more].concat();
     let sample = test.insert_named(&sample).await;
     let all = || BlockFilter::container(&test.board);
     let on_block1 = || all().with_parent(id_of(&sample, "block1"));
     let missing = new_id();
-    let cards = ["block1", "block2", "block3", "block5"];
+    let cards = ["block1", "block2", "block3", "block5", "card6"];
     for (what, filter, expected) in [
         ("the board", all(), &names(&sample)[..]),
         ("cards", all().with_type(BlockType::Card), &cards),
@@ -239,16 +243,19 @@ async fn get_blocks_filters_and_pages_the_result() {
         paging: std::num::NonZeroU32::new(per_page).map(|per_page| Paging { page, per_page }),
         ..all().with_type(BlockType::Card)
     };
-    let mut seen = BTreeSet::new();
-    for (number, expected_len) in [(0, 3), (1, 1), (2, 0)] {
-        let found = test.found(page(number, 3)).await;
+    let mut seen = Vec::new();
+    for (number, expected_len) in [(0, 2), (1, 2), (2, 1), (3, 0)] {
+        let found = test.get_blocks(&page(number, 2)).await.expect("a page");
         assert_eq!(found.len(), expected_len, "page {number}: {found:?}");
-        seen.extend(found);
+        seen.extend(found.into_iter().map(|block| block.id));
     }
-    assert_eq!(seen, cards.map(str::to_owned).into(), "every card once");
+    seen.sort();
+    let mut stored = cards.map(|name| id_of(&sample, name).to_owned());
+    stored.sort();
+    assert_eq!(seen, stored, "every card once");
     for (number, per_page) in [(0, 10), (0, 0)] {
         let found = test.found(page(number, per_page)).await;
-        assert_eq!(found.len(), 4, "{per_page} a page: {found:?}");
+        assert_eq!(found.len(), 5, "{per_page} a page: {found:?}");
     }
 }
 

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
 
-use crate::calls::not_found;
+use crate::calls::{exact_not_found, not_found};
 use crate::common::{self, TestStore};
 use crate::rows::{self, blocks_of, boards_seen, member, new_block, save_members, stored_board};
 

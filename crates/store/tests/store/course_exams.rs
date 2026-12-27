@@ -11,7 +11,7 @@ use fvoci_store::{
 };
 
 use crate::account_erasure::{T0, erase, founder};
-use crate::calls::{not_found, read};
+use crate::calls::{exact_not_found, read};
 use crate::common::{self, TestStore};
 use crate::rows::{member, save_members};
 
@@ -218,7 +218,7 @@ async fn exams_crud_score_isolation_and_active_member_aggregates() {
     let seen = exam.seen_by(ExamViewer::Manager(admin)).await;
     assert_eq!(seen.my_score, None);
     shows(&seen, 5, None, "the others remain");
-    not_found(exam.delete_course_exam(&exam.course, "not-a-uuid").await);
+    exact_not_found(exam.delete_course_exam(&exam.course, "not-a-uuid").await);
     let deleted = exam.delete_course_exam(&exam.course, &exam.id).await;
     deleted.expect("the exam is deleted");
     let rows = exam.count_rows("exam_scores").await.expect("counted");
@@ -353,7 +353,7 @@ async fn exam_score_enrollment_guard_and_org_admin_end_joining() {
     // Joined temporarily, they were nothing before: the score goes.
     exam.course = create_course(&exam, &exam.workspace, &teacher).await;
     exam.id = exam.another("Guard Exam", None, 100.0).await;
-    not_found(exam.score(&unjoined, 50.0).await);
+    exact_not_found(exam.score(&unjoined, 50.0).await);
     let seen = scores_while_joined(&exam).await;
     shows(&seen, 0, None, "the score went with the joining");
 

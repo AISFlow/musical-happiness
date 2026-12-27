@@ -262,8 +262,19 @@ impl Gate {
         self.count(waiting).await
     }
 
-    /// Waits until so many connections wait for a lock, or `done` ended.
-    pub(crate) async fn wait_for(&mut self, until: i64, done: &JoinHandle<impl Sized>) {
+    /// Waits until so many connections wait for a lock, the task's the last of them: one
+    /// that ends before it waited is a failure.
+    pub(crate) async fn wait_for(&mut self, until: i64, task: &JoinHandle<impl Sized>) {
+        self.wait_for_or_end(until, task).await;
+        assert!(
+            !task.is_finished(),
+            "it ended and was not the {until}. to wait"
+        );
+    }
+
+    /// Waits until so many connections wait for a lock, or `done` ended: for what passes a
+    /// row that is held (`SKIP LOCKED`).
+    async fn wait_for_or_end(&mut self, until: i64, done: &JoinHandle<impl Sized>) {
         let waits = async {
             while self.waiting().await < until && !done.is_finished() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -426,10 +437,11 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
                 releasing.sweep(releasing.now).await.0
             }
         });
-        gate.wait_for(2, &release).await;
-        assert!(
-            by_the_import || release.is_finished(),
-            "the sweep waits for no row"
+        gate.wait_for_or_end(2, &release).await;
+        let has_ended = release.is_finished();
+        assert_eq!(
+            has_ended, !by_the_import,
+            "the sweep alone waits for no row"
         );
         gate.let_go().await;
         removed(erasure).await;
@@ -467,14 +479,14 @@ async fn an_import_committing_into_an_organization_under_erasure_waits_and_lists
     storage.hold(STORAGE, &org.org_id).await;
     gate.let_go().await;
     storage.wait_behind().await;
-    let before = storage.waiting().await;
-    let releasing = org.clone();
-    let release = tokio::spawn(async move { releasing.release(&[file]).await });
-    storage.wait_for(before + 1, &release).await;
+    // The import has listed nothing yet: its release waits for neither of the two.
+    let released = tokio::time::timeout(Duration::from_secs(10), org.release(&[file])).await;
+    assert_eq!(released.expect("it waits for nothing"), [""; 0]);
+    assert!(!erasure.is_finished(), "the erasure waits for the storage");
+    assert!(!import.is_finished(), "the import waits for the erasure");
     storage.let_go().await;
 
     removed(erasure).await;
-    assert_eq!(ended(release).await, [""; 0]);
     let imported = ended(import).await;
     let is_refused = matches!(imported, Err(StoreError::NotFound(_)));
     assert!(is_refused, "{imported:?}");
@@ -570,8 +582,8 @@ async fn a_sweep_leaves_the_listings_it_passes_unlocked() {
     let mut watch = Gate::open(&test).await;
     let sweeping = blobs.clone();
     let swept = tokio::spawn(async move { sweeping.sweep(sweeping.now).await });
+    // The sweep waits for the mark.
     watch.wait_for(1, &swept).await;
-    assert!(!swept.is_finished(), "the sweep waits for the mark");
     let taken = watch.run(&format!("{LISTING} NOWAIT"), &held).await;
     taken.expect("the sweep does not hold the listing it passed");
     marking.let_go().await;
@@ -688,8 +700,8 @@ async fn a_commit_after_a_removal_was_asked_for_waits_behind_it() {
     let erasure = org.erase();
     watch.wait_for(2, &erasure).await;
     let later = org.staging(&new_id(), (200, 4));
+    // It waits behind the removal.
     watch.wait_for(3, &later).await;
-    assert!(!later.is_finished(), "it waits behind the removal");
     gate.let_go().await;
 
     assert_eq!(ended(first).await.expect("committed"), held_blob);
