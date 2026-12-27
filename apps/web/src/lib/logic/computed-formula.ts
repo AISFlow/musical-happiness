@@ -36,14 +36,17 @@ export function formulaProperties(
 /**
  * How a formula names `property`: by its name, or by its identifier where
  * another of `all` the board's has that name, of whatever kind, which the
- * server refuses (or it has none).
+ * server refuses (or it has none). A name goes before an identifier: where
+ * another is called what the identifier is, nothing names `property`, and its
+ * name is written, which is refused, rather than what would read the other.
  */
 export function propertyReference(
   property: PropertyTemplate,
   all: readonly PropertyTemplate[],
 ): string {
   const alone = all.filter((other) => other.name === property.name).length === 1;
-  const name = alone && property.name !== '' ? property.name : property.id;
+  const named = (alone && property.name !== '') || all.some(({ name }) => name === property.id);
+  const name = named ? property.name : property.id;
   return `prop("${name.replaceAll(/["\\]/g, String.raw`\$&`)}")`;
 }
 

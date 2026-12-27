@@ -18773,7 +18773,10 @@ export interface components {
             at: number;
             /** @description For `typeMismatch`: the type the place takes, where it takes one type. */
             expected?: components["schemas"]["FormulaType"];
-            /** @description For `typeMismatch`: the type the operand there comes to. */
+            /**
+             * @description For `typeMismatch`: the type the operand there comes to; left out where it is a
+             *     number or a date and not known which.
+             */
             found?: components["schemas"]["FormulaType"];
             /** @description What is wrong. */
             kind: components["schemas"]["FormulaErrorKind"];
@@ -24986,7 +24989,8 @@ export interface components {
              *     `sum`, `average` (a number), `min` and `max` (a number or a date); the card's
              *     estimate in hours for `remainingHours` and `varianceHours` (a number). Left out for
              *     the others. That of linked cards is a property of the board they are on, one that
-             *     computes nothing; where there is none the rollup comes to nothing.
+             *     computes nothing; where there is none, or none is given, as in a copy of a board
+             *     and in what a public link shows of one, the rollup comes to nothing.
              */
             propertyId?: string;
             /**

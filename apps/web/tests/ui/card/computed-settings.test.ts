@@ -125,6 +125,13 @@ describe('ComputedSettings', () => {
     const samples = await screen.findByTestId('formula-samples');
     expect(samples.querySelectorAll('li')).toHaveLength(3);
 
+    // In another time zone the days are others: the text is tried again as it stands.
+    const tried = preview.mock.calls.length;
+    board.workspace.settings = { ...board.workspace.settings, timeZone: 'Pacific/Kiritimati' };
+    await waitFor(() => {
+      expect(preview.mock.calls.slice(tried).map(([, , text]) => text)).toEqual([field.value]);
+    });
+
     told.error = { kind: 'unknownFunction', at: 4 };
     await fireEvent.input(field, { target: { value: '1 + wat(2)' } });
     const place = await screen.findByTestId('formula-error-place');

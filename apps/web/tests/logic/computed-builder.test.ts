@@ -35,6 +35,13 @@ describe('the formula builder', () => {
       String.raw`prop("Say \"hi\" \\")`,
       'prop("b")',
     ]);
+    // Nothing names a property of a shared name whose identifier is another's name: its
+    // own is written, which the server refuses, and not what reads the other.
+    const taken = [...board, property('d', 'number', 'b')];
+    expect(taken.slice(1, 3).map((of) => propertyReference(of, taken))).toEqual([
+      'prop("Twice")',
+      'prop("c")',
+    ]);
   });
 
   it('puts a chip in place of the selection, which becomes the first argument of a call', () => {

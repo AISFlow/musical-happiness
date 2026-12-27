@@ -25,7 +25,6 @@
     type Written,
   } from '$lib/logic/computed-formula.ts';
   import type { PropertyTemplate } from '$lib/logic/wire.ts';
-  import { regional } from '$lib/regional.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type {
     FormulaError,
@@ -97,7 +96,7 @@
   const workspaceId = $derived(board.workspace.info?.id ?? '');
   const context = $derived({
     locale: board.workspace.locale,
-    timeZone: regional(board.workspace.locale).timeZone,
+    timeZone: board.workspace.regional.timeZone,
   });
   const all = $derived(board.board?.cardProperties ?? []);
   const named = $derived(formulaProperties(all, template.id));
@@ -167,6 +166,16 @@
   $effect(() => () => {
     clearTimeout(timer);
     asked += 1;
+  });
+  // The server counts days in the reader's time zone: in another, the text is tried again.
+  let triedIn = untrack(() => context.timeZone);
+  $effect(() => {
+    const { timeZone } = context;
+    if (timeZone === triedIn) return;
+    triedIn = timeZone;
+    untrack(() => {
+      schedule(draft);
+    });
   });
 
   function write(text: string): void {

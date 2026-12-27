@@ -1,6 +1,7 @@
 //! Validation for cross-board and two-way `relation` property pairing metadata.
 
 use super::{CardPropertyDefinition, CardPropertyError, PropertyType};
+use crate::computed::RollupSource;
 
 /// Maximum character length for a paired property identifier.
 const MAX_PAIRED_PROPERTY_ID_CHARS: usize = 128;
@@ -51,17 +52,35 @@ pub(super) fn holds_nul(definition: &CardPropertyDefinition) -> bool {
         .any(|id| id.contains('\0'))
 }
 
-/// Clears cross-board relation pairing identifiers before sending a container over a public link.
+/// Clears what `properties`, those of the container `container_id`, name of other boards,
+/// before it goes over a public link or becomes a copy: the board and the property a
+/// relation is paired with, and the property of its cards that a rollup by it reads. Such
+/// a rollup comes to nothing and is of the type it was, so that what is left may be
+/// stored.
 pub(crate) fn hide_cross_board_pairings(
     properties: &mut [CardPropertyDefinition],
     container_id: &str,
 ) {
+    let paired: Vec<String> = properties
+        .iter()
+        .filter(|prop| {
+            prop.paired_board_id
+                .as_deref()
+                .is_some_and(|id| id != container_id)
+        })
+        .map(|prop| prop.id.clone())
+        .collect();
     for prop in properties {
-        if prop
-            .paired_board_id
-            .as_deref()
-            .is_some_and(|id| id != container_id)
+        if let Some(rollup) = &mut prop.rollup
+            && rollup.source == RollupSource::Relation
+            && rollup
+                .relation_property_id
+                .as_ref()
+                .is_some_and(|relation| paired.contains(relation))
         {
+            rollup.property_id = None;
+        }
+        if paired.contains(&prop.id) {
             prop.paired_board_id = None;
             prop.paired_property_id = None;
         }

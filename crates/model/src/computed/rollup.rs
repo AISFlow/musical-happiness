@@ -76,7 +76,8 @@ pub struct RollupSettings {
     /// `sum`, `average` (a number), `min` and `max` (a number or a date); the card's
     /// estimate in hours for `remainingHours` and `varianceHours` (a number). Left out for
     /// the others. That of linked cards is a property of the board they are on, one that
-    /// computes nothing; where there is none the rollup comes to nothing.
+    /// computes nothing; where there is none, or none is given, as in a copy of a board
+    /// and in what a public link shows of one, the rollup comes to nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub property_id: Option<String>,
@@ -86,10 +87,6 @@ pub struct RollupSettings {
     #[schema(nullable = false)]
     pub relation_property_id: Option<String>,
 }
-
-/// The most characters of the identifier of a property of linked cards, which is one of
-/// another board and so matched against none of this one.
-const LINKED_PROPERTY_ID_MAX_CHARS: usize = 128;
 
 /// Milliseconds in an hour.
 const HOUR_MILLIS: f64 = 3_600_000.0;
@@ -101,8 +98,8 @@ impl RollupSettings {
     /// # Errors
     ///
     /// Returns what is wrong in English words: an aggregate of another source, a property
-    /// asked for and not given or given and not asked for, or of a type it does not
-    /// gather.
+    /// asked for and not given (but of linked cards, of which it is then nothing) or given
+    /// and not asked for, or of a type it does not gather.
     pub(crate) fn value_type(&self, read: RollupRead) -> Result<ReadType, &'static str> {
         use RollupAggregate as A;
         let of_time = matches!(
@@ -119,14 +116,16 @@ impl RollupSettings {
         let is_bound = matches!(self.aggregate, A::Min | A::Max);
         let number = ReadType::Known(FormulaType::Number);
         match (wants_property, read) {
-            // The property of linked cards is a number or a date, which is not known
-            // before they are read.
-            (true, RollupRead::Linked) if is_bound => Ok(ReadType::NumberOrDate),
-            (false, RollupRead::Nothing) | (true, RollupRead::Linked) => Ok(number),
-            (false, _) => Err("the aggregate reads no property: leave propertyId out"),
-            (true, RollupRead::Nothing) => {
+            (true, RollupRead::Nothing) if self.source != RollupSource::Relation => {
                 Err("the aggregate reads a property: give its propertyId")
             }
+            // The property of linked cards is a number or a date, which is not known
+            // before they are read.
+            (true, RollupRead::Linked | RollupRead::Nothing) if is_bound => {
+                Ok(ReadType::NumberOrDate)
+            }
+            (true, RollupRead::Linked) | (_, RollupRead::Nothing) => Ok(number),
+            (false, _) => Err("the aggregate reads no property: leave propertyId out"),
             (true, RollupRead::Unreadable) => Err("propertyId names no property a rollup reads"),
             (true, RollupRead::Of(found)) => match found {
                 ReadType::Known(FormulaType::Date) | ReadType::NumberOrDate if is_bound => {
@@ -144,17 +143,15 @@ impl RollupSettings {
     /// # Errors
     ///
     /// Returns what is wrong in English words: a relation left out of a rollup of linked
-    /// cards or given to another, an identifier that is no relation of the board, or a
-    /// property of the linked cards by what identifies none.
+    /// cards or given to another, an identifier that is no relation of the board, or an
+    /// empty one of the property of the linked cards, which is matched against theirs.
     pub(crate) fn check_relation(
         &self,
         definitions: &[CardPropertyDefinition],
     ) -> Result<(), &'static str> {
-        let unidentified =
-            |id: &str| id.is_empty() || id.chars().count() > LINKED_PROPERTY_ID_MAX_CHARS;
         match (self.source, self.relation_property_id.as_deref()) {
             (RollupSource::Relation, _)
-                if self.property_id.as_deref().is_some_and(unidentified) =>
+                if self.property_id.as_deref().is_some_and(str::is_empty) =>
             {
                 Err("propertyId is no identifier of a property")
             }

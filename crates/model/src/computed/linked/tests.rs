@@ -4,9 +4,10 @@ use jiff::tz::TimeZone;
 use serde_json::json;
 
 use super::*;
-use crate::card_property::CardPropertyError;
+use crate::card_property::{CardPropertyError, validate_card_property_definitions};
 use crate::computed::{BoardSource, ComputedPlan};
 use crate::formula::{Clock, ComputedValue, FormulaType};
+use crate::{ContainerCopy, CopyTitle, DuplicateAs};
 
 const OTHER: &str = "01900000-0000-7000-8000-0000000000b2";
 /// Three cards that may be linked, by their place.
@@ -259,18 +260,40 @@ fn a_rollup_by_a_relation_of_the_board_itself_gathers_its_own_cards() {
 fn a_rollup_of_linked_cards_is_checked_by_its_own_board_alone() {
     let plan = ComputedPlan::of(&definitions(Some(OTHER))).expect("a plan");
     assert_eq!(plan.type_of("start"), Some(FormulaType::Date));
-    let mut copied = definitions(None);
-    copied.retain(|definition| definition.id != "cost" && definition.id != "due");
-    ComputedPlan::of(&copied).expect("a copy without its pairings is stored");
+    // What a public link shows of the board and what a copy of it is name nothing of the
+    // other board, and are stored as they are, the formulas of a date among them.
+    let source = Container {
+        id: "home".to_owned(),
+        card_properties: definitions(Some(OTHER)),
+        ..Container::default()
+    };
+    let (mut shown, mut copied) = (source.clone(), source);
+    shown.hide_people();
+    copied.make_copy(&ContainerCopy {
+        by: "maker",
+        made_as: DuplicateAs::Copy,
+        without_properties: &[],
+        title: CopyTitle::Kept,
+    });
+    for board in [shown, copied] {
+        validate_card_property_definitions(&board.card_properties).expect("a board to store");
+        let named = board.card_properties.iter().filter(|definition| {
+            let read = definition
+                .rollup
+                .as_ref()
+                .map(|settings| &settings.property_id);
+            definition.paired_board_id.is_some() || read.is_some_and(Option::is_some)
+        });
+        assert_eq!(named.count(), 0, "it names the other board");
+    }
 
     for settings in [
         json!({ "source": "relation", "aggregate": "count" }),
         json!({ "source": "relation", "aggregate": "count", "relationPropertyId": "cost" }),
         json!({ "source": "subCards", "aggregate": "count", "relationPropertyId": "links" }),
         json!({ "source": "relation", "aggregate": "loggedHours", "relationPropertyId": "links" }),
-        json!({ "source": "relation", "aggregate": "sum", "relationPropertyId": "links" }),
         json!({ "source": "relation", "aggregate": "sum", "relationPropertyId": "links",
-            "propertyId": "p".repeat(129) }),
+            "propertyId": "" }),
         json!({ "source": "relation", "aggregate": "count", "relationPropertyId": "links",
             "propertyId": "cost" }),
     ] {
