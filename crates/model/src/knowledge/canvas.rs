@@ -9,14 +9,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::NoteRefusal;
 use crate::refusal::RefusalReason;
+use crate::view_canvas::json_canvas::{EdgeMark, NodeMark, if_known, is_item};
 
 /// The most bytes a canvas that is imported holds: 5 MiB.
 pub const CANVAS_IMPORT_MAX_BYTES: usize = 5 * 1024 * 1024;
 
-/// The most nodes a canvas that is imported holds.
+/// The most nodes a canvas that is imported holds for its cards, and again for the items
+/// of its whiteboard: as many as a view holds of these.
 pub const CANVAS_NODES_MAX: usize = 500;
 
-/// The most edges a canvas that is imported holds.
+/// The most edges a canvas that is imported holds between its cards, and again drawn.
 pub const CANVAS_EDGES_MAX: usize = 2000;
 
 /// The width and height of a card on a canvas view, and the room between two.
@@ -83,6 +85,14 @@ pub struct CanvasNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub color: Option<String>,
+    /// Which item of a whiteboard it is, where it is one and no card.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "if_known"
+    )]
+    #[schema(ignore)]
+    pub fvoci: Option<NodeMark>,
 }
 
 /// An edge between two nodes.
@@ -107,6 +117,22 @@ pub struct CanvasEdge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub label: Option<String>,
+    /// A color, as that of a node.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "if_known"
+    )]
+    #[schema(ignore)]
+    pub color: Option<String>,
+    /// That it is no relation but was drawn on the canvas.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "if_known"
+    )]
+    #[schema(ignore)]
+    pub fvoci: Option<EdgeMark>,
 }
 
 /// What importing a canvas onto a board made.
@@ -146,17 +172,21 @@ fn whole<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
 
 impl JsonCanvas {
     /// The canvas as an import takes it: at most [`CANVAS_NODES_MAX`] nodes and
-    /// [`CANVAS_EDGES_MAX`] edges, each node of an identifier of its own.
+    /// [`CANVAS_EDGES_MAX`] edges, those of a whiteboard counted apart, each node of an
+    /// identifier of its own.
     ///
     /// # Errors
     ///
     /// Returns the [`NoteRefusal`] of the first member refused.
     pub fn checked(self) -> Result<Self, NoteRefusal> {
-        if self.nodes.len() > CANVAS_NODES_MAX {
+        let items = self.nodes.iter().filter(|node| is_item(node)).count();
+        if items.max(self.nodes.len() - items) > CANVAS_NODES_MAX {
             let message = "a canvas imported has at most 500 nodes";
             return Err(NoteRefusal::new("/nodes", RefusalReason::TooLong, message));
         }
-        if self.edges.len() > CANVAS_EDGES_MAX {
+        let drawn = self.edges.iter().filter(|edge| edge.fvoci.is_some());
+        let drawn = drawn.count();
+        if drawn.max(self.edges.len() - drawn) > CANVAS_EDGES_MAX {
             let message = "a canvas imported has at most 2000 edges";
             return Err(NoteRefusal::new("/edges", RefusalReason::TooLong, message));
         }

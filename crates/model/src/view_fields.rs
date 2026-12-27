@@ -15,13 +15,14 @@ use crate::card_property::{CardPropertyDefinition, PropertyType};
 use crate::date_value::is_calendar_date;
 use crate::id::is_id;
 use crate::page::{DIGITS, PAGE_ORDER_FIELD, is_order, order_between};
-use crate::view_canvas::{CANVAS_POSITIONS_FIELD, is_canvas_positions};
+use crate::view_canvas::{
+    CANVAS_EDGES_FIELD, CANVAS_ITEMS_FIELD, CANVAS_POSITIONS_FIELD, check_canvas_member,
+};
 
-/// Closed allowlist of the 17 member names a board view's `fields` may carry. The
-/// manual order of a board's cards is the cards' own (`Card.order`), not a view's; the
-/// place of a card on a canvas view is the view's (`canvasPositions`), and where a
-/// reader looks at the canvas from is their device's, no member of the view.
-pub const SHARED_VIEW_MEMBERS: [&str; 17] = [
+/// Closed allowlist of the member names a board view's `fields` may carry. The manual
+/// order of a board's cards is the cards' own (`Card.order`), not a view's; what lies
+/// where on a canvas view is the view's ([`crate::view_canvas`]).
+pub const SHARED_VIEW_MEMBERS: [&str; 19] = [
     "viewType",
     "sort",
     "shownProperties",
@@ -39,6 +40,8 @@ pub const SHARED_VIEW_MEMBERS: [&str; 17] = [
     "ganttZoom",
     "order",
     CANVAS_POSITIONS_FIELD,
+    CANVAS_ITEMS_FIELD,
+    CANVAS_EDGES_FIELD,
 ];
 
 /// Maximum nesting depth of nested `FilterGroup`s inside a view's `filter`.
@@ -218,7 +221,7 @@ pub enum ViewFieldsError {
     },
 }
 
-/// Validates all present members of a board view's `fields` against the closed 17-key
+/// Validates all present members of a board view's `fields` against the closed
 /// `BoardViewFields` schema. `null` on an optional member is accepted as clearing it.
 ///
 /// # Errors
@@ -299,15 +302,7 @@ fn check_view_member(name: &str, value: &Value) -> Result<(), ViewFieldsError> {
             Some(order) if order.is_empty() || is_order(order) => Ok(()),
             _ => bad("order", "an order the server made"),
         },
-        CANVAS_POSITIONS_FIELD if value.as_object().is_some_and(is_canvas_positions) => Ok(()),
-        CANVAS_POSITIONS_FIELD => bad(
-            CANVAS_POSITIONS_FIELD,
-            "an object of at most 5000 {x, y} points by card ID, each coordinate a finite \
-             number from -1000000 to 1000000",
-        ),
-        _ => Err(ViewFieldsError::UnknownField {
-            field: name.to_owned(),
-        }),
+        _ => check_canvas_member(name, value.as_object().map(Into::into)),
     }
 }
 

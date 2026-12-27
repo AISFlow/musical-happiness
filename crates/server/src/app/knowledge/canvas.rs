@@ -1,7 +1,8 @@
 //! A board's canvas view as JSON Canvas 1.0 (`exportCanvas`), and a canvas made the
 //! cards of a board (`importCanvas`): a card is a node of text whose first line is its
 //! title and the rest its body in Markdown, and a relation an edge from the card it
-//! names to the card that names it, as the view draws its arrows.
+//! names to the card that names it, as the view draws its arrows. What lies on the view
+//! beside its cards goes out and comes back with them.
 
 use std::collections::HashMap;
 
@@ -11,9 +12,9 @@ use fvoci_model::knowledge::{
 };
 use fvoci_model::{
     BLOCK_TITLE_MAX_CHARS, Block, BlockPatch, BlockType, BodyChange, CANVAS_POSITIONS_FIELD,
-    CANVAS_POSITIONS_MAX, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, CardsPlan, Container,
-    ContainerKind, JsonMap, PropertyType, RELATION_LIMIT, RelationLink, SpreadsheetWarnings,
-    VIEW_TYPE_FIELD, first_chars, new_id,
+    CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, CardsPlan, Container, ContainerKind, JsonMap,
+    PropertyType, RELATION_LIMIT, RelationLink, SpreadsheetWarnings, VIEW_TYPE_FIELD, first_chars,
+    new_id,
 };
 use fvoci_store::PlannedAppend;
 use serde_json::{Value, json};
@@ -32,18 +33,11 @@ pub const EXPORT_CANVAS_DENIED: &str = "access denied to board";
 /// What a member of the board who may not add cards to it is refused a canvas with.
 pub const IMPORT_CANVAS_DENIED: &str = "access denied to import a canvas";
 
-/// Where the node a card was made of lay on the canvas.
-struct NodePlace {
-    /// The card made of the node.
-    card_id: String,
-    x: i64,
-    y: i64,
-}
-
 impl App {
     /// The canvas view `view_id` of the board `on` reached, for whoever reads it, as
     /// JSON Canvas, with the view's title: a node of text a card (its templates aside), where the view placed
-    /// it or in the slot the view draws it in, and an edge a relation between two.
+    /// it or in the slot the view draws it in, and an edge a relation between two, with
+    /// the whiteboard around them ([`JsonCanvas::add_whiteboard`]).
     ///
     /// # Errors
     ///
@@ -98,9 +92,11 @@ impl App {
                 url: None,
                 label: None,
                 color: None,
+                fvoci: None,
             });
         }
         canvas.edges = relation_edges(&board, &cards);
+        canvas.add_whiteboard(&view.fields);
         Ok((view.title, canvas))
     }
 
@@ -109,9 +105,10 @@ impl App {
     /// heading's text), the rest its body. An edge between two of them is a relation of
     /// the board's first property of relations, from the card the edge ends at to the
     /// one it starts at. With `view_id`, a canvas view of the board, the cards are
-    /// placed there where their nodes are, once they are made: a place not written
-    /// (the view changed twice as it was written) is `placed` `false`, never an error,
-    /// as the cards are there by then.
+    /// placed there where their nodes are, once they are made, and the whiteboard of the
+    /// canvas ([`JsonCanvas::part_whiteboard`]) is added to the view's with them: what is
+    /// not written (the view changed twice as it was written, or would hold more than it
+    /// may) is `placed` `false`, never an error, as the cards are there by then.
     ///
     /// # Errors
     ///
@@ -126,7 +123,8 @@ impl App {
         canvas: JsonCanvas,
     ) -> Result<CanvasImported, AppError> {
         let board = board_of(on, ContainerPermission::ManageCards, IMPORT_CANVAS_DENIED)?.clone();
-        let canvas = canvas.checked().map_err(refused)?;
+        let mut canvas = canvas.checked().map_err(refused)?;
+        let mut whiteboard = JsonCanvas::default();
         if let Some(view_id) = view_id {
             let view = self.canvas_view(on, view_id).await?;
             if view.fields.get_str(VIEW_TYPE_FIELD) != Some("canvas") {
@@ -134,13 +132,33 @@ impl App {
                     "viewId names no canvas view of the board",
                 ));
             }
+            (canvas, whiteboard) = canvas.part_whiteboard();
         }
         let attachments = self.container_attachments(&board.id).await?;
         let mut imported = CanvasImported::default();
-        let (cards, places) = cards_of_canvas(&board, &canvas, &attachments, &mut imported)?;
-        if cards.is_empty() {
-            return Ok(imported);
+        let (cards, card_of) = cards_of_canvas(&board, &canvas, &attachments, &mut imported)?;
+        let mut added = whiteboard_added(whiteboard, &card_of, &mut imported);
+        if !card_of.is_empty() {
+            let places = places_of(&canvas, &card_of);
+            added.0.insert(CANVAS_POSITIONS_FIELD.to_owned(), places);
         }
+        if !cards.is_empty() {
+            imported.created_card_ids = self.append_canvas_cards(on, &board, cards).await?;
+        }
+        if let Some(view_id) = view_id.filter(|_| !added.is_empty()) {
+            imported.placed = self.place_imported(on, view_id, &added).await;
+        }
+        Ok(imported)
+    }
+
+    /// Makes the cards of a canvas on the board, in one write, and says so to whoever has
+    /// it open; their identifiers.
+    async fn append_canvas_cards(
+        &self,
+        on: &Reached,
+        board: &Container,
+        cards: Vec<Block>,
+    ) -> Result<Vec<String>, AppError> {
         let plan = CardsPlan {
             card_properties: board.card_properties.clone(),
             added_property_ids: Vec::new(),
@@ -158,29 +176,26 @@ impl App {
                 "the board's properties changed as the canvas was read: import it again",
             ));
         };
-        imported.created_card_ids = appended.cards.iter().map(|card| card.id.clone()).collect();
+        let created = appended.cards.iter().map(|card| card.id.clone()).collect();
         self.tell_now(
             Changes::in_workspace(&board.workspace_id)
                 .changed(appended.cards)
                 .changed(appended.renumbered),
         )
         .await;
-        if let Some(view_id) = view_id {
-            imported.placed = self.place_imported(on, view_id, &places).await;
-        }
-        Ok(imported)
+        Ok(created)
     }
 
-    /// Places the cards made on the view as [`App::place_cards`] does, on the view read
-    /// again, twice at most where it changed as it was written; whether it did.
-    async fn place_imported(&self, on: &Reached, view_id: &str, places: &[NodePlace]) -> bool {
+    /// Writes what a canvas added to the view as [`App::add_to_view`] does, on the view
+    /// read again, twice at most where it changed as it was written; whether it did.
+    async fn place_imported(&self, on: &Reached, view_id: &str, added: &JsonMap) -> bool {
         for _ in 0..2 {
             let Ok(view) = self.canvas_view(on, view_id).await else {
                 return false;
             };
-            match self.place_cards(on, &view, places).await {
-                Ok(written) => return written,
-                Err(error) => tracing::info!(%error, "the cards of a canvas were not placed"),
+            match self.add_to_view(on, &view, added).await {
+                Ok(()) => return true,
+                Err(error) => tracing::info!(%error, "what a canvas added was not placed"),
             }
         }
         false
@@ -196,38 +211,26 @@ impl App {
         view.ok_or_else(|| AppError::not_found("view"))
     }
 
-    /// Writes where the cards lie on the view, over what it held of them, as its editor
-    /// writes; whether it did (a view that would hold more places than it may does not).
-    async fn place_cards(
+    /// Writes `added`, members of a canvas view, over what the view holds of each, as its
+    /// editor writes; a view that would hold more than it may is refused.
+    async fn add_to_view(
         &self,
         on: &Reached,
         view: &Block,
-        places: &[NodePlace],
-    ) -> Result<bool, AppError> {
-        let mut held = view
-            .fields
-            .0
-            .get(CANVAS_POSITIONS_FIELD)
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let max = CANVAS_PLACE_MAX;
-        for NodePlace { card_id, x, y } in places {
-            held.insert(
-                card_id.clone(),
-                json!({"x": (*x).clamp(-max, max), "y": (*y).clamp(-max, max)}),
-            );
-        }
-        if held.len() > CANVAS_POSITIONS_MAX {
-            return Ok(false);
-        }
+        added: &JsonMap,
+    ) -> Result<(), AppError> {
         let mut patch = BlockPatch {
             read_at: Some(view.updated_at),
             ..BlockPatch::default()
         };
-        patch
-            .updated_fields
-            .insert(CANVAS_POSITIONS_FIELD.to_owned(), Value::Object(held));
+        for (field, added) in added {
+            let held = view.fields.0.get(field).and_then(Value::as_object);
+            let mut held = held.cloned().unwrap_or_default();
+            held.extend(added.as_object().cloned().unwrap_or_default());
+            patch
+                .updated_fields
+                .insert(field.clone(), Value::Object(held));
+        }
         self.patch_block_as(
             &view.id,
             &patch,
@@ -236,7 +239,7 @@ impl App {
             None,
         )
         .await?;
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -254,14 +257,46 @@ fn board_of<'on>(
     }
 }
 
+/// The members a whiteboard adds to the view, its arrows joining the cards of `card_of`;
+/// what is left out of it counted in `imported`.
+fn whiteboard_added(
+    whiteboard: JsonCanvas,
+    card_of: &HashMap<&str, String>,
+    imported: &mut CanvasImported,
+) -> JsonMap {
+    let (nodes, edges) = (whiteboard.nodes.len(), whiteboard.edges.len());
+    let added = whiteboard.whiteboard_fields(|node| card_of.get(node).cloned());
+    let held = |field: &str| {
+        let member = added.0.get(field).and_then(Value::as_object);
+        member.map_or(0, serde_json::Map::len)
+    };
+    let left_out = |of: usize, field| u32::try_from(of - held(field)).unwrap_or(u32::MAX);
+    imported.skipped_nodes += left_out(nodes, "canvasItems");
+    imported.skipped_edges += left_out(edges, "canvasEdges");
+    added
+}
+
+/// Where the cards of `card_of` lie: where the node each was made of is.
+fn places_of(canvas: &JsonCanvas, card_of: &HashMap<&str, String>) -> Value {
+    let within = |whole: i64| whole.clamp(-CANVAS_PLACE_MAX, CANVAS_PLACE_MAX);
+    let placed = canvas.nodes.iter().filter_map(|node| {
+        let card = card_of.get(node.id.as_str())?;
+        Some((
+            card.clone(),
+            json!({"x": within(node.x), "y": within(node.y)}),
+        ))
+    });
+    Value::Object(placed.collect())
+}
+
 /// The cards the nodes of text of `canvas` make on the board, related as its edges say,
-/// and where each lies; what it skipped counted in `imported`.
-fn cards_of_canvas(
+/// and the card each node was made into; what it skipped counted in `imported`.
+fn cards_of_canvas<'canvas>(
     board: &Container,
-    canvas: &JsonCanvas,
+    canvas: &'canvas JsonCanvas,
     attachments: &ContainerAttachments,
     imported: &mut CanvasImported,
-) -> Result<(Vec<Block>, Vec<NodePlace>), AppError> {
+) -> Result<(Vec<Block>, HashMap<&'canvas str, String>), AppError> {
     let mut cards = Vec::new();
     let mut card_of: HashMap<&str, usize> = HashMap::new();
     for node in &canvas.nodes {
@@ -293,19 +328,11 @@ fn cards_of_canvas(
         }
         imported.relations += 1;
     }
-    let places = canvas
-        .nodes
-        .iter()
-        .filter_map(|node| {
-            let card = &cards[*card_of.get(node.id.as_str())?];
-            Some(NodePlace {
-                card_id: card.id.clone(),
-                x: node.x,
-                y: node.y,
-            })
-        })
+    let card_of = card_of
+        .into_iter()
+        .map(|(node, index)| (node, cards[index].id.clone()))
         .collect();
-    Ok((cards, places))
+    Ok((cards, card_of))
 }
 
 /// The text of a card's node: its title as a heading, then its body.
@@ -403,6 +430,8 @@ fn relation_edges(board: &Container, cards: &[Block]) -> Vec<CanvasEdge> {
                     from_end: None,
                     to_end: Some("arrow".to_owned()),
                     label: Some(property.name.clone()).filter(|name| !name.is_empty()),
+                    color: None,
+                    fvoci: None,
                 });
             }
         }

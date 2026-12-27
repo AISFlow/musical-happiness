@@ -6,8 +6,9 @@
  * view draws the cards, a drag moves one and is written to the view (and
  * undone) and moves no other, Tab to a card out of sight moves the plane
  * (the surface never scrolls), and a double-click on empty space makes a
- * card, which opens only for a reader still on the board. Neither screen is
- * wider than a 390-pixel phone.
+ * card, which opens only for a reader still on the board. A note is written,
+ * joined to a card, framed, presented and taken away. Neither screen is wider
+ * than a 390-pixel phone.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -338,6 +339,49 @@ test('a card made on a canvas does not open on a board gone to meanwhile', async
   expect(placeOfAddress(page.url()).cardId).toBe('');
   await expect(dialog(page)).toBeHidden();
   expect(count).toBeGreaterThan(0);
+});
+
+test('a note is written, joined to a card, framed and presented', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await openCanvas(page, info);
+  await page.getByTestId('canvas-add-sticky').click();
+  await page.keyboard.type('First <b>idea</b>');
+  await page.keyboard.press('Escape');
+  const note = page.getByTestId('canvas-sticky');
+  await expect(note).toContainText('First <b>idea</b>');
+  await expect(note).toHaveClass(/selected/);
+  await cards(page).first().focus();
+  await page.keyboard.press('Space');
+  await page.getByTestId('canvas-connect').click();
+  await expect(page.locator('[data-canvas-arrow]')).toHaveCount(1);
+  const [from, to] = await Promise.all(
+    [note, cards(page).first()].map((one) => one.getAttribute('data-id')),
+  );
+  await expect
+    .poll(async () => Object.values((await storedFields(page)).canvasEdges ?? {}) as unknown[])
+    .toEqual([{ from, to, toEnd: 'arrow' }]);
+
+  await page.getByTestId('canvas-add-frame').click();
+  await page.keyboard.type('Plan');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('canvas-present').click();
+  await expect(page.getByTestId('canvas-slide')).toContainText('Plan');
+  await expect(page.getByTestId('canvas-toolbar')).toBeHidden();
+  // The whole frame is shown, above the bar.
+  const [bar, frame] = [page.getByTestId('canvas-presentation'), page.getByTestId('canvas-frame')];
+  await expect(frame).toBeInViewport({ ratio: 0.99 });
+  await expect(bar).toBeVisible();
+  await page.getByTestId('canvas-present-end').click();
+  await expect(page.getByTestId('canvas-toolbar')).toBeVisible();
+  // Taken away with its arrow, the note comes back with it.
+  await note.focus();
+  await page.keyboard.press('Delete');
+  await expect(note).toBeHidden();
+  await expect(page.locator('[data-canvas-arrow]')).toHaveCount(0);
+  await undo(page);
+  await expect(page.locator('[data-canvas-arrow]')).toHaveCount(1);
+  expect(errors).toEqual([]);
 });
 
 test('a double-click on empty space makes a card there and opens it', async ({ page }, info) => {

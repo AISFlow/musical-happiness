@@ -28,6 +28,8 @@ export interface ReferencePlaces {
   href(linked: LinkedBlock): string | undefined;
   /** Shows what is named. */
   open(linked: LinkedBlock): void;
+  /** Shows the library of the workspace, which opens the paper left for it (paper-jump). */
+  openLibrary?(workspaceId: string): void;
   /** The identifier of the card or the page an address of this workspace names. */
   named(address: string): string | undefined;
 }
