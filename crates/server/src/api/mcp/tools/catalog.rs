@@ -15,6 +15,13 @@ use crate::api::mcp::arguments::{
     SavePageOrUnitArguments, SaveTimeEntryArguments, SearchArguments, WorkspaceArguments,
 };
 use crate::api::mcp::automations::{ListAutomationsArguments, SetAutomationEnabledArguments};
+use crate::api::mcp::boards::{
+    GetBoardInsightsArguments, ListBoardViewsArguments, ListMyWorkArguments,
+};
+use crate::api::mcp::bookings::{
+    ListBoardFormsArguments, ListBookingsArguments, SetBookingStatusArguments,
+};
+use crate::api::mcp::calendar::ListCalendarEventsArguments;
 use crate::api::mcp::catalog::{ListCatalogEntriesArguments, SaveCatalogEntryArguments};
 use crate::api::mcp::fsrs::{
     CreateReviewCardArguments, GetStudyUnitLinksArguments, ListDueReviewCardsArguments,
@@ -24,12 +31,20 @@ use crate::api::mcp::journals::{
     CreateJournalEntryArguments, GetJournalEntryArguments, ListJournalEntriesArguments,
     ListJournalsArguments, UpdateJournalEntryArguments,
 };
+use crate::api::mcp::knowledge::{
+    GetWorkspaceGraphArguments, ListPageBacklinksArguments, ListPageRevisionsArguments,
+    ListUnlinkedMentionsArguments,
+};
 use crate::api::mcp::papers::{
     PaperExportBibliographyArguments, PaperIngestIdentifierArguments, PaperReadPagesArguments,
     PaperResolveCitationsArguments, PaperSearchArguments, PaperSimilarArguments,
 };
 use crate::api::mcp::reader::{ClipReaderUrlArguments, ListReaderItemsArguments};
 use crate::api::mcp::routines::{ListRoutinesArguments, LogRoutineArguments};
+use crate::api::mcp::study::{
+    GetFsrsStatsArguments, ReviewFsrsCardArguments, UpdateReviewCardArguments,
+};
+use crate::api::mcp::time_summary::GetTimeSummaryArguments;
 use crate::api::mcp::trips::{
     GetTripArguments, ListTripsArguments, SaveTripExpenseArguments, SaveTripNoteArguments,
 };
@@ -87,6 +102,23 @@ impl Tool {
             Self::RecordGoalCheckin => "Check in on a goal",
             Self::ClipReaderUrl => "Clip a page into the reader",
             Self::SaveCatalogEntry => "Save a catalog entry",
+            Self::GetBoardInsights => "Numbers of a board",
+            Self::ListMyWork => "My work",
+            Self::ListBoardViews => "Views of a board",
+            Self::ListBoardForms => "Intake forms of a board",
+            Self::ListPageBacklinks => "What links to an item",
+            Self::ListUnlinkedMentions => "Unlinked mentions of an item",
+            Self::GetWorkspaceGraph => "Knowledge graph of a workspace",
+            Self::ListPageRevisions => "Revisions of a page",
+            Self::GetTimeSummary => "Summary of my time",
+            Self::GetActiveTimer => "My running timer",
+            Self::GetFsrsStats => "Numbers of my review cards",
+            Self::ListCalendarEvents => "Calendar of a workspace",
+            Self::ListBookingLinks => "My booking links",
+            Self::ListBookings => "Bookings of my links",
+            Self::ReviewFsrsCard => "Rate a review card",
+            Self::UpdateReviewCard => "Change a review card",
+            Self::SetBookingStatus => "Cancel a booking",
         }
     }
 
@@ -322,7 +354,10 @@ impl Tool {
     pub(in crate::api::mcp) fn input_schema(self) -> McpPayload {
         let schema = match self {
             Self::ListWorkspaces => NoArguments::schema(),
-            Self::GetWorkspaceOverview | Self::GetToday => WorkspaceArguments::schema(),
+            Self::GetWorkspaceOverview
+            | Self::GetToday
+            | Self::GetActiveTimer
+            | Self::ListBookingLinks => WorkspaceArguments::schema(),
             Self::FindPeople => FindPeopleArguments::schema(),
             Self::SearchWorkspace => SearchArguments::schema(),
             Self::ListCards => ListCardsArguments::schema(),
@@ -369,6 +404,21 @@ impl Tool {
             Self::RecordGoalCheckin => RecordGoalCheckinArguments::schema(),
             Self::ClipReaderUrl => ClipReaderUrlArguments::schema(),
             Self::SaveCatalogEntry => SaveCatalogEntryArguments::schema(),
+            Self::GetBoardInsights => GetBoardInsightsArguments::schema(),
+            Self::ListMyWork => ListMyWorkArguments::schema(),
+            Self::ListBoardViews => ListBoardViewsArguments::schema(),
+            Self::ListBoardForms => ListBoardFormsArguments::schema(),
+            Self::ListPageBacklinks => ListPageBacklinksArguments::schema(),
+            Self::ListUnlinkedMentions => ListUnlinkedMentionsArguments::schema(),
+            Self::GetWorkspaceGraph => GetWorkspaceGraphArguments::schema(),
+            Self::ListPageRevisions => ListPageRevisionsArguments::schema(),
+            Self::GetTimeSummary => GetTimeSummaryArguments::schema(),
+            Self::GetFsrsStats => GetFsrsStatsArguments::schema(),
+            Self::ListCalendarEvents => ListCalendarEventsArguments::schema(),
+            Self::ListBookings => ListBookingsArguments::schema(),
+            Self::ReviewFsrsCard => ReviewFsrsCardArguments::schema(),
+            Self::UpdateReviewCard => UpdateReviewCardArguments::schema(),
+            Self::SetBookingStatus => SetBookingStatusArguments::schema(),
         };
         McpPayload(serde_json::to_value(schema).expect("a schema is JSON"))
     }
@@ -392,6 +442,9 @@ impl Tool {
                     | Self::LogRoutine
                     | Self::RecordGoalCheckin
                     | Self::SaveCatalogEntry
+                    | Self::ReviewFsrsCard
+                    | Self::UpdateReviewCard
+                    | Self::SetBookingStatus
             ),
             "idempotentHint": reads,
             "openWorldHint": self == Self::ClipReaderUrl,

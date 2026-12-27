@@ -41,7 +41,7 @@ impl App {
     /// # Errors
     ///
     /// Returns the store's error if settings cannot be read.
-    pub(super) async fn user_time_zone(
+    pub(crate) async fn user_time_zone(
         &self,
         user_id: &str,
         device: &Device,

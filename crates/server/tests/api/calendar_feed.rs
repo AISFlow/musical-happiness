@@ -66,7 +66,7 @@ async fn fetch_ics(base_url: &str, path: &str) -> (StatusCode, reqwest::header::
     (status, headers, body)
 }
 
-async fn create_due_board(client: &Client, ws: &str, visibility: &str, title: &str) -> String {
+pub(crate) async fn due_board(client: &Client, ws: &str, visibility: &str, title: &str) -> String {
     let resp = client
         .post(
             &format!("{ws}/boards"),
@@ -90,7 +90,7 @@ async fn create_due_board(client: &Client, ws: &str, visibility: &str, title: &s
     resp.value()["id"].as_str().expect("board id").to_owned()
 }
 
-async fn create_card(
+pub(crate) async fn create_card(
     client: &Client,
     ws: &str,
     board_id: &str,
@@ -116,7 +116,7 @@ async fn create_card(
     resp.value()["id"].as_str().expect("card id").to_owned()
 }
 
-async fn seed_course_with_events(client: &Client, ws: &str, today_str: &str) {
+pub(crate) async fn seed_course_with_events(client: &Client, ws: &str, today_str: &str) {
     let course_resp = client
         .post(
             &format!("{ws}/courses"),
@@ -318,7 +318,7 @@ async fn calendar_feed_includes_cards_courses_reviews_blocks_crlf_and_excludes_d
     let th = Setup::local_mode().start().await.init_basic().await;
     let me = th.client.me().await;
 
-    let board_id = create_due_board(&th.client, TEST_WS, "open", "Project;Alpha,Beta\\2026").await;
+    let board_id = due_board(&th.client, TEST_WS, "open", "Project;Alpha,Beta\\2026").await;
     let today_str = fvoci_model::utc_date(fvoci_server::auth::now_millis()).expect("today");
     let due_day = fvoci_model::add_days(&today_str, 3).expect("due_day");
     let due_ts = fvoci_server::auth::now_millis() + 5 * 86_400_000;
@@ -425,7 +425,7 @@ async fn calendar_feed_enforces_live_permission_revocation_and_user_isolation() 
     let today_str = fvoci_model::utc_date(fvoci_server::auth::now_millis()).expect("today");
     let due_day = fvoci_model::add_days(&today_str, 2).expect("due_day");
 
-    let board_id = create_due_board(&th.client, TEST_WS, "private", "Private Roadmap").await;
+    let board_id = due_board(&th.client, TEST_WS, "private", "Private Roadmap").await;
     th.client
         .post(
             &format!("{TEST_WS}/containers/{board_id}/members"),
@@ -523,7 +523,7 @@ async fn calendar_feed_excludes_personal_space_including_under_sso_only_session(
 
     // Seed shared workspace card + personal space board card & course meeting.
     let shared_ws = format!("/w/{ROOT_WORKSPACE_ID}");
-    let shared_board = create_due_board(&th.client, &shared_ws, "open", "Shared Board").await;
+    let shared_board = due_board(&th.client, &shared_ws, "open", "Shared Board").await;
     create_card(
         &th.client,
         &shared_ws,
@@ -536,7 +536,7 @@ async fn calendar_feed_excludes_personal_space_including_under_sso_only_session(
     .await;
 
     let own_ws = format!("/w/{}", own_workspace(&th.client).await.id);
-    let own_board = create_due_board(&th.client, &own_ws, "private", "Personal Board").await;
+    let own_board = due_board(&th.client, &own_ws, "private", "Personal Board").await;
     create_card(
         &th.client,
         &own_ws,
@@ -690,9 +690,9 @@ async fn calendar_feed_excludes_trashed_cards_trashed_containers_and_removed_mem
     let today_str = fvoci_model::utc_date(fvoci_server::auth::now_millis()).expect("today");
     let due_day = fvoci_model::add_days(&today_str, 2).expect("due_day");
 
-    let board1 = create_due_board(&th.client, ROOT_WS, "open", "Board One").await;
-    let board2 = create_due_board(&th.client, ROOT_WS, "open", "Board Two").await;
-    let board3 = create_due_board(&th.client, TEST_WS, "open", "Board Three").await;
+    let board1 = due_board(&th.client, ROOT_WS, "open", "Board One").await;
+    let board2 = due_board(&th.client, ROOT_WS, "open", "Board Two").await;
+    let board3 = due_board(&th.client, TEST_WS, "open", "Board Three").await;
     let card_trash_id = create_card(
         &th.client,
         ROOT_WS,
@@ -810,7 +810,7 @@ fn monday_after(day: &str) -> String {
 async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_due_on_a_date_only() {
     let th = Setup::local_mode().start().await.init_basic().await;
     let me = th.client.me().await;
-    let board_id = create_due_board(&th.client, ROOT_WS, "private", "Recurring Feed").await;
+    let board_id = due_board(&th.client, ROOT_WS, "private", "Recurring Feed").await;
     let today_str = fvoci_model::day_at(
         fvoci_server::auth::now_millis(),
         &fvoci_model::TimeZone::default(),
@@ -967,7 +967,7 @@ async fn calendar_feed_gives_a_ranged_card_the_rule_of_its_deadlines_or_none() {
 
     let th = Setup::local_mode().start().await.init_basic().await;
     let me = th.client.me().await;
-    let board_id = create_due_board(&th.client, ROOT_WS, "private", "Ranged Feed").await;
+    let board_id = due_board(&th.client, ROOT_WS, "private", "Ranged Feed").await;
     let today: Date = fvoci_model::day_at(
         fvoci_server::auth::now_millis(),
         &fvoci_model::TimeZone::default(),

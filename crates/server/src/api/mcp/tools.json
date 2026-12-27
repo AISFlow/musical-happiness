@@ -28,7 +28,7 @@
       "description": "The workspace in one answer: its name, who the caller is, and every board, wiki and course they read, with whether they joined it, their role, and for a board the properties its cards take (cardProperties: ids, types, options). Read it before list_cards or save_card.",
       "inputSchema": {
         "additionalProperties": false,
-        "description": "A workspace whose overview or day to read.",
+        "description": "The workspace to read.",
         "properties": {
           "workspaceId": {
             "description": "The workspace, as `list_workspaces` names it.",
@@ -523,7 +523,7 @@
       "description": "The caller's day in the workspace: their cards due or overdue, units scheduled, reviews due and meetings coming.",
       "inputSchema": {
         "additionalProperties": false,
-        "description": "A workspace whose overview or day to read.",
+        "description": "The workspace to read.",
         "properties": {
           "workspaceId": {
             "description": "The workspace, as `list_workspaces` names it.",
@@ -1582,6 +1582,627 @@
       },
       "name": "list_catalog_entries",
       "title": "List catalog entries"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Numbers of a board"
+      },
+      "description": "The numbers of a board: how many cards are completed, open, overdue, due soon, undated and given to nobody; the cards of each option of its select properties (byProperty: its status, its priority) and of each person (byAssignee; find_people names them). Card templates are not counted.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_board_insights`.",
+        "properties": {
+          "boardId": {
+            "description": "The board.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "boardId"
+        ],
+        "type": "object"
+      },
+      "name": "get_board_insights",
+      "title": "Numbers of a board"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "My work"
+      },
+      "description": "The incomplete cards given to the caller across the boards they read, the longest overdue first, then those due within daysAhead. A card without a due date is not here: list_cards finds it by assigneeId.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_my_work`.",
+        "properties": {
+          "daysAhead": {
+            "description": "How many days after today to look (0 to 90; 14 if left out). What is overdue is\ngiven whatever this says.",
+            "format": "int32",
+            "maximum": 90,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many cards to give (1 to 100; 50 if left out).",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_my_work",
+      "title": "My work"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Views of a board"
+      },
+      "description": "The views of a board (viewType, sort, filters and groups in fields) with the properties its cards take, its due date property and when a card is done.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_board_views`.",
+        "properties": {
+          "boardId": {
+            "description": "The board.",
+            "type": "string"
+          },
+          "viewId": {
+            "description": "Only this view; every view if left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "boardId"
+        ],
+        "type": "object"
+      },
+      "name": "list_board_views",
+      "title": "Views of a board"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Intake forms of a board"
+      },
+      "description": "The intake forms of a board the caller administers: what each asks, whether it is open (enabled) and how many cards it took. Their public addresses are not told.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_board_forms`.",
+        "properties": {
+          "boardId": {
+            "description": "The board, one the caller administers.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "boardId"
+        ],
+        "type": "object"
+      },
+      "name": "list_board_forms",
+      "title": "Intake forms of a board"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "What links to an item"
+      },
+      "description": "The pages, cards and units whose body or comments link to a page, card or unit, the oldest first, of what the caller reads. Never a diary.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_page_backlinks`.",
+        "properties": {
+          "itemId": {
+            "description": "The page, card or unit that is linked to.",
+            "type": "string"
+          },
+          "page": {
+            "description": "The page of the list, from 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "perPage": {
+            "description": "How many a page of the list holds (1 to 200; 50 if left out).",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "itemId"
+        ],
+        "type": "object"
+      },
+      "name": "list_page_backlinks",
+      "title": "What links to an item"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Unlinked mentions of an item"
+      },
+      "description": "The texts that name a page, card or unit by its title or another name without a link to it, with the words around (snippet): at most 50, the one changed last first.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_unlinked_mentions`.",
+        "properties": {
+          "itemId": {
+            "description": "The page, card or unit whose title or other names are looked for.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "itemId"
+        ],
+        "type": "object"
+      },
+      "name": "list_unlinked_mentions",
+      "title": "Unlinked mentions of an item"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Knowledge graph of a workspace"
+      },
+      "description": "What links what in the workspace: nodes (containers and what is on them, the most linked first) and edges, whole, of one container (containerId) or around one item (focusId, depth). Never a diary; not in a person's own space (404).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_workspace_graph`.",
+        "properties": {
+          "containerId": {
+            "description": "Only what is on this board, wiki, course or journal. Not with `focusId`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "depth": {
+            "description": "How many links away from `focusId` to go (1 or 2; 1 if left out).",
+            "format": "int32",
+            "maximum": 2,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "focusId": {
+            "description": "Only what is linked to this card, page or unit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kinds": {
+            "description": "Only the nodes of these kinds; every kind if left out.",
+            "items": {
+              "description": "What a node of the graph is.",
+              "enum": [
+                "board",
+                "card",
+                "wiki",
+                "page",
+                "course",
+                "unit",
+                "journal",
+                "journal_entry"
+              ],
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many nodes to give (1 to 500; 100 if left out).",
+            "maximum": 500,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "get_workspace_graph",
+      "title": "Knowledge graph of a workspace"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Revisions of a page"
+      },
+      "description": "The versions kept of a wiki page's body, the newest first: when (keptAt), who wrote it (editors; find_people names them), and why it was kept (cause: auto, manual, restored or agent, with the token's name). Without their bodies.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_page_revisions`.",
+        "properties": {
+          "limit": {
+            "description": "How many revisions to give, the newest first (1 to 100; 20 if left out).",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pageId": {
+            "description": "The page.",
+            "type": "string"
+          },
+          "wikiId": {
+            "description": "The wiki.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "wikiId",
+          "pageId"
+        ],
+        "type": "object"
+      },
+      "name": "list_page_revisions",
+      "title": "Revisions of a page"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Summary of my time"
+      },
+      "description": "The caller's own logged time in a window of at most 92 days, of each entry the part in it: in all, by kind, by board or course, by card or unit, and by day. Nobody else's time is told. A running timer counts once it is stopped.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_time_summary`.",
+        "properties": {
+          "containerId": {
+            "description": "Only the time logged on this board or course.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "Where the window begins, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "Only the time of this kind.",
+            "oneOf": [
+              {
+                "description": "What kind of activity a time entry records.",
+                "enum": [
+                  "lecture",
+                  "study",
+                  "work",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "description": "Where it ends, in milliseconds since the Unix epoch: at most 92 days later.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "name": "get_time_summary",
+      "title": "Summary of my time"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "My running timer"
+      },
+      "description": "The caller's running timer, if it runs in this workspace (entry, or null), and for how many minutes.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "The workspace to read.",
+        "properties": {
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "get_active_timer",
+      "title": "My running timer"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Numbers of my review cards"
+      },
+      "description": "How many review cards the caller has in the workspace and how many are due, whether the plan has them (canUseFsrs), and how many are new, learning, in review or relearning (counted), of all or of one deck.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_fsrs_stats`.",
+        "properties": {
+          "deckContainerId": {
+            "description": "Count the states of the cards of this deck alone: a course, wiki or board.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "get_fsrs_stats",
+      "title": "Numbers of my review cards"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Calendar of a workspace"
+      },
+      "description": "What is dated in the workspace within at most 92 days, the earliest first: the caller's incomplete cards by when they are due, course meetings and exams, their pending reviews and planned units, trips, and what was booked through their links. Never a diary; not in a person's own space (404).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_calendar_events`.",
+        "properties": {
+          "from": {
+            "description": "The first day (`YYYY-MM-DD`), in the caller's time zone.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "How many events to give (1 to 200; 100 if left out).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "to": {
+            "description": "The last day (`YYYY-MM-DD`): the window is at most 92 days.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "name": "list_calendar_events",
+      "title": "Calendar of a workspace"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "My booking links"
+      },
+      "description": "The booking pages (office hours) the caller hosts: title, weekly windows, slot length and whether each is open (enabled). Their public addresses are not told. Not in a person's own space (404).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "The workspace to read.",
+        "properties": {
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_booking_links",
+      "title": "My booking links"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Bookings of my links"
+      },
+      "description": "What was booked through the caller's links, the latest first: when, the guest's name and note (never their email), and the card it became. Not in a person's own space (404).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_bookings`.",
+        "properties": {
+          "bookingLinkId": {
+            "description": "Only the bookings of this link (`list_booking_links`); of every link of the caller\nif left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "Only the bookings that end after this time, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many bookings to give (1 to 200; 50 if left out).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Only the bookings that hold their time, or only the cancelled ones.",
+            "oneOf": [
+              {
+                "description": "Whether a booked slot still holds its time.",
+                "enum": [
+                  "booked",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "description": "Only the bookings that start by this time, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_bookings",
+      "title": "Bookings of my links"
     },
     {
       "annotations": {
@@ -3073,6 +3694,160 @@
       },
       "name": "save_catalog_entry",
       "title": "Save a catalog entry"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Rate a review card"
+      },
+      "description": "Record how well the caller recalled a review card of theirs (again, hard, good or easy), which schedules it anew. Rate only what the person answered. Requires can_use_fsrs when entitlements are enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `review_fsrs_card`.",
+        "properties": {
+          "cardId": {
+            "description": "The review card (`list_due_review_cards`).",
+            "type": "string"
+          },
+          "rating": {
+            "description": "Recall quality rating submitted by a learner (`1=Again`, `2=Hard`, `3=Good`, `4=Easy`).",
+            "enum": [
+              "again",
+              "hard",
+              "good",
+              "easy"
+            ],
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "cardId",
+          "rating"
+        ],
+        "type": "object"
+      },
+      "name": "review_fsrs_card",
+      "title": "Rate a review card"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Change a review card"
+      },
+      "description": "Change the front, back, cloze index or tags (all of them) of a review card of the caller's; its schedule stays. Requires can_use_fsrs when entitlements are enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `update_review_card`.",
+        "properties": {
+          "back": {
+            "description": "The new answer.",
+            "maxLength": 10000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cardId": {
+            "description": "The review card (`list_due_review_cards`).",
+            "type": "string"
+          },
+          "clozeIndex": {
+            "description": "The cloze deletion the card asks for (1 to 50), one its front has.",
+            "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "front": {
+            "description": "The new prompt or `{{c1::...}}` cloze text.",
+            "maxLength": 10000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "All its tags from now on (at most 20, of 64 characters each).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "cardId"
+        ],
+        "type": "object"
+      },
+      "name": "update_review_card",
+      "title": "Change a review card"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Cancel a booking"
+      },
+      "description": "Cancel a booking of a link of the caller's: its time is free again, and the card it became stays. It cannot be undone, and a booking needs no confirming: it holds its time from when it is made.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `set_booking_status`.",
+        "properties": {
+          "bookingId": {
+            "description": "The booking (`list_bookings`).",
+            "type": "string"
+          },
+          "bookingLinkId": {
+            "description": "The link it was booked through (`bookingLinkId` of `list_bookings`).",
+            "type": "string"
+          },
+          "status": {
+            "description": "What a booking may be set to: a time is booked by whoever asks for it, and a booking\ncancelled does not come back.",
+            "enum": [
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "bookingLinkId",
+          "bookingId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "name": "set_booking_status",
+      "title": "Cancel a booking"
     }
   ]
 }

@@ -52,7 +52,7 @@ pub(super) fn public_routes() -> OpenApiRouter<App> {
 /// The board of the path, for one who may manage its forms: its admins, in an
 /// organization people share. A board of a user's own space, and a template, has no
 /// forms: it is not there for these routes.
-async fn admin_of(ws: &InWorkspace, board_id: &str) -> Result<(), AppError> {
+pub(super) async fn admin_of(ws: &InWorkspace, board_id: &str) -> Result<(), AppError> {
     if ws.kind == OrgKind::Personal {
         return Err(AppError::not_found("board"));
     }

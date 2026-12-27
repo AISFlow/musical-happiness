@@ -15,19 +15,25 @@
 
 mod arguments;
 mod automations;
+mod boards;
+mod bookings;
+mod calendar;
 mod catalog;
 mod done;
 mod fsrs;
 mod goals;
 mod journals;
+mod knowledge;
 mod papers;
 mod reader;
 mod reads;
 mod reviews;
 mod routines;
 mod rpc;
+mod study;
 mod text_budget;
 mod time;
+mod time_summary;
 mod tools;
 mod trips;
 mod writes;
@@ -84,7 +90,9 @@ refused while they do. A workspace also keeps trips (list_trips, then get_trip f
 expenses and who owes whom), routines (list_routines, log_routine), goals (list_goals, \
 record_goal_checkin), a reader of clipped pages and feeds (list_reader_items, clip_reader_url; \
 not in a person's own space) and collections of places and things rated in stars \
-(list_catalog_entries, save_catalog_entry). A text said to be truncated was cut: read it \
+(list_catalog_entries, save_catalog_entry). To plan, read list_my_work, list_calendar_events, \
+get_board_insights and get_time_summary; to find what belongs together, list_page_backlinks, \
+list_unlinked_mentions and get_workspace_graph. A text said to be truncated was cut: read it \
 alone, and never write it back whole. What a token may not do is refused in the tool's \
 result (isError), with the reason, as the HTTP API refuses it; a refusal that came after the \
 tool wrote something names it (written: its id, and whether it was made or changed), to be \

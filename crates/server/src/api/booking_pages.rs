@@ -60,7 +60,7 @@ const NOTHING: &str = "booking page";
 
 /// The workspace of the path, for one who may host pages in it: a member who is no
 /// guest, in an organization people share. A user's own space has no pages.
-fn host_of(ws: InWorkspace) -> Result<InWorkspace, AppError> {
+pub(super) fn host_of(ws: InWorkspace) -> Result<InWorkspace, AppError> {
     if ws.kind == OrgKind::Personal {
         return Err(AppError::not_found("workspace"));
     }
@@ -68,7 +68,7 @@ fn host_of(ws: InWorkspace) -> Result<InWorkspace, AppError> {
 }
 
 /// The page of the path, as its host names it.
-fn page_of<'a>(ws: &'a InWorkspace, page_id: &'a str) -> PageOfHost<'a> {
+pub(super) fn page_of<'a>(ws: &'a InWorkspace, page_id: &'a str) -> PageOfHost<'a> {
     PageOfHost {
         workspace_id: &ws.workspace_id,
         host_id: &ws.caller.user_id,

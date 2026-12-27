@@ -35,7 +35,7 @@ impl Fixture {
     }
 }
 
-fn every_day() -> Value {
+pub(crate) fn every_day() -> Value {
     let windows: Vec<Value> = (1..=7)
         .map(|weekday| json!({"weekday": weekday, "start": "00:00", "end": "23:40"}))
         .collect();
@@ -79,7 +79,7 @@ async fn fixture() -> Fixture {
     Fixture { ts, board, page }
 }
 
-fn claim(name: &str, start: &Value) -> Value {
+pub(crate) fn claim(name: &str, start: &Value) -> Value {
     json!({
         "slotStart": start,
         "name": name,

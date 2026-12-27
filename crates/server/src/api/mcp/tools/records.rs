@@ -81,7 +81,7 @@ impl Tool {
                  a map link or coordinates, read offline). category only checks that the \
                  collection is of it: an entry has none of its own."
             }
-            _ => unreachable!("every other tool is described in catalog.rs"),
+            other => other.planning_description(),
         }
     }
 }

@@ -1,5 +1,5 @@
-//! The tools of the MCP server: what each is called, the scope of the token it needs,
-//! workspace entry, and tool dispatch.
+//! The tools of the MCP server: which there are ([`registry`]), what an agent is told of
+//! them ([`catalog`]), workspace entry, and tool dispatch.
 //!
 //! A tool enters its workspace as a route under `/w/{workspaceId}` does ([`enter`]),
 //! and does there what the route does, through the same functions: what a token may
@@ -7,11 +7,12 @@
 
 mod catalog;
 mod entry;
+mod planning;
 mod records;
+mod registry;
 
 use std::sync::OnceLock;
 
-use fvoci_model::ApiTokenScope;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -19,209 +20,16 @@ use serde_json::{Map, Value, json};
 pub(super) use self::catalog::listed_for;
 use self::entry::ENTERED_SHARED_ORG;
 pub(super) use self::entry::{enter, enter_trips};
+pub(super) use self::registry::{TOOLS, Tool};
 use super::arguments::NoArguments;
 pub(super) use super::rpc::McpPayload;
 use super::rpc::{INTERNAL_ERROR, RpcError, RpcParams};
 use super::{
-    automations, catalog as collections, fsrs, goals, journals, papers, reader, reads, reviews,
-    routines, time, trips, writes,
+    automations, boards, bookings, calendar, catalog as collections, fsrs, goals, journals,
+    knowledge, papers, reader, reads, reviews, routines, study, time, time_summary, trips, writes,
 };
 use crate::app::{App, Caller};
 use crate::error::{AppError, ErrorKind};
-
-/// A tool of the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Tool {
-    ListWorkspaces,
-    GetWorkspaceOverview,
-    FindPeople,
-    SearchWorkspace,
-    ListCards,
-    GetItem,
-    GetOutline,
-    ListComments,
-    ListActivity,
-    ListFiles,
-    GetFileText,
-    GetToday,
-    ListTimeEntries,
-    ListUnitReviews,
-    ListDueReviewCards,
-    GetStudyUnitLinks,
-    ListAutomations,
-    PaperSearch,
-    PaperReadPages,
-    PaperSimilar,
-    ListJournals,
-    ListJournalEntries,
-    GetJournalEntry,
-    SaveCard,
-    SaveCards,
-    SavePageOrUnit,
-    PostComment,
-    SaveTimeEntry,
-    DeleteTimeEntry,
-    RecordUnitReview,
-    CreateReviewCard,
-    SetAutomationEnabled,
-    PaperIngestIdentifier,
-    PaperResolveCitations,
-    PaperExportBibliography,
-    CreateJournalEntry,
-    UpdateJournalEntry,
-    ListTrips,
-    GetTrip,
-    ListRoutines,
-    ListGoals,
-    ListReaderItems,
-    ListCatalogEntries,
-    SaveTripNote,
-    SaveTripExpense,
-    LogRoutine,
-    RecordGoalCheckin,
-    ClipReaderUrl,
-    SaveCatalogEntry,
-}
-
-/// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 49] = [
-    Tool::ListWorkspaces,
-    Tool::GetWorkspaceOverview,
-    Tool::FindPeople,
-    Tool::SearchWorkspace,
-    Tool::ListCards,
-    Tool::GetItem,
-    Tool::GetOutline,
-    Tool::ListComments,
-    Tool::ListActivity,
-    Tool::ListFiles,
-    Tool::GetFileText,
-    Tool::GetToday,
-    Tool::ListTimeEntries,
-    Tool::ListUnitReviews,
-    Tool::ListDueReviewCards,
-    Tool::GetStudyUnitLinks,
-    Tool::ListAutomations,
-    Tool::PaperSearch,
-    Tool::PaperReadPages,
-    Tool::PaperSimilar,
-    Tool::PaperResolveCitations,
-    Tool::PaperExportBibliography,
-    Tool::ListJournals,
-    Tool::ListJournalEntries,
-    Tool::GetJournalEntry,
-    Tool::ListTrips,
-    Tool::GetTrip,
-    Tool::ListRoutines,
-    Tool::ListGoals,
-    Tool::ListReaderItems,
-    Tool::ListCatalogEntries,
-    Tool::SaveCard,
-    Tool::SaveCards,
-    Tool::SavePageOrUnit,
-    Tool::PostComment,
-    Tool::SaveTimeEntry,
-    Tool::DeleteTimeEntry,
-    Tool::RecordUnitReview,
-    Tool::CreateReviewCard,
-    Tool::SetAutomationEnabled,
-    Tool::PaperIngestIdentifier,
-    Tool::CreateJournalEntry,
-    Tool::UpdateJournalEntry,
-    Tool::SaveTripNote,
-    Tool::SaveTripExpense,
-    Tool::LogRoutine,
-    Tool::RecordGoalCheckin,
-    Tool::ClipReaderUrl,
-    Tool::SaveCatalogEntry,
-];
-
-impl Tool {
-    /// The tool called `name`.
-    pub(super) fn named(name: &str) -> Option<Self> {
-        TOOLS.into_iter().find(|tool| tool.name() == name)
-    }
-
-    /// What it is called.
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Self::ListWorkspaces => "list_workspaces",
-            Self::GetWorkspaceOverview => "get_workspace_overview",
-            Self::FindPeople => "find_people",
-            Self::SearchWorkspace => "search_workspace",
-            Self::ListCards => "list_cards",
-            Self::GetItem => "get_item",
-            Self::GetOutline => "get_outline",
-            Self::ListComments => "list_comments",
-            Self::ListActivity => "list_activity",
-            Self::ListFiles => "list_files",
-            Self::GetFileText => "get_file_text",
-            Self::GetToday => "get_today",
-            Self::ListTimeEntries => "list_time_entries",
-            Self::ListUnitReviews => "list_unit_reviews",
-            Self::ListDueReviewCards => "list_due_review_cards",
-            Self::GetStudyUnitLinks => "get_study_unit_links",
-            Self::ListAutomations => "list_automations",
-            Self::PaperSearch => "paper_search",
-            Self::PaperReadPages => "paper_read_pages",
-            Self::PaperSimilar => "paper_similar",
-            Self::ListJournals => "list_journals",
-            Self::ListJournalEntries => "list_journal_entries",
-            Self::GetJournalEntry => "get_journal_entry",
-            Self::SaveCard => "save_card",
-            Self::SaveCards => "save_cards",
-            Self::SavePageOrUnit => "save_page_or_unit",
-            Self::PostComment => "post_comment",
-            Self::SaveTimeEntry => "save_time_entry",
-            Self::DeleteTimeEntry => "delete_time_entry",
-            Self::RecordUnitReview => "record_unit_review",
-            Self::CreateReviewCard => "create_review_card",
-            Self::SetAutomationEnabled => "set_automation_enabled",
-            Self::PaperIngestIdentifier => "paper_ingest_identifier",
-            Self::PaperResolveCitations => "paper_resolve_citations",
-            Self::PaperExportBibliography => "paper_export_bibliography",
-            Self::CreateJournalEntry => "create_journal_entry",
-            Self::UpdateJournalEntry => "update_journal_entry",
-            Self::ListTrips => "list_trips",
-            Self::GetTrip => "get_trip",
-            Self::ListRoutines => "list_routines",
-            Self::ListGoals => "list_goals",
-            Self::ListReaderItems => "list_reader_items",
-            Self::ListCatalogEntries => "list_catalog_entries",
-            Self::SaveTripNote => "save_trip_note",
-            Self::SaveTripExpense => "save_trip_expense",
-            Self::LogRoutine => "log_routine",
-            Self::RecordGoalCheckin => "record_goal_checkin",
-            Self::ClipReaderUrl => "clip_reader_url",
-            Self::SaveCatalogEntry => "save_catalog_entry",
-        }
-    }
-
-    /// The scope of the token it needs.
-    pub(super) fn scope(self) -> ApiTokenScope {
-        match self {
-            Self::SaveCard
-            | Self::SaveCards
-            | Self::SavePageOrUnit
-            | Self::PostComment
-            | Self::SaveTimeEntry
-            | Self::DeleteTimeEntry
-            | Self::RecordUnitReview
-            | Self::CreateReviewCard
-            | Self::SetAutomationEnabled
-            | Self::PaperIngestIdentifier
-            | Self::CreateJournalEntry
-            | Self::UpdateJournalEntry
-            | Self::SaveTripNote
-            | Self::SaveTripExpense
-            | Self::LogRoutine
-            | Self::RecordGoalCheckin
-            | Self::ClipReaderUrl
-            | Self::SaveCatalogEntry => ApiTokenScope::Write,
-            _ => ApiTokenScope::Read,
-        }
-    }
-}
 
 /// What stops a tool short of its result.
 #[derive(Debug)]
@@ -457,6 +265,23 @@ async fn run(
         Tool::RecordGoalCheckin => with_arguments!(goals::record_goal_checkin),
         Tool::ClipReaderUrl => with_arguments!(reader::clip_reader_url),
         Tool::SaveCatalogEntry => with_arguments!(collections::save_catalog_entry),
+        Tool::GetBoardInsights => with_arguments!(boards::get_board_insights),
+        Tool::ListMyWork => with_arguments!(boards::list_my_work),
+        Tool::ListBoardViews => with_arguments!(boards::list_board_views),
+        Tool::ListBoardForms => with_arguments!(bookings::list_board_forms),
+        Tool::ListPageBacklinks => with_arguments!(knowledge::list_page_backlinks),
+        Tool::ListUnlinkedMentions => with_arguments!(knowledge::list_unlinked_mentions),
+        Tool::GetWorkspaceGraph => with_arguments!(knowledge::get_workspace_graph),
+        Tool::ListPageRevisions => with_arguments!(knowledge::list_page_revisions),
+        Tool::GetTimeSummary => with_arguments!(time_summary::get_time_summary),
+        Tool::GetActiveTimer => with_arguments!(time_summary::get_active_timer),
+        Tool::GetFsrsStats => with_arguments!(study::get_fsrs_stats),
+        Tool::ListCalendarEvents => with_arguments!(calendar::list_calendar_events),
+        Tool::ListBookingLinks => with_arguments!(bookings::list_booking_links),
+        Tool::ListBookings => with_arguments!(bookings::list_bookings),
+        Tool::ReviewFsrsCard => with_arguments!(study::review_fsrs_card),
+        Tool::UpdateReviewCard => with_arguments!(study::update_review_card),
+        Tool::SetBookingStatus => with_arguments!(bookings::set_booking_status),
     }
 }
 
