@@ -12,10 +12,10 @@ mod linked;
 mod preview;
 mod rollup;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::card_property::{CardPropertyDefinition, CardPropertyError, PropertyType};
-use crate::formula::{self, Formula, FormulaErrorKind, FormulaType};
+use crate::formula::{self, Formula, FormulaErrorKind, FormulaType, ReadType};
 
 pub use board::{
     BoardCards, BoardComputed, BoardSource, COMPUTED_TEXT_BYTES, CardSource, ComputedCard,
@@ -34,12 +34,10 @@ pub const MAX_COMPUTED_PROPERTIES: usize = 50;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComputedPlan {
     steps: Vec<Step>,
-    /// The type each computed property comes to, by its identifier.
-    types: HashMap<String, FormulaType>,
-    /// The rollups that are the least or the greatest of linked cards: a number, as their
-    /// type says, or a date, as the property of the linked cards is when they are read. A
-    /// formula reads them as the one of the two its operands take.
-    bounds_of_linked: HashSet<String>,
+    /// The type each computed property comes to, by its identifier: the least or the
+    /// greatest of linked cards, and what is made of such alone, is a number or a date,
+    /// which each formula that reads it takes as the one it needs.
+    types: HashMap<String, ReadType>,
 }
 
 /// One computed property of the plan.
@@ -129,10 +127,11 @@ impl ComputedPlan {
         self.steps.is_empty()
     }
 
-    /// The type a computed property of the plan comes to.
+    /// The type a computed property of the plan comes to, as a client is told it
+    /// ([`Formula::value_type`]).
     #[must_use]
     pub fn type_of(&self, id: &str) -> Option<FormulaType> {
-        self.types.get(id).copied()
+        self.types.get(id).map(|read| read.told())
     }
 
     /// What a computed property reads, by identifier; `None` for any other.
@@ -248,40 +247,29 @@ impl ComputedPlan {
         match definition.property_type {
             PropertyType::Formula => {
                 let Some(parsed) = parsed else {
-                    self.types.insert(id, FormulaType::Text);
+                    self.types.insert(id, FormulaType::Text.into());
                     return Ok(());
                 };
-                let check = |bound_of_linked: FormulaType| {
-                    parsed.clone().check(|name| {
-                        let found = resolve(definitions, name)?;
-                        if found.id == definition.id {
-                            return Err(FormulaErrorKind::Cycle);
-                        }
-                        if self.bounds_of_linked.contains(&found.id) {
-                            return Ok((found.id.clone(), bound_of_linked));
-                        }
-                        let value_type = self
-                            .read_type(found)
-                            .ok_or(FormulaErrorKind::UnsupportedProperty)?;
-                        Ok((found.id.clone(), value_type))
-                    })
-                };
-                let formula = match check(FormulaType::Number) {
-                    Err(error) if error.kind == FormulaErrorKind::TypeMismatch => {
-                        check(FormulaType::Date).or(Err(error))
+                let checked = parsed.check(|name| {
+                    let found = resolve(definitions, name)?;
+                    if found.id == definition.id {
+                        return Err(FormulaErrorKind::Cycle);
                     }
-                    checked => checked,
-                }
-                .map_err(|error| CardPropertyError::InvalidFormula {
+                    let read = self
+                        .read_type(found)
+                        .ok_or(FormulaErrorKind::UnsupportedProperty)?;
+                    Ok((found.id.clone(), read))
+                });
+                let formula = checked.map_err(|error| CardPropertyError::InvalidFormula {
                     id: id.clone(),
                     error,
                 })?;
-                self.types.insert(id.clone(), formula.value_type());
+                self.types.insert(id.clone(), formula.read_type());
                 self.steps.push(Step::Formula { id, formula });
             }
             PropertyType::Rollup => {
                 let Some(settings) = definition.rollup.clone() else {
-                    self.types.insert(id, FormulaType::Number);
+                    self.types.insert(id, FormulaType::Number.into());
                     return Ok(());
                 };
                 let read = match settings.property_id.as_deref() {
@@ -300,9 +288,6 @@ impl ComputedPlan {
                         id: id.clone(),
                         reason,
                     })?;
-                if settings.bounds_linked_cards() {
-                    self.bounds_of_linked.insert(id.clone());
-                }
                 self.types.insert(id.clone(), value_type);
                 self.steps.push(Step::Rollup { id, settings });
             }
@@ -314,27 +299,30 @@ impl ComputedPlan {
     /// The type a formula or a rollup reads a property as; `None` for a kind neither
     /// reads (people, files, relations), whose values would name what the reader may
     /// not be shown.
-    fn read_type(&self, definition: &CardPropertyDefinition) -> Option<FormulaType> {
-        match definition.property_type {
-            PropertyType::Number => Some(FormulaType::Number),
-            PropertyType::Checkbox => Some(FormulaType::Bool),
+    fn read_type(&self, definition: &CardPropertyDefinition) -> Option<ReadType> {
+        let stored = match definition.property_type {
+            PropertyType::Number => FormulaType::Number,
+            PropertyType::Checkbox => FormulaType::Bool,
             PropertyType::Date | PropertyType::CreatedTime | PropertyType::UpdatedTime => {
-                Some(FormulaType::Date)
+                FormulaType::Date
             }
             PropertyType::Text
             | PropertyType::Url
             | PropertyType::Email
             | PropertyType::Phone
             | PropertyType::Select
-            | PropertyType::MultiSelect => Some(FormulaType::Text),
-            PropertyType::Formula | PropertyType::Rollup => self.type_of(&definition.id),
+            | PropertyType::MultiSelect => FormulaType::Text,
+            PropertyType::Formula | PropertyType::Rollup => {
+                return self.types.get(&definition.id).copied();
+            }
             PropertyType::Person
             | PropertyType::MultiPerson
             | PropertyType::CreatedBy
             | PropertyType::UpdatedBy
             | PropertyType::File
-            | PropertyType::Relation => None,
-        }
+            | PropertyType::Relation => return None,
+        };
+        Some(stored.into())
     }
 }
 

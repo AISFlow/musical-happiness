@@ -28,8 +28,9 @@ mod value;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub(crate) use check::ReadType;
 pub use eval::Clock;
-pub(crate) use eval::{Bound, day_start_millis};
+pub(crate) use eval::{Bound, extreme};
 pub use value::{
     ComputedDate, ComputedValue, DateMark, DatePoint, FormulaFault, FormulaValue, format_number,
 };
@@ -132,7 +133,8 @@ pub struct FormulaError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub expected: Option<FormulaType>,
-    /// For `typeMismatch`: the type the operand there comes to.
+    /// For `typeMismatch`: the type the operand there comes to; left out where it is a
+    /// number or a date and not known which.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub found: Option<FormulaType>,
@@ -148,18 +150,18 @@ impl FormulaError {
         }
     }
 
-    /// A [`FormulaErrorKind::TypeMismatch`] at `at`: an operand of the type `found`
-    /// where the type `expected` is taken, if one type is.
+    /// A [`FormulaErrorKind::TypeMismatch`] at `at`: an operand of the type `found`, if
+    /// it is known which, where the type `expected` is taken, if one type is.
     pub(crate) const fn mismatch(
         at: usize,
-        found: FormulaType,
+        found: Option<FormulaType>,
         expected: Option<FormulaType>,
     ) -> Self {
         Self {
             kind: FormulaErrorKind::TypeMismatch,
             at,
             expected,
-            found: Some(found),
+            found,
         }
     }
 }
@@ -275,7 +277,7 @@ pub struct Formula {
     /// The property each reference names, by its identifier, in the order of the
     /// references.
     properties: Vec<String>,
-    value_type: FormulaType,
+    comes_to: ReadType,
 }
 
 /// A formula read without its names looked up ([`parse_references`]).
@@ -298,32 +300,32 @@ impl ParsedFormula {
         first_reference(&self.parsed.root, index).unwrap_or(0)
     }
 
-    /// Checks the types of the formula given the property and the type each of its
-    /// references comes to (`resolve`, by the name written), and gives the checked
-    /// formula.
+    /// Checks the types of the formula given the property and what is known of the type
+    /// each of its references comes to (`resolve`, by the name written), and gives the
+    /// checked formula.
     ///
     /// # Errors
     ///
     /// Returns the error `resolve` gives for a reference, at the first `prop` of it,
     /// and [`FormulaErrorKind::TypeMismatch`] for an operand of a type its operator or
     /// function does not take.
-    pub fn check(
+    pub(crate) fn check(
         self,
-        mut resolve: impl FnMut(&str) -> Result<(String, FormulaType), FormulaErrorKind>,
+        mut resolve: impl FnMut(&str) -> Result<(String, ReadType), FormulaErrorKind>,
     ) -> Result<Formula, FormulaError> {
         let mut properties = Vec::with_capacity(self.parsed.references.len());
         let mut types = Vec::with_capacity(self.parsed.references.len());
         for (index, name) in self.parsed.references.iter().enumerate() {
-            let (id, value_type) =
+            let (id, read) =
                 resolve(name).map_err(|kind| FormulaError::at(kind, self.reference_at(index)))?;
             properties.push(id);
-            types.push(value_type);
+            types.push(read);
         }
-        let value_type = check::type_of(&self.parsed.root, &types)?;
+        let comes_to = check::type_of(&self.parsed.root, &types)?;
         Ok(Formula {
             root: self.parsed.root,
             properties,
-            value_type,
+            comes_to,
         })
     }
 }
@@ -348,10 +350,16 @@ pub fn parse_references(text: &str) -> Result<ParsedFormula, FormulaError> {
 }
 
 impl Formula {
-    /// The type it comes to.
+    /// The type it comes to, as a client is told it: a number for what comes to one or to
+    /// a date, by the linked cards it reads.
     #[must_use]
     pub const fn value_type(&self) -> FormulaType {
-        self.value_type
+        self.comes_to.told()
+    }
+
+    /// The type it comes to, as another property reads it.
+    pub(crate) const fn read_type(&self) -> ReadType {
+        self.comes_to
     }
 
     /// The identifiers of the properties it reads, in the order [`Self::evaluate`] takes
@@ -362,10 +370,17 @@ impl Formula {
     }
 
     /// What it comes to for a card whose properties it reads have `values`, in the
-    /// order of [`Self::properties`] (a value left out is empty).
+    /// order of [`Self::properties`] (a value left out is empty). What is not of the type
+    /// it was checked to come to is [`FormulaFault::WrongType`], so that whatever reads it
+    /// is given what it was checked with.
     #[must_use]
     pub fn evaluate(&self, values: &[FormulaValue], clock: Clock<'_>) -> FormulaValue {
-        eval::evaluate(&self.root, values, clock)
+        let value = eval::evaluate(&self.root, values, clock);
+        if self.comes_to.holds(&value) {
+            value
+        } else {
+            FormulaValue::Fault(FormulaFault::WrongType)
+        }
     }
 }
 

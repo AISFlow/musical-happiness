@@ -96,8 +96,9 @@ fn number(value: f64) -> serde_json::Value {
     serde_json::to_value(ComputedValue::Number(value)).expect("serialized")
 }
 
-#[test]
-fn a_rollup_gathers_the_linked_cards_there_are_and_nothing_of_a_board_that_is_not_read() {
+/// A board whose card `home` links two cards of [`OTHER`], one of them twice, and one
+/// that is not there: the first of the due days is 2026-03-01 and the highest cost 4.
+fn board() -> BoardSource {
     let home = card(
         "home",
         &[CARDS[1], CARDS[0], CARDS[0], CARDS[2]],
@@ -112,12 +113,17 @@ fn a_rollup_gathers_the_linked_cards_there_are_and_nothing_of_a_board_that_is_no
         .map(|(id, kind)| property(id, kind))
         .into_iter()
         .chain([property("done", PropertyType::Checkbox)]);
-    let mut source = BoardSource {
+    BoardSource {
         definitions: definitions(Some(OTHER)),
         cards: vec![home],
         linked: read(of_other.collect(), others),
         ..BoardSource::default()
-    };
+    }
+}
+
+#[test]
+fn a_rollup_gathers_the_linked_cards_there_are_and_nothing_of_a_board_that_is_not_read() {
+    let mut source = board();
     let values = computed(&source);
     for (rollup, comes_to) in [
         ("count", number(2.0)),
@@ -157,6 +163,74 @@ fn a_rollup_gathers_the_linked_cards_there_are_and_nothing_of_a_board_that_is_no
             None,
             "{rollup} of a board that is not read"
         );
+    }
+}
+
+#[test]
+fn a_bound_of_linked_cards_is_read_as_the_number_or_the_date_each_formula_takes() {
+    let mut board = board();
+    let sub_card = CardSource {
+        id: "sub".to_owned(),
+        parent_id: "home".to_owned(),
+        ..board.cards[0].clone()
+    };
+    board.cards.push(sub_card);
+    let of_sub_cards = |id, aggregate| {
+        rollup(
+            id,
+            json!({ "source": "subCards", "aggregate": aggregate, "propertyId": "alias" }),
+        )
+    };
+    board.definitions.extend([
+        formula("alias", "coalesce(prop(\"min\"), min(prop(\"min\")))"),
+        of_sub_cards("latest", "max"),
+        of_sub_cards("total", "sum"),
+    ]);
+    // `$x` stands for `prop("x")`: `min` is a day, as `alias` and `latest` are, and `max`
+    // a number.
+    let mut plan = |text: &str| {
+        let text = ["alias", "latest", "total", "min", "max"]
+            .iter()
+            .fold(text.to_owned(), |text, name| {
+                text.replace(&format!("${name}"), &format!("prop(\"{name}\")"))
+            });
+        board
+            .definitions
+            .retain(|definition| definition.id != "tried");
+        board.definitions.push(formula("tried", &text));
+        ComputedPlan::of(&board.definitions).map(|plan| (plan, computed(&board)["tried"].clone()))
+    };
+    let day = json!({ "type": "text", "value": "2026-03-01" });
+    for (text, comes_to) in [
+        ("daysBetween($min, $latest) + floor($max)", number(4.0)),
+        ("if(isOverdue($min), $max, 0)", number(0.0)),
+        ("formatDate($alias)", day.clone()),
+        ("formatDate(if($max > 3, $latest, $min))", day),
+    ] {
+        assert_eq!(plan(text).expect(text).1, comes_to, "{text}");
+    }
+    for text in [
+        "-$min",
+        "floor($alias)",
+        "round($max, $min)",
+        "$min > 1",
+        "$latest == 1",
+        "daysUntil($max)",
+        "isOverdue($max)",
+        "dateAdd($max, 1, \"days\")",
+        "dateAdd($min, $latest, \"days\")",
+        "formatDate($max)",
+        "min($min, $max)",
+        "coalesce($min, 0)",
+        "$total",
+    ] {
+        let wrong = json!({ "type": "error", "value": "wrongType" });
+        assert_eq!(plan(text).expect(text).1, wrong, "{text}");
+    }
+    let (open, _) = plan("max($min, $alias)").expect("a plan");
+    assert_eq!(open.type_of("tried"), Some(FormulaType::Number));
+    for text in ["daysUntil($min) + $min", "coalesce($max, \"none\")"] {
+        plan(text).expect_err(text);
     }
 }
 

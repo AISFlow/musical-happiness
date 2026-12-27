@@ -1,5 +1,6 @@
 //! The functions of a formula that make a text, a rounded number or a date of another:
-//! nothing stays nothing, and a fault stays the fault it is.
+//! nothing stays nothing, a fault stays the fault it is, and what is not of the type a
+//! function takes is [`FormulaFault::WrongType`].
 
 use jiff::Span;
 use jiff::civil::Date;
@@ -9,10 +10,10 @@ use super::FORMULA_MAX_TEXT_CHARS;
 use super::value::{DatePoint, FormulaFault, FormulaValue};
 
 /// What `change` makes of a number.
-pub(super) fn of_number(value: FormulaValue, change: impl Fn(f64) -> f64) -> FormulaValue {
-    match value {
-        FormulaValue::Number(number) => FormulaValue::number(change(number)),
-        other => other,
+pub(super) fn of_number(value: &FormulaValue, change: impl Fn(f64) -> f64) -> FormulaValue {
+    match value.as_number() {
+        Ok(number) => number.map_or_default(|number| FormulaValue::number(change(number))),
+        Err(fault) => FormulaValue::Fault(fault),
     }
 }
 
@@ -63,33 +64,36 @@ pub(super) fn replace(text: FormulaValue, from: &FormulaValue, to: &FormulaValue
 /// The date `amount` `unit`s after `date`: a day stays a day, and a moment keeps its time
 /// of day in `zone`. A part of a day, a week or a month is left out of the amount, and
 /// the last day of a shorter month stands for one it has not.
+///
+/// # Errors
+///
+/// Returns the first fault among the arguments, and why there is no such date.
 pub(super) fn date_add(
-    date: FormulaValue,
+    date: &FormulaValue,
     amount: &FormulaValue,
     unit: &FormulaValue,
     zone: &TimeZone,
-) -> FormulaValue {
-    for value in [&date, amount, unit] {
-        if let FormulaValue::Fault(fault) = value {
-            return FormulaValue::Fault(*fault);
-        }
+) -> Result<FormulaValue, FormulaFault> {
+    let (point, amount) = (date.as_date()?, amount.as_number()?);
+    if let FormulaValue::Fault(fault) = unit {
+        return Err(*fault);
     }
-    let (FormulaValue::Date(point), FormulaValue::Number(amount)) = (date, amount) else {
-        return FormulaValue::Empty;
+    let (Some(point), Some(amount)) = (point, amount.map(whole)) else {
+        return Ok(FormulaValue::Empty);
     };
     let span = match unit {
         FormulaValue::Text(unit) => match unit.as_str() {
-            "days" => Span::new().try_days(whole(*amount)),
-            "weeks" => Span::new().try_weeks(whole(*amount)),
-            "months" => Span::new().try_months(whole(*amount)),
-            _ => return FormulaValue::Fault(FormulaFault::InvalidUnit),
+            "days" => Span::new().try_days(amount),
+            "weeks" => Span::new().try_weeks(amount),
+            "months" => Span::new().try_months(amount),
+            _ => return Err(FormulaFault::InvalidUnit),
         },
-        _ => return FormulaValue::Fault(FormulaFault::InvalidUnit),
+        _ => return Err(FormulaFault::InvalidUnit),
     };
-    span.ok().and_then(|span| later(point, span, zone)).map_or(
-        FormulaValue::Fault(FormulaFault::DateOutOfRange),
-        FormulaValue::Date,
-    )
+    span.ok()
+        .and_then(|span| later(point, span, zone))
+        .map(FormulaValue::Date)
+        .ok_or(FormulaFault::DateOutOfRange)
 }
 
 /// `point` moved by `span`; `None` where that is outside the years 1 to 9999.
@@ -112,12 +116,12 @@ fn later(point: DatePoint, span: Span, zone: &TimeZone) -> Option<DatePoint> {
 }
 
 /// The day of `date` in `zone`, as `YYYY-MM-DD`.
-pub(super) fn format_date(date: FormulaValue, zone: &TimeZone) -> FormulaValue {
-    match date {
-        FormulaValue::Date(point) => point.day_in(zone).map_or(FormulaValue::Empty, |day| {
-            FormulaValue::Text(day.to_string())
-        }),
-        other => other,
+pub(super) fn format_date(date: &FormulaValue, zone: &TimeZone) -> FormulaValue {
+    match date.as_date() {
+        Ok(point) => point
+            .and_then(|point| point.day_in(zone))
+            .map_or_default(|day| FormulaValue::Text(day.to_string())),
+        Err(fault) => FormulaValue::Fault(fault),
     }
 }
 

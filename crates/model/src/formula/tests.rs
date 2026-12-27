@@ -26,7 +26,7 @@ fn formula(text: &str) -> Result<Formula, super::FormulaError> {
             "people" => return Err(FormulaErrorKind::UnsupportedProperty),
             _ => return Err(FormulaErrorKind::UnknownProperty),
         };
-        Ok((name.to_owned(), value_type))
+        Ok((name.to_owned(), value_type.into()))
     })
 }
 

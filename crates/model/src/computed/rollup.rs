@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::card_property::{CardPropertyDefinition, PropertyType};
-use crate::formula::{Bound, DatePoint, FormulaType, FormulaValue, day_start_millis};
+use crate::formula::{Bound, FormulaFault, FormulaType, FormulaValue, ReadType, extreme};
 
 /// What a rollup's property is read as, where the plan finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub(crate) enum RollupRead {
     /// It names one that is not there, or one a rollup does not read.
     Unreadable,
     /// It names one read as this type.
-    Of(FormulaType),
+    Of(ReadType),
     /// It names one of linked cards, which is looked up when they are read.
     Linked,
 }
@@ -102,9 +102,8 @@ impl RollupSettings {
     ///
     /// Returns what is wrong in English words: an aggregate of another source, a property
     /// asked for and not given or given and not asked for, or of a type it does not
-    /// gather. The least or the greatest of linked cards is told as a number, though it is
-    /// a date where their property is one ([`Self::bounds_linked_cards`]).
-    pub(crate) fn value_type(&self, read: RollupRead) -> Result<FormulaType, &'static str> {
+    /// gather.
+    pub(crate) fn value_type(&self, read: RollupRead) -> Result<ReadType, &'static str> {
         use RollupAggregate as A;
         let of_time = matches!(
             self.aggregate,
@@ -117,17 +116,23 @@ impl RollupSettings {
             self.aggregate,
             A::Count | A::CompletedPercent | A::LoggedHours
         );
+        let is_bound = matches!(self.aggregate, A::Min | A::Max);
+        let number = ReadType::Known(FormulaType::Number);
         match (wants_property, read) {
-            (false, RollupRead::Nothing) | (true, RollupRead::Linked) => Ok(FormulaType::Number),
+            // The property of linked cards is a number or a date, which is not known
+            // before they are read.
+            (true, RollupRead::Linked) if is_bound => Ok(ReadType::NumberOrDate),
+            (false, RollupRead::Nothing) | (true, RollupRead::Linked) => Ok(number),
             (false, _) => Err("the aggregate reads no property: leave propertyId out"),
             (true, RollupRead::Nothing) => {
                 Err("the aggregate reads a property: give its propertyId")
             }
             (true, RollupRead::Unreadable) => Err("propertyId names no property a rollup reads"),
-            (true, RollupRead::Of(found)) => match (self.aggregate, found) {
-                (A::Min | A::Max, FormulaType::Number | FormulaType::Date) => Ok(found),
-                (A::Min | A::Max, _) => Err("min and max read a number or a date property"),
-                (_, FormulaType::Number) => Ok(FormulaType::Number),
+            (true, RollupRead::Of(found)) => match found {
+                ReadType::Known(FormulaType::Date) if is_bound => Ok(found),
+                ReadType::NumberOrDate if is_bound => Ok(found),
+                ReadType::Known(FormulaType::Number) | ReadType::NumberOrDate => Ok(number),
+                _ if is_bound => Err("min and max read a number or a date property"),
                 _ => Err("the aggregate reads a number property"),
             },
         }
@@ -165,15 +170,9 @@ impl RollupSettings {
         }
     }
 
-    /// Whether it is the least or the greatest of linked cards: a number or a date, by
-    /// the property of theirs it reads, which is not known before they are read.
-    pub(crate) fn bounds_linked_cards(&self) -> bool {
-        self.source == RollupSource::Relation
-            && matches!(self.aggregate, RollupAggregate::Min | RollupAggregate::Max)
-    }
-
     /// What it comes to of sub-cards or linked cards, given the value of its property on
-    /// each and whether each is done (`None` where their board has no rule of done).
+    /// each and whether each is done (`None` where their board has no rule of done). A
+    /// date is none of a sum, nor has it an order among numbers.
     pub(crate) fn of_cards(&self, values: &[FormulaValue], done: Option<&[bool]>) -> FormulaValue {
         use RollupAggregate as A;
         let count = values.len().max(done.map_or(0, <[bool]>::len));
@@ -187,16 +186,14 @@ impl RollupSettings {
                 _ => FormulaValue::Empty,
             },
             A::Sum | A::Average => {
-                let numbers: Vec<f64> = values
+                let numbers: Result<Vec<f64>, FormulaFault> = values
                     .iter()
-                    .filter_map(|value| match value {
-                        FormulaValue::Number(number) => Some(*number),
-                        _ => None,
-                    })
+                    .filter_map(|value| value.as_number().transpose())
                     .collect();
-                if let Some(fault) = values.iter().find_map(fault_of) {
-                    return FormulaValue::Fault(fault);
-                }
+                let numbers = match numbers {
+                    Ok(numbers) => numbers,
+                    Err(fault) => return FormulaValue::Fault(fault),
+                };
                 if numbers.is_empty() {
                     return FormulaValue::Empty;
                 }
@@ -207,8 +204,8 @@ impl RollupSettings {
                     FormulaValue::number(total / as_float(numbers.len()))
                 }
             }
-            A::Min => extreme(Bound::Least, values),
-            A::Max => extreme(Bound::Greatest, values),
+            A::Min => extreme(Bound::Least, values.iter().cloned()),
+            A::Max => extreme(Bound::Greatest, values.iter().cloned()),
             A::LoggedHours | A::RemainingHours | A::VarianceHours => FormulaValue::Empty,
         }
     }
@@ -221,11 +218,10 @@ impl RollupSettings {
         match self.aggregate {
             A::LoggedHours => hours.map_or(FormulaValue::Empty, FormulaValue::number),
             A::RemainingHours | A::VarianceHours => {
-                let FormulaValue::Number(estimate) = estimate else {
-                    return match estimate {
-                        FormulaValue::Fault(fault) => FormulaValue::Fault(*fault),
-                        _ => FormulaValue::Empty,
-                    };
+                let estimate = match estimate.as_number() {
+                    Ok(Some(estimate)) => estimate,
+                    Ok(None) => return FormulaValue::Empty,
+                    Err(fault) => return FormulaValue::Fault(fault),
                 };
                 let logged = hours.unwrap_or(0.0);
                 if self.aggregate == A::RemainingHours {
@@ -236,48 +232,6 @@ impl RollupSettings {
             }
             _ => FormulaValue::Empty,
         }
-    }
-}
-
-fn fault_of(value: &FormulaValue) -> Option<crate::formula::FormulaFault> {
-    match value {
-        FormulaValue::Fault(fault) => Some(*fault),
-        _ => None,
-    }
-}
-
-/// The least or greatest number or date among `values`.
-fn extreme(bound: Bound, values: &[FormulaValue]) -> FormulaValue {
-    if let Some(fault) = values.iter().find_map(fault_of) {
-        return FormulaValue::Fault(fault);
-    }
-    let numbers = values.iter().filter_map(|value| match value {
-        FormulaValue::Number(number) => Some(*number),
-        _ => None,
-    });
-    let picked = match bound {
-        Bound::Least => numbers.reduce(f64::min),
-        Bound::Greatest => numbers.reduce(f64::max),
-    };
-    if let Some(number) = picked {
-        return FormulaValue::number(number);
-    }
-    let dates = values.iter().filter_map(|value| match value {
-        FormulaValue::Date(point) => Some(*point),
-        _ => None,
-    });
-    let picked = match bound {
-        Bound::Least => dates.min_by_key(|point| sort_key(*point)),
-        Bound::Greatest => dates.max_by_key(|point| sort_key(*point)),
-    };
-    picked.map_or(FormulaValue::Empty, FormulaValue::Date)
-}
-
-/// What a date sorts by: a day by the moment it begins in UTC, a moment as it is.
-fn sort_key(point: DatePoint) -> i64 {
-    match point {
-        DatePoint::Instant(millis) => millis,
-        DatePoint::Day(day) => day_start_millis(day),
     }
 }
 

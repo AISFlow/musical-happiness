@@ -69,10 +69,7 @@ pub(super) fn evaluate(node: &Node, values: &[FormulaValue], clock: Clock<'_>) -
         NodeKind::Text(text) => FormulaValue::text(text.clone()),
         NodeKind::Bool(flag) => FormulaValue::Bool(*flag),
         NodeKind::Property(index) => values.get(*index).cloned().unwrap_or_default(),
-        NodeKind::Negate(operand) => match eval(operand) {
-            FormulaValue::Number(number) => FormulaValue::number(-number),
-            other => other,
-        },
+        NodeKind::Negate(operand) => functions::of_number(&eval(operand), |number| -number),
         NodeKind::Not(operand) => match eval(operand) {
             FormulaValue::Fault(fault) => FormulaValue::Fault(fault),
             other => FormulaValue::Bool(!truthy(&other)),
@@ -103,24 +100,12 @@ fn truthy(value: &FormulaValue) -> bool {
     }
 }
 
-/// The number of an operand of arithmetic: nothing counts as zero, beside a number, and
-/// what is no number is a fault rather than nothing.
-fn operand(value: &FormulaValue) -> Result<Option<f64>, FormulaFault> {
-    match value {
-        FormulaValue::Number(number) => Ok(Some(*number)),
-        FormulaValue::Fault(fault) => Err(*fault),
-        FormulaValue::Empty => Ok(None),
-        FormulaValue::Text(_) | FormulaValue::Bool(_) | FormulaValue::Date(_) => {
-            Err(FormulaFault::WrongType)
-        }
-    }
-}
-
+/// A sum: nothing counts as zero, beside a number.
 fn sum(first: FormulaValue, mut rest: impl Iterator<Item = (Sign, FormulaValue)>) -> FormulaValue {
     let mut seen = false;
     let mut total = 0.0;
     let mut add = |sign: Sign, value: FormulaValue| -> Result<(), FormulaFault> {
-        if let Some(number) = operand(&value)? {
+        if let Some(number) = value.as_number()? {
             seen = true;
             total += if sign == Sign::Plus { number } else { -number };
         }
@@ -141,7 +126,7 @@ fn product(
     rest: impl Iterator<Item = (Times, FormulaValue)>,
 ) -> FormulaValue {
     let mut empty = false;
-    let mut total = match operand(first) {
+    let mut total = match first.as_number() {
         Err(fault) => return FormulaValue::Fault(fault),
         Ok(Some(number)) => number,
         Ok(None) => {
@@ -150,7 +135,7 @@ fn product(
         }
     };
     for (times, value) in rest {
-        let number = match operand(&value) {
+        let number = match value.as_number() {
             Err(fault) => return FormulaValue::Fault(fault),
             Ok(Some(number)) => number,
             Ok(None) => {
@@ -200,7 +185,7 @@ fn compare(operator: Compare, left: &FormulaValue, right: &FormulaValue) -> Form
         _ => None,
     };
     let Some(order) = order else {
-        return FormulaValue::Empty;
+        return FormulaValue::Fault(FormulaFault::WrongType);
     };
     FormulaValue::Bool(match operator {
         Compare::Equal => order == Ordering::Equal,
@@ -226,7 +211,7 @@ fn date_order(a: DatePoint, b: DatePoint) -> Ordering {
 }
 
 /// The moment a day begins in UTC, in milliseconds since the Unix epoch.
-pub(crate) fn day_start_millis(day: Date) -> i64 {
+fn day_start_millis(day: Date) -> i64 {
     jiff::tz::Offset::UTC
         .to_timestamp(day.to_datetime(jiff::civil::Time::midnight()))
         // Every day of the civil calendar is a moment in UTC.
@@ -265,8 +250,8 @@ fn call(
             condition if truthy(&condition) => eval(1),
             _ => eval(2),
         },
-        Function::Round => round(&eval(0), arguments.get(1).map(|_| eval(1)).as_ref()),
-        Function::Abs => functions::of_number(eval(0), f64::abs),
+        Function::Round => round(&eval(0), &eval(1)).unwrap_or_else(FormulaValue::Fault),
+        Function::Abs => functions::of_number(&eval(0), f64::abs),
         Function::Min => extreme(Bound::Least, (0..arguments.len()).map(eval)),
         Function::Max => extreme(Bound::Greatest, (0..arguments.len()).map(eval)),
         Function::Concat => {
@@ -305,15 +290,13 @@ fn call(
             ),
             None => FormulaValue::Empty,
         },
-        Function::IsOverdue => match eval(0) {
-            FormulaValue::Fault(fault) => FormulaValue::Fault(fault),
-            FormulaValue::Date(DatePoint::Instant(millis)) => {
-                FormulaValue::Bool(millis < clock.now)
-            }
-            FormulaValue::Date(DatePoint::Day(day)) => {
+        Function::IsOverdue => match eval(0).as_date() {
+            Err(fault) => FormulaValue::Fault(fault),
+            Ok(None) => FormulaValue::Bool(false),
+            Ok(Some(DatePoint::Instant(millis))) => FormulaValue::Bool(millis < clock.now),
+            Ok(Some(DatePoint::Day(day))) => {
                 FormulaValue::Bool(clock.today().is_some_and(|today| day < today))
             }
-            _ => FormulaValue::Bool(false),
         },
         Function::Empty => match eval(0) {
             FormulaValue::Fault(fault) => FormulaValue::Fault(fault),
@@ -323,14 +306,15 @@ fn call(
             value if value.is_empty() => eval(1),
             value => value,
         },
-        Function::Floor => functions::of_number(eval(0), f64::floor),
-        Function::Ceil => functions::of_number(eval(0), f64::ceil),
+        Function::Floor => functions::of_number(&eval(0), f64::floor),
+        Function::Ceil => functions::of_number(&eval(0), f64::ceil),
         Function::Lower => functions::of_text(eval(0), str::to_lowercase),
         Function::Upper => functions::of_text(eval(0), str::to_uppercase),
         Function::Trim => functions::of_text(eval(0), |text| text.trim().to_owned()),
         Function::Replace => functions::replace(eval(0), &eval(1), &eval(2)),
-        Function::DateAdd => functions::date_add(eval(0), &eval(1), &eval(2), clock.zone),
-        Function::FormatDate => functions::format_date(eval(0), clock.zone),
+        Function::DateAdd => functions::date_add(&eval(0), &eval(1), &eval(2), clock.zone)
+            .unwrap_or_else(FormulaValue::Fault),
+        Function::FormatDate => functions::format_date(&eval(0), clock.zone),
     }
 }
 
@@ -340,29 +324,27 @@ fn count_as_number(text: &str) -> f64 {
     f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX))
 }
 
-fn round(value: &FormulaValue, digits: Option<&FormulaValue>) -> FormulaValue {
-    let FormulaValue::Number(number) = value else {
-        return value.clone();
+/// A number to as many decimals as asked for, none where nothing is.
+fn round(value: &FormulaValue, digits: &FormulaValue) -> Result<FormulaValue, FormulaFault> {
+    let Some(number) = value.as_number()? else {
+        return Ok(FormulaValue::Empty);
     };
-    let digits = match digits {
-        // The most whole decimals up to the number asked for, at most ten.
-        Some(FormulaValue::Number(digits)) => (0..=ROUND_MAX_DIGITS)
-            .take_while(|kept| f64::from(*kept) <= *digits)
-            .last()
-            .unwrap_or(0),
-        Some(FormulaValue::Fault(fault)) => return FormulaValue::Fault(*fault),
-        _ => 0,
-    };
+    // The most whole decimals up to the number asked for, at most ten.
+    let asked = digits.as_number()?.unwrap_or(0.0);
+    let digits = (0..=ROUND_MAX_DIGITS)
+        .take_while(|kept| f64::from(*kept) <= asked)
+        .last()
+        .unwrap_or(0);
     if number.fract() == 0.0 {
-        return FormulaValue::number(*number);
+        return Ok(FormulaValue::number(number));
     }
     let scale = 10_f64.powi(digits);
-    FormulaValue::number((number * scale).round() / scale)
+    Ok(FormulaValue::number((number * scale).round() / scale))
 }
 
 /// The least or the greatest of the operands that are something: numbers with
-/// numbers, dates with dates.
-fn extreme(bound: Bound, operands: impl Iterator<Item = FormulaValue>) -> FormulaValue {
+/// numbers, dates with dates, and no number with a date.
+pub(crate) fn extreme(bound: Bound, operands: impl Iterator<Item = FormulaValue>) -> FormulaValue {
     let mut best = FormulaValue::Empty;
     for value in operands {
         let better = match (&value, &best) {
@@ -372,7 +354,8 @@ fn extreme(bound: Bound, operands: impl Iterator<Item = FormulaValue>) -> Formul
                 a.partial_cmp(b).is_some_and(|order| bound.prefers(order))
             }
             (FormulaValue::Date(a), FormulaValue::Date(b)) => bound.prefers(date_order(*a, *b)),
-            _ => false,
+            (FormulaValue::Empty, _) => false,
+            _ => return FormulaValue::Fault(FormulaFault::WrongType),
         };
         if better {
             best = value;
@@ -384,10 +367,9 @@ fn extreme(bound: Bound, operands: impl Iterator<Item = FormulaValue>) -> Formul
 /// The days from the day of `from` to the day of `to`, each in `zone`: negative when
 /// `to` is before.
 fn days_between(from: &FormulaValue, to: &FormulaValue, zone: &TimeZone) -> FormulaValue {
-    let day = |value: &FormulaValue| match value {
-        FormulaValue::Date(point) => Ok(point.day_in(zone)),
-        FormulaValue::Fault(fault) => Err(*fault),
-        _ => Ok(None),
+    let day = |value: &FormulaValue| {
+        let point = value.as_date()?;
+        Ok(point.and_then(|point| point.day_in(zone)))
     };
     match (day(from), day(to)) {
         (Err(fault), _) | (_, Err(fault)) => FormulaValue::Fault(fault),
