@@ -87,7 +87,8 @@ function dayOf(date: CalendarDate): string {
   return date.replace(/-/g, '');
 }
 
-function momentOf(instant: number): string {
+/** A moment as a value of iCalendar has it: in UTC, to the second. */
+export function icsMoment(instant: number): string {
   const at = new Date(instant);
   return (
     `${pad(at.getUTCFullYear(), 4)}${pad(at.getUTCMonth() + 1)}${pad(at.getUTCDate())}` +
@@ -109,8 +110,8 @@ function whenLines(when: DateValue): string[] | undefined {
   }
   const other = to?.instant ?? from.instant;
   const [start, end] = [Math.min(from.instant, other), Math.max(from.instant, other)];
-  const begins = `DTSTART:${momentOf(start)}`;
-  return end === start ? [begins] : [begins, `DTEND:${momentOf(end)}`];
+  const begins = `DTSTART:${icsMoment(start)}`;
+  return end === start ? [begins] : [begins, `DTEND:${icsMoment(end)}`];
 }
 
 /** The file of `events` made at `now`, named `name` in a calendar it is added to. */
@@ -122,7 +123,7 @@ export function icsCalendar(name: string, events: readonly IcsEvent[], now: numb
     'CALSCALE:GREGORIAN',
     `X-WR-CALNAME:${icsText(name)}`,
   ];
-  const stamp = momentOf(now);
+  const stamp = icsMoment(now);
   for (const event of events) {
     const when = whenLines(event.when);
     if (!when) continue;

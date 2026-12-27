@@ -4,12 +4,13 @@
 
 use fvoci_model::scheduling::booking::{
     BOOKING_PER_GUEST_MAX, BookingClaim, BookingClaimed, OpenSlot, PublicBookingPage,
-    SLOT_NOT_OFFERED, offered_slots, offers,
+    SLOT_NOT_OFFERED, SlotOffer, offered_slots, offered_within, slot_at,
 };
 use fvoci_model::{Block, Card, ContainerRole, MailKind, RefusalReason, Refusals};
 use subtle::ConstantTimeEq as _;
 
 use super::booking::{PAGE_READ, count, page_of_row};
+use super::booking_busy::booked_of;
 use super::rows::hold_board;
 use crate::blocks::insert_blocks;
 use crate::db::{Id, LockRank, RowLock, Scope, SqlFragment, Time};
@@ -68,7 +69,7 @@ pub struct BookingTaken {
 
 /// What whoever holds the address of `opened`, a page its token opened, reads of it
 /// at `now`, read in `scope`: its title, description and time zone, and the slots it
-/// offers that overlap no slot booked of its host's pages in the organization. With
+/// offers that the slots booked of its host's pages in the organization leave free. With
 /// it, the organization it is of. `None` for a page that is no longer there.
 pub(crate) async fn public_page(
     scope: &mut Scope<'_>,
@@ -82,9 +83,10 @@ pub(crate) async fn public_page(
         return Ok(None);
     };
     let page = page_of_row(&row)?;
-    let busy = busy_of(scope, &opened.org_id, &page.host_id, now).await?;
     let settings = page.settings;
-    let slots = offered_slots(&settings, now, &busy, SLOTS_SHOWN_MAX);
+    let within = offered_within(&settings, now);
+    let booked = booked_of(scope, &opened.org_id, &page.host_id, within).await?;
+    let slots = offered_slots(&settings, now, &booked, SLOTS_SHOWN_MAX);
     Ok(Some((
         opened.org_id,
         PublicBookingPage {
@@ -105,7 +107,8 @@ impl Store {
     /// pages, so that two claims through two pages of one host come one after the
     /// other; the page read again, taking
     /// slots under the token the claim came with; the slot one the
-    /// page offers then, overlapping no slot booked of the host's pages; the guest
+    /// page offers then, which the slots booked of the host's pages leave free: as far from
+    /// each as either asks for, on a day with fewer than it may have; the guest
     /// holding fewer than [`BOOKING_PER_GUEST_MAX`] slots of the page to come. The slot,
     /// the card it becomes on the board (made by nobody, due at the slot) and the
     /// confirmation to the guest's address are written together, or none of them.
@@ -115,8 +118,9 @@ impl Store {
     /// Returns [`StoreError::NotFound`] if the page takes no claim under the token,
     /// [`StoreError::InvalidInput`] ([`SLOT_NOT_OFFERED`]) for a slot the page does not
     /// offer, [`StoreError::Refused`] for a guest who holds as many slots as one may,
-    /// [`StoreError::Conflict`] ([`Taken::Slot`]) for a slot booked first, or one that
-    /// overlaps it, and what [`Store::insert_blocks`] returns for the card.
+    /// [`StoreError::Conflict`] ([`Taken::Slot`]) for a slot booked first, one too close to
+    /// it, or one of a day that has as many as it may, and what [`Store::insert_blocks`]
+    /// returns for the card.
     pub async fn claim_booking_slot(
         &self,
         claimed: SlotClaim<'_>,
@@ -136,20 +140,15 @@ impl Store {
             take_host_turn(scope, &page.org_id, &page.host_id).await?;
             let taking = taking_page(scope, page, token).await?;
             let settings = &taking.settings;
-            let end = offers(settings, claim.slot_start, at)
+            // A time the page has no slot at is refused before anything booked is read.
+            let asked = slot_at(settings, claim.slot_start, at)
                 .ok_or(StoreError::InvalidInput(SLOT_NOT_OFFERED))?;
-            let slot = OpenSlot {
-                start: claim.slot_start,
-                end,
-            };
+            let within = asked.counted_within();
+            let booked = booked_of(scope, &page.org_id, &taking.host_id, within).await?;
             guest_holds_room(scope, &page.page_id, claim, at).await?;
-            let busy = busy_of(scope, &page.org_id, &taking.host_id, at).await?;
-            if busy
-                .iter()
-                .any(|(start, end)| *start < slot.end && slot.start < *end)
-            {
+            let SlotOffer::Open(slot) = asked.offer(&booked) else {
                 return Err(StoreError::Conflict(Taken::Slot));
-            }
+            };
             let made = Card {
                 id: card_id.to_owned(),
                 board_id: page.container_id.clone(),
@@ -197,6 +196,7 @@ impl Store {
             renumbered.extend(card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?);
             let [card] = blocks;
             let claimed = BookingClaimed {
+                id: slot_id.to_owned(),
                 slot_start: slot.start,
                 slot_end: slot.end,
                 time_zone: settings.time_zone.clone(),
@@ -212,32 +212,12 @@ impl Store {
     }
 }
 
-/// The spans of the slots booked of `host_id`'s pages in `org_id` that end after `now`.
-async fn busy_of(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    host_id: &str,
-    now: i64,
-) -> Result<Vec<(i64, i64)>, StoreError> {
-    let mut sql = scope.sql("SELECT slot_start, slot_end FROM booking_slots WHERE org_id = ");
-    sql.bind(Id(org_id))
-        .push_bind(" AND host_id = ", Id(host_id))
-        .push(" AND status = 'booked'")
-        .push_bind(" AND slot_end > ", Time(now))
-        .push(" ORDER BY slot_start");
-    scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(|row| Ok((row.time(0)?, row.time(1)?)))
-        .collect()
-}
-
 /// Takes the turn of the office hours of `host_id` in `org_id` until the transaction ends
 /// ([`LockRank::BookingHost`]): an advisory lock keyed by the organization and the host.
 /// Every booking-page creation and every slot claim takes it after holding its board, so
 /// cross-board creations cannot exceed the per-host cap and cross-board claims cannot
-/// double-book overlapping times.
+/// double-book overlapping times, come closer to each other than a page keeps free, or
+/// give a day more bookings than it may have.
 pub(super) async fn take_host_turn(
     scope: &mut Scope<'_>,
     org_id: &str,

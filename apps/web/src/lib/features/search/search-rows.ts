@@ -2,13 +2,15 @@
  * The rows of the one list of the search: the places to go to at once
  * (`SearchPlace`: the reader's stars, what they opened last, the boards,
  * wikis, courses, trips and diaries whose title holds what was typed, and the
- * boards the backend found besides), then what the search of bodies found.
- * One row is chosen across all of them: the arrows go from the places into
- * the hits and around.
+ * boards the backend found besides), then what the search of bodies found,
+ * then the commands of the palette (`PaletteCommand`). One row is chosen
+ * across all of them: the arrows go from the places into the hits and around.
  */
 import type { ContainerKind } from '$lib/logic/wire.ts';
 import type { SearchHit } from '$lib/state/content-search.ts';
 import type { FavoriteKind } from '$lib/state/favorite-types.ts';
+
+import type { PaletteCommand } from './palette-host.ts';
 
 /** In the order they are listed. */
 export const PLACE_SECTIONS = ['favorites', 'recent', 'jumps', 'more'] as const;
@@ -34,20 +36,28 @@ export interface SearchPlace {
 }
 
 export type SearchRow =
-  { place: SearchPlace; hit?: undefined } | { hit: SearchHit; place?: undefined };
+  | { place: SearchPlace; hit?: undefined; command?: undefined }
+  | { hit: SearchHit; place?: undefined; command?: undefined }
+  | { command: PaletteCommand; place?: undefined; hit?: undefined };
 
 export function rowKey(row: SearchRow): string {
+  if (row.command) return `command:${row.command.id}`;
   return row.place ? `${row.place.section}:${row.place.id}` : `hit:${row.hit.kind}:${row.hit.id}`;
 }
 
-/** The places section by section, then the hits. */
+/** The places section by section, then the hits, then the commands. */
 export function searchRows(
   places: readonly SearchPlace[],
   hits: readonly SearchHit[],
   grouped?: readonly { section: PlaceSection; places: SearchPlace[]; start: number }[],
+  commands: readonly PaletteCommand[] = [],
 ): SearchRow[] {
   const ordered = (grouped ?? placeSections(places)).flatMap((section) => section.places);
-  return [...ordered.map((place) => ({ place })), ...hits.map((hit) => ({ hit }))];
+  return [
+    ...ordered.map((place) => ({ place })),
+    ...hits.map((hit) => ({ hit })),
+    ...commands.map((command) => ({ command })),
+  ];
 }
 
 /**

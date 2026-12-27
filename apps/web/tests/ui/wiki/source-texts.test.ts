@@ -49,8 +49,11 @@ async function made(body: DocNode = text('The Plan is late')) {
   const log = await backend.wiki.createPage(wiki.id, { title: 'Log' });
   await backend.wiki.patchPage(wiki.id, log.id, { body, readAt: log.updatedAt });
   const source: MentionSource = { id: log.id, kind: 'page', containerId: wiki.id, term: 'Plan' };
-  const link = (which: number | 'all' = 'all', from = source) =>
-    linkInSource(backend, workspaceId, target, from, which);
+  /** Links in a text as it is told when that is asked. */
+  const link = (which: number | 'all' = 'all', from = source) => {
+    const told = tellMentions(world.blocks.get(from.id)?.body ?? null, from);
+    return linkInSource(backend, workspaceId, target, from, { which, told });
+  };
   const bodyOf = async () => (await backend.wiki.page(wiki.id, log.id)).body;
   return { backend, world, workspaceId, target, call, source, link, bodyOf };
 }
@@ -146,6 +149,20 @@ describe('a text that says the name', () => {
     expect(await bodyOf()).toEqual(
       doc(paragraph(words('The '), reference(target.pageId), words(' is late'))),
     );
+  });
+
+  it('is held to what it said when it was told, whichever reading it is changed before', async () => {
+    const { backend, source, link, bodyOf } = await made(text('The Plan is late'));
+    const patch = backend.wiki.patchPage.bind(backend.wiki);
+    const theirs = text('No Plan at all');
+    const patched = vi.spyOn(backend.wiki, 'patchPage').mockImplementationOnce(async () => {
+      const { updatedAt } = await backend.wiki.page(source.containerId, source.id);
+      await patch(source.containerId, source.id, { body: theirs, readAt: updatedAt });
+      throw new BackendError(409);
+    });
+    expect(await link(0)).toEqual({ linked: 0, body: theirs });
+    expect(patched).toHaveBeenCalledTimes(1);
+    expect(await bodyOf()).toEqual(theirs);
   });
 
   it('is given up after three writes it was changed before', async () => {
@@ -264,7 +281,7 @@ describe('a card that says the name', () => {
     const { done, asked, from } = await linked(body);
     expect(done).toEqual({ linked: 0, body });
     expect(asked).toBe(0);
-    expect(tellMentions(body, from)).toEqual({
+    expect(tellMentions(body, from)).toMatchObject({
       links: 0,
       contexts: [{ before: 'See ', matched: '[[Plan]]', after: '' }],
     });
@@ -273,12 +290,12 @@ describe('a card that says the name', () => {
   it('tells the mention that is in the way, not another that is safe', async () => {
     const { from } = await linked(text('Plan_v2 and the Plan'));
     const body = text('Plan_v2 and the Plan');
-    expect(tellMentions(body, from)).toEqual({
+    expect(tellMentions(body, from)).toMatchObject({
       links: 0,
       contexts: [{ before: '', matched: 'Plan', after: '_v2 and the Plan' }],
     });
     // A page is written from here, and what is in the way in a card is only left in it.
-    expect(tellMentions(body, { ...from, kind: 'page' })).toEqual({
+    expect(tellMentions(body, { ...from, kind: 'page' })).toMatchObject({
       links: 1,
       contexts: [{ before: 'Plan_v2 and the ', matched: 'Plan', after: '' }],
     });

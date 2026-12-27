@@ -1,14 +1,14 @@
 <!--
   An intake form, filled in and sent: the card's title, the questions shown by
   the answers so far (a question that waits for an earlier answer appears and
-  goes as that answer changes, and what it held is not sent while it is
-  hidden), a note, and consent where the form asks for it. What is missing is
+  goes as that answer changes; what it held is kept, not sent while it is
+  hidden, and what was said wrong of it goes with it), a note, and consent where the form asks for it. What is missing is
   said under each question before anything is sent; what the server refuses is
   said there too. An answer refused under a question not shown here, as one
   the form no longer asks, or as a choice its question no longer offers
   (`unknown_option`), means that the form changed since it was read: that is
   said, and the form is read again once (`onChanged`); a choice no longer
-  offered is dropped, every other answer stays, and the questions whose
+  offered is dropped, every other answer stays, and the questions shown whose
   choices went are named. A form whose consent text changed since it was read
   (`consent_changed`: the consent sent was to other words, or to none) is read
   again too, with every answer kept and consent unchecked, saying that the
@@ -213,14 +213,16 @@
 
   /**
    * Says which questions' choices went since the form was read, each under
-   * itself too, after `notice` where there is one.
+   * itself too, after `notice` where there is one. A question the answers left
+   * hide, which cannot be answered again, is not named.
    */
   function choicesWent(stale: readonly string[], notice?: string): void {
-    const labels = form.fields
-      .filter((field) => stale.includes(field.propertyId))
-      .map((field) => field.label);
+    const again = form.fields.filter(
+      ({ propertyId }) => stale.includes(propertyId) && shown.has(propertyId),
+    );
+    const labels = again.map((field) => field.label);
     const said = { ...errors };
-    for (const id of stale) said[pointerOf(id)] = m.intake_choice_gone();
+    for (const { propertyId } of again) said[pointerOf(propertyId)] = m.intake_choice_gone();
     errors = said;
     if (labels.length === 0) return;
     const changed = m.intake_choices_changed({ questions: labels.join(', ') });
@@ -288,9 +290,11 @@
     errors = Object.fromEntries(Object.entries(errors).filter(([key]) => key !== pointer));
   }
 
+  /** Takes an answer, and takes away what was said wrong of it and of each question it hides. */
   function answer(propertyId: string, value: Answer): void {
     answers[propertyId] = value;
     clear(pointerOf(propertyId));
+    for (const { propertyId: id } of form.fields) if (!shown.has(id)) clear(pointerOf(id));
   }
 </script>
 

@@ -1,5 +1,6 @@
 use super::{
-    BookingClaim, BookingPagePatch, BookingPageSettings, BookingWindow, offered_slots, offers,
+    BookedSpan, BookingClaim, BookingPagePatch, BookingPageSettings, BookingWindow, Buffers,
+    OpenSlot, SlotOffer, offered_slots, slot_at,
 };
 
 /// 2026-03-02, a Monday, 00:00 in Seoul (2026-03-01T15:00:00Z).
@@ -15,11 +16,23 @@ fn page() -> BookingPageSettings {
             weekday: 1,
             start: "14:00".to_owned(),
             end: "15:00".to_owned(),
+            ..BookingWindow::default()
         }],
         slot_minutes: 20,
         days_ahead: 7,
         enabled: true,
     }
+}
+
+/// What `settings` answers at `now` who asks for the slot that starts at `start`; `None`
+/// where it has none.
+fn offers(
+    settings: &BookingPageSettings,
+    start: i64,
+    now: i64,
+    booked: &[BookedSpan],
+) -> Option<SlotOffer> {
+    slot_at(settings, start, now).map(|slot| slot.offer(booked))
 }
 
 #[test]
@@ -30,21 +43,31 @@ fn a_window_is_cut_into_slots_in_the_pages_time_zone() {
     assert_eq!(starts, [two_pm, two_pm + 20 * MINUTE, two_pm + 40 * MINUTE]);
     assert_eq!(slots[0].end, two_pm + 20 * MINUTE);
     assert_eq!(
-        offers(&page(), two_pm + 20 * MINUTE, MONDAY_SEOUL),
-        Some(two_pm + 40 * MINUTE)
+        offers(&page(), two_pm + 20 * MINUTE, MONDAY_SEOUL, &[]),
+        Some(SlotOffer::Open(slots[1]))
     );
     assert_eq!(
-        offers(&page(), two_pm + 10 * MINUTE, MONDAY_SEOUL),
+        offers(&page(), two_pm + 10 * MINUTE, MONDAY_SEOUL, &[]),
         None,
         "off a step"
     );
-    assert_eq!(offers(&page(), two_pm, two_pm), None, "started already");
+    assert_eq!(
+        offers(&page(), two_pm, two_pm, &[]),
+        None,
+        "started already"
+    );
 }
 
 #[test]
 fn a_busy_time_takes_every_slot_it_overlaps() {
     let two_pm = MONDAY_SEOUL + 14 * 60 * MINUTE;
-    let busy = [(two_pm + 10 * MINUTE, two_pm + 25 * MINUTE)];
+    let busy = [BookedSpan {
+        slot: OpenSlot {
+            start: two_pm + 10 * MINUTE,
+            end: two_pm + 25 * MINUTE,
+        },
+        buffers: Buffers::default(),
+    }];
     let slots = offered_slots(&page(), MONDAY_SEOUL, &busy, 100);
     assert_eq!(slots.len(), 1);
     assert_eq!(slots[0].start, two_pm + 40 * MINUTE);
@@ -150,6 +173,7 @@ fn dst_spring_forward_never_shifts_past_close_or_overlaps() {
             weekday: 7,
             start: "02:00".to_owned(),
             end: "03:00".to_owned(),
+            ..BookingWindow::default()
         }],
         slot_minutes: 30,
         days_ahead: 1,
@@ -166,6 +190,7 @@ fn dst_spring_forward_never_shifts_past_close_or_overlaps() {
             weekday: 7,
             start: "01:30".to_owned(),
             end: "03:30".to_owned(),
+            ..BookingWindow::default()
         }],
         slot_minutes: 45,
         ..gap_only.clone()
@@ -182,6 +207,7 @@ fn dst_spring_forward_never_shifts_past_close_or_overlaps() {
             weekday: 7,
             start: "01:30".to_owned(),
             end: "04:00".to_owned(),
+            ..BookingWindow::default()
         }],
         slot_minutes: 45,
         ..gap_only
@@ -198,6 +224,7 @@ fn dst_spring_forward_never_shifts_past_close_or_overlaps() {
             weekday: 1,
             start: "23:00".to_owned(),
             end: "24:00".to_owned(),
+            ..BookingWindow::default()
         }],
         slot_minutes: 30,
         days_ahead: 1,
@@ -208,3 +235,5 @@ fn dst_spring_forward_never_shifts_past_close_or_overlaps() {
     assert_eq!(late_slots[0].start, MONDAY_SEOUL + 23 * 60 * MINUTE);
     assert_eq!(late_slots[1].end, MONDAY_SEOUL + 24 * 60 * MINUTE);
 }
+
+mod room;

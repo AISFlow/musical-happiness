@@ -70,6 +70,7 @@
 <style>
   .contents {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1px;
     padding: 0.5rem;
     margin: 0;

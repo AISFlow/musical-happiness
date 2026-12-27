@@ -111,6 +111,20 @@ describe('the page of an intake form', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it('takes what was said wrong of a question with it when an answer hides it', async () => {
+    shown(() => Promise.reject(new Error('not sent')));
+    await screen.findByTestId('intake-form');
+    const kind = screen.getByLabelText('Kind');
+    await fireEvent.change(kind, { target: { value: 'bug' } });
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(screen.getByLabelText(/^Steps/)).toHaveAttribute('aria-invalid', 'true');
+    await fireEvent.change(kind, { target: { value: 'idea' } });
+    await fireEvent.change(kind, { target: { value: 'bug' } });
+    expect(screen.getByLabelText(/^Steps/)).not.toHaveAttribute('aria-invalid');
+    // What else was said wrong is still said.
+    expect(screen.getByTestId('intake-title')).toHaveAttribute('aria-invalid', 'true');
+  });
+
   it('says a refused answer under its question, and the limit with its wait', async () => {
     const refusal = new BackendError(422, {
       errors: [{ pointer: '/values/steps', reason: 'too_long' }],

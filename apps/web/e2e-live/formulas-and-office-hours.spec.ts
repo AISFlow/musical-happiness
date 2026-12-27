@@ -9,10 +9,14 @@
  * A booking page made in a board's share dialog offers its slots to anyone
  * with its link, signed in as nobody, on a phone, on their own clock. Of two
  * guests who chose the same slot, the first books it and the second is told
- * that it was taken first (409) and sees it no more; the booking is a card
+ * that it was taken first (409) and sees it no more, nor the one after it,
+ * which the time the host keeps free takes; the first saves its invite, and the
+ * second reads the page on another clock. The booking is a card
  * on the board. Its host cancels it in one press, and a new link leaves the
  * old one opening nothing.
  */
+import { readFile } from 'node:fs/promises';
+
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 
 import {
@@ -134,7 +138,7 @@ async function guest(
   const errors = watchErrors(page);
   await page.goto(path);
   await expect(page.getByRole('heading', { name: 'Thesis office hours' })).toBeVisible();
-  await expect(page.getByText('Times are shown in your time zone, Asia/Seoul.')).toBeVisible();
+  await expect(page.getByText('Times are shown in Asia/Seoul.')).toBeVisible();
   return { page, errors };
 }
 
@@ -172,6 +176,8 @@ test('a slot of office hours is booked once: the second guest is told it was tak
   await section.getByTestId('booking-pages-new').click();
   const editor = section.getByTestId('booking-editor');
   await editor.getByTestId('booking-editor-title').fill('Thesis office hours');
+  await editor.getByTestId('booking-editor-bufferAfterMinutes').fill('15');
+  await editor.getByTestId('booking-editor-maxBookingsPerDay').fill('3');
   await editor.getByTestId('booking-editor-save').click();
   await expect(editor).toHaveCount(0);
   const item = section.getByTestId('booking-page-item');
@@ -191,19 +197,32 @@ test('a slot of office hours is booked once: the second guest is told it was tak
   await choose(second, start, 'Grace');
   await first.getByTestId('booking-submit').click();
   await expect(first.getByTestId('booking-booked')).toContainText('ada@example.test');
+  const saving = first.waitForEvent('download');
+  await first.getByTestId('booking-invite').click();
+  const invite = await saving;
+  expect(invite.suggestedFilename()).toBe('Thesis office hours.ics');
+  const event = await readFile(await invite.path(), 'utf8');
+  const startsAt = new Date(Number(start)).toISOString().replace(/[-:]|\.\d+/g, '');
+  expect(event).toContain(`\r\nDTSTART:${startsAt}\r\n`);
+  expect(event).not.toContain(path.split('/').at(-1) ?? path);
   const claims: number[] = [];
   second.on('response', (answer) => {
     if (answer.url().endsWith('/slots')) claims.push(answer.status());
   });
   await second.getByTestId('booking-submit').click();
   await expect(second.getByTestId('booking-problem')).toHaveText(
-    'Someone booked that time first. Choose another.',
+    'That time is no longer available. Choose another.',
   );
   expect(claims).toEqual([409]);
   await expect(second.locator(`[data-start="${start}"]`)).toHaveCount(0);
+  // Fifteen minutes are kept free after it: the half hour right after it is gone too.
+  const rightAfter = String(Number(start) + 30 * 60_000);
+  await expect(second.locator(`[data-start="${rightAfter}"]`)).toHaveCount(0);
   // What was typed is kept for the next slot chosen.
   await second.getByTestId('booking-slot').first().click();
   await expect(second.getByTestId('booking-name')).toHaveValue('Grace');
+  await second.getByTestId('booking-zone').selectOption('Pacific/Auckland');
+  await expect(second.getByTestId('booking-form')).toContainText('Pacific/Auckland (GMT+1');
   const overflow = await second.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );

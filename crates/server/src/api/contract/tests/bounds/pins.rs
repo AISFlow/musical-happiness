@@ -5,6 +5,7 @@ use super::Pins;
 pub(super) fn pin_all(p: &mut Pins) {
     pin_auth_ai_automations(p);
     pin_boards_and_containers(p);
+    pin_bookings(p);
     pin_catalog_and_goals(p);
     pin_routines_time_and_courses(p);
     pin_fsrs_and_trips(p);
@@ -109,11 +110,12 @@ fn pin_boards_and_containers(p: &mut Pins) {
         CANVAS_COORDINATE_MAX as C_COORD, CANVAS_POSITIONS_MAX as C_POS,
         CARD_ORDER_STORED_MAX_CHARS as ORD_MAX, CATEGORY_NAME_MAX_CHARS as CAT_NAME,
         CONTAINER_DESCRIPTION_MAX_CHARS as C_DESC, CONTAINER_TITLE_MAX_CHARS as C_TITLE,
-        FORM_FIELDS_MAX as F_FIELDS, FORM_HELP_MAX_CHARS as F_HELP,
-        FORM_LABEL_MAX_CHARS as F_LABEL, FORM_NOTE_MAX_CHARS as F_NOTE,
-        FORM_TEXT_MAX_CHARS as F_TEXT, INITIAL_MEMBERS_MAX as INIT_MEM, MOST_PERIODS,
-        PROPERTY_NAME_MAX_CHARS as PROP_NAME, RELATION_LAG_MAX as LAG_MAX,
-        RELATION_LAG_MIN as LAG_MIN, RELATION_LIMIT, appearance::MAX_COVER_POSITION as COVER_MAX,
+        FIELD_CONDITIONS_MAX as F_RULES, FORM_FIELDS_MAX as F_FIELDS,
+        FORM_HELP_MAX_CHARS as F_HELP, FORM_LABEL_MAX_CHARS as F_LABEL,
+        FORM_NOTE_MAX_CHARS as F_NOTE, FORM_TEXT_MAX_CHARS as F_TEXT,
+        INITIAL_MEMBERS_MAX as INIT_MEM, MOST_PERIODS, PROPERTY_NAME_MAX_CHARS as PROP_NAME,
+        RELATION_LAG_MAX as LAG_MAX, RELATION_LAG_MIN as LAG_MIN, RELATION_LIMIT,
+        appearance::MAX_COVER_POSITION as COVER_MAX,
     };
 
     let titled = "Block Card CardPatch FormSubmission NewCard NewPage NewUnit PageDuplicate \
@@ -141,6 +143,7 @@ fn pin_boards_and_containers(p: &mut Pins) {
     p.str1s(&[(tmpls, "name", T_NAME)]);
     p.max_items(&[
         (forms, "fields", F_FIELDS),
+        ("FormField", "conditions", F_RULES),
         ("InitialContainerMembers", "teams users", INIT_MEM),
         ("RandomAssignment", "optionIds", ASSIGN_OPT),
     ]);
@@ -187,6 +190,14 @@ fn pin_boards_and_containers(p: &mut Pins) {
     p.prop("SearchHit", "page", "minimum", &json!(1));
     p.prop("SearchTripDay TodayTripNote", "place", "minimum", &json!(1));
     p.prop("TripExpenseSplitInput", "weight", "minimum", &json!(1));
+}
+
+fn pin_bookings(p: &mut Pins) {
+    use fvoci_model::scheduling::booking::{BOOKING_BUFFER_MINUTES_MAX, BOOKING_PER_DAY_MAX};
+
+    let buffers = "bufferBeforeMinutes bufferAfterMinutes";
+    p.range("BookingWindow", buffers, 0, BOOKING_BUFFER_MINUTES_MAX);
+    p.range("BookingWindow", "maxBookingsPerDay", 1, BOOKING_PER_DAY_MAX);
 }
 
 fn pin_catalog_and_goals(p: &mut Pins) {

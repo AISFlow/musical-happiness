@@ -177,11 +177,11 @@ pub use block::{
 pub use block_ids::{UnmatchedRelation, collect_block_references, generate_block_ids};
 pub use board_form::{
     ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
-    BoardFormSettings, CONSENT_DIGEST_CHARS, ConsentChanged, ConsentGiven, FORM_ANSWER_MAX_CHARS,
-    FORM_FIELDS_MAX, FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_NOTE_MAX_CHARS,
-    FORM_TEXT_MAX_CHARS, FORMS_PER_BOARD, FieldCondition, FormConsentRecord, FormField,
-    FormSubmission, FormSubmitted, PublicBoardForm, PublicFormField, RandomAssignment,
-    consent_digest, is_asked_type, pick_index, submitted_values,
+    BoardFormSettings, CONSENT_DIGEST_CHARS, ConditionMode, ConditionOperator, ConsentChanged,
+    ConsentGiven, FIELD_CONDITIONS_MAX, FORM_ANSWER_MAX_CHARS, FORM_FIELDS_MAX,
+    FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_NOTE_MAX_CHARS, FORM_TEXT_MAX_CHARS,
+    FORMS_PER_BOARD, FieldCondition, FormConsentRecord, FormField, FormSubmission, FormSubmitted,
+    PublicBoardForm, PublicFormField, RandomAssignment, consent_digest, submitted_values,
 };
 pub use board_ops::{
     BlankBoardScaffolding, BoardLocale, BoardViewPatch, CardBatchIds, CardBatchPatch, CardDuePoint,

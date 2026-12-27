@@ -128,6 +128,7 @@ describe('the page of a booking page', () => {
   it('books the slot chosen, for the name and address given', async () => {
     const claim = vi.fn<PublicBookings['claim']>((_token, asked) =>
       Promise.resolve({
+        id: 'booking-1',
         slotStart: asked.slotStart,
         slotEnd: asked.slotStart + HOUR / 2,
         timeZone: 'Asia/Seoul',
@@ -148,7 +149,7 @@ describe('the page of a booking page', () => {
     expect(screen.getByTestId('booking-booked').textContent).toContain('ada@example.com');
   });
 
-  it('says a slot booked first is taken, reads the slots again, and keeps what was typed', async () => {
+  it('says a slot is free no more, reads the slots again, and keeps what was typed', async () => {
     const claim = vi.fn<PublicBookings['claim']>(() =>
       Promise.reject(new BackendError(409, { reason: 'slot_taken', title: 'Slot taken' })),
     );
@@ -156,7 +157,10 @@ describe('the page of a booking page', () => {
     await fill(FIRST);
     await fireEvent.submit(screen.getByTestId('booking-form'));
     await waitFor(() => {
-      expect(screen.getByTestId('booking-problem').textContent).toContain('booked that time first');
+      // Not that somebody booked it: a buffer or a full day takes a slot nobody booked.
+      expect(screen.getByTestId('booking-problem')).toHaveTextContent(
+        'That time is no longer available. Choose another.',
+      );
     });
     expect(read).toHaveBeenCalledTimes(2);
     await waitFor(() => {

@@ -1,9 +1,10 @@
 <!--
   The settings of a booking page, in place in its list: what its guests read
   (title, description), and when it offers slots: weekly hours in a time zone,
-  how long a slot is, and how many days ahead. Saving waits for the server's
-  answer; a refusal is told by the list. Hours that end before they start
-  cannot be saved.
+  how long a slot is, how many days ahead, the minutes kept free around each
+  and the most bookings of a day (`booking-room.ts`), set for all of its hours
+  at once. Saving waits for the server's answer; a refusal is told by the list.
+  Hours that end before they start cannot be saved.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -18,6 +19,7 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
+  import { roomOf, ROOM_LIMITS, withRoom, type RoomMember } from './booking-room.ts';
   import {
     BOOKING_LIMITS,
     settingsOf,
@@ -53,6 +55,8 @@
       return { ...base, windows: base.windows.map(withKey) };
     }),
   );
+  /** The room every one of its hours keeps, as far as they keep the same. */
+  let room = $state(untrack(() => roomOf(settings.windows)));
   let saving = $state(false);
 
   const zones = $derived(zoneChoices(draft.timeZone));
@@ -65,8 +69,9 @@
 
   function addWindow(): void {
     const last = draft.windows.at(-1);
+    // The hours before go on to the next day, with the room they keep.
     const next: BookingWindow = last
-      ? { weekday: (last.weekday % 7) + 1, start: last.start, end: last.end }
+      ? { ...last, weekday: (last.weekday % 7) + 1 }
       : { weekday: 1, start: '14:00', end: '16:00' };
     draft.windows.push(withKey(next));
   }
@@ -81,12 +86,35 @@
     if (saving || !holds) return;
     saving = true;
     try {
-      await onSave(settingsOf($state.snapshot(draft)));
+      const windows = $state.snapshot(draft.windows).map((window) => withRoom(window, room));
+      await onSave(settingsOf({ ...$state.snapshot(draft), windows }));
     } finally {
       saving = false;
     }
   }
 </script>
+
+{#snippet roomField(member: RoomMember, label: string, none: string, min: number, max: number)}
+  <div class="grid content-start gap-1">
+    <Label for="{uid}-{member}">{label}</Label>
+    <Input
+      id="{uid}-{member}"
+      type="number"
+      bind:value={
+        () => room[member].value,
+        (value: number | null) => {
+          room[member] = { value, varies: false };
+        }
+      }
+      placeholder={room[member].varies ? m.booking_room_varies() : none}
+      {min}
+      {max}
+      step="1"
+      class="min-h-touch text-base fine:md:text-sm"
+      data-testid="booking-editor-{member}"
+    />
+  </div>
+{/snippet}
 
 <form class="grid gap-3 border-t pt-3" onsubmit={save} data-testid="booking-editor">
   <div class="grid gap-1">
@@ -146,11 +174,36 @@
       />
     </div>
   </div>
+  <div class="grid grid-cols-2 gap-3">
+    {@render roomField(
+      'bufferBeforeMinutes',
+      m.booking_field_buffer_before(),
+      '0',
+      0,
+      ROOM_LIMITS.bufferMinutes,
+    )}
+    {@render roomField(
+      'bufferAfterMinutes',
+      m.booking_field_buffer_after(),
+      '0',
+      0,
+      ROOM_LIMITS.bufferMinutes,
+    )}
+    {@render roomField(
+      'maxBookingsPerDay',
+      m.booking_field_per_day(),
+      m.booking_per_day_none(),
+      1,
+      ROOM_LIMITS.perDay,
+    )}
+  </div>
+  <p class="text-xs text-muted-foreground">{m.booking_room_hint()}</p>
   <fieldset class="grid gap-2">
     <legend class="text-sm font-medium">{m.booking_windows()}</legend>
     {#each draft.windows as window (window.key)}
       <div class="flex flex-wrap items-end gap-2" data-testid="booking-window">
-        <label class="grid min-w-0 flex-1 gap-1 text-xs text-muted-foreground">
+        <!-- The day takes a line of its own where the clocks leave it no room, as on a phone. -->
+        <label class="grid gap-1 text-xs text-muted-foreground" style="flex: 1 0 8rem">
           {m.booking_window_weekday()}
           <select class={SELECT} bind:value={window.weekday}>
             {#each WEEKDAYS as weekday (weekday)}
@@ -158,22 +211,24 @@
             {/each}
           </select>
         </label>
-        <label class="grid gap-1 text-xs text-muted-foreground">
-          {m.booking_window_start()}
-          <Input type="time" bind:value={window.start} required class="min-h-touch text-base" />
-        </label>
-        <label class="grid gap-1 text-xs text-muted-foreground">
-          {m.booking_window_end()}
-          <Input type="time" bind:value={window.end} required class="min-h-touch text-base" />
-        </label>
-        <IconButton
-          label={m.booking_window_remove()}
-          onclick={() => {
-            removeWindow(window.key);
-          }}
-        >
-          <XIcon aria-hidden="true" />
-        </IconButton>
+        <div class="flex items-end gap-2">
+          <label class="grid gap-1 text-xs text-muted-foreground">
+            {m.booking_window_start()}
+            <Input type="time" bind:value={window.start} required class="min-h-touch text-base" />
+          </label>
+          <label class="grid gap-1 text-xs text-muted-foreground">
+            {m.booking_window_end()}
+            <Input type="time" bind:value={window.end} required class="min-h-touch text-base" />
+          </label>
+          <IconButton
+            label={m.booking_window_remove()}
+            onclick={() => {
+              removeWindow(window.key);
+            }}
+          >
+            <XIcon aria-hidden="true" />
+          </IconButton>
+        </div>
       </div>
     {/each}
     {#if draft.windows.length < BOOKING_LIMITS.windows}

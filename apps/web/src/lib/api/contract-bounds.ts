@@ -81,11 +81,17 @@ export const FORMS = {
   titleMaxChars: 200,
   labelMaxChars: 200,
   helpTextMaxChars: 1000,
+  conditionsMax: 5,
   textMaxChars: 4000,
   answerMaxChars: 5000,
   submissionTitleMaxChars: 16383,
   submissionNoteMaxChars: 10000,
   assignmentOptionsMax: 50,
+} as const;
+
+export const BOOKING = {
+  bufferMinutesMax: 120,
+  perDayMax: 50,
 } as const;
 
 export const CANVAS = {
@@ -309,6 +315,7 @@ export const CONTRACT_BOUNDS = {
   CATALOG,
   TITLES,
   FORMS,
+  BOOKING,
   CANVAS,
   SEARCH,
   CARDS,

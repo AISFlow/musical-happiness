@@ -96,6 +96,11 @@ export class SearchSession {
     return this.#options.searches?.() ?? true;
   }
 
+  /** Whether it is over: nothing that comes later is of it. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   /** What was typed: searched for once typing stops. */
   type(query: string): void {
     this.query = query;

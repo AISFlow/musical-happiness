@@ -43,10 +43,13 @@
   import { SearchSwitch } from '$lib/features/search/search-switch.svelte.ts';
   import { searchDialogBodyChunk } from '$lib/features/search/search-chunk.ts';
   import { leavePaperJump, refOfPaper } from '$lib/state/paper-jump.svelte.ts';
+  import type { PaletteGoal, PaletteHost } from '$lib/features/search/palette-host.ts';
   import SearchDialog from '$lib/features/search/SearchDialog.svelte';
   import FavoriteIcon from '$lib/features/shell/FavoriteIcon.svelte';
   import { searchOpener } from '$lib/features/shell/search-opener.svelte.ts';
+  import ShortcutsDialog from '$lib/features/shell/ShortcutsDialog.svelte';
   import { shownTitle } from '$lib/features/shell/shown-title.ts';
+  import { forgetStored } from '$lib/device-storage.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayOpen } from '$lib/layout/back.svelte.ts';
   import { Opener } from '$lib/focus.ts';
@@ -63,7 +66,7 @@
   import { focusThePlace, goToPlace, placeOfFavorite, routeOfPlace, type Place } from './places.ts';
   import { warmPage } from './preload.ts';
   import { shownRecents } from './recent-places.ts';
-  import { placeRoute } from './route-path.ts';
+  import { placeRoute, type RouteFields } from './route-path.ts';
   import type { Router } from './router.svelte.ts';
   import { searchPlaces } from './search-places.ts';
 
@@ -79,6 +82,7 @@
   let { workspace, router, dialogChunk = searchDialogBodyChunk, onAskAi }: Props = $props();
 
   let open = $state(false);
+  let shortcutsOpen = $state(false);
   let session = $state.raw<SearchSession | undefined>(undefined);
   let searchedWorkspaceId: string | undefined;
   let dialog = $state<{ focusField: () => void; leaving: () => void }>();
@@ -157,7 +161,7 @@
       endSession();
       session = undefined;
       recents = [];
-      open = false;
+      open = shortcutsOpen = false;
     }
   });
 
@@ -264,6 +268,7 @@
    * opened from the page.
    */
   async function leave(going: () => void): Promise<void> {
+    dialog?.leaving();
     endSession();
     open = false;
     await tick();
@@ -349,6 +354,48 @@
     });
   }
 
+  function routeOf(goal: PaletteGoal): RouteFields {
+    const workspaceId = workspace.info?.id;
+    if (!('hub' in goal)) return { workspaceId, ...goal };
+    if (goal.hub === 'today') return { todayHub: true };
+    return goal.hub === 'time' ? { meTime: true } : { kind: goal.hub, workspaceId };
+  }
+
+  /** What the commands of the palette reach of the app, each going as a hit does. */
+  const palette: PaletteHost = {
+    get workspace() {
+      return workspace;
+    },
+    get shownId() {
+      const at: RouteFields = router.route;
+      return at.boardId ?? at.wikiId ?? at.journalId ?? at.tripId;
+    },
+    titleOf: shownTitle,
+    href: (goal) => router.href(routeOf(goal)),
+    go: (goal) =>
+      void leave(() => {
+        router.go(routeOf(goal));
+      }),
+    open: (made) =>
+      void leave(() => {
+        goToPlace(router, { ...made, workspaceId: workspace.info?.id });
+      }),
+    openShortcuts: () => void leave(() => (shortcutsOpen = true)),
+    close: () => {
+      endSession();
+      open = false;
+    },
+    get hasRecents() {
+      return recents.length > 0;
+    },
+    // The key of `recent-places.ts` for this reader and this workspace, and no other's.
+    clearRecents: () => {
+      const key = `fvoci:recent:${workspace.me?.id}:${workspace.info?.id}`;
+      forgetStored((kept) => kept === key);
+      recents = [];
+    },
+  };
+
   function warmSearch(): void {
     if (workspace.entered !== 'ready' || !workspace.info?.id) return;
     dialogChunk.load();
@@ -404,5 +451,7 @@
     {placeIcon}
     onAskAi={canAskAi ? askAi : undefined}
     aiKeys={canAskAi ? aiKeys : undefined}
+    {palette}
   />
 {/if}
+<ShortcutsDialog bind:open={shortcutsOpen} />

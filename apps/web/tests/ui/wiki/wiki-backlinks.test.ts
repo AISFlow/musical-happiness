@@ -57,6 +57,14 @@ const openMentions = async (): Promise<HTMLElement> => {
   await fireEvent.click(within(section).getByRole('button', { name: /unlinked mentions/i }));
   return section;
 };
+/** The button of a text, once what it links is shown. */
+const linkButton = async (section: HTMLElement, name: string): Promise<HTMLElement> => {
+  const button = await within(section).findByRole('button', { name });
+  await waitFor(() => {
+    expect(button).toHaveAttribute('aria-disabled', 'false');
+  });
+  return button;
+};
 const row = (id: string | undefined): HTMLElement | null =>
   document.querySelector(`[data-mention="${id ?? ''}"], [data-backlink="${id ?? ''}"]`);
 
@@ -145,7 +153,7 @@ describe('the mentions of a page', () => {
     await waitFor(() => {
       expect(within(section).getByTestId('mention-link-all')).toHaveTextContent('Link all 2');
     });
-    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Log' }));
+    await fireEvent.click(await linkButton(section, 'Link in Log'));
     await waitFor(async () => {
       expect(await bodyOf('Log')).toEqual([
         paragraph(
@@ -160,7 +168,7 @@ describe('the mentions of a page', () => {
       expect(within(section).queryByTestId('mention-link-all')).toBeNull();
     });
     expect(row(ids.Log)).not.toBeNull();
-    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Log' }));
+    await fireEvent.click(await linkButton(section, 'Link in Log'));
     await waitFor(() => {
       expect(section.querySelector('[data-mention]')).toBeNull();
     });
@@ -208,27 +216,55 @@ describe('the mentions of a page', () => {
     expect(mention && within(mention).queryByRole('button')).toBeNull();
   });
 
-  it('are linked in the text as it is now, read again when it was changed meanwhile', async () => {
+  it('are not linked before the text is read: until then its button does nothing', async () => {
+    const { backend, bodyOf } = await shown({ Log: () => text('The road plan') });
+    const read = backend.wiki.page.bind(backend.wiki);
+    let come = (): void => undefined;
+    const coming = new Promise<void>((resolve) => {
+      come = resolve;
+    });
+    vi.spyOn(backend.wiki, 'page').mockImplementation(async (...of) => {
+      await coming;
+      return read(...of);
+    });
+    const patched = vi.spyOn(backend.wiki, 'patchPage');
+    const section = await openMentions();
+    const button = await within(section).findByRole('button', { name: 'Link in Log' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await fireEvent.click(button);
+    come();
+    await fireEvent.click(await linkButton(section, 'Link in Log'));
+    await waitFor(() => {
+      expect(section.querySelector('[data-mention]')).toBeNull();
+    });
+    expect(patched).toHaveBeenCalledTimes(1);
+    expect(await bodyOf('Log')).toHaveLength(1);
+  });
+
+  it('are linked in the text as it is now, read again when it was changed around them', async () => {
     const { backend, wiki, ids, target, bodyOf } = await shown({
       Log: () => text('The road plan'),
     });
     const section = await openMentions();
+    await linkButton(section, 'Link in Log');
     const patch = backend.wiki.patchPage.bind(backend.wiki);
+    const added = paragraph(words('Written by somebody else meanwhile'));
     let changed = false;
     vi.spyOn(backend.wiki, 'patchPage').mockImplementation(async (wikiId, pageId, change) => {
       if (!changed) {
         changed = true;
-        const { updatedAt } = await backend.wiki.page(wiki.id, pageId);
-        await patch(wiki.id, pageId, { body: text('Now the road plan is new'), readAt: updatedAt });
+        const { body, updatedAt } = await backend.wiki.page(wiki.id, pageId);
+        await patch(wiki.id, pageId, {
+          body: doc(added, ...(body?.content ?? [])),
+          readAt: updatedAt,
+        });
         throw new BackendError(409);
       }
       return patch(wikiId, pageId, change);
     });
-    await fireEvent.click(await within(section).findByRole('button', { name: 'Link in Log' }));
+    await fireEvent.click(await linkButton(section, 'Link in Log'));
     await waitFor(async () => {
-      expect(await bodyOf('Log')).toEqual([
-        paragraph(words('Now the '), reference(target.id), words(' is new')),
-      ]);
+      expect(await bodyOf('Log')).toEqual([added, paragraph(words('The '), reference(target.id))]);
     });
     expect(row(ids.Log)).not.toBeNull();
   });
@@ -236,7 +272,7 @@ describe('the mentions of a page', () => {
   it('that are gone since say so, and nothing is written', async () => {
     const { backend, wiki, ids } = await shown({ Log: () => text('The road plan') });
     const section = await openMentions();
-    const button = await within(section).findByRole('button', { name: 'Link in Log' });
+    const button = await linkButton(section, 'Link in Log');
     const { updatedAt } = await backend.wiki.page(wiki.id, ids.Log ?? '');
     await backend.wiki.patchPage(wiki.id, ids.Log ?? '', { body: text('Gone'), readAt: updatedAt });
     const patched = vi.spyOn(backend.wiki, 'patchPage');
@@ -264,7 +300,7 @@ describe('the mentions of a page', () => {
         /^Money of the road plan slipped/,
       );
     });
-    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Log' }));
+    await fireEvent.click(await linkButton(section, 'Link in Log'));
     await waitFor(async () => {
       expect(await bodyOf('Log')).toEqual([
         paragraph(words('The road plan is late')),
@@ -308,7 +344,7 @@ describe('the mentions of a page', () => {
       backend.knowledge.putProperties(wiki.id, target.id, { aliases, tags: [], properties: [] });
     await call('Scheme');
     const section = await openMentions();
-    const button = await within(section).findByRole('button', { name: 'Link in Log' });
+    const button = await linkButton(section, 'Link in Log');
     await call();
     const patched = vi.spyOn(backend.wiki, 'patchPage');
     await fireEvent.click(button);
@@ -321,7 +357,7 @@ describe('the mentions of a page', () => {
     expect(patched).not.toHaveBeenCalled();
     expect(await bodyOf('Log')).toEqual([paragraph(words('The scheme is late'))]);
     // What is still said of it is linked as before.
-    await fireEvent.click(within(section).getByRole('button', { name: 'Link in Budget' }));
+    await fireEvent.click(await linkButton(section, 'Link in Budget'));
     await waitFor(() => {
       expect(row(ids.Budget)?.closest('[data-testid="card-backlinks"]')).not.toBeNull();
     });
@@ -367,7 +403,7 @@ async function mentionedInCard(body: DocNode) {
 
 it('a mention in a card is linked by the server, the first alone', async () => {
   const { linked, section } = await mentionedInCard(text('first body'));
-  await fireEvent.click(await within(section).findByRole('button', { name: 'Link in Alpha' }));
+  await fireEvent.click(await linkButton(section, 'Link in Alpha'));
   await screen.findByTestId('card-backlinks');
   expect(linked).toHaveBeenCalledTimes(1);
   expect(within(section).queryByTestId('mention-link-all')).toBeNull();

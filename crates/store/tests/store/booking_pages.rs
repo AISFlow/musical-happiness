@@ -65,6 +65,7 @@ pub(crate) fn page(board_id: &str, host_id: &str, token: &str) -> BookingPage {
                 weekday: 1,
                 start: "14:00".to_owned(),
                 end: "15:00".to_owned(),
+                ..BookingWindow::default()
             }],
             slot_minutes: 20,
             days_ahead: 7,
@@ -792,3 +793,5 @@ async fn guest_demotion_and_suspended_or_deleting_hosts_cannot_serve_or_book() {
     }
     test.teardown().await;
 }
+
+mod room;

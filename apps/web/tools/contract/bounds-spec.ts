@@ -123,11 +123,16 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
     titleMaxChars: p('BoardFormSettings', 'title', 'maxLength'),
     labelMaxChars: p('FormField', 'label', 'maxLength'),
     helpTextMaxChars: p('FormField', 'helpText', 'maxLength'),
+    conditionsMax: p('FormField', 'conditions', 'maxItems'),
     textMaxChars: p('BoardFormSettings', 'description', 'maxLength'),
     answerMaxChars: lim('formAnswerMaxChars'),
     submissionTitleMaxChars: p('FormSubmission', 'title', 'maxLength'),
     submissionNoteMaxChars: p('FormSubmission', 'note', 'maxLength'),
     assignmentOptionsMax: p('RandomAssignment', 'optionIds', 'maxItems'),
+  },
+  BOOKING: {
+    bufferMinutesMax: p('BookingWindow', 'bufferBeforeMinutes', 'maximum'),
+    perDayMax: p('BookingWindow', 'maxBookingsPerDay', 'maximum'),
   },
   CANVAS: {
     positionsMax: s('CanvasPositions', 'maxProperties'),

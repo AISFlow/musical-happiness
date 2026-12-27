@@ -24,6 +24,7 @@ const EXPECTED_GROUPS = [
   'CATALOG',
   'TITLES',
   'FORMS',
+  'BOOKING',
   'CANVAS',
   'SEARCH',
   'CARDS',

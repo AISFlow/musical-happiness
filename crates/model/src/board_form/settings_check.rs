@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::{
-    ASSIGNMENT_OPTIONS_MAX, BoardFormSettings, FORM_ANSWER_MAX_CHARS, FORM_FIELDS_MAX,
-    FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_TEXT_MAX_CHARS, FieldCondition, FormField,
-    RandomAssignment, is_asked_type,
+    ASSIGNMENT_OPTIONS_MAX, BoardFormSettings, FIELD_CONDITIONS_MAX, FORM_ANSWER_MAX_CHARS,
+    FORM_FIELDS_MAX, FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_TEXT_MAX_CHARS, FormField,
+    RandomAssignment,
+    condition::{Asked, Standing},
+    is_asked_type,
 };
 use crate::allowlist::property_holds_nul;
 use crate::card_property::check_value_of;
@@ -25,11 +27,11 @@ impl BoardFormSettings {
     /// Returns every member that is refused: a title that is blank or too long, a text
     /// that is too long or holds U+0000, consent required with no text, too many fields,
     /// a field of no property of the board or of one a form does not ask for, a property
-    /// asked twice, a condition that is not on an earlier `select` or `checkbox` field
-    /// or names no value of it, a value set unasked that is of no such property, is
-    /// asked by the form, or does not fit its property, and an assignment that is not of
-    /// a `select` property the form neither asks nor sets, or draws from options it has
-    /// not.
+    /// asked twice, more than five rules of a field, a rule that is not on an earlier field
+    /// of a kind it may be asked of or names no value of it, a value set unasked that is of
+    /// no such property, is asked by the form, or does not fit its property, and an
+    /// assignment that is not of a `select` property the form neither asks nor sets, or
+    /// draws from options it has not.
     pub fn check(&self, definitions: &[CardPropertyDefinition]) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
         if self.title.trim().is_empty() {
@@ -78,7 +80,8 @@ impl BoardFormSettings {
     /// The settings with what no longer fits the board's properties `definitions` taken
     /// away, as whoever fills the form in already goes without it ([`PublicBoardForm::of`]
     /// and [`submitted_values`]): a field of a property gone or of a kind a form does not
-    /// ask for, or shown on a value its earlier field no longer has; a value set unasked
+    /// ask for, or that its rules can no longer show, and the rules that say nothing any
+    /// more of one they still can (`FormField::as_the_board_is`); a value set unasked
     /// of such a property, or that no longer fits it; and the options of the assignment
     /// that its `select` property no longer has, or the assignment once none is left or
     /// its property is gone. What is kept passes [`BoardFormSettings::check`] against
@@ -90,15 +93,12 @@ impl BoardFormSettings {
     pub fn pruned(mut self, definitions: &[CardPropertyDefinition]) -> Self {
         let mut fields: Vec<FormField> = Vec::with_capacity(self.fields.len());
         for field in std::mem::take(&mut self.fields) {
-            let asked = asked_definition(definitions, &field.property_id).is_some()
-                && !fields
-                    .iter()
-                    .any(|kept| kept.property_id == field.property_id);
-            let shown = field
-                .show_when
-                .as_ref()
-                .is_none_or(|condition| condition_holds_on(condition, &fields, definitions));
-            if asked && shown {
+            if asked_definition(definitions, &field.property_id).is_none()
+                || asked_by(&fields, &field.property_id).is_some()
+            {
+                continue;
+            }
+            if let Some(field) = field.as_the_board_is(|id| asked_by(&fields, id), definitions) {
                 fields.push(field);
             }
         }
@@ -214,38 +214,61 @@ fn check_fields(
                 "the form asks for this property already",
             );
         }
-        if let Some(condition) = &field.show_when
-            && !condition_holds_on(condition, &fields[..index], definitions)
-        {
+        check_rules(refused, &at, field, &fields[..index], definitions);
+    }
+}
+
+/// Refuses the rules of `field`, the one at the pointer `at`, that name no value of a
+/// field among `earlier`, or more of them than a field waits on. That an answer is not an
+/// option which went is taken where the earlier field is hidden at times: the rule then
+/// asks that the field is shown.
+fn check_rules(
+    refused: &mut Refusals,
+    at: &str,
+    field: &FormField,
+    earlier: &[FormField],
+    definitions: &[CardPropertyDefinition],
+) {
+    if field.rules().count() > FIELD_CONDITIONS_MAX {
+        refused.refuse_at(
+            format!("{at}/conditions"),
+            RefusalReason::TooLong,
+            format!("a field waits on at most {FIELD_CONDITIONS_MAX} rules"),
+        );
+        return;
+    }
+    let first = field
+        .show_when
+        .iter()
+        .map(|rule| ("showWhen".to_owned(), rule));
+    let more = field.conditions.iter().enumerate();
+    let more = more.map(|(index, rule)| (format!("conditions/{index}"), rule));
+    for (member, rule) in first.chain(more) {
+        let standing = rule.standing(|id| asked_by(earlier, id), definitions);
+        if !matches!(standing, Standing::Live | Standing::WhileShown) {
             refused.refuse_at(
-                format!("{at}/showWhen"),
+                format!("{at}/{member}"),
                 RefusalReason::Invalid,
-                "names a value of an earlier select or checkbox field of the form",
+                "asks something of an earlier field of the form that it may be asked, and \
+                 names a value of it where it compares with one",
             );
         }
     }
 }
 
-/// Whether `condition` names a value of a `select` or `checkbox` field among `earlier`.
-fn condition_holds_on(
-    condition: &FieldCondition,
-    earlier: &[FormField],
-    definitions: &[CardPropertyDefinition],
-) -> bool {
-    if !earlier
-        .iter()
-        .any(|field| field.property_id == condition.property_id)
-    {
-        return false;
-    }
-    asked_definition(definitions, &condition.property_id)
-        .is_some_and(|definition| is_value_of(definition, &condition.equals_option_id))
+/// How one of `fields` asks for the property `id`, if one does.
+fn asked_by(fields: &[FormField], id: &str) -> Option<Asked> {
+    let field = fields.iter().find(|field| field.property_id == id)?;
+    Some(Asked::by(field.rules()))
 }
 
-/// Whether `value` is an option of a `select` property, or a state of a `checkbox`.
+/// Whether `value` is an option of a `select` or `multiSelect` property, or a state of a
+/// `checkbox`.
 pub(super) fn is_value_of(definition: &CardPropertyDefinition, value: &str) -> bool {
     match definition.property_type {
-        PropertyType::Select => definition.options.iter().any(|option| option.id == value),
+        PropertyType::Select | PropertyType::MultiSelect => {
+            definition.options.iter().any(|option| option.id == value)
+        }
         PropertyType::Checkbox => matches!(value, "true" | "false"),
         _ => false,
     }

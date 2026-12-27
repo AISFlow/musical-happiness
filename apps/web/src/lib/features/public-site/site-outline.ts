@@ -5,13 +5,19 @@
  * above it and an empty heading in it move none of the others.
  */
 import { HEADING_TAGS } from '$lib/editor/render.ts';
+import { headingSlugs } from '$lib/logic/public-site-anchors.ts';
 
-/** A heading of the outline: its text, its level, and where the body draws it. */
+/** A heading of the outline: its text, its level, its address, and where the body draws it. */
 export interface OutlineHeading {
   text: string;
   level: number;
   /** Its place among the headings the body draws, the empty ones too. */
   at: number;
+  /**
+   * What an address calls it after the `#`. The element drawn has no such `id`: it could
+   * be the one of something of the page around it, so an address is looked up here.
+   */
+  slug: string;
 }
 
 /** What the body draws its headings as. */
@@ -30,7 +36,7 @@ function textOf(node: unknown): string {
  * not draw as a heading (the validator refuses it) is none.
  */
 export function headingsOf(doc: unknown): OutlineHeading[] {
-  const found: OutlineHeading[] = [];
+  const found: Omit<OutlineHeading, 'slug'>[] = [];
   let drawn = 0;
   const walk = (node: unknown): void => {
     if (typeof node !== 'object' || node === null) return;
@@ -46,13 +52,30 @@ export function headingsOf(doc: unknown): OutlineHeading[] {
     if (Array.isArray(content)) content.forEach(walk);
   };
   walk(doc);
-  return found;
+  const slugs = headingSlugs(found.map((heading) => heading.text));
+  return found.map((heading, place) => ({ ...heading, slug: slugs[place] ?? '' }));
 }
 
-/** The element `heading` is drawn as in `body`, the element the body is drawn into. */
-export function headingElement(
+/** What `body`, the element the body is drawn into, has its headings drawn as: each at its `at`. */
+export function headingElements(body: ParentNode): NodeListOf<HTMLElement> {
+  return body.querySelectorAll<HTMLElement>(DRAWN);
+}
+
+/**
+ * Scrolls to what `heading` is drawn as in `body`, and opens the toggles it is in: a body
+ * is drawn with each of them closed, and nothing in a closed one can be scrolled to.
+ */
+export function revealHeading(
   body: ParentNode | undefined,
   heading: OutlineHeading,
-): Element | undefined {
-  return body?.querySelectorAll(DRAWN)[heading.at];
+  behavior: ScrollBehavior = 'auto',
+): void {
+  const element = body && headingElements(body)[heading.at];
+  if (!element) return;
+  let toggle = element.closest('details');
+  while (toggle) {
+    toggle.open = true;
+    toggle = toggle.parentElement?.closest('details') ?? null;
+  }
+  element.scrollIntoView({ block: 'start', behavior });
 }

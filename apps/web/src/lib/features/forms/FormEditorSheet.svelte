@@ -6,9 +6,11 @@
   it asks for. It opens and saves without what names a property or an option
   the board no longer has (`prunedSettings`, `sentSettings`), so that what the
   admin did not touch never stops a save; what the admin typed is sent as it
-  is. Nothing is sent until "Save"; what the server refuses is said above the
-  buttons, by where it is, and the sheet stays open. A save answered once the
-  sheet was made anew for another form leaves that one open.
+  is. A question that no answer can show any more stays in the sheet, marked,
+  and is not sent unless its rules are mended. Nothing is sent until "Save";
+  what the server refuses is said above the buttons, by where it is, and the
+  sheet stays open. A save answered once the sheet was made anew for another
+  form leaves that one open.
   The sheet is the whole width of a phone, clear of its notch, home bar and
   keyboard, and scrolls inside while its title and buttons stay.
 -->
@@ -91,11 +93,11 @@
     if (on && draft.consentText.trim() === '') draft.consentText = m.intake_consent_default();
   }
 
-  /** What a member of the settings the server refused is called in the sheet. */
-  function placeOf(pointer: string): string {
+  /** What a member of `sent`, the settings the server refused, is called in the sheet. */
+  function placeOf(sent: BoardFormSettings, pointer: string): string {
     const index = pointerMember(pointer, 'fields');
     if (index !== undefined) {
-      const field = draft.fields[Number(index)];
+      const field = sent.fields[Number(index)];
       const property = board.cardProperties.find((one) => one.id === field?.propertyId);
       return field?.label || property?.name || m.boardform_questions();
     }
@@ -127,13 +129,13 @@
     if (saving || draft.title.trim() === '' || consentMissing) return;
     saving = true;
     failure = '';
+    // What went from the board while the sheet was open goes too.
+    const settings = sentSettings($state.snapshot(draft), board.cardProperties);
     try {
-      // What went from the board while the sheet was open goes too.
-      const settings = sentSettings($state.snapshot(draft), board.cardProperties);
       await onSave({ ...settings, title: draft.title.trim() });
       if (alive) open = false;
     } catch (error) {
-      failure = formProblem(error, placeOf);
+      failure = formProblem(error, (pointer) => placeOf(settings, pointer));
     } finally {
       saving = false;
     }

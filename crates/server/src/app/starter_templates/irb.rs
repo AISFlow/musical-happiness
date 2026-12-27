@@ -204,7 +204,7 @@ fn build_irb_form(ctx: KitContext<'_>, board_id: &str, p: &IrbProps) -> BoardFor
                     label: p.slot.name.clone(),
                     help_text: String::new(),
                     required: true,
-                    show_when: None,
+                    ..FormField::default()
                 },
                 FormField {
                     property_id: p.adult.id.clone(),
@@ -216,7 +216,7 @@ fn build_irb_form(ctx: KitContext<'_>, board_id: &str, p: &IrbProps) -> BoardFor
                     )
                     .to_owned(),
                     required: true,
-                    show_when: None,
+                    ..FormField::default()
                 },
                 FormField {
                     property_id: p.notes.id.clone(),
@@ -228,7 +228,7 @@ fn build_irb_form(ctx: KitContext<'_>, board_id: &str, p: &IrbProps) -> BoardFor
                     )
                     .to_owned(),
                     required: false,
-                    show_when: None,
+                    ..FormField::default()
                 },
             ],
             default_properties: defaults,

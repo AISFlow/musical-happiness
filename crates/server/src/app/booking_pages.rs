@@ -263,8 +263,8 @@ impl App {
     ///
     /// Returns 400 for what the guest wrote that is refused, 400 with the reason
     /// `slot_not_offered` for a slot the page does not offer, 409 with the reason
-    /// `slot_taken` for one booked first (or one overlapping it), and not found for a
-    /// page that took no claim by then.
+    /// `slot_taken` for one booked first (or one too close to it, or of a day that has as
+    /// many as it may), and not found for a page that took no claim by then.
     pub async fn claim_booking_slot(
         &self,
         page: &OpenBooking,

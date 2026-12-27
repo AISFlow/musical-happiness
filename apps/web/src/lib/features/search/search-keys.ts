@@ -25,15 +25,21 @@ export function opensSearch(event: KeyboardEvent, platform?: string): boolean {
 }
 
 /** What a key pressed in the field asks of the list of what was found. */
-export type ListMove = 'next' | 'previous' | 'go' | 'goNewTab';
+export type ListMove = 'next' | 'previous' | 'first' | 'last' | 'go' | 'goNewTab';
 
 /**
  * What a key in the field of the search does to the list. Nothing while an
  * input method puts letters together: its Enter takes the letters, and its
  * arrows move among the candidates (`isComposing`). The platform's modifier
  * with Enter opens a new tab, as with a click; the other modifier does nothing.
+ * Home and End move the caret, and go to the ends of the list only where the
+ * reader is in it (`inList`), with no words to move the caret among.
  */
-export function listMove(event: KeyboardEvent, platform?: string): ListMove | undefined {
+export function listMove(
+  event: KeyboardEvent,
+  inList = false,
+  platform?: string,
+): ListMove | undefined {
   if (isComposing(event) || event.altKey) return undefined;
   const modified = event.ctrlKey || event.metaKey;
   if (event.key === 'Enter') {
@@ -43,6 +49,8 @@ export function listMove(event: KeyboardEvent, platform?: string): ListMove | un
   if (modified || event.shiftKey) return undefined;
   if (event.key === 'ArrowDown') return 'next';
   if (event.key === 'ArrowUp') return 'previous';
+  if (inList && event.key === 'Home') return 'first';
+  if (inList && event.key === 'End') return 'last';
   return undefined;
 }
 
