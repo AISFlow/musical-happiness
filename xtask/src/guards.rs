@@ -87,7 +87,7 @@ pub(crate) const TEXT_GUARDS: [Entry; 5] = [
 pub(crate) const SECRET_GUARDS: [Entry; 1] = [(crate::secrets::GUARD, crate::secrets::places)];
 
 /// The guards of the step "layers".
-pub(crate) const CODE_GUARDS: [Entry; 8] = [
+pub(crate) const CODE_GUARDS: [Entry; 9] = [
     (crate::env_reads::GUARD, crate::env_reads::places),
     (crate::migrations::GUARD, crate::migrations::places),
     (crate::json_values::GUARD, crate::json_values::places),
@@ -99,6 +99,7 @@ pub(crate) const CODE_GUARDS: [Entry; 8] = [
         crate::content_disposition::places,
     ),
     (crate::map_endpoints::GUARD, crate::map_endpoints::places),
+    (crate::test_ratio::GUARD, crate::test_ratio::places),
 ];
 
 /// The guards of the web app's sources that wait for its own cleanup (Wave 29-1B) to be

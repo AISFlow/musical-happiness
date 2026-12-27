@@ -4,7 +4,8 @@
  * Every measured file under `src` must be at most `MAX_FILE_LINES` (500) lines,
  * and every function, snippet, or class static block at most `MAX_FUNCTION_LINES`
  * (100) lines. No exception list exists: code that would exceed a limit is split
- * along a clean responsibility boundary first.
+ * along a clean responsibility boundary first. Tests are measured the same way and held
+ * by `test-lengths.ts`.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -31,7 +32,8 @@ export const GENERATED = [
 ];
 
 export interface Subject {
-  kind: 'file' | 'function';
+  /** A suite is the function a `describe` is handed: what holds tests, not one of them. */
+  kind: 'file' | 'function' | 'suite';
   file: string;
   name?: string;
 }
@@ -41,25 +43,34 @@ export interface Length extends Subject {
   at: number;
 }
 
-function limitOf(subject: Subject): number {
+/** The most lines a file or a function of `src` may have. */
+export function limitOf(subject: Subject): number {
   return subject.kind === 'file' ? MAX_FILE_LINES : MAX_FUNCTION_LINES;
 }
 
-function shown(subject: Subject): string {
+export function shown(subject: Subject): string {
   return subject.kind === 'file' ? subject.file : `${subject.file}: function ${subject.name ?? ''}`;
 }
 
+/** By file, and in one by where they start. */
+export function byPlace(a: Length, b: Length): number {
+  return a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at;
+}
+
 /**
- * Checks every measured file and function directly against `MAX_FILE_LINES` and
- * `MAX_FUNCTION_LINES` with zero exceptions.
+ * Checks every measured file and function directly against `limit`, for `src`
+ * `MAX_FILE_LINES` and `MAX_FUNCTION_LINES`, with zero exceptions.
  */
-export function judge(measured: readonly Length[]): string[] {
+export function judge(
+  measured: readonly Length[],
+  limit: (subject: Subject) => number = limitOf,
+): string[] {
   return measured
-    .filter((length) => length.lines > limitOf(length))
-    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at))
+    .filter((length) => length.lines > limit(length))
+    .sort(byPlace)
     .map(
       (length) =>
-        `${length.file}:${length.at}: ${shown(length)} has ${length.lines} lines, the limit is ${limitOf(length)}`,
+        `${length.file}:${length.at}: ${shown(length)} has ${length.lines} lines, the limit is ${limit(length)}`,
     );
 }
 
@@ -69,7 +80,8 @@ export function countLines(text: string): number {
   return lines.length - (lines.at(-1) === '' ? 1 : 0);
 }
 
-export function measuredFiles(root: string): string[] {
+/** The files with code under `folders`, without what a tool writes; each folder is there. */
+export function measuredFiles(root: string, folders: readonly string[] = [MEASURED]): string[] {
   const files: string[] = [];
   const walk = (relative: string): void => {
     const entries = readdirSync(path.join(root, relative), { withFileTypes: true });
@@ -86,7 +98,7 @@ export function measuredFiles(root: string): string[] {
       }
     }
   };
-  walk(MEASURED);
+  folders.forEach(walk);
   return files;
 }
 
@@ -98,6 +110,9 @@ interface Named {
   property?: { type: string; name?: string };
   name?: unknown;
   parent?: Named | null;
+  object?: Named;
+  tag?: Named;
+  arguments?: readonly { type: string; value?: unknown; quasis?: { value: { raw: string } }[] }[];
 }
 
 const FUNCTIONS = ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'];
@@ -106,6 +121,35 @@ const MEMBERS = ['Property', 'MethodDefinition', 'PropertyDefinition'];
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
+}
+
+/** What a call is told apart by where it is handed a text first: a test's title. */
+function titleOf(call: Named): string {
+  const [first] = call.arguments ?? [];
+  const title =
+    text(first?.value) ?? first?.quasis?.map((quasi) => quasi.value.raw).join('${…}') ?? '';
+  return title === '' ? '' : `'${title}'`;
+}
+
+/** What a call calls, under the calls that make it: `it.each` of ``it.each(rows)('title')``. */
+function calledBy(call: Named): Named | undefined {
+  let callee = call.callee;
+  while (callee?.type === 'CallExpression' || callee?.type === 'TaggedTemplateExpression') {
+    callee = callee.callee ?? callee.tag;
+  }
+  return callee;
+}
+
+/** Whether a function is handed to `describe`, `test.describe.serial`, `describe.each(…)`. */
+function isSuite(node: Named): boolean {
+  if (node.parent?.type !== 'CallExpression') return false;
+  if (node.parent.callee === node) return false;
+  let callee = calledBy(node.parent);
+  while (callee !== undefined) {
+    if (callee.name === 'describe' || callee.property?.name === 'describe') return true;
+    callee = callee.object;
+  }
+  return false;
 }
 
 function ownName(node: Named): string {
@@ -125,9 +169,9 @@ function ownName(node: Named): string {
     (parent.type === 'CallExpression' || parent.type === 'NewExpression') &&
     parent.callee !== node
   ) {
-    const callee = parent.callee;
+    const callee = calledBy(parent);
     const called = callee?.type === 'MemberExpression' ? callee.property?.name : text(callee?.name);
-    if (called !== undefined) return `${called}()`;
+    if (called !== undefined) return `${called}(${titleOf(parent)})`;
   }
   if (parent.type === 'SvelteMustacheTag' && parent.parent?.key !== undefined) {
     const attribute = text(parent.parent.key.name);
@@ -141,7 +185,8 @@ function nameOf(node: Rule.Node): string {
   const names = [ownName(self)];
   for (let outer = self.parent; outer; outer = outer.parent) {
     if (FUNCTIONS.includes(outer.type) || BLOCKS.includes(outer.type)) {
-      names.unshift(ownName(outer));
+      // A test is the one it was when what holds it is given another title.
+      if (!isSuite(outer)) names.unshift(ownName(outer));
     } else if (outer.type === 'ClassDeclaration' || outer.type === 'ClassExpression') {
       names.unshift(outer.id?.name ?? ownName(outer));
     }
@@ -154,7 +199,7 @@ const everyFunction: Rule.RuleModule = {
     type: 'suggestion',
     docs: { description: 'reports the length of every function' },
     schema: [],
-    messages: { length: '{{lines}} {{name}}' },
+    messages: { function: '{{lines}} {{name}}', suite: '{{lines}} {{name}}' },
   },
   create(context) {
     const report = (node: Rule.Node): void => {
@@ -162,7 +207,7 @@ const everyFunction: Rule.RuleModule = {
       const lines = node.loc.end.line - node.loc.start.line + 1;
       context.report({
         node,
-        messageId: 'length',
+        messageId: isSuite(node) ? 'suite' : 'function',
         data: { lines: String(lines), name: nameOf(node) },
       });
     };
@@ -192,8 +237,10 @@ export function functionsOf(file: string, messages: readonly Linter.LintMessage[
   const functions: Length[] = [];
   for (const message of messages) {
     if (message.ruleId === RULE) {
-      const [lines, name = ''] = message.message.split(' ');
-      functions.push({ kind: 'function', file, name, lines: Number(lines), at: message.line });
+      const kind = message.messageId === 'suite' ? 'suite' : 'function';
+      const [lines = ''] = message.message.split(' ', 1);
+      const name = message.message.slice(lines.length + 1);
+      functions.push({ kind, file, name, lines: Number(lines), at: message.line });
     } else if (!message.message.includes(NOT_OBEYED)) {
       throw new Error(`${file}:${message.line}: not measured: ${message.message}`);
     }
@@ -201,26 +248,35 @@ export function functionsOf(file: string, messages: readonly Linter.LintMessage[
   return functions;
 }
 
-export async function measure(root: string): Promise<Length[]> {
-  const files = measuredFiles(root);
-  const measured: Length[] = files.map((file) => ({
-    kind: 'file',
-    file,
-    lines: countLines(readFileSync(path.join(root, file), 'utf8')),
-    at: 1,
-  }));
+/** The length of each source, a file of `root` by its name, and of the functions in it. */
+export async function measureTexts(
+  root: string,
+  sources: Iterable<{ file: string; text: string }>,
+): Promise<Length[]> {
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: true,
     overrideConfig: measuringConfig,
     ignore: false,
   });
-  const results = await eslint.lintFiles(files);
-  for (const result of results) {
-    const file = path.relative(root, result.filePath).split(path.sep).join('/');
-    measured.push(...functionsOf(file, result.messages));
+  const measured: Length[] = [];
+  for (const { file, text } of sources) {
+    measured.push({ kind: 'file', file, lines: countLines(text), at: 1 });
+    const results = await eslint.lintText(text, { filePath: path.join(root, file) });
+    for (const result of results) measured.push(...functionsOf(file, result.messages));
   }
   return measured;
+}
+
+export async function measure(
+  root: string,
+  folders: readonly string[] = [MEASURED],
+): Promise<Length[]> {
+  const sources = measuredFiles(root, folders).map((file) => ({
+    file,
+    text: readFileSync(path.join(root, file), 'utf8'),
+  }));
+  return measureTexts(root, sources);
 }
 
 export async function check(root: string): Promise<{ measured: Length[]; problems: string[] }> {

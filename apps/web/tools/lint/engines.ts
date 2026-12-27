@@ -58,7 +58,7 @@ function spanOf(node: object): { start: number; end: number } | undefined {
 }
 
 /** The scripts of `file`, each with where it starts: a module whole, a component's blocks. */
-function scriptsOf(file: string, source: string): { text: string; at: number }[] {
+export function scriptsOf(file: string, source: string): { text: string; at: number }[] {
   if (!file.endsWith('.svelte')) return [{ text: source, at: 0 }];
   const { module, instance } = parse(source, { modern: true });
   return [module, instance].flatMap((script) => {

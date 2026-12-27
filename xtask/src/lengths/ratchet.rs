@@ -1,9 +1,12 @@
-//! `cargo xtask check`, the step "lengths ratchet": a file grows only while it is short.
+//! `cargo xtask check`, the step "lengths ratchet": a file and a function grow only while
+//! they are short.
 //!
 //! A file of at most [`GROWING_FILE_LINES`] lines where the change is measured from
-//! ([`Against`]; a file of tests: [`GROWING_TEST_FILE_LINES`]) may not grow past that; a
-//! longer one may not grow at all; a new file is held as one that had no lines. The
-//! limits of the step "lengths" hold over this as well.
+//! ([`Against`]), of tests or not, may not grow past that; a longer one may not grow at
+//! all; a new file is held as one that had no lines. A function is held the same way to
+//! [`GROWING_FUNCTION_LINES`] ([`functions`]): the step "lengths" lets tests have twice
+//! as much, and this keeps that for the tests that were longer already. The limits of the
+//! step "lengths" hold over this as well.
 //!
 //! What a file had there is read from git, without a list: the lines `git diff
 //! --numstat` counts from that commit for the files the change touched (a file moved is
@@ -12,22 +15,23 @@
 //! commit (a shallow clone) fails the step and says what to fetch. The step "lengths"
 //! reads no git, so that its tests run in any checkout.
 
+mod functions;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
 
-use super::{DIRECTORIES, Length, Subject, is_test_file};
-use crate::files::{self, git};
+use super::{DIRECTORIES, Length, MAX_FUNCTION_LINES, Subject};
+use crate::files::{self, git, is_rust};
 use crate::steps;
 
 /// The most lines a file grows to; a longer one does not grow.
 pub(crate) const GROWING_FILE_LINES: usize = 500;
 
-/// The most lines a file of tests grows to: twice [`GROWING_FILE_LINES`], as the
-/// limits of tests are twice those of code.
-pub(crate) const GROWING_TEST_FILE_LINES: usize = 2 * GROWING_FILE_LINES;
+/// The most lines a function grows to, of tests or not; a longer one does not grow.
+pub(crate) const GROWING_FUNCTION_LINES: usize = MAX_FUNCTION_LINES;
 
 /// The branch a change is measured against where nothing names another.
 const MASTER: &str = "origin/master";
@@ -163,6 +167,9 @@ pub(crate) struct Before {
     pub(crate) commit: String,
     /// What each file the change touched had, under its path now.
     pub(crate) changed: HashMap<String, Was>,
+    /// Each `.rs` file the change touched: its path now (of one removed, its last) and
+    /// its path where the change is measured from.
+    pub(crate) paths: Vec<(String, String)>,
     /// The files git does not track yet.
     pub(crate) untracked: HashSet<String>,
 }
@@ -192,20 +199,21 @@ pub(crate) struct Entry {
     pub(crate) counts: Option<(usize, usize)>,
 }
 
-/// The step: says each file that grew past what it may since [`Against`].
+/// The step: says each file and function that grew past what it may since [`Against`].
 ///
 /// # Errors
 ///
-/// Fails if git cannot say what the change touched, a file cannot be read, or a file
-/// grew past what it may.
+/// Fails if git cannot say what the change touched, a file cannot be read, or a file or
+/// a function grew past what it may.
 pub(crate) fn run(root: &Path) -> Result<()> {
     let against = Against::of_environment()?;
     let before = before(root, &against)?;
-    let grown = judge(&file_lengths(root)?, &before);
+    let mut grown = judge(&file_lengths(root)?, &before);
+    grown.extend(functions::grown(root, &before)?);
     if grown.is_empty() {
         steps::say(&format!(
-            "    no file grew past {GROWING_FILE_LINES} lines (tests: \
-             {GROWING_TEST_FILE_LINES}) since {}, {against}",
+            "    no file grew past {GROWING_FILE_LINES} lines and no function past \
+             {GROWING_FUNCTION_LINES}, tests included, since {}, {against}",
             before.commit,
         ));
         return Ok(());
@@ -213,8 +221,8 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     for line in &grown {
         steps::say(&format!("    {line}"));
     }
-    steps::say("    a file grows only while it is short: split it");
-    bail!("{} files grew past what they may", grown.len())
+    steps::say("    a file or a function grows only while it is short: split it");
+    bail!("{} files or functions grew past what they may", grown.len())
 }
 
 /// The lines of every `.rs` file under [`DIRECTORIES`], as the step "lengths" counts
@@ -254,14 +262,17 @@ pub(crate) fn before(root: &Path, against: &Against) -> Result<Before> {
     ];
     diff.extend(DIRECTORIES);
     let mut changed = HashMap::new();
+    let mut paths = Vec::new();
     for entry in numstat(&git(root, &diff)?)? {
+        let is_rust = is_rust(&entry.path);
+        if is_rust {
+            paths.push((entry.path.clone(), entry.was.clone()));
+        }
         let was = match entry.counts {
             Some((added, removed)) => Was::Counted { added, removed },
-            None if Path::new(&entry.path)
-                .extension()
-                .is_some_and(|extension| extension == "rs") =>
-            {
-                Was::Lines(lines_at(root, &commit, &entry.was)?)
+            None if is_rust => {
+                let had = text_at(root, &commit, &entry.was)?;
+                Was::Lines(had.map_or(0, |text| text.lines().count()))
             }
             None => continue,
         };
@@ -278,18 +289,19 @@ pub(crate) fn before(root: &Path, against: &Against) -> Result<Before> {
     Ok(Before {
         commit: short,
         changed,
+        paths,
         untracked,
     })
 }
 
-/// The lines `file` had at `commit`; none where it was not there.
-fn lines_at(root: &Path, commit: &str, file: &str) -> Result<usize> {
+/// What `file` held at `commit`; none where it was not there.
+fn text_at(root: &Path, commit: &str, file: &str) -> Result<Option<String>> {
     if git(root, &["ls-tree", "-z", commit, "--", file])?.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
-    let blob = git(root, &["cat-file", "-p", &format!("{commit}:{file}")])
-        .with_context(|| format!("git counts no lines of {file}, and its blob does not read"))?;
-    Ok(blob.lines().count())
+    git(root, &["cat-file", "-p", &format!("{commit}:{file}")])
+        .with_context(|| format!("the blob of {file} at {commit} does not read"))
+        .map(Some)
 }
 
 /// The files of `git diff --numstat -z -M`: `added\tremoved\tpath\0`, or for a file
@@ -330,15 +342,6 @@ pub(crate) fn numstat(text: &str) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// The most lines a file may grow to.
-fn growing_limit(file: &str) -> usize {
-    if is_test_file(file) {
-        GROWING_TEST_FILE_LINES
-    } else {
-        GROWING_FILE_LINES
-    }
-}
-
 /// Says each file that grew past what it may: one that was at most its limit and is
 /// longer than the limit now, or one that was longer and grew.
 pub(crate) fn judge(measured: &[Length], before: &Before) -> Vec<String> {
@@ -349,11 +352,10 @@ pub(crate) fn judge(measured: &[Length], before: &Before) -> Vec<String> {
                 return None;
             };
             let had = before.lines_of(file, length.lines);
-            let limit = growing_limit(file);
-            (length.lines > limit.max(had)).then(|| {
+            (length.lines > GROWING_FILE_LINES.max(had)).then(|| {
                 format!(
-                    "{file}: {} lines, {had} at {}; a file of at most {limit} lines may not \
-                     grow past them, a longer one not at all",
+                    "{file}: {} lines, {had} at {}; a file of at most {GROWING_FILE_LINES} \
+                     lines may not grow past them, a longer one not at all",
                     length.lines, before.commit,
                 )
             })

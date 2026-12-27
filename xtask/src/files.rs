@@ -62,6 +62,13 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+/// Whether a path is that of a `.rs` file.
+pub(crate) fn is_rust(file: &str) -> bool {
+    Path::new(file)
+        .extension()
+        .is_some_and(|extension| extension == "rs")
+}
+
 /// A path below the workspace root as the lists and the messages write it: from the
 /// root, with `/` on every system.
 pub(crate) fn shown_path(root: &Path, file: &Path) -> String {
