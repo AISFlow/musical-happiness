@@ -13,10 +13,12 @@ import type { RnrItem } from '$lib/features/academic-rnr/model.ts';
 import { insertQuote } from '$lib/features/library/append-to-body.ts';
 import type { QuoteBlock } from '$lib/features/library/cited-quote.ts';
 import PaperAnnotationsSection from '$lib/features/library/PaperAnnotationsSection.svelte';
-import { targetContainers } from '$lib/features/library/quote-targets.ts';
+import { targetContainers, targetsIn } from '$lib/features/library/quote-targets.ts';
+import { rnrProperties } from '$lib/logic/rnr-schema.ts';
 import { HEADINGS_EN } from '$lib/logic/rnr-sections.ts';
 import type { BodyDocState } from '$lib/state/backend.ts';
 import type { LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 import { LibraryStore } from '$lib/state/library.svelte.ts';
 import { FIELD } from '$lib/state/memory/rooms.ts';
 import { newRnrBoard } from '$lib/state/rnr-board.ts';
@@ -83,16 +85,47 @@ const lines = (body: unknown): string[] =>
     return block.type === 'paragraph' ? text : `${block.type}: ${text}`;
   });
 
-async function shown(paper: object = ITEM) {
+/** `named` answers which paper the key asked for names in the workspace. */
+async function shown(paper: object = ITEM, named: () => unknown = () => ITEM) {
   const made = await world();
-  const listAnnotations = () => Promise.resolve({ annotations: [MARK], nextCursor: null });
+  await made.workspace.enter(made.shared.id);
+  const marks = [MARK, { ...MARK, annotationKey: 'B', text: 'wide nets' }];
+  const listAnnotations = () => Promise.resolve({ annotations: marks, nextCursor: null });
+  const resolveCitekeys = vi.fn((_: string, [key]: readonly string[]) =>
+    Promise.resolve().then(() => ({ citations: [{ key, item: named() }] })),
+  );
+  Object.assign(made.backend, { library: () => Promise.resolve({ resolveCitekeys }) });
   const store = new LibraryStore(made.shared.id, () =>
     Promise.resolve({ listAnnotations } as unknown as LibraryApi),
   );
   render(PaperAnnotationsSection, {
     props: { workspace: made.workspace, store, item: paper as LibraryItemView },
   });
-  return { ...made, copy: await screen.findByTestId('library-highlight-copy') };
+  return { ...made, copy: await buttonOf('copy'), resolveCitekeys };
+}
+/** The button of the annotation `at` of those shown. */
+async function buttonOf(action: 'copy' | 'insert', at = 0): Promise<HTMLElement> {
+  const found = (await screen.findAllByTestId(`library-highlight-${action}`))[at];
+  if (!found) throw new Error(`no annotation ${String(at)}`);
+  return found;
+}
+const press = async (at = 0) => fireEvent.click(await buttonOf('insert', at));
+const submit = () => fireEvent.click(screen.getByTestId('library-insert-submit'));
+/** Chooses the page, once the button says that all is known. */
+async function chosen(name: string | RegExp = 'Reading'): Promise<void> {
+  await fireEvent.click(await screen.findByLabelText(name));
+  await waitFor(() => {
+    expect(screen.getByTestId('library-insert-submit')).toBeEnabled();
+  });
+}
+/** Has the rooms of `backend` wait; what is given lets them go on. */
+function heldRooms(workspace: Workspace): () => void {
+  const { backend } = workspace;
+  let letGo = (): void => undefined;
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  const ask = backend.myPermissions.bind(backend);
+  vi.spyOn(backend, 'myPermissions').mockImplementation((id) => held.then(() => ask(id)));
+  return letGo;
 }
 const optionsOf = (testId: string) =>
   [...screen.getByTestId<HTMLSelectElement>(testId).options].map((one) => one.text.trim());
@@ -116,14 +149,15 @@ describe('the quote of an annotation', () => {
   it('is put into the page chosen, and into the response of the item chosen', async () => {
     const { backend, toPage, toCard } = await shown();
     const diaryRead = vi.spyOn(backend.diary, 'days');
-    const press = () => fireEvent.click(screen.getByTestId('library-highlight-insert'));
     await press();
-    expect(await screen.findByTestId('library-insert-preview')).toHaveTextContent(CITED);
-    expect(screen.queryByTestId('library-insert-made')).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId('library-insert-preview')).toHaveTextContent(CITED);
+    });
+    expect(screen.queryByTestId('library-insert-plain')).toBeNull();
     expect(optionsOf('library-insert-container')).toEqual(['Notes']);
     expect(screen.getByTestId('library-insert-submit')).toBeDisabled();
-    await fireEvent.click(await screen.findByLabelText('Reading'));
-    await fireEvent.click(screen.getByTestId('library-insert-submit'));
+    await chosen();
+    await submit();
     await waitFor(() => {
       expect(screen.getByTestId('library-highlight-said')).toHaveTextContent(
         'Inserted into “Reading”.',
@@ -145,7 +179,7 @@ describe('the quote of an annotation', () => {
     await fireEvent.input(screen.getByTestId('library-insert-search'), { target: { value: 'zz' } });
     expect(screen.getByTestId('library-insert-submit')).toBeDisabled();
     await fireEvent.input(screen.getByTestId('library-insert-search'), { target: { value: 'r1' } });
-    await fireEvent.click(screen.getByTestId('library-insert-submit'));
+    await submit();
     await waitFor(() => {
       expect(screen.getByTestId('library-highlight-said')).toHaveTextContent(/R1\.1/);
     });
@@ -155,10 +189,109 @@ describe('the quote of an annotation', () => {
   });
 });
 
-it('is told to lead nowhere where the paper has no key of its own', async () => {
-  await shown({ ...ITEM, citekey: null, year: 2026 });
-  await fireEvent.click(screen.getByTestId('library-highlight-insert'));
-  expect(await screen.findByTestId('library-insert-made')).toHaveTextContent('[@anon2026nets]');
+describe('the source of a quote', () => {
+  const refused = () => {
+    throw new Error('down');
+  };
+  it.each<[string, object, () => unknown, number]>([
+    ['another paper has the key', ITEM, () => ({ ...ITEM, ownerId: 'x' }), 1],
+    ['no paper has the key there', ITEM, () => null, 1],
+    ['it cannot be asked', ITEM, refused, 1],
+    ['the paper has no key', { ...ITEM, citekey: null }, () => ITEM, 0],
+  ])('is its reference written out, and no key, where %s', async (_, paper, named, asked) => {
+    const { backend, toPage, resolveCitekeys } = await shown(paper, named);
+    await press();
+    expect(await screen.findByTestId('library-insert-plain')).toBeInTheDocument();
+    await chosen();
+    await submit();
+    await waitFor(async () => {
+      const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
+      expect(lines(body)[0]).toBe('blockquote: "deep nets" (p. 7) — Nets. (n.d.).');
+    });
+    expect(resolveCitekeys).toHaveBeenCalledTimes(asked);
+  });
+});
+
+describe('a quote still on its way', () => {
+  it('goes where it was sent as what it was, and leaves the next one its dialog', async () => {
+    const { workspace, backend, toPage, toCard } = await shown();
+    await press();
+    await chosen();
+    const letGo = heldRooms(workspace);
+    await submit();
+    // While its code is fetched and its room asked for: another kind of place, then another quote.
+    await fireEvent.change(screen.getByTestId('library-insert-kind'), {
+      target: { value: 'response' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await press(1);
+    letGo();
+    await waitFor(() => {
+      expect(screen.getByTestId('library-highlight-said')).toHaveTextContent('“Reading”');
+    });
+    expect(screen.getByTestId('library-insert-dialog')).toHaveAttribute('data-state', 'open');
+    expect(screen.getByTestId('library-insert-preview')).toHaveTextContent('wide nets');
+    expect(screen.getByTestId('library-insert-problem').textContent.trim()).toBe('');
+    await waitFor(async () => {
+      const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
+      expect(lines(body)).toEqual([`blockquote: ${CITED}`, 'use this', '']);
+    });
+    const card = await backend.card(toCard.containerId, toCard.blockId);
+    expect(sectionsOf(card.body).response).toBe('');
+  });
+
+  it.each([
+    ['read-only', { canEdit: false }, 1],
+    ['saved', { canEdit: true }, 0],
+  ])('is told by the workspace once the paper is left, if it failed: %s', async (_, may, told) => {
+    const { workspace, backend, toPage } = await shown();
+    await press();
+    await chosen();
+    let answer = (): void => undefined;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.spyOn(backend, 'myPermissions').mockImplementation(() => held.then(() => may as never));
+    await submit();
+    cleanup();
+    answer();
+    await waitFor(async () => {
+      const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
+      expect(lines(body).includes(`blockquote: ${CITED}`) ? 0 : workspace.problems.length).toBe(
+        told,
+      );
+      expect(lines(body).includes(`blockquote: ${CITED}`)).toBe(told === 0);
+    });
+    expect(workspace.problems.map(({ action }) => action)).toEqual(Array(told).fill('save'));
+  });
+});
+
+it('may go to fifty places at a time, of the container chosen last', async () => {
+  const { workspace, backend, shared, wiki } = await shown();
+  const second = await backend.wiki.createWiki(shared.id, { title: 'Second', visibility: 'open' });
+  await workspace.load(shared.id);
+  const pages = (of: string) =>
+    Array.from({ length: 51 }, (_, at) => ({ id: `${of}${String(at)}`, title: of, updatedAt: at }));
+  const late: (() => void)[] = [];
+  vi.spyOn(backend.wiki, 'pages').mockImplementation((id) =>
+    id === wiki.id
+      ? new Promise((resolve) =>
+          late.push(() => {
+            resolve(pages('First') as never);
+          }),
+        )
+      : Promise.resolve(pages('Other') as never),
+  );
+  await press();
+  await waitFor(() => {
+    expect(late).toHaveLength(1);
+  });
+  await fireEvent.change(screen.getByTestId('library-insert-container'), {
+    target: { value: second.id },
+  });
+  expect(await screen.findAllByLabelText('Other')).toHaveLength(50);
+  expect(screen.getByText(/^Showing 50 of 51\./)).toBeInTheDocument();
+  for (const answer of late) answer();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(screen.getAllByLabelText('Other')).toHaveLength(50);
 });
 
 describe('where a quote may be put', () => {
@@ -219,11 +352,34 @@ describe('where a quote may be put', () => {
     expect(await bodyOf(toCard.blockId)).toEqual(
       before.toSpliced(at, 0, `blockquote: ${CITED}`, 'next'),
     );
-    const bare = await backend.createCard(board.id, { title: 'Bare' });
+    const { source } = rnrProperties(board.cardProperties);
+    const properties = { [source?.id ?? '']: source?.options[0]?.id ?? '' };
+    const bare = await backend.createCard(board.id, { title: 'Bare', properties });
+    // One with a source and no code is an item too, as it is in the studio; a card of neither is none.
+    await backend.createCard(board.id, { title: 'No item' });
+    const container = workspace.containers.find(({ id }) => id === board.id) ?? board;
+    const offered = await targetsIn(workspace, container, 'response');
+    expect(offered.map(({ label }) => label)).toEqual(['R1.1 — Identification', 'Bare']);
     await insertQuote(workspace, { ...toCard, blockId: bare.id }, QUOTE);
     const body = (await backend.card(board.id, bare.id)).body;
     expect(lines(body).slice(-2)).toEqual(['heading: Author Response', `blockquote: ${CITED}`]);
     expect(sectionsOf(body).response).toContain(CITED);
+  });
+
+  it('is under a heading of two lines, which the letter reads as the response', async () => {
+    const { workspace, backend, board, toCard } = await world();
+    const text = (one: string) => ({ type: 'text', text: one });
+    const content = [text('Author'), { type: 'hardBreak' }, text('Response')];
+    const heading = { type: 'heading', attrs: { level: 2 }, content };
+    const next = { ...heading, content: [text('Manuscript Changes')] };
+    const { id } = await backend.createCard(board.id, {
+      title: 'Broken',
+      body: { type: 'doc', content: [heading, next] },
+    });
+    expect(await insertQuote(workspace, { ...toCard, blockId: id }, QUOTE)).toBe('saved');
+    const { body } = await backend.card(board.id, id);
+    expect(lines(body)).toHaveLength(3);
+    expect(sectionsOf(body)).toMatchObject({ response: CITED, changes: '' });
   });
 });
 
@@ -256,11 +412,38 @@ describe('a quote that cannot be put there', () => {
   it('is told where it is too long, or the container is only read', async () => {
     const { workspace, backend, toPage } = await world();
     const openDoc = vi.spyOn(backend, 'openDoc');
-    const long = [{ quoted: true, text: '가'.repeat(20_000), citation: '' }];
-    expect(await insertQuote(workspace, toPage, long)).toBe('too-large');
+    const line = (text: string) => ({ quoted: false, text, citation: '' });
+    const [long, short] = [[line('가'.repeat(21_500))], Array(2000).fill(line('ok'))];
+    for (const quote of [long, short]) {
+      expect(await insertQuote(workspace, toPage, quote as QuoteBlock[])).toBe('too-large');
+    }
     vi.spyOn(backend, 'myPermissions').mockResolvedValue({ canEdit: false } as never);
     expect(await insertQuote(workspace, toPage, QUOTE)).toBe('read-only');
     expect(openDoc).not.toHaveBeenCalled();
+  });
+
+  it('is sent as soon as there is a room, though it was written before', async () => {
+    const { workspace, backend, toPage } = await world();
+    const settle = vi.fn(() => Promise.resolve());
+    vi.spyOn(backend, 'openDoc').mockImplementation((_w, _c, _b, hears) => {
+      hears.state(state(written));
+      setTimeout(() => {
+        hears.state(state({ ...written, pending: settle.mock.calls.length === 0 }));
+      });
+      return { close: vi.fn(), retry: vi.fn(), settle, state: state(written) };
+    });
+    expect(await insertQuote(workspace, toPage, QUOTE)).toBe('saved');
+    expect(settle).toHaveBeenCalledOnce();
+  });
+
+  it('takes all the room does: the longest change it lets by is kept', async () => {
+    const { workspace, backend, toPage } = await world();
+    const quote = Array.from({ length: 1500 }, () => ({ quoted: false, text: 'ok', citation: '' }));
+    expect(await insertQuote(workspace, toPage, quote)).toBe('saved');
+    await waitFor(async () => {
+      const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
+      expect(lines(body).filter(Boolean)).toHaveLength(1500);
+    });
   });
 
   it('joins an open container first, where the reader writes in it once joined', async () => {

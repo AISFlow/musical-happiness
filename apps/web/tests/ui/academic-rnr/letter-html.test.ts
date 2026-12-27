@@ -123,8 +123,9 @@ describe('the letter to print', () => {
 describe('the papers a letter cites', () => {
   const cited = entry('R1.1', {
     sections: {
-      comment: 'See [@lee2025].',
-      response: 'As [@kim2026, p. 3; @lee2025] and [@gone; @kim2026] show, [@KIM2026].',
+      comment: 'See [@Lee2025].',
+      response:
+        'As [@kim2026, p. 3; @lee2025] and [ @Gone, p. 9;@kim2026] show, [@KIM2026]; [ @gone ].',
       changes: '',
     },
   });
@@ -136,21 +137,25 @@ describe('the papers a letter cites', () => {
   });
 
   it('are numbered as they are met, and one that is not known stays as it was written', async () => {
-    const known: Record<string, string> = { lee2025: 'Lee', kim2026: 'Kim', KIM2026: 'Kim' };
-    const resolveCitekeys = vi.fn((_: string, keys: readonly string[]) =>
-      Promise.resolve({
-        citations: keys.map((key) => ({ key, item: known[key] ? paper(known[key]) : null })),
-      }),
-    );
+    const known: Record<string, string> = { lee2025: 'Lee', kim2026: 'Kim' };
+    // As the server (`parse_keys`): in any case, each once, by the spelling asked first.
+    const resolveCitekeys = vi.fn((_: string, keys: readonly string[]) => {
+      const folds = keys.map((key) => key.toLowerCase());
+      const once = keys.filter((_key, at) => folds.indexOf(folds[at] ?? '') === at);
+      const named = (key: string) => known[key.toLowerCase()];
+      return Promise.resolve({
+        citations: once.map((key) => ({ key, item: named(key) ? paper(named(key) ?? '') : null })),
+      });
+    });
     const library = () => Promise.resolve({ resolveCitekeys } as unknown as LibraryApi);
     const { signal } = new AbortController();
     const { references, unknown } = await referencesOf(letter, { library }, 'w', signal);
-    expect(resolveCitekeys.mock.calls[0]?.[1]).toEqual(['lee2025', 'kim2026', 'gone', 'KIM2026']);
-    expect(unknown).toEqual(['gone']);
+    expect(resolveCitekeys.mock.calls[0]?.[1]).toEqual(['Lee2025', 'kim2026', 'Gone']);
+    expect(unknown).toEqual(['Gone']);
     const page = read(letterHtml(letter, references));
     expect(texts(page, 'blockquote')).toEqual(['See [1].']);
     expect(texts(page, 'article > p:not(.rnr-label)')[0]).toBe(
-      'As [2, p. 3; 1] and [@gone; @kim2026] show, [2].',
+      'As [2, p. 3; 1] and [@Gone, p. 9; 2] show, [2]; [ @gone ].',
     );
     expect(texts(page, 'ol > li')).toEqual(['Lee, A. (2026). Lee.', 'Kim, A. (2026). Kim.']);
   });

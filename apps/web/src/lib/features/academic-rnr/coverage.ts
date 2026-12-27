@@ -10,14 +10,16 @@
  */
 import type { DocNode } from '$lib/editor/schema.ts';
 import {
+  codeOf,
   compareCodes,
+  isRnrItem,
+  labelOf,
   RNR_SOURCES,
   rnrProperties,
   severityOfLabel,
   sourceOfLabel,
   sourceRank,
   stageOfLabel,
-  type RnrRole,
   type RnrSeverity,
   type RnrSource,
   type RnrStage,
@@ -43,20 +45,6 @@ export interface RnrEntry {
 
 const stringOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-/** The label of the option a select of `card` has, if any. */
-function labelOf(card: Card, property: PropertyTemplate | undefined): string {
-  if (!property) return '';
-  const id = stringOf(card.fields.properties[property.id]);
-  return property.options.find((option) => option.id === id)?.label ?? '';
-}
-
-/** Whether a card is one of the board's R&R items: it has a code or a source. */
-function isItem(card: Card, found: Partial<Record<RnrRole, PropertyTemplate>>): boolean {
-  if (card.fields.isTemplate) return false;
-  const code = found.code ? stringOf(card.fields.properties[found.code.id]).trim() : '';
-  return code !== '' || labelOf(card, found.source) !== '';
-}
-
 /** The letter's order of two entries. */
 export function compareEntries(first: RnrEntry, second: RnrEntry): number {
   return (
@@ -81,13 +69,13 @@ export function entriesOf(
 ): RnrEntry[] {
   const found = rnrProperties(properties);
   const entries = cards
-    .filter((card) => isItem(card, found))
+    .filter((card) => isRnrItem(card, found))
     .map((card): RnrEntry => {
       const values = card.fields.properties;
       const owner = found.owner ? stringOf(values[found.owner.id]) : '';
       return {
         cardId: card.id,
-        code: found.code ? stringOf(values[found.code.id]).trim() : '',
+        code: codeOf(card, found),
         title: card.title,
         source: sourceOfLabel(labelOf(card, found.source)),
         severity: severityOfLabel(labelOf(card, found.severity)),

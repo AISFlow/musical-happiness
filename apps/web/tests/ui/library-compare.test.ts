@@ -40,7 +40,17 @@ const paper = (at: number) =>
     backlinkCount: 0,
   }) as LibraryItemView;
 
-async function opened(count: number, listAnnotations: ListAnnotations, role?: 'guest') {
+type ListItems = LibraryApi['listItems'];
+
+async function opened(
+  count: number,
+  listAnnotations: ListAnnotations,
+  role?: 'guest',
+  listItems: ListItems = () => {
+    const items = Array.from({ length: count }, (_, at) => paper(at + 1));
+    return Promise.resolve({ items, total: count });
+  },
+) {
   vi.stubGlobal('matchMedia', () => ({
     matches: true,
     addEventListener: vi.fn(),
@@ -50,8 +60,6 @@ async function opened(count: number, listAnnotations: ListAnnotations, role?: 'g
   const shared = (await backend.workspaces()).find((one) => one.kind !== 'personal');
   await workspace.load(shared?.id);
   if (role && workspace.info) workspace.info = { ...workspace.info, role };
-  const items = Array.from({ length: count }, (_, at) => paper(at + 1));
-  const listItems = () => Promise.resolve({ items, total: count });
   render(LibraryScreen, {
     workspace,
     workspaceId: shared?.id ?? '',
@@ -95,6 +103,28 @@ describe('the papers chosen', () => {
     expect(boxes.some((box) => box.checked)).toBe(false);
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
   });
+});
+
+it('is of a paper as last listed, which may have a new key, and no longer be listed', async () => {
+  const lists = [[paper(1), paper(2)], [{ ...paper(1), citekey: 'kim1-b' }, paper(2)], [paper(2)]];
+  const boxes = await opened(2, marks, undefined, () => {
+    const items = (lists.length > 1 ? lists.shift() : lists[0]) ?? [];
+    return Promise.resolve({ items, total: items.length });
+  });
+  for (const box of boxes) await fireEvent.click(box);
+  for (const [scope, rows] of [
+    ['shared', 2],
+    ['mine', 1],
+  ] as const) {
+    await press(`library-scope-${scope}`);
+    await waitFor(() => {
+      expect(screen.getAllByTestId('library-compare-pick')).toHaveLength(rows);
+      expect(screen.queryByTestId('library-skeleton')).toBeNull();
+    });
+  }
+  await press('library-compare-open');
+  await screen.findByTestId('library-compare-matrix');
+  expect(table().map(([key]) => key)).toEqual(['Citation key', 'kim1-b', 'kim2']);
 });
 
 describe('the comparison', () => {
@@ -161,6 +191,46 @@ describe('the comparison', () => {
     await press('library-compare-open');
     await waitFor(() => {
       expect(asked()).toEqual(['P1', 'P1', 'P2', 'P2']);
+    });
+  });
+
+  it('reads four papers at a time, ten pages of each, and calls no part of them all', async () => {
+    let [now, most] = [0, 0];
+    // As of a paper whose marks are another member's, page after page without an end.
+    const endless = vi.fn<ListAnnotations>(async () => {
+      most = Math.max(most, (now += 1));
+      await Promise.resolve();
+      now -= 1;
+      const annotations = [{ ownerId: 'x', text: 'theirs', position: { pageIndex: 1 } }];
+      return { annotations: annotations as never, nextCursor: 'next' };
+    });
+    for (const box of await opened(6, endless)) await fireEvent.click(box);
+    await press('library-compare-open');
+    await screen.findByTestId('library-compare-matrix');
+    await waitFor(() => {
+      const told = ['No marks in the part that was read', '0+'];
+      expect(
+        table()
+          .slice(1)
+          .map((row) => row.slice(5, 7)),
+      ).toEqual(Array(6).fill(told));
+    });
+    expect([endless.mock.calls.length, most]).toEqual([60, 4]);
+  });
+
+  it('is asked for no more once it is closed', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const never: ListAnnotations = (_, _query, signal) => {
+      signals.push(signal);
+      return new Promise(() => undefined);
+    };
+    for (const box of await opened(2, never)) await fireEvent.click(box);
+    await press('library-compare-open');
+    await screen.findByTestId('library-compare-matrix');
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false, false]);
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => {
+      expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
     });
   });
 

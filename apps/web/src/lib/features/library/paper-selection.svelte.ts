@@ -1,5 +1,5 @@
 /**
- * The papers chosen to be compared, in the order chosen: each as it was listed then, so that
+ * The papers chosen to be compared, in the order chosen: each as it was last listed, so that
  * one stays chosen when a filter or another scope no longer lists it.
  */
 import { SvelteMap } from 'svelte/reactivity';
@@ -27,6 +27,14 @@ export class PaperSelection {
   toggle(paper: LibraryItemView): void {
     const key = paperKey(paper);
     if (!this.#chosen.delete(key) && !this.full) this.#chosen.set(key, paper);
+  }
+
+  /** Takes the papers chosen as `listed` has them now: one that was shared may have a new key. */
+  refresh(listed: readonly LibraryItemView[]): void {
+    for (const paper of listed) {
+      const chosen = this.#chosen.get(paperKey(paper));
+      if (chosen && chosen !== paper) this.#chosen.set(paperKey(paper), paper);
+    }
   }
 
   clear(): void {

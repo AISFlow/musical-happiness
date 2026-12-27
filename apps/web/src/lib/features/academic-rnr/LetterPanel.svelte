@@ -82,13 +82,16 @@
     removePrinted?.();
   });
 
-  /** Has `make` make something of the letter as it is now, with the papers it cites; says what is missing. */
+  /**
+   * Has `make` make something of the letter as it is now, with the papers it cites; says what
+   * is missing. Its particulars are copied: they can be edited while the papers are asked for.
+   */
   async function withReferences(
     make: (made: Letter, references: References) => string,
   ): Promise<void> {
     if (making) return;
     making = true;
-    const made = letter;
+    const made = letterOf(entries, { ...studio.meta });
     let references: References = new Map();
     let missing = '';
     try {

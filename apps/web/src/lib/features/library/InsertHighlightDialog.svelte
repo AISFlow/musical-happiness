@@ -1,20 +1,21 @@
 <!--
-  Puts the quote of an annotation, with its page and the paper's citation, into a page of a
-  wiki or the response of an R&R item (quote-targets.ts says which there are, and that a
-  diary is none). The place chosen stays chosen while the paper's annotations are gone
-  through, so the next quote is one press more.
+  Puts the quote of an annotation, with its page and its source, into a page of a wiki or the
+  response of an R&R item (quote-targets.ts says which there are, that a diary is none, and
+  whether the paper's key may cite it there). The place chosen stays chosen while the
+  paper's annotations are gone through, so the next quote is one press more.
 
-  What came of it is said here while the dialog is open, and beside the annotations
-  (`onSaid`) once it is not: a quote on its way goes on when the dialog is closed.
+  A quote on its way goes on when the dialog is closed, as what it was and to where it was
+  sent. What came of it is said here while the dialog is still open for it, else beside the
+  annotations (`onSaid`); and once those are left too, by the workspace, where it failed.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { citationOf } from '$lib/logic/citation-export.ts';
-  import { hasCitekey } from '$lib/logic/citation-export-key.ts';
   import { foldCase } from '$lib/logic/text.ts';
   import type { LibraryAnnotation, LibraryItemView } from '$lib/state/library-types.ts';
+  import { BackendError } from '$lib/state/problems.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -22,6 +23,7 @@
   import type { Appended } from './append-to-body.ts';
   import { citedQuote } from './cited-quote.ts';
   import {
+    sourceIn,
     targetContainers,
     targetsIn,
     writesIn,
@@ -53,40 +55,80 @@
   let chosenContainer = $state('');
   let targetId = $state('');
   let search = $state('');
-  let targets = $state.raw<readonly QuoteTarget[]>([]);
+  /** The places last read, with what they are of: a quote goes to both or to neither. */
+  let read = $state.raw<{
+    readonly kind: TargetKind;
+    readonly containerId: string;
+    readonly targets: readonly QuoteTarget[];
+  }>({ kind: 'page', containerId: '', targets: [] });
   let status = $state<'reading' | 'ready' | 'failed' | 'read-only'>('reading');
   let busy = $state(false);
   let problem = $state('');
 
-  const quote = $derived(citedQuote(annotation, paper));
+  /** How the quote tells its source; undefined until it is known whether its key may. */
+  let source = $state<string>();
+
+  const quote = $derived(citedQuote(annotation, paper, source ?? ''));
   const containers = $derived(targetContainers(workspace, kind));
   const containerId = $derived(
     (containers.find(({ id }) => id === chosenContainer) ?? containers[0])?.id,
   );
   const matching = $derived.by(() => {
     const wanted = foldCase(search.trim());
-    return wanted ? targets.filter(({ label }) => foldCase(label).includes(wanted)) : targets;
+    return wanted
+      ? read.targets.filter(({ label }) => foldCase(label).includes(wanted))
+      : read.targets;
   });
   const listed = $derived(matching.slice(0, LISTED));
   /** The place chosen, while it is among those shown. */
   const target = $derived(listed.find(({ id }) => id === targetId));
 
-  /** Told apart from the readings before it, whose answers come too late. */
-  let reading = 0;
+  /** Raised as the dialog is closed: what was begun in an opening before is not this one's. */
+  let opening = 0;
+  $effect(() => {
+    if (!open) return;
+    return () => {
+      opening += 1;
+    };
+  });
+  let isGone = false;
+  onDestroy(() => {
+    isGone = true;
+  });
+
+  $effect(() => {
+    if (!open) return;
+    const [asked, stop] = [paper, new AbortController()];
+    source = undefined;
+    void untrack(() => sourceIn(workspace, asked, stop.signal)).then((found) => {
+      if (!stop.signal.aborted) source = found;
+    });
+    return () => {
+      stop.abort();
+    };
+  });
+
+  /** The last reading; stopped, its answer comes too late. */
+  let reading: AbortController | undefined;
   function readTargets(): void {
-    const turn = ++reading;
+    reading?.abort();
+    const { signal } = (reading = new AbortController());
     const container = containers.find(({ id }) => id === containerId);
     if (!container) return;
+    const of = { kind, containerId: container.id };
     status = 'reading';
     problem = '';
-    Promise.all([writesIn(workspace, container.id), targetsIn(workspace, container, kind)]).then(
-      ([writes, found]) => {
-        if (turn !== reading) return;
-        targets = found;
+    Promise.all([
+      writesIn(workspace, container.id),
+      targetsIn(workspace, container, kind, signal),
+    ]).then(
+      ([writes, targets]) => {
+        if (signal.aborted) return;
+        read = { ...of, targets };
         status = writes === 'no' ? 'read-only' : 'ready';
       },
       () => {
-        if (turn === reading) status = 'failed';
+        if (!signal.aborted) status = 'failed';
       },
     );
   }
@@ -94,7 +136,11 @@
   $effect(() => {
     if (!open || containerId === undefined) return;
     untrack(readTargets);
+    return () => reading?.abort();
   });
+  const canInsert = $derived(
+    !busy && status === 'ready' && containerId !== undefined && source !== undefined,
+  );
 
   function outcome(came: Appended, title: string): string {
     switch (came) {
@@ -113,27 +159,36 @@
 
   async function insert(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!target || containerId === undefined || busy) return;
-    const { id, label } = target;
-    const title = label || m.library_insert_untitled();
+    if (!target || !canInsert) return;
+    // All of it as it is now: the dialog may be of another quote and place before this is put.
+    const [begun, space, spaceId, blocks] = [opening, workspace, workspace.info?.id, quote];
+    const place = { kind: read.kind, containerId: read.containerId, blockId: target.id };
+    const title = target.label || m.library_insert_untitled();
     busy = true;
     problem = '';
-    let came: Appended;
+    let [came, error]: [Appended, unknown] = ['unreachable', undefined];
     try {
       const { insertQuote } = await import('./append-to-body.ts');
-      came = await insertQuote(workspace, { kind, containerId, blockId: id }, quote);
-    } catch {
+      came = await insertQuote(space, place, blocks);
+    } catch (refused) {
       // Refused, or not reached, before anything was written.
-      came = 'unreachable';
+      error = refused;
     }
     busy = false;
-    const said = outcome(came, title);
-    if (came === 'saved' || !open) {
-      open = false;
-      onSaid(said);
-    } else {
-      problem = said;
+    if (isGone) {
+      const isLeft = space.entered !== 'ready' || space.info?.id !== spaceId;
+      // Of one that may be there or not the workspace says so, as of a request without an answer.
+      if (came === 'unsure') error = new BackendError(0);
+      if (came !== 'saved' && !isLeft) space.report('save', error);
+      return;
     }
+    const isHere = open && opening === begun;
+    if (isHere && came !== 'saved') {
+      problem = outcome(came, title);
+      return;
+    }
+    if (isHere) open = false;
+    onSaid(outcome(came, title));
   }
 </script>
 
@@ -156,10 +211,9 @@
           </p>
         {/each}
       </div>
-      {#if !hasCitekey(paper)}
-        <!-- The mark is made of the paper: on a page it is text that leads nowhere. -->
-        <p class="text-xs text-muted-foreground" data-testid="library-insert-made">
-          {m.library_citation_made({ citation: citationOf(paper) })}
+      {#if source !== undefined && source !== citationOf(paper)}
+        <p class="text-xs text-muted-foreground" data-testid="library-insert-plain">
+          {m.library_insert_plain()}
         </p>
       {/if}
 
@@ -273,7 +327,7 @@
           type="submit"
           size="sm"
           class="roomy:min-h-touch"
-          disabled={busy || containerId === undefined || status !== 'ready' || !target}
+          disabled={!canInsert || !target}
           data-testid="library-insert-submit"
         >
           {busy ? m.library_insert_busy() : m.library_insert_submit()}

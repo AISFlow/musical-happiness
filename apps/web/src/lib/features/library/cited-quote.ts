@@ -12,7 +12,7 @@ export interface QuoteBlock {
   /** A quote's block, or a plain paragraph. */
   readonly quoted: boolean;
   readonly text: string;
-  /** The mark that cites the paper, after the text; empty in a block that cites nothing. */
+  /** What tells the paper, after the text: the mark that cites it; empty in a block that cites nothing. */
   readonly citation: string;
 }
 
@@ -24,9 +24,13 @@ const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const pageOf = ({ pageLabel, position }: Quoted): string =>
   oneLine(pageLabel ?? '') || String(position.pageIndex + 1);
 
-export function citedQuote(annotation: Quoted, paper: KeyedPaper): QuoteBlock[] {
+/** `citation` is how the source is told: the mark that cites `paper`, unless another is given. */
+export function citedQuote(
+  annotation: Quoted,
+  paper: KeyedPaper,
+  citation = citationOf(paper),
+): QuoteBlock[] {
   const place = `(p. ${pageOf(annotation)})`;
-  const citation = citationOf(paper);
   const quote = oneLine(annotation.text ?? '');
   const notes = (annotation.comment ?? '')
     .split(/\n\s*\n/)

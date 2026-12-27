@@ -19,8 +19,10 @@ import { targetContainers, writesIn, type TargetKind } from './quote-targets.ts'
 
 /** The name of the body in its document (`BODY_FIELD` of the editor, which this does without). */
 const BODY_FIELD = 'default';
-/** The most bytes of text put in at once: the room's limit, less what the change itself adds. */
-const QUOTE_BYTES = ROOM_LIMITS.updateBytes - 8 * 1024;
+/** The most bytes a quote takes as a change (`bytesOf`): the room's limit, less what its place in a longer body adds. */
+const QUOTE_BYTES = ROOM_LIMITS.updateBytes - 1024;
+/** The largest id a client of a document has: written into every part of a change, at its longest. */
+const LONGEST_CLIENT = 0xffff_ffff;
 /** How long the room is waited for, in milliseconds: to be let in, and to have the quote. */
 const ROOM_WAIT = 15_000;
 
@@ -45,17 +47,28 @@ function blockOf({ quoted, text, citation }: QuoteBlock): Y.XmlElement {
 
 type Block = ReturnType<Y.XmlFragment['toArray']>[number];
 
-/** The text of a heading, whatever its marks; empty for any other block. */
-function headingText(block: Block): string {
-  if (!(block instanceof Y.XmlElement) || block.nodeName !== 'heading') return '';
-  return block
-    .toArray()
-    .flatMap((child) =>
-      child instanceof Y.XmlText ? (child.toDelta() as { insert: unknown }[]) : [],
-    )
-    .map(({ insert }) => (typeof insert === 'string' ? insert : ''))
-    .join('');
+/**
+ * What a part of a line says, as the studio reads the letter's sections (`inlineText` of
+ * academic-rnr/body.ts): a line break a new line, a name or a reference something and not
+ * nothing, so that a heading names a section here if it does there.
+ */
+function inlineText(part: Block): string {
+  if (part instanceof Y.XmlText) {
+    return (part.toDelta() as { insert: unknown }[])
+      .map(({ insert }) => (typeof insert === 'string' ? insert : ''))
+      .join('');
+  }
+  if (!(part instanceof Y.XmlElement)) return '';
+  if (part.nodeName === 'hardBreak') return '\n';
+  if (part.nodeName === 'mention' || part.nodeName === 'reference') return '@';
+  return part.getAttribute('label') ?? part.getAttribute('latex') ?? '';
 }
+
+/** The text of a heading; empty for any other block. */
+const headingText = (block: Block): string =>
+  block instanceof Y.XmlElement && block.nodeName === 'heading'
+    ? block.toArray().map(inlineText).join('')
+    : '';
 
 const isEmptyLine = (block: Block | undefined): boolean =>
   block instanceof Y.XmlElement &&
@@ -89,6 +102,21 @@ function putQuote(body: Y.XmlFragment, quote: readonly QuoteBlock[], kind: Targe
   }
   while (end > start && isEmptyLine(blocks[end - 1])) end -= 1;
   body.insert(end, quote.map(blockOf));
+}
+
+/**
+ * The bytes the room is sent for `quote`: each block takes its own beside its text, so a note
+ * of many short lines is a large change of little text. Of a response its heading is counted.
+ */
+function bytesOf(quote: readonly QuoteBlock[], kind: TargetKind): number {
+  const doc = new Y.Doc();
+  doc.clientID = LONGEST_CLIENT;
+  doc.transact(() => {
+    putQuote(doc.getXmlFragment(BODY_FIELD), quote, kind);
+  });
+  const { length } = Y.encodeStateAsUpdate(doc);
+  doc.destroy();
+  return length;
 }
 
 /** The page or the card a quote is put in. */
@@ -145,7 +173,11 @@ function throughRoom(
     });
     if (!room) end('unreachable');
     else if (ended) room.close();
-    else hear(room.state);
+    else {
+      // Written before there was a room to be told to send it.
+      if (written) void room.settle();
+      hear(room.state);
+    }
   });
 }
 
@@ -162,8 +194,7 @@ export async function insertQuote(
     ({ id }) => id === target.containerId,
   );
   if (!container) return 'read-only';
-  const bytes = quote.reduce((sum, { text }) => sum + new TextEncoder().encode(text).length, 0);
-  if (bytes > QUOTE_BYTES) return 'too-large';
+  if (bytesOf(quote, target.kind) > QUOTE_BYTES) return 'too-large';
   const writes = await writesIn(workspace, container.id);
   if (writes === 'no') return 'read-only';
   if (writes === 'join') await workspace.backend.joinContainer(container.id);

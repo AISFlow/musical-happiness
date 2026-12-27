@@ -12,16 +12,21 @@ import { paragraphsOf, type Letter } from './export/letter.ts';
 /** The most keys the server is asked about at once. */
 const KEYS_AT_ONCE = 50;
 
-/** The keys `letter` cites, each once, in the order they are met. */
+/**
+ * The keys `letter` cites in the order they are met, each once in any case, as first written:
+ * the server compares them without case, and answers each once.
+ */
 function keysOf({ meta, groups }: Letter): string[] {
   const texts = groups.flatMap(({ items }) =>
     items.flatMap(({ comment, response, changes }) => [comment, response, changes]),
   );
-  const found = [meta.opening, ...texts]
-    .flatMap(paragraphsOf)
-    .flatMap(findCitations)
-    .flatMap(({ items }) => items.map(({ key }) => key));
-  return [...new Set(found)];
+  const found = new Map<string, string>();
+  for (const { items } of [meta.opening, ...texts].flatMap(paragraphsOf).flatMap(findCitations)) {
+    for (const { key } of items) {
+      if (!found.has(key.toLowerCase())) found.set(key.toLowerCase(), key);
+    }
+  }
+  return [...found.values()];
 }
 
 export interface CitedReferences {
@@ -43,7 +48,9 @@ export async function referencesOf(
   for (let at = 0; library && at < keys.length; at += KEYS_AT_ONCE) {
     const asked = keys.slice(at, at + KEYS_AT_ONCE);
     const { citations } = await library.resolveCitekeys(workspaceId, asked, signal);
-    for (const { key, item } of citations) if (item) references.set(key, apaReference(item));
+    for (const { key, item } of citations) {
+      if (item) references.set(key.toLowerCase(), apaReference(item));
+    }
   }
-  return { references, unknown: keys.filter((key) => !references.has(key)) };
+  return { references, unknown: keys.filter((key) => !references.has(key.toLowerCase())) };
 }

@@ -123,6 +123,11 @@ export class LibraryPapers {
     this.#locale = locale;
   }
 
+  /** The papers read, whatever is chosen of them. */
+  get all(): readonly LibraryItemView[] {
+    return this.#papers;
+  }
+
   get filter(): PaperFilter {
     return this.#filter;
   }

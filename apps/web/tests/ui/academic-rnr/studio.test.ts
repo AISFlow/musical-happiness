@@ -285,6 +285,25 @@ describe('the letter as a page to print', () => {
     expect(html).toContain('<ol><li>Attention. (2026).</li></ol>');
   });
 
+  it('is of the particulars at the press, whatever is edited while its papers are asked for', async () => {
+    let answer = (): void => undefined;
+    const asked = new Promise<void>((resolve) => (answer = resolve));
+    await citing(() => asked.then(knows({ title: 'Attention', authors: [], year: 2026 })));
+    const edit = (field: string, value: string) =>
+      fireEvent.input(screen.getByTestId(`rnr-meta-${field}`), { target: { value } });
+    await edit('id', 'JAAI-1');
+    await fireEvent.click(screen.getByTestId('rnr-save-html'));
+    await edit('id', 'JAAI-2');
+    await fireEvent.change(screen.getByTestId('rnr-meta-language'), { target: { value: 'ko' } });
+    answer();
+    await waitFor(() => {
+      expect(said()).toBe('Saved response-letter-JAAI-1.html');
+    });
+    const html = await vi.mocked(saveBlob).mock.lastCall?.[0].text();
+    expect(html).toContain('<html lang="en">');
+    expect(html).not.toContain('JAAI-2');
+  });
+
   it.each([
     ['a paper not in the library', knows(null), 'Cited, but not in the library: kim2026.'],
     ['a library that cannot be read', () => Promise.reject(new Error('down')), 'could not be read'],

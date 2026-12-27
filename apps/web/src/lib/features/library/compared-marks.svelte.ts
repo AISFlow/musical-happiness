@@ -63,7 +63,8 @@ export class ComparedMarks {
     for (let page = 0; page < PAGES_MAX; page += 1) {
       const query = { libraryId, itemKey, limit: PAGE, ...(after ? { after } : {}) };
       const { annotations, nextCursor } = await store.listAnnotations(query, signal);
-      // Another member's library may have the paper by the same key: theirs is another row.
+      // Another member's library may have the paper by the same key: theirs is another row. The
+      // server takes no owner to ask for, so theirs may fill what is read: `more` tells it.
       marks.push(...annotations.filter((one) => one.ownerId === ownerId));
       if (!nextCursor) return { marks, more: false };
       after = nextCursor;

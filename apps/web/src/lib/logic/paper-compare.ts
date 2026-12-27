@@ -80,6 +80,8 @@ export interface CompareWords {
   /** `page` is the furthest page with a mark, of `total` where that is known (else 0). */
   readonly markedTo: (page: number, total: number) => string;
   readonly unmarked: string;
+  /** None among those read, where there are more. */
+  readonly unmarkedYet: string;
   readonly reading: string;
   readonly failed: string;
 }
@@ -135,7 +137,7 @@ export function compareCell(
   if (typeof marks === 'string') return words[marks];
   switch (column) {
     case 'marked':
-      if (marks.furthest === undefined) return words.unmarked;
+      if (marks.furthest === undefined) return marks.more ? words.unmarkedYet : words.unmarked;
       // Of a part of its marks the furthest page is not known, only one it is not before.
       return marks.more
         ? `${words.markedTo(marks.furthest, 0)}+`

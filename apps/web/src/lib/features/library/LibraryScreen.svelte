@@ -118,6 +118,14 @@
     };
   });
 
+  // Kept, and not worked out from the list: a paper stays chosen, as last read, once it is not listed.
+  $effect(() => {
+    const [{ selection }, listed] = [papers, papers.all];
+    untrack(() => {
+      selection.refresh(listed);
+    });
+  });
+
   function switchScope(next: PaperScope): void {
     papers.toStart();
     void store.loadList(next);

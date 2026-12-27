@@ -6,7 +6,8 @@
  * and its own policy refuses a script, a request and a form wherever the file is opened.
  *
  * A citation of a paper that is known (`[@kim2026attention, p. 3]`) reads as its number in
- * the references (`[1, p. 3]`), numbered as they are met; any other stays as it was written.
+ * the references (`[1, p. 3]`), numbered as they are met; any other stays as it was written,
+ * beside a known one too (`[1; @gone]`).
  */
 import { findCitations } from '$lib/editor/citations.ts';
 import { escapeXml } from '$lib/logic/xml.ts';
@@ -20,7 +21,7 @@ import {
   type LetterItem,
 } from './letter.ts';
 
-/** The references of a letter by the key each is cited by. */
+/** The references of a letter by the key each is cited by, in lower case: a key is one in any case. */
 export type References = ReadonlyMap<string, string>;
 
 const POLICY = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
@@ -81,12 +82,15 @@ class Numbered {
   #line(text: string): string {
     let [out, from] = ['', 0];
     for (const { start, end, items } of findCitations(text)) {
-      const references = items.flatMap(({ key }) => this.#references.get(key) ?? []);
-      if (references.length < items.length) continue;
-      const numbers = items.map(({ locator }, at) =>
-        [String(this.#number(references[at] ?? '')), locator].filter(Boolean).join(', '),
+      const references = items.map(({ key }) => this.#references.get(key.toLowerCase()));
+      if (references.every((reference) => reference === undefined)) continue;
+      const written = text.slice(start + 1, end - 1).split(';');
+      const read = references.map((reference, at) =>
+        reference === undefined
+          ? written[at]?.trim()
+          : [String(this.#number(reference)), items[at]?.locator].filter(Boolean).join(', '),
       );
-      out += `${text.slice(from, start)}[${numbers.join('; ')}]`;
+      out += `${text.slice(from, start)}[${read.join('; ')}]`;
       from = end;
     }
     return out + text.slice(from);

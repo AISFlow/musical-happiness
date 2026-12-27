@@ -27,6 +27,7 @@ const WORDS: CompareWords = {
   page: (label) => `p. ${label}`,
   markedTo: (page, total) => (total > 0 ? `${String(page)}/${String(total)}` : String(page)),
   unmarked: 'none',
+  unmarkedYet: 'none yet',
   reading: 'reading',
   failed: 'failed',
 };
@@ -86,6 +87,7 @@ describe('what the annotations of a paper come to', () => {
     ['no mark, counted', none, 'highlights', 0],
     ['a mark, of the pages there are', { ...none, count: 1, furthest: 7 }, 'marked', '7/20'],
     ['a part of the marks', { ...none, count: 9, more: true, furthest: 7 }, 'marked', '7+'],
+    ['no mark in the part read', { ...none, more: true }, 'marked', 'none yet'],
     ['a part of the marks, counted', { ...none, count: 9, more: true }, 'highlights', '9+'],
     ['several quotes', { ...none, excerpts: ['a', 'b'] }, 'excerpts', 'a\nb'],
     ['marks being read', 'reading', 'notes', 'reading'],

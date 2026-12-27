@@ -61,6 +61,7 @@
         ? m.library_compare_marked_of({ page: String(last), total: String(total) })
         : m.library_compare_marked_to({ page: String(last) }),
     unmarked: m.library_compare_unmarked(),
+    unmarkedYet: m.library_compare_unmarked_yet(),
     reading: m.app_loading(),
     failed: m.library_compare_not_read(),
   };
