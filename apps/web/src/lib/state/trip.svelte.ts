@@ -70,6 +70,8 @@ export class TripStore implements ActiveTrip {
   settlementState = $state<SettlementState>('current');
   /** Who is on the trip, for the notes' mentions. */
   members = $state.raw<ContainerMember[]>([]);
+  /** The note on the screen (`TripNoteStore`), which may be a copy though the trip is not. */
+  openNoteId = $state<string | undefined>(undefined);
   /** Bumped when a workbook was written over the trip: its notes' rooms are made anew. */
   replaced = $state(0);
   readonly canEdit = $derived(this.permissions?.canEdit ?? false);
@@ -234,7 +236,8 @@ export class TripStore implements ActiveTrip {
     const permSeq = this.#askedPermissions;
     try {
       const api = await this.#api();
-      const read = await api.snapshot(this.workspaceId, this.tripId, reading.signal);
+      const held = this.snapshot !== undefined;
+      const read = await api.snapshot(this.workspaceId, this.tripId, reading.signal, held);
       // Closing gives the reading up, too.
       if (reading.signal.aborted) return;
       if (generation !== this.#generation) {
@@ -404,13 +407,17 @@ export class TripStore implements ActiveTrip {
   /**
    * Saves the rate of one currency to the home one. Rates are saved as one map,
    * so each save waits for the one before it and is made over the rates as they
-   * are then: two saves never undo each other's currency.
+   * are then: two saves never undo each other's currency. Those of a copy kept
+   * on this browser may lack one saved since, so they are read again first.
    */
   setRate(currency: string, rate: number): Promise<void> {
     const saving = this.#rates
       // dropped: a rate save that failed was told to its own caller; this one goes on
       .catch(() => undefined)
       .then(async () => {
+        const copied = (): boolean => this.#backend.offline?.copies.has(this.tripId) ?? false;
+        if (copied()) await this.load();
+        if (copied()) throw new BackendError(0, { detail: 'the rates saved since are not known' });
         const rates = this.snapshot?.settings.exchangeRates ?? {};
         await this.putSettings({ exchangeRates: { ...rates, [currency]: rate } });
       });

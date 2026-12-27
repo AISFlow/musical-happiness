@@ -50,9 +50,19 @@ export class TripNoteStore extends OpenTreeItem<TripNote, TripNoteDetail> {
     this.noteId = noteId;
   }
 
-  protected override async readItem(): Promise<WithReactions<TripNoteDetail>> {
+  override load(): Promise<void> {
+    this.trip.openNoteId = this.noteId;
+    return super.load();
+  }
+
+  override close(): void {
+    if (this.trip.openNoteId === this.noteId) this.trip.openNoteId = undefined;
+    super.close();
+  }
+
+  protected override async readItem(held: boolean): Promise<WithReactions<TripNoteDetail>> {
     const api = await this.trip.api();
-    return api.note(this.trip.workspaceId, this.trip.tripId, this.noteId);
+    return api.note(this.trip.workspaceId, this.trip.tripId, this.noteId, held);
   }
 
   protected override isStillSpeculative(): boolean {

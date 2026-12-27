@@ -93,7 +93,13 @@ export interface Trips {
   replaceXlsx(workspaceId: string, tripId: string, file: File): Promise<TripImport>;
   /** The workbook to fill in: the two sheets a trip is read from. */
   templateXlsx(workspaceId: string): Promise<DownloadedFile>;
-  snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot>;
+  /** With `held`, for one on the screen already: no copy takes its place. */
+  snapshot(
+    workspaceId: string,
+    tripId: string,
+    signal?: AbortSignal,
+    held?: boolean,
+  ): Promise<TripSnapshot>;
   putSettings(
     workspaceId: string,
     tripId: string,
@@ -114,7 +120,12 @@ export interface Trips {
   ): Promise<TripLists[L]['row']>;
   remove(workspaceId: string, tripId: string, list: TripListName, id: string): Promise<void>;
   /** One note with its body, as its room's document begins. */
-  note(workspaceId: string, tripId: string, noteId: string): Promise<TripNoteDetail>;
+  note(
+    workspaceId: string,
+    tripId: string,
+    noteId: string,
+    held?: boolean,
+  ): Promise<TripNoteDetail>;
   addNote(workspaceId: string, tripId: string, draft: NewTripNote): Promise<TripNote>;
   /** A note's title, section, day or place; its body only with `readAt`. */
   patchNote(

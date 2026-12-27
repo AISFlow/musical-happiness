@@ -168,11 +168,8 @@ export class ReaderStore {
     if (this.#isLeft()) return;
     const asked = ++this.#itemAsked;
     this.#opening?.abort();
-    if (!itemId) {
-      [this.open, this.opening] = [undefined, false];
-      return;
-    }
-    if (!again && this.open?.item.id === itemId) {
+    if (!itemId) this.open = undefined;
+    if (!itemId || (!again && this.open?.item.id === itemId)) {
       this.opening = false;
       return;
     }
@@ -188,14 +185,17 @@ export class ReaderStore {
     try {
       const api = await this.#api();
       if (this.#isLeft() || asked !== this.#itemAsked) return;
-      const detail = await api.item(this.workspaceId, itemId, opening.signal);
+      const held = this.open?.item.id === itemId;
+      const detail = await api.item(this.workspaceId, itemId, opening.signal, held);
       if (this.#isLeft() || asked !== this.#itemAsked) return;
       const reconciled = this.#since(detail.item, since);
       this.open = { ...detail, item: reconciled };
       if (opens && !reconciled.isRead) void this.change(reconciled, { isRead: true });
     } catch (error) {
       if (!this.#isLeft() && asked === this.#itemAsked && !opening.signal.aborted) {
-        this.open = undefined;
+        const refused = isBackendError(error) && [403, 404].includes(error.status);
+        // Read again, the article open stays through a passing trouble.
+        if (refused || this.open?.item.id !== itemId) this.open = undefined;
         this.say(readerProblem(error));
       }
     } finally {

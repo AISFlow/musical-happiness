@@ -135,7 +135,12 @@ export class ServerReader implements ReaderApi {
     );
   }
 
-  item(workspaceId: string, readerItemId: string, signal?: AbortSignal): Promise<ReaderItemDetail> {
+  item(
+    workspaceId: string,
+    readerItemId: string,
+    signal?: AbortSignal,
+    held?: boolean,
+  ): Promise<ReaderItemDetail> {
     return this.#offline.read(
       { kind: 'readerArticles', workspaceId, ids: [readerItemId] },
       () =>
@@ -145,6 +150,7 @@ export class ServerReader implements ReaderApi {
           signal ? { signal } : {},
         ),
       signal,
+      held,
     );
   }
 
@@ -164,13 +170,14 @@ export class ServerReader implements ReaderApi {
   ): Promise<ReaderItem> {
     const json: Schemas['PatchReaderItem'] = change;
     const { isRead, ...others } = change;
+    const askedAt = Date.now();
     try {
       const item = await this.#ask<ReaderItem>(
         '/reader/items/{readerItemId}',
         { workspaceId, readerItemId },
         { method: 'PATCH', json },
       );
-      this.#offline.keepItem(item, isRead !== undefined);
+      this.#offline.keepItem(item, isRead === undefined ? undefined : askedAt);
       return item;
     } catch (error) {
       const kept =

@@ -1,5 +1,5 @@
 /** What the screens say and do of the copies and changes kept on the browser (`Backend.offline`). */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ReaderProgress from '$lib/features/reader/ReaderProgress.svelte';
@@ -9,6 +9,8 @@ import FsrsDeckPanel from '$lib/features/fsrs/FsrsDeckPanel.svelte';
 import { Offline, type ChangeWaiting } from '$lib/state/offline.svelte.ts';
 import { BackendError } from '$lib/state/problems.ts';
 import type { ReaderApi } from '$lib/state/reader-types.ts';
+import { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
+import { TripStore } from '$lib/state/trip.svelte.ts';
 
 import OfflineStatus from '../../src/app/OfflineStatus.svelte';
 import type { Router } from '../../src/app/router.svelte.ts';
@@ -41,12 +43,25 @@ describe('the status of the shell', () => {
     const router = at({ kind: 'wiki', workspaceId: 'w', wikiId: 'k', pageId: 'p' });
     const { rerender } = render(OfflineStatus, { workspace, router });
     expect(screen.queryByTestId('offline-cached-notice')).toBeNull();
-
     offline.copies.set('p', new Date(new Date().getFullYear(), 2, 4, 15, 30).getTime());
     const notice = await screen.findByTestId('offline-cached-notice');
     expect(notice).toHaveTextContent('Offline copy (saved at 3:30 PM, March 04)');
     await rerender({ router: at({ kind: 'trip', workspaceId: 'w', tripId: 't' }) });
     expect(screen.queryByTestId('offline-cached-notice')).toBeNull();
+  });
+
+  it('says of the note open in a trip that it is a copy, though the trip is not', async () => {
+    const { backend, workspace, offline } = kept();
+    const trip = new TripStore(backend, 'w', 't');
+    const note = new TripNoteStore(trip, workspace, 'n');
+    workspace.activateContainer(trip);
+    offline.copies.set('n', 1);
+    render(OfflineStatus, { workspace, router: at({ kind: 'trip', tripId: 't' }) });
+    expect(screen.queryByTestId('offline-cached-notice')).toBeNull();
+    void note.load();
+    await screen.findByTestId('offline-cached-notice');
+    note.close();
+    await expect.poll(() => screen.queryByTestId('offline-cached-notice')).toBeNull();
   });
 
   it('says how many changes were given up, until that is read', async () => {
@@ -63,9 +78,7 @@ describe('the status of the shell', () => {
     render(OfflineStatus, { workspace, router: at({ kind: 'home' }) });
     expect(send).not.toHaveBeenCalled();
     await workspace.load();
-    await waitFor(() => {
-      expect(send).toHaveBeenCalledTimes(1);
-    });
+    await expect.poll(() => send).toHaveBeenCalledTimes(1);
     await fireEvent(window, new Event('online'));
     await fireEvent(window, new Event('focus'));
     expect(send.mock.calls.map(([, back]) => back)).toEqual([false, true, false]);
@@ -79,18 +92,12 @@ describe('the flashcards', () => {
     const list = vi.spyOn(await backend.fsrs(), 'listCards');
     const onChanged = vi.fn();
     render(FsrsDeckPanel, { workspace, workspaceId, onJumpSource: vi.fn(), onChanged });
-    await waitFor(() => {
-      expect(list).toHaveBeenCalledTimes(1);
-    });
+    await expect.poll(() => list).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('fsrs-offline-waiting')).toBeNull();
-
     offline.waiting = [review(workspaceId, 'a'), review(workspaceId, 'b'), review('other', 'c')];
     expect(await screen.findByTestId('fsrs-offline-waiting')).toHaveTextContent(/^2 reviews/);
-
     [offline.waiting, offline.synced] = [[], 1];
-    await waitFor(() => {
-      expect(list).toHaveBeenCalledTimes(2);
-    });
+    await expect.poll(() => list).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('fsrs-offline-waiting')).toBeNull();
     expect(onChanged).toHaveBeenCalledOnce();
   });
@@ -99,9 +106,10 @@ describe('the flashcards', () => {
 describe('the reader', () => {
   it('reads the list and the open article again once the connection is back, and leaves it unread', async () => {
     const detail = { item: item('a'), contentMarkdown: 'Text.', highlights: [] };
+    const list = { items: [detail.item], nextCursor: null };
     const api = {
-      feeds: vi.fn(() => Promise.resolve({ feeds: [], counts: {} })),
-      items: vi.fn(() => Promise.resolve({ items: [detail.item], nextCursor: null })),
+      feeds: () => Promise.resolve({ feeds: [], counts: {} }),
+      items: vi.fn(() => Promise.resolve(list)),
       item: vi.fn(() => Promise.resolve(detail)),
       patchItem: vi.fn(() => Promise.resolve(detail.item)),
     };
@@ -113,24 +121,30 @@ describe('the reader', () => {
     // Marked unread meanwhile, and the server told of it as the connection came back.
     api.item.mockResolvedValue({ ...detail, item: item('a', { isRead: false }) });
     await rerender({ ...props, synced: 1 });
-    await waitFor(() => {
-      expect(api.item).toHaveBeenCalledTimes(2);
-    });
+    await expect.poll(() => api.item).toHaveBeenCalledTimes(2);
     expect(api.items.mock.calls.length).toBe(before + 1);
     expect(api.patchItem).not.toHaveBeenCalled();
   });
 
+  const storeOf = (api: object) => new ReaderStore('ws', () => Promise.resolve(api as ReaderApi));
+
+  it.each([
+    [503, 'a'],
+    [404, undefined],
+  ] as const)('read again and answered %i, has open: %s', async (status, open) => {
+    const read = vi.fn().mockRejectedValue(new BackendError(status));
+    const store = storeOf({ item: read.mockResolvedValueOnce({ item: item('a') }) });
+    await store.show('a');
+    await store.show('a', true);
+    expect(read).toHaveBeenLastCalledWith('ws', 'a', expect.anything(), true);
+    expect(store.open?.item.id).toBe(open);
+  });
+
   it('says nothing of the counts it cannot read after a change that was taken', async () => {
-    const down = () => Promise.reject(new BackendError(0));
-    const patchItem = () => Promise.resolve(item('a', { isRead: false }));
-    const feeds = vi.fn(down);
-    const store = new ReaderStore('ws', () =>
-      Promise.resolve({ feeds, patchItem } as unknown as ReaderApi),
-    );
-    expect(await store.change(item('a'), { isRead: false })).toMatchObject({ isRead: false });
-    await vi.waitFor(() => {
-      expect(feeds).toHaveBeenCalledOnce();
-    });
+    const feeds = vi.fn(() => Promise.reject(new BackendError(0)));
+    const store = storeOf({ feeds, patchItem: () => Promise.resolve(item('a')) });
+    expect(await store.change(item('a'), { isRead: true })).toBeDefined();
+    await expect.poll(() => feeds).toHaveBeenCalledOnce();
     await Promise.resolve();
     expect(store.notice).toBe('');
   });
@@ -145,15 +159,13 @@ describe('the reader', () => {
     Object.defineProperty(pane, 'clientHeight', { value: 400 });
     const [target, body] = [pane.querySelector('div'), pane.querySelector('p')];
     if (!target || !body) throw new Error('no article');
-    vi.spyOn(body, 'getBoundingClientRect').mockImplementation(
-      () => ({ bottom: 1400 - pane.scrollTop }) as DOMRect,
-    );
+    const bounds = () => ({ bottom: 1400 - pane.scrollTop }) as DOMRect;
+    vi.spyOn(body, 'getBoundingClientRect').mockImplementation(bounds);
     const onRead = vi.fn();
     const props = { body, resume: () => Promise.resolve(0.5), onRead };
     const { unmount } = render(ReaderProgress, { target, props });
     await vi.advanceTimersByTimeAsync(0);
     expect(pane.scrollTop).toBe(500);
-
     for (const place of [600, 700, 800]) {
       pane.scrollTop = place;
       pane.dispatchEvent(new Event('scroll'));

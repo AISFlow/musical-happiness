@@ -3,7 +3,12 @@
  * once the server has answered the one before and it is out of the queue.
  */
 import type { FsrsCardView } from '../state/fsrs-types.ts';
-import { isUnreached, type ChangeWaiting, type OfflineSent } from '../state/offline.svelte.ts';
+import {
+  isUnreached,
+  type ChangeWaiting,
+  type LetGo,
+  type OfflineSent,
+} from '../state/offline.svelte.ts';
 import { anotherAccount, isBackendError, sessionOver } from '../state/problems.ts';
 
 import type { QueueRow } from './tables.ts';
@@ -18,8 +23,8 @@ export interface WaitingQueue {
   first(): Promise<QueueRow | undefined>;
   /** Takes a change the server has answered out; whether the storage did. */
   done(row: QueueRow, card: FsrsCardView | undefined): Promise<boolean>;
-  /** Lets go of all that is of a workspace now closed to the session; whether the storage did. */
-  leave(workspaceId: string): Promise<boolean>;
+  /** Lets go of all that is of a workspace now closed to the session. */
+  leave(workspaceId: string): Promise<LetGo>;
 }
 
 /** The lock that keeps two tabs, which both hear of the connection, from sending the same change. */
@@ -52,8 +57,10 @@ async function sendAll(queue: WaitingQueue, send: SendChange): Promise<OfflineSe
       if (verdict === 'closed') {
         closed.push(error);
         if (sessionOver(error) || anotherAccount(error)) break;
-        if (await queue.leave(row.change.workspaceId)) continue;
-        break;
+        const lost = await queue.leave(row.change.workspaceId);
+        if (!lost) break;
+        refused.push(...lost);
+        continue;
       }
       refused.push(row.change);
     }
@@ -68,7 +75,7 @@ export async function sendInOrder(
   queue: WaitingQueue,
   send: SendChange,
 ): Promise<OfflineSent | undefined> {
-  // Only over HTTPS: without it, the server's count of a card's reviews still tells one sent twice.
+  // Only over HTTPS. Without it, two tabs that send at the same moment may both send a review.
   if (!('locks' in navigator)) return sendAll(queue, send);
   return navigator.locks.request(LOCK, { ifAvailable: true }, (lock) =>
     lock ? sendAll(queue, send) : undefined,

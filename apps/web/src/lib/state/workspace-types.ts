@@ -104,6 +104,8 @@ export interface ActiveTrip {
   readonly tripId: string;
   /** The trip as last read; none before the first read. */
   readonly trip: Container | undefined;
+  /** The note of it on the screen. */
+  readonly openNoteId?: string | undefined;
   readonly canDelete: boolean;
   /** Open, and the reader not on it. */
   readonly joinable: boolean;

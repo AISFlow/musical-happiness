@@ -18,51 +18,61 @@ import { underWorkspace } from './requests.ts';
 
 const RATINGS = ['again', 'hard', 'good', 'easy'] as const satisfies readonly FsrsRating[];
 
+/** What the server had of a workspace's cards as the run came to it. */
+interface Counted {
+  /** How often each card listed was reviewed. */
+  readonly reps: Map<string, number>;
+  /** Every card due before this is listed. */
+  readonly until: number;
+}
+
 /** Sends the changes of one run. */
 function newRun(http: Http): SendChange {
-  /** How often each card was reviewed, as the server had it as the run came to its workspace. */
-  const counted = new Map<string, Map<string, number>>();
+  const counted = new Map<string, Counted>();
 
-  async function countsOf(workspaceId: string, account: string): Promise<Map<string, number>> {
+  async function countsOf(workspaceId: string, account: string): Promise<Counted> {
     const known = counted.get(workspaceId);
     if (known) return known;
-    // By when they are due, the earliest first: the cards of a deck kept are among the first.
+    // By when they are due, the earliest first, and no more than so many.
     const { cards } = await http.request<Schemas['FsrsCardList']>(
       underWorkspace('/learning/fsrs/cards'),
       { workspaceId },
       { query: { limit: FSRS.listLimitMax }, account },
     );
-    const counts = new Map(cards.map((card) => [card.id, card.reps]));
+    const counts = {
+      reps: new Map(cards.map((card) => [card.id, card.reps])),
+      until: cards.length < FSRS.listLimitMax ? Infinity : (cards.at(-1)?.dueAt ?? 0),
+    };
     counted.set(workspaceId, counts);
     return counts;
   }
 
   /**
-   * Sends a review unless the server has it: its answer may have been lost, and a second
-   * review of a card would put it off twice.
+   * Sends a review unless the server is known to have it: its answer may have been lost,
+   * and a second review of a card would put it off twice.
    */
   async function review(
-    { workspaceId, cardId, rating, reps }: ReviewWaiting,
+    { workspaceId, cardId, rating, reps, dueAt }: ReviewWaiting,
     account: string,
   ): Promise<FsrsCardView | undefined> {
     const counts = await countsOf(workspaceId, account);
-    const now = counts.get(cardId);
+    const now = counts.reps.get(cardId);
     const place = { workspaceId, fsrsCardId: cardId };
-    if (now === undefined) {
-      // Due later than those listed, so reviewed since; or deleted, which this answers with 404.
+    if (now === undefined && dueAt !== null && dueAt < counts.until) {
+      // It would be listed, were it due as it was: reviewed since, or deleted, answered with 404.
       await http.request(underWorkspace('/learning/fsrs/cards/{fsrsCardId}/source'), place, {
         account,
       });
       return undefined;
     }
-    if (now > reps) return undefined;
+    if (now !== undefined && now > reps) return undefined;
     const json: Schemas['ReviewFsrsCard'] = { rating: RATINGS[(rating - 1) as 0 | 1 | 2 | 3] };
     const { card } = await http.request<Schemas['ReviewedFsrsCard']>(
       underWorkspace('/learning/fsrs/cards/{fsrsCardId}/review'),
       place,
       { method: 'POST', json, account },
     );
-    counts.set(card.id, card.reps);
+    counts.reps.set(card.id, card.reps);
     return card;
   }
 

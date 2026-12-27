@@ -155,7 +155,12 @@ export class ServerTrips implements Trips {
     return downloadWithProgress(this.#http, path, { workspaceId }, 'trip-template.xlsx');
   }
 
-  snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot> {
+  snapshot(
+    workspaceId: string,
+    tripId: string,
+    signal?: AbortSignal,
+    held?: boolean,
+  ): Promise<TripSnapshot> {
     return this.#offline.read(
       { kind: 'tripSnapshots', workspaceId, ids: [tripId] },
       async () => {
@@ -168,6 +173,7 @@ export class ServerTrips implements Trips {
         return { ...read, container: containerOf(read.container) };
       },
       signal,
+      held,
     );
   }
 
@@ -204,10 +210,19 @@ export class ServerTrips implements Trips {
     await this.#ask(path, { workspaceId, tripId, [key]: id }, { method: 'DELETE' });
   }
 
-  note(workspaceId: string, tripId: string, noteId: string): Promise<TripNoteDetail> {
+  note(
+    workspaceId: string,
+    tripId: string,
+    noteId: string,
+    held?: boolean,
+  ): Promise<TripNoteDetail> {
+    const path = '/trips/{tripId}/notes/{noteId}';
     const place = { workspaceId, tripId, noteId };
-    return this.#offline.read({ kind: 'tripNotes', workspaceId, ids: [tripId, noteId] }, async () =>
-      noteDetailOf(await this.#ask<Schemas['TripNote']>('/trips/{tripId}/notes/{noteId}', place)),
+    return this.#offline.read(
+      { kind: 'tripNotes', workspaceId, ids: [tripId, noteId] },
+      async () => noteDetailOf(await this.#ask<Schemas['TripNote']>(path, place)),
+      undefined,
+      held,
     );
   }
 

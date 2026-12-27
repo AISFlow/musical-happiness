@@ -8,13 +8,15 @@
  * change is taken: it would be lost with the page after its maker was told it is kept.
  */
 import type { FsrsCardList, FsrsCardView, FsrsRating } from '../state/fsrs-types.ts';
-import type {
-  ChangeWaiting,
-  CopyKind,
-  CopyPlace,
-  OfflineCopies,
-  OfflineVault,
-  ReviewWaiting,
+import {
+  within,
+  type ChangeWaiting,
+  type CopyKind,
+  type CopyPlace,
+  type LetGo,
+  type OfflineCopies,
+  type OfflineVault,
+  type ReviewWaiting,
 } from '../state/offline.svelte.ts';
 
 import { openIdbTables } from './idb-tables.ts';
@@ -39,8 +41,10 @@ export const MAX_COPIES: Readonly<Record<CopyKind, number>> = {
 };
 export const MAX_DECK_CARDS = 400;
 export const MAX_WAITING = 200;
-/** The longest copy, in characters of its JSON: a page or an article past it is not kept. */
+/** The longest copy, in characters of its JSON: a page or an article past it is not kept, a deck in part. */
 export const MAX_COPY_LENGTH = 1_000_000;
+/** How long the browser has to open its database: one that never does would keep a failed read waiting. */
+export const OPENED_WITHIN_MS = 3000;
 
 const RATINGS = { again: 1, hard: 2, good: 3, easy: 4 } as const satisfies Record<
   FsrsRating,
@@ -128,24 +132,34 @@ export class Vault implements OfflineVault {
     return kept ?? false;
   }
 
-  /** The deck as the server has it, but the cards whose review waits as they are here. */
+  /** The cards of the workspace with a review that waits: the server has them as they were before it. */
+  async #cardsWaiting(tx: Transaction, workspaceId: string): Promise<ReadonlySet<string>> {
+    return new Set(
+      (await this.#own(tx)).flatMap(({ change }) =>
+        change.kind === 'fsrs_review' && change.workspaceId === workspaceId ? [change.cardId] : [],
+      ),
+    );
+  }
+
+  /** The deck as the server has it, as much as one copy holds, but the cards whose review waits as they are here. */
   async #deckToKeep(
     tx: Transaction,
     deck: FsrsCardList,
     workspaceId: string,
     before: string | undefined,
   ): Promise<FsrsCardList> {
-    const waiting = new Set(
-      (await this.#own(tx)).flatMap(({ change }) =>
-        change.kind === 'fsrs_review' && change.workspaceId === workspaceId ? [change.cardId] : [],
-      ),
-    );
+    const waiting = await this.#cardsWaiting(tx, workspaceId);
     const here = before === undefined ? [] : readCopy('fsrsDecks', before).cards;
     const cards = [
       ...here.filter((card) => waiting.has(card.id)),
       ...deck.cards.filter((card) => !waiting.has(card.id)),
-    ];
-    return { ...deck, cards: cards.slice(0, MAX_DECK_CARDS) };
+    ].slice(0, MAX_DECK_CARDS);
+    let length = JSON.stringify({ ...deck, cards: [] }).length;
+    const past = cards.findIndex((card) => {
+      length += JSON.stringify(card).length + 1;
+      return length > MAX_COPY_LENGTH;
+    });
+    return { ...deck, cards: past < 0 ? cards : cards.slice(0, past) };
   }
 
   async copy<K extends CopyKind>(
@@ -169,21 +183,24 @@ export class Vault implements OfflineVault {
     }
   }
 
-  forget(gone: (place: CopyPlace) => boolean): Promise<boolean> {
-    return this.#write((tx) => this.#forget(tx, (key, kind) => gone(placeOf(kind, key))));
-  }
-
-  /** Lets go of the copies and of the changes that wait, of the owners and workspaces `lost` says. */
-  #lose(lost: (ownerId: string, workspaceId: string) => boolean): Promise<boolean> {
-    return this.#write(async (tx) => {
-      await this.#forget(tx, ([ownerId, workspaceId]) => lost(ownerId, workspaceId));
-      for (const { id, ownerId, change } of await tx.queue()) {
-        if (lost(ownerId, change.workspaceId)) await tx.deleteFromQueue(id);
-      }
+  forget(gone: (place: CopyPlace) => boolean): Promise<LetGo> {
+    return this.#run(async (tx) => {
+      await this.#forget(tx, (key, kind) => gone(placeOf(kind, key)));
+      return [];
     });
   }
 
-  prune(workspaces: ReadonlySet<string>): Promise<boolean> {
+  /** Lets go of the copies and of the changes that wait, of the owners and workspaces `lost` says. */
+  #lose(lost: (ownerId: string, workspaceId: string) => boolean): Promise<LetGo> {
+    return this.#run(async (tx) => {
+      await this.#forget(tx, ([ownerId, workspaceId]) => lost(ownerId, workspaceId));
+      const rows = (await tx.queue()).filter((row) => lost(row.ownerId, row.change.workspaceId));
+      for (const { id } of rows) await tx.deleteFromQueue(id);
+      return rows.flatMap((row) => (row.ownerId === this.#ownerId ? [row.change] : []));
+    });
+  }
+
+  prune(workspaces: ReadonlySet<string>): Promise<LetGo> {
     return this.#lose(
       (ownerId, workspaceId) => ownerId !== this.#ownerId || !workspaces.has(workspaceId),
     );
@@ -218,6 +235,15 @@ export class Vault implements OfflineVault {
     }));
   }
 
+  /**
+   * Takes the card as the server has it in, unless a review of it still waits: the next
+   * one is told from those the server has by how often the card was reviewed here.
+   */
+  async #takeCard(tx: Transaction, card: FsrsCardView): Promise<void> {
+    if ((await this.#cardsWaiting(tx, card.workspaceId)).has(card.id)) return;
+    await this.#putCard(tx, card);
+  }
+
   reviewLater(workspaceId: string, cardId: string, rating: FsrsRating) {
     const key = this.#key({ kind: 'fsrsDecks', workspaceId, ids: [] });
     return this.#run(async (tx) => {
@@ -225,6 +251,7 @@ export class Vault implements OfflineVault {
       const card = row && readCopy('fsrsDecks', row.json).cards.find((one) => one.id === cardId);
       if (!card || !(await this.#room(tx))) return undefined;
       const reviewed = reviewedHere(card, rating, this.#now());
+      const again = (await this.#cardsWaiting(tx, workspaceId)).has(cardId);
       await this.#putCard(tx, reviewed.card);
       await tx.addToQueue({
         ownerId: this.#ownerId,
@@ -234,6 +261,7 @@ export class Vault implements OfflineVault {
           cardId,
           rating: RATINGS[rating],
           reps: card.reps,
+          dueAt: again ? null : card.dueAt,
           reviewedAt: reviewed.log.reviewedAt,
         },
       });
@@ -242,7 +270,7 @@ export class Vault implements OfflineVault {
   }
 
   keepCard(card: FsrsCardView): Promise<boolean> {
-    return this.#write((tx) => this.#putCard(tx, card));
+    return this.#write((tx) => this.#takeCard(tx, card));
   }
 
   /** The article's change that waits: there is one at most, as a later one is taken into it. */
@@ -278,7 +306,10 @@ export class Vault implements OfflineVault {
     });
   }
 
-  keepItem(item: OfflineCopies['readerArticles']['item'], read: boolean): Promise<boolean> {
+  keepItem(
+    item: OfflineCopies['readerArticles']['item'],
+    markedAt: number | undefined,
+  ): Promise<boolean> {
     const place = {
       kind: 'readerArticles',
       workspaceId: item.workspaceId,
@@ -286,8 +317,10 @@ export class Vault implements OfflineVault {
     } as const;
     return this.#write(async (tx) => {
       const waiting = await this.#reading(tx, item.workspaceId, item.id);
-      if (waiting && read) await tx.deleteFromQueue(waiting.id);
-      const isRead = waiting && !read ? waiting.change.isRead : item.isRead;
+      // One marked after the server was told still waits to be sent: this answer is older.
+      const over = waiting && markedAt !== undefined && waiting.change.updatedAt <= markedAt;
+      if (over) await tx.deleteFromQueue(waiting.id);
+      const isRead = waiting && !over ? waiting.change.isRead : item.isRead;
       await this.#changeCopy(tx, place, (detail) => ({ ...detail, item: { ...item, isRead } }));
     });
   }
@@ -304,7 +337,7 @@ export class Vault implements OfflineVault {
       if (row) await tx.putCopy('readerArticles', key, { ...row, progress });
       const waiting = await this.#reading(tx, workspaceId, itemId);
       if (!waiting) return;
-      const change = { ...waiting.change, progress, updatedAt: this.#now() };
+      const change = { ...waiting.change, progress };
       await tx.putInQueue({ ...waiting, change });
     });
   }
@@ -321,7 +354,7 @@ export class Vault implements OfflineVault {
             if (now && JSON.stringify(now.change) === JSON.stringify(change)) {
               await tx.deleteFromQueue(id);
             }
-            if (card) await this.#putCard(tx, card);
+            if (card) await this.#takeCard(tx, card);
           }),
         leave: (closed) => this.#lose((_ownerId, workspaceId) => workspaceId === closed),
       },
@@ -340,12 +373,19 @@ export async function openVault(
   closed: () => void,
   newRun: () => SendChange,
 ): Promise<OfflineVault> {
-  let tables: Tables;
+  const opening = openIdbTables(closed);
+  let tables: Tables | undefined;
   try {
-    tables = await openIdbTables(closed);
+    tables = await within(opening, OPENED_WITHIN_MS);
+    // Opened after all, it is let go of at once: held, it could not be deleted.
+    if (!tables) {
+      const letGo = (late: Tables): void => {
+        late.close();
+      };
+      void opening.then(letGo, console.error);
+    }
   } catch {
     // Blocked, private, or full: whatever the reason, the page works as without a copy.
-    tables = memoryTables();
   }
-  return new Vault(tables, ownerId, newRun);
+  return new Vault(tables ?? memoryTables(), ownerId, newRun);
 }

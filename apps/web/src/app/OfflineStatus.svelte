@@ -18,23 +18,29 @@
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
 
   const offline = $derived(workspace.backend.offline);
-  /** What the address shows that a copy may stand in for; of a workspace, its due flashcards. */
+  /** What is shown that a copy may stand in for; of a workspace, its due flashcards. */
   const shown = $derived.by(() => {
-    const route = router.route;
+    const { route } = router;
+    const open = workspace.activeContainer;
     switch (route.kind) {
       case 'wiki':
-        return route.pageId;
+        return [route.pageId];
       case 'trip':
-        return route.tripId;
+        return [route.tripId, open?.kind === 'trip' ? open.openNoteId : undefined];
       case 'reader':
-        return route.readerItemId;
+        return [route.readerItemId];
       case 'reviewsToday':
-        return route.workspaceId;
+        return [route.workspaceId];
       default:
-        return undefined;
+        return [];
     }
   });
-  const savedAt = $derived(shown === undefined ? undefined : offline?.copies.get(shown));
+  /** When the copy shown was saved, or the older of two. */
+  const savedAt = $derived(
+    shown
+      .flatMap((id) => (id === undefined ? [] : (offline?.copies.get(id) ?? [])))
+      .sort((one, other) => one - other)[0],
+  );
   const moment = $derived({
     locale: workspace.locale,
     timeZone: workspace.regional.timeZone,

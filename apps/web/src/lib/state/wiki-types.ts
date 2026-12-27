@@ -105,7 +105,8 @@ export interface Wikis {
   createWiki(workspaceId: string, draft: WikiDraft): Promise<Container>;
   /** Every page of the wiki, in no promised order. For who reads it (an open one: who works there). */
   pages(wikiId: string): Promise<WikiPage[]>;
-  page(wikiId: string, pageId: string): Promise<WithReactions<WikiPageDetail>>;
+  /** With `held`, for one on the screen already: no copy takes its place. */
+  page(wikiId: string, pageId: string, held?: boolean): Promise<WithReactions<WikiPageDetail>>;
   /** For the wiki's editors. A parent or `after` that is no such page is 400. */
   createPage(wikiId: string, draft: PageDraft): Promise<WikiPageDetail>;
   /**

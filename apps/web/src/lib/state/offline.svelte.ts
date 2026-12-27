@@ -56,6 +56,8 @@ export interface ReviewWaiting {
   rating: 1 | 2 | 3 | 4;
   /** How often the card had been reviewed before: the server's count tells whether it has this one. */
   reps: number;
+  /** When the server had it due before; null where another review of it waits before this one. */
+  dueAt: number | null;
   reviewedAt: number;
 }
 
@@ -67,6 +69,7 @@ export interface ReadingWaiting {
   /** How far it was read, 0 to 1: kept on this device, as the server takes no such thing. */
   progress: number;
   isRead: boolean;
+  /** When it was marked so. */
   updatedAt: number;
 }
 
@@ -75,11 +78,14 @@ export type ChangeWaiting = ReviewWaiting | ReadingWaiting;
 /** What came of sending what waited. */
 export interface OfflineSent {
   sent: number;
-  /** Refused for good by the server, and given up. */
+  /** Given up: refused for good by the server, or of a workspace closed meanwhile. */
   refused: readonly ChangeWaiting[];
   /** The refusals that say the session, or a workspace, is closed (401). */
   closed: readonly unknown[];
 }
+
+/** The owner's changes that went with what was let go of; undefined where the storage refused, and has it all still. */
+export type LetGo = readonly ChangeWaiting[] | undefined;
 
 /** The storage, fetched on demand (`lib/offline/vault.ts`). What it answers says whether it kept a thing. */
 export interface OfflineVault {
@@ -88,9 +94,9 @@ export interface OfflineVault {
     place: CopyPlace<K>,
   ): Promise<{ value: OfflineCopies[K]; savedAt: number } | undefined>;
   /** Lets go of the copies `gone` says are of something the reader has no more. */
-  forget(gone: (place: CopyPlace) => boolean): Promise<boolean>;
+  forget(gone: (place: CopyPlace) => boolean): Promise<LetGo>;
   /** Lets go of all but what is the owner's in `workspaces`. */
-  prune(workspaces: ReadonlySet<string>): Promise<boolean>;
+  prune(workspaces: ReadonlySet<string>): Promise<LetGo>;
   waiting(): Promise<readonly ChangeWaiting[]>;
   /** Takes a review into the deck kept and the queue; nothing where it could not be kept. */
   reviewLater(
@@ -101,8 +107,8 @@ export interface OfflineVault {
   /** The card as the server has it now, in the deck kept. */
   keepCard(card: FsrsCardView): Promise<boolean>;
   readLater(workspaceId: string, itemId: string, isRead: boolean): Promise<ReaderItem | undefined>;
-  /** The article's marks as the server has them now; `read`, it was just told whether it is read. */
-  keepItem(item: ReaderItem, read: boolean): Promise<boolean>;
+  /** The article's marks as the server has them now; told whether it is read, when that was: `markedAt`. */
+  keepItem(item: ReaderItem, markedAt: number | undefined): Promise<boolean>;
   progress(workspaceId: string, itemId: string): Promise<number | undefined>;
   keepProgress(workspaceId: string, itemId: string, progress: number): Promise<boolean>;
   /** Sends what waits, one by one in order; undefined while another tab does, or where nothing can wait. */
@@ -136,30 +142,46 @@ export function isUnreached(error: unknown): boolean {
   return !isBackendError(error) || error.status === 0;
 }
 
+/** What `work` comes to, or nothing once `ms` have passed. */
+export function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((settle) => {
+    timer = setTimeout(settle, ms, undefined);
+  });
+  return Promise.race([work, late]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+/** How long the wipe waits for each of its steps: a tab, or a browser, that never answers holds nobody up. */
+const WIPED_WITHIN_MS = 2000;
+
 /**
  * Deletes the database, also where the storage was never fetched on this visit. Settles
- * once it is gone, or once it will be as soon as another tab lets go of it.
+ * once it is gone; where another tab will not let go of it the browser deletes it once
+ * that tab does, and that is not waited for.
  */
-export function deleteOfflineDatabase(): Promise<void> {
-  return new Promise((settle) => {
+export async function deleteOfflineDatabase(): Promise<void> {
+  const deleted = new Promise<void>((settle) => {
     const done = (): void => {
       settle();
     };
     try {
       const request = indexedDB.deleteDatabase(OFFLINE_DATABASE);
-      [request.onsuccess, request.onerror, request.onblocked] = [done, done, done];
+      [request.onsuccess, request.onerror] = [done, done];
     } catch {
       // A browser without this storage, or one that refuses it, has kept nothing.
       done();
     }
   });
+  await within(deleted, WIPED_WITHIN_MS);
 }
 
 export class Offline {
   /** When the copy now shown in place of an answer was saved, by the page, trip, article or workspace. */
   readonly copies = new SvelteMap<string, number>();
   waiting = $state.raw<readonly ChangeWaiting[]>([]);
-  /** Changes the server refused for good, until the reader has read that they were given up. */
+  /** Changes given up, refused or of a workspace lost, until the reader has read that they were. */
   refused = $state.raw<readonly ChangeWaiting[]>([]);
   /** Turned when the server has more than what is shown here: changes sent, or a connection back. */
   synced = $state(0);
@@ -170,6 +192,9 @@ export class Offline {
   /** Another one after each wipe: what began before finds its own gone, and writes nothing. */
   #vault: Promise<OfflineVault | undefined> | undefined;
   #sending: Promise<void> | undefined;
+  #wiping: Promise<void> | undefined;
+  /** Turned by each session and each end of one: what waited for a wipe goes on only for the last. */
+  #turn = 0;
 
   constructor(open: OpenVault) {
     this.#open = open;
@@ -181,17 +206,37 @@ export class Offline {
    */
   async session(ownerId: string, workspaces: readonly WorkspaceInfo[]): Promise<void> {
     const allowed = plainSet(workspaces.filter(canCacheWorkspace).map((one) => one.id));
-    if (allowed.size === 0) {
-      await this.wipe();
-      return;
+    const another = this.#owner !== undefined && this.#owner !== ownerId;
+    if (allowed.size === 0 || another) void this.wipe();
+    const turn = ++this.#turn;
+    if (this.#wiping) {
+      // Nothing is kept anew before what was kept is gone.
+      await this.#wiping;
+      if (turn !== this.#turn) return;
     }
-    // Not waited for: the browser opens the database only after it has deleted it.
-    if (this.#owner !== undefined && this.#owner !== ownerId) void this.wipe();
+    if (allowed.size === 0) return;
     [this.#owner, this.#allowed] = [ownerId, allowed];
     this.#vault ??= this.#opened(ownerId);
-    const vault = this.#vault;
-    await (await vault)?.prune(allowed);
-    await this.#recount(vault);
+    await this.#lose(this.#vault, (vault) => vault.prune(allowed));
+  }
+
+  /**
+   * Lets go of what the reader has no more, as `act` does; of everything, where the
+   * storage refuses that. The changes that went with it are told.
+   */
+  async #lose(
+    vault: Promise<OfflineVault | undefined> | undefined,
+    act: (vault: OfflineVault) => Promise<LetGo>,
+  ): Promise<void> {
+    const opened = await vault;
+    if (!opened) return;
+    const lost = await act(opened);
+    const given = lost ?? (await opened.waiting());
+    // Wiped meanwhile, by which all of it went.
+    if (this.#vault !== vault) return;
+    const wiped = lost ? undefined : this.wipe();
+    if (given.length > 0) this.refused = [...this.refused, ...given];
+    await (wiped ?? this.#recount(vault));
   }
 
   /** Workspaces the reader has no more, or that are closed to this session: what is of them goes. */
@@ -200,8 +245,7 @@ export class Offline {
     const allowed = plainSet([...this.#allowed].filter((id) => !lost.has(id)));
     if (allowed.size === this.#allowed.size) return;
     this.#allowed = allowed;
-    const vault = this.#vault;
-    void vault?.then((opened) => opened?.prune(allowed)).then(() => this.#recount(vault));
+    void this.#lose(this.#vault, (vault) => vault.prune(allowed));
   }
 
   #opened(ownerId: string): Promise<OfflineVault | undefined> {
@@ -217,18 +261,27 @@ export class Offline {
   }
 
   #letGo(): void {
+    this.#turn += 1;
     [this.#vault, this.#owner, this.#allowed] = [undefined, undefined, plainSet()];
     [this.waiting, this.refused] = [[], []];
     this.copies.clear();
   }
 
-  /** Everything goes, at once: the session is over, or another account's. */
+  /** Everything goes, at once: the session is over, or another account's. Settles once it is gone. */
   async wipe(): Promise<void> {
     const vault = this.#vault;
     this.#letGo();
-    // Not waited for: the database is deleted whether or not the storage's code ever comes.
-    void vault?.then((opened) => opened?.close());
-    await deleteOfflineDatabase();
+    const wiping = (async () => {
+      // This page's own hold on the database would keep it from being deleted.
+      if (vault) {
+        const closed = vault.then((opened) => opened?.close());
+        await within(closed, WIPED_WITHIN_MS);
+      }
+      await deleteOfflineDatabase();
+    })();
+    this.#wiping = wiping;
+    await wiping;
+    if (this.#wiping === wiping) this.#wiping = undefined;
   }
 
   /** The storage, if something of `workspaceId` may be kept in it. */
@@ -254,13 +307,15 @@ export class Offline {
   }
 
   /**
-   * What `ask` answers, a copy of it kept; where no answer came, the copy kept last.
+   * What `ask` answers, a copy of it kept; where no answer came, the copy kept last, but
+   * none where the caller has what it asks for on the screen (`held`): that may be newer.
    * What the server refuses (403, 404) is kept no longer.
    */
   async read<K extends CopyKind>(
     place: CopyPlace<K>,
     ask: () => Promise<OfflineCopies[K]>,
     signal?: AbortSignal,
+    held = false,
   ): Promise<OfflineCopies[K]> {
     const { workspaceId } = place;
     const vault = this.#vaultFor(workspaceId);
@@ -274,11 +329,9 @@ export class Offline {
       if (signal?.aborted) throw error;
       if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
         this.copies.delete(shown);
-        void this.#with(vault, workspaceId, (opened) =>
-          opened.forget((one) => isUnder(one, place)),
-        );
+        void this.#lose(vault, (opened) => opened.forget((one) => isUnder(one, place)));
       }
-      if (!isUnreached(error)) throw error;
+      if (held || !isUnreached(error)) throw error;
       const kept = await this.#with(vault, workspaceId, (opened) => opened.copy(place));
       if (!kept || signal?.aborted || this.#vaultFor(workspaceId) !== vault) throw error;
       if (!isBackendError(error)) console.error(error);
@@ -322,8 +375,8 @@ export class Offline {
     void this.#later(card.workspaceId, (vault) => vault.keepCard(card));
   }
 
-  keepItem(item: ReaderItem, read: boolean): void {
-    void this.#later(item.workspaceId, (vault) => vault.keepItem(item, read));
+  keepItem(item: ReaderItem, markedAt: number | undefined): void {
+    void this.#later(item.workspaceId, (vault) => vault.keepItem(item, markedAt));
   }
 
   progress(workspaceId: string, itemId: string): Promise<number | undefined> {
@@ -340,8 +393,8 @@ export class Offline {
 
   /** The reader has no more access to the containers `gone` names, by the workspace of each. */
   forgetContainers(gone: (containerId: string, workspaceId: string) => boolean): void {
-    void this.#vault?.then((vault) =>
-      vault?.forget(
+    void this.#lose(this.#vault, (vault) =>
+      vault.forget(
         ({ kind, workspaceId, ids: [containerId = ''] }) =>
           kind !== 'readerArticles' && kind !== 'fsrsDecks' && gone(containerId, workspaceId),
       ),
