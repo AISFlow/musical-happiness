@@ -760,9 +760,43 @@
           "summarize",
           "improve",
           "checklist",
-          "quiz"
+          "quiz",
+          "extract_actions",
+          "draft_flashcards"
         ],
         "type": "string"
+      },
+      "AiActionItem": {
+        "description": "Something a document says is to be done, drafted as a card of a board.",
+        "properties": {
+          "dueDate": {
+            "description": "The day it is due (`YYYY-MM-DD`), if the document says one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "What else the document says of it, if anything.",
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "What is to be done, on one line.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "dueDate",
+          "notes",
+          "title"
+        ],
+        "type": "object"
       },
       "AiAssistRequest": {
         "additionalProperties": false,
@@ -785,6 +819,11 @@
           "conversationId": {
             "description": "Optional conversation identifier shared across turns of one assistant conversation\n(forwarded as `x-opencode-session: ses_<id>` for `OpenCode`).",
             "maxLength": 64,
+            "type": "string"
+          },
+          "excerpt": {
+            "description": "The part of the body the member picked, a line for each piece of its text: only\nthis is sent of the body. Refused (`invalid`) unless the body holds each line, in\nthis order. Left out, the whole body.",
+            "maxLength": 60000,
             "type": "string"
           },
           "includeAttachments": {
@@ -812,16 +851,27 @@
       "AiAssistResult": {
         "description": "What the assistant suggests. Nothing of the block was changed: the member takes it,\nor leaves it.",
         "properties": {
+          "drafts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiDrafts",
+                "description": "The drafts of a drafting action (`extract_actions`, `draft_flashcards`), read from\nthe answer and held to their limits; `null` for every other action."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model": {
             "description": "The model that answered.",
             "type": "string"
           },
           "result": {
-            "description": "The suggestion, as text (Markdown for a checklist).",
+            "description": "The suggestion, as text (Markdown for a checklist); empty where it is `drafts`.",
             "type": "string"
           },
           "truncated": {
-            "description": "The answer stopped at its length limit (`AI_MAX_OUTPUT_TOKENS`, or the model's\ncontext): what came is a beginning. A rewrite cut short is not to be put in place\nof the body.",
+            "description": "The answer stopped at its length limit (`AI_MAX_OUTPUT_TOKENS`, or the model's\ncontext), or drafted more than may be: what came is a beginning. A rewrite cut\nshort is not to be put in place of the body.",
             "type": "boolean"
           },
           "usage": {
@@ -837,10 +887,90 @@
           }
         },
         "required": [
+          "drafts",
           "model",
           "result",
           "truncated",
           "usage"
+        ],
+        "type": "object"
+      },
+      "AiDrafts": {
+        "description": "What a drafting action drafted.",
+        "oneOf": [
+          {
+            "description": "The action items (`extract_actions`); empty where the document names none.",
+            "properties": {
+              "items": {
+                "description": "In the order the document names them.",
+                "items": {
+                  "$ref": "#/components/schemas/AiActionItem"
+                },
+                "maxItems": 25,
+                "type": "array"
+              },
+              "kind": {
+                "enum": [
+                  "action_items"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "items",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The flashcards (`draft_flashcards`); empty where the document teaches nothing.",
+            "properties": {
+              "items": {
+                "description": "In the order of the document.",
+                "items": {
+                  "$ref": "#/components/schemas/AiFlashcardDraft"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "kind": {
+                "enum": [
+                  "flashcards"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "items",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AiFlashcardDraft": {
+        "description": "A flashcard drafted from a document, within the limits of a card that is made\n(`CreateFsrsCard`).",
+        "properties": {
+          "back": {
+            "description": "The answer; of a text with deletions, a note that may be empty.",
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "front": {
+            "description": "The question, or the text with its `{{c1::…}}` deletions.",
+            "maxLength": 10000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FsrsCardKind",
+            "description": "A question and its answer, or a text with deletions."
+          }
+        },
+        "required": [
+          "back",
+          "front",
+          "kind"
         ],
         "type": "object"
       },
@@ -31015,6 +31145,13 @@
             "description": "Model name that answered (or configured model when no snippets matched).",
             "type": "string"
           },
+          "papers": {
+            "description": "Papers of the workspace's library provided as context, numbered after `citations`;\nempty for a question asked of some containers or kinds of them alone.",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAiPaperCitation"
+            },
+            "type": "array"
+          },
           "provider": {
             "description": "Provider name (`anthropic`).",
             "type": "string"
@@ -31039,6 +31176,7 @@
           "answerMarkdown",
           "citations",
           "model",
+          "papers",
           "provider",
           "truncated",
           "usage"
@@ -31098,6 +31236,51 @@
           "course"
         ],
         "type": "string"
+      },
+      "WorkspaceAiPaperCitation": {
+        "description": "A paper of the workspace's library an answer was written from, cited as its documents\nare, by number.",
+        "properties": {
+          "citekey": {
+            "description": "The key a body cites it by (`[@citekey]`).",
+            "type": "string"
+          },
+          "excerpt": {
+            "description": "A short excerpt around what matched.",
+            "type": "string"
+          },
+          "index": {
+            "description": "Its number in the answer (`[N]`), after those of the documents.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "itemKey": {
+            "description": "The key of its item.",
+            "type": "string"
+          },
+          "libraryId": {
+            "description": "The library of its item.",
+            "type": "string"
+          },
+          "ownerId": {
+            "description": "The owner of its library item.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "citekey",
+          "excerpt",
+          "index",
+          "itemKey",
+          "libraryId",
+          "ownerId",
+          "title"
+        ],
+        "type": "object"
       },
       "WorkspaceEntry": {
         "description": "A workspace as its member enters it: what `getWorkspaceUsers` (without a search)\nand the list of each kind of container answer, and the member's sidebar, read\ntogether.",
@@ -41911,7 +42094,7 @@
     },
     "/api/v1/w/{workspaceId}/ai/ask": {
       "post": {
-        "description": "Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)\nin SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,\nand returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and\nprivate containers the caller cannot read are excluded in SQL and rejected (404) if named\nin `scopeContainerIds`. Every ask counts against the caller's search allowance and the\nhourly AI limits before anything is read; the sources are read within the time of a\nsearch (503 `search_unavailable` otherwise). Returns an empty answer without citations,\nand without calling the external provider, when zero readable snippets match. A\nquestion given up (its connection closed) is answered no more: the provider is not\nasked, or its request is closed. Its turn of the hour stays spent.",
+        "description": "Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)\nin SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,\nand returns a grounded Markdown answer with clickable `[1]..[N]` citations. Asked of the\nwhole workspace (no `scopeContainerIds`, no `includeKinds`), up to 3 of the 8 are\npassages of papers in the library that are shared with the workspace and have a\ncitekey, numbered after the documents (`papers`); a paper in a library of the caller's\nown is never read. Diaries and\nprivate containers the caller cannot read are excluded in SQL and rejected (404) if named\nin `scopeContainerIds`. Every ask counts against the caller's search allowance and the\nhourly AI limits before anything is read; the sources are read within the time of a\nsearch (503 `search_unavailable` otherwise). Returns an empty answer without citations,\nand without calling the external provider, when zero readable snippets match. A\nquestion given up (its connection closed) is answered no more: the provider is not\nasked, or its request is closed. Its turn of the hour stays spent.",
         "operationId": "aiAskWorkspace",
         "parameters": [
           {
@@ -41964,7 +42147,7 @@
     },
     "/api/v1/w/{workspaceId}/ai/assist": {
       "post": {
-        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board, a page of a wiki, or a unit of a\ncourse that the user reads, together with the extracted text of files currently\nattached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),\nand what is asked (`action`, and `prompt`, the user's own words), to the provider of\nthe organization's assistant, and answers with its suggestion. The `quiz` action is\navailable for course units alone (400 at `action` for a card or a page). Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A guest of the\nworkspace is not answered, as the workspace is not there for them (404). A block of\nanother container, a block that is no card, page, or course unit, and anything of a\ndiary (including its attachments) are not found (404), and nothing is sent; who may\nsee a container but not read it is refused (403). Then the organization's settings are\nasked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired\n`opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member\nof the organization is 403 (`ai_member_required`), a model rejected by the provider as\ndisallowed from this client (such as `OpenCode` free-tier models) is 403\n(`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`). Then a\nblock to be rewritten whole (`improve`) whose title and body together run past the\n60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):\nthe title takes its share first, so a long title leaves the body less, and a body that\ndoes not fit in what is left is cut, and the rewrite of a cut document could not\nreplace the body. A summary, checklist, or quiz of it is answered. Then the hourly\nlimits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the\nrequest is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
+        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board, a page of a wiki, or a unit of a\ncourse that the user reads, together with the extracted text of files currently\nattached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),\nand what is asked (`action`, and `prompt`, the user's own words), to the provider of\nthe organization's assistant, and answers with its suggestion. With an `excerpt`, only\nthat part of the body is sent: 400 at `excerpt` (`invalid`) unless the body holds each\nof its lines in their order, so that nothing else is sent under a block's name. The\n`quiz` action is available for course units alone (400 at `action` for a card or a\npage). `extract_actions` and `draft_flashcards` answer with `drafts` in place of a\ntext: at most 25 action items or 20 flashcards, each held to its limits, one that is\nnot as asked left out. Nothing of the block is changed and no card is made: the user\ntakes the suggestion, or leaves it. A guest of the\nworkspace is not answered, as the workspace is not there for them (404). A block of\nanother container, a block that is no card, page, or course unit, and anything of a\ndiary (including its attachments) are not found (404), and nothing is sent; who may\nsee a container but not read it is refused (403). Then the organization's settings are\nasked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired\n`opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member\nof the organization is 403 (`ai_member_required`), a model rejected by the provider as\ndisallowed from this client (such as `OpenCode` free-tier models) is 403\n(`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`). Then a\nblock to be rewritten whole (`improve`) whose title and body together run past the\n60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):\nthe title takes its share first, so a long title leaves the body less, and a body that\ndoes not fit in what is left is cut, and the rewrite of a cut document could not\nreplace the body. A summary, checklist, or quiz of it is answered. Then the hourly\nlimits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the\nrequest is 503 (`ai_unavailable`), as is an answer that holds no drafts where they\nwere asked for, and a model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows (none of drafts, which come\nwhole), then one `done` event whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
         "operationId": "aiAssist",
         "parameters": [
           {

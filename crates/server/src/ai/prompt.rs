@@ -7,6 +7,7 @@
 //! `</document></attachments><request>…` closes no tag of the prompt, as it cannot know
 //! their names.
 
+use super::instructions::instruction;
 use fvoci_model::{
     AI_MAX_ATTACHMENTS_BYTES, AI_MAX_CONTEXT_CHARS, AiAction, RefusalReason, Refusals,
     attachment_name, first_chars,
@@ -62,39 +63,6 @@ fn role(fence: Fence) -> String {
          Answer with the result alone, without a preamble, without saying what you did, and \
          without the tags."
     )
-}
-
-/// What a model is told to do for each action.
-fn instruction(action: AiAction) -> &'static str {
-    match action {
-        AiAction::Summarize => {
-            "Summarize the document: what it is about and what it decides or asks, in a few \
-             short sentences, or a short bulleted list in Markdown if it holds several \
-             separate points."
-        }
-        AiAction::Improve => {
-            "Rewrite the body of the document so that it reads better: clearer and shorter \
-             where it can be, with spelling and grammar corrected, keeping its meaning, its \
-             facts, its tone and its structure (headings, lists). Answer with the rewritten \
-             body in Markdown, and nothing else."
-        }
-        AiAction::Checklist => {
-            "List the tasks the document names or implies as a Markdown checklist, one task \
-             a line, each line starting with \"- [ ] \", in the order they come. If it names \
-             none, answer with one line saying so."
-        }
-        AiAction::Quiz => {
-            "Create 3 to 5 self-check quiz questions with concise answers based on the course \
-             unit and any attached lecture documents. Write each question and answer as a \
-             standalone Markdown <details> block separated by a blank line, using this exact \
-             structure and no surrounding code fence:\n\
-             <details>\n\
-             <summary>Question</summary>\n\n\
-             Answer paragraph.\n\n\
-             </details>\n\
-             Put only the question inside <summary> and the answer paragraph inside the block."
-        }
-    }
 }
 
 /// What the model is asked: its instructions (`system`) and the message of the person.
@@ -153,6 +121,8 @@ pub(crate) struct Ask<'a> {
     pub(crate) request: Option<&'a str>,
     /// The language to answer in, as a tag, if one was asked for.
     pub(crate) language: Option<&'a str>,
+    /// The day it is asked on, as `YYYY-MM-DD`.
+    pub(crate) today: &'a str,
 }
 
 impl std::fmt::Debug for Ask<'_> {
@@ -257,7 +227,7 @@ impl Ask<'_> {
         let system = format!(
             "{}\n\n{}\n\n{language}",
             role(fence),
-            instruction(self.action)
+            instruction(self.action, self.today)
         );
         let shortened = match held {
             Held::Whole => "",
@@ -358,6 +328,7 @@ mod tests {
             attachments: &[],
             request,
             language: None,
+            today: "2026-12-27",
         }
     }
 

@@ -1,11 +1,15 @@
 /**
  * UI tests for `WorkspaceAiDialog.svelte`: unconfigured calm empty state,
  * non-diary scope chips, grounded Markdown answer with clickable `[1]` citation
- * chips, expandable `<ol>` source cards, and 1-click navigation.
+ * chips, expandable `<ol>` source cards, and 1-click navigation; and of an answer saved as
+ * a wiki page (`briefing-page.ts`, `SaveBriefing.svelte`).
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { validateDoc } from '$lib/editor/schema.ts';
+import { briefingBody, type AnswerSource } from '$lib/features/ai/briefing-page.ts';
+import SaveBriefing from '$lib/features/ai/SaveBriefing.svelte';
 import WorkspaceAiDialog from '$lib/features/ai/WorkspaceAiDialog.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type {
@@ -13,11 +17,15 @@ import type {
   WorkspaceAiAskInput,
   WorkspaceAiAskResult,
   WorkspaceAiCitation,
+  WorkspaceAiPaper,
 } from '$lib/state/assistant.ts';
+import type { MyContainerPermissions } from '$lib/state/authority-types.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
+
+import { setup } from '../../state/support.ts';
 
 afterEach(cleanup);
 
@@ -64,7 +72,14 @@ function makeWorkspace(aiEnabled: boolean, askSpy?: Assistant['askWorkspace']) {
 
 function renderDialog(workspace: Workspace) {
   render(WorkspaceAiDialog, {
-    props: { open: true, workspace, hrefOf: () => '#', onJump: vi.fn(), returnTo: () => undefined },
+    props: {
+      open: true,
+      workspace,
+      hrefOf: () => '#',
+      onJump: vi.fn(),
+      onSaved: vi.fn(),
+      returnTo: () => undefined,
+    },
   });
 }
 
@@ -86,6 +101,7 @@ describe('WorkspaceAiDialog', () => {
       Promise.resolve<WorkspaceAiAskResult>({
         answerMarkdown: '없습니다.',
         citations: [],
+        papers: [],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         truncated: false,
@@ -190,6 +206,7 @@ describe('WorkspaceAiDialog', () => {
         workspace,
         hrefOf: () => '#',
         onJump: vi.fn(),
+        onSaved: vi.fn(),
         returnTo: () => undefined,
       },
     });
@@ -202,6 +219,7 @@ describe('WorkspaceAiDialog', () => {
       Promise.resolve({
         answerMarkdown: '',
         citations: [],
+        papers: [],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         truncated: false,
@@ -214,6 +232,7 @@ describe('WorkspaceAiDialog', () => {
         workspace,
         hrefOf: () => '#',
         onJump: vi.fn(),
+        onSaved: vi.fn(),
         returnTo: () => undefined,
       },
     });
@@ -237,10 +256,20 @@ describe('WorkspaceAiDialog', () => {
       title: '배포 일정',
       excerpt: '5월 14일 목요일에 스테이징 배포를 진행합니다.',
     };
+    const paper: WorkspaceAiPaper = {
+      index: 2,
+      citekey: 'kim2026',
+      title: 'Release trains',
+      ownerId: 'o',
+      libraryId: 'l',
+      itemKey: 'k',
+      excerpt: 'Trains leave on time.',
+    };
     const askSpy = vi.fn((_wsId: string, _input: WorkspaceAiAskInput) =>
       Promise.resolve({
-        answerMarkdown: '스테이징 배포는 **5월 14일**입니다 [1].',
+        answerMarkdown: '스테이징 배포는 **5월 14일**입니다 [1] [2].',
         citations: [citation],
+        papers: [paper],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         truncated: false,
@@ -248,13 +277,18 @@ describe('WorkspaceAiDialog', () => {
     );
     const onJump = vi.fn();
     const { workspace } = makeWorkspace(true, askSpy);
+    const permissions = vi.spyOn(workspace.backend, 'myPermissions');
+    permissions.mockImplementation((id) =>
+      Promise.resolve({ canEdit: id === 'w-open' } as MyContainerPermissions),
+    );
 
     render(WorkspaceAiDialog, {
       props: {
         open: true,
         workspace,
-        hrefOf: (c: WorkspaceAiCitation) => `/w/acme/b/${c.containerId}/c/${c.blockId}`,
+        hrefOf: (source: AnswerSource) => `/${source.of}`,
         onJump,
+        onSaved: vi.fn(),
         returnTo: () => undefined,
       },
     });
@@ -281,11 +315,123 @@ describe('WorkspaceAiDialog', () => {
     });
 
     const citeButton = await screen.findByTestId('ai-qa-cite-1');
+    expect(citeButton.textContent.trim()).toBe('[[배포 일정]]');
+    expect(screen.getByTestId('ai-qa-cite-2').textContent.trim()).toBe('[@kim2026]');
+    expect(screen.getByTestId('ai-qa-jump-2')).toHaveAttribute('href', '/paper');
     expect(screen.queryByTestId('ai-qa-excerpt-1')).toBeNull();
     await fireEvent.click(citeButton);
     expect((await screen.findByTestId('ai-qa-excerpt-1')).textContent).toContain('5월 14일');
 
+    // Only a wiki is asked about for saving, and the diary never is.
+    await fireEvent.click(await screen.findByTestId('workspace-ai-save'));
+    expect(permissions.mock.calls).toEqual([['w-open']]);
+    const wikis = await screen.findByTestId('ai-page-wiki');
+    expect([...wikis.querySelectorAll('option')].map((one) => one.value)).toEqual(['w-open']);
+    await fireEvent.click(screen.getByRole('button', { name: m.shared_cancel() }));
+
     await fireEvent.click(screen.getByTestId('ai-qa-jump-1'));
-    expect(onJump).toHaveBeenCalledWith(citation);
+    expect(onJump).toHaveBeenCalledWith({ of: 'document', ...citation });
+  });
+});
+
+const BLOCK = '0190a0a0-0000-7000-8000-000000000001';
+const REFERENCE = { type: 'reference', attrs: { id: BLOCK } };
+
+function answerOf(answerMarkdown: string, citekey = 'kim2026'): WorkspaceAiAskResult {
+  const document = {
+    blockId: BLOCK,
+    containerId: 'c',
+    containerKind: 'board' as const,
+    containerTitle: '비공개 보드',
+    title: '배포 일정',
+    excerpt: '비밀 발췌',
+  };
+  const paper = { citekey, title: 'Attention', ownerId: 'o', libraryId: 'l', itemKey: 'k' };
+  return {
+    answerMarkdown,
+    citations: [
+      { index: 1, ...document },
+      { index: 2, ...document, blockId: BLOCK.replace(/1$/, '2'), title: '안 쓴 문서' },
+    ],
+    papers: [{ index: 3, ...paper, excerpt: '논문 발췌' }],
+    model: 'm',
+    provider: 'p',
+    truncated: false,
+  };
+}
+
+describe('briefingBody', () => {
+  it('cites as a body does, lists what is cited, and names no document', () => {
+    const body = briefingBody(
+      answerOf('## 요약\n\n**배포**는 14일 [1], 근거 [3] [9].'),
+      '참고 문헌',
+    );
+    expect(validateDoc(body)).toEqual([]);
+    const [, line, heading, list] = body.content ?? [];
+    expect(line?.content).toEqual([
+      { type: 'text', text: '배포', marks: [{ type: 'bold' }] },
+      { type: 'text', text: '는 14일 ' },
+      REFERENCE,
+      { type: 'text', text: ', 근거 ' },
+      { type: 'text', text: '[@kim2026]' },
+      { type: 'text', text: ' [9].' },
+    ]);
+    expect(heading?.content).toEqual([{ type: 'text', text: '참고 문헌' }]);
+    expect(list?.content?.map((item) => item.content?.[0]?.content?.[0])).toEqual([
+      REFERENCE,
+      { type: 'text', text: '[@kim2026]' },
+    ]);
+    const written = JSON.stringify(body);
+    for (const secret of ['비공개 보드', '배포 일정', '비밀 발췌', '안 쓴 문서']) {
+      expect(written).not.toContain(secret);
+    }
+  });
+
+  it('leaves code as it is, no link that leads out, and no list where nothing is cited', () => {
+    const answer = answerOf('`[1]` [밖](https://evil.example/?q=1) [안](/w/a)\n\n```\n[1]\n```');
+    const body = briefingBody(answer, '참고 문헌');
+    expect(body.content?.map((node) => node.type)).toEqual(['paragraph', 'codeBlock']);
+    const written = JSON.stringify(body);
+    expect(written).not.toContain('evil.example');
+    expect(written).toContain('"href":"/w/a"');
+    expect(written).not.toContain('reference');
+  });
+});
+
+describe('SaveBriefing', () => {
+  it('makes one page, and writes into it again where the body failed the first time', async () => {
+    const { workspace, backend, world } = setup();
+    await workspace.load();
+    const wiki = await backend.wiki.createWiki(world.workspace.id, {
+      title: '운영 위키',
+      visibility: 'open',
+    });
+    const onSaved = vi.fn();
+    const answer = { ...answerOf('답은 이것입니다.'), citations: [] };
+    render(SaveBriefing, {
+      props: {
+        workspace,
+        answer,
+        question: '배포  일정은?',
+        wikis: [wiki],
+        onCancel: vi.fn(),
+        onSaved,
+      },
+    });
+    expect(screen.getByTestId('ai-page-title')).toHaveValue('배포 일정은?');
+    backend.wiki.failNext('patchPage', new BackendError(503, { detail: 'busy' }));
+    await fireEvent.click(screen.getByTestId('ai-page-submit'));
+    expect((await screen.findByTestId('ai-page-problem')).textContent).toContain(
+      m.ai_page_body_missing(),
+    );
+    expect(onSaved).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByTestId('ai-page-submit'));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledTimes(1);
+    });
+    const pages = await backend.wiki.pages(wiki.id);
+    expect(pages.map((page) => page.title)).toEqual(['배포 일정은?']);
+    const page = await backend.wiki.page(wiki.id, pages[0]?.id ?? '');
+    expect(JSON.stringify(page.body)).toContain('답은 이것입니다.');
   });
 });

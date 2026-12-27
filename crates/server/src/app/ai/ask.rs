@@ -8,28 +8,30 @@
 //! the database is: one of the searches that may run at once (and of the fewer the
 //! assistant may hold of them), within the time of a search, or a 503
 //! (`search_unavailable`), and then its turn is given back: a reading cut off costs
-//! what a search costs. When nothing readable matches, the answer is empty and no
-//! citation is given, and the provider is not asked. The answer is written within the
-//! deadline of a question (`AiService::ask_deadline`); what was written by then is the
-//! answer, marked truncated. A question its client gives up (Stop, a dialog or tab closed)
-//! is given up here too: its reading is waited for no more (it ends by its own deadline),
-//! and the provider is not asked, or its request is closed. Its turn stays spent, as every
-//! ask's does: a client that asks and goes away does not read the sources past its limit.
+//! what a search costs. Papers are among the sources only of a question asked of the
+//! whole workspace, and only those everyone in it reads (`Store::paper_passages`). When
+//! nothing readable matches, the answer is empty and no citation is given, and the
+//! provider is not asked. The answer is written within the deadline of a question
+//! (`AiService::ask_deadline`); what was written by then is the answer, marked truncated.
+//! A question its client gives up (Stop, a dialog or tab closed) is given up here too: its
+//! reading is waited for no more (it ends by its own deadline), and the provider is not
+//! asked, or its request is closed. Its turn stays spent, as every ask's does: a client
+//! that asks and goes away does not read the sources past its limit.
 
 use std::collections::HashSet;
 
-use fvoci_model::ai::{
-    AI_WORKSPACE_EXCERPT_MAX_CHARS, AI_WORKSPACE_MAX_SNIPPETS, AI_WORKSPACE_SNIPPET_MAX_CHARS,
-    WorkspaceAiAskRequest, WorkspaceAiAskResult, WorkspaceAiCitation,
-};
+use fvoci_model::ai::{AI_WORKSPACE_MAX_SNIPPETS, WorkspaceAiAskRequest, WorkspaceAiAskResult};
 use fvoci_model::{ContainerKinds, OrgKind};
-use fvoci_store::org_ai::{WorkspaceAiQuery, WorkspaceAiSnippet};
+use fvoci_store::StoreError;
+use fvoci_store::org_ai::WorkspaceAiQuery;
+use fvoci_store::paper::PaperPassageQuery;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::terms::{build_citation_excerpt, build_prompt_snippet, extract_query_terms};
+use super::sources::{MAX_PAPERS, QaSources};
+use super::terms::extract_query_terms;
 use super::{App, READ_DENIED};
-use crate::ai::{WORKSPACE_ANSWER_MAX_TOKENS, WorkspaceAsk, WorkspaceSource};
+use crate::ai::WORKSPACE_ANSWER_MAX_TOKENS;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 use crate::search;
@@ -74,14 +76,22 @@ impl App {
         let turn = self.take_ai_turn(user_id, &org_id)?;
 
         let terms = extract_query_terms(&request.question);
-        let reading = self.retrieve_qa_snippets(WorkspaceAiQuery {
+        let papers = (request.scope_container_ids.is_empty() && request.include_kinds.is_empty())
+            .then(|| PaperPassageQuery {
+                caller_id: user_id.to_owned(),
+                workspace_id: workspace_id.to_owned(),
+                terms: terms.clone(),
+                limit: MAX_PAPERS,
+            });
+        let documents = WorkspaceAiQuery {
             workspace_id: workspace_id.to_owned(),
             user_id: user_id.to_owned(),
             scope_container_ids: scoped_ids,
             include_kinds: request.resolved_kinds(),
             terms: terms.clone(),
             limit: AI_WORKSPACE_MAX_SNIPPETS,
-        });
+        };
+        let reading = self.read_qa_sources(documents, papers);
         let read = tokio::select! {
             biased;
             () = given_up.cancelled() => Err(ask_given_up()),
@@ -92,12 +102,13 @@ impl App {
         {
             self.give_back_ai_turn(user_id, &org_id, turn);
         }
-        let snippets = read?;
+        let sources = read?;
 
-        if snippets.is_empty() {
+        if sources.is_empty() {
             return Ok(WorkspaceAiAskResult {
                 answer_markdown: String::new(),
                 citations: Vec::new(),
+                papers: Vec::new(),
                 model: resolved.model,
                 provider: resolved.provider.as_str().to_owned(),
                 usage: None,
@@ -105,30 +116,9 @@ impl App {
             });
         }
 
-        let (prompt_snippets, mut citations) = prepare_citations(&snippets, &terms);
-        let sources: Vec<WorkspaceSource<'_>> = snippets
-            .iter()
-            .zip(prompt_snippets.iter())
-            .zip(citations.iter())
-            .map(|((snippet, text), citation)| WorkspaceSource {
-                index: citation.index,
-                kind: snippet.container_kind,
-                container_title: &snippet.container_title,
-                title: &snippet.title,
-                snippet: text,
-            })
-            .collect();
-        let (prompt, sent) = WorkspaceAsk {
-            question: request.question.trim(),
-            sources: &sources,
-            language: request.language.as_deref(),
-        }
-        .prompt();
-        // A source the context had no room for was not seen: it is not cited.
-        citations.truncate(sent);
-
+        let asked = sources.ask(request, &terms);
         let answering =
-            self.complete_prompt_by(&resolved, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
+            self.complete_prompt_by(&resolved, &asked.prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
         let completed = tokio::select! {
             biased;
             () = given_up.cancelled() => return Err(ask_given_up()),
@@ -137,12 +127,14 @@ impl App {
         tracing::debug!(
             user_id,
             workspace_id,
-            citation_count = citations.len(),
+            citation_count = asked.citations.len(),
+            paper_count = asked.papers.len(),
             "AiAskWorkspace"
         );
         Ok(WorkspaceAiAskResult {
             answer_markdown: completed.result,
-            citations,
+            citations: asked.citations,
+            papers: asked.papers,
             model: completed.model,
             provider: resolved.provider.as_str().to_owned(),
             usage: completed.usage,
@@ -150,20 +142,21 @@ impl App {
         })
     }
 
-    /// The snippets `query` finds, read as a search of the database is: once one of the
-    /// searches that may run at once is free (of the fewer the assistant may hold),
-    /// within the time of a search, in a task of its own that holds that turn until its
-    /// statement ends (the request may be given up sooner; the statement is stopped by
-    /// the time all the same).
+    /// The sources `documents` and `papers` find, read as a search of the database is:
+    /// once one of the searches that may run at once is free (of the fewer the assistant
+    /// may hold), within the time of a search, in a task of its own that holds that turn
+    /// until its statements end (the request may be given up sooner; a statement is
+    /// stopped by the time all the same).
     ///
     /// # Errors
     ///
     /// Returns 503 (`search_unavailable`) when no turn is free, no connection is given,
-    /// or the statement does not end in time, and the store's error otherwise.
-    async fn retrieve_qa_snippets(
+    /// or the statements do not end in time, and the store's error otherwise.
+    async fn read_qa_sources(
         &self,
-        query: WorkspaceAiQuery,
-    ) -> Result<Vec<WorkspaceAiSnippet>, AppError> {
+        documents: WorkspaceAiQuery,
+        papers: Option<PaperPassageQuery>,
+    ) -> Result<QaSources, AppError> {
         let by = self.search().deadline();
         let Some(turn) = self.search().assistant_turn(by).await else {
             tracing::warn!("the workspace assistant's sources waited for a turn too long");
@@ -172,9 +165,16 @@ impl App {
         let store = self.store().clone();
         let reading = crate::scheduler::spawn_inheriting_scope(async move {
             let _turn = turn;
-            store
-                .retrieve_workspace_ai_snippets(&query, by.into_std())
-                .await
+            let by = by.into_std();
+            let Some(documents) = store.retrieve_workspace_ai_snippets(&documents, by).await?
+            else {
+                return Ok(None);
+            };
+            let passages = match papers {
+                Some(papers) => store.paper_passages(&papers, by).await?,
+                None => Some(Vec::new()),
+            };
+            Ok::<_, StoreError>(passages.map(|passages| QaSources::new(documents, passages)))
         });
         let Ok(read) = tokio::time::timeout_at(by, reading).await else {
             tracing::warn!("the workspace assistant's sources were not read in time");
@@ -183,7 +183,7 @@ impl App {
         match read
             .map_err(|error| AppError::internal(format_args!("the reading failed: {error}")))?
         {
-            Ok(Some(snippets)) => Ok(snippets),
+            Ok(Some(sources)) => Ok(sources),
             Ok(None) => {
                 tracing::warn!("the workspace assistant's sources were not read in time");
                 Err(search::unavailable())
@@ -226,34 +226,4 @@ impl App {
 /// The answer to a question its client gave up: no one reads it.
 fn ask_given_up() -> AppError {
     AppError::conflict("the question was given up by its client")
-}
-
-fn prepare_citations(
-    snippets: &[WorkspaceAiSnippet],
-    terms: &[String],
-) -> (Vec<String>, Vec<WorkspaceAiCitation>) {
-    let mut prompt_snippets = Vec::with_capacity(snippets.len());
-    let mut citations = Vec::with_capacity(snippets.len());
-    for (offset, snippet) in snippets.iter().enumerate() {
-        let index = u32::try_from(offset + 1).unwrap_or(u32::MAX);
-        let bounded =
-            build_prompt_snippet(&snippet.body_text, terms, AI_WORKSPACE_SNIPPET_MAX_CHARS);
-        let excerpt = build_citation_excerpt(
-            &snippet.body_text,
-            &snippet.title,
-            terms,
-            AI_WORKSPACE_EXCERPT_MAX_CHARS,
-        );
-        prompt_snippets.push(bounded);
-        citations.push(WorkspaceAiCitation {
-            index,
-            block_id: snippet.block_id.clone(),
-            container_id: snippet.container_id.clone(),
-            container_kind: snippet.container_kind,
-            container_title: snippet.container_title.clone(),
-            title: snippet.title.clone(),
-            excerpt,
-        });
-    }
-    (prompt_snippets, citations)
 }

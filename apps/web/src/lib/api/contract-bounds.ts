@@ -15,6 +15,7 @@ export const AUTOMATIONS = {
 
 export const AI = {
   assistPromptMaxChars: 2000,
+  assistExcerptMaxChars: 60000,
   workspaceQuestionMaxChars: 1000,
   workspaceScopeContainersMax: 10,
   autofillMaxCards: 20,

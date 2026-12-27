@@ -12,14 +12,18 @@
   (`insert`), as their own change. An answer cut short at its length limit
   says so; a rewrite cut short is copied, never put in the body. The panel
   says what is sent, and to whom.
+
+  With `drafts`, action items and flashcards are drafted too, of what the reader
+  picked of the body or of the whole of it, and gone over in a dialog of their own.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
   import ListPlusIcon from '@lucide/svelte/icons/list-plus';
   import SparklesIcon from '@lucide/svelte/icons/sparkles';
   import SquareIcon from '@lucide/svelte/icons/square';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     AI_MAX_PROMPT_CHARS,
@@ -35,7 +39,9 @@
   import { Switch } from '$lib/ui/switch/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
+  import { actionItemsDialogChunk, flashcardDraftsDialogChunk } from './ai-chunks.ts';
   import { assistProblem } from './ai-problem.ts';
+  import type { AiDraftAsk, AiDraftPlaces } from './draft-rows.svelte.ts';
   import { normalizeQuizMarkdown } from './quiz-markdown.ts';
 
   interface Props {
@@ -46,9 +52,11 @@
     canEdit: boolean;
     /** Puts the suggestion at the end of the body; false where the body takes no change now. */
     insert?: ((markdown: string) => Promise<boolean>) | undefined;
+    /** What drafting action items and flashcards needs of the app; without it neither is offered. */
+    drafts?: AiDraftPlaces | undefined;
   }
 
-  let { assistant, workspaceId, target, canEdit, insert }: Props = $props();
+  let { assistant, workspaceId, target, canEdit, insert, drafts }: Props = $props();
 
   const uid = $props.id();
   const actions = $derived<AiAction[]>(
@@ -190,6 +198,31 @@
     }
   }
 
+  /** What the dialog of drafts was last opened for; each opening is an ask of its own. */
+  let drafted = $state.raw<{ of: 'actions' | 'flashcards'; ask: AiDraftAsk }>();
+  let draftsOpen = $state(false);
+  const cardable = $derived(
+    target.kind !== 'journal_entry' && drafts?.workspace.backend.fsrs !== undefined,
+  );
+
+  /** Closes the panel and asks for drafts in their dialog: of what is picked, or of the whole body. */
+  async function draft(of: 'actions' | 'flashcards'): Promise<void> {
+    const excerpt = drafts?.picked();
+    const ask: AiDraftAsk = {
+      target,
+      prompt,
+      conversationId: newConversationId(),
+      // What was picked is asked about alone: not what is attached beside it.
+      includeAttachments: excerpt === undefined && includeAttachments,
+      ...(excerpt === undefined ? {} : { excerpt }),
+    };
+    stop();
+    availability.open = false;
+    await tick();
+    drafted = { of, ask };
+    draftsOpen = true;
+  }
+
   function suggestionMarkdown(answer: AiSuggestion): string {
     return answered === 'quiz' ? normalizeQuizMarkdown(answer.result) : answer.result;
   }
@@ -308,6 +341,32 @@
             {LABELS[action]()}
           </Button>
         {/each}
+        {#if drafts}
+          <Button
+            variant="secondary"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={asking !== undefined}
+            data-testid="ai-assist-extract_actions"
+            aria-haspopup="dialog"
+            onclick={() => void draft('actions')}
+          >
+            {m.ai_actions_title()}
+          </Button>
+          {#if cardable}
+            <Button
+              variant="secondary"
+              size="sm"
+              class="roomy:min-h-touch"
+              disabled={asking !== undefined}
+              data-testid="ai-assist-draft_flashcards"
+              aria-haspopup="dialog"
+              onclick={() => void draft('flashcards')}
+            >
+              {m.ai_cards_title()}
+            </Button>
+          {/if}
+        {/if}
       </div>
       {#if asking !== undefined || text !== ''}
         <div
@@ -370,6 +429,24 @@
       {/if}
     </Popover.Content>
   </Popover.Root>
+  {#if drafts && drafted}
+    {@const props = { assistant, workspaceId, ask: drafted.ask, places: drafts }}
+    {#key drafted}
+      {#if drafted.of === 'actions'}
+        <LazyDialog chunk={actionItemsDialogChunk} bind:open={draftsOpen}>
+          {#snippet children(ActionItemsDialog)}
+            <ActionItemsDialog bind:open={draftsOpen} {...props} />
+          {/snippet}
+        </LazyDialog>
+      {:else}
+        <LazyDialog chunk={flashcardDraftsDialogChunk} bind:open={draftsOpen}>
+          {#snippet children(FlashcardDraftsDialog)}
+            <FlashcardDraftsDialog bind:open={draftsOpen} {...props} />
+          {/snippet}
+        </LazyDialog>
+      {/if}
+    {/key}
+  {/if}
 {:else if availability.state === 'failed' || availability.state === 'retrying'}
   {@const retrying = availability.state === 'retrying'}
   <Button

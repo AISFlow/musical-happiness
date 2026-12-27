@@ -53,6 +53,7 @@ fn pin_auth_ai_automations(p: &mut Pins) {
         ("SettingsChange", "language", Language::MAX_LENGTH),
         ("AiAssistRequest", "blockId containerId", uuid),
         ("AiAssistRequest", "prompt", AI_PROMPT),
+        ("AiAssistRequest", "excerpt", ai::AI_MAX_CONTEXT_CHARS),
         (
             "AiAssistRequest WorkspaceAiAskRequest",
             "conversationId",

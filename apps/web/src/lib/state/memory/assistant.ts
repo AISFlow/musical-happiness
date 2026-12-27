@@ -7,6 +7,7 @@
 import type {
   AiAsk,
   AiAvailability,
+  AiDrafts,
   AiSuggestion,
   Assistant,
   BoardAiAutofillInput,
@@ -34,6 +35,27 @@ function targetIds(ask: AiAsk): [containerId: string, blockId: string, blockType
     case 'journal_entry':
       return [ask.target.journalId, ask.target.entryId, 'journal_entry'];
   }
+}
+
+/** The drafts of a document called `title`; `undefined` for an action that writes a text. */
+function draftsFor(action: AiAsk['action'], title: string): AiDrafts | undefined {
+  if (action === 'extract_actions') {
+    return {
+      kind: 'action_items',
+      items: [
+        { title: `${title} 검토`, notes: '다음 회의 전까지', dueDate: '2026-12-31' },
+        { title: `${title} 공유`, notes: null, dueDate: null },
+      ],
+    };
+  }
+  if (action !== 'draft_flashcards') return undefined;
+  return {
+    kind: 'flashcards',
+    items: [
+      { kind: 'qa', front: `${title}의 핵심은 무엇인가요?`, back: '스스로 설명할 수 있는 한 문장' },
+      { kind: 'cloze', front: `{{c1::${title}}}에서 배운 내용을 복습합니다.`, back: '' },
+    ],
+  };
 }
 
 export class MemoryAssistant implements Assistant {
@@ -84,6 +106,8 @@ export class MemoryAssistant implements Assistant {
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const title = block.title || expectedType;
+    const drafts = draftsFor(ask.action, title);
+    if (drafts) return { result: '', drafts, model: 'memory-assistant', truncated: false };
     const pieces =
       ask.action === 'quiz'
         ? [
@@ -168,6 +192,7 @@ export class MemoryAssistant implements Assistant {
       return {
         answerMarkdown: '',
         citations: [],
+        papers: [],
         model: 'memory-assistant',
         provider: 'anthropic',
         truncated: false,
@@ -177,6 +202,7 @@ export class MemoryAssistant implements Assistant {
     return {
       answerMarkdown: lines.join('\n'),
       citations,
+      papers: [],
       model: 'memory-assistant',
       provider: 'anthropic',
       truncated: false,

@@ -7,6 +7,8 @@ export function assistProblem(error: unknown): string {
   if (error.status === 400 && error.refusalAt('/blockId')?.reason === 'too_long') {
     return m.ai_refused_too_long();
   }
+  // What was picked is not in the body any more, or not yet: it was just written.
+  if (error.status === 400 && error.refusalAt('/excerpt')) return m.ai_refused_excerpt();
   const said: Record<string, () => string> = {
     ai_disabled: m.ai_refused_disabled,
     ai_not_configured: m.ai_refused_not_configured,

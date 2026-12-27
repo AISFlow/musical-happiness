@@ -80,6 +80,7 @@ fn a_request_to_the_assistant_names_a_block_and_says_little_of_its_own() {
         language: language.map(str::to_owned),
         include_attachments: true,
         conversation_id: None,
+        excerpt: None,
     };
     request(Some("한국어로 짧게".to_owned()), Some("ko"))
         .validate()

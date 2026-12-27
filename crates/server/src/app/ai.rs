@@ -14,15 +14,16 @@ mod assisting;
 mod autofill;
 mod operator_opencode;
 mod org_settings;
+mod sources;
 mod terms;
 
 pub use assisting::{Assisting, Suggesting};
 
-use fvoci_model::ai::OpencodeApprovalRecord;
+use fvoci_model::ai::{OpencodeApprovalRecord, excerpt_of};
 use fvoci_model::{
     AI_MAX_ATTACHMENTS_BYTES, AI_MAX_OUTPUT_TOKENS, AiAction, AiAssistRequest, AiAssistResult,
     AiKeySource, AiProvider, AiStatus, Block, BlockType, OrgKind, RefusalReason, Refusals,
-    is_model_name_for,
+    is_model_name_for, utc_date,
 };
 use fvoci_store::OrgAiSettings;
 
@@ -144,6 +145,17 @@ pub(super) fn refuse_model(reason: RefusalReason, message: &str) -> AppError {
     let mut refused = Refusals::new();
     refused.refuse("model", reason, message);
     refused.into()
+}
+
+/// The refusal of an excerpt the block's body does not hold.
+fn not_of_the_body() -> Refusals {
+    let mut refused = Refusals::new();
+    refused.refuse(
+        "excerpt",
+        RefusalReason::Invalid,
+        "the excerpt is not of the block's body",
+    );
+    refused
 }
 
 impl App {
@@ -431,7 +443,11 @@ impl App {
         if block.container_id != request.container_id {
             return Err(AppError::not_found("block"));
         }
-        let text = block.body.as_ref().map_or_default(fvoci_model::Body::text);
+        let body = block.body.as_ref().map_or_default(fvoci_model::Body::text);
+        let text = match &request.excerpt {
+            Some(excerpt) => excerpt_of(&body, excerpt).ok_or_else(not_of_the_body)?,
+            None => body,
+        };
         check_context_length(request.action, &block.title, &text)?;
         let stored_attachments = if request.include_attachments {
             self.store()
@@ -460,12 +476,14 @@ impl App {
             attachments: &attachments,
             request: request.prompt.as_deref(),
             language: request.language.as_deref(),
+            today: &utc_date(self.store().now_millis()).unwrap_or_default(),
         }
         .prompt()?;
         self.take_ai_turn(user_id, &self.handle_org_id()?)?;
         let assisting = self
             .assisting(&resolved, &prompt, AI_MAX_OUTPUT_TOKENS)
-            .await?;
+            .await?
+            .drafting(request.action.draft_kind());
         tracing::debug!(
             user_id,
             block_id = %block.id,

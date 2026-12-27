@@ -1,11 +1,12 @@
 <!--
   Strictly lazy Workspace-Wide Cited AI Q&A dialog (opened via ⌘J / Ctrl+J, TopBar
   trigger, or Cmd+K palette). Asks across readable non-diary boards, wikis, and courses
-  and renders grounded Markdown with clickable `[1]`, `[2]` citations and expandable
-  source cards with 1-click navigation.
+  and renders grounded Markdown with clickable citations and expandable source cards with
+  1-click navigation. An answer is saved as a wiki page by who may edit one.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
+  import FilePlusIcon from '@lucide/svelte/icons/file-plus';
   import SparklesIcon from '@lucide/svelte/icons/sparkles';
   import SquareIcon from '@lucide/svelte/icons/square';
   import XIcon from '@lucide/svelte/icons/x';
@@ -15,17 +16,16 @@
   import { isComposing } from '$lib/keys.ts';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import {
-    AI_WORKSPACE_QUESTION_MAX_CHARS,
-    type WorkspaceAiCitation,
-    type WorkspaceAiKind,
-  } from '$lib/state/assistant.ts';
+  import { AI_WORKSPACE_QUESTION_MAX_CHARS, type WorkspaceAiKind } from '$lib/state/assistant.ts';
+  import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import { AiAvailabilityHolder } from './ai-availability.svelte.ts';
+  import type { AnswerSource } from './briefing-page.ts';
+  import SaveBriefing from './SaveBriefing.svelte';
   import { WorkspaceQaSession } from './workspace-qa-session.svelte.ts';
   import WorkspaceAiAnswerView from './WorkspaceAiAnswerView.svelte';
   import WorkspaceAiSources from './WorkspaceAiSources.svelte';
@@ -34,8 +34,10 @@
     open: boolean;
     workspace: Workspace;
     initialQuestion?: string | undefined;
-    hrefOf: (citation: WorkspaceAiCitation) => string;
-    onJump: (citation: WorkspaceAiCitation) => void;
+    hrefOf: (source: AnswerSource) => string;
+    onJump: (source: AnswerSource) => void;
+    /** Goes to the page an answer was saved as. */
+    onSaved: (page: WikiPage) => void;
     returnTo: () => HTMLElement | undefined;
   }
 
@@ -45,6 +47,7 @@
     initialQuestion = '',
     hrefOf,
     onJump,
+    onSaved,
     returnTo,
   }: Props = $props();
 
@@ -115,8 +118,10 @@
     field?.select();
   }
 
-  function submit(): void {
-    void session.submit(assistant, workspace.locale);
+  async function submit(): Promise<void> {
+    const current = session;
+    await current.submit(assistant, workspace.locale);
+    await current.findWikis(workspace);
   }
 
   function handleFieldKeydown(event: KeyboardEvent): void {
@@ -124,7 +129,7 @@
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       // A held Enter asks once.
-      if (!event.repeat) submit();
+      if (!event.repeat) void submit();
     }
   }
 
@@ -141,11 +146,11 @@
     }
   }
 
-  function jump(citation: WorkspaceAiCitation): void {
+  /** Closes for a place the reader goes to: the focus goes there with them. */
+  function leave(): void {
     went = true;
     session.stop();
     open = false;
-    onJump(citation);
   }
 </script>
 
@@ -218,7 +223,7 @@
         class="flex flex-col gap-2"
         onsubmit={(event) => {
           event.preventDefault();
-          submit();
+          void submit();
         }}
       >
         <Textarea
@@ -371,15 +376,29 @@
           >
             {session.problem}
           </p>
-        {:else if session.result?.citations.length === 0}
+        {:else if session.result && session.sources.size === 0}
           <p class="px-1 py-4 text-sm text-muted-foreground" data-testid="workspace-ai-no-match">
             {m.ai_qa_no_match()}
           </p>
+        {:else if session.result && session.saving}
+          <SaveBriefing
+            {workspace}
+            answer={session.result}
+            question={session.asked}
+            wikis={session.wikis}
+            onCancel={() => {
+              session.saving = false;
+            }}
+            onSaved={(saved: WikiPage) => {
+              leave();
+              onSaved(saved);
+            }}
+          />
         {:else if session.result}
           <div class="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">
             <WorkspaceAiAnswerView
               markdown={session.result.answerMarkdown}
-              citations={session.result.citations}
+              sources={session.sources}
               activeCitation={session.activeCitation}
               onCite={(index: number) => void focusCitation(index)}
             />
@@ -392,33 +411,49 @@
                   <span>{m.ai_assist_truncated()}</span>
                 {/if}
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="h-7 px-2 text-xs roomy:min-h-touch"
-                data-testid="workspace-ai-copy"
-                onclick={() => void session.copyAnswer()}
-              >
-                <CopyIcon class="size-3" aria-hidden="true" />
-                {m.ai_assist_copy()}
-              </Button>
+              <div class="flex items-center gap-1.5">
+                {#if session.wikis.length > 0 || session.wikisFailed}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="h-7 px-2 text-xs roomy:min-h-touch"
+                    data-testid="workspace-ai-save"
+                    onclick={() => void session.save(workspace)}
+                  >
+                    <FilePlusIcon class="size-3" aria-hidden="true" />
+                    {m.ai_page_save()}
+                  </Button>
+                {/if}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-7 px-2 text-xs roomy:min-h-touch"
+                  data-testid="workspace-ai-copy"
+                  onclick={() => void session.copyAnswer()}
+                >
+                  <CopyIcon class="size-3" aria-hidden="true" />
+                  {m.ai_assist_copy()}
+                </Button>
+              </div>
             </div>
           </div>
 
-          {#if session.result.citations.length > 0}
-            <WorkspaceAiSources
-              {uid}
-              citations={session.result.citations}
-              activeCitation={session.activeCitation}
-              expandedSources={session.expandedSources}
-              {hrefOf}
-              onToggle={(index: number) => {
-                session.toggleSource(index);
-              }}
-              onJump={jump}
-            />
-          {/if}
+          <WorkspaceAiSources
+            {uid}
+            sources={[...session.sources.values()]}
+            activeCitation={session.activeCitation}
+            expandedSources={session.expandedSources}
+            {hrefOf}
+            onToggle={(index: number) => {
+              session.toggleSource(index);
+            }}
+            onJump={(source: AnswerSource) => {
+              leave();
+              onJump(source);
+            }}
+          />
         {:else}
           <p class="px-1 py-4 text-sm text-muted-foreground" data-testid="workspace-ai-empty">
             {m.ai_qa_empty_hint()}
