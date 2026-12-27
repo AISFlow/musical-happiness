@@ -17,7 +17,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type JSHandle, type Locator, type Page } from '@playwright/test';
 import { boardPath, placeOf } from './address.ts';
 import { screensDir } from './screens.ts';
 
@@ -64,55 +64,55 @@ const tool = (page: Page, name: string): Locator => header(page).locator(`[data-
 const cards = (page: Page): Locator => page.locator('[data-card]');
 const layout = (page: Page): Promise<string | null> => header(page).getAttribute('data-layout');
 
-/**
- * Written while the shell was a stand-in that kept its list of boards beside
- * the page at every width. The shell that is there now makes the list a
- * drawer on a compact page, so this finds nothing to take out; it stays for
- * a page that should ever lay the list beside a pane that narrow.
- */
-async function givePaneItsRoom(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const shell = document.querySelector('[data-testid="app-shell"]');
-    const main = shell?.querySelector('main');
-    const list = shell?.querySelector<HTMLElement>(':scope > nav');
-    if (!main || !list) return;
-    if (list.dataset.takenOut !== undefined) {
-      list.style.display = '';
-      delete list.dataset.takenOut;
-    }
-    if (window.innerWidth < 600 && main.clientWidth < window.innerWidth - 100) {
-      list.style.display = 'none';
-      list.dataset.takenOut = '';
-    }
-  });
-}
+/** The development handle of the page (`window.fvociDev`), to ask its backend. */
+const dev = (page: Page): Promise<JSHandle<Dev>> =>
+  page.evaluateHandle(() => (window as unknown as { fvociDev: Dev }).fvociDev);
 
 async function open(page: Page, address = '/'): Promise<void> {
   await page.goto(address);
   await expect(header(page)).toBeVisible();
-  await givePaneItsRoom(page);
 }
 
-async function resize(page: Page, width: number, height: number): Promise<void> {
-  await page.setViewportSize({ width, height });
-  await givePaneItsRoom(page);
-}
+const resize = (page: Page, width: number, height: number): Promise<void> =>
+  page.setViewportSize({ width, height });
+
+const hasLayout = (page: Page, name: 'row' | 'folded'): Promise<void> =>
+  expect(header(page)).toHaveAttribute('data-layout', name);
 
 /** Makes the window as wide as gives the pane this width, whatever the sidebar takes. */
 async function setPaneWidth(page: Page, width: number): Promise<void> {
   const size = page.viewportSize();
   if (!size) throw new Error('no viewport');
-  const pane = await header(page).evaluate((element) => element.getBoundingClientRect().width);
-  await page.setViewportSize({ width: Math.round(size.width + width - pane), height: size.height });
-  await expect
-    .poll(() => header(page).evaluate((element) => element.getBoundingClientRect().width))
-    .toBe(width);
+  const pane = (): Promise<number> =>
+    header(page).evaluate((element) => element.getBoundingClientRect().width);
+  await resize(page, Math.round(size.width + width - (await pane())), size.height);
+  await expect.poll(pane).toBe(width);
+}
+
+/** Checks that nothing of the header is beyond its edge, and that there is nothing to scroll to. */
+async function spillsNothing(page: Page): Promise<void> {
+  const spill = await header(page).evaluate((element) => {
+    const edge = element.getBoundingClientRect().right;
+    const beyond = [...element.querySelectorAll('a, button, input')].filter(
+      (each) => each.getBoundingClientRect().right > edge + 0.5,
+    );
+    return { scroll: element.scrollWidth - element.clientWidth, beyond: beyond.length };
+  });
+  expect(spill).toEqual({ scroll: 0, beyond: 0 });
+}
+
+/** Checks that these names are shown whole. */
+async function areWhole(names: Locator): Promise<void> {
+  const cut = await names.evaluateAll(
+    (all) => all.filter((name) => name.scrollWidth > name.clientWidth).length,
+  );
+  expect(cut).toBe(0);
 }
 
 /** The address of a board of the seed, found by its title. */
 async function boardAddress(page: Page, title: string): Promise<string> {
-  const id = await page.evaluate(async (wanted) => {
-    const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+  const handle = await dev(page);
+  const id = await handle.evaluate(async ({ backend }, wanted) => {
     const [workspace] = await backend.workspaces();
     if (!workspace) throw new Error('no workspace');
     return (await backend.boards(workspace.id)).find((board) => board.title === wanted)?.id;
@@ -122,29 +122,36 @@ async function boardAddress(page: Page, title: string): Promise<string> {
 }
 
 /** The view the address names, as the backend has it. */
-function storedView(page: Page): Promise<StoredView> {
-  return page.evaluate(async ({ boardId, viewId }) => {
-    const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+async function storedView(page: Page): Promise<StoredView> {
+  return (await dev(page)).evaluate(async ({ backend }, { boardId, viewId }) => {
     const view = (await backend.views(boardId)).find((each) => each.id === viewId);
     if (!view) throw new Error('the address names no view');
     return view;
   }, placeOf(page.url()));
 }
 
+/** The fields of that view. */
+const fields = async (page: Page): Promise<StoredView['fields']> => (await storedView(page)).fields;
+/** Waits until the stored view has this title. */
+const isTitled = (page: Page, title: string): Promise<void> =>
+  expect.poll(async () => (await storedView(page)).title).toBe(title);
+/** Waits until the stored view is grouped by this property. */
+const isGroupedBy = (page: Page, propertyId: string | undefined): Promise<void> =>
+  expect.poll(async () => (await fields(page)).groupBy).toBe(propertyId);
+
 /** The properties of the board the address names, by name. */
-function properties(
+async function properties(
   page: Page,
 ): Promise<Record<string, { id: string; type: string; options: Record<string, string> }>> {
-  return page.evaluate(async (boardId) => {
-    const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+  return (await dev(page)).evaluate(async ({ backend }, boardId) => {
     const board = await backend.container(boardId);
     return Object.fromEntries(
-      board.cardProperties.map((property) => [
-        property.name,
+      board.cardProperties.map(({ id, name, type, options }) => [
+        name,
         {
-          id: property.id,
-          type: property.type,
-          options: Object.fromEntries(property.options.map((option) => [option.label, option.id])),
+          id,
+          type,
+          options: Object.fromEntries(options.map((option) => [option.label, option.id])),
         },
       ]),
     );
@@ -153,12 +160,12 @@ function properties(
 
 /** Changes the view the address names as the backend, without the screen: for setting a scene. */
 async function patchView(page: Page, updatedFields: object): Promise<void> {
-  await page.evaluate(
-    async ({ fields, boardId, viewId }) => {
-      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
-      await backend.patchView(boardId, viewId, { updatedFields: fields });
+  const handle = await dev(page);
+  await handle.evaluate(
+    async ({ backend }, { boardId, viewId, patch }) => {
+      await backend.patchView(boardId, viewId, patch);
     },
-    { fields: updatedFields, ...placeOf(page.url()) },
+    { ...placeOf(page.url()), patch: { updatedFields } },
   );
 }
 
@@ -169,8 +176,8 @@ async function patchView(page: Page, updatedFields: object): Promise<void> {
  * that was sent before.
  */
 async function undo(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const { backend, workspace } = (window as unknown as { fvociDev: Dev }).fvociDev;
+  const handle = await dev(page);
+  await handle.evaluate(async ({ backend, workspace }) => {
     await new Promise((resolve) => setTimeout(resolve, backend.latency + 20));
     await workspace.undoLast();
   });
@@ -186,22 +193,27 @@ async function showView(page: Page, name: string): Promise<void> {
 /** The views of the first board of the seed, by title: nobody has moved one. */
 const SEED_VIEWS = ['Gantt', 'Milestones', 'Month calendar', 'Status board', 'Task table'];
 
+/** Those views in another order, each by its place in the first. */
+const reordered = (...places: number[]): string[] => places.map((at) => SEED_VIEWS[at] ?? '');
+
 /** The views in the open list: links to them. */
 const listed = (page: Page): Locator =>
   page.getByRole('menu', { name: 'Views' }).locator('a[role="menuitem"]');
 
 /**
- * The views of the board the address names as the backend keeps them, by
+ * Waits until the backend keeps the views of the board the address names in this order, by
  * their places: every one has a place once one of them was moved.
  */
-function storedOrder(page: Page): Promise<(string | undefined)[]> {
-  return page.evaluate(async (boardId) => {
-    const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const views = await backend.views(boardId);
-    if (views.some((view) => view.fields.order === undefined)) return [undefined];
-    const by = (view: StoredView): string => `${view.fields.order} ${view.id}`;
-    return views.sort((one, other) => (by(one) < by(other) ? -1 : 1)).map((view) => view.title);
-  }, placeOf(page.url()).boardId);
+async function isStored(page: Page, order: string[]): Promise<void> {
+  const { boardId } = placeOf(page.url());
+  const stored = async (): Promise<(string | undefined)[]> =>
+    (await dev(page)).evaluate(async ({ backend }, board) => {
+      const views = await backend.views(board);
+      if (views.some((view) => view.fields.order === undefined)) return [undefined];
+      const by = (view: StoredView): string => `${view.fields.order} ${view.id}`;
+      return views.sort((one, other) => (by(one) < by(other) ? -1 : 1)).map((view) => view.title);
+    }, boardId);
+  await expect.poll(stored).toEqual(order);
 }
 
 /** Presses Tab until the element has the focus, a few times at most. */
@@ -242,22 +254,34 @@ const filterEditor = (page: Page): Locator => page.getByTestId('filter-editor');
 const sortEditor = (page: Page): Locator => page.getByTestId('sort-editor');
 const filterRows = (page: Page): Locator => filterEditor(page).locator('[data-filter-row]');
 
+/** Chooses another property or another condition in a line of the filter. */
+async function change(row: Locator, part: 'property' | 'condition', name: string): Promise<void> {
+  await row.locator(`[data-slot="filter-${part}"]`).click();
+  await row.page().getByRole('menuitem', { name, exact: true }).click();
+}
+
+/** Ticks an option of the value of a condition, in a list that stays open. */
+async function tick(page: Page, name: string): Promise<void> {
+  await page.getByRole('option', { name }).click();
+}
+
 /** Adds a condition to the open filter editor and puts it on a property. */
 async function addCondition(page: Page, property: string, condition?: string): Promise<Locator> {
   const before = await filterRows(page).count();
   await filterEditor(page).locator('[data-tool="add-filter"]').click();
   await expect(filterRows(page)).toHaveCount(before + 1);
   const row = filterRows(page).nth(before);
-  await row.locator('[data-slot="filter-property"]').click();
-  await page.getByRole('menuitem', { name: property, exact: true }).click();
+  await change(row, 'property', property);
   await expect(row.locator('[data-slot="filter-property"]')).toContainText(property);
   if (condition !== undefined) {
-    await row.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: condition, exact: true }).click();
+    await change(row, 'condition', condition);
     await expect(row.locator('[data-slot="filter-condition"]')).toContainText(condition);
   }
   return row;
 }
+
+/** The field of a condition on the title. */
+const titleValue = (row: Locator): Locator => row.getByRole('textbox', { name: 'Value for Title' });
 
 async function addSort(page: Page, property: string): Promise<void> {
   await sortEditor(page).locator('[data-tool="add-sort"]').click();
@@ -270,8 +294,11 @@ async function titles(page: Page): Promise<string[]> {
   return (await cards(page).allTextContents()).map((text) => text.trim());
 }
 
-/** A card is found by its title in whatever else its line shows. */
-const containing = (text: string): unknown => expect.stringContaining(text);
+/** Waits until the cards stand in this order: each by its title, in whatever else its line shows. */
+const stand = (page: Page, order: string[]): Promise<void> =>
+  expect
+    .poll(() => titles(page))
+    .toEqual(order.map((title): unknown => expect.stringContaining(title)));
 
 const ALL = [
   'Agree on the scope',
@@ -290,19 +317,15 @@ test.describe('the two rows', () => {
     await open(page);
     await showView(page, 'Status board');
     // 1280 wide, the sidebar beside it: the pane is 1024.
-    await expect(header(page)).toHaveAttribute('data-layout', 'row');
+    await hasLayout(page, 'row');
 
     // The name of the view on its button, whole.
-    const cut = (): Promise<boolean> =>
-      tool(page, 'views')
-        .locator('span')
-        .evaluate((name) => name.scrollWidth > name.clientWidth);
     await setPaneWidth(page, 992);
     await expect(tool(page, 'views')).toHaveText('Status board');
-    expect(await cut()).toBe(false);
+    await areWhole(tool(page, 'views').locator('span'));
 
     await setPaneWidth(page, 704);
-    await expect(header(page)).toHaveAttribute('data-layout', 'row');
+    await hasLayout(page, 'row');
     for (const name of ['views', 'properties', 'group', 'filter', 'sort', 'search']) {
       await expect(tool(page, name)).toBeVisible();
     }
@@ -321,24 +344,15 @@ test.describe('the two rows', () => {
     ]);
     await page.keyboard.press('Escape');
     await expect(tool(page, 'views')).toHaveText('Status board');
-    expect(await cut()).toBe(false);
+    await areWhole(tool(page, 'views').locator('span'));
     // "New" is in the row, and the row is as wide as its content.
     await expect(header(page).getByRole('button', { name: 'New', exact: true })).toBeVisible();
-    const spill = await header(page).evaluate((element) => {
-      const edge = element.getBoundingClientRect().right;
-      const beyond = [...element.querySelectorAll('a, button, input')].filter(
-        (each) => each.getBoundingClientRect().right > edge + 0.5,
-      );
-      return { scroll: element.scrollWidth - element.clientWidth, beyond: beyond.length };
-    });
-    expect(spill).toEqual({ scroll: 0, beyond: 0 });
-    expect(await header(page).evaluate((element) => element.getBoundingClientRect().height)).toBe(
-      48,
-    );
+    await spillsNothing(page);
+    expect((await header(page).boundingBox())?.height).toBe(48);
 
     // One pixel less and it folds.
     await setPaneWidth(page, 703);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
   });
 
   test('views of long names are each whole in the list, and the one shown is named on the button', async ({
@@ -349,8 +363,8 @@ test.describe('the two rows', () => {
     await setPaneWidth(page, 992);
     // Long names for all five views of the board.
     const { boardId, viewId } = placeOf(page.url());
-    const given = await page.evaluate(async (id) => {
-      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+    const handle = await dev(page);
+    const given = await handle.evaluate(async ({ backend }, id) => {
       const titles: Record<string, string> = {};
       for (const [at, view] of (await backend.views(id)).entries()) {
         titles[view.id] = `A longer view name ${String(at + 1)}`;
@@ -363,13 +377,8 @@ test.describe('the two rows', () => {
     await tool(page, 'views').click();
     await expect(listed(page)).toHaveText(names);
     // No line is cut, and nothing spills.
-    const fit = await header(page).evaluate((element) => ({
-      cut: [...document.querySelectorAll('[role="menu"] a[role="menuitem"] span')].filter(
-        (each) => each.scrollWidth > each.clientWidth,
-      ).length,
-      scroll: element.scrollWidth - element.clientWidth,
-    }));
-    expect(fit).toEqual({ cut: 0, scroll: 0 });
+    await areWhole(listed(page).locator('span'));
+    await spillsNothing(page);
 
     // The last view, from the list: the button names it, and the list marks it.
     await listed(page).last().click();
@@ -388,7 +397,7 @@ test.describe('the two rows', () => {
     // wide as an upright tablet (WebKit's "middle" is 834) made that much narrower.
     if (testInfo.project.name === 'desktop') await resize(page, 900, 720);
     else if ((await layout(page)) === 'row') await setPaneWidth(page, 644);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
 
     await expect(tool(page, 'views')).toContainText('Status board');
     for (const name of ['search', 'filter', 'more']) await expect(tool(page, name)).toBeVisible();
@@ -425,13 +434,13 @@ test.describe('the two rows', () => {
     test.skip(testInfo.project.name !== 'desktop', 'needs a window that can be this wide');
     await open(page);
     await resize(page, 900, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
     // The sidebar cannot be folded away yet; a wider window gives the pane the same room.
     await resize(page, 1300, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'row');
+    await hasLayout(page, 'row');
     await expect(page.getByTestId('new-card')).toHaveText(/New/);
     await resize(page, 900, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
   });
 });
 
@@ -445,46 +454,34 @@ test.describe('in Korean', () => {
     await open(page);
     await showView(page, 'Status board');
     await setPaneWidth(page, 704);
-    await expect(header(page)).toHaveAttribute('data-layout', 'row');
+    await hasLayout(page, 'row');
     // Icons, each named for a screen reader and by its tooltip.
     // With the number of properties the cards show (excluding relation properties).
-    const known = new Set(
-      Object.values(await properties(page))
-        .filter((property) => property.type !== 'relation')
-        .map((property) => property.id),
-    );
-    const shownCount = (await storedView(page)).fields.shownProperties.filter((id) =>
-      known.has(id),
+    const shown = new Set((await fields(page)).shownProperties);
+    const count = Object.values(await properties(page)).filter(
+      (property) => property.type !== 'relation' && shown.has(property.id),
     ).length;
-    expect(shownCount).toBeGreaterThan(0);
-    await expect(tool(page, 'properties')).toHaveAccessibleName(`속성 (${String(shownCount)})`);
+    expect(count).toBeGreaterThan(0);
+    const named = `속성 (${String(count)})`;
+    await expect(tool(page, 'properties')).toHaveAccessibleName(named);
     await expect(tool(page, 'properties')).not.toHaveAttribute('title');
     await tool(page, 'properties').hover();
-    await expect(page.locator('[data-slot="tooltip-content"][data-side="bottom"]')).toContainText(
-      `속성 (${String(shownCount)})`,
-    );
+    const tooltip = page.locator('[data-slot="tooltip-content"][data-side="bottom"]');
+    await expect(tooltip).toContainText(named);
     await expect(tool(page, 'group')).toHaveAccessibleName(/그룹화 기준: Status/);
     await expect(tool(page, 'filter')).toHaveAccessibleName('필터');
     await expect(tool(page, 'sort')).toHaveAccessibleName('정렬');
     await tool(page, 'search').click();
     await expect(header(page).getByRole('searchbox', { name: '카드 검색' })).toBeFocused();
     await expect(page.getByTestId('new-card')).toHaveText(/새로 만들기/);
-    const spill = await header(page).evaluate((element) => {
-      const edge = element.getBoundingClientRect().right;
-      const beyond = [...element.querySelectorAll('a, button, input')].filter(
-        (each) => each.getBoundingClientRect().right > edge + 0.5,
-      );
-      return { scroll: element.scrollWidth - element.clientWidth, beyond: beyond.length };
-    });
-    expect(spill).toEqual({ scroll: 0, beyond: 0 });
+    await spillsNothing(page);
 
     // The words of the editors are Korean too.
     await tool(page, 'filter').click();
     await expect(filterEditor(page)).toContainText('조건이 없습니다');
     await filterEditor(page).locator('[data-tool="add-filter"]').click();
-    await expect(filterRows(page).first().locator('[data-slot="filter-condition"]')).toContainText(
-      '포함함',
-    );
+    const condition = filterRows(page).first().locator('[data-slot="filter-condition"]');
+    await expect(condition).toContainText('포함함');
   });
 });
 
@@ -505,10 +502,8 @@ test.describe('views', () => {
     expect((await storedView(page)).title).toBe('Task table');
     await expect(tool(page, 'views')).toHaveText('Task table');
     await tool(page, 'views').click();
-    await expect(listed(page).filter({ hasText: 'Task table' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    const line = listed(page).filter({ hasText: 'Task table' });
+    await expect(line).toHaveAttribute('aria-current', 'page');
     // A line of the list is a link to its view.
     const href = await listed(page).filter({ hasText: 'Gantt' }).getAttribute('href');
     expect(new URL(href ?? '', page.url()).href).toBe(first);
@@ -527,12 +522,12 @@ test.describe('views', () => {
     await tool(page, 'views').click();
     await page.getByRole('menuitem', { name: 'Add table view' }).click();
     await expect(page).not.toHaveURL(start);
-    await expect.poll(async () => (await storedView(page)).title).toBe('Table view');
-    const added = await storedView(page);
-    expect(added.fields.viewType).toBe('table');
-    expect(added.fields.shownProperties).toEqual(everyProperty);
+    await isTitled(page, 'Table view');
+    const added = await fields(page);
+    expect(added.viewType).toBe('table');
+    expect(added.shownProperties).toEqual(everyProperty);
     // No width is stored for the title column: the table gives it one by its room.
-    expect(added.fields.columnWidths).toEqual({});
+    expect(added.columnWidths).toEqual({});
 
     // Renamed.
     await viewCommand(page, 'rename');
@@ -541,7 +536,7 @@ test.describe('views', () => {
     await name.fill('Mine');
     await name.press('Enter');
     await expect(name).toBeHidden();
-    await expect.poll(async () => (await storedView(page)).title).toBe('Mine');
+    await isTitled(page, 'Mine');
     await expect(header(page)).toContainText('Mine');
 
     // Escape leaves the name as it was.
@@ -555,8 +550,8 @@ test.describe('views', () => {
     const original = page.url();
     await viewCommand(page, 'duplicate');
     await expect(page).not.toHaveURL(original);
-    await expect.poll(async () => (await storedView(page)).title).toBe('Mine copy');
-    expect((await storedView(page)).fields.shownProperties).toEqual(everyProperty);
+    await isTitled(page, 'Mine copy');
+    expect((await fields(page)).shownProperties).toEqual(everyProperty);
 
     // Deleted, after asking: another view of the board is shown.
     const copy = page.url();
@@ -586,47 +581,33 @@ test.describe('views', () => {
     test.skip(testInfo.project.name !== 'desktop', 'a mouse and its keys');
     await open(page);
     const first = page.url();
-    await tool(page, 'views').click();
+    const views = tool(page, 'views');
+    await views.click();
     const line = listed(page).filter({ hasText: 'Task table' });
     const href = new URL((await line.getAttribute('href')) ?? '', page.url()).href;
+    /** Takes the step that opens a new tab: the line's view is there, and this tab shows what it showed. */
+    const newTab = async (step: () => Promise<void>): Promise<void> => {
+      const [tab] = await Promise.all([context.waitForEvent('page'), step()]);
+      await expect(tab).toHaveURL(href);
+      await expect(tool(tab, 'views')).toHaveText('Task table');
+      expect(page.url()).toBe(first);
+      await expect(views).toHaveText('Gantt');
+      await tab.close();
+    };
 
-    const [held] = await Promise.all([
-      context.waitForEvent('page'),
-      line.click({ modifiers: ['ControlOrMeta'] }),
-    ]);
-    await expect(held).toHaveURL(href);
-    await expect(held.getByTestId('view-header').locator('[data-tool="views"]')).toHaveText(
-      'Task table',
-    );
-    // This tab shows what it showed.
-    expect(page.url()).toBe(first);
-    await expect(tool(page, 'views')).toHaveText('Gantt');
-    await held.close();
-
-    await tool(page, 'views').click();
-    const [middle] = await Promise.all([
-      context.waitForEvent('page'),
-      line.click({ button: 'middle' }),
-    ]);
-    await expect(middle).toHaveURL(href);
-    expect(page.url()).toBe(first);
-    await middle.close();
+    await newTab(() => line.click({ modifiers: ['ControlOrMeta'] }));
+    await views.click();
+    await newTab(() => line.click({ button: 'middle' }));
 
     // From the keys: Enter with Ctrl (⌘ on a Mac) on the line, as on a link.
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu', { name: 'Views' })).toHaveCount(0);
-    await tool(page, 'views').focus();
+    await views.focus();
     await page.keyboard.press('Enter');
     await expect(listed(page).first()).toBeFocused();
     for (const _ of [1, 2, 3, 4]) await page.keyboard.press('ArrowDown');
     await expect(line).toBeFocused();
-    const [keyed] = await Promise.all([
-      context.waitForEvent('page'),
-      page.keyboard.press('ControlOrMeta+Enter'),
-    ]);
-    await expect(keyed).toHaveURL(href);
-    expect(page.url()).toBe(first);
-    await expect(tool(page, 'views')).toHaveText('Gantt');
+    await newTab(() => page.keyboard.press('ControlOrMeta+Enter'));
   });
 
   test('a view is renamed, copied and deleted by the keys alone', async ({ page }, testInfo) => {
@@ -653,7 +634,7 @@ test.describe('views', () => {
     await page.keyboard.type('Typed');
     await page.keyboard.press('Enter');
     await expect(name).toBeHidden();
-    await expect.poll(async () => (await storedView(page)).title).toBe('Typed');
+    await isTitled(page, 'Typed');
     await expect(views).toHaveText('Typed');
 
     const renamed = page.url();
@@ -700,23 +681,17 @@ test.describe('views', () => {
     await expect(line('Gantt')).toBeFocused();
     // Alt and an arrow on the line, which keeps the focus where it goes.
     await page.keyboard.press('Alt+ArrowDown');
-    const second = ['Milestones', 'Gantt', 'Month calendar', 'Status board', 'Task table'];
+    const second = reordered(1, 0, 2, 3, 4);
     await expect(listed(page)).toHaveText(second);
     await expect(line('Gantt')).toBeFocused();
     await expect(page.getByText('Gantt is now 2 of 5')).toBeAttached();
     await page.keyboard.press('Alt+ArrowDown');
-    await expect(listed(page)).toHaveText([
-      'Milestones',
-      'Month calendar',
-      'Gantt',
-      'Status board',
-      'Task table',
-    ]);
+    await expect(listed(page)).toHaveText(reordered(1, 2, 0, 3, 4));
     await expect(page.getByText('Gantt is now 3 of 5')).toBeAttached();
     await page.keyboard.press('Alt+ArrowUp');
     await expect(listed(page)).toHaveText(second);
     await expect(line('Gantt')).toBeFocused();
-    await expect.poll(() => storedOrder(page)).toEqual(second);
+    await isStored(page, second);
     // The arrows alone go from line to line, past the buttons at their ends.
     await page.keyboard.press('ArrowDown');
     await expect(line('Month calendar')).toBeFocused();
@@ -748,23 +723,10 @@ test.describe('views', () => {
     const down = menu.locator('[data-line-tool][data-action="move-down"]').first();
     await expect(down).toHaveAttribute('title', 'Move Gantt down (Alt+↓)');
     await down.click();
-    await expect(listed(page)).toHaveText([
-      'Milestones',
-      'Gantt',
-      'Month calendar',
-      'Status board',
-      'Task table',
-    ]);
+    await expect(listed(page)).toHaveText(reordered(1, 0, 2, 3, 4));
     await expect(listed(page).filter({ hasText: 'Gantt' })).toBeFocused();
     // A name of the list is whole beside its buttons.
-    expect(
-      await menu.evaluate(
-        (element) =>
-          [...element.querySelectorAll('a[role="menuitem"] span')].filter(
-            (each) => each.scrollWidth > each.clientWidth,
-          ).length,
-      ),
-    ).toBe(0);
+    await areWhole(listed(page).locator('span'));
   });
 
   test('on a compact page the sheet of views moves one by the keys alone', async ({
@@ -773,7 +735,7 @@ test.describe('views', () => {
     test.skip(testInfo.project.name !== 'desktop', 'a keyboard');
     await open(page);
     await resize(page, 390, 844);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
     const views = tool(page, 'views');
     const shown = (await views.textContent())?.trim() ?? '';
     await views.focus();
@@ -789,13 +751,7 @@ test.describe('views', () => {
     await expect(down).toHaveAttribute('title', 'Move Month calendar down (Alt+↓)');
     await tabTo(page, down);
     await page.keyboard.press('Enter');
-    await expect(lines).toHaveText([
-      'Gantt',
-      'Milestones',
-      'Status board',
-      'Month calendar',
-      'Task table',
-    ]);
+    await expect(lines).toHaveText(reordered(0, 1, 3, 2, 4));
     await expect(down).toBeFocused();
     await expect(sheet(page).getByText('Month calendar is now 4 of 5')).toBeAttached();
     await page.keyboard.press('Enter');
@@ -808,16 +764,10 @@ test.describe('views', () => {
     // after the second is shown, does not put the list back, nor take the focus.
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
-    await expect(lines).toHaveText([
-      'Gantt',
-      'Milestones',
-      'Month calendar',
-      'Status board',
-      'Task table',
-    ]);
+    await expect(lines).toHaveText(SEED_VIEWS);
     await expect(sheet(page).getByText('Month calendar is now 3 of 5')).toBeAttached();
     await expect(up).toBeFocused();
-    await expect.poll(() => storedOrder(page)).toEqual(SEED_VIEWS);
+    await isStored(page, SEED_VIEWS);
     await expect(up).toBeFocused();
     // And Alt and an arrow on a line, as in the dropdown.
     const first = lines.filter({ hasText: 'Gantt' });
@@ -825,24 +775,18 @@ test.describe('views', () => {
     await page.keyboard.press('Alt+ArrowDown');
     await expect(lines.nth(1)).toHaveText('Gantt');
     await expect(first).toBeFocused();
-    await expect
-      .poll(() => storedOrder(page))
-      .toEqual(['Milestones', 'Gantt', 'Month calendar', 'Status board', 'Task table']);
+    await isStored(page, reordered(1, 0, 2, 3, 4));
   });
 
   test('the last view of a board cannot be deleted', async ({ page }) => {
     await open(page);
     await open(page, await boardAddress(page, 'Meeting notes'));
-    const { boardId, viewId } = placeOf(page.url());
-    await page.evaluate(
-      async ({ board, keep }) => {
-        const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
-        for (const view of await backend.views(board)) {
-          if (view.id !== keep) await backend.deleteView(board, view.id);
-        }
-      },
-      { board: boardId, keep: viewId },
-    );
+    const handle = await dev(page);
+    await handle.evaluate(async ({ backend }, { boardId, viewId }) => {
+      for (const view of await backend.views(boardId)) {
+        if (view.id !== viewId) await backend.deleteView(boardId, view.id);
+      }
+    }, placeOf(page.url()));
     await tool(page, 'views').click();
     await expect(page.locator('[role="menuitem"][data-action="delete"]')).toBeDisabled();
     await expect(page.locator('[role="menuitem"][data-action="duplicate"]')).toBeEnabled();
@@ -853,38 +797,40 @@ test.describe('what a view shows', () => {
   test('properties are switched on and off, each as it is pressed', async ({ page }) => {
     await open(page);
     await showView(page, 'Status board');
-    const phase = (await properties(page)).Phase?.id ?? '';
-    expect((await storedView(page)).fields.shownProperties).not.toContain(phase);
+    const all = await properties(page);
+    const phase = all.Phase?.id ?? '';
+    expect((await fields(page)).shownProperties).not.toContain(phase);
 
     await openTool(page, 'properties');
     const panel = page.getByTestId('properties-panel');
     const toggle = panel.getByRole('switch', { name: 'Phase' });
-    await expect(toggle).toHaveAttribute('aria-checked', 'false');
     const owner = panel.getByRole('switch', { name: 'Owner' });
-    await expect(owner).toHaveAttribute('aria-checked', 'true');
+    const are = async (phaseOn: boolean, ownerOn: boolean): Promise<void> => {
+      await expect(toggle).toHaveAttribute('aria-checked', String(phaseOn));
+      await expect(owner).toHaveAttribute('aria-checked', String(ownerOn));
+    };
+    await are(false, true);
     // The list has the non-relation properties of the board and nothing else: a card always shows
     // its title and the marks of a description and of a checklist, so neither has a switch.
     await expect(panel.getByRole('switch', { name: 'Comments and description' })).toHaveCount(0);
     await expect(panel.getByRole('switch', { name: 'Title' })).toHaveCount(0);
     expect(await panel.getByRole('switch').count()).toBe(
-      Object.values(await properties(page)).filter((property) => property.type !== 'relation')
-        .length,
+      Object.values(all).filter((property) => property.type !== 'relation').length,
     );
 
     await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await expect.poll(async () => (await storedView(page)).fields.shownProperties).toContain(phase);
+    await are(true, true);
+    await expect.poll(async () => (await fields(page)).shownProperties).toContain(phase);
     // The list stays open for the next one.
     await owner.click();
-    await expect(owner).toHaveAttribute('aria-checked', 'false');
+    await are(true, false);
 
     // Each switch was one change: one undo brings Owner back, the next takes Phase out.
     await undo(page);
-    await expect(owner).toHaveAttribute('aria-checked', 'true');
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await are(true, true);
     await undo(page);
-    await expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect((await storedView(page)).fields.shownProperties).not.toContain(phase);
+    await are(false, true);
+    expect((await fields(page)).shownProperties).not.toContain(phase);
   });
 
   test('grouping by another property starts its columns over, and one undo takes it back', async ({
@@ -893,15 +839,12 @@ test.describe('what a view shows', () => {
     await open(page);
     await showView(page, 'Status board');
     const all = await properties(page);
-    const before = await storedView(page);
-    expect(before.fields.groupBy).toBe(all.Status?.id);
+    const before = await fields(page);
+    expect(before.groupBy).toBe(all.Status?.id);
     // Hide a column, so that there is something for the change to clear.
     const firstStatus = Object.values(all.Status?.options ?? {})[0] ?? '';
-    await patchView(page, {
-      visibleGroups: before.fields.visibleGroups.filter((id) => id !== firstStatus),
-      hiddenGroups: [firstStatus],
-    });
-    const hidden = await storedView(page);
+    const visibleGroups = before.visibleGroups.filter((id) => id !== firstStatus);
+    await patchView(page, { visibleGroups, hiddenGroups: [firstStatus] });
 
     await openTool(page, 'group');
     const choices = page.getByRole('menuitem');
@@ -912,35 +855,32 @@ test.describe('what a view shows', () => {
     // Picking one closes the list.
     await expect(choices).toHaveCount(0);
 
-    await expect.poll(async () => (await storedView(page)).fields.groupBy).toBe(all.Phase?.id);
-    const after = await storedView(page);
-    expect(after.fields.visibleGroups).toEqual(['', ...Object.values(all.Phase?.options ?? {})]);
-    expect(after.fields.hiddenGroups).toEqual([]);
+    await isGroupedBy(page, all.Phase?.id);
+    const after = await fields(page);
+    expect(after.visibleGroups).toEqual(['', ...Object.values(all.Phase?.options ?? {})]);
+    expect(after.hiddenGroups).toEqual([]);
     if ((await layout(page)) === 'row') {
       await expect(tool(page, 'group')).toHaveAccessibleName(/Group by: Phase/);
     }
 
     await undo(page);
-    await expect.poll(async () => (await storedView(page)).fields.groupBy).toBe(all.Status?.id);
-    const undone = await storedView(page);
-    expect(undone.fields.visibleGroups).toEqual(hidden.fields.visibleGroups);
-    expect(undone.fields.hiddenGroups).toEqual([firstStatus]);
+    await isGroupedBy(page, all.Status?.id);
+    expect(await fields(page)).toMatchObject({ visibleGroups, hiddenGroups: [firstStatus] });
   });
 
   test('a table can be grouped by nothing', async ({ page }) => {
     await open(page);
     await showView(page, 'Task table');
-    const all = await properties(page);
-    expect((await storedView(page)).fields.groupBy ?? '').toBe('');
-
-    await openTool(page, 'group');
-    await page.getByRole('menuitem', { name: 'Status', exact: true }).click();
-    await expect.poll(async () => (await storedView(page)).fields.groupBy).toBe(all.Status?.id);
-
-    await openTool(page, 'group');
-    await page.getByRole('menuitem', { name: 'Ungroup', exact: true }).click();
-    await expect.poll(async () => (await storedView(page)).fields.groupBy).toBe('');
-    expect((await storedView(page)).fields.visibleGroups).toEqual([]);
+    expect((await fields(page)).groupBy ?? '').toBe('');
+    for (const [name, propertyId] of [
+      ['Status', (await properties(page)).Status?.id],
+      ['Ungroup', ''],
+    ] as const) {
+      await openTool(page, 'group');
+      await page.getByRole('menuitem', { name, exact: true }).click();
+      await isGroupedBy(page, propertyId);
+    }
+    expect((await fields(page)).visibleGroups).toEqual([]);
   });
 });
 
@@ -962,45 +902,37 @@ test.describe('filter', () => {
     await expect(phase.locator('[data-slot="filter-condition"]')).toContainText('includes');
     await expect(cards(page)).toHaveCount(6);
     await phase.locator('[data-slot="property-select"]').click();
-    await page.getByRole('option', { name: 'Planning' }).click();
+    await tick(page, 'Planning');
     await expect(cards(page)).toHaveCount(2);
-    await page.getByRole('option', { name: 'Launch' }).click();
+    await tick(page, 'Launch');
     await expect(cards(page)).toHaveCount(3);
     await closeTop(page);
     await expect(filterEditor(page)).toBeVisible();
     await expect(tool(page, 'filter').locator('[data-count]')).toHaveText('1');
 
     // The same options, the other way round.
-    await phase.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: "doesn't include", exact: true }).click();
+    await change(phase, 'condition', "doesn't include");
     await expect(cards(page)).toHaveCount(3);
 
     // Emptiness has nothing to compare with.
-    await phase.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: 'is empty', exact: true }).click();
+    await change(phase, 'condition', 'is empty');
     await expect(cards(page)).toHaveCount(0);
     await expect(phase.locator('[data-slot="property-select"]')).toHaveCount(0);
-    await phase.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: 'is not empty', exact: true }).click();
+    await change(phase, 'condition', 'is not empty');
     await expect(cards(page)).toHaveCount(6);
 
     // Another property: the condition becomes one its kind of value has.
-    await phase.locator('[data-slot="filter-property"]').click();
-    await page.getByRole('menuitem', { name: 'Title', exact: true }).click();
+    await change(phase, 'property', 'Title');
     const title = filterRows(page).first();
     await expect(title.locator('[data-slot="filter-condition"]')).toContainText('is');
-    await title.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: 'contains', exact: true }).click();
-    const text = title.getByRole('textbox', { name: 'Value for Title' });
-    await text.fill('THE SC');
-    await text.press('Enter');
+    await change(title, 'condition', 'contains');
+    await titleValue(title).fill('THE SC');
+    await titleValue(title).press('Enter');
     await expect(cards(page)).toHaveCount(2);
     // In whatever order: a line starts with the icon of its card.
+    const both = ['Agree on the scope', 'Design the screens'];
     expect(await titles(page)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('Agree on the scope'),
-        expect.stringContaining('Design the screens'),
-      ]),
+      expect.arrayContaining(both.map((each): unknown => expect.stringContaining(each))),
     );
 
     // A date: a day picked from the calendar, on a board with both an updated-time and a date property.
@@ -1010,26 +942,22 @@ test.describe('filter', () => {
     await expect(cards(page)).toHaveCount(5);
     await openTool(page, 'filter');
     const changed = await addCondition(page, 'Last changed at', 'is after');
-    await changed.locator('[data-slot="filter-date"]').click();
-    await page
-      .locator('[data-slot="filter-date-picker"]')
-      .getByRole('button', { name: 'Today', exact: true })
-      .click();
-    await expect(changed.locator('[data-slot="filter-date"]')).not.toContainText('Empty');
+    const date = changed.locator('[data-slot="filter-date"]');
+    await date.click();
+    const picker = page.locator('[data-slot="filter-date-picker"]');
+    await picker.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(date).not.toContainText('Empty');
     await expect(cards(page)).toHaveCount(0);
-    await changed.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: 'is before', exact: true }).click();
+    await change(changed, 'condition', 'is before');
     await expect(cards(page)).toHaveCount(5);
-    const stored = (await storedView(page)).fields.filter.filters[0] as { values: string[] };
+    const stored = (await fields(page)).filter.filters[0] as { values: string[] };
     expect(stored.values[0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
     // Three of the five cards have a next contact date.
-    await changed.locator('[data-slot="filter-property"]').click();
-    await page.getByRole('menuitem', { name: 'Next contact', exact: true }).click();
-    await changed.locator('[data-slot="filter-condition"]').click();
-    await page.getByRole('menuitem', { name: 'is set', exact: true }).click();
+    await change(changed, 'property', 'Next contact');
+    await change(changed, 'condition', 'is set');
     await expect(cards(page)).toHaveCount(3);
-    await expect(changed.locator('[data-slot="filter-date"]')).toHaveCount(0);
+    await expect(date).toHaveCount(0);
   });
 
   test('several conditions: all of them, or any one; and undo, a step at a time', async ({
@@ -1038,25 +966,24 @@ test.describe('filter', () => {
     await openTool(page, 'filter');
     const phase = await addCondition(page, 'Phase');
     await phase.locator('[data-slot="property-select"]').click();
-    await page.getByRole('option', { name: 'Building' }).click();
+    await tick(page, 'Building');
     await closeTop(page);
     await expect(cards(page)).toHaveCount(3);
     // With one condition there is nothing to choose between.
-    await expect(filterEditor(page).getByRole('radiogroup')).toHaveCount(0);
+    const match = filterEditor(page).getByRole('radiogroup');
+    await expect(match).toHaveCount(0);
 
     const title = await addCondition(page, 'Title', 'contains');
-    const text = title.getByRole('textbox', { name: 'Value for Title' });
-    await text.fill('the');
-    await text.press('Enter');
+    await titleValue(title).fill('the');
+    await titleValue(title).press('Enter');
     await expect(cards(page)).toHaveCount(1);
     await expect(cards(page)).toContainText('Write the help pages');
     await expect(tool(page, 'filter').locator('[data-count]')).toHaveText('2');
 
-    const match = filterEditor(page).getByRole('radiogroup');
     await expect(match.getByRole('radio', { name: 'All conditions' })).toBeChecked();
     await match.getByRole('radio', { name: 'Any condition' }).click();
     await expect(cards(page)).toHaveCount(5);
-    expect((await storedView(page)).fields.filter.operation).toBe('or');
+    expect((await fields(page)).filter.operation).toBe('or');
 
     // Undo: back to "all", then the text goes, then the condition on the title.
     await undo(page);
@@ -1064,18 +991,17 @@ test.describe('filter', () => {
     await expect(match.getByRole('radio', { name: 'All conditions' })).toBeChecked();
     await undo(page);
     await expect(cards(page)).toHaveCount(3);
-    await expect(text).toHaveValue('');
+    await expect(titleValue(title)).toHaveValue('');
 
     // A person: the members of the board, ticked like options.
-    await title.locator('[data-slot="filter-property"]').click();
-    await page.getByRole('menuitem', { name: 'Owner', exact: true }).click();
+    await change(title, 'property', 'Owner');
     await title.locator('[data-slot="property-person"]').click();
     const people = page.getByRole('option');
     await expect(people.first()).toBeVisible();
     expect(await people.count()).toBeGreaterThanOrEqual(3);
     await people.first().click();
     await closeTop(page);
-    const owner = (await storedView(page)).fields.filter.filters[1] as { values: string[] };
+    const owner = (await fields(page)).filter.filters[1] as { values: string[] };
     expect(owner.values).toHaveLength(1);
   });
 
@@ -1083,14 +1009,13 @@ test.describe('filter', () => {
     page,
   }) => {
     const all = await properties(page);
-    const nested = {
-      operation: 'or',
-      filters: [
-        { propertyId: 'title', condition: 'contains', values: ['scope'] },
-        { propertyId: 'title', condition: 'contains', values: ['help'] },
-      ],
-    };
+    const holds = (text: string): object => ({
+      propertyId: 'title',
+      condition: 'contains',
+      values: [text],
+    });
     // A group in the filter, and in it the group the editor does not open.
+    const nested = { operation: 'or', filters: [holds('scope'), holds('help')] };
     const wrapper = { operation: 'and', filters: [nested] };
     await patchView(page, { filter: { operation: 'and', filters: [wrapper] } });
     await expect(cards(page)).toHaveCount(2);
@@ -1104,20 +1029,13 @@ test.describe('filter', () => {
     // Add a condition, change it, change how they combine, remove it: the group is as it was.
     const phase = await addCondition(page, 'Phase');
     await phase.locator('[data-slot="property-select"]').click();
-    await page.getByRole('option', { name: 'Building' }).click();
+    await tick(page, 'Building');
     await closeTop(page);
     await expect(cards(page)).toHaveCount(1);
-    expect((await storedView(page)).fields.filter).toEqual({
-      operation: 'and',
-      filters: [
-        wrapper,
-        {
-          propertyId: all.Phase?.id,
-          condition: 'includes',
-          values: [all.Phase?.options.Building],
-        },
-      ],
-    });
+    const { id: propertyId, options } = all.Phase ?? {};
+    const building = { propertyId, condition: 'includes', values: [options?.Building] };
+    const stored = (await fields(page)).filter;
+    expect(stored).toEqual({ operation: 'and', filters: [wrapper, building] });
     await filterEditor(page)
       .getByRole('radiogroup', { name: 'Which conditions a card has to meet' })
       .getByRole('radio', { name: 'Any condition' })
@@ -1125,7 +1043,7 @@ test.describe('filter', () => {
     await expect(cards(page)).toHaveCount(4);
     await phase.locator('[data-remove]').click();
     await expect(filterRows(page)).toHaveCount(0);
-    expect((await storedView(page)).fields.filter).toEqual({ operation: 'or', filters: [wrapper] });
+    expect((await fields(page)).filter).toEqual({ operation: 'or', filters: [wrapper] });
     await expect(cards(page)).toHaveCount(2);
   });
 });
@@ -1135,16 +1053,18 @@ test.describe('sort', () => {
     await open(page);
     await showView(page, 'Task table');
     await patchView(page, { sort: [] });
-    await expect.poll(async () => (await storedView(page)).fields.sort).toEqual([]);
+    await expect.poll(async () => (await fields(page)).sort).toEqual([]);
     await expect(cards(page)).toHaveCount(6);
-    const all = await properties(page);
+    const phaseId = (await properties(page)).Phase?.id ?? '';
+    const ascending = [...ALL].sort();
+    const descending = [...ascending].reverse();
 
     await openTool(page, 'sort');
     await expect(sortEditor(page)).toContainText('No sort');
     await expect(page.getByTestId('sort-notice')).toHaveCount(0);
 
     await addSort(page, 'Title');
-    await expect.poll(() => titles(page)).toEqual([...ALL].sort().map(containing));
+    await stand(page, ascending);
     // A table is one of the views whose cards are dragged: the editor says what the sort turns off.
     await expect(page.getByTestId('sort-notice')).toContainText('cannot be dragged');
     await expect(tool(page, 'sort').locator('[data-count]')).toHaveText('1');
@@ -1153,39 +1073,34 @@ test.describe('sort', () => {
     const byTitle = sortEditor(page).locator('[data-sort="__title"]');
     await byTitle.getByRole('button', { name: /Title: Ascending/ }).click();
     await expect(byTitle.getByRole('button', { name: /Title: Descending/ })).toBeVisible();
-    await expect.poll(() => titles(page)).toEqual([...ALL].sort().reverse().map(containing));
+    await stand(page, descending);
 
     // A second sort only orders what the first leaves equal: here nothing.
     await addSort(page, 'Phase');
-    await expect.poll(() => titles(page)).toEqual([...ALL].sort().reverse().map(containing));
-    expect((await storedView(page)).fields.sort).toEqual([
+    await stand(page, descending);
+    expect((await fields(page)).sort).toEqual([
       { propertyId: '__title', reversed: true },
-      { propertyId: all.Phase?.id, reversed: false },
+      { propertyId: phaseId, reversed: false },
     ]);
 
     // Moved up, the phase decides first and the title, still reversed, within it.
-    const byPhase = sortEditor(page).locator(`[data-sort="${all.Phase?.id ?? ''}"]`);
-    await expect(byPhase.getByRole('button', { name: 'Move Phase down' })).toBeDisabled();
-    await byPhase.getByRole('button', { name: 'Move Phase up' }).click();
+    const byPhase = sortEditor(page).locator(`[data-sort="${phaseId}"]`);
+    const up = byPhase.getByRole('button', { name: 'Move Phase up' });
+    const down = byPhase.getByRole('button', { name: 'Move Phase down' });
+    await expect(down).toBeDisabled();
+    await up.click();
     await expect(sortEditor(page).getByRole('status')).toHaveText('Phase is now number 1 of 2.');
-    await expect(byPhase.getByRole('button', { name: 'Move Phase up' })).toBeDisabled();
+    await expect(up).toBeDisabled();
     // The focus went with the line, to the button that still works.
-    await expect(byPhase.getByRole('button', { name: 'Move Phase down' })).toBeFocused();
-    await expect
-      .poll(() => titles(page))
-      .toEqual(
-        [
-          'Write the help pages',
-          'Test',
-          'Build',
-          'Launch',
-          'Design the screens',
-          'Agree on the scope',
-        ].map(containing),
-      );
+    await expect(down).toBeFocused();
+    await stand(page, [
+      ...['Write the help pages', 'Test', 'Build'],
+      ...['Launch', 'Design the screens', 'Agree on the scope'],
+    ]);
 
     // A property is sorted by once: it is no longer offered.
-    await sortEditor(page).locator('[data-tool="add-sort"]').click();
+    const add = sortEditor(page).locator('[data-tool="add-sort"]');
+    await add.click();
     await expect(page.getByRole('menuitem', { name: 'Status', exact: true })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Phase', exact: true })).toHaveCount(0);
     await closeTop(page);
@@ -1193,8 +1108,8 @@ test.describe('sort', () => {
     // Removed: the title alone again. The focus is not left on a button that is gone.
     await byPhase.getByRole('button', { name: 'Remove the sort by Phase' }).click();
     await expect(byPhase).toHaveCount(0);
-    await expect(sortEditor(page).locator('[data-tool="add-sort"]')).toBeFocused();
-    await expect.poll(() => titles(page)).toEqual([...ALL].sort().reverse().map(containing));
+    await expect(add).toBeFocused();
+    await stand(page, descending);
 
     await undo(page);
     await expect(sortEditor(page).locator('[data-sort]')).toHaveCount(2);
@@ -1316,7 +1231,7 @@ test.describe('a compact page', () => {
       const box = await title.locator(`[data-slot="${slot}"]`).boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(44);
     }
-    const text = title.getByRole('textbox', { name: 'Value for Title' });
+    const text = titleValue(title);
     expect(await text.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBe(
       16,
     );
@@ -1389,6 +1304,23 @@ test.describe('a board the reader may only look at', () => {
 });
 
 test.describe('while the window changes size', () => {
+  /** Where the open popover is from a tool: how far below it, and how far beside it (0 or less: under it). */
+  const anchored = (
+    page: Page,
+    name: string,
+  ): Promise<{ below: number; across: number } | undefined> =>
+    page.evaluate((selector) => {
+      const button = document.querySelector(selector)?.getBoundingClientRect();
+      const popover = document
+        .querySelector('[data-slot="popover-content"]')
+        ?.getBoundingClientRect();
+      if (!button || !popover) return undefined;
+      return {
+        below: popover.top - button.bottom,
+        across: Math.max(button.left - popover.right, popover.left - button.right),
+      };
+    }, `[data-tool="${name}"]`);
+
   test('what is open stays open, and what was typed stays typed', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'starts wide and goes through every stage');
     await open(page);
@@ -1403,25 +1335,24 @@ test.describe('while the window changes size', () => {
     // The filter open in the whole row, with a text typed and not yet saved.
     await openTool(page, 'filter');
     const title = await addCondition(page, 'Title', 'contains');
-    const text = title.getByRole('textbox', { name: 'Value for Title' });
+    const text = titleValue(title);
+    const holds = async (...values: string[]): Promise<void> => {
+      const contains = { propertyId: 'title', condition: 'contains', values };
+      expect((await fields(page)).filter.filters).toEqual([contains]);
+    };
     await text.pressSequentially('scope');
-    expect((await storedView(page)).fields.filter.filters).toEqual([
-      { propertyId: 'title', condition: 'contains', values: [] },
-    ]);
+    await holds();
 
     // Narrower: the row folds. The popover is the same one, and so is the field in it.
-    await text.evaluate((element) => {
-      (window as unknown as { kept: Element }).kept = element;
-    });
+    const kept = await text.elementHandle();
+    const isKept = (): Promise<boolean> => text.evaluate((element, one) => element === one, kept);
     await resize(page, 900, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
     await expect(filterEditor(page)).toBeVisible();
     await expect(page.locator('[data-slot="popover-content"]')).toHaveCount(1);
     await expect(text).toHaveValue('scope');
     await expect(text).toBeFocused();
-    expect(
-      await text.evaluate((element) => (window as unknown as { kept: Element }).kept === element),
-    ).toBe(true);
+    expect(await isKept()).toBe(true);
     // The search text is there too, and the folded row shows it.
     await expect(field).toHaveValue('the sc');
     await expect(field).toBeVisible();
@@ -1436,15 +1367,11 @@ test.describe('while the window changes size', () => {
     // to keep those, the shared surfaces (`PickerSurface`, `ActionMenu`) would
     // have to draw their content once for the sheet and the popover, not once in
     // each.
-    expect(
-      await text.evaluate((element) => (window as unknown as { kept: Element }).kept === element),
-    ).toBe(false);
+    expect(await isKept()).toBe(false);
     await expect(text).not.toBeFocused();
     await expect(field).toHaveValue('the sc');
     await expect(cards(page)).toHaveCount(1);
-    expect((await storedView(page)).fields.filter.filters).toEqual([
-      { propertyId: 'title', condition: 'contains', values: ['scope'] },
-    ]);
+    await holds('scope');
 
     // And back to a popover, and to the whole row.
     await resize(page, 700, 720);
@@ -1452,19 +1379,13 @@ test.describe('while the window changes size', () => {
     await expect(page.locator('[data-slot="popover-content"]')).toHaveCount(1);
     await expect(text).toHaveValue('scope');
     await resize(page, 1280, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'row');
+    await hasLayout(page, 'row');
     await expect(filterEditor(page)).toBeVisible();
     await expect(field).toHaveValue('the sc');
     // The popover is next to the button it belongs to.
-    const gap = await page.evaluate(() => {
-      const button = document.querySelector('[data-tool="filter"]')?.getBoundingClientRect();
-      const popover = document
-        .querySelector('[data-slot="popover-content"]')
-        ?.getBoundingClientRect();
-      return button && popover ? popover.top - button.bottom : undefined;
-    });
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThan(16);
+    const below = (await anchored(page, 'filter'))?.below;
+    expect(below).toBeGreaterThanOrEqual(0);
+    expect(below).toBeLessThan(16);
   });
 
   test('a tool opened from "…" stays open, next to "…" or to its own button', async ({
@@ -1474,32 +1395,20 @@ test.describe('while the window changes size', () => {
     await open(page);
     await showView(page, 'Status board');
     await resize(page, 900, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'folded');
+    await hasLayout(page, 'folded');
     await openTool(page, 'sort');
     await expect(sortEditor(page)).toBeVisible();
-    const anchored = (name: string): Promise<{ below: number; across: number } | undefined> =>
-      page.evaluate((selector) => {
-        const button = document.querySelector(selector)?.getBoundingClientRect();
-        const popover = document
-          .querySelector('[data-slot="popover-content"]')
-          ?.getBoundingClientRect();
-        if (!button || !popover) return undefined;
-        return {
-          below: popover.top - button.bottom,
-          across: Math.max(button.left - popover.right, popover.left - button.right),
-        };
-      }, `[data-tool="${name}"]`);
     // Under "…", which is where it was opened from.
-    await expect.poll(async () => (await anchored('more'))?.below).toBeLessThan(16);
-    expect((await anchored('more'))?.across).toBeLessThanOrEqual(0);
+    await expect.poll(async () => (await anchored(page, 'more'))?.below).toBeLessThan(16);
+    expect((await anchored(page, 'more'))?.across).toBeLessThanOrEqual(0);
 
     // The pane widens: the sort has its own button now, and the popover is under that.
     await resize(page, 1300, 720);
-    await expect(header(page)).toHaveAttribute('data-layout', 'row');
+    await hasLayout(page, 'row');
     await expect(sortEditor(page)).toBeVisible();
     await expect(tool(page, 'sort')).toBeVisible();
-    await expect.poll(async () => (await anchored('sort'))?.across).toBeLessThanOrEqual(0);
-    expect((await anchored('sort'))?.below).toBeLessThan(16);
+    await expect.poll(async () => (await anchored(page, 'sort'))?.across).toBeLessThanOrEqual(0);
+    expect((await anchored(page, 'sort'))?.below).toBeLessThan(16);
 
     // The name of a view being typed outlives the surface it is typed on.
     await closeTop(page);
@@ -1515,7 +1424,7 @@ test.describe('while the window changes size', () => {
     await expect(name).toHaveValue('Half typed');
     expect((await storedView(page)).title).toBe('Status board');
     await name.press('Enter');
-    await expect.poll(async () => (await storedView(page)).title).toBe('Half typed');
+    await isTitled(page, 'Half typed');
   });
 });
 
@@ -1620,17 +1529,19 @@ test.describe('pictures', () => {
 });
 
 test.describe('the file of a view', () => {
-  /** Saves the view shown through "…", and gives the name and the text of the file. */
-  async function saveCsv(page: Page): Promise<{ name: string; text: string }> {
+  /** Saves the view shown through a line of "…", and gives the name and the text of the file. */
+  async function save(page: Page, line: string): Promise<{ name: string; text: string }> {
     await tool(page, 'more').click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('menuitem', { name: 'Export to CSV' }).click(),
+      page.getByRole('menuitem', { name: line }).click(),
     ]);
     // Saved where the test keeps its files: a browser run elsewhere (WebKit) has no path of it here.
     const saved = test.info().outputPath(download.suggestedFilename());
     await download.saveAs(saved);
-    return { name: download.suggestedFilename(), text: readFileSync(saved, 'utf8') };
+    // WebKit writes the spaces of a name it is given as underscores.
+    const name = download.suggestedFilename().replaceAll('_', ' ');
+    return { name, text: readFileSync(saved, 'utf8') };
   }
 
   test('"…" saves the cards the view shows, named and guarded, as a spreadsheet reads them', async ({
@@ -1638,31 +1549,27 @@ test.describe('the file of a view', () => {
   }) => {
     await open(page);
     await showView(page, 'Task table');
-    // The reader owns "Build"; one card's title begins as a formula would.
+    // The reader owns "Build".
     await page.evaluate(async () => {
       interface Store {
         board: { cardProperties: { id: string; name: string }[] };
         cards: { id: string; title: string }[];
         setCardProperty(cardId: string, propertyId: string, value: unknown): Promise<void>;
-        setCardTitle?(cardId: string, title: string): Promise<void>;
       }
-      const dev = (
-        window as unknown as {
-          fvociDev: { workspace: { board: Store; me: { id: string } } };
-        }
+      const { workspace } = (
+        window as unknown as { fvociDev: { workspace: { board: Store; me: { id: string } } } }
       ).fvociDev;
-      const store = dev.workspace.board;
+      const store = workspace.board;
       const owner = store.board.cardProperties.find((property) => property.name === 'Owner');
       const build = store.cards.find((card) => card.title === 'Build');
       if (!owner || !build) throw new Error('no Owner, or no card "Build"');
-      await store.setCardProperty(build.id, owner.id, dev.workspace.me.id);
+      await store.setCardProperty(build.id, owner.id, workspace.me.id);
     });
     // The first row that names "Build" is its own; those after it come after it.
     await expect(cards(page).filter({ hasText: 'Build' }).first()).toBeVisible();
 
-    const { name, text } = await saveCsv(page);
-    // WebKit writes the spaces of a name it is given as underscores.
-    expect(name.replaceAll('_', ' ')).toBe('Project schedule - Task table.csv');
+    const { name, text } = await save(page, 'Export to CSV');
+    expect(name).toBe('Project schedule - Task table.csv');
     // UTF-8 said once at the start, then lines ended by CRLF.
     expect(text.startsWith('\uFEFF')).toBe(true);
     const lines = text.slice(1).split('\r\n');
@@ -1684,17 +1591,8 @@ test.describe('the file of a view', () => {
   }) => {
     await open(page);
     await showView(page, 'Task table');
-    await tool(page, 'more').click();
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.getByRole('menuitem', { name: 'Export to a calendar (.ics)' }).click(),
-    ]);
-    const saved = test.info().outputPath(download.suggestedFilename());
-    await download.saveAs(saved);
-    expect(download.suggestedFilename().replaceAll('_', ' ')).toBe(
-      'Project schedule - Task table.ics',
-    );
-    const text = readFileSync(saved, 'utf8');
+    const { name, text } = await save(page, 'Export to a calendar (.ics)');
+    expect(name).toBe('Project schedule - Task table.ics');
     expect(text.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n')).toBe(true);
     expect(text.endsWith('END:VCALENDAR\r\n')).toBe(true);
     const events = text.split('BEGIN:VEVENT\r\n').slice(1);
@@ -1718,7 +1616,7 @@ test.describe('the file of a view', () => {
     await header(page).getByRole('searchbox', { name: 'Search cards' }).fill('the');
     await expect.poll(() => cards(page).count()).toBeLessThan(6);
     const shown = await cards(page).count();
-    const { text } = await saveCsv(page);
+    const { text } = await save(page, 'Export to CSV');
     const titles = text
       .slice(1)
       .split('\r\n')
@@ -1731,44 +1629,25 @@ test.describe('the file of a view', () => {
   test('a public link offers no file of its view', async ({ page }) => {
     const boardId = '01930000-0000-7000-8000-00000000bb01';
     const base = `/api/v1/shared/${boardId}`;
-    const STAMPS = { createdBy: '', modifiedBy: '', createdAt: 1, updatedAt: 1 };
+    const stamps = { createdBy: '', modifiedBy: '', createdAt: 1, updatedAt: 1 };
+    const board = {
+      ...{ ...stamps, id: boardId, workspaceId: '', kind: 'board', title: 'Open plan' },
+      ...{ visibility: 'private', icon: '', description: '', properties: {} },
+      cardProperties: [{ id: 'status', name: 'Status', type: 'select', options: [] }],
+    };
+    const view = {
+      ...{ ...stamps, id: '01930000-0000-7000-8000-00000000bb02', containerId: boardId },
+      ...{ parentId: '', type: 'view', title: 'Table', body: null },
+      fields: { viewType: 'table' },
+    };
+    const answers = new Map<string, object>([
+      [base, board],
+      [`${base}/blocks`, [view]],
+      [`${base}/cards`, []],
+    ]);
     await page.route('**/api/v1/**', async (route) => {
-      const { pathname } = new URL(route.request().url());
-      if (pathname === base) {
-        await route.fulfill({
-          json: {
-            ...STAMPS,
-            id: boardId,
-            workspaceId: '',
-            kind: 'board',
-            title: 'Open plan',
-            visibility: 'private',
-            icon: '',
-            description: '',
-            cardProperties: [{ id: 'status', name: 'Status', type: 'select', options: [] }],
-            properties: {},
-          },
-        });
-      } else if (pathname === `${base}/blocks`) {
-        await route.fulfill({
-          json: [
-            {
-              ...STAMPS,
-              id: '01930000-0000-7000-8000-00000000bb02',
-              containerId: boardId,
-              parentId: '',
-              type: 'view',
-              title: 'Table',
-              body: null,
-              fields: { viewType: 'table' },
-            },
-          ],
-        });
-      } else if (pathname === `${base}/cards`) {
-        await route.fulfill({ json: [] });
-      } else {
-        await route.fulfill({ status: 404, json: { detail: 'not found' } });
-      }
+      const json = answers.get(new URL(route.request().url()).pathname);
+      await route.fulfill(json ? { json } : { status: 404, json: { detail: 'not found' } });
     });
     await page.goto(`/shared/${boardId}?r=tok`);
     await expect(header(page)).toBeVisible();
@@ -1783,9 +1662,8 @@ test.describe('the file of a view', () => {
       await expect(page.getByRole('menuitem')).toHaveText(['Insights']);
       await page.keyboard.press('Escape');
     }
-    await expect(page.getByRole('menuitem', { name: 'Export to CSV' })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Export to a calendar (.ics)' })).toHaveCount(
-      0,
-    );
+    for (const name of ['Export to CSV', 'Export to a calendar (.ics)']) {
+      await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
+    }
   });
 });
