@@ -173,7 +173,12 @@ describe('the file', () => {
   });
 
   it('has what people wrote as text, and only links of the web', () => {
-    expect(page).not.toMatch(/<script|<b>|alert\('x'\)/);
+    // Every element there is: those of the writer, and none that came in with a text.
+    expect([...new Set(page.match(/<[a-z!][^\s>]*/gi))].map((tag) => tag.slice(1)).sort()).toEqual(
+      '!doctype a body dd div dl dt h1 h2 head html li meta ol p small span strong table tbody td th thead title tr'.split(
+        ' ',
+      ),
+    );
     expect(page.match(/href="[^"]*"/g)).toEqual(['href="https://maps.example/?a=%22%3E%3Cb%3E"']);
     expect(page.match(/&lt;script&gt;/g)?.length).toBeGreaterThan(20);
   });

@@ -101,6 +101,10 @@ it('is saved as the page shown, under the name of the trip', async () => {
   const [file, name] = vi.mocked(saveBlob).mock.calls[0] ?? expect.fail('nothing was saved');
   expect(name).toBe('coast-trip-passport.html');
   expect(await file.text()).toBe(page());
+  // The frame is of the app's own origin, to be printed from: so no script may run in it.
+  expect(screen.getByTestId('trip-passport-preview').getAttribute('sandbox')).not.toContain(
+    'allow-scripts',
+  );
 });
 
 it('a link’s reader saves the trip as a calendar, or is told why there is none', async () => {
