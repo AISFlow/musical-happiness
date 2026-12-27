@@ -30,7 +30,7 @@ enum Kept {
 }
 
 impl Kept {
-    /// How a module declared under `self` with `attributes` is kept.
+    /// How a module declared under `self` with `attributes`, or a file with them, is kept.
     fn of_declared(self, attributes: &[syn::Attribute]) -> Self {
         if self == Self::ForTests || is_for_tests(attributes) {
             Self::ForTests
@@ -132,7 +132,9 @@ fn read_crate(root: &Path, name: &str, directory: &Path, sources: &mut Vec<Sourc
         let this = kept
             .get(&module_file.module)
             .copied()
-            .unwrap_or(Kept::InRelease);
+            .unwrap_or(Kept::InRelease)
+            // A file may say it of itself: `#![cfg(…)]`.
+            .of_declared(&syntax.attrs);
         let mut declared = Vec::new();
         declarations(&module_file.module, &[], &syntax.items, this, &mut declared);
         for (module, how) in &declared {
@@ -362,8 +364,9 @@ mod tests {
         write(
             &root,
             "crates/probe/src/lib.rs",
-            "mod kept;\n#[cfg(feature = \"test-util\")]\npub mod testing;\n",
+            "mod kept;\nmod by_itself;\n#[cfg(feature = \"test-util\")]\npub mod testing;\n",
         );
+        write(&root, "crates/probe/src/by_itself.rs", "#![cfg(test)]\n");
         write(&root, "crates/probe/src/kept.rs", "mod inner;\n");
         write(&root, "crates/probe/src/kept/inner.rs", "fn a() {}\n");
         write(&root, "crates/probe/src/testing.rs", "mod deeper;\n");

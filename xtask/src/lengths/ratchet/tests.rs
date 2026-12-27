@@ -23,6 +23,7 @@ fn before(changed: &[(&str, usize, usize)], untracked: &[&str]) -> Before {
             .map(|&(name, added, removed)| (name.to_owned(), Was::Counted { added, removed }))
             .collect(),
         untracked: untracked.iter().map(|name| (*name).to_owned()).collect(),
+        ..Before::default()
     }
 }
 
@@ -89,14 +90,27 @@ fn a_new_file_is_one_that_had_no_lines() {
 }
 
 #[test]
-fn a_file_of_tests_grows_to_twice_the_limit() {
-    let added = before(&[("crates/a/tests/it.rs", 1000, 0)], &[]);
-    assert_eq!(grown(&[file("crates/a/tests/it.rs", 1000)], &added), NONE);
-    let past = before(&[("crates/a/src/b/tests.rs", 1001, 0)], &[]);
-    assert_eq!(
-        grown(&[file("crates/a/src/b/tests.rs", 1001)], &past),
-        ["crates/a/src/b/tests.rs"]
-    );
+fn a_file_of_tests_grows_no_further_than_another() {
+    // The lines now, those added and those removed since.
+    let cases = [
+        (500, 500, 0, true),
+        (501, 501, 0, false),
+        (501, 1, 0, false),
+        (1500, 40, 40, true),
+        (1501, 41, 40, false),
+        (1499, 0, 1, true),
+    ];
+    for test in ["crates/a/tests/it.rs", "crates/a/src/b/tests.rs"] {
+        for (now, added, removed, passes) in cases {
+            let before = before(&[(test, added, removed)], &[]);
+            let found = grown(&[file(test, now)], &before);
+            assert_eq!(
+                found.is_empty(),
+                passes,
+                "{test}: {now} +{added} -{removed}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -184,9 +198,15 @@ fn lines(count: usize) -> String {
     "// a line\n".repeat(count)
 }
 
+/// A test of `count` lines.
+fn long_test(count: usize) -> String {
+    format!("fn long() {{\n{}}}\n", lines(count - 2))
+}
+
 /// A repository of its own: a base, a change that grows one short file past its
-/// limit and a long one written with a NUL (which git reads as binary) and moves
-/// another, a base that moved on, and GitHub's test merge of the change into it.
+/// limit, a long one written with a NUL (which git reads as binary) and a long test,
+/// and moves another file, a base that moved on, and GitHub's test merge of the change
+/// into it.
 fn repository() -> PathBuf {
     let root = scratch("lengths-ratchet");
     std::fs::create_dir_all(&root).expect("the scratch is made");
@@ -198,11 +218,13 @@ fn repository() -> PathBuf {
     write(&root, "crates/a/src/short.rs", &lines(400));
     write(&root, "crates/a/src/raw.rs", &lines(600));
     write(&root, "crates/a/src/moved.rs", &lines(700));
+    write(&root, "crates/a/tests/it.rs", &long_test(150));
     write(&root, "xtask/src/main.rs", "fn main() {}\n");
     git_in(&root, &["add", "--all"]);
     git_in(&root, &["commit", "--quiet", "-m", "base"]);
     git_in(&root, &["switch", "--quiet", "-c", "change"]);
     write(&root, "crates/a/src/short.rs", &lines(501));
+    write(&root, "crates/a/tests/it.rs", &long_test(151));
     write(
         &root,
         "crates/a/src/raw.rs",
@@ -237,6 +259,9 @@ fn a_test_merge_is_measured_from_its_base_as_it_moved() {
         ["crates/a/src/raw.rs", "crates/a/src/short.rs"],
         "a file moved is the file it was; one the base gained is not the change's"
     );
+    let functions = functions::grown(&root, &before).expect("the functions read");
+    assert_eq!(functions.len(), 1, "{functions:?}");
+    assert!(functions[0].contains("151 lines, 150 at"), "{functions:?}");
     let pushed = super::before(&root, &Against::Commit(base.trim().to_owned())).expect("git reads");
     assert_eq!(
         grown(&measured, &pushed),
