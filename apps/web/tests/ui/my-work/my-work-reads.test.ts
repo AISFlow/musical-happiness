@@ -99,6 +99,7 @@ describe('what is read', () => {
     expect(titles()).toEqual(['Late']);
     container.mockClear().mockImplementation((id) => Promise.resolve({ ...board, id }));
     cards.mockResolvedValue([]);
+    beside(made, 1, { title: 'Made meanwhile' });
     await press('my-work-partly-retry');
     await waitFor(() => {
       expect(screen.queryByTestId('my-work-partly')).toBeNull();
@@ -106,6 +107,7 @@ describe('what is read', () => {
     expect(container.mock.calls).toEqual([['more-1']]);
     expect(titles()).toEqual(['Late']);
     expect(screen.getByTestId('my-work-status')).toHaveTextContent('Boards: 2');
+    expect(screen.getByTestId('my-work-cut')).toHaveTextContent('Boards left out: 1.');
   });
 
   it.each([
