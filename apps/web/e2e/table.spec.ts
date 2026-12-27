@@ -842,7 +842,9 @@ test.describe('columns', () => {
     const opened = await openView(page, ...SCHEDULE);
     await openHeaderMenu(page, 'Name', 'sortDescending');
     await expect(header(page, 'Name')).toHaveAttribute('aria-sort', 'descending');
-    await keeps(page, opened, { sort: [{ propertyId: TITLE, reversed: true }] });
+    await expect
+      .poll(async () => (await storedView(page, opened)).sort)
+      .toEqual([{ propertyId: TITLE, reversed: true }]);
     const descending = await rowTitles(page);
     expect(descending).toEqual([...descending].sort((a, b) => b.localeCompare(a, 'en')));
 
@@ -891,28 +893,31 @@ test.describe('groups', () => {
   test('"+" on a group, and "+ New" at its foot, make a card with the value of the group', async ({
     page,
   }) => {
-    const opened = await openUnsortedView(page, ...ISSUES);
-    const { groupBy = '' } = await storedView(page, opened);
-    for (const [at, title] of [
-      [1, 'Grouped card'],
-      [0, 'At the foot'],
+    for (const [openIssues, at, title] of [
+      [openUnsortedView, 1, 'Grouped card'],
+      // In a sorted view, where the new row stands by its sort.
+      [openView, 0, 'At the foot'],
     ] as const) {
+      const opened = await openIssues(page, ...ISSUES);
+      const { groupBy = '' } = await storedView(page, opened);
       const { heading, optionId, titles } = await groupAt(page, at);
       const size = await titles.count();
       const foot = listOf(page, optionId).getByRole('button', { name: '+ New' });
       await (at === 0 ? foot : heading.locator('[data-group-add]')).click();
       await expect(titles).toHaveCount(size + 1);
-      const field = titles.last().locator('input');
+      const field = listOf(page, optionId).locator('input');
       await expect(field).toBeFocused();
+      // In the manual order the new row is the last of its group.
+      if (at === 1) await expect(titles.last().locator('input')).toBeFocused();
       await field.fill(title);
       await page.keyboard.press('Enter');
       await expect
         .poll(async () => (await storedCard(page, opened, title))?.fields.properties[groupBy])
         .toBe(optionId);
+      // The calculation still counts every card, not those of one group.
+      const total = await cardRows(page).count();
+      await expect(calculation(page, TITLE)).toContainText(String(total));
     }
-    // The calculation still counts every card, not those of one group.
-    const total = await cardRows(page).count();
-    await expect(calculation(page, TITLE)).toContainText(String(total));
   });
 });
 

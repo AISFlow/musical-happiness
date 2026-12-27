@@ -224,11 +224,14 @@ describe('the whole row', () => {
     expect(first).toHaveAttribute('href', `/view/${idOf('Board')}`);
     // Under them the kinds to add, then what is done to the view shown.
     expect(lineTexts()).toEqual([
-      ...['Board', 'List'],
+      'Board',
+      'List',
       ...['board', 'table', 'gallery', 'calendar', 'Gantt', 'canvas', 'map'].map(
         (kind) => `Add ${kind} view`,
       ),
-      ...['Rename view', 'Duplicate view', 'Delete view'],
+      'Rename view',
+      'Duplicate view',
+      'Delete view',
     ]);
     for (const tool of ['properties', 'group', 'filter', 'sort', 'search']) {
       expect(toolButton(tool)).toBeVisible();

@@ -101,12 +101,13 @@ async function spillsNothing(page: Page): Promise<void> {
   expect(spill).toEqual({ scroll: 0, beyond: 0 });
 }
 
-/** Checks that these names are shown whole. */
+/** Checks that these names, of which there is at least one, are shown whole. */
 async function areWhole(names: Locator): Promise<void> {
-  const cut = await names.evaluateAll(
-    (all) => all.filter((name) => name.scrollWidth > name.clientWidth).length,
+  const cut = await names.evaluateAll((all) =>
+    all.map((name) => name.scrollWidth > name.clientWidth),
   );
-  expect(cut).toBe(0);
+  expect(cut).toContain(false);
+  expect(cut).not.toContain(true);
 }
 
 /** The address of a board of the seed, found by its title. */
@@ -1094,8 +1095,12 @@ test.describe('sort', () => {
     // The focus went with the line, to the button that still works.
     await expect(down).toBeFocused();
     await stand(page, [
-      ...['Write the help pages', 'Test', 'Build'],
-      ...['Launch', 'Design the screens', 'Agree on the scope'],
+      'Write the help pages',
+      'Test',
+      'Build',
+      'Launch',
+      'Design the screens',
+      'Agree on the scope',
     ]);
 
     // A property is sorted by once: it is no longer offered.
@@ -1631,13 +1636,25 @@ test.describe('the file of a view', () => {
     const base = `/api/v1/shared/${boardId}`;
     const stamps = { createdBy: '', modifiedBy: '', createdAt: 1, updatedAt: 1 };
     const board = {
-      ...{ ...stamps, id: boardId, workspaceId: '', kind: 'board', title: 'Open plan' },
-      ...{ visibility: 'private', icon: '', description: '', properties: {} },
+      ...stamps,
+      id: boardId,
+      workspaceId: '',
+      kind: 'board',
+      title: 'Open plan',
+      visibility: 'private',
+      icon: '',
+      description: '',
       cardProperties: [{ id: 'status', name: 'Status', type: 'select', options: [] }],
+      properties: {},
     };
     const view = {
-      ...{ ...stamps, id: '01930000-0000-7000-8000-00000000bb02', containerId: boardId },
-      ...{ parentId: '', type: 'view', title: 'Table', body: null },
+      ...stamps,
+      id: '01930000-0000-7000-8000-00000000bb02',
+      containerId: boardId,
+      parentId: '',
+      type: 'view',
+      title: 'Table',
+      body: null,
       fields: { viewType: 'table' },
     };
     const answers = new Map<string, object>([
