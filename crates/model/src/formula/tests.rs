@@ -446,6 +446,7 @@ fn the_functions_that_make_a_text_or_a_date_of_another_keep_to_their_bounds() {
     let day = |y, m, d| FormulaValue::Date(DatePoint::Day(date(y, m, d)));
     let text = |text: &str| FormulaValue::Text(text.to_owned());
     let past = FormulaValue::Fault(FormulaFault::DateOutOfRange);
+    let no_unit = FormulaValue::Fault(FormulaFault::InvalidUnit);
     let values = [
         ("t", text("  Lee ßa  ")),
         ("d", day(2026, 1, 31)),
@@ -462,10 +463,7 @@ fn the_functions_that_make_a_text_or_a_date_of_another_keep_to_their_bounds() {
         ("dateAdd($d, 1, \"months\")", day(2026, 2, 28)),
         ("dateAdd($d, -2.9, \"weeks\")", day(2026, 1, 17)),
         ("dateAdd($d, $a, \"days\")", FormulaValue::Empty),
-        (
-            "dateAdd($d, 1, \"years\")",
-            FormulaValue::Fault(FormulaFault::InvalidUnit),
-        ),
+        ("dateAdd($d, 1, \"years\")", no_unit),
         ("dateAdd($d, 99999999999999999999, \"days\")", past.clone()),
         ("dateAdd($d, -30000, \"months\")", past.clone()),
         ("dateAdd($e, -30000, \"months\")", past.clone()),
@@ -481,15 +479,10 @@ fn the_functions_that_make_a_text_or_a_date_of_another_keep_to_their_bounds() {
         ("lower($t)", "İ"),
     ] {
         let long = text(&letter.repeat(super::FORMULA_MAX_TEXT_CHARS));
-        assert_eq!(
-            value_with(written, &[("t", long)]),
-            FormulaValue::Fault(FormulaFault::TextTooLong),
-            "{written}"
-        );
+        let too_long = FormulaValue::Fault(FormulaFault::TextTooLong);
+        assert_eq!(value_with(written, &[("t", long)]), too_long, "{written}");
     }
-    assert_eq!(
-        refused("coalesce(1, \"a\")").0,
-        FormulaErrorKind::TypeMismatch
-    );
+    let (mismatch, _) = refused("coalesce(1, \"a\")");
+    assert_eq!(mismatch, FormulaErrorKind::TypeMismatch);
     assert_eq!(refused("dateAdd($d, 1)").0, FormulaErrorKind::Arity);
 }

@@ -176,17 +176,14 @@ fn a_bound_of_linked_cards_is_read_as_the_number_or_the_date_each_formula_takes(
         ..board.cards[0].clone()
     };
     board.cards.push(sub_card);
-    let of_sub_cards = |id, aggregate| {
-        rollup(
-            id,
-            json!({ "source": "subCards", "aggregate": aggregate, "propertyId": "alias" }),
-        )
-    };
+    let of =
+        |aggregate| json!({ "source": "subCards", "aggregate": aggregate, "propertyId": "alias" });
     board.definitions.extend([
         formula("alias", "coalesce(prop(\"min\"), min(prop(\"min\")))"),
-        of_sub_cards("latest", "max"),
-        of_sub_cards("total", "sum"),
+        rollup("latest", of("max")),
+        rollup("total", of("sum")),
     ]);
+    let kept = board.definitions.len();
     // `$x` stands for `prop("x")`: `min` is a day, as `alias` and `latest` are, and `max`
     // a number.
     let mut plan = |text: &str| {
@@ -195,9 +192,7 @@ fn a_bound_of_linked_cards_is_read_as_the_number_or_the_date_each_formula_takes(
             .fold(text.to_owned(), |text, name| {
                 text.replace(&format!("${name}"), &format!("prop(\"{name}\")"))
             });
-        board
-            .definitions
-            .retain(|definition| definition.id != "tried");
+        board.definitions.truncate(kept);
         board.definitions.push(formula("tried", &text));
         ComputedPlan::of(&board.definitions).map(|plan| (plan, computed(&board)["tried"].clone()))
     };
@@ -210,22 +205,12 @@ fn a_bound_of_linked_cards_is_read_as_the_number_or_the_date_each_formula_takes(
     ] {
         assert_eq!(plan(text).expect(text).1, comes_to, "{text}");
     }
-    for text in [
-        "-$min",
-        "floor($alias)",
-        "round($max, $min)",
-        "$min > 1",
-        "$latest == 1",
-        "daysUntil($max)",
-        "isOverdue($max)",
-        "dateAdd($max, 1, \"days\")",
-        "dateAdd($min, $latest, \"days\")",
-        "formatDate($max)",
-        "min($min, $max)",
-        "coalesce($min, 0)",
-        "$total",
-    ] {
-        let wrong = json!({ "type": "error", "value": "wrongType" });
+    let wrong = json!({ "type": "error", "value": "wrongType" });
+    for text in "-$min; floor($alias); round($max, $min); $min > 1; $latest == 1; daysUntil($max); \
+                 isOverdue($max); dateAdd($max, 1, \"days\"); dateAdd($min, $latest, \"days\"); \
+                 formatDate($max); min($min, $max); coalesce($min, 0); $total"
+        .split("; ")
+    {
         assert_eq!(plan(text).expect(text).1, wrong, "{text}");
     }
     let (open, _) = plan("max($min, $alias)").expect("a plan");

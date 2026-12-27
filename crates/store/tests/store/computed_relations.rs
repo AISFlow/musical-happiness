@@ -221,11 +221,10 @@ async fn the_boards_gathered_of_share_one_bound_that_links_to_no_card_do_not_spe
             .await
             .expect("the board is read");
         let comes_to = [
-            ("first count", of_first),
-            ("second count", of_second.clone()),
-            ("second sum", of_second),
+            ("first count".to_owned(), of_first),
+            ("second count".to_owned(), of_second.clone()),
+            ("second sum".to_owned(), of_second),
         ];
-        let comes_to = comes_to.map(|(id, value)| (id.to_owned(), value));
         assert_eq!(values(&source, &home_card), comes_to, "step {step}");
     }
     test.teardown().await;
