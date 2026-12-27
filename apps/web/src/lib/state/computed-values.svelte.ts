@@ -5,12 +5,18 @@
  * No change message carries a computed value, and a rollup depends on other
  * cards, the board's definition and time entries: so every change of the
  * board or its cards, and every resync, is a reason to read them all again, a
- * moment later, once for a burst of changes. A reading overtaken by a later
- * one is dropped, so that what is kept is never older than what is shown.
- * While nothing holds the values (`retain`), or the board is parked, nothing
- * is read and nothing is kept.
+ * moment later, once for a burst of changes. So is a change of a board whose
+ * cards a rollup gathers by a relation, of its cards, or of who reads it: such
+ * boards are watched as the board's definition names them. A reading overtaken
+ * by a later one is dropped, so that what is kept is never older than what is
+ * shown. While nothing holds the values (`retain`), or the board is parked,
+ * nothing is read or watched and nothing is kept.
  */
+import { untrack } from 'svelte';
+
 import { forgetComputed, keepComputed } from '../logic/computed.svelte.ts';
+
+import type { Container, PropertyTemplate } from '../logic/wire.ts';
 
 import type { Change } from './changes.ts';
 import { timeTracker } from './time.svelte.ts';
@@ -26,17 +32,43 @@ const REREAD_ON: ReadonlySet<Change['kind']> = new Set([
   'resync',
 ]);
 
+/** Of a linked board, whether the reader reads it as well: all it gives comes and goes with that. */
+const REREAD_ON_LINKED: ReadonlySet<Change['kind']> = new Set([
+  ...REREAD_ON,
+  'containerDeleted',
+  'members',
+  'workspaceRole',
+]);
+
+/** The boards other than `ownId` whose cards the rollups among `properties`, its own, gather. */
+function linkedBoards(properties: readonly PropertyTemplate[], ownId: string): Set<string> {
+  const relations = new Set(
+    properties.flatMap(({ rollup }) =>
+      rollup?.source === 'relation' ? [rollup.relationPropertyId] : [],
+    ),
+  );
+  return new Set(
+    properties.flatMap(({ id, pairedBoardId }) =>
+      relations.has(id) && pairedBoardId && pairedBoardId !== ownId ? [pairedBoardId] : [],
+    ),
+  );
+}
+
 export class ComputedValues {
   readonly #workspace: Workspace;
   readonly #boardId: string;
   /** The cards whose values are kept: consulted, never shown. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never shown
   readonly #known = new Set<string>();
+  /** The linked boards watched, each as the list of boards had it: none, where it is not read. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never shown
+  readonly #linked = new Map<string, { listed: Container | undefined; stop: () => void }>();
   #holders = 0;
   #reading = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stopWatching: (() => void) | undefined;
   #stopTime: (() => void) | undefined;
+  #stopFollowing: (() => void) | undefined;
 
   constructor(workspace: Workspace, boardId: string) {
     this.#workspace = workspace;
@@ -75,6 +107,10 @@ export class ComputedValues {
     this.#stopWatching = undefined;
     this.#stopTime?.();
     this.#stopTime = undefined;
+    this.#stopFollowing?.();
+    this.#stopFollowing = undefined;
+    for (const { stop } of this.#linked.values()) stop();
+    this.#linked.clear();
     forgetComputed(this.#known);
   }
 
@@ -90,7 +126,43 @@ export class ComputedValues {
     this.#stopTime = timeTracker(this.#workspace)?.onChange(() => {
       this.reread();
     });
+    untrack(() => this.#watchLinked());
+    this.#stopFollowing = $effect.root(() => {
+      $effect(() => {
+        if (this.#watchLinked()) this.reread();
+      });
+    });
     void this.#read();
+  }
+
+  /**
+   * Watches the boards the definition links now, and no other: whether one came to
+   * them, or to or from the boards its reader reads, or was defined anew. The definition
+   * is that of the open board, as a template is in no list, or else the listed one.
+   */
+  #watchLinked(): boolean {
+    const { backend, board: open, containers } = this.#workspace;
+    const listed = (id: string) => containers.find((container) => container.id === id);
+    const own = (open?.boardId === this.#boardId ? open.board : undefined) ?? listed(this.#boardId);
+    const linked = linkedBoards(own?.cardProperties ?? [], this.#boardId);
+    for (const [id, { stop }] of this.#linked) {
+      if (linked.has(id)) continue;
+      stop();
+      this.#linked.delete(id);
+    }
+    let changed = false;
+    for (const id of linked) {
+      const [watched, now] = [this.#linked.get(id), listed(id)];
+      if (watched && watched.listed === now) continue;
+      changed = true;
+      const stop =
+        watched?.stop ??
+        backend.watchContainer(id, (change) => {
+          if (REREAD_ON_LINKED.has(change.kind)) this.reread();
+        });
+      this.#linked.set(id, { listed: now, stop });
+    }
+    return changed;
   }
 
   async #read(): Promise<void> {
