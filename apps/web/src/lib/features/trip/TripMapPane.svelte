@@ -189,16 +189,21 @@
     color: var(--muted-foreground);
     font-size: var(--text-sm);
   }
-  /* A phone held upright: the map stays over the timeline, which moves it as a stop is pressed. */
-  @media (max-width: 1023.98px) and (min-height: 40rem) {
+  /*
+    A phone held upright: the map stays over the timeline, which moves it as a stop is pressed.
+    It gives way to the timeline where a browser's bars leave less height (Safari's on an iPhone).
+  */
+  @media (max-width: 1023.98px) and (min-height: 36rem) {
     .way {
-      --trip-map-cover: 22.5rem;
+      --trip-map-height: clamp(11rem, 100dvh - 30rem, 18rem);
+      --trip-map-min: 0;
+      --trip-map-cover: calc(var(--trip-map-height) + 3.75rem);
     }
     .trip-map {
       position: sticky;
       top: 0;
       z-index: 1;
-      grid-template-rows: auto 18rem;
+      grid-template-rows: auto var(--trip-map-height);
       min-height: 0;
       padding-bottom: 0.5rem;
       background: var(--background);

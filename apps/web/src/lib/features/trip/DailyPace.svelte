@@ -26,11 +26,8 @@
   let { pace, paidDays, currency, locale, day, onDay }: Props = $props();
 
   const money = (minor: number): string => formatMoney(minor, currency, locale);
-</script>
-
-<div class="pace" data-testid="trip-pace">
-  <p class="muted" data-testid="trip-pace-words">
-    {[
+  const words = $derived(
+    [
       pace.averageMinor === undefined
         ? ''
         : m.trip_pace_average({ amount: money(pace.averageMinor) }),
@@ -38,8 +35,12 @@
       pace.outsideMinor > 0 ? m.trip_pace_outside_sum({ amount: money(pace.outsideMinor) }) : '',
     ]
       .filter(Boolean)
-      .join(' · ')}
-  </p>
+      .join(' · '),
+  );
+</script>
+
+<div class="pace" data-testid="trip-pace">
+  {#if words}<p class="muted" data-testid="trip-pace-words">{words}</p>{/if}
   <ul class="strip" aria-label={m.trip_pace_title()} style:--target={pace.targetPart}>
     {#each pace.days as one (one.day)}
       <li class="day" data-over={one.over ? '' : undefined} data-testid="trip-pace-day">

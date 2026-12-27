@@ -403,11 +403,15 @@
     position: relative;
     width: 100%;
     height: 100%;
-    min-height: 16rem;
+    /* Lower where the pane says so (`TripMapPane`), and the vector map in it. */
+    min-height: var(--trip-map-min, 16rem);
     overflow: hidden;
     border-radius: var(--radius-lg);
     background: color-mix(in oklab, var(--option-blue) 8%, var(--background));
     touch-action: none;
+  }
+  .map :global(.vm-root) {
+    min-height: 0;
   }
   /* The chosen pin over those beside it: MapLibre puts them in the order they came. */
   .map :global(.vm-pin[data-selected]) {

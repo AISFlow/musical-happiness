@@ -13,7 +13,8 @@ import { openSeededTrip, overflowOf } from './trip.support.ts';
 test.use({ timezoneId: 'Asia/Seoul', locale: 'en-US' });
 
 test.describe('on a phone', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  // What Safari's bars leave of an iPhone's 844: the map must leave room for the stops.
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
 
   test('a stop is chosen on the timeline and the map at once, the map still in view', async ({
     page,
@@ -23,6 +24,10 @@ test.describe('on a phone', () => {
     const stops = page.getByTestId('trip-timeline-stop');
     const pins = page.getByTestId('trip-map-pin');
     await expect(stops).toHaveCount(4);
+    const [map, stage] = await Promise.all(
+      ['trip-map-pane', 'trip-stage'].map((id) => page.getByTestId(id).boundingBox()),
+    );
+    expect(map?.height).toBeLessThan((stage?.height ?? 0) * 0.6);
     await stops.last().click();
     await expect(pins.last()).toHaveAttribute('aria-pressed', 'true');
     // The last pin, off the map once it is zoomed, is brought back as its stop is chosen.
