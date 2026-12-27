@@ -26,10 +26,12 @@ use crate::error::AppError;
 
 mod fvoci;
 mod image;
+mod marks;
 mod table;
 mod toggles;
 use fvoci::Dialect;
 pub(crate) use fvoci::{fvoci_markdown_to_blocks, markdown_to_blocks_with_wikilinks};
+use marks::InlineRun;
 
 /// Early cap on raw inline/cell items before merging to prevent unbounded vector growth.
 const MAX_RAW_INLINES: usize = BODY_MAX_NODES * 4;
@@ -94,10 +96,10 @@ struct TableRowDraft {
 #[derive(Debug)]
 enum Frame {
     Root(Vec<BodyNode>),
-    Paragraph(Vec<InlineItem>),
+    Paragraph(InlineRun),
     Heading {
         level: u8,
-        inlines: Vec<InlineItem>,
+        inlines: InlineRun,
     },
     BlockQuote(Vec<BodyNode>),
     /// A GitHub alert where a callout may stand, of its tone.
@@ -125,7 +127,7 @@ enum Frame {
     ListItem {
         task: Option<bool>,
         blocks: Vec<BodyNode>,
-        pending_inlines: Vec<InlineItem>,
+        pending_inlines: InlineRun,
     },
     Table {
         has_alignment: bool,
@@ -135,13 +137,13 @@ enum Frame {
         is_header: bool,
         cells: Vec<Vec<InlineItem>>,
     },
-    TableCell(Vec<InlineItem>),
+    TableCell(InlineRun),
     Link {
         dest: String,
         title_dropped: bool,
         /// Written `[[…]]` (fvoci's dialect): text as written unless it names a block.
         wiki: bool,
-        inlines: Vec<InlineItem>,
+        inlines: InlineRun,
     },
     Image {
         dest: String,
@@ -274,17 +276,7 @@ impl<'r> Converter<'r> {
                 }
                 Ok(())
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                let trimmed = html.trim();
-                if !trimmed.is_empty() {
-                    self.note(
-                        ImportWarningCode::MarkdownDegraded,
-                        "HTML rendered as plain text",
-                    );
-                    self.push_text(trimmed)?;
-                }
-                Ok(())
-            }
+            Event::Html(html) | Event::InlineHtml(html) => self.push_html(html.trim()),
             Event::TaskListMarker(checked) => {
                 if let Some(Frame::ListItem { task, .. }) = self.frames.last_mut() {
                     *task = Some(checked);
@@ -299,7 +291,10 @@ impl<'r> Converter<'r> {
 
     fn start_tag(&mut self, tag: Tag<'_>) -> Result<(), AppError> {
         match tag {
-            Tag::Paragraph => self.push_frame(Frame::Paragraph(Vec::new()))?,
+            Tag::Paragraph => {
+                self.flush_list_item_inlines()?;
+                self.push_frame(Frame::Paragraph(InlineRun::default()))?;
+            }
             Tag::Heading { level, .. } => self.start_heading(level)?,
             Tag::BlockQuote(kind) => self.start_quote(kind)?,
             Tag::HtmlBlock => self.push_frame(Frame::Html(String::new()))?,
@@ -317,7 +312,7 @@ impl<'r> Converter<'r> {
                 self.push_frame(Frame::ListItem {
                     task: None,
                     blocks: Vec::new(),
-                    pending_inlines: Vec::new(),
+                    pending_inlines: InlineRun::default(),
                 })?;
             }
             Tag::Table(alignments) => {
@@ -340,17 +335,11 @@ impl<'r> Converter<'r> {
             }
             Tag::TableCell => {
                 self.bump_raw_inline()?;
-                self.push_frame(Frame::TableCell(Vec::new()))?;
+                self.push_frame(Frame::TableCell(InlineRun::default()))?;
             }
-            Tag::Emphasis => {
-                self.mark_counts[MARK_ITALIC] = self.mark_counts[MARK_ITALIC].saturating_add(1);
-            }
-            Tag::Strong => {
-                self.mark_counts[MARK_BOLD] = self.mark_counts[MARK_BOLD].saturating_add(1);
-            }
-            Tag::Strikethrough => {
-                self.mark_counts[MARK_STRIKE] = self.mark_counts[MARK_STRIKE].saturating_add(1);
-            }
+            Tag::Emphasis => self.enter_emphasis(MARK_ITALIC),
+            Tag::Strong => self.enter_emphasis(MARK_BOLD),
+            Tag::Strikethrough => self.enter_emphasis(MARK_STRIKE),
             Tag::Link {
                 link_type,
                 dest_url,
@@ -360,7 +349,7 @@ impl<'r> Converter<'r> {
                 dest: dest_url.into_string(),
                 title_dropped: !title.is_empty(),
                 wiki: matches!(link_type, LinkType::WikiLink { .. }),
-                inlines: Vec::new(),
+                inlines: InlineRun::default(),
             })?,
             Tag::Image {
                 link_type,
@@ -377,6 +366,7 @@ impl<'r> Converter<'r> {
     }
 
     fn start_heading(&mut self, level: HeadingLevel) -> Result<(), AppError> {
+        self.flush_list_item_inlines()?;
         let raw = heading_level_num(level);
         if raw > 3 {
             self.note(
@@ -386,7 +376,7 @@ impl<'r> Converter<'r> {
         }
         self.push_frame(Frame::Heading {
             level: raw.min(3),
-            inlines: Vec::new(),
+            inlines: InlineRun::default(),
         })
     }
 
@@ -430,15 +420,9 @@ impl<'r> Converter<'r> {
             TagEnd::Table => self.finish_table()?,
             TagEnd::TableHead | TagEnd::TableRow => self.finish_table_row(),
             TagEnd::TableCell => self.finish_table_cell(),
-            TagEnd::Emphasis => {
-                self.mark_counts[MARK_ITALIC] = self.mark_counts[MARK_ITALIC].saturating_sub(1);
-            }
-            TagEnd::Strong => {
-                self.mark_counts[MARK_BOLD] = self.mark_counts[MARK_BOLD].saturating_sub(1);
-            }
-            TagEnd::Strikethrough => {
-                self.mark_counts[MARK_STRIKE] = self.mark_counts[MARK_STRIKE].saturating_sub(1);
-            }
+            TagEnd::Emphasis => self.leave_emphasis(MARK_ITALIC),
+            TagEnd::Strong => self.leave_emphasis(MARK_BOLD),
+            TagEnd::Strikethrough => self.leave_emphasis(MARK_STRIKE),
             TagEnd::Link => self.finish_link()?,
             TagEnd::Image => self.finish_image()?,
             _ => {}
@@ -450,8 +434,8 @@ impl<'r> Converter<'r> {
         let Some(Frame::Paragraph(inlines)) = self.frames.pop() else {
             return Ok(());
         };
-        let blocks = self.split_inlines_to_blocks(inlines)?;
-        for block in blocks {
+        let inlines = self.finish_run(inlines);
+        for block in self.split_inlines_to_blocks(inlines)? {
             self.push_block(block);
         }
         Ok(())
@@ -461,7 +445,7 @@ impl<'r> Converter<'r> {
         let Some(Frame::Heading { level, inlines }) = self.frames.pop() else {
             return Ok(());
         };
-        let (inline_nodes, extra_blocks) = partition_inlines(inlines);
+        let (inline_nodes, extra_blocks) = partition_inlines(self.finish_run(inlines));
         let merged = merge_text_nodes(inline_nodes);
         self.bump_nodes(1 + merged.len())?;
         let mut node = Map::new();
@@ -611,11 +595,13 @@ impl<'r> Converter<'r> {
         else {
             return Ok(());
         };
+        if wiki && self.dialect != Dialect::Bundle && !is_id(&dest) {
+            let text = self.finish_as_text(&inlines);
+            return self.push_text(&format!("[[{text}]]"));
+        }
+        let inlines = self.finish_run(inlines);
         if wiki && self.dialect == Dialect::Bundle {
             return self.finish_external_wikilink(&dest, inlines);
-        }
-        if wiki && !is_id(&dest) {
-            return self.push_text(&format!("[[{}]]", collect_plain_text(&inlines)));
         }
         if title_dropped {
             self.note(
@@ -767,29 +753,21 @@ impl<'r> Converter<'r> {
             };
             self.bump_nodes(added)?;
         }
-        match self.frames.last_mut() {
-            Some(
-                Frame::Paragraph(inlines)
-                | Frame::Heading { inlines, .. }
-                | Frame::TableCell(inlines)
-                | Frame::Link { inlines, .. }
-                | Frame::ListItem {
-                    pending_inlines: inlines,
-                    ..
-                },
-            ) => inlines.push(item),
-            Some(
-                Frame::Root(blocks)
-                | Frame::BlockQuote(blocks)
-                | Frame::Callout { blocks, .. }
-                | Frame::Details { blocks, .. },
-            ) => match item {
-                InlineItem::BlockBreak(block) => blocks.push(block),
-                InlineItem::Node(node) => {
-                    blocks.push(BodyNode(json!({"type": "paragraph", "content": [node]})));
-                }
-            },
-            _ => {}
+        if let Some(run) = self.run() {
+            run.push(item);
+            return Ok(());
+        }
+        if let Some(
+            Frame::Root(blocks)
+            | Frame::BlockQuote(blocks)
+            | Frame::Callout { blocks, .. }
+            | Frame::Details { blocks, .. },
+        ) = self.frames.last_mut()
+        {
+            blocks.push(match item {
+                InlineItem::BlockBreak(block) => block,
+                InlineItem::Node(node) => BodyNode(json!({"type": "paragraph", "content": [node]})),
+            });
         }
         Ok(())
     }
@@ -814,6 +792,7 @@ impl<'r> Converter<'r> {
             }) if !pending_inlines.is_empty() => std::mem::take(pending_inlines),
             _ => return Ok(()),
         };
+        let pending = self.finish_run(pending);
         let blocks = self.split_inlines_to_blocks(pending)?;
         if let Some(Frame::ListItem {
             blocks: item_blocks,

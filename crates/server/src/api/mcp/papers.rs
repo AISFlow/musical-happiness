@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use super::reads::to_json;
 use super::tools::{McpPayload, ToolError, enter};
-use crate::app::bibliography::write_bibliography;
+use crate::app::bibliography::{Extent, write_bibliography_within};
 use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
 
 /// Arguments for `paper_search`.
@@ -367,7 +367,7 @@ pub(super) async fn paper_export_bibliography(
     };
     let _slot = ws.app.start_export(&ws.caller.user_id)?;
     let mut shadowed = Vec::new();
-    let rows = match args.keys {
+    let exported = match args.keys {
         Some(keys) if keys.is_empty() => {
             return Err(ToolError::arguments("keys must name at least one key"));
         }
@@ -375,7 +375,7 @@ pub(super) async fn paper_export_bibliography(
             // One read of what the keys name: the notice is of the entries written.
             let rows = ws.app.cited_items_by_keys(reader, &keys).await?;
             shadowed = ws.app.shadowed_of(reader, &rows).await?;
-            rows
+            write_bibliography_within(&rows, format, MAX_EXPORT_TEXT_BYTES)
         }
         None => {
             let scope = args
@@ -384,17 +384,18 @@ pub(super) async fn paper_export_bibliography(
                 .unwrap_or("all")
                 .parse::<PaperScope>()
                 .map_err(|e| ToolError::arguments(&e.to_string()))?;
-            ws.app.scoped_items(reader, scope).await?
+            let extent = Extent::Within(MAX_EXPORT_TEXT_BYTES);
+            ws.app
+                .library_bibliography(reader, scope, format, extent)
+                .await?
         }
     };
-    let written = write_bibliography(&rows, format);
-    let (text, count, truncated) = within_answer(written.text, format);
     Ok(McpPayload(serde_json::json!({
-        "format": written.extension,
-        "count": count,
-        "total": rows.len(),
-        "truncated": truncated,
-        "text": text,
+        "format": exported.written.extension,
+        "count": exported.count,
+        "total": exported.total,
+        "truncated": exported.count < exported.total,
+        "text": exported.written.text,
         "shadowed": shadowed
             .iter()
             .map(|(key, yours)| serde_json::json!({"key": key, "yours": yours}))
@@ -402,29 +403,6 @@ pub(super) async fn paper_export_bibliography(
     })))
 }
 
-#[cfg(test)]
-mod tests;
-
 /// The most text of one bibliography the tool answers with (64 KiB), as the other read
 /// tools hold theirs: a longer one is cut after its last whole entry, and says so.
 const MAX_EXPORT_TEXT_BYTES: usize = 64 * 1024;
-
-/// `text`, a bibliography of `format`, cut after its last whole entry within
-/// [`MAX_EXPORT_TEXT_BYTES`]; and how many entries it keeps, and whether it was cut.
-fn within_answer(mut text: String, format: BibliographyFormat) -> (String, usize, bool) {
-    // EndNote's formats are never written: their text is BibTeX's ([`write_bibliography`]).
-    let end = match format {
-        BibliographyFormat::BibTex | BibliographyFormat::Enw | BibliographyFormat::EndNoteXml => {
-            "\n}\n\n"
-        }
-        BibliographyFormat::Ris => "ER  - \r\n\r\n",
-    };
-    let cut = text.len() > MAX_EXPORT_TEXT_BYTES;
-    if cut {
-        let room = text.floor_char_boundary(MAX_EXPORT_TEXT_BYTES);
-        let kept = text[..room].rfind(end).map_or(0, |at| at + end.len());
-        text.truncate(kept);
-    }
-    let count = text.matches(end).count();
-    (text, count, cut)
-}

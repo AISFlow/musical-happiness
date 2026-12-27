@@ -10,22 +10,10 @@ use fvoci_model::new_id;
 
 use crate::Store;
 use crate::dav::DAV_NODE_COLUMNS;
+use crate::dav::props::{DavPropOp, check_property, outcome_of, put_props_in_tx};
 use crate::dav::{guard, tree};
 use crate::db::{FromRow, Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-
-/// Result of resolving a WebDAV path from a root collection down a sequence of segments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DavPathLookup {
-    /// Existing nodes from the root down to the target's parent (inclusive).
-    /// When `segments` is empty, `ancestors` is empty and `target` is `Some(root)`.
-    pub ancestors: Vec<DavNode>,
-    /// The resolved node at the full path, or `None` if unmapped.
-    pub target: Option<DavNode>,
-    /// `true` if any intermediate parent segment did not exist or was not a collection
-    /// (so `PUT`/`MKCOL`/`COPY`/`MOVE` must answer `409 Conflict`).
-    pub missing_parent: bool,
-}
 
 /// Result of deleting a WebDAV node (and any descendants of a collection).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,78 +250,6 @@ impl Store {
         .await
     }
 
-    /// Walks `segments` from `root_id` inside one read snapshot, returning the chain of
-    /// existing ancestor nodes, the resolved target (if any), and whether an intermediate
-    /// parent collection was missing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if `root_id` does not exist, or [`StoreError::Database`].
-    pub async fn resolve_dav_path(
-        &self,
-        root_id: &str,
-        segments: &[&str],
-    ) -> Result<DavPathLookup, StoreError> {
-        self.with_conn(async |scope| {
-            let mut root_sql = scope.sql([
-                "SELECT ",
-                DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE org_id = ",
-            ]);
-            root_sql
-                .bind(scope.org()?)
-                .push_bind(" AND id = ", Id(root_id));
-            let root: DavNode = scope
-                .first(root_sql)
-                .await?
-                .ok_or_else(|| StoreError::not_found("dav_root"))?;
-            if segments.is_empty() {
-                return Ok(DavPathLookup {
-                    ancestors: Vec::new(),
-                    target: Some(root),
-                    missing_parent: false,
-                });
-            }
-            let mut ancestors = Vec::with_capacity(segments.len());
-            let mut current = root;
-            for (idx, &seg) in segments.iter().enumerate() {
-                let is_last = idx + 1 == segments.len();
-                if current.kind != DavNodeKind::Collection {
-                    return Ok(DavPathLookup {
-                        ancestors,
-                        target: None,
-                        missing_parent: true,
-                    });
-                }
-                let next = find_child_in_tx(scope, &current.id, seg).await?;
-                ancestors.push(current);
-                match next {
-                    Some(node) if is_last => {
-                        return Ok(DavPathLookup {
-                            ancestors,
-                            target: Some(node),
-                            missing_parent: false,
-                        });
-                    }
-                    Some(node) => current = node,
-                    None => {
-                        return Ok(DavPathLookup {
-                            ancestors,
-                            target: None,
-                            missing_parent: !is_last,
-                        });
-                    }
-                }
-            }
-            Ok(DavPathLookup {
-                ancestors,
-                target: None,
-                missing_parent: false,
-            })
-        })
-        .await
-    }
-
     /// Keyset-paginated listing of direct children of `parent_id`, ordered by canonical
     /// NFC `name ASC` using the `UNIQUE (org_id, parent_id, name)` index (`O(log N)` seek,
     /// constant memory for 100k+ members).
@@ -370,7 +286,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if parent is missing, [`StoreError::InvalidInput`]
-    /// if parent is not a collection or the target name already exists,
+    /// if parent is not a collection, the target name already exists or no node may have
+    /// one of `dead_props`,
     /// [`StoreError::DavPropsTooLarge`] if initial dead properties exceed 64 KiB, or
     /// [`StoreError::Database`].
     pub async fn create_dav_collection(
@@ -388,6 +305,15 @@ impl Store {
                 limit: DAV_MAX_PROPS_BYTES_PER_NODE,
             });
         }
+        for (_, local_name, value_xml) in dead_props {
+            check_property(local_name, value_xml)?;
+        }
+        let set = |&(namespace, local_name, value_xml): &_| DavPropOp::Set {
+            namespace,
+            local_name,
+            value_xml,
+        };
+        let props = outcome_of(&dead_props.iter().map(set).collect::<Vec<_>>());
         self.transaction(async |scope| {
             tree::lock_trees_in_tx(scope, &[parent_id]).await?;
             guard::check_in_tx(scope, guard).await?;
@@ -432,21 +358,7 @@ impl Store {
                 }
                 return Err(err);
             }
-            for &(ns, local, xml) in dead_props {
-                let mut prop_ins = scope.sql(
-                    "INSERT INTO dav_props (node_id, namespace, local_name, value_xml, updated_at) \
-                     VALUES (",
-                );
-                prop_ins
-                    .bind(Id(&id))
-                    .push_bind(", ", ns)
-                    .push_bind(", ", local)
-                    .push_bind(", ", xml)
-                    .push_bind(", ", Time(now))
-                    .push(") ON CONFLICT (org_id, node_id, namespace, local_name) \
-                           DO UPDATE SET value_xml = EXCLUDED.value_xml, updated_at = EXCLUDED.updated_at");
-                scope.execute(prop_ins).await?;
-            }
+            put_props_in_tx(scope, &id, &props, now).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,

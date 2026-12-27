@@ -249,3 +249,32 @@ fn the_title_of_main_tex_has_no_character_tex_takes_for_its_own() {
     );
     assert!(!main.contains('\r') && !main.contains('\u{7}'), "{main:?}");
 }
+
+/// A mark the Markdown of a body has between tags is the mark, and a tag without its other,
+/// which a formula may hold, is text: a brace it opened would take in the rest of the page.
+#[test]
+fn a_mark_between_tags_is_that_mark_and_a_tag_alone_is_text() {
+    let markdown = "<strong>중요!</strong>는 x<strong>*a* ~~b~~</strong>y<del>(c)</del>d\n\n\
+                    $x <strong> y$ and </em> <em>z\n\n\
+                    - one <strong>two\n  - three</strong> <b>d</b>\n";
+    let tex = markdown_to_latex(markdown, &no_cite);
+    only_written(&tex).expect("every brace is closed");
+    for written in [
+        "\\textbf{중요!}는",
+        "x\\textbf{\\emph{a} \\sout{b}}y",
+        "\\sout{(c)}d",
+        "\\$x \\textless{}strong\\textgreater{} y\\$",
+        "\\textless{}/em\\textgreater{} \\textless{}em\\textgreater{}z",
+        "one \\textless{}strong\\textgreater{}two",
+        "\\textless{}b\\textgreater{}d",
+    ] {
+        assert!(tex.contains(written), "{written:?} in {tex}");
+    }
+    let table = "| <em>a!</em>b | <em>c |\n| --- | --- |\n| d</em> | e |\n";
+    let tex = markdown_to_latex(table, &no_cite);
+    assert!(
+        tex.contains("\\emph{a!}b & \\textless{}em\\textgreater{}c\\\\"),
+        "{tex}"
+    );
+    assert!(tex.contains("d\\textless{}/em\\textgreater{} & e"), "{tex}");
+}

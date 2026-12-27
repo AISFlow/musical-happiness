@@ -123,6 +123,9 @@ pub(super) fn validate_prop_change<'a>(
             if let Some(live) = prop.name().live() {
                 return validate_live_set(live, prop, live_display, live_ct);
             }
+            if prop.name().local_name().chars().count() > DavDeadPropOp::MAX_NAME_CHARS {
+                return Err((Status::BadRequest, None));
+            }
             ops.push(DavDeadPropOp::Set {
                 namespace: prop.name().namespace(),
                 local_name: prop.name().local_name(),

@@ -4,7 +4,7 @@
 //! reads it, and the `references.bib` of the items it cites, in a ZIP.
 //!
 //! Only what the reader sees is written: an item is one the reader sees in the
-//! workspace (`Store::resolve_citekeys`, `Store::list_visible_library_items`), a body is
+//! workspace (`Store::resolve_citekeys`, `Store::items_to_export`), a body is
 //! one of a block the reader reads, as the reader reads it. A cited key that
 //! names no item for the reader is still `\cite`d, and listed at the head of
 //! `references.bib` as having no entry, so LaTeX says so rather than the export; so is
@@ -16,8 +16,11 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
+mod keys;
+mod library;
 mod tex;
 
+use fvoci_model::dav::library_item::LibraryItem;
 use fvoci_model::paper::BibliographyFormat;
 use fvoci_model::paper::citekey::Citekey;
 use fvoci_model::paper::export::{ExportEntry, latex, write_bibtex, write_ris};
@@ -25,10 +28,13 @@ use fvoci_model::paper::inline_citation::{
     CitationGroup, MAX_BODY_CITEKEYS, cited_keys, rewrite_citations,
 };
 use fvoci_model::{Block, Body, CleanFilename};
-use fvoci_store::paper::VisibleLibraryItemRow;
+use fvoci_store::paper::{ItemToExport, VisibleLibraryItemRow};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
+pub(crate) use library::Extent;
+
 use super::PaperReader;
+use super::cite::by_key;
 use crate::app::App;
 use crate::app::body_markdown::MarkdownReader;
 use crate::error::AppError;
@@ -56,57 +62,112 @@ pub struct OverleafBundle {
 /// The name of the page of a bundle, which its `main.tex` reads (`\input{page}`).
 const PAGE_FILE: &str = "page.tex";
 
+/// The entries of a bibliography that there was room for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Exported {
+    /// The entries, as a file.
+    pub(crate) written: WrittenBibliography,
+    /// How many entries it has.
+    pub(crate) count: usize,
+    /// How many items there are to export: more than `count` where an entry was left out,
+    /// for the bytes or for the items one export has.
+    pub(crate) total: usize,
+}
+
+/// A bibliography being written, an entry at a time, in at most `room` bytes.
+#[derive(Debug)]
+struct Writing {
+    format: BibliographyFormat,
+    text: String,
+    count: usize,
+    room: usize,
+    is_full: bool,
+}
+
+impl Writing {
+    const fn new(format: BibliographyFormat, room: usize) -> Self {
+        Self {
+            format,
+            text: String::new(),
+            count: 0,
+            room,
+            is_full: false,
+        }
+    }
+
+    /// Whether an entry had no room, after which none is written.
+    const fn is_full(&self) -> bool {
+        self.is_full
+    }
+
+    /// Writes `item` under `key`, whole or not at all. Returns whether there was room.
+    ///
+    /// EndNote's two formats are read, never written: no export asks for them
+    /// (`format_of`), and one would be written as BibTeX.
+    fn push(&mut self, key: &Citekey, item: &LibraryItem) -> bool {
+        let entry = [ExportEntry { key, item }];
+        let entry = match self.format {
+            BibliographyFormat::BibTex
+            | BibliographyFormat::Enw
+            | BibliographyFormat::EndNoteXml => write_bibtex(&entry),
+            BibliographyFormat::Ris => write_ris(&entry),
+        };
+        self.is_full = self.is_full || entry.len() > self.room - self.text.len();
+        if !self.is_full {
+            self.text.push_str(&entry);
+            self.count += 1;
+        }
+        !self.is_full
+    }
+
+    /// The entries written, of `total` items.
+    fn finish(self, total: usize) -> Exported {
+        let (extension, content_type) = match self.format {
+            BibliographyFormat::BibTex
+            | BibliographyFormat::Enw
+            | BibliographyFormat::EndNoteXml => ("bib", "application/x-bibtex; charset=utf-8"),
+            BibliographyFormat::Ris => {
+                ("ris", "application/x-research-info-systems; charset=utf-8")
+            }
+        };
+        Exported {
+            written: WrittenBibliography {
+                text: self.text,
+                extension,
+                content_type,
+            },
+            count: self.count,
+            total,
+        }
+    }
+}
+
 /// `rows` written as `format`, each item under its key (one made of its metadata for an
-/// item that has none), the keys made unique within the file.
+/// item that has none), the keys made unique within the file (`keys::entry_keys`).
 #[must_use]
 pub fn write_bibliography(
     rows: &[VisibleLibraryItemRow],
     format: BibliographyFormat,
 ) -> WrittenBibliography {
-    let mut keys: Vec<Citekey> = Vec::with_capacity(rows.len());
-    for row in rows {
-        let item = &row.item;
-        let base = item
-            .citekey
-            .as_deref()
-            .and_then(|key| key.parse::<Citekey>().ok())
-            .unwrap_or_else(|| {
-                Citekey::generate(item.authors.as_deref(), item.year, item.title.as_deref())
-            });
-        let unique = (0..)
-            .map_while(|attempt| base.candidate(attempt))
-            .find(|candidate| !keys.iter().any(|key| key.folded() == candidate.folded()))
-            .unwrap_or(base);
-        keys.push(unique);
-    }
-    let entries: Vec<ExportEntry<'_>> = rows
-        .iter()
-        .zip(&keys)
-        .map(|(row, key)| ExportEntry {
-            key,
-            item: &row.item,
-        })
-        .collect();
-    written(&entries, format)
+    write_bibliography_within(rows, format, usize::MAX).written
 }
 
-/// The bibliography of `entries` in `format`. EndNote's two formats are read, never
-/// written: no export asks for them (`format_of`), and one would be written as BibTeX.
-fn written(entries: &[ExportEntry<'_>], format: BibliographyFormat) -> WrittenBibliography {
-    match format {
-        BibliographyFormat::BibTex | BibliographyFormat::Enw | BibliographyFormat::EndNoteXml => {
-            WrittenBibliography {
-                text: write_bibtex(entries),
-                extension: "bib",
-                content_type: "application/x-bibtex; charset=utf-8",
-            }
+/// The first of `rows` as [`write_bibliography`] writes them that are at most `room` bytes
+/// together.
+#[must_use]
+pub(crate) fn write_bibliography_within(
+    rows: &[VisibleLibraryItemRow],
+    format: BibliographyFormat,
+    room: usize,
+) -> Exported {
+    let items: Vec<ItemToExport> = rows.iter().map(|row| (&row.item).into()).collect();
+    let mut writing = Writing::new(format, room);
+    for (row, key) in rows.iter().zip(keys::entry_keys(&items, HashSet::new())) {
+        if !writing.push(&key, &row.item) {
+            break;
         }
-        BibliographyFormat::Ris => WrittenBibliography {
-            text: write_ris(entries),
-            extension: "ris",
-            content_type: "application/x-research-info-systems; charset=utf-8",
-        },
     }
+    writing.finish(rows.len())
 }
 
 /// `group` as LaTeX cites it: `\cite[p. 3]{key}` for one key with a locator, its text
@@ -164,25 +225,27 @@ impl App {
         body: Option<&Body>,
     ) -> Result<Cited, AppError> {
         let keys = body.map_or_default(cited_keys);
-        let found = self.cited_items(reader, body).await?;
-        let own = self
-            .store()
-            .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &keys)
-            .await?;
+        let mut found = by_key(self.cited_rows(reader, &keys).await?);
+        let own = by_key(
+            self.store()
+                .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &keys)
+                .await?,
+        );
         let mut cited = Cited {
             looked_up: keys.iter().map(Citekey::folded).collect(),
             ..Cited::default()
         };
         for key in keys {
-            match found.iter().find(|row| has_key(row, &key)) {
-                Some(row) => {
-                    let yours = own.iter().find(|mine| has_key(mine, &key));
-                    if let Some(yours) = yours.filter(|_| row.item.owner_id != reader.user_id) {
+            let fold = key.folded();
+            match found.remove(&fold) {
+                Some(mut row) => {
+                    if row.item.owner_id != reader.user_id
+                        && let Some(yours) = own.get(&fold)
+                    {
                         cited
                             .shadowed
                             .push((key.as_str().to_owned(), title_of(yours)));
                     }
-                    let mut row = row.clone();
                     // Written under the key as the body cites it, which `\cite` names.
                     row.item.citekey = Some(key.as_str().to_owned());
                     cited.rows.push(row);
@@ -214,14 +277,15 @@ impl App {
         if theirs.is_empty() {
             return Ok(Vec::new());
         }
-        let own = self
-            .store()
-            .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &theirs)
-            .await?;
+        let own = by_key(
+            self.store()
+                .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &theirs)
+                .await?,
+        );
         Ok(theirs
             .iter()
             .filter_map(|key| {
-                let yours = &own.iter().find(|mine| has_key(mine, key))?.item;
+                let yours = &own.get(&key.folded())?.item;
                 let title = yours.title.as_deref().map(str::trim);
                 let named = title.filter(|title| !title.is_empty());
                 Some((
@@ -325,13 +389,6 @@ struct Cited {
     shadowed: Vec<(String, String)>,
     /// The keys looked up, folded: the first [`MAX_BODY_CITEKEYS`] the body cites.
     looked_up: HashSet<String>,
-}
-
-fn has_key(row: &VisibleLibraryItemRow, key: &Citekey) -> bool {
-    row.item
-        .citekey
-        .as_deref()
-        .is_some_and(|own| own.eq_ignore_ascii_case(key.as_str()))
 }
 
 /// The title of `row` as a line of a comment says it: no `@`, which BibTeX takes for the

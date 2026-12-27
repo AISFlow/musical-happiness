@@ -491,6 +491,7 @@ async fn dav_mkcol_propfind_quota_proppatch_copy_move_and_proxy_destination() {
 
     verify_extended_mkcol(&ts, &base, &tok.token).await;
     verify_propfind_and_proppatch(&ts, &base, &tok.token).await;
+    verify_a_property_name_too_long(&ts, &base, &tok.token).await;
     verify_copy_move_delete(&ts, &base, &tok.token).await;
 
     // Shared org WebDAV activity recorded in org_daily_activity (product stats).
@@ -657,6 +658,36 @@ async fn verify_propfind_and_proppatch(ts: &TestServer, base: &str, token: &str)
         "{pp2_text}"
     );
     assert!(pp2_text.contains("424 Failed Dependency"), "{pp2_text}");
+}
+
+/// A name too long to keep fails, though it is removed after, and what is asked beside it.
+async fn verify_a_property_name_too_long(ts: &TestServer, base: &str, token: &str) {
+    let long = "n".repeat(256);
+    let patch_long = format!(
+        "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:x=\"urn:x\">\
+         <D:set><D:prop><x:beside>no</x:beside><x:{long}>v</x:{long}></D:prop></D:set>\
+         <D:remove><D:prop><x:{long}/></D:prop></D:remove></D:propertyupdate>"
+    );
+    let file = format!("{base}/docs/a.txt");
+    let send = async |method: &str, body: String| {
+        let headers = [("depth", "0")];
+        dav_send(
+            &ts.base_url,
+            method,
+            &file,
+            Some(token),
+            &headers,
+            body.into_bytes(),
+        )
+        .await
+    };
+    let refused = send("PROPPATCH", patch_long).await;
+    assert_eq!(refused.status, StatusCode::MULTI_STATUS, "a name too long");
+    let told = refused.text();
+    assert!(told.contains("400 Bad Request"), "{told}");
+    assert!(told.contains("424 Failed Dependency"), "{told}");
+    let kept = send("PROPFIND", String::new()).await.text();
+    assert!(kept.contains("kept") && !kept.contains("beside"), "{kept}");
 }
 
 async fn verify_copy_move_delete(ts: &TestServer, base: &str, token: &str) {
