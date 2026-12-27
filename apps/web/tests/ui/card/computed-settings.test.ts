@@ -127,7 +127,7 @@ describe('ComputedSettings', () => {
 
     // In another time zone the days are others: the text is tried again as it stands.
     const tried = preview.mock.calls.length;
-    board.workspace.settings = { ...board.workspace.settings, timeZone: 'Pacific/Kiritimati' };
+    board.workspace.settings = { ...board.workspace.settings, timeZone: 'America/St_Johns' };
     await waitFor(() => {
       expect(preview.mock.calls.slice(tried).map(([, , text]) => text)).toEqual([field.value]);
     });
