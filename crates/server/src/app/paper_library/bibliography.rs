@@ -4,7 +4,7 @@
 //! reads it, and the `references.bib` of the items it cites, in a ZIP.
 //!
 //! Only what the reader sees is written: an item is one the reader sees in the
-//! workspace (`Store::resolve_citekeys`, `Store::library_items_to_export`), a body is
+//! workspace (`Store::resolve_citekeys`, `Store::items_to_export`), a body is
 //! one of a block the reader reads, as the reader reads it. A cited key that
 //! names no item for the reader is still `\cite`d, and listed at the head of
 //! `references.bib` as having no entry, so LaTeX says so rather than the export; so is
@@ -17,8 +17,10 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
 mod keys;
+mod library;
 mod tex;
 
+use fvoci_model::dav::library_item::LibraryItem;
 use fvoci_model::paper::BibliographyFormat;
 use fvoci_model::paper::citekey::Citekey;
 use fvoci_model::paper::export::{ExportEntry, latex, write_bibtex, write_ris};
@@ -26,8 +28,10 @@ use fvoci_model::paper::inline_citation::{
     CitationGroup, MAX_BODY_CITEKEYS, cited_keys, rewrite_citations,
 };
 use fvoci_model::{Block, Body, CleanFilename};
-use fvoci_store::paper::VisibleLibraryItemRow;
+use fvoci_store::paper::{ItemToExport, VisibleLibraryItemRow};
 use zip::write::{SimpleFileOptions, ZipWriter};
+
+pub(crate) use library::Extent;
 
 use super::PaperReader;
 use super::cite::by_key;
@@ -58,6 +62,86 @@ pub struct OverleafBundle {
 /// The name of the page of a bundle, which its `main.tex` reads (`\input{page}`).
 const PAGE_FILE: &str = "page.tex";
 
+/// The entries of a bibliography that there was room for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Exported {
+    /// The entries, as a file.
+    pub(crate) written: WrittenBibliography,
+    /// How many entries it has.
+    pub(crate) count: usize,
+    /// How many items there are to export: more than `count` where an entry was left out,
+    /// for the bytes or for the items one export has.
+    pub(crate) total: usize,
+}
+
+/// A bibliography being written, an entry at a time, in at most `room` bytes.
+#[derive(Debug)]
+struct Writing {
+    format: BibliographyFormat,
+    text: String,
+    count: usize,
+    room: usize,
+    is_full: bool,
+}
+
+impl Writing {
+    const fn new(format: BibliographyFormat, room: usize) -> Self {
+        Self {
+            format,
+            text: String::new(),
+            count: 0,
+            room,
+            is_full: false,
+        }
+    }
+
+    /// Whether an entry had no room, after which none is written.
+    const fn is_full(&self) -> bool {
+        self.is_full
+    }
+
+    /// Writes `item` under `key`, whole or not at all. Returns whether there was room.
+    ///
+    /// EndNote's two formats are read, never written: no export asks for them
+    /// (`format_of`), and one would be written as BibTeX.
+    fn push(&mut self, key: &Citekey, item: &LibraryItem) -> bool {
+        let entry = [ExportEntry { key, item }];
+        let entry = match self.format {
+            BibliographyFormat::BibTex
+            | BibliographyFormat::Enw
+            | BibliographyFormat::EndNoteXml => write_bibtex(&entry),
+            BibliographyFormat::Ris => write_ris(&entry),
+        };
+        self.is_full = self.is_full || entry.len() > self.room - self.text.len();
+        if !self.is_full {
+            self.text.push_str(&entry);
+            self.count += 1;
+        }
+        !self.is_full
+    }
+
+    /// The entries written, of `total` items.
+    fn finish(self, total: usize) -> Exported {
+        let (extension, content_type) = match self.format {
+            BibliographyFormat::BibTex
+            | BibliographyFormat::Enw
+            | BibliographyFormat::EndNoteXml => ("bib", "application/x-bibtex; charset=utf-8"),
+            BibliographyFormat::Ris => {
+                ("ris", "application/x-research-info-systems; charset=utf-8")
+            }
+        };
+        Exported {
+            written: WrittenBibliography {
+                text: self.text,
+                extension,
+                content_type,
+            },
+            count: self.count,
+            total,
+        }
+    }
+}
+
 /// `rows` written as `format`, each item under its key (one made of its metadata for an
 /// item that has none), the keys made unique within the file (`keys::entry_keys`).
 #[must_use]
@@ -65,35 +149,25 @@ pub fn write_bibliography(
     rows: &[VisibleLibraryItemRow],
     format: BibliographyFormat,
 ) -> WrittenBibliography {
-    let keys = keys::entry_keys(rows);
-    let entries: Vec<ExportEntry<'_>> = rows
-        .iter()
-        .zip(&keys)
-        .map(|(row, key)| ExportEntry {
-            key,
-            item: &row.item,
-        })
-        .collect();
-    written(&entries, format)
+    write_bibliography_within(rows, format, usize::MAX).written
 }
 
-/// The bibliography of `entries` in `format`. EndNote's two formats are read, never
-/// written: no export asks for them (`format_of`), and one would be written as BibTeX.
-fn written(entries: &[ExportEntry<'_>], format: BibliographyFormat) -> WrittenBibliography {
-    match format {
-        BibliographyFormat::BibTex | BibliographyFormat::Enw | BibliographyFormat::EndNoteXml => {
-            WrittenBibliography {
-                text: write_bibtex(entries),
-                extension: "bib",
-                content_type: "application/x-bibtex; charset=utf-8",
-            }
+/// The first of `rows` as [`write_bibliography`] writes them that are at most `room` bytes
+/// together.
+#[must_use]
+pub(crate) fn write_bibliography_within(
+    rows: &[VisibleLibraryItemRow],
+    format: BibliographyFormat,
+    room: usize,
+) -> Exported {
+    let items: Vec<ItemToExport> = rows.iter().map(|row| (&row.item).into()).collect();
+    let mut writing = Writing::new(format, room);
+    for (row, key) in rows.iter().zip(keys::entry_keys(&items, HashSet::new())) {
+        if !writing.push(&key, &row.item) {
+            break;
         }
-        BibliographyFormat::Ris => WrittenBibliography {
-            text: write_ris(entries),
-            extension: "ris",
-            content_type: "application/x-research-info-systems; charset=utf-8",
-        },
     }
+    writing.finish(rows.len())
 }
 
 /// `group` as LaTeX cites it: `\cite[p. 3]{key}` for one key with a locator, its text

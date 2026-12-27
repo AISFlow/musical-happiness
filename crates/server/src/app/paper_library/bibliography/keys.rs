@@ -6,34 +6,27 @@
 //! The order the items come in changes nothing, so one library is written under the same
 //! keys whichever of its items changed last.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use fvoci_model::dav::library_item::{LibraryItem, LibraryVisibility};
 use fvoci_model::paper::citekey::{CITEKEY_MAX_CHARS, Citekey};
-use fvoci_store::paper::VisibleLibraryItemRow;
+use fvoci_store::paper::{ExportKey, ItemToExport};
 
-/// The key each of `rows` is written under, in the order of `rows`; no two are one key in
-/// any case.
+/// The key each of `items` is written under, in their order; no two are one key in any
+/// case, and none is one of `reserved` (folded).
 ///
 /// The keys the items have are given out first, so a key made here never takes one of
 /// them: an item without a key, or whose key an item before it has, is written under the
 /// first free one of its candidates ([`candidate`]).
-pub(super) fn entry_keys(rows: &[VisibleLibraryItemRow]) -> Vec<Citekey> {
-    let mut first: Vec<usize> = (0..rows.len()).collect();
-    first.sort_by_cached_key(|&at| precedence(&rows[at].item));
-    let mut taken: HashSet<String> = HashSet::with_capacity(rows.len());
-    let mut keys: Vec<(usize, Citekey)> = Vec::with_capacity(rows.len());
+pub(super) fn entry_keys(items: &[ItemToExport], reserved: HashSet<String>) -> Vec<Citekey> {
+    let mut first: Vec<usize> = (0..items.len()).collect();
+    first.sort_by_cached_key(|&at| precedence(&items[at]));
+    let mut taken = reserved;
+    let mut keys: Vec<(usize, Citekey)> = Vec::with_capacity(items.len());
     let mut keyless: Vec<(usize, Citekey)> = Vec::new();
     for at in first {
-        let item = &rows[at].item;
-        let own = item.citekey.as_deref().and_then(|key| key.parse().ok());
-        match own {
-            Some(key) if taken.insert(Citekey::folded(&key)) => keys.push((at, key)),
-            Some(key) => keyless.push((at, key)),
-            None => keyless.push((
-                at,
-                Citekey::generate(item.authors.as_deref(), item.year, item.title.as_deref()),
-            )),
+        match &items[at].key {
+            ExportKey::Own(key) if taken.insert(key.folded()) => keys.push((at, key.clone())),
+            ExportKey::Own(key) | ExportKey::Made(key) => keyless.push((at, key.clone())),
         }
     }
     // Where the search for each base goes on from: what it passed stays taken, so a
@@ -42,7 +35,7 @@ pub(super) fn entry_keys(rows: &[VisibleLibraryItemRow]) -> Vec<Citekey> {
     for (at, base) in keyless {
         let attempt = tried.entry(base.folded()).or_default();
         // It ends: the candidates of a base all differ, and `taken` has no more than one
-        // key for each row.
+        // key for each item and those reserved.
         let key = loop {
             let next = candidate(&base, *attempt);
             *attempt += 1;
@@ -57,15 +50,18 @@ pub(super) fn entry_keys(rows: &[VisibleLibraryItemRow]) -> Vec<Citekey> {
 }
 
 /// What sorts an item before another that wants its key: `Store::resolve_citekeys`'s order.
-fn precedence(item: &LibraryItem) -> (bool, i64, &str, String, &str) {
+fn precedence(item: &ItemToExport) -> (bool, i64, &str, String, &str) {
     (
-        item.visibility == LibraryVisibility::Owner,
+        !item.is_shared,
         item.created_at,
         &item.owner_id,
         item.library_id.to_string(),
         item.item_key.as_str(),
     )
 }
+
+/// The longest suffix of a [`candidate`]: `-` and a `u32`.
+const SUFFIX_MAX_CHARS: usize = 11;
 
 /// The `attempt`-th key tried for `base`: the 702 of [`Citekey::candidate`], `base` to
 /// `base-zz`, and past them its number, from `base-703` on, cut to fit the same way.
@@ -74,10 +70,37 @@ fn candidate(base: &Citekey, attempt: u32) -> Option<Citekey> {
         return Some(lettered);
     }
     let suffix = format!("-{}", u64::from(attempt) + 1);
-    let room = CITEKEY_MAX_CHARS.saturating_sub(suffix.len());
-    let head = base.as_str().get(..room).unwrap_or(base.as_str());
-    let head = head.trim_end_matches([':', '.', '+', '-']);
+    let head = cut(
+        base.as_str(),
+        CITEKEY_MAX_CHARS.saturating_sub(suffix.len()),
+    );
     format!("{head}{suffix}").parse().ok()
+}
+
+/// `base`, which is ASCII, cut to `room` characters and ended where a suffix may follow.
+fn cut(base: &str, room: usize) -> &str {
+    let head = base.get(..room).unwrap_or(base);
+    head.trim_end_matches([':', '.', '+', '-'])
+}
+
+/// What the keys tried for `items` are made of, folded: each is one of these, or one of
+/// them with a suffix (`Store::shared_citekeys_from`). None for a shared paper's own key,
+/// which no other paper shared in the workspace has.
+pub(super) fn stems(items: &[ItemToExport]) -> Vec<String> {
+    let mut stems = BTreeSet::new();
+    for item in items {
+        let base = match &item.key {
+            ExportKey::Own(_) if item.is_shared => continue,
+            ExportKey::Own(key) | ExportKey::Made(key) => key.folded(),
+        };
+        if base.len() + SUFFIX_MAX_CHARS > CITEKEY_MAX_CHARS {
+            for suffix in 2..=SUFFIX_MAX_CHARS {
+                stems.insert(cut(&base, CITEKEY_MAX_CHARS - suffix).to_owned());
+            }
+        }
+        stems.insert(base);
+    }
+    stems.into_iter().collect()
 }
 
 #[cfg(test)]

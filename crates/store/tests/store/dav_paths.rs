@@ -224,3 +224,96 @@ async fn properties_written_at_once_are_those_each_instruction_leaves() {
     );
     test.teardown().await;
 }
+
+/// Many properties of one long namespace are removed at the cost of their names: the
+/// namespace goes to the database once, not with each of them, and what a node has not is
+/// not sent at all.
+#[tokio::test]
+async fn many_properties_of_one_long_namespace_are_removed_without_a_copy_of_it_for_each() {
+    let test = common::setup().await;
+    let user = common::user(&test, "namespace").await;
+    let root = test.ensure_personal_root(&user).await.expect("root");
+    let node = file(&test, &root.id, &user, "patched").await;
+    // A copy for each name would be more than a statement may send.
+    let long = format!("urn:{}", "a".repeat(100_000));
+    let names: Vec<String> = (0..12_000).map(|n| format!("x{n}")).collect();
+    let set = |namespace, local_name| DavPropOp::Set {
+        namespace,
+        local_name,
+        value_xml: "<x/>",
+    };
+    let had = [
+        set(long.as_str(), "x7"),
+        set(long.as_str(), "x11999"),
+        set(long.as_str(), "kept"),
+        set("urn:b", "x7"),
+    ];
+    test.proppatch_dav_node(&node, &had, DavLivePropPatch::default(), &FREE)
+        .await
+        .expect("set");
+    let gone: Vec<DavPropOp<'_>> = names
+        .iter()
+        .map(|local_name| DavPropOp::Remove {
+            namespace: long.as_str(),
+            local_name,
+        })
+        .collect();
+    test.proppatch_dav_node(&node, &gone, DavLivePropPatch::default(), &FREE)
+        .await
+        .expect("removed");
+    assert_eq!(
+        props(&test, &node).await,
+        [[long.as_str(), "kept", "<x/>"], ["urn:b", "x7", "<x/>"]]
+    );
+    test.teardown().await;
+}
+
+/// A property no node may have fails the request that sets it, though the request removes it
+/// or sets it again after: nothing else of it is written.
+#[tokio::test]
+async fn a_property_no_node_may_have_fails_its_request_whatever_comes_after() {
+    let test = common::setup().await;
+    let user = common::user(&test, "refused").await;
+    let root = test.ensure_personal_root(&user).await.expect("root");
+    let node = file(&test, &root.id, &user, "patched").await;
+    let set = |local_name, value_xml| DavPropOp::Set {
+        namespace: "urn:a",
+        local_name,
+        value_xml,
+    };
+    let remove = |local_name| DavPropOp::Remove {
+        namespace: "urn:a",
+        local_name,
+    };
+    // Counted in characters, as the table counts them.
+    let (longest, past) = ("가".repeat(255), "가".repeat(256));
+    let (whole, over) = ("v".repeat(16 * 1024), "v".repeat(16 * 1024 + 1));
+    for refused in [
+        [set(&past, "<x/>"), remove(&past)],
+        [set("again", &over), set("again", "<x/>")],
+        [set("empty", ""), remove("empty")],
+        [set("", "<x/>"), remove("")],
+    ] {
+        let ops = [&[set("other", "<x/>")], refused.as_slice()].concat();
+        let answered = test
+            .proppatch_dav_node(&node, &ops, DavLivePropPatch::default(), &FREE)
+            .await;
+        assert!(
+            matches!(answered, Err(StoreError::InvalidInput(_))),
+            "{answered:?}"
+        );
+        assert_eq!(props(&test, &node).await, [[""; 3]; 0], "nothing of it");
+    }
+    let most = [set(&longest, &whole), remove(&past)];
+    test.proppatch_dav_node(&node, &most, DavLivePropPatch::default(), &FREE)
+        .await
+        .expect("the longest a node may have");
+    assert_eq!(props(&test, &node).await, [["urn:a", &longest, &whole]]);
+
+    let twice = [("urn:a", "x", over.as_str()), ("urn:a", "x", "<x/>")];
+    let made = test
+        .create_dav_collection(&root.id, "made", &user, None, &twice, &FREE)
+        .await;
+    assert!(matches!(made, Err(StoreError::InvalidInput(_))), "{made:?}");
+    test.teardown().await;
+}

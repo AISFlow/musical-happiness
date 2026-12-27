@@ -10,7 +10,7 @@ use fvoci_model::new_id;
 
 use crate::Store;
 use crate::dav::DAV_NODE_COLUMNS;
-use crate::dav::props::put_props_in_tx;
+use crate::dav::props::{DavPropOp, check_property, outcome_of, put_props_in_tx};
 use crate::dav::{guard, tree};
 use crate::db::{FromRow, Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
@@ -286,7 +286,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if parent is missing, [`StoreError::InvalidInput`]
-    /// if parent is not a collection or the target name already exists,
+    /// if parent is not a collection, the target name already exists or no node may have
+    /// one of `dead_props`,
     /// [`StoreError::DavPropsTooLarge`] if initial dead properties exceed 64 KiB, or
     /// [`StoreError::Database`].
     pub async fn create_dav_collection(
@@ -304,6 +305,15 @@ impl Store {
                 limit: DAV_MAX_PROPS_BYTES_PER_NODE,
             });
         }
+        for (_, local_name, value_xml) in dead_props {
+            check_property(local_name, value_xml)?;
+        }
+        let set = |&(namespace, local_name, value_xml): &_| DavPropOp::Set {
+            namespace,
+            local_name,
+            value_xml,
+        };
+        let props = outcome_of(&dead_props.iter().map(set).collect::<Vec<_>>());
         self.transaction(async |scope| {
             tree::lock_trees_in_tx(scope, &[parent_id]).await?;
             guard::check_in_tx(scope, guard).await?;
@@ -348,11 +358,7 @@ impl Store {
                 }
                 return Err(err);
             }
-            let dead_props = dead_props
-                .iter()
-                .map(|&(ns, local, xml)| ((ns, local), xml))
-                .collect();
-            put_props_in_tx(scope, &id, &dead_props, now).await?;
+            put_props_in_tx(scope, &id, &props, now).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,

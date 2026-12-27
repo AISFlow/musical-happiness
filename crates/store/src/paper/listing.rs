@@ -1,5 +1,6 @@
 //! The items of a library a member sees, of one scope: a page of them with the count of
-//! them all, for the list, and as many as one file holds, for an export.
+//! them all, for the list; and for an export (`listing/export.rs`), what names as many of
+//! them as one file holds, and then their metadata, some bytes at a time.
 
 use fvoci_model::paper::PaperScope;
 
@@ -8,8 +9,9 @@ use crate::Store;
 use crate::db::{Id, Sql};
 use crate::error::StoreError;
 
-/// The most items one export reads.
-pub const MAX_EXPORT_ITEMS: i64 = 1_000;
+mod export;
+
+pub use export::{ExportKey, ExportedItem, ItemToExport, LibraryToExport, MAX_EXPORT_ITEMS};
 
 /// The order of both, up to the number of items read: the last changed first, and no two
 /// items tie, so that no item is on two pages and a library is exported in one order.
@@ -66,28 +68,6 @@ impl Store {
                 .push_bind(" OFFSET ", offset.max(0));
             let rows = scope.all(sql).await?;
             Ok((rows, total))
-        })
-        .await
-    }
-
-    /// The items of `scope_filter` visible to `caller_id` within `workspace_id`, the last
-    /// changed first, at most [`MAX_EXPORT_ITEMS`]: what an export writes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] on failure.
-    pub async fn library_items_to_export(
-        &self,
-        caller_id: &str,
-        workspace_id: &str,
-        scope_filter: PaperScope,
-    ) -> Result<Vec<VisibleLibraryItemRow>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.org_id = "]);
-            sql.bind(scope.org()?).push(" AND ");
-            push_scope_where(&mut sql, caller_id, workspace_id, scope_filter);
-            sql.push_bind(NEWEST_FIRST, MAX_EXPORT_ITEMS);
-            scope.all(sql).await
         })
         .await
     }

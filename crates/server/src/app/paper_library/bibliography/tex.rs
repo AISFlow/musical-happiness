@@ -33,11 +33,53 @@ pub(super) fn markdown_to_latex(markdown: &str, cite_of: CiteOf<'_>) -> String {
         nested: Vec::new(),
         cite_of,
     };
-    for event in Parser::new_ext(markdown, options) {
+    let mut events: Vec<Event<'_>> = Parser::new_ext(markdown, options).collect();
+    read_tags(&mut events);
+    for event in events {
         writer.event(event);
     }
     writer.flush();
     wrapped(&writer.out)
+}
+
+/// Reads as a mark each pair of the tags the Markdown of a body has one between where its
+/// signs would not be read (`body_markdown/write/marks.rs`).
+///
+/// Only a pair in one block is read: what a member wrote as a formula is in the Markdown as
+/// it is, and a tag in it without its other would leave a brace open to the end of the page.
+fn read_tags(events: &mut [Event<'_>]) {
+    let mut open: Vec<(usize, TagEnd)> = Vec::new();
+    for at in 0..events.len() {
+        let (opens, mark) = match &events[at] {
+            Event::InlineHtml(html) => match html.as_ref() {
+                "<strong>" => (true, TagEnd::Strong),
+                "</strong>" => (false, TagEnd::Strong),
+                "<em>" => (true, TagEnd::Emphasis),
+                "</em>" => (false, TagEnd::Emphasis),
+                "<del>" => (true, TagEnd::Strikethrough),
+                "</del>" => (false, TagEnd::Strikethrough),
+                _ => continue,
+            },
+            Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell | TagEnd::Item,
+            )
+            | Event::Start(Tag::List(_) | Tag::BlockQuote(_) | Tag::CodeBlock(_)) => {
+                open.clear();
+                continue;
+            }
+            _ => continue,
+        };
+        if opens {
+            open.push((at, mark));
+        } else if let Some((opened, _)) = open.pop_if(|(_, opened)| *opened == mark) {
+            events[opened] = Event::Start(match mark {
+                TagEnd::Strong => Tag::Strong,
+                TagEnd::Emphasis => Tag::Emphasis,
+                _ => Tag::Strikethrough,
+            });
+            events[at] = Event::End(mark);
+        }
+    }
 }
 
 /// How long a line of the page grows before it is broken. TeX reads a line whole, into a

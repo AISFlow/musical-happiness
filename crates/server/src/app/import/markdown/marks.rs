@@ -3,10 +3,16 @@
 //!
 //! Markdown closes no `**` between a sign and a letter, and Korean writes a particle right
 //! after the word in bold: `**중요!**는` is asterisks to every reader of it, and
-//! `<strong>중요!</strong>는` is bold. The web's copy of a body writes such a mark so, and
-//! reads it back by the rules kept here (`apps/web/src/lib/editor/markdown-html-marks.ts`).
+//! `<strong>중요!</strong>는` is bold. A body written in Markdown, by the server
+//! (`body_markdown/write/marks.rs`) and by the web's copy, writes such a mark as
+//! `<strong>`, `<em>` or `<del>`.
 //!
-//! Only a bare tag is a mark, its name in either case and nothing else in it, and only as
+//! Those three in lower case are all the web reads back
+//! (`apps/web/src/lib/editor/markdown-html-marks.ts`): what is pasted there was copied from
+//! a body. A file imported here comes from anywhere, and people write `<b>`, `<i>`, `<s>`
+//! and capitals too: this reads those besides.
+//!
+//! Only a bare tag is a mark, its name in any case and nothing else in it, and only as
 //! a pair around something in one run of inline text: a paragraph, a heading, a cell, the
 //! line of a list's item, what a link shows, and in each what stands in one emphasis of
 //! Markdown's. A tag with an attribute, one without its other, a pair around nothing and

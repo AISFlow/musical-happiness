@@ -10,9 +10,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use fvoci_model::paper::PaperBacklinkView;
 use fvoci_model::paper::citekey::Citekey;
 use fvoci_model::paper::inline_citation::CitekeyResolution;
-use fvoci_model::paper::{PaperBacklinkView, PaperScope};
 use fvoci_store::paper::VisibleLibraryItemRow;
 
 use super::{PaperReader, require_non_guest, to_item_view};
@@ -223,23 +223,5 @@ impl App {
             .into_iter()
             .filter_map(|(key, id)| Some((id, *counts.get(&key.folded())?)))
             .collect())
-    }
-
-    /// The items of `scope` the reader sees, at most [`fvoci_store::paper::MAX_EXPORT_ITEMS`],
-    /// newest first.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 for a guest of the workspace, and the store's error.
-    pub(crate) async fn scoped_items(
-        &self,
-        reader: PaperReader<'_>,
-        scope: PaperScope,
-    ) -> Result<Vec<VisibleLibraryItemRow>, AppError> {
-        require_non_guest(reader)?;
-        Ok(self
-            .store()
-            .library_items_to_export(reader.user_id, reader.workspace_id, scope)
-            .await?)
     }
 }

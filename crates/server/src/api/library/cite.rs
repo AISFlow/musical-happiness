@@ -35,7 +35,7 @@ use crate::api::query::{QueryParams, non_empty_opt};
 use crate::api::workspace::{InLinked, InWorkspace};
 use crate::api::{ApiResult, json_response, require_container_permission};
 use crate::app::App;
-use crate::app::bibliography::{WrittenBibliography, write_bibliography};
+use crate::app::bibliography::{Extent, WrittenBibliography, write_bibliography};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -155,7 +155,7 @@ async fn handle_export_library_bibliography(
     let format = format_of(&query.format)?;
     let reader = reader_of(&ws);
     let _slot = ws.app.start_export(&ws.caller.user_id)?;
-    let (rows, stem) = if let Some(key) = non_empty_opt(&query.item_key) {
+    let (written, stem) = if let Some(key) = non_empty_opt(&query.item_key) {
         let owner = optional_uuid(&query.owner_id, "ownerId")?;
         let library = non_empty_opt(&query.library_id);
         let row = ws
@@ -163,16 +163,19 @@ async fn handle_export_library_bibliography(
             .resolve_visible_library_item(reader, &key, owner.as_deref(), library.as_deref())
             .await?;
         let stem = row.item.citekey.clone().unwrap_or(key);
-        (vec![row], stem)
+        (write_bibliography(&[row], format), stem)
     } else {
         let scope = match query.scope.as_str() {
             "" => PaperScope::All,
             raw => parse_scope(raw)?,
         };
-        let rows = ws.app.scoped_items(reader, scope).await?;
-        (rows, "library".to_owned())
+        let library = ws
+            .app
+            .library_bibliography(reader, scope, format, Extent::Whole)
+            .await?;
+        (library.written, "library".to_owned())
     };
-    bibliography_download(write_bibliography(&rows, format), &stem)
+    bibliography_download(written, &stem)
 }
 
 /// The wiki page or card `block_id` of `container_id`, which the caller reads.

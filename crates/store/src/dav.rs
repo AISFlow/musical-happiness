@@ -33,7 +33,7 @@ pub use acquire::{DavLockOutcome, DavLockPlace, NewDavLock};
 pub use copy_move::{CopyDavParams, CopyMoveOutcome, MoveDavParams};
 pub use nodes::DeleteDavOutcome;
 pub use paths::DavPathLookup;
-pub use props::DavPropOp;
+pub use props::{DAV_MAX_PROP_NAME_CHARS, DavPropOp};
 pub use put::{CommitDavShortHit, CommitDavUploaded, PutDavOutcome, PutEmptyDav};
 pub use tokens::{DavTokenIssuance, NewDavTokenRow};
 pub use trash::{DavRestoreOutcome, DavTrashTarget};

@@ -1,73 +1,48 @@
 use std::collections::BTreeMap;
 
-use fvoci_model::dav::library_item::LibraryAuthor;
-use fvoci_model::paper::IngestStatus;
-
 use super::*;
 
-const WORKSPACE: &str = "00000000-0000-0000-0000-0000000000aa";
 const READER: &str = "00000000-0000-0000-0000-000000000002";
 const OTHER: &str = "00000000-0000-0000-0000-000000000001";
 
 /// The `number`-th item of the reader, private, made `number` ms after the first.
-fn item(number: usize, citekey: Option<&str>) -> VisibleLibraryItemRow {
-    let made = i64::try_from(number).expect("few items");
-    VisibleLibraryItemRow {
-        item: LibraryItem {
-            org_id: WORKSPACE.to_owned(),
-            owner_id: READER.to_owned(),
-            library_id: "users/1".parse().expect("a library"),
-            item_key: format!("{number:08}").parse().expect("an item key"),
-            visibility: LibraryVisibility::Owner,
-            title: Some(format!("Graph {number}")),
-            authors: Some(vec![LibraryAuthor {
-                family: Some("Kim".to_owned()),
-                given: None,
-                literal: None,
-            }]),
-            year: Some(2024),
-            doi: None,
-            venue: None,
-            citekey: citekey.map(str::to_owned),
-            dav_node_id: None,
-            created_at: made,
-            updated_at: made,
-        },
-        file_name: None,
-        ingest_status: IngestStatus::None,
-        skip_reason: None,
-        page_count: 0,
-        piece_kind: None,
+fn item(number: usize, citekey: Option<&str>) -> ItemToExport {
+    let key = |key: &str| key.parse().expect("a key");
+    ItemToExport {
+        owner_id: READER.to_owned(),
+        library_id: "users/1".parse().expect("a library"),
+        item_key: format!("{number:08}").parse().expect("an item key"),
+        is_shared: false,
+        created_at: i64::try_from(number).expect("few items"),
+        key: citekey.map_or_else(
+            || ExportKey::Made(key("kim2024graph")),
+            |own| ExportKey::Own(key(own)),
+        ),
     }
 }
 
-/// `row` as another member's, shared in the workspace.
-fn shared(mut row: VisibleLibraryItemRow) -> VisibleLibraryItemRow {
-    row.item.owner_id = OTHER.to_owned();
-    row.item.visibility = LibraryVisibility::Workspace(WORKSPACE.to_owned());
-    row
+/// `item` as another member's, shared in the workspace.
+fn shared(mut item: ItemToExport) -> ItemToExport {
+    item.owner_id = OTHER.to_owned();
+    item.is_shared = true;
+    item
 }
 
 /// The key of each of `rows` by its item key, all of them different in any case.
-fn keyed(rows: &[VisibleLibraryItemRow]) -> BTreeMap<String, String> {
-    let keys = entry_keys(rows);
+fn keyed(rows: &[ItemToExport]) -> BTreeMap<String, String> {
+    let keys = entry_keys(rows, HashSet::new());
     assert_eq!(keys.len(), rows.len());
     let folds: HashSet<String> = keys.iter().map(Citekey::folded).collect();
     assert_eq!(folds.len(), keys.len(), "no two entries of one key");
     rows.iter()
         .zip(keys)
-        .map(|(row, key)| {
-            (
-                row.item.item_key.as_str().to_owned(),
-                key.as_str().to_owned(),
-            )
-        })
+        .map(|(row, key)| (row.item_key.as_str().to_owned(), key.as_str().to_owned()))
         .collect()
 }
 
 /// `rows` in every order asked of a mapping that is to be the same: as they are, turned
 /// round, and dealt out by steps that share no factor with their number.
-fn in_other_orders(rows: &[VisibleLibraryItemRow]) -> [Vec<VisibleLibraryItemRow>; 2] {
+fn in_other_orders(rows: &[ItemToExport]) -> [Vec<ItemToExport>; 2] {
     let reversed = rows.iter().rev().cloned().collect();
     let step = [7_919, 7_907]
         .into_iter()
@@ -118,9 +93,9 @@ fn a_shared_paper_has_a_key_before_a_private_one_made_earlier() {
     }
     // One made as early as another goes by its owner, its library and its item key.
     let mut twin = shared(item(9, None));
-    twin.item.created_at = 1;
+    twin.created_at = 1;
     let tied = [item(1, None), twin, shared(item(1, None))];
-    let keys = entry_keys(&tied);
+    let keys = entry_keys(&tied, HashSet::new());
     let keys: Vec<&str> = keys.iter().map(Citekey::as_str).collect();
     assert_eq!(keys, ["kim2024graph-c", "kim2024graph-b", "kim2024graph"]);
 }
@@ -172,5 +147,46 @@ fn the_longest_keys_are_cut_to_fit_and_still_differ() {
 
 #[test]
 fn no_items_have_no_keys() {
-    assert_eq!(entry_keys(&[]), []);
+    assert_eq!(entry_keys(&[], HashSet::new()), []);
+}
+
+#[test]
+fn a_key_reserved_is_given_to_none() {
+    let rows = [item(1, Some("Lee2020")), item(2, None), item(3, None)];
+    let reserved = ["lee2020", "kim2024graph-b"].map(str::to_owned);
+    let keys = entry_keys(&rows, reserved.into());
+    let keys: Vec<&str> = keys.iter().map(Citekey::as_str).collect();
+    assert_eq!(keys, ["Lee2020-b", "kim2024graph", "kim2024graph-c"]);
+}
+
+/// Each key tried for an item is found by its stems: as one, or as one with a suffix.
+#[test]
+fn every_key_tried_has_a_stem() {
+    let bases = [
+        "kim2024graph".to_owned(),
+        "Lee2020-b".to_owned(),
+        "k".repeat(CITEKEY_MAX_CHARS),
+        format!("{}:{}", "k".repeat(95), "end4"),
+        format!("{}-{}", "k".repeat(88), "+-end.xyz.w"),
+        "k".repeat(CITEKEY_MAX_CHARS - SUFFIX_MAX_CHARS),
+        "k".repeat(CITEKEY_MAX_CHARS - SUFFIX_MAX_CHARS + 1),
+    ];
+    for base in bases {
+        let of = stems(&[item(1, Some(&base))]);
+        let base: Citekey = base.parse().expect("a key");
+        for attempt in (0..2_000).chain([9_998, 99_999, 9_999_999, 999_999_998, u32::MAX]) {
+            let Some(tried) = candidate(&base, attempt) else {
+                continue;
+            };
+            let tried = tried.folded();
+            let head = tried.rsplit_once('-').map_or("", |(head, _)| head);
+            assert!(
+                of.iter().any(|stem| *stem == tried || stem == head),
+                "{tried} of {of:?}"
+            );
+        }
+    }
+    // No other paper has the own key of one shared: it is not looked for.
+    assert_eq!(stems(&[shared(item(1, Some("lee2020")))]), [""; 0]);
+    assert_eq!(stems(&[shared(item(1, None))]), ["kim2024graph"]);
 }

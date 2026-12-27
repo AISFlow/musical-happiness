@@ -25,8 +25,8 @@ async fn put(ts: &TestServer, statement: &str) {
         .expect("the items are put");
 }
 
-/// Puts items past the import's bounds into the test workspace's organization: `rows` of
-/// `(owner, item key, workspace, title, author, year, citekey, minute)`.
+/// Puts items past the import's bounds into the test workspace's organization: the rows of
+/// `select`, `(owner, item key, shared, title, author, year, citekey, minute)`.
 async fn seeded(ts: &TestServer, select: &str) {
     put(
         ts,
@@ -192,5 +192,158 @@ async fn an_export_stops_at_its_bound_and_the_list_at_its_page() {
         .get(&format!("{TEST_WS}/library/items?limit=201"))
         .await;
     assert_eq!(past.status, StatusCode::BAD_REQUEST);
+    ts.teardown().await;
+}
+
+/// An agent is told how many items there are, not how many one export writes, and that the
+/// rest are left out though all it could write fits in its answer.
+#[tokio::test]
+async fn an_agent_is_told_of_the_items_past_the_bound_of_an_export() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = ts.client.me().await.id;
+    let most = EXPORTED + 5;
+    seeded(
+        &ts,
+        &format!(
+            "SELECT '{alice}', 'G' || lpad(g::text, 7, '0'), false, g::text, 'K', 2024, \
+             'k' || g, g FROM generate_series(1, {most}) AS g"
+        ),
+    )
+    .await;
+    // Short enough that a thousand of them are of the 64 KiB answered.
+    put(&ts, "UPDATE library_items SET authors = NULL, year = NULL").await;
+    let agent = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let asked = json!({"workspaceId": TEST_WORKSPACE_ID, "format": "ris"});
+    let told = called(&agent, "paper_export_bibliography", &asked).await;
+    let said = (&told["count"], &told["total"], &told["truncated"]);
+    assert_eq!(said, (&json!(EXPORTED), &json!(most), &json!(true)));
+    let (keys, order) = keys_of_ris(told["text"].as_str().expect("text"));
+    assert_eq!(keys.len(), EXPORTED);
+    assert_eq!((&*order[0], &*order[EXPORTED - 1]), ("1005", "6"));
+
+    // Without the five nothing is left out.
+    put(&ts, "DELETE FROM library_items WHERE title::int <= 5").await;
+    let told = called(&agent, "paper_export_bibliography", &asked).await;
+    let said = (&told["count"], &told["total"], &told["truncated"]);
+    assert_eq!(said, (&json!(EXPORTED), &json!(EXPORTED), &json!(false)));
+    ts.teardown().await;
+}
+
+/// The key of a paper shared in the workspace is not given to a private one though the
+/// shared one changed too long ago to be of the export: `[@key]` names the shared one.
+#[tokio::test]
+async fn a_shared_paper_past_the_bound_keeps_its_key_from_the_private_ones() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = ts.client.me().await.id;
+    let bob = ts.client2.me().await.id;
+    seeded(
+        &ts,
+        &format!(
+            "SELECT '{alice}', 'G' || lpad(g::text, 7, '0'), false, 'Graph ' || g, 'Kim', 2024, \
+             'graph' || g, 100 + g FROM generate_series(1, {}) AS g \
+             UNION ALL VALUES \
+             ('{alice}', 'PRIVATE1', false, 'Private', 'Lee', 2020, 'lee2020shared', 5000), \
+             ('{alice}', 'KEYLESS1', false, 'Attention', 'Kim', 2024, NULL, 5001), \
+             ('{bob}', 'SHARED01', true, 'Shared', 'Lee', 2020, 'Lee2020Shared', 1), \
+             ('{bob}', 'SHARED02', true, 'Other', 'Lee', 2020, 'lee2020shared-b', 2), \
+             ('{bob}', 'SHARED03', true, 'Third', 'Kim', 2024, 'kim2024attention', 3), \
+             ('{bob}', 'SECRET01', false, 'Secret', 'Lee', 2020, 'lee2020shared-c', 4)",
+            EXPORTED - 2
+        ),
+    )
+    .await;
+    for format in ["bibtex", "ris"] {
+        let text = exported(&ts.client, &format!("format={format}")).await;
+        let (keys, _) = if format == "ris" {
+            keys_of_ris(&text)
+        } else {
+            keys_of_bibtex(&text)
+        };
+        assert_eq!(keys.len(), EXPORTED);
+        assert_eq!(keys.get("Shared"), None, "past the bound");
+        assert_eq!(keys["Private"], "lee2020shared-c", "another's private key");
+        assert_eq!(keys["Attention"], "kim2024attention-b");
+        assert_eq!(keys["Graph 1"], "graph1");
+    }
+    // Alone among hers, each has its own.
+    let (mine, _) = keys_of_bibtex(&exported(&ts.client, "format=bibtex&scope=mine").await);
+    assert_eq!(mine["Private"], "lee2020shared");
+    ts.teardown().await;
+}
+
+/// Gives the items that `which` picks `count` authors of `bytes` letters each.
+async fn authored(ts: &TestServer, which: &str, count: usize, bytes: usize) {
+    put(
+        ts,
+        &format!(
+            "UPDATE library_items SET authors = (SELECT jsonb_agg(jsonb_build_object('family', \
+             repeat('a', {bytes}))) FROM generate_series(1, {count})) WHERE {which}"
+        ),
+    )
+    .await;
+}
+
+/// An answer to an agent reads the metadata there is room for: what is past it is left
+/// unread, though a whole export would stop at it.
+#[tokio::test]
+async fn an_agents_answer_reads_no_further_than_its_room() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = ts.client.me().await.id;
+    seeded(
+        &ts,
+        &format!(
+            "SELECT '{alice}', 'G' || lpad(g::text, 7, '0'), false, 'Graph ' || g, 'Kim', 2024, \
+             'graph' || g, 100 - g FROM generate_series(1, 9) AS g"
+        ),
+    )
+    .await;
+    authored(&ts, "citekey IN ('graph4', 'graph5')", 500, 1_500).await;
+    // The authors of the last are none a reader takes: to read them fails.
+    put(
+        &ts,
+        "UPDATE library_items SET authors = '[\"x\"]' WHERE citekey = 'graph9'",
+    )
+    .await;
+    let agent = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let asked = json!({"workspaceId": TEST_WORKSPACE_ID, "format": "bibtex"});
+    let told = called(&agent, "paper_export_bibliography", &asked).await;
+    let said = (&told["count"], &told["total"], &told["truncated"]);
+    assert_eq!(said, (&json!(3), &json!(9), &json!(true)), "{told}");
+    let whole = ts
+        .client
+        .get(&format!("{TEST_WS}/library/export?format=bibtex"))
+        .await;
+    assert_eq!(whole.status, StatusCode::INTERNAL_SERVER_ERROR);
+    ts.teardown().await;
+}
+
+/// A library whose metadata is past what one file may be read from is refused with the
+/// bound, and written once it is not.
+#[tokio::test]
+async fn a_library_too_heavy_for_one_file_is_refused_with_its_bound() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = ts.client.me().await.id;
+    seeded(
+        &ts,
+        &format!(
+            "SELECT '{alice}', 'G' || lpad(g::text, 7, '0'), false, 'Graph ' || g, 'Kim', 2024, \
+             'graph' || g, 100 - g FROM generate_series(1, 26) AS g"
+        ),
+    )
+    .await;
+    // Some 1.5 MB each: the last of them are past the 32 MiB.
+    authored(&ts, "true", 500, 3_000).await;
+    for format in ["bibtex", "ris"] {
+        let refused = ts
+            .client
+            .get(&format!("{TEST_WS}/library/export?format={format}"))
+            .await;
+        assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+        let told = refused.text();
+        assert!(told.contains("33554432"), "{told}");
+    }
+    authored(&ts, "citekey <> 'graph1'", 1, 10).await;
+    let (keys, _) = keys_of_bibtex(&exported(&ts.client, "format=bibtex").await);
+    assert_eq!(keys.len(), 26);
     ts.teardown().await;
 }
