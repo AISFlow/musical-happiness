@@ -55,8 +55,7 @@ beforeEach(() => {
     },
   });
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-    const path = url.replace('/api/v1', '').replace(/\?.*/, '');
-    const line = `${init?.method ?? 'GET'} ${path}`;
+    const line = `${init?.method ?? 'GET'} ${url.replace('/api/v1', '').replace(/\?.*/, '')}`;
     sent.push(line);
     if (init?.body) lastBody = JSON.parse(init.body as string);
     return Promise.resolve().then(() => answerOf(line));
@@ -78,10 +77,9 @@ type Page = Awaited<ReturnType<typeof pageOf>>;
 const due = async (page: Page) => (await page.fsrs()).listCards('team', { dueOnly: true });
 type Read = (page: Page, held?: boolean) => Promise<unknown>;
 const read: Read = async (page, held) => (await page.reader()).item('team', 'a', undefined, held);
-const trip: Read = async (page, held) =>
-  (await page.trips()).snapshot('team', 't', undefined, held);
+const trip: Read = async (at, held) => (await at.trips()).snapshot('team', 't', undefined, held);
 const note: Read = async (page, held) => (await page.trips()).note('team', 't', 'n', held);
-const wikiPage: Read = (page, held) =>
+const wikiPage: Read = (page, held = false) =>
   page.wiki.wikis('team').then(() => page.wiki.page('w', 'p', held));
 /** How many copies and changes the browser has, of anybody. */
 const held = async () =>
@@ -216,9 +214,26 @@ describe('without a connection', () => {
     expect(page.offline.waiting).toEqual([]);
   });
 
-  it('gives a trip on the screen no older copy, and saves a rate over all the server has', async () => {
-    const [TRIP, SETTINGS] = ['GET /w/team/trips/t', 'PUT /w/team/trips/t/settings'];
-    const tripWith = (exchangeRates: object) => ({ container: {}, settings: { exchangeRates } });
+  const [TRIP, SETTINGS] = ['GET /w/team/trips/t', 'PUT /w/team/trips/t/settings'];
+  const tripWith = (exchangeRates: object) => ({ container: {}, settings: { exchangeRates } });
+  const ratesOf = (store: TripStore) => store.snapshot?.settings.exchangeRates;
+  /** A trip shown from its copy. The server has one rate more: its answer was dropped for a save begun meanwhile. */
+  async function tripCopied() {
+    answers = { [TRIP]: tripWith({ JPY: 9 }) };
+    const page = await pageOf();
+    await trip(page);
+    await settle();
+    answers = { [SETTINGS]: {} };
+    const store = new TripStore(page, 'team', 't');
+    await store.load();
+    await expect(store.setRate('GBP', 1700)).rejects.toMatchObject({ status: 0 });
+    answers[TRIP] = tripWith({ JPY: 9, USD: 1350 });
+    await Promise.all([store.load(), store.putSettings({ shareHideExpenses: true })]);
+    expect([page.offline.copies.size, ratesOf(store)]).toEqual([0, { JPY: 9 }]);
+    return store;
+  }
+
+  it('gives a trip shown no older copy, and saves a rate over the one saved before', async () => {
     answers = { [TRIP]: tripWith({ JPY: 9 }), [SETTINGS]: {} };
     const page = await pageOf();
     const store = new TripStore(page, 'team', 't');
@@ -231,14 +246,19 @@ describe('without a connection', () => {
     expect([store.settlementState, page.offline.copies.size]).toEqual(['unread', 0]);
     await store.setRate('EUR', 1500);
     expect(lastBody).toEqual({ exchangeRates: { JPY: 9, USD: 1350, EUR: 1500 } });
-    // Opened from the copy, which has neither of the two.
-    const later = new TripStore(page, 'team', 't');
-    await later.load();
-    expect(page.offline.copies.has('t')).toBe(true);
-    await expect(later.setRate('GBP', 1700)).rejects.toMatchObject({ status: 0 });
-    answers[TRIP] = tripWith({ JPY: 9, USD: 1350 });
-    await later.setRate('GBP', 1700);
-    expect(lastBody).toEqual({ exchangeRates: { JPY: 9, USD: 1350, GBP: 1700 } });
+  });
+
+  it('saves a rate over those the server has, not over those of a copy', async () => {
+    await (await tripCopied()).setRate('EUR', 1500);
+    expect(lastBody).toEqual({ exchangeRates: { JPY: 9, USD: 1350, EUR: 1500 } });
+  });
+
+  it('saves no rates worked out over a copy, and reads the trip again for the next save', async () => {
+    const store = await tripCopied();
+    const rebased = { homeCurrency: 'JPY', exchangeRates: { KRW: 0.111111 } };
+    await expect(store.putSettings(rebased)).rejects.toMatchObject({ status: 0 });
+    expect(lastBody).toEqual({ shareHideExpenses: true });
+    expect(ratesOf(store)).toEqual({ JPY: 9, USD: 1350 });
   });
 });
 

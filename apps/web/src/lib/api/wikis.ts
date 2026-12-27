@@ -175,7 +175,7 @@ export class ServerWikis implements Wikis {
     return nodes.map((node) => pageOf(node, wikiId));
   }
 
-  page(wikiId: string, pageId: string, held?: boolean): Promise<WithReactions<WikiPageDetail>> {
+  page(wikiId: string, pageId: string, held = true): Promise<WithReactions<WikiPageDetail>> {
     const workspaceId = this.#workspaceOf(wikiId);
     return this.#offline.read(
       { kind: 'wikiPages', workspaceId, ids: [wikiId, pageId] },

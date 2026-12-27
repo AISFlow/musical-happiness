@@ -103,12 +103,10 @@ describe('a storage that gives no room', () => {
   it('takes nothing more once it is full, and still gives what it has', async () => {
     const tables = disk();
     const refuse = () => Promise.reject(new DOMException('full', 'QuotaExceededError'));
-    const full: Tables = {
-      ...tables,
-      run: (act) => tables.run((tx) => act({ ...tx, putCopy: refuse, addToQueue: refuse })),
-    };
+    const run: Tables['run'] = (act) =>
+      tables.run((tx) => act({ ...tx, putCopy: refuse, addToQueue: refuse }));
     await vaultOf(undefined, tables).vault.keep(DECK, deckOf([flashcard('c')]));
-    const { vault } = vaultOf(undefined, full);
+    const { vault } = vaultOf(undefined, { ...tables, run });
     expect(await vault.keep(articleAt('a'), article('a'))).toBe(false);
     expect((await vault.copy(DECK))?.value.cards).toHaveLength(1);
     expect(await vault.reviewLater('team', 'c', 'good')).toBeUndefined();

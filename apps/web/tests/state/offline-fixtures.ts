@@ -8,31 +8,18 @@ export const NOW = 1_700_000_000_000;
 const DAY = 24 * 60 * 60;
 const due = (intervalSeconds: number) => ({ intervalSeconds });
 
-export function flashcard(id: string, change: Partial<FsrsCardView> = {}): FsrsCardView {
-  return {
-    id,
-    workspaceId: 'team',
-    state: 'review',
-    stability: 4,
-    difficulty: 5,
-    reps: 3,
-    lapses: 0,
-    dueAt: NOW - 1000,
-    lastReviewAt: NOW - 4 * DAY * 1000,
-    nextIntervals: { again: due(600), hard: due(DAY), good: due(2 * DAY), easy: due(9 * DAY) },
-    ...change,
-  } as FsrsCardView;
+const nextIntervals = { again: due(600), hard: due(DAY), good: due(2 * DAY), easy: due(9 * DAY) };
+const times = { dueAt: NOW - 1000, lastReviewAt: NOW - 4 * DAY * 1000, nextIntervals };
+const memory = { state: 'review', stability: 4, difficulty: 5, reps: 3, lapses: 0 };
+
+export const flashcard = (id: string, change: Partial<FsrsCardView> = {}) =>
+  ({ id, workspaceId: 'team', ...memory, ...times, ...change }) as FsrsCardView;
+
+export function deckOf(cards: FsrsCardView[]): FsrsCardList {
+  return { cards, dueCount: cards.length, totalCount: cards.length, canUseFsrs: true };
 }
 
-export const deckOf = (cards: FsrsCardView[]): FsrsCardList => ({
-  cards,
-  dueCount: cards.length,
-  totalCount: cards.length,
-  canUseFsrs: true,
-});
-
-export const article = (id: string, isRead = false): ReaderItemDetail => ({
-  item: item(id, { workspaceId: 'team', isRead }),
-  contentMarkdown: `text of ${id}`,
-  highlights: [],
-});
+export function article(id: string): ReaderItemDetail {
+  const unread = item(id, { workspaceId: 'team', isRead: false });
+  return { item: unread, contentMarkdown: 'text', highlights: [] };
+}

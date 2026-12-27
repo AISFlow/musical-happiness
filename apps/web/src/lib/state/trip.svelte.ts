@@ -95,6 +95,8 @@ export class TripStore implements ActiveTrip {
   #gone = false;
   /** The trip as last read, with the writes the server has taken since. */
   #confirmed: TripSnapshot | undefined;
+  /** Whether that is a copy kept on this browser, which may lack what was saved since. */
+  #copied = false;
   /** Changes shown before the server has taken them, in the order they were made. */
   readonly #shown: ((snapshot: TripSnapshot) => TripSnapshot)[] = [];
   /** Reads of the permissions asked; an answer to an older one than the last is dropped. */
@@ -185,6 +187,7 @@ export class TripStore implements ActiveTrip {
     this.#askedPermissions += 1;
     this.snapshot = undefined;
     this.#confirmed = undefined;
+    this.#copied = false;
     this.permissions = undefined;
     this.status = 'missing';
   }
@@ -238,6 +241,7 @@ export class TripStore implements ActiveTrip {
       const api = await this.#api();
       const held = this.snapshot !== undefined;
       const read = await api.snapshot(this.workspaceId, this.tripId, reading.signal, held);
+      const copied = this.#backend.offline?.copies.has(this.tripId) ?? false;
       // Closing gives the reading up, too.
       if (reading.signal.aborted) return;
       if (generation !== this.#generation) {
@@ -245,6 +249,7 @@ export class TripStore implements ActiveTrip {
         return;
       }
       this.#confirmed = read;
+      this.#copied = copied;
       this.snapshot = read;
       // With a write still on its way, the read after that one tells.
       if (this.pending === 0) this.settlementState = 'current';
@@ -397,7 +402,15 @@ export class TripStore implements ActiveTrip {
     return done;
   }
 
-  putSettings(update: TripSettingsUpdate) {
+  /**
+   * Saves settings; the rates of an update as one map, in place of all there are. Worked out
+   * over a copy, that map would delete those saved since: it is refused, and the trip read again.
+   */
+  async putSettings(update: TripSettingsUpdate) {
+    if (update.exchangeRates !== undefined && this.#copied) {
+      await this.load();
+      throw new BackendError(0, { detail: 'the rates saved since are not known' });
+    }
     return this.#writeMoney(
       (api) => api.putSettings(this.workspaceId, this.tripId, update),
       (snapshot) => ({ ...snapshot, settings: settingsAfter(snapshot.settings, update) }),
@@ -407,17 +420,15 @@ export class TripStore implements ActiveTrip {
   /**
    * Saves the rate of one currency to the home one. Rates are saved as one map,
    * so each save waits for the one before it and is made over the rates as they
-   * are then: two saves never undo each other's currency. Those of a copy kept
-   * on this browser may lack one saved since, so they are read again first.
+   * are then: two saves never undo each other's currency. Those of a copy are
+   * read again first (`putSettings` refuses them).
    */
   setRate(currency: string, rate: number): Promise<void> {
     const saving = this.#rates
       // dropped: a rate save that failed was told to its own caller; this one goes on
       .catch(() => undefined)
       .then(async () => {
-        const copied = (): boolean => this.#backend.offline?.copies.has(this.tripId) ?? false;
-        if (copied()) await this.load();
-        if (copied()) throw new BackendError(0, { detail: 'the rates saved since are not known' });
+        if (this.#copied) await this.load();
         const rates = this.snapshot?.settings.exchangeRates ?? {};
         await this.putSettings({ exchangeRates: { ...rates, [currency]: rate } });
       });

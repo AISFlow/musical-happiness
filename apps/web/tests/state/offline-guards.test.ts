@@ -1,6 +1,7 @@
 /** What lets go of the copies, and of the browser's database, when it has to (`Offline`, `openVault`). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ServerWikis } from '$lib/api/wikis.ts';
 import { openVault, OPENED_WITHIN_MS } from '$lib/offline/vault.ts';
 import { Offline, type ChangeWaiting, type OfflineVault } from '$lib/state/offline.svelte.ts';
 import { PageStore } from '$lib/state/page.svelte.ts';
@@ -44,14 +45,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The copies of a page over a storage that notes what is done to it. */
-function kept(prune: () => ChangeWaiting[] | undefined = () => []) {
+/** The copies of a page over a storage that notes what is done to it, and answers as `has` says. */
+function kept(has: object = {}) {
   const open = vi.fn((ownerId: string, _closed: () => void) => {
     log.push(`open ${ownerId}`);
     const close = () => log.push(`close ${ownerId}`);
-    return Promise.resolve({ prune, waiting: () => [change], close } as unknown as OfflineVault);
+    const vault = { prune: () => [], forget: () => [], waiting: () => [change], close, ...has };
+    return Promise.resolve(vault as unknown as OfflineVault);
   });
   return { offline: new Offline(open), open };
+}
+
+/** A new wiki in a workspace whose copies are in `offline`. */
+async function wikiOver(offline: Offline) {
+  const { backend, workspace } = setup();
+  Object.assign(backend, { offline });
+  await workspace.load();
+  const place = [workspace.info?.id ?? '', { title: 'Book', visibility: 'private' }] as const;
+  const { id } = await backend.wiki.createWiki(...place);
+  return { wikis: backend.wiki, workspace, wiki: new WikiStore(workspace, id) };
 }
 
 describe('the database', () => {
@@ -101,15 +113,21 @@ describe('the database', () => {
 });
 
 describe('what the reader has no more', () => {
+  const refuse = () => undefined;
+  const before = [[change]];
+  const waiting = () => before.shift() ?? [];
   it.each([
-    ['goes, and its changes are told', () => [change], []],
-    ['takes all with it where the storage does not let go of it', () => undefined, ['delete']],
-  ])('%s', async (_, prune, wiped) => {
-    const { offline } = kept(prune);
+    ['goes, and its changes are told', { prune: () => [change] }, 0],
+    ['takes all with it where the storage does not let go of it', { prune: refuse }, 1],
+    ['is told of though the storage then says nothing waits', { forget: refuse, waiting }, 1],
+  ])('%s', async (_, has, wipes) => {
+    const { offline } = kept(has);
     void offline.session('ada', [team]);
     await settle();
+    offline.forgetContainers(() => true);
+    await settle();
     expect(offline.refused).toEqual([change]);
-    expect(log.filter((line) => line === 'delete')).toEqual(wiped);
+    expect(log.filter((line) => line === 'delete')).toHaveLength(wipes);
   });
 
   it('is told by the session: containers, workspaces, a list read again, and its end', async () => {
@@ -142,24 +160,32 @@ describe('what the reader has no more', () => {
 });
 
 it('a page shown from its copy is one no more once its room is joined, or nothing newer is told', async () => {
-  const { backend, workspace } = setup();
-  const offline = new Offline(() => Promise.reject(new Error('no storage')));
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  Object.assign(backend, { offline });
-  await workspace.load();
-  const place = [workspace.info?.id ?? '', { title: 'Book', visibility: 'private' }] as const;
-  const wiki = await backend.wiki.createWiki(...place);
-  const { body: _, ...node } = await backend.wiki.createPage(wiki.id, { title: 'Top' });
-  const { id } = node;
-  const page = new PageStore(new WikiStore(workspace, wiki.id), id);
+  const { offline } = kept();
+  const { wikis, wiki } = await wikiOver(offline);
+  const { body: _, ...node } = await wikis.createPage(wiki.wikiId, { title: 'Top' });
+  const page = new PageStore(wiki, node.id);
   await page.load();
-  const read = vi.spyOn(backend.wiki, 'page');
+  const read = vi.spyOn(wikis, 'page');
   await page.refresh();
-  expect(read).toHaveBeenLastCalledWith(wiki.id, id, true);
+  expect(read).toHaveBeenLastCalledWith(wiki.wikiId, node.id, true);
   for (const live of [page.pageChanged.bind(page, node), page.openBody.bind(page)]) {
-    offline.copies.set(id, 1);
+    offline.copies.set(node.id, 1);
     live();
     await expect.poll(() => offline.copies.size).toBe(0);
   }
   page.close();
+});
+
+it('a new page is not undone on the word of its copy, which lacks what was written since', async () => {
+  const { offline } = kept({ copy: () => ({ value: { body: null }, savedAt: 1 }) });
+  const { wikis, workspace, wiki } = await wikiOver(offline);
+  const down = () => Promise.reject(new TypeError('Failed to fetch'));
+  const server = new ServerWikis(down, vi.fn(), offline, () => workspace.info?.id ?? '');
+  expect(await server.page(wiki.wikiId, 'p', false)).toEqual({ body: null });
+  await wiki.load();
+  await wiki.createPage({ title: 'New' });
+  vi.spyOn(wikis, 'page').mockImplementation((...asked) => server.page(...asked));
+  const deleted = vi.spyOn(wikis, 'deletePage');
+  await workspace.undoLast();
+  expect(deleted).not.toHaveBeenCalled();
 });

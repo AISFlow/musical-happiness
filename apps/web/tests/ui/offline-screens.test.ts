@@ -152,13 +152,11 @@ describe('the reader', () => {
   it('opens an article where it was left, and tells where it is left', async () => {
     vi.useFakeTimers();
     // The pane shows 400 of a text that ends at 1400, wherever it is scrolled to.
-    const pane = document.createElement('div');
-    pane.className = 'reader-pane';
-    pane.innerHTML = '<div class="reader-article"><p></p></div>';
-    document.body.append(pane);
+    document.body.innerHTML =
+      '<div class=reader-pane><div class=reader-article><p></p></div></div>';
+    const [pane, target, body] = document.body.querySelectorAll<HTMLElement>('div, p');
+    if (!pane || !target || !body) throw new Error('no article');
     Object.defineProperty(pane, 'clientHeight', { value: 400 });
-    const [target, body] = [pane.querySelector('div'), pane.querySelector('p')];
-    if (!target || !body) throw new Error('no article');
     const bounds = () => ({ bottom: 1400 - pane.scrollTop }) as DOMRect;
     vi.spyOn(body, 'getBoundingClientRect').mockImplementation(bounds);
     const onRead = vi.fn();

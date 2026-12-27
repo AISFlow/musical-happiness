@@ -231,7 +231,9 @@ export class Offline {
     const opened = await vault;
     if (!opened) return;
     const lost = await act(opened);
-    const given = lost ?? (await opened.waiting());
+    const stored = lost ?? (await opened.waiting());
+    // A storage that fails here too answers that nothing waits: the page knows of what did.
+    const given = lost || stored.length > 0 ? stored : this.waiting;
     // Wiped meanwhile, by which all of it went.
     if (this.#vault !== vault) return;
     const wiped = lost ? undefined : this.wipe();
