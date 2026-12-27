@@ -535,15 +535,17 @@ describe('moving about', () => {
     onTheBoard(lengthAfterReopen);
   });
 
-  it('drops the view and the card when another board is opened, at the address of its own workspace', () => {
-    for (const workspaceId of ['t', 't2']) {
+  it.each(['t', 't2'])(
+    'drops the view and the card when another board is opened, at its address in the workspace %s',
+    (workspaceId) => {
       const router = new Router('');
       router.openCard('c');
+      expect(cardIdOf(router.route)).toBe('c');
       router.openContainer({ id: 'other', workspaceId, kind: 'board' });
       expect(location.pathname).toBe(`/w/${workspaceId}/boards/other`);
       expect(router.route).toEqual({ kind: 'board', workspaceId, boardId: 'other' });
-    }
-  });
+    },
+  );
 
   it.each([
     ['board', { boardId: 'x9' }, '/w/ws/boards/x9'],

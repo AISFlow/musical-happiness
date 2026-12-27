@@ -48,14 +48,16 @@ async function createCategory(page: Page, workspaceId: string, name: string): Pr
   await sidebar(page).getByTestId('new-category').click();
   const dialog = page.getByTestId('category-dialog');
   await dialog.getByLabel('Category name').fill(name);
-  const created = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      response.url().endsWith(`/api/v1/w/${workspaceId}/categories`),
-  );
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.url().endsWith(`/api/v1/w/${workspaceId}/categories`),
+    ),
+    dialog.getByRole('button', { name: 'Create', exact: true }).click(),
+  ]);
+  expect(created.ok()).toBe(true);
   await expect(dialog).toBeHidden();
-  expect((await created).ok()).toBe(true);
 }
 
 test('reordering boards inside a category calls reorderCategoryContainers and persists', async ({

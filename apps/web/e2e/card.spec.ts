@@ -285,17 +285,27 @@ test('closing: Escape and the button for a panel or a dialog, the arrow for a fu
   page,
 }, testInfo) => {
   const place = await openTaskCard(page);
-  const closes = async (step: () => Promise<void>): Promise<void> => {
-    await page.goto(addressOf(place));
-    await expect(dialog(page)).toBeVisible();
-    await step();
+  const isClosed = async (): Promise<void> => {
     await expect(dialog(page)).toBeHidden();
     await expect(page).toHaveURL(viewAddress(place.boardId, place.viewId));
   };
-  await closes(() => wayOut(page).click());
-  await closes(() => page.keyboard.press('Escape'));
+  const reopen = async (): Promise<void> => {
+    await page.goto(addressOf(place));
+    await expect(dialog(page)).toBeVisible();
+  };
+  // The card as it was opened, its comments there: not the frame it loads in.
+  await wayOut(page).click();
+  await isClosed();
+
+  await reopen();
+  await page.keyboard.press('Escape');
+  await isClosed();
+
+  if (stageOf(testInfo) === 'compact') return;
   // What is left of the board beside the card is dimmed, and pressing it closes the card.
-  if (stageOf(testInfo) !== 'compact') await closes(() => page.mouse.click(20, 300));
+  await reopen();
+  await page.mouse.click(20, 300);
+  await isClosed();
 });
 
 test('the menu of a card, put away without a choice, gives the focus back to its button', async ({

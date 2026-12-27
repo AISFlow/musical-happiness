@@ -507,10 +507,9 @@ async fn members_of(client: &Client, board: &Container) -> Vec<ContainerMember> 
     client.get(&members).await.ok_json()
 }
 
-/// The titles of the boards (`boards`) or the wikis (`wikis`) of the root workspace that
-/// `client` is shown.
-async fn titles(client: &Client, kinds: &str) -> Vec<String> {
-    let listed = client.get(&format!("{ROOT_WS}/{kinds}")).await;
+/// The titles of the boards of the root workspace that `client` is shown.
+async fn board_titles(client: &Client) -> Vec<String> {
+    let listed = client.get(&format!("{ROOT_WS}/boards")).await;
     let listed: Vec<Container> = listed.ok_json();
     listed.into_iter().map(|one| one.title).collect()
 }
@@ -642,7 +641,7 @@ async fn a_guest_comes_in_by_a_link_onto_one_board() {
     assert_eq!(members.len(), 1, "the guest: {members:?}");
     assert_eq!(members[0].role, ContainerRole::Editor, "{members:?}");
     visitor.get(&container_path(&other)).await.check_not_found();
-    assert_eq!(titles(&visitor, "boards").await, ["Plans"], "no other");
+    assert_eq!(board_titles(&visitor).await, ["Plans"], "no other");
 
     // Used up, for whoever looks at it or accepts it.
     let expected = no_link(&th).await;
@@ -958,17 +957,15 @@ async fn a_guest_comes_in_by_a_link_onto_one_wiki() {
     );
     let guest = th.login("wiki.guest", PASSWORD).await;
     assert_eq!(role_in_the_root(&guest).await, Some(WorkspaceRole::Guest));
-    assert_eq!(
-        titles(&guest, "wikis").await,
-        ["Handbook"],
-        "that wiki alone"
-    );
+    let wikis: Vec<Container> = guest.get(&format!("{ROOT_WS}/wikis")).await.ok_json();
+    let wikis: Vec<String> = wikis.into_iter().map(|one| one.id).collect();
+    assert_eq!(wikis, std::slice::from_ref(&wiki), "the invited wiki alone");
     let pages = |wiki: &str| format!("{ROOT_WS}/wikis/{wiki}/pages");
     let page = json!({"title": "by the guest"});
     guest.post(&pages(&wiki), &page).await.check_created();
     for not_theirs in [&open.id, &elsewhere] {
         guest.get(&pages(not_theirs)).await.check_not_found();
     }
-    assert_eq!(titles(&guest, "boards").await, Vec::<String>::new());
+    assert_eq!(board_titles(&guest).await, Vec::<String>::new());
     th.teardown().await;
 }
