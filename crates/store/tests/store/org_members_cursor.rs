@@ -234,12 +234,12 @@ async fn edu_mail(
     let digest = "d".repeat(64);
     let request = [&test.org_id, admin, &digest, "prof@snu.ac.kr"];
     let asked = request_edu_at(test, request, now).await;
-    assert_eq!(asked, EduRequestOutcome::Queued, "{token}");
-    assert!(pends(test, now).await, "{token}: queued, before it is sent");
+    assert_eq!(asked, EduRequestOutcome::Queued, "at {now}");
+    assert!(pends(test, now).await, "at {now}: before it is sent");
     let claimed = claim_next_mail(test, fence, now).await;
     let renewed = test.renew_edu_verification_link_for(fence, &claimed, token, now);
     let renewed = renewed.await.expect("renew");
-    assert!(matches!(renewed, MailRenewal::Renewed(_)), "{token}");
+    assert!(matches!(renewed, MailRenewal::Renewed(_)), "at {now}");
     claimed
 }
 

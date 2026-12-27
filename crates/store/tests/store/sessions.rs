@@ -63,7 +63,7 @@ impl Sessions {
     /// Opens the session of a user whose password hash is still [`NO_HASH`].
     async fn open(&self, session: &Session, digest: &str) {
         let is_stored = self.opens(session, digest, NO_HASH).await;
-        assert!(is_stored, "{digest}: the password hash is the one seen");
+        assert!(is_stored, "the password hash is the one seen");
     }
 
     /// Whether the store has a valid session under the digest at `now`, counting as idle
@@ -161,10 +161,12 @@ async fn a_session_is_found_by_its_digest_and_two_cannot_share_one() {
     let (sessions, alice) = Sessions::start().await;
     let first = session_of(&alice);
     sessions.open(&first, "digest-one").await;
-    for (session, digest) in [(&session_of(&alice), "digest-one"), (&first, "digest-two")] {
+    let same_digest = (&session_of(&alice), "digest-one", "digest");
+    let same_id = (&first, "digest-two", "identifier");
+    for (session, digest, what) in [same_digest, same_id] {
         let refused = sessions.create_session(session, digest, NO_HASH).await;
         let is_refused = matches!(refused, Err(StoreError::Database(_)));
-        assert!(is_refused, "{digest}: {refused:?}");
+        assert!(is_refused, "a second session of one {what}");
     }
     sessions.open(&session_of(&alice), "digest-two").await;
 }
@@ -267,14 +269,9 @@ async fn clean_up_deletes_the_sessions_that_have_ended() {
     ended.sort();
     assert_eq!(sessions.cleaned(now, idle_since).await, ended);
     // Gone, not only refused: with limits that would accept them they are not found.
-    for (digest, now, idle_since, is_valid) in [
-        ("live", now, idle_since, true),
-        ("idle", now, T0 - 1000, false),
-        ("past", T0, idle_since, false),
-    ] {
-        let found = sessions.is_valid(digest, now, idle_since).await;
-        assert_eq!(found, is_valid, "{digest}");
-    }
+    assert!(sessions.is_valid("live", now, idle_since).await);
+    assert!(!sessions.is_valid("idle", now, T0 - 1000).await);
+    assert!(!sessions.is_valid("past", T0, idle_since).await);
     let again = sessions.clean_up_sessions(now, idle_since).await;
     let again = again.expect("the clean-up runs again").into_scope();
     assert_eq!(again, EndedSessionScope::None, "nothing is left to delete");
@@ -290,9 +287,8 @@ async fn reset_user_password_deletes_the_sessions_of_that_user_only() {
         sessions.open(&session_of(user), digest).await;
     }
     assert_eq!(sessions.reset("alice", "new-hash").await, alice);
-    for digest in ["alice-1", "alice-2"] {
-        assert!(!sessions.has(digest).await, "{digest} ended");
-    }
+    assert!(!sessions.has("alice-1").await, "the first ended");
+    assert!(!sessions.has("alice-2").await, "the second ended");
     assert!(sessions.has("bob-1").await, "another user's session stays");
     sessions.has_hash(&alice, "new-hash").await;
 
@@ -322,16 +318,17 @@ async fn change_user_password_keeps_one_session_and_ends_the_others() {
     for (user, next, is_changed) in [(&alice, "alice-anew", true), (&new_id(), "unused", false)] {
         let changed = sessions.change_user_password(user, NO_HASH, "new-hash", &kept.id, next);
         let changed = changed.await.expect("a change is answered");
-        assert_eq!(changed.is_some(), is_changed, "{next}");
-        for (digest, is_valid) in [
+        assert_eq!(changed.is_some(), is_changed);
+        for (row, (digest, is_valid)) in (0..).zip([
             ("alice-anew", true),
             ("alice-here", false),
             ("alice-phone", false),
             ("alice-old", false),
             ("bob", true),
             ("unused", false),
-        ] {
-            assert_eq!(sessions.has(digest).await, is_valid, "{next}: {digest}");
+        ]) {
+            let found = sessions.has(digest).await;
+            assert_eq!(found, is_valid, "changed: {is_changed}, session {row}");
         }
         let kept_now = sessions.found("alice-anew").await.id;
         assert_eq!(kept_now, kept.id, "{next}: the same session");
@@ -531,9 +528,9 @@ async fn clean_up_returns_the_identifiers_of_the_sessions_it_deleted() {
     assert_eq!(sessions.cleaned(now, idle_since).await, ended);
     // What it named is gone and what it did not name is there, under limits that would
     // accept every session.
-    for (digest, _, _, _, has_ended) in cases {
+    for (row, (digest, _, _, _, has_ended)) in (0..).zip(cases) {
         let found = sessions.is_valid(digest, i64::MIN, i64::MIN).await;
-        assert_eq!(found, !has_ended, "{digest}");
+        assert_eq!(found, !has_ended, "session {row} of the cases");
     }
 }
 

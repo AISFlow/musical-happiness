@@ -348,7 +348,7 @@ async fn a_change_moves_clears_or_keeps_the_place() {
         let (ws, id, user) = (&maker.ws, &entry.entry_id, &maker.user);
         let changed = test.update_catalog_entry(ws, &catalog, id, user, &change, at);
         let changed = changed.await.expect("changed");
-        assert_eq!(changed.lat.zip(changed.lng), expected);
+        assert_eq!(changed.lat.zip(changed.lng), expected, "{location:?}");
         assert_eq!(changed.lat.is_some(), changed.lng.is_some());
         assert_eq!(changed.rating_half, None);
         assert_eq!(changed.country_code.as_deref(), Some("JP"));

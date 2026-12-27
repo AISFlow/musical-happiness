@@ -258,12 +258,12 @@ async fn verify_edu_org(
     [org_id, user_id, digest, token]: [&str; 4],
 ) -> EduConfirmOutcome {
     let asked = request_edu(test, org_id, user_id, digest, "secret-student@mit.edu").await;
-    assert_eq!(asked, EduRequestOutcome::Queued, "{token}");
+    assert_eq!(asked, EduRequestOutcome::Queued, "for {org_id}");
     let claimed = claim_next_mail(test, fence, T0).await;
-    assert_eq!(claimed.kind, MailKind::EduVerification, "{token}");
+    assert_eq!(claimed.kind, MailKind::EduVerification, "for {org_id}");
     let renewed = test.renew_edu_verification_link_for(fence, &claimed, token, T0);
     let renewed = renewed.await.expect("renew");
-    assert!(matches!(renewed, MailRenewal::Renewed(_)), "{token}");
+    assert!(matches!(renewed, MailRenewal::Renewed(_)), "for {org_id}");
     let finished = test
         .finish_mail(&claimed, MailOutcome::Sent, None, T0)
         .await;

@@ -420,7 +420,7 @@ async fn leave_traces(test: &TestStore, founder: &str, leaver: &str, board: &str
             "UPDATE invitations SET recipient = {recipient}, uses = {uses}, \
              parent_id = {parent} WHERE token_hash = '{digest}'"
         );
-        assert_eq!(run(test, set).await, 1, "{digest}");
+        assert_eq!(run(test, set).await, 1, "the link is there");
     }
     // A sign-in through a provider held for somebody of their address to say that the
     // account is theirs (it is tied to no account), a record that says who their identity

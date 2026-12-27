@@ -250,9 +250,7 @@ async fn patch_container() {
                 deleted_properties: vec!["one".to_owned()],
                 ..ContainerPatch::default()
             },
-            |board| {
-                board.properties = object(json!({ "two": "2", "three": "3" }));
-            },
+            |board| board.properties = object(json!({ "two": "2", "three": "3" })),
         ),
         (
             "the visibility, and none of the properties",
@@ -265,9 +263,7 @@ async fn patch_container() {
                 visibility: Some(ContainerVisibility::Private),
                 ..ContainerPatch::default()
             },
-            |board| {
-                board.visibility = ContainerVisibility::Private;
-            },
+            |board| board.visibility = ContainerVisibility::Private,
         ),
         (
             "one card property renamed, one removed",
