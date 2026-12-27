@@ -11,31 +11,23 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fvoci_model::{
     BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS, BODY_VERSION, Block, BlockError, BlockPatch,
-    BlockPatchBatch, BlockType, Body, BodyChange, ContainersAndBlocksError, FileRecord, JsonMap,
-    Subscription, new_id,
+    BlockPatchBatch, BlockType, Body, BodyChange, CardPreview, ContainersAndBlocksError,
+    FileRecord, JsonMap, new_id,
 };
-use fvoci_store::{BlockFilter, DeletedBlock, Paging, Store, StoreError};
+use fvoci_store::testing::time_sql;
+use fvoci_store::{BlockFilter, DeletedBlock, Paging, Previews, Store, StoreError};
 use serde_json::{Value, json};
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
 
-use crate::common;
-use fvoci_store::testing::time_sql;
+use crate::calls::{not_found, read};
+use crate::common::{self, TestStore};
+use crate::rows::users;
 
 mod edges;
 mod races;
 mod trash;
 mod writes;
-
-/// Sample block tree (name, parent name, block type) for subtree and cascade-delete tests.
-const SUBTREE_SAMPLE: [(&str, &str, &str); 6] = [
-    ("parent", "", "card"),
-    ("child1", "parent", "card"),
-    ("child2", "parent", "card"),
-    ("grandchild1", "child1", "attachment"),
-    ("grandchild2", "child2", "card"),
-    ("greatgrandchild1", "grandchild2", "attachment"),
-];
 
 /// Five sample blocks of varying types used by pagination and filter tests.
 const TYPED_SAMPLE: [(&str, &str, &str); 5] = [
@@ -72,23 +64,103 @@ pub(crate) async fn fixture(store: &Store) -> Fixture {
 
 /// Stores one more board of a workspace and returns its identifier.
 pub(crate) async fn another_board(store: &Store, workspace_id: &str, user_id: &str) -> String {
-    common::create_test_boards(store, workspace_id, user_id, 1)
-        .await
-        .into_iter()
-        .next()
-        .expect("one board was asked for")
-        .id
+    let mut boards = common::create_test_boards(store, workspace_id, user_id, 1).await;
+    boards.remove(0).id
 }
 
-/// Stores `N` users, `user-1`, `user-2` and so on, and returns their identifiers.
-async fn users<const N: usize>(store: &Store) -> [String; N] {
-    let mut user_ids = Vec::with_capacity(N);
-    for number in 1..=N {
-        user_ids.push(common::user(store, &format!("user-{number}")).await);
+/// A store of its own with what [`fixture`] stores: what is written here is written by
+/// `user` on `board`, unless a test says otherwise.
+struct Started {
+    test: TestStore,
+    user: String,
+    workspace: String,
+    board: String,
+}
+
+impl std::ops::Deref for Started {
+    type Target = TestStore;
+
+    fn deref(&self) -> &TestStore {
+        &self.test
     }
-    user_ids
-        .try_into()
-        .expect("one identifier per user that was stored")
+}
+
+async fn start() -> Started {
+    let test = common::setup().await;
+    let fixture = fixture(&test).await;
+    Started {
+        test,
+        user: fixture.user_id,
+        workspace: fixture.workspace_id,
+        board: fixture.board_id,
+    }
+}
+
+impl Started {
+    /// A new block of the board.
+    fn new_block(&self) -> Block {
+        block(&new_id(), &self.board)
+    }
+
+    /// A new card of the board with the body.
+    fn card(&self, body: Value) -> Block {
+        Block {
+            block_type: BlockType::Card,
+            body: Body::parse(body).expect("the body is allowed"),
+            ..self.new_block()
+        }
+    }
+
+    async fn insert(&self, block: Block) -> Block {
+        self.insert_by(&self.user, block).await
+    }
+
+    async fn insert_by(&self, user_id: &str, mut block: Block) -> Block {
+        let inserted = self.insert_block(&mut block, user_id).await;
+        inserted.expect("the block is inserted");
+        block
+    }
+
+    /// Stores blocks as [`named_blocks`] makes them.
+    async fn insert_named(&self, specs: &[(&str, &str, &str)]) -> Vec<Block> {
+        let mut blocks = named_blocks(&self.board, specs);
+        common::insert_blocks(self, &mut blocks, &self.user).await;
+        blocks
+    }
+
+    /// The refusal of a block that is not to be written.
+    async fn refused(&self, mut block: Block) -> StoreError {
+        let written = self.insert_block(&mut block, &self.user).await;
+        written.expect_err("the block is refused")
+    }
+
+    /// Patches a block as the user, and reads it back.
+    async fn patch(&self, block_id: &str, patch: BlockPatch, user_id: &str) -> Block {
+        let patched = self.patch_block(block_id, &patch, user_id).await;
+        patched.expect("the block is patched");
+        existing_block(self, block_id).await
+    }
+
+    async fn delete(&self, block_id: &str) {
+        let deleted = self.delete_block(block_id, &self.user).await;
+        deleted.expect("the block is deleted");
+    }
+
+    async fn undelete(&self, block_id: &str) -> Block {
+        let restored = self.undelete_block(block_id, &self.user).await;
+        restored.expect("the block is restored")
+    }
+
+    /// The blocks of the board.
+    async fn blocks(&self) -> Vec<Block> {
+        board_blocks(self, &self.board).await
+    }
+
+    /// The titles of the blocks that the filter finds, in the order they come.
+    async fn found(&self, filter: BlockFilter) -> Vec<String> {
+        let blocks = self.get_blocks(&filter).await.expect("the query runs");
+        blocks.into_iter().map(|block| block.title).collect()
+    }
 }
 
 /// A block with the given identifier and board and nothing else.
@@ -123,53 +195,30 @@ pub(crate) fn named_blocks(board_id: &str, specs: &[(&str, &str, &str)]) -> Vec<
     blocks
 }
 
+/// The block that [`named_blocks`] made under the given name.
+#[track_caller]
+fn block_named<'a>(blocks: &'a [Block], name: &str) -> &'a Block {
+    let mut blocks = blocks.iter();
+    let named = blocks.find(|block| block.title == name);
+    named.unwrap_or_else(|| panic!("no block is named {name}"))
+}
+
 /// The identifier of the block that [`named_blocks`] made under the given name.
 #[track_caller]
 pub(crate) fn id_of<'a>(blocks: &'a [Block], name: &str) -> &'a str {
-    blocks
-        .iter()
-        .find(|block| block.title == name)
-        .map_or_else(|| panic!("no block is named {name}"), |block| &block.id)
+    &block_named(blocks, name).id
+}
+
+/// The titles of the blocks, in the order they came.
+fn names(blocks: &[Block]) -> Vec<&str> {
+    blocks.iter().map(|block| block.title.as_str()).collect()
 }
 
 /// The names of blocks that [`named_blocks`] made, sorted.
 pub(crate) fn sorted_names(blocks: &[Block]) -> Vec<&str> {
-    let mut names: Vec<&str> = blocks.iter().map(|block| block.title.as_str()).collect();
+    let mut names = names(blocks);
     names.sort_unstable();
     names
-}
-
-/// The blocks of [`SUBTREE_SAMPLE`] on a board.
-fn subtree_sample_blocks(board_id: &str) -> Vec<Block> {
-    named_blocks(board_id, &SUBTREE_SAMPLE)
-}
-
-/// The blocks of [`TYPED_SAMPLE`] on a board.
-fn typed_sample_blocks(board_id: &str) -> Vec<Block> {
-    named_blocks(board_id, &TYPED_SAMPLE)
-}
-
-/// The three blocks that `delete_block` and `undelete_block` insert.
-fn three_blocks(board_id: &str) -> Vec<Block> {
-    named_blocks(
-        board_id,
-        &[
-            ("block1", "", "card"),
-            ("block2", "", "card"),
-            ("block3", "", "card"),
-        ],
-    )
-}
-
-/// Four fields that together exceed the size limit of a block's fields.
-fn oversized_fields() -> JsonMap {
-    [("one", "1"), ("two", "2"), ("three", "3"), ("four", "4")]
-        .into_iter()
-        .map(|(key, digit)| {
-            let value = Value::String(digit.repeat(BLOCK_FIELDS_MAX_CHARS / 4));
-            (key.to_owned(), value)
-        })
-        .collect()
 }
 
 /// The fields of a block, from a JSON object literal.
@@ -191,31 +240,26 @@ fn strings<const N: usize>(strings: [&str; N]) -> Vec<String> {
 }
 
 pub(crate) fn now_millis() -> i64 {
-    let since_epoch = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the clock is past 1970");
-    i64::try_from(since_epoch.as_millis()).expect("the time fits 64 bits")
+    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
+    let millis = since_epoch.expect("the clock is past 1970").as_millis();
+    i64::try_from(millis).expect("the time fits 64 bits")
 }
 
-/// `assert.WithinDurationf(expected, actual, 1*time.Second, ...)`.
+/// Asserts that a time is the current one, to a second.
 #[track_caller]
-fn assert_within_a_second(expected: i64, actual: i64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= 1000,
-        "{what} should be the current time: expected about {expected}, got {actual}"
-    );
+fn assert_is_now(actual: i64, what: &str) {
+    let now = now_millis();
+    assert!((actual - now).abs() <= 1000, "{what} at {now}: {actual}");
 }
 
-/// `require.ErrorAs(t, err, &nf)` with `nf` a `*model.ErrNotFound`.
+/// Asserts that a write was refused because nothing has the identifier.
 #[track_caller]
 fn assert_not_found(error: &StoreError) {
-    assert!(
-        matches!(error, StoreError::NotFound(_)),
-        "expected a not-found error, got {error:?}"
-    );
+    let not_found = matches!(error, StoreError::NotFound(_));
+    assert!(not_found, "expected a not-found error, got {error:?}");
 }
 
-/// `require.ErrorIs(t, err, <a block validation error>)`.
+/// Asserts that a block was refused for what it is.
 #[track_caller]
 fn assert_invalid_block(error: &StoreError, expected: &BlockError) {
     assert!(
@@ -224,32 +268,19 @@ fn assert_invalid_block(error: &StoreError, expected: &BlockError) {
     );
 }
 
-/// Asserts that a write was refused because `text` is no identifier.
-#[track_caller]
-fn assert_invalid_id(error: &StoreError, text: &str) {
-    assert!(
-        matches!(error, StoreError::InvalidId(refused) if refused == text),
-        "expected {text:?} to be refused as no identifier, got {error:?}"
-    );
-}
-
-/// `GetBlocksForBoard` followed by `require.NoError`.
+/// The blocks of a board.
 pub(crate) async fn board_blocks(store: &Store, board_id: &str) -> Vec<Block> {
-    store
-        .get_blocks(&BlockFilter::container(board_id))
-        .await
-        .expect("the blocks of a board are read")
+    let blocks = store.get_blocks(&BlockFilter::container(board_id)).await;
+    blocks.expect("the blocks of a board are read")
 }
 
-/// `GetBlock` followed by `require.NoError` and `require.NotNil`.
+/// The block, which has to exist.
 pub(crate) async fn existing_block(store: &Store, block_id: &str) -> Block {
-    store
-        .get_block(block_id)
-        .await
-        .unwrap_or_else(|error| panic!("block {block_id} should exist: {error:?}"))
+    let block = store.get_block(block_id).await;
+    block.unwrap_or_else(|error| panic!("block {block_id} should exist: {error:?}"))
 }
 
-/// `GetBlock` followed by `require.ErrorAs(t, err, &nf)` and `require.Nil(t, block)`.
+/// Asserts that there is no such block.
 pub(crate) async fn assert_no_block(store: &Store, block_id: &str) {
     match store.get_block(block_id).await {
         Ok(block) => panic!("block {block_id} should not exist, got {block:?}"),
@@ -257,56 +288,357 @@ pub(crate) async fn assert_no_block(store: &Store, block_id: &str) {
     }
 }
 
-/// Inserts `count` top-level cards on `board_id`.
-async fn create_test_cards(
-    store: &Store,
-    user_id: &str,
-    board_id: &str,
-    count: usize,
-) -> Vec<Block> {
-    let mut cards = Vec::with_capacity(count);
-    for index in 0..count {
-        let mut card = Block {
-            parent_id: String::new(),
-            block_type: BlockType::Card,
-            created_by: user_id.to_owned(),
-            title: format!("card {index}"),
-            ..block(&new_id(), board_id)
-        };
-        store
-            .insert_block(&mut card, user_id)
-            .await
-            .expect("a test card is inserted");
-        cards.push(card);
-    }
-    cards
+/// The block as the trash has it, where it has to be.
+pub(crate) async fn block_in_trash(store: &Store, block_id: &str) -> DeletedBlock {
+    let deleted = store.get_deleted_block(block_id).await;
+    deleted.unwrap_or_else(|error| panic!("block {block_id} should be in the trash: {error:?}"))
 }
 
-/// Inserts `count` child blocks under `card_id`.
-async fn create_test_blocks_for_card(store: &Store, card_id: &str, count: usize) -> Vec<Block> {
-    let card = existing_block(store, card_id).await;
+/// Asserts that no block of the identifier is in the trash.
+async fn assert_not_in_trash(store: &Store, block_id: &str) {
+    match store.get_deleted_block(block_id).await {
+        Ok(deleted) => panic!("block {block_id} should not be in the trash, got {deleted:?}"),
+        Err(error) => assert_not_found(&error),
+    }
+}
+
+/// Asserts that there is nothing to restore under the identifier.
+async fn assert_undelete_finds_nothing(store: &Store, block_id: &str, user_id: &str) {
+    match store.undelete_block(block_id, user_id).await {
+        Ok(block) => panic!("block {block_id:?} should not be restored, got {block:?}"),
+        Err(error) => assert_not_found(&error),
+    }
+}
+
+/// A block is refused for what is wrong with it, whether it is new or exists, and
+/// changes nothing. A new one names who inserted it, and an update who changed it.
+#[tokio::test]
+async fn insert_block() {
+    let test = start().await;
+    let [one, two, three] = users(&test, ["user-1", "user-2", "user-3"]).await;
+    let old = Block {
+        title: "Old Title".to_owned(),
+        ..test.new_block()
+    };
+    let old = test.insert_by(&one, old).await;
+    assert_eq!(old.created_by, one, "the creator is the inserting user");
+
+    let too_long = "A".repeat(BLOCK_TITLE_MAX_CHARS + 1);
+    let part = Value::String("1".repeat(BLOCK_FIELDS_MAX_CHARS / 4));
+    let too_large = json!({ "one": part, "two": part, "three": part, "four": part });
+    for id in [new_id(), old.id.clone()] {
+        let of_no_board = block(&id, "");
+        let mut long_title = block(&id, &test.board);
+        long_title.title.clone_from(&too_long);
+        let mut large_fields = block(&id, &test.board);
+        large_fields.fields = fields(too_large.clone());
+        for (refused, why) in [
+            (of_no_board, BlockError::EmptyContainerId),
+            (long_title, BlockError::TitleSizeLimitExceeded),
+            (large_fields, BlockError::FieldsSizeLimitExceeded),
+        ] {
+            assert_invalid_block(&test.refused(refused).await, &why);
+        }
+    }
+    let error = test.refused(block("", &test.board)).await;
+    assert!(
+        matches!(&error, StoreError::InvalidId(refused) if refused.is_empty()),
+        "the empty text is no identifier: {error:?}"
+    );
     assert_eq!(
-        card.block_type,
-        BlockType::Card,
-        "content blocks are created for a card"
+        test.blocks().await,
+        std::slice::from_ref(&old),
+        "nothing changed"
     );
 
-    let mut blocks = Vec::with_capacity(count);
-    for index in 0..count {
-        let mut text = Block {
-            parent_id: card.id.clone(),
-            block_type: BlockType::Attachment,
-            created_by: card.created_by.clone(),
-            title: format!("text {index}"),
-            ..block(&new_id(), &card.container_id)
-        };
-        store
-            .insert_block(&mut text, &card.created_by)
-            .await
-            .expect("a test content block is inserted");
-        blocks.push(text);
+    let new = Block {
+        created_by: three.clone(),
+        title: "New Title".to_owned(),
+        ..block(&old.id, &test.board)
+    };
+    let new = test.insert_by(&two, new).await;
+    assert_eq!(new.created_by, three, "as given, what is written is not");
+    let stored = existing_block(&test, &old.id).await;
+    assert_eq!(
+        (&stored.created_by, &stored.modified_by, &*stored.title),
+        (&one, &two, "New Title"),
+        "an update changes the title and not the stored creator"
+    );
+}
+
+/// A block that names another creator and modifier and other times is stored with the
+/// inserting user's and the current ones. No block is under any other identifier.
+#[tokio::test]
+async fn a_block_is_stored_with_who_wrote_it_and_when() {
+    let test = start().await;
+    let [five, six] = users(&test, ["user-5", "user-6"]).await;
+    let given = Block {
+        title: "Old Title".to_owned(),
+        // `1990-01-01T01:00:00Z` and a day later.
+        created_at: 631_155_600_000,
+        updated_at: 631_242_000_000,
+        created_by: five,
+        modified_by: six,
+        ..test.new_block()
+    };
+    let given = test.insert(given).await;
+    let stored = existing_block(&test, &given.id).await;
+    assert_eq!((&stored.id, &stored.container_id), (&given.id, &test.board));
+    let by = (&stored.created_by, &stored.modified_by);
+    assert_eq!(by, (&test.user, &test.user), "the inserting user");
+    assert_is_now(stored.created_at, "create time");
+    assert_is_now(stored.updated_at, "update time");
+    // The argument has the times that were stored, not the ones given.
+    assert_eq!(given.created_at, stored.created_at);
+    assert_eq!(given.updated_at, stored.updated_at);
+
+    for missing in [new_id().as_str(), "non-existing-id", ""] {
+        assert_no_block(&test, missing).await;
     }
-    blocks
+}
+
+/// A batch with an invalid block stores none of its blocks.
+#[tokio::test]
+async fn insert_blocks() {
+    let test = start().await;
+    let mut batch = [test.new_block(), block(&new_id(), "")];
+    let refused = test.insert_blocks(&mut batch, &test.user).await;
+    let error = refused.expect_err("a batch with an invalid block");
+    assert_invalid_block(&error, &BlockError::EmptyContainerId);
+    assert_eq!(test.blocks().await, [], "none was inserted");
+}
+
+/// Patching a block: the title, and fields that are set and removed among the others.
+#[tokio::test]
+async fn patch_block() {
+    let test = start().await;
+    let [other] = users(&test, ["user-2"]).await;
+    let block = Block {
+        title: "oldTitle".to_owned(),
+        fields: fields(json!({ "test": "test value", "test2": "test value 2" })),
+        ..test.new_block()
+    };
+    let block = test.insert(block).await;
+    for missing in [new_id().as_str(), "invalid-block-id"] {
+        let patch = title_patch("no");
+        let patched = test.patch_block(missing, &patch, &test.user).await;
+        let error = patched.expect_err("there is no such block");
+        assert_not_found(&error);
+        assert!(error.is_not_found(), "counts as not found: {error:?}");
+    }
+    assert_eq!(
+        test.blocks().await,
+        std::slice::from_ref(&block),
+        "nothing changed"
+    );
+
+    let set = BlockPatch {
+        updated_fields: fields(json!({ "test": "new test value", "test3": "new value" })),
+        ..BlockPatch::default()
+    };
+    let remove = BlockPatch {
+        deleted_fields: strings(["test", "test3", "test100"]),
+        ..BlockPatch::default()
+    };
+    let as_it_was = json!({ "test": "test value", "test2": "test value 2" });
+    let as_set = json!({ "test": "new test value", "test2": "test value 2", "test3": "new value" });
+    for (patch, expected) in [
+        (title_patch("New title"), as_it_was),
+        (set, as_set),
+        (remove, json!({ "test2": "test value 2" })),
+    ] {
+        let patched = test.patch(&block.id, patch, &other).await;
+        assert_eq!(patched.modified_by, other, "the patching user");
+        assert_eq!(patched.title, "New title");
+        let mut left = patched.fields;
+        left.remove("order").expect("the store gives it a place");
+        assert_eq!(left, fields(expected));
+    }
+}
+
+/// A block's `updated_at` moves on with every change, even when the clock has not: a
+/// patch made against the time a block was read at must see every change after it.
+#[tokio::test]
+async fn updated_at_moves_on_with_every_change() {
+    let test = start().await;
+    let block = test.insert(test.new_block()).await;
+    // A time an hour ahead of the clock, as a block written by a clock that ran fast.
+    let ahead = block.updated_at + 3_600_000;
+    let set = time_sql(ahead);
+    let set = format!(
+        "UPDATE blocks SET updated_at = {set} WHERE id = '{}'",
+        block.id
+    );
+    common::execute_raw(&test.database_connection(), &set).await;
+    for (title, expected) in [("once", ahead + 1), ("twice", ahead + 2)] {
+        let patched = test.patch(&block.id, title_patch(title), &test.user);
+        assert_eq!(patched.await.updated_at, expected, "{title}");
+    }
+}
+
+/// The store keeps beside a body the version of the allowlist it was checked against
+/// and its words for searching, and clears both with the body.
+#[tokio::test]
+async fn a_body_is_stored_with_its_version_and_text() {
+    let test = start().await;
+    let card = test.card(json!({"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Plan"}]},
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": "x is "}, {"type": "inlineMath", "attrs": {"latex": "a^2"}},
+        ]},
+        {"type": "blockMath", "attrs": {"latex": "b"}},
+    ]}));
+    let card = test.insert(card).await;
+    let derived = "SELECT COALESCE(CAST(body_version AS TEXT), '-') || '|' || \
+                   COALESCE(body_text, '-') FROM blocks";
+    let expected = format!("{BODY_VERSION}|Plan\nx is a^2\nb");
+    assert_eq!(read(&test, derived).await, [expected]);
+    let clear = BlockPatch {
+        body: BodyChange::Clear,
+        ..BlockPatch::default()
+    };
+    test.patch(&card.id, clear, &test.user).await;
+    assert_eq!(read(&test, derived).await, ["-|-"]);
+}
+
+/// A list asked for previews reads the beginning of a card's plain text, 201 characters
+/// of it, so that a letter and its accent that the 200 units of a preview would split are
+/// left out together.
+#[tokio::test]
+async fn a_preview_reads_one_character_past_its_length() {
+    let test = start().await;
+    let opening = "a".repeat(199);
+    let written = format!("{opening}e\u{301} and more");
+    let card = test.card(json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": written}]},
+    ]}));
+    test.insert(card).await;
+
+    let cards = BlockFilter::container(&test.board);
+    let listed = test.get_listed_blocks(&cards, Previews::With).await;
+    let listed = listed.expect("the cards are listed");
+    assert_eq!(listed.len(), 1);
+    let preview = listed[0].preview.as_ref().expect("a preview");
+    assert_eq!(preview.text, format!("{opening}e\u{301}"), "201 characters");
+    let shown = CardPreview::new(String::new(), &preview.text).text;
+    assert_eq!(shown, opening, "the accented letter is left out whole");
+}
+
+/// One block read as a list reads it (`get_listed_block`) is the one the list gives:
+/// without its body, with the summary and the preview the store worked out of the body
+/// when it was written, which are the body's own; no such block is not found.
+#[tokio::test]
+async fn one_block_is_read_as_the_list_reads_it() {
+    let test = start().await;
+    let task = |checked: bool, words: &str| {
+        json!({"type": "taskItem", "attrs": {"checked": checked}, "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": words}]},
+        ]})
+    };
+    let image = save_file(&test, &test.board, "picture.png").await;
+    let image = image.stored_name;
+    let card = test.card(json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "가나다😀 ".repeat(60)}]},
+        {"type": "image", "attrs": {"fileId": image}},
+        {"type": "taskList", "content": [task(true, "one"), task(false, "two")]},
+    ]}));
+    let body = card.body.clone().expect("a body");
+    let card = test.insert(card).await;
+
+    let one = test.get_listed_block(&card.id).await.expect("read");
+    let cards = BlockFilter::container(&test.board);
+    let listed = test.get_listed_blocks(&cards, Previews::With).await;
+    assert_eq!(
+        listed.unwrap(),
+        std::slice::from_ref(&one),
+        "as the list reads it"
+    );
+    assert_eq!(one.block.body, None, "without its body");
+    assert_eq!(one.summary, body.summary(), "the body's own summary");
+    let preview = one.preview.as_ref().expect("a preview");
+    assert_eq!(preview.first_image.as_ref(), Some(&image));
+    let shown = CardPreview::new(image.clone(), &preview.text);
+    assert_eq!(shown, CardPreview::of(&body), "the body's own preview");
+    not_found(test.get_listed_block(&new_id()).await);
+}
+
+/// A batch patches blocks of several boards, all or none of them. More identifiers than
+/// patches are refused; patches past the last identifier are ignored.
+#[tokio::test]
+async fn patch_blocks() {
+    let test = start().await;
+    let other_board = another_board(&test, &test.workspace, &test.user).await;
+    let first = test.insert(test.new_block()).await.id;
+    let second = test.insert(block(&new_id(), &other_board)).await.id;
+    let patch = async |block_ids: &[&str], titles: &[&str]| {
+        let batch = BlockPatchBatch {
+            block_ids: block_ids.iter().map(|&id| id.to_owned()).collect(),
+            block_patches: titles.iter().map(|title| title_patch(title)).collect(),
+        };
+        test.patch_blocks(&batch, &test.user).await
+    };
+    let both = async || {
+        let first = existing_block(&test, &first).await;
+        [first, existing_block(&test, &second).await]
+    };
+    let patched = patch(&[&first, &second], &["one", "two"]).await;
+    patched.expect("both blocks are patched");
+    let before = both().await;
+    assert_eq!(names(&before), ["one", "two"]);
+
+    let missing = patch(&[&first, &new_id()], &["no", "no"]).await;
+    assert_not_found(&missing.expect_err("one of the two is missing"));
+    let too_few = patch(&[&first, &second], &["no"]).await;
+    let mismatch = ContainersAndBlocksError::BlockIdsAndPatchesMismatch;
+    assert!(
+        matches!(&too_few, Err(StoreError::InvalidContainersAndBlocks(why)) if *why == mismatch),
+        "the second identifier has no patch: {too_few:?}"
+    );
+    assert_eq!(both().await, before, "modifier and time included");
+
+    let surplus = patch(&[&first], &["patched", "ignored"]).await;
+    surplus.expect("surplus patches are ignored");
+    assert_eq!(names(&both().await), ["patched", "two"]);
+}
+
+/// Deleting a block puts it in the trash, once, under who deleted it; a block that does
+/// not exist is deleted without a word and nothing is written. It is restored as often as
+/// it is deleted, and not when it is not.
+#[tokio::test]
+async fn delete_and_undelete_block() {
+    let test = start().await;
+    let cards = [
+        ("block1", "", "card"),
+        ("block2", "", "card"),
+        ("block3", "", "card"),
+    ];
+    let cards = test.insert_named(&cards).await;
+    let block1 = id_of(&cards, "block1");
+    let before = test.blocks().await;
+    let missing = new_id();
+    test.delete(&missing).await;
+    assert_not_in_trash(&test, &missing).await;
+    assert_eq!(test.blocks().await, before, "modifier and time included");
+
+    test.delete(block1).await;
+    assert_no_block(&test, block1).await;
+    let deleted = block_in_trash(&test, block1).await;
+    assert_eq!(deleted.deleted_by, test.user, "who deleted the block");
+    assert_eq!(sorted_names(&test.blocks().await), ["block2", "block3"]);
+    for again in [block1, block1, &missing] {
+        test.delete(again).await;
+        assert_eq!(block_in_trash(&test, block1).await, deleted);
+    }
+
+    test.undelete(block1).await;
+    test.delete(block1).await;
+    assert_no_block(&test, block1).await;
+    test.undelete(block1).await;
+    let restored = existing_block(&test, block1).await;
+    assert_undelete_finds_nothing(&test, block1, &test.user).await;
+    assert_undelete_finds_nothing(&test, &missing, &test.user).await;
+    assert_eq!(existing_block(&test, block1).await, restored);
+    assert_no_block(&test, &missing).await;
 }
 
 /// Stores the record of a file that a board has under the given stored name, and
@@ -322,1006 +654,9 @@ async fn save_file(store: &Store, board_id: &str, stored_name: &str) -> FileReco
         created_at: now_millis(),
         ..FileRecord::default()
     };
-    store
-        .save_file_record(&file_record)
-        .await
-        .expect("the record of a file is stored");
+    let saved = store.save_file_record(&file_record).await;
+    saved.expect("the record of a file is stored");
     file_record
-}
-
-/// Asserts that every one of the file records is stored as it was saved.
-async fn assert_file_records_are(store: &Store, files: &[FileRecord], when: &str) {
-    for file in files {
-        let stored = store
-            .get_file_record(&file.container_id, &file.stored_name)
-            .await
-            .unwrap_or_else(|error| {
-                panic!(
-                    "file {} of board {} should have a record {when}: {error:?}",
-                    file.stored_name, file.container_id
-                )
-            });
-        assert_eq!(
-            &stored, file,
-            "the record of file {} is as it was saved, {when}",
-            file.stored_name
-        );
-    }
-}
-
-/// `get_deleted_block` followed by a check that the block is in the trash.
-pub(crate) async fn block_in_trash(store: &Store, block_id: &str) -> DeletedBlock {
-    store
-        .get_deleted_block(block_id)
-        .await
-        .unwrap_or_else(|error| panic!("block {block_id} should be in the trash: {error:?}"))
-}
-
-/// Asserts that no block of the identifier is in the trash.
-async fn assert_not_in_trash(store: &Store, block_id: &str) {
-    match store.get_deleted_block(block_id).await {
-        Ok(deleted) => panic!("block {block_id} should not be in the trash, got {deleted:?}"),
-        Err(error) => assert_not_found(&error),
-    }
-}
-
-/// `undelete_block` followed by a check that it found nothing to restore.
-async fn assert_undelete_finds_nothing(store: &Store, block_id: &str, user_id: &str) {
-    match store.undelete_block(block_id, user_id).await {
-        Ok(block) => panic!("block {block_id:?} should not be restored, got {block:?}"),
-        Err(error) => assert_not_found(&error),
-    }
-}
-
-/// Inserting a block.
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential block-insertion cases share one store fixture"
-)]
-async fn insert_block() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture {
-        user_id: owner_id,
-        workspace_id,
-        board_id,
-    } = fixture(store).await;
-    let board_id = board_id.as_str();
-    let other_board_id = another_board(store, &workspace_id, &owner_id).await;
-    let [user1, user2, user3, user4, user5, user6] = users(store).await;
-
-    let initial_count = board_blocks(store, board_id).await.len();
-
-    // "valid block"
-    let test_id = new_id();
-    let mut valid = block(&test_id, board_id);
-    store
-        .insert_block(&mut valid, &user1)
-        .await
-        .expect("a valid block is inserted");
-    let blocks = board_blocks(store, board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count + 1,
-        "the board has one more block: {blocks:?}"
-    );
-
-    // "invalid rootid"
-    let mut without_board = block(&test_id, "");
-    let error = store
-        .insert_block(&mut without_board, &user1)
-        .await
-        .expect_err("a block without a board is rejected");
-    assert_invalid_block(&error, &BlockError::EmptyContainerId);
-    let blocks = board_blocks(store, board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count + 1,
-        "the rejected block changed nothing: {blocks:?}"
-    );
-
-    // Unserializable field values are prevented by type (`JsonMap`).
-
-    // "block with title too large"
-    let mut long_title = Block {
-        title: "A".repeat(BLOCK_TITLE_MAX_CHARS + 1),
-        ..block(&test_id, board_id)
-    };
-    let error = store
-        .insert_block(&mut long_title, &user1)
-        .await
-        .expect_err("a title over the limit is rejected");
-    assert_invalid_block(&error, &BlockError::TitleSizeLimitExceeded);
-
-    // "block with aggregated fields size too large"
-    let mut large_fields = Block {
-        fields: oversized_fields(),
-        ..block(&test_id, board_id)
-    };
-    let error = store
-        .insert_block(&mut large_fields, &user2)
-        .await
-        .expect_err("fields over the limit are rejected");
-    assert_invalid_block(&error, &BlockError::FieldsSizeLimitExceeded);
-
-    // An empty ID is rejected; then insert a valid block with a generated ID.
-    let mut without_id = block("", board_id);
-    let error = store
-        .insert_block(&mut without_id, &user2)
-        .await
-        .expect_err("a block without an identifier is refused");
-    assert_invalid_id(&error, "");
-    let blocks = board_blocks(store, board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count + 1,
-        "the refused block changed nothing: {blocks:?}"
-    );
-
-    let mut new_block = block(&new_id(), board_id);
-    store
-        .insert_block(&mut new_block, &user2)
-        .await
-        .expect("a new block is inserted");
-    assert_eq!(
-        new_block.created_by, user2,
-        "the creator of a new block is the inserting user"
-    );
-
-    // "update existing block"
-    let id2 = new_id();
-    let mut old = Block {
-        title: "Old Title".to_owned(),
-        ..block(&id2, &other_board_id)
-    };
-    store
-        .insert_block(&mut old, &user2)
-        .await
-        .expect("the block is inserted");
-    assert_eq!(
-        old.created_by, user2,
-        "the creator of a new block is the inserting user"
-    );
-
-    let mut new = Block {
-        created_by: user3.clone(),
-        title: "New Title".to_owned(),
-        ..block(&id2, &other_board_id)
-    };
-    store
-        .insert_block(&mut new, &user4)
-        .await
-        .expect("the block is updated");
-    assert_eq!(
-        new.created_by, user3,
-        "the creator given for an existing block is not altered"
-    );
-    assert_eq!(new.title, "New Title", "the title is as given");
-    // Updating an existing block preserves its original `created_by`.
-    let stored = existing_block(store, &id2).await;
-    assert_eq!(
-        (stored.created_by.as_str(), stored.title.as_str()),
-        (user2.as_str(), "New Title"),
-        "an update changes the title and not the stored creator"
-    );
-
-    // "update existing block with title too large"
-    let id3 = new_id();
-    let mut existing = Block {
-        created_by: user3.clone(),
-        title: "New Title".to_owned(),
-        ..block(&id3, &other_board_id)
-    };
-    store
-        .insert_block(&mut existing, &user3)
-        .await
-        .expect("the block is inserted");
-    assert_eq!(
-        existing.created_by, user3,
-        "the creator of a new block is the inserting user"
-    );
-
-    let mut long_title = Block {
-        created_by: user3.clone(),
-        title: "A".repeat(BLOCK_TITLE_MAX_CHARS + 1),
-        ..block(&id3, &other_board_id)
-    };
-    let error = store
-        .insert_block(&mut long_title, &user3)
-        .await
-        .expect_err("an update with a title over the limit is rejected");
-    assert_invalid_block(&error, &BlockError::TitleSizeLimitExceeded);
-
-    // "update existing block with aggregated fields size too large"
-    let mut existing = Block {
-        created_by: user3.clone(),
-        title: "New Title".to_owned(),
-        ..block(&id3, &other_board_id)
-    };
-    store
-        .insert_block(&mut existing, &user3)
-        .await
-        .expect("the block is written again");
-    assert_eq!(
-        existing.created_by, user3,
-        "the creator given for an existing block is not altered"
-    );
-
-    let mut large_fields = Block {
-        created_by: user3.clone(),
-        fields: oversized_fields(),
-        ..block(&id3, &other_board_id)
-    };
-    let error = store
-        .insert_block(&mut large_fields, &user3)
-        .await
-        .expect_err("an update with fields over the limit is rejected");
-    assert_invalid_block(&error, &BlockError::FieldsSizeLimitExceeded);
-
-    // "data tamper attempt"
-    insert_a_block_with_tampered_data(store, &other_board_id, [user1, user5, user6]).await;
-    test.teardown().await;
-}
-
-/// The last subtest of [`insert_block`], "data tamper attempt": `user1` inserts a block
-/// that names another creator and modifier (`user5`, `user6`) and other times.
-async fn insert_a_block_with_tampered_data(
-    store: &Store,
-    other_board_id: &str,
-    [user1, user5, user6]: [String; 3],
-) {
-    // Fixed UTC timestamps: `1990-01-01T01:00:00Z` and `1990-01-02T01:00:00Z`.
-    let created_at = 631_155_600_000;
-    let updated_at = 631_242_000_000;
-    let id10 = new_id();
-    let mut tampered = Block {
-        title: "Old Title".to_owned(),
-        created_at,
-        updated_at,
-        created_by: user5,
-        modified_by: user6,
-        ..block(&id10, other_board_id)
-    };
-    store
-        .insert_block(&mut tampered, &user1)
-        .await
-        .expect("the block is inserted");
-    let expected_time = now_millis();
-
-    let retrieved = existing_block(store, &id10).await;
-    assert_eq!(
-        retrieved.container_id, other_board_id,
-        "the board is as given"
-    );
-    assert_eq!(
-        retrieved.created_by, user1,
-        "the creator is the inserting user, not the one given"
-    );
-    assert_eq!(
-        retrieved.modified_by, user1,
-        "the modifier is the inserting user, not the one given"
-    );
-    assert_within_a_second(expected_time, retrieved.created_at, "create time");
-    assert_within_a_second(expected_time, retrieved.updated_at, "update time");
-    // Caller-supplied block timestamps are overwritten with what was stored.
-    assert_eq!(
-        (tampered.created_at, tampered.updated_at),
-        (retrieved.created_at, retrieved.updated_at),
-        "the argument has the times that were stored, not the ones given"
-    );
-}
-
-/// Inserting several blocks at once.
-#[tokio::test]
-async fn insert_blocks() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture {
-        user_id, board_id, ..
-    } = fixture(store).await;
-
-    let initial_count = board_blocks(store, &board_id).await.len();
-
-    // "invalid block"
-    let block_id = new_id();
-    let mut new_blocks = [block(&block_id, &board_id), block(&block_id, "")];
-    let error = store
-        .insert_blocks(&mut new_blocks, &user_id)
-        .await
-        .expect_err("a batch with an invalid block is rejected");
-    assert_invalid_block(&error, &BlockError::EmptyContainerId);
-
-    let blocks = board_blocks(store, &board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count,
-        "no blocks should have been inserted: {blocks:?}"
-    );
-
-    test.teardown().await;
-}
-
-/// Patching a block.
-#[tokio::test]
-async fn patch_block() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture { board_id, .. } = fixture(store).await;
-    let board_id = board_id.as_str();
-    let [user1, user2] = users(store).await;
-
-    let block_id = new_id();
-    let mut block = Block {
-        title: "oldTitle".to_owned(),
-        fields: fields(json!({ "test": "test value", "test2": "test value 2" })),
-        ..block(&block_id, board_id)
-    };
-    store
-        .insert_block(&mut block, &user1)
-        .await
-        .expect("the block is inserted");
-
-    let initial_count = board_blocks(store, board_id).await.len();
-
-    // Unknown UUID and non-UUID text both return not-found.
-    for missing in [new_id().as_str(), "invalid-block-id"] {
-        let error = store
-            .patch_block(missing, &BlockPatch::default(), &user1)
-            .await
-            .expect_err("a missing block cannot be patched");
-        assert_not_found(&error);
-        assert!(
-            error.is_not_found(),
-            "the error counts as not found: {error:?}"
-        );
-    }
-    let blocks = board_blocks(store, board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count,
-        "the failed patch changed nothing: {blocks:?}"
-    );
-
-    // Patch field values are typed as `JsonMap` and always serialize to JSON.
-
-    // "update block fields"
-    store
-        .patch_block(&block_id, &title_patch("New title"), &user2)
-        .await
-        .expect("the title is patched");
-    let retrieved = existing_block(store, &block_id).await;
-    assert_eq!(
-        retrieved.modified_by, user2,
-        "the modifier is the patching user"
-    );
-    assert_eq!(retrieved.title, "New title", "the title is the patched one");
-
-    // "update block custom fields"
-    let patch = BlockPatch {
-        updated_fields: fields(json!({ "test": "new test value", "test3": "new value" })),
-        ..BlockPatch::default()
-    };
-    store
-        .patch_block(&block_id, &patch, &user2)
-        .await
-        .expect("the fields are patched");
-    let retrieved = existing_block(store, &block_id).await;
-    assert_eq!(
-        retrieved.modified_by, user2,
-        "the modifier is the patching user"
-    );
-    assert_eq!(
-        retrieved.fields["test"],
-        json!("new test value"),
-        "an existing field is replaced"
-    );
-    assert_eq!(
-        retrieved.fields["test2"],
-        json!("test value 2"),
-        "a field the patch does not name is kept"
-    );
-    assert_eq!(
-        retrieved.fields["test3"],
-        json!("new value"),
-        "a new field is added"
-    );
-
-    // "remove block custom fields"
-    let patch = BlockPatch {
-        deleted_fields: strings(["test", "test3", "test100"]),
-        ..BlockPatch::default()
-    };
-    store
-        .patch_block(&block_id, &patch, &user2)
-        .await
-        .expect("the fields are removed");
-    let retrieved = existing_block(store, &block_id).await;
-    assert_eq!(
-        retrieved.modified_by, user2,
-        "the modifier is the patching user"
-    );
-    assert!(
-        !retrieved.fields.contains_key("test"),
-        "a deleted field is gone"
-    );
-    assert_eq!(
-        retrieved.fields["test2"],
-        json!("test value 2"),
-        "a field the patch does not name is kept"
-    );
-    assert!(
-        !retrieved.fields.contains_key("test3"),
-        "a deleted field is gone"
-    );
-
-    test.teardown().await;
-}
-
-/// A block's `updated_at` moves on with every change, even when the clock has not: a
-/// patch made against the time a block was read at must see every change after it.
-#[tokio::test]
-async fn updated_at_moves_on_with_every_change() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture { board_id, .. } = fixture(store).await;
-    let [user_id] = users(store).await;
-    let block_id = new_id();
-    let mut block = block(&block_id, &board_id);
-    store
-        .insert_block(&mut block, &user_id)
-        .await
-        .expect("the block is inserted");
-
-    // A time an hour ahead of the clock, as a block written by a clock that ran fast.
-    let ahead = existing_block(store, &block_id).await.updated_at + 3_600_000;
-    common::execute_raw(
-        &test.database_connection(),
-        &format!(
-            "UPDATE blocks SET updated_at = {} WHERE id = '{block_id}'",
-            time_sql(ahead)
-        ),
-    )
-    .await;
-    store
-        .patch_block(&block_id, &title_patch("once"), &user_id)
-        .await
-        .expect("the block is patched");
-    let once = existing_block(store, &block_id).await.updated_at;
-    assert_eq!(
-        once,
-        ahead + 1,
-        "the patch moved updated_at past the stored one"
-    );
-
-    store
-        .patch_block(&block_id, &title_patch("twice"), &user_id)
-        .await
-        .expect("the block is patched again");
-    let twice = existing_block(store, &block_id).await.updated_at;
-    assert_eq!(twice, once + 1, "a second patch moved it on again");
-
-    test.teardown().await;
-}
-
-/// The store keeps beside a body the version of the allowlist it was checked against
-/// and its words for searching, and clears both with the body.
-#[tokio::test]
-async fn a_body_is_stored_with_its_version_and_text() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture { board_id, .. } = fixture(store).await;
-    let [user_id] = users(store).await;
-    let document = json!({"type": "doc", "content": [
-        {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Plan"}]},
-        {"type": "paragraph", "content": [
-            {"type": "text", "text": "x is "}, {"type": "inlineMath", "attrs": {"latex": "a^2"}},
-        ]},
-        {"type": "blockMath", "attrs": {"latex": "b"}},
-    ]});
-    let block_id = new_id();
-    let mut card = Block {
-        block_type: BlockType::Card,
-        body: Body::parse(document).expect("the body is allowed"),
-        ..block(&block_id, &board_id)
-    };
-    store
-        .insert_block(&mut card, &user_id)
-        .await
-        .expect("the card is inserted");
-
-    // What the store has no reading for, read through the title.
-    let derived = async || {
-        common::execute_raw(
-            &test.database_connection(),
-            &format!(
-                "UPDATE blocks SET title = COALESCE(CAST(body_version AS TEXT), '-') || '|' || \
-                 COALESCE(body_text, '-') WHERE id = '{block_id}'"
-            ),
-        )
-        .await;
-        existing_block(store, &block_id).await.title
-    };
-    assert_eq!(derived().await, format!("{BODY_VERSION}|Plan\nx is a^2\nb"));
-
-    let clear = BlockPatch {
-        body: BodyChange::Clear,
-        ..BlockPatch::default()
-    };
-    store
-        .patch_block(&block_id, &clear, &user_id)
-        .await
-        .expect("the body is cleared");
-    assert_eq!(derived().await, "-|-");
-
-    test.teardown().await;
-}
-
-/// A list asked for previews reads the beginning of a card's plain text, 201 characters
-/// of it, so that a letter and its accent that the 200 units of a preview would split are
-/// left out together.
-#[tokio::test]
-async fn a_preview_reads_one_character_past_its_length() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture { board_id, .. } = fixture(store).await;
-    let [user_id] = users(store).await;
-    let opening = "a".repeat(199);
-    let written = format!("{opening}e\u{301} and more");
-    let mut card = Block {
-        block_type: BlockType::Card,
-        body: Body::parse(json!({"type": "doc", "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": written}]},
-        ]}))
-        .expect("the body is allowed"),
-        ..block(&new_id(), &board_id)
-    };
-    store
-        .insert_block(&mut card, &user_id)
-        .await
-        .expect("the card is inserted");
-
-    let listed = store
-        .get_listed_blocks(
-            &BlockFilter::container(&board_id),
-            fvoci_store::Previews::With,
-        )
-        .await
-        .expect("the cards are listed");
-    let [listed] = listed.as_slice() else {
-        panic!("one card: {listed:?}");
-    };
-    let preview = listed.preview.as_ref().expect("a preview");
-    assert_eq!(preview.text, format!("{opening}e\u{301}"), "201 characters");
-    assert_eq!(
-        fvoci_model::CardPreview::new(String::new(), &preview.text).text,
-        opening,
-        "the accented letter is left out whole"
-    );
-
-    test.teardown().await;
-}
-
-/// One block read as a list reads it (`get_listed_block`) is the one the list gives:
-/// without its body, with the summary and the preview the store worked out of the body
-/// when it was written, which are the body's own; no such block is not found.
-#[tokio::test]
-async fn one_block_is_read_as_the_list_reads_it() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture { board_id, .. } = fixture(store).await;
-    let [user_id] = users(store).await;
-    let task = |checked: bool, words: &str| {
-        json!({"type": "taskItem", "attrs": {"checked": checked}, "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": words}]},
-        ]})
-    };
-    let image = save_file(store, &board_id, "picture.png").await.stored_name;
-    let body = Body::parse(json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": "가나다😀 ".repeat(60)}]},
-        {"type": "image", "attrs": {"fileId": image}},
-        {"type": "taskList", "content": [task(true, "one"), task(false, "two")]},
-    ]}))
-    .expect("the body is allowed");
-    let mut card = Block {
-        block_type: BlockType::Card,
-        body: body.clone(),
-        ..block(&new_id(), &board_id)
-    };
-    store
-        .insert_block(&mut card, &user_id)
-        .await
-        .expect("the card is inserted");
-
-    let one = store.get_listed_block(&card.id).await.expect("read");
-    let listed = store
-        .get_listed_blocks(
-            &BlockFilter::container(&board_id),
-            fvoci_store::Previews::With,
-        )
-        .await
-        .expect("the cards are listed");
-    assert_eq!(listed.as_slice(), std::slice::from_ref(&one), "as the list");
-    assert_eq!(one.block.body, None, "without its body");
-    let body = body.expect("a body");
-    assert_eq!(one.summary, body.summary(), "the body's own summary");
-    let preview = one.preview.as_ref().expect("a preview");
-    assert_eq!(preview.first_image.as_deref(), Some(image.as_str()));
-    assert_eq!(
-        fvoci_model::CardPreview::new(image.clone(), &preview.text),
-        fvoci_model::CardPreview::of(&body),
-        "the body's own preview"
-    );
-    assert!(
-        store
-            .get_listed_block(&new_id())
-            .await
-            .is_err_and(|error| error.is_not_found()),
-        "no such block"
-    );
-    test.teardown().await;
-}
-
-/// Patching several blocks at once.
-#[tokio::test]
-async fn patch_blocks() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture {
-        user_id,
-        workspace_id,
-        board_id,
-    } = fixture(store).await;
-    // Place the two blocks on separate boards.
-    let second_board_id = another_board(store, &workspace_id, &user_id).await;
-
-    let first_id = new_id();
-    let second_id = new_id();
-    let mut insert_blocks = [
-        Block {
-            title: "oldTitle".to_owned(),
-            ..block(&first_id, &board_id)
-        },
-        Block {
-            title: "oldTitle2".to_owned(),
-            ..block(&second_id, &second_board_id)
-        },
-    ];
-    store
-        .insert_blocks(&mut insert_blocks, &user_id)
-        .await
-        .expect("the blocks are inserted");
-
-    // "successful updated existing blocks"
-    let title = "updatedTitle";
-    let batch = BlockPatchBatch {
-        block_ids: strings([&first_id, &second_id]),
-        block_patches: vec![title_patch(title), title_patch(title)],
-    };
-    store
-        .patch_blocks(&batch, &user_id)
-        .await
-        .expect("both blocks are patched");
-    let retrieved = existing_block(store, &first_id).await;
-    assert_eq!(retrieved.title, title, "the first block has the new title");
-    let retrieved2 = existing_block(store, &second_id).await;
-    assert_eq!(
-        retrieved2.title, title,
-        "the second block has the new title"
-    );
-
-    // Invalid block ID rolls back the entire batch.
-    let title = "Another Title";
-    let batch = BlockPatchBatch {
-        block_ids: strings([&first_id, &new_id()]),
-        block_patches: vec![title_patch(title), title_patch(title)],
-    };
-    let error = store
-        .patch_blocks(&batch, &user_id)
-        .await
-        .expect_err("a batch that names a missing block fails");
-    assert_not_found(&error);
-    let retrieved = existing_block(store, &first_id).await;
-    assert_ne!(
-        retrieved.title, title,
-        "the patch of the first block was rolled back"
-    );
-
-    test.teardown().await;
-}
-
-/// Deleting a block.
-#[tokio::test]
-async fn delete_block() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture {
-        user_id, board_id, ..
-    } = fixture(store).await;
-    let user_id = user_id.as_str();
-    let [user1] = users(store).await;
-
-    let initial_count = board_blocks(store, &board_id).await.len();
-
-    let mut blocks_to_insert = three_blocks(&board_id);
-    common::insert_blocks(store, &mut blocks_to_insert, &user1).await;
-    let block1_id = id_of(&blocks_to_insert, "block1");
-
-    let blocks = board_blocks(store, &board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count + 3,
-        "the three blocks were added: {blocks:?}"
-    );
-
-    // "existing id"
-    store
-        .delete_block(block1_id, user_id)
-        .await
-        .expect("an existing block is deleted");
-    // The deleted block moves to the trash while the other two stay live.
-    assert_no_block(store, block1_id).await;
-    let deleted = block_in_trash(store, block1_id).await;
-    assert_eq!(
-        deleted.deleted_by, user_id,
-        "the trash names who deleted the block"
-    );
-    let blocks = board_blocks(store, &board_id).await;
-    assert_eq!(
-        sorted_names(&blocks),
-        ["block2", "block3"],
-        "the other blocks are still there"
-    );
-
-    // "existing id multiple times"
-    store
-        .delete_block(block1_id, user_id)
-        .await
-        .expect("deleting a deleted block succeeds");
-    store
-        .delete_block(block1_id, user_id)
-        .await
-        .expect("deleting a deleted block succeeds again");
-
-    // "from not existing id"
-    store
-        .delete_block(&new_id(), user_id)
-        .await
-        .expect("deleting a block that never existed succeeds");
-    assert_eq!(
-        block_in_trash(store, block1_id).await,
-        deleted,
-        "deleting the block again left what is in the trash as it was"
-    );
-
-    common::delete_blocks(store, &blocks_to_insert, user_id).await;
-    test.teardown().await;
-}
-
-/// Undeleting a block that is not deleted or never existed returns not-found because no
-/// such block exists in the trash.
-#[tokio::test]
-async fn undelete_block() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture {
-        user_id, board_id, ..
-    } = fixture(store).await;
-    let user_id = user_id.as_str();
-    let [user1] = users(store).await;
-
-    let initial_count = board_blocks(store, &board_id).await.len();
-
-    let mut blocks_to_insert = three_blocks(&board_id);
-    common::insert_blocks(store, &mut blocks_to_insert, &user1).await;
-    let block1_id = id_of(&blocks_to_insert, "block1");
-
-    let blocks = board_blocks(store, &board_id).await;
-    assert_eq!(
-        blocks.len(),
-        initial_count + 3,
-        "the three blocks were added: {blocks:?}"
-    );
-
-    // "existing id"
-    store
-        .delete_block(block1_id, user_id)
-        .await
-        .expect("the block is deleted");
-    assert_no_block(store, block1_id).await;
-
-    store
-        .undelete_block(block1_id, user_id)
-        .await
-        .expect("the block is undeleted");
-    existing_block(store, block1_id).await;
-
-    // "existing id multiple times"
-    store
-        .delete_block(block1_id, user_id)
-        .await
-        .expect("the block is deleted a second time");
-    assert_no_block(store, block1_id).await;
-
-    store
-        .undelete_block(block1_id, user_id)
-        .await
-        .expect("the block is undeleted a second time");
-    existing_block(store, block1_id).await;
-
-    assert_undelete_finds_nothing(store, block1_id, user_id).await;
-    existing_block(store, block1_id).await;
-
-    // "from not existing id"
-    let missing = new_id();
-    assert_undelete_finds_nothing(store, &missing, user_id).await;
-    assert_no_block(store, &missing).await;
-
-    common::delete_blocks(store, &blocks_to_insert, user_id).await;
-    test.teardown().await;
-}
-
-/// Querying blocks with parent, type, and pagination options.
-#[tokio::test]
-async fn get_blocks() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture {
-        user_id, board_id, ..
-    } = fixture(store).await;
-    let board_id = board_id.as_str();
-    let board = || BlockFilter::container(board_id);
-
-    let mut blocks_to_insert = typed_sample_blocks(board_id);
-    common::insert_blocks(store, &mut blocks_to_insert, &user_id).await;
-    let block1_id = id_of(&blocks_to_insert, "block1");
-    let block2_id = id_of(&blocks_to_insert, "block2");
-    let block4_id = id_of(&blocks_to_insert, "block4");
-    // An identifier that nothing has.
-    let missing = new_id();
-
-    // "not existing parent"
-    let filter = board().with_parent(&missing).with_type(BlockType::Card);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert!(
-        blocks.is_empty(),
-        "no block has the missing parent: {blocks:?}"
-    );
-
-    // "not existing type"
-    let filter = board().with_parent(block1_id).with_type(BlockType::Page);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert!(
-        blocks.is_empty(),
-        "no block has the missing type: {blocks:?}"
-    );
-
-    // "valid parent and type"
-    let filter = board().with_parent(block1_id).with_type(BlockType::Card);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert_eq!(
-        blocks.len(),
-        2,
-        "two children of block1 have the type: {blocks:?}"
-    );
-
-    // "not existing parent"
-    let filter = board().with_parent(&missing);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert!(
-        blocks.is_empty(),
-        "no block has the missing parent: {blocks:?}"
-    );
-
-    // "valid parent"
-    let filter = board().with_parent(block1_id);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert_eq!(blocks.len(), 3, "block1 has three children: {blocks:?}");
-
-    // "not existing type"
-    let filter = board().with_type(BlockType::Page);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert!(
-        blocks.is_empty(),
-        "no block has the missing type: {blocks:?}"
-    );
-
-    // "valid type"
-    let filter = board().with_type(BlockType::Card);
-    let blocks = store.get_blocks(&filter).await.expect("the query runs");
-    assert_eq!(blocks.len(), 4, "four blocks have the type: {blocks:?}");
-
-    // Unknown UUID and non-UUID board IDs both return an empty block list.
-    for missing_board in [missing.as_str(), "not-exists"] {
-        let blocks = board_blocks(store, missing_board).await;
-        assert!(
-            blocks.is_empty(),
-            "the missing board {missing_board} has no blocks: {blocks:?}"
-        );
-    }
-
-    // "all blocks of the a board"
-    let blocks = board_blocks(store, board_id).await;
-    assert_eq!(blocks.len(), 5, "the board has all five blocks: {blocks:?}");
-
-    // "several blocks by ids"
-    let blocks = store
-        .get_blocks_by_ids(&strings([block2_id, block4_id]))
-        .await
-        .expect("both blocks exist");
-    assert_eq!(blocks.len(), 2, "both blocks are returned: {blocks:?}");
-
-    // Asking for a batch where any block ID is missing returns an error.
-    let error = store
-        .get_blocks_by_ids(&strings([block2_id, &missing]))
-        .await
-        .expect_err("one of the two blocks does not exist");
-    assert!(
-        matches!(error, StoreError::NotAllFound { .. }),
-        "expected a not-all-found error, got {error:?}"
-    );
-    assert!(
-        error.is_not_found(),
-        "the error counts as not found: {error:?}"
-    );
-
-    // "blocks by ids where none are found"
-    let error = store
-        .get_blocks_by_ids(&strings([&missing, &new_id()]))
-        .await
-        .expect_err("neither block exists");
-    assert!(
-        matches!(error, StoreError::NotAllFound { .. }),
-        "expected a not-all-found error, got {error:?}"
-    );
-    assert!(
-        error.is_not_found(),
-        "the error counts as not found: {error:?}"
-    );
-
-    common::delete_blocks(store, &blocks_to_insert, &user_id).await;
-    test.teardown().await;
-}
-
-/// Fetching a single block by ID.
-#[tokio::test]
-async fn get_block() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let Fixture { board_id, .. } = fixture(store).await;
-    let [user1] = users(store).await;
-
-    // "get a block"
-    let block_id = new_id();
-    let mut block = Block {
-        modified_by: user1.clone(),
-        ..block(&block_id, &board_id)
-    };
-    store
-        .insert_block(&mut block, &user1)
-        .await
-        .expect("the block is inserted");
-
-    let fetched = existing_block(store, &block_id).await;
-    assert_eq!(fetched.id, block_id, "the identifier is as inserted");
-    assert_eq!(fetched.container_id, board_id, "the board is as inserted");
-    assert_eq!(
-        fetched.created_by, user1,
-        "the creator is the inserting user"
-    );
-    assert_eq!(
-        fetched.modified_by, user1,
-        "the modifier is the inserting user"
-    );
-    assert_within_a_second(now_millis(), fetched.created_at, "create time");
-    assert_within_a_second(now_millis(), fetched.updated_at, "update time");
-
-    // Unknown UUID, non-UUID text, and empty string all return not-found.
-    for missing in [new_id().as_str(), "non-existing-id", ""] {
-        assert_no_block(store, missing).await;
-    }
-
-    test.teardown().await;
 }
 
 /// A card with what is on it, down to the third level below it, and a second card with
@@ -1337,45 +672,22 @@ const CARD_TREE: [(&str, &str, &str); 7] = [
     ("other text", "other card", "attachment"),
 ];
 
-/// The blocks of [`CARD_TREE`] that are the first card and everything below it.
+/// The blocks of [`CARD_TREE`] that are the first card and everything below it, and the
+/// others.
 const CARD_AND_BELOW: [&str; 5] = ["card", "text", "comment", "below", "deepest"];
-
-/// Stores the blocks of [`CARD_TREE`] on a board and returns them as they were stored.
-async fn insert_card_tree(store: &Store, board_id: &str, user_id: &str) -> Vec<Block> {
-    let mut tree = named_blocks(board_id, &CARD_TREE);
-    common::insert_blocks(store, &mut tree, user_id).await;
-    tree
-}
-
-/// The block that [`named_blocks`] made under the given name.
-#[track_caller]
-fn block_named<'a>(blocks: &'a [Block], name: &str) -> &'a Block {
-    blocks
-        .iter()
-        .find(|block| block.title == name)
-        .unwrap_or_else(|| panic!("no block is named {name}"))
-}
-
-/// The titles of the blocks, in the order they came.
-fn names(blocks: &[Block]) -> Vec<&str> {
-    blocks.iter().map(|block| block.title.as_str()).collect()
-}
+const THE_OTHERS: [&str; 2] = ["other card", "other text"];
 
 /// Asserts that the named blocks of a tree exist again as they were stored, parents and
 /// `modified_by` included, with `updated_at` at `restored_at`, and none in the trash.
 async fn assert_restored(store: &Store, tree: &[Block], restored: &[&str], restored_at: i64) {
     for name in restored {
-        let stored = block_named(tree, name);
         let expected = Block {
             updated_at: restored_at,
-            ..stored.clone()
+            ..block_named(tree, name).clone()
         };
-        assert_eq!(
-            existing_block(store, &stored.id).await,
-            expected,
-            "{name} is back as it was, keeping its last editor with updated_at at restore"
-        );
-        assert_not_in_trash(store, &stored.id).await;
+        let stored = existing_block(store, &expected.id).await;
+        assert_eq!(stored, expected, "{name} is back, with its last editor");
+        assert_not_in_trash(store, &expected.id).await;
     }
 }
 
@@ -1387,31 +699,6 @@ async fn trash_of(store: &Store, tree: &[Block], deleted: &[&str]) -> Vec<Delete
         in_trash.push(block_in_trash(store, id_of(tree, name)).await);
     }
     in_trash
-}
-
-/// A subscription of a user to a block.
-fn subscription(block: &Block, user_id: &str) -> Subscription {
-    Subscription {
-        block_type: block.block_type,
-        block_id: block.id.clone(),
-        user_id: user_id.to_owned(),
-        notified_at: 0,
-        created_at: 0,
-        deleted_at: None,
-    }
-}
-
-/// The identifiers of the blocks a user is subscribed to, sorted.
-async fn subscribed_block_ids(store: &Store, user_id: &str) -> Vec<String> {
-    let mut block_ids: Vec<String> = store
-        .get_subscriptions(user_id)
-        .await
-        .expect("the subscriptions of a user are read")
-        .into_iter()
-        .map(|subscription| subscription.block_id)
-        .collect();
-    block_ids.sort();
-    block_ids
 }
 
 /// How many times each race below is run.
