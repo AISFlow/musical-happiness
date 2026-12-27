@@ -13,7 +13,7 @@
  */
 import path from 'node:path';
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { ON_A_CARD, boardPath, viewAddress } from './address.ts';
 import { screensDir } from './screens.ts';
@@ -118,10 +118,7 @@ async function openCard(page: Page, board: string, card: string): Promise<Place>
   return place;
 }
 
-/** A card of the board everything can be tried on: it has a select, a person, a date, a checkbox and a number. */
-const openWelcomeCard = (page: Page): Promise<Place> =>
-  openCard(page, 'Project schedule', 'Agree on the scope');
-/** A card with a body, comments and seven properties: enough to scroll. */
+/** A card to try everything on: a body, comments, and seven properties of different kinds, enough to scroll. */
 const openTaskCard = (page: Page): Promise<Place> =>
   openCard(page, 'Project schedule', 'Agree on the scope');
 
@@ -129,6 +126,12 @@ const dialog = (page: Page): Locator => page.getByTestId('card-dialog');
 const scroller = (page: Page): Locator => page.getByTestId('card-scroll');
 const commentField = (page: Page): Locator => page.getByTestId('comment-field');
 const saveState = (page: Page): Locator => page.getByTestId('card-save-state');
+const cardTitle = (page: Page): Locator => page.getByTestId('card-title');
+const comments = (page: Page): Locator =>
+  page.getByTestId('card-comments').locator('[data-comment]');
+/** The way out of the card at its stage: an arrow on a full screen, a button elsewhere. */
+const wayOut = (page: Page): Locator =>
+  page.getByTestId(stageOf(test.info()) === 'compact' ? 'card-back' : 'card-close');
 
 /** The editor of the body, once the piece of the app that holds it has arrived. */
 async function bodyEditor(page: Page): Promise<Locator> {
@@ -147,6 +150,19 @@ function property(page: Page, name: string): Locator {
 async function cardMenu(page: Page, action: string): Promise<void> {
   await page.getByTestId('card-menu').click();
   await page.locator(`[data-action="${action}"]`).click();
+}
+
+/** Makes the in-memory backend take this long to answer, in milliseconds. */
+const setLatency = (page: Page, latency: number): Promise<void> =>
+  page.evaluate((wanted) => {
+    window.fvociDev.backend.latency = wanted;
+  }, latency);
+
+/** Types at one end of the body. */
+async function typeAt(editor: Locator, end: 'start' | 'end', text: string): Promise<void> {
+  await editor.click();
+  await documentBoundary(editor.page(), end);
+  await editor.page().keyboard.type(text);
 }
 
 /** Closes the picker that is open: a sheet has a button for it, a popover takes Escape. */
@@ -193,6 +209,9 @@ function textOf(body: unknown): string {
   const node = (body ?? {}) as { text?: string; content?: unknown[] };
   return (node.text ?? '') + (node.content ?? []).map(textOf).join('');
 }
+/** Waits until the stored body has this text in it. */
+const keepsText = (page: Page, place: Place, text: string): Promise<void> =>
+  expect.poll(async () => textOf((await stored(page, place)).body)).toContain(text);
 
 type StageName = 'compact' | 'medium' | 'expanded';
 const STAGE_OF_PROJECT: Record<string, StageName> = {
@@ -200,6 +219,7 @@ const STAGE_OF_PROJECT: Record<string, StageName> = {
   middle: 'medium',
   desktop: 'expanded',
 };
+const stageOf = (info: TestInfo): StageName => STAGE_OF_PROJECT[info.project.name] ?? 'expanded';
 const FRAME_OF_STAGE: Record<StageName, string> = {
   compact: 'full',
   medium: 'panel',
@@ -210,7 +230,7 @@ const FRAME_OF_STAGE: Record<StageName, string> = {
 
 test('the card has the frame of its stage', async ({ page }, testInfo) => {
   await openTaskCard(page);
-  const stage = STAGE_OF_PROJECT[testInfo.project.name] ?? 'expanded';
+  const stage = stageOf(testInfo);
   await expect(dialog(page)).toHaveAttribute('data-frame', FRAME_OF_STAGE[stage]);
 
   const box = await dialog(page).boundingBox();
@@ -264,27 +284,18 @@ test('the parts come in the order title, properties, body, attachments, comments
 test('closing: Escape and the button for a panel or a dialog, the arrow for a full screen, a tap beside a panel', async ({
   page,
 }, testInfo) => {
-  const stage = STAGE_OF_PROJECT[testInfo.project.name] ?? 'expanded';
   const place = await openTaskCard(page);
-  const board = viewAddress(place.boardId, place.viewId);
-
-  await page.getByTestId(stage === 'compact' ? 'card-back' : 'card-close').click();
-  await expect(dialog(page)).toBeHidden();
-  await expect(page).toHaveURL(board);
-
-  await page.goto(addressOf(place));
-  await expect(dialog(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog(page)).toBeHidden();
-  await expect(page).toHaveURL(board);
-
-  if (stage === 'compact') return;
+  const closes = async (step: () => Promise<void>): Promise<void> => {
+    await page.goto(addressOf(place));
+    await expect(dialog(page)).toBeVisible();
+    await step();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(viewAddress(place.boardId, place.viewId));
+  };
+  await closes(() => wayOut(page).click());
+  await closes(() => page.keyboard.press('Escape'));
   // What is left of the board beside the card is dimmed, and pressing it closes the card.
-  await page.goto(addressOf(place));
-  await expect(dialog(page)).toBeVisible();
-  await page.mouse.click(20, 300);
-  await expect(dialog(page)).toBeHidden();
-  await expect(page).toHaveURL(board);
+  if (stageOf(testInfo) !== 'compact') await closes(() => page.mouse.click(20, 300));
 });
 
 test('the menu of a card, put away without a choice, gives the focus back to its button', async ({
@@ -327,7 +338,7 @@ test('a card that was just made starts with the caret in its title', async ({ pa
   await page.getByRole('menuitem', { name: 'Task table', exact: true }).click();
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await expect(dialog(page)).toBeVisible();
-  await expect(page.getByTestId('card-title')).toBeFocused();
+  await expect(cardTitle(page)).toBeFocused();
   await page.keyboard.type('Written at once');
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-card]', { hasText: 'Written at once' })).toHaveCount(1);
@@ -337,7 +348,7 @@ test('a card that was just made starts with the caret in its title', async ({ pa
 
 test('the title is edited in place, shows on the board, and can be undone', async ({ page }) => {
   const place = await openTaskCard(page);
-  const title = page.getByTestId('card-title');
+  const title = cardTitle(page);
   await expect(title).toHaveValue('Agree on the scope');
   // The title as the board draws it: a card there also shows properties and badges.
   const onBoard = page.locator(`[data-card="${place.cardId}"] [data-slot="card-title-text"]`);
@@ -371,19 +382,18 @@ test('the title is edited in place, shows on the board, and can be undone', asyn
 test('the icon: one is added at random, drawn again, and removed', async ({ page }) => {
   const place = await openCard(page, 'Meeting notes', 'Design review');
   const icon = async (): Promise<string> => (await stored(page, place)).fields.icon ?? '';
-  const had = await icon();
-  if (had !== '') {
+  const remove = async (): Promise<void> => {
     await page.getByTestId('card-icon').click();
     await page.locator('[data-action="remove-icon"]').click();
-  }
+  };
+  if ((await icon()) !== '') await remove();
   await expect(page.getByTestId('card-icon')).toHaveCount(0);
 
   await page.getByTestId('card-add-icon').click();
   await expect(page.getByTestId('card-icon')).toBeVisible();
   await expect.poll(icon).not.toBe('');
 
-  await page.getByTestId('card-icon').click();
-  await page.locator('[data-action="remove-icon"]').click();
+  await remove();
   await expect(page.getByTestId('card-add-icon')).toBeVisible();
   await expect.poll(icon).toBe('');
 });
@@ -391,11 +401,12 @@ test('the icon: one is added at random, drawn again, and removed', async ({ page
 test('values are edited with the shared editors: select, person, date, checkbox, text; and undone', async ({
   page,
 }) => {
-  const place = await openWelcomeCard(page);
-  const values = async (): Promise<Record<string, unknown>> =>
-    (await stored(page, place)).fields.properties;
-  const idOf = async (name: string): Promise<string> =>
-    (await property(page, name).getAttribute('data-property')) ?? '';
+  const place = await openTaskCard(page);
+  /** Waits for the stored value of a property. */
+  const value = async (name: string): Promise<unknown> => {
+    const id = (await property(page, name).getAttribute('data-property')) ?? '';
+    return (await stored(page, place)).fields.properties[id];
+  };
 
   // Select: the whole value is what is pressed; the list opens, and a choice closes it.
   const status = property(page, 'Status');
@@ -404,8 +415,7 @@ test('values are edited with the shared editors: select, person, date, checkbox,
   await expect(status.locator('dd')).toContainText('Blocked');
   // Closed, and gone: the person's options below are not taken from a list on its way out.
   await expect(page.getByRole('option')).toHaveCount(0);
-  const statusId = await idOf('Status');
-  await expect.poll(async () => typeof (await values())[statusId]).toBe('string');
+  await expect.poll(async () => typeof (await value('Status'))).toBe('string');
 
   // Person: the people to choose from are the members of the board.
   const owner = property(page, 'Owner');
@@ -421,46 +431,50 @@ test('values are edited with the shared editors: select, person, date, checkbox,
   await period.locator('[data-slot="property-date"]').click();
   await page.locator('[data-slot="date-picker"] [data-value$="-15"]').first().click();
   await closePicker(page);
-  const periodId = await idOf('Period');
-  await expect
-    .poll(async () => JSON.stringify((await values())[periodId]))
-    .toMatch(/"from":"\d{4}-\d{2}-15"/);
+  const fifteenth = /"from":"\d{4}-\d{2}-15"/;
+  await expect.poll(async () => JSON.stringify(await value('Period'))).toMatch(fifteenth);
   await expect(period.locator('dd')).toContainText('15');
 
   // Checkbox: pressing it changes it at once.
-  const milestone = property(page, 'Milestone');
-  const box = milestone.getByRole('checkbox');
+  const box = property(page, 'Milestone').getByRole('checkbox');
   await expect(box).not.toBeChecked();
   await box.click();
   await expect(box).toBeChecked();
-  const milestoneId = await idOf('Milestone');
-  await expect.poll(async () => (await values())[milestoneId]).toBe('true');
+  await expect.poll(() => value('Milestone')).toBe('true');
 
   // Number input: typed in place, stored by Enter.
-  const hours = property(page, 'Estimated hours');
-  await hours.locator('input').fill('42');
+  await property(page, 'Estimated hours').locator('input').fill('42');
   await page.keyboard.press('Enter');
-  const hoursId = await idOf('Estimated hours');
-  await expect.poll(async () => (await values())[hoursId]).toBe('42');
+  await expect.poll(() => value('Estimated hours')).toBe('42');
 
   // Undo takes the last change back, then the one before it.
   await cardMenu(page, 'undo');
-  await expect.poll(async () => (await values())[hoursId]).toBe('12');
+  await expect.poll(() => value('Estimated hours')).toBe('12');
   await cardMenu(page, 'undo');
   await expect(box).not.toBeChecked();
-  await expect.poll(async () => (await values())[milestoneId]).toBeUndefined();
+  await expect.poll(() => value('Milestone')).toBeUndefined();
 });
 
 test('a property is added, named, changed to another kind after a warning, and deleted after a question', async ({
   page,
 }) => {
-  const place = await openWelcomeCard(page);
+  const place = await openTaskCard(page);
   const definitions = (): Promise<{ name: string; type: string; options: { label: string }[] }[]> =>
     page.evaluate(
       async ({ boardId }) => (await window.fvociDev.backend.container(boardId)).cardProperties,
       place,
     );
   const count = (await definitions()).length;
+  const notes = property(page, 'Notes');
+  const menu = page.getByTestId('property-menu');
+  const types = page.getByTestId('property-types');
+  const confirm = page.getByTestId('confirm-dialog');
+  /** Opens the menu of the property, and chooses a line of it. */
+  const choose = async (action: string): Promise<void> => {
+    await notes.getByTestId('property-name').click();
+    await menu.locator(`[data-action="${action}"]`).click();
+  };
+  const answer = (name: string): Promise<void> => confirm.getByRole('button', { name }).click();
 
   // Add: the kinds to choose from; the new property is the last line and its menu is open for naming it.
   await page.getByTestId('add-property').click();
@@ -469,7 +483,6 @@ test('a property is added, named, changed to another kind after a warning, and d
   await expect(page.locator('[data-action="updatedBy"]')).toHaveText('Last updated by');
   await page.locator('[data-action="text"]').click();
   await expect(dialog(page).locator('[data-property]')).toHaveCount(count + 1);
-  const menu = page.getByTestId('property-menu');
   await expect(menu).toBeVisible();
   // The menu says what kind the property is.
   await expect(menu.locator('[data-action="type"]')).toContainText('Text');
@@ -478,67 +491,58 @@ test('a property is added, named, changed to another kind after a warning, and d
   await nameField.fill('Notes');
   await nameField.press('Enter');
   await expect(menu).toBeHidden();
-  await expect(property(page, 'Notes')).toHaveCount(1);
+  await expect(notes).toHaveCount(1);
   await expect.poll(async () => (await definitions()).at(-1)?.name).toBe('Notes');
 
   // A value, so that changing the kind has something to lose or keep.
-  await property(page, 'Notes').locator('input').fill('Remember this');
+  await notes.locator('input').fill('Remember this');
   await page.keyboard.press('Enter');
   await expect
     .poll(async () => JSON.stringify((await stored(page, place)).fields))
     .toContain('Remember this');
 
   // To a select: the text becomes an option. The reader is told what happens to the values and confirms.
-  await property(page, 'Notes').getByTestId('property-name').click();
-  await page.getByTestId('property-menu').locator('[data-action="type"]').click();
-  await page.getByTestId('property-types').locator('[data-type="select"]').click();
-  const confirm = page.getByTestId('confirm-dialog');
+  await choose('type');
+  await types.locator('[data-type="select"]').click();
   await expect(confirm).toContainText('from "Text" to "Select"');
   await expect(confirm).toContainText('Values kept: 1. Values removed: 0.');
-  await confirm.getByRole('button', { name: 'Change property' }).click();
-  await expect(property(page, 'Notes')).toHaveAttribute('data-property-type', 'select');
-  await expect(property(page, 'Notes').locator('dd')).toContainText('Remember this');
+  await answer('Change property');
+  await expect(notes).toHaveAttribute('data-property-type', 'select');
+  await expect(notes.locator('dd')).toContainText('Remember this');
   await expect
     .poll(async () => (await definitions()).at(-1)?.options.map((option) => option.label))
     .toEqual(['Remember this']);
 
   // To a date: nothing of an option can be a date. The reader is told, and may still say no.
-  await property(page, 'Notes').getByTestId('property-name').click();
-  await expect(page.getByTestId('property-menu').locator('[data-action="type"]')).toContainText(
-    'Select',
-  );
-  await page.getByTestId('property-menu').locator('[data-action="type"]').click();
-  await expect(page.getByTestId('property-types').locator('[data-type="select"]')).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
-  await page.getByTestId('property-types').locator('[data-type="date"]').click();
+  await notes.getByTestId('property-name').click();
+  await expect(menu.locator('[data-action="type"]')).toContainText('Select');
+  await menu.locator('[data-action="type"]').click();
+  await expect(types.locator('[data-type="select"]')).toHaveAttribute('aria-checked', 'true');
+  await types.locator('[data-type="date"]').click();
   await expect(confirm).toContainText('Values kept: 0. Values removed: 1.');
-  await confirm.getByRole('button', { name: 'Cancel' }).click();
-  await expect(property(page, 'Notes')).toHaveAttribute('data-property-type', 'select');
+  await answer('Cancel');
+  await expect(notes).toHaveAttribute('data-property-type', 'select');
 
   // One undo takes the whole change of kind back: the definition and the value.
   await cardMenu(page, 'undo');
-  await expect(property(page, 'Notes')).toHaveAttribute('data-property-type', 'text');
-  await expect(property(page, 'Notes').locator('input')).toHaveValue('Remember this');
+  await expect(notes).toHaveAttribute('data-property-type', 'text');
+  await expect(notes.locator('input')).toHaveValue('Remember this');
 
   // Delete: asked first; "Cancel" keeps it, "Delete" removes the line.
-  await property(page, 'Notes').getByTestId('property-name').click();
-  await page.getByTestId('property-menu').locator('[data-action="delete"]').click();
+  await choose('delete');
   await expect(confirm).toContainText('delete the property "Notes"');
-  await confirm.getByRole('button', { name: 'Cancel' }).click();
-  await expect(property(page, 'Notes')).toHaveCount(1);
-  await property(page, 'Notes').getByTestId('property-name').click();
-  await page.getByTestId('property-menu').locator('[data-action="delete"]').click();
-  await confirm.getByRole('button', { name: 'Delete' }).click();
-  await expect(property(page, 'Notes')).toHaveCount(0);
+  await answer('Cancel');
+  await expect(notes).toHaveCount(1);
+  await choose('delete');
+  await answer('Delete');
+  await expect(notes).toHaveCount(0);
   await expect.poll(async () => (await definitions()).length).toBe(count);
 });
 
 test('a name typed into the menu is kept when a kind is chosen right after it', async ({
   page,
 }) => {
-  await openWelcomeCard(page);
+  await openTaskCard(page);
   // Add an unused link property so changing its kind needs no confirmation.
   await page.getByTestId('add-property').click();
   await page.locator('[data-action="url"]').click();
@@ -623,27 +627,22 @@ test('the editor is a piece of its own that is fetched when a card is first open
 
 test('the body is sent as it is typed, and is there when the card is opened again', async ({
   page,
-}, testInfo) => {
-  const stage = STAGE_OF_PROJECT[testInfo.project.name] ?? 'expanded';
+}) => {
   const place = await openTaskCard(page);
   const editor = await bodyEditor(page);
   await expect(saveState(page)).toHaveText('');
 
-  await editor.click();
-  await documentBoundary(page, 'start');
-  await page.keyboard.type('Typed and kept. ');
+  await typeAt(editor, 'start', 'Typed and kept. ');
   await expect(saveState(page)).toHaveText('Saving…');
   await expect(saveState(page)).toHaveText('Saved');
   // The card's body is written from the room's document a little later.
-  await expect
-    .poll(async () => textOf((await stored(page, place)).body))
-    .toContain('Typed and kept');
+  await keepsText(page, place, 'Typed and kept');
 
   // Closing sends what the pause has not sent yet.
   await page.keyboard.type('And this too. ');
-  await page.getByTestId(stage === 'compact' ? 'card-back' : 'card-close').click();
+  await wayOut(page).click();
   await expect(dialog(page)).toBeHidden();
-  await expect.poll(async () => textOf((await stored(page, place)).body)).toContain('And this too');
+  await keepsText(page, place, 'And this too');
 
   await page.locator(`[data-card="${place.cardId}"]`).click();
   await expect(await bodyEditor(page)).toContainText('Typed and kept. And this too.');
@@ -659,12 +658,8 @@ test('two tabs edit one body together: each sees what the other types, and both 
   await other.goto(addressOf(place));
   const theirs = await bodyEditor(other);
 
-  await editor.click();
-  await documentBoundary(page, 'start');
-  await page.keyboard.type('From the first tab. ');
-  await theirs.click();
-  await documentBoundary(other, 'end');
-  await other.keyboard.type(' From the second tab.');
+  await typeAt(editor, 'start', 'From the first tab. ');
+  await typeAt(theirs, 'end', ' From the second tab.');
 
   for (const shown of [editor, theirs]) {
     await expect(shown).toContainText('From the first tab. ');
@@ -689,9 +684,7 @@ test('a body written whole elsewhere while the reader types: the new text shows,
   await expect(notice).toHaveCount(0);
 
   // The editor takes typing again, and it is kept.
-  await (await bodyEditor(page)).click();
-  await documentBoundary(page, 'end');
-  await page.keyboard.type(' and mine after');
+  await typeAt(await bodyEditor(page), 'end', ' and mine after');
   await expect(saveState(page)).toHaveText('Saved');
   await expect
     .poll(async () => textOf((await stored(page, place)).body))
@@ -703,22 +696,16 @@ test('somebody else changes only a property while the reader writes: both are ke
 }) => {
   const place = await openTaskCard(page);
   const editor = await bodyEditor(page);
-  await page.evaluate(() => {
-    window.fvociDev.backend.latency = 1000;
-  });
-  await editor.click();
-  await documentBoundary(page, 'start');
-  await page.keyboard.type('Written meanwhile. ');
+  await setLatency(page, 1000);
+  await typeAt(editor, 'start', 'Written meanwhile. ');
   await page.evaluate(async ({ boardId, cardId }) => {
     await window.fvociDev.someoneElse().patchCard(boardId, cardId, { title: 'Renamed by them' });
   }, place);
 
   await expect(saveState(page)).toHaveText('Saved', { timeout: 15_000 });
   await expect(page.getByTestId('body-lost')).toHaveCount(0);
-  await expect(page.getByTestId('card-title')).toHaveValue('Renamed by them');
-  await expect
-    .poll(async () => textOf((await stored(page, place)).body))
-    .toContain('Written meanwhile');
+  await expect(cardTitle(page)).toHaveValue('Renamed by them');
+  await keepsText(page, place, 'Written meanwhile');
   expect((await stored(page, place)).title).toBe('Renamed by them');
 });
 
@@ -733,11 +720,9 @@ test('the reader stays in the body when the room sends it anew, with the caret w
 }) => {
   const place = await openTaskCard(page);
   const editor = await bodyEditor(page);
-  await editor.click();
-  await documentBoundary(page, 'start');
-  await page.keyboard.type('Mine ');
+  await typeAt(editor, 'start', 'Mine ');
   // In the card already: what follows loses nothing.
-  await expect.poll(async () => textOf((await stored(page, place)).body)).toContain('Mine ');
+  await keepsText(page, place, 'Mine ');
   await otherJoins(page, place);
   await writtenWholeElsewhere(page, place, paragraph('Theirs, written whole'));
   await expect(await bodyEditor(page)).toHaveText('Theirs, written whole');
@@ -778,17 +763,11 @@ async function writtenWholeElsewhere(page: Page, place: Place, body: object): Pr
 
 async function replacedWhileTyping(page: Page, place: Place, editor: Locator): Promise<void> {
   await otherJoins(page, place);
-  await page.evaluate(() => {
-    window.fvociDev.backend.latency = 1500;
-  });
-  await editor.click();
-  await documentBoundary(page, 'start');
-  await page.keyboard.type('Mine. ');
+  await setLatency(page, 1500);
+  await typeAt(editor, 'start', 'Mine. ');
   await writtenWholeElsewhere(page, place, paragraph('Theirs'));
   await expect(page.getByTestId('body-lost')).toBeVisible({ timeout: 15_000 });
-  await page.evaluate(() => {
-    window.fvociDev.backend.latency = 40;
-  });
+  await setLatency(page, 40);
 }
 
 // ----------------------------------------- the window changes under a card
@@ -848,41 +827,37 @@ test('the window changes size under an open card: the text, the caret, the focus
     browserName === 'webkit' ? 'none' : 'auto',
   );
 
-  // Round the sizes with the caret in the body. A letter typed after each change lands at the caret.
-  let typed = '';
-  for (const [index, size] of rest.entries()) {
-    await page.setViewportSize(size);
-    await expect(dialog(page)).toHaveAttribute('data-frame', size.frame);
-    await sameElements();
-    await expect(editor).toBeFocused();
+  /** Round the sizes with the caret in a field: a letter typed after each change lands at the caret. */
+  const round = async (field: Locator, has: (typed: string) => Promise<void>): Promise<void> => {
+    let typed = '';
+    for (const [index, size] of rest.entries()) {
+      await page.setViewportSize(size);
+      await expect(dialog(page)).toHaveAttribute('data-frame', size.frame);
+      await sameElements();
+      await expect(field).toBeFocused();
+      // The same pixel, or as near to it as this size can scroll.
+      await expect.poll(scrollTop).toBe(Math.min(120, await scrollMax()));
+      typed += String(index + 1);
+      await page.keyboard.type(String(index + 1));
+      await has(typed);
+    }
+    // Back at the first size the card is where it was scrolled to.
+    await expect.poll(scrollTop).toBe(120);
+  };
+  await round(editor, async (typed) => {
     await expect(commentField(page)).toHaveValue('half a comment');
-    // The same pixel, or as near to it as this size can scroll.
-    await expect.poll(scrollTop).toBe(Math.min(120, await scrollMax()));
-    typed += String(index + 1);
-    await page.keyboard.type(String(index + 1));
     await expect(editor).toContainText(`ABC${typed}DEF`);
-  }
-  // Back at the first size the card is where it was scrolled to.
-  await expect.poll(scrollTop).toBe(120);
-  await expect(editor).toContainText('ABC1234DEF');
+  });
 
   // The same round with the caret in the comment field, in the middle of the draft.
   await commentField(page).focus();
   await commentField(page).evaluate((element: HTMLTextAreaElement) => {
     element.setSelectionRange(4, 4);
   });
-  typed = '';
-  for (const [index, size] of rest.entries()) {
-    await page.setViewportSize(size);
-    await expect(dialog(page)).toHaveAttribute('data-frame', size.frame);
-    await sameElements();
-    await expect(commentField(page)).toBeFocused();
-    typed += String(index + 1);
-    await page.keyboard.type(String(index + 1));
+  await round(commentField(page), async (typed) => {
     await expect(commentField(page)).toHaveValue(`half${typed} a comment`);
     await expect(editor).toContainText('ABC1234DEF');
-  }
-  await expect.poll(scrollTop).toBe(120);
+  });
 
   // One step back still closes the card: the changes of size added nothing to the history.
   await expect(dialog(page)).toBeVisible();
@@ -898,11 +873,11 @@ test('another card is shown in the same dialog', async ({ page }) => {
   await expect(page).not.toHaveURL(new RegExp(`${place.cardId}$`));
   await expect(page).toHaveURL(ON_A_CARD);
   await expect(dialog(page)).toHaveAttribute('data-kept', 'yes');
-  await expect(page.getByTestId('card-title')).toHaveValue('Agree on the scope');
+  await expect(cardTitle(page)).toHaveValue('Agree on the scope');
   // The copy has the body and none of the comments.
   await expect(await bodyEditor(page)).toContainText('The new sign-up screen');
   await expect(page.getByTestId('card-comments')).toContainText('Comments 0');
-  await expect(page.getByTestId('card-comments').locator('[data-comment]')).toHaveCount(0);
+  await expect(comments(page)).toHaveCount(0);
 });
 
 // --------------------------------------------------- comments, attachments
@@ -911,7 +886,7 @@ test('comments: written with the button and with Ctrl+Enter, lines become paragr
   page,
 }) => {
   const place = await openTaskCard(page);
-  const list = page.getByTestId('card-comments').locator('[data-comment]');
+  const list = comments(page);
   const count = await list.count();
   expect(count).toBeGreaterThan(0);
   // The seeded ones are from the others on the board: no delete button on them.
@@ -968,7 +943,7 @@ test('a comment changed twice says what each text changed from the one before, t
   page,
 }) => {
   await openTaskCard(page);
-  const list = page.getByTestId('card-comments').locator('[data-comment]');
+  const list = comments(page);
   const count = await list.count();
   await commentField(page).fill('Buy milk today');
   await page.getByTestId('comment-send').click();
@@ -1023,7 +998,7 @@ test('a comment that is being written is not lost by leaving: Escape leaves the 
 
 test('a comment somebody else writes appears by itself', async ({ page }) => {
   const place = await openTaskCard(page);
-  const list = page.getByTestId('card-comments').locator('[data-comment]');
+  const list = comments(page);
   const count = await list.count();
   await page.evaluate(
     async ({ place: at, body }) => {
@@ -1089,9 +1064,7 @@ test('an upload shows how far it is, in place and in the stack, and can be given
   });
 
   // Slow enough to be seen on its way.
-  await page.evaluate(() => {
-    window.fvociDev.backend.latency = 1500;
-  });
+  await setLatency(page, 1500);
   await page.getByTestId('attach-input').setInputFiles([file('slow.txt')]);
   const slow = uploads.filter({ hasText: 'slow.txt' });
   const stacked = page.getByTestId('transfers').locator('[data-transfer="upload"]');
@@ -1101,9 +1074,7 @@ test('an upload shows how far it is, in place and in the stack, and can be given
   await slow.getByRole('button', { name: 'Cancel the upload of slow.txt' }).click();
   await expect(uploads).toHaveCount(0);
   await expect(stacked).toHaveCount(0);
-  await page.evaluate(() => {
-    window.fvociDev.backend.latency = 40;
-  });
+  await setLatency(page, 40);
 
   // The next upload is refused as too large.
   await page.evaluate(async () => {
@@ -1227,7 +1198,7 @@ test('where the on-screen keyboard covers the page, the card ends above it and t
 });
 
 test('the card keeps clear of the edges the device keeps', async ({ page }, testInfo) => {
-  const stage = STAGE_OF_PROJECT[testInfo.project.name] ?? 'expanded';
+  const stage = stageOf(testInfo);
   await openTaskCard(page);
   const viewport = page.viewportSize();
   if (!viewport) throw new Error('no viewport');
@@ -1262,8 +1233,8 @@ test('on a board the reader may only look at, nothing can be changed', async ({ 
   await openCard(page, 'Study notes', 'Big O notation');
 
   // The title is a heading, the names of the properties are not buttons, the values are not fields.
-  await expect(page.getByTestId('card-title')).toHaveText('Big O notation');
-  expect(await page.getByTestId('card-title').evaluate((element) => element.tagName)).toBe('H2');
+  await expect(cardTitle(page)).toHaveText('Big O notation');
+  expect(await cardTitle(page).evaluate((element) => element.tagName)).toBe('H2');
   await expect(dialog(page).locator('[data-property]').first()).toBeVisible();
   await expect(page.getByTestId('property-name')).toHaveCount(0);
   await expect(page.getByTestId('add-property')).toHaveCount(0);
@@ -1294,8 +1265,7 @@ test('on a board the reader may only look at, nothing can be changed', async ({ 
   await expect(page.locator('[data-action="duplicate"]')).toHaveCount(0);
 });
 
-test('a card that is not there says so and can be closed', async ({ page }, testInfo) => {
-  const stage = STAGE_OF_PROJECT[testInfo.project.name] ?? 'expanded';
+test('a card that is not there says so and can be closed', async ({ page }) => {
   const place = await find(page, 'Project schedule', 'Design the screens');
   await page.goto(boardPath(place.boardId, place.viewId, 'no-such-card'));
   const missing = page.getByTestId('card-missing');
@@ -1303,7 +1273,7 @@ test('a card that is not there says so and can be closed', async ({ page }, test
     "This card doesn't exist or is inaccessible.",
   );
   // The frame is the one of the stage, with its way out.
-  await expect(page.getByTestId(stage === 'compact' ? 'card-back' : 'card-close')).toBeVisible();
+  await expect(wayOut(page)).toBeVisible();
   await missing.getByRole('button', { name: 'Close' }).click();
   await expect(dialog(page)).toBeHidden();
   await expect(page).toHaveURL(viewAddress(place.boardId, place.viewId));
@@ -1311,14 +1281,14 @@ test('a card that is not there says so and can be closed', async ({ page }, test
 
 test('somebody else deletes the card while it is open: the same notice', async ({ page }) => {
   const place = await openTaskCard(page);
-  await expect(page.getByTestId('card-title')).toBeVisible();
+  await expect(cardTitle(page)).toBeVisible();
   await page.evaluate(async ({ boardId, cardId }) => {
     await window.fvociDev.someoneElse().batchDeleteCards(boardId, [cardId]);
   }, place);
   await expect(page.getByTestId('card-missing').getByRole('alert')).toHaveText(
     "This card doesn't exist or is inaccessible.",
   );
-  await expect(page.getByTestId('card-title')).toHaveCount(0);
+  await expect(cardTitle(page)).toHaveCount(0);
   await expect(page.getByTestId('comment-composer')).toHaveCount(0);
   await page.getByTestId('card-missing').getByRole('button', { name: 'Close' }).click();
   await expect(dialog(page)).toBeHidden();
@@ -1384,13 +1354,13 @@ test.describe('pictures of the card', () => {
     test(`the card, its menu, a picker and a loss of typing (${scheme})`, async ({
       page,
     }, testInfo) => {
-      const stage = STAGE_OF_PROJECT[testInfo.project.name] ?? 'expanded';
+      const stage = stageOf(testInfo);
       const shot = async (name: string): Promise<void> => {
         await page.screenshot({ path: path.join(SCREENS, `${name}-${stage}-${scheme}.png`) });
       };
       // Nothing fades or slides: a picture is not taken halfway through.
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      const place = await openWelcomeCard(page);
+      const place = await openTaskCard(page);
       const editor = await bodyEditor(page);
       await page.waitForLoadState('networkidle');
       await page.evaluate(() => document.fonts.ready);
