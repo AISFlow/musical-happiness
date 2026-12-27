@@ -19,10 +19,11 @@ import { targetContainers, writesIn, type TargetKind } from './quote-targets.ts'
 
 /** The name of the body in its document (`BODY_FIELD` of the editor, which this does without). */
 const BODY_FIELD = 'default';
-/** The most bytes a quote takes as a change (`bytesOf`): the room's limit, less what its place in a longer body adds. */
+/** The most bytes a quote takes as a change (`bytesOf`): the room's limit, and a little less. */
 const QUOTE_BYTES = ROOM_LIMITS.updateBytes - 1024;
-/** The largest id a client of a document has: written into every part of a change, at its longest. */
+/** The largest id a client of a document has, and a clock written in as many bytes as any up to 2^28. */
 const LONGEST_CLIENT = 0xffff_ffff;
+const LONG_CLOCK = 2 ** 21;
 /** How long the room is waited for, in milliseconds: to be let in, and to have the quote. */
 const ROOM_WAIT = 15_000;
 
@@ -105,16 +106,23 @@ function putQuote(body: Y.XmlFragment, quote: readonly QuoteBlock[], kind: Targe
 }
 
 /**
- * The bytes the room is sent for `quote`: each block takes its own beside its text, so a note
- * of many short lines is a large change of little text. Of a response its heading is counted.
+ * The most bytes the room is sent for `quote`. Each block takes its own beside its text, so a
+ * note of many short lines is a large change of little text; and each names the block it is
+ * put before, by whoever wrote that and when. So it is measured where that takes the most:
+ * under a heading of its own, between two blocks of another who has written much.
  */
-function bytesOf(quote: readonly QuoteBlock[], kind: TargetKind): number {
+function bytesOf(quote: readonly QuoteBlock[]): number {
   const doc = new Y.Doc();
+  const body = doc.getXmlFragment(BODY_FIELD);
+  doc.clientID = LONGEST_CLIENT - 1;
+  doc.getText('clock').insert(0, ' '.repeat(LONG_CLOCK));
+  body.insert(0, [element('paragraph'), element('paragraph')]);
+  const before = Y.encodeStateVector(doc);
   doc.clientID = LONGEST_CLIENT;
   doc.transact(() => {
-    putQuote(doc.getXmlFragment(BODY_FIELD), quote, kind);
+    body.insert(1, [responseHeading(), ...quote.map(blockOf)]);
   });
-  const { length } = Y.encodeStateAsUpdate(doc);
+  const { length } = Y.encodeStateAsUpdate(doc, before);
   doc.destroy();
   return length;
 }
@@ -194,7 +202,7 @@ export async function insertQuote(
     ({ id }) => id === target.containerId,
   );
   if (!container) return 'read-only';
-  if (bytesOf(quote, target.kind) > QUOTE_BYTES) return 'too-large';
+  if (bytesOf(quote) > QUOTE_BYTES) return 'too-large';
   const writes = await writesIn(workspace, container.id);
   if (writes === 'no') return 'read-only';
   if (writes === 'join') await workspace.backend.joinContainer(container.id);

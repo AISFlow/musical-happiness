@@ -76,6 +76,25 @@ async function world() {
   return { ...made, shared, own, diary, wiki, page, board, card, toPage, toCard };
 }
 
+/** The world, with another in the page who typed a line, and an empty one, and sent neither yet. */
+async function writtenByAnother() {
+  const made = await world();
+  const { other, wiki, shared, page } = made;
+  await other.joinContainer(wiki.id);
+  const theirs = other.openDoc(shared.id, wiki.id, page.id, {
+    state: () => undefined,
+    discarded: () => undefined,
+  });
+  await waitFor(() => {
+    expect(theirs.state.writable).toBe(true);
+  });
+  const body = theirs.state.doc?.getXmlFragment(FIELD);
+  const typed = new Y.XmlElement('paragraph');
+  typed.insert(0, [new Y.XmlText('typed, and not sent yet')]);
+  body?.insert(0, [typed, new Y.XmlElement('paragraph')]);
+  return { ...made, theirs };
+}
+
 /** The texts of the blocks of a body, a block's kind before each but a paragraph's. */
 const lines = (body: unknown): string[] =>
   ((body as { content?: { type: string }[] } | null)?.content ?? []).map((block) => {
@@ -315,19 +334,7 @@ describe('where a quote may be put', () => {
   });
 
   it('is beside what another writes in the page at that time', async () => {
-    const { workspace, backend, other, wiki, shared, page, toPage } = await world();
-    await other.joinContainer(wiki.id);
-    const theirs = other.openDoc(shared.id, wiki.id, page.id, {
-      state: () => undefined,
-      discarded: () => undefined,
-    });
-    await waitFor(() => {
-      expect(theirs.state.writable).toBe(true);
-    });
-    const body = theirs.state.doc?.getXmlFragment(FIELD);
-    const typed = new Y.XmlElement('paragraph');
-    typed.insert(0, [new Y.XmlText('typed, and not sent yet')]);
-    body?.insert(0, [typed, new Y.XmlElement('paragraph')]);
+    const { workspace, backend, wiki, page, toPage, theirs } = await writtenByAnother();
     expect(await insertQuote(workspace, toPage, QUOTE)).toBe('saved');
     await theirs.settle();
     theirs.close();
@@ -436,15 +443,22 @@ describe('a quote that cannot be put there', () => {
     expect(settle).toHaveBeenCalledOnce();
   });
 
-  it('takes all the room does: the longest change it lets by is kept', async () => {
-    const { workspace, backend, toPage } = await world();
-    const quote = Array.from({ length: 1500 }, () => ({ quoted: false, text: 'ok', citation: '' }));
-    expect(await insertQuote(workspace, toPage, quote)).toBe('saved');
-    await waitFor(async () => {
-      const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
-      expect(lines(body).filter(Boolean)).toHaveLength(1500);
-    });
-  });
+  it.each([
+    [1250, 'saved'],
+    [1400, 'too-large'],
+  ])(
+    'is measured as the room is sent it, before what another wrote: %i lines',
+    async (count, came) => {
+      const { workspace, toPage, theirs } = await writtenByAnother();
+      const quote = Array.from({ length: count }, () => ({
+        quoted: false,
+        text: 'ok',
+        citation: '',
+      }));
+      expect(await insertQuote(workspace, toPage, quote)).toBe(came);
+      theirs.close();
+    },
+  );
 
   it('joins an open container first, where the reader writes in it once joined', async () => {
     const { workspace, backend, toPage } = await world();
