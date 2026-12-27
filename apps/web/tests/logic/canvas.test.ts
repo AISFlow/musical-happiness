@@ -10,9 +10,9 @@ import {
   CANVAS_COORDINATE_MAX,
   CANVAS_POSITIONS_MAX,
   CANVAS_ZOOM,
+  cardBox,
   CARD_HEIGHT,
   CARD_WIDTH,
-  curve,
   layoutCards,
   mergedPositions,
   placeOf,
@@ -22,6 +22,7 @@ import {
   storedViewport,
   viewportOf,
 } from '$lib/features/canvas/canvas.ts';
+import { curveBetween } from '$lib/logic/canvas-paths.ts';
 import {
   boxOf,
   fitBox,
@@ -189,10 +190,12 @@ describe('the arrows of card relations', () => {
   });
 
   it('bends between the sides that face: right to left, or bottom to top', () => {
-    const sideways = curve({ x: 0, y: 0 }, { x: 600, y: 0 });
+    const at = (x: number, y: number) =>
+      curveBetween(cardBox({ x: 0, y: 0 }), cardBox({ x, y })).path;
+    const sideways = at(600, 0);
     expect(sideways.startsWith(`M${String(CARD_WIDTH)} ${String(CARD_HEIGHT / 2)}`)).toBe(true);
     expect(sideways.endsWith(`600 ${String(CARD_HEIGHT / 2)}`)).toBe(true);
-    const below = curve({ x: 0, y: 0 }, { x: 0, y: 400 });
+    const below = at(0, 400);
     expect(below.startsWith(`M${String(CARD_WIDTH / 2)} ${String(CARD_HEIGHT)}`)).toBe(true);
     expect(below.endsWith(`${String(CARD_WIDTH / 2)} 400`)).toBe(true);
   });

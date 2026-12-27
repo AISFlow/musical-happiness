@@ -13,13 +13,25 @@
  * card jumps when another one is placed, moved, made, or hidden by a filter.
  */
 import { CANVAS } from '$lib/api/contract-bounds.ts';
+import { around, type Boxes } from '$lib/logic/canvas-arrange.ts';
+import { ITEM_SIDE, type Box } from '$lib/logic/canvas-items.ts';
+import { curveBetween } from '$lib/logic/canvas-paths.ts';
 import { parseRelationValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
-import { clampZoom, type Point, type Viewport, type ZoomRange } from '$lib/logic/viewport.ts';
+import {
+  clampZoom,
+  fitBox,
+  panBy,
+  type Point,
+  type Viewport,
+  type ZoomRange,
+} from '$lib/logic/viewport.ts';
 
 /** The most cards a view keeps a place for, and how far from the middle a place may be. */
 export const CANVAS_POSITIONS_MAX = CANVAS.positionsMax;
 export const CANVAS_COORDINATE_MAX = CANVAS.coordinateMax;
 export const CANVAS_ZOOM: ZoomRange = { min: 0.1, max: 4 };
+/** As a frame is shown to a room: the largest one there may be is whole on the smallest screen. */
+export const SLIDE_ZOOM: ZoomRange = { min: 200 / ITEM_SIDE.max, max: CANVAS_ZOOM.max };
 /**
  * How far the plane may be shifted on the screen (`Viewport.x`, `y`, in
  * pixels): to show a card at the edge of the plane at the largest zoom, and
@@ -35,6 +47,11 @@ const GAP = 32;
 const GRID_COLUMNS = 4;
 
 export type Positions = Readonly<Record<string, Point>>;
+
+/** The rectangle a card placed at `point` is drawn in. */
+export function cardBox({ x, y }: Point): Box {
+  return { x, y, width: CARD_WIDTH, height: CARD_HEIGHT };
+}
 
 function isCoordinate(value: unknown): value is number {
   return (
@@ -192,30 +209,59 @@ export function relationArrows(
         const from = laid.get(link.card);
         const key = `${link.card}>${card.id}`;
         if (!from || link.card === card.id || arrows.has(key)) continue;
-        arrows.set(key, { key, from: link.card, to: card.id, path: curve(from, to) });
+        arrows.set(key, {
+          key,
+          from: link.card,
+          to: card.id,
+          path: curveBetween(cardBox(from), cardBox(to)).path,
+        });
       }
     }
   }
   return [...arrows.values()];
 }
 
-/** The curve from the card at `from` to the card at `to`, between the sides that face. */
-export function curve(from: Point, to: Point): string {
-  const rightward = to.x >= from.x + CARD_WIDTH / 2;
-  const leftward = to.x + CARD_WIDTH / 2 <= from.x;
-  if (rightward || leftward) {
-    const sx = rightward ? from.x + CARD_WIDTH : from.x;
-    const tx = rightward ? to.x : to.x + CARD_WIDTH;
-    const sy = from.y + CARD_HEIGHT / 2;
-    const ty = to.y + CARD_HEIGHT / 2;
-    const bend = Math.max(40, Math.abs(tx - sx) / 2) * (rightward ? 1 : -1);
-    return `M${sx} ${sy} C${sx + bend} ${sy} ${tx - bend} ${ty} ${tx} ${ty}`;
-  }
-  const downward = to.y >= from.y;
-  const sx = from.x + CARD_WIDTH / 2;
-  const tx = to.x + CARD_WIDTH / 2;
-  const sy = downward ? from.y + CARD_HEIGHT : from.y;
-  const ty = downward ? to.y : to.y + CARD_HEIGHT;
-  const bend = Math.max(30, Math.abs(ty - sy) / 2) * (downward ? 1 : -1);
-  return `M${sx} ${sy} C${sx} ${sy + bend} ${tx} ${ty - bend} ${tx} ${ty}`;
+/** Room left between an element brought into sight and the edge of the screen. */
+const SIGHT_MARGIN = 16;
+
+/** `view` moved the least that shows all of `box`, or its start where it is larger; `view` where it does. */
+export function inSight(view: Viewport, box: Box, width: number, height: number): Viewport {
+  const along = (start: number, size: number, room: number): number => {
+    if (start < SIGHT_MARGIN || size > room - 2 * SIGHT_MARGIN) return SIGHT_MARGIN - start;
+    return Math.min(0, room - SIGHT_MARGIN - start - size);
+  };
+  const { x, y, zoom } = view;
+  const dx = along(x + box.x * zoom, box.width * zoom, width);
+  const dy = along(y + box.y * zoom, box.height * zoom, height);
+  return dx === 0 && dy === 0 ? view : panBy(view, dx, dy);
+}
+
+/** The view in which the frame `box` fills a screen, `margin` around it and `below` it left for the tools. */
+export function filledBy(
+  box: Box,
+  width: number,
+  height: number,
+  margin: number,
+  below: number,
+): Viewport {
+  const across = Math.max(1, width - 2 * margin) / box.width;
+  const down = Math.max(1, height - 2 * margin - below) / box.height;
+  const zoom = clampZoom(Math.min(across, down), SLIDE_ZOOM);
+  return {
+    x: width / 2 - (box.x + box.width / 2) * zoom,
+    y: (height - below) / 2 - (box.y + box.height / 2) * zoom,
+    zoom,
+  };
+}
+
+/** The view in which all of `boxes` are on a screen, `tools` of it kept clear above and below. */
+export function allInSight(boxes: Boxes, width: number, height: number, tools: number): Viewport {
+  const all = around(boxes.values());
+  const box = all && {
+    minX: all.x,
+    minY: all.y,
+    maxX: all.x + all.width,
+    maxY: all.y + all.height,
+  };
+  return panBy(fitBox(box, width, height - 2 * tools, 24, CANVAS_ZOOM), 0, box ? tools : 0);
 }

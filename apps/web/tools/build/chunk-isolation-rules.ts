@@ -312,6 +312,11 @@ export const LAZY_FEATURES: readonly {
   { directory: 'src/lib/features/views/map/', opens: [] },
   { directory: 'node_modules/maplibre-gl/', opens: [] },
   { directory: 'node_modules/pmtiles/', opens: [] },
+  // The canvas view of a board and its engines (Svelte Flow, dagre): dynamically imported
+  // when one is opened, dagre when its layout is asked for.
+  { directory: 'src/lib/features/canvas/', opens: [] },
+  { directory: 'node_modules/@xyflow/', opens: [] },
+  { directory: 'node_modules/@dagrejs/', opens: [] },
   // Sandboxed HWP/HWPX web studio (`vendor/rhwp-studio` + `@rhwp/core`): isolated inside
   // `editor-frame.html` and reached only behind dynamic `import()` of `FileEditor`.
   { directory: 'src/editor-frame/', opens: [] },

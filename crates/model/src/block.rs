@@ -12,6 +12,7 @@ use crate::diary::ENTRY_DATE_FIELD;
 use crate::journal::{
     JOURNAL_ENTRY_TITLE_MAX_CHARS, JOURNAL_RECORDED_AT_FIELD, is_recorded_at_field,
 };
+use crate::view_canvas::clear_whiteboard_references_but;
 use crate::view_fields::{drop_malformed_view_fields, validate_view_fields};
 use crate::{CleanFilename, JsonMap, JsonMapMut};
 
@@ -364,15 +365,14 @@ impl Block {
         }
     }
 
-    /// Empties what the references of the body name, but for the cards of `shown`: the
-    /// block as it goes to whoever reads its board by the link, with
-    /// [`Self::hide_people`]. `shown` is the cards of that board; of anything else of
-    /// the workspace that reader is told nothing ([`Body::clear_references_but`]).
-    ///
-    /// [`Body::clear_references_but`]: crate::Body::clear_references_but
+    /// Empties the references of the body, and takes out those of a view's whiteboard, but for
+    /// what names one of `shown`: of anything else whoever reads by the link is told nothing.
     pub fn clear_references_but(&mut self, shown: &HashSet<String>) {
         if let Some(body) = self.body.as_mut() {
             body.clear_references_but(shown);
+        }
+        if self.block_type == BlockType::View {
+            clear_whiteboard_references_but(&mut self.fields, shown);
         }
     }
 

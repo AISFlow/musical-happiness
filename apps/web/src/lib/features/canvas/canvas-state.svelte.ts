@@ -1,12 +1,16 @@
 /**
  * What a canvas view holds while it is shown: where it is looked at from,
- * the cards moved and not yet written, and where every card is drawn.
+ * what was changed and is not yet written, and where every card, note,
+ * frame, shape, reference and arrow is drawn.
  *
- * A move is shown at once and written a moment after the last one
- * (`FLUSH_AFTER`), all moves together as one change of the view, which undo
- * takes back (canvas-writes.ts): over the places the view holds when it is
- * written, so that a card another person moved meanwhile keeps its place.
- * One write is under way at a time; moves made meanwhile wait for it. A
+ * A change is shown at once. Moves are written a moment after the last one
+ * (`FLUSH_AFTER`), all together as one change of the view, which undo takes
+ * back (canvas-writes.ts): over what the view holds when it is written, so
+ * that a card another person moved meanwhile keeps its place. The change has
+ * its place among the steps of undo from the first move on, so that an undo
+ * asked before it is written takes back that and nothing older. What is made,
+ * written or taken away is a change of its own, written at once (`edit`).
+ * One write is under way at a time; changes made meanwhile wait for it. A
  * reader who may not change the board moves cards for themselves alone:
  * none of it is written.
  *
@@ -24,6 +28,17 @@
  * that ends after the canvas is gone still goes to its own view.
  */
 import { readStoredJson } from '$lib/device-storage.ts';
+import {
+  changedEdges,
+  changedItems,
+  edgesBetween,
+  storedEdges,
+  storedItems,
+  type CanvasItem,
+  type Changes,
+  type DrawnEdge,
+  type Items,
+} from '$lib/logic/canvas-items.ts';
 import { manualComparator } from '$lib/logic/sort.ts';
 import { type Point, type Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
@@ -40,7 +55,7 @@ import {
   type Arrow,
   type Positions,
 } from './canvas.ts';
-import { moveCanvasCards } from './canvas-writes.ts';
+import { isEmptyEdit, writeCanvas, type CanvasEdit } from './canvas-writes.ts';
 
 /** How long after the last move the moves are written. */
 export const FLUSH_AFTER = 400;
@@ -53,6 +68,57 @@ export interface CanvasSource {
   readonly cards: readonly Card[];
 }
 
+/** `later` put over `earlier`, change by change; what was taken away or made whole is told whole. */
+function merged<One extends object>(earlier: Changes<One>, later: Changes<One>): Changes<One> {
+  const next = { ...earlier } as Record<string, One | Partial<One> | null>;
+  for (const [id, change] of Object.entries(later)) {
+    next[id] = change && { ...next[id], ...change };
+  }
+  return next;
+}
+
+/** Each place as it is stored: what is shown and what is written are told apart by it. */
+function asStored(places: CanvasEdit['places'] = {}): Record<string, Point> {
+  return Object.fromEntries(
+    Object.entries(places).flatMap(([id, point]) => (point ? [[id, placeOf(point)]] : [])),
+  );
+}
+
+/** `shown` without the places that are the ones `written`: the others were moved again since. */
+function placesLeft(shown: Positions, written: NonNullable<CanvasEdit['places']>): Positions {
+  return Object.fromEntries(
+    Object.entries(shown).filter(([id, { x, y }]) => {
+      const place = written[id];
+      return place?.x !== x || place.y !== y;
+    }),
+  );
+}
+
+/** `shown` without the members that are as they were `written`: the others changed since. */
+function changesLeft<One extends object>(shown: Changes<One>, written: Changes<One>): Changes<One> {
+  const left: Record<string, One | Partial<One> | null> = {};
+  for (const [id, change] of Object.entries(shown)) {
+    const was = written[id];
+    if (was === undefined || (was !== null && change === null)) left[id] = change;
+    if (!was || !change) continue;
+    const members = (Object.keys(change) as (keyof One)[]).filter(
+      (member) => change[member] !== was[member],
+    );
+    if (members.length > 0) {
+      left[id] = Object.fromEntries(
+        members.map((member) => [member, change[member]]),
+      ) as Partial<One>;
+    }
+  }
+  return left;
+}
+
+/** A change on its way: its place in the history (`BoardStore.inOneStep`), until it is over. */
+interface Step {
+  readonly groupId: string;
+  readonly end: () => void;
+}
+
 export class CanvasState {
   readonly #source: () => CanvasSource;
   readonly #board: BoardStore;
@@ -63,9 +129,14 @@ export class CanvasState {
   viewport = $state<Viewport | undefined>();
   /** Places shown over the view's own: moves not written yet, and a card being dragged. */
   moves = $state.raw<Positions>({});
-  #pending: Record<string, Point> = {};
+  /** The same of the items and the drawn edges, by the member. */
+  itemChanges = $state.raw<Changes<CanvasItem>>({});
+  edgeChanges = $state.raw<Changes<DrawnEdge>>({});
+  #pending: CanvasEdit = {};
+  /** The step of what is pending. */
+  #step: Step | undefined;
   /** The write under way, if any: the next waits for it. */
-  #writing: Promise<void> = Promise.resolve();
+  #writing: Promise<unknown> = Promise.resolve();
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(source: () => CanvasSource) {
@@ -100,53 +171,130 @@ export class CanvasState {
     return relationArrows(cards, board.board?.cardProperties ?? [], this.laid);
   });
 
+  /** The notes, frames, shapes and references as they are drawn. */
+  readonly #stored = $derived.by(() => storedItems(this.#source().view.fields.canvasItems));
+  readonly items: Items = $derived(changedItems(this.#stored, this.itemChanges));
+
+  /** The drawn edges between what is drawn: one to a card the view hides is not. */
+  readonly edges: [string, DrawnEdge][] = $derived.by(() => {
+    const { laid, items } = this;
+    const stored = storedEdges(this.#source().view.fields.canvasEdges);
+    return edgesBetween(changedEdges(stored, this.edgeChanges), {
+      has: (id) => laid.has(id) || id in items,
+    });
+  });
+
   get #editable(): boolean {
     return this.#board.canEdit;
   }
 
   /** Shows the card at `point` while it is dragged; nothing is written. */
   preview(cardId: string, point: Point): void {
-    this.moves = { ...this.moves, [cardId]: placeOf(point) };
+    this.show({ places: { [cardId]: point } });
+  }
+
+  /** Shows `edit` over what the view holds; nothing is written. */
+  show({ places, items = {}, edges = {} }: CanvasEdit): void {
+    if (places) this.moves = { ...this.moves, ...asStored(places) };
+    this.itemChanges = merged(this.itemChanges, items);
+    this.edgeChanges = merged(this.edgeChanges, edges);
   }
 
   /** Puts the card at `point`, to be written with the other moves of the moment. */
   move(cardId: string, point: Point): void {
-    const place = placeOf(point);
-    this.moves = { ...this.moves, [cardId]: place };
-    if (!this.#editable) return;
-    this.#pending[cardId] = place;
+    this.arrange({ places: { [cardId]: point } });
+  }
+
+  /** Makes `edit`, moves and sizes, to be written with the others of the moment. */
+  arrange(edit: CanvasEdit): void {
+    this.show(edit);
+    if (!this.#editable || isEmptyEdit(edit)) return;
+    if (!this.#step) this.#begin();
+    this.#pending = {
+      places: { ...this.#pending.places, ...asStored(edit.places) },
+      items: merged(this.#pending.items ?? {}, edit.items ?? {}),
+      edges: merged(this.#pending.edges ?? {}, edit.edges ?? {}),
+    };
     clearTimeout(this.#flushTimer);
     this.#flushTimer = setTimeout(() => void this.flush(), FLUSH_AFTER);
   }
 
-  /** Writes the moves not written yet, as one change of the view, once the write under way ends. */
-  flush(description = 'moveCanvasCards'): Promise<void> {
+  /** Takes the place of a change in the history: an undo asked from now on waits for its end. */
+  #begin(): void {
+    void this.#board.inOneStep(
+      (groupId) =>
+        new Promise<void>((end) => {
+          this.#step = { groupId, end };
+        }),
+      true,
+    );
+  }
+
+  /**
+   * Makes `edit` as a change of its own, once the moves before it are written. Answers whether
+   * the view took it.
+   */
+  async edit(edit: CanvasEdit, description: string): Promise<boolean> {
+    if (!this.#editable) return false;
+    if (isEmptyEdit(edit)) return true;
+    void this.flush();
+    this.arrange(edit);
+    return this.#send(description);
+  }
+
+  /** Writes what is not written yet, now. */
+  async flush(): Promise<void> {
+    await this.#send('moveCanvasCards');
+  }
+
+  /**
+   * Writes what is not written yet, as one change of the view, once the write under way ends.
+   * Answers whether the view took it.
+   */
+  #send(description: string): Promise<boolean> {
     clearTimeout(this.#flushTimer);
-    const next = this.#writing.then(() => this.#write(description));
+    const [written, step] = [this.#pending, this.#step];
+    this.#pending = {};
+    this.#step = undefined;
+    const next = this.#writing
+      .then(() => this.#write(written, description, step?.groupId))
+      .finally(() => step?.end());
     // dropped: the queue goes on past a failed write; `next`, returned, carries the error to the caller
     this.#writing = next.catch(() => undefined);
     return next;
   }
 
-  async #write(description: string): Promise<void> {
-    const written = this.#pending;
-    if (Object.keys(written).length === 0) return;
-    this.#pending = {};
+  async #write(written: CanvasEdit, description: string, groupId?: string): Promise<boolean> {
+    if (isEmptyEdit(written)) return true;
+    const { places = {}, items = {}, edges = {} } = written;
     try {
       // Refused, it is told (performBoardAction): what is shown goes back to what the view holds.
-      await moveCanvasCards(this.#board, this.#viewId, written, description);
+      return await writeCanvas(
+        this.#board,
+        this.#viewId,
+        {
+          ...(Object.keys(places).length > 0 && { places }),
+          ...(Object.keys(items).length > 0 && { items }),
+          ...(Object.keys(edges).length > 0 && { edges }),
+        },
+        description,
+        groupId,
+      );
     } finally {
       // The view holds them now, or took them back: either way they are the view's to show.
-      this.moves = Object.fromEntries(
-        Object.entries(this.moves).filter(([cardId, place]) => written[cardId] !== place),
-      );
+      this.moves = placesLeft(this.moves, places);
+      this.itemChanges = changesLeft(this.itemChanges, items);
+      this.edgeChanges = changesLeft(this.edgeChanges, edges);
     }
   }
 
   /** Puts a card just made at `point` and writes it at once. */
   async place(cardId: string, point: Point): Promise<void> {
-    this.#pending[cardId] = placeOf(point);
-    await this.flush('placeCanvasCard');
+    this.#pending = {
+      ...this.#pending,
+      places: { ...this.#pending.places, [cardId]: placeOf(point) },
+    };
+    await this.#send('placeCanvasCard');
   }
 
   /** Looks at the plane from `next`, kept on this device at once unless `keep` is false. */

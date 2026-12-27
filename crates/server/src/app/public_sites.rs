@@ -226,6 +226,10 @@ impl OpenedSite {
                     card.hide_people(&people);
                 }
             }
+            for view in &mut views {
+                // No page and no paper is on the site of a board.
+                view.clear_references_but(&HashSet::new());
+            }
             shell.views = views.into_iter().map(fvoci_model::Block::outward).collect();
             shell.cards = cards;
             // As a share link reads it: a two-way relation names no other board, nor its half.

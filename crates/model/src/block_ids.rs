@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::block::{Block, BlockFields, BlockType, CONTENT_ORDER_FIELD};
 use crate::id::new_id;
 use crate::relation::{RELATION_LIMIT, RelationProperties, relation_link_card};
-use crate::view_canvas::CANVAS_POSITIONS_FIELD;
+use crate::view_canvas::{CANVAS_POSITIONS_FIELD, rename_whiteboard, whiteboard_ids};
 
 /// What becomes of an identifier in a card relation value that names no card among the
 /// blocks whose identifiers are renewed ([`renew_block_ids`]), and of a step of an
@@ -27,8 +27,8 @@ pub enum UnmatchedRelation {
 /// Gives every block a new identifier while keeping references between them intact.
 ///
 /// A reference is another block's identifier appearing as a `container_id`, a `parent_id`,
-/// inside the `contentOrder` or `defaultTemplateId` fields, as a key of a canvas view's
-/// `canvasPositions`, or in a reference of the body (a card or a page a body names).
+/// inside the `contentOrder` or `defaultTemplateId` fields, on a canvas view (the cards it
+/// places and joins, the pages it shows), or in a reference of the body (a card or a page a body names).
 /// References to
 /// identifiers outside `blocks` are left as they are, so the tree keeps its shape and
 /// stays attached to whatever it pointed at.
@@ -128,8 +128,8 @@ pub(crate) fn renew_block_ids_told(
 }
 
 /// Collects every non-empty block identifier that `block` references (its board, its
-/// parent, its `contentOrder`/`defaultTemplateId` fields, the cards its `canvasPositions`
-/// places, its card relation values under `relations`, and the references, board views
+/// parent, its `contentOrder`/`defaultTemplateId` fields, what its canvas places and joins,
+/// its card relation values under `relations`, and the references, board views
 /// and what the action buttons act on inside its body) into `out`.
 ///
 /// Matches [`renew_block_ids`]: when `contentOrder` is present and not a JSON array,
@@ -157,7 +157,7 @@ pub fn collect_block_references<S: BuildHasher>(
             insert(&id);
         }
     }
-    for id in placed_ids(block) {
+    for id in placed_ids(block).chain(whiteboard_ids(&block.fields)) {
         insert(id);
     }
     if let Some(content_order) = block.fields.content_order() {
@@ -185,7 +185,7 @@ pub fn rewrite_block_ids<S1: BuildHasher, S2: BuildHasher>(
     unmatched: UnmatchedRelation,
 ) {
     rename_block_relations(block, relations, renamed, card_boards, unmatched);
-    rename_canvas_positions(block, renamed, card_boards, unmatched);
+    rename_canvas_cards(block, renamed, card_boards, unmatched);
     rewrite_block_non_relation_ids(block, new_block_id, renamed);
 }
 
@@ -201,42 +201,46 @@ fn rename_block_relations<S1: BuildHasher, S2: BuildHasher>(
         UnmatchedRelation::Dropped => RELATION_LIMIT,
     };
     let container_id = block.container_id.clone();
-    let rename_rel = |id: &str| match (renamed.get(id), unmatched) {
-        (Some(new), UnmatchedRelation::Kept) => Some(new.clone()),
-        (Some(new), UnmatchedRelation::Dropped) if card_boards.get(id) == Some(&container_id) => {
-            Some(new.clone())
-        }
-        (None, UnmatchedRelation::Kept) => Some(id.to_owned()),
-        (_, UnmatchedRelation::Dropped) => None,
-    };
+    let rename_rel = |id: &str| renamed_card(id, &container_id, renamed, card_boards, unmatched);
     rename_relations(block, relations, rename_rel, keep_at_most);
 }
 
-/// Puts in the places of a canvas view, for each card it places, what that card is
-/// renamed to: a copy places the copies of the cards of the view's board where the cards
-/// stood. A place of a card not among the blocks (or, copied, of another board's card) is
-/// kept or dropped as `unmatched` says, as a card relation's link is.
-fn rename_canvas_positions<S1: BuildHasher, S2: BuildHasher>(
+/// What a card named on `board` is renamed to: the copy of a card of that board. One not
+/// among the blocks (or, copied, a card of another board) stays or goes as `unmatched`
+/// says.
+fn renamed_card<S1: BuildHasher, S2: BuildHasher>(
+    id: &str,
+    board: &str,
+    renamed: &HashMap<String, String, S1>,
+    card_boards: &HashMap<String, String, S2>,
+    unmatched: UnmatchedRelation,
+) -> Option<String> {
+    match (renamed.get(id), unmatched) {
+        (Some(new), UnmatchedRelation::Kept) => Some(new.clone()),
+        (None, UnmatchedRelation::Kept) => Some(id.to_owned()),
+        (new, UnmatchedRelation::Dropped) => new
+            .filter(|_| card_boards.get(id).is_some_and(|of| of == board))
+            .cloned(),
+    }
+}
+
+/// Renames the cards a canvas view places and the ones its arrows join: a copy places the
+/// copies of the cards of the view's board where the cards stood ([`renamed_card`]), and
+/// its references show the copy of a page that is copied with it.
+fn rename_canvas_cards<S1: BuildHasher, S2: BuildHasher>(
     block: &mut Block,
     renamed: &HashMap<String, String, S1>,
     card_boards: &HashMap<String, String, S2>,
     unmatched: UnmatchedRelation,
 ) {
-    let board = &block.container_id;
-    let Some(Value::Object(positions)) = block.fields.0.get_mut(CANVAS_POSITIONS_FIELD) else {
-        return;
-    };
-    *positions = std::mem::take(positions)
-        .into_iter()
-        .filter_map(|(card, point)| match (renamed.get(&card), unmatched) {
-            (Some(new), UnmatchedRelation::Kept) => Some((new.clone(), point)),
-            (Some(new), UnmatchedRelation::Dropped) if card_boards.get(&card) == Some(board) => {
-                Some((new.clone(), point))
-            }
-            (None, UnmatchedRelation::Kept) => Some((card, point)),
-            (_, UnmatchedRelation::Dropped) => None,
-        })
-        .collect();
+    let rename = |id: &str| renamed_card(id, &block.container_id, renamed, card_boards, unmatched);
+    if let Some(Value::Object(positions)) = block.fields.0.get_mut(CANVAS_POSITIONS_FIELD) {
+        *positions = std::mem::take(positions)
+            .into_iter()
+            .filter_map(|(card, point)| Some((rename(&card)?, point)))
+            .collect();
+    }
+    rename_whiteboard(&mut block.fields, rename, |page| renamed.get(page).cloned());
 }
 
 fn rewrite_block_non_relation_ids<S: BuildHasher>(
@@ -289,6 +293,7 @@ fn referenced_ids<'b>(blocks: &'b [Block], relations: &RelationProperties) -> Ha
             referenced.extend(body.linked_ids());
         }
         referenced.extend(placed_ids(block));
+        referenced.extend(whiteboard_ids(&block.fields));
         if let Some(content_order) = block.fields.content_order() {
             let crate::ContentOrder::Ids(ids) = content_order else {
                 // Non-array `contentOrder` stops scanning the rest of this block, including
@@ -323,7 +328,7 @@ fn rename_all_relations(
 ) {
     for block in blocks.iter_mut() {
         rename_block_relations(block, relations, renamed, card_boards, unmatched);
-        rename_canvas_positions(block, renamed, card_boards, unmatched);
+        rename_canvas_cards(block, renamed, card_boards, unmatched);
     }
 }
 
