@@ -354,7 +354,9 @@ test('a note is written, joined to a card, framed and presented', async ({ page 
   await cards(page).first().focus();
   await page.keyboard.press('Space');
   await page.getByTestId('canvas-connect').click();
-  await expect(page.locator('[data-canvas-arrow]')).toHaveCount(1);
+  // Beside the lines of the relations, whose names are not of an arrow drawn.
+  const drawn = page.locator('[data-canvas-arrow^="e_"]');
+  await expect(drawn).toHaveCount(1);
   const [from, to] = await Promise.all(
     [note, cards(page).first()].map((one) => one.getAttribute('data-id')),
   );
@@ -378,9 +380,9 @@ test('a note is written, joined to a card, framed and presented', async ({ page 
   await note.focus();
   await page.keyboard.press('Delete');
   await expect(note).toBeHidden();
-  await expect(page.locator('[data-canvas-arrow]')).toHaveCount(0);
+  await expect(drawn).toHaveCount(0);
   await undo(page);
-  await expect(page.locator('[data-canvas-arrow]')).toHaveCount(1);
+  await expect(drawn).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
@@ -404,10 +406,9 @@ test('neither the graph nor a canvas is wider than a phone', async ({ page }, in
   await expect(page.getByTestId('canvas-toolbar')).toBeInViewport();
 });
 
-test('a frame wider than a phone is shown whole where there is no full screen', async ({
+test('the widest frame is shown whole, also where there is no full screen', async ({
   page,
 }, info) => {
-  await page.setViewportSize({ width: 390, height: 700 });
   await page.addInitScript(() => {
     Element.prototype.requestFullscreen = () => Promise.reject(new Error('refused'));
   });
@@ -416,7 +417,7 @@ test('a frame wider than a phone is shown whole where there is no full screen', 
     async ([boardId, viewId]) => {
       type Backend = { patchView(board: string, view: string, patch: object): Promise<unknown> };
       const { backend } = (window as unknown as { fvociDev: { backend: Backend } }).fvociDev;
-      const box = { x: 0, y: -900, width: 6000, height: 800 };
+      const box = { x: 0, y: -900, width: 20_000, height: 800 };
       const canvasItems = { wide: { kind: 'frame', ...box, title: 'Wide', order: 0 } };
       await backend.patchView(boardId, viewId, { updatedFields: { canvasItems } });
     },
@@ -425,12 +426,13 @@ test('a frame wider than a phone is shown whole where there is no full screen', 
   await page.getByTestId('canvas-present').click();
   await expect(page.getByTestId('canvas-slide')).toContainText('Wide');
   // Whole from side to side, once the plane came to rest.
+  const wide = await page.evaluate(() => innerWidth);
   await expect
     .poll(async () => {
       const { x = -1, width = 0 } = (await page.getByTestId('canvas-frame').boundingBox()) ?? {};
       return [Math.round(x), Math.round(x + width)];
     })
-    .toEqual([24, 366]);
+    .toEqual([24, wide - 24]);
   // What it covers is out of reach until the end.
   const isInert = () =>
     page.getByTestId('view-header').evaluate((header) => header.closest('[inert]') !== null);
