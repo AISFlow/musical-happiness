@@ -43,11 +43,20 @@ async function containerMembers(
   return (await answer.json()) as Schemas['ContainerMember'][];
 }
 
-async function createCategory(page: Page, name: string): Promise<void> {
+/** Makes a category through the dialog, which closes before the server has answered. */
+async function createCategory(page: Page, workspaceId: string, name: string): Promise<void> {
   await sidebar(page).getByTestId('new-category').click();
   const dialog = page.getByTestId('category-dialog');
   await dialog.getByLabel('Category name').fill(name);
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.url().endsWith(`/api/v1/w/${workspaceId}/categories`),
+    ),
+    dialog.getByRole('button', { name: 'Create', exact: true }).click(),
+  ]);
+  expect(created.ok()).toBe(true);
   await expect(dialog).toBeHidden();
 }
 
@@ -74,7 +83,7 @@ test('reordering boards inside a category calls reorderCategoryContainers and pe
   await expect(boardLink(page, 'Reorder Gamma')).toBeVisible();
 
   // Put all three boards in one category sequentially so each server write settles in order.
-  await createCategory(page, 'Sprint');
+  await createCategory(page, workspaceId, 'Sprint');
   const sprint = (await categoryByName(api, workspaceId, 'Sprint'))?.id ?? '';
   expect(sprint).not.toBe('');
   const fileBoard = async (title: string, boardId: string, expected: string[]): Promise<void> => {
