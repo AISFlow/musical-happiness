@@ -108,6 +108,7 @@ describe('reading the pages of a long list together', () => {
 
   it('asks for no page past a limit, and for none once it is given up', async () => {
     const some = slowList(() => ids(50_000));
+    for (const limit of [0, -5]) expect(await pagesTogether(some.read, { limit })).toEqual([]);
     expect(await pagesTogether(some.read, { limit: 2001 })).toHaveLength(2001);
     expect(some.rounds).toEqual([[0], [1, 2]]);
 
@@ -124,9 +125,8 @@ describe('reading the pages of a long list together', () => {
     const { signal } = new AbortController();
     const blocks = new ServerBlocks(ask as InWorkspaceFn, new BlockTurns());
     await blocks.cards('b', { limit: 5, signal });
-    const query = { page: 0, perPage: 5 };
-    const path = '/boards/{boardId}/cards';
-    expect(ask.mock.calls).toEqual([[path, { boardId: 'b' }, { query, signal }]]);
+    const asked = { query: { page: 0, perPage: 5 }, signal };
+    expect(ask.mock.calls).toEqual([['/boards/{boardId}/cards', { boardId: 'b' }, asked]]);
   });
 
   it('keeps an item once that moved to a later page while the pages were read', async () => {

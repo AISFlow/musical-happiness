@@ -3,10 +3,10 @@
  * time and no more than there is room for, none once nobody waits; and of several readings of
  * a board, the one that counts.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Container } from '$lib/logic/wire.ts';
+import type { Card, Container } from '$lib/logic/wire.ts';
 import { BackendError, type CardSummary } from '$lib/state/backend.ts';
 
 import { settle } from '../../state/support.ts';
@@ -26,6 +26,10 @@ describe('what is read', () => {
     workspace.containers = [...workspace.containers, ...more];
   }
 
+  /** As many cards as asked for, all like the one that is late. */
+  const like = ({ late }: { late: Card }, count: number, of = 'c'): CardSummary[] =>
+    Array.from({ length: count }, (_, at) => ({ ...(late as CardSummary), id: `${of}-${at}` }));
+
   /** A second board beside the first, whose reading fails. */
   async function failing() {
     const made = await world();
@@ -39,9 +43,8 @@ describe('what is read', () => {
 
   it('is boards of this workspace alone, never a diary', async () => {
     const made = await world();
-    for (const kind of ['diary', 'wiki', 'journal', 'course', 'trip'] as const) {
-      beside(made, 1, { kind });
-    }
+    const others = ['diary', 'wiki', 'journal', 'course', 'trip'] as const;
+    for (const kind of others) beside(made, 1, { kind });
     beside(made, 1, { isTemplate: true });
     beside(made, 1, { workspaceId: 'elsewhere' });
     const diary = vi.fn();
@@ -101,9 +104,8 @@ describe('what is read', () => {
     cards.mockResolvedValue([]);
     beside(made, 1, { title: 'Made meanwhile' });
     await press('my-work-partly-retry');
-    await waitFor(() => {
-      expect(screen.queryByTestId('my-work-partly')).toBeNull();
-    });
+    await settle();
+    expect(screen.queryByTestId('my-work-partly')).toBeNull();
     expect(container.mock.calls).toEqual([['more-1']]);
     expect(titles()).toEqual(['Late']);
     expect(screen.getByTestId('my-work-status')).toHaveTextContent('Boards: 2');
@@ -116,15 +118,12 @@ describe('what is read', () => {
     ['ten thousand cards', 300, 36, 10_000],
   ])('stops at %s, and says what is left out', async (_, each, asked, shown) => {
     const made = await world();
-    const late = made.late as CardSummary;
     beside(made, 44);
     const board = await made.backend.container(made.boardId);
     const container = vi.spyOn(made.backend, 'container');
     container.mockImplementation((id) => Promise.resolve({ ...board, id }));
     const cards = vi.spyOn(made.backend, 'cards');
-    cards.mockImplementation((id) =>
-      Promise.resolve(Array.from({ length: each }, (_, at) => ({ ...late, id: `${id}-${at}` }))),
-    );
+    cards.mockImplementation((id) => Promise.resolve(like(made, each, id)));
     open(made);
     await list();
     expect(cards.mock.calls.length).toBeLessThanOrEqual(asked);
@@ -162,9 +161,8 @@ describe('what is read', () => {
     await begin();
     await settle();
     await fireEvent.click(screen.getByRole('checkbox', { name: /Second/ }));
-    await waitFor(() => {
-      expect(groups()).toContainEqual(expect.stringContaining('Later'));
-    });
+    await settle();
+    expect(groups()).toContainEqual(expect.stringContaining('Later'));
     const shown = [titles(), groups()];
     answer();
     await settle();
@@ -175,10 +173,9 @@ describe('what is read', () => {
     const made = await failing();
     const { container, cards, read } = made;
     const late = made.late as CardSummary;
-    const many = Array.from({ length: 10_000 }, (_, at) => ({ ...late, id: `c${at}` }));
     // A template takes the place of the card that would have said there are more.
     const template = { ...late, id: 't', fields: { ...late.fields, isTemplate: true } };
-    cards.mockResolvedValue([template, ...many]);
+    cards.mockResolvedValue([template, ...like(made, 10_000)]);
     open(made);
     await list();
     expect(screen.getByTestId('my-work-cut')).toHaveTextContent('Only the first 10000 cards');
@@ -197,6 +194,20 @@ describe('what is read', () => {
     await settle();
     expect(container).toHaveBeenCalledTimes(4);
     expect(screen.getByTestId('my-work-status')).toHaveTextContent('Cards: 1 · Boards: 1');
+  });
+
+  it('keeps the focus when all that failed is read again, and fails or not', async () => {
+    const made = await world();
+    const container = vi.spyOn(made.backend, 'container');
+    container.mockRejectedValueOnce(refused(500)).mockRejectedValueOnce(refused(500));
+    open(made);
+    await settle();
+    for (const there of ['my-work-refresh', 'my-work-lens-assigned']) {
+      screen.getByTestId('my-work-failed-retry').focus();
+      await press('my-work-failed-retry');
+      await settle();
+      expect(screen.getByTestId(there)).toHaveFocus();
+    }
   });
 
   it('leaves it to the shell when the organization asks for its sign-on', async () => {

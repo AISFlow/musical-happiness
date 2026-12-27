@@ -78,23 +78,28 @@
       .join(' '),
   );
 
-  /** Where the focus was on what has gone: on the row now `at` that place, or the lens. */
+  /** Where the focus was on what has gone: on the row now `at` that place, the lens, or refresh. */
   async function keepFocus(at = Infinity): Promise<void> {
     await tick();
     if (!focusAdrift(scroller)) return;
     const links = [...(scroller?.querySelectorAll<HTMLElement>('[data-index] a') ?? [])];
     const next = links.find((link) => Number(link.closest('li')?.dataset.index) >= at);
-    const lens = scroller?.querySelector<HTMLElement>(`[data-testid="my-work-lens-${view.lens}"]`);
-    (next ?? (at < Infinity ? links.at(-1) : undefined) ?? lens)?.focus({ preventScroll: true });
+    const named = (name: string) =>
+      scroller?.querySelector<HTMLElement>(`[data-testid="my-work-${name}"]`);
+    const row = next ?? (at < Infinity ? links.at(-1) : undefined);
+    (row ?? named(`lens-${view.lens}`) ?? named('refresh'))?.focus({ preventScroll: true });
   }
 
-  /** Changes a card, which may leave the lens by it and take the focus along. */
+  /**
+   * Changes a card, which may take the focus along: out of the lens at once, or to another
+   * place once it is answered, as the one changed last.
+   */
   function change(item: WorkItem, patch: WorkPatch | undefined): void {
     if (!patch) return;
     const at = view.entries.findIndex(
       (entry) => entry.kind === 'card' && entry.item.card.id === item.card.id,
     );
-    void store.change(item, patch);
+    void store.change(item, patch).then(() => keepFocus(at));
     void keepFocus(at);
   }
 
@@ -151,7 +156,7 @@
       {:else if here && store.status === 'failed'}
         <ProblemAlert
           detail={m.my_work_failed_all()}
-          onRetry={() => void store.load()}
+          onRetry={() => void store.load().then(() => keepFocus())}
           testId="my-work-failed"
         />
       {:else if ready}

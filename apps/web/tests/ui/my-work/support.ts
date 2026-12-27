@@ -29,11 +29,8 @@ afterEach(() => {
 /** Sunday the 27th: a card of the reader's that is late, one of nobody's and one that is done. */
 export async function world(): Promise<TodayMade & { me: string; late: Card }> {
   const made = await makeToday();
-  const seeded = await made.backend.cards(made.boardId);
-  await made.backend.batchDeleteCards(
-    made.boardId,
-    seeded.map(({ id }) => id),
-  );
+  const seeded = (await made.backend.cards(made.boardId)).map(({ id }) => id);
+  await made.backend.batchDeleteCards(made.boardId, seeded);
   const late = await made.addCard('Late', '2026-12-20', { [STATUS]: 'doing' });
   await made.addCard('Nobody', '2026-12-28', { [OWNER]: '' });
   await made.addCard('Finished', '2026-12-01', { [STATUS]: 'done' });

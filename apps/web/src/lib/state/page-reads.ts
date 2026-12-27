@@ -40,6 +40,8 @@ export async function pagesTogether<T extends { id: string }>(
   read: PageReader<T>,
   { limit = Infinity, signal }: ReadBounds = {},
 ): Promise<T[]> {
+  signal?.throwIfAborted();
+  if (limit <= 0) return [];
   const perPage = Math.min(limit, MAX_PER_PAGE);
   const most = Math.ceil(limit / perPage);
   const pages: T[][] = [];

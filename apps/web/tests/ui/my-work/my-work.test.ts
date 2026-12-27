@@ -2,7 +2,7 @@
  * The page of the reader's work: its lenses, and the quick actions with what they do when they
  * fail, where they leave the focus, and what a reader who may not edit sees.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, screen } from '@testing-library/svelte';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { cardProperty, type Card } from '$lib/logic/wire.ts';
@@ -50,11 +50,8 @@ describe('the page of the reader’s work', () => {
     expect(parseRoute('/w/w1/my-work', '')).toEqual(route);
     expect(parseRoute('/w/w1/my-work/more', '')).toEqual({ kind: 'unknown' });
     expect(routePath(route, '')).toBe('/w/w1/my-work');
-    expect([settled(route), workspaceIdOf(route), shownContainerId(route)]).toEqual([
-      route,
-      'w1',
-      undefined,
-    ]);
+    const told = [settled(route), workspaceIdOf(route), shownContainerId(route)];
+    expect(told).toEqual([route, 'w1', undefined]);
   });
 
   it('shows each lens with its count, and arranges and narrows it', async () => {
@@ -102,16 +99,14 @@ describe('the quick actions', () => {
     const made = await opened();
     await press('my-work-done');
     expect(await screen.findByTestId('my-work-empty')).toBeInTheDocument();
-    await waitFor(async () => {
-      expect(await stored(made, made.late, STATUS)).toBe('done');
-    });
+    await settle();
+    expect(await stored(made, made.late, STATUS)).toBe('done');
     await look('completed');
     // The latest changed is first.
     expect(titles()).toEqual(['Late', 'Finished']);
     await fireEvent.click(firstOf(screen.getAllByTestId('my-work-done')));
-    await waitFor(async () => {
-      expect(await stored(made, made.late, STATUS)).toBe('doing');
-    });
+    await settle();
+    expect(await stored(made, made.late, STATUS)).toBe('doing');
     expect(titles()).toEqual(['Finished']);
   });
 
@@ -120,11 +115,9 @@ describe('the quick actions', () => {
     await look('unassigned');
     const patch = vi.spyOn(made.backend, 'patchCard');
     await press('my-work-claim');
-    await waitFor(() => {
-      expect(screen.getByTestId('my-work-lens-assigned')).toHaveTextContent('2');
-    });
-    expect(patch.mock.calls[0]?.[2]).toMatchObject({ updatedProperties: { [OWNER]: made.me } });
     await settle();
+    expect(screen.getByTestId('my-work-lens-assigned')).toHaveTextContent('2');
+    expect(patch.mock.calls[0]?.[2]).toMatchObject({ updatedProperties: { [OWNER]: made.me } });
     await look('assigned');
     // What is sent says when the card was read, for the server to refuse one changed since.
     await fireEvent.click(firstOf(screen.getAllByTestId('my-work-claim')));
@@ -139,11 +132,9 @@ describe('the quick actions', () => {
     const nextWeek = await screen.findByRole('menuitem', { name: /Next week/ });
     expect(nextWeek).toHaveTextContent('January 03, 2027');
     await fireEvent.click(nextWeek);
-    await waitFor(() => {
-      expect(patch.mock.calls[2]?.[2]).toMatchObject({
-        updatedProperties: { due: { from: '2027-01-03' } },
-      });
-    });
+    await settle();
+    const updatedProperties = { due: { from: '2027-01-03' } };
+    expect(patch.mock.calls[2]?.[2]).toMatchObject({ updatedProperties });
   });
 
   it.each([
@@ -154,10 +145,10 @@ describe('the quick actions', () => {
     const { answer } = holdPatch(made, () => Promise.reject(refused(status)));
     await press(action);
     expect(titles()).toEqual([]);
+    expect(screen.getByTestId('my-work-lens-assigned')).toHaveFocus();
     answer();
-    await waitFor(() => {
-      expect(titles()).toEqual(['Late']);
-    });
+    await settle();
+    expect(titles()).toEqual(['Late']);
     expect(made.workspace.problems).toMatchObject([{ action: 'save' }]);
     expect(await stored(made, made.late, STATUS)).toBe('doing');
   });
@@ -172,10 +163,9 @@ describe('the quick actions', () => {
     await list();
     const cards = vi.spyOn(made.backend, 'cards');
     await press('my-work-done');
-    await waitFor(() => {
-      expect(cards).toHaveBeenCalledOnce();
-      expect([titles(), groups()]).toEqual([['Late'], ['Later 1']]);
-    });
+    await settle();
+    expect(cards).toHaveBeenCalledOnce();
+    expect([titles(), groups()]).toEqual([['Late'], ['Later 1']]);
   });
 
   it('says that a change failed to a reader who has left', async () => {
@@ -191,10 +181,8 @@ describe('the quick actions', () => {
   it('shows a change that was written though its answer was lost', async () => {
     const made = await opened();
     const write = made.backend.patchCard.bind(made.backend);
-    vi.spyOn(made.backend, 'patchCard').mockImplementation(async (...asked) => {
-      await write(...asked);
-      throw refused(0);
-    });
+    const lost = () => Promise.reject(refused(0));
+    holdPatch(made, (...sent) => write(...sent).then(lost)).answer();
     await press('my-work-done');
     await settle();
     expect(titles()).toEqual([]);
@@ -230,6 +218,15 @@ describe('the quick actions', () => {
       await settle();
       expect(left?.() ?? screen.getByTestId('my-work-lens-due')).toHaveFocus();
     }
+
+    // Changed last, a card is first once that is answered: the focus is on what is there now.
+    await look('completed');
+    const last = firstOf(screen.getAllByTestId('my-work-claim').slice(2));
+    last.focus();
+    await fireEvent.click(last);
+    await settle();
+    expect(titles()).toEqual(['Finished', 'Nobody', 'Late']);
+    expect(screen.getByRole('link', { name: 'Late' })).toHaveFocus();
   });
 
   it('reads the board again when the card was changed by somebody else', async () => {
@@ -237,9 +234,8 @@ describe('the quick actions', () => {
     await made.other.patchCard(made.boardId, made.late.id, { title: 'Renamed' });
     made.backend.failNext('patchCard', refused(409));
     await press('my-work-done');
-    await waitFor(() => {
-      expect(titles()).toEqual(['Renamed']);
-    });
+    await settle();
+    expect(titles()).toEqual(['Renamed']);
   });
 
   it('are none for a reader who may not edit, who sees the same cards', async () => {
@@ -273,9 +269,7 @@ describe('the list', () => {
     const page = document.defaultView as unknown as { ResizeObserver: unknown };
     const { ResizeObserver: before } = page;
     page.ResizeObserver = Watching;
-    onTestFinished(() => {
-      page.ResizeObserver = before;
-    });
+    onTestFinished(() => void (page.ResizeObserver = before));
     for (let at = 0; at < 40; at += 1) await made.addCard(`Card ${at}`, '2026-12-21');
     open(made);
     await list();
