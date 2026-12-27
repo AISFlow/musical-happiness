@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::parts::{
-    Area, CanvasColor, Coordinate, ReferenceTargetKind, ShapeKind, Side, Text, is_local_id,
+    Area, CanvasColor, Coordinate, ReferenceTargetKind, ShapeKind, Side, Text, is_item_name,
 };
 use crate::JsonMapRef;
 use crate::id::is_id;
@@ -59,7 +59,8 @@ pub(crate) enum CanvasItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<CanvasColor>,
     },
-    /// A page or a paper shown where it stands, as each reader may see it.
+    /// A page or a paper shown where it stands, as each reader may see it: what it is called
+    /// is no member, as some readers of the board may not know it.
     Reference {
         target_kind: ReferenceTargetKind,
         /// The page's identifier, or the paper's citation key.
@@ -68,10 +69,6 @@ pub(crate) enum CanvasItem {
         y: Coordinate,
         width: Side,
         height: Side,
-        /// A caption written for every reader of the board: never the target's own title,
-        /// which some of them may not see.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        title: Option<Text<200>>,
     },
 }
 
@@ -100,7 +97,7 @@ impl CanvasItem {
     /// The members of `canvasItems` by their names, each the item it is, if it is one.
     pub(crate) fn each_of(items: JsonMapRef<'_>) -> impl Iterator<Item = (&str, Option<Self>)> {
         items.0.iter().map(|(id, item)| {
-            let item = is_local_id(id).then(|| Self::parse(item));
+            let item = is_item_name(id).then(|| Self::parse(item));
             (id.as_str(), item.flatten())
         })
     }

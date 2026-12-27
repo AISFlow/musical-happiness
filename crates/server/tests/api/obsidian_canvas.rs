@@ -1,12 +1,15 @@
 //! A board's canvas view as JSON Canvas and back (`exportCanvas`, `importCanvas`): the
 //! cards where the view placed them or draws them, their relations as edges, read back
 //! onto another board as cards placed where their nodes were and related as the edges
-//! say; and what an import refuses, of what size and of whom.
+//! say; what an import refuses, of what size and of whom; and that the pages and the papers
+//! a whiteboard refers to are told to nobody who reads or copies the board from outside.
 
+use fvoci_model::UserWorkspace;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
+use crate::references::made;
 use crate::references_to::card_of;
 use crate::rooms::Peer;
 
@@ -274,6 +277,44 @@ fn whiteboard(view: &Value) -> (Vec<&str>, Vec<(&str, &str)>) {
     (kinds, joined)
 }
 
+/// Without a view the whiteboard of `canvas` makes nothing, no card of a note either; on the
+/// view `import` goes to, which has no room for all of a file, nothing is made, however often
+/// it is tried.
+async fn assert_nothing_is_made_where_there_is_no_room(
+    client: &Client,
+    board: &str,
+    import: &str,
+    canvas: &Value,
+) {
+    let unplaced = format!("{TEST_WS}/boards/{board}/import-canvas");
+    let unplaced = client.post(&unplaced, canvas).await.value();
+    assert_eq!(
+        (
+            unplaced["createdCardIds"].as_array().map(Vec::len),
+            &unplaced["skippedNodes"],
+            &unplaced["skippedEdges"],
+        ),
+        (Some(1), &json!(4), &json!(2)),
+        "{unplaced}"
+    );
+    let cards = format!("{TEST_WS}/boards/{board}/cards");
+    let before = client.get(&cards).await.value();
+    let group = |n| json!({"id": format!("g{n}"), "type": "group", "x": 0, "y": 0, "width": 90, "height": 90});
+    let mut full: Vec<Value> = (0..497).map(group).collect();
+    full.push(json!({"id": "c", "type": "text", "x": 0, "y": 0, "width": 90, "height": 90, "text": "Late"}));
+    for _ in 0..2 {
+        let refused = client.post(import, &json!({"nodes": full})).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            refused.text()
+        );
+    }
+    let after = client.get(&cards).await.value();
+    assert_eq!(after, before, "cards of refused imports");
+}
+
 #[tokio::test]
 async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_board() {
     let th = Setup::local_mode().start().await.init_basic().await;
@@ -295,8 +336,8 @@ async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_b
             "paper": at(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
         },
         "canvasEdges": {
-            "why": {"from": card, "to": "note", "label": "because", "dashed": true},
-            "next": {"from": "gate", "to": card},
+            "e_why": {"from": card, "to": "note", "label": "because", "dashed": true},
+            "e_next": {"from": "gate", "to": card},
         },
     });
     client
@@ -360,6 +401,8 @@ async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_b
         assert!(made.is_null() || why["from"] == *made, "{plane}");
     }
 
+    assert_nothing_is_made_where_there_is_no_room(client, &other, &import, &canvas).await;
+
     let diary = at(json!({"kind": "reference", "targetKind": "diary", "targetId": card}));
     let refused = client
         .patch(
@@ -373,5 +416,68 @@ async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_b
         "{}",
         refused.text()
     );
+    th.teardown().await;
+}
+
+/// A whiteboard that names a page and a paper of its workspace: whoever reads the board by
+/// its link or its site, and whoever copies the site elsewhere, gets the note and is told of
+/// neither, nor of the arrow to one.
+#[tokio::test]
+async fn a_whiteboard_read_or_copied_from_outside_names_no_page_and_no_paper() {
+    let th = Setup::local_mode()
+        .configure(|config| "open".clone_into(&mut config.org_creation))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "private", "Plan").await;
+    let at = |kind: Value| {
+        let mut item = kind;
+        for (member, number) in [("x", 0), ("y", 40), ("width", 200), ("height", 120)] {
+            item[member] = json!(number);
+        }
+        item
+    };
+    let fields = json!({
+        "canvasItems": {
+            "note": at(json!({"kind": "sticky", "text": "Idea"})),
+            "page": at(json!({"kind": "reference", "targetKind": "wiki", "targetId": mine.page})),
+            "paper": at(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
+        },
+        "canvasEdges": {"e_1": {"from": "note", "to": "page"}, "e_2": {"from": "paper", "to": "note"}},
+    });
+    let views = format!("{TEST_WS}/boards/{}/views", mine.board);
+    let plane = json!({"title": "Plane", "viewType": "canvas", "fields": fields});
+    owner.post(&views, &plane).await.check_created();
+    let site = format!("{TEST_WS}/containers/{}/public-site", mine.board);
+    let open = json!({"slug": "plan", "enabled": true, "allowTemplateClone": true});
+    owner.put(&site, &open).await.check_ok();
+    let token = th.share(&mine.board).await;
+
+    let reader = &th.client2;
+    let theirs: UserWorkspace = reader
+        .post("/org", &json!({"name": "Readers"}))
+        .await
+        .created_json();
+    let into = json!({"workspaceId": theirs.id});
+    let copied = reader.post("/public/sites/plan/clone", &into).await;
+    copied.check_created();
+    let copy = copied.value()["container"]["id"].clone();
+    let copy = copy.as_str().expect("a copy");
+    let shared = format!("/shared/{}/blocks?type=view&readToken={token}", mine.board);
+    for (client, path) in [
+        (&th.anonymous(), shared),
+        (&th.anonymous(), "/public/sites/plan".to_owned()),
+        (reader, format!("/w/{}/boards/{copy}/views", theirs.id)),
+    ] {
+        let read = client.get(&path).await;
+        read.check_ok();
+        let text = read.text();
+        assert!(text.contains("Idea"), "{path}: {text}");
+        for named in [mine.page.as_str(), "kim2026", "targetId", "e_1", "e_2"] {
+            assert!(!text.contains(named), "{path} tells of {named}: {text}");
+        }
+    }
     th.teardown().await;
 }

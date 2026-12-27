@@ -6,12 +6,16 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::CANVAS_COORDINATE_MAX;
+use crate::id::is_id;
 
 /// The shortest and the longest side of an element, in units of the canvas.
 const SIDE_RANGE: (f64, f64) = (40.0, 20_000.0);
 
 /// The most characters the name of an item or an edge has.
 const LOCAL_ID_MAX_CHARS: usize = 64;
+
+/// What the name of a drawn edge begins with, and that of no item.
+pub(crate) const EDGE_NAME_PREFIX: &str = "e_";
 
 /// Why a value is no part of a whiteboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -126,8 +130,8 @@ impl<const MAX: usize> From<Text<MAX>> for String {
     }
 }
 
-/// What an item, an edge or an end of an edge is named by: an identifier of a card, or a
-/// name the client made, 1 to 64 ASCII letters, digits, `_` and `-`.
+/// What an end of an edge is: the identifier of a card, or the name of an item
+/// ([`is_item_name`]), 1 to 64 ASCII letters, digits, `_` and `-`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct LocalId(String);
@@ -144,6 +148,17 @@ pub(crate) fn is_local_id(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// Whether an item may be named `text`: a card is named by its identifier and a drawn edge
+/// by [`EDGE_NAME_PREFIX`], so that a name alone tells which of the three it is of.
+pub(crate) fn is_item_name(text: &str) -> bool {
+    is_local_id(text) && !is_id(text) && !text.starts_with(EDGE_NAME_PREFIX)
+}
+
+/// Whether a drawn edge may be named `text` ([`is_item_name`]).
+pub(crate) fn is_edge_name(text: &str) -> bool {
+    is_local_id(text) && text.starts_with(EDGE_NAME_PREFIX)
 }
 
 impl TryFrom<String> for LocalId {

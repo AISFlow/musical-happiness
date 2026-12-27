@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::parts::{CanvasColor, EdgeEnd, LocalId, Text, is_local_id};
+use super::parts::{CanvasColor, EdgeEnd, LocalId, Text, is_edge_name};
 use crate::JsonMapRef;
 
 /// A line from one element of a whiteboard to another, as `canvasEdges` holds it under the
@@ -44,7 +44,7 @@ impl DrawnEdge {
     /// The members of `canvasEdges` by their names, each the edge it is, if it is one.
     pub(crate) fn each_of(edges: JsonMapRef<'_>) -> impl Iterator<Item = (&str, Option<Self>)> {
         edges.0.iter().map(|(id, edge)| {
-            let edge = is_local_id(id).then(|| Self::parse(edge));
+            let edge = is_edge_name(id).then(|| Self::parse(edge));
             (id.as_str(), edge.flatten())
         })
     }

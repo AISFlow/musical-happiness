@@ -106,15 +106,16 @@ impl App {
     /// the board's first property of relations, from the card the edge ends at to the
     /// one it starts at. With `view_id`, a canvas view of the board, the cards are
     /// placed there where their nodes are, once they are made, and the whiteboard of the
-    /// canvas ([`JsonCanvas::part_whiteboard`]) is added to the view's with them: what is
-    /// not written (the view changed twice as it was written, or would hold more than it
-    /// may) is `placed` `false`, never an error, as the cards are there by then.
+    /// canvas ([`JsonCanvas::checked`]) is added to the view's with them; without, the
+    /// whiteboard is skipped. A canvas the view has no room for makes nothing. The cards
+    /// are there when the view is written: where that fails (somebody filled or took away
+    /// the view meanwhile) `placed` is `false` and the whiteboard skipped, never an error.
     ///
     /// # Errors
     ///
     /// Returns [`IMPORT_CANVAS_DENIED`] as [`Reached::require`] does, 400 at the member
-    /// of the canvas refused or for a view that is no canvas view, a not-found error for
-    /// a view that is no view of the board, 409 where the board's properties changed as
+    /// of the canvas refused, for a view that is no canvas view and for one that would hold
+    /// more than a view may, a not-found error for a view that is no view of the board, 409 where the board's properties changed as
     /// the canvas was read, and what a write of the cards refuses; nothing is made then.
     pub async fn import_canvas(
         &self,
@@ -123,31 +124,52 @@ impl App {
         canvas: JsonCanvas,
     ) -> Result<CanvasImported, AppError> {
         let board = board_of(on, ContainerPermission::ManageCards, IMPORT_CANVAS_DENIED)?.clone();
-        let mut canvas = canvas.checked().map_err(refused)?;
-        let mut whiteboard = JsonCanvas::default();
-        if let Some(view_id) = view_id {
-            let view = self.canvas_view(on, view_id).await?;
-            if view.fields.get_str(VIEW_TYPE_FIELD) != Some("canvas") {
-                return Err(AppError::bad_request(
-                    "viewId names no canvas view of the board",
-                ));
-            }
-            (canvas, whiteboard) = canvas.part_whiteboard();
+        let (canvas, whiteboard) = canvas.checked().map_err(refused)?;
+        let view = match view_id {
+            Some(view_id) => Some(self.canvas_view(on, view_id).await?),
+            None => None,
+        };
+        let is_canvas = |view: &Block| view.fields.get_str(VIEW_TYPE_FIELD) == Some("canvas");
+        if !view.as_ref().is_none_or(is_canvas) {
+            return Err(AppError::bad_request(
+                "viewId names no canvas view of the board",
+            ));
         }
         let attachments = self.container_attachments(&board.id).await?;
         let mut imported = CanvasImported::default();
         let (cards, card_of) = cards_of_canvas(&board, &canvas, &attachments, &mut imported)?;
-        let mut added = whiteboard_added(whiteboard, &card_of, &mut imported);
-        if !card_of.is_empty() {
-            let places = places_of(&canvas, &card_of);
-            added.0.insert(CANVAS_POSITIONS_FIELD.to_owned(), places);
+        let (nodes, edges) = (whiteboard.nodes.len(), whiteboard.edges.len());
+        let mut added = JsonMap::new();
+        if let Some(mut view) = view {
+            added = whiteboard.whiteboard_fields(|node| card_of.get(node).cloned());
+            if !card_of.is_empty() {
+                let places = places_of(&canvas, &card_of);
+                added.0.insert(CANVAS_POSITIONS_FIELD.to_owned(), places);
+            }
+            // Refused before a card is made, so that a second try makes no card twice.
+            view.drop_malformed_fields();
+            adding(&view, &added).apply(&mut view);
+            view.validate().map_err(AppError::from)?;
         }
         if !cards.is_empty() {
             imported.created_card_ids = self.append_canvas_cards(on, &board, cards).await?;
         }
-        if let Some(view_id) = view_id.filter(|_| !added.is_empty()) {
-            imported.placed = self.place_imported(on, view_id, &added).await;
+        if let Some(view_id) = view_id {
+            imported.placed = added.is_empty() || self.place_imported(on, view_id, &added).await;
         }
+        let held = |field: &str| {
+            let member = added.0.get(field).and_then(Value::as_object);
+            member
+                .filter(|_| imported.placed)
+                .map_or(0, serde_json::Map::len)
+        };
+        let left_out = |of: usize, field| u32::try_from(of - held(field)).unwrap_or(u32::MAX);
+        let skipped = (
+            left_out(nodes, "canvasItems"),
+            left_out(edges, "canvasEdges"),
+        );
+        imported.skipped_nodes += skipped.0;
+        imported.skipped_edges += skipped.1;
         Ok(imported)
     }
 
@@ -219,21 +241,9 @@ impl App {
         view: &Block,
         added: &JsonMap,
     ) -> Result<(), AppError> {
-        let mut patch = BlockPatch {
-            read_at: Some(view.updated_at),
-            ..BlockPatch::default()
-        };
-        for (field, added) in added {
-            let held = view.fields.0.get(field).and_then(Value::as_object);
-            let mut held = held.cloned().unwrap_or_default();
-            held.extend(added.as_object().cloned().unwrap_or_default());
-            patch
-                .updated_fields
-                .insert(field.clone(), Value::Object(held));
-        }
         self.patch_block_as(
             &view.id,
-            &patch,
+            &adding(view, added),
             on.user_id(),
             ChangeNotification::Send,
             None,
@@ -257,23 +267,21 @@ fn board_of<'on>(
     }
 }
 
-/// The members a whiteboard adds to the view, its arrows joining the cards of `card_of`;
-/// what is left out of it counted in `imported`.
-fn whiteboard_added(
-    whiteboard: JsonCanvas,
-    card_of: &HashMap<&str, String>,
-    imported: &mut CanvasImported,
-) -> JsonMap {
-    let (nodes, edges) = (whiteboard.nodes.len(), whiteboard.edges.len());
-    let added = whiteboard.whiteboard_fields(|node| card_of.get(node).cloned());
-    let held = |field: &str| {
-        let member = added.0.get(field).and_then(Value::as_object);
-        member.map_or(0, serde_json::Map::len)
+/// The patch that puts `added`, members of a canvas view, over what `view` holds of each.
+fn adding(view: &Block, added: &JsonMap) -> BlockPatch {
+    let mut patch = BlockPatch {
+        read_at: Some(view.updated_at),
+        ..BlockPatch::default()
     };
-    let left_out = |of: usize, field| u32::try_from(of - held(field)).unwrap_or(u32::MAX);
-    imported.skipped_nodes += left_out(nodes, "canvasItems");
-    imported.skipped_edges += left_out(edges, "canvasEdges");
-    added
+    for (field, added) in added {
+        let held = view.fields.0.get(field).and_then(Value::as_object);
+        let mut held = held.cloned().unwrap_or_default();
+        held.extend(added.as_object().cloned().unwrap_or_default());
+        patch
+            .updated_fields
+            .insert(field.clone(), Value::Object(held));
+    }
+    patch
 }
 
 /// Where the cards of `card_of` lie: where the node each was made of is.

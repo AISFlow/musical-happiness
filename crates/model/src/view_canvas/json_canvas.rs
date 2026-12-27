@@ -15,7 +15,9 @@ use serde_json::{Map, Value};
 
 use super::edge::DrawnEdge;
 use super::item::{CanvasItem, is_target};
-use super::parts::{Area, CanvasColor, EdgeEnd, LocalId, ReferenceTargetKind, ShapeKind, Text};
+use super::parts::{
+    Area, CanvasColor, EDGE_NAME_PREFIX, EdgeEnd, LocalId, ReferenceTargetKind, ShapeKind, Text,
+};
 use super::{CANVAS_EDGES_FIELD, CANVAS_ITEMS_FIELD};
 use crate::JsonMap;
 use crate::id::new_id;
@@ -103,9 +105,9 @@ fn read_color(color: &str) -> Option<CanvasColor> {
     })
 }
 
-/// What a node says for a reference without a caption: the citation of a paper, as a body
-/// writes it, and nothing for a page, whose title not every reader may see.
-fn uncaptioned(kind: ReferenceTargetKind, target_id: &str) -> String {
+/// What a node says for a reference: the citation of a paper, as a body writes it, and
+/// nothing for a page, whose title not every reader may see. It is not read back.
+fn said_of(kind: ReferenceTargetKind, target_id: &str) -> String {
     match kind {
         ReferenceTargetKind::Wiki => String::new(),
         ReferenceTargetKind::Paper => format!("[@{target_id}]"),
@@ -133,10 +135,9 @@ fn node_of(id: &str, item: CanvasItem) -> CanvasNode {
         CanvasItem::Reference {
             target_kind,
             target_id,
-            title,
             ..
         } => {
-            let said = title.map_or_else(|| uncaptioned(target_kind, &target_id), String::from);
+            let said = said_of(target_kind, &target_id);
             let mark = NodeMark::Reference {
                 target_kind,
                 target_id,
@@ -207,26 +208,20 @@ fn item_of(node: CanvasNode, groups: &mut u16) -> Option<CanvasItem> {
         NodeMark::Reference {
             target_kind,
             target_id,
-        } => {
-            if !is_target(target_kind, &target_id) {
-                return None;
-            }
-            let captioned = !said.is_empty() && said != uncaptioned(target_kind, &target_id);
-            CanvasItem::Reference {
-                target_kind,
-                target_id,
-                x,
-                y,
-                width,
-                height,
-                title: captioned.then(|| Text::cut(&said)),
-            }
-        }
+        } if is_target(target_kind, &target_id) => CanvasItem::Reference {
+            target_kind,
+            target_id,
+            x,
+            y,
+            width,
+            height,
+        },
+        NodeMark::Reference { .. } => return None,
     })
 }
 
 /// Whether a node is an item of the whiteboard, and no card: one with a mark, or a group.
-pub(crate) fn is_item(node: &CanvasNode) -> bool {
+fn is_item(node: &CanvasNode) -> bool {
     node.fvoci.is_some() || node.kind == "group"
 }
 
@@ -287,8 +282,7 @@ impl JsonCanvas {
 
     /// Parts the canvas into what makes cards and their relations, and the whiteboard:
     /// its items, and the edges drawn by hand or to an item.
-    #[must_use]
-    pub fn part_whiteboard(self) -> (Self, Self) {
+    pub(crate) fn part_whiteboard(self) -> (Self, Self) {
         let (items, cards): (Vec<_>, Vec<_>) = self.nodes.into_iter().partition(is_item);
         let named: HashSet<&str> = items.iter().map(|node| node.id.as_str()).collect();
         let (drawn, relations) = self.edges.into_iter().partition(|edge| {
@@ -307,8 +301,7 @@ impl JsonCanvas {
         (of_cards, whiteboard)
     }
 
-    /// The members of a canvas view that a whiteboard ([`JsonCanvas::part_whiteboard`])
-    /// makes, each item and edge under a new name; `card_of` is the card a node of a card
+    /// The members of a canvas view that a whiteboard ([`JsonCanvas::checked`]) makes, each item and edge under a new name; `card_of` is the card a node of a card
     /// was made into. What can be no item, and an edge without both ends, is left out.
     pub fn whiteboard_fields(self, card_of: impl Fn(&str) -> Option<String>) -> JsonMap {
         let mut groups = 0;
@@ -319,7 +312,7 @@ impl JsonCanvas {
             if let Some(item) = item_of(node, &mut groups)
                 && let Ok(item) = serde_json::to_value(item)
             {
-                let name = new_id();
+                let name = format!("i_{}", new_id());
                 items.insert(name.clone(), item);
                 names.insert(node_id, name);
             }
@@ -342,7 +335,8 @@ impl JsonCanvas {
                     dashed: edge.fvoci.and_then(|mark| mark.dashed),
                 };
                 let drawn = Some(drawn).filter(|edge| edge.from != edge.to)?;
-                Some((new_id(), serde_json::to_value(drawn).ok()?))
+                let name = format!("{EDGE_NAME_PREFIX}{}", new_id());
+                Some((name, serde_json::to_value(drawn).ok()?))
             })
             .collect();
         let mut fields = Map::new();

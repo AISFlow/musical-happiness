@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::NoteRefusal;
 use crate::refusal::RefusalReason;
-use crate::view_canvas::json_canvas::{EdgeMark, NodeMark, if_known, is_item};
+use crate::view_canvas::json_canvas::{EdgeMark, NodeMark, if_known};
 
 /// The most bytes a canvas that is imported holds: 5 MiB.
 pub const CANVAS_IMPORT_MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -171,43 +171,51 @@ fn whole<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
 }
 
 impl JsonCanvas {
-    /// The canvas as an import takes it: at most [`CANVAS_NODES_MAX`] nodes and
-    /// [`CANVAS_EDGES_MAX`] edges, those of a whiteboard counted apart, each node of an
-    /// identifier of its own.
+    /// The canvas as an import takes it, parted into what makes cards and their relations
+    /// and the whiteboard: each at most [`CANVAS_NODES_MAX`] nodes and [`CANVAS_EDGES_MAX`]
+    /// edges, and each node and each edge of an identifier of its own.
     ///
     /// # Errors
     ///
     /// Returns the [`NoteRefusal`] of the first member refused.
-    pub fn checked(self) -> Result<Self, NoteRefusal> {
-        let items = self.nodes.iter().filter(|node| is_item(node)).count();
-        if items.max(self.nodes.len() - items) > CANVAS_NODES_MAX {
-            let message = "a canvas imported has at most 500 nodes";
-            return Err(NoteRefusal::new("/nodes", RefusalReason::TooLong, message));
+    pub fn checked(self) -> Result<(Self, Self), NoteRefusal> {
+        each_its_own("nodes", self.nodes.iter().map(|node| node.id.as_str()))?;
+        each_its_own("edges", self.edges.iter().map(|edge| edge.id.as_str()))?;
+        let (cards, whiteboard) = self.part_whiteboard();
+        for part in [&cards, &whiteboard] {
+            if part.nodes.len() > CANVAS_NODES_MAX {
+                let message = "a canvas imported has at most 500 nodes";
+                return Err(NoteRefusal::new("/nodes", RefusalReason::TooLong, message));
+            }
+            if part.edges.len() > CANVAS_EDGES_MAX {
+                let message = "a canvas imported has at most 2000 edges";
+                return Err(NoteRefusal::new("/edges", RefusalReason::TooLong, message));
+            }
         }
-        let drawn = self.edges.iter().filter(|edge| edge.fvoci.is_some());
-        let drawn = drawn.count();
-        if drawn.max(self.edges.len() - drawn) > CANVAS_EDGES_MAX {
-            let message = "a canvas imported has at most 2000 edges";
-            return Err(NoteRefusal::new("/edges", RefusalReason::TooLong, message));
-        }
-        let mut seen = HashSet::new();
-        for (index, node) in self.nodes.iter().enumerate() {
-            let reason = if node.id.is_empty() {
-                RefusalReason::Required
-            } else if !seen.insert(node.id.as_str()) {
-                RefusalReason::Duplicate
-            } else {
-                continue;
-            };
-            let message = "each node has an identifier of its own";
-            return Err(NoteRefusal::new(
-                format!("/nodes/{index}/id"),
-                reason,
-                message,
-            ));
-        }
-        Ok(self)
+        Ok((cards, whiteboard))
     }
+}
+
+/// Refuses the first of the identifiers `ids` of a canvas's `member` that is blank or was
+/// there before it.
+fn each_its_own<'a>(member: &str, ids: impl Iterator<Item = &'a str>) -> Result<(), NoteRefusal> {
+    let mut seen = HashSet::new();
+    for (index, id) in ids.enumerate() {
+        let reason = if id.is_empty() {
+            RefusalReason::Required
+        } else if !seen.insert(id) {
+            RefusalReason::Duplicate
+        } else {
+            continue;
+        };
+        let message = "each node and each edge has an identifier of its own";
+        return Err(NoteRefusal::new(
+            format!("/{member}/{index}/id"),
+            reason,
+            message,
+        ));
+    }
+    Ok(())
 }
 
 /// Where the card at `index` of a canvas view's cards is drawn where it was placed
@@ -239,14 +247,45 @@ mod tests {
         .expect("a canvas");
         assert_eq!((read.nodes[0].x, read.nodes[0].y), (2, -2));
         assert!(read.clone().checked().is_ok());
-        let twice = JsonCanvas {
-            nodes: vec![read.nodes[0].clone(), read.nodes[0].clone()],
-            ..read
+        // An edge to a group is drawn on the whiteboard, with a mark or without one.
+        let of = |cards, groups, edges, end: &str| {
+            let node = |at: usize, id| CanvasNode {
+                id,
+                ..read.nodes[at].clone()
+            };
+            let nodes = (0..cards).map(|n| node(0, format!("c{n}")));
+            let edge = |n| CanvasEdge {
+                id: format!("e{n}"),
+                from_node: "c0".into(),
+                to_node: end.into(),
+                ..read.edges[0].clone()
+            };
+            JsonCanvas {
+                nodes: nodes
+                    .chain((0..groups).map(|n| node(1, format!("g{n}"))))
+                    .collect(),
+                edges: (0..edges).map(edge).collect(),
+            }
         };
-        assert_eq!(
-            twice.checked().map_err(|refusal| refusal.pointer),
-            Err("/nodes/1/id".into())
-        );
+        let with = |change: fn(&mut JsonCanvas)| {
+            let mut canvas = of(2, 1, 2, "g0");
+            change(&mut canvas);
+            canvas
+        };
+        let (nodes, edges) = (CANVAS_NODES_MAX, CANVAS_EDGES_MAX);
+        for (canvas, refused) in [
+            (of(nodes, nodes, edges, "g0"), None),
+            (of(nodes + 1, 1, 0, ""), Some("/nodes")),
+            (of(1, nodes + 1, 0, ""), Some("/nodes")),
+            (of(2, 1, edges + 1, "g0"), Some("/edges")),
+            (of(2, 1, edges + 1, "c1"), Some("/edges")),
+            (with(|c| c.nodes[1].id = "c0".into()), Some("/nodes/1/id")),
+            (with(|c| c.edges[1].id = "e0".into()), Some("/edges/1/id")),
+            (with(|c| c.edges[0].id.clear()), Some("/edges/0/id")),
+        ] {
+            let pointer = canvas.checked().err().map(|refusal| refusal.pointer);
+            assert_eq!(pointer.as_deref(), refused);
+        }
         assert!(
             serde_json::from_value::<CanvasNode>(json!({
                 "id": "a", "type": "text", "x": 1e12, "y": 0, "width": 1, "height": 1

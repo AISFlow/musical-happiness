@@ -17,6 +17,8 @@ pub(crate) mod item;
 pub(crate) mod json_canvas;
 pub(crate) mod parts;
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,6 +27,7 @@ use crate::view_fields::ViewFieldsError;
 use crate::{JsonMap, JsonMapRef};
 use edge::DrawnEdge;
 use item::CanvasItem;
+use parts::is_item_name;
 
 /// The member of a canvas view that holds the positions of its cards, by card.
 pub const CANVAS_POSITIONS_FIELD: &str = "canvasPositions";
@@ -132,6 +135,37 @@ pub(crate) fn check_canvas_member(
     }
 }
 
+/// The page a reference of a whiteboard shows: none of a paper, whose citation key is no
+/// identifier whatever it looks like, nor of any other item.
+fn page_of(item: &Value) -> Option<&str> {
+    let target = item.get("targetId")?.as_str()?;
+    (item.get("targetKind")? == "wiki").then_some(target)
+}
+
+/// Takes out of the whiteboard of a view each reference but those to the pages of `shown`,
+/// a paper always, and the arrows that join one: the view as it goes to whoever may not
+/// learn that what it names is there.
+pub(crate) fn clear_whiteboard_references_but(fields: &mut JsonMap, shown: &HashSet<String>) {
+    let mut gone = HashSet::new();
+    if let Some(Value::Object(items)) = fields.0.get_mut(CANVAS_ITEMS_FIELD) {
+        items.retain(|name, item| {
+            let stays = item.get("targetId").is_none()
+                || page_of(item).is_some_and(|page| shown.contains(page));
+            if !stays {
+                gone.insert(name.clone());
+            }
+            stays
+        });
+    }
+    if let Some(Value::Object(edges)) = fields.0.get_mut(CANVAS_EDGES_FIELD) {
+        let is_gone = |end: Option<&Value>| {
+            end.and_then(Value::as_str)
+                .is_some_and(|name| gone.contains(name))
+        };
+        edges.retain(|_, edge| !is_gone(edge.get("from")) && !is_gone(edge.get("to")));
+    }
+}
+
 /// The blocks the whiteboard of a view names: the cards its arrows join (an item an arrow
 /// joins is no block) and the pages its references show.
 pub(crate) fn whiteboard_ids(fields: &JsonMap) -> impl Iterator<Item = &str> {
@@ -143,9 +177,9 @@ pub(crate) fn whiteboard_ids(fields: &JsonMap) -> impl Iterator<Item = &str> {
     let targets = members(CANVAS_ITEMS_FIELD)
         .into_iter()
         .flat_map(|items| items.values())
-        .map(|item| item.get("targetId"));
-    ends.chain(targets)
-        .filter_map(|id| id?.as_str())
+        .filter_map(page_of);
+    ends.filter_map(|id| id?.as_str())
+        .chain(targets)
         .filter(|id| is_id(id))
 }
 
@@ -157,14 +191,10 @@ pub(crate) fn rename_whiteboard(
     rename: impl Fn(&str) -> Option<String>,
     renamed_page: impl Fn(&str) -> Option<String>,
 ) {
-    let mut items = std::collections::HashSet::new();
-    if let Some(Value::Object(held)) = fields.0.get_mut(CANVAS_ITEMS_FIELD) {
-        for (id, item) in held {
-            items.insert(id.clone());
-            if let Some(Value::String(target)) = item.get_mut("targetId")
-                && let Some(new) = renamed_page(target)
-            {
-                *target = new;
+    if let Some(Value::Object(items)) = fields.0.get_mut(CANVAS_ITEMS_FIELD) {
+        for item in items.values_mut() {
+            if let Some(new) = page_of(item).and_then(&renamed_page) {
+                item["targetId"] = Value::String(new);
             }
         }
     }
@@ -176,7 +206,7 @@ pub(crate) fn rename_whiteboard(
             let Some(Value::String(id)) = edge.get_mut(end) else {
                 return false;
             };
-            if items.contains(id.as_str()) {
+            if is_item_name(id) {
                 return true;
             }
             let Some(new) = rename(id) else {
