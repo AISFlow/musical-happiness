@@ -56,6 +56,7 @@ mod catalogs;
 mod categories;
 mod category_boards;
 mod common;
+mod computed_relations;
 mod confirmed_password;
 mod course_exam_deadlines;
 mod course_exams;

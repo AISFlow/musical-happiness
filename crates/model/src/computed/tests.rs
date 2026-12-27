@@ -46,6 +46,7 @@ fn rollup(
             source,
             aggregate,
             property_id: property_id.map(str::to_owned),
+            relation_property_id: None,
         }),
         ..property(id, id, PropertyType::Rollup)
     }
@@ -101,6 +102,7 @@ impl Board {
             done_when: self.done_when.as_ref(),
             cards: &cards,
             logged: &self.logged,
+            linked: &HashMap::new(),
             clock: Clock {
                 now: NOW,
                 zone: &TimeZone::UTC,
@@ -477,6 +479,7 @@ fn what_goes_to_the_client_leaves_out_what_comes_to_nothing() {
         done_when: None,
         cards: &cards,
         logged: &HashMap::new(),
+        linked: &HashMap::new(),
         clock: Clock {
             now: NOW,
             zone: &TimeZone::UTC,

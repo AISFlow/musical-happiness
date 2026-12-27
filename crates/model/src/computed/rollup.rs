@@ -1,8 +1,9 @@
-//! What a rollup gathers ([`RollupSettings`]): of a card's sub-cards, or of the time its
-//! reader logged on it.
+//! What a rollup gathers ([`RollupSettings`]): of a card's sub-cards, of the cards it
+//! links, or of the time its reader logged on it.
 
 use serde::{Deserialize, Serialize};
 
+use crate::card_property::{CardPropertyDefinition, PropertyType};
 use crate::formula::{Bound, DatePoint, FormulaType, FormulaValue, day_start_millis};
 
 /// What a rollup's property is read as, where the plan finds it.
@@ -14,6 +15,8 @@ pub(crate) enum RollupRead {
     Unreadable,
     /// It names one read as this type.
     Of(FormulaType),
+    /// It names one of linked cards, which is looked up when they are read.
+    Linked,
 }
 
 /// Where a rollup gathers from.
@@ -25,23 +28,30 @@ pub enum RollupSource {
     /// The time entries logged on the card by whoever reads it: an entry is its user's
     /// alone, so each reader is told of their own.
     TimeEntries,
+    /// The cards a relation of the board names (`relationPropertyId`), on the board
+    /// itself or on the one the relation is paired with (`pairedBoardId`): as far as
+    /// whoever reads the rollup reads that board. On a board they do not read, or one
+    /// that is gone, the rollup comes to nothing.
+    Relation,
 }
 
 /// What a rollup comes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RollupAggregate {
-    /// Of sub-cards: how many there are.
+    /// Of sub-cards or linked cards: how many there are.
     Count,
-    /// Of sub-cards: the share of them done by the board's rule (`doneWhen`), in percent.
+    /// Of sub-cards or linked cards: the share of them done by the rule (`doneWhen`) of
+    /// the board they are on, in percent.
     CompletedPercent,
-    /// Of sub-cards: the sum of a number property.
+    /// Of sub-cards or linked cards: the sum of a number property.
     Sum,
-    /// Of sub-cards: the mean of a number property, of those that have one.
+    /// Of sub-cards or linked cards: the mean of a number property, of those that have
+    /// one.
     Average,
-    /// Of sub-cards: the least of a number or date property.
+    /// Of sub-cards or linked cards: the least of a number or date property.
     Min,
-    /// Of sub-cards: the greatest of a number or date property.
+    /// Of sub-cards or linked cards: the greatest of a number or date property.
     Max,
     /// Of time entries: the hours logged.
     LoggedHours,
@@ -59,15 +69,27 @@ pub struct RollupSettings {
     /// Where it gathers from.
     pub source: RollupSource,
     /// What it comes to: `count`, `completedPercent`, `sum`, `average`, `min` and `max`
-    /// of sub-cards; `loggedHours`, `remainingHours` and `varianceHours` of time entries.
+    /// of sub-cards and of linked cards; `loggedHours`, `remainingHours` and
+    /// `varianceHours` of time entries.
     pub aggregate: RollupAggregate,
-    /// The property it reads, by identifier: of the sub-cards for `sum`, `average`
-    /// (a number), `min` and `max` (a number or a date); the card's estimate in hours for
-    /// `remainingHours` and `varianceHours` (a number). Left out for the others.
+    /// The property it reads, by identifier: of the sub-cards or the linked cards for
+    /// `sum`, `average` (a number), `min` and `max` (a number or a date); the card's
+    /// estimate in hours for `remainingHours` and `varianceHours` (a number). Left out for
+    /// the others. That of linked cards is a property of the board they are on, one that
+    /// computes nothing; where there is none the rollup comes to nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub property_id: Option<String>,
+    /// The `relation` property of the board that names the cards it gathers, by
+    /// identifier: given for the source `relation`, left out for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub relation_property_id: Option<String>,
 }
+
+/// The most characters of the identifier of a property of linked cards, which is one of
+/// another board and so matched against none of this one.
+const LINKED_PROPERTY_ID_MAX_CHARS: usize = 128;
 
 /// Milliseconds in an hour.
 const HOUR_MILLIS: f64 = 3_600_000.0;
@@ -80,14 +102,15 @@ impl RollupSettings {
     ///
     /// Returns what is wrong in English words: an aggregate of another source, a property
     /// asked for and not given or given and not asked for, or of a type it does not
-    /// gather.
+    /// gather. The least or the greatest of linked cards is told as a number, though it is
+    /// a date where their property is one ([`Self::bounds_linked_cards`]).
     pub(crate) fn value_type(&self, read: RollupRead) -> Result<FormulaType, &'static str> {
         use RollupAggregate as A;
-        let of_sub_cards = matches!(
+        let of_time = matches!(
             self.aggregate,
-            A::Count | A::CompletedPercent | A::Sum | A::Average | A::Min | A::Max
+            A::LoggedHours | A::RemainingHours | A::VarianceHours
         );
-        if of_sub_cards != (self.source == RollupSource::SubCards) {
+        if of_time != (self.source == RollupSource::TimeEntries) {
             return Err("the aggregate is not one of its source");
         }
         let wants_property = !matches!(
@@ -95,7 +118,7 @@ impl RollupSettings {
             A::Count | A::CompletedPercent | A::LoggedHours
         );
         match (wants_property, read) {
-            (false, RollupRead::Nothing) => Ok(FormulaType::Number),
+            (false, RollupRead::Nothing) | (true, RollupRead::Linked) => Ok(FormulaType::Number),
             (false, _) => Err("the aggregate reads no property: leave propertyId out"),
             (true, RollupRead::Nothing) => {
                 Err("the aggregate reads a property: give its propertyId")
@@ -110,13 +133,48 @@ impl RollupSettings {
         }
     }
 
-    /// What it comes to of sub-cards, given the value of its property on each and
-    /// whether each is done (`None` where the board has no rule of done).
-    pub(crate) fn of_sub_cards(
+    /// Checks the relation it gathers by, among the card properties of its board.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong in English words: a relation left out of a rollup of linked
+    /// cards or given to another, an identifier that is no relation of the board, or a
+    /// property of the linked cards by what identifies none.
+    pub(crate) fn check_relation(
         &self,
-        values: &[FormulaValue],
-        done: Option<&[bool]>,
-    ) -> FormulaValue {
+        definitions: &[CardPropertyDefinition],
+    ) -> Result<(), &'static str> {
+        let unidentified =
+            |id: &str| id.is_empty() || id.chars().count() > LINKED_PROPERTY_ID_MAX_CHARS;
+        match (self.source, self.relation_property_id.as_deref()) {
+            (RollupSource::Relation, _)
+                if self.property_id.as_deref().is_some_and(unidentified) =>
+            {
+                Err("propertyId is no identifier of a property")
+            }
+            (RollupSource::Relation, Some(id)) => definitions
+                .iter()
+                .any(|other| other.id == id && other.property_type == PropertyType::Relation)
+                .then_some(())
+                .ok_or("relationPropertyId names no relation property of the board"),
+            (RollupSource::Relation, None) => {
+                Err("linked cards are gathered by a relation: give its relationPropertyId")
+            }
+            (_, Some(_)) => Err("the source gathers by no relation: leave relationPropertyId out"),
+            (_, None) => Ok(()),
+        }
+    }
+
+    /// Whether it is the least or the greatest of linked cards: a number or a date, by
+    /// the property of theirs it reads, which is not known before they are read.
+    pub(crate) fn bounds_linked_cards(&self) -> bool {
+        self.source == RollupSource::Relation
+            && matches!(self.aggregate, RollupAggregate::Min | RollupAggregate::Max)
+    }
+
+    /// What it comes to of sub-cards or linked cards, given the value of its property on
+    /// each and whether each is done (`None` where their board has no rule of done).
+    pub(crate) fn of_cards(&self, values: &[FormulaValue], done: Option<&[bool]>) -> FormulaValue {
         use RollupAggregate as A;
         let count = values.len().max(done.map_or(0, <[bool]>::len));
         match self.aggregate {

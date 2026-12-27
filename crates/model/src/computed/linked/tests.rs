@@ -1,0 +1,222 @@
+use std::collections::HashMap;
+
+use jiff::tz::TimeZone;
+use serde_json::json;
+
+use super::*;
+use crate::card_property::CardPropertyError;
+use crate::computed::{BoardSource, ComputedPlan};
+use crate::formula::{Clock, ComputedValue, FormulaType};
+
+const OTHER: &str = "01900000-0000-7000-8000-0000000000b2";
+/// Three cards that may be linked, by their place.
+const CARDS: [&str; 3] = [
+    "01900000-0000-7000-8000-0000000000c1",
+    "01900000-0000-7000-8000-0000000000c2",
+    "01900000-0000-7000-8000-0000000000c3",
+];
+
+fn property(id: &str, kind: PropertyType) -> CardPropertyDefinition {
+    CardPropertyDefinition::new(id, id, kind)
+}
+
+fn rollup(id: &str, settings: serde_json::Value) -> CardPropertyDefinition {
+    CardPropertyDefinition {
+        rollup: Some(serde_json::from_value(settings).expect("settings")),
+        ..property(id, PropertyType::Rollup)
+    }
+}
+
+fn formula(id: &str, text: &str) -> CardPropertyDefinition {
+    CardPropertyDefinition {
+        formula: Some(text.to_owned()),
+        ..property(id, PropertyType::Formula)
+    }
+}
+
+/// A card that links the cards of `links` in its property `links`.
+fn card(id: &str, links: &[&str], cost: &str, due: &str) -> CardSource {
+    let links: Vec<_> = links.iter().map(|id| json!({ "card": id })).collect();
+    let stored = json!({ "links": links, "cost": cost, "due": { "from": due }, "done": "true" });
+    CardSource {
+        id: id.to_owned(),
+        properties: serde_json::from_value(stored).expect("an object"),
+        ..CardSource::default()
+    }
+}
+
+/// A board whose relation `links` is paired with `paired`, and its rollups of it.
+fn definitions(paired: Option<&str>) -> Vec<CardPropertyDefinition> {
+    let of = |aggregate: &str, read: Option<&str>| {
+        let mut settings =
+            json!({ "source": "relation", "relationPropertyId": "links", "aggregate": aggregate });
+        if let Some(read) = read {
+            settings["propertyId"] = json!(read);
+        }
+        rollup(aggregate, settings)
+    };
+    let mut links = property("links", PropertyType::Relation);
+    links.paired_board_id = paired.map(str::to_owned);
+    vec![
+        links,
+        property("cost", PropertyType::Number),
+        property("due", PropertyType::Date),
+        of("count", None),
+        of("completedPercent", None),
+        of("sum", Some("cost")),
+        of("average", Some("cost")),
+        of("min", Some("due")),
+        of("max", Some("cost")),
+        formula("start", "dateAdd(prop(\"min\"), -1, \"days\")"),
+        formula("wrong", "prop(\"min\") + 1"),
+    ]
+}
+
+/// What the first of `cards` comes to, as the client reads it.
+fn computed(source: &BoardSource) -> serde_json::Value {
+    let clock = Clock {
+        now: 0,
+        zone: &TimeZone::UTC,
+    };
+    let computed = source.evaluate(clock).expect("a board that is stored");
+    serde_json::to_value(computed.cards.get("home")).expect("serialized")
+}
+
+fn read(definitions: Vec<CardPropertyDefinition>, cards: Vec<CardSource>) -> LinkedBoards {
+    let done_when = serde_json::from_value(json!({ "propertyId": "done", "optionIds": [] })).ok();
+    let read = LinkedBoard::Read {
+        definitions,
+        done_when,
+        cards,
+    };
+    HashMap::from([(OTHER.to_owned(), read)])
+}
+
+fn number(value: f64) -> serde_json::Value {
+    serde_json::to_value(ComputedValue::Number(value)).expect("serialized")
+}
+
+#[test]
+fn a_rollup_gathers_the_linked_cards_there_are_and_nothing_of_a_board_that_is_not_read() {
+    let home = card(
+        "home",
+        &[CARDS[1], CARDS[0], CARDS[0], CARDS[2]],
+        "",
+        "2026-01-01",
+    );
+    let others = vec![
+        card(CARDS[0], &[], "2", "2026-03-02"),
+        card(CARDS[1], &[], "4", "2026-03-01"),
+    ];
+    let of_other = [("cost", PropertyType::Number), ("due", PropertyType::Date)]
+        .map(|(id, kind)| property(id, kind))
+        .into_iter()
+        .chain([property("done", PropertyType::Checkbox)]);
+    let mut source = BoardSource {
+        definitions: definitions(Some(OTHER)),
+        cards: vec![home],
+        linked: read(of_other.collect(), others),
+        ..BoardSource::default()
+    };
+    let values = computed(&source);
+    for (rollup, comes_to) in [
+        ("count", number(2.0)),
+        ("completedPercent", number(100.0)),
+        ("sum", number(6.0)),
+        ("average", number(3.0)),
+        ("max", number(4.0)),
+        (
+            "min",
+            json!({ "type": "date", "value": { "from": "2026-03-01" } }),
+        ),
+        (
+            "start",
+            json!({ "type": "date", "value": { "from": "2026-02-28" } }),
+        ),
+        ("wrong", json!({ "type": "error", "value": "wrongType" })),
+    ] {
+        assert_eq!(values[rollup], comes_to, "{rollup}");
+    }
+
+    source.linked = read(Vec::new(), Vec::new());
+    let values = computed(&source);
+    assert_eq!(values["count"], number(0.0));
+    assert_eq!(
+        values.get("sum"),
+        None,
+        "the property is gone from the board"
+    );
+    source.linked = HashMap::from([(OTHER.to_owned(), LinkedBoard::TooMany)]);
+    let too_many = json!({ "type": "error", "value": "tooManyLinks" });
+    assert_eq!(computed(&source)["count"], too_many);
+    source.linked = LinkedBoards::new();
+    let values = computed(&source);
+    for rollup in ["count", "completedPercent", "sum", "average", "min", "max"] {
+        assert_eq!(
+            values.get(rollup),
+            None,
+            "{rollup} of a board that is not read"
+        );
+    }
+}
+
+#[test]
+fn a_rollup_by_a_relation_of_the_board_itself_gathers_its_own_cards() {
+    let source = BoardSource {
+        definitions: definitions(None),
+        cards: vec![
+            card("home", &[CARDS[0]], "1", "2026-01-01"),
+            card(CARDS[0], &["home"], "5", "2026-02-01"),
+        ],
+        ..BoardSource::default()
+    };
+    let values = computed(&source);
+    assert_eq!(
+        (&values["count"], &values["sum"]),
+        (&number(1.0), &number(5.0))
+    );
+}
+
+#[test]
+fn a_rollup_of_linked_cards_is_checked_by_its_own_board_alone() {
+    let plan = ComputedPlan::of(&definitions(Some(OTHER))).expect("a plan");
+    assert_eq!(plan.type_of("start"), Some(FormulaType::Date));
+    let mut copied = definitions(None);
+    copied.retain(|definition| definition.id != "cost" && definition.id != "due");
+    ComputedPlan::of(&copied).expect("a copy without its pairings is stored");
+
+    for settings in [
+        json!({ "source": "relation", "aggregate": "count" }),
+        json!({ "source": "relation", "aggregate": "count", "relationPropertyId": "cost" }),
+        json!({ "source": "subCards", "aggregate": "count", "relationPropertyId": "links" }),
+        json!({ "source": "relation", "aggregate": "loggedHours", "relationPropertyId": "links" }),
+        json!({ "source": "relation", "aggregate": "sum", "relationPropertyId": "links" }),
+        json!({ "source": "relation", "aggregate": "sum", "relationPropertyId": "links",
+            "propertyId": "p".repeat(129) }),
+        json!({ "source": "relation", "aggregate": "count", "relationPropertyId": "links",
+            "propertyId": "cost" }),
+    ] {
+        let mut definitions = definitions(Some(OTHER));
+        definitions.push(rollup("bad", settings.clone()));
+        let refused = ComputedPlan::of(&definitions).expect_err("a refusal");
+        assert!(
+            matches!(refused, CardPropertyError::InvalidRollup { .. }),
+            "{settings}: {refused}"
+        );
+    }
+}
+
+#[test]
+fn the_linked_cards_of_a_board_are_named_once_and_only_as_many_as_are_asked_for() {
+    let definitions = definitions(Some(OTHER));
+    let cards = [
+        card("home", &[CARDS[0], CARDS[1], "no-id"], "", ""),
+        card("away", &[CARDS[0]], "", ""),
+    ];
+    let named =
+        |board, at_most| linked_card_ids(&definitions, &cards, board, at_most).map(|ids| ids.len());
+    assert_eq!(rolled_up_boards(&definitions), BTreeSet::from([OTHER]));
+    assert_eq!(named(OTHER, 2), Some(2));
+    assert_eq!(named(OTHER, 1), None);
+    assert_eq!(named(CARDS[0], 0), Some(0));
+}

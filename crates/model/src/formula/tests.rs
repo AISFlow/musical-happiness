@@ -440,3 +440,51 @@ fn references_are_listed_once_in_the_order_they_are_written() {
     let parsed = parse_references("prop(\"b\") + prop(\"a\") * prop(\"b\")").expect("read");
     assert_eq!(parsed.references(), ["b", "a"]);
 }
+
+#[test]
+fn the_functions_that_make_a_text_or_a_date_of_another_keep_to_their_bounds() {
+    let day = |y, m, d| FormulaValue::Date(DatePoint::Day(date(y, m, d)));
+    let text = |text: &str| FormulaValue::Text(text.to_owned());
+    let values = [
+        ("t", text("  Lee ßa  ")),
+        ("d", day(2026, 1, 31)),
+        ("e", FormulaValue::Date(DatePoint::Instant(NOW))),
+    ];
+    for (written, comes_to) in [
+        ("coalesce($a, 3)", FormulaValue::Number(3.0)),
+        ("coalesce($t, \"none\")", text("  Lee ßa  ")),
+        ("floor(-1.5) + ceil(-1.5)", FormulaValue::Number(-3.0)),
+        ("upper(trim($t))", text("LEE SSA")),
+        ("lower(\"ÀB\")", text("àb")),
+        ("replace(\"a-b-c\", \"-\", \"\")", text("abc")),
+        ("replace(\"abc\", \"\", \"-\")", text("abc")),
+        ("dateAdd($d, 1, \"months\")", day(2026, 2, 28)),
+        ("dateAdd($d, -2.9, \"weeks\")", day(2026, 1, 17)),
+        ("dateAdd($d, $a, \"days\")", FormulaValue::Empty),
+        (
+            "dateAdd($d, 1, \"years\")",
+            FormulaValue::Fault(FormulaFault::InvalidUnit),
+        ),
+        (
+            "dateAdd($d, 99999999999999999999, \"days\")",
+            FormulaValue::Fault(FormulaFault::DateOutOfRange),
+        ),
+        (
+            "dateAdd($d, -30000, \"months\")",
+            FormulaValue::Fault(FormulaFault::DateOutOfRange),
+        ),
+        ("formatDate(dateAdd($e, 1, \"days\"))", text("2026-03-06")),
+    ] {
+        assert_eq!(value_with(written, &values), comes_to, "{written}");
+    }
+    let long = FormulaValue::Text("a".repeat(super::FORMULA_MAX_TEXT_CHARS));
+    assert_eq!(
+        value_with("replace($t, \"a\", $t)", &[("t", long)]),
+        FormulaValue::Fault(FormulaFault::TextTooLong)
+    );
+    assert_eq!(
+        refused("coalesce(1, \"a\")").0,
+        FormulaErrorKind::TypeMismatch
+    );
+    assert_eq!(refused("dateAdd($d, 1)").0, FormulaErrorKind::Arity);
+}

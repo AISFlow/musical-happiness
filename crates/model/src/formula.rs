@@ -5,11 +5,12 @@
 //! A formula reads the card's other properties (`prop("Budget")`), numbers, texts in
 //! double quotes, `true` and `false`; it computes with `+ - * / %`, compares with
 //! `== != < <= > >=`, joins with `and`, `or`, `not` (or `&& || !`), and calls `if`,
-//! `round`, `abs`, `min`, `max`, `concat`, `len`, `contains`, `daysBetween`, `daysUntil`,
-//! `isOverdue` and `empty`. Nothing runs but the tree read from the text: there is no
-//! evaluation of code, the text is at most [`FORMULA_MAX_CHARS`] characters, the tree at
-//! most [`FORMULA_MAX_NODES`] nodes and [`FORMULA_MAX_DEPTH`] levels, and a text it makes
-//! at most [`FORMULA_MAX_TEXT_CHARS`] characters.
+//! `coalesce`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `concat`, `len`, `lower`,
+//! `upper`, `trim`, `replace`, `contains`, `daysBetween`, `daysUntil`, `isOverdue`,
+//! `dateAdd`, `formatDate` and `empty`. Nothing runs but the tree read from the text:
+//! there is no evaluation of code, the text is at most [`FORMULA_MAX_CHARS`] characters,
+//! the tree at most [`FORMULA_MAX_NODES`] nodes and [`FORMULA_MAX_DEPTH`] levels, and a
+//! text it makes at most [`FORMULA_MAX_TEXT_CHARS`] characters.
 //!
 //! A formula is checked when its board is stored: each name it reads is one property of
 //! the board, of a kind a formula reads, and the operands of each operator and function
@@ -19,6 +20,7 @@
 
 mod check;
 mod eval;
+mod functions;
 mod lex;
 mod parse;
 mod value;
@@ -192,6 +194,26 @@ pub(crate) enum Function {
     IsOverdue,
     /// `empty(value)`: whether it is nothing.
     Empty,
+    /// `coalesce(value, instead)`: the value, or where it is nothing the other, both of
+    /// one type.
+    Coalesce,
+    /// `floor(number)`: the whole number at or below it.
+    Floor,
+    /// `ceil(number)`: the whole number at or above it.
+    Ceil,
+    /// `lower(text)`.
+    Lower,
+    /// `upper(text)`.
+    Upper,
+    /// `trim(text)`: without the white space around it.
+    Trim,
+    /// `replace(text, from, to)`: every `from` in the text made `to`.
+    Replace,
+    /// `dateAdd(date, amount, unit)`: the date that many `"days"`, `"weeks"` or
+    /// `"months"` later, or earlier for an amount below zero.
+    DateAdd,
+    /// `formatDate(date)`: its day in the reader's time zone, as `YYYY-MM-DD`.
+    FormatDate,
 }
 
 impl Function {
@@ -210,6 +232,15 @@ impl Function {
             "daysUntil" => Self::DaysUntil,
             "isOverdue" => Self::IsOverdue,
             "empty" => Self::Empty,
+            "coalesce" => Self::Coalesce,
+            "floor" => Self::Floor,
+            "ceil" => Self::Ceil,
+            "lower" => Self::Lower,
+            "upper" => Self::Upper,
+            "trim" => Self::Trim,
+            "replace" => Self::Replace,
+            "dateAdd" => Self::DateAdd,
+            "formatDate" => Self::FormatDate,
             _ => return None,
         })
     }
@@ -217,10 +248,20 @@ impl Function {
     /// Whether it takes `count` arguments.
     const fn takes(self, count: usize) -> bool {
         match self {
-            Self::If => count == 3,
+            Self::If | Self::Replace | Self::DateAdd => count == 3,
             Self::Round => matches!(count, 1 | 2),
-            Self::Abs | Self::Len | Self::DaysUntil | Self::IsOverdue | Self::Empty => count == 1,
-            Self::Contains | Self::DaysBetween => count == 2,
+            Self::Abs
+            | Self::Floor
+            | Self::Ceil
+            | Self::Len
+            | Self::Lower
+            | Self::Upper
+            | Self::Trim
+            | Self::DaysUntil
+            | Self::IsOverdue
+            | Self::FormatDate
+            | Self::Empty => count == 1,
+            Self::Contains | Self::DaysBetween | Self::Coalesce => count == 2,
             Self::Min | Self::Max | Self::Concat => count >= 1,
         }
     }

@@ -17,6 +17,16 @@ pub enum FormulaFault {
     NotFinite,
     /// A text came out longer than [`FORMULA_MAX_TEXT_CHARS`] characters.
     TextTooLong,
+    /// `dateAdd` was given a unit that is none of `days`, `weeks` and `months`.
+    InvalidUnit,
+    /// Arithmetic was given a date: the least or the greatest of linked cards, which the
+    /// formula was checked with as a number before their property was read.
+    WrongType,
+    /// A date came out before the year 1 or after the year 9999.
+    DateOutOfRange,
+    /// The cards of the board link more cards of other boards than its rollups gather
+    /// (`LINKED_CARDS_MAX`), of which no part is shown as the whole.
+    TooManyLinks,
 }
 
 /// A day or a moment, as a formula reads a date.

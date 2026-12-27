@@ -1,18 +1,25 @@
 //! What a board's computed values are made of ([`Store::board_computed_source`]): its
-//! cards and the reader's own logged time, read in one snapshot; the same of any board
-//! for a formula's preview ([`Store::board_preview_source`]); and the logged time alone
-//! ([`Store::board_logged_time`]), for cards read already.
+//! cards, the reader's own logged time and what they read of the cards of other boards
+//! that its rollups gather, read in one snapshot; the same of any board for a formula's
+//! preview ([`Store::board_preview_source`]); and of cards read already
+//! ([`Store::board_source_of_cards`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-use fvoci_model::computed::{BoardSource, CardSource};
-use fvoci_model::{BlockType, CARDS_PER_BOARD, JsonMap, TEMPLATE_FIELD, UserSettings, is_id};
+use fvoci_model::computed::{
+    BoardSource, CardSource, LINKED_CARDS_MAX, LinkedBoard, LinkedBoards, linked_card_ids,
+    rolled_up_boards,
+};
+use fvoci_model::{
+    BlockType, CARDS_PER_BOARD, Container, ContainerKinds, JsonMap, PublicContainers,
+    TEMPLATE_FIELD, UserSettings, is_id,
+};
 use serde_json::Value;
 
 use crate::Store;
 use crate::blocks::OLDEST_FIRST;
 use crate::containers;
-use crate::db::{Id, Scope};
+use crate::db::{Id, Ids, Scope};
 use crate::error::StoreError;
 
 /// Whether a board that computes nothing is read for its computed values.
@@ -30,8 +37,10 @@ impl Store {
     /// templates, oldest first and at most
     /// [`CARDS_PER_BOARD`] of them, and the milliseconds `user_id` logged on each in
     /// finished time entries of the board: theirs alone, as time entries are only their
-    /// owner's; nothing for a board without formulas or rollups. Read in one snapshot of the handle's organization, behind its wall, so a
-    /// rollup never sums cards of one moment against time of another.
+    /// owner's; and, where its rollups gather linked cards, those of the boards of its
+    /// workspace that `user_id` reads. Nothing for a board without formulas or rollups.
+    /// Read in one snapshot of the handle's organization, behind its wall, so a rollup
+    /// never sums cards of one moment against time of another.
     ///
     /// # Errors
     ///
@@ -62,24 +71,37 @@ impl Store {
             .await
     }
 
-    /// The milliseconds `user_id` logged on each card of the board `board_id` in finished
-    /// time entries, by card identifier, as [`Self::board_computed_source`] reads them:
-    /// for computed values of cards read already, as an export reads them.
+    /// [`Self::board_computed_source`] of `cards`, the cards of `board` read already, as
+    /// an export reads them: the logged time and the linked cards are read beside them.
     ///
     /// # Errors
     ///
     /// Returns the database's error, or [`StoreError::Corrupt`] for a row that cannot be
     /// read.
-    pub async fn board_logged_time(
+    pub async fn board_source_of_cards(
         &self,
-        board_id: &str,
+        board: &Container,
+        cards: Vec<CardSource>,
         user_id: &str,
-    ) -> Result<HashMap<String, i64>, StoreError> {
-        if !is_id(board_id) || !is_id(user_id) {
-            return Ok(HashMap::new());
-        }
-        self.read_snapshot(async |snapshot| logged_time(snapshot.scope(), board_id, user_id).await)
-            .await
+    ) -> Result<BoardSource, StoreError> {
+        // Nobody's identifier logged no time and reads no board: the rest computes as ever.
+        let (logged, linked) = if is_id(&board.id) && is_id(user_id) {
+            self.read_snapshot(async |snapshot| {
+                let scope = snapshot.scope();
+                let logged = logged_time(scope, &board.id, user_id).await?;
+                Ok((logged, linked_boards(scope, board, &cards, user_id).await?))
+            })
+            .await?
+        } else {
+            (HashMap::new(), LinkedBoards::new())
+        };
+        Ok(BoardSource {
+            definitions: board.card_properties.clone(),
+            done_when: board.done_when.clone(),
+            cards,
+            logged,
+            linked,
+        })
     }
 
     async fn computed_source(
@@ -129,11 +151,14 @@ impl Store {
                     updated_at: row.time(4)?,
                 });
             }
+            let logged = logged_time(scope, board_id, user_id).await?;
+            let linked = linked_boards(scope, &board, &cards, user_id).await?;
             let source = BoardSource {
                 definitions: board.card_properties,
                 done_when: board.done_when,
                 cards,
-                logged: logged_time(scope, board_id, user_id).await?,
+                logged,
+                linked,
             };
             Ok((source, settings))
         })
@@ -159,4 +184,78 @@ async fn logged_time(
         logged.insert(row.id(0)?, row.int(1)?);
     }
     Ok(logged)
+}
+
+/// What `user_id` reads of the boards whose cards the rollups of `board` gather, with
+/// those of their cards that `cards` name: the boards of its workspace they may read, as
+/// their list of boards holds them, and nothing that tells of another. Two statements at
+/// most however many relations there are, none for a board that gathers no linked cards,
+/// and together at most [`LINKED_CARDS_MAX`] cards.
+async fn linked_boards(
+    scope: &mut Scope<'_>,
+    board: &Container,
+    cards: &[CardSource],
+    user_id: &str,
+) -> Result<LinkedBoards, StoreError> {
+    let named: Vec<&str> = rolled_up_boards(&board.card_properties)
+        .into_iter()
+        .collect();
+    if named.is_empty() {
+        return Ok(LinkedBoards::new());
+    }
+    let mut sql = containers::select_containers_of_user(
+        scope,
+        user_id,
+        PublicContainers::Include,
+        ContainerKinds::BOARDS,
+    );
+    sql.push_bind(" AND b.workspace_id = ", Id(&board.workspace_id))
+        .push_bind(" AND b.id = ANY(", Ids(&named))
+        .push(") ORDER BY b.id");
+    let mut linked = LinkedBoards::new();
+    let mut wanted: BTreeSet<&str> = BTreeSet::new();
+    for row in scope.fetch_all(sql).await? {
+        let other = containers::container_from_row_at(&row, 0)?;
+        // What is left of the bound once the boards before it took theirs.
+        let left = LINKED_CARDS_MAX.saturating_sub(wanted.len());
+        let read = match linked_card_ids(&board.card_properties, cards, &other.id, left) {
+            Some(ids) => {
+                wanted.extend(ids);
+                LinkedBoard::Read {
+                    definitions: other.card_properties,
+                    done_when: other.done_when,
+                    cards: Vec::new(),
+                }
+            }
+            None => LinkedBoard::TooMany,
+        };
+        linked.insert(other.id, read);
+    }
+    if wanted.is_empty() {
+        return Ok(linked);
+    }
+    let boards: Vec<&str> = linked.keys().map(String::as_str).collect();
+    let wanted: Vec<&str> = wanted.into_iter().collect();
+    let mut sql = scope.sql(
+        "SELECT id, container_id, fields -> 'properties', created_at, updated_at \
+         FROM blocks WHERE id = ANY(",
+    );
+    sql.bind(Ids(&wanted))
+        .push_bind(") AND container_id = ANY(", Ids(&boards))
+        .push_bind(") AND type = ", BlockType::Card.as_str())
+        .push(" AND ")
+        .push(&scope.json_is_not_true("fields", TEMPLATE_FIELD))
+        .push(OLDEST_FIRST);
+    for row in scope.fetch_all(sql).await? {
+        if let Some(LinkedBoard::Read { cards, .. }) = linked.get_mut(&row.id(1)?) {
+            cards.push(CardSource {
+                id: row.id(0)?,
+                parent_id: String::new(),
+                properties: row.json_map(2, "fields")?,
+                created_at: row.time(3)?,
+                updated_at: row.time(4)?,
+            });
+        }
+    }
+    Ok(linked)
 }

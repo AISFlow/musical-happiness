@@ -8,6 +8,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use super::Function;
+use super::functions;
 use super::parse::{Compare, Node, NodeKind, Sign, Times};
 use super::value::{DatePoint, FormulaFault, FormulaValue};
 
@@ -48,8 +49,9 @@ enum Join {
 pub struct Clock<'z> {
     /// Now, in milliseconds since the Unix epoch.
     pub now: i64,
-    /// The time zone the reader's days are in: what days count in, never how a moment
-    /// is written into a text ([`FormulaValue::to_text`]).
+    /// The time zone the reader's days are in: what days count in, and the day
+    /// `formatDate` writes. A moment joined to a text as it is (`concat`) is never
+    /// written in it ([`FormulaValue::to_text`]).
     pub zone: &'z TimeZone,
 }
 
@@ -101,12 +103,16 @@ fn truthy(value: &FormulaValue) -> bool {
     }
 }
 
-/// The number of an operand of arithmetic: nothing counts as zero, beside a number.
+/// The number of an operand of arithmetic: nothing counts as zero, beside a number, and
+/// what is no number is a fault rather than nothing.
 fn operand(value: &FormulaValue) -> Result<Option<f64>, FormulaFault> {
     match value {
         FormulaValue::Number(number) => Ok(Some(*number)),
         FormulaValue::Fault(fault) => Err(*fault),
-        _ => Ok(None),
+        FormulaValue::Empty => Ok(None),
+        FormulaValue::Text(_) | FormulaValue::Bool(_) | FormulaValue::Date(_) => {
+            Err(FormulaFault::WrongType)
+        }
     }
 }
 
@@ -260,10 +266,7 @@ fn call(
             _ => eval(2),
         },
         Function::Round => round(&eval(0), arguments.get(1).map(|_| eval(1)).as_ref()),
-        Function::Abs => match eval(0) {
-            FormulaValue::Number(number) => FormulaValue::number(number.abs()),
-            other => other,
-        },
+        Function::Abs => functions::of_number(eval(0), f64::abs),
         Function::Min => extreme(Bound::Least, (0..arguments.len()).map(eval)),
         Function::Max => extreme(Bound::Greatest, (0..arguments.len()).map(eval)),
         Function::Concat => {
@@ -316,6 +319,18 @@ fn call(
             FormulaValue::Fault(fault) => FormulaValue::Fault(fault),
             value => FormulaValue::Bool(value.is_empty()),
         },
+        Function::Coalesce => match eval(0) {
+            value if value.is_empty() => eval(1),
+            value => value,
+        },
+        Function::Floor => functions::of_number(eval(0), f64::floor),
+        Function::Ceil => functions::of_number(eval(0), f64::ceil),
+        Function::Lower => functions::of_text(eval(0), str::to_lowercase),
+        Function::Upper => functions::of_text(eval(0), str::to_uppercase),
+        Function::Trim => functions::of_text(eval(0), |text| text.trim().to_owned()),
+        Function::Replace => functions::replace(eval(0), &eval(1), &eval(2)),
+        Function::DateAdd => functions::date_add(eval(0), &eval(1), &eval(2), clock.zone),
+        Function::FormatDate => functions::format_date(eval(0), clock.zone),
     }
 }
 

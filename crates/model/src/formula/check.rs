@@ -77,6 +77,13 @@ fn call(
         let (found, at) = of(index)?;
         want(at, found, wanted)
     };
+    // A function whose arguments are of the types `wanted`, in their order.
+    let fixed = |wanted: &[FormulaType], gives: FormulaType| {
+        for (index, wanted) in wanted.iter().enumerate() {
+            argument(index, *wanted)?;
+        }
+        Ok(gives)
+    };
     match function {
         Function::If => {
             argument(0, FormulaType::Bool)?;
@@ -84,15 +91,16 @@ fn call(
             argument(2, then_type)?;
             Ok(then_type)
         }
+        Function::Coalesce => {
+            let (first, _) = of(0)?;
+            argument(1, first)?;
+            Ok(first)
+        }
         Function::Round => {
             argument(0, FormulaType::Number)?;
             if arguments.len() > 1 {
                 argument(1, FormulaType::Number)?;
             }
-            Ok(FormulaType::Number)
-        }
-        Function::Abs => {
-            argument(0, FormulaType::Number)?;
             Ok(FormulaType::Number)
         }
         Function::Min | Function::Max => {
@@ -111,32 +119,27 @@ fn call(
             }
             Ok(FormulaType::Text)
         }
-        Function::Len => {
-            argument(0, FormulaType::Text)?;
-            Ok(FormulaType::Number)
-        }
-        Function::Contains => {
-            argument(0, FormulaType::Text)?;
-            argument(1, FormulaType::Text)?;
-            Ok(FormulaType::Bool)
-        }
-        Function::DaysBetween => {
-            argument(0, FormulaType::Date)?;
-            argument(1, FormulaType::Date)?;
-            Ok(FormulaType::Number)
-        }
-        Function::DaysUntil => {
-            argument(0, FormulaType::Date)?;
-            Ok(FormulaType::Number)
-        }
-        Function::IsOverdue => {
-            argument(0, FormulaType::Date)?;
-            Ok(FormulaType::Bool)
-        }
         Function::Empty => {
             of(0)?;
             Ok(FormulaType::Bool)
         }
+        Function::Abs | Function::Floor | Function::Ceil => {
+            fixed(&[FormulaType::Number], FormulaType::Number)
+        }
+        Function::Len => fixed(&[FormulaType::Text], FormulaType::Number),
+        Function::Lower | Function::Upper | Function::Trim => {
+            fixed(&[FormulaType::Text], FormulaType::Text)
+        }
+        Function::Replace => fixed(&[FormulaType::Text; 3], FormulaType::Text),
+        Function::Contains => fixed(&[FormulaType::Text; 2], FormulaType::Bool),
+        Function::DaysBetween => fixed(&[FormulaType::Date; 2], FormulaType::Number),
+        Function::DaysUntil => fixed(&[FormulaType::Date], FormulaType::Number),
+        Function::IsOverdue => fixed(&[FormulaType::Date], FormulaType::Bool),
+        Function::DateAdd => fixed(
+            &[FormulaType::Date, FormulaType::Number, FormulaType::Text],
+            FormulaType::Date,
+        ),
+        Function::FormatDate => fixed(&[FormulaType::Date], FormulaType::Text),
     }
 }
 

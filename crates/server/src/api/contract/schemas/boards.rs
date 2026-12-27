@@ -23,7 +23,10 @@ pub(in crate::api::contract) const BOARDS: &[(&str, Members)] = &[
         "TodayCardItem",
         Members::AllBut(&["cardNumber", "dueAtMillis", "deadlineTzMode", "recurrence"]),
     ),
-    ("RollupSettings", Members::AllBut(&["propertyId"])),
+    (
+        "RollupSettings",
+        Members::AllBut(&["propertyId", "relationPropertyId"]),
+    ),
     ("RollupSource", Members::AsWritten),
     ("RollupAggregate", Members::AsWritten),
     ("BoardComputed", Members::All),

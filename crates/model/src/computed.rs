@@ -8,10 +8,11 @@
 //! ([`ComputedPlan::evaluate`]).
 
 mod board;
+mod linked;
 mod preview;
 mod rollup;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::card_property::{CardPropertyDefinition, CardPropertyError, PropertyType};
 use crate::formula::{self, Formula, FormulaErrorKind, FormulaType};
@@ -19,6 +20,8 @@ use crate::formula::{self, Formula, FormulaErrorKind, FormulaType};
 pub use board::{
     BoardCards, BoardComputed, BoardSource, COMPUTED_TEXT_BYTES, CardSource, ComputedCard,
 };
+use linked::Links;
+pub use linked::{LINKED_CARDS_MAX, LinkedBoard, LinkedBoards, linked_card_ids, rolled_up_boards};
 pub use preview::{FORMULA_PREVIEW_CARDS, FormulaPreview, FormulaPreviewRequest};
 use rollup::RollupRead;
 pub use rollup::{RollupAggregate, RollupSettings, RollupSource};
@@ -33,6 +36,10 @@ pub struct ComputedPlan {
     steps: Vec<Step>,
     /// The type each computed property comes to, by its identifier.
     types: HashMap<String, FormulaType>,
+    /// The rollups that are the least or the greatest of linked cards: a number, as their
+    /// type says, or a date, as the property of the linked cards is when they are read. A
+    /// formula reads them as the one of the two its operands take.
+    bounds_of_linked: HashSet<String>,
 }
 
 /// One computed property of the plan.
@@ -52,6 +59,16 @@ impl Step {
     fn id(&self) -> &str {
         match self {
             Self::Formula { id, .. } | Self::Rollup { id, .. } => id,
+        }
+    }
+
+    /// The linked cards it gathers from, if it is a rollup of such.
+    fn links<'b>(&self, board: &BoardCards<'b>) -> Option<Links<'b>> {
+        match self {
+            Self::Rollup { settings, .. } if settings.source == RollupSource::Relation => {
+                Some(Links::of(settings, board))
+            }
+            Self::Rollup { .. } | Self::Formula { .. } => None,
         }
     }
 }
@@ -74,7 +91,9 @@ impl ComputedPlan {
     /// Returns [`CardPropertyError::InvalidFormula`] for a formula that cannot be read,
     /// names a property that is not there (or a name two have), reads one a formula does
     /// not read, or mixes types; [`CardPropertyError::InvalidRollup`] for a rollup of
-    /// what it cannot gather; [`CardPropertyError::ComputedCycle`] where computed
+    /// what it cannot gather, or by a relation the board does not have (which property of
+    /// linked cards it reads is not asked: theirs is another board, and one it is not
+    /// there on comes to nothing); [`CardPropertyError::ComputedCycle`] where computed
     /// properties read each other in a circle; and
     /// [`CardPropertyError::TooManyComputedProperties`] past [`MAX_COMPUTED_PROPERTIES`].
     pub fn of(definitions: &[CardPropertyDefinition]) -> Result<Self, CardPropertyError> {
@@ -156,9 +175,11 @@ impl ComputedPlan {
             }
             PropertyType::Rollup => Ok(Some(Pending {
                 definition,
+                // The property of linked cards is one of their board, not of this one.
                 reads: definition
                     .rollup
                     .as_ref()
+                    .filter(|settings| settings.source != RollupSource::Relation)
                     .and_then(|settings| settings.property_id.clone())
                     .into_iter()
                     .collect(),
@@ -230,21 +251,31 @@ impl ComputedPlan {
                     self.types.insert(id, FormulaType::Text);
                     return Ok(());
                 };
-                let formula = parsed
-                    .check(|name| {
+                let check = |bound_of_linked: FormulaType| {
+                    parsed.clone().check(|name| {
                         let found = resolve(definitions, name)?;
                         if found.id == definition.id {
                             return Err(FormulaErrorKind::Cycle);
+                        }
+                        if self.bounds_of_linked.contains(&found.id) {
+                            return Ok((found.id.clone(), bound_of_linked));
                         }
                         let value_type = self
                             .read_type(found)
                             .ok_or(FormulaErrorKind::UnsupportedProperty)?;
                         Ok((found.id.clone(), value_type))
                     })
-                    .map_err(|error| CardPropertyError::InvalidFormula {
-                        id: id.clone(),
-                        error,
-                    })?;
+                };
+                let formula = match check(FormulaType::Number) {
+                    Err(error) if error.kind == FormulaErrorKind::TypeMismatch => {
+                        check(FormulaType::Date).or(Err(error))
+                    }
+                    checked => checked,
+                }
+                .map_err(|error| CardPropertyError::InvalidFormula {
+                    id: id.clone(),
+                    error,
+                })?;
                 self.types.insert(id.clone(), formula.value_type());
                 self.steps.push(Step::Formula { id, formula });
             }
@@ -255,18 +286,23 @@ impl ComputedPlan {
                 };
                 let read = match settings.property_id.as_deref() {
                     None => RollupRead::Nothing,
+                    Some(_) if settings.source == RollupSource::Relation => RollupRead::Linked,
                     Some(read) => definitions
                         .iter()
                         .find(|other| other.id == read)
                         .and_then(|other| self.read_type(other))
                         .map_or(RollupRead::Unreadable, RollupRead::Of),
                 };
-                let value_type = settings.value_type(read).map_err(|reason| {
-                    CardPropertyError::InvalidRollup {
+                let value_type = settings
+                    .check_relation(definitions)
+                    .and_then(|()| settings.value_type(read))
+                    .map_err(|reason| CardPropertyError::InvalidRollup {
                         id: id.clone(),
                         reason,
-                    }
-                })?;
+                    })?;
+                if settings.bounds_linked_cards() {
+                    self.bounds_of_linked.insert(id.clone());
+                }
                 self.types.insert(id.clone(), value_type);
                 self.steps.push(Step::Rollup { id, settings });
             }
