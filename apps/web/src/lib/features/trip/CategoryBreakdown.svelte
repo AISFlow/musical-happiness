@@ -1,42 +1,61 @@
 <!--
-  Where a trip's money went: each kind of expense from the most spent on, with
+  Where a trip's money went: every kind of expense, from the most spent on, with
   its sum in the home currency, its part of the whole, and that part as a bar.
   The bars are one measure, so one colour; the words and numbers beside them
-  say all that the bars do.
+  say all that the bars do. A kind with expenses is pressed for them: the list
+  is narrowed to that kind, and pressed again to all.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { categoryShares, formatShare } from '$lib/logic/trip-expense-summary.ts';
+  import type { CategoryBucket } from '$lib/logic/trip-budget.ts';
+  import { formatShare, type ExpenseFilter } from '$lib/logic/trip-expense-summary.ts';
   import { formatMoney } from '$lib/logic/trip-settle.ts';
-  import type { TripCategoryTotal } from '$lib/state/trip-types.ts';
+  import type { TripExpenseCategory } from '$lib/state/trip-types.ts';
 
   import { categoryName } from './trip-format.ts';
 
   interface Props {
-    totals: readonly TripCategoryTotal[];
+    kinds: readonly CategoryBucket[];
     /** The home currency, which the sums are in. */
     currency: string;
     locale: string;
+    /** The kind the list is narrowed to; empty for none. */
+    chosen: ExpenseFilter['category'];
+    onChoose: (category: TripExpenseCategory) => void;
   }
 
-  let { totals, currency, locale }: Props = $props();
-
-  const rows = $derived(categoryShares(totals));
+  let { kinds, currency, locale, chosen, onChoose }: Props = $props();
 </script>
 
 <ul class="breakdown" aria-label={m.trip_by_category()} data-testid="trip-category-breakdown">
-  {#each rows as row (row.category)}
+  {#each kinds as row (row.category)}
     <li data-testid="trip-category-share" data-category={row.category}>
-      <span class="line">
-        <span>{categoryName(row.category)}</span>
-        <span class="sum">
-          {formatMoney(row.homeMinor, currency, locale)}
-          <span class="share">{formatShare(row.share, locale)}</span>
+      {#snippet share()}
+        <span class="line">
+          <span>{categoryName(row.category)}</span>
+          <span class="sum">
+            {formatMoney(row.homeMinor, currency, locale)}
+            <span class="share">{formatShare(row.share, locale)}</span>
+          </span>
         </span>
-      </span>
-      <span class="track" aria-hidden="true">
-        <span class="bar" style:--share={`${String(row.share * 100)}%`}></span>
-      </span>
+        <span class="track" aria-hidden="true">
+          <span class="bar" style:--share={`${String(row.share * 100)}%`}></span>
+        </span>
+      {/snippet}
+      {#if row.count > 0}
+        <button
+          type="button"
+          class="row"
+          aria-pressed={chosen === row.category}
+          onclick={() => {
+            onChoose(row.category);
+          }}
+        >
+          {@render share()}
+        </button>
+      {:else}
+        <span class="row none">{@render share()}</span>
+      {/if}
     </li>
   {/each}
 </ul>
@@ -45,14 +64,37 @@
   .breakdown {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.5rem;
     align-content: start;
     font-size: var(--text-sm);
   }
-  .breakdown li {
+  .row {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
+    align-content: center;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-md);
+    text-align: start;
+  }
+  .row.none {
+    min-height: 0;
+    color: var(--muted-foreground);
+  }
+  button.row:hover {
+    background: var(--muted);
+  }
+  button.row:hover .track {
+    background: var(--background);
+  }
+  button.row[aria-pressed='true'] {
+    background: color-mix(in oklab, var(--primary) 12%, transparent);
+    color: var(--primary);
+  }
+  button.row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   .line {
     display: flex;

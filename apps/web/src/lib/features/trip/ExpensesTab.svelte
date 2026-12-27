@@ -1,13 +1,16 @@
 <!--
-  Expenses and settling up: who is on the trip and on which days, the
-  expenses by day in the currencies they were paid in (with receipts), narrowed
-  by a filter, and the settlement in the home currency. A trip shared by its
+  Expenses and settling up: who is on the trip and on which days, what was spent
+  against the budget, by day and by kind, the settlement in the home currency, and
+  the expenses by day in the currencies they were paid in (with receipts), narrowed
+  by a filter or by a day or a kind pressed above. A trip shared by its
   link without its expenses (`share_hide_expenses`) says so instead.
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { categoryBuckets, dailyPace } from '$lib/logic/trip-budget.ts';
   import {
     filterExpenses,
     newExpenseDay,
@@ -18,14 +21,17 @@
   } from '$lib/logic/trip-expense-summary.ts';
   import { formatMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
-  import type { TripExpense, TripTraveler } from '$lib/state/trip-types.ts';
+  import type { TripExpense, TripExpenseCategory, TripTraveler } from '$lib/state/trip-types.ts';
 
+  import BudgetGauge from './BudgetGauge.svelte';
+  import CategoryBreakdown from './CategoryBreakdown.svelte';
+  import DailyPace from './DailyPace.svelte';
   import ExpenseDrawer from './ExpenseDrawer.svelte';
   import ExpenseFilters from './ExpenseFilters.svelte';
   import SettlementPanel from './SettlementPanel.svelte';
   import TravelerDrawer from './TravelerDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import { categoryName, shortDate, type TripShown } from './trip-format.ts';
+  import { categoryName, EXPENSE_CATEGORIES, shortDate, type TripShown } from './trip-format.ts';
   import { settlementText } from './trip-settlement-text.ts';
   import Vouchers from './Vouchers.svelte';
 
@@ -132,6 +138,39 @@
       : undefined,
   );
 
+  const pace = $derived(
+    dailyPace({
+      startDate: trip.settings.startDate,
+      endDate: trip.settings.endDate,
+      noteDays: trip.notes.map((note) => (note.sectionKind === 'day' ? note.dayDate : undefined)),
+      today,
+      budgetMinor: trip.settlement?.budgetHomeMinor,
+      totalsByDay: trip.settlement?.totalsByDay ?? [],
+    }),
+  );
+  const paidDays = $derived(new Set(trip.expenses.map((one) => one.expenseDate)));
+  const kinds = $derived(
+    categoryBuckets(EXPENSE_CATEGORIES, trip.settlement?.totalsByCategory ?? [], trip.expenses),
+  );
+
+  /**
+   * Shows the expenses of a day or a kind pressed above the list: all of them, as its bar
+   * counts them all, so whatever else narrowed the list is let go. Pressed again, all are back.
+   */
+  function narrowTo(part: Partial<ExpenseFilter>): void {
+    const next = { ...NO_EXPENSE_FILTER, ...part };
+    if (sameFilter(next, filter)) {
+      chosenFilter = NO_EXPENSE_FILTER;
+      return;
+    }
+    chosenFilter = next;
+    listHeading?.focus({ preventScroll: true });
+    listHeading?.scrollIntoView({
+      block: 'start',
+      behavior: prefersReducedMotion.current ? 'auto' : 'smooth',
+    });
+  }
+
   /** An expense just added is not left hidden by the filter, as if it had not been saved. */
   function showAdded(expense: TripExpense): void {
     if (filterExpenses([expense], chosenFilter, trip.travelers).length === 0) {
@@ -186,6 +225,33 @@
   </section>
 
   {#if trip.settlement}
+    {#if listed || typeof trip.settlement.budgetHomeMinor === 'number'}
+      <section class="block" aria-labelledby="spend-title" data-testid="trip-spend">
+        <h2 id="spend-title" class="block-title">{m.trip_spend_title()}</h2>
+        <BudgetGauge settlement={trip.settlement} {locale} />
+        {#if listed}
+          <DailyPace
+            {pace}
+            {paidDays}
+            currency={trip.settlement.homeCurrency}
+            {locale}
+            day={filter.day}
+            onDay={(day: string) => {
+              narrowTo({ day });
+            }}
+          />
+          <CategoryBreakdown
+            {kinds}
+            currency={trip.settlement.homeCurrency}
+            {locale}
+            chosen={filter.category}
+            onChoose={(category: TripExpenseCategory) => {
+              narrowTo({ category });
+            }}
+          />
+        {/if}
+      </section>
+    {/if}
     <SettlementPanel
       settlement={trip.settlement}
       rates={trip.settings.exchangeRates}
@@ -308,6 +374,7 @@
   }
   .block-title {
     font-weight: 500;
+    scroll-margin-top: 0.75rem;
   }
   .muted {
     color: var(--muted-foreground);

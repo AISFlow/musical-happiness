@@ -46,6 +46,7 @@
     onwheel,
   }: Props = $props();
 
+  const chosen = $derived(placed.find((stop) => stop.id === selected));
   const at = (point: GeoPoint): { x: number; y: number } => toScreen(point, view, width, height);
 </script>
 
@@ -136,6 +137,19 @@
         <text text-anchor="middle" dy="4">{numbers.get(stop.id) ?? ''}</text>
       </g>
     {/each}
+    {#if chosen}
+      {@const p = at(chosen)}
+      <!-- Drawn again over the pins beside it: its own stays in the order of the days, for the keys. -->
+      <g
+        class="map-pin over"
+        data-selected
+        aria-hidden="true"
+        transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
+      >
+        <circle class="pin-dot" r="15" />
+        <text text-anchor="middle" dy="4">{numbers.get(chosen.id) ?? ''}</text>
+      </g>
+    {/if}
   {/if}
 </svg>
 {#if empty}
@@ -185,6 +199,9 @@
   }
   .map-pin[data-selected] .pin-dot {
     fill: var(--destructive);
+  }
+  .map-pin.over {
+    pointer-events: none;
   }
   .map-pin:focus-visible .pin-dot {
     stroke: var(--ring);

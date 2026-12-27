@@ -1,6 +1,6 @@
 /**
  * A trip's expenses as its money pane lists them: the day a new one starts on,
- * the ones a filter leaves (its kind, who paid, the currency, words of it),
+ * the ones a filter leaves (its kind, who paid, the currency, its day, words of it),
  * what those come to in the currencies they were paid in, and each kind's part
  * of the whole. The sums in the home currency are the settlement's own
  * (`TripSettlementSummary`): nothing is converted here.
@@ -44,6 +44,8 @@ export interface ExpenseFilter {
   /** The id of the traveler who paid. */
   payer: string;
   currency: string;
+  /** The day it was paid on, `YYYY-MM-DD`. */
+  day: string;
   query: string;
 }
 
@@ -51,6 +53,7 @@ export const NO_EXPENSE_FILTER: ExpenseFilter = {
   category: '',
   payer: '',
   currency: '',
+  day: '',
   query: '',
 };
 
@@ -60,7 +63,7 @@ export function expenseCurrencies(expenses: readonly TripExpense[]): string[] {
 }
 
 /**
- * The filter without what is no longer there to choose: a kind or a currency
+ * The filter without what is no longer there to choose: a kind, a currency or a day
  * whose last expense was deleted, a traveler who was taken off the trip. Its
  * control is gone from the page, and it would hide every expense for no reason
  * the reader can see. One currency alone is no choice either.
@@ -75,6 +78,7 @@ export function standingFilter(
     category: expenses.some((one) => one.category === filter.category) ? filter.category : '',
     payer: travelers.some((one) => one.id === filter.payer) ? filter.payer : '',
     currency: currencies.length > 1 && currencies.includes(filter.currency) ? filter.currency : '',
+    day: expenses.some((one) => one.expenseDate === filter.day) ? filter.day : '',
     query: filter.query,
   };
 }
@@ -85,13 +89,16 @@ export function sameFilter(a: ExpenseFilter, b: ExpenseFilter): boolean {
     a.category === b.category &&
     a.payer === b.payer &&
     a.currency === b.currency &&
+    a.day === b.day &&
     a.query === b.query
   );
 }
 
 /** Whether the filter narrows anything. */
 export function isFiltering(filter: ExpenseFilter): boolean {
-  return Boolean(filter.category || filter.payer || filter.currency || filter.query.trim());
+  return Boolean(
+    filter.category || filter.payer || filter.currency || filter.day || filter.query.trim(),
+  );
 }
 
 /** The expenses the filter leaves: the words are looked for in the title, the memo and the payer's name. */
@@ -106,6 +113,7 @@ export function filterExpenses(
     if (filter.category && expense.category !== filter.category) return false;
     if (filter.payer && expense.paidByTravelerId !== filter.payer) return false;
     if (filter.currency && expense.currency.toUpperCase() !== filter.currency) return false;
+    if (filter.day && expense.expenseDate !== filter.day) return false;
     if (!words) return true;
     const payer = names.get(expense.paidByTravelerId ?? '') ?? '';
     return [expense.title, expense.notes, payer].some((text) => foldCase(text).includes(words));

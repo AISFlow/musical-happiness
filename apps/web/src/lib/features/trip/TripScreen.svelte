@@ -1,13 +1,12 @@
 <!--
   A trip: its title and sums, and a stage of three panes, the notes (an
   overview, a note a day, the Plan B), the open note, and beside them the map
-  of the places the notes name with the money (expenses and settling up). The
-  stage is as wide as the screen: three panes on a large monitor, the notes
+  of the places the notes name with its timeline (`TripMapPane`) and the money
+  (expenses and settling up). The stage is as wide as the screen: three panes on a large monitor, the notes
   over the note beside the map and money on a laptop, and one pane at a time
-  on a phone (`tab`). The map and the notes' list follow the open note as it is
-  typed: its places and tasks are read from its room's document, the others'
-  from the trip as read. The
-  same for the reader's trip (`edit`, changes allowed by its role) and one read
+  on a phone (`tab`). The map, the notes' list and what is saved of the trip follow
+  the open note as it is typed: it is read from its room's document, the others
+  from the trip as read. The same for the reader's trip (`edit`, changes allowed by its role) and one read
   by its link (none).
 -->
 <script lang="ts">
@@ -15,24 +14,24 @@
   import { MediaQuery } from 'svelte/reactivity';
 
   import { countTasks } from '$lib/editor/body-text.ts';
+  import type { DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { daySummary, notePlaces } from '$lib/logic/trip-places.ts';
   import { browserTimeZone } from '$lib/regional.ts';
   import type { MapBasemapConfig } from '$lib/state/backend.ts';
   import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import type { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
-  import type { NotePlace, TripNotePlace } from '$lib/state/trip-types.ts';
+  import type { TripNote, TripNotePlace } from '$lib/state/trip-types.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
 
   import ExpensesTab from './ExpensesTab.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import { noteName, placesMap, type TripShown, type TripTabName } from './trip-format.ts';
+  import { noteName, type TripShown, type TripTabName } from './trip-format.ts';
   import TripHead from './TripHead.svelte';
+  import TripMapPane from './TripMapPane.svelte';
   import TripNotePane from './TripNotePane.svelte';
   import TripNotesNav from './TripNotesNav.svelte';
-  import TripPlaceTools from './TripPlaceTools.svelte';
-  import TripRouteCalc, { type RoutePlaceOption } from './TripRouteCalc.svelte';
-  import TripRouteMap from './TripRouteMap.svelte';
+  import TripPassportButton from './TripPassportButton.svelte';
 
   interface Props {
     trip: TripShown;
@@ -85,9 +84,6 @@
     onInsertPlace,
   }: Props = $props();
 
-  /** The map of the open note alone, or of the whole trip. */
-  let wholeTrip = $state(false);
-
   const note = $derived(trip.notes.find((one) => one.id === noteId));
   /**
    * Today where the device is, which goes along on the trip, not where the account's
@@ -116,13 +112,10 @@
   });
 
   /**
-   * The open note's places and tasks as its room's document has them now: once the
-   * server's document has arrived, and while it reads as a body; until then,
-   * and after, those of the trip as read.
+   * The open note as its room's document has it now: once the server's document has
+   * arrived, and while it reads as a body; until then, and after, that of the trip as read.
    */
-  let live = $state.raw<
-    { noteId: string; places: NotePlace[]; tasks: { total: number; checked: number } } | undefined
-  >(undefined);
+  let live = $state.raw<{ noteId: string; body: DocNode | null } | undefined>(undefined);
   $effect(() => {
     const doc = open?.room?.doc;
     const id = open?.noteId;
@@ -137,8 +130,7 @@
           .then(({ bodyOfDoc }) => {
             if (!alive) return;
             const body = bodyOfDoc(doc);
-            const tasks = body ? countTasks(body) : { total: 0, checked: 0 };
-            live = body === undefined ? undefined : { noteId: id, places: notePlaces(body), tasks };
+            live = body === undefined ? undefined : { noteId: id, body };
           })
           .catch(() => {
             if (alive) live = undefined;
@@ -154,76 +146,43 @@
     };
   });
 
-  /** The trip's notes, the open one's tasks counted as it is being written. */
-  const notes = $derived.by(() => {
-    const written = live;
-    if (!written) return trip.notes;
-    return trip.notes.map((one) =>
-      one.id === written.noteId
-        ? { ...one, tasksDone: written.tasks.checked, tasksTotal: written.tasks.total }
-        : one,
-    );
-  });
-
-  /** The trip's places and days, the open note's as it is being written. */
-  const places = $derived.by((): { places: TripNotePlace[]; days: TripShown['daySummaries'] } => {
-    const written = live && trip.notes.find((one) => one.id === live?.noteId);
-    if (!live || !written) return { places: trip.extractedPlaces, days: trip.daySummaries };
-    const mine = live.places.map((place) => ({
+  /** The trip on the screen: its notes, places and days with the open note as it is being written. */
+  const shown = $derived.by((): TripShown => {
+    const at = live ? trip.notes.findIndex((one) => one.id === live?.noteId) : -1;
+    const read = trip.notes[at];
+    if (!live || !read) return trip;
+    const { body } = live;
+    const { total, checked } = body ? countTasks(body) : { total: 0, checked: 0 };
+    const written: TripNote = {
+      ...read,
+      body: body && { ...body },
+      tasksDone: checked,
+      tasksTotal: total,
+    };
+    const found = notePlaces(body);
+    const mine = found.map((place): TripNotePlace => ({
       ...place,
-      noteId: written.id,
-      sectionKind: written.sectionKind,
-      ...(written.dayDate ? { dayDate: written.dayDate } : {}),
+      noteId: read.id,
+      sectionKind: read.sectionKind,
+      ...(read.dayDate ? { dayDate: read.dayDate } : {}),
     }));
-    const others = trip.extractedPlaces.filter((place) => place.noteId !== written.id);
-    const at = trip.notes.findIndex((one) => one.id === written.id);
     const before = new Set(trip.notes.slice(0, at).map((one) => one.id));
+    const others = trip.extractedPlaces.filter((place) => place.noteId !== read.id);
     return {
-      places: [
-        ...others.filter((p) => before.has(p.noteId)),
+      ...trip,
+      notes: trip.notes.with(at, written),
+      extractedPlaces: [
+        ...others.filter((place) => before.has(place.noteId)),
         ...mine,
-        ...others.filter((p) => !before.has(p.noteId)),
+        ...others.filter((place) => !before.has(place.noteId)),
       ],
-      days: trip.daySummaries.map((day) =>
-        day.noteId === written.id ? daySummary(written, live?.places ?? []) : day,
+      daySummaries: trip.daySummaries.map((day) =>
+        day.noteId === read.id ? daySummary(written, found) : day,
       ),
     };
   });
-  const day = $derived(places.days.find((one) => one.noteId === noteId));
-  const noteHasPlaces = $derived(places.places.some((place) => place.noteId === noteId));
-  const mapped = $derived(
-    placesMap(places.places, places.days, wholeTrip || !noteHasPlaces ? undefined : noteId),
-  );
-  const totalKm = $derived(places.days.reduce((sum, one) => sum + one.distanceKm, 0));
-  /** The day the map shows, when it shows one note's: its picture is of that day. */
-  const shownDay = $derived(wholeTrip || !noteHasPlaces ? undefined : (note?.dayDate ?? undefined));
-  /** The map service's picture of the days shown, where the trip may use it. */
-  const picture = $derived(
-    edit && trip.geoStatus?.externalGeoAllowed
-      ? async (width: number, height: number, signal: AbortSignal) => {
-          const store = edit;
-          const api = await store.api();
-          return api.staticMap(
-            store.workspaceId,
-            store.tripId,
-            { day: shownDay, width, height },
-            signal,
-          );
-        }
-      : undefined,
-  );
-
-  const geoToolsAllowed = $derived(Boolean(edit && trip.settings.allowExternalGeo));
-  const routePlaces = $derived<RoutePlaceOption[]>(
-    [...mapped.stops, ...mapped.lodgings, ...mapped.planB]
-      .filter((place) => Number.isFinite(place.lat) && Number.isFinite(place.lng))
-      .map((place) => ({
-        id: place.id,
-        label: place.title || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`,
-        lat: place.lat,
-        lng: place.lng,
-      })),
-  );
+  const day = $derived(shown.daySummaries.find((one) => one.noteId === noteId));
+  const totalKm = $derived(shown.daySummaries.reduce((sum, one) => sum + one.distanceKm, 0));
 
   function deleteNote(): void {
     if (!edit || !note) return;
@@ -237,22 +196,26 @@
 
 <div class="trip-screen" data-testid="trip-screen" data-pane={tab}>
   <TripHead
-    {trip}
+    trip={shown}
     {edit}
     {own}
     {totalKm}
-    hasLivePlaces={places.places.length > 0}
+    hasLivePlaces={shown.extractedPlaces.length > 0}
     {tab}
     {onTab}
-    tools={pageTools}
     {notice}
     {onReplace}
-  />
+  >
+    {#snippet tools()}
+      <TripPassportButton trip={shown} shared={edit === undefined} {files} {locale} />
+      {@render pageTools?.()}
+    {/snippet}
+  </TripHead>
   <div class="trip-stage" data-testid="trip-stage">
     <div class="trip-notes">
       <TripNotesNav
-        {notes}
-        days={places.days}
+        notes={shown.notes}
+        days={shown.daySummaries}
         startDate={trip.settings.startDate}
         {today}
         selected={noteId}
@@ -283,45 +246,11 @@
       {/if}
     </div>
     <aside class="trip-side" aria-label={m.trip_tab_map()}>
-      <section class="trip-map" data-testid="trip-map-pane">
-        <div class="trip-map-head">
-          <span class="trip-map-title">{m.trip_route_map()}</span>
-          {#if noteHasPlaces}
-            <button
-              type="button"
-              class="trip-map-scope"
-              aria-pressed={wholeTrip}
-              data-testid="trip-map-whole"
-              onclick={() => (wholeTrip = !wholeTrip)}
-            >
-              {m.trip_all_days()}
-            </button>
-          {/if}
-        </div>
-        {#if mapped.stops.length + mapped.lodgings.length + mapped.planB.length > 0}
-          <TripRouteMap
-            stops={mapped.stops}
-            numbers={mapped.numbers}
-            lodgings={mapped.lodgings}
-            planB={mapped.planB}
-            selected={undefined}
-            onSelect={() => undefined}
-            fitKey={wholeTrip || !noteHasPlaces ? 'all' : (noteId ?? 'all')}
-            {picture}
-            {basemap}
-          />
-        {:else}
-          <p class="trip-map-empty" data-testid="trip-map-empty">{m.trip_map_empty()}</p>
-        {/if}
-      </section>
-      {#if geoToolsAllowed && edit}
-        <div class="trip-geo" data-testid="trip-geo-tools">
-          {#if routePlaces.length >= 2}
-            <TripRouteCalc {edit} places={routePlaces} />
-          {/if}
-          <TripPlaceTools {edit} geoStatus={trip.geoStatus} {onInsertPlace} />
-        </div>
-      {/if}
+      <div class="trip-way">
+        {#key trip.container.id}
+          <TripMapPane trip={shown} {edit} {noteId} {onNote} {basemap} {onInsertPlace} />
+        {/key}
+      </div>
       <section class="trip-money" data-testid="trip-money-pane">
         {#key trip.container.id}
           <ExpensesTab {trip} {edit} {files} {locale} {today} {activeDayDate} />
@@ -367,57 +296,18 @@
   [data-pane='map'] .trip-notes,
   [data-pane='map'] .trip-money,
   [data-pane='money'] .trip-notes,
-  [data-pane='money'] .trip-map,
-  [data-pane='money'] .trip-geo {
+  [data-pane='money'] .trip-way {
     display: none;
   }
-  .trip-geo {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.75rem;
-  }
+  .trip-way,
   .trip-side {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
     align-content: start;
+  }
+  .trip-side {
     padding: 0.75rem;
-  }
-  .trip-map {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(18rem, 1fr);
-    gap: 0.5rem;
-    min-height: 22rem;
-  }
-  .trip-map-head {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .trip-map-title {
-    font-size: var(--text-sm);
-    font-weight: 500;
-  }
-  .trip-map-scope {
-    min-height: 2.75rem;
-    margin-inline-start: auto;
-    padding: 0 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    font-size: var(--text-sm);
-  }
-  .trip-map-scope:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-  }
-  .trip-map-scope[aria-pressed='true'] {
-    background: var(--accent);
-  }
-  .trip-map-empty {
-    padding: 1rem;
-    color: var(--muted-foreground);
-    font-size: var(--text-sm);
   }
   /* A laptop: the notes over the open note, beside the map over the money. */
   @media (min-width: 1024px) {
@@ -437,8 +327,7 @@
       overscroll-behavior: contain;
       border-inline-start: 1px solid var(--border);
     }
-    [data-pane] .trip-map,
-    [data-pane] .trip-geo {
+    [data-pane] .trip-way {
       display: grid;
     }
     [data-pane] .trip-money {
@@ -467,16 +356,10 @@
     .trip-stage {
       grid-template-columns: 18rem minmax(0, 1fr) minmax(28rem, 38rem);
     }
-    .trip-map {
-      min-height: 28rem;
-    }
   }
   @media (min-width: 2200px) {
     .trip-stage {
       grid-template-columns: 20rem minmax(0, 1fr) minmax(32rem, 44rem);
-    }
-    .trip-map {
-      min-height: 32rem;
     }
   }
 </style>

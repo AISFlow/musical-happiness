@@ -18,6 +18,7 @@ import {
   noteItem,
   openSeededTrip,
   overflowOf,
+  smallTargets,
   snapshotOf,
   tripScreen,
   type SeededTrip,
@@ -472,6 +473,23 @@ test('the companions’ link, and the trip read by it without signing in', async
   await expect(page.getByTestId('trip-settle-total')).toBeVisible();
   expect(await overflowOf(page)).toBeLessThanOrEqual(0);
 
+  // What the reader takes along: the calendar, and a passport of what the link shows.
+  const [calendar] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('trip-calendar').click(),
+  ]);
+  expect(calendar.suggestedFilename()).toMatch(/\.ics$/);
+  await page.getByTestId('trip-passport-open').click();
+  const passport = page.getByTestId('trip-passport');
+  await expect(
+    passport.frameLocator('iframe').getByRole('heading', { name: 'Synthetic Coast Trip' }),
+  ).toBeVisible();
+  await expect(passport.getByRole('checkbox')).toHaveCount(0);
+  expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+  await page.keyboard.press('Escape');
+  await expect(passport).toBeHidden();
+  await expect(page.getByTestId('trip-passport-open')).toBeFocused();
+
   // A change is read again when the page comes back into view.
   shared.notes.push({ ...shared.notes[0], id: 'note-new', title: 'Rainy day ideas', order: 'z' });
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -562,6 +580,14 @@ test.describe('on a phone', () => {
       if (pane === 'notes') await noteEditor(page);
       await sweep(pane);
     }
+    await page.getByTestId('trip-passport-open').click();
+    await expect(page.getByTestId('trip-passport-preview')).toBeVisible();
+    // It opens growing: measured on its way, everything in it is smaller than it is.
+    await page.getByTestId('trip-passport').evaluate(async (dialog) => {
+      await Promise.all(dialog.getAnimations().map((one) => one.finished));
+    });
+    await sweep('passport', 'trip-passport');
+    await page.keyboard.press('Escape');
     await drawer(page.getByTestId('trip-settings'), 'trip-settings-drawer');
     await drawer(page.getByTestId('trip-add-expense'), 'trip-expense-drawer');
     await drawer(page.getByTestId('trip-add-traveler'), 'trip-traveler-drawer');
@@ -606,34 +632,4 @@ async function sharedJson(page: Page, trip: SeededTrip) {
       updatedAt: 1,
     },
   };
-}
-
-/** The controls of the trip shorter or narrower than a finger, named by test id or text. */
-function smallTargets(page: Page, within = 'trip-screen'): Promise<string[]> {
-  return page.evaluate(
-    (root) =>
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          `[data-testid="${root}"] :is(button, a[href], input:not([type="hidden"]), select, [role="switch"], [role="tab"], [role="button"])`,
-        ),
-      ].flatMap((control) => {
-        // A switch or a box to tick is reached by its label.
-        const labelled =
-          control.getAttribute('role') === 'switch' ||
-          (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type));
-        const target = labelled ? (control.closest('label') ?? control) : control;
-        const box = target.getBoundingClientRect();
-        const style = getComputedStyle(control);
-        if (box.width === 0 || box.height === 0 || style.visibility === 'hidden') return [];
-        if (control.closest('[inert], [aria-hidden="true"], .sr-only, [data-body-editor]'))
-          return [];
-        if (box.width >= 43.5 && box.height >= 43.5) return [];
-        const name =
-          control.dataset.testid ?? control.getAttribute('aria-label') ?? control.textContent;
-        return [
-          `${name.trim().slice(0, 30)} ${String(Math.round(box.width))}×${String(Math.round(box.height))}`,
-        ];
-      }),
-    within,
-  );
 }

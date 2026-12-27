@@ -5,11 +5,6 @@
   editor renames the note, sets its day, and deletes it once that is confirmed.
 -->
 <script lang="ts">
-  import CarIcon from '@lucide/svelte/icons/car';
-  import FootprintsIcon from '@lucide/svelte/icons/footprints';
-  import PlaneIcon from '@lucide/svelte/icons/plane';
-  import ShipIcon from '@lucide/svelte/icons/ship';
-  import TrainFrontIcon from '@lucide/svelte/icons/train-front';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import type { Snippet } from 'svelte';
 
@@ -21,6 +16,7 @@
   import type { TripStore } from '$lib/state/trip.svelte.ts';
 
   import { circled, duration, km } from './trip-format.ts';
+  import TripModeIcon from './TripModeIcon.svelte';
 
   interface Props {
     note: TripNote;
@@ -120,19 +116,7 @@
       {#each day.legs as leg (leg.toOrdinal)}
         <span class="note-leg">
           <span>{circled(leg.fromOrdinal)}→{circled(leg.toOrdinal)}</span>
-          {#if leg.mode === 'drive'}
-            <CarIcon class="size-3.5 shrink-0" aria-hidden="true" />
-          {:else if leg.mode === 'walk'}
-            <FootprintsIcon class="size-3.5 shrink-0" aria-hidden="true" />
-          {:else if leg.mode === 'transit'}
-            <TrainFrontIcon class="size-3.5 shrink-0" aria-hidden="true" />
-          {:else if leg.mode === 'flight'}
-            <PlaneIcon class="size-3.5 shrink-0" aria-hidden="true" />
-          {:else if leg.mode === 'ferry'}
-            <ShipIcon class="size-3.5 shrink-0" aria-hidden="true" />
-          {:else}
-            <span aria-hidden="true">·</span>
-          {/if}
+          <TripModeIcon mode={leg.mode} />
           <span>{km(leg.distanceKm)} · {duration(leg.minutes)}</span>
         </span>
       {/each}
