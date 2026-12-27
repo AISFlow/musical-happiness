@@ -224,6 +224,9 @@ export interface ReaderApi {
   items(workspaceId: string, query: ReaderItemQuery, signal?: AbortSignal): Promise<ReaderItemPage>;
   item(workspaceId: string, itemId: string, signal?: AbortSignal): Promise<ReaderItemDetail>;
   patchItem(workspaceId: string, itemId: string, change: ReaderItemChange): Promise<ReaderItem>;
+  /** How far the item was read on this device, 0 to 1; undefined where nothing is known of it. */
+  progress?(workspaceId: string, itemId: string): Promise<number | undefined>;
+  keepProgress?(workspaceId: string, itemId: string, progress: number): void;
   deleteItem(workspaceId: string, itemId: string): Promise<void>;
   highlight(
     workspaceId: string,

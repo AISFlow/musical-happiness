@@ -155,6 +155,7 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     this.forgetCachedUser();
     try {
       await this.#http.request('/api/v1/logout', {}, { method: 'POST' });
+      await this.offline.wipe();
     } finally {
       this.forgetCachedUser();
     }

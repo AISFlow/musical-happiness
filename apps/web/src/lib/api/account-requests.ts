@@ -28,6 +28,7 @@ import type {
 } from '../state/backend.ts';
 import type { BoardCardTemplates } from '../state/board-card-template-types.ts';
 
+import { Offline } from '../state/offline.svelte.ts';
 import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
 import type { OrgDeletion } from '../state/security.ts';
 import type { SyncedBlocks } from '../state/synced-block-types.ts';
@@ -81,6 +82,10 @@ export class AccountRequests {
     import('./board-card-templates.ts').then(
       ({ ServerBoardCardTemplates }) => new ServerBoardCardTemplates(this.#http),
     ),
+  );
+  /** What is kept on this browser, its storage fetched once somebody is signed in (`offline.ts`). */
+  readonly offline = new Offline((ownerId, closed) =>
+    import('./offline.ts').then(({ openOffline }) => openOffline(this.#http, ownerId, closed)),
   );
   #userId: string | undefined;
   #userCacheGen = 0;
@@ -254,6 +259,7 @@ export class AccountRequests {
       { method: 'POST', json: request },
     );
     this.forgetCachedUser();
+    await this.offline.wipe();
     return asked.deleteAfter;
   }
 

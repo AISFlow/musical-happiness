@@ -99,8 +99,8 @@ export class ReaderStore {
     this.#feedsAsked += 1;
   }
 
-  /** Asks the feeds and the counts again; an answer to an earlier asking is dropped. */
-  async loadFeeds(): Promise<void> {
+  /** Asks the feeds and the counts again; an answer to an earlier asking is dropped. Asked `quiet`, says of no failure. */
+  async loadFeeds(quiet = false): Promise<void> {
     if (this.#isLeft()) return;
     const asked = ++this.#feedsAsked;
     this.#feeding?.abort();
@@ -114,7 +114,7 @@ export class ReaderStore {
       this.feeds = list.feeds;
       this.counts = list.counts;
     } catch (error) {
-      if (!this.#isLeft() && asked === this.#feedsAsked && !feeding.signal.aborted) {
+      if (!quiet && !this.#isLeft() && asked === this.#feedsAsked && !feeding.signal.aborted) {
         this.say(readerProblem(error));
       }
     }
@@ -163,8 +163,8 @@ export class ReaderStore {
     }
   }
 
-  /** Opens an item, and marks it read. Undefined closes it. */
-  async show(itemId: string | undefined): Promise<void> {
+  /** Opens an item, and marks it read; asked `again`, reads the one open and leaves its mark. Undefined closes it. */
+  async show(itemId: string | undefined, again = false): Promise<void> {
     if (this.#isLeft()) return;
     const asked = ++this.#itemAsked;
     this.#opening?.abort();
@@ -172,15 +172,15 @@ export class ReaderStore {
       [this.open, this.opening] = [undefined, false];
       return;
     }
-    if (this.open?.item.id === itemId) {
+    if (!again && this.open?.item.id === itemId) {
       this.opening = false;
       return;
     }
-    await this.#read(itemId, asked);
+    await this.#read(itemId, asked, !again);
   }
 
   /** Reads the item `itemId` into `open`, for the asking `asked`: a later asking wins. */
-  async #read(itemId: string, asked: number): Promise<void> {
+  async #read(itemId: string, asked: number, opens = true): Promise<void> {
     const since = this.#changes;
     const opening = new AbortController();
     this.#opening = opening;
@@ -192,7 +192,7 @@ export class ReaderStore {
       if (this.#isLeft() || asked !== this.#itemAsked) return;
       const reconciled = this.#since(detail.item, since);
       this.open = { ...detail, item: reconciled };
-      if (!reconciled.isRead) void this.change(reconciled, { isRead: true });
+      if (opens && !reconciled.isRead) void this.change(reconciled, { isRead: true });
     } catch (error) {
       if (!this.#isLeft() && asked === this.#itemAsked && !opening.signal.aborted) {
         this.open = undefined;
@@ -224,7 +224,7 @@ export class ReaderStore {
           if (this.#isLeft() || this.#removed[item.id]) return undefined;
           this.#mutated[item.id] = { at: ++this.#changes, item: changed };
           this.#replace(changed);
-          void this.loadFeeds();
+          void this.loadFeeds(true);
           return changed;
         } catch (error) {
           if (!this.#isLeft()) this.say(readerProblem(error));

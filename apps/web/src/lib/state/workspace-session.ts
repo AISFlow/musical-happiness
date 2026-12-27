@@ -72,11 +72,12 @@ function buildAccessLossEffects(store: Workspace): AccessLossEffects {
     },
     dropWorkspace(workspaceId: string) {
       dropWorkspaceAccess(store, workspaceId);
+      store.backend.offline?.leave([workspaceId]);
     },
     dropOrg(workspaces: readonly WorkspaceInfo[], orgId: string) {
-      for (const one of workspaces) {
-        if (one.orgId === orgId) dropWorkspaceAccess(store, one.id);
-      }
+      const lost = workspaces.filter((one) => one.orgId === orgId).map((one) => one.id);
+      for (const id of lost) dropWorkspaceAccess(store, id);
+      store.backend.offline?.leave(lost);
     },
     dropPersonal(workspaces: readonly WorkspaceInfo[]) {
       for (const one of workspaces) {
@@ -86,16 +87,19 @@ function buildAccessLossEffects(store: Workspace): AccessLossEffects {
     evictContainer(containerId: string) {
       store.embeddedBoards?.evictContainer(containerId);
       peekReferenceTitles(store)?.evictContainer(containerId);
+      store.backend.offline?.forgetContainers((id) => id === containerId);
     },
     pruneWorkspaces(workspaces: readonly WorkspaceInfo[]) {
       store.embeddedBoards?.pruneWorkspaces(workspaces);
       peekReferenceTitles(store)?.pruneWorkspaces(workspaces);
       const allowed = new Set(workspaces.filter(entry.isOpen).map((one) => one.id));
       store.transfers.pruneWorkspaces(allowed);
+      if (store.me) void store.backend.offline?.session(store.me.id, workspaces);
     },
     pruneContainers(workspaceId: string, allowed: ReadonlySet<string>) {
       store.embeddedBoards?.pruneContainers(workspaceId, allowed);
       peekReferenceTitles(store)?.pruneContainers(workspaceId, allowed);
+      store.backend.offline?.forgetContainers((id, of) => of === workspaceId && !allowed.has(id));
     },
   };
 }
@@ -264,6 +268,7 @@ export class WorkspaceSession {
       const { me, workspaces, settings, retentionDays } = bootstrap;
       store.me = me;
       store.workspaces = workspaces;
+      void store.backend.offline?.session(me.id, workspaces);
       store.defaultTrashRetentionDays = retentionDays;
       this.#takeSettings(settings);
       if (leaves?.(settings)) return;
@@ -350,6 +355,7 @@ export class WorkspaceSession {
   #over(status: 'signedOut' | 'leaving'): void {
     this.#sessionGen += 1;
     this.#store.status = status;
+    void this.#store.backend.offline?.wipe();
     this.leave(undefined, false);
     this.#store.workspaces = [];
     this.close();

@@ -139,7 +139,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly trips = lazyClient<Trips>(() =>
     import('./trips.ts').then(
       ({ ServerTrips }) =>
-        new ServerTrips(this.#http, (made) => {
+        new ServerTrips(this.#http, this.offline, (made) => {
           this.learnPlaces(made);
         }),
     ),
@@ -202,7 +202,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   );
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = lazyClient<FsrsApi>(() =>
-    import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
+    import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http, this.offline)),
   );
   /** Soft-landing migration wizard hub, fetched on demand (`migrations.ts`). */
   readonly migrations = lazyClient<MigrationHubApi>(() =>
@@ -235,7 +235,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   );
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
   readonly reader = lazyClient<ReaderApi>(() =>
-    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
+    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http, this.offline)),
   );
   /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
   readonly library = lazyClient<LibraryApi>(() =>
@@ -307,7 +307,8 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     const learn = (containers: readonly Schemas['Container'][]): void => {
       this.learnPlaces(containers);
     };
-    this.wiki = new ServerWikis(request, learn);
+    const placeOf = (wikiId: string): string => this.#places.get(wikiId) ?? '';
+    this.wiki = new ServerWikis(request, learn, this.offline, placeOf);
     this.diary = new ServerDiaries(request, learn);
     this.course = new ServerCourses(request, learn);
     this.spreadsheets = new ServerSpreadsheetImports(inWorkspace, learn);

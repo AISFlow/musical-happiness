@@ -67,6 +67,7 @@
   import BookingShareSection from './BookingShareSection.svelte';
   import { forgetUser } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
+  import OfflineStatus from './OfflineStatus.svelte';
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
   import { favoritePlaces } from './places.ts';
   import { warmPage } from './preload.ts';
@@ -331,6 +332,7 @@
 {/snippet}
 
 {#snippet banners()}
+  <OfflineStatus {workspace} {router} />
   {#if account && deletionsWaiting.length > 0}
     {@const accounts = account}
     <LazyView chunk={orgDeletionBannerChunk} quiet>
@@ -382,7 +384,7 @@
   orgHref={administered.orgId ? router.href({ orgId: administered.orgId }) : undefined}
   adminHref={isOperatorAdmin ? router.href({ operatorAdmin: true }) : undefined}
   onOpenOperatorAdmin={isOperatorAdmin ? openRoute({ operatorAdmin: true }) : undefined}
-  banner={reconsentStatus.required || deletionsWaiting.length > 0 ? banners : undefined}
+  banner={banners}
   onSwitchWorkspace={(workspaceId: string) => {
     router.go({ workspaceId });
   }}

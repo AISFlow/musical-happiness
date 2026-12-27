@@ -12,7 +12,13 @@
     router,
     reader,
     workspaceId,
-  }: { router: Router; reader: () => Promise<ReaderApi>; workspaceId: string } = $props();
+    synced,
+  }: {
+    router: Router;
+    reader: () => Promise<ReaderApi>;
+    workspaceId: string;
+    synced?: number | undefined;
+  } = $props();
 
   const itemId = $derived(router.route.kind === 'reader' ? router.route.readerItemId : undefined);
 </script>
@@ -22,6 +28,7 @@
     {reader}
     {workspaceId}
     {itemId}
+    {synced}
     hrefOf={(readerItemId: string | undefined) =>
       router.href({ kind: 'reader', workspaceId, readerItemId })}
     onOpen={(readerItemId: string | undefined) => {

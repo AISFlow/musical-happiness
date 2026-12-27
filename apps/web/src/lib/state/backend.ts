@@ -58,6 +58,7 @@ import type { DiariesOfBackend } from './diary-types.ts';
 import type { FavoritesOfBackend } from './favorite-types.ts';
 import type { CatalogsOfBackend } from './catalog-types.ts';
 import type { FsrsOfBackend } from './fsrs-types.ts';
+import type { OfflineOfBackend } from './offline.svelte.ts';
 import type { GoalsOfBackend } from './goal-types.ts';
 import type { ReaderOfBackend } from './reader-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
@@ -169,6 +170,7 @@ export interface Backend
     JournalsOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
+    OfflineOfBackend,
     RoutinesOfBackend,
     GoalsOfBackend,
     CatalogsOfBackend,

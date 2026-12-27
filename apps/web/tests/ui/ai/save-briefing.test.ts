@@ -13,6 +13,7 @@ import SaveBriefing from '$lib/features/ai/SaveBriefing.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { WorkspaceAiAskResult } from '$lib/state/assistant.ts';
 import { BackendError } from '$lib/state/backend.ts';
+import { Offline } from '$lib/state/offline.svelte.ts';
 import type { WikiPageDetail } from '$lib/state/wiki-types.ts';
 
 import { setup } from '../../state/support.ts';
@@ -167,7 +168,7 @@ describe('SaveBriefing', () => {
 
   it('sends the body with the page', async () => {
     const request = vi.fn((..._sent: unknown[]) => Promise.resolve({}));
-    const wikis = new ServerWikis(request as never, vi.fn());
+    const wikis = new ServerWikis(request as never, vi.fn(), new Offline(vi.fn()), () => '');
     const body = briefingBody(answerOf('답'), '참고 문헌');
     await wikis.createPage('w', { title: 't', body }).catch(() => undefined);
     await wikis.createPage('w', { title: 't', body: null }).catch(() => undefined);

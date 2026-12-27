@@ -9,6 +9,7 @@
  */
 import { clampStaticMapSize } from '../logic/trip-map.ts';
 import type { DownloadedFile } from '../state/backend-model.ts';
+import type { Offline } from '../state/offline.svelte.ts';
 import type {
   TripDraft,
   TripListName,
@@ -60,14 +61,20 @@ export function noteDetailOf(note: Schemas['TripNote']): TripNoteDetail {
 
 export class ServerTrips implements Trips {
   readonly #http: Http;
+  readonly #offline: Offline;
   readonly #learn: (containers: readonly Schemas['Container'][]) => void;
   /** The workspace of each trip asked about, for the calls that name only the trip. */
   readonly #places = new Map<string, string>();
   readonly noteComments: TripNoteComments;
   readonly bodyVersions: ServerNoteVersions<TripNoteDetail>;
 
-  constructor(http: Http, learn: (containers: readonly Schemas['Container'][]) => void) {
+  constructor(
+    http: Http,
+    offline: Offline,
+    learn: (containers: readonly Schemas['Container'][]) => void,
+  ) {
     this.#http = http;
+    this.#offline = offline;
     this.#learn = learn;
     const inTrip = <T>(
       path: WorkspacePath,
@@ -148,14 +155,20 @@ export class ServerTrips implements Trips {
     return downloadWithProgress(this.#http, path, { workspaceId }, 'trip-template.xlsx');
   }
 
-  async snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot> {
-    const read = await this.#ask<Schemas['TripSnapshot']>(
-      '/trips/{tripId}',
-      { workspaceId, tripId },
-      signal ? { signal } : {},
+  snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot> {
+    return this.#offline.read(
+      { kind: 'tripSnapshots', workspaceId, ids: [tripId] },
+      async () => {
+        const read = await this.#ask<Schemas['TripSnapshot']>(
+          '/trips/{tripId}',
+          { workspaceId, tripId },
+          signal ? { signal } : {},
+        );
+        this.#learn([read.container]);
+        return { ...read, container: containerOf(read.container) };
+      },
+      signal,
     );
-    this.#learn([read.container]);
-    return { ...read, container: containerOf(read.container) };
   }
 
   putSettings(workspaceId: string, tripId: string, update: Schemas['TripSettingsUpdate']) {

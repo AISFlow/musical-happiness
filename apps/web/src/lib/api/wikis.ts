@@ -10,6 +10,7 @@
 import type { DocNode } from '../editor/schema.ts';
 import type { Container } from '../logic/wire.ts';
 import type { BodyWrite, Comment, CommentVersion } from '../state/backend.ts';
+import type { Offline } from '../state/offline.svelte.ts';
 import type { WithReactions } from '../state/reaction-types.ts';
 import type { DeletedItem, Paging } from '../state/trash-reads.ts';
 import { BlockTurns } from '../state/write.ts';
@@ -124,14 +125,23 @@ export class ServerWikis implements Wikis {
   readonly #request: WikiRequest;
   /** Keeps the workspace of each wiki read, for the paths under it. */
   readonly #learn: (wikis: readonly Schemas['Container'][]) => void;
+  readonly #offline: Offline;
+  /** The workspace the wiki was read in. */
+  readonly #workspaceOf: (wikiId: string) => string;
   readonly #turns = new BlockTurns();
   readonly #comments: ServerItemComments;
 
   readonly bodyVersions: ServerPageVersions<WikiPageDetail>;
 
-  constructor(request: WikiRequest, learn: (wikis: readonly Schemas['Container'][]) => void) {
+  constructor(
+    request: WikiRequest,
+    learn: (wikis: readonly Schemas['Container'][]) => void,
+    offline: Offline,
+    workspaceOf: (wikiId: string) => string,
+  ) {
     this.#request = request;
     this.#learn = learn;
+    [this.#offline, this.#workspaceOf] = [offline, workspaceOf];
     this.bodyVersions = new ServerPageVersions(request, pageDetailOf);
     this.#comments = new ServerItemComments(request, this.#turns, {
       list: '/wikis/{wikiId}/pages/{pageId}/comments',
@@ -165,12 +175,18 @@ export class ServerWikis implements Wikis {
     return nodes.map((node) => pageOf(node, wikiId));
   }
 
-  async page(wikiId: string, pageId: string): Promise<WithReactions<WikiPageDetail>> {
-    const page = await this.#request<Schemas['PageWithReactions']>(
-      '/wikis/{wikiId}/pages/{pageId}',
-      { wikiId, pageId },
+  page(wikiId: string, pageId: string): Promise<WithReactions<WikiPageDetail>> {
+    const workspaceId = this.#workspaceOf(wikiId);
+    return this.#offline.read(
+      { kind: 'wikiPages', workspaceId, ids: [wikiId, pageId] },
+      async () => {
+        const page = await this.#request<Schemas['PageWithReactions']>(
+          '/wikis/{wikiId}/pages/{pageId}',
+          { wikiId, pageId },
+        );
+        return withReactions(pageDetailOf(page), page);
+      },
     );
-    return withReactions(pageDetailOf(page), page);
   }
 
   async createPage(wikiId: string, draft: PageDraft): Promise<WikiPageDetail> {
