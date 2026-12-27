@@ -16,10 +16,17 @@
   }
 
   let { notes, drawing }: Props = $props();
+
+  let panel: HTMLElement | undefined;
+  // The next notes are read from their beginning. The panel stays, and the focus in it.
+  $effect(() => {
+    if (panel && notes !== undefined) panel.scrollTop = 0;
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <aside
+  bind:this={panel}
   class="notes"
   aria-label={m.wiki_slides_notes()}
   tabindex="0"

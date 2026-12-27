@@ -1,12 +1,13 @@
 /**
  * What a slide draws the mentions, references and embedded blocks of a page
- * from. In a talk a reference is its title, an action button does nothing at
- * any depth, and what an embedded block shows is without its speaker's notes
- * (`withoutNotes`). A question of the notes is shown as its text. The links of
- * an embedded block itself (its "Open") lead where they do on the page, and
- * end the talk.
+ * from. In a talk a reference is its title, an action button does nothing and
+ * a board view changes no card, at any depth, and what an embedded block shows
+ * is without its speaker's notes (`withoutNotes`). A question of the notes is
+ * shown as its text. A card pressed in a board view opens over the slides, as
+ * it does over the page. The links of an embedded block itself (its "Open")
+ * lead where they do on the page, and end the talk.
  */
-import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
+import { readOnlyViews, type BoardViewHost } from '$lib/editor/board-view-read.ts';
 import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
 import type { SyncedBlockHost } from '$lib/editor/synced-block-read.ts';
 import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
@@ -39,7 +40,7 @@ export function slideDrawing({ wiki, pageId }: PageStore): SlideDrawing {
         return kind === 'view' ? null : { title, icon, kind };
       },
     },
-    boardViews,
+    boardViews: readOnlyViews(boardViews),
     transclusions: embeddedTransclusions(workspace).hostFor(pageId, withoutNotes),
     syncedBlocks: syncedBlocks && {
       mount: (place, id, context) =>

@@ -12,8 +12,13 @@
  * with its note, and a cell or a column, whose place the others count on,
  * is left empty.
  *
+ * Markdown reads a line written right under a list, a quote or a table as more
+ * of its last entry, the `:::notes` and the `:::` of a fence too. Such a marker
+ * is read beside the block, where it was written (`lifted`).
+ *
  * A marker that nothing closes is text like any other, as an open
- * `:::columns` is; so is one written as code, on a page about writing notes.
+ * `:::columns` is; so is one written as code, on a page about writing notes,
+ * and one whose other end is in another cell or column.
  */
 import type { BodyNode } from './body-nodes.ts';
 
@@ -27,9 +32,19 @@ const OPENS = new RegExp(
     '(?:\\s*[:：](?!::))?',
   'gi',
 );
+/**
+ * The `:::` of a fence; `ends` where it is the last of what was written in its line, but for the
+ * bars between empty cells: a table under a list is read as lines, its row of a `:::` too.
+ */
+const FENCE_END = '(?:^|\\s):::(?:(?<ends>(?:[^\\S\\n]|\\|)*(?=\\n|$))|(?=\\s))';
 /** A comment ends as one of HTML does, which `--!>` ends too. */
-const CLOSES = { comment: /--!?>/g, fence: /(?:^|\s):::(?=\s|$)/g };
+const CLOSES = { comment: /--!?>/g, fence: new RegExp(FENCE_END, 'g') };
 type Marker = keyof typeof CLOSES;
+/** Either end of a fence. */
+const FENCES = new RegExp(
+  `(?:^|\\n)[^\\S\\n]*(?<opens>:::)[^\\S\\n]*(?:${NOTE})(?=[\\s:：]|$)|${FENCE_END}`,
+  'gi',
+);
 
 /** The blocks that are a line of text, in which a marker is read. */
 const LINES = new Set(['paragraph', 'heading', 'detailsSummary']);
@@ -44,6 +59,9 @@ const FRAMES = new Set([
   ...['table', 'tableRow', 'details'],
 ]);
 const ENTRIES = new Set(['listItem', 'taskItem']);
+/** What a line written right under it is read as more of; a table reads it as a row. */
+const TAKES = new Set([...ENTRIES, 'blockquote', 'callout']);
+const ROWS = new Set([...ENTRIES, 'tableRow']);
 const BLANK: BodyNode = { type: 'paragraph' };
 
 /** A piece of a body, for the room or for the speaker. */
@@ -71,6 +89,9 @@ export function lineOf(block: BodyNode): string {
     })
     .join('');
 }
+
+const blank = (block: BodyNode): boolean =>
+  block.type === 'paragraph' && lineOf(block).trim() === '';
 
 const isSpace = (line: string, at: number): boolean => /\s/.test(line.charAt(at));
 
@@ -140,7 +161,8 @@ const notesOf = (block: BodyNode, line: string, stretches: readonly Stretch[]): 
 /** What a quote or a callout that begins with `Note:` says after it; nothing for any other block. */
 function quotedNote(block: BodyNode): BodyNode[] | undefined {
   if (block.type !== 'blockquote' && block.type !== 'callout') return undefined;
-  const [first, ...rest] = block.content ?? [];
+  const held = block.content ?? [];
+  const [first, ...rest] = held.slice(held.findIndex((node) => !blank(node)));
   if (!first || !LINES.has(first.type)) return undefined;
   const line = lineOf(first);
   const marker = QUOTED.exec(line);
@@ -193,28 +215,131 @@ function readLine(
   return { room, notes, open };
 }
 
+/** One end of a fence: the block it is in, and the stretch of its line. */
+interface FenceEnd {
+  readonly block: number;
+  readonly stretch: Stretch;
+}
+
+/** The ends of the fences in some blocks' own lines: those with another end, and the rest in their order. */
+function fencesOf(blocks: readonly BodyNode[]): { paired: FenceEnd[]; loose: FenceEnd[] } {
+  const paired: FenceEnd[] = [];
+  const loose: FenceEnd[] = [];
+  let open: FenceEnd | undefined;
+  for (const [block, node] of blocks.entries()) {
+    for (const found of LINES.has(node.type) ? lineOf(node).matchAll(FENCES) : []) {
+      const end = { block, stretch: [found.index, found.index + found[0].length] } as const;
+      if (found.groups?.opens !== undefined) open ??= end;
+      else if (open) {
+        paired.push(open, end);
+        open = undefined;
+      } else if (found.groups?.ends !== undefined) loose.push(end);
+    }
+  }
+  return { paired, loose: open ? [...loose, open] : loose };
+}
+
+/** Gives a block, and after it what was read as more of it from an end of a fence on, whose other end it does not hold. */
+type Lift = (block: BodyNode) => BodyNode[];
+
+/** Lifts each block once, however many of those around it are read. */
+function lifting(): Lift {
+  const known = new Map<BodyNode, BodyNode[]>();
+  const lift: Lift = (block) => {
+    const before = known.get(block);
+    if (before) return before;
+    const pieces = lifted(block, lift);
+    known.set(block, pieces);
+    return pieces;
+  };
+  return lift;
+}
+
+function lifted(block: BodyNode, lift: Lift): BodyNode[] {
+  if (block.type === 'paragraph') {
+    const line = lineOf(block);
+    const cuts = fencesOf([block]).loose.flatMap(({ stretch }) => stretch);
+    const pieces = [0, ...cuts].map((from, at): Stretch => [from, cuts[at] ?? line.length]);
+    return cuts.length > 0 ? notesOf(block, line, pieces) : [block];
+  }
+  const held = block.content ?? [];
+  if (TAKES.has(block.type)) {
+    const pieces = held.flatMap(lift);
+    const from = fencesOf(pieces).loose[0]?.block;
+    if (from === undefined) return [block];
+    const content = pieces.slice(0, from);
+    return [...(from > 0 ? [{ ...block, content }] : []), ...pieces.slice(from)];
+  }
+  if (block.type === 'tableRow') {
+    const [said, ...more] = held
+      .flatMap((cell) => cell.content ?? [])
+      .filter((node) => !blank(node));
+    return said && more.length === 0 && fencesOf([said]).loose.length > 0 ? lift(said) : [block];
+  }
+  if (!held.some((part) => ROWS.has(part.type))) return [block];
+  const pieces: BodyNode[] = [];
+  let rows: BodyNode[] | undefined;
+  for (const piece of held.flatMap(lift)) {
+    if (!ROWS.has(piece.type)) {
+      pieces.push(piece);
+      rows = undefined;
+    } else if (rows) rows.push(piece);
+    else pieces.push({ ...block, content: (rows = [piece]) });
+  }
+  return pieces.length > 1 ? pieces : [block];
+}
+
+/** Some blocks, those with an end of a fence around others of them in it parted there; `at` is which each is of. */
+function besideFences(blocks: readonly BodyNode[], lift: Lift): { node: BodyNode; at: number }[] {
+  const pieces = blocks.map((block, at) => lift(block).map((node) => ({ node, at })));
+  const all = pieces.flat();
+  const { paired } = fencesOf(all.map(({ node }) => node));
+  const parted = new Set(paired.map(({ block }) => all[block]?.at));
+  return pieces.flatMap((its, at) => {
+    const block = blocks[at];
+    return block && !parted.has(at) ? [{ node: block, at }] : its;
+  });
+}
+
 /** The blocks of a body, or of a block that holds some, what is a note told apart from what is not. */
-export function partsOf(blocks: readonly BodyNode[]): Part[] {
-  const lines = blocks.map((block) => (LINES.has(block.type) ? lineOf(block) : undefined));
+export function partsOf(blocks: readonly BodyNode[], lift = lifting()): Part[] {
+  const beside = besideFences(blocks, lift);
+  const lines = beside.map(({ node }) => (LINES.has(node.type) ? lineOf(node) : undefined));
   const last = { comment: lastClose(lines, 'comment'), fence: lastClose(lines, 'fence') };
   const parts: Part[] = [];
   let open: Marker | undefined;
-  for (const [at, block] of blocks.entries()) {
+  /** Where the last block for the room is, and its rows where they were put together here. */
+  let [shown, joined]: [number, BodyNode[] | undefined] = [-1, undefined];
+  for (const [place, { node: block, at }] of beside.entries()) {
     const put = (nodes: readonly BodyNode[], note: boolean): void => {
-      for (const node of nodes) parts.push({ node, note, at });
+      for (const node of nodes) {
+        const before = note ? undefined : parts[shown];
+        const rows = node.content ?? [];
+        // A list is one again around the note it was parted at.
+        if (before?.at === at && before.node.type === node.type && ROWS.has(rows[0]?.type ?? '')) {
+          if (!joined) {
+            joined = [...(before.node.content ?? [])];
+            parts[shown] = { ...before, node: { ...before.node, content: joined } };
+          }
+          for (const row of rows) joined.push(row);
+          continue;
+        }
+        parts.push({ node, note, at });
+        if (!note) [shown, joined] = [parts.length - 1, undefined];
+      }
     };
-    const line = lines[at];
+    const line = lines[place];
     const quoted = open ? undefined : quotedNote(block);
     if (quoted) put(quoted, true);
     else if (line === undefined && open) put([block], true);
     else if (line === undefined) {
-      const { left, notes } = apart(block);
+      const { left, notes } = apart(block, lift);
       put(left ? [left] : [], false);
       put(notes, true);
     } else {
       const read = readLine(line, open, (marker, after) => {
-        const [closing, place] = last[marker];
-        return closing > at || (closing === at && place >= after);
+        const [closing, from] = last[marker];
+        return closing > place || (closing === place && from >= after);
       });
       // No marker in it: the block as it is.
       if (read.room.length + read.notes.length === 1) put([block], open !== undefined);
@@ -238,16 +363,16 @@ function emptied(part: BodyNode): BodyNode[] {
 }
 
 /** A block without the notes in it, and those; nothing is left of one that held only notes. */
-function apart(block: BodyNode): { left?: BodyNode; notes: BodyNode[] } {
+function apart(block: BodyNode, lift: Lift): { left?: BodyNode; notes: BodyNode[] } {
   const held = block.content ?? [];
   const notes: BodyNode[] = [];
   let left: BodyNode[] = [];
   if (BOXES.has(block.type)) {
-    for (const { node, note } of partsOf(held)) (note ? notes : left).push(node);
+    for (const { node, note } of partsOf(held, lift)) (note ? notes : left).push(node);
     // An entry of a list begins with a paragraph.
     if (ENTRIES.has(block.type) && left[0] && left[0].type !== 'paragraph') left.unshift(BLANK);
   } else if (FRAMES.has(block.type)) {
-    const parts = held.map((part) => partsOf([part]));
+    const parts = held.map((part) => partsOf([part], lift));
     for (const { node } of parts.flat().filter(({ note }) => note)) notes.push(node);
     const stays = parts.map((each) => each.filter(({ note }) => !note).map(({ node }) => node));
     if (stays.some((each) => each.length > 0)) {

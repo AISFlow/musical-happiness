@@ -29,6 +29,7 @@
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { viewerLinkOf } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { readOnlyViews } from '$lib/editor/board-view-read.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
   import { emptyDoc, type DocNode } from '$lib/editor/schema.ts';
   import { formatSyncedBlockLink } from '$lib/editor/synced-block.ts';
@@ -105,6 +106,8 @@
   const references = $derived(bodyReferences({ workspace }, hostBlockId));
   const roomView = $derived(detachContext.roomView);
   const actionButtons = $derived(roomView ? undefined : embeddedActionButtons(workspace).host);
+  const boards = $derived(embeddedBoards(workspace).host);
+  const boardViews = $derived(roomView ? readOnlyViews(boards) : boards);
   const transclusions = $derived(embeddedTransclusions(workspace).hostFor(hostBlockId, roomView));
 
   onMount(() => {
@@ -352,7 +355,7 @@
           editable={true}
           {resolveUser}
           {references}
-          boardViews={embeddedBoards(workspace).host}
+          {boardViews}
           {transclusions}
           syncedBlocks={undefined}
           {actionButtons}
@@ -373,7 +376,7 @@
           {resolveUser}
           {files}
           {references}
-          boardViews={embeddedBoards(workspace).host}
+          {boardViews}
           {transclusions}
           syncedBlocks={undefined}
           {actionButtons}

@@ -42,9 +42,10 @@
   const talk = new Talk(title, body);
   const timer = new TalkTimer();
   // The browser takes the Escape that leaves the full screen, and no page hears it: with something
-  // open over the slides it was meant for that, and the talk goes on in the window.
+  // open over the slides, or a list open in one, it was meant for that, and the talk goes on in
+  // the window.
   const screen = new FullScreen(() => {
-    if (!covered()) back();
+    if (!covered() && !show?.querySelector('[aria-expanded="true"]')) back();
   });
   $effect(timer.run);
 

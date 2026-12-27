@@ -29,11 +29,13 @@
     workspace: Workspace;
     router: Router;
     viewId: string;
+    /** No card is changed in it, whoever the reader is. */
+    readOnly?: boolean;
     /** Opens a card of the view's board over a page that is not the board's. */
     onOpenCard: (boardId: string, view: BoardView, cardId: string) => void;
   }
 
-  let { workspace, router, viewId, onOpenCard }: Props = $props();
+  let { workspace, router, viewId, readOnly = false, onOpenCard }: Props = $props();
 
   // Taken here, not where it is read: what is made while a derived runs is not followed by it.
   const titles = untrack(() => referenceTitles(workspace));
@@ -78,7 +80,7 @@
   {:else}
     <!-- Another board is another store to hold. -->
     {#key linked.containerId}
-      <EmbeddedBoardView {workspace} {router} {linked} {onOpenCard} />
+      <EmbeddedBoardView {workspace} {router} {linked} {readOnly} {onOpenCard} />
     {/key}
   {/if}
 </section>

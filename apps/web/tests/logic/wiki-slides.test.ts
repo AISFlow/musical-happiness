@@ -1,6 +1,8 @@
 /** A wiki page's body as slides: where it is parted, and what of it only the speaker sees. */
 import { describe, expect, it } from 'vitest';
 
+import { plainText } from '$lib/editor/body-text.ts';
+import { markdownToBlocks } from '$lib/editor/markdown.ts';
 import { validateDoc } from '$lib/editor/schema.ts';
 import { textOf, type BodyNode } from '$lib/logic/body-nodes.ts';
 import { withoutNotes } from '$lib/logic/speaker-notes.ts';
@@ -83,7 +85,7 @@ describe('a page is parted', () => {
 
 describe('the notes of the speaker', () => {
   it.each<[string, BodyNode[], string]>([
-    ['a quote', [quote(p('Note: slow'), p('down')), p('x')], 'Talk/x/slow|down'],
+    ['a quote', [quote(p(), p('Note: slow'), p('down')), p('x')], 'Talk/x/slow|down'],
     [
       'a quote whose marker is bold',
       [p('x'), quote(p(text('노트:', 'bold'), ' 천천히'))],
@@ -106,6 +108,31 @@ describe('the notes of the speaker', () => {
     ],
   ])('are read from %s', (_name, blocks, slide) => {
     expect(said(blocks)).toEqual([slide]);
+  });
+
+  // Markdown reads a line right under a list, a quote or a table as more of it.
+  it.each([
+    ['around a list', ':::notes\n- s\n- t\n:::\n\na', '/a/s|t'],
+    ['around a quote of a list', ':::notes\n> - s\n:::\n\na', '/a/s'],
+    ['in a list, which is one again', '1. a\n2. b\n:::notes\n1. s\n:::\n3. c', '/a|b|c/s'],
+    ['from a list on', '- a\n:::notes\n\ns\n\n:::\n\nb', '/a+b/s'],
+    ['under a table', '| a |\n|---|\n| b |\n:::notes\ns\n:::', '/a|b/s'],
+    ['in a column', ':::columns\n\na\n\n:::column\n\n:::notes\n\ns\n\n:::\n\nb\n\n:::', '/a|b/s'],
+    ['with a table under a list', ':::notes\n- s\n| t | u |\n|---|---|\n:::\n\na', '/a/s|t | u'],
+    [
+      'in a column to the end of the row, and after it',
+      ':::columns\n\na\n\n:::column\n\n:::notes\n\ns\n\n:::\n\nb\n\n:::notes\n\nt\n\n:::',
+      '/a+b/s+t',
+    ],
+  ])('are read from a fence written %s', (_name, markdown, slide) => {
+    const [first, ...more] = deckOf(markdownToBlocks(markdown).content, 'rule', '').slides;
+    /** The lines of each block, a `+` between two blocks. */
+    const lines = (doc: BodyNode | null = null): string =>
+      (doc?.content ?? [])
+        .map((block) => plainText(block).split('\n').filter(Boolean).join('|'))
+        .join('+');
+    expect([`/${lines(first?.body)}/${lines(first?.notes)}`, more]).toEqual([slide, []]);
+    expect(validateDoc(first?.body)).toEqual([]);
   });
 
   const [secret, comment] = [quote(p('Note: secret')), '<!-- notes: secret -->'];

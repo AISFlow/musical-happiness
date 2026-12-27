@@ -24,6 +24,8 @@
   import { onMount, untrack } from 'svelte';
 
   import { viewerLinkOf } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { readOnlyViews } from '$lib/editor/board-view-read.ts';
+  import { plainText } from '$lib/editor/body-text.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { DocNode } from '$lib/editor/schema.ts';
   import { sectionOf, type TransclusionVerdict } from '$lib/editor/transclusion-parts.ts';
@@ -145,12 +147,19 @@
     });
   });
 
+  /** The words of a heading as they are in the body shown: named with a note in its line, without it. */
+  function headingIn(heading: string): string {
+    if (!roomView) return heading;
+    const line = { type: 'heading', content: [{ type: 'text', text: heading }] };
+    return plainText(roomView({ type: 'doc', content: [line] }) ?? { type: 'doc' });
+  }
+
   /** The document shown: the whole body, the part below the heading, or `missing` for a heading it has not. */
   const shown = $derived.by((): DocNode | null | 'missing' => {
     if (status !== 'shown' || readState?.status !== 'shown') return null;
     const body = roomView ? roomView(readState.body) : readState.body;
     if (target.heading === undefined) return body;
-    const part = sectionOf(body, target.heading, resolveUser);
+    const part = sectionOf(body, headingIn(target.heading), resolveUser);
     return part ? { type: 'doc', content: part } : 'missing';
   });
 
@@ -169,6 +178,8 @@
 
   const references = $derived(bodyReferences({ workspace }, target.id));
   const host = $derived({ mount: nested });
+  const boards = $derived(embeddedBoards(workspace).host);
+  const boardViews = $derived(roomView ? readOnlyViews(boards) : boards);
 
   function retry(): void {
     if (verdict === 'deep') void loadDeep();
@@ -227,7 +238,7 @@
         {resolveUser}
         {files}
         {references}
-        boardViews={embeddedBoards(workspace).host}
+        {boardViews}
         transclusions={host}
         class="text-base"
       >

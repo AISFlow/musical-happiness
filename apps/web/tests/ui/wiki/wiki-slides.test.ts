@@ -3,12 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import BoardViewHost from '../../../src/app/embedded/BoardViewHost.svelte';
 import SyncedBlockHost from '../../../src/app/embedded/SyncedBlockHost.svelte';
 import TransclusionHost from '../../../src/app/embedded/TransclusionHost.svelte';
-import type { Router } from '../../../src/app/router.svelte.ts';
+import { Router } from '../../../src/app/router.svelte.ts';
 import { watchPreviewIntent } from '$lib/editor/reference-preview.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
 import { embeddedActionButtons } from '$lib/state/embedded-action-buttons.svelte.ts';
+import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
 import type { PageStore } from '$lib/state/page.svelte.ts';
 import { WikiStore } from '$lib/state/wiki.svelte.ts';
 
@@ -83,6 +85,16 @@ const press = (key: string, more: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...more });
 const count = () => screen.getByTestId('wiki-slides-count').textContent.trim();
 const focused = () => (document.activeElement as HTMLElement).dataset.testid;
+
+/** A view of the board of the world as a table of each card's status, which is changed in it. */
+async function statusView({ backend, world }: Opened): Promise<string> {
+  const board = [...world.containers.values()].find((one) => one.kind === 'board');
+  const status = board?.cardProperties.find((property) => property.type === 'select');
+  const [view] = board ? await backend.views(board.id) : [];
+  if (!board || !status || !view) throw new Error('the board');
+  const fields = { ...view.fields, viewType: 'table' as const, shownProperties: [status.id] };
+  return (await backend.createView(board.id, { title: 'Table', fields })).id;
+}
 
 async function present(): Promise<HTMLElement> {
   const button = screen.getByTestId('page-present');
@@ -196,6 +208,19 @@ it('leaves the keys that scroll to the notes while they have the focus', async (
   expect(count()).toBe('2 / 3');
 });
 
+it('shows the next notes from their beginning, the focus still on them', async () => {
+  await openPage();
+  await present();
+  await press('n');
+  const notes = screen.getByTestId('wiki-slides-notes');
+  notes.focus();
+  notes.scrollTop = 40;
+  await press('ArrowRight');
+  await press('ArrowRight');
+  expect([notes.textContent.includes('bow'), notes.scrollTop]).toEqual([true, 0]);
+  expect(document.activeElement).toBe(notes);
+});
+
 it('leaves Escape to what is open in a slide, and ends at the next one', async () => {
   await openPage();
   await present();
@@ -218,15 +243,19 @@ it('leaves Escape to what is open in a slide, and ends at the next one', async (
 });
 
 it(
-  'shows the room no note of an embedded block, runs no button of it, and previews no page',
+  'shows the room no note of an embedded block, changes nothing by it, and previews no page',
   { timeout: 20_000 },
   async () => {
-    const { workspace, backend, world, wikiId, store } = await openPage();
+    const page = await openPage();
+    const { workspace, backend, world, wikiId, store } = page;
+    const viewId = await statusView(page);
+    const board = { type: 'boardView', attrs: { viewId } };
     const { id } = await backend.wiki.createPage(wikiId, { title: 'Other' });
     const noted = { type: 'blockquote', content: [p('Note: secret')] };
     const other = world.blocks.get(id);
     if (!other) throw new Error('the other page');
-    other.body = { type: 'doc', content: [h('Seen <!-- notes: secret -->'), noted, p('Below')] };
+    const heading = 'Seen <!-- notes: secret -->';
+    other.body = { type: 'doc', content: [p('Above'), h(heading), noted, p('Below'), board] };
     const actionsJson = JSON.stringify([
       { type: 'open_target', targetKind: 'url', href: 'https://example.com/' },
     ]);
@@ -239,6 +268,7 @@ it(
         content: [
           p('Shared'),
           noted,
+          board,
           { type: 'actionButton', attrs: { label: 'Make a card', actionsJson } },
         ],
       },
@@ -246,12 +276,14 @@ it(
     const run = vi.fn(() => () => undefined);
     embeddedActionButtons(workspace).drawing = { mount: run };
     render(TransclusionHost, { props: { workspace } });
-    const router = { go: vi.fn() } as unknown as Router;
+    const router = new Router('');
     render(SyncedBlockHost, { props: { workspace, router } });
+    render(BoardViewHost, { props: { workspace, router } });
     vi.spyOn(store, 'body', 'get').mockReturnValue({
       type: 'doc',
       content: [
-        { type: 'transclusion', attrs: { id } },
+        board,
+        { type: 'transclusion', attrs: { id, heading } },
         { type: 'syncedBlock', attrs: { id: synced.id } },
         { type: 'paragraph', content: [{ type: 'reference', attrs: { id } }] },
       ],
@@ -262,10 +294,19 @@ it(
     await waitFor(
       () => {
         expect(slide).toHaveTextContent(/Seen.*Below.*Shared.*Make a card/);
+        expect(within(slide).getAllByText('Alpha')).toHaveLength(3);
       },
       { timeout: 10_000 },
     );
-    expect(slide).not.toHaveTextContent('secret');
+    expect(slide).not.toHaveTextContent(/secret|Above/);
+    const controls = '[data-embedded-view] :is(button, input, select):enabled';
+    expect(slide.querySelector(controls)).toBeNull();
+    const elsewhere = document.body.appendChild(document.createElement('div'));
+    ended.push(embeddedBoards(workspace).host?.mount(elsewhere, viewId) ?? vi.fn());
+    const editable = () => {
+      expect(elsewhere.querySelector(controls)).not.toBeNull();
+    };
+    await waitFor(editable, { timeout: 10_000 });
     expect(within(slide).getByText('Make a card')).toBeDisabled();
     expect(run).not.toHaveBeenCalled();
 
@@ -358,11 +399,16 @@ it('takes the whole screen where it may, and ends as the browser leaves it', asy
   await openPage();
   await present();
   expect(full).toBe(root);
-  // Escape was for what is open over the slides: they stay, in the window.
+  // Escape was for what is open over the slides, or in one: they stay, in the window.
   const viewer = document.body.appendChild(document.createElement('div'));
   viewer.role = 'dialog';
   await change(null);
   viewer.remove();
+  await change(root);
+  const list = screen.getByTestId('wiki-slide').appendChild(document.createElement('button'));
+  list.setAttribute('aria-expanded', 'true');
+  await change(null);
+  list.remove();
   await tick();
   expect(screen.getByTestId('wiki-slides')).toBeTruthy();
   await change(root);
