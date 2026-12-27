@@ -6348,5 +6348,13 @@
   "trip_geo_err_disabled": "External map lookup is turned off for this trip or organization.",
   "trip_geo_err_not_configured": "Map search isn't set up for this organization yet.",
   "trip_geo_err_rate_limited": "Too many map lookups recently. Wait a moment and try again.",
-  "trip_geo_err_unavailable": "The map service did not answer right now. Try again shortly."
+  "trip_geo_err_unavailable": "The map service did not answer right now. Try again shortly.",
+  "public_site_neighbors": "Previous and next page",
+  "public_site_previous": "Previous",
+  "public_site_next": "Next",
+  "public_site_print": "Print this page",
+  "public_site_section_copy": "Copy link to section: {title}",
+  "public_site_section_refused": "Your browser did not let the link be copied. Copy it from here.",
+  "wiki_mention_conflict": "The text has changed since it was listed, so nothing was linked. It is shown here as it is now: look at it again, then link it.",
+  "wiki_mention_unread": "This text could not be read before, so nothing was linked. It is shown here as it is now: look at it, then link it."
 }

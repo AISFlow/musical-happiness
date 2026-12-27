@@ -79,16 +79,26 @@ export class PageMentions {
    * Links one mention in the text (`which` of those told), or all of them, and gives what became
    * of it; none where nothing was linked, which is told. A text with nothing
    * more to link leaves the list; where the page is no longer called what the
-   * text says, the list is read anew.
+   * text says, the list is read anew. Where somebody changed what is linked since it was
+   * told, nothing is written: the text is told as it is now, to be looked at and linked
+   * again. Nor is anything where the text could not be read to be told: it is read first.
+   * One that is still being read is told in a moment, and waits for that.
    */
   async link(mention: UnlinkedMention, which: number | 'all'): Promise<Linked | undefined> {
-    if (this.linking !== undefined) return undefined;
+    const source = sourceOf(mention);
+    const told = this.texts.of(source.id);
+    if (this.linking !== undefined || told === undefined) return undefined;
     this.linking = mention.sourceId;
     [this.problem, this.said] = ['', ''];
-    const source = sourceOf(mention);
     const { backend } = this.#workspace;
     try {
-      const done = await linkInSource(backend, this.#workspaceId, this.#target, source, which);
+      if (told === 'failed') {
+        const { links } = await this.texts.read(source);
+        this.problem = links > 0 ? m.wiki_mention_unread() : m.wiki_mention_changed();
+        return undefined;
+      }
+      const chosen = { which, told };
+      const done = await linkInSource(backend, this.#workspaceId, this.#target, source, chosen);
       if (done.renamed) {
         this.problem = m.wiki_mention_renamed({ name: source.term });
         await this.#read();
@@ -97,7 +107,7 @@ export class PageMentions {
       const { linked, body } = done;
       const left = body === undefined ? 0 : this.texts.hold(source, body).links;
       if (linked === 0) {
-        this.problem = m.wiki_mention_changed();
+        this.problem = left > 0 ? m.wiki_mention_conflict() : m.wiki_mention_changed();
         return undefined;
       }
       if (left === 0) {

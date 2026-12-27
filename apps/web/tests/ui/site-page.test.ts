@@ -95,7 +95,7 @@ describe('the page of a site', () => {
     await screen.findByTestId('site-page-title');
     const button = screen.getByTestId('site-contents-toggle');
     // A phone's drawer is hidden until its button opens it.
-    const contents = screen.getByRole('navigation', { hidden: true });
+    const contents = screen.getByLabelText('Contents');
     expect(contents).not.toBeVisible();
     await fireEvent.click(button);
     expect(contents).toBeVisible();
