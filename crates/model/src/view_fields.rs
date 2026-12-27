@@ -21,7 +21,7 @@ use crate::view_canvas::{
 
 /// Closed allowlist of the member names a board view's `fields` may carry. The manual
 /// order of a board's cards is the cards' own (`Card.order`), not a view's; what lies
-/// where on a canvas view is the view's ([`crate::view_canvas`]).
+/// where on a canvas view is the view's (`view_canvas`).
 pub const SHARED_VIEW_MEMBERS: [&str; 19] = [
     "viewType",
     "sort",
