@@ -97,6 +97,8 @@ test.describe('boards in the sidebar', () => {
     hasTouch,
   }) => {
     test.skip(hasTouch, 'the mouse belongs to the desktop; a finger has a test of its own');
+    // High enough that no drop is at the edge of the list, where it scrolls by itself.
+    await page.setViewportSize({ width: 1280, height: 900 });
     await openApp(page);
     await showSidebar(page);
     const address = page.url();

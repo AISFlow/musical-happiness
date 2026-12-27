@@ -249,7 +249,7 @@
     router.go(to);
   };
   const pageNav = (
-    kind: 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader',
+    kind: 'my-work' | 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader',
     enabled: unknown,
   ) =>
     enabled
@@ -399,6 +399,7 @@
         (router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday')),
     onOpen: openRoute({ todayHub: true }),
   }}
+  myWork={pageNav('my-work', workspace.me)}
   graph={pageNav('graph', workspace.backend.graph)}
   routines={pageNav('routines', workspace.backend.routines)}
   library={pageNav('library', workspace.backend.library)}

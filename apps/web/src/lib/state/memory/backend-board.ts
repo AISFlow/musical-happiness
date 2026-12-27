@@ -32,6 +32,7 @@ import {
 } from '../backend.ts';
 import type { PageAppearancesApi } from '../appearance-types.ts';
 import type { BoardCardTemplates } from '../board-card-template-types.ts';
+import type { ReadBounds } from '../page-reads.ts';
 import type { WithReactions } from '../reaction-types.ts';
 import type { SyncedBlocks } from '../synced-block-types.ts';
 import { BlockTurns } from '../write.ts';
@@ -139,9 +140,10 @@ export class MemoryBoardBackend {
     boardAuth.restoreMemoryBlockOf(this, boardId, viewId, 'view');
   }
 
-  async cards(boardId: string): Promise<CardSummary[]> {
+  async cards(boardId: string, { limit, signal }: ReadBounds = {}): Promise<CardSummary[]> {
     await this.gate('cards');
-    return blockOps.listMemoryCards(this, boardId);
+    signal?.throwIfAborted();
+    return blockOps.listMemoryCards(this, boardId).slice(0, limit);
   }
   async cardPreviews(boardId: string): Promise<Map<string, CardPreview>> {
     await this.gate('cardPreviews');

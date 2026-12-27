@@ -20,7 +20,14 @@ import {
 } from './format.ts';
 
 /** Why a well-formed formula has no value for a card. */
-export type FormulaFault = 'divisionByZero' | 'notFinite' | 'textTooLong';
+export type FormulaFault =
+  | 'divisionByZero'
+  | 'notFinite'
+  | 'textTooLong'
+  | 'invalidUnit'
+  | 'wrongType'
+  | 'dateOutOfRange'
+  | 'tooManyLinks';
 
 /** A computed value, as the server tells it: a date is a day (`YYYY-MM-DD`) or a moment. */
 export type ComputedValue =
@@ -71,6 +78,10 @@ const FAULTS: Record<FormulaFault, string> = {
   divisionByZero: '#DIV/0!',
   notFinite: '#NUM!',
   textTooLong: '#LONG!',
+  invalidUnit: '#UNIT!',
+  wrongType: '#VALUE!',
+  dateOutOfRange: '#DATE!',
+  tooManyLinks: '#LINKS!',
 };
 
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache of formatters, never shown

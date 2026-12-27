@@ -194,12 +194,18 @@ importers:
       '@aiden0z/pptx-renderer':
         specifier: 1.4.0
         version: 1.4.0(pdfjs-dist@6.5.438)
+      '@dagrejs/dagre':
+        specifier: 3.1.5
+        version: 3.1.5
       '@fvoci/rhwp-studio':
         specifier: workspace:*
         version: link:../../vendor/rhwp-studio
       '@rhwp/core':
         specifier: 0.9.0
         version: 0.9.0
+      '@tanstack/svelte-virtual':
+        specifier: 3.14.4
+        version: 3.14.4(svelte@5.60.2(@typescript-eslint/types@8.75.0))
       '@tiptap/core':
         specifier: 3.35.2
         version: 3.35.2(@tiptap/pm@3.35.2)
@@ -263,6 +269,9 @@ importers:
       '@tiptap/y-tiptap':
         specifier: 3.3.2
         version: 3.3.2(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.42.9)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      '@xyflow/svelte':
+        specifier: 2.1.0
+        version: 2.1.0(svelte@5.60.2(@typescript-eslint/types@8.75.0))
       docx-preview:
         specifier: 0.4.1
         version: 0.4.1
@@ -552,6 +561,12 @@ packages:
 
   '@chevrotain/utils@13.2.0':
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
+
+  '@dagrejs/dagre@3.1.5':
+    resolution: {integrity: sha512-KPbJ8C3/hnevW2itK2B9+xXd8lL6Z6zYqQiMWQ1syhSPSpjP//JOAGPz+jK2aJpfdc6JFAF8gAXIZEohacVJrw==}
+
+  '@dagrejs/graphlib@4.1.0':
+    resolution: {integrity: sha512-7oFU4fumrAOl2Rb2Gj9IjxYPyhZNqBd5upBVy/uYjQ3dRaPBccjmgvEeaWTAcFBemhFzUkv6EvPUhCiYrpZIpg==}
 
   '@emnapi/core@1.11.0':
     resolution: {integrity: sha512-l9Oo58x0HOP5znGzVhYW9U3e5wVuA4LAZU2AGezTmkhO1CgQRFDhDg4nneHsu/t3WniXg9QrG2nIXL/ZS8ln8Q==}
@@ -1535,6 +1550,11 @@ packages:
       svelte: ^5.0.0
       typescript: ^5.9.0 || ^6.0.0 || ^7.0.0
 
+  '@svelte-put/shortcut@4.2.1':
+    resolution: {integrity: sha512-a6DBclDvX/ILfqU3vXOgzwHJZ88FRPjnx+L4STjWBJKVW/EHaBniIfGfMXwJySVAo3FUoTO/K2s0p6bVTl8GeA==}
+    peerDependencies:
+      svelte: '>=5.0.0'
+
   '@sveltejs/acorn-typescript@1.0.13':
     resolution: {integrity: sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ==}
     peerDependencies:
@@ -1650,6 +1670,14 @@ packages:
     resolution: {integrity: sha512-BCNiY0a1ZjdOHVqw7kyb7U72BwfMF3dfUuN+tQsLWky/J5JOI/r7abibglXfygrZhVO/3u3V+E25kkKTeMkXaQ==}
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
+
+  '@tanstack/svelte-virtual@3.14.4':
+    resolution: {integrity: sha512-xlD/skrQiSUOZzn8XyrjWTmqbYNkh8Q/5pEG3Azkp25VGBzEMR60d3Rj8GmKArCZDXSQVpZMokiAmcZhx0PugA==}
+    peerDependencies:
+      svelte: ^3.48.0 || ^4.0.0 || ^5.0.0
+
+  '@tanstack/virtual-core@3.22.2':
+    resolution: {integrity: sha512-z/4l0ofpCPSTQPOlKp7BEzCr0ojvKwjJ1RYadtgILUqhTM15hsRPJ5nCKCWRiphZzqT9tBJjBD+Ol81FgK+PCg==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -2008,6 +2036,16 @@ packages:
 
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
+
+  '@xyflow/svelte@2.1.0':
+    resolution: {integrity: sha512-Tqf6Ix+tfmS7pQq+MtYQVmdLsbqEYcEtVYdhzLRSnvCkfrbJd4ecuLkhFvHHMWQircGEUmEAj96eeFaw1gMQ1Q==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      svelte: ^5.25.0
+
+  '@xyflow/system@1.0.2':
+    resolution: {integrity: sha512-hy/Od6wdhHF7k5zQ1emTmgzTxZtT4ub1um2SXmOa1+I281l2Hgt1fcwYIR8H5+8/5bpep2FE1P39MWlEUg7XXA==}
+    engines: {node: '>=20'}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -3906,6 +3944,12 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
+  '@dagrejs/dagre@3.1.5':
+    dependencies:
+      '@dagrejs/graphlib': 4.1.0
+
+  '@dagrejs/graphlib@4.1.0': {}
+
   '@emnapi/core@1.11.0':
     dependencies:
       '@emnapi/wasi-threads': 1.2.2
@@ -4622,6 +4666,10 @@ snapshots:
       type-fest: 5.10.0
       typescript: 6.0.3
 
+  '@svelte-put/shortcut@4.2.1(svelte@5.60.2(@typescript-eslint/types@8.75.0))':
+    dependencies:
+      svelte: 5.60.2(@typescript-eslint/types@8.75.0)
+
   '@sveltejs/acorn-typescript@1.0.13(acorn@8.19.0)':
     dependencies:
       acorn: 8.19.0
@@ -4714,6 +4762,13 @@ snapshots:
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
       vite: 8.4.1(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)
+
+  '@tanstack/svelte-virtual@3.14.4(svelte@5.60.2(@typescript-eslint/types@8.75.0))':
+    dependencies:
+      '@tanstack/virtual-core': 3.22.2
+      svelte: 5.60.2(@typescript-eslint/types@8.75.0)
+
+  '@tanstack/virtual-core@3.22.2': {}
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -5126,6 +5181,24 @@ snapshots:
       vite: 8.4.1(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)
 
   '@vitest/spy@5.1.2': {}
+
+  '@xyflow/svelte@2.1.0(svelte@5.60.2(@typescript-eslint/types@8.75.0))':
+    dependencies:
+      '@svelte-put/shortcut': 4.2.1(svelte@5.60.2(@typescript-eslint/types@8.75.0))
+      '@xyflow/system': 1.0.2
+      svelte: 5.60.2(@typescript-eslint/types@8.75.0)
+
+  '@xyflow/system@1.0.2':
+    dependencies:
+      '@types/d3-drag': 3.0.7
+      '@types/d3-interpolate': 3.0.4
+      '@types/d3-selection': 3.0.12
+      '@types/d3-transition': 3.0.9
+      '@types/d3-zoom': 3.0.9
+      d3-drag: 3.0.1
+      d3-interpolate: 3.0.2
+      d3-selection: 3.0.1
+      d3-zoom: 3.0.1
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:

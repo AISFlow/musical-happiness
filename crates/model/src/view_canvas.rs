@@ -7,15 +7,42 @@
 //! zoom. A card the view names no position for stands where the client places it, and a
 //! position of a card that is no longer on the board is nothing to anybody: it is kept
 //! until the next write of the member, which writes the positions of the cards there are.
+//!
+//! What people put on the canvas beside the cards are two more members, each by name:
+//! notes, frames, shapes and references (`canvasItems`, [`item::CanvasItem`]), and the
+//! arrows drawn from one element to another (`canvasEdges`, [`edge::DrawnEdge`]).
+
+pub(crate) mod edge;
+pub(crate) mod item;
+pub(crate) mod json_canvas;
+pub(crate) mod parts;
+
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::JsonMapRef;
 use crate::id::is_id;
+use crate::view_fields::ViewFieldsError;
+use crate::{JsonMap, JsonMapRef};
+use edge::DrawnEdge;
+use item::CanvasItem;
+use parts::is_item_name;
 
 /// The member of a canvas view that holds the positions of its cards, by card.
 pub const CANVAS_POSITIONS_FIELD: &str = "canvasPositions";
+
+/// The member of a canvas view that holds its notes, frames, shapes and references.
+pub(crate) const CANVAS_ITEMS_FIELD: &str = "canvasItems";
+
+/// The member of a canvas view that holds the arrows drawn on it.
+pub(crate) const CANVAS_EDGES_FIELD: &str = "canvasEdges";
+
+/// The most items one canvas view holds.
+pub(crate) const CANVAS_ITEMS_MAX: usize = 500;
+
+/// The most arrows drawn on one canvas view.
+pub(crate) const CANVAS_DRAWN_EDGES_MAX: usize = 2000;
 
 /// The most cards one canvas view holds a position for: past the cards a board shows
 /// at once, and a member of a few hundred kilobytes at most.
@@ -63,71 +90,133 @@ pub(crate) fn is_canvas_positions<'v>(positions: impl Into<JsonMapRef<'v>>) -> b
             .all(|(card, point)| is_id(card) && is_point(point))
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::{Map, json};
-
-    use super::{CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, is_canvas_positions};
-    use crate::view_fields::{ViewFieldsError, drop_malformed_view_fields, validate_view_fields};
-    use crate::{JsonMap, new_id};
-
-    #[test]
-    fn positions_name_cards_by_identifier_and_hold_points() {
-        let card = new_id();
-        assert!(is_canvas_positions(&JsonMap::new()));
-        let valid = json!({ card.clone(): { "x": -40.5, "y": 1_000_000 } });
-        assert!(is_canvas_positions(valid.as_object().expect("object")));
-        for refused in [
-            json!({ "not an id": { "x": 0, "y": 0 } }),
-            json!({ card.clone(): { "x": 0 } }),
-            json!({ card.clone(): { "x": 0, "y": 0, "z": 0 } }),
-            json!({ card.clone(): { "x": "0", "y": 0 } }),
-            json!({ card.clone(): { "x": 1_000_001, "y": 0 } }),
-            json!({ card.clone(): { "x": 0, "y": -1e300 } }),
-            json!({ card: [0, 0] }),
-        ] {
-            assert!(
-                !is_canvas_positions(refused.as_object().expect("object")),
-                "{refused}"
-            );
+/// Checks the member `name` of a canvas view, one of its three, each an object: `members`,
+/// or none for a value that is no object.
+///
+/// # Errors
+///
+/// Returns [`ViewFieldsError::InvalidField`] for a value the member does not hold, and
+/// [`ViewFieldsError::UnknownField`] for a name that is none of the three.
+pub(crate) fn check_canvas_member(
+    name: &str,
+    members: Option<JsonMapRef<'_>>,
+) -> Result<(), ViewFieldsError> {
+    let at_most = |most: usize| members.filter(|members| members.0.len() <= most);
+    let (field, expected, holds) = match name {
+        CANVAS_POSITIONS_FIELD => (
+            CANVAS_POSITIONS_FIELD,
+            "an object of at most 5000 {x, y} points by card ID, each coordinate a finite \
+             number from -1000000 to 1000000",
+            members.is_some_and(is_canvas_positions),
+        ),
+        CANVAS_ITEMS_FIELD => (
+            CANVAS_ITEMS_FIELD,
+            "an object of at most 500 sticky, frame, shape and reference items by name, each \
+             with x, y, width and height within the canvas",
+            at_most(CANVAS_ITEMS_MAX)
+                .is_some_and(|items| CanvasItem::each_of(items).all(|(_, item)| item.is_some())),
+        ),
+        CANVAS_EDGES_FIELD => (
+            CANVAS_EDGES_FIELD,
+            "an object of at most 2000 {from, to} edges by name, each between two elements",
+            at_most(CANVAS_DRAWN_EDGES_MAX)
+                .is_some_and(|edges| DrawnEdge::each_of(edges).all(|(_, edge)| edge.is_some())),
+        ),
+        _ => {
+            return Err(ViewFieldsError::UnknownField {
+                field: name.to_owned(),
+            });
         }
-    }
-
-    #[test]
-    fn positions_hold_at_most_the_limit() {
-        let point = json!({ "x": 0, "y": 0 });
-        let mut positions: Map<String, serde_json::Value> = (0..CANVAS_POSITIONS_MAX)
-            .map(|_| (new_id(), point.clone()))
-            .collect();
-        assert!(is_canvas_positions(&positions));
-        positions.insert(new_id(), point);
-        assert!(!is_canvas_positions(&positions));
-    }
-
-    /// Where a reader looks at a canvas from is their device's, no member of the view: a
-    /// write of `canvasViewport` is refused, and a view stored with it is read without it,
-    /// the places of its cards kept.
-    #[test]
-    fn a_canvas_view_holds_no_viewport() {
-        let mut fields = JsonMap::new();
-        fields.insert("viewType".to_owned(), json!("canvas"));
-        fields.insert(CANVAS_POSITIONS_FIELD.to_owned(), json!({}));
-        fields.insert(
-            "canvasViewport".to_owned(),
-            json!({ "x": 1, "y": 2, "zoom": 1 }),
-        );
-        assert_eq!(
-            validate_view_fields(&fields),
-            Err(ViewFieldsError::UnknownField {
-                field: "canvasViewport".to_owned()
-            })
-        );
-        assert_eq!(
-            drop_malformed_view_fields(&mut fields),
-            ["canvasViewport"],
-            "the stored view read"
-        );
-        assert_eq!(validate_view_fields(&fields), Ok(()));
-        assert!(fields.contains_key(CANVAS_POSITIONS_FIELD), "{fields:?}");
+    };
+    if holds {
+        Ok(())
+    } else {
+        Err(ViewFieldsError::InvalidField { field, expected })
     }
 }
+
+/// The page a reference of a whiteboard shows: none of a paper, whose citation key is no
+/// identifier whatever it looks like, nor of any other item.
+fn page_of(item: &Value) -> Option<&str> {
+    let target = item.get("targetId")?.as_str()?;
+    (item.get("targetKind")? == "wiki").then_some(target)
+}
+
+/// Takes out of the whiteboard of a view each reference but those to the pages of `shown`,
+/// a paper always, and the arrows that join one: the view as it goes to whoever may not
+/// learn that what it names is there.
+pub(crate) fn clear_whiteboard_references_but(fields: &mut JsonMap, shown: &HashSet<String>) {
+    let mut gone = HashSet::new();
+    if let Some(Value::Object(items)) = fields.0.get_mut(CANVAS_ITEMS_FIELD) {
+        items.retain(|name, item| {
+            let stays = item.get("targetId").is_none()
+                || page_of(item).is_some_and(|page| shown.contains(page));
+            if !stays {
+                gone.insert(name.clone());
+            }
+            stays
+        });
+    }
+    if let Some(Value::Object(edges)) = fields.0.get_mut(CANVAS_EDGES_FIELD) {
+        let is_gone = |end: Option<&Value>| {
+            end.and_then(Value::as_str)
+                .is_some_and(|name| gone.contains(name))
+        };
+        edges.retain(|_, edge| !is_gone(edge.get("from")) && !is_gone(edge.get("to")));
+    }
+}
+
+/// The blocks the whiteboard of a view names: the cards its arrows join (an item an arrow
+/// joins is no block) and the pages its references show.
+pub(crate) fn whiteboard_ids(fields: &JsonMap) -> impl Iterator<Item = &str> {
+    let members = |field: &str| fields.0.get(field).and_then(Value::as_object);
+    let ends = members(CANVAS_EDGES_FIELD)
+        .into_iter()
+        .flat_map(|edges| edges.values())
+        .flat_map(|edge| ["from", "to"].map(|end| edge.get(end)));
+    let targets = members(CANVAS_ITEMS_FIELD)
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter_map(page_of);
+    ends.filter_map(|id| id?.as_str())
+        .chain(targets)
+        .filter(|id| is_id(id))
+}
+
+/// Puts in the whiteboard of a view, for each card an arrow joins, what `rename` gives for
+/// it, and takes out an arrow for whose card it gives nothing. A page a reference shows is
+/// what `renamed_page` gives, or the same page still.
+pub(crate) fn rename_whiteboard(
+    fields: &mut JsonMap,
+    rename: impl Fn(&str) -> Option<String>,
+    renamed_page: impl Fn(&str) -> Option<String>,
+) {
+    if let Some(Value::Object(items)) = fields.0.get_mut(CANVAS_ITEMS_FIELD) {
+        for item in items.values_mut() {
+            if let Some(new) = page_of(item).and_then(&renamed_page) {
+                item["targetId"] = Value::String(new);
+            }
+        }
+    }
+    let Some(Value::Object(edges)) = fields.0.get_mut(CANVAS_EDGES_FIELD) else {
+        return;
+    };
+    edges.retain(|_, edge| {
+        ["from", "to"].into_iter().all(|end| {
+            let Some(Value::String(id)) = edge.get_mut(end) else {
+                return false;
+            };
+            if is_item_name(id) {
+                return true;
+            }
+            let Some(new) = rename(id) else {
+                return false;
+            };
+            *id = new;
+            true
+        })
+    });
+}
+
+#[cfg(test)]
+mod tests;

@@ -62,6 +62,7 @@ pub(super) fn sanitize_copied_blocks(
             block.number = None;
         } else if block.block_type == BlockType::View {
             sanitize_view_people(&mut block.fields, &container.card_properties, present_users);
+            block.clear_references_but(copies);
         }
 
         if let Some(body) = block.body.take() {

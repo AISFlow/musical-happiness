@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::board::{CELL_OVERHEAD_BYTES, leading_number};
 use super::{
-    BoardCards, COMPUTED_TEXT_BYTES, ComputedCard, ComputedPlan, MAX_COMPUTED_PROPERTIES,
-    RollupAggregate, RollupSettings, RollupSource,
+    BoardCards, BoardSource, COMPUTED_TEXT_BYTES, CardSource, ComputedCard, ComputedPlan,
+    MAX_COMPUTED_PROPERTIES, RollupAggregate, RollupSettings, RollupSource,
 };
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
@@ -46,6 +46,7 @@ fn rollup(
             source,
             aggregate,
             property_id: property_id.map(str::to_owned),
+            relation_property_id: None,
         }),
         ..property(id, id, PropertyType::Rollup)
     }
@@ -97,10 +98,12 @@ impl Board {
             })
             .collect();
         let board = BoardCards {
+            id: "",
             definitions: &self.definitions,
             done_when: self.done_when.as_ref(),
             cards: &cards,
             logged: &self.logged,
+            linked: &HashMap::new(),
             clock: Clock {
                 now: NOW,
                 zone: &TimeZone::UTC,
@@ -453,35 +456,21 @@ fn what_goes_to_the_client_leaves_out_what_comes_to_nothing() {
         formula("half", "Half", "prop(\"N\") / 2"),
         formula("bad", "Bad", "1 / (prop(\"N\") - 4)"),
     ];
-    let first = values(json!({"n": "4"}));
-    let empty = values(json!({}));
-    let cards = [
-        ComputedCard {
-            id: "a",
-            parent_id: "",
-            properties: &first,
-            created_at: 0,
-            updated_at: 0,
-        },
-        ComputedCard {
-            id: "b",
-            parent_id: "",
-            properties: &empty,
-            created_at: 0,
-            updated_at: 0,
-        },
-    ];
-    let plan = ComputedPlan::of(&definitions).expect("a plan");
-    let computed = plan.evaluate(&BoardCards {
-        definitions: &definitions,
-        done_when: None,
-        cards: &cards,
-        logged: &HashMap::new(),
-        clock: Clock {
-            now: NOW,
-            zone: &TimeZone::UTC,
-        },
-    });
+    let card = |id: &str, stored| CardSource {
+        id: id.to_owned(),
+        properties: values(stored),
+        ..CardSource::default()
+    };
+    let source = BoardSource {
+        definitions,
+        cards: vec![card("a", json!({"n": "4"})), card("b", json!({}))],
+        ..BoardSource::default()
+    };
+    let clock = Clock {
+        now: NOW,
+        zone: &TimeZone::UTC,
+    };
+    let computed = source.evaluate(clock).expect("a plan");
     let a = &computed.cards["a"];
     assert_eq!(a["half"], ComputedValue::Number(2.0));
     assert_eq!(a["bad"], ComputedValue::Error(FormulaFault::DivisionByZero));

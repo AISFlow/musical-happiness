@@ -27,7 +27,7 @@ import {
   type UploadedFile,
   type ViewDraft,
 } from '../state/backend.ts';
-import { pagesTogether } from '../state/page-reads.ts';
+import { pagesTogether, type ReadBounds } from '../state/page-reads.ts';
 import type { WithReactions } from '../state/reaction-types.ts';
 import type { BlockTurns } from '../state/write.ts';
 
@@ -200,8 +200,17 @@ export class ServerBlocks {
     this.#knownViews.set(viewId, viewOf(restored));
   }
 
-  async cards(boardId: string): Promise<CardSummary[]> {
-    return (await this.#everyCard(boardId, {})).map(cardOf);
+  async cards(boardId: string, bounds?: ReadBounds): Promise<CardSummary[]> {
+    const cards = await pagesTogether(
+      (paging) =>
+        this.#inWorkspace<Schemas['Card'][]>(
+          '/boards/{boardId}/cards',
+          { boardId },
+          { query: { ...paging }, signal: bounds?.signal },
+        ),
+      bounds,
+    );
+    return cards.map(cardOf);
   }
 
   /** What a gallery shows of the cards, read alone: no card and no body comes with it. */
@@ -210,16 +219,6 @@ export class ServerBlocks {
       await this.#inWorkspace<Schemas['CardPreviewEntry'][]>('/boards/{boardId}/card-previews', {
         boardId,
       }),
-    );
-  }
-
-  #everyCard(boardId: string, query: Record<string, string>): Promise<Schemas['Card'][]> {
-    return pagesTogether((paging) =>
-      this.#inWorkspace<Schemas['Card'][]>(
-        '/boards/{boardId}/cards',
-        { boardId },
-        { query: { ...paging, ...query } },
-      ),
     );
   }
 

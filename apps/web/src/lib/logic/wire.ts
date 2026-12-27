@@ -58,9 +58,9 @@ export type PropertyType =
 /** Where the whole days of a `date` property end as deadlines: the reader's, UTC or AoE. */
 export type DeadlineTzMode = 'local' | 'utc' | 'aoe';
 
-/** What a `rollup` property gathers, from the sub-cards or the time entries of a card. */
+/** What a `rollup` property gathers, from the sub-cards, the linked cards or the time entries of a card. */
 export interface RollupSettings {
-  source: 'subCards' | 'timeEntries';
+  source: 'subCards' | 'timeEntries' | 'relation';
   aggregate:
     | 'count'
     | 'completedPercent'
@@ -72,6 +72,8 @@ export interface RollupSettings {
     | 'remainingHours'
     | 'varianceHours';
   propertyId?: string;
+  /** The relation property that names the cards it gathers, for the source `relation`. */
+  relationPropertyId?: string;
 }
 
 export interface PropertyOption {

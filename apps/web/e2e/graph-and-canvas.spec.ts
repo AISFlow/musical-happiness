@@ -6,8 +6,9 @@
  * view draws the cards, a drag moves one and is written to the view (and
  * undone) and moves no other, Tab to a card out of sight moves the plane
  * (the surface never scrolls), and a double-click on empty space makes a
- * card, which opens only for a reader still on the board. Neither screen is
- * wider than a 390-pixel phone.
+ * card, which opens only for a reader still on the board. A note is written,
+ * joined to a card, framed, presented and taken away. Neither screen is wider
+ * than a 390-pixel phone.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -340,6 +341,51 @@ test('a card made on a canvas does not open on a board gone to meanwhile', async
   expect(count).toBeGreaterThan(0);
 });
 
+test('a note is written, joined to a card, framed and presented', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await openCanvas(page, info);
+  await page.getByTestId('canvas-add-sticky').click();
+  await page.keyboard.type('First <b>idea</b>');
+  await page.keyboard.press('Escape');
+  const note = page.getByTestId('canvas-sticky');
+  await expect(note).toContainText('First <b>idea</b>');
+  await expect(note).toHaveClass(/selected/);
+  await cards(page).first().focus();
+  await page.keyboard.press('Space');
+  await page.getByTestId('canvas-connect').click();
+  // Beside the lines of the relations, whose names are not of an arrow drawn.
+  const drawn = page.locator('[data-canvas-arrow^="e_"]');
+  await expect(drawn).toHaveCount(1);
+  const [from, to] = await Promise.all(
+    [note, cards(page).first()].map((one) => one.getAttribute('data-id')),
+  );
+  await expect
+    .poll(async () => Object.values((await storedFields(page)).canvasEdges ?? {}) as unknown[])
+    .toEqual([{ from, to, toEnd: 'arrow' }]);
+
+  await page.getByTestId('canvas-add-frame').click();
+  await page.keyboard.type('Plan');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('canvas-present').click();
+  await expect(page.getByTestId('canvas-slide')).toContainText('Plan');
+  await expect(page.getByTestId('canvas-toolbar')).toBeHidden();
+  // The whole frame is shown, above the bar.
+  const [bar, frame] = [page.getByTestId('canvas-presentation'), page.getByTestId('canvas-frame')];
+  await expect(frame).toBeInViewport({ ratio: 0.99 });
+  await expect(bar).toBeVisible();
+  await page.getByTestId('canvas-present-end').click();
+  await expect(page.getByTestId('canvas-toolbar')).toBeVisible();
+  // Taken away with its arrow, the note comes back with it.
+  await note.focus();
+  await page.keyboard.press('Delete');
+  await expect(note).toBeHidden();
+  await expect(drawn).toHaveCount(0);
+  await undo(page);
+  await expect(drawn).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
 test('a double-click on empty space makes a card there and opens it', async ({ page }, info) => {
   await openCanvas(page, info);
   const count = await cards(page).count();
@@ -358,4 +404,38 @@ test('neither the graph nor a canvas is wider than a phone', async ({ page }, in
   await openCanvas(page, info);
   expect(await overflow(page)).toBe(0);
   await expect(page.getByTestId('canvas-toolbar')).toBeInViewport();
+});
+
+test('the widest frame is shown whole, also where there is no full screen', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error('refused'));
+  });
+  await openCanvas(page, info);
+  await page.evaluate(
+    async ([boardId, viewId]) => {
+      type Backend = { patchView(board: string, view: string, patch: object): Promise<unknown> };
+      const { backend } = (window as unknown as { fvociDev: { backend: Backend } }).fvociDev;
+      const box = { x: 0, y: -900, width: 20_000, height: 800 };
+      const canvasItems = { wide: { kind: 'frame', ...box, title: 'Wide', order: 0 } };
+      await backend.patchView(boardId, viewId, { updatedFields: { canvasItems } });
+    },
+    [placeOfAddress(page.url()).boardId, placeOfAddress(page.url()).viewId] as const,
+  );
+  await page.getByTestId('canvas-present').click();
+  await expect(page.getByTestId('canvas-slide')).toContainText('Wide');
+  const wide = await page.evaluate(() => innerWidth);
+  await expect
+    .poll(async () => {
+      const { x = -1, width = 0 } = (await page.getByTestId('canvas-frame').boundingBox()) ?? {};
+      return [Math.round(x), Math.round(x + width)];
+    })
+    .toEqual([24, wide - 24]);
+  const isInert = () =>
+    page.getByTestId('view-header').evaluate((header) => header.closest('[inert]') !== null);
+  expect(await isInert()).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('canvas-present')).toBeFocused();
+  expect(await isInert()).toBe(false);
 });

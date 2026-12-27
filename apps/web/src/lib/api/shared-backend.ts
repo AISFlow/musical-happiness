@@ -21,7 +21,7 @@ import {
 import type { CardPreview } from '../editor/card-preview.ts';
 import type { FileDetails } from '../editor/files.ts';
 import { isFileId } from '../editor/schema.ts';
-import { pagesTogether } from '../state/page-reads.ts';
+import { pagesTogether, type ReadBounds } from '../state/page-reads.ts';
 import { summaryOfBody } from '../state/body-summary.ts';
 import type { Courses } from '../state/course-types.ts';
 import type { LinkedBlock } from '../state/references.ts';
@@ -321,7 +321,8 @@ export class SharedBackend implements Backend {
     return blocks.map(viewOf);
   }
 
-  async cards(boardId: string): Promise<CardSummary[]> {
+  /** Every card is read once, for all who ask: one who gives up takes it from no other. */
+  async cards(boardId: string, { limit, signal }: ReadBounds = {}): Promise<CardSummary[]> {
     this.#only(boardId);
     this.#cardsPromise ??= pagesTogether((paging) =>
       this.#read<Schemas['Card'][]>('/cards', {}, { ...paging }),
@@ -331,7 +332,9 @@ export class SharedBackend implements Backend {
         this.#cardsPromise = undefined;
         throw error;
       });
-    return [...(await this.#cardsPromise)];
+    const cards = await this.#cardsPromise;
+    signal?.throwIfAborted();
+    return cards.slice(0, limit);
   }
 
   async cardPreviews(boardId: string): Promise<Map<string, CardPreview>> {

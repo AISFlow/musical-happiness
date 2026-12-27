@@ -99,22 +99,17 @@ impl BoardSource {
                 return refused(FormulaError::at(FormulaErrorKind::UnsupportedProperty, 0));
             }
         };
-        let shown = BoardSource {
-            definitions,
-            ..self.clone()
-        };
-        let mut values = BTreeMap::new();
-        if let Ok(computed) = shown.evaluate(clock) {
-            for card in self.cards.iter().take(FORMULA_PREVIEW_CARDS) {
-                if let Some(value) = computed.cards.get(&card.id).and_then(|of| of.get(&id)) {
-                    values.insert(card.id.clone(), value.clone());
-                }
-            }
-        }
+        let cards = self.computed_cards();
+        let computed = plan.values(&self.with(&definitions, &cards, clock));
+        let shown = self.cards.iter().zip(&computed).take(FORMULA_PREVIEW_CARDS);
         Ok(FormulaPreview {
             value_type: plan.type_of(&id),
             error: None,
-            values,
+            values: shown
+                .filter_map(|(card, values)| {
+                    Some((card.id.clone(), values.get(&id)?.to_computed()?))
+                })
+                .collect(),
         })
     }
 }

@@ -1,4 +1,5 @@
 /** The computed values of an open board: read when held, again after changes, dropped when let go. */
+import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -8,6 +9,7 @@ import {
   exportComputed,
   type ComputedCards,
 } from '$lib/logic/computed.svelte.ts';
+import type { Container } from '$lib/logic/wire.ts';
 import type { Change } from '$lib/state/changes.ts';
 import type { Computed } from '$lib/state/computed-types.ts';
 import { COMPUTED_REREAD_MS, ComputedValues } from '$lib/state/computed-values.svelte.ts';
@@ -19,7 +21,9 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 function fakeWorkspace() {
   const answers: ((cards: ComputedCards) => void)[] = [];
   const refusals: ((error: unknown) => void)[] = [];
-  const listeners = new Set<(change: Change) => void>();
+  const listeners = new Set<{ id: string; listener: (change: Change) => void }>();
+  /** The boards listed, by identifier, whose change is followed as the workspace's is. */
+  const boards = new SvelteMap<string, Container>();
   const values = vi.fn(
     () =>
       new Promise<ComputedCards>((resolve, reject) => {
@@ -32,18 +36,25 @@ function fakeWorkspace() {
   const workspace = {
     info: { id: 'ws' },
     ends,
+    get containers() {
+      return [...boards.values()];
+    },
     backend: {
       computed: () => Promise.resolve(computed),
-      watchContainer: (_id: string, listener: (change: Change) => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+      watchContainer: (id: string, listener: (change: Change) => void) => {
+        const watching = { id, listener };
+        listeners.add(watching);
+        return () => listeners.delete(watching);
       },
     },
   } as unknown as Workspace;
-  const tell = (kind: Change['kind']) => {
-    for (const listener of listeners) listener({ kind } as Change);
+  /** Tells of a change of the board `of`, or of every one. */
+  const tell = (kind: Change['kind'], of?: string) => {
+    for (const { id, listener } of listeners) {
+      if (of === undefined || id === of) listener({ kind } as Change);
+    }
   };
-  return { workspace, values, answers, refusals, ends, listeners, tell };
+  return { workspace, values, answers, refusals, ends, listeners, boards, tell };
 }
 
 const flush = async () => {
@@ -129,6 +140,45 @@ describe('the computed values of a board', () => {
     board.resume();
     await flush();
     expect(values).toHaveBeenCalledTimes(2);
+  });
+
+  it('are read again as the boards change that their rollups gather of, and those are let go with them', async () => {
+    const { workspace, values, listeners, boards, tell } = fakeWorkspace();
+    const listed = (id: string, ...linked: string[]) => {
+      const cardProperties = linked.flatMap((to) => [
+        { id: `to ${to}`, type: 'relation', pairedBoardId: to },
+        { id: to, type: 'rollup', rollup: { source: 'relation', relationPropertyId: `to ${to}` } },
+      ]);
+      boards.set(id, { id, cardProperties } as unknown as Container);
+    };
+    const watched = () => [...listeners].map(({ id }) => id);
+    let readings = 1;
+    const settled = async (rereads: number, why: string) => {
+      await flush();
+      await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+      expect(values, why).toHaveBeenCalledTimes((readings += rereads));
+    };
+    listed('own', 'own', 'x');
+    listed('x');
+    const release = new ComputedValues(workspace, 'own').retain();
+    expect(watched()).toEqual(['own', 'x']);
+    await settled(0, 'one reading of the board as it was opened');
+    for (const kind of ['blocks', 'container', 'containerDeleted', 'members'] as const) {
+      tell(kind, 'x');
+      await settled(1, kind);
+    }
+    boards.delete('x');
+    await settled(1, 'a board no longer listed');
+    listed('x');
+    await settled(1, 'a board listed again');
+    listed('own', 'y');
+    await settled(1, 'another relation');
+    expect(watched()).toEqual(['own', 'y']);
+    release();
+    expect(listeners.size).toBe(0);
+    listed('own', 'x');
+    await settled(0, 'nothing holds the values');
+    expect(listeners.size).toBe(0);
   });
 
   it('stay as they were when a reading is refused, which goes to the session', async () => {

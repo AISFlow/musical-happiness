@@ -167,6 +167,7 @@ function boardOver(backend: ServerBackend, first: BoardView, reports: unknown[])
       }
     },
     writeJoined: <T>(write: () => Promise<T>) => write(),
+    inOneStep: <T>(gesture: (groupId: string) => Promise<T>) => gesture('group'),
     workspace: {
       backend,
       undo: { perform: <T>(redo: () => Promise<T>) => redo() },

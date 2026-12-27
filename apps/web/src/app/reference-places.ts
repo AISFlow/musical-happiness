@@ -78,6 +78,9 @@ export function referencePlaces(router: Router): ReferencePlaces {
         router.openUnit(linked.id);
       } else router.go(route);
     },
+    openLibrary: (workspaceId) => {
+      router.go({ kind: 'library', workspaceId });
+    },
     named: (address) =>
       referenceAt(address, {
         origin: location.origin,

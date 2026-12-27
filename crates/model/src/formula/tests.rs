@@ -26,7 +26,7 @@ fn formula(text: &str) -> Result<Formula, super::FormulaError> {
             "people" => return Err(FormulaErrorKind::UnsupportedProperty),
             _ => return Err(FormulaErrorKind::UnknownProperty),
         };
-        Ok((name.to_owned(), value_type))
+        Ok((name.to_owned(), value_type.into()))
     })
 }
 
@@ -135,24 +135,27 @@ fn an_overflow_is_a_fault_and_never_a_number_json_cannot_hold() {
 
 #[test]
 fn empty_values_count_as_zero_beside_numbers_and_stay_empty_alone() {
-    let a = ("a", FormulaValue::Number(5.0));
-    assert_eq!(
-        value_with("$a + $b", std::slice::from_ref(&a)),
-        FormulaValue::Number(5.0)
-    );
+    let five = FormulaValue::Number(5.0);
+    let day = FormulaValue::Date(DatePoint::Day(date(2026, 3, 5)));
+    let values = [("a", five.clone()), ("d", day.clone())];
+    for (written, comes_to) in [
+        ("$a + $b", five.clone()),
+        ("$a > $b", FormulaValue::Empty),
+        ("$e < $d", FormulaValue::Empty),
+        ("$d == $e", FormulaValue::Bool(false)),
+        ("$t != \"x\"", FormulaValue::Bool(true)),
+        ("$f == true", FormulaValue::Bool(false)),
+        ("if($a > $b, 1, 2)", FormulaValue::Number(2.0)),
+        ("min($b, max($a, $b))", five),
+        ("min($e, $d)", day),
+    ] {
+        assert_eq!(value_with(written, &values), comes_to, "{written}");
+    }
     assert_eq!(value_with("$a + $b", &[]), FormulaValue::Empty);
     assert_eq!(value_with("$a * 2", &[]), FormulaValue::Empty);
     assert_eq!(value_with("-$a", &[]), FormulaValue::Empty);
     assert_eq!(value_with("round($a)", &[]), FormulaValue::Empty);
     assert_eq!(value_with("$a == $b", &[]), FormulaValue::Bool(true));
-    assert_eq!(
-        value_with("$a > $b", std::slice::from_ref(&a)),
-        FormulaValue::Empty
-    );
-    assert_eq!(
-        value_with("if($a > $b, 1, 2)", &[a]),
-        FormulaValue::Number(2.0)
-    );
     assert_eq!(value_with("empty($t)", &[]), FormulaValue::Bool(true));
     assert_eq!(value_with("len($t)", &[]), FormulaValue::Number(0.0));
     assert_eq!(
@@ -439,4 +442,50 @@ fn renames_are_made_at_once_so_a_chain_and_a_swap_rename_each_reference_once() {
 fn references_are_listed_once_in_the_order_they_are_written() {
     let parsed = parse_references("prop(\"b\") + prop(\"a\") * prop(\"b\")").expect("read");
     assert_eq!(parsed.references(), ["b", "a"]);
+}
+
+#[test]
+fn the_functions_that_make_a_text_or_a_date_of_another_keep_to_their_bounds() {
+    let day = |y, m, d| FormulaValue::Date(DatePoint::Day(date(y, m, d)));
+    let text = |text: &str| FormulaValue::Text(text.to_owned());
+    let past = FormulaValue::Fault(FormulaFault::DateOutOfRange);
+    let no_unit = FormulaValue::Fault(FormulaFault::InvalidUnit);
+    let values = [
+        ("t", text("  Lee ßa  ")),
+        ("d", day(2026, 1, 31)),
+        ("e", FormulaValue::Date(DatePoint::Instant(NOW))),
+    ];
+    for (written, comes_to) in [
+        ("coalesce($a, 3)", FormulaValue::Number(3.0)),
+        ("coalesce($t, \"none\")", text("  Lee ßa  ")),
+        ("floor(-1.5) + ceil(-1.5)", FormulaValue::Number(-3.0)),
+        ("upper(trim($t))", text("LEE SSA")),
+        ("lower(\"ÀB\")", text("àb")),
+        ("replace(\"a-b-c\", \"-\", \"\")", text("abc")),
+        ("replace(\"abc\", \"\", \"-\")", text("abc")),
+        ("dateAdd($d, 1, \"months\")", day(2026, 2, 28)),
+        ("dateAdd($d, -2.9, \"weeks\")", day(2026, 1, 17)),
+        ("dateAdd($d, $a, \"days\")", FormulaValue::Empty),
+        ("dateAdd($d, 1, \"years\")", no_unit),
+        ("dateAdd($d, 99999999999999999999, \"days\")", past.clone()),
+        ("dateAdd($d, -30000, \"months\")", past.clone()),
+        ("dateAdd($e, -30000, \"months\")", past.clone()),
+        ("dateAdd($e, 100000, \"months\")", past),
+        ("formatDate(dateAdd($e, 1, \"days\"))", text("2026-03-06")),
+    ] {
+        assert_eq!(value_with(written, &values), comes_to, "{written}");
+    }
+    // Each text is as long as one may be, and its letters become two.
+    for (written, letter) in [
+        ("replace($t, \"a\", \"bb\")", "a"),
+        ("upper($t)", "ß"),
+        ("lower($t)", "İ"),
+    ] {
+        let long = text(&letter.repeat(super::FORMULA_MAX_TEXT_CHARS));
+        let too_long = FormulaValue::Fault(FormulaFault::TextTooLong);
+        assert_eq!(value_with(written, &[("t", long)]), too_long, "{written}");
+    }
+    let (mismatch, _) = refused("coalesce(1, \"a\")");
+    assert_eq!(mismatch, FormulaErrorKind::TypeMismatch);
+    assert_eq!(refused("dateAdd($d, 1)").0, FormulaErrorKind::Arity);
 }

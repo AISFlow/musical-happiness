@@ -5,11 +5,12 @@
 //! A formula reads the card's other properties (`prop("Budget")`), numbers, texts in
 //! double quotes, `true` and `false`; it computes with `+ - * / %`, compares with
 //! `== != < <= > >=`, joins with `and`, `or`, `not` (or `&& || !`), and calls `if`,
-//! `round`, `abs`, `min`, `max`, `concat`, `len`, `contains`, `daysBetween`, `daysUntil`,
-//! `isOverdue` and `empty`. Nothing runs but the tree read from the text: there is no
-//! evaluation of code, the text is at most [`FORMULA_MAX_CHARS`] characters, the tree at
-//! most [`FORMULA_MAX_NODES`] nodes and [`FORMULA_MAX_DEPTH`] levels, and a text it makes
-//! at most [`FORMULA_MAX_TEXT_CHARS`] characters.
+//! `coalesce`, `round`, `floor`, `ceil`, `abs`, `min`, `max`, `concat`, `len`, `lower`,
+//! `upper`, `trim`, `replace`, `contains`, `daysBetween`, `daysUntil`, `isOverdue`,
+//! `dateAdd`, `formatDate` and `empty`. Nothing runs but the tree read from the text:
+//! there is no evaluation of code, the text is at most [`FORMULA_MAX_CHARS`] characters,
+//! the tree at most [`FORMULA_MAX_NODES`] nodes and [`FORMULA_MAX_DEPTH`] levels, and a
+//! text it makes at most [`FORMULA_MAX_TEXT_CHARS`] characters.
 //!
 //! A formula is checked when its board is stored: each name it reads is one property of
 //! the board, of a kind a formula reads, and the operands of each operator and function
@@ -19,6 +20,7 @@
 
 mod check;
 mod eval;
+mod functions;
 mod lex;
 mod parse;
 mod value;
@@ -26,8 +28,9 @@ mod value;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub(crate) use check::ReadType;
 pub use eval::Clock;
-pub(crate) use eval::{Bound, day_start_millis};
+pub(crate) use eval::{Bound, extreme};
 pub use value::{
     ComputedDate, ComputedValue, DateMark, DatePoint, FormulaFault, FormulaValue, format_number,
 };
@@ -130,7 +133,8 @@ pub struct FormulaError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub expected: Option<FormulaType>,
-    /// For `typeMismatch`: the type the operand there comes to.
+    /// For `typeMismatch`: the type the operand there comes to; left out where it is a
+    /// number or a date and not known which.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub found: Option<FormulaType>,
@@ -146,18 +150,18 @@ impl FormulaError {
         }
     }
 
-    /// A [`FormulaErrorKind::TypeMismatch`] at `at`: an operand of the type `found`
-    /// where the type `expected` is taken, if one type is.
+    /// A [`FormulaErrorKind::TypeMismatch`] at `at`: an operand of the type `found`, if
+    /// it is known which, where the type `expected` is taken, if one type is.
     pub(crate) const fn mismatch(
         at: usize,
-        found: FormulaType,
+        found: Option<FormulaType>,
         expected: Option<FormulaType>,
     ) -> Self {
         Self {
             kind: FormulaErrorKind::TypeMismatch,
             at,
             expected,
-            found: Some(found),
+            found,
         }
     }
 }
@@ -192,6 +196,26 @@ pub(crate) enum Function {
     IsOverdue,
     /// `empty(value)`: whether it is nothing.
     Empty,
+    /// `coalesce(value, instead)`: the value, or where it is nothing the other, both of
+    /// one type.
+    Coalesce,
+    /// `floor(number)`: the whole number at or below it.
+    Floor,
+    /// `ceil(number)`: the whole number at or above it.
+    Ceil,
+    /// `lower(text)`.
+    Lower,
+    /// `upper(text)`.
+    Upper,
+    /// `trim(text)`: without the white space around it.
+    Trim,
+    /// `replace(text, from, to)`: every `from` in the text made `to`.
+    Replace,
+    /// `dateAdd(date, amount, unit)`: the date that many `"days"`, `"weeks"` or
+    /// `"months"` later, or earlier for an amount below zero.
+    DateAdd,
+    /// `formatDate(date)`: its day in the reader's time zone, as `YYYY-MM-DD`.
+    FormatDate,
 }
 
 impl Function {
@@ -210,6 +234,15 @@ impl Function {
             "daysUntil" => Self::DaysUntil,
             "isOverdue" => Self::IsOverdue,
             "empty" => Self::Empty,
+            "coalesce" => Self::Coalesce,
+            "floor" => Self::Floor,
+            "ceil" => Self::Ceil,
+            "lower" => Self::Lower,
+            "upper" => Self::Upper,
+            "trim" => Self::Trim,
+            "replace" => Self::Replace,
+            "dateAdd" => Self::DateAdd,
+            "formatDate" => Self::FormatDate,
             _ => return None,
         })
     }
@@ -217,10 +250,20 @@ impl Function {
     /// Whether it takes `count` arguments.
     const fn takes(self, count: usize) -> bool {
         match self {
-            Self::If => count == 3,
+            Self::If | Self::Replace | Self::DateAdd => count == 3,
             Self::Round => matches!(count, 1 | 2),
-            Self::Abs | Self::Len | Self::DaysUntil | Self::IsOverdue | Self::Empty => count == 1,
-            Self::Contains | Self::DaysBetween => count == 2,
+            Self::Abs
+            | Self::Floor
+            | Self::Ceil
+            | Self::Len
+            | Self::Lower
+            | Self::Upper
+            | Self::Trim
+            | Self::DaysUntil
+            | Self::IsOverdue
+            | Self::FormatDate
+            | Self::Empty => count == 1,
+            Self::Contains | Self::DaysBetween | Self::Coalesce => count == 2,
             Self::Min | Self::Max | Self::Concat => count >= 1,
         }
     }
@@ -234,7 +277,7 @@ pub struct Formula {
     /// The property each reference names, by its identifier, in the order of the
     /// references.
     properties: Vec<String>,
-    value_type: FormulaType,
+    comes_to: ReadType,
 }
 
 /// A formula read without its names looked up ([`parse_references`]).
@@ -257,32 +300,32 @@ impl ParsedFormula {
         first_reference(&self.parsed.root, index).unwrap_or(0)
     }
 
-    /// Checks the types of the formula given the property and the type each of its
-    /// references comes to (`resolve`, by the name written), and gives the checked
-    /// formula.
+    /// Checks the types of the formula given the property and what is known of the type
+    /// each of its references comes to (`resolve`, by the name written), and gives the
+    /// checked formula.
     ///
     /// # Errors
     ///
     /// Returns the error `resolve` gives for a reference, at the first `prop` of it,
     /// and [`FormulaErrorKind::TypeMismatch`] for an operand of a type its operator or
     /// function does not take.
-    pub fn check(
+    pub(crate) fn check(
         self,
-        mut resolve: impl FnMut(&str) -> Result<(String, FormulaType), FormulaErrorKind>,
+        mut resolve: impl FnMut(&str) -> Result<(String, ReadType), FormulaErrorKind>,
     ) -> Result<Formula, FormulaError> {
         let mut properties = Vec::with_capacity(self.parsed.references.len());
         let mut types = Vec::with_capacity(self.parsed.references.len());
         for (index, name) in self.parsed.references.iter().enumerate() {
-            let (id, value_type) =
+            let (id, read) =
                 resolve(name).map_err(|kind| FormulaError::at(kind, self.reference_at(index)))?;
             properties.push(id);
-            types.push(value_type);
+            types.push(read);
         }
-        let value_type = check::type_of(&self.parsed.root, &types)?;
+        let comes_to = check::type_of(&self.parsed.root, &types)?;
         Ok(Formula {
             root: self.parsed.root,
             properties,
-            value_type,
+            comes_to,
         })
     }
 }
@@ -307,10 +350,16 @@ pub fn parse_references(text: &str) -> Result<ParsedFormula, FormulaError> {
 }
 
 impl Formula {
-    /// The type it comes to.
+    /// The type it comes to, as a client is told it: a number for what comes to one or to
+    /// a date, by the linked cards it reads.
     #[must_use]
     pub const fn value_type(&self) -> FormulaType {
-        self.value_type
+        self.comes_to.told()
+    }
+
+    /// The type it comes to, as another property reads it.
+    pub(crate) const fn read_type(&self) -> ReadType {
+        self.comes_to
     }
 
     /// The identifiers of the properties it reads, in the order [`Self::evaluate`] takes
@@ -321,10 +370,17 @@ impl Formula {
     }
 
     /// What it comes to for a card whose properties it reads have `values`, in the
-    /// order of [`Self::properties`] (a value left out is empty).
+    /// order of [`Self::properties`] (a value left out is empty). What is not of the type
+    /// it was checked to come to is [`FormulaFault::WrongType`], so that whatever reads it
+    /// is given what it was checked with.
     #[must_use]
     pub fn evaluate(&self, values: &[FormulaValue], clock: Clock<'_>) -> FormulaValue {
-        eval::evaluate(&self.root, values, clock)
+        let value = eval::evaluate(&self.root, values, clock);
+        if self.comes_to.holds(&value) {
+            value
+        } else {
+            FormulaValue::Fault(FormulaFault::WrongType)
+        }
     }
 }
 

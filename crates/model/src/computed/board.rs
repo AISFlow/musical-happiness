@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::linked::LinkedBoards;
 use super::{ComputedPlan, RollupAggregate, RollupSource, Step};
 use crate::JsonMap;
 use crate::board_ops::{DoneWhen, is_card_done};
@@ -69,11 +70,14 @@ impl CardSource {
 }
 
 /// What the store reads of a board for its computed values, in one snapshot: its card
-/// properties and rule of done, its cards that are no templates, and the milliseconds
-/// the reader alone logged on each of them in finished time entries (another's time
-/// entries are theirs: no rollup shows them).
+/// properties and rule of done, its cards that are no templates, the milliseconds the
+/// reader alone logged on each of them in finished time entries (another's time entries
+/// are theirs: no rollup shows them), and what the reader reads of the cards of other
+/// boards that its rollups gather.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoardSource {
+    /// The board's identifier.
+    pub id: String,
     /// The board's card properties.
     pub definitions: Vec<CardPropertyDefinition>,
     /// The board's rule of done.
@@ -82,11 +86,15 @@ pub struct BoardSource {
     pub cards: Vec<CardSource>,
     /// The reader's logged milliseconds by card identifier; a card not here has none.
     pub logged: HashMap<String, i64>,
+    /// The boards the linked cards are on, as far as the reader reads them.
+    pub linked: LinkedBoards,
 }
 
 /// What a board's computed values are made of.
 #[derive(Debug, Clone, Copy)]
 pub struct BoardCards<'b> {
+    /// The board's identifier, by which a relation may be paired with the board itself.
+    pub id: &'b str,
     /// The board's card properties.
     pub definitions: &'b [CardPropertyDefinition],
     /// The board's rule of done, which `completedPercent` counts by.
@@ -97,6 +105,8 @@ pub struct BoardCards<'b> {
     /// The milliseconds the reader logged on each card, by its identifier; a card not
     /// here has none.
     pub logged: &'b HashMap<String, i64>,
+    /// The boards the linked cards are on, as far as the reader reads them.
+    pub linked: &'b LinkedBoards,
     /// The reader's clock and time zone.
     pub clock: Clock<'b>,
 }
@@ -123,14 +133,32 @@ impl BoardSource {
         if plan.is_empty() {
             return Ok(BoardComputed::default());
         }
-        let cards: Vec<ComputedCard<'_>> = self.cards.iter().map(CardSource::as_computed).collect();
-        Ok(plan.evaluate(&BoardCards {
-            definitions: &self.definitions,
+        let cards = self.computed_cards();
+        Ok(plan.evaluate(&self.with(&self.definitions, &cards, clock)))
+    }
+
+    /// The board's cards as its computed values are made of them.
+    pub(super) fn computed_cards(&self) -> Vec<ComputedCard<'_>> {
+        self.cards.iter().map(CardSource::as_computed).collect()
+    }
+
+    /// What the values of `cards`, its cards, are made of where its properties are
+    /// `definitions`.
+    pub(super) fn with<'b>(
+        &'b self,
+        definitions: &'b [CardPropertyDefinition],
+        cards: &'b [ComputedCard<'b>],
+        clock: Clock<'b>,
+    ) -> BoardCards<'b> {
+        BoardCards {
+            id: &self.id,
+            definitions,
             done_when: self.done_when.as_ref(),
-            cards: &cards,
+            cards,
             logged: &self.logged,
+            linked: &self.linked,
             clock,
-        }))
+        }
     }
 }
 
@@ -176,11 +204,17 @@ impl ComputedPlan {
             .map(|definition| (definition.id.as_str(), definition))
             .collect();
         'steps: for step in &self.steps {
+            let links = step.links(board);
             for at in 0..board.cards.len() {
                 if left < CELL_OVERHEAD_BYTES {
                     break 'steps;
                 }
-                let value = evaluate_step(step, at, board, &definitions, &children[at], &computed);
+                let value = match (&links, step) {
+                    (Some(links), Step::Rollup { settings, .. }) => {
+                        links.gather(settings, &board.cards[at])
+                    }
+                    _ => evaluate_step(step, at, board, &definitions, &children[at], &computed),
+                };
                 let kept = within(value, &mut left);
                 if !kept.is_empty() {
                     computed[at].insert(step.id().to_owned(), kept);
@@ -258,8 +292,10 @@ fn evaluate_step(
                     } else {
                         values
                     };
-                    settings.of_sub_cards(&sized, done.as_deref())
+                    settings.of_cards(&sized, done.as_deref())
                 }
+                // Gathered from what is read of them once for all the cards (`Links`).
+                RollupSource::Relation => FormulaValue::Empty,
                 RollupSource::TimeEntries => {
                     let estimate = property.map_or_default(|id| read(at, id));
                     let logged = board.logged.get(board.cards[at].id).copied();
@@ -307,7 +343,10 @@ fn within(value: FormulaValue, left: &mut usize) -> FormulaValue {
 /// property whose deadlines end in UTC or Anywhere on Earth as the moment it ends), the
 /// card's times, an option's label, the labels of options joined by `, `, and texts as
 /// they are.
-fn stored_value(definition: &CardPropertyDefinition, card: &ComputedCard<'_>) -> FormulaValue {
+pub(super) fn stored_value(
+    definition: &CardPropertyDefinition,
+    card: &ComputedCard<'_>,
+) -> FormulaValue {
     let value = card
         .properties
         .0
