@@ -1,11 +1,12 @@
 /**
- * The length of the web app's tests: a file and a function of `tests`, `e2e` and `e2e-live`
- * grow only while they are short.
+ * The length of the web app's tests: a file and a function of `tests`, `e2e`, `e2e-live`
+ * and `stories`, whose `play` functions CI runs, grow only while they are short.
  *
  * One past the limits of `src` (`lengths.ts`: 500 lines a file, 100 a function) where the
  * change is measured from may shrink or stay, never grow; one within them, or new, stays
  * within them. There is no list of the long ones: what each had is read from git. A
- * function is the one it was by its file (a file moved is the file it was) and its name,
+ * function is the one it was by its file (a file moved, once git is told of the move with
+ * `git mv` or `git add`, is the file it was) and its name,
  * a test's title among it; of several with one name the longest now is held to the longest
  * then. One whose place is gone is found again by its name in another file, so that a long
  * file can be split without rewriting its tests. What `describe` is handed holds tests as
@@ -15,6 +16,8 @@
  * hold alone; they hold everywhere.
  */
 import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 
 import {
   byPlace,
@@ -28,7 +31,7 @@ import {
 } from './lengths.ts';
 
 /** The folders of tests, from the web app's root. */
-export const TEST_FOLDERS = ['tests', 'e2e', 'e2e-live'];
+export const TEST_FOLDERS = ['tests', 'e2e', 'e2e-live', 'stories'];
 /** The most lines any file of tests has, however long it was: only ever lowered. */
 export const MAX_TEST_FILE_LINES = 1800;
 /** The most lines any function of tests has, however long it was: only ever lowered. */
@@ -65,22 +68,40 @@ function ask(root: string, ...args: string[]): string | undefined {
 }
 
 /**
+ * The commit the branch was at before a push: GITHUB_EVENT_BEFORE, else what the event says
+ * that GitHub writes to a file for every job. Undefined for a push that made the branch.
+ */
+function beforePush(env: Environment): string | undefined {
+  let before: unknown = env.GITHUB_EVENT_BEFORE;
+  if (!before && env.GITHUB_EVENT_PATH) {
+    const event: unknown = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+    if (typeof event === 'object' && event && 'before' in event) before = event.before;
+  }
+  return typeof before === 'string' && /[1-9a-f]/.test(before) ? before : undefined;
+}
+
+/** The first parent `HEAD` names, also where the checkout does not hold it. */
+function parentOfHead(root: string): string | undefined {
+  return /^parent (\w+)$/m.exec(ask(root, 'cat-file', 'commit', 'HEAD') ?? '')?.[1];
+}
+
+/**
  * The commit the change is measured from, as `cargo xtask check` has it for Rust: on a
  * machine where HEAD parted from `origin/master` (of a stacked branch, from
- * `origin/<GITHUB_BASE_REF>`); in a run of GitHub's the first parent of HEAD, which is the
- * base of a pull request's test merge and master before a merge. Its checkout holds HEAD
- * alone, which names that parent, so the parent is fetched. Undefined where there is none.
+ * `origin/<GITHUB_BASE_REF>`); in GitHub's run of a push the commit before it, else, as for
+ * a pull request's test merge, the first parent of HEAD. A checkout there holds HEAD alone,
+ * so the commit is fetched. Undefined where there is none.
  */
 export function baseCommit(root: string, env: Environment): string | undefined {
   if (!env.GITHUB_EVENT_NAME) {
     return ask(root, 'merge-base', `origin/${env.GITHUB_BASE_REF || 'master'}`, 'HEAD');
   }
-  const head = ask(root, 'cat-file', 'commit', 'HEAD');
-  const parent = /^parent (\w+)$/m.exec(head ?? '')?.[1];
-  if (parent !== undefined && ask(root, 'cat-file', '-e', parent) === undefined) {
-    git(root, 'fetch', '--quiet', '--no-tags', '--depth=1', 'origin', parent);
+  const before = env.GITHUB_EVENT_NAME === 'push' ? beforePush(env) : undefined;
+  const commit = before ?? parentOfHead(root);
+  if (commit !== undefined && ask(root, 'cat-file', '-e', commit) === undefined) {
+    git(root, 'fetch', '--quiet', '--no-tags', '--depth=1', 'origin', commit);
   }
-  return parent;
+  return commit;
 }
 
 /** The files of tests that are not as they were at `commit`, those git does not track too. */
@@ -161,7 +182,11 @@ export async function checkTests(
   root: string,
   env: Environment = process.env,
 ): Promise<{ measured: Length[]; problems: string[]; commit: string | undefined }> {
-  const every = await measure(root, TEST_FOLDERS);
+  // One whose last test went is not in a checkout.
+  const folders = TEST_FOLDERS.filter((folder) =>
+    statSync(path.join(root, folder), { throwIfNoEntry: false }),
+  );
+  const every = await measure(root, folders);
   const measured = every.filter((length) => length.kind !== 'suite');
   const problems = judge(measured, hardLimitOf);
   const commit = baseCommit(root, env);

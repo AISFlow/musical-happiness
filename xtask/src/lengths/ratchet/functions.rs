@@ -2,10 +2,11 @@
 //!
 //! Only a test may have more than [`GROWING_FUNCTION_LINES`] lines by the step
 //! "lengths"; here one that has them had as many where the change is measured from. A
-//! function is the one it was by its file (a file moved is the file it was) and its
-//! name; of several with one name, the longest now is held to the longest then. One
-//! whose place is gone is found again by its own name, so that a long file of tests can
-//! be split without rewriting the tests in it. One given another name is new.
+//! function is the one it was by its file (a file moved, once git is told of the move with
+//! `git mv` or `git add`, is the file it was) and its name; of several with one name, the
+//! longest now is held to the longest then. One whose place is gone is found again by its
+//! own name in the same crate, so that a long file of tests can be split without rewriting
+//! the tests in it. One given another name is new.
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -14,7 +15,8 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 
 use super::super::measure::measure_source;
-use super::{Before, GROWING_FUNCTION_LINES, is_rust, text_at};
+use super::{Before, GROWING_FUNCTION_LINES, text_at};
+use crate::files::is_rust;
 use crate::lengths::{Length, Subject};
 
 /// Says each function in what the change touched that grew past what it may.
@@ -75,19 +77,17 @@ fn judge(mut now: Vec<Length>, mut then: Vec<Length>, commit: &str) -> Vec<Strin
             None => without_place.push(length),
         }
     }
-    let mut gone: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut gone: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for (subject, lines) in in_place {
-        gone.entry(own_name(&subject).to_owned())
-            .or_default()
-            .extend(lines);
+        gone.entry(own_name(&subject)).or_default().extend(lines);
     }
     for lines in gone.values_mut() {
         lines.sort_unstable();
     }
-    held.extend(without_place.into_iter().map(|length| {
-        let had = gone.get_mut(own_name(&length.subject)).and_then(Vec::pop);
-        (length, had.unwrap_or(0))
-    }));
+    for length in without_place {
+        let had = gone.get_mut(&own_name(&length.subject)).and_then(Vec::pop);
+        held.push((length, had.unwrap_or(0)));
+    }
     held.retain(|(length, had)| length.lines > GROWING_FUNCTION_LINES.max(*had));
     held.sort_by(|(one, _), (other, _)| (&one.subject, one.at).cmp(&(&other.subject, other.at)));
     held.into_iter()
@@ -102,12 +102,18 @@ fn judge(mut now: Vec<Length>, mut then: Vec<Length>, commit: &str) -> Vec<Strin
         .collect()
 }
 
-/// The name of a function without what is around it.
-fn own_name(subject: &Subject) -> &str {
-    match subject {
-        Subject::File(file) => file,
+/// The crate of a function, by its directory, and its name without what is around it.
+fn own_name(subject: &Subject) -> (String, String) {
+    let file = subject.file();
+    let end = ["/src/", "/tests/"]
+        .iter()
+        .filter_map(|part| file.find(part))
+        .min();
+    let name = match subject {
+        Subject::File(_) => "",
         Subject::Function { name, .. } => name.rsplit("::").next().unwrap_or(name),
-    }
+    };
+    (file[..end.unwrap_or(0)].to_owned(), name.to_owned())
 }
 
 #[cfg(test)]
@@ -131,7 +137,7 @@ mod tests {
 
     #[test]
     fn a_long_function_shrinks_or_stays_and_none_becomes_long() {
-        let cases: [(&str, Functions, Functions, &[usize]); 9] = [
+        let cases: [(&str, Functions, Functions, &[usize]); 10] = [
             ("a new one at the limit", &[], &[("a", "t", 100)], &[]),
             ("a new one past it", &[], &[("a", "t", 101)], &[101]),
             (
@@ -160,9 +166,15 @@ mod tests {
             ),
             (
                 "moved to a file of its own",
-                &[("a", "tests::t", 150)],
-                &[("b", "t", 150)],
+                &[("crates/a/src/b.rs", "tests::t", 150)],
+                &[("crates/a/tests/b.rs", "t", 150)],
                 &[],
+            ),
+            (
+                "gone from one crate, new in another",
+                &[("crates/a/src/b.rs", "t", 150)],
+                &[("crates/c/src/b.rs", "t", 140)],
+                &[140],
             ),
             (
                 "moved and grown",

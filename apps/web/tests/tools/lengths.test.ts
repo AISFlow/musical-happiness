@@ -146,6 +146,8 @@ describe('what is measured', () => {
       '});',
       "test.describe.serial('b', () => {});",
       'describe.each([1])(`c ${1}`, () => {});',
+      "it.each([1])('d', () => {});",
+      "it.each`a`('e', () => {});",
       "test('describe', () => {});",
     ].join('\n');
     const linter = new Linter({ cwd: ROOT });
@@ -153,9 +155,11 @@ describe('what is measured', () => {
     expect(functionsOf('e2e/a.ts', found).map(({ kind, name }) => `${kind} ${name ?? ''}`)).toEqual(
       [
         "suite describe('a board')",
-        "function describe('a board')/it('adds a card')",
+        "function it('adds a card')",
         "suite serial('b')",
-        'suite <anonymous>',
+        "suite each('c ${…}')",
+        "function each('d')",
+        "function each('e')",
         "function test('describe')",
       ],
     );

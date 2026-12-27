@@ -7,8 +7,9 @@
 //! lowered, in the change that brings the ratio down. Every line counts, comments and
 //! empty ones as well, as in the step "lengths".
 //!
-//! * Rust, the `.rs` files under `crates/`: tests are the files named so
-//!   ([`is_test_name`]), the modules that only a build for tests compiles, and what stands
+//! * Rust, the `.rs` files git lists under `crates/`: tests are the files named so
+//!   ([`is_test_name`]), what no release compiles (the modules that only a build for tests
+//!   does, and the examples, which are the fakes the end-to-end tests run), and what stands
 //!   under `#[cfg(test)]` or the feature `test-util` inside the others
 //!   ([`production`](crate::production)).
 //! * The web app, the `.ts`, `.svelte` and `.js` files git lists under `apps/web/`: tests
@@ -20,7 +21,7 @@ use std::fmt;
 
 use anyhow::{Context as _, Result};
 
-use crate::files;
+use crate::files::is_rust;
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
 use crate::names;
@@ -40,7 +41,7 @@ const RUST_TEST_RATIO_MAX: f64 = 1.05;
 const WEB_TEST_RATIO_MAX: f64 = 0.88;
 
 /// The Rust that is counted, from the workspace root.
-const RUST: &str = "crates";
+const RUST: &str = "crates/";
 
 /// The web app, from the workspace root, and the extensions of its code.
 const WEB: &str = "apps/web/";
@@ -67,9 +68,10 @@ impl Lines {
         f64::from(self.tests) / f64::from(self.production)
     }
 
-    /// The place that is refused, where the ratio is over `ceiling`.
+    /// The place that is refused, where the ratio is over `ceiling` or there is no
+    /// production code to have one: then the counting is broken.
     fn over(self, root: &str, ceiling: f64) -> Option<Place> {
-        (self.ratio() > ceiling)
+        (self.production == 0 || self.ratio() > ceiling)
             .then(|| Place::new(root, 0, format!("{self}, over the ceiling {ceiling}")))
     }
 }
@@ -103,7 +105,7 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
     Ok((read, over.into_iter().flatten().collect()))
 }
 
-/// The lines of every `.rs` file of the crates.
+/// The lines of the crates' code.
 fn rust_lines(workspace: &Workspace) -> Result<Lines> {
     let released: HashMap<&str, &Source> = workspace
         .rust()?
@@ -111,21 +113,26 @@ fn rust_lines(workspace: &Workspace) -> Result<Lines> {
         .map(|source| (source.file.as_str(), source))
         .collect();
     let mut lines = Lines::default();
-    for path in files::rust_files(&workspace.root().join(RUST))? {
-        let file = files::shown_path(workspace.root(), &path);
-        let text = std::fs::read_to_string(&path).with_context(|| format!("reading {file}"))?;
-        let total = text.lines().count();
+    for file in names::tracked_files(workspace.root())? {
+        if !file.starts_with(RUST) || !is_rust(&file) {
+            continue;
+        }
+        let total = lines_of(workspace, &file)?;
         let tests = match released.get(file.as_str()) {
             _ if is_test_name(&file) => total,
             Some(source) => source.test_lines.iter().cloned().map(Iterator::count).sum(),
-            // A module of a crate that a release does not compile, against an example or
-            // a build script, which are no module of one.
-            None if file.contains("/src/") => total,
-            None => 0,
+            None => total,
         };
         lines.add(total, tests)?;
     }
     Ok(lines)
+}
+
+/// The lines of a file git lists; none of one that was deleted.
+fn lines_of(workspace: &Workspace, file: &str) -> Result<usize> {
+    let text = names::tracked_text(&workspace.root().join(file))
+        .with_context(|| format!("reading {file}"))?;
+    Ok(text.lines().count())
 }
 
 /// Whether a Rust file is one of tests by its path: in a directory `tests`, or named
@@ -148,9 +155,7 @@ fn web_lines(workspace: &Workspace) -> Result<Lines> {
     }
     for file in names::tracked_files(workspace.root())? {
         if is_web_test(&file) {
-            let text = names::tracked_text(&workspace.root().join(&file))
-                .with_context(|| format!("reading {file}"))?;
-            let total = text.lines().count();
+            let total = lines_of(workspace, &file)?;
             lines.add(total, total)?;
         }
     }
@@ -173,7 +178,10 @@ fn is_web_test(file: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::files::testing::{scratch, write};
+    use crate::files::{
+        self,
+        testing::{scratch, write},
+    };
 
     #[test]
     fn a_test_is_told_by_its_path() {
@@ -202,8 +210,10 @@ mod tests {
         }
     }
 
+    /// A workspace of one line of production Rust and eight of tests, one of the web
+    /// app's code and two of tests, a file git ignores and two that are gone.
     #[test]
-    fn inline_tests_and_modules_for_tests_are_not_production() {
+    fn a_language_over_its_ceiling_is_a_place() {
         let root = scratch("test-ratio");
         for (_, directory) in crate::layers::CRATES {
             write(&root, &format!("{directory}/lib.rs"), "");
@@ -211,15 +221,31 @@ mod tests {
         let (_, first) = crate::layers::CRATES[0];
         let lib =
             "fn a() {}\n#[cfg(test)]\nmod heap;\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\n";
-        write(&root, &format!("{first}/lib.rs"), lib);
-        write(&root, &format!("{first}/heap.rs"), "fn c() {}\n");
-        write(&root, "crates/a/examples/e.rs", "fn main() {}\n");
-        let lines = rust_lines(&Workspace::new(&root)).expect("the sources read");
-        let expected = Lines {
-            production: 2,
-            tests: 7,
-        };
-        assert_eq!(lines, expected);
-        assert!(lines.over(RUST, 3.5).is_none() && lines.over(RUST, 3.4).is_some());
+        for (file, text) in [
+            (format!("{first}/lib.rs").as_str(), lib),
+            (&format!("{first}/heap.rs"), "fn c() {}\n"),
+            ("crates/a/examples/e.rs", "fn main() {}\n"),
+            ("crates/a/tests/gone.rs", "fn d() {}\n"),
+            ("apps/web/package.json", "{\"scripts\":{}}"),
+            ("apps/web/src/a.ts", "a;\n"),
+            ("apps/web/src/gone.ts", "a;\n"),
+            ("apps/web/tests/a.test.ts", "a;\nb;\n"),
+            (".gitignore", "scratch.rs\n"),
+        ] {
+            write(&root, file, text);
+        }
+        files::git(&root, &["init", "--quiet"]).expect("git makes the repository");
+        files::git(&root, &["add", "--all"]).expect("git lists the files");
+        for gone in ["crates/a/tests/gone.rs", "apps/web/src/gone.ts"] {
+            std::fs::remove_file(root.join(gone)).expect("the file goes");
+        }
+        write(&root, "crates/a/tests/scratch.rs", "fn e() {}\n");
+        let (_, over) = places(&Workspace::new(&root)).expect("the sources read");
+        let over: Vec<String> = over.iter().map(Place::to_string).collect();
+        assert_eq!(over.len(), 2, "{over:?}");
+        assert!(over[0].contains("prod 1, test 8,"), "{over:?}");
+        assert!(over[1].contains("prod 1, test 2,"), "{over:?}");
+        let nothing = Lines::default();
+        assert!(nothing.over(RUST, RUST_TEST_RATIO_MAX).is_some());
     }
 }

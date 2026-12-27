@@ -3,7 +3,7 @@
  *
  * `LAZY_LIBRARIES` says where each may be imported statically; anywhere else it is loaded
  * with `import()`, or only its types are named (`import type`, which leaves nothing in the
- * bundle). Nor may a library be reached from the boot, a page read before sign-in or the
+ * bundle). Nor may a library be reached from the boot, a page read signed out or the
  * shell (`BOOT`) along static imports, however many modules lie between: the way there is
  * said. The build finds the same in its chunks (`tools/build/chunk-isolation.ts`), after
  * minutes; here it is read from the imports of the sources, in about a second.
@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { PREAUTH_SOURCES } from '../build/chunk-isolation-rules.ts';
+import { SESSIONLESS_PAGES } from '../build/chunk-isolation-rules.ts';
 
 import { scriptsOf } from './engines.ts';
 import { viewportFiles } from './viewport.ts';
@@ -35,8 +35,11 @@ export const LAZY_LIBRARIES: Readonly<Record<string, readonly string[]>> = {
   '@rhwp/core': [...VIEWERS, 'src/editor-frame/'],
 };
 
-/** What is loaded before anything is asked for: the boot, the pages before sign-in, the shell. */
-export const BOOT = [...Object.values(PREAUTH_SOURCES), 'src/app/WorkspaceShellHost.svelte'];
+/** What is loaded before anything is asked for: the boot, every page read signed out, the shell. */
+export const BOOT = [
+  ...SESSIONLESS_PAGES.map((page) => page.source),
+  'src/app/WorkspaceShellHost.svelte',
+];
 
 export interface StaticImport {
   specifier: string;
@@ -67,14 +70,21 @@ export function staticImports(file: string, source: string): StaticImport[] {
   });
 }
 
-/** The source under `root` an import of `file` leads to; undefined for a package or a style. */
+/**
+ * The source under `root` whose code an import of `file` brings along; undefined for a
+ * package, a style, and what Vite makes a text or a file of its own of (`?raw`, `?url`,
+ * `?worker`). An inline worker's code is in the chunk of what imports it.
+ */
 function resolve(root: string, file: string, specifier: string): string | undefined {
-  const bare = specifier.split('?')[0] ?? '';
-  if (!bare.startsWith('$lib/') && !bare.startsWith('.')) return undefined;
-  const to = bare.startsWith('$lib/')
-    ? `src/lib/${bare.slice('$lib/'.length)}`
+  const [bare = '', query] = specifier.split('?');
+  if (query !== undefined && !/\binline\b/.test(query)) return undefined;
+  const local = /^\$lib(?=\/|$)/.test(bare);
+  if (!local && !bare.startsWith('.')) return undefined;
+  const to = local
+    ? bare.replace('$lib', 'src/lib')
     : path.posix.join(path.posix.dirname(file), bare);
-  return [to, `${to}.ts`, to.replace(/\.js$/, '.ts'), `${to}/index.ts`].find((candidate) => {
+  const names = [to, to.replace(/\.js$/, '.ts'), `${to}.js`, `${to}.ts`];
+  return [...names, `${to}/index.js`, `${to}/index.ts`].find((candidate) => {
     const found = path.join(root, candidate);
     return /\.(?:ts|js|svelte)$/.test(candidate) && existsSync(found) && statSync(found).isFile();
   });

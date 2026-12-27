@@ -1,8 +1,7 @@
 /**
  * Fails when a file (> 500 lines) or function (> 100 lines) under `src` exceeds its limit
- * (zero-exception gate, `lengths.ts`), or one of `tests`, `e2e` or `e2e-live` is past the
- * same limits and longer than it was where the change parted from master
- * (`test-lengths.ts`).
+ * (zero-exception gate, `lengths.ts`), or one of the tests is past the same limits and
+ * longer than it was where the change parted from master (`test-lengths.ts`).
  *
  *   node tools/lint/check-lengths.ts
  */

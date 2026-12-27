@@ -24,7 +24,7 @@ use std::path::Path;
 use anyhow::{Context as _, Result, bail};
 
 use super::{DIRECTORIES, Length, MAX_FUNCTION_LINES, Subject};
-use crate::files::{self, git};
+use crate::files::{self, git, is_rust};
 use crate::steps;
 
 /// The most lines a file grows to; a longer one does not grow.
@@ -292,12 +292,6 @@ pub(crate) fn before(root: &Path, against: &Against) -> Result<Before> {
         paths,
         untracked,
     })
-}
-
-fn is_rust(file: &str) -> bool {
-    Path::new(file)
-        .extension()
-        .is_some_and(|extension| extension == "rs")
 }
 
 /// What `file` held at `commit`; none where it was not there.

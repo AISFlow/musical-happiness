@@ -157,7 +157,7 @@ pub(crate) fn line_of(text: &str, at: usize) -> usize {
     text[..at].bytes().filter(|byte| *byte == b'\n').count() + 1
 }
 
-/// Every production file of the web app.
+/// Every production file of the web app; one deleted that git still lists is none.
 ///
 /// # Errors
 ///
@@ -177,9 +177,11 @@ pub(crate) fn read(root: &Path) -> Result<Vec<WebSource>> {
         if !file.starts_with(SOURCES) || !code || generated.contains(&file) {
             continue;
         }
-        let text =
-            std::fs::read_to_string(root.join(&file)).with_context(|| format!("reading {file}"))?;
-        sources.push(WebSource { file, text });
+        match std::fs::read_to_string(root.join(&file)) {
+            Ok(text) => sources.push(WebSource { file, text }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("reading {file}")),
+        }
     }
     Ok(sources)
 }

@@ -72,9 +72,13 @@ describe('a heavy library', () => {
   it('stays in its folders and out of what the boot reaches', () => {
     write({
       'src/app/main.ts': "import App from './App.svelte';\nimport './app.css';\n",
-      'src/app/App.svelte': "<script>\n  import { draw } from '$lib/draw.js';\n</script>\n",
-      'src/lib/draw.ts': "export * from './editor';\nvoid import('./map');\n",
-      'src/lib/editor/index.ts': "import 'katex';\n",
+      'src/app/App.svelte': "<script>\n  import { draw } from '$lib';\n</script>\n",
+      'src/lib/index.js': "export * from './editor';\nvoid import('./map');\n",
+      'src/lib/editor/index.ts':
+        "import './view.ts?raw';\nimport './a.ts?worker';\nimport './b.ts?worker&inline';\n",
+      'src/lib/editor/a.ts': "import 'mermaid';\n",
+      'src/lib/editor/b.ts': "import 'katex';\n",
+      'src/lib/editor/view.ts': "import 'mermaid';\n",
       'src/lib/map.ts': "import 'pmtiles';\n",
       'src/viewer-frame/pdf.ts': "import 'pdfjs-dist';\n",
       'src/lib/katexed.ts': "import 'katexed';\n",
@@ -83,10 +87,10 @@ describe('a heavy library', () => {
     expect(places({ problems })).toEqual([
       'src/lib/map.ts:1',
       'src/app/gone.ts: is loaded first by `BOOT`, and is not there',
-      'src/lib/editor/index.ts:1',
+      'src/lib/editor/b.ts:1',
     ]);
     expect(problems[2]).toContain(
-      'src/app/main.ts → src/app/App.svelte → src/lib/draw.ts → src/lib/editor/index.ts → katex',
+      'src/app/App.svelte → src/lib/index.js → src/lib/editor/index.ts → src/lib/editor/b.ts → katex',
     );
   });
 });

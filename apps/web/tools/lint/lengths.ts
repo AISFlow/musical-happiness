@@ -111,6 +111,7 @@ interface Named {
   name?: unknown;
   parent?: Named | null;
   object?: Named;
+  tag?: Named;
   arguments?: readonly { type: string; value?: unknown; quasis?: { value: { raw: string } }[] }[];
 }
 
@@ -130,13 +131,23 @@ function titleOf(call: Named): string {
   return title === '' ? '' : `'${title}'`;
 }
 
+/** What a call calls, under the calls that make it: `it.each` of ``it.each(rows)('title')``. */
+function calledBy(call: Named): Named | undefined {
+  let callee = call.callee;
+  while (callee?.type === 'CallExpression' || callee?.type === 'TaggedTemplateExpression') {
+    callee = callee.callee ?? callee.tag;
+  }
+  return callee;
+}
+
 /** Whether a function is handed to `describe`, `test.describe.serial`, `describe.each(…)`. */
 function isSuite(node: Named): boolean {
   if (node.parent?.type !== 'CallExpression') return false;
-  let callee = node.parent.callee;
-  while (callee !== undefined && callee !== node) {
+  if (node.parent.callee === node) return false;
+  let callee = calledBy(node.parent);
+  while (callee !== undefined) {
     if (callee.name === 'describe' || callee.property?.name === 'describe') return true;
-    callee = callee.type === 'CallExpression' ? callee.callee : callee.object;
+    callee = callee.object;
   }
   return false;
 }
@@ -158,7 +169,7 @@ function ownName(node: Named): string {
     (parent.type === 'CallExpression' || parent.type === 'NewExpression') &&
     parent.callee !== node
   ) {
-    const callee = parent.callee;
+    const callee = calledBy(parent);
     const called = callee?.type === 'MemberExpression' ? callee.property?.name : text(callee?.name);
     if (called !== undefined) return `${called}(${titleOf(parent)})`;
   }
@@ -174,7 +185,8 @@ function nameOf(node: Rule.Node): string {
   const names = [ownName(self)];
   for (let outer = self.parent; outer; outer = outer.parent) {
     if (FUNCTIONS.includes(outer.type) || BLOCKS.includes(outer.type)) {
-      names.unshift(ownName(outer));
+      // A test is the one it was when what holds it is given another title.
+      if (!isSuite(outer)) names.unshift(ownName(outer));
     } else if (outer.type === 'ClassDeclaration' || outer.type === 'ClassExpression') {
       names.unshift(outer.id?.name ?? ownName(outer));
     }

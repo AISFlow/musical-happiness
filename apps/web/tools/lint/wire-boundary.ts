@@ -4,7 +4,8 @@
  * No other module of `src/lib/logic` looks inside the `fields` of a block or parses or
  * writes JSON itself, and no test of `tests/logic` but those of wire.ts reads `fields`.
  * The rules are those of `tests/logic/wire-boundary.test.ts`, line by line, said here
- * before any test runs.
+ * before any test runs; the folders inside `src/lib/logic` are read as well, which that
+ * test does not.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';

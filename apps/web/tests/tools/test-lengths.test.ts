@@ -47,9 +47,10 @@ describe('the base a test is held to', () => {
     mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     writeFileSync(path.join(root, name), '// a\n'.repeat(lines));
   };
-  const git = (cwd: string, ...args: string[]): void => {
+  const git = (cwd: string, ...args: string[]): string => {
     const own = ['user.name=a', 'user.email=a@example.invalid', 'commit.gpgsign=false'];
-    execFileSync('git', [...own.flatMap((one) => ['-c', one]), ...args], { cwd, stdio: 'pipe' });
+    const all = [...own.flatMap((one) => ['-c', one]), ...args];
+    return execFileSync('git', all, { cwd, stdio: 'pipe', encoding: 'utf8' });
   };
   const refused = async (at: string, env = {}): Promise<string[]> =>
     (await checkTests(at, env)).problems.map((problem) => problem.replace(/^(.*?):.*?has/, '$1'));
@@ -58,7 +59,6 @@ describe('the base a test is held to', () => {
     const app = path.join(root, 'apps/web');
     write('apps/web/tests/long.ts', 600);
     write('apps/web/e2e/moved.ts', 700);
-    write('apps/web/e2e-live/short.ts', 1);
     write('apps/web/e2e/huge.ts', MAX_TEST_FILE_LINES + 1);
     const huge: unknown = expect.stringContaining('e2e/huge.ts 1801 lines, the limit is 1800');
     expect(await refused(app)).toEqual([huge]);
@@ -85,5 +85,14 @@ describe('the base a test is held to', () => {
     git(root, 'clone', '--quiet', '--depth=1', `file://${root}`, checkout);
     const run = { GITHUB_EVENT_NAME: 'pull_request' };
     expect(await refused(path.join(checkout, 'apps/web'), run)).toEqual([long]);
+
+    // A push of two commits, the first of which made the test long.
+    const before = git(root, 'rev-parse', 'HEAD^1').trim();
+    git(root, 'commit', '--quiet', '--allow-empty', '-m', 'another');
+    const event = path.join(root, 'event.json');
+    writeFileSync(event, JSON.stringify({ before }));
+    const push = { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: event };
+    rmSync(path.join(app, 'e2e/new.ts'));
+    expect(await refused(app, push)).toEqual([long]);
   }, 60_000);
 });
