@@ -1,5 +1,5 @@
 {
-  "description": "Shared test vectors of the rules a question of an intake form is shown by: for each form and the answers it holds, the questions shown and what is sent for them. The server (crates/model/src/board_form/condition.rs, public.rs) and the web app (apps/web/src/lib/logic/intake-form.ts) each give every one. Answers are as a card keeps them, so that both read the same.",
+  "description": "Shared test vectors of the rules a question of an intake form is shown by: for each form and the answers it holds, the questions shown and what is sent for them. The server (crates/model/src/board_form/condition.rs, public.rs) and the web app (apps/web/src/lib/logic/intake-form.ts) each give every one. Answers are as a card keeps them, so that both read the same. `changes` is what is left of a form once options or properties a rule names went from the board: the questions with their rules, as the server prunes and shows them and as the web app's editor (form-rules.ts) sends them, and what answers show then.",
   "properties": [
     { "id": "kind", "type": "select", "options": ["bug", "idea"] },
     { "id": "tags", "type": "multiSelect", "options": ["x", "y", "z"] },
@@ -160,6 +160,35 @@
       },
       "shown": ["notes", "more"],
       "sent": { "more": "say more" }
+    },
+    {
+      "name": "a byte order mark is no white space, and so an answer",
+      "fields": [
+        { "propertyId": "notes" },
+        {
+          "propertyId": "more",
+          "conditions": [
+            {
+              "propertyId": "notes",
+              "equalsOptionId": "",
+              "operator": "isEmpty"
+            }
+          ]
+        },
+        {
+          "propertyId": "mail",
+          "conditions": [
+            {
+              "propertyId": "notes",
+              "equalsOptionId": "",
+              "operator": "isNotEmpty"
+            }
+          ]
+        }
+      ],
+      "answers": { "notes": "\ufeff" },
+      "shown": ["notes", "mail"],
+      "sent": { "notes": "\ufeff" }
     },
     {
       "name": "a list of no choices is no answer, one of a choice is one",
@@ -326,6 +355,376 @@
       "answers": { "kind": "bug", "tags": ["z"], "more": "tagged" },
       "shown": ["urgent", "tags", "more"],
       "sent": { "tags": ["z"], "more": "tagged" }
+    }
+  ],
+  "changes": [
+    {
+      "name": "not an option that went waits on for its question to be shown",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "kind",
+          "conditions": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            }
+          ]
+        }
+      ],
+      "left": [
+        { "propertyId": "urgent", "rules": [] },
+        {
+          "propertyId": "kind",
+          "rules": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        },
+        {
+          "propertyId": "more",
+          "rules": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            }
+          ]
+        }
+      ],
+      "answered": [
+        { "answers": {}, "shown": ["urgent"] },
+        {
+          "answers": { "urgent": "true" },
+          "shown": ["urgent", "kind", "more"]
+        },
+        {
+          "answers": { "urgent": "true", "kind": "idea" },
+          "shown": ["urgent", "kind", "more"]
+        }
+      ]
+    },
+    {
+      "name": "not an option that went holds always of a question always shown",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "tags" },
+        {
+          "propertyId": "notes",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            }
+          ]
+        },
+        {
+          "propertyId": "mail",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ],
+          "conditionMode": "any"
+        }
+      ],
+      "left": [
+        { "propertyId": "kind", "rules": [] },
+        { "propertyId": "tags", "rules": [] },
+        { "propertyId": "notes", "rules": [] },
+        {
+          "propertyId": "mail",
+          "rules": [
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        },
+        { "propertyId": "more", "rules": [] }
+      ],
+      "answered": [
+        { "answers": {}, "shown": ["kind", "tags", "notes", "more"] }
+      ]
+    },
+    {
+      "name": "all of the rules keep the one that waits for its question to be shown",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "urgent" },
+        { "propertyId": "tags" },
+        {
+          "propertyId": "kind",
+          "conditions": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        }
+      ],
+      "left": [
+        { "propertyId": "urgent", "rules": [] },
+        { "propertyId": "tags", "rules": [] },
+        {
+          "propertyId": "kind",
+          "rules": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        },
+        {
+          "propertyId": "more",
+          "rules": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        }
+      ],
+      "answered": [
+        { "answers": { "tags": ["x"] }, "shown": ["urgent", "tags"] },
+        {
+          "answers": { "urgent": "true" },
+          "shown": ["urgent", "tags", "kind"]
+        },
+        {
+          "answers": { "urgent": "true", "tags": ["x"] },
+          "shown": ["urgent", "tags", "kind", "more"]
+        }
+      ]
+    },
+    {
+      "name": "any of the rules keeps the one that waits for its question to be shown",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "urgent" },
+        { "propertyId": "tags" },
+        {
+          "propertyId": "kind",
+          "conditions": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            { "propertyId": "kind", "equalsOptionId": "bug" },
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ],
+          "conditionMode": "any"
+        }
+      ],
+      "left": [
+        { "propertyId": "urgent", "rules": [] },
+        { "propertyId": "tags", "rules": [] },
+        {
+          "propertyId": "kind",
+          "rules": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        },
+        {
+          "propertyId": "more",
+          "rules": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            {
+              "propertyId": "tags",
+              "equalsOptionId": "x",
+              "operator": "includes"
+            }
+          ]
+        }
+      ],
+      "answered": [
+        { "answers": {}, "shown": ["urgent", "tags"] },
+        { "answers": { "tags": ["x"] }, "shown": ["urgent", "tags", "more"] },
+        {
+          "answers": { "urgent": "true" },
+          "shown": ["urgent", "tags", "kind", "more"]
+        }
+      ]
+    },
+    {
+      "name": "all of the rules with one that nothing answers any more leave no question",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "more",
+          "conditions": [
+            { "propertyId": "kind", "equalsOptionId": "bug" },
+            { "propertyId": "urgent", "equalsOptionId": "true" }
+          ]
+        }
+      ],
+      "left": [
+        { "propertyId": "kind", "rules": [] },
+        { "propertyId": "urgent", "rules": [] }
+      ],
+      "answered": [
+        { "answers": { "urgent": "true" }, "shown": ["kind", "urgent"] }
+      ]
+    },
+    {
+      "name": "any of the rules passes over one that nothing answers any more while another is left",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "notes",
+          "conditions": [{ "propertyId": "kind", "equalsOptionId": "bug" }],
+          "conditionMode": "any"
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            { "propertyId": "kind", "equalsOptionId": "bug" },
+            { "propertyId": "urgent", "equalsOptionId": "true" }
+          ],
+          "conditionMode": "any"
+        }
+      ],
+      "left": [
+        { "propertyId": "kind", "rules": [] },
+        { "propertyId": "urgent", "rules": [] },
+        {
+          "propertyId": "more",
+          "rules": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        }
+      ],
+      "answered": [
+        { "answers": {}, "shown": ["kind", "urgent"] },
+        {
+          "answers": { "urgent": "true" },
+          "shown": ["kind", "urgent", "more"]
+        }
+      ]
+    },
+    {
+      "name": "a question left out takes those that wait on it",
+      "options": ["bug"],
+      "properties": [],
+      "fields": [
+        { "propertyId": "kind" },
+        {
+          "propertyId": "notes",
+          "conditions": [{ "propertyId": "kind", "equalsOptionId": "bug" }]
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            {
+              "propertyId": "notes",
+              "equalsOptionId": "",
+              "operator": "isEmpty"
+            }
+          ]
+        }
+      ],
+      "left": [{ "propertyId": "kind", "rules": [] }],
+      "answered": [{ "answers": {}, "shown": ["kind"] }]
+    },
+    {
+      "name": "a property that went is asked nothing of, not even that it is not a value",
+      "options": [],
+      "properties": ["kind"],
+      "fields": [
+        { "propertyId": "kind" },
+        { "propertyId": "urgent" },
+        {
+          "propertyId": "notes",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            }
+          ]
+        },
+        {
+          "propertyId": "more",
+          "conditions": [
+            {
+              "propertyId": "kind",
+              "equalsOptionId": "bug",
+              "operator": "notEquals"
+            },
+            { "propertyId": "urgent", "equalsOptionId": "true" }
+          ],
+          "conditionMode": "any"
+        }
+      ],
+      "left": [
+        { "propertyId": "urgent", "rules": [] },
+        {
+          "propertyId": "more",
+          "rules": [{ "propertyId": "urgent", "equalsOptionId": "true" }]
+        }
+      ],
+      "answered": [
+        { "answers": {}, "shown": ["urgent"] },
+        { "answers": { "urgent": "true" }, "shown": ["urgent", "more"] }
+      ]
     }
   ]
 }

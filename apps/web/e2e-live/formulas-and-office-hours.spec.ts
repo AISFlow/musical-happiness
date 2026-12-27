@@ -138,7 +138,7 @@ async function guest(
   const errors = watchErrors(page);
   await page.goto(path);
   await expect(page.getByRole('heading', { name: 'Thesis office hours' })).toBeVisible();
-  await expect(page.getByText('Times are shown in your time zone, Asia/Seoul.')).toBeVisible();
+  await expect(page.getByText('Times are shown in Asia/Seoul.')).toBeVisible();
   return { page, errors };
 }
 
@@ -211,7 +211,7 @@ test('a slot of office hours is booked once: the second guest is told it was tak
   });
   await second.getByTestId('booking-submit').click();
   await expect(second.getByTestId('booking-problem')).toHaveText(
-    'Someone booked that time first. Choose another.',
+    'That time is no longer available. Choose another.',
   );
   expect(claims).toEqual([409]);
   await expect(second.locator(`[data-start="${start}"]`)).toHaveCount(0);

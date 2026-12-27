@@ -191,7 +191,17 @@ test('moving a question keeps the rules on questions that are still before it', 
   });
 });
 
+test('moving a question keeps a rule on one the form no longer asks, which shows it to nobody', () => {
+  const waiting: ConditionalField[] = [
+    { propertyId: 'urgent', type: 'checkbox' },
+    { propertyId: 'tags', type: 'multiSelect' },
+    { propertyId: 'steps', type: 'text', showWhen: { propertyId: 'went', equalsOptionId: 'x' } },
+  ];
+  expect(movedField(waiting, 1, 0)[2]).toBe(waiting[2]);
+});
+
 test('white space the server passes over says nothing here either', () => {
   expect(isBlank('text', '\u0085\u00a0\u3000')).toBe(true);
   expect(isBlank('text', '\u200b')).toBe(false);
+  expect(isBlank('text', '\ufeff')).toBe(false);
 });

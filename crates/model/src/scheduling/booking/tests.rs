@@ -1,6 +1,6 @@
 use super::{
     BookedSpan, BookingClaim, BookingPagePatch, BookingPageSettings, BookingWindow, Buffers,
-    OpenSlot, SlotOffer, offered_slots, offers,
+    OpenSlot, SlotOffer, offered_slots, slot_at,
 };
 
 /// 2026-03-02, a Monday, 00:00 in Seoul (2026-03-01T15:00:00Z).
@@ -22,6 +22,17 @@ fn page() -> BookingPageSettings {
         days_ahead: 7,
         enabled: true,
     }
+}
+
+/// What `settings` answers at `now` who asks for the slot that starts at `start`; `None`
+/// where it has none.
+fn offers(
+    settings: &BookingPageSettings,
+    start: i64,
+    now: i64,
+    booked: &[BookedSpan],
+) -> Option<SlotOffer> {
+    slot_at(settings, start, now).map(|slot| slot.offer(booked))
 }
 
 #[test]

@@ -9,11 +9,17 @@
 
 use std::collections::BTreeMap;
 
+use jiff::ToSpan;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use super::{BOOKING_BUFFER_MINUTES_MAX, BookingPageSettings, Buffers};
+
+/// The longest a slot keeps free on one side of it, in milliseconds.
+fn longest_buffer() -> i64 {
+    i64::from(BOOKING_BUFFER_MINUTES_MAX) * 60_000
+}
 
 /// A slot a page offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -64,7 +70,16 @@ impl BookedSpan {
     }
 }
 
-/// What a page answers who asks for a slot it has at that time ([`offers`]).
+/// A stretch of time, of which the slots booked of a host count that reach into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stretch {
+    /// A slot counts that ends after this,
+    pub from: i64,
+    /// and starts before this.
+    pub until: i64,
+}
+
+/// What a page answers who asks for a slot it has at that time ([`PageSlot::offer`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotOffer {
     /// The slot is free.
@@ -75,8 +90,8 @@ pub enum SlotOffer {
 
 /// The slots `settings` offers at `now` (milliseconds since the Unix epoch) that
 /// the host's `booked` slots leave free, earliest first, at most `limit` of them.
-/// `booked` holds every slot of the host that ends after [`booked_since`]. None for a
-/// page whose time zone is unknown.
+/// `booked` holds every slot of the host in [`offered_within`]. None for a page whose time
+/// zone is unknown.
 #[must_use]
 pub fn offered_slots(
     settings: &BookingPageSettings,
@@ -96,38 +111,75 @@ pub fn offered_slots(
         .collect()
 }
 
-/// Whether the slot that starts at `start`, where `settings` has one there at `now`, is
-/// free of the host's `booked` slots, as [`offered_slots`] reads them; `None` for a time
-/// the page has no slot at.
+/// The slot that starts at `start`, where `settings` has one there at `now`; `None` for a
+/// time it has none at. Nothing booked is looked at yet ([`PageSlot::offer`]).
 #[must_use]
-pub fn offers(
-    settings: &BookingPageSettings,
-    start: i64,
-    now: i64,
-    booked: &[BookedSpan],
-) -> Option<SlotOffer> {
+pub fn slot_at(settings: &BookingPageSettings, start: i64, now: i64) -> Option<PageSlot> {
     let zone = settings.zone()?;
     let candidate = every_slot(settings, &zone, now).remove(&start)?;
-    let is_free = candidate.is_free(booked, &bookings_by_day(&zone, booked));
-    Some(if is_free {
-        SlotOffer::Open(candidate.slot)
-    } else {
-        SlotOffer::Taken
-    })
+    Some(PageSlot { candidate, zone })
 }
 
-/// The moment from which on the host's booked slots count for what the page of
-/// `settings` offers at `now`: today in its time zone, whose bookings that ended already
-/// still count for the most the day may have, and as long before now as a slot booked
-/// may ask to be kept free after it.
+/// A slot a page has, whether or not it is free ([`slot_at`]).
+#[derive(Debug)]
+pub struct PageSlot {
+    candidate: Candidate,
+    zone: TimeZone,
+}
+
+impl PageSlot {
+    /// Which slots booked of the host say whether it is free: those of its day, which count
+    /// for the most the day may have, and those as near as a buffer reaches.
+    #[must_use]
+    pub fn counted_within(&self) -> Stretch {
+        let Candidate { slot, day, .. } = self.candidate;
+        let midnight = moment_at(&self.zone, day, 0).unwrap_or(slot.start);
+        let next = moment_at(&self.zone, day, 24 * 60).unwrap_or(slot.end);
+        Stretch {
+            from: midnight.min(slot.start).saturating_sub(longest_buffer()),
+            until: next.max(slot.end).saturating_add(longest_buffer()),
+        }
+    }
+
+    /// Whether it is free of `booked`, every slot booked of the host in
+    /// [`PageSlot::counted_within`], as [`offered_slots`] reads them.
+    #[must_use]
+    pub fn offer(&self, booked: &[BookedSpan]) -> SlotOffer {
+        let days = bookings_by_day(&self.zone, booked);
+        if self.candidate.is_free(booked, &days) {
+            SlotOffer::Open(self.candidate.slot)
+        } else {
+            SlotOffer::Taken
+        }
+    }
+}
+
+/// Which slots booked of the host count for what the page of `settings` offers at `now`:
+/// from today in its time zone, whose bookings that ended already still count for the most
+/// the day may have, to the last day it books ahead, and on either side as far as a buffer
+/// reaches. For a page whose time zone is unknown, which offers nothing, none.
 #[must_use]
-pub fn booked_since(settings: &BookingPageSettings, now: i64) -> i64 {
-    let buffered = now.saturating_sub(i64::from(BOOKING_BUFFER_MINUTES_MAX) * 60_000);
-    settings
+pub fn offered_within(settings: &BookingPageSettings, now: i64) -> Stretch {
+    let days = settings
         .zone()
         .zip(jiff::Timestamp::from_millisecond(now).ok())
-        .and_then(|(zone, at)| moment_at(&zone, zone.to_datetime(at).date(), 0))
-        .map_or(buffered, |midnight| midnight.min(buffered))
+        .and_then(|(zone, at)| {
+            let today = zone.to_datetime(at).date();
+            let after = today
+                .checked_add(i64::from(settings.days_ahead).days())
+                .ok()?;
+            Some((moment_at(&zone, today, 0)?, moment_at(&zone, after, 0)?))
+        });
+    let Some((midnight, end)) = days else {
+        return Stretch {
+            from: now,
+            until: now,
+        };
+    };
+    Stretch {
+        from: midnight.min(now.saturating_sub(longest_buffer())),
+        until: end.saturating_add(longest_buffer()),
+    }
 }
 
 /// How many of `booked` start on each day of `zone`.
@@ -142,6 +194,7 @@ fn bookings_by_day(zone: &TimeZone, booked: &[BookedSpan]) -> BTreeMap<Date, usi
 }
 
 /// A slot of the page, before what is booked is looked at.
+#[derive(Debug)]
 struct Candidate {
     slot: OpenSlot,
     /// The time it asks to be kept free around it.

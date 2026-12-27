@@ -3,7 +3,9 @@
   the board's properties it asks for, in which order, under which label and
   help, whether an answer is required, and the rules on earlier answers it is
   shown by (`FormRulesEditor`). Moving a question above one it waits for takes
-  that rule away (`movedField`), and so does removing the one it waits for.
+  that rule away (`movedField`), and so does removing the one it waits for. A
+  question that no answer can show any more, as an option or a property its
+  rules name went from the board, says so until its rules are mended.
 -->
 <script lang="ts">
   import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
@@ -19,6 +21,7 @@
     isAskedType,
     keepingRules,
     movedField,
+    rulesOf,
     type ShownBy,
   } from '$lib/logic/intake-form.ts';
   import type { PropertyTemplate, PropertyType } from '$lib/logic/wire.ts';
@@ -26,6 +29,7 @@
   import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
+  import { settledFields } from './form-rules.ts';
   import FormRulesEditor from './FormRulesEditor.svelte';
 
   interface Props {
@@ -45,6 +49,13 @@
     asked.filter(
       (property) =>
         !reserved.has(property.id) && !fields.some((field) => field.propertyId === property.id),
+    ),
+  );
+
+  /** The questions that no answer can show as the board is now. */
+  const unreachable = $derived(
+    new Set(
+      settledFields(fields, byId).flatMap(({ field, left }) => (left ? [] : field.propertyId)),
     ),
   );
 
@@ -163,7 +174,12 @@
             }}
           />
         </label>
-        {#if earlier.length > 0}
+        {#if unreachable.has(field.propertyId)}
+          <p class="text-sm text-destructive" data-testid="form-question-unreachable">
+            {m.boardform_question_unreachable()}
+          </p>
+        {/if}
+        {#if earlier.length > 0 || rulesOf(field).length > 0}
           <FormRulesEditor
             shown={field}
             {earlier}

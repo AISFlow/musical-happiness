@@ -3,13 +3,15 @@
   it, signed in or not: the page's title and description, its free slots by
   day on the reader's clock, and, once one is chosen, who books it. The clock
   is of the zone the reader is in, or of the one they pick instead; where the
-  host's hours are in another, a slot is told on the host's clock too. A slot
-  booked is told the same way, with its invite to save (`booking-invite.ts`).
+  host's hours are in another, a slot is told on the host's clock too
+  (`booking-clock.ts`). A slot booked is told the same way, with its invite to
+  save (`booking-invite.ts`).
 
   An address that offers no slots (never did, turned off, given a new token,
   or of an organization whose public links are off) says only that it is not
-  there: the server answers all of them alike. A slot booked first by
-  someone else, or no longer offered, says so and reads the slots again;
+  there: the server answers all of them alike. A slot that is free no more
+  (booked, too near one that is, or of a day that is full), or no longer
+  offered, says so and reads the slots again;
   what was typed is kept. A reading asked for again stops the one before it.
   The page is narrow and scrolls as a whole; nothing in it is wider than a
   phone.
@@ -21,7 +23,6 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { bookingInvite } from '$lib/logic/booking-invite.ts';
-  import { dateOfInstant } from '$lib/logic/dates.ts';
   import { displayDayLong, displayTime, type DisplayContext } from '$lib/logic/format.ts';
   import { regional } from '$lib/regional.ts';
   import { fileName, saveBlob } from '$lib/save.ts';
@@ -37,13 +38,13 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
+  import { slotText, startTexts } from './booking-clock.ts';
   import {
     BOOKING_LIMITS,
     guestProblem,
     isKnownZone,
     slotsByDay,
     zoneChoices,
-    zoneText,
   } from './booking-slots.ts';
 
   interface Props {
@@ -78,7 +79,18 @@
   let booked = $state.raw<{ claimed: BookingClaimed; email: string; of: PublicBookingPage }>();
   nameWindow(() => [page?.title || m.app_name()]);
 
-  const days = $derived(page ? slotsByDay(page.slots, context.timeZone) : []);
+  const days = $derived(
+    (page ? slotsByDay(page.slots, context.timeZone) : []).map((group) => ({
+      ...group,
+      starts: startTexts(group.slots, context),
+    })),
+  );
+  /** When the slot chosen starts, as its button says it. */
+  const chosenStart = $derived.by(() => {
+    const at = chosen?.start;
+    if (at === undefined) return '';
+    return days.find(({ starts }) => starts.has(at))?.starts.get(at) ?? displayTime(at, context);
+  });
 
   const zones = $derived(
     zoneChoices(
@@ -88,20 +100,6 @@
     ),
   );
 
-  const slotText = (slot: OpenSlot, on: DisplayContext): string =>
-    m.book_slot({
-      day: displayDayLong(dateOfInstant(slot.start, on.timeZone), locale),
-      from: displayTime(slot.start, on),
-      to: displayTime(slot.end, on),
-    });
-
-  /** A slot on the clock of `zone`, with the zone. */
-  const slotIn = (slot: OpenSlot, zone: string): string =>
-    m.book_slot_in({
-      slot: slotText(slot, contextIn(zone)),
-      zone: zoneText(zone, slot.start, locale),
-    });
-
   /**
    * A slot on the clock of the host, whose hours are in `hostZone`; nothing where that is
    * the clock shown, or one this browser cannot tell.
@@ -109,7 +107,7 @@
   const hostText = (slot: OpenSlot, hostZone: string): string | undefined =>
     hostZone === timeZone || !isKnownZone(hostZone)
       ? undefined
-      : m.book_host_time({ slot: slotIn(slot, hostZone) });
+      : m.book_host_time({ slot: slotText(slot, contextIn(hostZone)) });
 
   /** Saves the invite of the slot booked. */
   function saveInvite({ claimed, of }: NonNullable<typeof booked>): void {
@@ -203,7 +201,7 @@
       <div class="grid gap-3" role="status" data-testid="booking-booked">
         <h1 class="text-2xl font-semibold tracking-tight">{m.book_booked_title()}</h1>
         <p class="text-base break-words">
-          {m.book_booked({ slot: slotIn(slot, timeZone), email: done.email })}
+          {m.book_booked({ slot: slotText(slot, context), email: done.email })}
         </p>
         {#if onHostClock}
           <p class="text-sm text-muted-foreground" data-testid="booking-booked-host">
@@ -288,7 +286,7 @@
                       problem = '';
                     }}
                   >
-                    {displayTime(slot.start, context)}
+                    {group.starts.get(slot.start)}
                   </Button>
                 {/each}
               </div>
@@ -301,7 +299,7 @@
         {@const onHostClock = hostText(slot, shown.timeZone)}
         <form class="grid gap-3 rounded-lg border p-4" onsubmit={book} data-testid="booking-form">
           <div class="grid gap-1">
-            <p class="font-medium">{slotIn(slot, timeZone)}</p>
+            <p class="font-medium">{slotText(slot, context)}</p>
             {#if onHostClock}
               <p class="text-sm text-muted-foreground" data-testid="booking-slot-host">
                 {onHostClock}
@@ -344,7 +342,7 @@
             />
           </div>
           <Button type="submit" class="min-h-touch" disabled={sending} data-testid="booking-submit">
-            {sending ? m.book_sending() : m.book_submit({ time: displayTime(slot.start, context) })}
+            {sending ? m.book_sending() : m.book_submit({ time: chosenStart })}
           </Button>
         </form>
       {/if}

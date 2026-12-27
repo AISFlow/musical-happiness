@@ -27,10 +27,36 @@ struct Case {
     sent: JsonMap,
 }
 
+/// What is left of a form once `options` and `properties` went from its board.
+#[derive(Deserialize)]
+struct Change {
+    name: String,
+    options: Vec<String>,
+    properties: Vec<String>,
+    fields: Vec<FormField>,
+    left: Vec<Left>,
+    answered: Vec<Answered>,
+}
+
+/// A question that is left, with its rules in order.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Left {
+    property_id: String,
+    rules: Vec<FieldCondition>,
+}
+
+#[derive(Deserialize)]
+struct Answered {
+    answers: JsonMap,
+    shown: Vec<String>,
+}
+
 #[derive(Deserialize)]
 struct Vectors {
     properties: Vec<VectorProperty>,
     cases: Vec<Case>,
+    changes: Vec<Change>,
 }
 
 fn vectors() -> Vectors {
@@ -86,6 +112,22 @@ fn asked(form: &PublicBoardForm) -> Vec<&str> {
         .collect()
 }
 
+fn submission(values: JsonMap) -> FormSubmission {
+    FormSubmission {
+        title: "A card".to_owned(),
+        values,
+        ..FormSubmission::default()
+    }
+}
+
+/// The properties of the questions that `submission` shows, in order.
+fn shown<'f>(form: &'f PublicBoardForm, submission: &FormSubmission) -> Vec<&'f str> {
+    let shown = asked(form).into_iter().zip(form.shown(submission));
+    shown
+        .filter_map(|(id, shown)| shown.then_some(id))
+        .collect()
+}
+
 #[test]
 fn every_vector_shows_and_keeps_what_the_web_app_does() {
     let definitions = board();
@@ -93,19 +135,100 @@ fn every_vector_shows_and_keeps_what_the_web_app_does() {
         let settings = form(case.fields);
         assert_eq!(settings.check(&definitions), Ok(()), "{}", case.name);
         let public = PublicBoardForm::of(&settings, &definitions);
-        let submission = FormSubmission {
-            title: "A card".to_owned(),
-            values: case.answers,
-            ..FormSubmission::default()
-        };
-        let shown: Vec<&str> = asked(&public)
-            .into_iter()
-            .zip(public.shown(&submission))
-            .filter_map(|(id, shown)| shown.then_some(id))
-            .collect();
-        assert_eq!(shown, case.shown, "{}", case.name);
+        let submission = submission(case.answers);
+        assert_eq!(shown(&public, &submission), case.shown, "{}", case.name);
         assert_eq!(public.answers(&submission), Ok(case.sent), "{}", case.name);
     }
+}
+
+#[test]
+fn every_vector_of_a_changed_board_leaves_what_the_web_app_does() {
+    for change in vectors().changes {
+        let name = &change.name;
+        let stored = form(change.fields);
+        assert_eq!(stored.check(&board()), Ok(()), "{name}");
+        let mut definitions = board();
+        definitions.retain(|one| !change.properties.contains(&one.id));
+        for one in &mut definitions {
+            one.options
+                .retain(|option| !change.options.contains(&option.id));
+        }
+        let pruned = stored.clone().pruned(&definitions);
+        assert_eq!(pruned.check(&definitions), Ok(()), "{name}");
+        let left: Vec<Left> = pruned
+            .fields
+            .iter()
+            .map(|field| Left {
+                property_id: field.property_id.clone(),
+                rules: field.rules().cloned().collect(),
+            })
+            .collect();
+        assert_eq!(left, change.left, "{name}");
+        let public = PublicBoardForm::of(&stored, &definitions);
+        assert_eq!(
+            PublicBoardForm::of(&pruned, &definitions),
+            public,
+            "saved again, the form asks what it did: {name}"
+        );
+        for answered in change.answered {
+            let submission = submission(answered.answers);
+            assert_eq!(shown(&public, &submission), answered.shown, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_required_question_waiting_on_not_an_option_that_went_is_asked_with_its_question_alone() {
+    let required = |id: &str, rule: FieldCondition| FormField {
+        required: true,
+        ..field(id, ConditionMode::All, &[rule])
+    };
+    let stored = form(vec![
+        field("urgent", ConditionMode::All, &[]),
+        field(
+            "kind",
+            ConditionMode::All,
+            &[rule("urgent", ConditionOperator::Equals, "true")],
+        ),
+        required("more", rule("kind", ConditionOperator::NotEquals, "bug")),
+    ]);
+    let mut definitions = board();
+    definitions[0].options.retain(|option| option.id != "bug");
+    for settings in [stored.clone(), stored.pruned(&definitions)] {
+        let public = PublicBoardForm::of(&settings, &definitions);
+        let sent = |values: Value| {
+            public.answers(&submission(
+                serde_json::from_value(values).expect("an object"),
+            ))
+        };
+        assert_eq!(sent(json!({})), Ok(JsonMap::default()), "all are hidden");
+        let refused = sent(json!({"urgent": "true"})).expect_err("shown and required");
+        let places: Vec<_> = refused.iter().map(|one| &*one.pointer).collect();
+        assert_eq!(places, ["/values/more"]);
+        assert!(sent(json!({"urgent": "true", "more": "why"})).is_ok());
+    }
+}
+
+#[test]
+fn a_rule_that_an_answer_is_not_an_option_which_went_is_taken_of_a_question_hidden_at_times() {
+    let settings = |value: &str, kind: &[FieldCondition]| {
+        form(vec![
+            field("urgent", ConditionMode::All, &[]),
+            field("kind", ConditionMode::All, kind),
+            field(
+                "more",
+                ConditionMode::All,
+                &[rule("kind", ConditionOperator::NotEquals, value)],
+            ),
+        ])
+    };
+    let at_times = [rule("urgent", ConditionOperator::Equals, "true")];
+    assert_eq!(settings("gone", &at_times).check(&board()), Ok(()));
+    assert!(settings("gone", &[]).check(&board()).is_err());
+    assert!(
+        settings("", &at_times).check(&board()).is_err(),
+        "that names no option, gone or not"
+    );
 }
 
 #[test]

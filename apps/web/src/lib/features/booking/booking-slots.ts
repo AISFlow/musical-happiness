@@ -103,21 +103,6 @@ export function zoneChoices(...chosen: string[]): string[] {
   return [...new Set([...knownZones(), 'UTC', ...chosen])].filter(Boolean).sort();
 }
 
-/**
- * `timeZone` with how far it is from UTC at `instant`, as `Asia/Seoul (GMT+9)`: a zone
- * whose clocks change is another at another time. Its name alone where this browser does
- * not know it.
- */
-export function zoneText(timeZone: string, instant: number, locale: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'shortOffset' });
-    const offset = parts.formatToParts(instant).find(({ type }) => type === 'timeZoneName');
-    return offset ? `${timeZone} (${offset.value})` : timeZone;
-  } catch {
-    return timeZone;
-  }
-}
-
 /** Whether this browser can tell the time in `timeZone`, one the server knows. */
 export function isKnownZone(timeZone: string): boolean {
   try {

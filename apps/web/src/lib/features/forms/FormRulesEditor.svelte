@@ -3,7 +3,8 @@
   always, or by rules on the answers to earlier questions, each a question,
   what is asked of its answer and, where that compares, with what. From two
   rules on, whether all of them have to hold or any is enough. A rule of
-  another question starts anew from what may be asked of that one.
+  another question starts anew from what may be asked of that one. What a rule
+  names that went from the board is told as gone, until another is picked.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -137,6 +138,9 @@
             change(at, next && firstRuleOf(next));
           }}
         >
+          {#if !property}
+            <option value={rule.propertyId} disabled>{m.boardform_rule_gone()}</option>
+          {/if}
           {#each earlier as question (question.property.id)}
             <option value={question.property.id}>{question.label}</option>
           {/each}
@@ -162,6 +166,9 @@
             change(at, property && next && ruleOf(property, next, rule.equalsOptionId));
           }}
         >
+          {#if !askedOf(property).includes(operator)}
+            <option value={operator} disabled>{OPERATORS[operator]()}</option>
+          {/if}
           {#each askedOf(property) as one (one)}
             <option value={one}>{OPERATORS[one]()}</option>
           {/each}
@@ -176,6 +183,9 @@
               change(at, property && ruleOf(property, operator, event.currentTarget.value));
             }}
           >
+            {#if !valuesOf(property).some(({ id }) => id === rule.equalsOptionId)}
+              <option value={rule.equalsOptionId} disabled>{m.boardform_rule_gone()}</option>
+            {/if}
             {#each valuesOf(property) as value (value.id)}
               <option value={value.id}>{value.label}</option>
             {/each}
@@ -184,7 +194,7 @@
       </div>
     </div>
   {/each}
-  {#if rules.length < CONDITIONS_MAX}
+  {#if earlier.length > 0 && rules.length < CONDITIONS_MAX}
     <Button
       variant="outline"
       size="sm"

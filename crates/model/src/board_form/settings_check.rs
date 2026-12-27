@@ -7,7 +7,9 @@ use serde_json::Value;
 use super::{
     ASSIGNMENT_OPTIONS_MAX, BoardFormSettings, FIELD_CONDITIONS_MAX, FORM_ANSWER_MAX_CHARS,
     FORM_FIELDS_MAX, FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_TEXT_MAX_CHARS, FormField,
-    RandomAssignment, condition::Standing, is_asked_type,
+    RandomAssignment,
+    condition::{Asked, Standing},
+    is_asked_type,
 };
 use crate::allowlist::property_holds_nul;
 use crate::card_property::check_value_of;
@@ -91,13 +93,12 @@ impl BoardFormSettings {
     pub fn pruned(mut self, definitions: &[CardPropertyDefinition]) -> Self {
         let mut fields: Vec<FormField> = Vec::with_capacity(self.fields.len());
         for field in std::mem::take(&mut self.fields) {
-            let is_asked = |id: &str| fields.iter().any(|kept| kept.property_id == id);
             if asked_definition(definitions, &field.property_id).is_none()
-                || is_asked(&field.property_id)
+                || asked_by(&fields, &field.property_id).is_some()
             {
                 continue;
             }
-            if let Some(field) = field.as_the_board_is(is_asked, definitions) {
+            if let Some(field) = field.as_the_board_is(|id| asked_by(&fields, id), definitions) {
                 fields.push(field);
             }
         }
@@ -218,7 +219,9 @@ fn check_fields(
 }
 
 /// Refuses the rules of `field`, the one at the pointer `at`, that name no value of a
-/// field among `earlier`, or more of them than a field waits on.
+/// field among `earlier`, or more of them than a field waits on. That an answer is not an
+/// option which went is taken where the earlier field is hidden at times: the rule then
+/// asks that the field is shown.
 fn check_rules(
     refused: &mut Refusals,
     at: &str,
@@ -234,7 +237,6 @@ fn check_rules(
         );
         return;
     }
-    let is_asked = |id: &str| earlier.iter().any(|field| field.property_id == id);
     let first = field
         .show_when
         .iter()
@@ -242,7 +244,8 @@ fn check_rules(
     let more = field.conditions.iter().enumerate();
     let more = more.map(|(index, rule)| (format!("conditions/{index}"), rule));
     for (member, rule) in first.chain(more) {
-        if rule.standing(is_asked, definitions) != Standing::Live {
+        let standing = rule.standing(|id| asked_by(earlier, id), definitions);
+        if !matches!(standing, Standing::Live | Standing::WhileShown) {
             refused.refuse_at(
                 format!("{at}/{member}"),
                 RefusalReason::Invalid,
@@ -251,6 +254,12 @@ fn check_rules(
             );
         }
     }
+}
+
+/// How one of `fields` asks for the property `id`, if one does.
+fn asked_by(fields: &[FormField], id: &str) -> Option<Asked> {
+    let field = fields.iter().find(|field| field.property_id == id)?;
+    Some(Asked::by(field.rules()))
 }
 
 /// Whether `value` is an option of a `select` or `multiSelect` property, or a state of a

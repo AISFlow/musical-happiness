@@ -5,9 +5,9 @@ use serde_json::json;
 
 use super::super::{
     BOOKING_BUFFER_MINUTES_MAX, BOOKING_PER_DAY_MAX, BookedSpan, BookingPageSettings,
-    BookingWindow, OpenSlot, SlotOffer, booked_since, offered_slots, offers,
+    BookingWindow, OpenSlot, SlotOffer, Stretch, offered_slots, offered_within, slot_at,
 };
-use super::{MINUTE, MONDAY_SEOUL, page};
+use super::{MINUTE, MONDAY_SEOUL, offers, page};
 
 const HOUR: i64 = 60 * MINUTE;
 /// No slot is offered.
@@ -202,10 +202,16 @@ fn a_booking_counts_on_the_day_it_starts_on_in_the_pages_time_zone() {
 fn what_ended_today_or_less_than_a_buffer_ago_still_counts() {
     let settings = mornings(0, 0, Some(1));
     let ten = MONDAY_SEOUL + 10 * HOUR;
-    assert_eq!(booked_since(&settings, ten), MONDAY_SEOUL, "since midnight");
-    let after_midnight = MONDAY_SEOUL + HOUR;
+    // The page books a week ahead; a buffer reaches two hours.
+    let until = MONDAY_SEOUL + (7 * 24 + 2) * HOUR;
+    let since = |now: i64| {
+        let Stretch { from, until: to } = offered_within(&settings, now);
+        assert_eq!(to, until);
+        from
+    };
+    assert_eq!(since(ten), MONDAY_SEOUL, "since midnight");
     assert_eq!(
-        booked_since(&settings, after_midnight),
+        since(MONDAY_SEOUL + HOUR),
         MONDAY_SEOUL - HOUR,
         "two hours, across midnight"
     );
@@ -218,6 +224,68 @@ fn what_ended_today_or_less_than_a_buffer_ago_still_counts() {
     let keeps = mornings(0, 120, None);
     let just_ended = BookedSpan::through(&keeps, slot(9 * 60, 30));
     assert_eq!(offered(&keeps, ten, &[just_ended]), [690]);
+}
+
+/// Whether a slot is free hangs on the slots booked within its stretch alone: every other
+/// may be left unread.
+#[test]
+fn what_is_booked_outside_the_stretch_of_a_slot_changes_nothing_of_it() {
+    let reaches =
+        |within: Stretch, slot: OpenSlot| slot.end > within.from && slot.start < within.until;
+    let day = 24 * 60;
+    for settings in [
+        mornings(0, 0, None),
+        mornings(120, 120, None),
+        mornings(0, 0, Some(1)),
+        mornings(120, 0, Some(1)),
+    ] {
+        let nine = slot_at(&settings, slot(9 * 60, 30).start, MONDAY_SEOUL).expect("a slot");
+        let within = nine.counted_within();
+        assert_eq!(
+            within,
+            Stretch {
+                from: MONDAY_SEOUL - 2 * HOUR,
+                until: MONDAY_SEOUL + 26 * HOUR,
+            }
+        );
+        let whole = offered_within(&settings, MONDAY_SEOUL);
+        for at in (-day..2 * day).step_by(10) {
+            for minutes in [10, 240] {
+                // A page that asks for as much room as one may, so that its slots reach far.
+                let booked = BookedSpan::through(&mornings(120, 120, None), slot(at, minutes));
+                let is_free = nine.offer(&[booked]) == nine.offer(&[]);
+                assert!(
+                    is_free || reaches(within, booked.slot),
+                    "a slot of {minutes} minutes at {at} is in the way unread"
+                );
+                assert!(
+                    offered(&settings, MONDAY_SEOUL, &[booked])
+                        == offered(&settings, MONDAY_SEOUL, &[])
+                        || reaches(whole, booked.slot),
+                    "a slot of {minutes} minutes at {at} is in the way of the page unread"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_time_the_page_has_no_slot_at_is_none_before_anything_booked_is_known() {
+    let settings = mornings(0, 0, None);
+    let nine = slot(9 * 60, 30).start;
+    let is_a_slot = |start: i64| slot_at(&settings, start, MONDAY_SEOUL).is_some();
+    assert!(is_a_slot(nine));
+    for (start, why) in [
+        (nine + MINUTE, "off a step"),
+        (nine - 30 * MINUTE, "before the hours"),
+        (nine + 24 * HOUR, "on a day without hours"),
+        (nine + 7 * 24 * HOUR, "past the days it books ahead"),
+        (nine - 7 * 24 * HOUR, "past"),
+        (i64::MAX, "no time at all"),
+        (i64::MIN, "no time at all"),
+    ] {
+        assert!(!is_a_slot(start), "{why}");
+    }
 }
 
 #[test]

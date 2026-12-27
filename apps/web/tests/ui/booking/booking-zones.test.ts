@@ -6,7 +6,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { isKnownZone, zoneChoices, zoneText } from '$lib/features/booking/booking-slots.ts';
+import { slotText, zoneText } from '$lib/features/booking/booking-clock.ts';
+import { isKnownZone, zoneChoices } from '$lib/features/booking/booking-slots.ts';
 import BookingApp from '$lib/features/booking/BookingApp.svelte';
 import { DEFAULT_REGIONAL_SETTINGS } from '$lib/logic/regional.ts';
 import { setRegionalSettings } from '$lib/regional.ts';
@@ -85,7 +86,7 @@ describe('the zones of a booking page', () => {
     expect(screen.getByRole('heading', { name: 'Sunday, December 13' })).toBeInTheDocument();
     expect(screen.getByTestId('booking-slot')).toHaveTextContent('20:00');
     expect(screen.getByTestId('booking-zones')).toHaveTextContent(
-      'Times are shown in your time zone, America/New_York. The host’s hours are in Asia/Seoul.',
+      'Times are shown in America/New_York. The host’s hours are in Asia/Seoul.',
     );
     await fireEvent.click(screen.getByTestId('booking-slot'));
     expect(screen.getByTestId('booking-slot-host')).toHaveTextContent(
@@ -103,7 +104,10 @@ describe('the zones of a booking page', () => {
     const form = screen.getByTestId('booking-form');
     expect(form).toHaveTextContent('Monday, December 14, 10:00–10:30, Asia/Seoul (GMT+9)');
     expect(screen.queryByTestId('booking-slot-host')).toBeNull();
-    expect(screen.getByTestId('booking-zones')).not.toHaveTextContent('host');
+    // The zone picked is told as itself, not as the reader's own.
+    expect(screen.getByTestId('booking-zones')).toHaveTextContent(
+      /^Times are shown in Asia\/Seoul\.$/,
+    );
   });
 
   it('do not break a page whose host is in a zone this browser does not know', async () => {
@@ -113,6 +117,62 @@ describe('the zones of a booking page', () => {
     expect(screen.queryByTestId('booking-slot-host')).toBeNull();
     const options = within(screen.getByTestId('booking-zone')).getAllByRole('option');
     expect(options.map((option) => option.textContent.trim())).not.toContain('Mars/Olympus');
+  });
+});
+
+describe('a slot told where its clock changes', () => {
+  /** 7 November 2027, when New York goes back from 02:00 (GMT-4) to 01:00 (GMT-5) at 06:00 UTC. */
+  const BACK = Date.UTC(2027, 10, 7, 6);
+  const on = (timeZone: string, locale = 'en') => ({ locale, timeZone, hourCycle: 'h23' as const });
+  const half = (start: number) => ({ start, end: start + HOUR / 2 });
+
+  it('says how far each end is from UTC where the two differ, and once where they do not', () => {
+    const across = half(BACK - HOUR / 2);
+    expect(slotText(across, on('America/New_York'))).toBe(
+      'Sunday, November 7, 01:30 (GMT-4)–01:00 (GMT-5), America/New_York',
+    );
+    expect(slotText(across, on('Asia/Seoul'))).toBe(
+      'Sunday, November 7, 14:30–15:00, Asia/Seoul (GMT+9)',
+    );
+    expect(slotText(half(BACK), on('America/New_York'))).toBe(
+      'Sunday, November 7, 01:00–01:30, America/New_York (GMT-5)',
+    );
+  });
+
+  it('says the day it ends on where that is another', () => {
+    const late = half(Date.UTC(2026, 11, 14, 4, 45));
+    expect(slotText(late, on('America/New_York'))).toBe(
+      'Sunday, December 13, 23:45–Monday, December 14, 00:15, America/New_York (GMT-5)',
+    );
+    expect(slotText(late, on('Asia/Seoul'))).toBe(
+      'Monday, December 14, 13:45–14:15, Asia/Seoul (GMT+9)',
+    );
+  });
+
+  it('tells two slots of the hour that comes twice apart, on every button and once chosen', async () => {
+    const starts = [BACK - HOUR, BACK - HOUR / 2, BACK, BACK + HOUR / 2, BACK + HOUR];
+    shown({ ...PAGE, slots: starts.map(half) });
+    const buttons = await screen.findAllByTestId('booking-slot');
+    expect(buttons.map((button) => button.textContent.trim())).toEqual([
+      '01:00 (GMT-4)',
+      '01:30 (GMT-4)',
+      '01:00 (GMT-5)',
+      '01:30 (GMT-5)',
+      '02:00',
+    ]);
+    const [, , second] = buttons;
+    if (!second) throw new Error('no second 01:00');
+    await fireEvent.click(second);
+    expect(screen.getByTestId('booking-submit')).toHaveTextContent('Book 01:00 (GMT-5)');
+    // In a zone whose clock does not change, each has a time of its own.
+    await pickZone('Asia/Seoul');
+    expect(screen.getAllByTestId('booking-slot').map((one) => one.textContent.trim())).toEqual([
+      '14:00',
+      '14:30',
+      '15:00',
+      '15:30',
+      '16:00',
+    ]);
   });
 });
 

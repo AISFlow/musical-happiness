@@ -167,8 +167,11 @@ export function shownFields(fields: readonly ConditionalField[], answers: Answer
   return new Set(shown.keys());
 }
 
-/** Nothing but white space, U+0085 included: the server passes over it (`str::trim`), a trim here does not. */
-const WHITE_SPACE = /^[\s\u0085]*$/;
+/**
+ * Nothing but white space as Unicode has it, which is what the server passes over
+ * (`str::trim`): U+0085 is, and U+FEFF is not, where a trim here has both the other way.
+ */
+const WHITE_SPACE = /^\p{White_Space}*$/u;
 
 /** Whether an answer says nothing: no text but spaces, no option, a checkbox not checked. */
 export function isBlank(type: PropertyType, answer: Answer | undefined): boolean {
@@ -219,7 +222,8 @@ export function conditionCandidates<F extends ConditionalField>(
 /**
  * The questions moved so that the one at `from` is at `to`, and every rule that
  * would now wait for a later question taken away: a question is shown only by
- * earlier ones.
+ * earlier ones. A rule on a question the form does not ask stays: it went
+ * otherwise, and taking it away here would show the question to everyone.
  */
 export function movedField<F extends ConditionalField>(
   questions: readonly F[],
@@ -231,8 +235,8 @@ export function movedField<F extends ConditionalField>(
   if (!field) return moved;
   moved.splice(to, 0, field);
   return moved.map((each, index) => {
-    const earlier = new Set(moved.slice(0, index).map((one) => one.propertyId));
-    return keepingRules(each, (rule) => earlier.has(rule.propertyId));
+    const later = new Set(moved.slice(index).map((one) => one.propertyId));
+    return keepingRules(each, (rule) => !later.has(rule.propertyId));
   });
 }
 

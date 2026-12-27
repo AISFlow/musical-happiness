@@ -27,7 +27,6 @@ describe('the invite of a slot booked', () => {
         'VERSION:2.0',
         'PRODID:-//FVOCI//FVOCI//EN',
         'CALSCALE:GREGORIAN',
-        'METHOD:PUBLISH',
         'BEGIN:VEVENT',
         'UID:0198f2c4-0000-7000-8000-000000000001@fvoci',
         'DTSTAMP:20261201T030405Z',

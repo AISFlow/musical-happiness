@@ -5,16 +5,24 @@
 use std::collections::HashMap;
 
 use fvoci_model::scheduling::booking::{
-    BookedSpan, BookingPageSettings, Buffers, OpenSlot, booked_since,
+    BOOKING_SLOT_MINUTES_MAX, BookedSpan, BookingPageSettings, Buffers, OpenSlot, Stretch,
 };
 
 use super::booking::{PAGE_READ, page_of_row};
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
-/// The slots booked of `host_id`'s pages in `org_id` that count for what the page of
-/// `settings` offers at `now` ([`booked_since`]), each with the time the page it was booked
-/// through keeps free around it.
+/// The longest a slot is, in milliseconds.
+fn longest_slot() -> i64 {
+    i64::from(BOOKING_SLOT_MINUTES_MAX) * 60_000
+}
+
+/// The slots booked of `host_id`'s pages in `org_id` that reach into `within`, each with
+/// the time the page it was booked through keeps free around it.
+///
+/// What ends after a moment started at most the longest slot before it: said of the start
+/// as well, the index of a host's slots by their start (`booking_slots_host_idx`) gives
+/// these alone, however many the host had before and has after.
 ///
 /// A claim reads them with the host's turn held (`take_host_turn`), so that no other claim
 /// of the host's is between them and the slot it books; the transaction reads each
@@ -23,15 +31,19 @@ pub(super) async fn booked_of(
     scope: &mut Scope<'_>,
     org_id: &str,
     host_id: &str,
-    settings: &BookingPageSettings,
-    now: i64,
+    within: Stretch,
 ) -> Result<Vec<BookedSpan>, StoreError> {
     let mut sql =
         scope.sql("SELECT page_id, slot_start, slot_end FROM booking_slots WHERE org_id = ");
     sql.bind(Id(org_id))
         .push_bind(" AND host_id = ", Id(host_id))
         .push(" AND status = 'booked'")
-        .push_bind(" AND slot_end > ", Time(booked_since(settings, now)))
+        .push_bind(
+            " AND slot_start > ",
+            Time(within.from.saturating_sub(longest_slot())),
+        )
+        .push_bind(" AND slot_start < ", Time(within.until))
+        .push_bind(" AND slot_end > ", Time(within.from))
         .push(" ORDER BY slot_start");
     let slots = scope.fetch_all(sql).await?;
     if slots.is_empty() {

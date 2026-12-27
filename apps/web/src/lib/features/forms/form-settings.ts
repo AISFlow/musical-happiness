@@ -6,13 +6,7 @@
  * where the admin is (`localDay`). The server checks what is left
  * (`BoardFormSettings::check`).
  */
-import {
-  isAskedType,
-  keepingRules,
-  operatorsOf,
-  takesValue,
-  type Condition,
-} from '$lib/logic/intake-form.ts';
+import { isAskedType } from '$lib/logic/intake-form.ts';
 import { isEmailEntry, isNumberEntry, isUrlEntry } from '$lib/logic/property-entry.ts';
 import type { PropertyTemplate } from '$lib/logic/wire.ts';
 import type {
@@ -21,25 +15,7 @@ import type {
   RandomAssignment,
 } from '$lib/state/board-form-types.ts';
 
-type Properties = ReadonlyMap<string, PropertyTemplate>;
-
-/** Whether `value` is an option of a select or a multi-select, or a state of a checkbox. */
-function isValueOf(property: PropertyTemplate, value: string): boolean {
-  if (property.type === 'checkbox') return value === 'true' || value === 'false';
-  return (
-    (property.type === 'select' || property.type === 'multiSelect') &&
-    property.options.some((option) => option.id === value)
-  );
-}
-
-/** Whether `rule` asks something of `property` that an answer of its kind can still be. */
-function asksOf(property: PropertyTemplate | undefined, rule: Condition): boolean {
-  const operator = rule.operator ?? 'equals';
-  if (!property || !operatorsOf(property.type).includes(operator)) return false;
-  return takesValue(operator)
-    ? isValueOf(property, rule.equalsOptionId)
-    : rule.equalsOptionId === '';
-}
+import { isValueOf, settledFields, type Properties } from './form-rules.ts';
 
 /** What a text set unasked must be for a property of a kind that takes texts. */
 const ENTRY: Partial<Record<PropertyTemplate['type'], (text: string) => boolean>> = {
@@ -55,6 +31,9 @@ function takes(property: PropertyTemplate, text: string): boolean {
 
 /** Which texts set unasked are kept: those `property` takes, or every one. */
 type TextsKept = (property: PropertyTemplate, text: string) => boolean;
+
+/** What becomes of a question that no answer can show any more. */
+type Unreachable = 'kept' | 'dropped';
 
 /**
  * The value set unasked as it still fits `property`, as the server takes it
@@ -98,57 +77,54 @@ function drawn(
 /**
  * The settings as the editor opens them, less what names what the board's
  * `properties` no longer have: a question of a property gone or of a kind a
- * form does not ask for; each rule a question waits on, once the earlier
- * question or the option it names is gone (a question left with none is shown
- * always, as the editor shows it); a value set unasked of such a property or of another kind
- * than it has now, and the options a choice set unasked no longer has; the
- * options drawn that the property no longer has, and the draw once none is
- * left.
+ * form does not ask for; each rule that says nothing any more, once the
+ * question or the option it names is gone (`settledFields`); a value set unasked
+ * of such a property or of another kind than it has now, and the options a
+ * choice set unasked no longer has; the options drawn that the property no
+ * longer has, and the draw once none is left. A question that no answer can show
+ * any more is kept with its rules as they are: the editor says so, and its admin
+ * mends them or lets it go.
  */
 export function prunedSettings(
   settings: BoardFormSettings,
   properties: readonly PropertyTemplate[],
 ): BoardFormSettings {
-  return pruned(settings, properties, takes);
+  return pruned(settings, properties, takes, 'kept');
 }
 
 /**
  * The settings as the editor sends them: less what names what the board's
  * `properties` no longer have, as `prunedSettings`, but with every text set
  * unasked as the admin left it, so that one its property does not take is
- * refused where it is (`/defaultProperties/<id>`) rather than dropped unseen.
+ * refused where it is (`/defaultProperties/<id>`) rather than dropped unseen,
+ * and without the questions that no answer can show, as the form goes already.
  */
 export function sentSettings(
   settings: BoardFormSettings,
   properties: readonly PropertyTemplate[],
 ): BoardFormSettings {
-  return pruned(settings, properties, () => true);
+  return pruned(settings, properties, () => true, 'dropped');
 }
 
 function pruned(
   settings: BoardFormSettings,
   properties: readonly PropertyTemplate[],
   kept: TextsKept,
+  unreachable: Unreachable,
 ): BoardFormSettings {
   const byId: Properties = new Map(properties.map((property) => [property.id, property]));
   const askable = (id: string) => {
     const property = byId.get(id);
     return property && isAskedType(property.type) ? property : undefined;
   };
-  const fields: FormField[] = [];
+  const named: FormField[] = [];
   for (const field of settings.fields) {
-    if (!askable(field.propertyId) || fields.some((kept) => kept.propertyId === field.propertyId)) {
-      continue;
-    }
-    fields.push(
-      keepingRules(
-        field,
-        (rule) =>
-          fields.some((kept) => kept.propertyId === rule.propertyId) &&
-          asksOf(byId.get(rule.propertyId), rule),
-      ),
-    );
+    const again = named.some((one) => one.propertyId === field.propertyId);
+    if (askable(field.propertyId) && !again) named.push(field);
   }
+  const fields = settledFields(named, byId).flatMap(
+    ({ field, left }) => left ?? (unreachable === 'kept' ? field : []),
+  );
   const asked = new Set(fields.map((field) => field.propertyId));
   const defaultProperties: Record<string, unknown> = {};
   for (const [id, value] of Object.entries(settings.defaultProperties)) {

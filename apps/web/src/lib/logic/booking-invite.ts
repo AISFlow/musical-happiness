@@ -2,9 +2,10 @@
  * The invite of a slot booked: an iCalendar file (RFC 5545) of the one event,
  * which a guest adds to their calendar. Its `UID` is of the booking, so that
  * the file opened twice is one event; its moments are in UTC, which every
- * calendar shows on its own clock. It tells what the page told whoever opened
- * it, and nothing of the board behind it: not the page's address either, whose
- * token books slots.
+ * calendar shows on its own clock. It says no `METHOD`: a file that says it is
+ * published has to name an organizer (RFC 5546), and nobody sends this one. It
+ * tells what the page told whoever opened it, and nothing of the board behind
+ * it: not the page's address either, whose token books slots.
  */
 import { foldLine, icsMoment, icsText } from './ics.ts';
 
@@ -28,7 +29,6 @@ export function bookingInvite(booking: BookingInvite, now: number): string {
     'VERSION:2.0',
     'PRODID:-//FVOCI//FVOCI//EN',
     'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
     'BEGIN:VEVENT',
     `UID:${icsText(booking.id)}@fvoci`,
     `DTSTAMP:${icsMoment(now)}`,

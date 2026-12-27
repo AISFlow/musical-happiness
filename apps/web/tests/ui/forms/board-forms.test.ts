@@ -117,7 +117,8 @@ describe('the settings of a form as the editor has them', () => {
     const pruned = prunedSettings(settingsOf(STALE), PROPERTIES);
     expect(pruned.fields).toEqual([
       { propertyId: 'kind', label: '', helpText: '', required: true },
-      { propertyId: 'steps', label: 'Steps', helpText: '', required: true, showWhen: undefined },
+      // No answer can show it any more: the editor says so, with its rule as it was.
+      STALE.fields.find((field) => field.propertyId === 'steps'),
     ]);
     expect(pruned.defaultProperties).toEqual({});
     expect(pruned.randomAssignment).toEqual({
@@ -149,9 +150,11 @@ describe('the settings of a form as the editor has them', () => {
     expect(sentSettings(set('web'), typed('number')).defaultProperties).toEqual({
       source: 'web',
     });
-    expect(sentSettings(settingsOf(STALE), PROPERTIES)).toEqual(
-      prunedSettings(settingsOf(STALE), PROPERTIES),
-    );
+    const opened = prunedSettings(settingsOf(STALE), PROPERTIES);
+    expect(sentSettings(settingsOf(STALE), PROPERTIES)).toEqual({
+      ...opened,
+      fields: opened.fields.filter((field) => field.propertyId !== 'steps'),
+    });
   });
 
   it('start a date on the day where the admin is', () => {
@@ -180,8 +183,7 @@ describe("a board's intake forms", () => {
     });
     const patch = update.mock.calls[0]?.[3];
     expect(patch).not.toHaveProperty('enabled');
-    expect(patch?.fields?.map((field) => field.propertyId)).toEqual(['kind', 'steps']);
-    expect(patch?.fields?.[1]?.showWhen).toBeUndefined();
+    expect(patch?.fields?.map((field) => field.propertyId)).toEqual(['kind']);
     expect(patch?.defaultProperties).toEqual({});
     expect(patch?.randomAssignment).toEqual({
       propertyId: 'cohort',

@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 use crate::refusal::{RefusalReason, Refusals};
 use crate::{Body, Card, CardPropertyDefinition, PropertyType};
 
-pub use slots::{BookedSpan, OpenSlot, SlotOffer, booked_since, offered_slots, offers};
+pub use slots::{
+    BookedSpan, OpenSlot, PageSlot, SlotOffer, Stretch, offered_slots, offered_within, slot_at,
+};
 pub use window::{BookingWindow, Buffers};
 
 /// The most characters of a page's title.

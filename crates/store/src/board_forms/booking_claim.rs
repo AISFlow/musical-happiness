@@ -4,7 +4,7 @@
 
 use fvoci_model::scheduling::booking::{
     BOOKING_PER_GUEST_MAX, BookingClaim, BookingClaimed, OpenSlot, PublicBookingPage,
-    SLOT_NOT_OFFERED, SlotOffer, offered_slots, offers,
+    SLOT_NOT_OFFERED, SlotOffer, offered_slots, offered_within, slot_at,
 };
 use fvoci_model::{Block, Card, ContainerRole, MailKind, RefusalReason, Refusals};
 use subtle::ConstantTimeEq as _;
@@ -84,7 +84,8 @@ pub(crate) async fn public_page(
     };
     let page = page_of_row(&row)?;
     let settings = page.settings;
-    let booked = booked_of(scope, &opened.org_id, &page.host_id, &settings, now).await?;
+    let within = offered_within(&settings, now);
+    let booked = booked_of(scope, &opened.org_id, &page.host_id, within).await?;
     let slots = offered_slots(&settings, now, &booked, SLOTS_SHOWN_MAX);
     Ok(Some((
         opened.org_id,
@@ -139,11 +140,13 @@ impl Store {
             take_host_turn(scope, &page.org_id, &page.host_id).await?;
             let taking = taking_page(scope, page, token).await?;
             let settings = &taking.settings;
-            let booked = booked_of(scope, &page.org_id, &taking.host_id, settings, at).await?;
-            let offer = offers(settings, claim.slot_start, at, &booked)
+            // A time the page has no slot at is refused before anything booked is read.
+            let asked = slot_at(settings, claim.slot_start, at)
                 .ok_or(StoreError::InvalidInput(SLOT_NOT_OFFERED))?;
+            let within = asked.counted_within();
+            let booked = booked_of(scope, &page.org_id, &taking.host_id, within).await?;
             guest_holds_room(scope, &page.page_id, claim, at).await?;
-            let SlotOffer::Open(slot) = offer else {
+            let SlotOffer::Open(slot) = asked.offer(&booked) else {
                 return Err(StoreError::Conflict(Taken::Slot));
             };
             let made = Card {

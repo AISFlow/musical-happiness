@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::condition::is_blank;
+use super::condition::{Asked, is_blank};
 use super::settings_check::{asked_definition, check_value};
 use super::{
     BoardFormSettings, ConditionMode, FORM_NOTE_MAX_CHARS, FieldCondition, consent_digest,
@@ -125,8 +125,11 @@ impl PublicBoardForm {
             let Some(definition) = asked_definition(definitions, &field.property_id) else {
                 continue;
             };
-            let is_asked = |id: &str| fields.iter().any(|earlier| earlier.property_id == id);
-            let Some(field) = field.as_the_board_is(is_asked, definitions) else {
+            let asked = |id: &str| {
+                let earlier = fields.iter().find(|earlier| earlier.property_id == id);
+                earlier.map(|earlier| Asked::by(earlier.rules()))
+            };
+            let Some(field) = field.as_the_board_is(asked, definitions) else {
                 continue;
             };
             let chooses = matches!(
