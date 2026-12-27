@@ -11,8 +11,11 @@ const meta = {
     const root = await storyElement(canvasElement, '[data-testid="canvas"]');
     const count = typeof args.count === 'number' ? args.count : 8;
     await waitFor(() => expect(root.querySelectorAll('[data-canvas-card]')).toHaveLength(count));
+    // Svelte Flow draws an edge once it measured the cards it joins.
     if (count > 1)
-      await expect(root.querySelectorAll('[data-canvas-arrow]').length).toBeGreaterThan(0);
+      await waitFor(() =>
+        expect(root.querySelectorAll('[data-canvas-arrow]').length).toBeGreaterThan(0),
+      );
     const adds = root.querySelectorAll('[data-testid="canvas-add-card"]');
     await expect(adds).toHaveLength(args.readOnly ? 0 : 1);
   },
