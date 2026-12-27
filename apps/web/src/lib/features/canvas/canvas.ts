@@ -13,11 +13,13 @@
  * card jumps when another one is placed, moved, made, or hidden by a filter.
  */
 import { CANVAS } from '$lib/api/contract-bounds.ts';
+import { around, type Boxes } from '$lib/logic/canvas-arrange.ts';
 import type { Box } from '$lib/logic/canvas-items.ts';
 import { curveBetween } from '$lib/logic/canvas-paths.ts';
 import { parseRelationValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 import {
   clampZoom,
+  fitBox,
   panBy,
   type Point,
   type Viewport,
@@ -248,4 +250,16 @@ export function filledBy(
     y: (height - below) / 2 - (box.y + box.height / 2) * zoom,
     zoom,
   };
+}
+
+/** The view in which all of `boxes` are on a screen, `tools` of it kept clear above and below. */
+export function allInSight(boxes: Boxes, width: number, height: number, tools: number): Viewport {
+  const all = around(boxes.values());
+  const box = all && {
+    minX: all.x,
+    minY: all.y,
+    maxX: all.x + all.width,
+    maxY: all.y + all.height,
+  };
+  return panBy(fitBox(box, width, height - 2 * tools, 24, CANVAS_ZOOM), 0, box ? tools : 0);
 }

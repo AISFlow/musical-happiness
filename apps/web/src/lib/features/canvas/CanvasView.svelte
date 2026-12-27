@@ -10,7 +10,8 @@
   element dragged stays where it is dropped (canvas-state.svelte.ts writes
   it, undo takes it back); a card pressed and let go opens. Shift and a drag,
   or a drag once selecting is chosen, selects what lies within. Arrow keys
-  move the element that has the focus, Enter opens it or writes in it, Space
+  move the element that has the focus, or the plane where none has it or the
+  reader may move none, Enter opens it or writes in it, Space
   selects it and Delete takes it away, a card never; Tab to one out of sight
   moves the plane to show it. A double click on an empty place, or "Add
   card", makes a card there. Where the plane is looked at from is this
@@ -33,23 +34,15 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { around } from '$lib/logic/canvas-arrange.ts';
   import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
-  import {
-    fitBox,
-    panBy,
-    toPlane,
-    zoomAt,
-    type Point,
-    type Viewport,
-  } from '$lib/logic/viewport.ts';
+  import { panBy, toPlane, zoomAt, type Point, type Viewport } from '$lib/logic/viewport.ts';
   import type { BoardView, Card } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { newCardDraft } from '$lib/state/card-drafts.ts';
   import { whileHere } from '$lib/state/here.ts';
 
   import ArrowHeads from './ArrowHeads.svelte';
-  import { CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH, inSight } from './canvas.ts';
+  import { allInSight, CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH, inSight } from './canvas.ts';
   import { setCanvas, type CanvasContext } from './canvas-context.ts';
   import { CanvasState } from './canvas-state.svelte.ts';
   import CanvasControls from './CanvasControls.svelte';
@@ -64,7 +57,7 @@
   import SelectionBar from './SelectionBar.svelte';
   import ShapeNode from './ShapeNode.svelte';
   import StickyNode from './StickyNode.svelte';
-  import { colorOfItem, tintToken } from './tints.ts';
+  import { mapColor } from './tints.ts';
   import { GRID, KEY_WAYS, Whiteboard } from './whiteboard.svelte.ts';
 
   /** What every view of a board is given (BoardPage.svelte); a card opens over the canvas. */
@@ -131,6 +124,8 @@
   const toldBelow = () => undefined;
   /** The room the tools take at the top and at the bottom, where nothing is fitted. */
   const TOOLS = 56;
+  /** How far an arrow key moves the plane, in pixels of the screen; with Shift, four times that. */
+  const PAN_STEP = 60;
 
   // A view seen for the first time shows all of it, once the screen is measured.
   $effect(() => {
@@ -147,15 +142,7 @@
   });
 
   function fit(keep = true): void {
-    const all = around(whiteboard.boxes.values());
-    const box = all && {
-      minX: all.x,
-      minY: all.y,
-      maxX: all.x + all.width,
-      maxY: all.y + all.height,
-    };
-    const fitted = fitBox(box, width, height - 2 * TOOLS, 24, CANVAS_ZOOM);
-    canvas.look(panBy(fitted, 0, box ? TOOLS : 0), keep);
+    canvas.look(allInSight(whiteboard.boxes, width, height, TOOLS), keep);
   }
 
   /** Svelte Flow moved the plane; shown to others or to a room, it is nobody's way of looking. */
@@ -278,6 +265,10 @@
     const by = KEY_WAYS[key];
     const moved = id && whiteboard.boxes.has(id) ? id : [...whiteboard.selectedBoxes.keys()][0];
     if (by && writes && moved) whiteboard.nudge(moved, by, event.shiftKey);
+    else if (by && !presenting.on) {
+      const step = -PAN_STEP * (event.shiftKey ? 4 : 1);
+      canvas.look(panBy(shown, by.x * step, by.y * step));
+    }
     // A button within an element is pressed by its own keys.
     else if (id && key === 'Enter' && !(target instanceof HTMLButtonElement)) enter(id, target);
     else if (id && key === ' ' && writes && !(target instanceof HTMLButtonElement)) {
@@ -295,14 +286,6 @@
     whiteboard.selected.clear();
     whiteboard.editing = undefined;
     presenting.start();
-  }
-
-  function mapColor(node: Node): string {
-    const item = canvas.items[node.id];
-    if (!item) return 'var(--muted-foreground)';
-    const color = `var(${tintToken(colorOfItem(item))})`;
-    // What a frame holds is seen through it.
-    return item.kind === 'frame' ? `color-mix(in oklab, ${color} 45%, transparent)` : color;
   }
 
   const dots = $derived(
@@ -362,7 +345,7 @@
     zIndexMode="manual"
     aria-label={m.canvas_picture({ count: cards.length })}
     aria-describedby="{uid}-hint"
-    tabindex={-1}
+    tabindex={presenting.on ? -1 : 0}
     data-testid="canvas-surface"
     data-zoom={shown.zoom}
     style={dots}
@@ -384,7 +367,7 @@
       {#if map}
         <MiniMap
           ariaLabel={m.canvas_map()}
-          nodeColor={mapColor}
+          nodeColor={(node: Node) => mapColor(canvas.items[node.id])}
           width={Math.min(200, width / 3)}
           height={120}
           data-testid="canvas-minimap"
@@ -407,7 +390,10 @@
       {m.canvas_empty()}
     </p>
   {/if}
-  <p id="{uid}-hint" class="sr-only">{board.canEdit ? m.canvas_hint() : m.canvas_view_only()}</p>
+  <p id="{uid}-hint" class="sr-only">
+    {board.canEdit ? m.canvas_hint() : m.canvas_view_only()}
+    {m.canvas_pan_hint()}
+  </p>
   <p id="{uid}-card-hint" class="sr-only">
     {board.canEdit ? m.canvas_card_hint() : m.canvas_card_open_hint()}
   </p>
@@ -447,6 +433,10 @@
     color-scheme: inherit;
     outline: none;
     user-select: none;
+  }
+  .canvas :global(.svelte-flow:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   .canvas :global(.svelte-flow__node:focus-visible),
   .canvas :global(.svelte-flow__edge-label:focus-visible) {

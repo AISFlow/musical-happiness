@@ -147,6 +147,14 @@ fn items_and_edges_hold_only_what_a_whiteboard_can_draw() {
         drop_malformed_view_fields(&mut fields);
         assert_eq!(fields.is_empty(), !holds, "{member}");
     }
+    // The words of apps/web/src/lib/logic/canvas-items.ts.
+    let colors = ["amber", "blue", "green", "pink", "purple", "neutral"];
+    let shapes = ["rect", "ellipse", "diamond", "callout"];
+    for (color, shape) in colors.iter().zip(shapes.iter().cycle()) {
+        let drawn = json!({"kind": "shape", "shape": shape, "label": "", "color": color});
+        let fields = view_of(CANVAS_ITEMS_FIELD, json!({"one": placed(drawn)}));
+        assert_eq!(validate_view_fields(&fields), Ok(()), "{color} {shape}");
+    }
     for (name, holds) in [
         ("a".repeat(64), true),
         ("a".repeat(65), false),

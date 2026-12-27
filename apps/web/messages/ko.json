@@ -4134,6 +4134,7 @@
   "canvas_view_only": "보기 전용: 옮긴 자리는 이 화면에만 남습니다.",
   "canvas_item_hint": "방향키로 옮기고, Enter로 열거나 글을 쓰고, Space로 고르고, Delete로 지웁니다.",
   "canvas_card_open_hint": "Enter로 엽니다.",
+  "canvas_pan_hint": "요소에 초점이 없으면 방향키가 화면을 옮깁니다.",
   "canvas_add_note": "스티커 메모 추가",
   "canvas_add_frame": "프레임 추가",
   "canvas_add_shape": "도형 추가",

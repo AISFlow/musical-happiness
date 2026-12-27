@@ -38,3 +38,11 @@ export function colorOfItem(item: CanvasItem): CanvasColor {
 export function tintStyle(color: CanvasColor): string {
   return `--tint: var(${TOKENS[color]})`;
 }
+
+/** The color of an element on the map: a card's where it is no item. */
+export function mapColor(item: CanvasItem | undefined): string {
+  if (!item) return 'var(--muted-foreground)';
+  const color = `var(${tintToken(colorOfItem(item))})`;
+  // What a frame holds is seen through it.
+  return item.kind === 'frame' ? `color-mix(in oklab, ${color} 45%, transparent)` : color;
+}

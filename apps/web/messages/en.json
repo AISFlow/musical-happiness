@@ -4134,6 +4134,7 @@
   "canvas_view_only": "View only: cards you move stay put on this screen alone.",
   "canvas_item_hint": "Arrow keys move it, Enter opens it or writes in it, Space selects it, and Delete takes it away.",
   "canvas_card_open_hint": "Enter opens it.",
+  "canvas_pan_hint": "Arrow keys move the view while no element has the focus.",
   "canvas_add_note": "Add a sticky note",
   "canvas_add_frame": "Add a frame",
   "canvas_add_shape": "Add a shape",

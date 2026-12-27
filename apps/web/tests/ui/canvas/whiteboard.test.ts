@@ -114,6 +114,34 @@ it('moves a frame with the keys and what lies in it along', async () => {
   });
 });
 
+it('lays the elements out as one step, which is undone and done again', async () => {
+  const { workspace, stored } = await openCanvas({ canvasItems: { frame: FRAME, note: NOTE } });
+  const before = await stored();
+  await fireEvent.click(screen.getByTestId('canvas-layout'));
+  await fireEvent.click(await screen.findByRole('menuitem', { name: 'Left to right' }));
+  await vi.waitFor(async () => {
+    expect(await stored()).not.toEqual(before);
+  });
+  await settle();
+  const after = await stored();
+  expect(Object.keys(after.places)).toHaveLength(3);
+  expect(after.items.frame?.width).not.toBe(FRAME.width);
+  await workspace.undoLast();
+  expect(await stored()).toEqual(before);
+  await workspace.redoLast();
+  expect(await stored()).toEqual(after);
+});
+
+it('moves the plane with the keys where nothing is selected', async () => {
+  await openCanvas();
+  const surface = focused('canvas-surface');
+  const plane = () => surface.style.backgroundPosition.split(' ').map(Number.parseFloat);
+  const [x = 0, y = 0] = plane();
+  await fireEvent.keyDown(surface, { key: 'ArrowRight' });
+  await fireEvent.keyDown(surface, { key: 'ArrowUp', shiftKey: true });
+  expect(plane()).toEqual([x - 60, y + 240]);
+});
+
 it('gives a reader who may not change the board nothing to change it with', async () => {
   const { board, workspace } = await openFirstBoard();
   const view = board.views[0];
