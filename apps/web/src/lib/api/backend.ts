@@ -57,6 +57,7 @@ import type {
 } from '../state/backend.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
 import type { ReadBounds } from '../state/page-reads.ts';
+import { sessionOver } from '../state/problems.ts';
 import { BlockTurns } from '../state/write.ts';
 
 import { KeptSnapshots, readBoardSnapshot } from './board-snapshot.ts';
@@ -156,6 +157,10 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     try {
       await this.#http.request('/api/v1/logout', {}, { method: 'POST' });
       await this.offline.wipe();
+    } catch (error) {
+      // The session was over before: signed out all the same.
+      if (sessionOver(error)) await this.offline.wipe();
+      throw error;
     } finally {
       this.forgetCachedUser();
     }

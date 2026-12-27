@@ -1,4 +1,4 @@
-/** What the tests of the offline copies keep: a page, an article and flashcards. */
+/** What the tests of the offline copies keep: flashcards and articles. */
 import type { FsrsCardList, FsrsCardView } from '$lib/state/fsrs-types.ts';
 import type { ReaderItemDetail } from '$lib/state/reader-types.ts';
 

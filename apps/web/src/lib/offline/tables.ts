@@ -9,6 +9,7 @@ import type { ChangeWaiting, CopyKind } from '../state/offline.svelte.ts';
 export const COPY_KINDS = [
   'wikiPages',
   'tripSnapshots',
+  'tripNotes',
   'readerArticles',
   'fsrsDecks',
 ] as const satisfies readonly CopyKind[];

@@ -33,6 +33,7 @@ import {
 export const MAX_COPIES: Readonly<Record<CopyKind, number>> = {
   wikiPages: 60,
   tripSnapshots: 15,
+  tripNotes: 60,
   readerArticles: 50,
   fsrsDecks: Infinity,
 };

@@ -48,7 +48,7 @@ async function reviewedOffline(send: SendChange, ids: string[]) {
 }
 
 describe('the copies', () => {
-  it.each(['wikiPages', 'tripSnapshots', 'readerArticles'] as const)(
+  it.each(['wikiPages', 'tripSnapshots', 'tripNotes', 'readerArticles'] as const)(
     'gives up the %s used longest ago past the most an owner has',
     async (kind) => {
       const { open, vault } = vaultOf();

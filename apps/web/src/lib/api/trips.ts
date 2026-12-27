@@ -204,13 +204,11 @@ export class ServerTrips implements Trips {
     await this.#ask(path, { workspaceId, tripId, [key]: id }, { method: 'DELETE' });
   }
 
-  async note(workspaceId: string, tripId: string, noteId: string) {
-    const read = await this.#ask<Schemas['TripNote']>('/trips/{tripId}/notes/{noteId}', {
-      workspaceId,
-      tripId,
-      noteId,
-    });
-    return noteDetailOf(read);
+  note(workspaceId: string, tripId: string, noteId: string): Promise<TripNoteDetail> {
+    const place = { workspaceId, tripId, noteId };
+    return this.#offline.read({ kind: 'tripNotes', workspaceId, ids: [tripId, noteId] }, async () =>
+      noteDetailOf(await this.#ask<Schemas['TripNote']>('/trips/{tripId}/notes/{noteId}', place)),
+    );
   }
 
   addNote(workspaceId: string, tripId: string, draft: Schemas['NewTripNote']) {

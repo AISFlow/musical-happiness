@@ -79,7 +79,9 @@ type Page = Awaited<ReturnType<typeof pageOf>>;
 
 const due = async (page: Page) => (await page.fsrs()).listCards('team', { dueOnly: true });
 const read = async (page: Page) => (await page.reader()).item('team', 'a');
-const review = async (page: Page) => (await page.fsrs()).reviewCard('team', 'c', 'good');
+const trip = async (page: Page) => (await page.trips()).snapshot('team', 't');
+const note = async (page: Page) => (await page.trips()).note('team', 't', 'n');
+const wikiPage = (page: Page) => page.wiki.wikis('team').then(() => page.wiki.page('w', 'p'));
 /** How many copies and changes the browser has, of anybody. */
 const held = async () =>
   (await disk.tables?.run(async (tx) => {
@@ -104,7 +106,7 @@ async function reviewedOffline() {
   await due(page);
   await settle();
   answers = {};
-  await review(page);
+  await (await page.fsrs()).reviewCard('team', 'c', 'good');
   sent = [];
   return page;
 }
@@ -112,19 +114,14 @@ async function reviewedOffline() {
 describe('without a connection', () => {
   it.each([
     [
-      'a page of a wiki',
+      'a page',
       'GET /w/team/wikis/w/pages/p',
-      { id: 'p', wikiId: 'w', title: 'Page', body: null, reactions: [] },
-      (page: Page) => page.wiki.wikis('team').then(() => page.wiki.page('w', 'p')),
+      { id: 'p', body: null, reactions: [] },
+      wikiPage,
       'p',
     ],
-    [
-      'a trip',
-      'GET /w/team/trips/t',
-      { container: { id: 't', workspaceId: 'team', kind: 'trip', title: 'Trip' }, days: [] },
-      async (page: Page) => (await page.trips()).snapshot('team', 't'),
-      't',
-    ],
+    ['a trip', 'GET /w/team/trips/t', { container: { id: 't', title: 'Trip' } }, trip, 't'],
+    ['its note', 'GET /w/team/trips/t/notes/n', { id: 'n', title: 'Day 1', body: null }, note, 'n'],
     ['an article', ARTICLE, article('a'), read, 'a'],
     ['the cards due', CARDS, deckOf([flashcard('c', { dueAt: 5 })]), due, 'team'],
   ] as const)('shows the copy of %s and when it was saved', async (_, line, body, ask, shown) => {
@@ -254,14 +251,15 @@ describe('what is never kept', () => {
 
 describe('the wipe', () => {
   it.each([
-    ['on signing out', (page: Page) => page.signOut()],
-    ['for another account', (page: Page) => page.offline.session('bob', [team])],
-    ['once the cookie is another account’s', (page: Page) => page.offline.send(ends)],
-  ])('takes everything %s', async (_, act) => {
+    ['on signing out', {}, (page: Page) => page.signOut()],
+    ['on signing out of a session that was over', 401, (page: Page) => page.signOut()],
+    ['for another account', {}, (page: Page) => page.offline.session('bob', [team])],
+    ['once the cookie is another account’s', {}, (page: Page) => page.offline.send(ends)],
+  ])('takes everything %s', async (_, logout, act) => {
     const page = await reviewedOffline();
-    answers = { 'POST /logout': {}, [CARDS]: 412 };
+    answers = { 'POST /logout': logout, [CARDS]: 412 };
     expect(await held()).toBe(2);
-    await act(page);
+    await act(page).catch(ends);
     expect([await held(), disk.deleted]).toEqual([0, 1]);
     expect(page.offline.waiting).toEqual([]);
   });

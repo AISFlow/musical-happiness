@@ -18,7 +18,7 @@ import type { FsrsCardList, FsrsCardView, FsrsRating, ReviewedFsrsCard } from '.
 import { anotherAccount, isBackendError } from './problems.ts';
 import type { WithReactions } from './reaction-types.ts';
 import type { ReaderItem, ReaderItemDetail } from './reader-types.ts';
-import type { TripSnapshot } from './trip-types.ts';
+import type { TripNoteDetail, TripSnapshot } from './trip-types.ts';
 import type { WikiPageDetail } from './wiki-types.ts';
 import type { WorkspaceInfo } from './workspace-types.ts';
 
@@ -33,12 +33,14 @@ export const OFFLINE_DATABASE = 'fvoci-offline-v1';
 export interface OfflineCopies {
   wikiPages: WithReactions<WikiPageDetail>;
   tripSnapshots: TripSnapshot;
+  /** The texts of a trip's notes, which its snapshot only lists. */
+  tripNotes: TripNoteDetail;
   readerArticles: ReaderItemDetail;
   fsrsDecks: FsrsCardList;
 }
 export type CopyKind = keyof OfflineCopies;
 
-/** Where a copy is from: the page's wiki and page, the trip, the article; a workspace has one deck. */
+/** Where a copy is from: the page's wiki and page, the trip (and its note), the article; a workspace has one deck. */
 export interface CopyPlace<K extends CopyKind = CopyKind> {
   kind: K;
   workspaceId: string;
@@ -122,6 +124,12 @@ export function canCacheWorkspace(workspace: WorkspaceInfo): boolean {
 
 /** A set nothing on the screen follows. */
 const plainSet = <T>(values?: Iterable<T>): Set<T> => new Set(values);
+
+/** Whether `one` is what `place` names, or a note of the trip it names. */
+const isUnder = (one: CopyPlace, { kind, workspaceId, ids }: CopyPlace): boolean =>
+  (one.kind === kind || (one.kind === 'tripNotes' && kind === 'tripSnapshots')) &&
+  one.workspaceId === workspaceId &&
+  ids.every((id, at) => one.ids[at] === id);
 
 /** Whether `error` is no answer of the server: the request, or its answer, was lost on the way. */
 export function isUnreached(error: unknown): boolean {
@@ -267,12 +275,7 @@ export class Offline {
       if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
         this.copies.delete(shown);
         void this.#with(vault, workspaceId, (opened) =>
-          opened.forget(
-            (one) =>
-              one.kind === place.kind &&
-              one.workspaceId === workspaceId &&
-              one.ids.at(-1) === place.ids.at(-1),
-          ),
+          opened.forget((one) => isUnder(one, place)),
         );
       }
       if (!isUnreached(error)) throw error;
@@ -340,7 +343,7 @@ export class Offline {
     void this.#vault?.then((vault) =>
       vault?.forget(
         ({ kind, workspaceId, ids: [containerId = ''] }) =>
-          (kind === 'wikiPages' || kind === 'tripSnapshots') && gone(containerId, workspaceId),
+          kind !== 'readerArticles' && kind !== 'fsrsDecks' && gone(containerId, workspaceId),
       ),
     );
   }
