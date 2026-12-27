@@ -4,9 +4,9 @@
   decision letter (pasted, a file, or the sample) into items to correct and
   add to the board as cards; "Coverage" shows how far each source's items
   are answered, from the board's cards and their bodies; "Response letter"
-  compiles the point-by-point letter into LaTeX, Word, Hangul or Markdown.
-  Everything is read and made in the browser: the letter goes nowhere but
-  into the board's cards, and the files only to the reader's disk.
+  compiles the point-by-point letter into LaTeX, Word, Hangul, Markdown or a
+  page to print. Everything is read and made in the browser: the letter goes
+  nowhere but into the board's cards, and the files only to the reader's disk.
 
   The bodies of the R&R cards are read when a tab that needs them is shown
   and when asked again; a reading begun later, or the studio closed, lets an
@@ -111,7 +111,12 @@
           <MatrixPanel {studio} {entries} onReadAgain={readBodies} />
         </Tabs.Content>
         <Tabs.Content value="letter">
-          <LetterPanel {studio} {entries} onSaid={(text: string) => (said = text)} />
+          <LetterPanel
+            {studio}
+            {entries}
+            workspace={board.workspace}
+            onSaid={(text: string) => (said = text)}
+          />
         </Tabs.Content>
       </div>
     </Tabs.Root>

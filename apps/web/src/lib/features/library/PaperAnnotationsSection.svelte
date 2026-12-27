@@ -1,12 +1,21 @@
 <!--
   PDF annotations for the open library item (`listWorkspaceLibraryAnnotations`),
   ordered by page/sort index with cursor pagination. Hidden for workspace guests
-  (whom the server refuses).
+  (whom the server refuses). Each can be copied as a cited quote, or put into a page or a
+  response, by what is fetched once there is one.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const actionsChunk = new LazyChunk(() => import('./HighlightActions.svelte'));
+  const insertChunk = new LazyChunk(() => import('./InsertHighlightDialog.svelte'));
+</script>
+
 <script lang="ts">
   import HighlighterIcon from '@lucide/svelte/icons/highlighter';
   import { untrack } from 'svelte';
 
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type {
     AnnotationType,
@@ -14,17 +23,19 @@
     LibraryItemView,
   } from '$lib/state/library-types.ts';
   import type { LibraryStore } from '$lib/state/library.svelte.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
 
   interface Props {
+    workspace: Workspace;
     store: LibraryStore;
     item: LibraryItemView;
   }
 
   const PAGE_LIMIT = 200;
 
-  let { store, item }: Props = $props();
+  let { workspace, store, item }: Props = $props();
 
   const itemIdentity = $derived(`${item.ownerId}\0${item.libraryId}\0${item.itemKey}`);
 
@@ -35,6 +46,10 @@
   let loadMoreFailed = $state(false);
   let asking: AbortController | undefined;
   let seq = 0;
+  let inserted = $state.raw<LibraryAnnotation | undefined>(undefined);
+  let insertOpen = $state(false);
+  /** What became of the last quote put somewhere. */
+  let said = $state('');
 
   const TYPE_LABELS: Record<AnnotationType, () => string> = {
     highlight: m.library_annotation_type_highlight,
@@ -96,12 +111,17 @@
     const [ownerId = '', libraryId = '', itemKey = ''] = itemIdentity.split('\0');
     const currentStore = store;
     untrack(() => {
+      said = '';
       loadPage(currentStore, { ownerId, libraryId, itemKey });
     });
     return () => {
       ++seq;
       asking?.abort();
     };
+  });
+
+  $effect(() => {
+    if (annotations.length > 0) actionsChunk.ensure();
   });
 
   const heading = $derived(
@@ -124,6 +144,13 @@
     <HighlighterIcon class="size-4" aria-hidden="true" />
     <span>{heading}</span>
   </h3>
+  <p
+    class="text-xs text-muted-foreground empty:hidden"
+    role="status"
+    data-testid="library-highlight-said"
+  >
+    {said}
+  </p>
 
   {#if status === 'loading'}
     <p class="text-xs text-muted-foreground" role="status">{m.app_loading()}</p>
@@ -169,9 +196,35 @@
             {#if annotation.comment}
               <p class="text-xs text-muted-foreground">{annotation.comment}</p>
             {/if}
+            {#if actionsChunk.value}
+              {@const Actions = actionsChunk.value}
+              <Actions
+                {annotation}
+                paper={item}
+                onInsert={() => {
+                  said = '';
+                  inserted = annotation;
+                  insertOpen = true;
+                }}
+              />
+            {/if}
           </li>
         {/each}
       </ul>
+    {/if}
+    {#if actionsChunk.failed}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="self-start roomy:min-h-touch"
+        data-testid="library-highlight-retry"
+        onclick={() => {
+          actionsChunk.retry();
+        }}
+      >
+        {m.library_highlight_retry()}
+      </Button>
     {/if}
     {#if loadMoreFailed}
       <p class="text-xs text-destructive" role="alert">{m.library_annotations_failed()}</p>
@@ -196,3 +249,20 @@
     {/if}
   {/if}
 </div>
+
+{#if inserted}
+  {@const annotation = inserted}
+  <LazyDialog chunk={insertChunk} bind:open={insertOpen}>
+    {#snippet children(InsertDialog)}
+      <InsertDialog
+        bind:open={insertOpen}
+        {workspace}
+        {annotation}
+        paper={item}
+        onSaid={(text: string) => {
+          said = text;
+        }}
+      />
+    {/snippet}
+  </LazyDialog>
+{/if}

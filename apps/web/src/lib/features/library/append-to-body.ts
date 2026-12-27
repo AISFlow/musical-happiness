@@ -1,0 +1,171 @@
+/**
+ * A quote put into the body of a page or a card that is not open here, by one more writer of
+ * its room (`Backend.openDoc`): it goes to whoever has the body open as typing does, and
+ * nothing they wrote is written over, sent or not. A body written whole against what was
+ * read (`readAt`) would take away what they had typed and not sent yet.
+ *
+ * Yjs comes with this, so it is fetched when a quote is put somewhere and no sooner.
+ */
+import * as Y from 'yjs';
+
+import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+import { ROOM_LIMITS } from '$lib/logic/doc-room-waits.ts';
+import { HEADINGS_EN, HEADINGS_KO, sectionNamed } from '$lib/logic/rnr-sections.ts';
+import type { Backend, BodyDoc, BodyDocState } from '$lib/state/backend.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+import type { QuoteBlock } from './cited-quote.ts';
+import { targetContainers, writesIn, type TargetKind } from './quote-targets.ts';
+
+/** The name of the body in its document (`BODY_FIELD` of the editor, which this does without). */
+const BODY_FIELD = 'default';
+/** The most bytes of text put in at once: the room's limit, less what the change itself adds. */
+const QUOTE_BYTES = ROOM_LIMITS.updateBytes - 8 * 1024;
+/** How long the room is waited for, in milliseconds: to be let in, and to have the quote. */
+const ROOM_WAIT = 15_000;
+
+/**
+ * What came of it. `unsure`: the quote was written and the room did not say that it has it,
+ * so it may be there or not.
+ */
+export type Appended = 'saved' | 'read-only' | 'too-large' | 'unreachable' | 'unsure';
+
+function element(name: string, ...children: (Y.XmlElement | Y.XmlText)[]): Y.XmlElement {
+  const made = new Y.XmlElement(name);
+  made.insert(0, children);
+  return made;
+}
+
+const words = (text: string): Y.XmlText => new Y.XmlText(text);
+
+function blockOf({ quoted, text, citation }: QuoteBlock): Y.XmlElement {
+  const paragraph = element('paragraph', words([text, citation].filter(Boolean).join(' ')));
+  return quoted ? element('blockquote', paragraph) : paragraph;
+}
+
+type Block = ReturnType<Y.XmlFragment['toArray']>[number];
+
+/** The text of a heading, whatever its marks; empty for any other block. */
+function headingText(block: Block): string {
+  if (!(block instanceof Y.XmlElement) || block.nodeName !== 'heading') return '';
+  return block
+    .toArray()
+    .flatMap((child) =>
+      child instanceof Y.XmlText ? (child.toDelta() as { insert: unknown }[]) : [],
+    )
+    .map(({ insert }) => (typeof insert === 'string' ? insert : ''))
+    .join('');
+}
+
+const isEmptyLine = (block: Block | undefined): boolean =>
+  block instanceof Y.XmlElement &&
+  block.nodeName === 'paragraph' &&
+  block.toArray().every((child) => child instanceof Y.XmlText && child.length === 0);
+
+function responseHeading(): Y.XmlElement {
+  const heading = new Y.XmlElement<{ level: number }>('heading');
+  heading.setAttribute('level', 2);
+  heading.insert(0, [words((getLocale() === 'ko' ? HEADINGS_KO : HEADINGS_EN).response)]);
+  // Yjs takes a number and keeps it one, as the editor reads it; its types know of strings alone.
+  return heading as unknown as Y.XmlElement;
+}
+
+/**
+ * Puts `quote` at the end of a page, or of the response of an R&R item (under a heading of
+ * its own where the item has none), before the empty lines there: they are left to write on.
+ */
+function putQuote(body: Y.XmlFragment, quote: readonly QuoteBlock[], kind: TargetKind): void {
+  const blocks = body.toArray();
+  let [start, end] = [0, blocks.length];
+  if (kind === 'response') {
+    const sections = blocks.map((block) => sectionNamed(headingText(block)));
+    start = sections.indexOf('response') + 1;
+    if (start === 0) {
+      body.insert(end, [responseHeading(), ...quote.map(blockOf)]);
+      return;
+    }
+    const next = sections.findIndex((section, at) => at >= start && section !== undefined);
+    if (next !== -1) end = next;
+  }
+  while (end > start && isEmptyLine(blocks[end - 1])) end -= 1;
+  body.insert(end, quote.map(blockOf));
+}
+
+/** The page or the card a quote is put in. */
+interface Target {
+  readonly kind: TargetKind;
+  readonly containerId: string;
+  readonly blockId: string;
+}
+
+function throughRoom(
+  backend: Pick<Backend, 'openDoc'>,
+  workspaceId: string,
+  { kind, containerId, blockId }: Target,
+  quote: readonly QuoteBlock[],
+): Promise<Appended> {
+  return new Promise((resolve) => {
+    // Unset while the room is being opened: it may tell its state before `openDoc` returns.
+    let room: BodyDoc | undefined = undefined as BodyDoc | undefined;
+    let [written, ended] = [false, false];
+    const end = (came: Appended): void => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      room?.close();
+      resolve(came);
+    };
+    const timer = setTimeout(() => {
+      end(written ? 'unsure' : 'unreachable');
+    }, ROOM_WAIT);
+    const hear = (state: BodyDocState): void => {
+      if (ended) return;
+      if (state.status === 'out' && !state.retrying) {
+        end(written ? 'unsure' : 'unreachable');
+      } else if (state.status === 'joined' && written) {
+        if (!state.pending) end('saved');
+      } else if (state.status === 'joined' && state.mode === 'read') {
+        end('read-only');
+      } else if (state.writable && state.doc) {
+        const { doc } = state;
+        // First: the change is told here before `transact` returns.
+        written = true;
+        doc.transact(() => {
+          putQuote(doc.getXmlFragment(BODY_FIELD), quote, kind);
+        });
+        void room?.settle();
+      }
+    };
+    room = backend.openDoc?.(workspaceId, containerId, blockId, {
+      state: hear,
+      // Let go before the server said that it has the quote: it may have had it all the same.
+      discarded: () => {
+        end('unsure');
+      },
+    });
+    if (!room) end('unreachable');
+    else if (ended) room.close();
+    else hear(room.state);
+  });
+}
+
+/**
+ * Puts `quote` where `target` says, joining an open container first as the reader's first
+ * write there does. Where a quote may go is asked again here, whatever was chosen from.
+ */
+export async function insertQuote(
+  workspace: Workspace,
+  target: Target,
+  quote: readonly QuoteBlock[],
+): Promise<Appended> {
+  const container = targetContainers(workspace, target.kind).find(
+    ({ id }) => id === target.containerId,
+  );
+  if (!container) return 'read-only';
+  const bytes = quote.reduce((sum, { text }) => sum + new TextEncoder().encode(text).length, 0);
+  if (bytes > QUOTE_BYTES) return 'too-large';
+  const writes = await writesIn(workspace, container.id);
+  if (writes === 'no') return 'read-only';
+  if (writes === 'join') await workspace.backend.joinContainer(container.id);
+  return throughRoom(workspace.backend, container.workspaceId, target, quote);
+}

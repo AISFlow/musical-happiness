@@ -25,6 +25,7 @@
     LibraryItemView,
     PaperBacklinkView,
     PaperScope,
+    PaperSearchHit,
   } from '$lib/state/library-types.ts';
   import { LibraryStore } from '$lib/state/library.svelte.ts';
   import { isGuest } from '$lib/state/people.ts';
@@ -36,9 +37,10 @@
   import './library-screen.css';
   import LibraryFilterBar from './LibraryFilterBar.svelte';
   import LibraryPaperRows from './LibraryPaperRows.svelte';
+  import LibrarySearchHits from './LibrarySearchHits.svelte';
+  import PaperCompareBar from './PaperCompareBar.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
   import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
-  import { pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -369,44 +371,13 @@
         {:else if store.hits.length === 0}
           <p class="p-2 text-sm text-muted-foreground">{m.library_search_empty()}</p>
         {:else}
-          <ul class="flex flex-col gap-2" data-testid="library-search-hits">
-            {#each store.hits as hit, idx (searchHitKey(hit, idx))}
-              <li>
-                <button
-                  type="button"
-                  data-testid="library-search-hit"
-                  class="flex w-full flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted roomy:min-h-touch"
-                  onclick={(event: MouseEvent) => {
-                    openDetailFrom(event.currentTarget);
-                    void store.selectHit(hit);
-                  }}
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="truncate text-sm font-medium text-foreground">{hit.title}</span>
-                    {#if hit.pageNumber}
-                      <span
-                        class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-                        data-testid="library-hit-page"
-                      >
-                        {pieceLabel(hit.pieceKind, hit.pageNumber)}
-                      </span>
-                    {/if}
-                  </div>
-                  <p class="text-xs text-muted-foreground" data-testid="library-hit-snippet">
-                    {#each sliceHighlightedSnippet(hit.snippet, hit.highlights) as part (part.id)}
-                      {#if part.highlighted}
-                        <mark class="rounded bg-primary/15 px-0.5 text-foreground">
-                          {part.text}
-                        </mark>
-                      {:else}
-                        {part.text}
-                      {/if}
-                    {/each}
-                  </p>
-                </button>
-              </li>
-            {/each}
-          </ul>
+          <LibrarySearchHits
+            hits={store.hits}
+            onOpen={(hit: PaperSearchHit, row: EventTarget | null) => {
+              openDetailFrom(row);
+              void store.selectHit(hit);
+            }}
+          />
         {/if}
       {:else if store.listStatus === 'loading'}
         {@render listSkeleton(4)}
@@ -431,6 +402,7 @@
           <LibraryPaperRows
             papers={papers.rows}
             selected={store.selected}
+            selection={papers.selection}
             onOpen={(item: LibraryItemView, row: EventTarget | null) => {
               openDetailFrom(row);
               void store.selectItem(item);
@@ -452,6 +424,12 @@
           {/if}
         {/if}
       {/if}
+      <PaperCompareBar
+        selection={papers.selection}
+        {store}
+        withMarks={!isGuest(workspace)}
+        onCleared={() => headingRef?.focus()}
+      />
     </div>
 
     <div
