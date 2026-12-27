@@ -1,9 +1,12 @@
+mod ai;
+
 use serde_json::json;
 
 use super::Pins;
 
 pub(super) fn pin_all(p: &mut Pins) {
-    pin_auth_ai_automations(p);
+    ai::pin(p);
+    pin_auth_and_automations(p);
     pin_boards_and_containers(p);
     pin_bookings(p);
     pin_catalog_and_goals(p);
@@ -13,30 +16,17 @@ pub(super) fn pin_all(p: &mut Pins) {
     pin_papers_and_ops(p);
 }
 
-fn pin_auth_ai_automations(p: &mut Pins) {
+fn pin_auth_and_automations(p: &mut Pins) {
     use fvoci_model::{
-        AI_MAX_API_KEY_CHARS as AI_KEY, AI_MAX_LANGUAGE_CHARS as AI_LANG,
-        AI_MAX_MODEL_CHARS as AI_MODEL, AI_MAX_PROMPT_CHARS as AI_PROMPT,
         AUTOMATION_ACTIONS_MAX as AUTO_ACT, AUTOMATION_CONDITIONS_MAX as AUTO_COND,
         AUTOMATION_DAYS_MAX as AUTO_DAYS, AUTOMATION_NAME_MAX_CHARS as AUTO_NAME,
         AUTOMATION_NOTIFY_MAX as AUTO_NOTIFY, AUTOMATION_TEXT_MAX_CHARS as AUTO_TXT,
         DISPLAY_NAME_MAX_LENGTH as DISP_MAX, Language, MAX_CREDENTIALS as MAX_CRED,
         MINIMUM_PASSWORD_LENGTH as PW_MIN, NAME_PART_MAX_LENGTH as PART_MAX,
         ORGANIZATION_NAME_MAX_LENGTH as ORG_MAX, POLICY_VERSION_MAX_CHARS as POLICY_MAX,
-        USERNAME_MAX_LENGTH as USER_MAX, ai, passkey::PASSKEY_LABEL_MAX_CHARS as PK_LABEL,
+        USERNAME_MAX_LENGTH as USER_MAX, passkey::PASSKEY_LABEL_MAX_CHARS as PK_LABEL,
     };
-    let (af_inst, af_cards) = (
-        ai::AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS,
-        ai::AI_AUTOFILL_MAX_CARDS,
-    );
-    let (ask_q, ask_scope) = (
-        ai::AI_WORKSPACE_QUESTION_MAX_CHARS,
-        ai::AI_WORKSPACE_SCOPE_CONTAINERS_MAX,
-    );
-    let (ai_url, ai_conv) = (ai::AI_MAX_BASE_URL_CHARS, ai::AI_MAX_CONVERSATION_ID_CHARS);
-    let uuid = fvoci_model::new_id().len();
     let autos = "Automation/allOf/0 AutomationPatch AutomationSettings NewAutomation";
-    let ai_lang = "AiAssistRequest BoardAiAutofillRequest WorkspaceAiAskRequest";
     let parts = "firstName lastName latinFirstName latinLastName";
     p.max_lens(&[
         ("AccountChange", parts, PART_MAX),
@@ -51,19 +41,6 @@ fn pin_auth_ai_automations(p: &mut Pins) {
         ("RegisterRequest", "organizationName", ORG_MAX),
         ("OrganizationPatch", "name", ORG_MAX),
         ("SettingsChange", "language", Language::MAX_LENGTH),
-        ("AiAssistRequest", "blockId containerId", uuid),
-        ("AiAssistRequest", "prompt", AI_PROMPT),
-        ("AiAssistRequest", "excerpt", ai::AI_MAX_CONTEXT_CHARS),
-        (
-            "AiAssistRequest WorkspaceAiAskRequest",
-            "conversationId",
-            ai_conv,
-        ),
-        (ai_lang, "language", AI_LANG),
-        ("BoardAiAutofillRequest", "customInstruction", af_inst),
-        ("OrgAiSettingsChange OrgAiTestRequest", "apiKey", AI_KEY),
-        ("OrgAiSettingsChange OrgAiTestRequest", "baseUrl", ai_url),
-        ("OrgAiSettingsChange OrgAiTestRequest", "model", AI_MODEL),
         ("AutomationCondition/oneOf/0", "value", AUTO_TXT),
         ("AutomationTrigger/oneOf/1", "to", AUTO_TXT),
         ("AutomationValue/oneOf/0", "text", AUTO_TXT),
@@ -72,21 +49,15 @@ fn pin_auth_ai_automations(p: &mut Pins) {
         ("AccountChange", "username", USER_MAX),
         ("NewOrganization WorkspaceName TeamName", "name", ORG_MAX),
         ("NewPasskey PasskeyRename", "label", PK_LABEL),
-        ("BoardAiAutofillRequest", "propertyId", 128),
-        ("WorkspaceAiAskRequest", "question", ask_q),
         (autos, "name", AUTO_NAME),
         ("AutomationAction/oneOf/4", "text", AUTO_TXT),
     ]);
     p.max_items(&[
         ("AccountChange", "credentials", MAX_CRED),
-        ("WorkspaceAiAskRequest", "scopeContainerIds", ask_scope),
         (autos, "conditions", AUTO_COND),
         ("AutomationAction/oneOf/5", "userIds", AUTO_NOTIFY),
     ]);
-    p.items1(&[
-        ("BoardAiAutofillRequest", "cardIds", af_cards),
-        (autos, "actions", AUTO_ACT),
-    ]);
+    p.items1(&[(autos, "actions", AUTO_ACT)]);
     let pw = "RegisterRequest NewAccount SetPasswordRequest FinishPasswordReset";
     p.prop(pw, "password", "minLength", &json!(PW_MIN));
     p.prop(
