@@ -1,5 +1,5 @@
 /**
- * The response letter as the four files write it: its particulars (the
+ * The response letter as its files write it: its particulars (the
  * journal, the manuscript, the round, an opening note), then the items
  * under their sources' headings in the letter's order (coverage.ts), each
  * with the referee's comment, the response and the change made to the
@@ -12,6 +12,7 @@ import {
   reviewerNumber,
   type RnrSeverity,
   type RnrSource,
+  type RnrStage,
 } from '$lib/logic/rnr-schema.ts';
 
 /** The headings of a letter's sources in one language: "Reviewer 4" of `reviewer` "Reviewer". */
@@ -63,6 +64,12 @@ export interface LetterWords {
   notRead: string;
   sources: Record<RnrSource | 'other', string>;
   severities: Record<RnrSeverity, string>;
+  stages: Record<RnrStage, string>;
+  /** The headings of the print package (html.ts), and the columns of its summary. */
+  print: Record<
+    'cover' | 'summary' | 'points' | 'references' | 'source' | 'item' | 'status',
+    string
+  >;
   /** The three columns of the Hangul summary table. */
   columns: readonly [string, string, string];
 }
@@ -82,6 +89,21 @@ export const LETTER_WORDS: Record<LetterLanguage, LetterWords> = {
     notRead: '(Response not read.)',
     sources: sourceNames('Editor', 'Associate Editor', 'Reviewer', 'Other Comments'),
     severities: { major: 'Major', minor: 'Minor', editorial: 'Editorial' },
+    stages: {
+      todo: 'Not started',
+      analysis: 'Analysis in progress',
+      revised: 'Revised in the manuscript',
+      answered: 'Answered',
+    },
+    print: {
+      cover: 'Cover Letter',
+      summary: 'Summary of Revisions',
+      points: 'Point-by-Point Responses',
+      references: 'References',
+      source: 'Reviewer',
+      item: 'Comment',
+      status: 'Status',
+    },
     columns: ['Item · Reviewer comment', 'Revision and response', 'Location in the manuscript'],
   },
   ko: {
@@ -98,6 +120,21 @@ export const LETTER_WORDS: Record<LetterLanguage, LetterWords> = {
     notRead: '(답변을 읽지 못함)',
     sources: sourceNames('편집위원장', '담당 편집위원', '심사위원', '기타 의견'),
     severities: { major: '주요', minor: '경미', editorial: '편집' },
+    stages: {
+      todo: '미착수',
+      analysis: '분석 중',
+      revised: '원고 반영',
+      answered: '답변 완료',
+    },
+    print: {
+      cover: '편집위원회에 드리는 글',
+      summary: '수정 사항 요약',
+      points: '심사의견별 답변',
+      references: '참고문헌',
+      source: '심사위원',
+      item: '의견 번호',
+      status: '반영 상태',
+    },
     columns: ['항목·심사자 의견', '수정 및 답변 내용', '원고 반영 위치'],
   },
 };
@@ -107,6 +144,8 @@ export interface LetterItem {
   title: string;
   /** Its severity in the letter's words; empty when the card has none. */
   severity: string;
+  /** How far its answer is, in the letter's words; empty when the card does not say. */
+  status: string;
   comment: string;
   response: string;
   /** What the letter says where `response` is empty: not written, or not read. */
@@ -141,6 +180,7 @@ export function letterOf(entries: readonly RnrEntry[], meta: LetterMeta): Letter
       code: entry.code,
       title: entry.title,
       severity: entry.severity ? words.severities[entry.severity] : '',
+      status: entry.stage ? words.stages[entry.stage] : '',
       comment: entry.sections.comment || entry.title,
       response: entry.sections.response,
       unanswered: entry.read ? words.noResponse : words.notRead,

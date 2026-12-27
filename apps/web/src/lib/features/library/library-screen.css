@@ -41,3 +41,20 @@
     grid-template-columns: minmax(22rem, 28rem) minmax(0, 1fr);
   }
 }
+
+/* The box beside a paper: its place is as tall as the row. */
+.library-pick {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 2rem;
+  cursor: pointer;
+}
+
+.library-compare-bar {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+}

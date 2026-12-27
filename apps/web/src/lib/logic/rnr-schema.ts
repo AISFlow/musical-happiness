@@ -10,7 +10,13 @@
  * The names of a board made here are those of the reader's language
  * (`rnr-board.ts`); the names below are those it is recognised by.
  */
-import type { PropertyTemplate, PropertyType } from './wire.ts';
+import {
+  cardProperty,
+  isCardTemplate,
+  type Card,
+  type PropertyTemplate,
+  type PropertyType,
+} from './wire.ts';
 
 /** The six properties of an R&R board, by what they are for. */
 export type RnrRole = 'source' | 'code' | 'severity' | 'status' | 'location' | 'owner';
@@ -168,6 +174,22 @@ export function isRnrBoard(properties: readonly PropertyTemplate[]): boolean {
     rnrProperty(properties, 'code') !== undefined && rnrProperty(properties, 'source') !== undefined
   );
 }
+
+/** The label of the option a select of `card` has, if any. */
+export function labelOf(card: Card, property: PropertyTemplate | undefined): string {
+  const id = property && cardProperty(card, property.id);
+  return property?.options.find((option) => option.id === id)?.label ?? '';
+}
+
+/** The code of `card`, by the properties `found` of its board; empty without one. */
+export function codeOf(card: Card, { code }: Partial<Record<RnrRole, PropertyTemplate>>): string {
+  const value = code && cardProperty(card, code.id);
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Whether a card is one of the board's R&R items: it has a code or a source. */
+export const isRnrItem = (card: Card, found: Partial<Record<RnrRole, PropertyTemplate>>): boolean =>
+  !isCardTemplate(card) && (codeOf(card, found) !== '' || labelOf(card, found.source) !== '');
 
 /**
  * A reviewer's mark, lower case: a number, a Roman numeral to ix, a letter

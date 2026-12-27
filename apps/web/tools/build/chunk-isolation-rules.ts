@@ -221,6 +221,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/academic-rnr/export/docx.ts',
   'src/lib/features/academic-rnr/export/hwpx.ts',
   'src/lib/features/academic-rnr/export/markdown.ts',
+  'src/lib/features/academic-rnr/export/html.ts',
   'src/lib/state/rnr-board.ts',
   'src/app/DocumentStudioPage.svelte',
   'src/lib/features/document-studio/DocumentStudio.svelte',

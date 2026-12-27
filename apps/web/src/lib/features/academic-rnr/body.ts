@@ -7,22 +7,14 @@
  * text is empty, so an unwritten response reads as none.
  */
 import type { DocNode } from '$lib/editor/schema.ts';
+import { sectionNamed, type BodyHeadings, type SectionKind } from '$lib/logic/rnr-sections.ts';
 
-export type SectionKind = 'comment' | 'response' | 'changes';
-
-/** The headings a body is written with, in the language of the board. */
-export type BodyHeadings = Record<SectionKind, string>;
-
-export const HEADINGS_KO: BodyHeadings = {
-  comment: '심사위원 코멘트',
-  response: '저자 답변',
-  changes: '원고 수정 발췌',
-};
-export const HEADINGS_EN: BodyHeadings = {
-  comment: 'Referee Comment',
-  response: 'Author Response',
-  changes: 'Manuscript Changes',
-};
+export {
+  HEADINGS_EN,
+  HEADINGS_KO,
+  sectionNamed,
+  type BodyHeadings,
+} from '$lib/logic/rnr-sections.ts';
 
 const text = (value: string): DocNode[] => (value === '' ? [] : [{ type: 'text', text: value }]);
 const paragraph = (value = ''): DocNode => {
@@ -52,69 +44,6 @@ export function itemBody(comment: string, headings: BodyHeadings): DocNode {
       paragraph(),
     ],
   };
-}
-
-/** What a heading says, read as the name of a section: lower case, without a colon or what is in brackets. */
-function headingKey(value: string): string {
-  return value
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/\s*[([（【][^)\]）】]*[)\]）】]\s*/gu, ' ')
-    .replace(/[:：.]\s*$/u, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-const SECTION_NAMES: Record<SectionKind, readonly string[]> = {
-  comment: [
-    '심사위원 코멘트',
-    '심사위원 의견',
-    '심사자 의견',
-    '심사 의견',
-    '심사자 코멘트',
-    'referee comment',
-    'referee comments',
-    "referee's comment",
-    'reviewer comment',
-    'reviewer comments',
-    "reviewer's comment",
-    'comment',
-    'original comment',
-  ],
-  response: [
-    '저자 답변',
-    '저자 응답',
-    '답변',
-    '답변 내용',
-    'author response',
-    "author's response",
-    'authors’ response',
-    "authors' response",
-    'response',
-    'our response',
-    'reply',
-  ],
-  changes: [
-    '원고 수정 발췌',
-    '원고 수정 내용',
-    '원고 수정',
-    '수정 내용',
-    '수정 사항',
-    'manuscript changes',
-    'changes in the manuscript',
-    'changes to the manuscript',
-    'changes in manuscript',
-    'revised text',
-    'revision',
-  ],
-};
-
-/** The section a heading starts, if it names one. */
-export function sectionNamed(value: string): SectionKind | undefined {
-  const key = headingKey(value);
-  return (Object.keys(SECTION_NAMES) as SectionKind[]).find((kind) =>
-    SECTION_NAMES[kind].includes(key),
-  );
 }
 
 /** How a body's names read: whom a mention names, what a reference leads to; undefined: not known. */
