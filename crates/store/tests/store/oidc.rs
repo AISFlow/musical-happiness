@@ -3,91 +3,130 @@
 
 use std::time::Duration;
 
-use fvoci_model::{Session, new_id};
+use fvoci_model::{Session, User, WorkspaceRole, new_id};
 use fvoci_store::{
-    Identity, LinkRefusal, LinkingSession, OidcAccount, OidcRefusal, Removal, SessionTaken, Store,
-    StoredProvider, Tenant, Unlinked,
+    Identity, LinkRefusal, LinkingSession, Making, NewLink, OidcAccount, OidcRefusal, Removal,
+    SessionTaken, Signup, SignupLookup, SignupStart, Store, StoreError, StoredProvider,
+    SuspensionAction, SuspensionOutcome, Taken, Tenant, Unlinked,
 };
 use sqlx::Connection as _;
 
-use crate::common;
+use crate::calls::{read, run};
+use crate::common::{self, TestStore};
+use crate::rows::users;
 
 /// The provider of the sign-ins of these tests, and who it vouches for.
 pub(crate) const ISSUER: &str = "https://idp.example.com";
 const SUBJECT: &str = "existing-identity";
 
-/// One sign-in through the provider ending in the account: what `App::let_in` stores.
-fn join_task(
-    store: Store,
-    provider_id: String,
-    user_id: String,
-    password_hash: String,
-) -> tokio::task::JoinHandle<Result<Result<bool, OidcRefusal>, fvoci_store::StoreError>> {
-    tokio::spawn(async move {
-        let mut session = Session {
-            id: new_id(),
-            created_at: 1,
-            expires_at: i64::MAX,
-            ..Session::default()
-        };
-        let account = OidcAccount::Known {
-            user_id: &user_id,
-            password_hash: &password_hash,
-            identity: Identity {
-                issuer: ISSUER,
-                subject: SUBJECT,
-            },
-            proved_email: None,
-        };
-        store
-            .finish_oidc_sign_in(&provider_id, 1, account, &mut session, &new_id())
-            .await
-    })
+/// The identity of the subject at the provider of these tests.
+const fn at_idp(subject: &str) -> Identity<'_> {
+    Identity {
+        issuer: ISSUER,
+        subject,
+    }
+}
+
+/// The provider as an administrator sets it: switched on, and letting in who it vouches for.
+fn provider() -> StoredProvider {
+    StoredProvider {
+        id: String::new(),
+        org_id: String::new(),
+        issuer: ISSUER.to_owned(),
+        client_id: "fvoci".to_owned(),
+        sealed_client_secret: String::new(),
+        auto_join: true,
+        enabled: true,
+        created_at: 0,
+        updated_at: 0,
+        sso_required: false,
+        revision: 0,
+    }
+}
+
+/// [`provider`], whose organization takes only sessions made through it.
+fn enforcing() -> StoredProvider {
+    StoredProvider {
+        sso_required: true,
+        ..provider()
+    }
+}
+
+async fn set(store: &Store, provider: &StoredProvider) -> StoredProvider {
+    let stored = store.put_oidc_provider(provider).await;
+    stored.expect("the provider is stored")
+}
+
+/// Sets the provider if what is there is still as it was `read`.
+async fn set_as_read(
+    store: &Store,
+    provider: &StoredProvider,
+    read: Option<&StoredProvider>,
+) -> Option<StoredProvider> {
+    let actor = new_id();
+    let put = store.put_oidc_provider_as_read(provider, read, &actor, Duration::ZERO);
+    put.await.expect("asked").map(|put| put.provider)
+}
+
+async fn held(store: &Store) -> Option<StoredProvider> {
+    store.oidc_provider().await.expect("read")
+}
+
+async fn remove(store: &Store) -> Removal {
+    let removed = store.delete_oidc_provider(&new_id()).await;
+    removed.expect("asked")
+}
+
+async fn release(store: &Store) -> Option<StoredProvider> {
+    let released = store.release_sso_by_operator(None).await;
+    released.expect("asked")
 }
 
 /// An account the provider's identity names, its password hash, and the provider of
 /// the organization: the identifier of each.
 pub(crate) async fn known_account_and_provider(test: &Store) -> (String, String, String) {
-    let account = common::user(&test.scoped(Tenant::Unset), "existing-identity").await;
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE users SET email_verified_at = created_at WHERE id = '{account}'"
-        ))
-        .await
-        .expect("fixture account has verified address");
-    let password_hash = test
-        .get_user_by_id(&account)
-        .await
-        .expect("the account")
-        .password_hash;
-    test.add_identity(
-        &account,
-        Identity {
-            issuer: ISSUER,
-            subject: SUBJECT,
-        },
-        "",
-    )
-    .await
-    .expect("the account's identity");
-    let provider = test
-        .put_oidc_provider(&StoredProvider {
-            id: String::new(),
-            org_id: String::new(),
-            issuer: ISSUER.to_owned(),
-            client_id: "fvoci".to_owned(),
-            sealed_client_secret: String::new(),
-            auto_join: true,
-            enabled: true,
-            created_at: 0,
-            updated_at: 0,
-            sso_required: false,
-            revision: 0,
-        })
-        .await
-        .expect("a provider")
-        .id;
+    let account = common::user(&test.scoped(Tenant::Unset), SUBJECT).await;
+    let verify = format!("UPDATE users SET email_verified_at = created_at WHERE id = '{account}'");
+    run(&test.system(), verify).await;
+    let password_hash = password_hash_of(test, &account).await;
+    let added = test.add_identity(&account, at_idp(SUBJECT), "").await;
+    added.expect("the account's identity");
+    let provider = set(test, &provider()).await.id;
     (account, password_hash, provider)
+}
+
+async fn password_hash_of(store: &Store, user_id: &str) -> String {
+    let account = store.get_user_by_id(user_id).await;
+    account.expect("the account").password_hash
+}
+
+/// The account of [`known_account_and_provider`], as the provider lets it in.
+fn known<'a>(user_id: &'a str, hash: &'a str, proved_email: Option<&'a str>) -> OidcAccount<'a> {
+    OidcAccount::Known {
+        user_id,
+        password_hash: hash,
+        identity: at_idp(SUBJECT),
+        proved_email,
+    }
+}
+
+/// One sign-in through the provider, as `revision` of it was read, ending in the account:
+/// what `App::let_in` stores.
+async fn sign_in(
+    store: &Store,
+    (provider_id, revision): (&str, i64),
+    account: OidcAccount<'_>,
+    token_digest: &str,
+) -> Result<Result<bool, OidcRefusal>, StoreError> {
+    let mut session = Session {
+        id: new_id(),
+        created_at: 1,
+        expires_at: i64::MAX,
+        ..Session::default()
+    };
+    store
+        .finish_oidc_sign_in(provider_id, revision, account, &mut session, token_digest)
+        .await
 }
 
 /// The end of a sign-in (`Store::finish_oidc_sign_in`) when an identity names an
@@ -96,86 +135,59 @@ pub(crate) async fn known_account_and_provider(test: &Store) -> (String, String,
 /// inserts wait, making the order independent of sleeps or the speed of the machine.
 #[tokio::test]
 async fn concurrent_oidc_joins_of_one_account_both_succeed() {
+    // In this test's database: the other tests' databases, copies of one template, have a
+    // table of the same identifier.
+    const WAITING: &str = "SELECT count(*) FROM pg_locks WHERE database = \
+        (SELECT oid FROM pg_database WHERE datname = current_database()) \
+        AND relation = 'organization_members'::regclass \
+        AND mode = 'RowExclusiveLock' AND NOT granted";
     let test = common::setup().await;
-    let (account, password_hash, provider) = known_account_and_provider(&test).await;
+    let (account, hash, provider) = known_account_and_provider(&test).await;
+    let is_member = test.is_organization_member(&account).await;
+    assert!(!is_member.expect("read"), "the account has not joined yet");
     let join = || {
-        join_task(
-            test.store.clone(),
-            provider.clone(),
-            account.clone(),
-            password_hash.clone(),
-        )
+        let (store, provider) = (test.store.clone(), provider.clone());
+        let (account, hash) = (account.clone(), hash.clone());
+        tokio::spawn(async move {
+            let account = known(&account, &hash, None);
+            sign_in(&store, (&provider, 1), account, &new_id()).await
+        })
     };
-    assert!(
-        !test
-            .is_organization_member(&account)
-            .await
-            .expect("membership read"),
-        "the account has not joined this organization",
-    );
 
-    let tasks = {
-        let mut connection = common::connect_past_the_store(&test.database_connection()).await;
-        let mut held = connection.begin().await.expect("a test transaction");
-        sqlx::query("LOCK TABLE organization_members IN SHARE MODE")
-            .execute(&mut *held)
-            .await
-            .expect("membership inserts wait");
-        let tasks = (join(), join());
-        let waiting = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let count: i64 = sqlx::query_scalar(
-                    // In this test's database: the other tests' databases, copies of one
-                    // template, have a table of the same identifier.
-                    "SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
-                     AND relation = 'organization_members'::regclass \
-                     AND mode = 'RowExclusiveLock' AND NOT granted",
-                ).fetch_one(&mut *held).await.expect("the waiting inserts are observed");
-                if count >= 2 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
+    let mut connection = common::connect_past_the_store(&test.database_connection()).await;
+    let mut held = connection.begin().await.expect("a test transaction");
+    let lock = sqlx::query("LOCK TABLE organization_members IN SHARE MODE");
+    let locked = lock.execute(&mut *held).await;
+    locked.expect("membership inserts wait");
+    let (one, two) = (join(), join());
+    let both_wait = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiting = sqlx::query_scalar::<_, i64>(WAITING);
+            let waiting = waiting.fetch_one(&mut *held).await;
+            if waiting.expect("the waiting inserts are observed") >= 2 {
+                break;
             }
-        }).await;
-        held.commit()
-            .await
-            .expect("both membership inserts may proceed");
-        connection
-            .close()
-            .await
-            .expect("the test connection closes");
-        assert!(
-            waiting.is_ok(),
-            "both callbacks reached their first membership insert"
-        );
-        tasks
-    };
-    let (first, second) = tokio::join!(tasks.0, tasks.1);
-    let first = first.expect("the first callback task completes");
-    let second = second.expect("the second callback task completes");
-    // In the organization: the account is a member of its own space besides.
-    let rows = test
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT 'in' FROM organization_members WHERE org_id = '{}'",
-            test.org_id
-        ))
-        .await
-        .expect("memberships counted")
-        .len();
-    let sessions = test.count_rows("sessions").await.expect("sessions counted");
-    test.teardown().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    let both_wait = both_wait.await;
+    let committed = held.commit().await;
+    committed.expect("both membership inserts may proceed");
+    both_wait.expect("both callbacks reached their first membership insert");
 
-    assert!(
-        matches!(first, Ok(Ok(_))) && matches!(second, Ok(Ok(_))),
-        "both valid callbacks must succeed: first={first:?}, second={second:?}"
-    );
-    assert_ne!(
-        first.expect("the first result"),
-        second.expect("the second result"),
-        "exactly one call newly joins the account"
-    );
-    assert_eq!(rows, 1, "one organization membership");
+    let mut joined = Vec::new();
+    for sign_in in [one, two] {
+        let let_in = sign_in.await.expect("the callback task completes");
+        joined.push(let_in.expect("a valid callback succeeds").expect("let in"));
+    }
+    joined.sort_unstable();
+    assert_eq!(joined, [false, true], "exactly one call newly joins it");
+    // In the organization: the account is a member of its own space besides.
+    let org = &test.org_id;
+    let rows = format!("SELECT 'in' FROM organization_members WHERE org_id = '{org}'");
+    let rows = read(&test.system(), rows).await;
+    assert_eq!(rows, ["in"], "one organization membership");
+    let sessions = test.count_rows("sessions").await.expect("counted");
     assert_eq!(sessions, 2, "a session for each sign-in");
 }
 
@@ -186,75 +198,33 @@ async fn concurrent_oidc_joins_of_one_account_both_succeed() {
 #[tokio::test]
 async fn a_change_of_the_provider_made_from_an_old_reading_is_not_stored() {
     let test = common::setup().await;
-    let provider = |client_id: &str, secret: &str| StoredProvider {
-        id: String::new(),
-        org_id: String::new(),
-        issuer: "https://idp.example.com".to_owned(),
+    let named = |client_id: &str| StoredProvider {
         client_id: client_id.to_owned(),
-        sealed_client_secret: secret.to_owned(),
-        auto_join: true,
-        enabled: true,
-        created_at: 0,
-        updated_at: 0,
-        sso_required: false,
-        revision: 0,
+        ..provider()
     };
-    let fvoci_store::ProviderPut {
-        provider: none_read,
-        ..
-    } = test
-        .put_oidc_provider_as_read(&provider("first", ""), None, &new_id(), Duration::ZERO)
-        .await
-        .expect("stored")
-        .expect("none was there, as read");
+    let first = set_as_read(&test, &named("first"), None).await;
+    let first = first.expect("none was there, as read");
     // Read by one request; changed by another meanwhile, within the same millisecond
     // as often as not: the time of the change is later all the same.
-    let later = test
-        .put_oidc_provider(&provider("first", "a secret"))
-        .await
-        .expect("changed");
-    assert_eq!(later.id, none_read.id, "the same provider");
+    let sealed = StoredProvider {
+        sealed_client_secret: "a secret".to_owned(),
+        ..named("first")
+    };
+    let later = set(&test, &sealed).await;
+    assert_eq!(later.id, first.id, "the same provider");
+    let (then, now) = (first.updated_at, later.updated_at);
+    assert!(now > then, "{now} after {then}");
+
+    let stale = set_as_read(&test, &named("second"), Some(&first)).await;
+    assert!(stale.is_none(), "not stored from an old reading");
     assert!(
-        later.updated_at > none_read.updated_at,
-        "{} after {}",
-        later.updated_at,
-        none_read.updated_at
+        held(&test).await.as_ref() == Some(&later),
+        "the change stays"
     );
-    let stale = test
-        .put_oidc_provider_as_read(
-            &provider("first", ""),
-            Some(&none_read),
-            &new_id(),
-            Duration::ZERO,
-        )
-        .await
-        .expect("asked");
-    let stored = test.oidc_provider().await.expect("read").expect("stored");
-    let fresh = test
-        .put_oidc_provider_as_read(
-            &provider("third", ""),
-            Some(&later),
-            &new_id(),
-            Duration::ZERO,
-        )
-        .await
-        .expect("asked");
-    let none_stale = test
-        .put_oidc_provider_as_read(&provider("fourth", ""), None, &new_id(), Duration::ZERO)
-        .await
-        .expect("asked");
-    test.teardown().await;
-    assert!(stale.is_none(), "not stored from an old reading: {stale:?}");
-    assert_eq!(
-        (
-            stored.client_id.as_str(),
-            stored.sealed_client_secret.as_str()
-        ),
-        ("first", "a secret"),
-        "the change meanwhile stays"
-    );
+    let fresh = set_as_read(&test, &named("third"), Some(&later)).await;
     assert!(fresh.is_some(), "stored from the reading of what is there");
-    assert!(none_stale.is_none(), "one was there, not none");
+    let none_read = set_as_read(&test, &named("fourth"), None).await;
+    assert!(none_read.is_none(), "one was there, not none");
 }
 
 /// A provider removed after a change of it was read does not come back: the change,
@@ -265,68 +235,28 @@ async fn a_change_of_the_provider_made_from_an_old_reading_is_not_stored() {
 #[tokio::test]
 async fn a_removed_provider_is_not_brought_back_by_a_change_read_before() {
     let test = common::setup().await;
-    let provider = StoredProvider {
-        id: String::new(),
-        org_id: String::new(),
-        issuer: "https://idp.example.com".to_owned(),
-        client_id: "client".to_owned(),
-        sealed_client_secret: "sealed".to_owned(),
-        auto_join: true,
+    let off = StoredProvider {
         enabled: false,
-        created_at: 0,
-        updated_at: 0,
-        sso_required: false,
-        revision: 0,
+        ..provider()
     };
-    let read = test.put_oidc_provider(&provider).await.expect("stored");
-    assert!(matches!(
-        test.delete_oidc_provider(&new_id()).await.expect("removed"),
-        Removal::Removed { ref provider, .. } if provider == &read
-    ));
-    let change = test
-        .put_oidc_provider_as_read(&provider, Some(&read), &new_id(), Duration::ZERO)
-        .await
-        .expect("asked");
-    let after = test.oidc_provider().await.expect("read");
+    let read = set(&test, &off).await;
+    let removed = remove(&test).await;
+    assert!(
+        matches!(&removed, Removal::Removed { provider, .. } if provider == &read),
+        "as it was read"
+    );
+    assert_eq!(set_as_read(&test, &off, Some(&read)).await, None);
+    assert_eq!(held(&test).await, None, "still removed");
     // Set again, by another request; the reading of the one removed has, at worst,
     // the time of the new one (the same millisecond, or the clock went back).
-    let again = test.put_oidc_provider(&provider).await.expect("set again");
+    let again = set(&test, &off).await;
+    assert_ne!(again.id, read.id, "another provider");
     let of_the_removed = StoredProvider {
         updated_at: again.updated_at,
-        ..read.clone()
+        ..read
     };
-    let change_again = test
-        .put_oidc_provider_as_read(&provider, Some(&of_the_removed), &new_id(), Duration::ZERO)
-        .await
-        .expect("asked");
-    test.teardown().await;
-    assert!(change.is_none(), "{change:?}");
-    assert!(after.is_none(), "{after:?}");
-    assert_ne!(again.id, read.id, "another provider");
-    assert!(change_again.is_none(), "{change_again:?}");
-}
-
-fn provider_that(sso_required: Enforcement) -> StoredProvider {
-    StoredProvider {
-        id: String::new(),
-        org_id: String::new(),
-        issuer: "https://idp.example.com".to_owned(),
-        client_id: "client".to_owned(),
-        sealed_client_secret: String::new(),
-        auto_join: true,
-        enabled: true,
-        created_at: 0,
-        updated_at: 0,
-        sso_required: sso_required == Enforcement::On,
-        revision: 0,
-    }
-}
-
-/// Whether the organization takes only sessions made through its provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Enforcement {
-    On,
-    Off,
+    let change = set_as_read(&test, &off, Some(&of_the_removed)).await;
+    assert_eq!(change, None);
 }
 
 /// The provider an organization takes no other session than stays: its removal is
@@ -335,49 +265,28 @@ enum Enforcement {
 #[tokio::test]
 async fn an_enforced_provider_is_not_removed_until_it_is_released() {
     let test = common::setup().await;
-    assert_eq!(
-        test.delete_oidc_provider(&new_id()).await.expect("asked"),
-        Removal::NoneThere
-    );
-    assert_eq!(
-        test.release_sso_by_operator(None).await.expect("asked"),
-        None
-    );
-    let enforced = test
-        .put_oidc_provider(&provider_that(Enforcement::On))
-        .await
-        .expect("stored");
+    assert_eq!(remove(&test).await, Removal::NoneThere);
+    assert_eq!(release(&test).await, None);
+    let enforced = set(&test, &enforcing()).await;
     assert!(enforced.sso_required);
+    assert_eq!(remove(&test).await, Removal::Enforced);
+    assert_eq!(held(&test).await.as_ref(), Some(&enforced), "as it was");
 
-    let refused = test.delete_oidc_provider(&new_id()).await.expect("asked");
-    let still = test.oidc_provider().await.expect("read");
-    let released = test.release_sso_by_operator(None).await.expect("released");
-    let again = test.release_sso_by_operator(None).await.expect("asked");
-    let removed = test.delete_oidc_provider(&new_id()).await.expect("asked");
-    test.teardown().await;
-
-    assert_eq!(refused, Removal::Enforced);
-    assert_eq!(still.as_ref(), Some(&enforced), "as it was");
-    let released = released.expect("it was enforced");
+    let released = release(&test).await.expect("it was enforced");
+    let (then, now) = (enforced.updated_at, released.updated_at);
+    assert!(now > then, "another state of it: {now} after {then}");
+    let but_for_that = StoredProvider {
+        sso_required: false,
+        updated_at: now,
+        ..enforced
+    };
+    assert_eq!(released, but_for_that, "nothing else of it changed");
+    assert_eq!(release(&test).await, None, "nothing left to release");
+    let removed = remove(&test).await;
     assert!(
         matches!(&removed, Removal::Removed { provider, .. } if provider == &released),
         "the provider as released"
     );
-    assert!(!released.sso_required);
-    assert!(
-        released.updated_at > enforced.updated_at,
-        "another state of it"
-    );
-    assert_eq!(
-        StoredProvider {
-            sso_required: true,
-            updated_at: enforced.updated_at,
-            ..released
-        },
-        enforced,
-        "nothing else of it changed"
-    );
-    assert_eq!(again, None, "nothing left to release");
 }
 
 /// What a session must be made through to open an organization is answered to who has
@@ -386,96 +295,54 @@ async fn an_enforced_provider_is_not_removed_until_it_is_released() {
 #[tokio::test]
 async fn the_required_provider_is_told_to_who_has_a_place_in_the_organization() {
     let test = common::setup().await;
-    let nobodys = test.scoped(Tenant::Unset);
     let member = common::user(&test, "member").await;
-    let guest = common::user(&nobodys, "guest").await;
-    let stranger = common::user(&nobodys, "stranger").await;
-    test.add_workspace_member(
-        &test.workspace_id,
-        &guest,
-        fvoci_model::WorkspaceRole::Guest,
-    )
-    .await
-    .expect("a guest of the workspace, no member of the organization");
-    let required = async |user_id: &str| {
-        test.required_provider_for(user_id, &test.org_id)
-            .await
-            .expect("asked")
+    let [guest, stranger] = users(&test.scoped(Tenant::Unset), ["guest", "stranger"]).await;
+    let guest_of = test.add_workspace_member(&test.workspace_id, &guest, WorkspaceRole::Guest);
+    guest_of.await.expect("no member of the organization");
+    let required = async |user_id: &str, org_id: &str| {
+        let required = test.required_provider_for(user_id, org_id).await;
+        required.expect("asked")
     };
     let entered = async |user_id: &str| {
-        test.resolve_workspace(user_id, &test.workspace_id)
-            .await
-            .expect("asked")
-            .map(|access| match access.takes {
-                SessionTaken::Any => None,
-                SessionTaken::Through(provider) => Some(provider),
-                SessionTaken::WithPassword => panic!("an organization takes no password alone"),
-            })
+        let access = test.resolve_workspace(user_id, &test.workspace_id).await;
+        access.expect("asked").map(|access| match access.takes {
+            SessionTaken::Any => None,
+            SessionTaken::Through(provider) => Some(provider),
+            SessionTaken::WithPassword => panic!("an organization takes no password alone"),
+        })
     };
-    let listed = async |user_id: &str, through: Option<&str>| {
-        let making = through.map_or_else(fvoci_store::Making::with_password, |provider| {
-            fvoci_store::Making::through(provider)
-        });
-        test.workspaces_of_user(user_id, making)
-            .await
-            .expect("listed")
-            .iter()
-            .map(|workspace| workspace.sso_required)
-            .collect::<Vec<_>>()
-    };
-
-    let open = test
-        .put_oidc_provider(&provider_that(Enforcement::Off))
-        .await
-        .expect("stored");
-    let while_open = (
-        required(&member).await,
-        entered(&member).await,
-        listed(&member, None).await,
-    );
-    let provider = test
-        .put_oidc_provider(&provider_that(Enforcement::On))
-        .await
-        .expect("stored");
-    let told = [
-        required(&member).await,
-        required(&guest).await,
-        required(&stranger).await,
-    ];
-    let at_the_door = [
-        entered(&member).await,
-        entered(&guest).await,
-        entered(&stranger).await,
-    ];
-    let lists = [
-        listed(&member, None).await,
-        listed(&member, Some(&provider.id)).await,
-        listed(&member, Some(&new_id())).await,
-        listed(&guest, None).await,
-        listed(&stranger, None).await,
-    ];
-    let elsewhere = test
-        .required_provider_for(&member, &new_id())
-        .await
-        .expect("asked");
-    test.teardown().await;
-
-    assert_eq!(open.id, provider.id, "the same provider");
     // The user's own space is listed last, and asks for no provider ever.
-    assert_eq!(while_open, (None, Some(None), vec![false, false]));
-    let ours = Some(provider.id.clone());
-    assert_eq!(told, [ours.clone(), ours.clone(), None]);
-    assert_eq!(at_the_door, [Some(ours.clone()), Some(ours), None]);
-    assert_eq!(
-        lists,
-        [
-            vec![true, false],
-            vec![false, false],
-            vec![true, false],
-            vec![true, false],
-            vec![false]
-        ]
-    );
+    let listed = async |user_id: &str, making| {
+        let workspaces = test.workspaces_of_user(user_id, making).await;
+        let workspaces = workspaces.expect("listed").into_iter();
+        let asks = workspaces.map(|workspace| workspace.sso_required);
+        asks.collect::<Vec<bool>>()
+    };
+    let password = Making::with_password;
+
+    let open = set(&test, &provider()).await;
+    assert_eq!(required(&member, &test.org_id).await, None);
+    assert_eq!(entered(&member).await, Some(None));
+    assert_eq!(listed(&member, password()).await, [false, false]);
+
+    let enforced = set(&test, &enforcing()).await;
+    assert_eq!(open.id, enforced.id, "the same provider");
+    let ours = Some(enforced.id);
+    for (user_id, told, at_the_door, lists) in [
+        (&member, &ours, Some(&ours), &[true, false][..]),
+        (&guest, &ours, Some(&ours), &[true, false]),
+        (&stranger, &None, None, &[false]),
+    ] {
+        assert_eq!(&required(user_id, &test.org_id).await, told);
+        assert_eq!(entered(user_id).await.as_ref(), at_the_door);
+        assert_eq!(listed(user_id, password()).await, lists);
+    }
+    let ours = Making::through(ours.as_deref().expect("a provider"));
+    assert_eq!(listed(&member, ours).await, [false, false]);
+    let anothers = new_id();
+    let anothers = listed(&member, Making::through(&anothers)).await;
+    assert_eq!(anothers, [true, false], "made through another provider");
+    let elsewhere = required(&member, &new_id()).await;
     assert_eq!(elsewhere, None, "an organization that is not there");
 }
 
@@ -488,38 +355,20 @@ async fn the_required_provider_is_told_to_who_has_a_place_in_the_organization() 
 async fn enforcing_and_removing_at_once_leave_no_organization_without_its_provider() {
     let test = common::setup().await;
     for round in 0..12 {
-        let read = test
-            .put_oidc_provider(&provider_that(Enforcement::Off))
-            .await
-            .expect("stored");
-        let enforcing = {
-            let store = test.store.clone();
-            let read = read.clone();
-            tokio::spawn(async move {
-                store
-                    .put_oidc_provider_as_read(
-                        &provider_that(Enforcement::On),
-                        Some(&read),
-                        &new_id(),
-                        Duration::ZERO,
-                    )
-                    .await
-            })
-        };
-        let removing = {
-            let store = test.store.clone();
-            tokio::spawn(async move { store.delete_oidc_provider(&new_id()).await })
-        };
-        let enforced = enforcing.await.expect("joined").expect("asked");
-        let removal = removing.await.expect("joined").expect("asked");
-        let left = test.oidc_provider().await.expect("read");
+        let read = set(&test, &provider()).await;
+        let store = test.store.clone();
+        let enforcing =
+            tokio::spawn(async move { set_as_read(&store, &enforcing(), Some(&read)).await });
+        let store = test.store.clone();
+        let removing = tokio::spawn(async move { remove(&store).await });
+        let enforced = enforcing.await.expect("joined");
+        let removal = removing.await.expect("joined");
+        let left = held(&test).await;
         match removal {
             Removal::Enforced => {
                 assert!(enforced.is_some(), "round {round}: switched on first");
-                assert!(
-                    left.is_some_and(|left| left.sso_required),
-                    "round {round}: the provider is there, and holds"
-                );
+                let holds = left.is_some_and(|left| left.sso_required);
+                assert!(holds, "round {round}: the provider is there, and holds");
             }
             Removal::Removed { .. } => {
                 assert_eq!(enforced, None, "round {round}: nothing to switch it on for");
@@ -528,15 +377,14 @@ async fn enforcing_and_removing_at_once_leave_no_organization_without_its_provid
             Removal::NoneThere => panic!("round {round}: there was a provider"),
         }
         // For the next round.
-        test.release_sso_by_operator(None).await.expect("asked");
-        test.delete_oidc_provider(&new_id()).await.expect("asked");
+        release(&test).await;
+        remove(&test).await;
     }
-    test.teardown().await;
 }
 
 /// A session of `user_id` under the token digest `digest`, made at 1,000 and ending at
-/// 2,000.
-async fn session_of(test: &common::TestStore, user_id: &str, digest: &str) -> Session {
+/// 2,000: its identifier.
+async fn session_of(test: &TestStore, user_id: &str, digest: &str) -> String {
     let session = Session {
         id: new_id(),
         user_id: user_id.to_owned(),
@@ -544,18 +392,27 @@ async fn session_of(test: &common::TestStore, user_id: &str, digest: &str) -> Se
         expires_at: 2_000,
         ..Session::default()
     };
-    let password_hash = test
-        .get_user_by_id(user_id)
-        .await
-        .expect("the account")
-        .password_hash;
-    assert!(
-        test.create_session(&session, digest, &password_hash)
-            .await
-            .expect("stored"),
-        "the session is made"
-    );
-    session
+    let hash = password_hash_of(test, user_id).await;
+    let made = test.create_session(&session, digest, &hash).await;
+    assert!(made.expect("stored"), "the session is made");
+    session.id
+}
+
+/// The session as the browser brings it back under its token, while it is good.
+const fn good<'a>(session_id: &'a str, token_digest: &'a str) -> LinkingSession<'a> {
+    LinkingSession {
+        session_id,
+        token_digest,
+        now: 1_500,
+        idle_since: 0,
+    }
+}
+
+/// The subject and the address of each identity of the account.
+async fn tied_to(test: &TestStore, user_id: &str) -> Vec<(String, String)> {
+    let tied = test.identities_of_user(user_id).await.expect("read");
+    let tied = tied.into_iter();
+    tied.map(|one| (one.subject, one.email)).collect()
 }
 
 /// A sign-in to link ties the identity to the account of the session it was started
@@ -565,87 +422,49 @@ async fn session_of(test: &common::TestStore, user_id: &str, digest: &str) -> Se
 #[tokio::test]
 async fn a_link_ties_an_identity_to_the_account_of_a_session_that_is_still_good() {
     let test = common::setup().await;
-    let user = common::user(&test, "linker").await;
-    let other = common::user(&test, "other").await;
-    let provider = test
-        .put_oidc_provider(&provider_that(Enforcement::Off))
-        .await
-        .expect("stored");
+    let [user, other] = users(&test, ["linker", "other"]).await;
+    let provider_id = set(&test, &provider()).await.id;
     let session = session_of(&test, &user, "digest").await;
-    let identity = Identity {
-        issuer: "https://idp.example.com",
-        subject: "linker-there",
+    let good = good(&session, "digest");
+    let attempt = async |provider_id: &str, link: LinkingSession<'_>, subject: &str| {
+        let linked =
+            test.finish_oidc_link(provider_id, link, at_idp(subject), "Linker@Example.com");
+        let linked = linked.await.expect("asked");
+        linked.map(|linked| (linked.user_id, linked.newly))
     };
-    let link = |token_digest: &'static str, now: i64, idle_since: i64| LinkingSession {
-        session_id: &session.id,
-        token_digest,
-        now,
-        idle_since,
-    };
-    let attempt = async |provider_id: &str, link: LinkingSession<'_>, identity: Identity<'_>| {
-        test.finish_oidc_link(provider_id, link, identity, "Linker@Example.com")
-            .await
-            .expect("asked")
-    };
+    let subject = "linker-there";
 
-    let refused = [
-        attempt(&provider.id, link("another digest", 1_500, 0), identity).await,
-        attempt(&provider.id, link("digest", 2_000, 0), identity).await,
-        attempt(&provider.id, link("digest", 1_500, 1_000), identity).await,
-        attempt(&new_id(), link("digest", 1_500, 0), identity).await,
-    ];
-    let before = test.identities_of_user(&user).await.expect("read");
-    let first = attempt(&provider.id, link("digest", 1_500, 0), identity).await;
-    let again = attempt(&provider.id, link("digest", 1_500, 0), identity).await;
-    test.add_identity(
-        &other,
-        Identity {
-            issuer: "https://idp.example.com",
-            subject: "other-there",
-        },
-        "",
-    )
-    .await
-    .expect("the other account's identity");
-    let of_another = attempt(
-        &provider.id,
-        link("digest", 1_500, 0),
-        Identity {
-            issuer: "https://idp.example.com",
-            subject: "other-there",
-        },
-    )
-    .await;
-    let after = test.identities_of_user(&user).await.expect("read");
-    test.teardown().await;
+    let past_its_end = LinkingSession { now: 2_000, ..good };
+    let idle_too_long = LinkingSession {
+        idle_since: 1_000,
+        ..good
+    };
+    let under_another_token = LinkingSession {
+        token_digest: "another digest",
+        ..good
+    };
+    for (link, what) in [
+        (under_another_token, "another token"),
+        (past_its_end, "past its end"),
+        (idle_too_long, "idle too long"),
+    ] {
+        let refused = attempt(&provider_id, link, subject).await;
+        assert_eq!(refused, Err(LinkRefusal::SessionEnded), "{what}");
+    }
+    let refused = attempt(&new_id(), good, subject).await;
+    assert_eq!(refused, Err(LinkRefusal::ProviderGone), "another provider");
+    assert_eq!(tied_to(&test, &user).await, [], "nothing tied");
 
-    assert_eq!(
-        refused,
-        [
-            Err(LinkRefusal::SessionEnded),
-            Err(LinkRefusal::SessionEnded),
-            Err(LinkRefusal::SessionEnded),
-            Err(LinkRefusal::ProviderGone),
-        ],
-        "another token, past its end, idle too long, another provider"
-    );
-    assert_eq!(before, [], "nothing tied by what was refused");
-    assert_eq!(
-        first.map(|linked| (linked.user_id, linked.newly)),
-        Ok((user.clone(), true))
-    );
-    assert_eq!(
-        again.map(|linked| (linked.user_id, linked.newly)),
-        Ok((user, false))
-    );
+    for newly in [true, false] {
+        let linked = attempt(&provider_id, good, subject).await;
+        assert_eq!(linked, Ok((user.clone(), newly)));
+    }
+    let theirs = test.add_identity(&other, at_idp("other-there"), "").await;
+    theirs.expect("the other account's identity");
+    let of_another = attempt(&provider_id, good, "other-there").await;
     assert_eq!(of_another, Err(LinkRefusal::IdentityTaken));
-    assert_eq!(
-        after
-            .iter()
-            .map(|identity| (identity.subject.as_str(), identity.email.as_str()))
-            .collect::<Vec<_>>(),
-        [("linker-there", "Linker@Example.com")]
-    );
+    let tied = (subject.to_owned(), "Linker@Example.com".to_owned());
+    assert_eq!(tied_to(&test, &user).await, [tied]);
 }
 
 /// An identity is tied to the account whose own address the provider vouches for, in
@@ -654,46 +473,24 @@ async fn a_link_ties_an_identity_to_the_account_of_a_session_that_is_still_good(
 #[tokio::test]
 async fn a_link_ties_only_the_identity_of_the_accounts_own_address() {
     let test = common::setup().await;
-    let user = common::user(&test, "linker").await;
-    common::user(&test, "other").await;
-    let provider = test
-        .put_oidc_provider(&provider_that(Enforcement::Off))
-        .await
-        .expect("stored");
+    let [user, _] = users(&test, ["linker", "other"]).await;
+    let provider_id = set(&test, &provider()).await.id;
     let session = session_of(&test, &user, "digest").await;
-    let attempt = async |address: &str| {
-        let link = LinkingSession {
-            session_id: &session.id,
-            token_digest: "digest",
-            now: 1_500,
-            idle_since: 0,
-        };
-        let identity = Identity {
-            issuer: "https://idp.example.com",
-            subject: "linker-there",
-        };
-        test.finish_oidc_link(&provider.id, link, identity, address)
-            .await
-            .expect("asked")
-            .map(|linked| linked.newly)
-    };
-
-    for address in ["somebody@elsewhere.example", "other@example.com", ""] {
-        assert_eq!(
-            attempt(address).await,
-            Err(LinkRefusal::AnotherAddress),
-            "{address:?}"
-        );
+    let another = Err(LinkRefusal::AnotherAddress);
+    for (address, expected, tied) in [
+        ("somebody@elsewhere.example", another, 0),
+        ("other@example.com", another, 0),
+        ("", another, 0),
+        ("LINKER@example.com", Ok(true), 1),
+        // The account's already.
+        ("somebody@elsewhere.example", Ok(false), 1),
+    ] {
+        let good = good(&session, "digest");
+        let linked = test.finish_oidc_link(&provider_id, good, at_idp("linker-there"), address);
+        let linked = linked.await.expect("asked").map(|linked| linked.newly);
+        assert_eq!(linked, expected, "{address:?}");
+        assert_eq!(tied_to(&test, &user).await.len(), tied, "{address:?}");
     }
-    assert_eq!(test.identities_of_user(&user).await.expect("read"), []);
-    assert_eq!(attempt("LINKER@example.com").await, Ok(true));
-    assert_eq!(
-        attempt("somebody@elsewhere.example").await,
-        Ok(false),
-        "the account's already"
-    );
-    assert_eq!(test.identities_of_user(&user).await.expect("read").len(), 1);
-    test.teardown().await;
 }
 
 /// An account without a password keeps its last identity, also when two of them are
@@ -702,28 +499,22 @@ async fn a_link_ties_only_the_identity_of_the_accounts_own_address() {
 #[tokio::test]
 async fn the_last_identity_of_an_account_without_a_password_is_not_removed() {
     let test = common::setup().await;
-    let user = common::user(&test, "without-password").await;
-    let other = common::user(&test, "other").await;
-    let first = Identity {
-        issuer: "https://one.example.com",
-        subject: "there",
-    };
-    let second = Identity {
-        issuer: "https://two.example.com",
-        subject: "there",
-    };
-    let mut rounds = Vec::new();
-    for _ in 0..8 {
+    let [user, other] = users(&test, ["without-password", "other"]).await;
+    let [first, second] =
+        ["https://one.example.com", "https://two.example.com"].map(|issuer| Identity {
+            issuer,
+            subject: "there",
+        });
+    for round in 0..8 {
         for identity in [first, second] {
             // Tied anew, or still there from the round before.
             match test.add_identity(&user, identity, "").await {
-                Ok(()) | Err(fvoci_store::StoreError::Conflict(_)) => {}
+                Ok(()) | Err(StoreError::Conflict(_)) => {}
                 Err(error) => panic!("an identity is tied: {error}"),
             }
         }
         let removing = |identity: Identity<'static>| {
-            let store = test.store.clone();
-            let user = user.clone();
+            let (store, user) = (test.store.clone(), user.clone());
             tokio::spawn(async move { store.unlink_identity(&user, "", identity).await })
         };
         let (one, two) = (removing(first), removing(second));
@@ -732,27 +523,16 @@ async fn the_last_identity_of_an_account_without_a_password_is_not_removed() {
             two.await.expect("joined").expect("asked"),
         ];
         outcomes.sort_by_key(|outcome| !matches!(outcome, Unlinked::Removed(_)));
-        let left = test.identities_of_user(&user).await.expect("read").len();
-        rounds.push((outcomes, left));
-    }
-    let not_theirs = test
-        .unlink_identity(&other, "", first)
-        .await
-        .expect("asked");
-    let changed = test
-        .unlink_identity(&user, "another hash", first)
-        .await
-        .expect("asked");
-    test.teardown().await;
-
-    for (round, (outcomes, left)) in rounds.into_iter().enumerate() {
+        let left = tied_to(&test, &user).await.len();
         assert!(
             matches!(outcomes, [Unlinked::Removed(_), Unlinked::LastWayIn]) && left == 1,
             "round {round}: one goes and the last stays"
         );
     }
-    assert_eq!(not_theirs, Unlinked::NotTied);
-    assert_eq!(changed, Unlinked::AccountChanged);
+    let not_theirs = test.unlink_identity(&other, "", first).await;
+    assert_eq!(not_theirs.expect("asked"), Unlinked::NotTied);
+    let changed = test.unlink_identity(&user, "another hash", first).await;
+    assert_eq!(changed.expect("asked"), Unlinked::AccountChanged);
 }
 
 /// Two accounts link one identity at once: it is tied to one of them, the other is
@@ -761,96 +541,72 @@ async fn the_last_identity_of_an_account_without_a_password_is_not_removed() {
 #[tokio::test]
 async fn one_identity_linked_by_two_accounts_at_once_is_tied_to_one() {
     let test = common::setup().await;
-    let provider = test
-        .put_oidc_provider(&provider_that(Enforcement::Off))
-        .await
-        .expect("stored");
-    let mut rounds = Vec::new();
+    let provider_id = set(&test, &provider()).await.id;
+    // Each as the provider would know it: by the address of its own account.
+    let link_as = async |name: String, subject: String| {
+        let user = common::user(&test, &name).await;
+        let session = session_of(&test, &user, &name).await;
+        let (store, provider_id) = (test.store.clone(), provider_id.clone());
+        let linking = tokio::spawn(async move {
+            let (link, address) = (good(&session, &name), format!("{name}@example.com"));
+            let linked = store.finish_oidc_link(&provider_id, link, at_idp(&subject), &address);
+            linked.await.expect("asked").map(|linked| linked.user_id)
+        });
+        (user, linking)
+    };
     for round in 0..8 {
         let subject = format!("contested-{round}");
-        let mut linking = Vec::new();
-        let mut users = Vec::new();
-        for name in ["first", "second"] {
-            let user = common::user(&test, &format!("{name}-{round}")).await;
-            let digest = format!("digest-{name}-{round}");
-            let session = session_of(&test, &user, &digest).await;
-            let (store, provider_id, subject) =
-                (test.store.clone(), provider.id.clone(), subject.clone());
-            // Each as the provider would know it: by the address of its own account.
-            let address = format!("{name}-{round}@example.com");
-            users.push(user);
-            linking.push(tokio::spawn(async move {
-                let link = LinkingSession {
-                    session_id: &session.id,
-                    token_digest: &digest,
-                    now: 1_500,
-                    idle_since: 0,
-                };
-                let identity = Identity {
-                    issuer: "https://idp.example.com",
-                    subject: &subject,
-                };
-                store
-                    .finish_oidc_link(&provider_id, link, identity, &address)
-                    .await
-            }));
+        let (one, first) = link_as(format!("first-{round}"), subject.clone()).await;
+        let (two, second) = link_as(format!("second-{round}"), subject).await;
+        let outcomes = (first.await.expect("joined"), second.await.expect("joined"));
+        let tied = (
+            tied_to(&test, &one).await.len(),
+            tied_to(&test, &two).await.len(),
+        );
+        let taken = Err(LinkRefusal::IdentityTaken);
+        if outcomes.0.is_ok() {
+            assert_eq!((outcomes, tied), ((Ok(one), taken), (1, 0)), "{round}");
+        } else {
+            assert_eq!((outcomes, tied), ((taken, Ok(two)), (0, 1)), "{round}");
         }
-        let mut outcomes = Vec::new();
-        for link in linking {
-            outcomes.push(link.await.expect("joined").expect("asked"));
-        }
-        let mut tied = Vec::new();
-        for user in &users {
-            tied.push(test.identities_of_user(user).await.expect("read").len());
-        }
-        rounds.push((outcomes, tied, users));
     }
-    let mut off = provider_that(Enforcement::Off);
-    off.enabled = false;
-    test.put_oidc_provider(&off).await.expect("switched off");
-    let user = common::user(&test, "late").await;
-    let session = session_of(&test, &user, "late digest").await;
-    let switched_off = test
-        .finish_oidc_link(
-            &provider.id,
-            LinkingSession {
-                session_id: &session.id,
-                token_digest: "late digest",
-                now: 1_500,
-                idle_since: 0,
-            },
-            Identity {
-                issuer: "https://idp.example.com",
-                subject: "late",
-            },
-            "late@example.com",
-        )
-        .await
-        .expect("asked");
-    test.teardown().await;
+    let off = StoredProvider {
+        enabled: false,
+        ..provider()
+    };
+    set(&test, &off).await;
+    let (_, late) = link_as("late".to_owned(), "late".to_owned()).await;
+    let late = late.await.expect("joined");
+    assert_eq!(late, Err(LinkRefusal::ProviderGone), "switched off");
+}
 
-    for (round, (outcomes, tied, users)) in rounds.into_iter().enumerate() {
-        let winners: Vec<&String> = outcomes
-            .iter()
-            .filter_map(|outcome| outcome.as_ref().ok())
-            .map(|linked| &linked.user_id)
-            .collect();
-        assert_eq!(
-            winners.len(),
-            1,
-            "round {round}: one of the two: {outcomes:?}"
-        );
-        assert!(
-            outcomes.contains(&Err(LinkRefusal::IdentityTaken)),
-            "round {round}: the other is told it is taken: {outcomes:?}"
-        );
-        let expected: Vec<usize> = users
-            .iter()
-            .map(|user| usize::from(winners[0] == user))
-            .collect();
-        assert_eq!(tied, expected, "round {round}: tied to the one alone");
-    }
-    assert_eq!(switched_off, Err(LinkRefusal::ProviderGone));
+/// A registration that waits for its address to be confirmed.
+async fn wait(test: &Store, username: &str, email: &str, now: i64, start: SignupStart) {
+    let mut waiting = Signup {
+        id: new_id(),
+        username: username.to_owned(),
+        email: email.to_owned(),
+        custom_name: String::new(),
+        password_hash: "hash".to_owned(),
+        language: String::new(),
+        start,
+        browser_hash: String::new(),
+        created_at: now,
+        expires_at: i64::MAX,
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
+        age_confirmed: false,
+    };
+    let unset = test.scoped(Tenant::Unset);
+    let waits = unset.create_signup(&mut waiting, None, now, None, None);
+    waits.await.expect("it waits");
+}
+
+async fn still_waits(test: &Store, username: &str, now: i64) {
+    let live = test.live_signup(SignupLookup::Username(username), now);
+    let live = live.await.expect("read");
+    assert!(live.is_some(), "the registration of {username} stays");
 }
 
 /// A first sign-in at an address that is an account's own by the time it is stored (a
@@ -861,340 +617,110 @@ async fn one_identity_linked_by_two_accounts_at_once_is_tied_to_one() {
 async fn a_first_sign_in_makes_no_second_account_and_removes_no_registration_of_its_own() {
     let test = common::setup().await;
     let (_, _, provider) = known_account_and_provider(&test).await;
-    let newcomer = |username: &str| fvoci_model::User {
-        id: new_id(),
-        username: username.to_owned(),
-        ..fvoci_model::User::default()
-    };
-    let first_sign_in = async |user: &mut fvoci_model::User, subject: &str, email: &str| {
-        let mut session = Session {
+    let first_sign_in = async |username: &str, email: &str| {
+        let mut user = User {
             id: new_id(),
-            created_at: 1,
-            expires_at: i64::MAX,
-            ..Session::default()
+            username: username.to_owned(),
+            ..User::default()
         };
         let account = OidcAccount::New {
-            user,
-            identity: Identity {
-                issuer: ISSUER,
-                subject,
-            },
+            user: &mut user,
+            identity: at_idp("a-newcomer"),
             provider_email: email,
         };
-        test.finish_oidc_sign_in(&provider, 1, account, &mut session, &new_id())
-            .await
+        sign_in(&test, (&provider, 1), account, &new_id()).await
     };
 
     // The account of `known_account_and_provider` has this address as its own.
-    let refused = first_sign_in(
-        &mut newcomer("newcomer"),
-        "a-newcomer",
-        "Existing-Identity@example.com",
-    )
-    .await;
+    let refused = first_sign_in("newcomer", "Existing-Identity@example.com").await;
     assert!(
-        matches!(
-            refused,
-            Err(fvoci_store::StoreError::Conflict(fvoci_store::Taken::Email))
-        ),
+        matches!(refused, Err(StoreError::Conflict(Taken::Email))),
         "the address is an account's: {refused:?}"
     );
-    assert!(
-        test.get_user_by_username("newcomer")
-            .await
-            .is_err_and(|error| error.is_not_found()),
-        "no account was made"
-    );
+    crate::calls::not_found(test.get_user_by_username("newcomer").await.map(|_| ()));
 
     // A registration of its own waits at another address: no link of this
     // organization made it, and the provider's word does not reach it. The newcomer
     // is let in beside it, and it holds its name.
-    let now = 1_000;
-    let mut waiting = fvoci_store::Signup {
-        id: new_id(),
-        username: "founder".to_owned(),
-        email: "newcomer@example.com".to_owned(),
-        custom_name: String::new(),
-        password_hash: "hash".to_owned(),
-        language: String::new(),
-        start: fvoci_store::SignupStart::Organization("Theirs".to_owned()),
-        browser_hash: String::new(),
-        created_at: now,
-        expires_at: i64::MAX,
-        terms_version: None,
-        privacy_version: None,
-        consented_at: None,
-        age_confirmed: false,
-    };
-    test.scoped(Tenant::Unset)
-        .create_signup(&mut waiting, None, now, None, None)
-        .await
-        .expect("it waits");
-    let taken = first_sign_in(&mut newcomer("Founder"), "a-newcomer", "x@example.com").await;
+    let theirs = SignupStart::Organization("Theirs".to_owned());
+    wait(&test, "founder", "newcomer@example.com", 1_000, theirs).await;
+    let taken = first_sign_in("Founder", "x@example.com").await;
     assert!(
-        matches!(
-            taken,
-            Err(fvoci_store::StoreError::Conflict(
-                fvoci_store::Taken::Username
-            ))
-        ),
+        matches!(taken, Err(StoreError::Conflict(Taken::Username))),
         "its name is held: {taken:?}"
     );
-    let mut user = newcomer("newcomer");
-    let joined = first_sign_in(&mut user, "a-newcomer", "NEWCOMER@example.com").await;
+    let joined = first_sign_in("newcomer", "NEWCOMER@example.com").await;
     assert_eq!(joined.expect("stored"), Ok(true), "let in");
-    assert!(
-        test.live_signup(fvoci_store::SignupLookup::Username("founder"), now)
-            .await
-            .expect("read")
-            .is_some(),
-        "the registration of its own stays"
-    );
-    test.teardown().await;
+    still_waits(&test, "founder", 1_000).await;
 }
 
-async fn seed_invited_signup_for_org(
-    test: &Store,
-    org_id: &str,
-    inviter: &str,
-    email: &str,
-    now: i64,
-) {
-    let ws = common::workspace(test).await;
-    common::works_in(test, &ws, inviter).await;
-    let invite_hash = new_id();
-    let invitation = test
-        .create_invitation(&fvoci_store::NewLink {
-            workspace_id: &ws,
-            guest_of: None,
-            token_hash: &invite_hash,
-            created_by: inviter,
-            now,
-            expires_at: i64::MAX,
-            max_uses: Some(5),
-            mailed: None,
-        })
-        .await
-        .expect("invitation created");
-    let mut waiting = fvoci_store::Signup {
-        id: new_id(),
-        username: "waiting_oidc_invitee".to_owned(),
-        email: email.to_owned(),
-        custom_name: String::new(),
-        password_hash: "hash".to_owned(),
-        language: String::new(),
-        start: fvoci_store::SignupStart::Invitation {
-            id: invitation.id,
-            org_id: org_id.to_owned(),
-        },
-        browser_hash: String::new(),
-        created_at: now,
-        expires_at: i64::MAX,
-        terms_version: None,
-        privacy_version: None,
-        consented_at: None,
-        age_confirmed: false,
-    };
-    test.scoped(Tenant::Unset)
-        .create_signup(&mut waiting, None, now, None, None)
-        .await
-        .expect("pending invited signup created");
-}
-
-/// A processing-suspended known OIDC account may still sign in (so data-subject inspection
-/// and self-deletion remain reachable), but MUST NOT mutate organization memberships via
-/// `auto_join` or discard pending invited signups at its address.
+/// A processing-suspended known OIDC account may still sign in, also through a provider that
+/// lets nobody in anew (`auto_join = false`), so statutory `GET /users/me/personal-data` and
+/// `POST /users/me/deletion` remain reachable. It MUST NOT become a member of the
+/// organization, whatever the provider lets in, or discard pending invited signups at its
+/// address; a live account that is no member is refused with `OidcRefusal::JoinClosed`.
 #[tokio::test]
 async fn suspended_oidc_user_signs_in_without_auto_join_or_discarding_pending_signup() {
     let test = common::setup().await;
-    let (account, password_hash, provider) = known_account_and_provider(&test).await;
-    let org_id = test.tenant().org_id().expect("org id");
-    let now = 2_000_i64;
-    let email = "suspended-oidc@example.com";
-
+    let (account, hash, open) = known_account_and_provider(&test).await;
+    let (now, email) = (2_000, "suspended-oidc@example.com");
     let inviter = common::user(&test, "oidc_inviter").await;
-    seed_invited_signup_for_org(&test, &org_id, &inviter, email, now).await;
-
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{inviter}'"
-    ))
-    .await
-    .expect("inviter promoted to admin");
-    let outcome = test
-        .operator_set_processing_suspended(
-            &account,
-            fvoci_store::SuspensionAction::Suspend {
-                reason: "PIPA Art 37 suspension",
-            },
-            now,
-            None,
-        )
-        .await
-        .expect("account suspended");
-    assert!(
-        matches!(outcome, fvoci_store::SuspensionOutcome::Applied(_)),
-        "expected suspension to apply, got {outcome:?}"
-    );
-
-    let mut session = Session {
-        id: new_id(),
-        created_at: now,
+    let workspace = common::workspace(&test).await;
+    common::works_in(&test, &workspace, &inviter).await;
+    let link = NewLink {
+        workspace_id: &workspace,
+        guest_of: None,
+        token_hash: "an invitation",
+        created_by: &inviter,
+        now,
         expires_at: i64::MAX,
-        ..Session::default()
+        max_uses: Some(5),
+        mailed: None,
     };
-    let token_digest = new_id();
-    let joined = test
-        .finish_oidc_sign_in(
-            &provider,
-            1,
-            OidcAccount::Known {
-                user_id: &account,
-                password_hash: &password_hash,
-                identity: Identity {
-                    issuer: ISSUER,
-                    subject: SUBJECT,
-                },
-                proved_email: Some(email),
-            },
-            &mut session,
-            &token_digest,
-        )
-        .await
-        .expect("oidc sign-in succeeds");
-    assert_eq!(
-        joined,
-        Ok(false),
-        "suspended account signs in without joining"
-    );
+    let link = test.create_invitation(&link).await;
+    let by_link = SignupStart::Invitation {
+        id: link.expect("invitation created").id,
+        org_id: test.org_id.clone(),
+    };
+    wait(&test, "waiting_oidc_invitee", email, now, by_link).await;
 
-    let stored_session = test
-        .get_session(&token_digest, now, 0)
-        .await
-        .expect("session created for suspended OIDC account");
-    assert_eq!(stored_session.user_id, account);
-    assert!(stored_session.processing_suspended_at.is_some());
+    let closed = StoredProvider {
+        auto_join: false,
+        ..provider()
+    };
+    let closed = set(&test, &closed).await;
+    assert_eq!(closed.id, open, "the same provider");
+    let through_closed = (closed.id.as_str(), closed.revision);
+    let live = sign_in(&test, through_closed, known(&account, &hash, None), "live").await;
+    assert_eq!(live.expect("asked"), Err(OidcRefusal::JoinClosed));
+
+    let admin = format!("UPDATE users SET is_admin = true WHERE id = '{inviter}'");
+    run(&test, admin).await;
+    let reason = "PIPA Art 37 suspension";
+    let suspend = SuspensionAction::Suspend { reason };
+    let suspended = test.operator_set_processing_suspended(&account, suspend, now, None);
+    let suspended = suspended.await.expect("asked");
     assert!(
-        test.org_role_of_user(&account, &org_id)
-            .await
-            .expect("org_role_of_user")
-            .is_none(),
-        "suspended OIDC user must not auto-join organization"
-    );
-    assert!(
-        test.live_signup(
-            fvoci_store::SignupLookup::Username("waiting_oidc_invitee"),
-            now
-        )
-        .await
-        .expect("lookup pending signup")
-        .is_some(),
-        "pending signup at proved_email must remain untouched for suspended OIDC account"
+        matches!(suspended, SuspensionOutcome::Applied(_)),
+        "expected suspension to apply, got {suspended:?}"
     );
 
-    test.teardown().await;
-}
-
-/// A processing-suspended known OIDC data subject with zero organization memberships must
-/// still be able to sign in through an `auto_join = false` provider so statutory
-/// `GET /users/me/personal-data` and `POST /users/me/deletion` remain reachable, while a
-/// live non-member is still refused with `OidcRefusal::JoinClosed`.
-#[tokio::test]
-async fn suspended_oidc_user_signs_in_when_auto_join_is_closed_and_membership_is_none() {
-    let test = common::setup().await;
-    let (account, password_hash, _open_provider) = known_account_and_provider(&test).await;
-    let org_id = test.tenant().org_id().expect("org id");
-    let now = 3_000_i64;
-
-    let closed_provider = test
-        .put_oidc_provider(&StoredProvider {
-            id: String::new(),
-            org_id: String::new(),
-            issuer: ISSUER.to_owned(),
-            client_id: "fvoci".to_owned(),
-            sealed_client_secret: String::new(),
-            auto_join: false,
-            enabled: true,
-            created_at: 0,
-            updated_at: 0,
-            sso_required: false,
-            revision: 0,
-        })
-        .await
-        .expect("closed provider stored");
-
-    let sign_in = async |digest: &str| {
-        let mut session = Session {
-            id: new_id(),
-            created_at: now,
-            expires_at: i64::MAX,
-            ..Session::default()
+    for (auto_join, proved_email) in [(false, None), (true, Some(email))] {
+        let through = StoredProvider {
+            auto_join,
+            ..provider()
         };
-        test.finish_oidc_sign_in(
-            &closed_provider.id,
-            closed_provider.revision,
-            OidcAccount::Known {
-                user_id: &account,
-                password_hash: &password_hash,
-                identity: Identity {
-                    issuer: ISSUER,
-                    subject: SUBJECT,
-                },
-                proved_email: None,
-            },
-            &mut session,
-            digest,
-        )
-        .await
-        .expect("finish_oidc_sign_in runs")
-    };
-
-    assert_eq!(
-        sign_in(&new_id()).await,
-        Err(OidcRefusal::JoinClosed),
-        "live non-member is refused when auto_join is false"
-    );
-
-    let other_admin = common::user(&test, "oidc_closed_admin").await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{other_admin}'"
-    ))
-    .await
-    .expect("admin promoted");
-    let outcome = test
-        .operator_set_processing_suspended(
-            &account,
-            fvoci_store::SuspensionAction::Suspend {
-                reason: "PIPA Art 37 suspension",
-            },
-            now,
-            None,
-        )
-        .await
-        .expect("account suspended");
-    assert!(
-        matches!(outcome, fvoci_store::SuspensionOutcome::Applied(_)),
-        "expected suspension applied, got {outcome:?}"
-    );
-
-    let digest = new_id();
-    assert_eq!(
-        sign_in(&digest).await,
-        Ok(false),
-        "suspended data subject with zero org memberships signs in without joining when auto_join is false"
-    );
-    let stored_session = test
-        .get_session(&digest, now, 0)
-        .await
-        .expect("session created for suspended OIDC account on closed provider");
-    assert_eq!(stored_session.user_id, account);
-    assert!(stored_session.processing_suspended_at.is_some());
-    assert!(
-        test.org_role_of_user(&account, &org_id)
-            .await
-            .expect("org_role_of_user")
-            .is_none(),
-        "suspended OIDC account must remain a non-member"
-    );
-
-    test.teardown().await;
+        let through = set(&test, &through).await;
+        let (through, digest) = ((&*through.id, through.revision), new_id());
+        let as_known = known(&account, &hash, proved_email);
+        let joined = sign_in(&test, through, as_known, &digest).await;
+        assert_eq!(joined.expect("asked"), Ok(false), "without joining");
+        let session = test.get_session(&digest, now, 0).await;
+        let session = session.expect("a session of the suspended account");
+        assert_eq!(session.user_id, account);
+        assert!(session.processing_suspended_at.is_some(), "and it says so");
+        let role = test.org_role_of_user(&account, &test.org_id).await;
+        assert_eq!(role.expect("read"), None, "auto_join: {auto_join}");
+        still_waits(&test, "waiting_oidc_invitee", now).await;
+    }
 }
