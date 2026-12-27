@@ -41,7 +41,7 @@
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- mount-count budget, never drawn
     const mountedByRoot = new Map<string, number>();
     const drawing: TransclusionDrawing = {
-      mount: (place, target, chain) => {
+      mount: (place, target, chain, roomView) => {
         const rootId = chain[0] ?? '';
         const baseVerdict = transclusionVerdict(chain, target.id);
         let verdict = baseVerdict;
@@ -69,7 +69,8 @@
                 target,
                 verdict,
                 nested: (inner: HTMLElement, innerTarget: typeof target) =>
-                  drawing.mount(inner, innerTarget, [...chain, target.id]),
+                  drawing.mount(inner, innerTarget, [...chain, target.id], roomView),
+                roomView,
               },
               context,
             });

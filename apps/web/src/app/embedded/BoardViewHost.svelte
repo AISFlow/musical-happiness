@@ -139,7 +139,7 @@
 
   function hostOf(shown: Workspace): BoardViewHost {
     return {
-      mount: (place, viewId) => {
+      mount: (place, viewId, readOnly = false) => {
         let stopped = false;
         let drawn: Record<string, unknown> | undefined;
         let unsaid: (() => void) | undefined;
@@ -156,7 +156,7 @@
               place.replaceChildren();
               drawn = mount(EmbeddedView, {
                 target: place,
-                props: { workspace: shown, router, viewId, onOpenCard: openCard },
+                props: { workspace: shown, router, viewId, readOnly, onOpenCard: openCard },
                 context,
               });
             },

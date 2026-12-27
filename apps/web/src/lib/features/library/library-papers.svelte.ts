@@ -24,6 +24,7 @@ import {
   type PaperFilter,
   type PaperSort,
 } from './library-filter.ts';
+import { PaperSelection } from './paper-selection.svelte.ts';
 
 /** The most papers, and the most annotations, one request gives. */
 const PAGE = 200;
@@ -63,6 +64,8 @@ export class LibraryPapers {
   readonly #store: LibraryStore;
   readonly #loadApi: () => Promise<LibraryApi>;
   readonly #locale: () => string;
+  /** The papers chosen to be compared. */
+  readonly selection = new PaperSelection();
 
   #filter = $state.raw<PaperFilter>(NO_FILTER);
   #sort = $state<PaperSort>('updated');
@@ -118,6 +121,11 @@ export class LibraryPapers {
     this.#store = store;
     this.#loadApi = loadApi;
     this.#locale = locale;
+  }
+
+  /** The papers read, whatever is chosen of them. */
+  get all(): readonly LibraryItemView[] {
+    return this.#papers;
   }
 
   get filter(): PaperFilter {

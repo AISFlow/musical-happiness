@@ -2,33 +2,57 @@
   The studio's letter tab: the particulars the response letter opens with
   (the journal, the manuscript's id and title, the round, a note to the
   editor) and its language, then the letter of the board's R&R items in
-  their order, saved as LaTeX, Word, Hangul or Markdown, or its Markdown
-  copied. Each item's comment, response and changes are read from its body
+  their order, saved as LaTeX, Word, Hangul, Markdown or an HTML page made
+  to be printed, that page printed at once, or its Markdown copied. The page
+  lists the papers the letter cites, which the library is asked for at the
+  press; where it cannot be, the page is made without them and that is said.
+  Each item's comment, response and changes are read from its body
   (as last read); an item without a response says so in the letter.
 -->
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+
   import CopyIcon from '@lucide/svelte/icons/copy';
   import DownloadIcon from '@lucide/svelte/icons/download';
+  import PrinterIcon from '@lucide/svelte/icons/printer';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import type { RnrEntry } from './coverage.ts';
-  import { letterOf, ROUNDS, type LetterLanguage, type Round } from './export/letter.ts';
+  import type { References } from './export/html.ts';
+  import {
+    letterOf,
+    ROUNDS,
+    type Letter,
+    type LetterLanguage,
+    type Round,
+  } from './export/letter.ts';
   import { FIELD } from './fields.ts';
-  import { copyText, LETTER_FILES, letterMarkdown, saveLetter, type LetterFile } from './output.ts';
+  import {
+    copyText,
+    LETTER_FILES,
+    letterHtml,
+    letterMarkdown,
+    saveLetter,
+    type LetterFile,
+  } from './output.ts';
+  import { printHtml } from './print.ts';
+  import { referencesOf } from './references.ts';
   import type { RnrStudio } from './studio.svelte.ts';
 
   interface Props {
     studio: RnrStudio;
     entries: readonly RnrEntry[];
+    workspace: Workspace;
     onSaid: (text: string) => void;
   }
 
-  let { studio, entries, onSaid }: Props = $props();
+  let { studio, entries, workspace, onSaid }: Props = $props();
 
   const uid = $props.id();
   const letter = $derived(letterOf(entries, studio.meta));
@@ -39,6 +63,7 @@
     docx: m.rnr_letter_docx,
     hwpx: m.rnr_letter_hwpx,
     md: m.rnr_letter_md,
+    html: m.rnr_letter_html,
   };
 
   const ROUND_NAMES: Record<Round, () => string> = {
@@ -48,8 +73,63 @@
     4: m.rnr_round_4,
   };
 
+  /** The page to print is being made: its papers are asked for. */
+  let making = $state(false);
+  const closed = new AbortController();
+  let removePrinted: (() => void) | undefined;
+  onDestroy(() => {
+    closed.abort();
+    removePrinted?.();
+  });
+
+  /**
+   * Has `make` make something of the letter as it is now, with the papers it cites; says what
+   * is missing. Its particulars are copied: they can be edited while the papers are asked for.
+   */
+  async function withReferences(
+    make: (made: Letter, references: References) => string,
+  ): Promise<void> {
+    if (making) return;
+    making = true;
+    const made = letterOf(entries, { ...studio.meta });
+    let references: References = new Map();
+    let missing = '';
+    try {
+      const cited = await referencesOf(
+        made,
+        workspace.backend,
+        workspace.info?.id ?? '',
+        closed.signal,
+      );
+      ({ references } = cited);
+      if (cited.unknown.length > 0) {
+        missing = m.rnr_letter_references_unknown({ keys: cited.unknown.join(', ') });
+      }
+    } catch {
+      missing = m.rnr_letter_references_failed();
+    }
+    making = false;
+    if (!closed.signal.aborted) {
+      onSaid([make(made, references), missing].filter((part) => part !== '').join(' '));
+    }
+  }
+
   function save(kind: LetterFile): void {
-    onSaid(m.rnr_letter_saved({ name: saveLetter(kind, letter) }));
+    if (kind !== 'html') {
+      onSaid(m.rnr_letter_saved({ name: saveLetter(kind, letter) }));
+      return;
+    }
+    void withReferences((made, references) =>
+      m.rnr_letter_saved({ name: saveLetter(kind, made, references) }),
+    );
+  }
+
+  function print(): void {
+    void withReferences((made, references) => {
+      removePrinted?.();
+      removePrinted = printHtml(letterHtml(made, references));
+      return '';
+    });
   }
 
   async function copy(): Promise<void> {
@@ -151,6 +231,7 @@
         <Button
           variant={kind === 'tex' ? 'default' : 'outline'}
           class="roomy:min-h-touch"
+          aria-busy={kind === 'html' && making ? true : undefined}
           data-testid="rnr-save-{kind}"
           onclick={() => {
             save(kind);
@@ -160,6 +241,16 @@
           {FILES[kind]()}
         </Button>
       {/each}
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        aria-busy={making ? true : undefined}
+        data-testid="rnr-print"
+        onclick={print}
+      >
+        <PrinterIcon />
+        {m.rnr_letter_print()}
+      </Button>
       <Button
         variant="ghost"
         class="roomy:min-h-touch"

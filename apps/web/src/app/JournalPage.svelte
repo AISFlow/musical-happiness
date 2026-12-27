@@ -39,6 +39,7 @@
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import { AssistedBody } from './assisted-body.ts';
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
   import {
@@ -67,15 +68,9 @@
   const entryId = $derived(router.route.kind === 'journal' ? router.route.entryId : undefined);
   const journal = $derived(journalId ? new JournalStore(workspace, journalId) : undefined);
 
-  let entryEditor: { entryId: string; editor: TiptapEditor } | undefined;
+  /** The body of the shown entry, as the assistant is asked about it. */
+  const assisted = new AssistedBody();
   const studios = new BodyStudios();
-
-  async function insertInto(targetEntryId: string, markdown: string): Promise<boolean> {
-    const held = entryEditor;
-    if (held?.entryId !== targetEntryId) return false;
-    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
-    return appendMarkdown(held.editor, markdown);
-  }
 
   nameWindow(() => [
     journal?.openEntry?.detail && (journal.openEntry.detail.title || m.journal_entry_untitled()),
@@ -266,7 +261,7 @@
             keep={() => keepEntryVersion(store, entry)}
             {...studios.slashFor(workspace.secretAccountingEnabled)}
             onEditor={(editor: TiptapEditor) => {
-              entryEditor = { entryId: entry.entryId, editor };
+              assisted.hold(entry.entryId, editor);
               studios.adopt(entry.entryId, editor);
             }}
           />
@@ -286,7 +281,8 @@
                   entryId: entry.entryId,
                 }}
                 canEdit={store.canEdit}
-                insert={(markdown: string) => insertInto(entry.entryId, markdown)}
+                insert={(markdown: string) => assisted.insert(entry.entryId, markdown)}
+                drafts={assisted.drafts(workspace, router, entry.entryId)}
               />
             {/key}
           {/if}

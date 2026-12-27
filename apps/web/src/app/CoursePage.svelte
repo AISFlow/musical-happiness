@@ -49,6 +49,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { AssistedBody } from './assisted-body.ts';
   import { CoursePageState, redirectUnitIfNeeded } from './course-page-state.svelte.ts';
   import CourseDialogs from './CourseDialogs.svelte';
   import CourseUnitContent from './CourseUnitContent.svelte';
@@ -79,16 +80,8 @@
 
   const course = $derived(courseId ? new CourseStore(workspace, courseId) : undefined);
 
-  /** The editor of the shown unit's body, once its room's editor is made: not reactive on purpose. */
-  let unitEditor: { unitId: string; editor: TiptapEditor } | undefined;
-
-  /** Puts a suggestion of the assistant at the end of the unit's body, as the reader's own change. */
-  async function insertInto(targetUnitId: string, markdown: string): Promise<boolean> {
-    const held = unitEditor;
-    if (held?.unitId !== targetUnitId) return false;
-    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
-    return appendMarkdown(held.editor, markdown);
-  }
+  /** The body of the shown unit, as the assistant is asked about it. */
+  const assisted = new AssistedBody();
   // Named here alone, by the unit shown (the course's first where the address names none).
   nameWindow(() => {
     const openUnit = course?.openUnit;
@@ -426,7 +419,8 @@
                   {workspaceId}
                   target={{ kind: 'unit', courseId: store.courseId, unitId: unit.unitId }}
                   canEdit={store.canEdit}
-                  insert={(markdown: string) => insertInto(unit.unitId, markdown)}
+                  insert={(markdown: string) => assisted.insert(unit.unitId, markdown)}
+                  drafts={assisted.drafts(workspace, router, unit.unitId)}
                 />
               {/key}
             {/if}
@@ -464,7 +458,7 @@
             {unitHref}
             onOpenUnit={page.openUnit}
             onEditor={(editor: TiptapEditor) => {
-              unitEditor = { unitId: unit.unitId, editor };
+              assisted.hold(unit.unitId, editor);
             }}
           />
         {/snippet}

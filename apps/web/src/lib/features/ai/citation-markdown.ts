@@ -158,7 +158,7 @@ function convertInlines(tokens: readonly Token[], valid: ReadonlySet<number>): C
         break;
       case 'link': {
         const link = token as Tokens.Link;
-        const safeHref = sanitizeHref(link.href);
+        const safeHref = inAppHref(link.href);
         const children = convertInlines(link.tokens, valid);
         if (safeHref) out.push({ kind: 'link', href: safeHref, children });
         else out.push(...children);
@@ -174,7 +174,8 @@ function convertInlines(tokens: readonly Token[], valid: ReadonlySet<number>): C
   return out;
 }
 
-function splitCitations(text: string, valid: ReadonlySet<number>): CitationInline[] {
+/** The text and the citations of `text`, the numbers of `valid` in brackets. */
+export function splitCitations(text: string, valid: ReadonlySet<number>): CitationInline[] {
   if (!text) return [];
   const out: CitationInline[] = [];
   let cursor = 0;
@@ -200,7 +201,7 @@ const IN_APP = 'https://in-app.invalid';
  * is written from sources the asker reads, and a link out could carry their words to
  * whoever planted it in one of them. The sources themselves are reached by their citations.
  */
-function sanitizeHref(href: string): string | undefined {
+export function inAppHref(href: string): string | undefined {
   const trimmed = href.trim();
   if (!trimmed.startsWith('/')) return undefined;
   try {

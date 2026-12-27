@@ -1,10 +1,11 @@
 //! The AI assistant: an organization's settings of it as its administrators read and
 //! change them, and what a member asks of it about a card, a wiki page, or a course unit
-//! (including self-check `quiz`).
+//! (including self-check `quiz`, and the drafts of cards: [`AiDrafts`]).
 //!
 //! An API key is never in what the server answers: an organization's settings say
 //! whether it has one, and the last characters it is shown by.
 
+mod drafts;
 mod opencode;
 mod org_settings;
 mod provider;
@@ -13,6 +14,11 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
+pub use drafts::{
+    AI_ACTION_ITEM_NOTES_MAX_CHARS, AI_ACTION_ITEM_TITLE_MAX_CHARS, AI_ACTION_ITEMS_MAX,
+    AI_FLASHCARD_DRAFTS_MAX, AiActionItem, AiDraftKind, AiDrafts, AiFlashcardDraft, DraftsRead,
+    excerpt_of,
+};
 pub use opencode::{
     OPENCODE_APPROVAL_REFERENCE_MAX_CHARS, OPENCODE_GO_PATH, OPENCODE_PAY_AS_YOU_GO_PATH,
     OpencodeApprovalRecord, OpencodePlan, OperatorOpencodeApproval,
@@ -36,6 +42,7 @@ pub use workspace::{
     AI_WORKSPACE_SNIPPET_MAX_CHARS, BoardAiAutofillItem, BoardAiAutofillPreset,
     BoardAiAutofillRequest, BoardAiAutofillResult, BoardAiAutofillStatus, BoardAiAutofillValue,
     WorkspaceAiAskRequest, WorkspaceAiAskResult, WorkspaceAiCitation, WorkspaceAiKind,
+    WorkspaceAiPaperCitation,
 };
 
 use std::fmt;
@@ -127,6 +134,10 @@ pub enum AiAction {
     Checklist,
     /// Self-check quiz questions with collapsible answers for a course unit.
     Quiz,
+    /// What it says is to be done, drafted as cards of a board ([`AiDrafts::ActionItems`]).
+    ExtractActions,
+    /// Flashcards of what it teaches ([`AiDrafts::Flashcards`]).
+    DraftFlashcards,
 }
 
 /// What a member asks of the assistant about a card, a page, or a course unit they can
@@ -160,6 +171,13 @@ pub struct AiAssistRequest {
     #[serde(default)]
     #[schema(nullable = false, max_length = 64)]
     pub conversation_id: Option<String>,
+    /// The part of the body the member picked, a line for each piece of its text: only
+    /// this is sent of the body. Refused (`invalid`) unless the body holds each line, in
+    /// this order, and of `improve`, which rewrites the whole body. Left out, the whole
+    /// body.
+    #[serde(default)]
+    #[schema(nullable = false, max_length = 60_000)]
+    pub excerpt: Option<String>,
 }
 
 impl AiAssistRequest {
@@ -168,7 +186,9 @@ impl AiAssistRequest {
     /// # Errors
     ///
     /// Returns every member that is refused: an identifier that is none, a prompt
-    /// longer than [`AI_MAX_PROMPT_CHARS`], and a language that is no tag.
+    /// longer than [`AI_MAX_PROMPT_CHARS`], a language that is no tag, and an excerpt
+    /// longer than [`AI_MAX_CONTEXT_CHARS`], or of a body that is to be rewritten: the
+    /// rewrite of a part is not to pass for one of the whole.
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
         for (member, id) in [
@@ -183,15 +203,23 @@ impl AiAssistRequest {
                 );
             }
         }
-        if self
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.chars().count() > AI_MAX_PROMPT_CHARS)
-        {
+        for (member, text, max) in [
+            ("prompt", &self.prompt, AI_MAX_PROMPT_CHARS),
+            ("excerpt", &self.excerpt, AI_MAX_CONTEXT_CHARS),
+        ] {
+            if text.as_ref().is_some_and(|text| text.chars().count() > max) {
+                refused.refuse(
+                    member,
+                    RefusalReason::TooLong,
+                    format!("{member} must be at most {max} characters"),
+                );
+            }
+        }
+        if self.action == AiAction::Improve && self.excerpt.is_some() {
             refused.refuse(
-                "prompt",
-                RefusalReason::TooLong,
-                format!("prompt must be at most {AI_MAX_PROMPT_CHARS} characters"),
+                "excerpt",
+                RefusalReason::Invalid,
+                "a body is rewritten whole, not an excerpt of it",
             );
         }
         if let Some(language) = &self.language
@@ -217,7 +245,7 @@ impl AiAssistRequest {
 }
 
 impl fmt::Debug for AiAssistRequest {
-    /// Says how long the member's words are, never the words.
+    /// Says how long the member's words and what they picked are, never the words.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AiAssistRequest")
             .field("container_id", &self.container_id)
@@ -230,6 +258,10 @@ impl fmt::Debug for AiAssistRequest {
             .field("language", &self.language)
             .field("include_attachments", &self.include_attachments)
             .field("conversation_id", &self.conversation_id)
+            .field(
+                "excerpt_chars",
+                &self.excerpt.as_ref().map(|excerpt| excerpt.chars().count()),
+            )
             .finish()
     }
 }
@@ -249,14 +281,17 @@ pub struct AiUsage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AiAssistResult {
-    /// The suggestion, as text (Markdown for a checklist).
+    /// The suggestion, as text (Markdown for a checklist); empty where it is `drafts`.
     pub result: String,
+    /// The drafts of a drafting action (`extract_actions`, `draft_flashcards`), read from
+    /// the answer and held to their limits; `null` for every other action.
+    pub drafts: Option<AiDrafts>,
     /// The model that answered.
     pub model: String,
     /// How many tokens it took, if the provider said.
     pub usage: Option<AiUsage>,
     /// The answer stopped at its length limit ([`AI_MAX_OUTPUT_TOKENS`], or the model's
-    /// context): what came is a beginning. A rewrite cut short is not to be put in place
-    /// of the body.
+    /// context), or drafted more than may be: what came is a beginning. A rewrite cut
+    /// short is not to be put in place of the body.
     pub truncated: bool,
 }

@@ -288,12 +288,11 @@ pub struct DeletedPage {
     pub below: u32,
 }
 
-/// A page to make.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
+/// A page to make, but for its body, which is checked apart from the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewPage {
     /// The page's title (at most 16,383 characters). Left out, empty.
-    #[schema(max_length = 16_383)]
     pub title: String,
     /// The page's icon, at most one grapheme. Left out, none.
     pub icon: String,

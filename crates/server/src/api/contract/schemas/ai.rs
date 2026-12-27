@@ -28,9 +28,13 @@ pub(super) const AI: &[(&str, Members)] = &[
         Members::Only(&["containerId", "blockId", "action"]),
     ),
     ("AiAction", Members::AsWritten),
+    ("AiDrafts", Members::AsWritten),
+    ("AiActionItem", Members::All),
+    ("AiFlashcardDraft", Members::All),
     ("WorkspaceAiKind", Members::AsWritten),
     ("WorkspaceAiAskRequest", Members::Only(&["question"])),
     ("WorkspaceAiCitation", Members::All),
+    ("WorkspaceAiPaperCitation", Members::All),
     ("WorkspaceAiAskResult", Members::All),
     ("BoardAiAutofillPreset", Members::AsWritten),
     (

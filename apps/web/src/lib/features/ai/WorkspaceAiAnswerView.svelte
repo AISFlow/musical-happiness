@@ -1,12 +1,13 @@
 <!--
-  Declarative Markdown renderer with clickable numbered inline citations (`[1]`, `[2]`)
-  for workspace-wide AI Q&A answers. Uses `parseCitedMarkdown` and renders Svelte elements
+  Declarative Markdown renderer with inline citations for workspace-wide AI Q&A answers:
+  each names its source as a wiki does, `[[page]]` or `[@citekey]`, and is pressed to show
+  it (`onCite`; without it, it is only read). Uses `parseCitedMarkdown` and renders Svelte elements
   directly with ZERO `{@html` usage.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { WorkspaceAiCitation } from '$lib/state/assistant.ts';
 
+  import { citedAs, type AnswerSource } from './briefing-page.ts';
   import {
     parseCitedMarkdown,
     type CitationBlock,
@@ -15,16 +16,14 @@
 
   interface Props {
     markdown: string;
-    citations: readonly WorkspaceAiCitation[];
+    sources: ReadonlyMap<number, AnswerSource>;
     activeCitation?: number | undefined;
-    onCite: (index: number) => void;
+    onCite?: ((index: number) => void) | undefined;
   }
 
-  let { markdown, citations, activeCitation, onCite }: Props = $props();
+  let { markdown, sources, activeCitation, onCite }: Props = $props();
 
-  const citationMap = $derived(new Map(citations.map((item) => [item.index, item])));
-  const validIndices = $derived(new Set(citations.map((item) => item.index)));
-  const blocks = $derived(parseCitedMarkdown(markdown, validIndices));
+  const blocks = $derived(parseCitedMarkdown(markdown, new Set(sources.keys())));
 </script>
 
 {#snippet renderInlines(nodes: readonly CitationInline[])}
@@ -51,28 +50,33 @@
         {@render renderInlines(node.children)}
       </a>
     {:else}
-      {@const target = citationMap.get(node.index)}
+      {@const source = sources.get(node.index)}
       {@const active = activeCitation === node.index}
-      <button
-        type="button"
-        data-testid="ai-qa-cite-{node.index}"
-        aria-label={m.ai_qa_citation_label({
-          index: node.index,
-          title: target?.title ?? String(node.index),
-        })}
-        aria-pressed={active}
-        class={[
-          'mx-0.5 inline-flex items-center rounded border px-1 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          active
-            ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-border bg-muted/60 text-foreground hover:bg-muted',
-        ]}
-        onclick={() => {
-          onCite(node.index);
-        }}
-      >
-        [{node.index}]
-      </button>
+      {@const label = source ? citedAs(source) : `[${node.index}]`}
+      {#if onCite}
+        <button
+          type="button"
+          data-testid="ai-qa-cite-{node.index}"
+          aria-label={m.ai_qa_citation_label({
+            index: node.index,
+            title: source?.title ?? String(node.index),
+          })}
+          aria-pressed={active}
+          class={[
+            'mx-0.5 inline-flex max-w-44 items-center rounded border px-1 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            active
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-border bg-muted/60 text-foreground hover:bg-muted',
+          ]}
+          onclick={() => {
+            onCite(node.index);
+          }}
+        >
+          <span class="truncate">{label}</span>
+        </button>
+      {:else}
+        <span class="font-medium">{label}</span>
+      {/if}
     {/if}
   {/each}
 {/snippet}

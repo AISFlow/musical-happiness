@@ -12,6 +12,7 @@
 
 import { AI } from '$lib/api/contract-bounds.ts';
 
+import type { FsrsCardKind } from './fsrs-types.ts';
 import type { WorkspaceInfo } from './workspace-types.ts';
 
 /**
@@ -22,8 +23,11 @@ import type { WorkspaceInfo } from './workspace-types.ts';
 export const offersAssistant = (info: WorkspaceInfo | undefined): boolean =>
   info !== undefined && info.kind !== 'personal' && info.role !== 'guest';
 
-/** What the assistant is asked to do. */
+/** What the assistant is asked to write: a text. */
 export type AiAction = 'summarize' | 'improve' | 'checklist' | 'quiz';
+
+/** What the assistant is asked to draft: action items, or flashcards (`AiSuggestion.drafts`). */
+export type AiDraftAction = 'extract_actions' | 'draft_flashcards';
 
 /** What the assistant is asked about: a card, a wiki page, a course unit, or a journal entry. */
 export type AiTarget =
@@ -34,7 +38,7 @@ export type AiTarget =
 
 export interface AiAsk {
   target: AiTarget;
-  action: AiAction;
+  action: AiAction | AiDraftAction;
   /** The reader's own words, at most `AI_MAX_PROMPT_CHARS`. */
   prompt?: string;
   /** The language to answer in, as a tag (`ko`, `en-US`); the document's own without it. */
@@ -43,6 +47,12 @@ export interface AiAsk {
   includeAttachments?: boolean;
   /** Conversation ID shared across turns of one assistant conversation. */
   conversationId?: string;
+  /**
+   * The part of the body the reader picked, a line a block, at most
+   * `AI_EXCERPT_MAX_CHARS`: only this is sent of it. The server refuses what
+   * the body does not say (400 at `/excerpt`).
+   */
+  excerpt?: string;
 }
 
 /**
@@ -57,6 +67,9 @@ export function newConversationId(): string {
 
 /** The most characters of the reader's own words a request takes. */
 export const AI_MAX_PROMPT_CHARS = AI.assistPromptMaxChars;
+
+/** The most characters of a body a request picks out. */
+export const AI_EXCERPT_MAX_CHARS = AI.assistExcerptMaxChars;
 
 /** Workspace AI Q&A bounds generated from the server contract. */
 export const AI_WORKSPACE_QUESTION_MAX_CHARS = AI.workspaceQuestionMaxChars;
@@ -89,9 +102,21 @@ export interface WorkspaceAiCitation {
   excerpt: string;
 }
 
+/** A paper of the workspace's library an answer was written from, numbered after its documents. */
+export interface WorkspaceAiPaper {
+  index: number;
+  citekey: string;
+  title: string;
+  ownerId: string;
+  libraryId: string;
+  itemKey: string;
+  excerpt: string;
+}
+
 export interface WorkspaceAiAskResult {
   answerMarkdown: string;
   citations: WorkspaceAiCitation[];
+  papers: WorkspaceAiPaper[];
   model: string;
   provider: string;
   truncated: boolean;
@@ -123,9 +148,31 @@ export interface BoardAiAutofillResult {
   items: BoardAiAutofillItem[];
 }
 
+/** Something a document says is to be done. */
+export interface AiActionItem {
+  title: string;
+  notes: string | null;
+  /** `YYYY-MM-DD`. */
+  dueDate: string | null;
+}
+
+/** A flashcard of what a document teaches, within the limits of one that is made. */
+export interface AiFlashcardDraft {
+  kind: FsrsCardKind;
+  front: string;
+  back: string;
+}
+
+/** What a drafting action drafted; no items where the document has nothing of the kind. */
+export type AiDrafts =
+  | { kind: 'action_items'; items: AiActionItem[] }
+  | { kind: 'flashcards'; items: AiFlashcardDraft[] };
+
 /** What the assistant suggested, whole. */
 export interface AiSuggestion {
+  /** The text; empty where it is `drafts`. */
   result: string;
+  drafts?: AiDrafts;
   /** The model that answered. */
   model: string;
   /**

@@ -4929,14 +4929,19 @@ export interface paths {
          * Ask the AI assistant across readable workspace documents
          * @description Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)
          *     in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
-         *     and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
-         *     private containers the caller cannot read are excluded in SQL and rejected (404) if named
-         *     in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
+         *     and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Asked of the
+         *     whole workspace (no `scopeContainerIds`, no `includeKinds`), up to 3 of the 8 are
+         *     passages of papers in the library that are shared with the workspace and have a
+         *     citekey, numbered after the documents (`papers`): those that hold every word of the
+         *     question, or where none does, those that hold some, in what room the documents leave.
+         *     A paper in a library of the caller's own is never read. Diaries and private containers
+         *     the caller cannot read are excluded in SQL and rejected (404) if named in
+         *     `scopeContainerIds`. Every ask counts against the caller's search allowance and the
          *     hourly AI limits before anything is read; the sources are read within the time of a
-         *     search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
-         *     and without calling the external provider, when zero readable snippets match. A
-         *     question given up (its connection closed) is answered no more: the provider is not
-         *     asked, or its request is closed. Its turn of the hour stays spent.
+         *     search (503 `search_unavailable` otherwise). Returns an empty answer without
+         *     citations, and without calling the external provider, when zero readable snippets
+         *     match. A question given up (its connection closed) is answered no more: the provider
+         *     is not asked, or its request is closed. Its turn of the hour stays spent.
          */
         post: operations["aiAskWorkspace"];
         delete?: never;
@@ -4961,9 +4966,15 @@ export interface paths {
          *     course that the user reads, together with the extracted text of files currently
          *     attached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),
          *     and what is asked (`action`, and `prompt`, the user's own words), to the provider of
-         *     the organization's assistant, and answers with its suggestion. The `quiz` action is
-         *     available for course units alone (400 at `action` for a card or a page). Nothing of
-         *     the block is changed: the user takes the suggestion, or leaves it. A guest of the
+         *     the organization's assistant, and answers with its suggestion. With an `excerpt`, only
+         *     that part of the body is sent: 400 at `excerpt` (`invalid`) unless the body holds each
+         *     of its lines in their order, so that nothing else is sent under a block's name. The
+         *     `quiz` action is available for course units alone (400 at `action` for a card or a
+         *     page). `extract_actions` and `draft_flashcards` answer with `drafts` in place of a
+         *     text: at most 25 action items or 20 flashcards, each held to its limits, one that is
+         *     not as asked left out. `improve` takes no `excerpt` (400), and flashcards are 403
+         *     (`plan_limit`) where the organization's plan has none. Nothing of the block is changed
+         *     and no card is made: the user takes the suggestion, or leaves it. A guest of the
          *     workspace is not answered, as the workspace is not there for them (404). A block of
          *     another container, a block that is no card, page, or course unit, and anything of a
          *     diary (including its attachments) are not found (404), and nothing is sent; who may
@@ -4980,16 +4991,17 @@ export interface paths {
          *     does not fit in what is left is cut, and the rewrite of a cut document could not
          *     replace the body. A summary, checklist, or quiz of it is answered. Then the hourly
          *     limits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the
-         *     request is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).
+         *     request is 503 (`ai_unavailable`), as is an answer that holds no drafts where they
+         *     were asked for, and a model that declines is 409 (`ai_refused`).
          *
          *     With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
-         *     events whose data is `{"text": …}`, the text that follows, then one `done` event
-         *     whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its
-         *     length limit: a beginning, and no rewrite to put in place of the body). A comment
-         *     (`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.
-         *     A stream that breaks off ends with an `error`
-         *     event whose data is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`),
-         *     and what came before it is not to be used. Otherwise the answer is the
+         *     events whose data is `{"text": …}`, the text that follows (none of drafts, which come
+         *     whole), then one `done` event whose data is the `AiAssistResult` (`truncated` true for
+         *     an answer that stopped at its length limit: a beginning, and no rewrite to put in place
+         *     of the body). A comment (`: ping`) comes whenever nothing else did for 15 seconds, as
+         *     while the model thinks. A stream that breaks off ends with an `error` event whose data
+         *     is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`), and what came before
+         *     it is not to be used. Otherwise the answer is the
          *     `AiAssistResult` as JSON, once it is whole.
          */
         post: operations["aiAssist"];
@@ -13330,8 +13342,9 @@ export interface paths {
          *     editors of the wiki. The page goes below `parentId`, a page of the same wiki (400 at
          *     `/parentId` otherwise), or at the top of the wiki; among the pages of that parent it
          *     goes right after the page `after` (400 at `/after` if that is no page of the same
-         *     parent), first if `after` is empty, and last if it is left out. Its body is written
-         *     by `patchPage`, or together in its room (`joinDoc`).
+         *     parent), first if `after` is empty, and last if it is left out. A `body` sent with it
+         *     is written with it in one step: one that may not be stored is 400 at `/body`, and then
+         *     no page is made. It is changed by `patchPage`, or together in its room (`joinDoc`).
          *
          *     The tree is held to the organization's limits: a page deeper than its depth is 400
          *     at `/parentId` with the reason `page_too_deep`, and one more page than a wiki may
@@ -14330,7 +14343,16 @@ export interface components {
          * @description What the assistant is asked to do with a card, a page, or a course unit.
          * @enum {string}
          */
-        AiAction: "summarize" | "improve" | "checklist" | "quiz";
+        AiAction: "summarize" | "improve" | "checklist" | "quiz" | "extract_actions" | "draft_flashcards";
+        /** @description Something a document says is to be done, drafted as a card of a board. */
+        AiActionItem: {
+            /** @description The day it is due (`YYYY-MM-DD`), if the document says one. */
+            dueDate: string | null;
+            /** @description What else the document says of it, if anything. */
+            notes: string | null;
+            /** @description What is to be done, on one line. */
+            title: string;
+        };
         /**
          * @description What a member asks of the assistant about a card, a page, or a course unit they can
          *     read. The server reads the block itself; what it answers is a suggestion, which
@@ -14349,6 +14371,13 @@ export interface components {
              */
             conversationId?: string;
             /**
+             * @description The part of the body the member picked, a line for each piece of its text: only
+             *     this is sent of the body. Refused (`invalid`) unless the body holds each line, in
+             *     this order, and of `improve`, which rewrites the whole body. Left out, the whole
+             *     body.
+             */
+            excerpt?: string;
+            /**
              * @description Whether the extracted text of files currently attached to the block is sent with
              *     the document. Left out, `true`.
              */
@@ -14363,17 +14392,42 @@ export interface components {
          *     or leaves it.
          */
         AiAssistResult: {
+            drafts: components["schemas"]["AiDrafts"] | null;
             /** @description The model that answered. */
             model: string;
-            /** @description The suggestion, as text (Markdown for a checklist). */
+            /** @description The suggestion, as text (Markdown for a checklist); empty where it is `drafts`. */
             result: string;
             /**
              * @description The answer stopped at its length limit (`AI_MAX_OUTPUT_TOKENS`, or the model's
-             *     context): what came is a beginning. A rewrite cut short is not to be put in place
-             *     of the body.
+             *     context), or drafted more than may be: what came is a beginning. A rewrite cut
+             *     short is not to be put in place of the body.
              */
             truncated: boolean;
             usage: components["schemas"]["AiUsage"] | null;
+        };
+        /** @description What a drafting action drafted. */
+        AiDrafts: {
+            /** @description In the order the document names them. */
+            items: components["schemas"]["AiActionItem"][];
+            /** @enum {string} */
+            kind: "action_items";
+        } | {
+            /** @description In the order of the document. */
+            items: components["schemas"]["AiFlashcardDraft"][];
+            /** @enum {string} */
+            kind: "flashcards";
+        };
+        /**
+         * @description A flashcard drafted from a document, within the limits of a card that is made
+         *     (`CreateFsrsCard`).
+         */
+        AiFlashcardDraft: {
+            /** @description The answer; of a text with deletions, a note that may be empty. */
+            back: string;
+            /** @description The question, or the text with its `{{c1::…}}` deletions. */
+            front: string;
+            /** @description A question and its answer, or a text with deletions. */
+            kind: components["schemas"]["FsrsCardKind"];
         };
         /**
          * @description Whose API key the assistant of an organization uses.
@@ -21383,6 +21437,7 @@ export interface components {
              *     for the first place; left out or `null`, the last place.
              */
             after?: string | null;
+            body?: components["schemas"]["Body"] | null;
             /** @description The page's icon, at most one grapheme. Left out, none. */
             icon?: string;
             /**
@@ -28242,6 +28297,11 @@ export interface components {
             citations: components["schemas"]["WorkspaceAiCitation"][];
             /** @description Model name that answered (or configured model when no snippets matched). */
             model: string;
+            /**
+             * @description Papers of the workspace's library provided as context, numbered after `citations`;
+             *     empty for a question asked of some containers or kinds of them alone.
+             */
+            papers: components["schemas"]["WorkspaceAiPaperCitation"][];
             /** @description Provider name (`anthropic`). */
             provider: string;
             /** @description True when the answer stopped at its output length ceiling. */
@@ -28273,6 +28333,29 @@ export interface components {
          * @enum {string}
          */
         WorkspaceAiKind: "board" | "wiki" | "course";
+        /**
+         * @description A paper of the workspace's library an answer was written from, cited as its documents
+         *     are, by number.
+         */
+        WorkspaceAiPaperCitation: {
+            /** @description The key a body cites it by (`[@citekey]`). */
+            citekey: string;
+            /** @description A short excerpt around what matched. */
+            excerpt: string;
+            /**
+             * Format: int32
+             * @description Its number in the answer (`[N]`), after those of the documents.
+             */
+            index: number;
+            /** @description The key of its item. */
+            itemKey: string;
+            /** @description The library of its item. */
+            libraryId: string;
+            /** @description The owner of its library item. */
+            ownerId: string;
+            /** @description Its title. */
+            title: string;
+        };
         /**
          * @description A workspace as its member enters it: what `getWorkspaceUsers` (without a search)
          *     and the list of each kind of container answer, and the member's sidebar, read

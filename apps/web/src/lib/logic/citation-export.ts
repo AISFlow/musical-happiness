@@ -187,7 +187,7 @@ function apaAuthors(authors: readonly PaperAuthor[]): string {
 }
 
 /** The address `doi` resolves at. */
-const doiAddress = (doi: string): string =>
+export const doiAddress = (doi: string): string =>
   doi && `https://doi.org/${encodeURI(doi).replace(/[?#]/g, encodeURIComponent)}`;
 
 /**

@@ -15,6 +15,7 @@ import {
 import type {
   AiAsk,
   AiAvailability,
+  AiDrafts,
   AiSuggestion,
   Assistant,
   BoardAiAutofillInput,
@@ -94,12 +95,41 @@ function statusOf(value: unknown): ErrorStatus {
   return (ERROR_STATUSES as readonly unknown[]).includes(value) ? (value as ErrorStatus) : 503;
 }
 
+const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+/** The drafts an answer holds, as the server checked them; `undefined` for an answer of text. */
+function draftsOf(value: unknown): AiDrafts | undefined {
+  if (!isRecord(value) || !Array.isArray(value.items)) return undefined;
+  const items = value.items.filter(isRecord);
+  if (value.kind === 'action_items') {
+    return {
+      kind: value.kind,
+      items: items.map((item) => ({
+        title: textOf(item.title) ?? '',
+        notes: textOf(item.notes),
+        dueDate: textOf(item.dueDate),
+      })),
+    };
+  }
+  if (value.kind !== 'flashcards') return undefined;
+  return {
+    kind: value.kind,
+    items: items.map((item) => ({
+      kind: item.kind === 'cloze' ? 'cloze' : 'qa',
+      front: textOf(item.front) ?? '',
+      back: textOf(item.back) ?? '',
+    })),
+  };
+}
+
 /** The suggestion a `done` event, or a whole answer, holds. */
 function suggestionOf(value: unknown): AiSuggestion {
   if (!isRecord(value) || typeof value.result !== 'string')
     throw new BackendError(503, { reason: 'ai_unavailable' });
+  const drafts = draftsOf(value.drafts);
   return {
     result: value.result,
+    ...(drafts ? { drafts } : {}),
     model: typeof value.model === 'string' ? value.model : '',
     truncated: value.truncated === true,
   };
@@ -132,6 +162,7 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
     ...(ask.language ? { language: ask.language } : {}),
     ...(ask.includeAttachments !== undefined ? { includeAttachments: ask.includeAttachments } : {}),
     ...(ask.conversationId ? { conversationId: ask.conversationId } : {}),
+    ...(ask.excerpt ? { excerpt: ask.excerpt } : {}),
   };
 }
 
@@ -229,6 +260,7 @@ export class ServerAssistant implements Assistant {
     return {
       answerMarkdown: answered.answerMarkdown,
       citations: answered.citations,
+      papers: answered.papers,
       model: answered.model,
       provider: answered.provider,
       truncated: answered.truncated,

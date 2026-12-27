@@ -3,7 +3,8 @@
   link to copy (`href`, which a body pastes as a reference to it), its body
   to copy or save as Markdown (not through a public link), its versions,
   which whoever reads the wiki reads (`onVersions`), and, for a member with a
-  paper library, what it cites (`[@key]`) as `.bib` or for Overleaf.
+  paper library, what it cites (`[@key]`) as `.bib` or for Overleaf. In a
+  page's head, where `PageView` offers it, the page as slides.
 -->
 <script lang="ts">
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -11,6 +12,7 @@
   import FileDownIcon from '@lucide/svelte/icons/file-down';
   import HistoryIcon from '@lucide/svelte/icons/history';
   import LinkIcon from '@lucide/svelte/icons/link';
+  import PresentationIcon from '@lucide/svelte/icons/presentation';
 
   import { copyCardLink } from '$lib/components/card-number/card-link.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
@@ -23,6 +25,8 @@
   import { markdownReader } from '$lib/state/markdown-types.ts';
   import { saveBlob } from '$lib/save.ts';
 
+  import { pageSlides } from './dialog-chunks.ts';
+
   interface Props {
     workspace: Workspace;
     page: WikiPage;
@@ -33,6 +37,8 @@
   }
 
   let { workspace, page, href, onVersions }: Props = $props();
+
+  const slides = pageSlides();
 
   /** What was copied, said for a while. */
   let copied = $state<'link' | 'markdown' | undefined>();
@@ -93,6 +99,18 @@
   );
 
   const actions = $derived<MenuAction[]>([
+    ...(slides?.offered
+      ? [
+          {
+            id: 'present',
+            label: m.wiki_slides_present(),
+            icon: PresentationIcon,
+            afterClose: () => {
+              slides.present();
+            },
+          },
+        ]
+      : []),
     {
       id: 'copy-link',
       label: m['CardActionsMenu.copyLink'](),

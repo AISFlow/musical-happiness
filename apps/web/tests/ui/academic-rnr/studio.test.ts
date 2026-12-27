@@ -14,6 +14,7 @@ import AcademicRnrStudio from '$lib/features/academic-rnr/AcademicRnrStudio.svel
 import { escapeMarkdown } from '$lib/features/academic-rnr/export/markdown.ts';
 import { studioFor } from '$lib/features/academic-rnr/studio.svelte.ts';
 import { newRnrBoard, RNR_READ_LIMIT } from '$lib/state/rnr-board.ts';
+import type { LibraryApi } from '$lib/state/library-types.ts';
 import { saveBlob } from '$lib/save.ts';
 import type * as Save from '$lib/save.ts';
 
@@ -26,6 +27,7 @@ vi.mock('$lib/save.ts', async (original) => ({
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.mocked(saveBlob).mockClear();
   document.body.replaceChildren();
 });
@@ -38,6 +40,15 @@ async function sampleRead() {
   const shown = render(AcademicRnrStudio, { props: { open: true, board: made.board } });
   await fireEvent.click(await screen.findByRole('button', { name: 'Try a sample letter' }));
   return { ...made, shown };
+}
+
+async function added() {
+  const made = await sampleRead();
+  await fireEvent.click(screen.getByTestId('rnr-materialize'));
+  await waitFor(() => {
+    expect(screen.getByTestId('rnr-status').textContent).toContain('Cards added');
+  });
+  return made;
 }
 
 describe('importing a letter', () => {
@@ -129,15 +140,6 @@ describe('importing a letter', () => {
 });
 
 describe('coverage and the letter', () => {
-  async function added() {
-    const made = await sampleRead();
-    await fireEvent.click(screen.getByTestId('rnr-materialize'));
-    await waitFor(() => {
-      expect(screen.getByTestId('rnr-status').textContent).toContain('Cards added');
-    });
-    return made;
-  }
-
   it('shows each reviewer’s progress and the items without a response', async () => {
     const { board } = await added();
     await fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
@@ -240,6 +242,92 @@ describe('coverage and the letter', () => {
       expect(screen.getByTestId('rnr-status').textContent).toBe('Markdown copied');
     });
     expect(writeText.mock.calls[0]?.[0]).toContain('### AE.1');
+  });
+});
+
+describe('the letter as a page to print', () => {
+  /** The studio's letter, whose first response cites `[@kim2026]`; `library` answers for the key. */
+  async function citing(library: () => Promise<LibraryApi>): Promise<void> {
+    const { board, backend } = await added();
+    Object.assign(backend, { library });
+    const read = backend.card.bind(backend);
+    vi.spyOn(backend, 'card').mockImplementation(async (boardId, cardId) => {
+      const cited = [{ type: 'text', text: 'As [@kim2026] shows.' }];
+      const heading = {
+        type: 'heading',
+        attrs: { level: 2 },
+        content: [{ type: 'text', text: 'Response' }],
+      };
+      const body = { type: 'doc', content: [heading, { type: 'paragraph', content: cited }] };
+      return { ...(await read(boardId, cardId)), body };
+    });
+    await fireEvent.click(screen.getByRole('tab', { name: 'Response letter' }));
+    await waitFor(() => {
+      expect(studioFor(board).bodies.size).toBe(11);
+    });
+  }
+  const said = () => screen.getByTestId('rnr-status').textContent.trim();
+  const knows = (item: object | null) => () =>
+    Promise.resolve({
+      resolveCitekeys: () => Promise.resolve({ citations: [{ key: 'kim2026', item }] }),
+    } as unknown as LibraryApi);
+
+  it('is saved with the papers it cites', async () => {
+    await citing(knows({ title: 'Attention', authors: [], year: 2026 }));
+    await fireEvent.click(screen.getByTestId('rnr-save-html'));
+    await waitFor(() => {
+      expect(said()).toBe('Saved response-letter.html');
+    });
+    const [file, name] = vi.mocked(saveBlob).mock.lastCall ?? [];
+    expect([file?.type, name]).toEqual(['text/html', 'response-letter.html']);
+    const html = (await file?.text()) ?? '';
+    expect(html).toContain('As [1] shows.');
+    expect(html).toContain('<ol><li>Attention. (2026).</li></ol>');
+  });
+
+  it('is of the particulars at the press, whatever is edited while its papers are asked for', async () => {
+    let answer = (): void => undefined;
+    const asked = new Promise<void>((resolve) => (answer = resolve));
+    await citing(() => asked.then(knows({ title: 'Attention', authors: [], year: 2026 })));
+    const edit = (field: string, value: string) =>
+      fireEvent.input(screen.getByTestId(`rnr-meta-${field}`), { target: { value } });
+    await edit('id', 'JAAI-1');
+    await fireEvent.click(screen.getByTestId('rnr-save-html'));
+    await edit('id', 'JAAI-2');
+    await fireEvent.change(screen.getByTestId('rnr-meta-language'), { target: { value: 'ko' } });
+    answer();
+    await waitFor(() => {
+      expect(said()).toBe('Saved response-letter-JAAI-1.html');
+    });
+    const html = await vi.mocked(saveBlob).mock.lastCall?.[0].text();
+    expect(html).toContain('<html lang="en">');
+    expect(html).not.toContain('JAAI-2');
+  });
+
+  it.each([
+    ['a paper not in the library', knows(null), 'Cited, but not in the library: kim2026.'],
+    ['a library that cannot be read', () => Promise.reject(new Error('down')), 'could not be read'],
+  ])('is printed, and what is missing said, with %s', async (_, library, missing) => {
+    await citing(library);
+    const print = vi.fn();
+    vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue({
+      print,
+    } as unknown as Window);
+    for (let press = 0; press < 2; press += 1) {
+      await fireEvent.click(screen.getByTestId('rnr-print'));
+      await waitFor(() => {
+        expect(said()).toContain(missing);
+        expect(print).toHaveBeenCalledTimes(press + 1);
+      });
+    }
+    const frames = [...document.querySelectorAll('iframe')];
+    expect(frames).toHaveLength(1);
+    const [frame] = frames;
+    // Shut to scripts, and given in place: the app's policy opens no `blob:` in a frame.
+    expect(frame?.getAttribute('sandbox')).toBe('allow-same-origin allow-modals');
+    expect(frame?.srcdoc).toContain('As [@kim2026] shows.');
+    cleanup();
+    expect(document.querySelector('iframe')).toBeNull();
   });
 });
 

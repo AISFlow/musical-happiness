@@ -10,11 +10,14 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { workspaceAiDialogChunk } from '$lib/features/ai/ai-chunks.ts';
+  import type { AnswerSource } from '$lib/features/ai/briefing-page.ts';
   import { Opener } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { opensWorkspaceAi, workspaceAiKeysLabel, workspaceAiKeysNames } from '$lib/keys.ts';
   import { overlayOpen } from '$lib/layout/back.svelte.ts';
   import { offersAssistant, type WorkspaceAiCitation } from '$lib/state/assistant.ts';
+  import { leavePaperJump } from '$lib/state/paper-jump.svelte.ts';
+  import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import { focusThePlace, goToPlace, routeOfPlace, type Place } from './places.ts';
@@ -84,17 +87,37 @@
     };
   }
 
-  function hrefOf(citation: WorkspaceAiCitation): string {
-    return router.href(routeOfPlace(router, placeOf(citation)));
+  function hrefOf(source: AnswerSource): string {
+    if (source.of === 'document') return router.href(routeOfPlace(router, placeOf(source)));
+    return router.href({ kind: 'library', workspaceId: workspace.info?.id });
   }
 
-  async function jump(citation: WorkspaceAiCitation): Promise<void> {
-    const target = placeOf(citation);
+  async function goTo(place: Place): Promise<void> {
     open = false;
     await tick();
-    goToPlace(router, target);
+    goToPlace(router, place);
     await tick();
     focusThePlace();
+  }
+
+  async function jump(source: AnswerSource): Promise<void> {
+    if (source.of === 'document') {
+      await goTo(placeOf(source));
+      return;
+    }
+    const workspaceId = workspace.info?.id;
+    if (!workspaceId) return;
+    const { ownerId, libraryId, itemKey } = source;
+    open = false;
+    await tick();
+    // Taken by the library that is shown already, as by one that comes.
+    leavePaperJump({ workspaceId, ref: { kind: 'item', ownerId, libraryId, itemKey }, page: 1 });
+    router.go({ kind: 'library', workspaceId });
+  }
+
+  function placeOfPage({ id, wikiId }: WikiPage): Place {
+    const workspaceId = workspace.info?.id;
+    return { kind: 'page', id, containerId: wikiId, containerKind: 'wiki', workspaceId };
   }
 
   function warm(): void {
@@ -130,7 +153,8 @@
           {workspace}
           {initialQuestion}
           {hrefOf}
-          onJump={(citation: WorkspaceAiCitation) => void jump(citation)}
+          onJump={(source: AnswerSource) => void jump(source)}
+          onSaved={(page: WikiPage) => void goTo(placeOfPage(page))}
           {returnTo}
         />
       {/snippet}

@@ -60,6 +60,9 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
   },
   AI: {
     assistPromptMaxChars: p('AiAssistRequest', 'prompt', 'maxLength'),
+    assistExcerptMaxChars: p('AiAssistRequest', 'excerpt', 'maxLength'),
+    actionItemTitleMaxChars: p('AiActionItem', 'title', 'maxLength'),
+    actionItemNotesMaxChars: p('AiActionItem', 'notes', 'maxLength'),
     workspaceQuestionMaxChars: p('WorkspaceAiAskRequest', 'question', 'maxLength'),
     workspaceScopeContainersMax: p('WorkspaceAiAskRequest', 'scopeContainerIds', 'maxItems'),
     autofillMaxCards: p('BoardAiAutofillRequest', 'cardIds', 'maxItems'),

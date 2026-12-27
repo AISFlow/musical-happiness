@@ -5,7 +5,8 @@
  * read, an item corrected, and the items added as cards in one step that
  * one undo takes back; a Word letter whose comments are an automatic list;
  * a response typed into a card's body counted in the coverage; the letter
- * saved as LaTeX, Word, Hangul and Markdown; and on a phone (390 × 844)
+ * saved as LaTeX, Word, Hangul, Markdown and HTML, and printed from a frame
+ * the app's policy lets open; and on a phone (390 × 844)
  * every field at least 16 px, every control at least 44 px, nothing wider
  * than the screen, and "Back" closing the studio on its board, while on a
  * desktop (1280 × 800) the studio is a window.
@@ -99,6 +100,36 @@ const overflows = (page: Page): Promise<boolean> =>
     );
   });
 
+/**
+ * What the studio prints: the text of the frame told to print, and the line under its first
+ * heading, which it has once its style is let in. The browser's own window is not opened.
+ */
+async function printed(page: Page): Promise<{ text: string; line: string }> {
+  await page.evaluate(() => {
+    const own = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+      get(this: HTMLIFrameElement) {
+        const shown = own?.get?.call(this) as (Window & typeof globalThis) | null;
+        const heading = shown?.document.querySelector('h2');
+        if (shown && heading) {
+          shown.print = () => {
+            const line = shown.getComputedStyle(heading).borderBottomStyle;
+            this.dataset.printed = JSON.stringify({ text: shown.document.body.innerText, line });
+          };
+        }
+        return shown;
+      },
+    });
+  });
+  await studio(page).getByTestId('rnr-print').click();
+  const frame = page.locator('iframe[data-printed]');
+  await expect(frame).toHaveCount(1);
+  return JSON.parse((await frame.getAttribute('data-printed')) ?? '{}') as {
+    text: string;
+    line: string;
+  };
+}
+
 for (const [name, size] of [
   ['phone', PHONE],
   ['desktop', DESKTOP],
@@ -160,7 +191,7 @@ for (const [name, size] of [
       expect(await smallTargets(page)).toEqual([]);
     }
     expect(await overflows(page)).toBe(false);
-    for (const kind of ['tex', 'docx', 'hwpx', 'md'] as const) {
+    for (const kind of ['tex', 'docx', 'hwpx', 'md', 'html'] as const) {
       const saved = page.waitForEvent('download');
       await studio(page).getByTestId(`rnr-save-${kind}`).click();
       const download = await saved;
@@ -175,11 +206,20 @@ for (const [name, size] of [
         expect(tex).toContain('\\usepackage{kotex}');
       }
     }
+    const paper = await printed(page);
+    expect(paper.text).toContain('Summary of Revisions');
+    expect(paper.text).toContain('R2.1');
+    expect(paper.line).toBe('solid');
+    // The frame is outside the studio: the focus does not follow it there.
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
     if (name === 'phone') {
       // "Back" closes the studio, and the board stays.
       await page.goBack();
       await expect(studio(page)).toHaveCount(0);
       await expect(page.getByTestId('board-page')).toBeVisible();
+    } else {
+      await page.keyboard.press('Escape');
+      await expect(studio(page)).toHaveCount(0);
     }
   });
 }

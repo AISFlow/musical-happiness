@@ -8,7 +8,8 @@
   Drawn from the board's store held for the views shown in bodies
   (`embeddedBoards`), which follows the board's changes: a card changed on
   the board, by this reader or another, is changed here too. Who may change
-  cards changes a checkbox and the status here (EmbeddedValue.svelte).
+  cards changes a checkbox and the status here (EmbeddedValue.svelte), unless
+  it is `readOnly`: on a slide of a talk.
 
   A card pressed opens over the page: by the address where the page is its
   own board, otherwise in the card's dialog the host keeps over whatever page
@@ -45,11 +46,12 @@
     router: Router;
     /** The view as the reader is told of it. Its board does not change: another is another of this. */
     linked: LinkedBlock;
+    readOnly: boolean;
     /** Opens a card of the board over a page that is not the board's. */
     onOpenCard: (boardId: string, view: BoardView, cardId: string) => void;
   }
 
-  let { workspace, router, linked, onOpenCard }: Props = $props();
+  let { workspace, router, linked, readOnly, onOpenCard }: Props = $props();
 
   const held = untrack(() => embeddedBoards(workspace).hold(linked.containerId));
   const store = held.store;
@@ -78,7 +80,7 @@
     return {
       store,
       view,
-      canEdit: store.canEdit,
+      canEdit: store.canEdit && !readOnly,
       locale: workspace.locale,
       regional: workspace.regional,
       users: workspace.users,

@@ -431,7 +431,7 @@
       </div>
 
       {#if item && !isGuest(workspace)}
-        <PaperAnnotationsSection {store} {item} />
+        <PaperAnnotationsSection {workspace} {store} {item} />
       {/if}
 
       {#if store.pagesStatus === 'loading'}

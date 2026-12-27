@@ -179,6 +179,7 @@ export class ServerWikis implements Wikis {
       ...(draft.icon ? { icon: draft.icon } : {}),
       ...(draft.parentId ? { parentId: draft.parentId } : {}),
       ...(draft.after === undefined ? {} : { after: draft.after }),
+      ...(draft.body ? { body: wireBody(draft.body) } : {}),
     };
     return pageDetailOf(
       await this.#request<Schemas['Page']>(

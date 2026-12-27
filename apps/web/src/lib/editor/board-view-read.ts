@@ -17,8 +17,11 @@ import { isBlockId } from './schema-rules.ts';
 export const BOARD_VIEW_ATTRIBUTE = 'data-board-view';
 export const VIEW_ID_ATTRIBUTE = 'data-view-id';
 
-/** Draws the view `viewId` into `place`, and gives back what stops drawing it. */
-export type MountBoardView = (place: HTMLElement, viewId: string) => () => void;
+/**
+ * Draws the view `viewId` into `place`, and gives back what stops drawing it.
+ * With `readOnly` no card is changed in it, whoever the reader is.
+ */
+export type MountBoardView = (place: HTMLElement, viewId: string, readOnly?: boolean) => () => void;
 
 /** What the app gives a body that may show board views: how to draw one, and how to put one in. */
 export interface BoardViewHost {
@@ -29,6 +32,11 @@ export interface BoardViewHost {
   viewAt: (address: string) => string | undefined;
   /** Whether the reader may see the view. */
   seen: (viewId: string) => Promise<boolean>;
+}
+
+/** What draws the views in a talk: as they are, with nothing in them to change a card by. */
+export function readOnlyViews(host: BoardViewHost | undefined): BoardViewHost | undefined {
+  return host && { ...host, mount: (place, viewId) => host.mount(place, viewId, true) };
 }
 
 /** The view a board view names, or nothing for one that names none. */

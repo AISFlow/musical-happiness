@@ -221,6 +221,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/academic-rnr/export/docx.ts',
   'src/lib/features/academic-rnr/export/hwpx.ts',
   'src/lib/features/academic-rnr/export/markdown.ts',
+  'src/lib/features/academic-rnr/export/html.ts',
   'src/lib/state/rnr-board.ts',
   'src/app/DocumentStudioPage.svelte',
   'src/lib/features/document-studio/DocumentStudio.svelte',
@@ -274,6 +275,13 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/ai/workspace-qa-session.svelte.ts',
   'src/lib/features/ai/citation-markdown.ts',
   'src/lib/features/ai/BoardAiAutofillDialog.svelte',
+  'src/lib/features/ai/SaveBriefing.svelte',
+  'src/lib/features/ai/briefing-page.ts',
+  'src/lib/features/ai/DraftsDialog.svelte',
+  'src/lib/features/ai/ActionItemsDialog.svelte',
+  'src/lib/features/ai/FlashcardDraftsDialog.svelte',
+  'src/lib/features/ai/draft-rows.svelte.ts',
+  'src/lib/features/ai/editable-containers.ts',
 ] as const;
 
 /**
@@ -348,6 +356,8 @@ export const LAZY_FEATURES: readonly {
   },
   // The goals of a workspace: only their page opens them.
   { directory: 'src/lib/features/goals/', opens: [] },
+  // A wiki's page shown as slides: fetched when a reader first presents one.
+  { directory: 'src/lib/features/wiki-slides/', opens: [] },
   // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
   // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
   {

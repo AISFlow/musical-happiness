@@ -34,6 +34,7 @@
   import type { CardStore } from '$lib/state/card.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import { AssistedBody } from './assisted-body.ts';
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
   import { isSharedRoute, type Router } from './router.svelte.ts';
@@ -51,8 +52,8 @@
 
   let { workspace, board, view, router, cardId, cardHref, onOpenCard }: Props = $props();
 
-  /** The editor of the open card's body, once its room's editor is made: not reactive on purpose. */
-  let bodyEditor: { cardId: string; editor: TiptapEditor } | undefined;
+  /** The body of the open card, as the assistant is asked about it. */
+  const assisted = new AssistedBody();
 
   $effect(() => {
     if (workspace.backend.library) citationPreviewsChunk.load();
@@ -64,14 +65,6 @@
   let flashcardCardId = $state<string | undefined>(undefined);
   let citationsOpen = $state(false);
   let citationsCardId = $state<string | undefined>(undefined);
-
-  async function insertInto(cardId: string, markdown: string): Promise<boolean> {
-    const held = bodyEditor;
-    if (held?.cardId !== cardId) return false;
-    // With the editor's code, not with the board's: only who takes a suggestion needs it.
-    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
-    return appendMarkdown(held.editor, markdown);
-  }
 </script>
 
 <CardDialog
@@ -84,7 +77,7 @@
     router.closeCard();
   }}
   onBodyEditor={(id: string, editor: TiptapEditor) => {
-    bodyEditor = { cardId: id, editor };
+    assisted.hold(id, editor);
     studios.adopt(id, editor);
   }}
   {...studios.slashFor(workspace.secretAccountingEnabled)}
@@ -124,7 +117,8 @@
             {workspaceId}
             target={{ kind: 'card', boardId: board.boardId, cardId: card.cardId }}
             canEdit={board.canEdit}
-            insert={(markdown: string) => insertInto(card.cardId, markdown)}
+            insert={(markdown: string) => assisted.insert(card.cardId, markdown)}
+            drafts={assisted.drafts(workspace, router, card.cardId)}
           />{/key}{/if}{/if}
   {/snippet}
 </CardDialog>
