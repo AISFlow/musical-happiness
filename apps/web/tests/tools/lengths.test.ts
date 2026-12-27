@@ -139,6 +139,28 @@ describe('what is measured', () => {
     ]);
   });
 
+  it('tells a test by its title, and what holds tests from a test', () => {
+    const code = [
+      "describe('a board', () => {",
+      "  it('adds a card', () => {});",
+      '});',
+      "test.describe.serial('b', () => {});",
+      'describe.each([1])(`c ${1}`, () => {});',
+      "test('describe', () => {});",
+    ].join('\n');
+    const linter = new Linter({ cwd: ROOT });
+    const found = linter.verify(code, measuringConfig, { filename: path.join(ROOT, 'e2e/a.ts') });
+    expect(functionsOf('e2e/a.ts', found).map(({ kind, name }) => `${kind} ${name ?? ''}`)).toEqual(
+      [
+        "suite describe('a board')",
+        "function describe('a board')/it('adds a card')",
+        "suite serial('b')",
+        'suite <anonymous>',
+        "function test('describe')",
+      ],
+    );
+  });
+
   it('measures the script, the markup and the snippets of a component', () => {
     const code = [
       '<script lang="ts">',
