@@ -74,6 +74,7 @@ export type Route =
   | { readonly kind: 'graph'; readonly workspaceId: string }
   /** The routines of a workspace: habits and metrics, their grass and the team's. */
   | { readonly kind: 'routines'; readonly workspaceId: string }
+  | { readonly kind: 'my-work'; readonly workspaceId: string }
   | { readonly kind: 'migrate'; readonly workspaceId: string }
   /** The goals of a workspace, and the one selected. */
   | { readonly kind: 'goals'; readonly workspaceId: string; readonly goalId?: string }
@@ -165,6 +166,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'reviewsToday':
     case 'studio':
     case 'graph':
+    case 'my-work':
     case 'routines':
     case 'migrate':
     case 'goals':
@@ -334,6 +336,7 @@ export function settled(target: RouteTarget): Route {
   }
   if (
     route.kind === 'graph' ||
+    route.kind === 'my-work' ||
     route.kind === 'catalog' ||
     route.kind === 'routines' ||
     route.kind === 'migrate' ||
@@ -443,6 +446,7 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl(`${container}/files/${fileId}/studio`, basePath);
     }
     case 'graph':
+    case 'my-work':
     case 'catalog':
     case 'routines':
     case 'migrate':

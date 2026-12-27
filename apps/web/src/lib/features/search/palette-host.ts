@@ -11,7 +11,7 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** The pages of the workspace, and the reader's own, a command goes to. */
 export type Hub =
-  'today' | 'time' | 'library' | 'graph' | 'routines' | 'goals' | 'reader' | 'catalog';
+  'today' | 'my-work' | 'time' | 'library' | 'graph' | 'routines' | 'goals' | 'reader' | 'catalog';
 
 /** Where a command goes: a page, or a view of the board shown. */
 export type PaletteGoal =

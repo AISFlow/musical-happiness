@@ -21,6 +21,7 @@
       ? Promise.reject(new Error('unavailable'))
       : import('./AccountingDataPage.svelte'),
   );
+  const myWorkPageChunk = new LazyChunk(() => import('./MyWorkPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
   const routinesPageChunk = new LazyChunk(() => import('./RoutinesPage.svelte'));
   const migrationHubChunk = new LazyChunk(() => import('./MigrationHubPage.svelte'));
@@ -309,6 +310,13 @@
   {/key}
 {:else if router.route.kind === 'reviewsToday' || router.route.kind === 'learningToday'}
   <NotFound {router} />
+{:else if router.route.kind === 'my-work'}
+  {@const workspaceId = router.route.workspaceId}
+  <LazyView chunk={myWorkPageChunk}>
+    {#snippet children(MyWorkPage)}
+      <MyWorkPage {workspace} {router} {workspaceId} />
+    {/snippet}
+  </LazyView>
 {:else if router.route.kind === 'graph'}
   {#if workspace.backend.graph && !isOwnSpace(shown)}
     {@const workspaceId = router.route.workspaceId}

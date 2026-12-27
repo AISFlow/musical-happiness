@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { ServerBlocks, type InWorkspaceFn } from '../../src/lib/api/block-requests.ts';
 import { allPages, firstOf, MAX_PER_PAGE, pagesTogether } from '../../src/lib/state/page-reads.ts';
 import type { Paging } from '../../src/lib/state/trash-reads.ts';
+import { BlockTurns } from '../../src/lib/state/write.ts';
 
 /** A list of `length` numbers read a page at a time, and the pages asked for. */
 function list(length: number): { read: (paging: Paging) => Promise<number[]>; asked: Paging[] } {
@@ -102,6 +104,29 @@ describe('reading the pages of a long list together', () => {
     const all = await pagesTogether(many.read);
     expect(all.map((item) => item.id)).toEqual(ids(5500).map((item) => item.id));
     expect(many.rounds).toEqual([[0], [1, 2], [3, 4, 5, 6]]);
+  });
+
+  it('asks for no page past a limit, and for none once it is given up', async () => {
+    const some = slowList(() => ids(50_000));
+    for (const limit of [0, -5]) expect(await pagesTogether(some.read, { limit })).toEqual([]);
+    expect(await pagesTogether(some.read, { limit: 2001 })).toHaveLength(2001);
+    expect(some.rounds).toEqual([[0], [1, 2]]);
+
+    const left = slowList(() => ids(50_000));
+    const leaving = new AbortController();
+    const reading = pagesTogether(left.read, { signal: leaving.signal });
+    leaving.abort();
+    await expect(reading).rejects.toBe(leaving.signal.reason);
+    expect(left.rounds).toEqual([[0]]);
+  });
+
+  it('asks the server for the cards of a board within the same bounds', async () => {
+    const ask = vi.fn(() => Promise.resolve([]));
+    const { signal } = new AbortController();
+    const blocks = new ServerBlocks(ask as InWorkspaceFn, new BlockTurns());
+    await blocks.cards('b', { limit: 5, signal });
+    const asked = { query: { page: 0, perPage: 5 }, signal };
+    expect(ask.mock.calls).toEqual([['/boards/{boardId}/cards', { boardId: 'b' }, asked]]);
   });
 
   it('keeps an item once that moved to a later page while the pages were read', async () => {

@@ -56,6 +56,7 @@ import type {
   WorkspaceToday,
 } from '../state/backend.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
+import type { ReadBounds } from '../state/page-reads.ts';
 import { BlockTurns } from '../state/write.ts';
 
 import { KeptSnapshots, readBoardSnapshot } from './board-snapshot.ts';
@@ -380,8 +381,8 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   restoreView(boardId: string, viewId: string): Promise<void> {
     return this.#blocks.restoreView(boardId, viewId);
   }
-  cards(boardId: string): Promise<CardSummary[]> {
-    return this.#blocks.cards(boardId);
+  cards(boardId: string, bounds?: ReadBounds): Promise<CardSummary[]> {
+    return this.#blocks.cards(boardId, bounds);
   }
   cardPreviews(boardId: string): Promise<Map<string, CardPreview>> {
     return this.#blocks.cardPreviews(boardId);

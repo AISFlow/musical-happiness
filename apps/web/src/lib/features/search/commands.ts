@@ -13,6 +13,7 @@ import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 import MonitorIcon from '@lucide/svelte/icons/monitor';
 import MoonIcon from '@lucide/svelte/icons/moon';
 import ReceiptIcon from '@lucide/svelte/icons/receipt';
@@ -89,6 +90,7 @@ export function createCommand(
 
 const HUBS: Record<Hub, { label: Words; words: Words; icon: PaletteCommand['icon'] }> = {
   today: { label: m.today_hub_title, words: m.command_words_today, icon: SunIcon },
+  'my-work': { label: m.command_my_work, words: m.command_words_my_work, icon: ListChecksIcon },
   time: { label: m.time_title, words: m.command_words_time, icon: ClockIcon },
   library: { label: m.shell_library, words: m.command_words_library, icon: BookOpenIcon },
   graph: { label: m.shell_graph, words: m.command_words_graph, icon: WaypointsIcon },
@@ -104,6 +106,7 @@ export function hubsOf(workspace: Workspace): Hub[] {
   const guest = isGuest(workspace);
   const there: Record<Hub, boolean> = {
     today: true,
+    'my-work': true,
     time: backend.time !== undefined,
     library: backend.library !== undefined && !guest,
     graph: backend.graph !== undefined && !isOwnSpace(info),

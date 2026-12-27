@@ -1,6 +1,6 @@
 /**
  * Full-screen assembled Storybook stories for FVOCI workspace & personal
- * feature pages: `KnowledgeGraph`, `Routines`, `Goals`, `MyTime`,
+ * feature pages: `MyWork`, `KnowledgeGraph`, `Routines`, `Goals`, `MyTime`,
  * `PaperLibrary`, `Catalog`, and `Reader`.
  */
 import type { Meta, StoryObj } from '@storybook/svelte';
@@ -27,6 +27,20 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+/** The reader's cards of every board of the workspace: lenses with counts, KPIs, and rows with quick actions. */
+export const MyWork: Story = {
+  args: {
+    route: { kind: 'my-work', workspaceId: STORY_TEAM_WS_ID },
+    workspaceId: STORY_TEAM_WS_ID,
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(canvasElement, 'my-work-list');
+    await waitForTestId(canvasElement, 'my-work-row');
+    await expect(canvasElement.querySelector('[data-testid="my-work-partly"]')).toBeNull();
+  },
+};
 
 /** Deterministic workspace Knowledge Graph linking roadmap cards, handbook pages, course units, and dev log entries. */
 export const KnowledgeGraph: Story = {

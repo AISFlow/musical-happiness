@@ -71,6 +71,7 @@ import type { JournalsOfBackend } from './journal-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
 import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
+import type { ReadBounds } from './page-reads.ts';
 import type { PresenceOfContainers } from './presence.ts';
 import type { PublicSite } from './public-site.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
@@ -374,7 +375,8 @@ export interface Backend
   restoreView(boardId: string, viewId: string): Promise<void>;
 
   // Cards.
-  cards(boardId: string): Promise<CardSummary[]>;
+  /** Every card of the board, or as many as `bounds` let; rejects once its signal aborts. */
+  cards(boardId: string, bounds?: ReadBounds): Promise<CardSummary[]>;
   /**
    * What a gallery shows of each card's body, by card: the first image and
    * the beginning of the text (`getCards` with `preview`). Asked only for a

@@ -61,6 +61,11 @@ const ROUTE_COVERAGE: readonly CoverageRef[] = [
     exports: ['Trip', 'TripEmpty'],
   },
   {
+    componentPath: 'src/app/MyWorkPage.svelte',
+    storyFile: 'WorkspacePages.stories.ts',
+    exports: ['MyWork'],
+  },
+  {
     componentPath: 'src/app/GraphPage.svelte',
     storyFile: 'WorkspacePages.stories.ts',
     exports: ['KnowledgeGraph'],

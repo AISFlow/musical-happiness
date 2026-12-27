@@ -264,6 +264,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/memory/appearances.ts',
   'src/app/ReaderPage.svelte',
   'src/lib/api/reader.ts',
+  'src/app/MyWorkPage.svelte',
   'src/app/LibraryPage.svelte',
   'src/lib/api/library.ts',
   'src/lib/state/library.svelte.ts',
@@ -358,6 +359,15 @@ export const LAZY_FEATURES: readonly {
   // client (`api/reader.ts`) on its first request.
   { directory: 'src/lib/features/reader/', opens: [], elsewhere: ['src/lib/api/reader.ts'] },
   { directory: 'src/lib/features/library/', opens: [] },
+  // The reader's work across the boards: its page is fetched when it is opened, and with it
+  // the virtual list, which nothing else draws with.
+  {
+    directory: 'src/lib/features/my-work/',
+    opens: [],
+    elsewhere: ['src/app/MyWorkPage.svelte'],
+  },
+  { directory: 'node_modules/@tanstack/svelte-virtual/', opens: [] },
+  { directory: 'node_modules/@tanstack/virtual-core/', opens: [] },
   // Zotero bootstrap plugin download and setup guide: loaded lazily inside AccountSettings.
   { directory: 'src/lib/features/zotero-plugin/', opens: [] },
 ];
