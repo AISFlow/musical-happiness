@@ -216,14 +216,14 @@ async fn administered(test: &TestStore) -> (Blobs, String, String) {
 /// A connection of the test's own. As a gate it holds rows in a transaction; as a watch,
 /// in none of its own, it counts the connections that wait: a transaction reads the list
 /// of connections once, and misses those the pool opens after, unless it looks afresh.
-struct Gate(PgConnection);
+pub(crate) struct Gate(PgConnection);
 
-const BLOB: &str = "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE";
-const STORAGE: &str = "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE";
+pub(crate) const BLOB: &str = "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE";
+pub(crate) const STORAGE: &str = "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE";
 const LISTING: &str = "SELECT 1 FROM staged_blob_refs WHERE file_id = $1::uuid FOR UPDATE";
 
 impl Gate {
-    async fn open(test: &TestStore) -> Self {
+    pub(crate) async fn open(test: &TestStore) -> Self {
         Self(common::connect_past_the_store(&test.database_connection()).await)
     }
 
@@ -239,12 +239,12 @@ impl Gate {
     }
 
     /// Begins a transaction that holds the row the statement reads of `key`.
-    async fn hold(&mut self, statement: &str, key: &str) {
+    pub(crate) async fn hold(&mut self, statement: &str, key: &str) {
         self.begin().await;
         self.run(statement, key).await.expect("the row is held");
     }
 
-    async fn let_go(&mut self) {
+    pub(crate) async fn let_go(&mut self) {
         let ended = sqlx::query("ROLLBACK").execute(&mut self.0).await;
         ended.expect("rollback");
     }
@@ -263,7 +263,7 @@ impl Gate {
     }
 
     /// Waits until so many connections wait for a lock, or `done` ended.
-    async fn wait_for(&mut self, until: i64, done: &JoinHandle<impl Sized>) {
+    pub(crate) async fn wait_for(&mut self, until: i64, done: &JoinHandle<impl Sized>) {
         let waits = async {
             while self.waiting().await < until && !done.is_finished() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
