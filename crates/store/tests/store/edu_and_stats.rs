@@ -64,14 +64,14 @@ pub(crate) async fn seed_for_tenancy(store: &Store, user_id: &str) {
 }
 
 /// Makes an administrator of the store's organization, whose address is verified if asked.
-async fn admin(store: &Store, name: &str) -> String {
+pub(crate) async fn admin(store: &Store, name: &str) -> String {
     let user_id = common::user(store, name).await;
     let admin = "UPDATE organization_members SET role = 'admin'";
     run(store, format!("{admin} WHERE user_id = '{user_id}'")).await;
     user_id
 }
 
-async fn verify_address(store: &Store, user_id: &str) {
+pub(crate) async fn verify_address(store: &Store, user_id: &str) {
     let at = time_sql(T0);
     let verify = format!("UPDATE users SET email_verified_at = {at} WHERE id = '{user_id}'");
     run(&store.system(), verify).await;
@@ -205,6 +205,17 @@ async fn request_edu(
     address_digest: &str,
     recipient: &str,
 ) -> EduRequestOutcome {
+    let request = [org_id, user_id, address_digest, recipient];
+    request_edu_at(store, request, T0).await
+}
+
+/// Asks for the plan for schools at `now`: the organization, who asks, and the digest of
+/// the school's address and the address.
+pub(crate) async fn request_edu_at(
+    store: &Store,
+    [org_id, user_id, address_digest, recipient]: [&str; 4],
+    now: i64,
+) -> EduRequestOutcome {
     let payload = MailPayload::new(r#"{"language":"en"}"#.to_owned());
     let mail = NewMail {
         id: &new_id(),
@@ -213,21 +224,21 @@ async fn request_edu(
         user_id: Some(user_id),
         org_id: Some(org_id),
         payload: &payload,
-        now: T0,
+        now,
     };
     let request = EduVerificationRequest {
         org_id,
         user_id,
         address_digest,
         max_orgs: 2,
-        now: T0,
+        now,
         mail,
     };
     let answer = store.request_edu_verification(request).await;
     answer.expect("edu request")
 }
 
-async fn claim_next_mail(store: &Store, fence: &ServerFence, now: i64) -> ClaimedMail {
+pub(crate) async fn claim_next_mail(store: &Store, fence: &ServerFence, now: i64) -> ClaimedMail {
     let claim = MailClaim {
         now,
         lease_until: now + 60_000,
