@@ -13,7 +13,7 @@ use fvoci_model::paper::citekey::Citekey;
 
 use super::{NEWEST_FIRST, push_scope_where};
 use crate::Store;
-use crate::db::{FromRow as _, Id, Ids, Param, Row};
+use crate::db::{FromRow as _, Ids, Param, Row};
 use crate::error::StoreError;
 use crate::library_items::LIBRARY_ITEM_COLUMNS;
 
@@ -223,26 +223,29 @@ impl Store {
         .await
     }
 
-    /// The keys, folded, of the papers shared in `workspace_id` that are one of `stems`, or
-    /// one of them with a suffix of letters or digits after a `-`.
+    /// The keys, folded, of the items of `scope_filter` visible to `caller_id` within
+    /// `workspace_id` that are one of `stems`, or one of them with a suffix of letters or
+    /// digits after a `-`; each with whether its item is shared in the workspace.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn shared_citekeys_from(
+    pub async fn citekeys_from(
         &self,
+        caller_id: &str,
         workspace_id: &str,
+        scope_filter: PaperScope,
         stems: &[String],
-    ) -> Result<Vec<String>, StoreError> {
+    ) -> Result<Vec<(String, bool)>, StoreError> {
         self.with_conn(async |scope| {
             let stems = || Param::OptTexts(Some(stems.to_vec()));
             let mut sql = scope.sql(
-                "SELECT lower(li.citekey) FROM library_items AS li \
-                 WHERE li.visibility = 'workspace' AND li.citekey IS NOT NULL AND li.org_id = ",
+                "SELECT lower(li.citekey), li.visibility = 'workspace' FROM library_items AS li \
+                 WHERE li.citekey IS NOT NULL AND li.org_id = ",
             );
-            sql.bind(scope.org()?)
-                .push_bind(" AND li.workspace_id = ", Id(workspace_id))
-                .push_bind(" AND (lower(li.citekey) = ANY(", stems())
+            sql.bind(scope.org()?).push(" AND ");
+            push_scope_where(&mut sql, caller_id, workspace_id, scope_filter);
+            sql.push_bind(" AND (lower(li.citekey) = ANY(", stems())
                 .push_bind(
                     "::text[]) OR regexp_replace(lower(li.citekey), '-[a-z0-9]+$', '') = ANY(",
                     stems(),

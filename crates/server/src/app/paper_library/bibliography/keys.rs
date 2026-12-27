@@ -84,8 +84,8 @@ fn cut(base: &str, room: usize) -> &str {
 }
 
 /// What the keys tried for `items` are made of, folded: each is one of these, or one of
-/// them with a suffix (`Store::shared_citekeys_from`). None for a shared paper's own key,
-/// which no other paper shared in the workspace has.
+/// them with a suffix (`Store::citekeys_from`). None for a shared paper's own key, which no
+/// other paper shared in the workspace has and it keeps from every private one.
 pub(super) fn stems(items: &[ItemToExport]) -> Vec<String> {
     let mut stems = BTreeSet::new();
     for item in items {
@@ -101,6 +101,25 @@ pub(super) fn stems(items: &[ItemToExport]) -> Vec<String> {
         stems.insert(base);
     }
     stems.into_iter().collect()
+}
+
+/// Of the keys `found` in the scope of an export, folded and each with whether its paper is
+/// shared, those of papers that are not among `items`: `[@key]` names them, whether the
+/// export has room for them or not.
+///
+/// The key an item of the export has is its own whatever private paper past it has the
+/// same, but a private item's is still the shared paper's.
+pub(super) fn left_out(found: Vec<(String, bool)>, items: &[ItemToExport]) -> HashSet<String> {
+    let mut left: HashSet<(String, bool)> = found.into_iter().collect();
+    for item in items {
+        if let ExportKey::Own(key) = &item.key {
+            left.remove(&(key.folded(), false));
+            if item.is_shared {
+                left.remove(&(key.folded(), true));
+            }
+        }
+    }
+    left.into_iter().map(|(key, _)| key).collect()
 }
 
 #[cfg(test)]

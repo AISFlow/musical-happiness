@@ -10,9 +10,8 @@ use std::collections::HashSet;
 use fvoci_model::dav::library_item::LibraryItem;
 use fvoci_model::paper::citekey::Citekey;
 use fvoci_model::paper::{BibliographyFormat, PaperScope};
-use fvoci_store::paper::{ExportKey, ItemToExport};
 
-use super::keys::{entry_keys, stems};
+use super::keys::{entry_keys, left_out, stems};
 use super::{Exported, Writing};
 use crate::app::App;
 use crate::app::paper_library::{PaperReader, require_non_guest};
@@ -66,8 +65,11 @@ impl App {
             .library_to_export(user_id, workspace_id, scope)
             .await?;
         let items = library.items;
-        let reserved = if library.total > items.len() && scope != PaperScope::Mine {
-            self.keys_shared_past(workspace_id, &items).await?
+        let reserved = if library.total > items.len() {
+            let found = store
+                .citekeys_from(user_id, workspace_id, scope, &stems(&items))
+                .await?;
+            left_out(found, &items)
         } else {
             HashSet::new()
         };
@@ -117,28 +119,6 @@ impl App {
             ));
         }
         Ok(writing.finish(library.total))
-    }
-
-    /// The keys, folded, that papers shared in the workspace have and an entry of `items`
-    /// could be given, though none of `items` is one of those papers: `[@key]` names them
-    /// there, whether this export has room for them or not.
-    async fn keys_shared_past(
-        &self,
-        workspace_id: &str,
-        items: &[ItemToExport],
-    ) -> Result<HashSet<String>, AppError> {
-        let stems = stems(items);
-        let shared = self
-            .store()
-            .shared_citekeys_from(workspace_id, &stems)
-            .await?;
-        let mut past: HashSet<String> = shared.into_iter().collect();
-        for item in items {
-            if let (true, ExportKey::Own(key)) = (item.is_shared, &item.key) {
-                past.remove(&key.folded());
-            }
-        }
-        Ok(past)
     }
 }
 

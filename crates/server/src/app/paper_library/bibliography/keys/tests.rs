@@ -190,3 +190,15 @@ fn every_key_tried_has_a_stem() {
     assert_eq!(stems(&[shared(item(1, Some("lee2020")))]), [""; 0]);
     assert_eq!(stems(&[shared(item(1, None))]), ["kim2024graph"]);
 }
+
+#[test]
+fn a_key_of_the_export_stays_reserved_only_for_a_shared_paper_past_it() {
+    let found = || [true, false].map(|is_shared| ("lee2020".to_owned(), is_shared));
+    let private = item(1, Some("Lee2020"));
+    let past = left_out(found().to_vec(), std::slice::from_ref(&private));
+    assert_eq!(past, HashSet::from(["lee2020".to_owned()]));
+    assert_eq!(
+        left_out(found().to_vec(), &[shared(private)]),
+        HashSet::new()
+    );
+}

@@ -229,8 +229,8 @@ async fn an_agent_is_told_of_the_items_past_the_bound_of_an_export() {
     ts.teardown().await;
 }
 
-/// The key of a paper shared in the workspace is not given to a private one though the
-/// shared one changed too long ago to be of the export: `[@key]` names the shared one.
+/// The key of a paper shared in the workspace, or of another of her own, is not given to a
+/// private one though its paper changed too long ago to be of the export: `[@key]` names it.
 #[tokio::test]
 async fn a_shared_paper_past_the_bound_keeps_its_key_from_the_private_ones() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -247,7 +247,8 @@ async fn a_shared_paper_past_the_bound_keeps_its_key_from_the_private_ones() {
              ('{bob}', 'SHARED01', true, 'Shared', 'Lee', 2020, 'Lee2020Shared', 1), \
              ('{bob}', 'SHARED02', true, 'Other', 'Lee', 2020, 'lee2020shared-b', 2), \
              ('{bob}', 'SHARED03', true, 'Third', 'Kim', 2024, 'kim2024attention', 3), \
-             ('{bob}', 'SECRET01', false, 'Secret', 'Lee', 2020, 'lee2020shared-c', 4)",
+             ('{bob}', 'SECRET01', false, 'Secret', 'Lee', 2020, 'lee2020shared-d', 4), \
+             ('{alice}', 'OLDER001', false, 'Older', 'Lee', 2020, 'lee2020shared-c', 5)",
             EXPORTED - 2
         ),
     )
@@ -261,7 +262,7 @@ async fn a_shared_paper_past_the_bound_keeps_its_key_from_the_private_ones() {
         };
         assert_eq!(keys.len(), EXPORTED);
         assert_eq!(keys.get("Shared"), None, "past the bound");
-        assert_eq!(keys["Private"], "lee2020shared-c", "another's private key");
+        assert_eq!(keys["Private"], "lee2020shared-d", "another's private key");
         assert_eq!(keys["Attention"], "kim2024attention-b");
         assert_eq!(keys["Graph 1"], "graph1");
     }

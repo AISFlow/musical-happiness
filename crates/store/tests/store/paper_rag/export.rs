@@ -141,10 +141,10 @@ async fn metadata_is_read_as_far_as_there_is_room_for_it() {
     test.teardown().await;
 }
 
-/// The shared papers whose keys an export could give are found by what the keys are made
-/// of, and only those shared in the workspace.
+/// The keys an export could give that items of its scope have are found by what they are
+/// made of, each with whether its item is shared.
 #[tokio::test]
-async fn shared_keys_are_found_by_what_they_are_made_of() {
+async fn keys_are_found_by_what_they_are_made_of() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice_stems").await;
     common::works_in(&test, &test.workspace_id, &alice).await;
@@ -157,20 +157,25 @@ async fn shared_keys_are_found_by_what_they_are_made_of() {
         ),
     )
     .await;
-    let from = async |stems: &[&str]| {
+    let from = async |scope, stems: &[&str]| {
         let stems: Vec<String> = stems.iter().map(|&stem| stem.to_owned()).collect();
         let mut keys = test
-            .shared_citekeys_from(&test.workspace_id, &stems)
+            .citekeys_from(&alice, &test.workspace_id, scope, &stems)
             .await
             .expect("read");
         keys.sort();
-        keys
+        keys.into_iter()
+            .map(|(key, is_shared)| format!("{key} {is_shared}"))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
-        from(&["lee2020", "mine2020"]).await,
-        ["lee2020", "lee2020-703", "lee2020-b"]
+        from(PaperScope::Shared, &["lee2020", "mine2020"]).await,
+        ["lee2020 true", "lee2020-703 true", "lee2020-b true"]
     );
-    assert_eq!(from(&["kim-2024"]).await, ["kim-2024"]);
-    assert_eq!(from(&[]).await, [""; 0]);
+    assert_eq!(
+        from(PaperScope::All, &["kim-2024", "mine2020"]).await,
+        ["kim-2024 true", "mine2020 false"]
+    );
+    assert_eq!(from(PaperScope::Mine, &[]).await, [""; 0]);
     test.teardown().await;
 }
