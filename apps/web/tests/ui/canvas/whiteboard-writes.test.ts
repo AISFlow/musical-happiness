@@ -72,9 +72,12 @@ it('takes along what lies in a frame that a press selects and a drag then moves'
     drag(from + 40, true);
     expect(canvas.items.note).toMatchObject({ x: NOTE.x + from + 40, y: 65 });
     drag(from + 100, false);
-    await canvas.flush();
   }
-  expect(view().fields.canvasItems).toMatchObject({ frame: { x: 200 }, note: { x: 210, y: 65 } });
+  whiteboard.nudge('frame', { x: 0, y: -1 }, false);
+  await canvas.flush();
+  const { frame, note } = view().fields.canvasItems as Record<string, CanvasItem>;
+  expect([frame?.x, note?.x, (note?.y ?? 0) - (frame?.y ?? 0)]).toEqual([200, 210, 60]);
+  expect(frame?.y).toBeLessThan(5);
 });
 
 it('takes back an edit from what it was written over, and so again once it is done again', async () => {

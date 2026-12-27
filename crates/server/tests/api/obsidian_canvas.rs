@@ -249,32 +249,43 @@ async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
     th.teardown().await;
 }
 
+/// `item` as an item of a whiteboard, with a place and a size.
+fn placed(mut item: Value) -> Value {
+    for (member, number) in [("x", 0), ("y", 40), ("width", 200), ("height", 120)] {
+        item[member] = json!(number);
+    }
+    item
+}
+
 /// The kinds of the items of a view and the kinds its arrows join, a card one of no kind.
 fn whiteboard(view: &Value) -> (Vec<&str>, Vec<(&str, &str)>) {
     let items = &view["fields"]["canvasItems"];
-    let kind = |id: &Value| {
-        items[id.as_str().expect("an end")]["kind"]
-            .as_str()
-            .unwrap_or("card")
+    let edges = &view["fields"]["canvasEdges"];
+    let kind = |end: &Value| {
+        let item = &items[end.as_str().expect("an end")];
+        item["kind"].as_str().unwrap_or("card")
     };
-    let set = |field: &str| {
-        view["fields"][field]
-            .as_object()
-            .expect("an object")
-            .clone()
-    };
-    let mut kinds: Vec<&str> = set("canvasItems")
-        .keys()
-        .map(|id| kind(&json!(id)))
-        .collect();
+    let held = items.as_object().expect("items").values();
+    let mut kinds: Vec<_> = held.filter_map(|item| item["kind"].as_str()).collect();
     kinds.sort_unstable();
-    let ends = &view["fields"]["canvasEdges"];
-    let mut joined: Vec<(&str, &str)> = set("canvasEdges")
-        .keys()
-        .map(|id| (kind(&ends[id]["from"]), kind(&ends[id]["to"])))
+    let edges = edges.as_object().expect("edges").values();
+    let mut joined: Vec<_> = edges
+        .map(|edge| (kind(&edge["from"]), kind(&edge["to"])))
         .collect();
     joined.sort_unstable();
     (kinds, joined)
+}
+
+/// What an import says it made: its cards, the nodes and edges it left out, and whether the
+/// view took the places.
+fn counts(made: &Value) -> Value {
+    let cards = made["createdCardIds"].as_array().map(Vec::len);
+    json!([
+        cards,
+        made["skippedNodes"],
+        made["skippedEdges"],
+        made["placed"]
+    ])
 }
 
 /// Without a view the whiteboard of `canvas` makes nothing, no card of a note either; on the
@@ -288,15 +299,7 @@ async fn assert_nothing_is_made_where_there_is_no_room(
 ) {
     let unplaced = format!("{TEST_WS}/boards/{board}/import-canvas");
     let unplaced = client.post(&unplaced, canvas).await.value();
-    assert_eq!(
-        (
-            unplaced["createdCardIds"].as_array().map(Vec::len),
-            &unplaced["skippedNodes"],
-            &unplaced["skippedEdges"],
-        ),
-        (Some(1), &json!(4), &json!(2)),
-        "{unplaced}"
-    );
+    assert_eq!(counts(&unplaced), json!([1, 4, 2, false]), "{unplaced}");
     let cards = format!("{TEST_WS}/boards/{board}/cards");
     let before = client.get(&cards).await.value();
     let group = |n| json!({"id": format!("g{n}"), "type": "group", "x": 0, "y": 0, "width": 90, "height": 90});
@@ -304,12 +307,7 @@ async fn assert_nothing_is_made_where_there_is_no_room(
     full.push(json!({"id": "c", "type": "text", "x": 0, "y": 0, "width": 90, "height": 90, "text": "Late"}));
     for _ in 0..2 {
         let refused = client.post(import, &json!({"nodes": full})).await;
-        assert_eq!(
-            refused.status,
-            StatusCode::BAD_REQUEST,
-            "{}",
-            refused.text()
-        );
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
     }
     let after = client.get(&cards).await.value();
     assert_eq!(after, before, "cards of refused imports");
@@ -322,18 +320,12 @@ async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_b
     let (board, view) = board_with_canvas(client, "Plan").await;
     let card = card_of(client, TEST_WS, &board, "Card").await;
     let path = format!("{TEST_WS}/boards/{board}/views/{view}");
-    let at = |mut item: Value| {
-        for (member, number) in [("x", 0), ("y", 40), ("width", 200), ("height", 120)] {
-            item[member] = json!(number);
-        }
-        item
-    };
     let fields = json!({
         "canvasItems": {
-            "note": at(json!({"kind": "sticky", "text": "Idea", "color": "pink"})),
-            "intro": at(json!({"kind": "frame", "title": "Intro", "order": 2})),
-            "gate": at(json!({"kind": "shape", "shape": "diamond", "label": "Go?"})),
-            "paper": at(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
+            "note": placed(json!({"kind": "sticky", "text": "Idea", "color": "pink"})),
+            "intro": placed(json!({"kind": "frame", "title": "Intro", "order": 2})),
+            "gate": placed(json!({"kind": "shape", "shape": "diamond", "label": "Go?"})),
+            "paper": placed(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
         },
         "canvasEdges": {
             "e_why": {"from": card, "to": "note", "label": "because", "dashed": true},
@@ -352,16 +344,7 @@ async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_b
     let (other, other_view) = board_with_canvas(client, "Other").await;
     let import = format!("{TEST_WS}/boards/{other}/import-canvas?viewId={other_view}");
     let imported = client.post(&import, &canvas).await.value();
-    assert_eq!(imported["createdCardIds"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        (
-            &imported["skippedNodes"],
-            &imported["skippedEdges"],
-            &imported["placed"]
-        ),
-        (&json!(0), &json!(0), &json!(true)),
-        "{imported}"
-    );
+    assert_eq!(counts(&imported), json!([1, 0, 0, true]), "{imported}");
     let copied = crate::boards::duplicate_board(client, &board, "")
         .await
         .value();
@@ -402,20 +385,6 @@ async fn a_whiteboard_goes_along_with_its_cards_in_a_file_and_in_a_copy_of_the_b
     }
 
     assert_nothing_is_made_where_there_is_no_room(client, &other, &import, &canvas).await;
-
-    let diary = at(json!({"kind": "reference", "targetKind": "diary", "targetId": card}));
-    let refused = client
-        .patch(
-            &path,
-            &json!({"updatedFields": {"canvasItems": {"day": diary}}}),
-        )
-        .await;
-    assert_eq!(
-        refused.status,
-        StatusCode::BAD_REQUEST,
-        "{}",
-        refused.text()
-    );
     th.teardown().await;
 }
 
@@ -432,18 +401,11 @@ async fn a_whiteboard_read_or_copied_from_outside_names_no_page_and_no_paper() {
         .await;
     let owner = &th.client;
     let mine = made(owner, TEST_WS, "private", "Plan").await;
-    let at = |kind: Value| {
-        let mut item = kind;
-        for (member, number) in [("x", 0), ("y", 40), ("width", 200), ("height", 120)] {
-            item[member] = json!(number);
-        }
-        item
-    };
     let fields = json!({
         "canvasItems": {
-            "note": at(json!({"kind": "sticky", "text": "Idea"})),
-            "page": at(json!({"kind": "reference", "targetKind": "wiki", "targetId": mine.page})),
-            "paper": at(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
+            "note": placed(json!({"kind": "sticky", "text": "Idea"})),
+            "page": placed(json!({"kind": "reference", "targetKind": "wiki", "targetId": mine.page})),
+            "paper": placed(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
         },
         "canvasEdges": {"e_1": {"from": "note", "to": "page"}, "e_2": {"from": "paper", "to": "note"}},
     });

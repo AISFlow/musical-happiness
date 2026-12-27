@@ -233,24 +233,16 @@ fn a_whiteboard_comes_back_from_json_canvas_as_it_went() {
         all.sort();
         all.join("\n").replace(".0", "")
     };
-    let went = items.as_object().expect("an object");
-    assert_eq!(
-        sorted(made.values().collect()),
-        sorted(went.values().collect())
-    );
+    let went = items.as_object().expect("an object").values().collect();
+    assert_eq!(sorted(made.values().collect()), sorted(went));
     assert_eq!(drawn.len(), 2, "an edge to nothing is not written");
     let dashed = drawn
         .values()
         .find(|edge| edge["dashed"] == true)
         .expect("the dashed one");
-    assert_eq!(
-        (&dashed["from"], &dashed["color"]),
-        (&json!("made"), &json!("blue"))
-    );
-    assert_eq!(
-        made[dashed["to"].as_str().expect("a name")]["kind"],
-        "sticky"
-    );
+    let to = &made[dashed["to"].as_str().expect("a name")]["kind"];
+    let joined = json!([dashed["from"], dashed["color"], to]);
+    assert_eq!(joined, json!(["made", "blue", "sticky"]));
 }
 
 #[test]
@@ -267,27 +259,15 @@ fn another_programs_groups_become_frames_and_its_colors_the_nearest_tints() {
     let (_, whiteboard) = read.checked().expect("parted");
     let fields = whiteboard.whiteboard_fields(|_| None);
     assert_eq!(validate_view_fields(&fields), Ok(()));
-    let mut frames: Vec<_> = fields.0[ITEMS]
-        .as_object()
-        .expect("an object")
-        .values()
-        .map(|frame| {
-            (
-                frame["order"].as_u64(),
-                frame["color"].clone(),
-                frame["x"].clone(),
-            )
-        })
+    let frames = fields.0[ITEMS].as_object().expect("an object").values();
+    let mut frames: Vec<_> = frames
+        .map(|frame| json!([frame["order"], frame["color"], frame["x"]]).to_string())
         .collect();
-    frames.sort_by_key(|frame| frame.0);
-    let edge = json!(1e6);
+    frames.sort();
+    let expected = [(0, "amber"), (1, "blue"), (2, "neutral")];
     assert_eq!(
         frames,
-        [(0, "amber"), (1, "blue"), (2, "neutral")].map(|(order, color)| (
-            Some(order),
-            json!(color),
-            edge.clone()
-        ))
+        expected.map(|(order, color)| format!(r#"[{order},"{color}",1000000.0]"#))
     );
 }
 
