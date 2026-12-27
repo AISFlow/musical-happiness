@@ -69,19 +69,20 @@ impl Things {
     }
 
     fn nothing_in(workspace: &str) -> Self {
+        let unknown = || UNKNOWN_ID.to_owned();
         Self {
             workspace: workspace.to_owned(),
-            container: UNKNOWN_ID.to_owned(),
-            block: UNKNOWN_ID.to_owned(),
-            view: UNKNOWN_ID.to_owned(),
-            form: UNKNOWN_ID.to_owned(),
-            automation: UNKNOWN_ID.to_owned(),
-            attachment: UNKNOWN_ID.to_owned(),
-            comment: UNKNOWN_ID.to_owned(),
-            meeting: UNKNOWN_ID.to_owned(),
-            exam: UNKNOWN_ID.to_owned(),
-            review: UNKNOWN_ID.to_owned(),
-            note: UNKNOWN_ID.to_owned(),
+            container: unknown(),
+            block: unknown(),
+            view: unknown(),
+            form: unknown(),
+            automation: unknown(),
+            attachment: unknown(),
+            comment: unknown(),
+            meeting: unknown(),
+            exam: unknown(),
+            review: unknown(),
+            note: unknown(),
             trip: TripIds::unknown(),
             file: "missing-file".to_owned(),
             upload: "missing-upload".to_owned(),
@@ -110,404 +111,164 @@ impl World {
     async fn start_with(setup: Setup) -> Self {
         let ts = setup.start().await.init_basic().await;
         let (me, other) = (ts.client.me().await.id, ts.client2.me().await.id);
-        let team = ts
-            .client
-            .post(&format!("{ROOT_WS}/teams"), &json!({"name": "Readers"}))
-            .await
-            .value();
-        let categories =
-            ts.client.get(&format!("{ROOT_WS}/entry")).await.value()["categories"].clone();
+        let teams = format!("{ROOT_WS}/teams");
+        let team = made_id(&ts.client, &teams, &json!({"name": "Readers"})).await;
         let own = crate::own_space::own_workspace(&ts.client).await.id;
-        let own_categories =
-            ts.client.get(&format!("/w/{own}/entry")).await.value()["categories"].clone();
+        let category = async |ws: &str| {
+            let entry = ts.client.get(&format!("{ws}/entry")).await.value();
+            text(&entry["categories"][0], "id")
+        };
         Self {
             me,
             other,
-            team: text(&team, "id"),
-            category: text(&categories[0], "id"),
-            own_category: text(&own_categories[0], "id"),
+            team,
+            category: category(ROOT_WS).await,
+            own_category: category(&format!("/w/{own}")).await,
             own,
             ts,
         }
     }
 
-    /// Makes a board, a wiki, or a course, with the second user and the team on it, a
-    /// file, and an open upload; boards and wikis also have a link. A board holds a card
-    /// and a comment, a wiki a page and a comment, and a course a unit.
+    /// Makes a board, a wiki, a journal, a course or a trip, with the second user and the
+    /// team on it, a file, and an open upload; what may have a link has one. Each holds
+    /// one of everything the paths about its kind name.
     async fn make(&self, kind: ContainerKind) -> Things {
         let client = &self.ts.client;
-        let made_at = match kind {
-            ContainerKind::Wiki => format!("{ROOT_WS}/wikis"),
-            ContainerKind::Journal => format!("{ROOT_WS}/journals"),
-            ContainerKind::Course => format!("{ROOT_WS}/courses"),
-            ContainerKind::Trip => format!("{ROOT_WS}/trips"),
-            _ => format!("{ROOT_WS}/boards"),
+        let kinds = match kind {
+            ContainerKind::Wiki => "wikis",
+            ContainerKind::Journal => "journals",
+            ContainerKind::Course => "courses",
+            ContainerKind::Trip => "trips",
+            _ => "boards",
         };
-        let made = client
-            .post(&made_at, &json!({"visibility": "private"}))
-            .await;
-        made.check_done();
-        let container = text(&made.value(), "id");
-        let (file, upload, token) = self.seed_container_common(&container, kind).await;
-        let (block, view, comment) = match kind {
+        let container = made_id(client, &format!("{ROOT_WS}/{kinds}"), &private()).await;
+        let at = format!("{ROOT_WS}/{kinds}/{container}");
+        let mut things = Things {
+            container,
+            ..Things::nothing()
+        };
+        self.share_and_fill(&mut things, kind).await;
+        let post = async |suffix: &str, body: Value| {
+            made_id(client, &format!("{at}/{suffix}"), &body).await
+        };
+        let comment = json!({"body": said()});
+        match kind {
             ContainerKind::Wiki => {
-                let (b, c) = self.wiki_page_with_a_comment(&container).await;
-                (b, UNKNOWN_ID.to_owned(), c)
+                let page = json!({"title": "a page"});
+                things.block = written(client, &format!("{at}/pages"), &page).await;
+                things.comment = post(&format!("pages/{}/comments", things.block), comment).await;
             }
             ContainerKind::Journal => {
-                let b = self.journal_entry_with_body(&container).await;
-                (b, UNKNOWN_ID.to_owned(), UNKNOWN_ID.to_owned())
+                things.block = self.journal_entry_with_body(&things.container).await;
             }
             ContainerKind::Course => {
-                let (b, c) = self.course_unit_with_a_comment(&container).await;
-                (b, UNKNOWN_ID.to_owned(), c)
+                let unit = json!({"title": "a unit"});
+                things.block = written(client, &format!("{at}/units"), &unit).await;
+                let unit = format!("units/{}", things.block);
+                things.comment = post(&format!("{unit}/comments"), comment).await;
+                let meeting = json!({"title": "study", "startsAt": 1_800_000_000_000_i64});
+                things.meeting = post("meetings", meeting).await;
+                let exam = json!({"title": "midterm", "maxScore": 100.0});
+                things.exam = post("exams", exam).await;
+                let review = json!({"intervalDays": 3});
+                things.review = post(&format!("{unit}/reviews"), review).await;
+                let note = json!({"kind": "question", "content": "a study question"});
+                things.note = post(&format!("{unit}/notes"), note).await;
             }
-            ContainerKind::Trip => (
-                UNKNOWN_ID.to_owned(),
-                UNKNOWN_ID.to_owned(),
-                UNKNOWN_ID.to_owned(),
-            ),
-            _ => self.card_with_a_comment(&container).await,
-        };
-        let form = if view == UNKNOWN_ID {
-            UNKNOWN_ID.to_owned()
-        } else {
-            let made = client
-                .post(
-                    &format!("{ROOT_WS}/boards/{container}/forms"),
-                    &json!({"title": "Ask", "enabled": false}),
-                )
-                .await;
-            made.check_done();
-            text(&made.value(), "id")
-        };
-        let automation = self.rule_on(&container, &view).await;
-        let attachment = if view == UNKNOWN_ID {
-            UNKNOWN_ID.to_owned()
-        } else {
-            let attached = client
-                .post(
-                    &format!("{ROOT_WS}/boards/{container}/cards/{block}/attachments"),
-                    &json!({"fileId": file}),
-                )
-                .await;
-            attached.check_done();
-            text(&attached.value(), "id")
-        };
-        let (meeting, exam, review, note) = if kind == ContainerKind::Course {
-            let (m, e) = self.course_meeting_and_exam(&container).await;
-            let (r, n) = self.course_review_and_note(&container, &block).await;
-            (m, e, r, n)
-        } else {
-            (
-                UNKNOWN_ID.to_owned(),
-                UNKNOWN_ID.to_owned(),
-                UNKNOWN_ID.to_owned(),
-                UNKNOWN_ID.to_owned(),
-            )
-        };
-        let trip = if kind == ContainerKind::Trip {
-            self.trip_fixtures(&container).await
-        } else {
-            TripIds::unknown()
-        };
-        Things {
-            workspace: ROOT_WORKSPACE_ID.to_owned(),
-            container,
-            block,
-            view,
-            form,
-            automation,
-            attachment,
-            comment,
-            meeting,
-            exam,
-            review,
-            note,
-            trip,
-            file,
-            upload,
-            token,
+            ContainerKind::Trip => things.trip = self.trip_fixtures(&things.container).await,
+            _ => {
+                let view = made(client, &format!("{at}/views"), &json!({"title": "Board"})).await;
+                things.view = text(&view["view"], "id");
+                let card = json!({"title": "a card"});
+                things.block = written(client, &format!("{at}/cards"), &card).await;
+                let card = format!("cards/{}", things.block);
+                things.comment = post(&format!("{card}/comments"), comment).await;
+                let form = json!({"title": "Ask", "enabled": false});
+                things.form = post("forms", form).await;
+                // A rule of the board's automations, which runs on comments.
+                let rule = json!({"name": "Seen", "trigger": {"type": "commentAdded"},
+                    "actions": [{"type": "addComment", "text": "Seen."}]});
+                things.automation = post("automations", rule).await;
+                let file = json!({"fileId": things.file});
+                things.attachment = post(&format!("{card}/attachments"), file).await;
+                let watched =
+                    json!({"blockId": things.block, "blockType": "card", "userId": self.me});
+                made(client, &format!("{ROOT_WS}/subscriptions"), &watched).await;
+            }
         }
+        things
     }
 
-    async fn seed_container_common(
-        &self,
-        container: &str,
-        kind: ContainerKind,
-    ) -> (String, String, String) {
+    /// A board, a wiki and a course.
+    async fn three(&self) -> [Things; 3] {
+        [
+            self.make(ContainerKind::Board).await,
+            self.make(ContainerKind::Wiki).await,
+            self.make(ContainerKind::Course).await,
+        ]
+    }
+
+    /// Puts the second user and the team on the container, a file and an open upload in
+    /// it, and turns its link on if its kind has one.
+    async fn share_and_fill(&self, things: &mut Things, kind: ContainerKind) {
         let client = &self.ts.client;
+        let container = &things.container;
         let at = format!("{ROOT_WS}/containers/{container}");
         let member = json!({"containerId": container, "userId": self.other, "role": "editor"});
-        client
-            .post(&format!("{at}/members"), &member)
-            .await
-            .check_done();
-        let assigned = client
-            .put(
-                &format!("{at}/teams/{}", self.team),
-                &json!({"role": "viewer"}),
-            )
-            .await;
-        assert!(assigned.status.is_success(), "{}", assigned.text());
-        let file = Part::bytes(b"kept".to_vec()).file_name("kept.txt");
-        let uploaded = Client::send(
-            client
-                .request(Method::POST, &format!("{at}/files"))
-                .multipart(Form::new().part("file", file)),
-        )
-        .await;
-        uploaded.check_done();
-        let opened =
-            crate::uploads::tus_create_file(client, ROOT_WORKSPACE_ID, container, "parts.bin", 4)
-                .await;
-        opened.check_done();
-        let token = if ContainerKinds::LINKED.holds(kind) {
-            client
-                .post(&format!("{at}/public-link"), &json!({"enabled": true}))
-                .await
-                .check_done();
-            let sharing = client.get(&format!("{at}/public-link")).await.value();
-            text(&sharing, "token")
-        } else {
-            "no-token".to_owned()
-        };
-        (
-            text(&uploaded.value(), "fileId"),
-            opened.header("fvoci-upload-id"),
-            token,
-        )
-    }
-
-    /// A rule of the automations of a board (one with a view), which runs on comments.
-    async fn rule_on(&self, board: &str, view: &str) -> String {
-        if view == UNKNOWN_ID {
-            return UNKNOWN_ID.to_owned();
+        made(client, &format!("{at}/members"), &member).await;
+        let team = format!("{at}/teams/{}", self.team);
+        let assigned = client.put(&team, &json!({"role": "viewer"})).await;
+        assigned.check_done();
+        (things.file, things.upload) = with_a_file(client, ROOT_WORKSPACE_ID, container).await;
+        if ContainerKinds::LINKED.holds(kind) {
+            let link = format!("{at}/public-link");
+            made(client, &link, &json!({"enabled": true})).await;
+            things.token = text(&client.get(&link).await.value(), "token");
         }
-        let rule = json!({"name": "Seen", "trigger": {"type": "commentAdded"},
-            "actions": [{"type": "addComment", "text": "Seen."}]});
-        let rules = format!("{ROOT_WS}/boards/{board}/automations");
-        let made = self.ts.client.post(&rules, &rule).await;
-        made.check_done();
-        text(&made.value(), "id")
-    }
-
-    async fn wiki_page_with_a_comment(&self, wiki: &str) -> (String, String) {
-        let client = &self.ts.client;
-        let pages = format!("{ROOT_WS}/wikis/{wiki}/pages");
-        let page = client.post(&pages, &json!({"title": "a page"})).await;
-        page.check_done();
-        let page = page.value();
-        // A body written to the page is a version of it, as the card's is: an
-        // operation on a card's versions that reached it would find one.
-        let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-            {"type": "text", "text": "written"}
-        ]}]});
-        let page_id = text(&page, "id");
-        client
-            .patch(
-                &format!("{pages}/{page_id}"),
-                &json!({"readAt": page["updatedAt"], "body": body}),
-            )
-            .await
-            .check_ok();
-        let comment = client
-            .post(
-                &format!("{pages}/{page_id}/comments"),
-                &json!({ "body": body }),
-            )
-            .await;
-        comment.check_done();
-        (page_id, text(&comment.value(), "id"))
-    }
-
-    async fn course_meeting_and_exam(&self, course: &str) -> (String, String) {
-        let client = &self.ts.client;
-        let meeting = client
-            .post(
-                &format!("{ROOT_WS}/courses/{course}/meetings"),
-                &json!({"title": "study", "startsAt": 1_800_000_000_000_i64}),
-            )
-            .await;
-        meeting.check_done();
-        let exam = client
-            .post(
-                &format!("{ROOT_WS}/courses/{course}/exams"),
-                &json!({"title": "midterm", "maxScore": 100.0}),
-            )
-            .await;
-        exam.check_done();
-        (text(&meeting.value(), "id"), text(&exam.value(), "id"))
-    }
-
-    async fn course_unit_with_a_comment(&self, course: &str) -> (String, String) {
-        let client = &self.ts.client;
-        let units = format!("{ROOT_WS}/courses/{course}/units");
-        let unit = client.post(&units, &json!({"title": "a unit"})).await;
-        unit.check_done();
-        let unit = unit.value();
-        let unit_id = text(&unit, "id");
-        client
-            .patch(
-                &format!("{units}/{unit_id}"),
-                &json!({"readAt": unit["updatedAt"], "body": said()}),
-            )
-            .await
-            .check_ok();
-        let comment = client
-            .post(
-                &format!("{units}/{unit_id}/comments"),
-                &json!({ "body": said() }),
-            )
-            .await;
-        comment.check_done();
-        (unit_id, text(&comment.value(), "id"))
-    }
-
-    async fn course_review_and_note(&self, course: &str, unit: &str) -> (String, String) {
-        let client = &self.ts.client;
-        let review = client
-            .post(
-                &format!("{ROOT_WS}/courses/{course}/units/{unit}/reviews"),
-                &json!({"intervalDays": 3}),
-            )
-            .await;
-        review.check_done();
-        let note = client
-            .post(
-                &format!("{ROOT_WS}/courses/{course}/units/{unit}/notes"),
-                &json!({"kind": "question", "content": "a study question"}),
-            )
-            .await;
-        note.check_done();
-        (text(&review.value(), "id"), text(&note.value(), "id"))
-    }
-
-    async fn card_with_a_comment(&self, board: &str) -> (String, String, String) {
-        let client = &self.ts.client;
-        let at = format!("{ROOT_WS}/boards/{board}");
-        let view_res = client
-            .post(&format!("{at}/views"), &json!({"title": "Board"}))
-            .await;
-        view_res.check_done();
-        let view = text(&view_res.value()["view"], "id");
-        let card = client
-            .post(&format!("{at}/cards"), &json!({"title": "a card"}))
-            .await;
-        card.check_done();
-        let made = card.value();
-        let card = text(&made, "id");
-        let text_of = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-            {"type": "text", "text": "said"}
-        ]}]});
-        // A body written to the card is the first version of it.
-        client
-            .patch(
-                &format!("{ROOT_WS}/cards/{card}"),
-                &json!({"readAt": made["updatedAt"], "body": text_of}),
-            )
-            .await
-            .check_ok();
-        let comment = client
-            .post(
-                &format!("{at}/cards/{card}/comments"),
-                &json!({"body": text_of}),
-            )
-            .await;
-        comment.check_done();
-        let subscribed = client
-            .post(
-                &format!("{ROOT_WS}/subscriptions"),
-                &json!({
-                    "blockId": card, "blockType": "card", "userId": self.me,
-                }),
-            )
-            .await;
-        subscribed.check_done();
-        (card, view, text(&comment.value(), "id"))
     }
 
     /// Brings `things` to where the operation does something: what it brings back is
     /// in the trash first.
     async fn prepare(&self, operation: &str, things: &Things) {
         self.start_a_thread(operation, things).await;
-        let at = format!("{ROOT_WS}/containers/{}", things.container);
+        let Things {
+            container,
+            block,
+            comment,
+            attachment,
+            view,
+            trip,
+            ..
+        } = things;
         let deleted = match operation {
-            "restoreContainer" | "purgeDeletedContainer" => self.ts.client.delete(&at).await,
+            "restoreContainer" | "purgeDeletedContainer" => format!("containers/{container}"),
             "batchRestoreCards" => {
-                let batch = format!("{ROOT_WS}/boards/{}/cards/batch-delete", things.container);
-                self.ts
-                    .client
-                    .post(&batch, &json!({"cardIds": [things.block]}))
-                    .await
+                let batch = format!("{ROOT_WS}/boards/{container}/cards/batch-delete");
+                let cards = json!({"cardIds": [block]});
+                drop(self.ts.client.post(&batch, &cards).await);
+                return;
             }
             "restoreCardComment" => {
-                let comment = format!(
-                    "{ROOT_WS}/boards/{}/cards/{}/comments/{}",
-                    things.container, things.block, things.comment
-                );
-                self.ts.client.delete(&comment).await
+                format!("boards/{container}/cards/{block}/comments/{comment}")
             }
             "restoreCardAttachment" => {
-                let attachment = format!(
-                    "{ROOT_WS}/boards/{}/cards/{}/attachments/{}",
-                    things.container, things.block, things.attachment
-                );
-                self.ts.client.delete(&attachment).await
+                format!("boards/{container}/cards/{block}/attachments/{attachment}")
             }
-            "restoreBoardView" => {
-                let view = format!(
-                    "{ROOT_WS}/boards/{}/views/{}",
-                    things.container, things.view
-                );
-                self.ts.client.delete(&view).await
-            }
-            "restorePage" => {
-                let page = format!(
-                    "{ROOT_WS}/wikis/{}/pages/{}",
-                    things.container, things.block
-                );
-                self.ts.client.delete(&page).await
-            }
-            "restoreJournalEntry" => {
-                let entry = format!(
-                    "{ROOT_WS}/journals/{}/entries/{}",
-                    things.container, things.block
-                );
-                self.ts.client.delete(&entry).await
-            }
-            "restorePageComment" => {
-                let comment = format!(
-                    "{ROOT_WS}/wikis/{}/pages/{}/comments/{}",
-                    things.container, things.block, things.comment
-                );
-                self.ts.client.delete(&comment).await
-            }
-            "restoreUnit" => {
-                let unit = format!(
-                    "{ROOT_WS}/courses/{}/units/{}",
-                    things.container, things.block
-                );
-                self.ts.client.delete(&unit).await
-            }
+            "restoreBoardView" => format!("boards/{container}/views/{view}"),
+            "restorePage" => format!("wikis/{container}/pages/{block}"),
+            "restoreJournalEntry" => format!("journals/{container}/entries/{block}"),
+            "restorePageComment" => format!("wikis/{container}/pages/{block}/comments/{comment}"),
+            "restoreUnit" => format!("courses/{container}/units/{block}"),
             "restoreTripNoteComment" => {
-                let comment = format!(
-                    "{ROOT_WS}/trips/{}/notes/{}/comments/{}",
-                    things.container, things.trip.note, things.trip.comment
-                );
-                self.ts.client.delete(&comment).await
+                let TripIds { note, comment, .. } = trip;
+                format!("trips/{container}/notes/{note}/comments/{comment}")
             }
-            "restoreUnitComment" => {
-                let comment = format!(
-                    "{ROOT_WS}/courses/{}/units/{}/comments/{}",
-                    things.container, things.block, things.comment
-                );
-                self.ts.client.delete(&comment).await
-            }
+            "restoreUnitComment" => format!("courses/{container}/units/{block}/comments/{comment}"),
             _ => return,
         };
         // Whether it went is what the operation itself shows: a wiki's card cannot go.
-        drop(deleted);
+        let path = format!("{ROOT_WS}/{deleted}");
+        drop(self.ts.client.delete(&path).await);
     }
 
     /// Sends the operation about `things`.
@@ -518,79 +279,60 @@ impl World {
         operation: &str,
         things: &Things,
     ) -> ApiResponse {
-        let block = &things.block;
-        let path = reached::never_made(template.trim_start_matches("/api/v1"))
-            .replace("{workspaceId}", &things.workspace)
-            .replace("{containerId}", &things.container)
-            .replace("{diaryId}", &things.container)
-            .replace("{journalId}", &things.container)
-            .replace("{entryId}", block)
-            .replace("{courseId}", &things.container)
-            .replace("{unitId}", block)
-            .replace("{meetingId}", &things.meeting)
-            .replace("{examId}", &things.exam)
-            .replace("{reviewId}", &things.review)
-            .replace(
-                "{noteId}",
-                if template.contains("/trips/") {
-                    &things.trip.note
-                } else {
-                    &things.note
-                },
-            )
-            .replace("{tripId}", &things.container)
-            .replace("{travelerId}", &things.trip.traveler)
-            .replace("{expenseId}", &things.trip.expense)
-            .replace("{monthDay}", "11-21")
-            .replace("{boardId}", &things.container)
-            .replace("{wikiId}", &things.container)
-            .replace("{cardId}", block)
-            .replace("{viewId}", &things.view)
-            .replace("{formId}", &things.form)
-            .replace("{automationId}", &things.automation)
-            .replace("{attachmentId}", &things.attachment)
-            .replace("{blockId}", block)
-            .replace("{pageId}", block)
-            .replace(
-                "{commentId}",
-                if template.contains("/trips/") {
-                    &things.trip.comment
-                } else {
-                    &things.comment
-                },
-            )
-            .replace("{fileId}", &things.file)
-            .replace("{uploadId}", &things.upload)
-            .replace(
-                "{userId}",
-                if template.contains("/subscriptions/") {
-                    &self.me
-                } else {
-                    &self.other
-                },
-            )
-            .replace("{teamId}", &self.team)
-            .replace(
-                "{categoryId}",
-                if things.workspace == self.own {
-                    &self.own_category
-                } else {
-                    &self.category
-                },
-            )
-            .replace("{partNumber}", "1")
-            .replace("{version}", "1")
-            .replace("{fromVersion}", "1")
-            .replace("{toVersion}", "1")
-            .replace("{number}", "1") // The board's card is its first.
-            .replace("{leaseId}", "no-lease")
-            .replace("{emoji}", "%F0%9F%91%8D");
-        // The one operation of the table that asks its query for something.
-        let path = if operation == "getDiaryDays" {
-            format!("{path}?from=2026-11-01&to=2026-11-30")
+        let on_a_trip = template.contains("/trips/");
+        let (note, comment) = if on_a_trip {
+            (&things.trip.note, &things.trip.comment)
         } else {
-            path
+            (&things.note, &things.comment)
         };
+        let user = if template.contains("/subscriptions/") {
+            &self.me
+        } else {
+            &self.other
+        };
+        let category = if things.workspace == self.own {
+            &self.own_category
+        } else {
+            &self.category
+        };
+        let mut path = reached::never_made(template.trim_start_matches("/api/v1"));
+        let containers = "containerId diaryId journalId courseId tripId boardId wikiId";
+        let blocks = "entryId unitId cardId blockId pageId";
+        let named: [(&str, &str); 23] = [
+            ("workspaceId", &things.workspace),
+            (containers, &things.container),
+            (blocks, &things.block),
+            ("meetingId", &things.meeting),
+            ("examId", &things.exam),
+            ("reviewId", &things.review),
+            ("noteId", note),
+            ("travelerId", &things.trip.traveler),
+            ("expenseId", &things.trip.expense),
+            ("monthDay", "11-21"),
+            ("viewId", &things.view),
+            ("formId", &things.form),
+            ("automationId", &things.automation),
+            ("attachmentId", &things.attachment),
+            ("commentId", comment),
+            ("fileId", &things.file),
+            ("uploadId", &things.upload),
+            ("userId", user),
+            ("teamId", &self.team),
+            ("categoryId", category),
+            // The board's card is its first.
+            ("partNumber version fromVersion toVersion number", "1"),
+            ("leaseId", "no-lease"),
+            ("emoji", "%F0%9F%91%8D"),
+        ];
+        for (parameters, value) in named {
+            for parameter in parameters.split(' ') {
+                path = path.replace(&format!("{{{parameter}}}"), value);
+            }
+        }
+        // The one operation of the table that asks its query for something.
+        if operation == "getDiaryDays" {
+            path.push_str("?from=2026-11-01&to=2026-11-30");
+        }
         let path = self.with_a_thread(path, things).await;
         assert!(
             !path.contains('{'),
@@ -745,6 +487,53 @@ impl Done for ApiResponse {
     }
 }
 
+/// Makes something with a POST, and answers with it.
+async fn made(client: &Client, path: &str, body: &Value) -> Value {
+    let answer = client.post(path, body).await;
+    answer.check_done();
+    answer.value()
+}
+
+/// Makes something with a POST, and answers with its identifier.
+async fn made_id(client: &Client, path: &str, body: &Value) -> String {
+    text(&made(client, path, body).await, "id")
+}
+
+/// Makes a card, a page, a unit or an entry with a POST and writes a body to it, which is
+/// a version of it: an operation on the versions of another kind that reached it would
+/// find one.
+async fn written(client: &Client, path: &str, body: &Value) -> String {
+    let block = made(client, path, body).await;
+    let id = text(&block, "id");
+    let at = match path.split_once("/boards/") {
+        Some((workspace, _)) => format!("{workspace}/cards/{id}"),
+        None => format!("{path}/{id}"),
+    };
+    let change = json!({"readAt": block["updatedAt"], "body": said()});
+    client.patch(&at, &change).await.check_ok();
+    id
+}
+
+/// Puts a file in the container and opens an upload to it: their identifiers.
+async fn with_a_file(client: &Client, workspace: &str, container: &str) -> (String, String) {
+    let file = Part::bytes(b"kept".to_vec()).file_name("kept.txt");
+    let request = client.request(
+        Method::POST,
+        &format!("/w/{workspace}/containers/{container}/files"),
+    );
+    let uploaded = Client::send(request.multipart(Form::new().part("file", file))).await;
+    uploaded.check_done();
+    let opened =
+        crate::uploads::tus_create_file(client, workspace, container, "parts.bin", 4).await;
+    opened.check_done();
+    let file = text(&uploaded.value(), "fileId");
+    (file, opened.header("fvoci-upload-id"))
+}
+
+fn private() -> Value {
+    json!({"visibility": "private"})
+}
+
 /// A text, as a body or a comment says it.
 fn said() -> Value {
     json!({"type": "doc", "content": [{"type": "paragraph", "content": [
@@ -804,59 +593,49 @@ fn the_table_has_a_row_for_every_operation_that_names_a_board_and_for_no_other()
 /// it does to the board.
 #[tokio::test]
 async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_as_for_nothing() {
+    const KINDS: [ContainerKind; 5] = [
+        ContainerKind::Board,
+        ContainerKind::Wiki,
+        ContainerKind::Journal,
+        ContainerKind::Course,
+        ContainerKind::Trip,
+    ];
     let world = World::start().await;
     let mut wrong = Vec::new();
     for (method, template, operation) in operations_that_name_one() {
         let Some((_, reaches)) = REACHED.iter().find(|(name, _)| *name == operation) else {
             continue;
         };
-        let (board, wiki, journal, course, trip) = (
-            world.make(ContainerKind::Board).await,
-            world.make(ContainerKind::Wiki).await,
-            world.make(ContainerKind::Journal).await,
-            world.make(ContainerKind::Course).await,
-            world.make(ContainerKind::Trip).await,
-        );
-        for things in [&board, &wiki, &journal, &course, &trip] {
+        let mut made = Vec::new();
+        for kind in KINDS {
+            made.push(world.make(kind).await);
+        }
+        for things in &made {
             world.prepare(&operation, things).await;
         }
         let ask = async |things: &Things| world.ask(&method, &template, &operation, things).await;
         let nothing = ask(&Things::nothing()).await;
-        let (of_board, of_wiki, of_journal, of_course, of_trip) = (
-            ask(&board).await,
-            ask(&wiki).await,
-            ask(&journal).await,
-            ask(&course).await,
-            ask(&trip).await,
-        );
-        let matches_row = |kind: ContainerKind, answer: &ApiResponse| {
-            if reaches.holds(kind) {
-                answer.problem() != nothing.problem()
+        let mut right = true;
+        let mut answers = Vec::new();
+        for (kind, things) in KINDS.into_iter().zip(&made) {
+            let answer = ask(things).await;
+            let as_nothing = answer.problem() == nothing.problem();
+            right &= if reaches.holds(kind) {
+                !as_nothing
             } else {
-                answer.problem() == nothing.problem() && !answer.status.is_success()
-            }
-        };
-        let right = matches_row(ContainerKind::Board, &of_board)
-            && matches_row(ContainerKind::Wiki, &of_wiki)
-            && matches_row(ContainerKind::Journal, &of_journal)
-            && matches_row(ContainerKind::Course, &of_course)
-            && matches_row(ContainerKind::Trip, &of_trip);
+                as_nothing && !answer.status.is_success()
+            };
+            answers.push(format!("{kind:?}={:?}", answer.problem()));
+        }
         // A user has only so many uploads open at once.
-        for things in [&board, &wiki, &journal, &course, &trip] {
-            drop(
-                crate::uploads::tus_terminate(&world.ts.client, ROOT_WORKSPACE_ID, &things.upload)
-                    .await,
-            );
+        for Things { upload, .. } in &made {
+            let ended = crate::uploads::tus_terminate(&world.ts.client, ROOT_WORKSPACE_ID, upload);
+            drop(ended.await);
         }
         if !right {
             wrong.push(format!(
-                "{operation} ({method} {template}) reaches {reaches:?}: board={:?}, wiki={:?}, \
-                 journal={:?}, course={:?}, trip={:?}, nothing={:?}",
-                of_board.problem(),
-                of_wiki.problem(),
-                of_journal.problem(),
-                of_course.problem(),
-                of_trip.problem(),
+                "{operation} ({method} {template}) reaches {reaches:?}: {}, nothing={:?}",
+                answers.join(", "),
                 nothing.problem()
             ));
         }
@@ -869,91 +648,29 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
 /// each with a file, an open upload, and what it holds written once: a card, a page, the
 /// entry of a day, each with a body. Nobody else is on any of them, and none has a link:
 /// a space has no people.
-async fn make_in_own_space(world: &World, own: &str) -> [Things; 4] {
-    let client = &world.ts.client;
-    let ws = format!("/w/{own}");
-    let body = json!({"readAt": 0, "body": said()});
-    let written = |made: &Value| {
-        let mut body = body.clone();
-        body["readAt"] = made["updatedAt"].clone();
-        body
-    };
+async fn make_in_own_space(world: &World) -> [Things; 4] {
+    let (client, own) = (&world.ts.client, &world.own);
     let mut made = Vec::new();
-    for kind in ["boards", "wikis", "diaries", "courses"] {
-        let new = if kind == "diaries" {
-            json!({})
-        } else {
-            json!({"visibility": "private"})
-        };
-        let container = client.post(&format!("{ws}/{kind}"), &new).await;
-        container.check_done();
-        let container = text(&container.value(), "id");
-        let at = format!("{ws}/containers/{container}");
-        let block = match kind {
-            "boards" => {
-                let card = client
-                    .post(
-                        &format!("{ws}/boards/{container}/cards"),
-                        &json!({"title": "a card"}),
-                    )
-                    .await;
-                card.check_done();
-                let id = text(&card.value(), "id");
-                let patched = client
-                    .patch(&format!("{ws}/cards/{id}"), &written(&card.value()))
-                    .await;
-                patched.check_ok();
-                id
-            }
-            "wikis" => {
-                let pages = format!("{ws}/wikis/{container}/pages");
-                let page = client.post(&pages, &json!({"title": "a page"})).await;
-                page.check_done();
-                let id = text(&page.value(), "id");
-                client
-                    .patch(&format!("{pages}/{id}"), &written(&page.value()))
-                    .await
-                    .check_ok();
-                id
-            }
-            "courses" => {
-                let units = format!("{ws}/courses/{container}/units");
-                let unit = client.post(&units, &json!({"title": "a unit"})).await;
-                unit.check_done();
-                let id = text(&unit.value(), "id");
-                client
-                    .patch(&format!("{units}/{id}"), &written(&unit.value()))
-                    .await
-                    .check_ok();
-                id
-            }
-            _ => {
-                let entries = format!("{ws}/diaries/{container}/entries");
-                let entry = client.post(&entries, &json!({"date": "2024-11-21"})).await;
-                entry.check_done();
-                let id = text(&entry.value(), "id");
-                client
-                    .patch(&format!("{entries}/{id}"), &written(&entry.value()))
-                    .await
-                    .check_ok();
-                id
-            }
-        };
-        let file = Part::bytes(b"kept".to_vec()).file_name("kept.txt");
-        let uploaded = Client::send(
-            client
-                .request(Method::POST, &format!("{at}/files"))
-                .multipart(Form::new().part("file", file)),
-        )
-        .await;
-        uploaded.check_done();
-        let opened = crate::uploads::tus_create_file(client, own, &container, "parts.bin", 4).await;
-        opened.check_done();
+    for (kind, new, holds, first) in [
+        ("boards", private(), "cards", json!({"title": "a card"})),
+        ("wikis", private(), "pages", json!({"title": "a page"})),
+        (
+            "diaries",
+            json!({}),
+            "entries",
+            json!({"date": "2024-11-21"}),
+        ),
+        ("courses", private(), "units", json!({"title": "a unit"})),
+    ] {
+        let container = made_id(client, &format!("/w/{own}/{kind}"), &new).await;
+        let blocks = format!("/w/{own}/{kind}/{container}/{holds}");
+        let block = written(client, &blocks, &first).await;
+        let (file, upload) = with_a_file(client, own, &container).await;
         made.push(Things {
             container,
             block,
-            file: text(&uploaded.value(), "fileId"),
-            upload: opened.header("fvoci-upload-id"),
+            file,
+            upload,
             ..Things::nothing_in(own)
         });
     }
@@ -976,18 +693,19 @@ async fn a_diary_is_there_to_the_operations_of_its_rows_and_to_no_other() {
         let Some((_, reaches)) = REACHED.iter().find(|(name, _)| *name == operation) else {
             continue;
         };
-        let [board, wiki, diary, course] = make_in_own_space(&world, &own).await;
-        let entry = format!(
-            "/w/{own}/diaries/{}/entries/{}",
-            diary.container, diary.block
-        );
-        match operation.as_str() {
+        let [board, wiki, diary, course] = make_in_own_space(&world).await;
+        let Things {
+            container, block, ..
+        } = &diary;
+        let deleted = match operation.as_str() {
             "restoreContainer" | "purgeDeletedContainer" => {
-                let at = format!("/w/{own}/containers/{}", diary.container);
-                client.delete(&at).await.check_done();
+                Some(format!("/w/{own}/containers/{container}"))
             }
-            "restoreDiaryEntry" => client.delete(&entry).await.check_done(),
-            _ => {}
+            "restoreDiaryEntry" => Some(format!("/w/{own}/diaries/{container}/entries/{block}")),
+            _ => None,
+        };
+        if let Some(path) = deleted {
+            client.delete(&path).await.check_done();
         }
         let ask = async |things: &Things| world.ask(&method, &template, &operation, things).await;
         let nothing = ask(&Things::nothing_in(&own)).await;
@@ -1025,46 +743,86 @@ async fn a_diary_is_there_to_the_operations_of_its_rows_and_to_no_other() {
     world.ts.teardown().await;
 }
 
-/// The lists of a user's own space are of one kind each, the diary's among them, and no
-/// workspace of an organization of people lists a diary or makes one.
+/// The identifiers of what a list answers with, in its order.
+fn ids(listed: &ApiResponse) -> Vec<String> {
+    let listed = listed.value();
+    let listed = listed.as_array().expect("a list");
+    listed.iter().map(|entry| text(entry, "id")).collect()
+}
+
+/// The lists of the workspace at `ws` are of one kind each and hold what was made of it,
+/// and its search for boards finds a board alone.
+async fn check_lists(client: &Client, ws: &str, made: &[(&str, &str, &Things)]) {
+    for (list, kind, things) in made {
+        let listed = client.get(&format!("{ws}/{list}")).await;
+        assert_eq!(ids(&listed), [things.container.as_str()], "{list}");
+        assert_eq!(listed.value()[0]["kind"], *kind, "{list}");
+        let at = format!("{ws}/containers/{}", things.container);
+        let titled = client.patch(&at, &json!({"title": "findable"})).await;
+        titled.check_done();
+    }
+    let found = client.get(&format!("{ws}/boards/search?q=findable")).await;
+    let board = made[0].2.container.as_str();
+    assert_eq!(ids(&found), [board], "the search is for boards");
+}
+
+/// The archive of the workspace at `ws` holds what was made, of every kind, and nothing
+/// else; and so does the trash once all of it is deleted, which says of each its kind.
+async fn check_archive_and_trash(client: &Client, ws: &str, made: &[(&str, &str, &Things)]) {
+    let exported = client.get(&format!("{ws}/archive/export")).await;
+    exported.check_done();
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(exported.body))
+        .expect("the export is an archive");
+    let exported: BTreeSet<String> = archive
+        .file_names()
+        .filter_map(Result::ok)
+        .filter_map(|name| name.strip_suffix("/container.jsonl").map(str::to_owned))
+        .collect();
+    let all = made.iter().map(|(_, _, things)| things.container.clone());
+    assert_eq!(exported, all.collect(), "the export is of every kind made");
+
+    let mut deleted = BTreeSet::new();
+    for (_, kind, things) in made {
+        let at = format!("{ws}/containers/{}", things.container);
+        client.delete(&at).await.check_done();
+        deleted.insert(((*kind).to_owned(), things.container.clone()));
+    }
+    let trash = client.get(&format!("{ws}/trash/containers")).await;
+    trash.check_done();
+    let trash = trash.value();
+    let trash = trash.as_array().expect("a list");
+    assert_eq!(trash.len(), made.len(), "each once: {trash:?}");
+    let listed = trash.iter().map(|one| (text(one, "kind"), text(one, "id")));
+    assert_eq!(listed.collect::<BTreeSet<_>>(), deleted, "all of them");
+}
+
+/// The lists, the archive and the trash of a user's own space are of their kinds, the
+/// diary's among them, and no workspace of an organization of people lists a diary or
+/// makes one.
 #[tokio::test]
 async fn the_lists_of_an_own_space_are_of_their_kinds() {
     let world = World::start().await;
     let client = &world.ts.client;
-    let own = world.own.clone();
-    let ws = format!("/w/{own}");
-    let [board, wiki, diary, course] = make_in_own_space(&world, &own).await;
-    for (list, of) in [
-        ("boards", &board),
-        ("wikis", &wiki),
-        ("diaries", &diary),
-        ("courses", &course),
-    ] {
-        let listed = client.get(&format!("{ws}/{list}")).await;
-        assert_eq!(ids(&listed), std::slice::from_ref(&of.container), "{list}");
-    }
+    let ws = format!("/w/{}", world.own);
+    let [board, wiki, diary, course] = make_in_own_space(&world).await;
+    let made = [
+        ("boards", "board", &board),
+        ("wikis", "wiki", &wiki),
+        ("diaries", "diary", &diary),
+        ("courses", "course", &course),
+    ];
     let diaries = client.get(&format!("{ws}/diaries")).await.value();
-    assert_eq!(
-        (&diaries[0]["kind"], &diaries[0]["visibility"]),
-        (&json!("diary"), &json!("private"))
-    );
-    for things in [&board, &wiki, &diary, &course] {
-        let at = format!("{ws}/containers/{}", things.container);
-        client
-            .patch(&at, &json!({"title": "findable"}))
-            .await
-            .check_done();
-    }
-    let found = client.get(&format!("{ws}/boards/search?q=findable")).await;
-    assert_eq!(ids(&found), std::slice::from_ref(&board.container));
-    // The workspace of an organization of people lists no diary, and makes none.
-    let elsewhere = client.get(&format!("{ROOT_WS}/diaries")).await;
-    let nowhere = client.get(&format!("/w/{UNKNOWN_ID}/diaries")).await;
-    assert_eq!(elsewhere.problem(), nowhere.problem());
-    assert_eq!(elsewhere.status, reqwest::StatusCode::NOT_FOUND);
-    let made = client.post(&format!("{ROOT_WS}/diaries"), &json!({})).await;
-    assert_eq!(made.problem(), nowhere.problem());
+    assert_eq!(diaries[0]["visibility"], "private");
+    check_lists(client, &ws, &made).await;
+    check_archive_and_trash(client, &ws, &made).await;
 
+    // The workspace of an organization of people lists no diary, and makes none.
+    let diaries = format!("{ROOT_WS}/diaries");
+    let nowhere = client.get(&format!("/w/{UNKNOWN_ID}/diaries")).await;
+    nowhere.check_not_found();
+    assert_eq!(client.get(&diaries).await.problem(), nowhere.problem());
+    let posted = client.post(&diaries, &json!({})).await;
+    assert_eq!(posted.problem(), nowhere.problem());
     world.ts.teardown().await;
 }
 
@@ -1074,35 +832,35 @@ async fn the_lists_of_an_own_space_are_of_their_kinds() {
 async fn what_names_a_diary_in_a_body_is_refused() {
     let world = World::start().await;
     let client = &world.ts.client;
-    let own = world.own.clone();
-    let ws = format!("/w/{own}");
-    let [_, _, diary, _] = make_in_own_space(&world, &own).await;
-    let one = client
-        .post(
-            &format!("{ws}/boards"),
-            &json!({"visibility": "private", "kind": "diary"}),
-        )
-        .await;
-    one.check_bad_request();
-    assert_eq!(one.refused_at(), "/kind", "{}", one.text());
-    // Nor is a diary entry a block to subscribe to.
-    let subscribe = |block: &str| {
-        json!({
-            "blockId": block, "blockType": "entry", "userId": world.me,
-        })
-    };
-    let (to_entry, to_nothing) = (
-        client
-            .post(&format!("{ws}/subscriptions"), &subscribe(&diary.block))
-            .await,
-        client
-            .post(&format!("{ws}/subscriptions"), &subscribe(UNKNOWN_ID))
-            .await,
-    );
-    to_entry.check_not_found();
-    assert_eq!(to_entry.problem(), to_nothing.problem());
+    let ws = format!("/w/{}", world.own);
+    let [_, _, diary, _] = make_in_own_space(&world).await;
+    refuse_a_board_of_kinds(client, &ws, &["diary"]).await;
+    refuse_to_subscribe(&world, &ws, &diary.block, "entry").await;
     assert_eq!(ids(&client.get(&format!("{ws}/diaries")).await).len(), 1);
     world.ts.teardown().await;
+}
+
+/// `POST /boards` makes a board and nothing else, and says what it refuses.
+async fn refuse_a_board_of_kinds(client: &Client, ws: &str, kinds: &[&str]) {
+    for kind in kinds {
+        let body = json!({"visibility": "private", "kind": kind});
+        let one = client.post(&format!("{ws}/boards"), &body).await;
+        one.check_bad_request();
+        assert_eq!(one.refused_at(), "/kind", "{kind}: {}", one.text());
+    }
+}
+
+/// The block is no block to subscribe to: refused as one that does not exist.
+async fn refuse_to_subscribe(world: &World, ws: &str, block: &str, block_type: &str) {
+    let subscribe = async |block: &str| {
+        let body = json!({"blockId": block, "blockType": block_type, "userId": world.me});
+        let client = &world.ts.client;
+        client.post(&format!("{ws}/subscriptions"), &body).await
+    };
+    let refused = subscribe(block).await;
+    refused.check_not_found();
+    let of_nothing = subscribe(UNKNOWN_ID).await;
+    assert_eq!(refused.problem(), of_nothing.problem(), "{block_type}");
 }
 
 /// The AI assistant is asked about a card of a board, a page of a wiki, and a unit of a
@@ -1120,17 +878,13 @@ async fn the_assistant_reaches_a_card_and_a_page_and_nothing_of_a_diary() {
     let client = &world.ts.client;
     let org_id = crate::oidc::org_of(&world.ts).await;
     set(client, &org_id, &json!({"enabled": true})).await;
-    let own = world.own.clone();
-    let ws = format!("/w/{own}");
-    let [board, wiki, diary, course] = make_in_own_space(&world, &own).await;
-    let own_chapter = client
-        .post(
-            &format!("{ws}/courses/{}/units", course.container),
-            &json!({"title": "a chapter", "kind": "chapter"}),
-        )
-        .await;
-    own_chapter.check_done();
-    let own_chapter_id = text(&own_chapter.value(), "id");
+    let ws = format!("/w/{}", world.own);
+    let [board, wiki, diary, course] = make_in_own_space(&world).await;
+    let unit_of = async |ws: &str, course: &str, unit: Value| {
+        made_id(client, &format!("{ws}/courses/{course}/units"), &unit).await
+    };
+    let a_chapter = json!({"title": "a chapter", "kind": "chapter"});
+    let own_chapter = unit_of(&ws, &course.container, a_chapter.clone()).await;
     let ask = async |ws: &str, container: &str, block: &str| {
         let place = Place {
             ws: ws.to_owned(),
@@ -1150,7 +904,7 @@ async fn the_assistant_reaches_a_card_and_a_page_and_nothing_of_a_diary() {
         (&diary.container, &diary.block),
         (&diary.container, &board.block),
         (&board.container, &diary.block),
-        (&course.container, &own_chapter_id),
+        (&course.container, &own_chapter),
         (&course.container, &board.block),
         (&board.container, &course.block),
     ] {
@@ -1162,354 +916,103 @@ async fn the_assistant_reaches_a_card_and_a_page_and_nothing_of_a_diary() {
     let page = a_page(client, ROOT_WS).await;
     assist(client, &card, "summarize").await.check_ok();
     assist(client, &page, "checklist").await.check_ok();
-    let made_course = client
-        .post(
-            &format!("{ROOT_WS}/courses"),
-            &json!({"visibility": "private"}),
-        )
-        .await;
-    made_course.check_done();
-    let course_id = text(&made_course.value(), "id");
-    let unit = client
-        .post(
-            &format!("{ROOT_WS}/courses/{course_id}/units"),
-            &json!({"title": "a unit"}),
-        )
-        .await;
-    unit.check_done();
-    let unit_id = text(&unit.value(), "id");
-    let unit_place = Place {
-        ws: ROOT_WS.to_owned(),
-        container: course_id.clone(),
-        block: unit_id.clone(),
-    };
-    assist(client, &unit_place, "summarize").await.check_ok();
-    let chapter = client
-        .post(
-            &format!("{ROOT_WS}/courses/{course_id}/units"),
-            &json!({"title": "a chapter", "kind": "chapter"}),
-        )
-        .await;
-    chapter.check_done();
-    let chapter_id = text(&chapter.value(), "id");
+    let course = made_id(client, &format!("{ROOT_WS}/courses"), &private()).await;
+    let unit = unit_of(ROOT_WS, &course, json!({"title": "a unit"})).await;
+    ask(ROOT_WS, &course, &unit).await.check_ok();
+    let chapter = unit_of(ROOT_WS, &course, a_chapter).await;
     let in_org = ask(ROOT_WS, UNKNOWN_ID, UNKNOWN_ID).await;
     for (container, block) in [
-        (course_id.as_str(), chapter_id.as_str()),
-        (diary.container.as_str(), diary.block.as_str()),
-        (card.container.as_str(), unit_id.as_str()),
-        (course_id.as_str(), card.block.as_str()),
-        (card.container.as_str(), diary.block.as_str()),
+        (&course, &chapter),
+        (&diary.container, &diary.block),
+        (&card.container, &unit),
+        (&course, &card.block),
+        (&card.container, &diary.block),
     ] {
         let answer = ask(ROOT_WS, container, block).await;
         assert_eq!(answer.problem(), in_org.problem(), "{container} {block}");
     }
-    assert_eq!(
-        fake.count(),
-        3,
-        "the card, the page, and the course unit were sent, and nothing else"
-    );
+    assert_eq!(fake.count(), 3, "the card, the page and the unit were sent");
     world.ts.teardown().await;
     fake.stop();
 }
 
-/// The archive and the trash of a user's own space hold all three kinds, and the trash
-/// says of each which it is.
-#[tokio::test]
-async fn the_archive_and_the_trash_of_an_own_space_hold_every_kind() {
-    let world = World::start().await;
-    let client = &world.ts.client;
-    let own = world.own.clone();
-    let ws = format!("/w/{own}");
-    let [board, wiki, diary, course] = make_in_own_space(&world, &own).await;
-    let exported = client.get(&format!("{ws}/archive/export")).await;
-    exported.check_done();
-    let archive = zip::ZipArchive::new(std::io::Cursor::new(exported.body))
-        .expect("the export is an archive");
-    let exported: BTreeSet<String> = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .filter_map(|name| name.strip_suffix("/container.jsonl").map(str::to_owned))
-        .collect();
-    let all: BTreeSet<String> = [&board, &wiki, &diary, &course]
-        .into_iter()
-        .map(|things| things.container.clone())
-        .collect();
-    assert_eq!(
-        exported, all,
-        "the export is of boards, wikis, diaries and courses"
-    );
-
-    for things in [&board, &wiki, &diary, &course] {
-        let at = format!("{ws}/containers/{}", things.container);
-        client.delete(&at).await.check_done();
-    }
-    let trash = client.get(&format!("{ws}/trash/containers")).await;
-    trash.check_done();
-    let mut listed: Vec<(String, String)> = trash
-        .value()
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|entry| (text(entry, "kind"), text(entry, "id")))
-        .collect();
-    listed.sort();
-    assert_eq!(
-        listed,
-        [
-            ("board".to_owned(), board.container.clone()),
-            ("course".to_owned(), course.container.clone()),
-            ("diary".to_owned(), diary.container.clone()),
-            ("wiki".to_owned(), wiki.container.clone()),
-        ]
-    );
-    world.ts.teardown().await;
-}
-
-/// The identifiers of what a list answers with, in its order.
-fn ids(listed: &ApiResponse) -> Vec<String> {
-    let listed = listed.value();
-    let listed = listed.as_array().expect("a list");
-    listed.iter().map(|entry| text(entry, "id")).collect()
-}
-
-/// The lists of boards and the search are of one kind each; the trash of boards and the
-/// archive of the workspace hold both, and the trash says of each which it is.
-/// A trip in the root workspace, whose own archive and Markdown are refused: a trip has
-/// no archive.
-async fn make_a_trip_without_archive(world: &World) {
-    let client = &world.ts.client;
-    let trip = world.make(ContainerKind::Trip).await;
-    let trip_at = format!("{ROOT_WS}/containers/{}", trip.container);
-    for export in ["archive", "markdown"] {
-        let refused = client.get(&format!("{trip_at}/{export}/export")).await;
-        assert_eq!(
-            refused.status,
-            reqwest::StatusCode::BAD_REQUEST,
-            "{export}: {}",
-            refused.text()
-        );
-    }
-}
-
+/// The lists of boards and the search are of one kind each; the trash and the archive of
+/// the workspace hold them all, and the trash says of each which it is. A trip is in no
+/// archive, and its own archive and Markdown are refused.
 #[tokio::test]
 async fn every_list_is_of_its_kinds() {
     let world = World::start().await;
     let client = &world.ts.client;
-    let (board, wiki, course) = (
-        world.make(ContainerKind::Board).await,
-        world.make(ContainerKind::Wiki).await,
-        world.make(ContainerKind::Course).await,
-    );
-    let (the_board, the_wiki, the_course) = (
-        std::slice::from_ref(&board.container),
-        std::slice::from_ref(&wiki.container),
-        std::slice::from_ref(&course.container),
-    );
-
-    let boards = client.get(&format!("{ROOT_WS}/boards")).await;
-    assert_eq!(ids(&boards), the_board);
-    let wikis = client.get(&format!("{ROOT_WS}/wikis")).await;
-    assert_eq!(ids(&wikis), the_wiki);
-    let courses = client.get(&format!("{ROOT_WS}/courses")).await;
-    assert_eq!(ids(&courses), the_course);
-    assert_eq!(courses.value()[0]["kind"], "course");
-    assert_eq!(wikis.value()[0]["kind"], "wiki");
-    assert_eq!(boards.value()[0]["kind"], "board");
-    let titled = json!({"title": "findable"});
-    for things in [&board, &wiki, &course] {
-        let at = format!("{ROOT_WS}/containers/{}", things.container);
-        client.patch(&at, &titled).await.check_done();
+    let [board, wiki, course] = world.three().await;
+    let made = [
+        ("boards", "board", &board),
+        ("wikis", "wiki", &wiki),
+        ("courses", "course", &course),
+    ];
+    check_lists(client, ROOT_WS, &made).await;
+    let trip = world.make(ContainerKind::Trip).await;
+    let trip = format!("{ROOT_WS}/containers/{}", trip.container);
+    for export in ["archive", "markdown"] {
+        let refused = client.get(&format!("{trip}/{export}/export")).await;
+        refused.check_bad_request();
     }
-    let found = client
-        .get(&format!("{ROOT_WS}/boards/search?q=findable"))
-        .await;
-    assert_eq!(ids(&found), the_board, "the search is for boards");
-    // A trip has no archive: the workspace's is without it.
-    make_a_trip_without_archive(&world).await;
-    let exported = client.get(&format!("{ROOT_WS}/archive/export")).await;
-    exported.check_done();
-    let archive = zip::ZipArchive::new(std::io::Cursor::new(exported.body))
-        .expect("the export is an archive");
-    let boards_in: BTreeSet<String> = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .filter_map(|name| name.strip_suffix("/container.jsonl").map(str::to_owned))
-        .collect();
-    let all = BTreeSet::from([
-        board.container.clone(),
-        wiki.container.clone(),
-        course.container.clone(),
-    ]);
-    assert_eq!(
-        boards_in, all,
-        "the export is of boards, wikis and courses, no trip"
-    );
+    check_archive_and_trash(client, ROOT_WS, &made).await;
 
-    for things in [&board, &wiki, &course] {
-        let at = format!("{ROOT_WS}/containers/{}", things.container);
-        client.delete(&at).await.check_done();
-    }
-    let trash = client.get(&format!("{ROOT_WS}/trash/containers")).await;
-    trash.check_done();
-    let mut listed: Vec<(String, String)> = trash
-        .value()
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|entry| (text(entry, "kind"), text(entry, "id")))
-        .collect();
-    listed.sort();
-    assert_eq!(
-        listed,
-        [
-            ("board".to_owned(), board.container.clone()),
-            ("course".to_owned(), course.container.clone()),
-            ("wiki".to_owned(), wiki.container.clone()),
-        ]
-    );
     // A card in the trash says no kind.
-    let again = client
-        .post(
-            &format!("{ROOT_WS}/containers/{}/restore", board.container),
-            &json!({}),
-        )
-        .await;
-    again.check_done();
-    client
-        .post(
-            &format!("{ROOT_WS}/boards/{}/cards/batch-delete", board.container),
-            &json!({"cardIds": [board.block]}),
-        )
-        .await
-        .check_done();
-    let cards = client
-        .get(&format!("{ROOT_WS}/boards/{}/trash/cards", board.container))
-        .await;
-    assert_eq!(ids(&cards), std::slice::from_ref(&board.block));
+    let Things {
+        container, block, ..
+    } = &board;
+    let restore = format!("{ROOT_WS}/containers/{container}/restore");
+    client.post(&restore, &json!({})).await.check_done();
+    let batch = format!("{ROOT_WS}/boards/{container}/cards/batch-delete");
+    let deleted = client.post(&batch, &json!({"cardIds": [block]})).await;
+    deleted.check_done();
+    let cards = format!("{ROOT_WS}/boards/{container}/trash/cards");
+    let cards = client.get(&cards).await;
+    assert_eq!(ids(&cards), std::slice::from_ref(block));
     assert!(cards.value()[0].get("kind").is_none(), "{}", cards.text());
     world.ts.teardown().await;
 }
 
 /// What makes a board by a body makes no wiki or course, and nothing else is made or
-/// changed by the refusal. The board a guest is invited to may be a wiki.
+/// changed by the refusal. The board a guest is invited to may be a wiki. A course unit
+/// accepts subscriptions; a chapter does not.
 #[tokio::test]
 async fn a_board_is_made_no_other_kind_and_a_guest_is_invited_to_every_kind() {
     let world = World::start().await;
     let client = &world.ts.client;
-    let (board, wiki, course) = (
-        world.make(ContainerKind::Board).await,
-        world.make(ContainerKind::Wiki).await,
-        world.make(ContainerKind::Course).await,
-    );
-
-    assert_board_creation_refuses_other_kinds(client).await;
-    client
-        .put(
-            &format!("{ROOT_WS}/guest-invitations"),
-            &json!({"enabled": true}),
-        )
-        .await
-        .check_done();
-    // A guest is invited to a wiki or a course as to a board.
-    for target in [&wiki.container, &course.container] {
-        client
-            .post(
-                &format!("{ROOT_WS}/invitations"),
-                &json!({"role": "guest", "containerId": target}),
-            )
-            .await
-            .check_done();
+    let [board, wiki, course] = world.three().await;
+    refuse_a_board_of_kinds(client, ROOT_WS, &["wiki", "course", "trip"]).await;
+    for (list, seeded) in [("wikis", &wiki), ("courses", &course)] {
+        let listed = client.get(&format!("{ROOT_WS}/{list}")).await;
+        assert_eq!(ids(&listed), [seeded.container.as_str()], "only the seeded");
     }
 
-    // A course unit accepts subscriptions; a chapter does not.
-    assert_course_subscriptions(&world, &course.container, &course.block).await;
+    let guests = format!("{ROOT_WS}/guest-invitations");
+    client
+        .put(&guests, &json!({"enabled": true}))
+        .await
+        .check_done();
+    for target in [&wiki.container, &course.container] {
+        let guest = json!({"role": "guest", "containerId": target});
+        made(client, &format!("{ROOT_WS}/invitations"), &guest).await;
+    }
+
+    let subscribed = json!({"blockId": course.block, "blockType": "unit", "userId": world.me});
+    made(client, &format!("{ROOT_WS}/subscriptions"), &subscribed).await;
+    let units = format!("{ROOT_WS}/courses/{}/units", course.container);
+    let chapter = json!({"kind": "chapter", "title": "a chapter"});
+    let chapter = made_id(client, &units, &chapter).await;
+    refuse_to_subscribe(&world, ROOT_WS, &chapter, "unit").await;
 
     // The wiki is as it was, and so is the board's card.
-    let read = client
-        .get(&format!("{ROOT_WS}/containers/{}", wiki.container))
-        .await;
-    read.check_done();
-    assert_ne!(read.value()["title"], "changed");
-    let card = client
-        .get(&format!("{ROOT_WS}/cards/{}", board.block))
-        .await;
-    card.check_done();
-    assert_eq!(card.value()["title"], "a card");
+    let wiki = format!("{ROOT_WS}/containers/{}", wiki.container);
+    let read: Value = client.get(&wiki).await.ok_json();
+    assert_ne!(read["title"], "changed");
+    let card = format!("{ROOT_WS}/cards/{}", board.block);
+    let card: Value = client.get(&card).await.ok_json();
+    assert_eq!(card["title"], "a card");
     world.ts.teardown().await;
-}
-
-async fn assert_course_subscriptions(world: &World, course_id: &str, unit_id: &str) {
-    let chapter = world
-        .ts
-        .client
-        .post(
-            &format!("{ROOT_WS}/courses/{course_id}/units"),
-            &json!({"kind": "chapter", "title": "a chapter"}),
-        )
-        .await;
-    chapter.check_done();
-    let chapter_id = text(&chapter.value(), "id");
-    let subscribe = |block: &str, block_type: &str| {
-        json!({
-            "blockId": block, "blockType": block_type, "userId": world.me,
-        })
-    };
-    world
-        .ts
-        .client
-        .post(
-            &format!("{ROOT_WS}/subscriptions"),
-            &subscribe(unit_id, "unit"),
-        )
-        .await
-        .check_done();
-    let (to_chapter, to_nothing) = (
-        world
-            .ts
-            .client
-            .post(
-                &format!("{ROOT_WS}/subscriptions"),
-                &subscribe(&chapter_id, "unit"),
-            )
-            .await,
-        world
-            .ts
-            .client
-            .post(
-                &format!("{ROOT_WS}/subscriptions"),
-                &subscribe(UNKNOWN_ID, "unit"),
-            )
-            .await,
-    );
-    to_chapter.check_not_found();
-    assert_eq!(
-        to_chapter.problem(),
-        to_nothing.problem(),
-        "a course chapter is refused for subscriptions as a missing block"
-    );
-}
-
-async fn assert_board_creation_refuses_other_kinds(client: &Client) {
-    for non_board in ["wiki", "course", "trip"] {
-        let one = client
-            .post(
-                &format!("{ROOT_WS}/boards"),
-                &json!({"visibility": "private", "kind": non_board}),
-            )
-            .await;
-        one.check_bad_request();
-        assert_eq!(one.refused_at(), "/kind", "{non_board}: {}", one.text());
-    }
-    assert_eq!(
-        ids(&client.get(&format!("{ROOT_WS}/wikis")).await).len(),
-        1,
-        "only the seeded wiki exists"
-    );
-    assert_eq!(
-        ids(&client.get(&format!("{ROOT_WS}/courses")).await).len(),
-        1,
-        "only the seeded course exists"
-    );
 }
 
 /// The audit of the workspace names the wiki an administrator of the workspace put
@@ -1518,34 +1021,25 @@ async fn assert_board_creation_refuses_other_kinds(client: &Client) {
 async fn the_audit_names_a_wiki_as_it_names_a_board() {
     let world = World::start().await;
     let (administrator, maker) = (&world.ts.client, &world.ts.client2);
-    let mut made = Vec::new();
-    for (path, title) in [
+    let named = [
         ("boards", "Roadmap"),
         ("wikis", "Plans"),
         ("courses", "Curriculum"),
-    ] {
-        let container = maker
-            .post(
-                &format!("{ROOT_WS}/{path}"),
-                &json!({"visibility": "private", "title": title}),
-            )
-            .await;
-        container.check_done();
-        let id = text(&container.value(), "id");
-        administrator
-            .post(
-                &format!("{ROOT_WS}/containers/{id}/members"),
-                &json!({"containerId": id, "userId": world.me, "role": "admin"}),
-            )
-            .await
-            .check_done();
-        made.push((id, title));
+    ];
+    let mut containers = Vec::new();
+    for (path, title) in named {
+        let new = json!({"visibility": "private", "title": title});
+        let id = made_id(maker, &format!("{ROOT_WS}/{path}"), &new).await;
+        let member = json!({"containerId": id, "userId": world.me, "role": "admin"});
+        let members = format!("{ROOT_WS}/containers/{id}/members");
+        made(administrator, &members, &member).await;
+        containers.push((id, title));
     }
     let audit = administrator.get(&format!("{ROOT_WS}/audit")).await;
     audit.check_done();
     let audit = audit.value();
     let records = audit.as_array().expect("a list");
-    for (id, title) in made {
+    for (id, title) in containers {
         let named: Vec<&Value> = records
             .iter()
             .filter(|record| record["targetId"] == json!(id))
@@ -1563,51 +1057,26 @@ async fn the_audit_names_a_wiki_as_it_names_a_board() {
 async fn a_patch_that_names_a_kind_is_refused() {
     let world = World::start().await;
     let client = &world.ts.client;
-    let (board, wiki, course) = (
-        world.make(ContainerKind::Board).await,
-        world.make(ContainerKind::Wiki).await,
-        world.make(ContainerKind::Course).await,
-    );
+    let [board, wiki, course] = world.three().await;
     for (things, own) in [(&board, "board"), (&wiki, "wiki"), (&course, "course")] {
         let at = format!("{ROOT_WS}/containers/{}", things.container);
         for kind in ["board", "wiki", "course", "page", ""] {
-            let refused = client
-                .patch(&at, &json!({"kind": kind, "title": "changed"}))
-                .await;
+            let patch = json!({"kind": kind, "title": "changed"});
+            let refused = client.patch(&at, &patch).await;
             refused.check_bad_request();
             assert_eq!(refused.refused_at(), "/kind", "{own} as {kind:?}");
         }
         let read = client.get(&at).await.value();
-        assert_eq!(
-            (read["kind"].as_str(), read["title"].as_str()),
-            (Some(own), Some(""))
-        );
-        client
-            .patch(&at, &json!({"unknown": true, "title": "changed"}))
-            .await
-            .check_done();
+        assert_eq!((&read["kind"], &read["title"]), (&json!(own), &json!("")));
+        let patch = json!({"unknown": true, "title": "changed"});
+        client.patch(&at, &patch).await.check_done();
     }
     // Who does not see the board is told it is not there, whatever the patch names.
-    let unseen = client
-        .post(
-            &format!("{ROOT_WS}/boards"),
-            &json!({"visibility": "private"}),
-        )
-        .await;
-    unseen.check_done();
-    let unseen = format!("{ROOT_WS}/containers/{}", text(&unseen.value(), "id"));
-    let (with_kind, without) = (
-        world
-            .ts
-            .client2
-            .patch(&unseen, &json!({"kind": "wiki"}))
-            .await,
-        world
-            .ts
-            .client2
-            .patch(&unseen, &json!({"title": "x"}))
-            .await,
-    );
+    let unseen = made_id(client, &format!("{ROOT_WS}/boards"), &private()).await;
+    let unseen = format!("{ROOT_WS}/containers/{unseen}");
+    let other = &world.ts.client2;
+    let with_kind = other.patch(&unseen, &json!({"kind": "wiki"})).await;
+    let without = other.patch(&unseen, &json!({"title": "x"})).await;
     with_kind.check_not_found();
     assert_eq!(with_kind.problem(), without.problem());
     world.ts.teardown().await;

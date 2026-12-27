@@ -1,37 +1,57 @@
 //! Signing up with the name of an organization, and the links that let others into it.
 
 use fvoci_model::{
-    Container, ContainerVisibility, INVITATION_LIFETIME_MILLIS, Invitation, UserWorkspace,
+    AuditAction, Container, ContainerMember, ContainerRole, ContainerVisibility,
+    INVITATION_LIFETIME_MILLIS, Invitation, UserWorkspace, WorkspaceRole,
 };
+use fvoci_store::Store;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{
-    ApiResponse, Client, ORG_NAME, PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, container_path,
+    ApiResponse, Client, ORG_NAME, PASSWORD, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS,
+    TestServer, UNKNOWN_ID, container_path,
 };
 use crate::own_space::workspaces_and_own;
 
-fn open(config: &mut fvoci_server::config::Configuration) {
-    "open".clone_into(&mut config.org_creation);
-}
-
-/// A registration that starts the organization `organization_name`.
-fn registration(username: &str, organization_name: &str) -> Value {
-    json!({
-        "username": username,
-        "email": format!("{username}@sample.com"),
-        "password": PASSWORD,
-        "organizationName": organization_name,
-    })
-}
-
-/// The account `username` asks for when they accept a link.
+/// The account `username` asks for when they register or accept a link.
 fn account(username: &str) -> Value {
     json!({
         "username": username,
         "email": format!("{username}@sample.com"),
         "password": PASSWORD,
     })
+}
+
+/// Registers `username`, who starts the organization `organization_name`.
+async fn register(th: &TestServer, username: &str, organization_name: &str) -> ApiResponse {
+    let mut registration = account(username);
+    registration["organizationName"] = json!(organization_name);
+    th.anonymous().post("/register", &registration).await
+}
+
+/// Accepts the link of `token` as the client's user.
+async fn accept(client: &Client, token: &str) -> ApiResponse {
+    let body = json!({"token": token});
+    client.post("/invitations/accept", &body).await
+}
+
+/// Accepts the link of `token` without a session, with the account `username` to make.
+async fn accept_as(th: &TestServer, token: &str, username: &str) -> ApiResponse {
+    let body = json!({"token": token, "account": account(username)});
+    th.anonymous().post("/invitations/accept", &body).await
+}
+
+/// Lets a newcomer in by the link of `token`, and signs them in.
+async fn let_in(th: &TestServer, token: &str, username: &str) -> Client {
+    accept_as(th, token, username).await.check_ok();
+    th.login(username, PASSWORD).await
+}
+
+/// Looks at the link of `token`.
+async fn preview(client: &Client, token: &str) -> ApiResponse {
+    let body = json!({"token": token});
+    client.post("/invitations/preview", &body).await
 }
 
 /// What an answer says, without what names the one request.
@@ -44,36 +64,59 @@ fn said(response: &ApiResponse) -> (StatusCode, Value) {
     (response.status, body)
 }
 
-/// Makes a link for members into the root workspace, over the route.
-async fn member_link(client: &Client) -> Invitation {
-    client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/invitations"),
-            &json!({"role": "member"}),
-        )
-        .await
-        .created_json()
+/// What looking at a link that does not exist is answered with.
+async fn no_link(th: &TestServer) -> (StatusCode, Value) {
+    let no_link = said(&preview(&th.anonymous(), "no-such-link").await);
+    assert_eq!(no_link.0, StatusCode::NOT_FOUND, "{no_link:?}");
+    no_link
 }
 
-/// One column of a link, as text; nothing if there is no such link.
-async fn of_the_link(th: &TestServer, link_id: &str, column: &str) -> Vec<String> {
-    th.app
-        .store()
-        .texts_unchecked(&format!(
-            "SELECT CAST({column} AS TEXT) FROM invitations WHERE CAST(id AS TEXT) = '{link_id}'"
-        ))
-        .await
-        .expect("the link is read")
+/// Asks for a link into the root workspace.
+async fn ask_for_a_link(client: &Client, body: &Value) -> ApiResponse {
+    client.post(&format!("{ROOT_WS}/invitations"), body).await
+}
+
+/// Makes a link for members into the root workspace, over the route.
+async fn member_link(client: &Client) -> Invitation {
+    let made = ask_for_a_link(client, &json!({"role": "member"})).await;
+    made.created_json()
+}
+
+/// The token of a link that was just made.
+fn token_of(link: &Invitation) -> &str {
+    link.token.as_deref().expect("the token of a new link")
+}
+
+/// How often the link was used, as text.
+async fn uses(th: &TestServer, link: &Invitation) -> String {
+    of_the_link(th, link, "uses").await
+}
+
+/// One column of a link, as text.
+async fn of_the_link(th: &TestServer, link: &Invitation, column: &str) -> String {
+    let query = format!(
+        "SELECT CAST({column} AS TEXT) FROM invitations WHERE CAST(id AS TEXT) = '{}'",
+        link.id
+    );
+    let mut read = th.app.store().texts_unchecked(&query).await;
+    let read = read.as_mut().expect("the link is read");
+    assert_eq!(read.len(), 1, "one such link");
+    read.remove(0)
+}
+
+async fn rows(store: &Store, table: &str) -> i64 {
+    let rows = store.count_rows(table).await;
+    rows.expect("the rows are counted")
 }
 
 /// How many links the server has stored.
 async fn links(th: &TestServer) -> i64 {
-    th.app
-        .store()
-        .system()
-        .count_rows("invitations")
-        .await
-        .expect("the links are counted")
+    rows(&th.app.store().system(), "invitations").await
+}
+
+async fn registered(th: &TestServer) -> i64 {
+    let users = th.app.registered_user_count().await;
+    users.expect("the users are counted")
 }
 
 /// A server that holds one organization takes registrations until it has its first user, and
@@ -83,26 +126,17 @@ async fn a_server_takes_registrations_until_it_has_its_organization() {
     let th = Setup::native().start().await;
     let options = th.anonymous().get("/login-options").await.value();
     assert_eq!(options["registrationOpen"], json!(true), "{options}");
-
-    th.anonymous()
-        .post("/register", &registration("first", "  The Firm "))
-        .await
-        .check_created();
+    let first = register(&th, "first", "  The Firm ").await;
+    first.check_created();
 
     let options = th.anonymous().get("/login-options").await.value();
     assert_eq!(options["registrationOpen"], json!(false), "{options}");
     assert_eq!(options["organization"]["name"], json!("The Firm"));
-    let refused = th
-        .anonymous()
-        .post("/register", &registration("second", "Another Firm"))
-        .await;
+    let refused = register(&th, "second", "Another Firm").await;
     refused.check_status(StatusCode::FORBIDDEN);
     assert_eq!(refused.error_reason(), "invitation_required");
-    assert_eq!(
-        refused.problem_type(),
-        "/problems/invitation-required",
-        "a kind of its own"
-    );
+    let kind = "/problems/invitation-required";
+    assert_eq!(refused.problem_type(), kind, "a kind of its own");
     // Nobody registers after the first user, whatever they send: no word about the
     // request, and no password hashed.
     for body in [json!({}), json!({"username": "first", "password": "x"})] {
@@ -111,234 +145,153 @@ async fn a_server_takes_registrations_until_it_has_its_organization() {
         assert_eq!(refused.error_reason(), "invitation_required", "{body}");
         assert_eq!(refused.refused_places(), Vec::<String>::new(), "{body}");
     }
-    assert_eq!(
-        th.app.registered_user_count().await.expect("user count"),
-        1,
-        "nobody else got in"
-    );
+    assert_eq!(registered(&th).await, 1, "nobody else got in");
     // Nothing of the refused ones is there: no second organization, and the first
     // keeps its name, which is its first workspace's too, without the white space.
     let first = th.login("first", PASSWORD).await;
     let (workspaces, _own) = workspaces_and_own(&first).await;
     assert_eq!(workspaces.len(), 1, "{workspaces:?}");
     assert_eq!(workspaces[0].name, "The Firm");
-    assert_eq!(workspaces[0].role, fvoci_model::WorkspaceRole::Admin);
-
+    assert_eq!(workspaces[0].role, WorkspaceRole::Admin);
     th.teardown().await;
 }
 
 /// Two who signed up on a server where everybody starts an organization
 /// (`org_creation` is `open`): the server, and each of them with the workspace they
-/// started.
+/// started. Alice also has a board there that is open to its members.
 struct TwoOrganizations {
     th: TestServer,
-    alice: Client,
     alpha: UserWorkspace,
+    board: Container,
     bob: Client,
     beta: UserWorkspace,
+    alice: Client,
 }
 
 async fn two_organizations() -> TwoOrganizations {
     let th = Setup::native()
         .on_an_empty_database()
-        .configure(open)
+        .configure(|config| "open".clone_into(&mut config.org_creation))
         .start()
         .await;
     for (username, name) in [("alice", "Alpha"), ("bob", "Beta")] {
         let options = th.anonymous().get("/login-options").await.value();
         assert_eq!(options["registrationOpen"], json!(true), "{options}");
-        let made = th
-            .anonymous()
-            .post("/register", &registration(username, name))
-            .await;
-        made.check_created();
-        assert_eq!(
-            made.value()["isAdmin"],
-            json!(username == "alice"),
-            "only the first user administers the server"
-        );
+        let made: Value = register(&th, username, name).await.created_json();
+        let first = json!(username == "alice");
+        assert_eq!(made["isAdmin"], first, "only the first administers");
     }
     let alice = th.login("alice", PASSWORD).await;
     let bob = th.login("bob", PASSWORD).await;
     let of = async |client: &Client| -> UserWorkspace {
-        let (workspaces, _own) = workspaces_and_own(client).await;
+        let (mut workspaces, _own) = workspaces_and_own(client).await;
         assert_eq!(workspaces.len(), 1, "the one they started: {workspaces:?}");
-        workspaces
-            .into_iter()
-            .next()
-            .expect("a workspace of their own")
+        workspaces.remove(0)
     };
     let (alpha, beta) = (of(&alice).await, of(&bob).await);
+    let open = json!({"workspaceId": alpha.id, "visibility": "open", "title": "Open"});
+    let made = alice.post(&format!("/w/{}/boards", alpha.id), &open).await;
+    let board: Container = made.created_json();
+    assert_eq!(board.visibility, ContainerVisibility::Open, "{board:?}");
     TwoOrganizations {
         th,
-        alice,
         alpha,
+        board,
         bob,
         beta,
+        alice,
     }
-}
-
-/// Makes a board of the workspace that is open to its members.
-async fn open_board(client: &Client, workspace_id: &str) -> Container {
-    let board: Container = client
-        .post(
-            &format!("/w/{workspace_id}/boards"),
-            &json!({"workspaceId": workspace_id, "visibility": "open", "title": "Open"}),
-        )
-        .await
-        .created_json();
-    assert_eq!(board.visibility, ContainerVisibility::Open, "{board:?}");
-    board
 }
 
 /// On a server where everybody starts an organization, two who sign up have one each,
 /// and neither reaches anything of the other's.
 #[tokio::test]
 async fn where_everybody_starts_an_organization_each_has_one_of_their_own() {
-    let TwoOrganizations {
-        th,
-        alice,
-        alpha,
-        bob,
-        beta,
-    } = two_organizations().await;
+    let two = two_organizations().await;
+    let (th, alpha, beta) = (&two.th, &two.alpha, &two.beta);
     assert_eq!((alpha.name.as_str(), beta.name.as_str()), ("Alpha", "Beta"));
     assert_ne!(alpha.org_id, beta.org_id, "two organizations");
-    assert_eq!(beta.role, fvoci_model::WorkspaceRole::Admin);
+    assert_eq!(beta.role, WorkspaceRole::Admin);
 
     // Each works in their own, and the other's is not there for them.
-    let board = open_board(&alice, &alpha.id).await;
     for path in [
         format!("/w/{}", alpha.id),
         format!("/w/{}/boards", alpha.id),
         format!("/w/{}/users", alpha.id),
-        container_path(&board),
+        container_path(&two.board),
     ] {
-        bob.get(&path).await.check_status(StatusCode::NOT_FOUND);
+        two.bob.get(&path).await.check_not_found();
     }
-    let boards: Vec<Container> = bob.get(&format!("/w/{}/boards", beta.id)).await.ok_json();
+    let boards = two.bob.get(&format!("/w/{}/boards", beta.id)).await;
+    let boards: Vec<Container> = boards.ok_json();
     assert_eq!(boards, Vec::new(), "nothing of Alpha in Beta");
 
     // Behind the wall, each organization has its own rows and none of the other's.
     for (org_id, boards) in [(&alpha.org_id, 1), (&beta.org_id, 0)] {
         let store = th.app.store().for_org(org_id).expect("an identifier");
-        for (table, rows) in [
+        for (table, expected) in [
             ("organizations", 1),
             ("workspaces", 1),
             ("organization_members", 1),
             ("workspace_members", 1),
             ("containers", boards),
         ] {
-            assert_eq!(
-                store.count_rows(table).await.expect("the rows are counted"),
-                rows,
-                "{table} of {org_id}"
-            );
+            assert_eq!(rows(&store, table).await, expected, "{table} of {org_id}");
         }
     }
 
     // An account is the server's, not an organization's: a name is taken across them.
-    let taken = th
-        .anonymous()
-        .post(
-            "/register",
-            &json!({
-                "username": "ALICE", "email": "other@sample.com", "password": PASSWORD,
-                "organizationName": "Gamma",
-            }),
-        )
-        .await;
+    let mut taken = account("ALICE");
+    taken["email"] = json!("other@sample.com");
+    taken["organizationName"] = json!("Gamma");
+    let taken = th.anonymous().post("/register", &taken).await;
     taken.check_status(StatusCode::CONFLICT);
     assert_eq!(taken.error_reason(), "username_taken");
+    // The two organizations, the system's own, and the space of each of the two
+    // accounts: the one that was refused has none.
+    let organizations = rows(&th.app.store().system(), "organizations").await;
     assert_eq!(
-        th.app
-            .store()
-            .system()
-            .count_rows("organizations")
-            .await
-            .expect("the rows are counted"),
-        // The two organizations, the system's own, and the space of each of the two
-        // accounts: the one that was refused has none.
-        5,
-        "a refused registration leaves no organization behind, and no space"
+        organizations, 5,
+        "a refused registration leaves none behind"
     );
-
-    th.teardown().await;
+    two.th.teardown().await;
 }
 
 /// Somebody of another organization who accepts a link for members becomes a member of
 /// the link's workspace and of its organization, and stays what they are in their own.
 #[tokio::test]
 async fn who_accepts_a_link_of_another_organization_is_a_member_of_both() {
-    let TwoOrganizations {
-        th,
-        alice,
-        alpha,
-        bob,
-        beta,
-    } = two_organizations().await;
-    let board = open_board(&alice, &alpha.id).await;
-    bob.get(&container_path(&board))
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    let two = two_organizations().await;
+    let (alpha, beta, bob) = (&two.alpha, &two.beta, &two.bob);
+    let board = container_path(&two.board);
+    bob.get(&board).await.check_not_found();
 
-    let link = alice
-        .post(
-            &format!("/w/{}/invitations", alpha.id),
-            &json!({"role": "member"}),
-        )
-        .await
-        .created_json::<Invitation>()
-        .token
-        .expect("the token of a new link");
-    let accepted = bob
-        .post("/invitations/accept", &json!({"token": link}))
+    let invitations = format!("/w/{}/invitations", alpha.id);
+    let link = two
+        .alice
+        .post(&invitations, &json!({"role": "member"}))
         .await;
-    accepted.check_ok();
-    assert_eq!(accepted.value(), json!({"workspaceId": alpha.id}));
-    let (mut workspaces, _own) = workspaces_and_own(&bob).await;
+    let link: Invitation = link.created_json();
+    let accepted: Value = accept(bob, token_of(&link)).await.ok_json();
+    assert_eq!(accepted, json!({"workspaceId": alpha.id}));
+    let (mut workspaces, _own) = workspaces_and_own(bob).await;
     workspaces.sort_by(|a, b| a.name.cmp(&b.name));
-    let seen: Vec<(&str, &str, fvoci_model::WorkspaceRole)> = workspaces
+    let seen = workspaces
         .iter()
-        .map(|workspace| {
-            (
-                workspace.name.as_str(),
-                workspace.org_id.as_str(),
-                workspace.role,
-            )
-        })
-        .collect();
+        .map(|one| (&*one.name, &one.org_id, one.role));
     assert_eq!(
-        seen,
+        seen.collect::<Vec<_>>(),
         [
-            (
-                "Alpha",
-                alpha.org_id.as_str(),
-                fvoci_model::WorkspaceRole::Member
-            ),
-            (
-                "Beta",
-                beta.org_id.as_str(),
-                fvoci_model::WorkspaceRole::Admin
-            ),
+            ("Alpha", &alpha.org_id, WorkspaceRole::Member),
+            ("Beta", &beta.org_id, WorkspaceRole::Admin),
         ]
     );
-    bob.get(&container_path(&board)).await.check_ok();
-    let alphas = th
-        .app
-        .store()
-        .for_org(&alpha.org_id)
-        .expect("an identifier");
-    assert_eq!(
-        alphas
-            .count_rows("organization_members")
-            .await
-            .expect("the rows are counted"),
-        2,
-        "a member of the organization too"
-    );
-
-    th.teardown().await;
+    bob.get(&board).await.check_ok();
+    let alphas = two.th.app.store().for_org(&alpha.org_id);
+    let alphas = alphas.expect("an identifier");
+    let members = rows(&alphas, "organization_members").await;
+    assert_eq!(members, 2, "a member of the organization too");
+    two.th.teardown().await;
 }
 
 /// A workspace's administrator makes a link for members; nobody else does. The link's
@@ -348,21 +301,15 @@ async fn who_accepts_a_link_of_another_organization_is_a_member_of_both() {
 async fn a_workspace_administrator_invites_members_by_a_link() {
     let th = Setup::native().start().await.init_basic().await;
     let admin = th.client.me().await;
-    let invitations = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
 
     // Only an administrator of the workspace, and only for members.
-    let refused = th
-        .client2
-        .post(&invitations, &json!({"role": "member"}))
-        .await;
-    refused.check_error(
+    let for_members = json!({"role": "member"});
+    ask_for_a_link(&th.client2, &for_members).await.check_error(
         StatusCode::FORBIDDEN,
         "only the administrators of the workspace invite its members",
     );
-    th.anonymous()
-        .post(&invitations, &json!({"role": "member"}))
-        .await
-        .check_unauthorized();
+    let anonymous = ask_for_a_link(&th.anonymous(), &for_members).await;
+    anonymous.check_unauthorized();
     let before = links(&th).await;
     for (body, place) in [
         (json!({"role": "admin"}), "/role"),
@@ -375,7 +322,7 @@ async fn a_workspace_administrator_invites_members_by_a_link() {
             "/containerRole",
         ),
     ] {
-        let refused = th.client.post(&invitations, &body).await;
+        let refused = ask_for_a_link(&th.client, &body).await;
         refused.check_bad_request();
         assert_eq!(refused.refused_at(), place, "{body}");
     }
@@ -383,79 +330,50 @@ async fn a_workspace_administrator_invites_members_by_a_link() {
 
     let link = member_link(&th.client).await;
     assert_eq!(links(&th).await, before + 1);
-    let token = link.token.clone().expect("the token of a new link");
-    assert_eq!(
-        token.len(),
-        fvoci_server::auth::secret::SECRET_LENGTH,
-        "256 random bits: {link:?}"
-    );
+    let token = token_of(&link);
+    let secret = fvoci_server::auth::secret::SECRET_LENGTH;
+    assert_eq!(token.len(), secret, "256 random bits: {link:?}");
     assert_eq!(link.workspace_id, ROOT_WORKSPACE_ID);
-    assert_eq!(link.role, fvoci_model::WorkspaceRole::Member);
+    assert_eq!(link.role, WorkspaceRole::Member);
     assert_eq!(link.created_by, admin.id);
-    assert_eq!(
-        link.expires_at - link.created_at,
-        INVITATION_LIFETIME_MILLIS
-    );
-    assert_eq!(
-        (link.max_uses, link.uses),
-        (None, 0),
-        "as often as it is used"
-    );
+    let lifetime = link.expires_at - link.created_at;
+    assert_eq!(lifetime, INVITATION_LIFETIME_MILLIS);
+    assert_eq!((link.max_uses, link.uses), (None, 0), "as often as used");
     assert_eq!((&link.container_id, link.container_role), (&None, None));
 
     // The store has the digest of the token, and the token nowhere.
-    let stored = of_the_link(&th, &link.id, "token_hash").await;
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].len(), 64, "a SHA-256 digest in hexadecimal");
-    assert!(!stored[0].contains(&token) && stored[0] != token);
+    let stored = of_the_link(&th, &link, "token_hash").await;
+    assert_eq!(stored.len(), 64, "a SHA-256 digest in hexadecimal");
+    assert!(!stored.contains(token) && stored != token);
 
     // Somebody without an account accepts with one to make. It signs nobody in.
-    let accepted = th
-        .anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": token, "account": account("newcomer")}),
-        )
-        .await;
-    accepted.check_ok();
-    assert_eq!(accepted.value(), json!({"workspaceId": ROOT_WORKSPACE_ID}));
+    let here = json!({"workspaceId": ROOT_WORKSPACE_ID});
+    let accepted = accept_as(&th, token, "newcomer").await;
+    assert_eq!(accepted.ok_json::<Value>(), here);
     assert_eq!(accepted.set_cookies(), Vec::<&str>::new());
     let newcomer = th.login("newcomer", PASSWORD).await;
     assert!(!newcomer.me().await.is_admin);
     let (workspaces, _own) = workspaces_and_own(&newcomer).await;
-    assert_eq!(
-        workspaces.len(),
-        1,
-        "the workspace of the link: {workspaces:?}"
-    );
+    assert_eq!(workspaces.len(), 1, "the link's: {workspaces:?}");
     assert_eq!(workspaces[0].id, ROOT_WORKSPACE_ID);
-    assert_eq!(workspaces[0].role, fvoci_model::WorkspaceRole::Member);
+    assert_eq!(workspaces[0].role, WorkspaceRole::Member);
     assert_eq!(workspaces[0].name, ORG_NAME);
-    assert_eq!(of_the_link(&th, &link.id, "uses").await, ["1"]);
+    assert_eq!(uses(&th, &link).await, "1");
 
     // Who is a member already is let in again, and uses nothing of the link; a role
     // above a member's stays what it is.
     for client in [&newcomer, &th.client] {
-        let again = client
-            .post("/invitations/accept", &json!({"token": token}))
-            .await;
-        again.check_ok();
-        assert_eq!(again.value(), json!({"workspaceId": ROOT_WORKSPACE_ID}));
+        assert_eq!(accept(client, token).await.ok_json::<Value>(), here);
     }
-    assert_eq!(of_the_link(&th, &link.id, "uses").await, ["1"]);
-    let workspaces: Vec<UserWorkspace> = th.client.get("/users/me/workspaces").await.ok_json();
-    assert_eq!(workspaces[0].role, fvoci_model::WorkspaceRole::Admin);
+    assert_eq!(uses(&th, &link).await, "1");
+    assert_eq!(
+        role_in_the_root(&th.client).await,
+        Some(WorkspaceRole::Admin)
+    );
 
     // The link lets in as many as use it.
-    th.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": token, "account": account("another")}),
-        )
-        .await
-        .check_ok();
-    assert_eq!(of_the_link(&th, &link.id, "uses").await, ["2"]);
-
+    accept_as(&th, token, "another").await.check_ok();
+    assert_eq!(uses(&th, &link).await, "2");
     th.teardown().await;
 }
 
@@ -465,19 +383,11 @@ async fn a_workspace_administrator_invites_members_by_a_link() {
 async fn a_request_that_accepts_has_a_session_or_an_account_to_make() {
     let th = Setup::native().start().await.init_basic().await;
     for token in [th.member_link().await, "no-link".to_owned()] {
-        let both = th
-            .client2
-            .post(
-                "/invitations/accept",
-                &json!({"token": token, "account": account("a-third")}),
-            )
-            .await;
+        let both = json!({"token": token, "account": account("a-third")});
+        let both = th.client2.post("/invitations/accept", &both).await;
         both.check_bad_request();
         assert_eq!(both.refused_at(), "/account");
-        th.anonymous()
-            .post("/invitations/accept", &json!({"token": token}))
-            .await
-            .check_unauthorized();
+        accept(&th.anonymous(), &token).await.check_unauthorized();
     }
     th.teardown().await;
 }
@@ -487,32 +397,18 @@ async fn a_request_that_accepts_has_a_session_or_an_account_to_make() {
 #[tokio::test]
 async fn a_link_shows_whoever_holds_it_where_it_leads_and_who_made_it() {
     let th = Setup::native().start().await.init_basic().await;
-    let admin = th.client.me().await;
+    let admin = th.client.me().await.username;
     let link = member_link(&th.client).await;
-    let token = link.token.clone().expect("the token of a new link");
-
+    let token = token_of(&link);
+    let expected = json!({"workspaceName": ORG_NAME, "inviterName": admin, "ssoRequired": false});
     for client in [&th.anonymous(), &th.client2] {
-        let preview = client
-            .post("/invitations/preview", &json!({"token": token}))
-            .await;
-        preview.check_ok();
-        assert_eq!(
-            preview.value(),
-            json!({"workspaceName": ORG_NAME, "inviterName": admin.username, "ssoRequired": false})
-        );
+        assert_eq!(preview(client, token).await.ok_json::<Value>(), expected);
     }
-    th.client
-        .patch("/users/me", &json!({"customName": "Ada Lovelace"}))
-        .await
-        .check_ok();
-    let preview = th
-        .anonymous()
-        .post("/invitations/preview", &json!({"token": token}))
-        .await
-        .value();
-    assert_eq!(preview["inviterName"], json!("Ada Lovelace"), "{preview}");
-    assert_eq!(of_the_link(&th, &link.id, "uses").await, ["0"]);
-
+    let name = json!({"customName": "Ada Lovelace"});
+    th.client.patch("/users/me", &name).await.check_ok();
+    let shown: Value = preview(&th.anonymous(), token).await.ok_json();
+    assert_eq!(shown["inviterName"], json!("Ada Lovelace"), "{shown}");
+    assert_eq!(uses(&th, &link).await, "0");
     th.teardown().await;
 }
 
@@ -523,91 +419,65 @@ async fn a_link_shows_whoever_holds_it_where_it_leads_and_who_made_it() {
 async fn a_link_that_lets_nobody_in_answers_as_no_link_at_all() {
     let th = Setup::native().start().await.init_basic().await;
     let third = th.add_user("third").await;
-    let users = th.app.registered_user_count().await.expect("the users");
+    let users = registered(&th).await;
+    let store = async |statement: String| {
+        let stored = th.app.store().execute_unchecked(&statement).await;
+        stored.expect("the store takes the statement");
+    };
 
     let ended = member_link(&th.client).await;
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE invitations SET expires_at = created_at WHERE CAST(id AS TEXT) = '{}'",
-            ended.id
-        ))
-        .await
-        .expect("the link is ended");
+    store(format!(
+        "UPDATE invitations SET expires_at = created_at WHERE CAST(id AS TEXT) = '{}'",
+        ended.id
+    ))
+    .await;
     // The maker of this one stops administering the workspace after making it.
-    th.app
-        .store()
-        .execute_unchecked(&format!(
-            "UPDATE workspace_members SET role = 'admin' WHERE CAST(user_id AS TEXT) = '{}'",
-            third.me().await.id
-        ))
-        .await
-        .expect("a second administrator");
+    store(format!(
+        "UPDATE workspace_members SET role = 'admin' WHERE CAST(user_id AS TEXT) = '{}'",
+        third.me().await.id
+    ))
+    .await;
     let orphaned = member_link(&third).await;
     th.me_as_no_admin(&third).await;
 
-    let tokens = [
-        ("no such link", fvoci_server::auth::secret::new_secret()),
-        ("no token", String::new()),
-        ("an ended link", ended.token.clone().expect("a token")),
-        (
-            "a link of a former administrator",
-            orphaned.token.clone().expect("a token"),
-        ),
-    ];
-    let mut answers = Vec::new();
-    for (case, token) in &tokens {
-        let signed_in = th
-            .client2
-            .post("/invitations/accept", &json!({"token": token}))
-            .await;
-        let with_account = th
-            .anonymous()
-            .post(
-                "/invitations/accept",
-                &json!({"token": token, "account": account("nobody")}),
-            )
-            .await;
-        let looked_at = th
-            .anonymous()
-            .post("/invitations/preview", &json!({"token": token}))
-            .await;
-        for answer in [signed_in, with_account, looked_at] {
-            answer.check_status(StatusCode::NOT_FOUND);
+    let expected = no_link(&th).await;
+    let unknown = fvoci_server::auth::secret::new_secret();
+    for (case, token) in [
+        ("no such link", unknown.as_str()),
+        ("no token", ""),
+        ("an ended link", token_of(&ended)),
+        ("a link of a former administrator", token_of(&orphaned)),
+    ] {
+        for answer in [
+            accept(&th.client2, token).await,
+            accept_as(&th, token, "nobody").await,
+            preview(&th.anonymous(), token).await,
+        ] {
+            answer.check_not_found();
             assert_eq!(answer.error_reason(), "invitation_unavailable", "{case}");
-            assert_eq!(
-                answer.problem_type(),
-                "/problems/invitation-unavailable",
-                "{case}"
-            );
-            answers.push((*case, said(&answer)));
+            let kind = "/problems/invitation-unavailable";
+            assert_eq!(answer.problem_type(), kind, "{case}");
+            assert_eq!(said(&answer), expected, "{case}: one answer for all");
         }
     }
-    for (case, answer) in &answers {
-        assert_eq!(answer, &answers[0].1, "{case}: one answer for all");
+    assert_eq!(registered(&th).await, users, "no account was made");
+    for link in [&ended, &orphaned] {
+        assert_eq!(uses(&th, link).await, "0");
     }
-    assert_eq!(
-        th.app.registered_user_count().await.expect("the users"),
-        users,
-        "no account was made for a link that lets nobody in"
-    );
-    for link_id in [&ended.id, &orphaned.id] {
-        assert_eq!(of_the_link(&th, link_id, "uses").await, ["0"]);
-    }
-
     th.teardown().await;
 }
 
-/// Makes a board for the invited only in the root workspace, as `client`, who is its
-/// admin.
+/// Makes a board (`boards`) or a wiki (`wikis`) for the invited only in the workspace at
+/// `ws`, as `client`, who is its admin.
+async fn private_in(client: &Client, ws: &str, kinds: &str, title: &str) -> Container {
+    let body = json!({"visibility": "private", "title": title});
+    let made = client.post(&format!("{ws}/{kinds}"), &body).await;
+    made.created_json()
+}
+
+/// Makes a board for the invited only in the root workspace, as `client`.
 async fn private_board(client: &Client, title: &str) -> Container {
-    client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/boards"),
-            &json!({"workspaceId": ROOT_WORKSPACE_ID, "visibility": "private", "title": title}),
-        )
-        .await
-        .created_json()
+    private_in(client, ROOT_WS, "boards", title).await
 }
 
 /// Asks for a link that invites a guest to the board, in `role` if one is named.
@@ -616,42 +486,41 @@ async fn ask_for_a_guest_link(client: &Client, board_id: &str, role: Option<&str
     if let Some(role) = role {
         body["containerRole"] = json!(role);
     }
-    client
-        .post(&format!("/w/{ROOT_WORKSPACE_ID}/invitations"), &body)
-        .await
+    ask_for_a_link(client, &body).await
 }
 
 /// Makes a link that invites a guest to the board, as an editor.
 async fn guest_link(client: &Client, board_id: &str) -> Invitation {
-    ask_for_a_guest_link(client, board_id, None)
-        .await
-        .created_json()
+    let made = ask_for_a_guest_link(client, board_id, None).await;
+    made.created_json()
 }
 
-async fn role_in_the_root_workspace(client: &Client) -> Option<fvoci_model::WorkspaceRole> {
+async fn role_in_the_root(client: &Client) -> Option<WorkspaceRole> {
     let workspaces: Vec<UserWorkspace> = client.get("/users/me/workspaces").await.ok_json();
-    workspaces
-        .iter()
-        .find(|workspace| workspace.id == ROOT_WORKSPACE_ID)
-        .map(|workspace| workspace.role)
+    let root = workspaces.iter().find(|one| one.id == ROOT_WORKSPACE_ID);
+    root.map(|workspace| workspace.role)
+}
+
+/// The members of the board, as `client` reads them.
+async fn members_of(client: &Client, board: &Container) -> Vec<ContainerMember> {
+    let members = format!("{}/members", container_path(board));
+    client.get(&members).await.ok_json()
+}
+
+/// The titles of the boards of the root workspace that `client` is shown.
+async fn board_titles(client: &Client) -> Vec<String> {
+    let listed = client.get(&format!("{ROOT_WS}/boards")).await;
+    let listed: Vec<Container> = listed.ok_json();
+    listed.into_iter().map(|one| one.title).collect()
 }
 
 /// The links of the root workspace as `client` is answered them, by identifier.
 async fn listed(client: &Client) -> Vec<String> {
-    let answer = client
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/invitations"))
-        .await;
-    answer.check_ok();
-    assert!(
-        !answer.text().contains("\"token\""),
-        "no link is listed with its token: {}",
-        answer.text()
-    );
-    answer
-        .json::<Vec<Invitation>>()
-        .into_iter()
-        .map(|link| link.id)
-        .collect()
+    let answer = client.get(&format!("{ROOT_WS}/invitations")).await;
+    let links: Vec<Invitation> = answer.ok_json();
+    let text = answer.text();
+    assert!(!text.contains("\"token\""), "listed with a token: {text}");
+    links.into_iter().map(|link| link.id).collect()
 }
 
 /// Who adds the members of a board invites a guest to it, and nobody else does: the
@@ -662,43 +531,34 @@ async fn who_adds_the_members_of_a_board_asks_a_guest_to_it() {
     let third = th.add_user("third").await;
     let board = private_board(&th.client2, "Plans").await;
     let hidden = private_board(&th.client, "Not theirs").await;
-    let elsewhere: Container = th
+    let elsewhere = private_in(&th.client2, TEST_WS, "boards", "Elsewhere").await;
+    let template = json!({"visibility": "private", "title": "A template", "isTemplate": true});
+    let template = th
         .client2
-        .post(
-            &format!("/w/{}/boards", crate::common::TEST_WORKSPACE_ID),
-            &json!({"workspaceId": crate::common::TEST_WORKSPACE_ID, "visibility": "private", "title": "Elsewhere"}),
-        )
-        .await
-        .created_json();
-    let template: Container = th
-        .client2
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/boards"),
-            &json!({"workspaceId": ROOT_WORKSPACE_ID, "visibility": "private", "title": "A template", "isTemplate": true}),
-        )
-        .await
-        .created_json();
+        .post(&format!("{ROOT_WS}/boards"), &template)
+        .await;
+    let template: Container = template.created_json();
     let before = links(&th).await;
 
     // What the request says.
-    let no_board = th
-        .client2
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/invitations"),
-            &json!({"role": "guest"}),
-        )
-        .await;
-    no_board.check_bad_request();
-    assert_eq!(no_board.refused_at(), "/containerId");
-    let too_much = ask_for_a_guest_link(&th.client2, &board.id, Some("admin")).await;
-    too_much.check_bad_request();
-    assert_eq!(too_much.refused_at(), "/containerRole");
-    let to_a_template = ask_for_a_guest_link(&th.client2, &template.id, None).await;
-    to_a_template.check_bad_request();
-    assert_eq!(to_a_template.refused_at(), "/containerId");
+    for (body, place) in [
+        (json!({"role": "guest"}), "/containerId"),
+        (
+            json!({"role": "guest", "containerId": board.id, "containerRole": "admin"}),
+            "/containerRole",
+        ),
+        (
+            json!({"role": "guest", "containerId": template.id}),
+            "/containerId",
+        ),
+    ] {
+        let refused = ask_for_a_link(&th.client2, &body).await;
+        refused.check_bad_request();
+        assert_eq!(refused.refused_at(), place, "{body}");
+    }
 
     // A board the user does not see, and one of another workspace, is not there.
-    let absent = said(&ask_for_a_guest_link(&th.client2, crate::common::UNKNOWN_ID, None).await);
+    let absent = said(&ask_for_a_guest_link(&th.client2, UNKNOWN_ID, None).await);
     assert_eq!(absent.0, StatusCode::NOT_FOUND);
     for (case, client, board_id) in [
         ("a board for the invited, to who is not", &third, &board.id),
@@ -709,52 +569,34 @@ async fn who_adds_the_members_of_a_board_asks_a_guest_to_it() {
         assert_eq!(refused, absent, "{case}");
     }
     // Who is on the board and does not add its members is refused.
-    th.client2
-        .add_member_in(
-            &board.workspace_id,
-            &fvoci_model::ContainerMember {
-                container_id: board.id.clone(),
-                user_id: third.me().await.id,
-                role: fvoci_model::ContainerRole::Editor,
-                synthetic: false,
-                inherited_role: None,
-            },
-        )
-        .await
-        .check_ok();
-    ask_for_a_guest_link(&third, &board.id, None)
-        .await
-        .check_error(
-            StatusCode::FORBIDDEN,
-            "only who adds the members of the board invites guests to it",
-        );
+    let third_id = third.me().await.id;
+    let editor = ContainerMember::new(&board.id, &third_id, ContainerRole::Editor);
+    let added = th.client2.add_member_in(ROOT_WORKSPACE_ID, &editor).await;
+    added.check_ok();
+    let refused = ask_for_a_guest_link(&third, &board.id, None).await;
+    refused.check_error(
+        StatusCode::FORBIDDEN,
+        "only who adds the members of the board invites guests to it",
+    );
     assert_eq!(links(&th).await, before, "a refused request makes no link");
 
     // An admin of the board, who is no administrator of the workspace; and an
     // administrator of the workspace, who is not on the board.
     let link = guest_link(&th.client2, &board.id).await;
-    assert_eq!(link.role, fvoci_model::WorkspaceRole::Guest);
+    assert_eq!(link.role, WorkspaceRole::Guest);
     assert_eq!(link.container_id.as_deref(), Some(board.id.as_str()));
     assert_eq!(
         link.container_role,
-        Some(fvoci_model::ContainerRole::Editor),
+        Some(ContainerRole::Editor),
         "unless said"
     );
     assert_eq!((link.max_uses, link.uses), (Some(1), 0), "for one person");
-    assert_eq!(
-        link.expires_at - link.created_at,
-        INVITATION_LIFETIME_MILLIS
-    );
-    assert_eq!(link.token.as_ref().map(String::len), Some(43));
-    let by_the_administrator: Invitation =
-        ask_for_a_guest_link(&th.client, &board.id, Some("viewer"))
-            .await
-            .created_json();
-    assert_eq!(
-        by_the_administrator.container_role,
-        Some(fvoci_model::ContainerRole::Viewer)
-    );
-
+    let lifetime = link.expires_at - link.created_at;
+    assert_eq!(lifetime, INVITATION_LIFETIME_MILLIS);
+    assert_eq!(token_of(&link).len(), 43);
+    let link = ask_for_a_guest_link(&th.client, &board.id, Some("viewer")).await;
+    let link: Invitation = link.created_json();
+    assert_eq!(link.container_role, Some(ContainerRole::Viewer));
     th.teardown().await;
 }
 
@@ -767,125 +609,52 @@ async fn a_guest_comes_in_by_a_link_onto_one_board() {
     let board = private_board(&th.client2, "Plans").await;
     let other = private_board(&th.client2, "Not for guests").await;
     let link = guest_link(&th.client2, &board.id).await;
-    let token = link.token.clone().expect("the token of a new link");
+    let token = token_of(&link);
     let inviter = th.client2.me().await;
 
-    let preview = th
-        .anonymous()
-        .post("/invitations/preview", &json!({"token": token}))
-        .await;
-    preview.check_ok();
+    let shown: Value = preview(&th.anonymous(), token).await.ok_json();
     assert_eq!(
-        preview.value(),
-        json!({"workspaceName": ORG_NAME, "inviterName": inviter.username, "containerTitle": "Plans", "containerKind": "board", "ssoRequired": false})
+        shown,
+        json!({"workspaceName": ORG_NAME, "inviterName": inviter.username,
+            "containerTitle": "Plans", "containerKind": "board", "ssoRequired": false})
     );
     let members_of_the_organization = async || {
-        th.app
-            .store()
-            .system()
-            .texts_unchecked(
-                "SELECT 'member' FROM organization_members AS m \
-                 JOIN organizations AS o ON o.id = m.org_id WHERE o.owner_id IS NULL",
-            )
-            .await
-            .expect("the members are counted")
-            .len()
+        let members = "SELECT 'member' FROM organization_members AS m \
+             JOIN organizations AS o ON o.id = m.org_id WHERE o.owner_id IS NULL";
+        let members = th.app.store().system().texts_unchecked(members).await;
+        members.expect("the members are counted").len()
     };
     let before = members_of_the_organization().await;
 
-    let accepted = th
-        .anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": token, "account": account("visitor")}),
-        )
-        .await;
-    accepted.check_ok();
+    let accepted: Value = accept_as(&th, token, "visitor").await.ok_json();
     assert_eq!(
-        accepted.value(),
+        accepted,
         json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": board.id, "containerKind": "board"})
     );
     let visitor = th.login("visitor", PASSWORD).await;
-    assert_eq!(
-        role_in_the_root_workspace(&visitor).await,
-        Some(fvoci_model::WorkspaceRole::Guest)
-    );
-    assert_eq!(
-        members_of_the_organization().await,
-        before,
-        "a guest is no member of the organization"
-    );
+    assert_eq!(role_in_the_root(&visitor).await, Some(WorkspaceRole::Guest));
+    let after = members_of_the_organization().await;
+    assert_eq!(after, before, "a guest is no member of the organization");
     visitor.get(&container_path(&board)).await.check_ok();
-    let member: fvoci_model::ContainerMember = visitor
-        .get(&format!(
-            "/w/{}/containers/{}/members",
-            board.workspace_id, board.id
-        ))
-        .await
-        .ok_json::<Vec<fvoci_model::ContainerMember>>()
-        .into_iter()
-        .find(|member| member.user_id != inviter.id)
-        .expect("the guest is a member of the board");
-    assert_eq!(
-        member.role,
-        fvoci_model::ContainerRole::Editor,
-        "{member:?}"
-    );
-    visitor
-        .get(&container_path(&other))
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    let boards: Vec<Container> = visitor
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/boards"))
-        .await
-        .ok_json();
-    let titles: Vec<&str> = boards.iter().map(|board| board.title.as_str()).collect();
-    assert_eq!(titles, ["Plans"], "the board of the link and no other");
+    let mut members = members_of(&visitor, &board).await;
+    members.retain(|member| member.user_id != inviter.id);
+    assert_eq!(members.len(), 1, "the guest: {members:?}");
+    assert_eq!(members[0].role, ContainerRole::Editor, "{members:?}");
+    visitor.get(&container_path(&other)).await.check_not_found();
+    assert_eq!(board_titles(&visitor).await, ["Plans"], "no other");
 
-    assert_guest_link_is_exhausted(&th, &visitor, &link.id, &token).await;
-
-    th.teardown().await;
-}
-
-/// Verifies that a single-use guest invitation link answers 404 to every subsequent
-/// preview or accept call.
-async fn assert_guest_link_is_exhausted(
-    th: &TestServer,
-    visitor: &Client,
-    link_id: &str,
-    token: &str,
-) {
-    let no_link = said(
-        &th.anonymous()
-            .post("/invitations/preview", &json!({"token": "no-such-link"}))
-            .await,
-    );
-    assert_eq!(no_link.0, StatusCode::NOT_FOUND, "unknown link answers 404");
-    let again = [
-        th.anonymous()
-            .post("/invitations/preview", &json!({"token": token}))
-            .await,
-        th.anonymous()
-            .post(
-                "/invitations/accept",
-                &json!({"token": token, "account": account("second")}),
-            )
-            .await,
-        th.client
-            .post("/invitations/accept", &json!({"token": token}))
-            .await,
-        visitor
-            .post("/invitations/accept", &json!({"token": token}))
-            .await,
-    ];
-    for answer in &again {
-        assert_eq!(said(answer), no_link, "used up");
+    // Used up, for whoever looks at it or accepts it.
+    let expected = no_link(&th).await;
+    for answer in [
+        preview(&th.anonymous(), token).await,
+        accept_as(&th, token, "second").await,
+        accept(&th.client, token).await,
+        accept(&visitor, token).await,
+    ] {
+        assert_eq!(said(&answer), expected, "used up");
     }
-    assert_eq!(
-        of_the_link(th, link_id, "uses").await,
-        ["1"],
-        "guest link recorded one use"
-    );
+    assert_eq!(uses(&th, &link).await, "1", "one use");
+    th.teardown().await;
 }
 
 /// The links of a workspace are listed and revoked by its administrators, and by
@@ -894,34 +663,22 @@ async fn assert_guest_link_is_exhausted(
 async fn links_are_listed_and_revoked_by_who_made_them_and_by_the_administrators() {
     let th = Setup::native().start().await.init_basic().await;
     let board = private_board(&th.client2, "Plans").await;
-    let invitations = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let invitations = format!("{ROOT_WS}/invitations");
     let already = listed(&th.client).await;
 
     let for_members = member_link(&th.client).await;
     let theirs = guest_link(&th.client2, &board.id).await;
     let another = guest_link(&th.client2, &board.id).await;
-    let mut expected = vec![
-        another.id.clone(),
-        theirs.id.clone(),
-        for_members.id.clone(),
-    ];
-    expected.extend(already.clone());
-    assert_eq!(
-        listed(&th.client).await,
-        expected,
-        "all of them, the newest first"
-    );
-    assert_eq!(
-        listed(&th.client2).await,
-        [another.id.clone(), theirs.id.clone()],
-        "their own"
-    );
+    let newest = [&another, &theirs, &for_members].map(|link| link.id.clone());
+    let expected = [&newest[..], &already].concat();
+    assert_eq!(listed(&th.client).await, expected, "all, the newest first");
+    assert_eq!(listed(&th.client2).await, newest[..2], "their own");
     th.anonymous().get(&invitations).await.check_unauthorized();
 
     // A link that is not theirs to revoke answers as one that is not there.
     let revoke =
         async |client: &Client, id: &str| client.delete(&format!("{invitations}/{id}")).await;
-    let absent = said(&revoke(&th.client2, crate::common::UNKNOWN_ID).await);
+    let absent = said(&revoke(&th.client2, UNKNOWN_ID).await);
     assert_eq!(absent.0, StatusCode::NOT_FOUND);
     for id in [for_members.id.as_str(), "no identifier"] {
         assert_eq!(said(&revoke(&th.client2, id).await), absent, "{id}");
@@ -937,56 +694,23 @@ async fn links_are_listed_and_revoked_by_who_made_them_and_by_the_administrators
     assert_eq!(listed(&th.client2).await, Vec::<String>::new());
 
     // Revoked, each lets nobody in and shows nothing.
-    let no_link = said(
-        &th.anonymous()
-            .post("/invitations/preview", &json!({"token": "no-such-link"}))
-            .await,
-    );
     for link in [&for_members, &theirs, &another] {
-        let token = link.token.as_deref().expect("a token");
-        let looked = th
-            .anonymous()
-            .post("/invitations/preview", &json!({"token": token}))
-            .await;
-        let accepted = th
-            .anonymous()
-            .post(
-                "/invitations/accept",
-                &json!({"token": token, "account": account("late")}),
-            )
-            .await;
-        assert_eq!(said(&looked), no_link);
-        assert_eq!(said(&accepted), no_link);
+        assert!(lets_nobody_in(&th, token_of(link)).await);
     }
-
     th.teardown().await;
 }
 
 /// Whether the link of `token` answers as no link at all, to who looks at it and to who
 /// accepts it: status and body.
 async fn lets_nobody_in(th: &TestServer, token: &str) -> bool {
-    let no_link = said(
-        &th.anonymous()
-            .post("/invitations/preview", &json!({"token": "no-such-link"}))
-            .await,
-    );
-    assert_eq!(no_link.0, StatusCode::NOT_FOUND, "{no_link:?}");
-    let looked = th
-        .anonymous()
-        .post("/invitations/preview", &json!({"token": token}))
-        .await;
+    let no_link = no_link(th).await;
+    let looked = preview(&th.anonymous(), token).await;
     if looked.status == StatusCode::OK {
         return false;
     }
     assert_eq!(said(&looked), no_link, "looked at");
     // Accepting agrees, and makes no account.
-    let accepted = th
-        .anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": token, "account": account("nobody")}),
-        )
-        .await;
+    let accepted = accept_as(th, token, "nobody").await;
     assert_eq!(said(&accepted), no_link, "accepted");
     true
 }
@@ -999,64 +723,35 @@ async fn a_link_for_a_guest_lets_in_while_its_maker_may_still_invite() {
     let th = Setup::native().start().await.init_basic().await;
     let third = th.add_user("third").await;
     let board = private_board(&th.client2, "Plans").await;
-    let token = guest_link(&th.client2, &board.id)
-        .await
-        .token
-        .expect("a token");
-    let users = th.app.registered_user_count().await.expect("the users");
+    let link = guest_link(&th.client2, &board.id).await;
+    let token = token_of(&link);
+    let users = registered(&th).await;
 
     // The maker hands the board to somebody else and stays as an editor.
-    let as_member = |user_id: &str, admin: bool| fvoci_model::ContainerMember {
-        container_id: board.id.clone(),
-        user_id: user_id.to_owned(),
-        role: if admin {
-            fvoci_model::ContainerRole::Admin
-        } else {
-            fvoci_model::ContainerRole::Editor
-        },
-        synthetic: false,
-        inherited_role: None,
-    };
     let third_id = third.me().await.id;
+    let admin = ContainerMember::new(&board.id, &third_id, ContainerRole::Admin);
+    let added = th.client2.add_member_in(ROOT_WORKSPACE_ID, &admin).await;
+    added.check_ok();
     let maker_id = th.client2.me().await.id;
-    th.client2
-        .add_member_in(&board.workspace_id, &as_member(&third_id, true))
-        .await
-        .check_ok();
-    let role_of_the_maker = format!(
-        "/w/{}/containers/{}/members/{maker_id}",
-        board.workspace_id, board.id
-    );
-    third
-        .put(&role_of_the_maker, &as_member(&maker_id, false))
-        .await
-        .check_ok();
-    assert!(lets_nobody_in(&th, &token).await, "no admin of the board");
+    let make_the_maker = async |role: ContainerRole| {
+        let member = format!("{}/members/{maker_id}", container_path(&board));
+        let as_member = ContainerMember::new(&board.id, &maker_id, role);
+        third.put(&member, &as_member).await.check_ok();
+    };
+    make_the_maker(ContainerRole::Editor).await;
+    assert!(lets_nobody_in(&th, token).await, "no admin of the board");
     // Listed all the same, to be revoked.
     assert_eq!(listed(&th.client2).await.len(), 1);
-    third
-        .put(&role_of_the_maker, &as_member(&maker_id, true))
-        .await
-        .check_ok();
-    let look = th
-        .anonymous()
-        .post("/invitations/preview", &json!({"token": token}))
-        .await;
-    assert_eq!(look.status, StatusCode::OK, "an admin of the board again");
+    make_the_maker(ContainerRole::Admin).await;
+    // An admin of the board again.
+    preview(&th.anonymous(), token).await.check_ok();
 
     // The board goes to the trash, and its links with it, for good.
-    th.client2
-        .delete(&container_path(&board))
-        .await
-        .check_no_content();
-    assert!(lets_nobody_in(&th, &token).await, "no board");
+    let deleted = th.client2.delete(&container_path(&board)).await;
+    deleted.check_no_content();
+    assert!(lets_nobody_in(&th, token).await, "no board");
     assert_eq!(listed(&th.client2).await, Vec::<String>::new());
-    assert_eq!(
-        th.app.registered_user_count().await.expect("the users"),
-        users,
-        "no account was made by a link that let nobody in"
-    );
-
+    assert_eq!(registered(&th).await, users, "no account was made");
     th.teardown().await;
 }
 
@@ -1068,66 +763,51 @@ async fn a_workspace_stops_inviting_guests_and_its_links_for_them_go() {
     let th = Setup::native().start().await.init_basic().await;
     let board = private_board(&th.client2, "Plans").await;
     let used = guest_link(&th.client2, &board.id).await;
-    th.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": used.token, "account": account("visitor")}),
-        )
-        .await
-        .check_ok();
-    let visitor = th.login("visitor", PASSWORD).await;
+    let visitor = let_in(&th, token_of(&used), "visitor").await;
     let for_a_guest = guest_link(&th.client2, &board.id).await;
-    let token = for_a_guest.token.clone().expect("a token");
+    let token = token_of(&for_a_guest);
     let mut links_for_members = listed(&th.client).await;
     links_for_members.retain(|id| id != &for_a_guest.id);
     let for_members = member_link(&th.client).await;
     links_for_members.insert(0, for_members.id.clone());
-    assert!(!lets_nobody_in(&th, &token).await);
+    assert!(!lets_nobody_in(&th, token).await);
 
-    let switch = format!("/w/{ROOT_WORKSPACE_ID}/guest-invitations");
-    th.client2
-        .put(&switch, &json!({"enabled": false}))
-        .await
-        .check_error(
-            StatusCode::FORBIDDEN,
-            "only the administrators of the workspace say whether guests are invited",
-        );
-    visitor
-        .put(&switch, &json!({"enabled": false}))
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    th.client.put(&switch, &json!({})).await.check_bad_request();
-    assert!(!lets_nobody_in(&th, &token).await, "nothing was switched");
-
-    let off = th.client.put(&switch, &json!({"enabled": false})).await;
-    off.check_ok();
-    assert_eq!(off.value()["guestInvitations"], json!(false));
-    assert_eq!(off.value()["id"], json!(ROOT_WORKSPACE_ID));
-    assert!(lets_nobody_in(&th, &token).await, "switched off");
-    for client in [&th.client, &th.client2] {
-        ask_for_a_guest_link(client, &board.id, None)
-            .await
-            .check_error(
-                StatusCode::FORBIDDEN,
-                "guests are not invited to the boards of this workspace",
-            );
-    }
-    assert_eq!(
-        listed(&th.client).await,
-        links_for_members,
-        "the links for members are as they were, the one for a guest is gone"
+    let path = format!("{ROOT_WS}/guest-invitations");
+    let switch = async |client: &Client, body: Value| client.put(&path, &body).await;
+    let refused = switch(&th.client2, json!({"enabled": false})).await;
+    refused.check_error(
+        StatusCode::FORBIDDEN,
+        "only the administrators of the workspace say whether guests are invited",
     );
-    assert!(!lets_nobody_in(&th, for_members.token.as_deref().expect("a token")).await);
+    let refused = switch(&visitor, json!({"enabled": false})).await;
+    refused.check_not_found();
+    switch(&th.client, json!({})).await.check_bad_request();
+    assert!(!lets_nobody_in(&th, token).await, "nothing was switched");
+
+    let off: Value = switch(&th.client, json!({"enabled": false}))
+        .await
+        .ok_json();
+    assert_eq!(off["guestInvitations"], json!(false));
+    assert_eq!(off["id"], json!(ROOT_WORKSPACE_ID));
+    assert!(lets_nobody_in(&th, token).await, "switched off");
+    for client in [&th.client, &th.client2] {
+        let refused = ask_for_a_guest_link(client, &board.id, None).await;
+        refused.check_error(
+            StatusCode::FORBIDDEN,
+            "guests are not invited to the boards of this workspace",
+        );
+    }
+    // The links for members are as they were, the one for a guest is gone.
+    assert_eq!(listed(&th.client).await, links_for_members);
+    assert!(!lets_nobody_in(&th, token_of(&for_members)).await);
     // Who is a guest already stays one, on their board.
     visitor.get(&container_path(&board)).await.check_ok();
 
-    let on = th.client.put(&switch, &json!({"enabled": true})).await;
-    on.check_ok();
-    assert_eq!(on.value()["guestInvitations"], json!(true));
-    assert!(lets_nobody_in(&th, &token).await, "revoked for good");
+    let on: Value = switch(&th.client, json!({"enabled": true})).await.ok_json();
+    assert_eq!(on["guestInvitations"], json!(true));
+    assert!(lets_nobody_in(&th, token).await, "revoked for good");
     let anew = guest_link(&th.client2, &board.id).await;
-    assert!(!lets_nobody_in(&th, anew.token.as_deref().expect("a token")).await);
-
+    assert!(!lets_nobody_in(&th, token_of(&anew)).await);
     th.teardown().await;
 }
 
@@ -1139,96 +819,43 @@ async fn a_workspace_stops_inviting_guests_and_its_links_for_them_go() {
 async fn a_link_never_lowers_what_somebody_is_in_the_workspace() {
     let th = Setup::native().start().await.init_basic().await;
     let board = private_board(&th.client, "Plans").await;
-    let role_on_the_board = async |client: &Client| -> Option<fvoci_model::ContainerRole> {
+    let check_roles = async |client: &Client, workspace: WorkspaceRole, on_it: ContainerRole| {
+        assert_eq!(role_in_the_root(client).await, Some(workspace));
         let user_id = client.me().await.id;
-        th.client
-            .get(&format!(
-                "/w/{}/containers/{}/members",
-                board.workspace_id, board.id
-            ))
-            .await
-            .ok_json::<Vec<fvoci_model::ContainerMember>>()
-            .into_iter()
-            .find(|member| member.user_id == user_id)
-            .map(|member| member.role)
+        let members = members_of(&th.client, &board).await;
+        let member = members.iter().find(|member| member.user_id == user_id);
+        assert_eq!(member.map(|member| member.role), Some(on_it), "{members:?}");
     };
 
-    // The admin of the board accepts a link to it as a viewer: nothing changes, and
-    // the link is still there for somebody else.
-    let as_viewer: Invitation = ask_for_a_guest_link(&th.client, &board.id, Some("viewer"))
-        .await
-        .created_json();
-    let accept = async |client: &Client, link: &Invitation| {
-        client
-            .post("/invitations/accept", &json!({"token": link.token}))
-            .await
-    };
-    accept(&th.client, &as_viewer).await.check_ok();
-    assert_eq!(
-        role_on_the_board(&th.client).await,
-        Some(fvoci_model::ContainerRole::Admin)
-    );
-    assert_eq!(
-        role_in_the_root_workspace(&th.client).await,
-        Some(fvoci_model::WorkspaceRole::Admin),
-        "the administrator of the workspace is one still"
-    );
-    assert_eq!(of_the_link(&th, &as_viewer.id, "uses").await, ["0"]);
+    // The admin of the board, an administrator of the workspace, accepts a link to it as
+    // a viewer: nothing changes, and the link is still there for somebody else.
+    let as_viewer = ask_for_a_guest_link(&th.client, &board.id, Some("viewer")).await;
+    let as_viewer: Invitation = as_viewer.created_json();
+    accept(&th.client, token_of(&as_viewer)).await.check_ok();
+    check_roles(&th.client, WorkspaceRole::Admin, ContainerRole::Admin).await;
+    assert_eq!(uses(&th, &as_viewer).await, "0");
 
     // A member of the workspace accepts it: on the board, a member still.
-    let accepted = accept(&th.client2, &as_viewer).await;
-    accepted.check_ok();
+    let accepted: Value = accept(&th.client2, token_of(&as_viewer)).await.ok_json();
     assert_eq!(
-        accepted.value(),
+        accepted,
         json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": board.id, "containerKind": "board"})
     );
-    assert_eq!(
-        role_in_the_root_workspace(&th.client2).await,
-        Some(fvoci_model::WorkspaceRole::Member)
-    );
-    assert_eq!(
-        role_on_the_board(&th.client2).await,
-        Some(fvoci_model::ContainerRole::Viewer)
-    );
+    check_roles(&th.client2, WorkspaceRole::Member, ContainerRole::Viewer).await;
 
     // A guest of the board accepts a link for members: a member, with the board.
     let as_editor = guest_link(&th.client, &board.id).await;
-    th.anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": as_editor.token, "account": account("visitor")}),
-        )
-        .await
-        .check_ok();
-    let visitor = th.login("visitor", PASSWORD).await;
-    assert_eq!(
-        role_in_the_root_workspace(&visitor).await,
-        Some(fvoci_model::WorkspaceRole::Guest)
-    );
+    let visitor = let_in(&th, token_of(&as_editor), "visitor").await;
+    check_roles(&visitor, WorkspaceRole::Guest, ContainerRole::Editor).await;
     let for_members = member_link(&th.client).await;
-    accept(&visitor, &for_members).await.check_ok();
-    assert_eq!(
-        role_in_the_root_workspace(&visitor).await,
-        Some(fvoci_model::WorkspaceRole::Member)
-    );
-    assert_eq!(
-        role_on_the_board(&visitor).await,
-        Some(fvoci_model::ContainerRole::Editor)
-    );
-    assert_eq!(of_the_link(&th, &for_members.id, "uses").await, ["1"]);
+    accept(&visitor, token_of(&for_members)).await.check_ok();
+    check_roles(&visitor, WorkspaceRole::Member, ContainerRole::Editor).await;
+    assert_eq!(uses(&th, &for_members).await, "1");
     // And a guest's link after that does not make them a guest again.
     let again = guest_link(&th.client, &board.id).await;
-    accept(&visitor, &again).await.check_ok();
-    assert_eq!(
-        role_in_the_root_workspace(&visitor).await,
-        Some(fvoci_model::WorkspaceRole::Member)
-    );
-    assert_eq!(
-        of_the_link(&th, &again.id, "uses").await,
-        ["0"],
-        "nothing to give"
-    );
-
+    accept(&visitor, token_of(&again)).await.check_ok();
+    check_roles(&visitor, WorkspaceRole::Member, ContainerRole::Editor).await;
+    assert_eq!(uses(&th, &again).await, "0", "nothing to give");
     th.teardown().await;
 }
 
@@ -1241,45 +868,21 @@ async fn a_guest_let_in_by_a_manager_who_does_not_read_the_board_is_on_the_recor
     let th = Setup::native().start().await.init_basic().await;
     let (manager_id, member_id) = (th.client.me().await.id, th.client2.me().await.id);
     let board = private_board(&th.client2, "Not the administrator's").await;
-    th.client
-        .get(&format!(
-            "/w/{}/boards/{}/cards",
-            board.workspace_id, board.id
-        ))
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    let cards = format!("{ROOT_WS}/boards/{}/cards", board.id);
+    th.client.get(&cards).await.check_not_found();
     let records = async || {
-        th.app
-            .store()
-            .get_audit_log(ROOT_WORKSPACE_ID)
-            .await
-            .expect("the audit log is read")
-            .into_iter()
-            .map(|entry| {
-                (
-                    entry.actor.person_id().unwrap_or_default().to_owned(),
-                    entry.action,
-                    entry.target_id,
-                    entry.subject_id,
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let accept = async |link: &Invitation, username: &str| -> String {
-        let token = link.token.as_deref().expect("the token of a new link");
-        th.anonymous()
-            .post(
-                "/invitations/accept",
-                &json!({"token": token, "account": account(username)}),
-            )
-            .await
-            .check_ok();
-        th.login(username, PASSWORD).await.me().await.id
+        let log = th.app.store().get_audit_log(ROOT_WORKSPACE_ID).await;
+        let log = log.expect("the audit log is read").into_iter();
+        log.map(|entry| {
+            let actor = entry.actor.person_id().unwrap_or_default().to_owned();
+            (actor, entry.action, entry.target_id, entry.subject_id)
+        })
+        .collect::<Vec<_>>()
     };
 
     // By a link of who is on the board: nothing to record.
     let by_a_member = guest_link(&th.client2, &board.id).await;
-    accept(&by_a_member, "asked-by-a-member").await;
+    let_in(&th, token_of(&by_a_member), "asked-by-a-member").await;
     assert_eq!(records().await, [], "a member's guest is not recorded");
 
     // By a link of the administrator, who is not: recorded when it is accepted, not
@@ -1287,67 +890,30 @@ async fn a_guest_let_in_by_a_manager_who_does_not_read_the_board_is_on_the_recor
     let by_the_manager = guest_link(&th.client, &board.id).await;
     assert_eq!(by_the_manager.created_by, manager_id);
     assert_eq!(records().await, [], "a link alone puts nobody on the board");
-    let guest_id = accept(&by_the_manager, "asked-by-the-manager").await;
-    assert_eq!(
-        records().await,
-        [(
-            manager_id.clone(),
-            fvoci_model::AuditAction::AddedToContainer,
-            board.id.clone(),
-            guest_id.clone(),
-        )]
+    let guest = let_in(&th, token_of(&by_the_manager), "asked-by-the-manager").await;
+    let guest_id = guest.me().await.id;
+    let added = AuditAction::AddedToContainer;
+    let record = (
+        manager_id.clone(),
+        added,
+        board.id.clone(),
+        guest_id.clone(),
     );
+    assert_eq!(records().await, [record]);
     // The guest is on the board; the administrator still does not read it.
-    let members = th
-        .app
-        .store()
-        .get_members_for_container(&board.id)
-        .await
-        .expect("the members of the board");
-    assert!(
-        members.iter().any(|member| member.user_id == guest_id),
-        "{members:?}"
-    );
-    assert!(
-        members.iter().all(|member| member.user_id != manager_id),
-        "{members:?}"
-    );
-    assert!(
-        members.iter().any(|member| member.user_id == member_id),
-        "{members:?}"
-    );
+    let members = th.app.store().get_members_for_container(&board.id).await;
+    let members = members.expect("the members of the board");
+    for (user_id, is_on_it) in [(guest_id, true), (manager_id, false), (member_id, true)] {
+        let found = members.iter().any(|member| member.user_id == user_id);
+        assert_eq!(found, is_on_it, "{members:?}");
+    }
 
     // Who has the role already is given none: another link of the administrator's,
     // accepted by the same guest, adds no record.
     let again = guest_link(&th.client, &board.id).await;
-    let guest = th.login("asked-by-the-manager", PASSWORD).await;
-    guest
-        .post(
-            "/invitations/accept",
-            &json!({"token": again.token.as_deref().expect("a token")}),
-        )
-        .await
-        .check_ok();
-    assert_eq!(
-        records().await.len(),
-        1,
-        "nothing was given, nothing recorded"
-    );
-
+    accept(&guest, token_of(&again)).await.check_ok();
+    assert_eq!(records().await.len(), 1, "nothing given, nothing recorded");
     th.teardown().await;
-}
-
-/// Makes a wiki of the root workspace of `visibility` (`private` or `open`) titled `title`, as
-/// `client`, who is its admin: its identifier.
-async fn wiki_in_the_root(client: &Client, visibility: &str, title: &str) -> String {
-    let made = client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/wikis"),
-            &json!({"visibility": visibility, "title": title}),
-        )
-        .await;
-    made.check_created();
-    made.value()["id"].as_str().expect("an id").to_owned()
 }
 
 /// A guest is invited onto a wiki as onto a board: the link names the wiki, its maker
@@ -1357,90 +923,49 @@ async fn wiki_in_the_root(client: &Client, visibility: &str, title: &str) -> Str
 #[tokio::test]
 async fn a_guest_comes_in_by_a_link_onto_one_wiki() {
     let th = Setup::native().start().await.init_basic().await;
-    let wiki = wiki_in_the_root(&th.client2, "private", "Handbook").await;
-    let open = wiki_in_the_root(&th.client2, "open", "Open to the workspace").await;
-    let elsewhere = th
-        .client2
-        .post(
-            &format!("/w/{}/wikis", crate::common::TEST_WORKSPACE_ID),
-            &json!({"visibility": "private"}),
-        )
+    let wiki = private_in(&th.client2, ROOT_WS, "wikis", "Handbook")
         .await
-        .value()["id"]
-        .as_str()
-        .expect("an id")
-        .to_owned();
+        .id;
+    let open = json!({"visibility": "open", "title": "Open to the workspace"});
+    let open = th.client2.post(&format!("{ROOT_WS}/wikis"), &open).await;
+    let open: Container = open.created_json();
+    let elsewhere = private_in(&th.client2, TEST_WS, "wikis", "").await.id;
     let refused = ask_for_a_guest_link(&th.client2, &wiki, Some("admin")).await;
     refused.check_bad_request();
     assert_eq!(refused.refused_at(), "/containerRole");
     let of_elsewhere = ask_for_a_guest_link(&th.client2, &elsewhere, None).await;
-    let of_nothing = ask_for_a_guest_link(&th.client2, crate::common::UNKNOWN_ID, None).await;
+    let of_nothing = ask_for_a_guest_link(&th.client2, UNKNOWN_ID, None).await;
     of_elsewhere.check_not_found();
     assert_eq!(of_elsewhere.problem(), of_nothing.problem());
     // Who reads the wiki and does not add its members makes no link to it.
     let reader = th.add_user("wiki.reader").await;
     let reader_id = reader.me().await.id;
-    let member = json!({"containerId": wiki, "userId": reader_id, "role": "viewer"});
-    th.client2
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/containers/{wiki}/members"),
-            &member,
-        )
-        .await
-        .check_ok();
-    ask_for_a_guest_link(&reader, &wiki, None)
-        .await
-        .check_forbidden();
+    let viewer = ContainerMember::new(&wiki, &reader_id, ContainerRole::Viewer);
+    let added = th.client2.add_member_in(ROOT_WORKSPACE_ID, &viewer).await;
+    added.check_ok();
+    let refused = ask_for_a_guest_link(&reader, &wiki, None).await;
+    refused.check_forbidden();
 
-    let token = guest_link(&th.client2, &wiki)
-        .await
-        .token
-        .expect("the token of a new link");
-    let preview: Value = th
-        .anonymous()
-        .post("/invitations/preview", &json!({"token": token}))
-        .await
-        .ok_json();
-    assert_eq!(preview["containerTitle"], json!("Handbook"));
-    assert_eq!(preview["containerKind"], json!("wiki"));
-    let accepted = th
-        .anonymous()
-        .post(
-            "/invitations/accept",
-            &json!({"token": token, "account": account("wiki.guest")}),
-        )
-        .await;
-    accepted.check_ok();
+    let link = guest_link(&th.client2, &wiki).await;
+    let shown: Value = preview(&th.anonymous(), token_of(&link)).await.ok_json();
+    assert_eq!(shown["containerTitle"], json!("Handbook"));
+    assert_eq!(shown["containerKind"], json!("wiki"));
+    let accepted = accept_as(&th, token_of(&link), "wiki.guest").await;
     assert_eq!(
-        accepted.value(),
+        accepted.ok_json::<Value>(),
         json!({"workspaceId": ROOT_WORKSPACE_ID, "containerId": wiki, "containerKind": "wiki"})
     );
     let guest = th.login("wiki.guest", PASSWORD).await;
-    assert_eq!(
-        role_in_the_root_workspace(&guest).await,
-        Some(fvoci_model::WorkspaceRole::Guest)
-    );
-    let wikis: Vec<Container> = guest
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/wikis"))
-        .await
-        .ok_json();
-    let wikis: Vec<String> = wikis.into_iter().map(|wiki| wiki.id).collect();
+    assert_eq!(role_in_the_root(&guest).await, Some(WorkspaceRole::Guest));
+    let wikis: Vec<Container> = guest.get(&format!("{ROOT_WS}/wikis")).await.ok_json();
+    let wikis: Vec<String> = wikis.into_iter().map(|one| one.id).collect();
     assert_eq!(wikis, std::slice::from_ref(&wiki), "the invited wiki alone");
-    let pages = format!("/w/{ROOT_WORKSPACE_ID}/wikis/{wiki}/pages");
-    guest
-        .post(&pages, &json!({"title": "by the guest"}))
-        .await
-        .check_created();
-    for not_theirs in [open.as_str(), elsewhere.as_str()] {
-        guest
-            .get(&format!("/w/{ROOT_WORKSPACE_ID}/wikis/{not_theirs}/pages"))
-            .await
-            .check_not_found();
+    let pages = |wiki: &str| format!("{ROOT_WS}/wikis/{wiki}/pages");
+    let page = json!({"title": "by the guest"});
+    guest.post(&pages(&wiki), &page).await.check_created();
+    for not_theirs in [&open.id, &elsewhere] {
+        guest.get(&pages(not_theirs)).await.check_not_found();
     }
-    let boards: Vec<Container> = guest
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/boards"))
-        .await
-        .ok_json();
-    assert!(boards.is_empty(), "{boards:?}");
+    assert_eq!(board_titles(&guest).await, Vec::<String>::new());
     th.teardown().await;
 }
