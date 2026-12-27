@@ -2,20 +2,24 @@
 //! about them stay, nothing is left without somebody to run it, an organization that
 //! has nobody else goes with it, and an erasing that was cut off is taken up again.
 
+use std::collections::BTreeMap;
+
 use fvoci_model::{
-    AttendanceStatus, AuditAction, Block, BlockType, Category, CompletionChange, Container,
-    ContainerKind, ContainerMember, ContainerVisibility, CourseLimits, Credential,
+    AttendanceStatus, AuditAction, AuditRecordActor, BlockType, Category, CompletionChange,
+    Container, ContainerKind, ContainerRole, ContainerVisibility, CourseLimits, Credential,
     LastPositionChange, NameShown, NewCourseExam, NewCourseMeeting, NewUnit, NewUnitNote,
     NewUnitReview, OrgRole, PersonName, Session, Title, UnitNoteKind, UnitProgressChange, User,
     ValidatedMyExamScore, WorkspaceRole, new_id,
 };
+use fvoci_store::testing::{millis_sql, time_sql};
 use fvoci_store::{
     AuditPlace, DeletionAsking, Erasing, ErasureEnd, ErasureStart, Identity, LeftFrom, Looking,
-    NewLink, Paging, Reach, Sight, Store, StoreError, Tenant,
+    NewLink, Paging, Reach, Sight, Store, Tenant,
 };
 
+use crate::calls::{read, run};
 use crate::common::{self, TestStore};
-use fvoci_store::testing::{millis_sql, time_sql};
+use crate::rows::{member, new_block, save_members, users};
 
 /// A time in milliseconds that the tests count from.
 pub(crate) const T0: i64 = 1_800_000_000_000;
@@ -82,14 +86,12 @@ const KEEPS_THE_IDENTIFIER: [&str; 19] = [
 
 /// Gives a member of the handle's organization the role in it, past the routes.
 async fn set_org_role(store: &Store, user_id: &str, role: OrgRole) {
-    store
-        .execute_unchecked(&format!(
-            "UPDATE organization_members SET role = '{}' WHERE user_id = '{user_id}' \
-             AND org_id IN (SELECT id FROM organizations WHERE owner_id IS NULL)",
-            role.as_str()
-        ))
-        .await
-        .expect("the role is set");
+    let set = format!(
+        "UPDATE organization_members SET role = '{}' WHERE user_id = '{user_id}' \
+         AND org_id IN (SELECT id FROM organizations WHERE owner_id IS NULL)",
+        role.as_str()
+    );
+    run(store, set).await;
 }
 
 /// The first user of the instance, who administers it and the test's organization.
@@ -117,33 +119,31 @@ async fn person(store: &Store) -> String {
             custom_name: "Leaver Shown".to_owned(),
             name_shown: NameShown::LatinName,
             title: Some(Title::Prof),
-            credentials: vec![
+            credentials: Vec::from([
                 Credential::KrPatentAttorney,
                 Credential::KrKoreanMedicineDoctor,
-            ],
+            ]),
         },
         password_hash: "leaver-password-hash".to_owned(),
         ..User::default()
     };
     store.create_user(&mut user).await.expect("stored");
-    let identity = Identity {
-        issuer: "https://provider.example",
-        subject: "leaver-subject",
-    };
-    store
-        .add_identity(&user.id, identity, "leaver-at-the-provider@example.com")
-        .await
-        .expect("tied");
-    // An address a provider gave that is somebody else's: the provider's word is
-    // checked by nobody, and what was mailed there is not the account's.
-    let other = Identity {
-        issuer: "https://other.example",
-        subject: "leaver-subject",
-    };
-    store
-        .add_identity(&user.id, other, "somebody-else@example.com")
-        .await
-        .expect("tied");
+    // The second address, given by another provider, is somebody else's: the provider's
+    // word is checked by nobody, and what was mailed there is not the account's.
+    for (issuer, email) in [
+        (
+            "https://provider.example",
+            "leaver-at-the-provider@example.com",
+        ),
+        ("https://other.example", "somebody-else@example.com"),
+    ] {
+        let identity = Identity {
+            issuer,
+            subject: "leaver-subject",
+        };
+        let tied = store.add_identity(&user.id, identity, email).await;
+        tied.expect("tied");
+    }
     let session = Session {
         id: new_id(),
         user_id: user.id.clone(),
@@ -153,36 +153,15 @@ async fn person(store: &Store) -> String {
         user_agent: "leaver-browser".to_owned(),
         ..Session::default()
     };
-    assert!(
-        store
-            .create_session(&session, "a session's digest", "leaver-password-hash")
-            .await
-            .expect("stored"),
-        "the session is stored"
-    );
-    assert!(
-        store
-            .create_password_reset(&user.id, &user.email, "a credential's digest", T0)
-            .await
-            .expect("stored"),
-        "the credential is stored"
-    );
-    store
-        .execute_unchecked(&format!(
-            "INSERT INTO user_settings (user_id, theme, language) \
-             VALUES ('{}', 'dark', 'ko')",
-            user.id
-        ))
-        .await
-        .expect("stored");
-    store
-        .execute_unchecked(&format!(
-            "INSERT INTO user_client_state (user_id, key, value) \
-             VALUES ('{}', 'seen', 'yes')",
-            user.id
-        ))
-        .await
-        .expect("stored");
+    let stored = store.create_session(&session, "a session's digest", "leaver-password-hash");
+    assert!(stored.await.expect("asked"), "the session is stored");
+    let (id, email) = (&user.id, &user.email);
+    let stored = store.create_password_reset(id, email, "a credential's digest", T0);
+    assert!(stored.await.expect("asked"), "the credential is stored");
+    let settings = "INSERT INTO user_settings (user_id, theme, language)";
+    run(store, format!("{settings} VALUES ('{id}', 'dark', 'ko')")).await;
+    let state = "INSERT INTO user_client_state (user_id, key, value)";
+    run(store, format!("{state} VALUES ('{id}', 'seen', 'yes')")).await;
     user.id
 }
 
@@ -195,24 +174,14 @@ pub(crate) async fn board_of(store: &Store, workspace_id: &str, user_id: &str) -
         title: "a board".to_owned(),
         ..Container::default()
     };
-    store
-        .insert_container_with_admin(&mut board, user_id)
-        .await
-        .expect("the board is stored");
-    let mut card = Block {
-        id: new_id(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        title: "a card".to_owned(),
-        ..Block::default()
-    };
+    let stored = store.insert_container_with_admin(&mut board, user_id);
+    stored.await.expect("the board is stored");
+    let mut card = new_block(&board.id, "", BlockType::Card);
     // Quietly, so that its writer does not watch it: the tests that want the card
     // followed say so (`work_on`).
-    store
-        .telling_nobody()
-        .insert_block(&mut card, user_id)
-        .await
-        .expect("the card is stored");
+    let quietly = store.telling_nobody();
+    let stored = quietly.insert_block(&mut card, user_id).await;
+    stored.expect("the card is stored");
     (board.id, card.id)
 }
 
@@ -228,19 +197,14 @@ pub(crate) async fn link_by(store: &Store, workspace_id: &str, user_id: &str, di
         max_uses: None,
         mailed: None,
     };
-    store
-        .create_invitation(&link)
-        .await
-        .expect("the link is made");
+    let made = store.create_invitation(&link).await;
+    made.expect("the link is made");
 }
 
 /// Writes down that the account made the organization, as the start of one does.
 async fn made_by(test: &TestStore, org_id: &str, user_id: &str) {
-    test.execute_unchecked(&format!(
-        "UPDATE organizations SET created_by = '{user_id}' WHERE id = '{org_id}'"
-    ))
-    .await
-    .expect("the organization is the account's making");
+    let made = format!("UPDATE organizations SET created_by = '{user_id}' WHERE id = '{org_id}'");
+    run(test, made).await;
 }
 
 /// Erases the account through every step, on the operator's word, and returns what
@@ -251,23 +215,17 @@ pub(crate) async fn erase(
     erasing: Erasing,
     now: i64,
 ) -> Vec<LeftFrom> {
-    let begun = test
-        .begin_account_erasure(user_id, now, erasing)
-        .await
-        .expect("begun");
-    assert!(
-        matches!(begun, ErasureStart::Begun(_)),
-        "the erasing begins"
-    );
+    begin(test, user_id, now, erasing).await;
     let erased = erase_from_organizations(test, user_id, erasing).await;
-    assert_eq!(
-        test.finish_account_erasure(user_id, now)
-            .await
-            .expect("finished"),
-        ErasureEnd::Erased,
-        "the erasing ends"
-    );
+    let ended = test.finish_account_erasure(user_id, now).await;
+    assert_eq!(ended.expect("asked"), ErasureEnd::Erased, "it ends");
     erased
+}
+
+async fn begin(test: &TestStore, user_id: &str, now: i64, erasing: Erasing) {
+    let begun = test.begin_account_erasure(user_id, now, erasing).await;
+    let begun = matches!(begun.expect("asked"), ErasureStart::Begun(_));
+    assert!(begun, "the erasing begins");
 }
 
 pub(crate) async fn erase_from_organizations(
@@ -276,18 +234,11 @@ pub(crate) async fn erase_from_organizations(
     erasing: Erasing,
 ) -> Vec<LeftFrom> {
     let mut erased = Vec::new();
-    for org_id in test
-        .organizations_of_account(user_id)
-        .await
-        .expect("listed")
-    {
+    let organizations = test.organizations_of_account(user_id).await;
+    for org_id in organizations.expect("listed") {
         let store = test.for_org(&org_id).expect("an organization");
-        erased.push(
-            store
-                .erase_account_from_organization(user_id, erasing)
-                .await
-                .expect("erased from the organization"),
-        );
+        let left = store.erase_account_from_organization(user_id, erasing);
+        erased.push(left.await.expect("erased from the organization"));
     }
     erased
 }
@@ -303,36 +254,25 @@ struct Column {
 /// Every column of every table of the schema, read from the database's own catalog:
 /// a table or a column that is added later is swept with the others.
 async fn columns(system: &Store) -> Vec<Column> {
-    let listed = system
-        .texts_unchecked(
-            "SELECT table_name || '.' || column_name || '.' || data_type \
-                     FROM information_schema.columns WHERE table_schema = current_schema()",
-        )
-        .await
-        .expect("the catalog is read");
-    assert!(
-        listed.len() > 200,
-        "the columns are found: {}",
-        listed.len()
-    );
-    listed
-        .iter()
-        .map(|name| {
-            let mut parts = name.splitn(3, '.');
-            let mut part = || {
-                parts
-                    .next()
-                    .expect("a table, a column and a type")
-                    .to_owned()
-            };
-            let (table, name, kind) = (part(), part(), part());
-            Column {
-                table,
-                name,
-                bytes: kind == "bytea" || kind == "blob",
-            }
-        })
-        .collect()
+    let listed = read(
+        system,
+        "SELECT table_name || '.' || column_name || '.' || data_type \
+         FROM information_schema.columns WHERE table_schema = current_schema()",
+    )
+    .await;
+    assert!(listed.len() > 200, "found: {}", listed.len());
+    let column = |listed: String| {
+        let parts: Vec<&str> = listed.splitn(3, '.').collect();
+        let [table, name, kind] = parts[..] else {
+            panic!("{listed} is a table, a column and a type");
+        };
+        Column {
+            table: table.to_owned(),
+            name: name.to_owned(),
+            bytes: kind == "bytea" || kind == "blob",
+        }
+    };
+    listed.into_iter().map(column).collect()
 }
 
 /// The columns that hold `needle` in some row, of any organization, in any letter
@@ -349,13 +289,8 @@ pub(crate) async fn holding(system: &Store, needle: &str) -> Vec<String> {
         } else {
             format!("lower(CAST(\"{name}\" AS TEXT)) LIKE '%{small}%'")
         };
-        let count = system
-            .texts_unchecked(&format!(
-                "SELECT CAST(count(*) AS TEXT) FROM \"{table}\" WHERE {holds}"
-            ))
-            .await
-            .unwrap_or_else(|error| panic!("{table}.{name} is searched: {error}"));
-        if count != ["0"] {
+        let query = format!("SELECT CAST(count(*) AS TEXT) FROM \"{table}\" WHERE {holds}");
+        if count(system, &query).await != 0 {
             found.push(format!("{table}.{name}"));
         }
     }
@@ -364,8 +299,8 @@ pub(crate) async fn holding(system: &Store, needle: &str) -> Vec<String> {
 }
 
 /// How many rows each table holds, of every organization.
-pub(crate) async fn rows_of_every_table(system: &Store) -> std::collections::BTreeMap<String, i64> {
-    let mut rows = std::collections::BTreeMap::new();
+pub(crate) async fn rows_of_every_table(system: &Store) -> BTreeMap<String, i64> {
+    let mut rows = BTreeMap::new();
     for column in columns(system).await {
         if rows.contains_key(&column.table) {
             continue;
@@ -380,50 +315,33 @@ pub(crate) async fn rows_of_every_table(system: &Store) -> std::collections::BTr
 /// What somebody leaves on a card of theirs besides the card: a comment with a version
 /// they wrote, a kept version of the body they edited, and that they follow the card.
 pub(crate) async fn work_on(store: &Store, board: &str, card: &str, user_id: &str) {
-    let mut comment = Block {
-        id: new_id(),
-        container_id: board.to_owned(),
-        parent_id: card.to_owned(),
-        block_type: BlockType::Comment,
-        ..Block::default()
-    };
-    store
-        .telling_nobody()
-        .insert_block(&mut comment, user_id)
-        .await
-        .expect("the comment is stored");
-    let digest = "'\\x00'::bytea";
-    for statement in [
+    let mut comment = new_block(board, card, BlockType::Comment);
+    let quietly = store.telling_nobody();
+    let stored = quietly.insert_block(&mut comment, user_id).await;
+    stored.expect("the comment is stored");
+    let (comment, t0) = (&comment.id, time_sql(T0));
+    for row in [
         format!(
-            "INSERT INTO comment_versions (block_id, version, files, written_by, written_at) \
-             VALUES ('{}', 1, '[]', '{user_id}', {})",
-            comment.id,
-            time_sql(T0)
+            "comment_versions (block_id, version, files, written_by, written_at) \
+             VALUES ('{comment}', 1, '[]', '{user_id}', {t0})"
         ),
         format!(
-            "INSERT INTO body_versions (block_id, version, body_digest, files, kept_at) \
-             VALUES ('{card}', 1, {digest}, '[]', {})",
-            time_sql(T0)
+            "body_versions (block_id, version, body_digest, files, kept_at) \
+             VALUES ('{card}', 1, '\\x00'::bytea, '[]', {t0})"
         ),
         format!(
-            "INSERT INTO body_version_editors (block_id, version, user_id) \
-             VALUES ('{card}', 1, '{user_id}')"
+            "body_version_editors (block_id, version, user_id) VALUES ('{card}', 1, '{user_id}')"
         ),
         format!(
-            "INSERT INTO subscriptions (block_type, block_id, user_id, \
-             notified_at, created_at) VALUES ('card', '{card}', '{user_id}', {t0}, {t0})",
-            t0 = time_sql(T0)
+            "subscriptions (block_type, block_id, user_id, notified_at, created_at) \
+             VALUES ('card', '{card}', '{user_id}', {t0}, {t0})"
         ),
         format!(
-            "INSERT INTO reactions (block_id, user_id, emoji, created_at) \
-             VALUES ('{card}', '{user_id}', '👍', {})",
-            time_sql(T0)
+            "reactions (block_id, user_id, emoji, created_at) \
+             VALUES ('{card}', '{user_id}', '👍', {t0})"
         ),
     ] {
-        store
-            .execute_unchecked(&statement)
-            .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+        run(store, format!("INSERT INTO {row}")).await;
     }
 }
 
@@ -442,17 +360,13 @@ pub(crate) async fn rows_of(system: &Store, org_id: &str) -> Vec<(String, i64)> 
         rows.push((column.table, count(system, &query).await));
     }
     rows.sort();
-    assert!(
-        rows.len() > 10,
-        "the tables of an organization are found: {rows:?}"
-    );
+    assert!(rows.len() > 10, "an organization's tables: {rows:?}");
     rows
 }
 
 pub(crate) async fn count(store: &Store, query: &str) -> i64 {
-    store.texts_unchecked(query).await.expect("counted")[0]
-        .parse()
-        .expect("a number")
+    let counted = read(store, query).await;
+    counted[0].parse().expect("a number")
 }
 
 /// What a person leaves behind besides what [`person`] stores, in the test's
@@ -461,158 +375,121 @@ pub(crate) async fn count(store: &Store, query: &str) -> i64 {
 /// is; a board of theirs in the trash; an upload they began on `board`; and what the
 /// operator did about their account.
 async fn leave_traces(test: &TestStore, founder: &str, leaver: &str, board: &str) {
-    link_by(test, &test.workspace_id, leaver, "the leaver's unused link").await;
-    // Links mailed to the person's addresses by somebody else: one unused, one used.
-    link_by(test, &test.workspace_id, founder, "mailed, unused").await;
-    link_by(test, &test.workspace_id, founder, "mailed, used").await;
-    link_by(
-        test,
-        &test.workspace_id,
-        founder,
-        "mailed to the other address",
-    )
-    .await;
+    // Links of the leaver: one that nobody used, one that somebody did, and two that others
+    // were made like, for the recipients of their mail, one whose copy was used and one whose
+    // copy was not. And links that somebody else mailed: to the person's address, unused and
+    // used, and to an address a provider gave.
+    let their_mail = "'Ünder-Leaver-Mail@example.com'";
+    let as_written = "'Ünder-leaver-mail@example.com'";
+    let other_mail = "'somebody-else@example.com'";
+    let like = |hash: &str| format!("(SELECT id FROM invitations WHERE token_hash = '{hash}')");
+    let used = like("made like, the copy used");
+    let unused = like("made like, the copy unused");
+    for (by, digest, recipient, uses, parent) in [
+        (leaver, "the leaver's unused link", "NULL", 0, "NULL"),
+        (founder, "mailed, unused", their_mail, 0, "NULL"),
+        (founder, "mailed, used", as_written, 1, "NULL"),
+        (
+            founder,
+            "mailed to the other address",
+            other_mail,
+            0,
+            "NULL",
+        ),
+        (leaver, "the leaver's used link", "NULL", 1, "NULL"),
+        (leaver, "made like, the copy used", "NULL", 0, "NULL"),
+        (
+            leaver,
+            "a copy that was used",
+            "'somebody@example.com'",
+            1,
+            &*used,
+        ),
+        (leaver, "made like, the copy unused", "NULL", 0, "NULL"),
+        (
+            leaver,
+            "a copy nobody used",
+            "'somebody@example.com'",
+            0,
+            &*unused,
+        ),
+    ] {
+        link_by(test, &test.workspace_id, by, digest).await;
+        let digest = digest.replace('\'', "''");
+        let set = format!(
+            "UPDATE invitations SET recipient = {recipient}, uses = {uses}, \
+             parent_id = {parent} WHERE token_hash = '{digest}'"
+        );
+        assert_eq!(run(test, set).await, 1, "{digest}");
+    }
     // A sign-in through a provider held for somebody of their address to say that the
-    // account is theirs (it is tied to no account), and a record that says who their
-    // identity is.
-    let provider_id = new_id();
-    for statement in [
-        "UPDATE invitations SET recipient = 'Ünder-Leaver-Mail@example.com' \
-         WHERE token_hash = 'mailed, unused'"
-            .to_owned(),
-        "UPDATE invitations SET recipient = 'Ünder-leaver-mail@example.com', uses = 1 \
-         WHERE token_hash = 'mailed, used'"
-            .to_owned(),
-        "UPDATE invitations SET recipient = 'somebody-else@example.com' \
-         WHERE token_hash = 'mailed to the other address'"
-            .to_owned(),
+    // account is theirs (it is tied to no account), a record that says who their identity
+    // is, the link back to an address they had before, and an upload they had begun.
+    let (org, provider, id, upload) = (&test.org_id, new_id(), new_id(), new_id());
+    let (t0, later) = (time_sql(T0), time_sql(T0 + WAIT));
+    for row in [
         format!(
-            "INSERT INTO oidc_providers (id, org_id, issuer, client_id, client_secret, \
-             auto_join, enabled, created_at, updated_at) VALUES ('{provider_id}', '{org}', \
-             'https://provider.example', 'client', '', true, true, {t0}, {t0})",
-            org = test.org_id,
-            t0 = time_sql(T0)
+            "oidc_providers (id, org_id, issuer, client_id, client_secret, \
+             auto_join, enabled, created_at, updated_at) VALUES ('{provider}', '{org}', \
+             'https://provider.example', 'client', '', true, true, {t0}, {t0})"
         ),
         format!(
-            "INSERT INTO oidc_held_sign_ins (held_hash, org_id, provider_id, revision, issuer, \
+            "oidc_held_sign_ins (held_hash, org_id, provider_id, revision, issuer, \
              subject, email, email_unverified, name, preferred_username, created_at, expires_at) \
-             VALUES ('held', '{org}', '{provider_id}', 1, 'https://provider.example', \
+             VALUES ('held', '{org}', '{provider}', 1, 'https://provider.example', \
              'somebody at the provider', 'Ünder-LEAVER-MAIL@example.com', false, 'Leaver Shown', \
-             'leaver-name', {t0}, {later})",
-            org = test.org_id,
-            t0 = time_sql(T0),
-            later = time_sql(T0 + WAIT)
+             'leaver-name', {t0}, {later})"
         ),
         format!(
-            "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+            "audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
              subject_id, created_at, issuer, identity) VALUES ('{id}', '{org}', '{leaver}', \
              'person', 'oidc_identity_bound', '{org}', '{leaver}', {t0}, \
-             'https://provider.example', 'leaver-at-the-provider@example.com')",
-            id = new_id(),
-            org = test.org_id,
-            t0 = time_sql(T0)
+             'https://provider.example', 'leaver-at-the-provider@example.com')"
         ),
-        // The link back to an address they had before.
         format!(
-            "INSERT INTO email_reverts (token_hash, user_id, email, created_at, expires_at) \
-             VALUES ('back', '{leaver}', 'Earlier-Leaver-Mail@example.com', {t0}, {t0})",
-            t0 = time_sql(T0)
+            "email_reverts (token_hash, user_id, email, created_at, expires_at) \
+             VALUES ('back', '{leaver}', 'Earlier-Leaver-Mail@example.com', {t0}, {t0})"
+        ),
+        format!(
+            "uploads (id, user_id, container_id, name, size, content_type, \
+             created_at, expires_at, closed_at, multipart_id) VALUES ('{upload}', '{leaver}', \
+             '{board}', 'a file', 1, 'text/plain', {t0}, {later}, NULL, '')"
         ),
     ] {
-        test.execute_unchecked(&statement)
-            .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+        run(test, format!("INSERT INTO {row}")).await;
     }
-    // A link of theirs that somebody used, a board of theirs in the trash with a card,
-    // and an upload they had begun: what stays names them by identifier alone.
-    link_by(test, &test.workspace_id, leaver, "the leaver's used link").await;
-    test.execute_unchecked(
-        "UPDATE invitations SET uses = 1 WHERE token_hash = 'the leaver''s used link'",
-    )
-    .await
-    .expect("used");
-    // Links of theirs that others were made like, for the recipients of their mail:
-    // one whose copy was used, one whose copy was not.
-    for (like, copy, uses) in [
-        ("made like, the copy used", "a copy that was used", 1),
-        ("made like, the copy unused", "a copy nobody used", 0),
-    ] {
-        link_by(test, &test.workspace_id, leaver, like).await;
-        link_by(test, &test.workspace_id, leaver, copy).await;
-        let statement = format!(
-            "UPDATE invitations SET uses = {uses}, recipient = 'somebody@example.com', \
-             parent_id = (SELECT id FROM invitations WHERE token_hash = '{like}') \
-             WHERE token_hash = '{copy}'"
-        );
-        test.execute_unchecked(&statement)
-            .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
-    }
+    // A board of theirs in the trash with a card: what stays names them by identifier alone.
     let (thrown_away, _) = board_of(test, &test.workspace_id, leaver).await;
-    test.delete_container(&thrown_away, leaver)
-        .await
-        .expect("to the trash");
-    test.execute_unchecked(&format!(
-        "INSERT INTO uploads (id, user_id, container_id, name, size, content_type, \
-         created_at, expires_at, closed_at, multipart_id) VALUES ('{upload}', '{leaver}', \
-         '{board}', 'a file', 1, 'text/plain', {t0}, {later}, NULL, '')",
-        upload = new_id(),
-        t0 = time_sql(T0),
-        later = time_sql(T0 + WAIT)
-    ))
-    .await
-    .expect("an upload is begun");
+    let deleted = test.delete_container(&thrown_away, leaver).await;
+    deleted.expect("to the trash");
     // What the operator did about the account before is on the record.
-    assert!(
-        test.create_password_reset_by_operator(leaver, "the operator's digest", T0, None)
-            .await
-            .expect("stored"),
-        "the operator's credential is stored"
-    );
+    let digest = "the operator's digest";
+    let stored = test.create_password_reset_by_operator(leaver, digest, T0, None);
+    assert!(stored.await.expect("asked"), "the credential is stored");
 }
 
 /// What the person wrote stays, under their identifier; so does the record about
 /// them, without who their identity is; and of the links, the used ones, without the
 /// address they were mailed to.
 async fn check_what_stays(test: &TestStore, leaver: &str, board: &str, card: &str) {
-    // What they wrote stays, under their identifier; so does the record about them,
-    // without who their identity is.
     let written = test.get_block(card).await.expect("the card stays");
     assert_eq!(written.created_by, leaver, "the card names its writer");
-    assert_eq!(
-        test.get_container(board)
-            .await
-            .expect("the board stays")
-            .created_by,
-        leaver,
-        "the board names its maker"
-    );
-    let records = test
-        .audit_records(AuditPlace::Organization, EVERY)
-        .await
-        .expect("read");
-    let bound = records
-        .iter()
-        .find(|record| record.action == AuditAction::OidcIdentityBound)
-        .expect("the record stays");
+    let made = test.get_container(board).await.expect("the board stays");
+    assert_eq!(made.created_by, leaver, "the board names its maker");
+    let records = test.audit_records(AuditPlace::Organization, EVERY).await;
+    let mut records = records.expect("read");
+    records.retain(|record| record.action == AuditAction::OidcIdentityBound);
+    let bound = records.first().expect("the record stays");
     assert_eq!(bound.identity, None, "without who the identity is");
-    assert_eq!(
-        bound.issuer.as_deref(),
-        Some("https://provider.example"),
-        "with the provider it was of"
-    );
-    assert_eq!(
-        bound.subject.as_ref().map(|subject| subject.id.as_str()),
-        Some(leaver),
-        "about the account, by its identifier"
-    );
+    let issuer = bound.issuer.as_deref();
+    assert_eq!(issuer, Some("https://provider.example"), "of the provider");
+    let subject = bound.subject.as_ref().map(|subject| subject.id.as_str());
+    assert_eq!(subject, Some(leaver), "about the account's identifier");
     // The links: theirs that nobody used and the unused one mailed to them are gone;
     // the used ones stay, the mailed one without the address, and with a copy that
-    // was used the link it was made like.
-    let mut links = test
-        .texts_unchecked("SELECT token_hash FROM invitations")
-        .await
-        .expect("read");
+    // was used the link it was made like. The one mailed to an address a provider gave
+    // stays with it: it may be somebody else's.
+    let mut links = read(test, "SELECT token_hash FROM invitations").await;
     links.sort();
     assert_eq!(
         links,
@@ -623,18 +500,11 @@ async fn check_what_stays(test: &TestStore, leaver: &str, board: &str, card: &st
             "mailed, used",
             "the leaver's used link"
         ],
-        "the links that were used stay, and the one mailed to an address a provider gave"
+        "the links that were used stay, and the other address's"
     );
-    assert_eq!(
-        test.texts_unchecked(
-            "SELECT recipient FROM invitations \
-             WHERE token_hash = 'mailed to the other address'"
-        )
-        .await
-        .expect("read"),
-        ["somebody-else@example.com"],
-        "which may be somebody else's: it keeps its address"
-    );
+    let kept = "SELECT recipient FROM invitations WHERE token_hash = 'mailed to the other address'";
+    let kept = read(test, kept).await;
+    assert_eq!(kept, ["somebody-else@example.com"], "with its address");
 }
 
 /// Records a personal unit progress row for `learner` in a course owned by `owner`.
@@ -647,127 +517,69 @@ async fn record_course_progress(store: &Store, workspace_id: &str, owner: &str, 
         title: "erasure course".to_owned(),
         ..Container::default()
     };
-    store
-        .insert_container_with_admin(&mut course, owner)
-        .await
-        .expect("a course is stored");
-    let unit = store
-        .create_unit(
-            &course.id,
-            &NewUnit {
-                title: "lesson".to_owned(),
-                ..NewUnit::default()
-            },
-            CourseLimits::DEFAULT,
-            owner,
-        )
-        .await
-        .expect("a unit is stored")
-        .first;
-    store
-        .save_member(&ContainerMember {
-            container_id: course.id.clone(),
-            user_id: learner.to_owned(),
-            role: fvoci_model::ContainerRole::Viewer,
-            synthetic: false,
-            inherited_role: None,
-        })
-        .await
-        .expect("learner enrolled in course");
-    store
-        .upsert_unit_progress(
-            &course.id,
-            &unit.id,
-            learner,
-            &UnitProgressChange {
-                completion: CompletionChange::Complete,
-                last_position: LastPositionChange::Set("leaver-shelf".to_owned()),
-            },
-        )
-        .await
-        .expect("progress is stored");
-    record_course_meetings_and_exams(store, &course.id, &unit.id, learner).await;
-    store
-        .schedule_unit_review(
-            &course.id,
-            &unit.id,
-            learner,
-            &NewUnitReview {
-                scheduled_date: "2026-11-25".to_owned(),
-                interval_days: 3,
-            },
-            None,
-        )
-        .await
-        .expect("review is stored");
-    store
-        .create_unit_note(
-            &course.id,
-            &unit.id,
-            learner,
-            &NewUnitNote {
-                kind: UnitNoteKind::Mistake,
-                content: "leaver-shelf personal mistake".to_owned(),
-            },
-        )
-        .await
-        .expect("note is stored");
+    let stored = store.insert_container_with_admin(&mut course, owner).await;
+    stored.expect("a course is stored");
+    let course = &course.id;
+    let lesson = NewUnit {
+        title: "lesson".to_owned(),
+        ..NewUnit::default()
+    };
+    let unit = store.create_unit(course, &lesson, CourseLimits::DEFAULT, owner);
+    let unit = unit.await.expect("a unit is stored").first.id;
+    save_members(store, &[member(course, learner, ContainerRole::Viewer)]).await;
+    let progress = UnitProgressChange {
+        completion: CompletionChange::Complete,
+        last_position: LastPositionChange::Set("leaver-shelf".to_owned()),
+    };
+    let stored = store.upsert_unit_progress(course, &unit, learner, &progress);
+    stored.await.expect("progress is stored");
+    record_course_meetings_and_exams(store, course, &unit, learner).await;
+    let review = NewUnitReview {
+        scheduled_date: "2026-11-25".to_owned(),
+        interval_days: 3,
+    };
+    let stored = store.schedule_unit_review(course, &unit, learner, &review, None);
+    stored.await.expect("review is stored");
+    let mistake = NewUnitNote {
+        kind: UnitNoteKind::Mistake,
+        content: "leaver-shelf personal mistake".to_owned(),
+    };
+    let stored = store.create_unit_note(course, &unit, learner, &mistake);
+    stored.await.expect("note is stored");
 }
 
 /// Seeds shared course meeting/attendance tombstones and personal exam scores for erasure tests.
-async fn record_course_meetings_and_exams(
-    store: &Store,
-    course_id: &str,
-    unit_id: &str,
-    learner: &str,
-) {
-    let meeting = store
-        .create_course_meeting(
-            course_id,
-            &NewCourseMeeting {
-                title: "erasure study".to_owned(),
-                starts_at: T0 + 1000,
-                location: String::new(),
-                unit_ids: vec![unit_id.to_owned()],
-                presenter_id: Some(learner.to_owned()),
-                host_id: Some(learner.to_owned()),
-                notes: String::new(),
-            }
-            .check_request()
-            .expect("valid meeting"),
-        )
-        .await
-        .expect("meeting is stored");
-    store
-        .upsert_meeting_attendance(course_id, &meeting.id, learner, AttendanceStatus::Present)
-        .await
-        .expect("attendance is stored");
-    let exam = store
-        .create_course_exam(
-            course_id,
-            &NewCourseExam {
-                title: "erasure exam".to_owned(),
-                exam_date: Some("2026-12-01".to_owned()),
-                max_score: 100.0,
-                ..NewCourseExam::default()
-            }
-            .check_request()
-            .expect("valid exam"),
-        )
-        .await
-        .expect("exam is stored");
-    store
-        .upsert_my_exam_score(
-            course_id,
-            &exam.id,
-            learner,
-            &ValidatedMyExamScore {
-                score: 88.0,
-                note: "leaver-shelf".to_owned(),
-            },
-        )
-        .await
-        .expect("exam score is stored");
+async fn record_course_meetings_and_exams(store: &Store, course: &str, unit: &str, learner: &str) {
+    let meeting = NewCourseMeeting {
+        title: "erasure study".to_owned(),
+        starts_at: T0 + 1000,
+        location: String::new(),
+        unit_ids: vec![unit.to_owned()],
+        presenter_id: Some(learner.to_owned()),
+        host_id: Some(learner.to_owned()),
+        notes: String::new(),
+    };
+    let meeting = meeting.check_request().expect("valid meeting");
+    let meeting = store.create_course_meeting(course, &meeting).await;
+    let meeting = meeting.expect("meeting is stored").id;
+    let present = AttendanceStatus::Present;
+    let stored = store.upsert_meeting_attendance(course, &meeting, learner, present);
+    stored.await.expect("attendance is stored");
+    let exam = NewCourseExam {
+        title: "erasure exam".to_owned(),
+        exam_date: Some("2026-12-01".to_owned()),
+        max_score: 100.0,
+        ..NewCourseExam::default()
+    };
+    let exam = exam.check_request().expect("valid exam");
+    let exam = store.create_course_exam(course, &exam).await;
+    let mark = ValidatedMyExamScore {
+        score: 88.0,
+        note: "leaver-shelf".to_owned(),
+    };
+    let exam = exam.expect("exam is stored").id;
+    let stored = store.upsert_my_exam_score(course, &exam, learner, &mark);
+    stored.await.expect("exam score is stored");
 }
 
 /// Nothing of the person is in any column of any table once the account is erased;
@@ -791,63 +603,46 @@ async fn an_erased_account_leaves_its_identifier_and_nothing_of_the_person() {
         ..Category::default()
     };
     test.create_category(&shelf).await.expect("a shelf");
-    test.add_update_category_container(&leaver, &shelf.id, std::slice::from_ref(&board))
-        .await
-        .expect("the board is on it");
+    let boards = std::slice::from_ref(&board);
+    let shelved = test.add_update_category_container(&leaver, &shelf.id, boards);
+    shelved.await.expect("the board is on it");
     let (_, assigned) = board_of(&test, &test.workspace_id, &founder).await;
-    let statement = format!(
+    let assign = format!(
         "UPDATE blocks SET fields = '{{\"properties\":{{\"who\":\"{leaver}\"}}}}' \
          WHERE id = '{assigned}'"
     );
-    test.execute_unchecked(&statement)
-        .await
-        .unwrap_or_else(|error| panic!("{statement}: {error}"));
-    let people = test
-        .create_team(&test.workspace_id, "some people", &founder)
-        .await
-        .expect("a team of the workspace");
-    test.add_team_member(&test.workspace_id, &people, &leaver, &founder)
-        .await
-        .expect("the leaver is in it");
-    record_course_progress(&test, &test.workspace_id, &founder, &leaver).await;
+    run(&test, assign).await;
+    let workspace_id = &test.workspace_id;
+    let people = test.create_team(workspace_id, "some people", &founder);
+    let people = people.await.expect("a team of the workspace");
+    let added = test.add_team_member(workspace_id, &people, &leaver, &founder);
+    added.await.expect("the leaver is in it");
+    record_course_progress(&test, workspace_id, &founder, &leaver).await;
     leave_traces(&test, &founder, &leaver, &board).await;
     // The organization is of the leaver's making, as one they started is.
     made_by(&test, &test.org_id, &leaver).await;
     for needle in OF_THE_PERSON {
-        assert!(
-            !holding(&system, needle).await.is_empty(),
-            "{needle} is stored before the account is erased"
-        );
+        let found = holding(&system, needle).await;
+        assert!(!found.is_empty(), "{needle} is stored before");
     }
-    assert!(
-        holding(&system, &leaver)
-            .await
-            .contains(&"organizations.created_by".to_owned()),
-        "the organization names who made it before the account is erased"
-    );
+    let named = holding(&system, &leaver).await;
+    let maker = "organizations.created_by".to_owned();
+    assert!(named.contains(&maker), "who made it, before: {named:?}");
 
     erase(&test, &leaver, Erasing::AtOnce, T0 + 1).await;
 
     for needle in OF_THE_PERSON {
-        assert_eq!(
-            holding(&system, needle).await,
-            NOBODY,
-            "{needle} is stored nowhere"
-        );
+        let found = holding(&system, needle).await;
+        assert_eq!(found, NOBODY, "{needle} is stored nowhere");
     }
-    let left = test
-        .texts_unchecked(&format!(
-            "SELECT username || '|' || email || '|' || display_name || '|' || password_hash \
-             || '|' || CAST({} AS TEXT) FROM users WHERE id = '{leaver}'",
-            millis_sql("erased_at")
-        ))
-        .await
-        .expect("read");
-    assert_eq!(
-        left,
-        [format!("||||{}", T0 + 1)],
-        "the row is its identifier"
+    let left = format!(
+        "SELECT username || '|' || email || '|' || display_name || '|' || password_hash \
+         || '|' || CAST({} AS TEXT) FROM users WHERE id = '{leaver}'",
+        millis_sql("erased_at")
     );
+    let nothing = format!("||||{}", T0 + 1);
+    let row_is_its_identifier = read(&test, left).await == [nothing];
+    assert!(row_is_its_identifier, "the row is its identifier");
     // The identifier stays where it says who wrote or did something, and nowhere else:
     // no membership, nothing that was the person's own.
     assert_eq!(holding(&system, &leaver).await, KEEPS_THE_IDENTIFIER);
@@ -859,10 +654,8 @@ async fn an_erased_account_leaves_its_identifier_and_nothing_of_the_person() {
         email: "Ünder-leaver-mail@example.com".to_owned(),
         ..User::default()
     };
-    test.create_user(&mut again)
-        .await
-        .expect("the name is free");
-    test.teardown().await;
+    let stored = test.create_user(&mut again).await;
+    stored.expect("the name is free");
 }
 
 /// An organization names who made it no more once that account is erased, also where
@@ -877,43 +670,26 @@ async fn an_organization_forgets_a_maker_who_left_it_and_is_erased() {
     let maker = common::user(&test.scoped(Tenant::Unset), "maker").await;
     made_by(&test, &test.org_id, &maker).await;
     let places = test.organizations_of_account(&maker).await.expect("listed");
+    let made = &test.org_id;
     assert!(
-        places.contains(&test.org_id),
-        "the organization it made is among what it has something in: {places:?}"
+        places.contains(made),
+        "what it has something in: {places:?}"
     );
-    let people_before = test
-        .count_rows("organization_members")
-        .await
-        .expect("counted");
+    let people = async || test.count_rows("organization_members").await.unwrap();
+    let people_before = people().await;
 
     erase(&test, &maker, Erasing::AtOnce, T0 + 1).await;
 
     let named = holding(&system, &maker).await;
     assert_eq!(named, ["users.id"], "nothing names the account but its row");
-    let still: Vec<String> = system
-        .texts_unchecked(&format!(
-            "SELECT CAST(id AS TEXT) FROM organizations WHERE id = '{}' AND created_by IS NULL",
-            test.org_id
-        ))
-        .await
-        .expect("read");
-    assert_eq!(
-        still,
-        std::slice::from_ref(&test.org_id),
-        "the organization stays"
+    let still = format!(
+        "SELECT CAST(id AS TEXT) FROM organizations WHERE id = '{made}' AND created_by IS NULL"
     );
-    assert_eq!(
-        test.count_rows("organization_members")
-            .await
-            .expect("counted"),
-        people_before,
-        "with its people"
-    );
-    assert!(
-        test.account_deletion_standing(&founder).await.is_ok(),
-        "and its administrator is who they were"
-    );
-    test.teardown().await;
+    let still = read(&system, still).await;
+    assert_eq!(still, [&**made], "the organization stays");
+    assert_eq!(people().await, people_before, "with its people");
+    let standing = test.account_deletion_standing(&founder).await;
+    assert!(standing.is_ok(), "its administrator is who they were");
 }
 
 /// The guard of the audit log lets who an identity is be taken out of the records
@@ -925,47 +701,35 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
     founder(&test).await;
     let leaver = person(&test).await;
     let stays = common::user(&test, "stays").await;
+    let (org, at) = (&test.org_id, time_sql(T0));
     for user_id in [&leaver, &stays] {
-        test.execute_unchecked(&format!(
+        let record = format!(
             "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
-             subject_id, created_at, issuer, identity) VALUES ('{}', '{}', '{user_id}', 'person', \
-             'oidc_identity_bound', '{}', '{user_id}', {}, 'https://provider.example', 'who@example.com')",
-            new_id(), test.org_id, test.org_id, time_sql(T0)
-        ))
-        .await
-        .expect("recorded");
+             subject_id, created_at, issuer, identity) VALUES ('{}', '{org}', '{user_id}', 'person', \
+             'oidc_identity_bound', '{org}', '{user_id}', {at}, 'https://provider.example', \
+             'who@example.com')",
+            new_id()
+        );
+        run(&test, record).await;
     }
     let of = |user_id: &str| format!("actor_id = '{user_id}' AND identity IS NOT NULL");
-    let refused = |result: Result<u64, StoreError>, what: &str| {
-        let error = result.expect_err(what).to_string();
-        assert!(
-            error.contains("a record of the audit log is not changed or removed"),
-            "{what}: {error}"
-        );
+    let refused = async |statement: String| {
+        let answer = test.execute_unchecked(&statement).await;
+        let error = answer.expect_err(&statement).to_string();
+        let guard = "a record of the audit log is not changed or removed";
+        assert!(error.contains(guard), "{statement}: {error}");
     };
+    let forget = |whose: String| format!("UPDATE audit_log SET identity = NULL WHERE {whose}");
 
     // Nobody is being erased: no record gives anything up.
     for user_id in [&leaver, &stays] {
-        refused(
-            test.execute_unchecked(&format!(
-                "UPDATE audit_log SET identity = NULL WHERE {}",
-                of(user_id)
-            ))
-            .await,
-            "an identity of an account that is not being erased",
-        );
+        refused(forget(of(user_id))).await;
     }
-    assert!(matches!(
-        test.begin_account_erasure(&leaver, T0, Erasing::AtOnce)
-            .await
-            .expect("begun"),
-        ErasureStart::Begun(_)
-    ));
+    begin(&test, &leaver, T0, Erasing::AtOnce).await;
     // Of the record about the account being erased, every other change is refused: of
     // each column to another value, of one that is NULL to a value, and with the
     // identity taken out in the same statement.
     let workspace = &test.workspace_id;
-    let leaver_where = of(&leaver);
     for change in [
         "identity = 'somebody.else@example.com'".to_owned(),
         "identity = ''".to_owned(),
@@ -982,20 +746,19 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         "action = 'api_token_revoked', issuer = NULL, token_prefix = 'fvoci_pat_abcdef'".to_owned(),
         format!("workspace_id = '{workspace}', action = 'org_admin_joined', issuer = NULL"),
     ] {
-        for with_identity in ["", ", identity = NULL"] {
-            if change.starts_with("identity") && !with_identity.is_empty() {
-                continue;
-            }
-            let stmt = format!("UPDATE audit_log SET {change}{with_identity} WHERE {leaver_where}");
-            refused(test.execute_unchecked(&stmt).await, &stmt);
+        let (theirs, sets_identity) = (of(&leaver), change.starts_with("identity"));
+        refused(format!("UPDATE audit_log SET {change} WHERE {theirs}")).await;
+        if !sets_identity {
+            let and_identity = format!("{change}, identity = NULL");
+            refused(format!(
+                "UPDATE audit_log SET {and_identity} WHERE {theirs}"
+            ))
+            .await;
         }
     }
-    let del = format!("DELETE FROM audit_log WHERE {leaver_where}");
-    refused(test.execute_unchecked(&del).await, "a removal");
-    let other_upd = format!("UPDATE audit_log SET identity = NULL WHERE {}", of(&stays));
-    refused(test.execute_unchecked(&other_upd).await, "somebody else");
-    let (org, at) = (&test.org_id, time_sql(T0));
-    for (act, col, val, mut_sql) in [
+    refused(format!("DELETE FROM audit_log WHERE {}", of(&leaver))).await;
+    refused(forget(of(&stays))).await;
+    for (act, col, val, change) in [
         (
             "org_ai_updated",
             "changes",
@@ -1009,22 +772,23 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
             "token_prefix = 'fvoci_pat_123456'",
         ),
     ] {
-        let rid = new_id();
-        let ins = format!(
+        let id = new_id();
+        let record = format!(
             "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
-             created_at, {col}) VALUES ('{rid}', '{org}', '{leaver}', 'person', '{act}', '{org}', {at}, {val})"
+             created_at, {col}) VALUES ('{id}', '{org}', '{leaver}', 'person', '{act}', '{org}', \
+             {at}, {val})"
         );
-        test.execute_unchecked(&ins).await.expect("recorded");
-        for suffix in ["", ", identity = NULL"] {
-            let stmt = format!("UPDATE audit_log SET {mut_sql}{suffix} WHERE id = '{rid}'");
-            refused(test.execute_unchecked(&stmt).await, &stmt);
+        run(&test, record).await;
+        for with in ["", ", identity = NULL"] {
+            refused(format!(
+                "UPDATE audit_log SET {change}{with} WHERE id = '{id}'"
+            ))
+            .await;
         }
     }
-    let clear = format!("UPDATE audit_log SET identity = NULL WHERE {leaver_where}");
-    assert_eq!(test.execute_unchecked(&clear).await.expect("cleared"), 1);
-    let left_sql = "SELECT CAST(count(*) AS TEXT) FROM audit_log WHERE identity IS NOT NULL";
-    assert_eq!(count(&test, left_sql).await, 1, "other keeps identity");
-    test.teardown().await;
+    assert_eq!(run(&test, forget(of(&leaver))).await, 1, "the leaver's");
+    let left = "SELECT CAST(count(*) AS TEXT) FROM audit_log WHERE identity IS NOT NULL";
+    assert_eq!(count(&test, left).await, 1, "other keeps identity");
 }
 
 /// Where a leaver is in the test's organization, and who is there with them.
@@ -1046,56 +810,35 @@ struct Places {
 }
 
 async fn places_of_a_leaver(test: &TestStore, founder: &str) -> Places {
-    let leaver = common::user(test, "leaver").await;
-    let heir = common::user(test, "heir").await;
-    let younger = common::user(test, "younger").await;
+    let [leaver, heir, younger] = users(test, ["leaver", "heir", "younger"]).await;
     // The default workspace: the founder joined it as the organization's
     // administrator, which makes them no heir; two administrators on their own account.
-    for statement in [
-        format!("UPDATE workspace_members SET via_org_admin = true WHERE user_id = '{founder}'"),
-        format!(
-            "UPDATE workspace_members SET role = 'admin', created_at = {} \
-             WHERE user_id = '{heir}'",
-            time_sql(10)
-        ),
-        format!(
-            "UPDATE workspace_members SET role = 'admin', created_at = {} \
-             WHERE user_id = '{younger}'",
-            time_sql(20)
-        ),
+    let (ten, twenty) = (time_sql(10), time_sql(20));
+    for (whose, change) in [
+        (founder, "via_org_admin = true".to_owned()),
+        (&heir, format!("role = 'admin', created_at = {ten}")),
+        (&younger, format!("role = 'admin', created_at = {twenty}")),
     ] {
-        test.execute_unchecked(&statement).await.expect("set");
+        let set = format!("UPDATE workspace_members SET {change} WHERE user_id = '{whose}'");
+        run(test, set).await;
     }
     let (passes, _) = board_of(test, &test.workspace_id, &leaver).await;
     let (shared, _) = board_of(test, &test.workspace_id, &leaver).await;
-    let other_admin = fvoci_model::ContainerMember::new(
-        shared.clone(),
-        younger.clone(),
-        fvoci_model::ContainerRole::Admin,
-    );
-    test.save_member(&other_admin)
-        .await
-        .expect("a second admin");
+    save_members(test, &[member(&shared, &younger, ContainerRole::Admin)]).await;
     // A second workspace, of the leaver alone, and a third in the trash.
     let alone = common::workspace(test).await;
     let trashed = common::workspace(test).await;
     for workspace_id in [&alone, &trashed] {
-        test.add_workspace_member(workspace_id, &leaver, WorkspaceRole::Admin)
-            .await
-            .expect("let in");
+        let let_in = test.add_workspace_member(workspace_id, &leaver, WorkspaceRole::Admin);
+        let_in.await.expect("let in");
     }
     let (orphan, _) = board_of(test, &alone, &leaver).await;
     let (in_the_trash, _) = board_of(test, &trashed, &leaver).await;
-    test.delete_container(&in_the_trash, &leaver)
-        .await
-        .expect("to the trash");
-    test.execute_unchecked(&format!(
-        "UPDATE workspaces SET deleted_at = {} WHERE id = '{trashed}'",
-        time_sql(T0)
-    ))
-    .await
-    .expect("the workspace is in the trash");
-
+    let deleted = test.delete_container(&in_the_trash, &leaver).await;
+    deleted.expect("to the trash");
+    let at = time_sql(T0);
+    let trash = format!("UPDATE workspaces SET deleted_at = {at} WHERE id = '{trashed}'");
+    run(test, trash).await;
     Places {
         leaver,
         heir,
@@ -1108,6 +851,13 @@ async fn places_of_a_leaver(test: &TestStore, founder: &str) -> Places {
     }
 }
 
+/// Asks for the account to be deleted at [`T0`], after [`WAIT`].
+async fn ask_to_go(test: &TestStore, user_id: &str) {
+    let asked = test.request_account_deletion(user_id, "", T0, T0 + WAIT);
+    let asked = matches!(asked.await.expect("asked"), DeletionAsking::Asked(..));
+    assert!(asked, "the account is asked to be deleted");
+}
+
 /// A board whose only admin is erased passes to the administrator of its workspace who
 /// has been one longest on their own account, and that is recorded as the server's; a
 /// board of a workspace without one is left for whoever administers it next. The
@@ -1117,89 +867,44 @@ async fn places_of_a_leaver(test: &TestStore, founder: &str) -> Places {
 async fn a_board_whose_only_admin_is_erased_passes_to_an_administrator_of_its_workspace() {
     let test = common::setup().await;
     let founder = founder(&test).await;
-    let Places {
-        leaver,
-        heir,
-        younger,
-        passes,
-        shared,
-        orphan,
-        alone,
-        trashed,
-    } = places_of_a_leaver(&test, &founder).await;
+    let places = places_of_a_leaver(&test, &founder).await;
+    let (leaver, heir) = (&places.leaver, &places.heir);
+    ask_to_go(&test, leaver).await;
+    let erased = erase(&test, leaver, Erasing::AfterTheWait, T0 + WAIT).await;
 
-    assert!(matches!(
-        test.request_account_deletion(&leaver, "", T0, T0 + WAIT)
-            .await
-            .expect("asked"),
-        DeletionAsking::Asked(..)
-    ));
-    let erased = erase(&test, &leaver, Erasing::AfterTheWait, T0 + WAIT).await;
-
-    let handed: Vec<(&str, &str)> = erased
-        .iter()
-        .flat_map(|from| &from.handed_over)
-        .map(|passed| (passed.container_id.as_str(), passed.heir_id.as_str()))
-        .collect();
-    assert_eq!(handed, [(passes.as_str(), heir.as_str())]);
-    let mut left: Vec<&str> = erased
-        .iter()
-        .flat_map(|from| &from.left)
-        .map(String::as_str)
-        .collect();
+    let handed = erased.iter().flat_map(|from| &from.handed_over);
+    let handed = handed.map(|passed| (&passed.container_id, &passed.heir_id));
+    assert_eq!(handed.collect::<Vec<_>>(), [(&places.passes, heir)]);
+    let mut left: Vec<&String> = erased.iter().flat_map(|from| &from.left).collect();
     left.sort_unstable();
-    let mut workspaces = [test.workspace_id.as_str(), alone.as_str(), trashed.as_str()];
+    let mut workspaces = [&test.workspace_id, &places.alone, &places.trashed];
     workspaces.sort_unstable();
-    assert_eq!(
-        left, workspaces,
-        "every workspace, the one in the trash too"
-    );
-    let admins = |container_id: String| {
-        let test = &test;
-        async move {
-            test.texts_unchecked(&format!(
-                "SELECT CAST(user_id AS TEXT) FROM container_members \
-                 WHERE container_id = '{container_id}' AND role = 'admin' ORDER BY 1"
-            ))
-            .await
-            .expect("read")
-        }
+    assert_eq!(left, workspaces, "every one, that in the trash too");
+    let admins = async |container_id: &str| {
+        let admins = format!(
+            "SELECT CAST(user_id AS TEXT) FROM container_members \
+             WHERE container_id = '{container_id}' AND role = 'admin' ORDER BY 1"
+        );
+        read(&test, admins).await
     };
-    assert_eq!(admins(passes.clone()).await, std::slice::from_ref(&heir));
-    assert_eq!(
-        admins(shared).await,
-        [younger],
-        "an admin it had stays its admin"
-    );
-    assert_eq!(admins(orphan).await, NOBODY, "nobody to pass to");
-    let recorded = test
-        .audit_records(AuditPlace::Workspace(&test.workspace_id), EVERY)
-        .await
-        .expect("read");
-    let passing = recorded
-        .iter()
-        .find(|record| record.target_id == passes)
-        .expect("the passing is recorded");
+    assert_eq!(admins(&places.passes).await, [&**heir]);
+    let kept = admins(&places.shared).await;
+    assert_eq!(kept, [&*places.younger], "an admin it had stays its admin");
+    assert_eq!(admins(&places.orphan).await, NOBODY, "nobody to pass to");
+    let recorded = test.audit_records(AuditPlace::Workspace(&test.workspace_id), EVERY);
+    let mut passing = recorded.await.expect("read");
+    passing.retain(|record| record.target_id == places.passes);
+    let passing = passing.first().expect("the passing is recorded");
     assert_eq!(passing.action, AuditAction::AddedToContainer);
-    assert_eq!(passing.actor, fvoci_model::AuditRecordActor::Server);
-    assert_eq!(
-        passing.subject.as_ref().map(|subject| subject.id.as_str()),
-        Some(heir.as_str())
+    assert_eq!(passing.actor, AuditRecordActor::Server);
+    let subject = passing.subject.as_ref().map(|subject| &subject.id);
+    assert_eq!(subject, Some(heir));
+    let in_the_trash = format!(
+        "SELECT CAST(count(*) AS TEXT) FROM deleted_containers \
+         WHERE CAST(members AS TEXT) LIKE '%{leaver}%' OR CAST(places AS TEXT) LIKE '%{leaver}%'"
     );
-    assert_eq!(
-        count(
-            &test,
-            &format!(
-                "SELECT CAST(count(*) AS TEXT) FROM deleted_containers \
-                 WHERE CAST(members AS TEXT) LIKE '%{leaver}%' \
-                 OR CAST(places AS TEXT) LIKE '%{leaver}%'"
-            )
-        )
-        .await,
-        0,
-        "a board of the trash comes back without the account"
-    );
-    test.teardown().await;
+    let in_the_trash = count(&test, &in_the_trash).await;
+    assert_eq!(in_the_trash, 0, "it comes back without the account");
 }
 
 /// The question of the asking is asked again when the erasing begins: an account that
@@ -1210,85 +915,50 @@ async fn an_account_that_became_the_only_administrator_meanwhile_is_not_erased()
     let test = common::setup().await;
     let founder = founder(&test).await;
     let second = common::user(&test, "second").await;
-    set_org_role(&test, &second, OrgRole::Admin).await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{second}'"
-    ))
-    .await
-    .expect("set");
-    let asked = test
-        .request_account_deletion(&founder, "", T0, T0 + WAIT)
-        .await
-        .expect("asked");
-    assert!(matches!(asked, DeletionAsking::Asked(..)));
+    let second_administers = async |administers: bool| {
+        let role = if administers {
+            OrgRole::Admin
+        } else {
+            OrgRole::Member
+        };
+        set_org_role(&test, &second, role).await;
+        let set = format!("UPDATE users SET is_admin = {administers} WHERE id = '{second}'");
+        run(&test, set).await;
+    };
+    let begin_at = async |now: i64, erasing: Erasing| {
+        let begun = test.begin_account_erasure(&founder, now, erasing).await;
+        begun.expect("asked")
+    };
+    second_administers(true).await;
+    ask_to_go(&test, &founder).await;
 
     // Not before its wait ran out.
-    let early = test
-        .begin_account_erasure(&founder, T0 + WAIT - 1, Erasing::AfterTheWait)
-        .await
-        .expect("asked");
+    let ran_out = T0 + WAIT;
+    let early = begin_at(ran_out - 1, Erasing::AfterTheWait).await;
     assert_eq!(early, ErasureStart::Waits);
-    assert_eq!(
-        test.accounts_to_erase(T0 + WAIT - 1).await.expect("listed"),
-        NOBODY
-    );
-    assert_eq!(
-        test.accounts_to_erase(T0 + WAIT).await.expect("listed"),
-        std::slice::from_ref(&founder)
-    );
+    let due = async |now: i64| test.accounts_to_erase(now).await.expect("listed");
+    assert_eq!(due(ran_out - 1).await, NOBODY);
+    assert_eq!(due(ran_out).await, [&*founder]);
 
     // The other administrator is one no more by then.
-    set_org_role(&test, &second, OrgRole::Member).await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = false WHERE id = '{second}'"
-    ))
-    .await
-    .expect("set");
-    let ErasureStart::Refused(standing) = test
-        .begin_account_erasure(&founder, T0 + WAIT, Erasing::AfterTheWait)
-        .await
-        .expect("asked")
-    else {
+    second_administers(false).await;
+    let refused = begin_at(ran_out, Erasing::AfterTheWait).await;
+    let ErasureStart::Refused(standing) = refused else {
         panic!("the only administrator was erased");
     };
     assert!(standing.last_instance_admin);
     assert_eq!(standing.sole_admin_of.len(), 1);
-    assert_eq!(
-        test.account_by_id(&founder)
-            .await
-            .expect("it waits still")
-            .username,
-        "founder"
-    );
+    let waits_still = test.account_by_id(&founder).await.expect("read");
+    assert_eq!(waits_still.username, "founder");
     // The operator's word does not go past it either.
-    assert!(matches!(
-        test.begin_account_erasure(&founder, T0 + WAIT, Erasing::AtOnce)
-            .await
-            .expect("asked"),
-        ErasureStart::Refused(_)
-    ));
+    let refused = begin_at(ran_out, Erasing::AtOnce).await;
+    assert!(matches!(refused, ErasureStart::Refused(_)));
 
     // With an administrator again, the next run erases it; and then it is not taken back.
-    set_org_role(&test, &second, OrgRole::Admin).await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{second}'"
-    ))
-    .await
-    .expect("set");
-    assert!(matches!(
-        test.begin_account_erasure(&founder, T0 + WAIT + 1, Erasing::AfterTheWait)
-            .await
-            .expect("asked"),
-        ErasureStart::Begun(_)
-    ));
-    assert!(
-        !test
-            .cancel_account_deletion(&founder, T0 + WAIT + 2)
-            .await
-            .expect("asked"),
-        "an erasing that began is not taken back"
-    );
-    test.teardown().await;
+    second_administers(true).await;
+    begin(&test, &founder, ran_out + 1, Erasing::AfterTheWait).await;
+    let taken_back = test.cancel_account_deletion(&founder, ran_out + 2).await;
+    assert!(!taken_back.expect("asked"), "an erasing that began");
 }
 
 /// An erasing that was cut off after its first step, or between two organizations, is
@@ -1300,77 +970,33 @@ async fn an_erasing_that_was_cut_off_is_taken_up_and_ends() {
     founder(&test).await;
     let leaver = person(&test).await;
     board_of(&test, &test.workspace_id, &leaver).await;
+    let held = async || {
+        let held = test.is_address_held("Ünder-LEAVER-mail@example.com").await;
+        held.expect("asked")
+    };
+    let finish = async |now: i64| {
+        let ended = test.finish_account_erasure(&leaver, now).await;
+        ended.expect("asked")
+    };
+    let due = async |now: i64| test.accounts_to_erase(now).await.expect("listed");
 
-    assert!(matches!(
-        test.begin_account_erasure(&leaver, T0, Erasing::AtOnce)
-            .await
-            .expect("begun"),
-        ErasureStart::Begun(_)
-    ));
-    assert!(
-        test.is_address_held("Ünder-LEAVER-mail@example.com")
-            .await
-            .expect("asked"),
-        "the address is the account's until the erasing ends"
-    );
-    // Cut off here: the account has its places still, and is not ended.
-    assert_eq!(
-        test.finish_account_erasure(&leaver, T0 + 1)
-            .await
-            .expect("asked"),
-        ErasureEnd::StillPlaced,
-        "an account with a place somewhere is not ended"
-    );
-    assert_eq!(
-        test.accounts_to_erase(T0 + 1).await.expect("listed"),
-        std::slice::from_ref(&leaver),
-        "the mark finds it again, whatever its wait"
-    );
+    begin(&test, &leaver, T0, Erasing::AtOnce).await;
+    assert!(held().await, "the account's until the erasing ends");
+    // Cut off here: the account has its places still, and is not ended. The mark finds it
+    // again, whatever its wait.
+    assert_eq!(finish(T0 + 1).await, ErasureEnd::StillPlaced);
+    assert_eq!(due(T0 + 1).await, [&*leaver]);
     // Taken up: the first step says it began, and the rest is done once.
-    assert!(matches!(
-        test.begin_account_erasure(&leaver, T0 + 2, Erasing::AfterTheWait)
-            .await
-            .expect("asked"),
-        ErasureStart::Begun(_)
-    ));
+    begin(&test, &leaver, T0 + 2, Erasing::AfterTheWait).await;
     erase_from_organizations(&test, &leaver, Erasing::AfterTheWait).await;
-    assert_eq!(
-        erase_from_organizations(&test, &leaver, Erasing::AfterTheWait).await,
-        Vec::<LeftFrom>::new(),
-        "no organization is left to go from"
-    );
-    assert_eq!(
-        test.finish_account_erasure(&leaver, T0 + 3)
-            .await
-            .expect("ended"),
-        ErasureEnd::Erased,
-        "ended"
-    );
-    assert_eq!(
-        test.finish_account_erasure(&leaver, T0 + 4)
-            .await
-            .expect("asked"),
-        ErasureEnd::ErasedBefore,
-        "ended once"
-    );
-    assert!(
-        !test
-            .is_address_held("Ünder-LEAVER-mail@example.com")
-            .await
-            .expect("asked"),
-        "and the address is nobody's"
-    );
-    assert_eq!(
-        test.accounts_to_erase(T0 + 5).await.expect("listed"),
-        NOBODY
-    );
-    assert_eq!(
-        test.begin_account_erasure(&leaver, T0 + 5, Erasing::AtOnce)
-            .await
-            .expect("asked"),
-        ErasureStart::NotThere
-    );
-    test.teardown().await;
+    let again = erase_from_organizations(&test, &leaver, Erasing::AfterTheWait).await;
+    assert_eq!(again, [], "no organization is left to go from");
+    assert_eq!(finish(T0 + 3).await, ErasureEnd::Erased);
+    assert_eq!(finish(T0 + 4).await, ErasureEnd::ErasedBefore, "once");
+    assert!(!held().await, "and the address is nobody's");
+    assert_eq!(due(T0 + 5).await, NOBODY);
+    let gone = test.begin_account_erasure(&leaver, T0 + 5, Erasing::AtOnce);
+    assert_eq!(gone.await.expect("asked"), ErasureStart::NotThere);
 }
 
 /// What is left of an erased account is answered to whoever asks by its identifier,
@@ -1385,14 +1011,9 @@ async fn an_erased_account_is_answered_by_its_identifier_to_whoever_asks() {
     // Somebody the seer shares no workspace with, and wrote nothing the seer reads.
     let elsewhere = common::workspace(&test).await;
     let unseen = common::user(&test, "unseen").await;
-    test.execute_unchecked(&format!(
-        "DELETE FROM workspace_members WHERE user_id = '{unseen}'"
-    ))
-    .await
-    .expect("out of the default workspace");
-    test.add_workspace_member(&elsewhere, &unseen, WorkspaceRole::Member)
-        .await
-        .expect("into another");
+    let out = format!("DELETE FROM workspace_members WHERE user_id = '{unseen}'");
+    run(&test, out).await;
+    common::works_in(&test, &elsewhere, &unseen).await;
     erase(&test, &leaver, Erasing::AtOnce, T0).await;
 
     let sight = |looking| Sight::InWorkspace {
@@ -1402,35 +1023,20 @@ async fn an_erased_account_is_answered_by_its_identifier_to_whoever_asks() {
         looking,
     };
     let asked = [leaver.clone(), unseen.clone()];
-    let found = test
-        .get_users_in_sight(sight(Looking::ByName), &asked)
-        .await
-        .expect("asked");
-    assert_eq!(found.len(), 1, "the one that was erased alone: {found:?}");
+    let found = test.get_users_in_sight(sight(Looking::ByName), &asked);
+    let found = found.await.expect("asked");
+    assert_eq!(found.len(), 1, "the one that was erased alone");
     assert_eq!(found[0].id, leaver, "by its identifier");
-    assert_eq!(
-        (
-            found[0].username.as_str(),
-            found[0].email.as_str(),
-            found[0].display_name.as_str()
-        ),
-        ("", "", ""),
-        "and nothing else"
-    );
-    assert_eq!(
-        test.search_users_in_sight(sight(Looking::AmongPeople), "")
-            .await
-            .expect("searched")
-            .iter()
-            .filter(|user| user.id == leaver)
-            .count(),
-        0,
-        "among the people it is not"
-    );
+    let shown = (&found[0].username, &found[0].email, &found[0].display_name);
+    let nothing = String::new();
+    assert_eq!(shown, (&nothing, &nothing, &nothing), "and nothing else");
+    let among = test.search_users_in_sight(sight(Looking::AmongPeople), "");
+    for user in among.await.expect("searched") {
+        assert_ne!(user.id, leaver, "among the people it is not");
+    }
     // Across the wall too, and there alone: somebody of another organization is
     // answered what is left of the erased account, and nobody of this one.
-    let system = test.system();
-    let (other_org, other_workspace) = common::organization(&system, "Other").await;
+    let (other_org, other_workspace) = common::organization(&test.system(), "Other").await;
     let other_store = test.for_org(&other_org).expect("an organization");
     let outsider = common::user(&other_store, "outsider").await;
     let from_outside = Sight::InWorkspace {
@@ -1440,21 +1046,10 @@ async fn an_erased_account_is_answered_by_its_identifier_to_whoever_asks() {
         looking: Looking::ByName,
     };
     let asked = [leaver.clone(), unseen, seer.clone()];
-    let found = other_store
-        .get_users_in_sight(from_outside, &asked)
-        .await
-        .expect("asked");
-    assert_eq!(
-        found
-            .iter()
-            .map(|user| user.id.as_str())
-            .collect::<Vec<_>>(),
-        [leaver.as_str()],
-        "what is left of the erased account, and nobody in use"
-    );
-    assert_eq!(found[0].username, "", "no name");
-
-    test.teardown().await;
+    let found = other_store.get_users_in_sight(from_outside, &asked);
+    let found = found.await.expect("asked");
+    assert_eq!(found.len(), 1, "of the erased account, nobody in use");
+    assert_eq!((&found[0].id, &found[0].username), (&leaver, &nothing));
 }
 
 /// The guard of the audit log names every column but `identity`, the one that may be
@@ -1465,23 +1060,16 @@ async fn the_audit_logs_guard_names_every_column_of_the_table() {
     const COLS: &str = "action actor_id actor_kind changes created_at id identity issuer org_id \
                         subject_id target_id token_prefix workspace_id";
     let test = common::setup().await;
-    let mut names: Vec<String> = columns(&test.system())
-        .await
-        .into_iter()
-        .filter(|column| column.table == "audit_log")
-        .map(|column| column.name)
-        .collect();
+    let mut columns = columns(&test.system()).await;
+    columns.retain(|column| column.table == "audit_log");
+    let mut names: Vec<String> = columns.into_iter().map(|column| column.name).collect();
     names.sort();
-    let expected: Vec<&str> = COLS.split_whitespace().collect();
-    assert_eq!(
-        names, expected,
-        "a new column of the audit log is added to its guard as well"
+    assert_eq!(names.join(" "), COLS, "a new one is added to its guard too");
+    let baseline = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/schema/postgres/0001_baseline.sql"
     );
-    let guard = std::fs::read_to_string(format!(
-        "{}/schema/postgres/0001_baseline.sql",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .expect("the baseline");
+    let guard = std::fs::read_to_string(baseline).expect("the baseline");
     for name in names.iter().filter(|name| *name != "identity") {
         // As a whole word: `OLD.id` is not found in `OLD.identity`.
         let old_value = format!("OLD.{name}");
@@ -1491,5 +1079,4 @@ async fn the_audit_logs_guard_names_every_column_of_the_table() {
         });
         assert!(compared, "the guard compares {name}");
     }
-    test.teardown().await;
 }
