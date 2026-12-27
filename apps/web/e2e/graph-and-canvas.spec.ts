@@ -425,7 +425,6 @@ test('the widest frame is shown whole, also where there is no full screen', asyn
   );
   await page.getByTestId('canvas-present').click();
   await expect(page.getByTestId('canvas-slide')).toContainText('Wide');
-  // Whole from side to side, once the plane came to rest.
   const wide = await page.evaluate(() => innerWidth);
   await expect
     .poll(async () => {
@@ -433,7 +432,6 @@ test('the widest frame is shown whole, also where there is no full screen', asyn
       return [Math.round(x), Math.round(x + width)];
     })
     .toEqual([24, wide - 24]);
-  // What it covers is out of reach until the end.
   const isInert = () =>
     page.getByTestId('view-header').evaluate((header) => header.closest('[inert]') !== null);
   expect(await isInert()).toBe(true);
