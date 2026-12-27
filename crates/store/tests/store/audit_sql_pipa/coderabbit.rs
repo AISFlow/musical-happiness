@@ -13,14 +13,14 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use fvoci_model::dav::DavWriteGuard;
+use fvoci_model::dav::{DavNode, DavWriteGuard};
 use fvoci_model::paper::{IngestStatus, PageRange};
 use fvoci_model::{
-    Container, ContainerKind, ContainerVisibility, EntitlementMode, NotificationFilter,
-    PublicLinkChange, Session, WebhookEventType, WebhookPayloadFormat, new_id,
+    EntitlementMode, NotificationFilter, PublicLinkChange, Session, WebhookEventType,
+    WebhookPayloadFormat, new_id,
 };
 use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
-use fvoci_store::paper::prepare_pages_for_storage;
+use fvoci_store::paper::{ClaimedIngestJob, prepare_pages_for_storage};
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
     CalendarFeedIssuance, EndpointMade, Making, NewCalendarFeedToken, NewEndpointRow,
@@ -28,63 +28,119 @@ use fvoci_store::{
     SuspensionOutcome,
 };
 
-use super::{T0, make_session};
+use super::{T0, join_as_admin, make_session, mark, private_board, seed_notif_and_outbox};
+use crate::calls::{read, run};
 use crate::common::{self, TestStore};
 use crate::dav::mkcol;
 use crate::paper_rag::upload_dav_file;
 use crate::webhooks::admin;
 
-async fn job_state(test: &TestStore, dav_node_id: &str) -> (String, i32) {
-    let rows = test
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT status || ':' || attempts::text FROM library_ingest_jobs \
-             WHERE dav_node_id = '{dav_node_id}'"
-        ))
-        .await
-        .expect("read job state");
-    let raw = rows.first().expect("job row exists");
-    let (status, attempts) = raw.split_once(':').expect("status:attempts");
-    (
-        status.to_owned(),
-        attempts.parse::<i32>().expect("integer attempts"),
-    )
+/// Three papers in a folder that goes to the trash with them, or whose organization does:
+/// what reads the first was at it, the second's last attempt ended with its worker, and
+/// nobody has begun the third.
+struct Papers<'a> {
+    test: &'a TestStore,
+    store: &'a Store,
+    alice: &'a str,
+    workspace: &'a str,
+    files: [DavNode; 3],
+    base: i64,
 }
 
-async fn assert_extract_and_read(
-    store: &Store,
-    alice: &str,
-    ws: &str,
-    job: &fvoci_store::paper::ClaimedIngestJob,
-    text: &str,
-) {
-    let pages = prepare_pages_for_storage(&[(1, text.to_owned())]);
-    assert!(
-        store
-            .replace_library_pages(&job.dav_node_id, &job.node_etag, &pages)
-            .await
-            .expect("replace_library_pages"),
-        "replace_library_pages must succeed after revive"
-    );
-    assert!(
-        store
-            .complete_library_ingest_job(job, 1, None)
-            .await
-            .expect("complete job"),
-        "complete_library_ingest_job must succeed"
-    );
-    let read = store
-        .read_library_pages(
+impl<'a> Papers<'a> {
+    async fn upload(
+        test: &'a TestStore,
+        (store, workspace, alice): (&'a Store, &'a str, &'a str),
+        folder_id: &str,
+    ) -> Self {
+        let upload =
+            async |name: &str, seed| upload_dav_file(store, folder_id, name, alice, seed).await;
+        let running = upload("running.pdf", 71).await;
+        let dead = upload("dead.pdf", 72).await;
+        let base = test.clock().now_millis().max(T0);
+        let begun = claim(test, base + 1_000).await;
+        assert_eq!(begun.len(), 2, "both are begun");
+        Self {
+            test,
+            store,
             alice,
-            ws,
-            &job.dav_node_id,
-            PageRange::new(1, 5).expect("range"),
-        )
-        .await
-        .expect("read_library_pages")
-        .expect("revived pages readable");
-    assert_eq!(read.total_pages, 1, "expected 1 extracted page");
-    assert_eq!(read.pages[0].text, text, "extracted page text must match");
+            workspace,
+            files: [running, dead, upload("pending.pdf", 73).await],
+            base,
+        }
+    }
+
+    /// The status of each paper's job, and how often it was begun.
+    async fn jobs(&self) -> Vec<String> {
+        let mut jobs = Vec::new();
+        for file in &self.files {
+            let id = &file.id;
+            let job = format!(
+                "SELECT status || ':' || attempts::text FROM library_ingest_jobs \
+                 WHERE dav_node_id = '{id}'"
+            );
+            jobs.extend(read(&self.test.system(), job).await);
+        }
+        jobs
+    }
+
+    async fn write(&self, id: &str, etag: &str, text: &str) -> bool {
+        let pages = prepare_pages_for_storage(&[(1, text.to_owned())]);
+        let written = self.store.replace_library_pages(id, etag, &pages).await;
+        written.expect("asked")
+    }
+
+    /// Asserts that nothing of the papers is written or begun while they are deleted.
+    async fn rest_while_deleted(&self) {
+        let [running, dead, _] = &self.files;
+        let is_written = self.write(&running.id, &running.etag, "blocked").await;
+        assert!(!is_written, "no pages of what is deleted");
+        // Simulate the second reaching max_attempts and reaping to dead_letter while deleted.
+        let id = &dead.id;
+        let last = format!(
+            "UPDATE library_ingest_jobs SET attempts = max_attempts WHERE dav_node_id = '{id}'"
+        );
+        assert_eq!(run(&self.test.system(), last).await, 1, "a job");
+        let begun = claim(self.test, self.base + 20_000).await;
+        assert!(begun.is_empty(), "no job of what is deleted is begun");
+        let jobs = self.jobs().await;
+        assert_eq!(jobs, ["running:1", "dead_letter:5", "pending:0"], "at rest");
+    }
+
+    /// Asserts that all three begin anew once they are back, and that their pages are read.
+    async fn begin_anew(&self) {
+        assert_eq!(self.jobs().await, ["pending:0"; 3], "revived");
+        for file in &self.files {
+            let info = self.store.get_library_ingest_info(&file.id).await;
+            let status = info.expect("ingest info").status;
+            assert_eq!(status, IngestStatus::Pending, "revived");
+        }
+        let at = self.test.clock().now_millis().max(self.base + 40_000) + 1_000;
+        let begun = claim(self.test, at).await;
+        let attempts: Vec<i32> = begun.iter().map(|job| job.attempts).collect();
+        assert_eq!(attempts, [1; 3], "each for the first time");
+        for job in &begun {
+            let id = &job.dav_node_id;
+            let is_written = self.write(id, &job.node_etag, "revived page").await;
+            assert!(is_written, "the pages are written");
+            let done = self.store.complete_library_ingest_job(job, 1, None).await;
+            assert!(done.expect("complete job"), "the job is done");
+            let range = PageRange::new(1, 5).expect("range");
+            let kept = self
+                .store
+                .read_library_pages(self.alice, self.workspace, id, range);
+            let kept = kept.await.expect("read").expect("readable");
+            let texts: Vec<&str> = kept.pages.iter().map(|page| &*page.text).collect();
+            assert_eq!((kept.total_pages, texts), (1, vec!["revived page"]), "{id}");
+        }
+    }
+}
+
+/// The jobs that a worker begins at the time.
+async fn claim(test: &TestStore, now: i64) -> Vec<ClaimedIngestJob> {
+    let system = test.system();
+    let claimed = system.claim_library_ingest_jobs(now, now + 9_000, 10).await;
+    claimed.expect("claimed")
 }
 
 /// Finding 1 (org deletion): ingest jobs for a soft-deleted org are never claimed while
@@ -95,106 +151,22 @@ async fn assert_extract_and_read(
 async fn org_deletion_cancel_revives_stale_and_dead_letter_ingest_jobs() {
     let test = common::setup().await;
     let alice = admin(&test, "cr_f1_org_alice").await;
-    let (org_b, ws_b) = common::organization(&test.store, "Revivable Ingest Org").await;
+    let (org_b, ws_b) = common::organization(&test, "Revivable").await;
     let store_b = test.for_org(&org_b).expect("org_b handle");
-    store_b
-        .execute_unchecked(&format!(
-            "INSERT INTO organization_members (org_id, user_id, role, created_at) \
-             VALUES ('{org_b}', '{alice}', 'admin', {})",
-            time_sql(T0)
-        ))
-        .await
-        .expect("alice admin of org_b");
+    join_as_admin(&store_b, &org_b, &alice).await;
     common::works_in(&store_b, &ws_b, &alice).await;
-    let root_b = store_b
-        .ensure_workspace_root(&ws_b, &alice)
-        .await
-        .expect("root_b");
-
-    let running_pdf = upload_dav_file(&store_b, &root_b.id, "running.pdf", &alice, 71).await;
-    let dead_pdf = upload_dav_file(&store_b, &root_b.id, "dead.pdf", &alice, 72).await;
-    let base = test.clock().now_millis().max(T0);
-    let pre_claimed = test
-        .system()
-        .claim_library_ingest_jobs(base + 1_000, base + 10_000, 10)
-        .await
-        .expect("pre-claim running and dead");
-    assert_eq!(pre_claimed.len(), 2);
-
-    // Upload a third PDF that stays pending when org deletion is scheduled.
-    let pending_pdf = upload_dav_file(&store_b, &root_b.id, "pending.pdf", &alice, 73).await;
-
+    let root = store_b.ensure_workspace_root(&ws_b, &alice).await;
+    let root = root.expect("the root").id;
+    let papers = Papers::upload(&test, (&store_b, &ws_b, &alice), &root).await;
+    let (base, ends) = (papers.base, papers.base + 86_400_000);
     let asked = store_b
-        .ask_org_deletion(&alice, "Revivable Ingest Org", base, base + 86_400_000)
-        .await
-        .expect("schedule org deletion");
-    assert!(matches!(asked, OrgDeletionAsked::Scheduled(_)));
-
-    // In-flight worker hits replace_library_pages -> false while org is soft-deleted.
-    let pages = prepare_pages_for_storage(&[(1, "blocked while deleted".to_owned())]);
-    assert!(
-        !store_b
-            .replace_library_pages(&running_pdf.id, &running_pdf.etag, &pages)
-            .await
-            .expect("replace while org deleted"),
-        "replace_library_pages must return false while org is soft-deleted"
-    );
-
-    // Simulate dead_pdf reaching max_attempts and reaping to dead_letter while deleted.
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE library_ingest_jobs SET attempts = max_attempts \
-             WHERE dav_node_id = '{}'",
-            dead_pdf.id
-        ))
-        .await
-        .expect("bump dead_pdf attempts");
-    let while_deleted = test
-        .system()
-        .claim_library_ingest_jobs(base + 20_000, base + 30_000, 10)
-        .await
-        .expect("claim while org deleted");
-    assert!(
-        while_deleted.is_empty(),
-        "jobs in a soft-deleted org must not be claimed"
-    );
-    assert_eq!(
-        job_state(&test, &running_pdf.id).await,
-        ("running".to_owned(), 1)
-    );
-    assert_eq!(
-        job_state(&test, &dead_pdf.id).await,
-        ("dead_letter".to_owned(), 5)
-    );
-    assert_eq!(
-        job_state(&test, &pending_pdf.id).await,
-        ("pending".to_owned(), 0)
-    );
-
-    // Cancel org deletion -> running and dead_letter jobs revive to pending (attempts = 0).
-    let cancel_at = base + 40_000;
-    assert!(
-        store_b
-            .cancel_org_deletion(&alice, cancel_at)
-            .await
-            .expect("cancel org deletion"),
-        "cancel_org_deletion must succeed"
-    );
-    for id in [&running_pdf.id, &dead_pdf.id, &pending_pdf.id] {
-        assert_eq!(job_state(&test, id).await, ("pending".to_owned(), 0));
-    }
-
-    let revived = test
-        .system()
-        .claim_library_ingest_jobs(cancel_at + 1_000, cancel_at + 60_000, 10)
-        .await
-        .expect("claim revived org jobs");
-    assert_eq!(revived.len(), 3);
-    for job in &revived {
-        assert_eq!(job.attempts, 1);
-        assert_extract_and_read(&store_b, &alice, &ws_b, job, "revived org page").await;
-    }
-    test.teardown().await;
+        .ask_org_deletion(&alice, "Revivable", base, ends)
+        .await;
+    assert!(matches!(asked, Ok(OrgDeletionAsked::Scheduled(_))));
+    papers.rest_while_deleted().await;
+    let cancelled = store_b.cancel_org_deletion(&alice, base + 40_000).await;
+    assert!(cancelled.expect("asked"), "the deletion is cancelled");
+    papers.begin_anew().await;
 }
 
 /// Finding 1 (DAV trash): ingest jobs for soft-deleted DAV files/subtrees are not claimed
@@ -206,94 +178,19 @@ async fn restore_deleted_dav_node_revives_stale_and_dead_letter_ingest_jobs() {
     let alice = admin(&test, "cr_f1_dav_alice").await;
     let ws = common::workspace_of(&test, &[&alice]).await;
     let root = test.ensure_workspace_root(&ws, &alice).await.expect("root");
-    let folder_id = mkcol(&test, &root.id, &alice, "papers").await;
-
-    let running_pdf = upload_dav_file(&test, &folder_id, "running.pdf", &alice, 81).await;
-    let dead_pdf = upload_dav_file(&test, &folder_id, "dead.pdf", &alice, 82).await;
-    let base = test.clock().now_millis().max(T0);
-    let pre_claimed = test
-        .system()
-        .claim_library_ingest_jobs(base + 1_000, base + 10_000, 10)
-        .await
-        .expect("pre-claim dav jobs");
-    assert_eq!(pre_claimed.len(), 2);
-
-    let pending_pdf = upload_dav_file(&test, &folder_id, "pending.pdf", &alice, 83).await;
-
-    // Soft-delete the whole folder subtree.
-    test.delete_dav_node(&folder_id, &alice, &DavWriteGuard::default())
-        .await
-        .expect("soft-delete folder");
-
-    let pages = prepare_pages_for_storage(&[(1, "blocked while trashed".to_owned())]);
-    assert!(
-        !test
-            .replace_library_pages(&running_pdf.id, &running_pdf.etag, &pages)
-            .await
-            .expect("replace trashed node"),
-        "replace_library_pages must return false while DAV node is soft-deleted"
-    );
-
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE library_ingest_jobs SET attempts = max_attempts \
-             WHERE dav_node_id = '{}'",
-            dead_pdf.id
-        ))
-        .await
-        .expect("bump dead_pdf attempts");
-    let while_trashed = test
-        .system()
-        .claim_library_ingest_jobs(base + 20_000, base + 30_000, 10)
-        .await
-        .expect("claim while trashed");
-    assert!(
-        while_trashed.is_empty(),
-        "jobs for soft-deleted DAV nodes must not be claimed"
-    );
-    assert_eq!(
-        job_state(&test, &running_pdf.id).await,
-        ("running".to_owned(), 1)
-    );
-    assert_eq!(
-        job_state(&test, &dead_pdf.id).await,
-        ("dead_letter".to_owned(), 5)
-    );
-    assert_eq!(
-        job_state(&test, &pending_pdf.id).await,
-        ("pending".to_owned(), 0)
-    );
-
-    let restored = test
-        .restore_deleted_dav_node(
-            DavTrashTarget::Workspace {
-                workspace_id: &ws,
-                also_personal_of: None,
-            },
-            &folder_id,
-        )
-        .await
-        .expect("restore folder");
-    assert!(matches!(restored, DavRestoreOutcome::Restored(_)));
-
-    for id in [&running_pdf.id, &dead_pdf.id, &pending_pdf.id] {
-        assert_eq!(job_state(&test, id).await, ("pending".to_owned(), 0));
-        let info = test.get_library_ingest_info(id).await.expect("ingest info");
-        assert_eq!(info.status, IngestStatus::Pending);
-    }
-
-    let claim_at = test.clock().now_millis().max(base + 40_000) + 1_000;
-    let revived = test
-        .system()
-        .claim_library_ingest_jobs(claim_at, claim_at + 60_000, 10)
-        .await
-        .expect("claim revived dav jobs");
-    assert_eq!(revived.len(), 3);
-    for job in &revived {
-        assert_eq!(job.attempts, 1);
-        assert_extract_and_read(&test, &alice, &ws, job, "revived dav page").await;
-    }
-    test.teardown().await;
+    let folder = mkcol(&test, &root.id, &alice, "papers").await;
+    let papers = Papers::upload(&test, (&test.store, &ws, &alice), &folder).await;
+    let guard = DavWriteGuard::default();
+    let deleted = test.delete_dav_node(&folder, &alice, &guard).await;
+    deleted.expect("soft-delete folder");
+    papers.rest_while_deleted().await;
+    let trash = DavTrashTarget::Workspace {
+        workspace_id: &ws,
+        also_personal_of: None,
+    };
+    let restored = test.restore_deleted_dav_node(trash, &folder).await;
+    assert!(matches!(restored, Ok(DavRestoreOutcome::Restored(_))));
+    papers.begin_anew().await;
 }
 
 /// Finding 2: `create_webhook_endpoint_for_session` acquires `LockRank::Users` (`KeyShare`)
@@ -304,75 +201,51 @@ async fn create_webhook_endpoint_for_session_respects_user_before_session_lock_o
     let test = common::setup().await;
     let alice = admin(&test, "cr_f2_alice").await;
     let now = test.clock().now_millis();
-    let sess = make_session(&test, &alice, "cr-f2-sess-digest", None, now).await;
-
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET require_passkey = true, require_passkey_at = {} \
-             WHERE id = '{}'",
-            time_sql(now - 1_000),
-            test.org_id
-        ))
-        .await
-        .expect("enable require_passkey");
+    let session = make_session(&test, &alice, "cr-f2-sess-digest", None, now).await;
+    let since = time_sql(now - 1_000);
+    let require = format!("require_passkey = true, require_passkey_at = {since}");
+    mark(&test, "organizations", &test.org_id, &require).await;
     test.set_entitlement_mode(EntitlementMode::On);
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE org_entitlements SET tier = 'enterprise', max_org_webhooks = 5 \
-             WHERE org_id = '{}'",
-            test.org_id
-        ))
-        .await
-        .expect("enable enterprise webhook entitlements");
-
+    let org_id = &test.org_id;
+    let plan = format!(
+        "UPDATE org_entitlements SET tier = 'enterprise', max_org_webhooks = 5 \
+         WHERE org_id = '{org_id}'"
+    );
+    assert_eq!(run(&test.system(), plan).await, 1, "a plan");
     let id = new_id();
-    let events = [WebhookEventType::CardCreated];
-    let row = NewEndpointRow {
+    let endpoint = NewEndpointRow {
         id: &id,
         workspace_id: None,
         url: "https://hooks.example.com/lock-order",
         description: "lock order test",
-        events: &events,
+        events: &[WebhookEventType::CardCreated],
         payload_format: WebhookPayloadFormat::Fvoci,
         secret_sealed: "sealed",
     };
     // Exercises Organization -> Users -> Session -> OrgPlan (missing passkey step-up).
-    let refused = test
-        .create_webhook_endpoint_for_session(row, &alice, &sess)
-        .await
-        .expect("create with passkey required");
-    assert_eq!(
-        refused,
-        EndpointMade::PasskeyStepUpRequired(PasskeyStepUpFailure::Missing)
-    );
+    let refused = test.create_webhook_endpoint_for_session(endpoint, &alice, &session);
+    let refused = refused.await.expect("create with passkey required");
+    let missing = EndpointMade::PasskeyStepUpRequired(PasskeyStepUpFailure::Missing);
+    assert!(refused == missing, "a passkey is required");
 
-    // Register a mature passkey and step up `sess`, exercising the full
+    // Register a mature passkey and step up the session, exercising the full
     // Organization -> Users (KeyShare) -> Session (Share) -> OrgPlan -> INSERT path.
-    let passkey_id = new_id();
-    test.system()
-        .execute_unchecked(&format!(
-            "INSERT INTO user_passkeys (id, user_id, credential_id, public_key, algorithm, \
-             sign_count, transports, label, backup_eligible, backup_state, made_by_step_up, \
-             created_at) VALUES ('{passkey_id}', '{alice}', '\\x010203', '\\x040506', -7, \
-             0, '[]'::jsonb, 'Key', false, false, 'passkey', {})",
-            time_sql(now - 10_000)
-        ))
-        .await
-        .expect("seed passkey");
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE sessions SET stepped_up_at = {}, step_up_method = 'passkey', \
-             step_up_passkey_id = '{passkey_id}' WHERE id = '{sess}'",
-            time_sql(now)
-        ))
-        .await
-        .expect("step up session");
-    let made = test
-        .create_webhook_endpoint_for_session(row, &alice, &sess)
-        .await
-        .expect("create with stepped-up passkey session");
+    let (passkey, before) = (new_id(), time_sql(now - 10_000));
+    let register = format!(
+        "INSERT INTO user_passkeys (id, user_id, credential_id, public_key, algorithm, \
+         sign_count, transports, label, backup_eligible, backup_state, made_by_step_up, \
+         created_at) VALUES ('{passkey}', '{alice}', '\\x010203', '\\x040506', -7, \
+         0, '[]'::jsonb, 'Key', false, false, 'passkey', {before})"
+    );
+    run(&test.system(), register).await;
+    let at = time_sql(now);
+    let step_up = format!(
+        "stepped_up_at = {at}, step_up_method = 'passkey', step_up_passkey_id = '{passkey}'"
+    );
+    mark(&test, "sessions", &session, &step_up).await;
+    let made = test.create_webhook_endpoint_for_session(endpoint, &alice, &session);
+    let made = made.await.expect("create with a stepped-up session");
     assert!(matches!(made, EndpointMade::Made(_)));
-    test.teardown().await;
 }
 
 /// Finding 3: `operator_set_processing_suspended` invalidates the target user's personal-
@@ -381,97 +254,38 @@ async fn create_webhook_endpoint_for_session_respects_user_before_session_lock_o
 #[tokio::test]
 async fn processing_suspension_invalidates_personal_space_visibility_on_suspend_and_resume() {
     let test = common::setup().await;
-    let _other_admin = admin(&test, "cr_f3_admin").await;
+    admin(&test, "cr_f3_admin").await;
     let alice = common::user(&test, "cr_f3_alice").await;
-    let (own_store, own_ws) = common::in_own_space(&test, &alice).await;
-    let own_org_id = own_store.tenant().org_id().expect("personal space org id");
-
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET public_links = true WHERE id = '{own_org_id}'"
-        ))
-        .await
-        .expect("enable public_links on own space");
-    let mut board = Container {
-        id: new_id(),
-        workspace_id: own_ws,
-        kind: ContainerKind::Board,
-        visibility: ContainerVisibility::Private,
-        title: "Personal Shared".to_owned(),
-        ..Container::default()
+    let (own, own_ws) = common::in_own_space(&test, &alice).await;
+    let own_org = own.tenant().org_id().expect("personal space org id");
+    mark(&test, "organizations", &own_org, "public_links = true").await;
+    let board = private_board(&own, &own_ws, &alice).await;
+    let link = new_id();
+    let shared = own.set_public_link(&board, PublicLinkChange::On, &link, &alice);
+    let token = shared.await.expect("share own board").token;
+    let is_shared = async || {
+        let shared = test.shared_container(&board, &token).await;
+        shared.expect("asked").is_some()
     };
-    own_store
-        .insert_container_with_admin(&mut board, &alice)
-        .await
-        .expect("create own board");
-    let token = own_store
-        .set_public_link(&board.id, PublicLinkChange::On, &new_id(), &alice)
-        .await
-        .expect("share own board")
-        .token;
+    assert!(is_shared().await, "the board is shared");
+    let of_shared_org = test.visibility_version().await;
 
-    assert!(
-        test.shared_container(&board.id, &token)
-            .await
-            .expect("baseline shared_container")
-            .is_some()
-    );
-    let own_v0 = own_store.visibility_version().await;
-    let shared_v0 = test.visibility_version().await;
-
-    // Suspend from a non-system org handle: must still find personal space and bump revision.
-    let suspended = test
-        .operator_set_processing_suspended(
-            &alice,
-            SuspensionAction::Suspend {
-                reason: "PIPA Art. 37",
-            },
-            T0,
-            None,
-        )
-        .await
-        .expect("suspend");
-    assert!(matches!(suspended, SuspensionOutcome::Applied(_)));
-    let own_v1 = own_store.visibility_version().await;
-    assert_ne!(
-        own_v1, own_v0,
-        "personal-space visibility version must increment on suspend"
-    );
-    assert_eq!(
-        test.visibility_version().await,
-        shared_v0,
-        "unrelated shared org visibility version must stay unchanged on suspend"
-    );
-    assert!(
-        test.shared_container(&board.id, &token)
-            .await
-            .expect("suspended shared_container")
-            .is_none()
-    );
-
-    // Resume: must increment personal-space visibility version again so cached false clears.
-    let resumed = test
-        .operator_set_processing_suspended(&alice, SuspensionAction::Resume, T0 + 1_000, None)
-        .await
-        .expect("resume");
-    assert!(matches!(resumed, SuspensionOutcome::Applied(_)));
-    let own_v2 = own_store.visibility_version().await;
-    assert_ne!(
-        own_v2, own_v1,
-        "personal-space visibility version must increment on resume"
-    );
-    assert_eq!(
-        test.visibility_version().await,
-        shared_v0,
-        "unrelated shared org visibility version must stay unchanged on resume"
-    );
-    assert!(
-        test.shared_container(&board.id, &token)
-            .await
-            .expect("resumed shared_container")
-            .is_some()
-    );
-    test.teardown().await;
+    // From a non-system org handle: must still find personal space and bump its revision,
+    // when it resumes too, so that the cached answer clears.
+    let reason = "PIPA Art. 37";
+    for (action, now, expected) in [
+        (SuspensionAction::Suspend { reason }, T0, false),
+        (SuspensionAction::Resume, T0 + 1_000, true),
+    ] {
+        let before = own.visibility_version().await;
+        let applied = test.operator_set_processing_suspended(&alice, action, now, None);
+        let applied = applied.await.expect("asked");
+        assert!(matches!(applied, SuspensionOutcome::Applied(_)));
+        assert_ne!(own.visibility_version().await, before, "at {now}");
+        let unrelated = test.visibility_version().await;
+        assert_eq!(unrelated, of_shared_org, "another organization's");
+        assert_eq!(is_shared().await, expected, "at {now}");
+    }
 }
 
 /// Finding 4: `upsert_calendar_feed_token` validates session expiry against
@@ -481,48 +295,36 @@ async fn processing_suspension_invalidates_personal_space_visibility_on_suspend_
 async fn calendar_feed_upsert_checks_post_lock_clock_for_session_expiry() {
     let test = common::setup().await;
     let alice = common::user(&test, "cr_f4_alice").await;
-    let clock_ms = Arc::new(AtomicI64::new(T0));
-    let clock_reader = Arc::clone(&clock_ms);
+    let clock = Arc::new(AtomicI64::new(T0));
+    let reader = Arc::clone(&clock);
     test.clock()
-        .set_source(move || clock_reader.load(Ordering::SeqCst));
-
+        .set_source(move || reader.load(Ordering::SeqCst));
     let user = test.get_user_by_id(&alice).await.expect("user exists");
-    let sess_id = new_id();
     let session = Session {
-        id: sess_id.clone(),
+        id: new_id(),
         user_id: alice.clone(),
         created_at: T0,
         last_used_at: T0,
         expires_at: T0 + 5_000,
         ..Session::default()
     };
-    assert!(
-        test.create_session(&session, "cr-f4-sess-dig", &user.password_hash)
-            .await
-            .expect("create session")
-    );
+    let created = test.create_session(&session, "cr-f4-sess-dig", &user.password_hash);
+    assert!(created.await.expect("create session"));
 
     // Advance the store clock past session expiry while passing a stale pre-lock `new.now`.
-    clock_ms.store(T0 + 10_000, Ordering::SeqCst);
-    let token_hash = "1111111111111111111111111111111111111111111111111111111111111111";
-    let refused = test
-        .upsert_calendar_feed_token(NewCalendarFeedToken {
-            user_id: &alice,
-            session_id: &sess_id,
-            session_token_digest: "cr-f4-sess-dig",
-            token_hash,
-            now: T0 + 1_000,
-        })
-        .await
-        .expect("upsert with expired post-lock clock");
-    assert_eq!(refused, CalendarFeedIssuance::SessionEnded);
-    assert!(
-        test.calendar_feed_status(&alice)
-            .await
-            .expect("status")
-            .is_none()
-    );
-    test.teardown().await;
+    clock.store(T0 + 10_000, Ordering::SeqCst);
+    let hash = "1".repeat(64);
+    let token = NewCalendarFeedToken {
+        user_id: &alice,
+        session_id: &session.id,
+        session_token_digest: "cr-f4-sess-dig",
+        token_hash: &hash,
+        now: T0 + 1_000,
+    };
+    let refused = test.upsert_calendar_feed_token(token).await;
+    assert!(matches!(refused, Ok(CalendarFeedIssuance::SessionEnded)));
+    let status = test.calendar_feed_status(&alice).await;
+    assert!(status.expect("status").is_none());
 }
 
 /// Finding 5: Final notification COUNT, list, mark-read, and triage UPDATE queries enforce
@@ -532,95 +334,45 @@ async fn calendar_feed_upsert_checks_post_lock_clock_for_session_expiry() {
 async fn notification_triage_and_reads_enforce_live_org_predicate() {
     let test = common::setup().await;
     let alice = admin(&test, "cr_f5_alice").await;
-    let (org_b, _ws_b) = common::organization(&test.store, "Deleted Notif Org").await;
+    let (org_b, _) = common::organization(&test, "Deleted").await;
     let store_b = test.for_org(&org_b).expect("org_b handle");
-    store_b
-        .execute_unchecked(&format!(
-            "INSERT INTO organization_members (org_id, user_id, role, created_at) \
-             VALUES ('{org_b}', '{alice}', 'admin', {})",
-            time_sql(T0)
-        ))
-        .await
-        .expect("alice admin of org_b");
-
-    let nid_unread = new_id();
-    let nid_read = new_id();
-    for (nid, read_at) in [(&nid_unread, "NULL".to_owned()), (&nid_read, time_sql(T0))] {
-        let (src, blk, ctr, at) = (new_id(), new_id(), new_id(), time_sql(T0));
-        store_b
-            .execute_unchecked(&format!(
-                "INSERT INTO notifications (id, org_id, recipient_id, kind, source_id, block_id, \
-                 container_id, created_at, updated_at, read_at, times, doers, counted) VALUES \
-                 ('{nid}', '{org_b}', '{alice}', 'mention', '{src}', '{blk}', '{ctr}', \
-                 {at}, {at}, {read_at}, 1, '[]', '[]')"
-            ))
-            .await
-            .expect("seed notification");
-    }
-
-    let asked = store_b
-        .ask_org_deletion(&alice, "Deleted Notif Org", T0, T0 + 86_400_000)
-        .await
-        .expect("schedule deletion");
-    assert!(matches!(asked, OrgDeletionAsked::Scheduled(_)));
+    join_as_admin(&store_b, &org_b, &alice).await;
+    let unread = seed_notif_and_outbox(&store_b, &org_b, &alice).await;
+    let opened = seed_notif_and_outbox(&store_b, &org_b, &alice).await;
+    let read_at = format!("read_at = {}", time_sql(T0));
+    mark(&test, "notifications", &opened, &read_at).await;
+    let asked = store_b.ask_org_deletion(&alice, "Deleted", T0, T0 + 86_400_000);
+    assert!(matches!(asked.await, Ok(OrgDeletionAsked::Scheduled(_))));
 
     let reader = NotificationReader {
         user_id: &alice,
         making: Making::with_password(),
     };
     let page = Paging {
-        page: 1,
+        page: 0,
         per_page: NonZeroU32::new(20).expect("non-zero"),
     };
-    assert_eq!(
-        test.unread_notifications_of_user(reader)
-            .await
-            .expect("unread count"),
-        0
-    );
-    assert_eq!(
-        test.notifications_found(reader, NotificationFilter::INBOX, page)
-            .await
-            .expect("inbox list")
-            .len(),
-        0,
-        "inbox list must exclude soft-deleted org"
-    );
-    assert_eq!(
-        test.read_notification(reader, &nid_unread, T0 + 100)
-            .await
-            .expect("read one"),
-        None
-    );
-    assert!(
-        test.read_notifications_of_user(reader, T0 + 100, T0 + 100)
-            .await
-            .expect("bulk read")
-            .is_empty()
-    );
-    assert_eq!(
-        test.archive_notification(reader, &nid_unread, T0 + 100)
-            .await
-            .expect("archive one"),
-        None
-    );
-    assert_eq!(
-        test.unread_notification(reader, &nid_read)
-            .await
-            .expect("unread one"),
-        None
-    );
-    assert_eq!(
-        test.unarchive_notification(reader, &nid_read)
-            .await
-            .expect("unarchive one"),
-        None
-    );
-    assert!(
-        test.archive_read_notifications(reader, T0 + 100)
-            .await
-            .expect("bulk archive")
-            .is_empty()
-    );
-    test.teardown().await;
+    let (inbox, now) = (NotificationFilter::INBOX, T0 + 100);
+    let count = test.unread_notifications_of_user(reader).await;
+    assert_eq!(count.expect("unread count"), 0);
+    let found = test.notifications_found(reader, inbox, page).await;
+    assert_eq!(found.expect("inbox list").len(), 0);
+    for (what, answer) in [
+        ("read", test.read_notification(reader, &unread, now).await),
+        (
+            "archive",
+            test.archive_notification(reader, &unread, now).await,
+        ),
+        ("unread", test.unread_notification(reader, &opened).await),
+        (
+            "unarchive",
+            test.unarchive_notification(reader, &opened).await,
+        ),
+    ] {
+        assert_eq!(answer.expect(what), None, "{what}");
+    }
+    let all_read = test.read_notifications_of_user(reader, now, now).await;
+    assert!(all_read.expect("bulk read").is_empty());
+    let archived = test.archive_read_notifications(reader, now).await;
+    assert!(archived.expect("bulk archive").is_empty());
 }

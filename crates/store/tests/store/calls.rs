@@ -4,13 +4,25 @@ use std::fmt::Debug;
 use std::panic::Location;
 use std::time::Duration;
 
-use fvoci_store::{Store, StoreError};
+use fvoci_model::Capability;
+use fvoci_store::{OverPlan, Store, StoreError};
 
 /// Asserts that the store answered that there is no such thing.
 #[track_caller]
 pub(crate) fn not_found<T: Debug>(answer: Result<T, StoreError>) {
     let error = answer.expect_err("there is no such thing");
     assert!(error.is_not_found(), "refused, but as {error:?}");
+}
+
+/// Asserts that the plan of the organization has not the capability. What an answer holds
+/// that should have been refused is not printed: it may be a secret.
+#[track_caller]
+pub(crate) fn over_plan<T>(answer: Result<T, StoreError>, wanted: Capability, what: &str) {
+    match answer {
+        Err(StoreError::OverPlan(OverPlan::Limit(over))) => assert_eq!(over, wanted, "{what}"),
+        Err(error) => panic!("{what}: refused, but as {error:?}"),
+        Ok(_) => panic!("{what}: the plan has no {wanted:?}"),
+    }
 }
 
 /// The texts that a statement of the test's own selects.

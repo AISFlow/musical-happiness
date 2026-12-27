@@ -16,10 +16,10 @@ use fvoci_model::{
 use fvoci_store::{
     AuditExportCutoff, ClaimedMail, EduConfirmOutcome, EduRequestOutcome, EduRequestRefusal,
     EduVerificationRequest, EndpointMade, MailClaim, MailPayload, MailRenewal, NewEndpointRow,
-    NewMail, OrgRoleChange, OverPlan, ServerFence, Store, StoreError, Tenant, testing::time_sql,
+    NewMail, OrgRoleChange, ServerFence, Store, Tenant, testing::time_sql,
 };
 
-use crate::calls::{not_found, read, run};
+use crate::calls::{not_found, over_plan, read, run};
 use crate::common::{self, TestStore};
 
 const T0: i64 = 1_796_515_200_000; // 2026-12-06T00:00:00Z
@@ -82,15 +82,6 @@ async fn set_plan(store: &Store, org_id: &str, tier: &str, set: &str) {
     let plan =
         format!("UPDATE org_entitlements SET tier = '{tier}'{set} WHERE org_id = '{org_id}'");
     assert_eq!(run(&store.system(), plan).await, 1, "a plan");
-}
-
-/// Asserts that the plan has not the capability.
-#[track_caller]
-fn over_plan<T: std::fmt::Debug>(answer: Result<T, StoreError>, wanted: Capability, what: &str) {
-    match answer {
-        Err(StoreError::OverPlan(OverPlan::Limit(over))) => assert_eq!(over, wanted, "{what}"),
-        other => panic!("{what}: over the plan's {wanted:?}, got {other:?}"),
-    }
 }
 
 #[tokio::test]
