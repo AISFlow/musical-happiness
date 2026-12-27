@@ -168,23 +168,32 @@ export function filterWork(items: readonly WorkItem[], { boardId, query }: WorkF
 }
 
 export interface WorkTally {
+  /** What each lens shows. */
   readonly lenses: Readonly<Record<WorkLens, number>>;
+  /** The reader's own that are open. */
+  readonly open: number;
   readonly overdue: number;
   /** Due from today to the end of the reader's week. */
   readonly thisWeek: number;
 }
 
-/** How many cards each lens has, and how many of those open are late and due this week. */
-export function tallyWork(items: readonly WorkItem[], reader: WorkReader): WorkTally {
+/** How many cards each lens has, and how many of those open are the reader's, late, due this week. */
+export function tallyWork(
+  items: readonly WorkItem[],
+  reader: WorkReader,
+  withDone = false,
+): WorkTally {
   const lenses = { assigned: 0, due: 0, unassigned: 0, completed: 0 };
+  let open = 0;
   let overdue = 0;
   let thisWeek = 0;
   for (const item of items) {
-    for (const lens of WORK_LENSES) if (inLens(item, lens, reader)) lenses[lens] += 1;
+    for (const lens of WORK_LENSES) if (inLens(item, lens, reader, withDone)) lenses[lens] += 1;
     if (item.done) continue;
+    if (item.assignees.includes(reader.me)) open += 1;
     const window = dueWindow(item, reader);
     if (window === 'overdue') overdue += 1;
     else if (window === 'today' || window === 'week') thisWeek += 1;
   }
-  return { lenses, overdue, thisWeek };
+  return { lenses, open, overdue, thisWeek };
 }

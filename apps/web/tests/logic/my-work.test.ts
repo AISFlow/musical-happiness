@@ -64,10 +64,13 @@ function item(
   if (!one) throw new Error('the card is a template');
   return one;
 }
-const due = (from: string | number, to?: string): PropertyValue => ({
+const due = (from: string | number, to?: string | number): PropertyValue => ({
   from,
   ...(to === undefined ? {} : { to }),
 });
+/** What a card is sent: these values set, or that one taken away. */
+const set = (updatedProperties: Record<string, PropertyValue>) => ({ updatedProperties });
+const unset = (id: string) => ({ deletedProperties: [id] });
 const ids = (items: readonly WorkItem[]): string[] => items.map(({ card }) => card.id);
 
 describe('the lenses', () => {
@@ -81,12 +84,7 @@ describe('the lenses', () => {
     ['late, but done', { owner: 'you', due: due('2026-12-22'), status: 'done' }, {}, ['completed']],
     ['nobody’s', { status: 'todo' }, {}, ['unassigned']],
     ['nobody’s, on a board of nobody', {}, { cardProperties: [STATUS] }, []],
-    [
-      'at its last status, where nothing is done',
-      { owner: 'you', status: 'done' },
-      { doneWhen: null },
-      [],
-    ],
+    ['last, where none is done', { owner: 'you', status: 'done' }, { doneWhen: null }, []],
   ])('has a card that is %s', (_, properties, change, lenses) => {
     const one = item(properties, { on: board(change) });
     expect(WORK_LENSES.filter((lens) => inLens(one, lens, reader))).toEqual(lenses);
@@ -94,21 +92,21 @@ describe('the lenses', () => {
 
   it('keeps the reader’s own that are done when asked, and leaves out templates', () => {
     expect(inLens(item({ owner: 'me', status: 'done' }), 'assigned', reader, true)).toBe(true);
-    const template = createCard({
-      fields: { isTemplate: true, properties: {} },
-    } as unknown as Block);
+    const fields = { isTemplate: true, properties: {} };
+    const template = createCard({ fields } as unknown as Block);
     expect(workItems(workBoard(BOARD, true), [template], SEOUL)).toEqual([]);
   });
 
   it('counts what the lenses show, the late, and those due by the end of the week', () => {
     const days = ['2026-12-22', '2026-12-23', '2026-12-27', '2026-12-28'];
     const open = days.map((day) => item({ owner: 'me', due: due(day) }));
-    const done = item({ status: 'done', due: due('2026-12-23') });
-    expect(tallyWork([...open, done], reader)).toEqual({
-      lenses: { assigned: 4, due: 4, unassigned: 0, completed: 1 },
-      overdue: 1,
-      thisWeek: 2,
-    });
+    const done = item({ owner: 'me', status: 'done', due: due('2026-12-23') });
+    const lenses = { assigned: 4, due: 4, unassigned: 0, completed: 1 };
+    const headline = { open: 4, overdue: 1, thisWeek: 2 };
+    expect(tallyWork([...open, done], reader)).toEqual({ lenses, ...headline });
+    // With those done shown beside them, the lens has one more, and no more is open.
+    const all = tallyWork([...open, done], reader, true);
+    expect(all).toEqual({ lenses: { ...lenses, assigned: 5 }, ...headline });
   });
 
   it('narrows to a board, and to every word of a search in any case', () => {
@@ -124,21 +122,15 @@ describe('the lenses', () => {
 });
 
 describe('when a card is due', () => {
-  const at = (iso: string) => Date.parse(iso);
+  const MOMENT = due(Date.parse('2026-12-22T16:00:00Z'));
   it.each<[string, PropertyValue | undefined, string, object, string]>([
     ['the day before', due('2026-12-22'), SEOUL, {}, 'overdue'],
     ['a range that ends today', due('2026-12-20', '2026-12-23'), SEOUL, {}, 'today'],
     ['the last day of the week', due('2026-12-27'), SEOUL, {}, 'week'],
     ['the next week', due('2026-12-28'), SEOUL, {}, 'later'],
     ['no day', undefined, SEOUL, {}, 'none'],
-    ['a moment today in Seoul', due(at('2026-12-22T16:00:00Z')), SEOUL, {}, 'today'],
-    [
-      'that moment in Los Angeles',
-      due(at('2026-12-22T16:00:00Z')),
-      'America/Los_Angeles',
-      {},
-      'overdue',
-    ],
+    ['a moment today in Seoul', MOMENT, SEOUL, {}, 'today'],
+    ['that moment in Los Angeles', MOMENT, 'America/Los_Angeles', {}, 'overdue'],
     // The 22nd anywhere on Earth ends on the 23rd in Seoul.
     ['a day that ends elsewhere', due('2026-12-22'), SEOUL, { deadlineTzMode: 'aoe' }, 'today'],
   ])('tells %s', (_, value, zone, mode, window) => {
@@ -194,37 +186,22 @@ describe('the list', () => {
 });
 
 describe('the quick actions', () => {
-  const MULTI = { ...STATUS, type: 'multiSelect' } as const;
+  const multi = board({ cardProperties: [{ ...STATUS, type: 'multiSelect' }] });
   const boxed = board({
     cardProperties: [property('ticked', 'checkbox')],
     doneWhen: { kind: 'checkbox', propertyId: 'ticked' },
   });
   it.each<[string, WorkItem, PropertyValue | undefined, object | undefined]>([
-    ['done', item({ status: 'todo' }), undefined, { updatedProperties: { status: 'done' } }],
+    ['done', item({ status: 'todo' }), undefined, set({ status: 'done' })],
+    ['open, as it was', item({ status: 'done' }), 'doing', set({ status: 'doing' })],
+    ['open, at the first', item({ status: 'done' }), undefined, set({ status: 'todo' })],
+    ['ticked', item({}, { on: boxed }), undefined, set({ ticked: 'true' })],
+    ['not ticked', item({ ticked: 'true' }, { on: boxed }), undefined, unset('ticked')],
     [
-      'open, as it was',
-      item({ status: 'done' }),
-      'doing',
-      { updatedProperties: { status: 'doing' } },
-    ],
-    [
-      'open, at the first',
-      item({ status: 'done' }),
+      'done too',
+      item({ status: ['todo'] }, { on: multi }),
       undefined,
-      { updatedProperties: { status: 'todo' } },
-    ],
-    ['ticked', item({}, { on: boxed }), undefined, { updatedProperties: { ticked: 'true' } }],
-    [
-      'not ticked',
-      item({ ticked: 'true' }, { on: boxed }),
-      undefined,
-      { deletedProperties: ['ticked'] },
-    ],
-    [
-      'done beside its others',
-      item({ status: ['todo'] }, { on: board({ cardProperties: [MULTI] }) }),
-      undefined,
-      { updatedProperties: { status: ['todo', 'done'] } },
+      set({ status: ['todo', 'done'] }),
     ],
     ['nothing without a rule', item({}, { on: board({ doneWhen: null }) }), undefined, undefined],
   ])('makes a card %s', (_, one, before, patch) => {
@@ -237,30 +214,29 @@ describe('the quick actions', () => {
     // A range keeps its length, and a moment its time of day.
     ['inAWeek', due('2026-12-01', '2026-12-03'), { from: '2026-12-28', to: '2026-12-30' }],
     ['today', due(Date.UTC(2026, 11, 1, 3)), { from: Date.UTC(2026, 11, 23, 3) }],
-  ] as const)('moves a card to %s', (preset, had, value) => {
+    // The hour New York's clocks repeat, from half past one to half past one: an hour elsewhere.
+    [
+      'today',
+      due(Date.UTC(2026, 10, 1, 5, 30), Date.UTC(2026, 10, 1, 6, 30)),
+      { from: Date.UTC(2026, 11, 23, 6, 30), to: Date.UTC(2026, 11, 23, 7, 30) },
+      'America/New_York',
+    ],
+  ] as const)('moves a card to %s', (preset, had, value, zone: string = SEOUL) => {
     const one = item(had ? { due: had } : {});
-    expect(duePatch(one, preset, TODAY, SEOUL)).toEqual({ updatedProperties: { due: value } });
-    expect(duePatch(one, undefined, TODAY, SEOUL)).toEqual({ deletedProperties: ['due'] });
+    expect(duePatch(one, preset, TODAY, zone)).toEqual(set({ due: value }));
+    expect(duePatch(one, undefined, TODAY, SEOUL)).toEqual(unset('due'));
     const undated = item({}, { on: board({ cardProperties: [STATUS] }) });
     expect(duePatch(undated, preset, TODAY, SEOUL)).toBeUndefined();
   });
 
   const team = board({ cardProperties: [property('team', 'multiPerson')] });
   it.each<[string | undefined, WorkItem, object | undefined]>([
-    ['claim', item({ team: ['me'] }), { updatedProperties: { owner: 'me' } }],
-    ['take', item({ owner: 'you' }), { updatedProperties: { owner: 'me' } }],
-    ['unassign', item({ owner: 'me' }), { deletedProperties: ['owner'] }],
-    [
-      'claim',
-      item({ team: ['you'] }, { on: team }),
-      { updatedProperties: { team: ['you', 'me'] } },
-    ],
-    [
-      'unassign',
-      item({ team: ['me', 'you'] }, { on: team }),
-      { updatedProperties: { team: ['you'] } },
-    ],
-    ['unassign', item({ team: ['me'] }, { on: team }), { deletedProperties: ['team'] }],
+    ['claim', item({ team: ['me'] }), set({ owner: 'me' })],
+    ['take', item({ owner: 'you' }), set({ owner: 'me' })],
+    ['unassign', item({ owner: 'me' }), unset('owner')],
+    ['claim', item({ team: ['you'] }, { on: team }), set({ team: ['you', 'me'] })],
+    ['unassign', item({ team: ['me', 'you'] }, { on: team }), set({ team: ['you'] })],
+    ['unassign', item({ team: ['me'] }, { on: team }), unset('team')],
     [undefined, item({}, { on: board({ cardProperties: [STATUS] }) }), undefined],
   ])('offers to %s by the first property of people', (claim, one, patch) => {
     expect(claimOf(one, 'me')).toBe(claim);

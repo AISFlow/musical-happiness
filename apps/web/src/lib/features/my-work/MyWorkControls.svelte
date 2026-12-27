@@ -16,7 +16,7 @@
 
   const uid = $props.id();
   const tiles = $derived([
-    { key: 'assigned', label: m.my_work_kpi_assigned(), count: view.tally.lenses.assigned },
+    { key: 'assigned', label: m.my_work_kpi_assigned(), count: view.tally.open },
     { key: 'overdue', label: m.my_work_overdue(), count: view.tally.overdue },
     { key: 'week', label: m.my_work_kpi_week(), count: view.tally.thisWeek },
     { key: 'completed', label: m.my_work_lens_completed(), count: view.tally.lenses.completed },

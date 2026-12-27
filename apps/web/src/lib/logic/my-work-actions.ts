@@ -3,7 +3,7 @@
  * another day or on none, and theirs or not. Each is a patch of one property of the card, by
  * the rules of its own board; none where the board has no such property.
  */
-import type { CalendarDate } from './dates.ts';
+import type { CalendarDate, DateValue } from './dates.ts';
 import { doneValue } from './done-rule.ts';
 import { idsIn, type WorkItem } from './my-work.ts';
 import { notDoneValue } from './recurrence.ts';
@@ -38,6 +38,20 @@ export function donePatch(
   return valueSet(doneBy.id, doneValue(rule, doneBy, current));
 }
 
+/**
+ * `moved`, as long as it `had` been where both its ends came to one moment: a range from an
+ * hour the clocks repeat to its second time has the same hour twice on any other day.
+ */
+function lasting(moved: DateValue, had: DateValue): DateValue {
+  const [from, to, start, end] = [moved.from, moved.to, had.from, had.to].map(
+    (point) => point?.instant,
+  );
+  if (from === undefined || to === undefined || start === undefined || end === undefined) {
+    return moved;
+  }
+  return to > from ? moved : { from: { instant: from }, to: { instant: from + end - start } };
+}
+
 /** Due on the day of a preset, a range keeping its length and a moment its time; or never. */
 export function duePatch(
   { card, on }: WorkItem,
@@ -51,7 +65,8 @@ export function duePatch(
   const day = rescheduleDay(preset, today);
   const had = parseDateValue(cardProperty(card, due.id));
   const from = had.from ? had : { from: { date: day } };
-  return valueSet(due.id, formatDateValue(dueOn(from, day, timeZone, due.deadlineTzMode)));
+  const moved = lasting(dueOn(from, day, timeZone, due.deadlineTzMode), from);
+  return valueSet(due.id, formatDateValue(moved));
 }
 
 /**

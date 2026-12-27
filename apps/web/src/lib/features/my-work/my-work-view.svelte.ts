@@ -52,7 +52,7 @@ export class MyWorkView {
   readonly #found = $derived.by(() =>
     filterWork(this.#store.items, { boardId: this.boardId, query: this.query }),
   );
-  readonly tally = $derived(tallyWork(this.#found, this.reader));
+  readonly tally = $derived(tallyWork(this.#found, this.reader, this.withDone));
   readonly items = $derived(
     this.#found.filter((item) => inLens(item, this.lens, this.reader, this.withDone)),
   );
