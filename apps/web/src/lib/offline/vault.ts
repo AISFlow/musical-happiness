@@ -374,18 +374,20 @@ export async function openVault(
   newRun: () => SendChange,
 ): Promise<OfflineVault> {
   const opening = openIdbTables(closed);
-  let tables: Tables | undefined;
+  let tables: Tables;
   try {
-    tables = await within(opening, OPENED_WITHIN_MS);
+    const opened = await within(opening, OPENED_WITHIN_MS);
     // Opened after all, it is let go of at once: held, it could not be deleted.
-    if (!tables) {
+    if (!opened) {
       const letGo = (late: Tables): void => {
         late.close();
       };
       void opening.then(letGo, console.error);
     }
+    tables = opened ?? memoryTables();
   } catch {
     // Blocked, private, or full: whatever the reason, the page works as without a copy.
+    tables = memoryTables();
   }
-  return new Vault(tables ?? memoryTables(), ownerId, newRun);
+  return new Vault(tables, ownerId, newRun);
 }
