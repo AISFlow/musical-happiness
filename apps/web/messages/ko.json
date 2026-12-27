@@ -6378,6 +6378,7 @@
   "today_plan_remove": "계획에서 {title} 빼기",
   "today_plan_focus": "{title} 집중 시작",
   "today_plan_gone": "오늘 목록에 더는 없음",
+  "today_plan_unread": "오늘 목록을 불러오지 못했습니다. 새로고침해 다시 시도하세요.",
   "today_plan_untitled": "제목 없음",
   "today_plan_routines_failed": "루틴을 불러오지 못해 여기에 없습니다. 새로고침해 다시 시도하세요.",
   "today_plan_kind_card": "카드",
@@ -6490,5 +6491,6 @@
   "review_save_joined": "이 저널의 멤버가 되었지만 리뷰는 아직 저장되지 않았습니다.",
   "review_no_journal": "이 공간에는 아직 저널이 없습니다. 사이드바에서 저널을 만든 뒤 저장하세요. 복사는 지금도 할 수 있습니다.",
   "review_no_writable_journal": "이곳의 저널은 볼 수만 있고 쓸 수는 없습니다. 저널을 관리하는 사람에게 권한을 요청하세요. 복사는 지금도 할 수 있습니다.",
+  "review_journals_unasked": "너무 많아 쓸 수 있는지 확인하지 않은 저널: {count}개",
   "review_journals_failed": "저널 목록을 불러오지 못했습니다."
 }

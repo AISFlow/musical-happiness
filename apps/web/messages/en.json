@@ -6378,6 +6378,7 @@
   "today_plan_remove": "Take {title} off the plan",
   "today_plan_focus": "Start focus on {title}",
   "today_plan_gone": "No longer on today's list",
+  "today_plan_unread": "Today's list couldn't be loaded. Refresh to try again.",
   "today_plan_untitled": "Untitled",
   "today_plan_routines_failed": "Your routines couldn't be loaded, so they aren't listed here. Refresh to try again.",
   "today_plan_kind_card": "Card",
@@ -6490,5 +6491,6 @@
   "review_save_joined": "You're now a member of this journal, but the review isn't in it yet.",
   "review_no_journal": "This workspace has no journal yet. Create one from the sidebar, then save your review there. You can still copy it.",
   "review_no_writable_journal": "You can view the journals here but not write in them. Ask someone who manages one for access. You can still copy the review.",
+  "review_journals_unasked": "Journals not checked for whether you can write in them, as there are too many: {count}",
   "review_journals_failed": "Your journals couldn't be loaded."
 }

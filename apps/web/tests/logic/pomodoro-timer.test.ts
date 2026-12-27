@@ -139,6 +139,27 @@ describe('focus without a time entry', () => {
     expect(skip(start(aimed, T0), T0 + 7 * MIN).records).toHaveLength(1);
   });
 
+  it.each([
+    ['started over', (state: FocusState, now: number) => reset(state, now)],
+    ['skipped', (state: FocusState, now: number) => skip(state, now)],
+    ['left for another thing', (state: FocusState, now: number) => aimAt(state, OTHER, now)],
+    ['left by a focus on one', (state: FocusState, now: number) => focusOn(state, OTHER, now)],
+  ])('ended when it was paused, though it is %s the next morning', (_, leave) => {
+    const paused = pause(start(aimed, T0), T0 + 20 * MIN);
+    const left = leave(paused, T0 + 570 * MIN);
+    expect(left.records).toMatchObject([{ endedAt: T0 + 20 * MIN, ms: 20 * MIN, target: CARD }]);
+    // Kept by a version that did not say when it was paused.
+    const unsaid = leave({ ...paused, pausedAt: null }, T0 + 570 * MIN);
+    expect(unsaid.records).toMatchObject([{ endedAt: T0 + 570 * MIN, ms: 20 * MIN }]);
+  });
+
+  it('ended with its last minute, where it was paused before and goes on', () => {
+    const again = start(pause(start(aimed, T0), T0 + 10 * MIN), T0 + 60 * MIN);
+    expect(reset(again, T0 + 65 * MIN).records).toMatchObject([
+      { endedAt: T0 + 65 * MIN, ms: 15 * MIN },
+    ]);
+  });
+
   it('offers no break', () => {
     const onBreak = start({ ...aimed, phase: 'short' }, T0);
     expect(settled(onBreak, T0 + 10 * MIN).records).toEqual([]);
@@ -230,11 +251,20 @@ describe('focus with a time entry', () => {
     expect(withClosed(closed, closing, undefined)).toBe(closed);
   });
 
-  it('offers what ran while no entry could be started', () => {
+  it('offers what ran while no entry could be started, at the time it ran', () => {
     const paused = pause(start(aimed, T0), T0 + 10 * MIN);
-    const done = settled(tracked(paused, 'e1', T0 + 10 * MIN), T0 + 25 * MIN);
-    expect(done.closing).toMatchObject([{ from: T0 + 10 * MIN, to: T0 + 25 * MIN }]);
-    expect(done.records).toMatchObject([{ ms: 10 * MIN }]);
+    const resumed = tracked(paused, 'e1', T0 + 120 * MIN);
+    const first = { endedAt: T0 + 10 * MIN, ms: 10 * MIN };
+    const done = settled(resumed, T0 + 200 * MIN);
+    expect(done.closing).toMatchObject([{ from: T0 + 120 * MIN, to: T0 + 135 * MIN }]);
+    expect(done.records).toMatchObject([first]);
+
+    // And what ran without one again after that, apart from what the entry has between them.
+    const again = start(pause(resumed, T0 + 125 * MIN), T0 + 130 * MIN);
+    expect(reset(again, T0 + 134 * MIN).records).toMatchObject([
+      first,
+      { endedAt: T0 + 134 * MIN, ms: 4 * MIN },
+    ]);
   });
 
   it('takes no entry that comes once the focus is no longer running', () => {

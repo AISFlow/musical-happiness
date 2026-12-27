@@ -80,19 +80,30 @@ async function findEntry(
 }
 
 /**
- * Ends the entry of `closing` where its focus ended, if it still runs, and answers what the
- * log has of it then; undefined where it has none. One the reader stopped, or set to start
- * after the focus was over, is theirs: it stays as it is, and so does a timer that runs in
- * its place. Of one they changed otherwise only the end is set.
+ * Whether `entry` was ended by another timer set going, which is where the log ends one: that
+ * moment is its end, its last change and the start of the other, and nobody chose it.
+ */
+async function isCutShort(
+  api: Pick<TimeTracking, 'listTimeEntries'>,
+  { endedAt, updatedAt }: TimeEntry,
+): Promise<boolean> {
+  if (endedAt === null || updatedAt !== endedAt) return false;
+  const around = { from: endedAt, to: endedAt };
+  return (await findEntry(api, around, (one) => one.startedAt === endedAt)) !== undefined;
+}
+
+/**
+ * Ends the entry of `closing` where its focus ended, if it still runs or ran on until another
+ * timer was set going, and answers what the log has of it then; undefined where it has none.
+ * One the reader stopped, or set to start after the focus was over, is theirs: it stays as it
+ * is, and so does a timer that runs in its place. Of one they changed otherwise only the end
+ * is set. Its space is open: a locked one shows none of its entries.
  */
 export async function endEntry(
   tracker: TimeTracker,
   api: TimeTracking,
   { entryId, from, to, target }: ClosingEntry,
-  isLocked: boolean,
 ): Promise<TimeEntry | undefined> {
-  // It shows none of its entries: what the log has is not known until it is opened.
-  if (isLocked) throw new Error('its space is locked');
   const active = await api.getActiveTimeEntry();
   if (active?.id === entryId && active.startedAt <= to) {
     try {
@@ -103,7 +114,9 @@ export async function endEntry(
   }
   const blockId = blockOf(target);
   const around = { from, to, ...(blockId ? { blockId } : {}) };
-  return findEntry(api, around, ({ id }) => id === entryId);
+  const entry = await findEntry(api, around, ({ id }) => id === entryId);
+  if (!entry?.endedAt || entry.endedAt <= to || entry.startedAt > to) return entry;
+  return (await isCutShort(api, entry)) ? tracker.patchEntry(entryId, { endedAt: to }) : entry;
 }
 
 /** Puts `record` in the log, unless it has that very stretch on that very thing already. */

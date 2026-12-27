@@ -228,6 +228,53 @@ describe('a review that is being read', () => {
   });
 });
 
+describe('a review asked for before its workspace is there', () => {
+  /** The workspace entered again, its reads held or refused: it has no boards until they are there. */
+  async function entering(first: 'held' | 'refused') {
+    const made = await reviewing();
+    const { backend, workspace, workspaceId } = made;
+    const listing = backend.users.bind(backend);
+    let go: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const listed = vi.spyOn(backend, 'users').mockImplementationOnce(async (...asked) => {
+      if (first === 'refused') throw new BackendError(500);
+      await held;
+      return listing(...asked);
+    });
+    const cards = vi.spyOn(backend, 'cards');
+    const entered = workspace.enter(workspaceId, true);
+    if (first === 'refused') await entered;
+    expect(listed).toHaveBeenCalledOnce();
+    show(made);
+    await settle();
+    return { ...made, cards, entered, go };
+  }
+
+  it('waits for the boards, and then counts them', async () => {
+    const { workspace, cards, entered, go } = await entering('held');
+    expect(workspace.info).toBeDefined();
+    expect(workspace.containers).toEqual([]);
+    expect(screen.queryByTestId('review-preview')).toBeNull();
+    expect(screen.getByText('Putting your review together')).toBeInTheDocument();
+    expect(cards).not.toHaveBeenCalled();
+    go();
+    await entered;
+    expect(await preview()).toHaveTextContent('Completed: 1');
+  });
+
+  it('says that the workspace could not be loaded, and tries again at a press', async () => {
+    const { workspace } = await entering('refused');
+    expect(workspace.entered).toBe('failed');
+    expect(screen.queryByTestId('review-preview')).toBeNull();
+    const problem = screen.getByTestId('review-workspace-failed');
+    expect(problem).toHaveTextContent(`Couldn't load: ${workspace.info?.title ?? ''}`);
+    await fireEvent.click(within(problem).getByRole('button'));
+    expect(await preview()).toHaveTextContent('Completed: 1');
+  });
+});
+
 describe('saving a review', () => {
   it('adds one entry to the journal chosen, and opens it', async () => {
     const made = await reviewing();
@@ -355,26 +402,38 @@ describe('the journals offered', () => {
       title: `J${at}`,
     }));
     vi.spyOn(backend, 'journalList').mockResolvedValue(listed);
-    vi.spyOn(backend, 'container').mockImplementation((asked) => {
+    const probe = vi.spyOn(backend, 'container').mockImplementation((asked) => {
       const at = Number(asked.slice(1));
       if (gone.includes(at)) return Promise.reject(new BackendError(at % 2 ? 403 : 404));
       const { joinPermissions: _join, ...read } = one;
       const permissions = { ...one.permissions, canEdit: writable(at) };
       return Promise.resolve({ ...read, id: asked, permissions });
     });
-    return reviewJournals(backend, workspaceId);
+    probe.mockClear();
+    const { journals: offered, unasked } = await reviewJournals(backend, workspaceId);
+    return { made, offered, unasked, probe };
   }
 
   it('have the one to write in that comes after fifty to read', async () => {
-    const offered = await listing(70, (at) => at === 65);
+    const { offered, unasked } = await listing(70, (at) => at === 65);
+    expect(unasked).toBe(0);
     expect(offered).toHaveLength(50);
     expect(offered[0]).toEqual({ id: 'j65', title: 'J65', writes: 'member' });
     expect(offered.filter(({ writes }) => writes)).toHaveLength(1);
   });
 
   it('lack those that are gone or closed since they were listed, and no other', async () => {
-    const offered = await listing(6, () => true, [1, 2]);
+    const { offered } = await listing(6, () => true, [1, 2]);
     expect(offered.map(({ id }) => id)).toEqual(['j0', 'j3', 'j4', 'j5']);
+  });
+
+  it('are sought among a hundred at most, and the others are said to be left', async () => {
+    const { made, offered, unasked, probe } = await listing(340, (at) => at === 80);
+    expect(probe).toHaveBeenCalledTimes(100);
+    expect(unasked).toBe(240);
+    expect(offered[0]?.id).toBe('j80');
+    show(made);
+    expect(await screen.findByTestId('review-journals-unasked')).toHaveTextContent(': 240');
   });
 });
 
@@ -402,7 +461,7 @@ describe('a diary', () => {
   it('is no journal: it is not listed, and by its identifier is refused unasked', async () => {
     const made = await reviewing();
     const { backend, own, diaryId } = made;
-    expect(await reviewJournals(backend, own.id)).toEqual([]);
+    expect((await reviewJournals(backend, own.id)).journals).toEqual([]);
     const creating = vi.spyOn(made.journals, 'createEntry');
     const entry = { title: 'Review', tag: 'weekly-review', body: { type: 'doc' } };
     await expect(saveReview(backend, own.id, diaryId, entry)).rejects.toThrow('journal');

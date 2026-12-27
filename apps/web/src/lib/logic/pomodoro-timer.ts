@@ -59,6 +59,8 @@ export interface FocusState {
   readonly loggedMs: number;
   /** When it was last set going; null unless it runs. */
   readonly runningSince: number | null;
+  /** When this stretch was last paused, which it stays when it is set going again. */
+  readonly pausedAt: number | null;
   /** Focuses finished since the last long break. */
   readonly focusesDone: number;
   readonly target: FocusTarget | null;
@@ -92,6 +94,7 @@ export const FIRST_FOCUS: FocusState = {
   spentMs: 0,
   loggedMs: 0,
   runningSince: null,
+  pausedAt: null,
   focusesDone: 0,
   target: null,
   tracks: false,
@@ -115,19 +118,6 @@ export function spentOf(state: FocusState, now: number): number {
 export const remainingOf = (state: FocusState, now: number): number =>
   lengthOf(state) - spentOf(state, now);
 
-/** `state` with the entry it runs told its end: `ms` of focus since it was last set going. */
-function withEntryClosed(state: FocusState, ms: number): FocusState {
-  if (!state.entry) return state;
-  const from = (state.runningSince ?? 0) + state.entry.aheadMs;
-  const closing = { entryId: state.entry.id, from, to: from + ms, target: state.target };
-  return {
-    ...state,
-    entry: null,
-    loggedMs: state.loggedMs + ms,
-    closing: [...state.closing, closing],
-  };
-}
-
 /** `state` with the focus on `target` between two moments as a record, if it is worth keeping. */
 function withRecordOf(
   state: FocusState,
@@ -150,8 +140,30 @@ function withRecord(state: FocusState, spentMs: number, endedAt: number): FocusS
   return withRecordOf(state, endedAt - (spentMs - state.loggedMs), endedAt, state.target);
 }
 
+/**
+ * `state` with the entry it runs told its end: `ms` of focus since it was last set going. What
+ * was focused before that with no entry is a record of its own, up to the pause between them.
+ */
+function withEntryClosed(state: FocusState, ms: number): FocusState {
+  if (!state.entry) return state;
+  const from = (state.runningSince ?? 0) + state.entry.aheadMs;
+  const closing = { entryId: state.entry.id, from, to: from + ms, target: state.target };
+  return {
+    ...withRecord(state, state.spentMs, state.pausedAt ?? state.runningSince ?? 0),
+    entry: null,
+    loggedMs: state.spentMs + ms,
+    closing: [...state.closing, closing],
+  };
+}
+
 /** A stretch that has not begun. */
-const AT_START = { status: 'idle', spentMs: 0, loggedMs: 0, runningSince: null } as const;
+const AT_START = {
+  status: 'idle',
+  spentMs: 0,
+  loggedMs: 0,
+  runningSince: null,
+  pausedAt: null,
+} as const;
 
 const sinceSetGoing = (state: FocusState, now: number): number =>
   spentOf(state, now) - state.spentMs;
@@ -189,12 +201,23 @@ export function start(state: FocusState, now: number): FocusState {
 export function pause(state: FocusState, now: number): FocusState {
   if (state.runningSince === null) return state;
   const closed = withEntryClosed(state, sinceSetGoing(state, now));
-  return { ...closed, status: 'paused', spentMs: spentOf(state, now), runningSince: null };
+  return {
+    ...closed,
+    status: 'paused',
+    spentMs: spentOf(state, now),
+    runningSince: null,
+    pausedAt: now,
+  };
 }
 
-/** What a focus leaves behind when it is left before its time is up. */
+/**
+ * What a focus leaves behind when it is left before its time is up. One that is paused was
+ * over when it was paused, however much later it is left.
+ */
 function leave(state: FocusState, now: number): FocusState {
-  return withRecord(withEntryClosed(state, sinceSetGoing(state, now)), spentOf(state, now), now);
+  const endedAt = state.runningSince === null ? (state.pausedAt ?? now) : now;
+  const closed = withEntryClosed(state, sinceSetGoing(state, now));
+  return withRecord(closed, spentOf(state, now), endedAt);
 }
 
 /** Back to the start of the same stretch. */

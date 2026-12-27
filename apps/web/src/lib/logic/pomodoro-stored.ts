@@ -114,12 +114,14 @@ function readEnded(value: unknown): FocusState['ended'] {
 /** What the timer is while it stands still, running or paused; idle where the parts disagree. */
 function readRun(
   fields: Fields,
-): Pick<FocusState, 'status' | 'spentMs' | 'loggedMs' | 'runningSince' | 'entry'> {
+): Pick<FocusState, 'status' | 'spentMs' | 'loggedMs' | 'runningSince' | 'pausedAt' | 'entry'> {
   const spentMs = isSpan(fields.spentMs) ? fields.spentMs : 0;
   const loggedMs = isSpan(fields.loggedMs) ? Math.min(fields.loggedMs, spentMs) : 0;
+  const pausedAt = isMoment(fields.pausedAt) ? fields.pausedAt : null;
   if (fields.status === 'running' && isMoment(fields.runningSince)) {
+    const { runningSince } = fields;
     const entry = readEntry(fields.entry);
-    return { status: 'running', spentMs, loggedMs, runningSince: fields.runningSince, entry };
+    return { status: 'running', spentMs, loggedMs, runningSince, pausedAt, entry };
   }
   const paused = fields.status === 'paused';
   return {
@@ -127,6 +129,7 @@ function readRun(
     spentMs: paused ? spentMs : 0,
     loggedMs: paused ? loggedMs : 0,
     runningSince: null,
+    pausedAt: paused ? pausedAt : null,
     entry: null,
   };
 }

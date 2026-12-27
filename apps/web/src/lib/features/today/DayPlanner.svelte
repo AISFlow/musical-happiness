@@ -78,6 +78,8 @@
   const overlaps = $derived(overlapsOf(plan.blocks));
   const planned = $derived(new Set(plan.blocks.map(blockKey)));
   const waiting = $derived(items.list.filter((item) => !item.done && !planned.has(item.key)));
+  /** All there is to plan is known, but for routines that could not be read, which is said. */
+  const known = $derived(items.listed('card') === 'yes' && items.listed('routine') !== 'loading');
   const full = $derived(plan.blocks.length >= MAX_BLOCKS);
 
   const timeText = (minutes: number): string =>
@@ -112,9 +114,19 @@
     return freeStart(plan.blocks, item.durationMin, from, part?.to);
   }
 
+  /** What a block is of; no more than its kind until today's list says whether it is still on it. */
   function titleOf(key: string): string {
     const item = items.of(key);
-    return item ? itemTitle(item) : m.today_plan_gone();
+    if (item) return itemTitle(item);
+    const block = plan.blocks.find((one) => blockKey(one) === key);
+    if (!block || items.listed(block.kind) === 'yes') return m.today_plan_gone();
+    return kindName(block.kind);
+  }
+
+  function aboutOf(block: TimeBlock): string {
+    const place = items.of(blockKey(block))?.place;
+    if (place) return `${kindName(block.kind)} · ${place}`;
+    return items.listed(block.kind) === 'loading' ? m.app_loading() : kindName(block.kind);
   }
 
   function add(item: PlanItem): void {
@@ -210,10 +222,8 @@
                 <PlanBlockRow
                   {block}
                   title={titleOf(key)}
-                  about={item?.place
-                    ? `${kindName(block.kind)} · ${item.place}`
-                    : kindName(block.kind)}
-                  done={!items.isOpen(key)}
+                  about={aboutOf(block)}
+                  done={items.listed(block.kind) === 'yes' && !items.isOpen(key)}
                   now={block.startMin <= nowMin && nowMin < endOf(block)}
                   overlap={over
                     ? m.today_plan_overlaps({
@@ -250,7 +260,7 @@
     <section class="day-plan-waiting" aria-labelledby="{uid}-waiting" data-testid="plan-waiting">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h4 id="{uid}-waiting" class="text-sm font-medium">
-          {m.today_plan_waiting({ count: waiting.length })}
+          {m.today_plan_waiting({ count: known ? waiting.length : '…' })}
         </h4>
         <label class="flex items-center gap-2 text-xs text-muted-foreground">
           {m.today_plan_into()}
@@ -297,8 +307,14 @@
             </li>
           {/each}
         </ul>
-      {:else}
+      {:else if known}
         <p class="text-xs text-muted-foreground">{m.today_plan_waiting_none()}</p>
+      {:else if items.listed('card') === 'failed'}
+        <p class="text-xs text-destructive" role="alert" data-testid="plan-unread">
+          {m.today_plan_unread()}
+        </p>
+      {:else}
+        <p class="text-xs text-muted-foreground" role="status">{m.app_loading()}</p>
       {/if}
     </section>
   </div>

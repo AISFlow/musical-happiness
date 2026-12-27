@@ -58,10 +58,11 @@
    * One asking for a review: a new one for another workspace, role, reader or period, as the
    * dialog is opened again and at a retry, and none while it is closed. What was read is shown
    * and saved for the one it was read for alone. The workspace changing in itself, a board of
-   * it renamed or added, asks for nothing: a review is as things were when it was begun.
+   * it renamed or added, asks for nothing: a review is as things were when it was begun. None
+   * is begun before the workspace has been entered, as its boards are not known until then.
    */
   const asked = $derived.by(() => {
-    if (!open || !workspaceId || !userId) return undefined;
+    if (!open || workspace.entered !== 'ready' || !workspaceId || !userId) return undefined;
     return { workspaceId, role, userId, span, timeZone, turn };
   });
   const figures = $derived(asked && read?.of === asked ? read.figures : undefined);
@@ -176,6 +177,22 @@
         {#if copyFailed}
           <p class="text-sm text-destructive" role="alert">{m.review_copy_failed()}</p>
         {/if}
+      </div>
+    {:else if workspace.entered === 'failed' && info}
+      <div
+        class="flex flex-wrap items-center gap-2 py-10 text-sm text-destructive"
+        role="alert"
+        data-testid="review-workspace-failed"
+      >
+        <span>{m.review_failed({ parts: info.title })}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          class="roomy:min-h-touch"
+          onclick={() => void workspace.enter(info.id)}
+        >
+          {m.app_retry()}
+        </Button>
       </div>
     {:else}
       <p class="py-10 text-center text-sm text-muted-foreground" role="status">

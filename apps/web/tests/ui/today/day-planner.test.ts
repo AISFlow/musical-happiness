@@ -206,6 +206,75 @@ describe('the plan of the day', () => {
     expect(rows()).toEqual(['Paper 12:00 PM']);
   });
 
+  it('says nothing of what is on today’s list until it is there', async () => {
+    const made = await makeToday();
+    const { id: refId } = await made.addCard('Paper', '2026-12-27');
+    const block: TimeBlock = { kind: 'card', refId, startMin: 15 * 60, durationMin: 30 };
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
+    const today = vi
+      .spyOn(made.backend, 'accountToday')
+      .mockRejectedValueOnce(new Error('offline'));
+    showTools(made);
+    const planner = await screen.findByTestId('day-planner');
+    const expectNothingSaid = () => {
+      expect(planner).not.toHaveTextContent('No longer on today');
+      expect(planner).not.toHaveTextContent('Everything on today');
+      expect(screen.getByTestId('plan-block')).not.toHaveAttribute('data-done');
+      expect(rows()).toEqual(['Card 3:00 PM']);
+    };
+    expect(planner).toHaveTextContent('Loading…');
+    expectNothingSaid();
+
+    await made.store.load();
+    expect(await screen.findByTestId('plan-unread')).toHaveTextContent("couldn't be loaded");
+    expect(planner).not.toHaveTextContent('Loading…');
+    expectNothingSaid();
+
+    today.mockRestore();
+    await made.store.load();
+    await waitFor(() => {
+      expect(rows()).toEqual(['Paper 3:00 PM']);
+      expect(planner).toHaveTextContent('Everything on today');
+    });
+  });
+
+  it('says nothing of a planned routine until the routines are there', async () => {
+    const made = await makeToday();
+    const api = await made.backend.routines();
+    const routine = await api.create(made.workspaceId, { title: 'Stretch', kind: 'check' });
+    await made.store.load();
+    const block = {
+      kind: 'routine',
+      refId: routine.id,
+      startMin: 15 * 60,
+      durationMin: 30,
+    } as const;
+    localStorage.setItem(keyOf(made), JSON.stringify(keptPlan([block])));
+    let refuse: (error: Error) => void = () => undefined;
+    vi.spyOn(api, 'today').mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    showTools(made);
+    const planner = await screen.findByTestId('day-planner');
+    const expectNothingSaid = () => {
+      expect(planner).not.toHaveTextContent('No longer on today');
+      expect(screen.getByTestId('plan-block')).not.toHaveAttribute('data-done');
+      expect(rows()).toEqual(['Routine 3:00 PM']);
+    };
+    expectNothingSaid();
+    expect(planner).not.toHaveTextContent('Everything on today');
+    refuse(new Error('offline'));
+    await screen.findByTestId('plan-routines-failed');
+    expectNothingSaid();
+
+    await made.store.load();
+    await waitFor(() => {
+      expect(rows()).toEqual(['Stretch 3:00 PM']);
+    });
+  });
+
   it('starts the focus timer on a block', async () => {
     const made = await planning();
     await add('Paper');

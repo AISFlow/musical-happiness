@@ -28,6 +28,8 @@ export class TodayItems {
   readonly #workspaceId: string;
   readonly #today: CalendarDate;
   #routines = $state.raw<readonly PlanRoutine[]>([]);
+  /** The routines were read, or are not for this reader. */
+  #routinesRead = $state(false);
   /** The taps whose logs the routines here have; undefined before they were read. */
   #tapsRead: number | undefined;
   /** The routines could not be read: they are missing from what can be planned. */
@@ -53,6 +55,13 @@ export class TodayItems {
     this.#today = today;
   }
 
+  /** Whether today's things of `kind` are known: until then nothing can be said of one not there. */
+  listed(kind: PlanItem['kind']): 'yes' | 'loading' | 'failed' {
+    if (!this.#store.data) return this.#store.status === 'failed' ? 'failed' : 'loading';
+    if (kind !== 'routine' || this.#routinesRead) return 'yes';
+    return this.routinesFailed ? 'failed' : 'loading';
+  }
+
   /** What `key` is, or was while it was on today's list on this visit. */
   of(key: string): PlanItem | undefined {
     return this.list.find((item) => item.key === key) ?? this.#seen.get(key);
@@ -70,7 +79,10 @@ export class TodayItems {
   async readRoutines(signal: AbortSignal, taps: number): Promise<void> {
     const { workspace } = this.#store;
     const load = workspace.backend.routines;
-    if (!load || isGuest(workspace)) return;
+    if (!load || isGuest(workspace)) {
+      this.#routinesRead = true;
+      return;
+    }
     try {
       const api = await load();
       const isTapped = this.#tapsRead !== undefined && taps !== this.#tapsRead;
@@ -84,7 +96,7 @@ export class TodayItems {
           title,
           done: isDone(kind, targetValue, todayValue),
         }));
-        this.routinesFailed = false;
+        [this.#routinesRead, this.routinesFailed] = [true, false];
       }
       this.#tapsRead = taps;
     } catch {

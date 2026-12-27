@@ -41,6 +41,7 @@ import {
   withoutRecord,
   withSaving,
   withTracks,
+  type ClosingEntry,
   type FocusLengths,
   type FocusPhase,
   type FocusRecord,
@@ -234,30 +235,36 @@ export class FocusSession {
     this.news = undefined;
   }
 
-  /** Ends the entries of the time log that focuses left, one after another. */
+  /**
+   * Ends the entries of the time log that focuses left, one after another. One in a space that
+   * is locked waits for it to be opened, and keeps none of the others waiting.
+   */
   async closeEntries(): Promise<void> {
     const api = this.#workspace.backend.time;
     if (!api || this.state.closing.length === 0) return;
-    this.#closing ??= this.#closeAll(api);
+    this.#closing ??= this.#closeAll(api).finally(() => {
+      this.#closing = undefined;
+    });
     await this.#closing;
   }
 
   async #closeAll(api: TimeTracking): Promise<void> {
-    this.closingFailed = false;
+    const { tracker } = this;
+    if (!tracker) return;
     try {
-      for (let next = this.state.closing[0]; next; next = this.state.closing[0]) {
-        const { tracker } = this;
-        if (!tracker) return;
-        const isLocked = this.#isHidden(next.target?.workspaceId ?? null);
-        const logged = await endEntry(tracker, api, next, isLocked);
-        this.#set(withClosed(this.state, next, logged));
+      for (let next = this.#toClose(); next; next = this.#toClose()) {
+        this.#set(withClosed(this.state, next, await endEntry(tracker, api, next)));
       }
+      this.closingFailed = this.state.closing.length > 0;
     } catch {
       // Said on the screen, and tried again as the page is looked at or comes online.
       this.closingFailed = true;
-    } finally {
-      this.#closing = undefined;
     }
+  }
+
+  /** The first entry to end whose space is open. */
+  #toClose(): ClosingEntry | undefined {
+    return this.state.closing.find(({ target }) => !this.#isHidden(target?.workspaceId ?? null));
   }
 
   /** Whether the space is locked: its titles, and its entries, are not to be seen. */
@@ -324,10 +331,10 @@ export class FocusSession {
     const tracker = this.tracker;
     if (!tracker) return;
     // What was logged before ends first: run on with this focus, or stopped by it, it would
-    // end at the wrong time.
+    // end at the wrong time. One in a locked space is put right once that is open (`endEntry`).
     await this.closeEntries();
     const isOn = (): boolean => this.state.runningSince === focus.runningSince;
-    if (!isOn() || this.state.closing.length > 0) return;
+    if (!isOn() || this.#toClose()) return;
     try {
       const entry = await runEntry(tracker, focus.target, this.titleOf(focus.target));
       if (!entry) return;

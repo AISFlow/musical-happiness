@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FocusSession } from '$lib/features/today/focus-session.svelte.ts';
-import { BackendError } from '$lib/state/backend.ts';
+import { BackendError, isOwnSpace } from '$lib/state/backend.ts';
 
 import { settle } from '../../state/support.ts';
 import { makeFocus, MINUTE, NOON_IN_SEOUL, pass, stopClock } from './support.ts';
@@ -158,6 +158,68 @@ describe('an entry whose end could not be sent', () => {
     await pass(30);
     expect((await spans()).map((span) => span.map(Math.round))).toEqual([[0, 10]]);
     expect(offered().map((span) => span.map(Math.round))).toEqual([[13, 28]]);
+  });
+});
+
+describe('an entry in a space that is locked', () => {
+  /** A focus in the reader's own space, which locks as it runs, and is over. */
+  async function lockedOut() {
+    const made = await focused();
+    const { session, workspace, world } = made;
+    const own = workspace.workspaces.find(isOwnSpace);
+    const kept = world.ownSpaces.get(workspace.me?.id ?? '');
+    if (!own || !kept) throw new Error('the seed has no space of the reader’s own');
+    const lock = (passwordRequired: boolean) => {
+      kept.passwordRequired = passwordRequired;
+      workspace.workspaces = workspace.workspaces.map((one) =>
+        one.id === own.id ? { ...one, passwordRequired } : one,
+      );
+    };
+    const routine = { kind: 'routine', workspaceId: own.id, containerId: '', refId: 'r' } as const;
+    await session.focusOn(routine, 'Stretch');
+    await pass(5);
+    lock(true);
+    await pass(20);
+    expect(session.state.closing).toHaveLength(1);
+    expect(session.closingFailed).toBe(true);
+    return { ...made, lock };
+  }
+
+  it('keeps no later focus elsewhere from being logged, and gets its own end once open', async () => {
+    const { go, session, spans, offered, lock } = await lockedOut();
+    session.skip();
+    await pass(10);
+    await go();
+    expect(session.state.entry).not.toBeNull();
+    await pass(25);
+    // The one elsewhere has its end; the one that is locked is still owed its own.
+    expect(session.state.closing).toMatchObject([{ target: { kind: 'routine' } }]);
+    expect((await spans()).map((span) => span.map(Math.round))).toEqual([[35, 60]]);
+
+    // The log ended it as the later timer was set going, ten minutes after its focus.
+    lock(false);
+    expect((await spans())[0]?.map(Math.round)).toEqual([0, 35]);
+    await session.closeEntries();
+    expect(session.state.closing).toEqual([]);
+    expect(session.closingFailed).toBe(false);
+    expect((await spans()).map((span) => span.map(Math.round))).toEqual([
+      [0, 25],
+      [35, 60],
+    ]);
+    expect(offered()).toEqual([]);
+  });
+
+  it('stays as the reader set it, up to when another began', async () => {
+    const { go, session, backend, entries, spans, lock } = await lockedOut();
+    session.skip();
+    await pass(10);
+    await go();
+    await pass(25);
+    lock(false);
+    const first = (await entries()).find((entry) => entry.note === 'Stretch');
+    await backend.time.patchTimeEntry(first?.id ?? '', { endedAt: first?.endedAt ?? 0 });
+    await session.closeEntries();
+    expect((await spans())[0]?.map(Math.round)).toEqual([0, 35]);
   });
 });
 

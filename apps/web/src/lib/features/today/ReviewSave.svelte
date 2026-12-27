@@ -33,6 +33,8 @@
 
   const uid = $props.id();
   let journals = $state.raw<readonly ReviewJournal[]>();
+  /** Journals that were not looked into for whether the reader may write in them. */
+  let unasked = $state(0);
   let listFailed = $state(false);
   let turn = $state(0);
   let picked = $state<string>();
@@ -53,7 +55,7 @@
     listFailed = false;
     reviewJournals(workspace.backend, workspaceId, signal).then(
       (listed) => {
-        if (!signal.aborted) journals = listed;
+        if (!signal.aborted) ({ journals, unasked } = listed);
       },
       (error: unknown) => {
         if (signal.aborted) return;
@@ -158,6 +160,11 @@
     <p class="text-xs text-muted-foreground" data-testid="review-save-about">
       {m.review_save_about()}
       {#if journal?.writes === 'joining'}{m.review_save_joins()}{/if}
+    </p>
+  {/if}
+  {#if unasked > 0}
+    <p class="text-xs text-muted-foreground" data-testid="review-journals-unasked">
+      {m.review_journals_unasked({ count: unasked })}
     </p>
   {/if}
   <p class="text-sm" role="status" data-testid="review-saved">

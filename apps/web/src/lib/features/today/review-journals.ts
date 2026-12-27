@@ -35,6 +35,8 @@ export interface ReviewEntry {
 const AT_ONCE = 4;
 /** The most journals offered. */
 const MOST = 50;
+/** The most journals looked into for whether the reader may write there, each one request. */
+const MOST_ASKED = 100;
 
 async function journalsOf(backend: JournalBackend, workspaceId: string): Promise<Container[]> {
   const listed = (await backend.journalList?.(workspaceId)) ?? [];
@@ -48,21 +50,27 @@ async function writingIn(backend: JournalBackend, journalId: string): Promise<Wr
   return joinPermissions?.canEdit ? 'joining' : undefined;
 }
 
+export interface JournalChoice {
+  readonly journals: readonly ReviewJournal[];
+  /** Journals not looked into, past the most that are: the reader may be able to write in one. */
+  readonly unasked: number;
+}
+
 /**
- * The journals to choose from: up to `MOST` the reader may write in, wherever in the list
- * they are, and after them those they may only read, while there is room. One that is gone
- * or closed to them since it was listed is not there.
+ * The journals to choose from: up to `MOST` the reader may write in among the first
+ * `MOST_ASKED`, and after them those they may only read, while there is room. One that is
+ * gone or closed to them since it was listed is not there.
  */
 export async function reviewJournals(
   backend: JournalBackend,
   workspaceId: string,
   signal?: AbortSignal,
-): Promise<readonly ReviewJournal[]> {
-  if (!backend.journals) return [];
+): Promise<JournalChoice> {
+  if (!backend.journals) return { journals: [], unasked: 0 };
   const listed = await journalsOf(backend, workspaceId);
   const asked = new Map<string, ReviewJournal>();
   let writable = 0;
-  await inTurns(listed, AT_ONCE, async ({ id, title }) => {
+  await inTurns(listed.slice(0, MOST_ASKED), AT_ONCE, async ({ id, title }) => {
     signal?.throwIfAborted();
     if (writable >= MOST) return;
     try {
@@ -74,10 +82,14 @@ export async function reviewJournals(
     }
   });
   const known = listed.map(({ id }) => asked.get(id)).filter((one) => one !== undefined);
-  return [...known.filter((one) => one.writes), ...known.filter((one) => !one.writes)].slice(
-    0,
-    MOST,
-  );
+  const writableFirst = [
+    ...known.filter((one) => one.writes),
+    ...known.filter((one) => !one.writes),
+  ];
+  return {
+    journals: writableFirst.slice(0, MOST),
+    unasked: writable < MOST ? Math.max(0, listed.length - MOST_ASKED) : 0,
+  };
 }
 
 /**
