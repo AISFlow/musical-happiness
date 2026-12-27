@@ -2,6 +2,7 @@
 
 use std::fmt::Debug;
 use std::panic::Location;
+use std::time::Duration;
 
 use fvoci_store::{Store, StoreError};
 
@@ -30,4 +31,17 @@ pub(crate) fn run(store: &Store, sql: impl Into<String>) -> impl Future<Output =
         let changed = store.execute_unchecked(&sql).await;
         changed.unwrap_or_else(|error| panic!("{at}: the statement is refused: {error}"))
     }
+}
+
+/// Waits until a transaction of the test's database waits for a lock.
+pub(crate) async fn waits_for_a_lock(store: &Store) {
+    let waiting = "SELECT count(*)::text FROM pg_stat_activity \
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    for _ in 0..1000 {
+        if read(store, waiting).await != ["0"] {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nothing waits for a lock");
 }

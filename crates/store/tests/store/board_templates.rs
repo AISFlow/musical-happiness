@@ -6,18 +6,50 @@ use std::convert::Infallible;
 use std::future::{self, Ready};
 
 use fvoci_model::board_template::{
-    BoardCardTemplatePatch, CARD_TEMPLATES_PER_BOARD, InstantiateCardTemplateRequest,
-    NewBoardCardTemplate, TemplateRecurrence, TemplateRecurrenceKind,
+    BoardCardTemplate, BoardCardTemplatePatch, CARD_TEMPLATES_PER_BOARD,
+    InstantiateCardTemplateRequest, NewBoardCardTemplate, TemplateRecurrence,
+    TemplateRecurrenceKind,
 };
 use fvoci_model::{
     Block, BlockPatch, BlockType, Body, CardPropertyDefinition, Container, ContainerKind,
-    ContainerPatch, ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType,
-    RelationLink, new_id, relation_link_card,
+    ContainerPatch, ContainerVisibility, JsonMap, PropertyChanges, PropertyColor, PropertyOption,
+    PropertyType, RelationLink, new_id, relation_link_card,
 };
-use fvoci_store::{DueCardTemplate, DueRun, Store, StoreError, TEMPLATE_SWEEP_LIMIT};
+use fvoci_store::{
+    BlockFilter, DueCardTemplate, DueRun, Store, StoreError, SweptCard, TEMPLATE_SWEEP_LIMIT,
+};
 use serde_json::{Value, json};
 
-use crate::common;
+use crate::calls::waits_for_a_lock;
+use crate::common::{self, TestStore};
+use crate::rows::new_block;
+
+/// 2026-04-01T00:33:20Z.
+const NOW: i64 = 1_775_000_000_000;
+/// Monday 2026-04-06 09:00 KST = 2026-04-06T00:00:00Z, in week 15.
+const MONDAY: i64 = 1_775_433_600_000;
+
+/// Every day, or a day of each week, at a time of day.
+fn every(day: Option<i16>, time: &str, tz: &str) -> TemplateRecurrence {
+    let weekly = |_| TemplateRecurrenceKind::Weekly;
+    TemplateRecurrence {
+        kind: day.map_or(TemplateRecurrenceKind::Daily, weekly),
+        day,
+        time: time.to_owned(),
+        tz: tz.to_owned(),
+    }
+}
+
+/// A template with a name, the title of its cards, and what their body says.
+fn template([name, title_pattern, body_markdown]: [&str; 3]) -> NewBoardCardTemplate {
+    NewBoardCardTemplate {
+        name: name.to_owned(),
+        icon: "📝".to_owned(),
+        title_pattern: title_pattern.to_owned(),
+        body_markdown: body_markdown.to_owned(),
+        ..NewBoardCardTemplate::default()
+    }
+}
 
 /// Seeds a real `board_card_templates` row (plus a deleted board for trash coverage)
 /// for `tenancy_tables` RLS verification.
@@ -28,28 +60,19 @@ pub(crate) async fn seed_for_tenancy(
     user_id: &str,
 ) {
     let input = NewBoardCardTemplate {
-        name: "주간 회의록 틀".to_owned(),
-        icon: "📝".to_owned(),
-        title_pattern: "주간 회의 {{date}}".to_owned(),
-        default_properties: JsonMap::new(),
-        body_markdown: "## 안건\n- [ ] 점검".to_owned(),
         is_default: true,
-        recurrence: Some(TemplateRecurrence {
-            kind: TemplateRecurrenceKind::Weekly,
-            day: Some(1),
-            time: "09:00".to_owned(),
-            tz: "Asia/Seoul".to_owned(),
-        }),
+        recurrence: Some(every(Some(1), "09:00", "Asia/Seoul")),
+        ..template([
+            "주간 회의록 틀",
+            "주간 회의 {{date}}",
+            "## 안건\n- [ ] 점검",
+        ])
     };
-    store
-        .create_board_card_template(board_id, &input, user_id, 1_775_000_000_000)
-        .await
-        .expect("a board card template is stored for tenancy");
+    let made = store.create_board_card_template(board_id, &input, user_id, NOW);
+    made.await.expect("a board card template is stored");
     let gone = common::create_test_boards(store, workspace_id, user_id, 1).await;
-    store
-        .delete_container(&gone[0].id, user_id)
-        .await
-        .expect("board deleted");
+    let deleted = store.delete_container(&gone[0].id, user_id).await;
+    deleted.expect("board deleted");
 }
 
 /// What the sweep is told of each due run here: it makes its card, with the template's
@@ -59,394 +82,246 @@ fn run_as_written(due: &DueCardTemplate) -> Ready<Result<DueRun, Infallible>> {
 }
 
 fn simple_body(markdown: &str) -> Option<Body> {
-    if markdown.trim().is_empty() {
-        return None;
+    let text = json!([{"type": "text", "text": markdown}]);
+    let paragraph = json!([{"type": "paragraph", "content": text}]);
+    let body = json!({"type": "doc", "content": paragraph});
+    (!markdown.trim().is_empty()).then(|| Body::from_stored(body))
+}
+
+/// The cards that a sweep of so many runs makes at the time.
+async fn sweep(store: &Store, now: i64, most: usize) -> Vec<SweptCard> {
+    let system = store.system();
+    let swept = system.sweep_due_card_templates(now, most, run_as_written);
+    swept.await.expect("swept")
+}
+
+/// Somebody with a workspace, whose boards have templates.
+struct Maker {
+    test: TestStore,
+    user: String,
+    workspace: String,
+}
+
+impl std::ops::Deref for Maker {
+    type Target = TestStore;
+
+    fn deref(&self) -> &TestStore {
+        &self.test
     }
-    Some(Body::from_stored(json!({
-        "type": "doc",
-        "content": [{
-            "type": "paragraph",
-            "content": [{"type": "text", "text": markdown}]
-        }]
-    })))
+}
+
+impl Maker {
+    async fn start() -> Self {
+        let test = common::setup().await;
+        let user = common::user(&test, "tpl-owner").await;
+        let workspace = common::workspace_of(&test, &[&user]).await;
+        Self {
+            test,
+            user,
+            workspace,
+        }
+    }
+
+    /// Stores a board whose cards have the properties and a number after the prefix.
+    async fn board(&self, prefix: Option<&str>, properties: Vec<CardPropertyDefinition>) -> String {
+        let place = (&self.store, &*self.workspace, &*self.user);
+        stored(place, ContainerKind::Board, prefix, properties).await
+    }
+
+    async fn make(
+        &self,
+        board_id: &str,
+        input: &NewBoardCardTemplate,
+        at: i64,
+    ) -> BoardCardTemplate {
+        let made = self.create_board_card_template(board_id, input, &self.user, at);
+        made.await.expect("the template is made")
+    }
+
+    /// The template as it is stored, if there is one.
+    async fn stored(&self, template: &BoardCardTemplate) -> Option<BoardCardTemplate> {
+        let stored = self.get_board_card_template(&template.board_id, &template.id);
+        stored.await.expect("read")
+    }
+
+    /// Changes the relation properties of a board, and of those paired with them: the
+    /// board, and those.
+    async fn relate(&self, board_id: &str, patch: &ContainerPatch) -> (Container, Vec<Container>) {
+        let changed = self.patch_container_syncing_relations(board_id, patch, &self.user, None);
+        let (board, paired, _) = changed.await.expect("the relations change");
+        (board, paired)
+    }
+}
+
+async fn stored(
+    (store, workspace_id, user_id): (&Store, &str, &str),
+    kind: ContainerKind,
+    prefix: Option<&str>,
+    card_properties: Vec<CardPropertyDefinition>,
+) -> String {
+    let mut container = Container {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        visibility: ContainerVisibility::Private,
+        kind,
+        title: "Sweep".to_owned(),
+        card_id_prefix: prefix.map(str::to_owned),
+        card_properties,
+        ..Container::default()
+    };
+    let stored = store.insert_container_with_admin(&mut container, user_id);
+    stored.await.expect("stored");
+    container.id
 }
 
 #[tokio::test]
-async fn card_templates_crud_cap_default_and_non_board_trigger() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "tpl-owner").await;
-    let ws_id = common::workspace_of(&test, &[&user_id]).await;
-    let status_id = new_id();
-    let open_opt = new_id();
-    let mut board = Container {
-        id: new_id(),
-        workspace_id: ws_id.clone(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title: "Sprint".to_owned(),
-        card_id_prefix: Some("LAB".to_owned()),
-        card_properties: vec![CardPropertyDefinition {
-            id: status_id.clone(),
-            name: "Status".to_owned(),
-            property_type: PropertyType::Select,
-            options: vec![PropertyOption::new(&open_opt, "Open", PropertyColor::Green)],
-            ..CardPropertyDefinition::default()
-        }],
-        ..Container::default()
+async fn card_templates_crud_default_and_non_board_trigger() {
+    let maker = Maker::start().await;
+    let [status, open] = [new_id(), new_id()];
+    let options = vec![PropertyOption::new(&open, "Open", PropertyColor::Green)];
+    let property = CardPropertyDefinition {
+        options,
+        ..CardPropertyDefinition::new(status.clone(), "Status", PropertyType::Select)
     };
-    test.insert_container_with_admin(&mut board, &user_id)
-        .await
-        .expect("board");
-
-    let (first_id, second_id) =
-        assert_crud_and_default_switch(&test, &board.id, &user_id, &status_id, &open_opt).await;
-    assert_instantiate_and_cap(
-        &test, &board.id, &user_id, &first_id, &second_id, &status_id, &open_opt,
-    )
-    .await;
-    assert_non_board_trigger_rejects(&test, &ws_id, &user_id).await;
-    test.teardown().await;
-}
-
-async fn assert_crud_and_default_switch(
-    test: &Store,
-    board_id: &str,
-    user_id: &str,
-    status_id: &str,
-    open_opt: &str,
-) -> (String, String) {
-    let mut default_props = JsonMap::new();
-    default_props.insert(status_id.to_owned(), Value::String(open_opt.to_owned()));
-    let now = 1_775_000_000_000_i64;
-    let first = test
-        .create_board_card_template(
-            board_id,
-            &NewBoardCardTemplate {
-                name: "Weekly Standup".to_owned(),
-                icon: "🗓️".to_owned(),
-                title_pattern: "Standup {{date}} ({{week}})".to_owned(),
-                default_properties: default_props,
-                body_markdown: "## Agenda\n- Updates".to_owned(),
-                is_default: true,
-                recurrence: None,
-            },
-            user_id,
-            now,
-        )
-        .await
-        .expect("first template");
-    assert!(first.is_default, "first template starts as default");
-    assert_eq!(first.next_run_at, None, "non-recurring has no next_run_at");
+    let board = maker.board(Some("LAB"), vec![property]).await;
+    let of_status = JsonMap::from_iter([(status.clone(), json!(open))]);
+    let standup = "Standup {{date}} ({{week}})";
+    let standup = NewBoardCardTemplate {
+        default_properties: of_status,
+        is_default: true,
+        ..template(["Weekly Standup", standup, "## Agenda\n- Updates"])
+    };
+    let first = maker.make(&board, &standup, NOW).await;
+    let begins = (first.is_default, first.next_run_at);
+    assert_eq!(begins, (true, None), "non-recurring has no next_run_at");
 
     // Making a second template default clears the first atomically.
-    let second = test
-        .create_board_card_template(
-            board_id,
-            &NewBoardCardTemplate {
-                name: "Bug Report".to_owned(),
-                icon: "🐛".to_owned(),
-                title_pattern: "Bug {{date}}".to_owned(),
-                default_properties: JsonMap::new(),
-                body_markdown: "## Repro".to_owned(),
-                is_default: true,
-                recurrence: None,
-            },
-            user_id,
-            now + 1000,
-        )
-        .await
-        .expect("second template");
-    let listed = test
-        .list_board_card_templates(board_id)
-        .await
-        .expect("list");
-    assert_eq!(listed.len(), 2, "both templates listed");
-    assert_eq!(listed[0].id, second.id, "default template comes first");
-    assert!(listed[0].is_default, "second template is now default");
-    assert!(!listed[1].is_default, "previous default was cleared");
+    let bug = NewBoardCardTemplate {
+        is_default: true,
+        ..template(["Bug Report", "Bug {{date}}", "## Repro"])
+    };
+    let second = maker.make(&board, &bug, NOW + 1000).await;
+    let listed = maker.list_board_card_templates(&board).await;
+    let listed = listed.expect("list").into_iter();
+    let listed: Vec<_> = listed.map(|one| (one.id, one.is_default)).collect();
+    let expected = [(second.id.clone(), true), (first.id.clone(), false)];
+    assert_eq!(listed, expected, "the default comes first, and is one");
 
     // Patch template & enable recurrence.
-    let updated = test
-        .update_board_card_template(
-            board_id,
-            &first.id,
-            &BoardCardTemplatePatch {
-                name: Some("Weekly Review".to_owned()),
-                recurrence: Some(Some(TemplateRecurrence {
-                    kind: TemplateRecurrenceKind::Daily,
-                    day: None,
-                    time: "09:00".to_owned(),
-                    tz: "Asia/Seoul".to_owned(),
-                })),
-                ..BoardCardTemplatePatch::default()
-            },
-            user_id,
-            now + 2000,
-        )
-        .await
-        .expect("update");
-    assert_eq!(updated.name, "Weekly Review", "template renamed");
-    assert!(
-        updated.next_run_at.is_some(),
-        "daily schedule computes next_run_at"
-    );
-    (first.id, second.id)
-}
-
-async fn assert_instantiate_and_cap(
-    test: &Store,
-    board_id: &str,
-    user_id: &str,
-    first_id: &str,
-    second_id: &str,
-    status_id: &str,
-    open_opt: &str,
-) {
-    let now = 1_775_000_000_000_i64;
-    let first = test
-        .get_board_card_template(board_id, first_id)
-        .await
-        .expect("get first")
-        .expect("exists");
-    let (card, _extra) = test
-        .instantiate_board_card_template(
-            board_id,
-            first_id,
-            &InstantiateCardTemplateRequest::default(),
-            simple_body(&first.body_markdown),
-            user_id,
-            1_775_433_600_000, // 2026-04-06T00:00:00Z = 2026-04-06 09:00 KST (Mon, W15)
-        )
-        .await
-        .expect("instantiate");
-    assert_eq!(card.number, Some(1), "first card receives number 1");
-    assert_eq!(
-        card.title, "Standup 2026-04-06 (2026-W15)",
-        "date and week placeholders expanded"
-    );
-    assert_eq!(
-        card.card_values().and_then(|v| v.0.get(status_id)),
-        Some(&Value::String(open_opt.to_owned())),
-        "default select property copied to card"
-    );
-
-    // Fill up to 30 templates cap, 31st refused.
-    for idx in 2..CARD_TEMPLATES_PER_BOARD {
-        test.create_board_card_template(
-            board_id,
-            &NewBoardCardTemplate {
-                name: format!("Template {idx}"),
-                ..NewBoardCardTemplate::default()
-            },
-            user_id,
-            now + 3000 + i64::try_from(idx).unwrap_or(0),
-        )
-        .await
-        .expect("within cap");
-    }
-    let over = test
-        .create_board_card_template(
-            board_id,
-            &NewBoardCardTemplate {
-                name: "Template 31".to_owned(),
-                ..NewBoardCardTemplate::default()
-            },
-            user_id,
-            now + 9000,
-        )
-        .await;
-    assert!(
-        matches!(over, Err(StoreError::Refused(_))),
-        "31st template exceeds board cap"
-    );
-
-    test.delete_board_card_template(board_id, second_id)
-        .await
-        .expect("delete");
-    assert_eq!(
-        test.get_board_card_template(board_id, second_id)
-            .await
-            .expect("get"),
-        None,
-        "deleted template is gone"
-    );
-}
-
-async fn assert_non_board_trigger_rejects(test: &Store, ws_id: &str, user_id: &str) {
-    let mut wiki = Container {
-        id: new_id(),
-        workspace_id: ws_id.to_owned(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Wiki,
-        title: "Not a board".to_owned(),
-        ..Container::default()
+    let patch = BoardCardTemplatePatch {
+        name: Some("Weekly Review".to_owned()),
+        recurrence: Some(Some(every(None, "09:00", "Asia/Seoul"))),
+        ..BoardCardTemplatePatch::default()
     };
-    test.insert_container_with_admin(&mut wiki, user_id)
-        .await
-        .expect("wiki");
-    let raw_insert = test
-        .execute_unchecked(&format!(
-            "INSERT INTO board_card_templates (id, workspace_id, board_id, name, created_at, updated_at) \
-             VALUES ('{}', '{ws_id}', '{}', 'illegal', now(), now())",
-            new_id(),
-            wiki.id
-        ))
-        .await;
-    assert!(
-        raw_insert.is_err(),
-        "non-board trigger must reject wiki/diary"
+    let updated =
+        maker.update_board_card_template(&board, &first.id, &patch, &maker.user, NOW + 2000);
+    let updated = updated.await.expect("update");
+    assert_eq!(updated.name, "Weekly Review", "template renamed");
+    assert!(updated.next_run_at.is_some(), "a daily one has a next run");
+
+    let as_it_is = InstantiateCardTemplateRequest::default();
+    let made = maker.instantiate_board_card_template(
+        &board,
+        &first.id,
+        &as_it_is,
+        simple_body(&first.body_markdown),
+        &maker.user,
+        MONDAY,
     );
+    let (card, _) = made.await.expect("instantiate");
+    assert_eq!(card.number, Some(1), "first card receives number 1");
+    assert_eq!(card.title, "Standup 2026-04-06 (2026-W15)");
+    let values = card.card_values().expect("properties");
+    assert_eq!(values.0.get(&status), Some(&json!(open)), "its default");
+
+    let deleted = maker.delete_board_card_template(&board, &second.id).await;
+    deleted.expect("delete");
+    assert_eq!(maker.stored(&second).await, None, "it is gone");
+
+    let place = (&maker.store, &*maker.workspace, &*maker.user);
+    let wiki = stored(place, ContainerKind::Wiki, None, Vec::new()).await;
+    let (id, workspace) = (new_id(), &maker.workspace);
+    let illegal = format!(
+        "INSERT INTO board_card_templates (id, workspace_id, board_id, name, created_at, \
+         updated_at) VALUES ('{id}', '{workspace}', '{wiki}', 'illegal', now(), now())"
+    );
+    let inserted = maker.execute_unchecked(&illegal).await;
+    assert!(inserted.is_err(), "non-board trigger rejects a wiki");
+}
+
+#[tokio::test]
+async fn a_board_has_thirty_card_templates_at_most() {
+    let maker = Maker::start().await;
+    let board = maker.board(None, Vec::new()).await;
+    for index in 0..CARD_TEMPLATES_PER_BOARD {
+        let one = template([&format!("Template {index}"), "", ""]);
+        maker.make(&board, &one, NOW).await;
+    }
+    let over = template(["Template 31", "", ""]);
+    let over = maker.create_board_card_template(&board, &over, &maker.user, NOW);
+    let over = over.await;
+    assert!(matches!(over, Err(StoreError::Refused(_))), "{over:?}");
 }
 
 #[tokio::test]
 async fn recurring_sweep_deterministic_clock_no_double_fire_and_bounded_limit() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "sweep-owner").await;
-    let ws_id = common::workspace_of(&test, &[&user_id]).await;
-    let mut board = Container {
-        id: new_id(),
-        workspace_id: ws_id.clone(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title: "Meetings".to_owned(),
-        card_id_prefix: Some("MTG".to_owned()),
-        ..Container::default()
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let maker = Maker::start().await;
+    let board = maker.board(Some("MTG"), Vec::new()).await;
+    let weekly = NewBoardCardTemplate {
+        recurrence: Some(every(Some(1), "09:00", "Asia/Seoul")),
+        ..template([
+            "주간 회의록 틀",
+            "주간 회의록 {{date}} ({{week}})",
+            "## 안건",
+        ])
     };
-    test.insert_container_with_admin(&mut board, &user_id)
-        .await
-        .expect("board");
+    // Sunday 2026-04-05 12:00 KST.
+    let weekly = maker
+        .make(&board, &weekly, MONDAY - 21 * 60 * 60 * 1000)
+        .await;
+    assert_eq!(weekly.next_run_at, Some(MONDAY));
 
-    // Sunday 2026-04-05 12:00 KST = 2026-04-05T03:00:00Z = 1_775_358_000_000
-    let sunday_noon_kst = 1_775_358_000_000_i64;
-    // Monday 2026-04-06 09:00 KST = 2026-04-06T00:00:00Z = 1_775_433_600_000
-    let monday_9am_kst = 1_775_433_600_000_i64;
-    // Next Monday 2026-04-13 09:00 KST = 1_776_038_400_000
-    let next_monday_9am_kst = 1_776_038_400_000_i64;
-
-    let tpl = test
-        .create_board_card_template(
-            &board.id,
-            &NewBoardCardTemplate {
-                name: "주간 회의록 틀".to_owned(),
-                icon: "📝".to_owned(),
-                title_pattern: "주간 회의록 {{date}} ({{week}})".to_owned(),
-                default_properties: JsonMap::new(),
-                body_markdown: "## 안건".to_owned(),
-                is_default: false,
-                recurrence: Some(TemplateRecurrence {
-                    kind: TemplateRecurrenceKind::Weekly,
-                    day: Some(1),
-                    time: "09:00".to_owned(),
-                    tz: "Asia/Seoul".to_owned(),
-                }),
-            },
-            &user_id,
-            sunday_noon_kst,
-        )
-        .await
-        .expect("weekly template");
-    assert_eq!(tpl.next_run_at, Some(monday_9am_kst));
-
-    let housekeeping = test.system();
     // 1 ms before scheduled run: nothing fires.
-    let before = housekeeping
-        .sweep_due_card_templates(monday_9am_kst - 1, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("before sweep");
+    let before = sweep(&maker, MONDAY - 1, TEMPLATE_SWEEP_LIMIT).await;
     assert_eq!(before.len(), 0);
-
     // Exactly at Monday 09:00 KST: fires once and advances next_run_at atomically.
-    let first_fire = housekeeping
-        .sweep_due_card_templates(monday_9am_kst, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("first fire");
-    assert_eq!(first_fire.len(), 1);
-    assert_eq!(
-        first_fire[0].card.title,
-        "주간 회의록 2026-04-06 (2026-W15)"
-    );
-    assert_eq!(first_fire[0].card.number, Some(1));
-    assert!(first_fire[0].card.body.is_some());
-
-    let after_tpl = test
-        .get_board_card_template(&board.id, &tpl.id)
-        .await
-        .expect("reload")
-        .expect("exists");
-    assert_eq!(after_tpl.next_run_at, Some(next_monday_9am_kst));
-
+    let fired = sweep(&maker, MONDAY, TEMPLATE_SWEEP_LIMIT).await;
+    let [SweptCard { card, .. }] = &fired[..] else {
+        panic!("one card: {fired:?}");
+    };
+    assert_eq!(card.title, "주간 회의록 2026-04-06 (2026-W15)");
+    assert_eq!((card.number, card.body.is_some()), (Some(1), true));
+    let advanced = maker.stored(&weekly).await.expect("exists");
+    assert_eq!(advanced.next_run_at, Some(MONDAY + 7 * DAY));
     // Immediate retry at exact same timestamp or 10 seconds later must NOT double-fire.
-    let retry_same = housekeeping
-        .sweep_due_card_templates(monday_9am_kst, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("retry same");
-    assert_eq!(retry_same.len(), 0);
-    let retry_later = housekeeping
-        .sweep_due_card_templates(
-            monday_9am_kst + 10_000,
-            TEMPLATE_SWEEP_LIMIT,
-            run_as_written,
-        )
-        .await
-        .expect("retry later");
-    assert_eq!(retry_later.len(), 0);
-
-    assert_bounded_sweep_limit(&test, &housekeeping, &ws_id, &user_id, monday_9am_kst).await;
-    test.teardown().await;
-}
-
-async fn assert_bounded_sweep_limit(
-    test: &Store,
-    housekeeping: &Store,
-    ws_id: &str,
-    user_id: &str,
-    base_ms: i64,
-) {
-    let mut extra_boards = Vec::new();
-    for b in 0..3 {
-        let mut extra = Container {
-            id: new_id(),
-            workspace_id: ws_id.to_owned(),
-            visibility: ContainerVisibility::Private,
-            kind: ContainerKind::Board,
-            title: format!("Batch Board {b}"),
-            ..Container::default()
-        };
-        test.insert_container_with_admin(&mut extra, user_id)
-            .await
-            .expect("extra board");
-        extra_boards.push(extra.id);
+    for later in [0, 10_000] {
+        let again = sweep(&maker, MONDAY + later, TEMPLATE_SWEEP_LIMIT).await;
+        assert_eq!(again.len(), 0, "{later} ms later");
     }
-    for i in 0..55_usize {
-        let target_board = &extra_boards[i / 20];
-        test.create_board_card_template(
-            target_board,
-            &NewBoardCardTemplate {
-                name: format!("Daily {i}"),
-                recurrence: Some(TemplateRecurrence {
-                    kind: TemplateRecurrenceKind::Daily,
-                    day: None,
-                    time: "08:00".to_owned(),
-                    tz: "UTC".to_owned(),
-                }),
-                ..NewBoardCardTemplate::default()
-            },
-            user_id,
-            base_ms,
-        )
-        .await
-        .expect("daily template");
+
+    for count in [20, 20, 15] {
+        let board = maker.board(None, Vec::new()).await;
+        for index in 0..count {
+            daily(&maker, &board, (&format!("Daily {index}"), "08:00")).await;
+        }
     }
-    let next_day_due = base_ms + 2 * 24 * 60 * 60 * 1000;
     // The one organization takes half of each tick: 25, 25, the 5 left, then nothing.
     let half = TEMPLATE_SWEEP_LIMIT.div_ceil(2);
     for (tick, made) in [half, half, 5, 0].into_iter().enumerate() {
-        let swept = housekeeping
-            .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
-            .await
-            .expect("the tick sweeps");
+        let swept = sweep(&maker, MONDAY + 2 * DAY, TEMPLATE_SWEEP_LIMIT).await;
         assert_eq!(swept.len(), made, "tick {tick}");
     }
+}
+
+/// A template of the board, `(name, time)`, that runs every day at `time` UTC; it is made
+/// on [`MONDAY`].
+async fn daily(maker: &Maker, board_id: &str, (name, time): (&str, &str)) -> BoardCardTemplate {
+    let daily = NewBoardCardTemplate {
+        recurrence: Some(every(None, time, "UTC")),
+        ..template([name, "", ""])
+    };
+    maker.make(board_id, &daily, MONDAY).await
 }
 
 /// One sweep takes the due runs round-robin by organization: one organization with more
@@ -454,63 +329,44 @@ async fn assert_bounded_sweep_limit(
 /// and takes half of a sweep at most when it is alone.
 #[tokio::test]
 async fn the_sweep_takes_due_runs_round_robin_by_organization() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "busy-owner").await;
-    let ws_id = common::workspace_of(&test, &[&user_id]).await;
-    let busy = sweep_board(&test, &ws_id, &user_id, Vec::new()).await;
-    let created = 1_775_433_600_000_i64;
+    let maker = Maker::start().await;
+    let busy = maker.board(None, Vec::new()).await;
     for name in ["Busy 1", "Busy 2", "Busy 3"] {
-        daily_template(&test, &busy, &user_id, (name, "08:00"), created).await;
+        daily(&maker, &busy, (name, "08:00")).await;
     }
-    let (quiet_org, quiet_ws) = common::organization(&test, "Quiet").await;
-    let quiet = test.for_org(&quiet_org).expect("the quiet organization");
+    let (quiet_org, quiet_ws) = common::organization(&maker, "Quiet").await;
+    let quiet = maker.for_org(&quiet_org).expect("the quiet organization");
     let quiet_user = common::user(&quiet, "quiet-owner").await;
     common::works_in(&quiet, &quiet_ws, &quiet_user).await;
-    let board = sweep_board(&quiet, &quiet_ws, &quiet_user, Vec::new()).await;
-    let late = daily_template(&quiet, &board, &quiet_user, ("Quiet", "08:01"), created)
-        .await
-        .next_run_at
-        .expect("due");
+    let place = (&quiet, &*quiet_ws, &*quiet_user);
+    let board = stored(place, ContainerKind::Board, None, Vec::new()).await;
+    let one = NewBoardCardTemplate {
+        recurrence: Some(every(None, "08:01", "UTC")),
+        ..template(["Quiet", "", ""])
+    };
+    let made = quiet.create_board_card_template(&board, &one, &quiet_user, MONDAY);
+    let late = made.await.expect("made").next_run_at.expect("due");
 
-    let swept = test
-        .system()
-        .sweep_due_card_templates(late, 2, run_as_written)
-        .await
-        .expect("swept");
-    let orgs: BTreeSet<&str> = swept.iter().map(|card| card.org_id.as_str()).collect();
+    let swept = sweep(&maker, late, 2).await;
     assert_eq!(swept.len(), 2, "{swept:?}");
-    assert_eq!(
-        orgs,
-        BTreeSet::from([test.org_id.as_str(), quiet_org.as_str()])
-    );
-    let alone = test
-        .system()
-        .sweep_due_card_templates(late, 2, run_as_written)
-        .await
-        .expect("swept again");
-    assert_eq!(
-        alone.len(),
-        1,
-        "two runs are due, of one organization: {alone:?}"
-    );
-    test.teardown().await;
+    let orgs: BTreeSet<&str> = swept.iter().map(|card| card.org_id.as_str()).collect();
+    assert_eq!(orgs, BTreeSet::from([&*maker.org_id, &*quiet_org]));
+    let alone = sweep(&maker, late, 2).await;
+    assert_eq!(alone.len(), 1, "two are due, of one of them: {alone:?}");
 }
 
 /// A run that a deadlock rolls back stays due, and the next sweep makes its card: a
 /// conflict that passes loses no run.
 #[tokio::test]
 async fn a_run_a_deadlock_rolls_back_stays_due() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "deadlock-owner").await;
-    let ws_id = common::workspace_of(&test, &[&user_id]).await;
-    let first = sweep_board(&test, &ws_id, &user_id, Vec::new()).await;
-    let second = sweep_board(&test, &ws_id, &user_id, Vec::new()).await;
+    let maker = Maker::start().await;
+    let mut boards = [
+        maker.board(None, Vec::new()).await,
+        maker.board(None, Vec::new()).await,
+    ];
     // The run holds the board its template's links name first, as it sorts first.
-    let (paired, own) = if first < second {
-        (first, second)
-    } else {
-        (second, first)
-    };
+    boards.sort();
+    let [paired, own] = boards;
     let link = CardPropertyDefinition {
         paired_board_id: Some(paired.clone()),
         ..CardPropertyDefinition::new(new_id(), "Linked", PropertyType::Relation)
@@ -519,472 +375,166 @@ async fn a_run_a_deadlock_rolls_back_stays_due() {
         updated_card_properties: vec![link],
         ..ContainerPatch::default()
     };
-    let linked = test.patch_container_syncing_relations(&own, &linking, &user_id, None);
-    linked.await.expect("linked");
-    let template =
-        daily_template(&test, &own, &user_id, ("Daily", "08:00"), 1_775_433_600_000).await;
+    maker.relate(&own, &linking).await;
+    let template = daily(&maker, &own, ("Daily", "08:00")).await;
     let due = template.next_run_at.expect("due");
 
-    let mut admin = common::connect_past_the_store(&test.database_connection()).await;
-    let held = format!("BEGIN; SELECT id FROM containers WHERE id = '{own}' FOR NO KEY UPDATE");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(held))
-        .execute(&mut admin)
-        .await
-        .expect("the template's board is held");
-    let housekeeping = test.system();
-    let sweep = tokio::spawn(async move {
-        housekeeping
-            .sweep_due_card_templates(due, TEMPLATE_SWEEP_LIMIT, run_as_written)
-            .await
-    });
-    waits_for_a_lock(&test).await;
+    let lock =
+        |board: &str| format!("SELECT id FROM containers WHERE id = '{board}' FOR NO KEY UPDATE");
+    let mut admin = common::connect_past_the_store(&maker.database_connection()).await;
+    let held = sqlx::AssertSqlSafe(format!("BEGIN; {}", lock(&own)));
+    let held = sqlx::raw_sql(held).execute(&mut admin).await;
+    held.expect("the template's board is held");
+    let system = maker.system();
+    let run = tokio::spawn(async move { sweep(&system, due, TEMPLATE_SWEEP_LIMIT).await });
+    waits_for_a_lock(&maker).await;
     // Asked for the board the run holds, the admin closes the circle. Each looks for a
     // deadlock once it has waited `deadlock_timeout` (a second): the run, which has
     // waited 200 ms longer, finds it first, and PostgreSQL ends its transaction.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    let circle = format!("SELECT id FROM containers WHERE id = '{paired}' FOR NO KEY UPDATE");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{circle}; COMMIT")))
-        .execute(&mut admin)
-        .await
-        .expect("the admin has the paired board once the run is rolled back, and is done");
-    let swept = sweep.await.expect("the sweep ran").expect("swept");
+    let circle = sqlx::AssertSqlSafe(format!("{}; COMMIT", lock(&paired)));
+    let circle = sqlx::raw_sql(circle).execute(&mut admin).await;
+    circle.expect("the admin has it once the run is rolled back, and is done");
+    let swept = run.await.expect("the sweep ran");
     assert!(swept.is_empty(), "{swept:?}");
-    let kept = test
-        .get_board_card_template(&own, &template.id)
-        .await
-        .expect("read")
-        .expect("there");
+    let kept = maker.stored(&template).await.expect("there");
     assert_eq!(kept.next_run_at, Some(due), "the run stays due");
-    let again = test
-        .system()
-        .sweep_due_card_templates(due, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("swept again");
+    let again = sweep(&maker, due, TEMPLATE_SWEEP_LIMIT).await;
     assert_eq!(again.len(), 1, "the next sweep makes the card");
-    test.teardown().await;
-}
-
-/// A board of the workspace with these card properties; its identifier.
-async fn sweep_board(
-    store: &Store,
-    workspace_id: &str,
-    user_id: &str,
-    card_properties: Vec<CardPropertyDefinition>,
-) -> String {
-    let mut board = Container {
-        id: new_id(),
-        workspace_id: workspace_id.to_owned(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title: "Sweep".to_owned(),
-        card_properties,
-        ..Container::default()
-    };
-    store
-        .insert_container_with_admin(&mut board, user_id)
-        .await
-        .expect("board");
-    board.id
-}
-
-/// A template of the board, `(name, time)`, made at `created`, that runs every day at
-/// `time` UTC.
-async fn daily_template(
-    store: &Store,
-    board_id: &str,
-    user_id: &str,
-    (name, time): (&str, &str),
-    created: i64,
-) -> fvoci_model::board_template::BoardCardTemplate {
-    let input = NewBoardCardTemplate {
-        name: name.to_owned(),
-        recurrence: Some(TemplateRecurrence {
-            kind: TemplateRecurrenceKind::Daily,
-            day: None,
-            time: time.to_owned(),
-            tz: "UTC".to_owned(),
-        }),
-        ..NewBoardCardTemplate::default()
-    };
-    store
-        .create_board_card_template(board_id, &input, user_id, created)
-        .await
-        .expect("daily template")
-}
-
-/// Waits until a transaction of the test's database waits for a lock.
-async fn waits_for_a_lock(test: &common::TestStore) {
-    for _ in 0..1000 {
-        let waiting = test
-            .texts_unchecked(
-                "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() \
-                 AND wait_event_type = 'Lock'",
-            )
-            .await
-            .expect("the activity");
-        if waiting != ["0"] {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("nothing waits for a lock");
 }
 
 #[tokio::test]
 async fn atomic_unique_card_ids_concurrent_allocation() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "id-owner").await;
-    let ws_id = common::workspace_of(&test, &[&user_id]).await;
-    let mut board = Container {
-        id: new_id(),
-        workspace_id: ws_id,
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title: "Engineering".to_owned(),
-        card_id_prefix: Some("DEV".to_owned()),
-        ..Container::default()
-    };
-    test.insert_container_with_admin(&mut board, &user_id)
-        .await
-        .expect("board");
-
-    let mut handles = Vec::new();
-    for idx in 0..12 {
-        let store = test.store.clone();
-        let board_id = board.id.clone();
-        let uid = user_id.clone();
-        handles.push(tokio::spawn(async move {
-            let mut card = Block {
-                id: new_id(),
-                container_id: board_id,
-                block_type: BlockType::Card,
-                title: format!("Concurrent Card {idx}"),
-                ..Block::default()
-            };
-            store
-                .insert_block_renumbering(&mut card, &uid)
-                .await
-                .expect("concurrent insert succeeds");
+    let maker = Maker::start().await;
+    let board = maker.board(Some("DEV"), Vec::new()).await;
+    let mut inserts = Vec::new();
+    for _ in 0..12 {
+        let (store, user) = (maker.store.clone(), maker.user.clone());
+        let mut card = new_block(&board, "", BlockType::Card);
+        inserts.push(tokio::spawn(async move {
+            let inserted = store.insert_block_renumbering(&mut card, &user).await;
+            inserted.expect("concurrent insert succeeds");
             card.number.expect("allocated card number")
         }));
     }
-
-    let mut numbers = BTreeSet::new();
-    for handle in handles {
-        let num = handle.await.expect("task joined");
-        assert!(numbers.insert(num), "duplicate card number {num}");
+    let mut numbers = Vec::new();
+    for insert in inserts {
+        numbers.push(insert.await.expect("task joined"));
     }
-    let expected: BTreeSet<u32> = (1..=12).collect();
-    assert_eq!(numbers, expected, "numbers must be gap-free 1..=12");
-    assert_eq!(
-        test.board_card_id_prefix(&board.id).await.expect("prefix"),
-        Some("DEV".to_owned())
-    );
-    test.teardown().await;
+    numbers.sort_unstable();
+    let expected: Vec<u32> = (1..=12).collect();
+    assert_eq!(numbers, expected, "each once, without a gap");
+    let prefix = maker.board_card_id_prefix(&board).await;
+    assert_eq!(prefix.expect("prefix").as_deref(), Some("DEV"));
+}
+
+/// The definition of a relation to the cards of a board, and to the property there that it
+/// is paired with.
+fn relation(id: &str, name: &str, board: &str, paired: Option<&str>) -> CardPropertyDefinition {
+    CardPropertyDefinition {
+        paired_board_id: Some(board.to_owned()),
+        paired_property_id: paired.map(str::to_owned),
+        ..CardPropertyDefinition::new(id.to_owned(), name, PropertyType::Relation)
+    }
+}
+
+/// The patch of a card that links it to the cards alone.
+fn link_to(property_id: &str, cards: &[&str]) -> BlockPatch {
+    let links = cards
+        .iter()
+        .map(|card| RelationLink::new(*card).to_value().0);
+    let updated = [(property_id.to_owned(), links.collect::<Value>())];
+    BlockPatch {
+        property_changes: PropertyChanges {
+            updated: updated.into_iter().collect(),
+            deleted: Vec::new(),
+        },
+        ..BlockPatch::default()
+    }
+}
+
+/// The links of a board's cards by the property: the card, and the one it is linked to.
+async fn links(store: &Store, board_id: &str, property: &str) -> BTreeSet<(String, String)> {
+    let filter = BlockFilter::container(board_id).with_type(BlockType::Card);
+    let cards = store.get_blocks(&filter).await.expect("the cards are read");
+    let of_card = |card: &Block| {
+        let values = card.card_values();
+        let linked = values.and_then(|values| values.0.get(property));
+        let linked = linked.and_then(Value::as_array).cloned();
+        let linked = linked.unwrap_or_default().into_iter();
+        let linked = linked.filter_map(|item| relation_link_card(&item).map(str::to_owned));
+        linked.map(|to| (card.id.clone(), to)).collect::<Vec<_>>()
+    };
+    cards.iter().flat_map(of_card).collect()
 }
 
 #[tokio::test]
 async fn two_way_relations_sync_and_deadlock_free_concurrent_writes() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "rel-owner").await;
-    let ws_id = common::workspace_of(&test, &[&user_id]).await;
-    let mut board_a = Container {
-        id: new_id(),
-        workspace_id: ws_id.clone(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title: "Projects".to_owned(),
-        ..Container::default()
+    let maker = Maker::start().await;
+    let projects = maker.board(None, Vec::new()).await;
+    let tasks = maker.board(None, Vec::new()).await;
+    let [to_task, to_project] = [new_id(), new_id()];
+    let name = (to_task.clone(), "Linked Projects".to_owned());
+    let pair = ContainerPatch {
+        updated_card_properties: vec![relation(&to_task, "Tasks", &tasks, Some(&to_project))],
+        paired_property_names: BTreeMap::from([name]),
+        ..ContainerPatch::default()
     };
-    let mut board_b = Container {
-        id: new_id(),
-        workspace_id: ws_id,
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title: "Tasks".to_owned(),
-        ..Container::default()
+    let (updated, reciprocals) = maker.relate(&projects, &pair).await;
+    assert_eq!(updated.card_properties.len(), 1);
+    let [reciprocal] = &reciprocals[..] else {
+        panic!("the other board: {reciprocals:?}");
     };
-    test.insert_container_with_admin(&mut board_a, &user_id)
-        .await
-        .expect("board a");
-    test.insert_container_with_admin(&mut board_b, &user_id)
-        .await
-        .expect("board b");
+    assert_eq!(reciprocal.id, tasks);
+    let back = relation(&to_project, "Linked Projects", &projects, Some(&to_task));
+    assert_eq!(reciprocal.card_properties, [back]);
 
-    let prop_ab = new_id();
-    let prop_ba = new_id();
-    let mut paired_names = BTreeMap::new();
-    paired_names.insert(prop_ab.clone(), "Linked Projects".to_owned());
-    let (updated_a, reciprocals, _linked) = test
-        .patch_container_syncing_relations(
-            &board_a.id,
-            &ContainerPatch {
-                updated_card_properties: vec![CardPropertyDefinition {
-                    id: prop_ab.clone(),
-                    name: "Tasks".to_owned(),
-                    property_type: PropertyType::Relation,
-                    options: Vec::new(),
-                    paired_board_id: Some(board_b.id.clone()),
-                    paired_property_id: Some(prop_ba.clone()),
-                    ..CardPropertyDefinition::default()
-                }],
-                paired_property_names: paired_names,
-                ..ContainerPatch::default()
-            },
-            &user_id,
-            None,
-        )
-        .await
-        .expect("pair boards");
-    assert_eq!(updated_a.card_properties.len(), 1);
-    assert_eq!(reciprocals.len(), 1);
-    assert_eq!(reciprocals[0].id, board_b.id);
-    assert_eq!(reciprocals[0].card_properties.len(), 1);
-    assert_eq!(reciprocals[0].card_properties[0].id, prop_ba);
-    assert_eq!(reciprocals[0].card_properties[0].name, "Linked Projects");
-    assert_eq!(
-        reciprocals[0].card_properties[0].paired_board_id.as_deref(),
-        Some(board_a.id.as_str())
-    );
-    assert_eq!(
-        reciprocals[0].card_properties[0]
-            .paired_property_id
-            .as_deref(),
-        Some(prop_ab.as_str())
-    );
-
-    // Create 8 cards on Board A and 8 cards on Board B.
-    let (cards_a, cards_b) = seed_paired_cards(&test, &board_a.id, &board_b.id, &user_id).await;
-    run_concurrent_bidirectional_writes(
-        &test.store,
-        &cards_a,
-        &cards_b,
-        &prop_ab,
-        &prop_ba,
-        &user_id,
-    )
-    .await;
-    assert_symmetric_links(&test, &board_a.id, &board_b.id, &prop_ab, &prop_ba).await;
-    assert_clear_and_disconnect(
-        &test,
-        &board_a.id,
-        &board_b.id,
-        &cards_a,
-        &cards_b,
-        &prop_ab,
-        &prop_ba,
-        &user_id,
-    )
-    .await;
-    test.teardown().await;
-}
-
-async fn seed_paired_cards(
-    test: &Store,
-    source_board: &str,
-    target_board: &str,
-    user_id: &str,
-) -> (Vec<String>, Vec<String>) {
-    let mut cards_a = Vec::new();
-    let mut cards_b = Vec::new();
-    for i in 0..8 {
-        let mut ca = Block {
-            id: new_id(),
-            container_id: source_board.to_owned(),
-            block_type: BlockType::Card,
-            title: format!("Project {i}"),
-            ..Block::default()
-        };
-        test.insert_block_renumbering(&mut ca, user_id)
-            .await
-            .expect("card a");
-        cards_a.push(ca.id);
-
-        let mut cb = Block {
-            id: new_id(),
-            container_id: target_board.to_owned(),
-            block_type: BlockType::Card,
-            title: format!("Task {i}"),
-            ..Block::default()
-        };
-        test.insert_block_renumbering(&mut cb, user_id)
-            .await
-            .expect("card b");
-        cards_b.push(cb.id);
+    let mut cards = Vec::new();
+    for _ in 0..8 {
+        let mut pair = [&projects, &tasks].map(|board| new_block(board, "", BlockType::Card));
+        common::insert_blocks(&maker, &mut pair, &maker.user).await;
+        cards.push(pair.map(|card| card.id));
     }
-    (cards_a, cards_b)
-}
-
-async fn run_concurrent_bidirectional_writes(
-    store: &Store,
-    cards_a: &[String],
-    cards_b: &[String],
-    prop_ab: &str,
-    prop_ba: &str,
-    user_id: &str,
-) {
-    let mut handles = Vec::new();
-    for i in 0..8 {
-        let store_ab = store.clone();
-        let project_card_id = cards_a[i].clone();
-        let task_card_id = cards_b[i].clone();
-        let p_ab = prop_ab.to_owned();
-        let uid = user_id.to_owned();
-        handles.push(tokio::spawn(async move {
-            let mut props = JsonMap::new();
-            props.insert(
-                p_ab,
-                Value::Array(vec![RelationLink::new(&task_card_id).to_value().0]),
-            );
-            let patch = BlockPatch {
-                property_changes: fvoci_model::PropertyChanges {
-                    updated: props,
-                    deleted: Vec::new(),
-                },
-                ..BlockPatch::default()
-            };
-            store_ab
-                .patch_block_renumbering(&project_card_id, &patch, &uid, None)
-                .await
-                .expect("A->B write succeeds without deadlock");
-        }));
-
-        let store_ba = store.clone();
-        let next_project_id = cards_a[(i + 1) % 8].clone();
-        let task_id = cards_b[i].clone();
-        let p_ba = prop_ba.to_owned();
-        let uid = user_id.to_owned();
-        handles.push(tokio::spawn(async move {
-            let mut props = JsonMap::new();
-            props.insert(
-                p_ba,
-                Value::Array(vec![RelationLink::new(&next_project_id).to_value().0]),
-            );
-            let patch = BlockPatch {
-                property_changes: fvoci_model::PropertyChanges {
-                    updated: props,
-                    deleted: Vec::new(),
-                },
-                ..BlockPatch::default()
-            };
-            store_ba
-                .patch_block_renumbering(&task_id, &patch, &uid, None)
-                .await
-                .expect("B->A write succeeds without deadlock");
-        }));
-    }
-    for handle in handles {
-        handle.await.expect("concurrent relation task joined");
-    }
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "test helper verifies clear and disconnect"
-)]
-async fn assert_clear_and_disconnect(
-    test: &Store,
-    source_board: &str,
-    target_board: &str,
-    cards_a: &[String],
-    cards_b: &[String],
-    prop_ab: &str,
-    prop_ba: &str,
-    user_id: &str,
-) {
-    let clear_patch = BlockPatch {
-        property_changes: fvoci_model::PropertyChanges {
-            updated: JsonMap::from_iter([(prop_ba.to_owned(), Value::Array(Vec::new()))]),
-            deleted: Vec::new(),
-        },
-        ..BlockPatch::default()
-    };
-    test.patch_block_renumbering(&cards_b[0], &clear_patch, user_id, None)
-        .await
-        .expect("clear on B");
-    for project_card_id in cards_a {
-        let ca = test.get_block(project_card_id).await.expect("reload a");
-        let links: Vec<&str> = ca
-            .card_values()
-            .and_then(|v| v.0.get(prop_ab))
-            .and_then(Value::as_array)
-            .map_or_default(|arr| arr.iter().filter_map(relation_link_card).collect());
-        assert!(
-            !links.contains(&cards_b[0].as_str()),
-            "reciprocal link cleared on A"
-        );
-    }
-
-    let (_updated_a, disconnected, _linked) = test
-        .patch_container_syncing_relations(
-            source_board,
-            &ContainerPatch {
-                updated_card_properties: vec![CardPropertyDefinition {
-                    id: prop_ab.to_owned(),
-                    name: "Tasks".to_owned(),
-                    property_type: PropertyType::Relation,
-                    options: Vec::new(),
-                    paired_board_id: Some(target_board.to_owned()),
-                    paired_property_id: None,
-                    ..CardPropertyDefinition::default()
-                }],
-                ..ContainerPatch::default()
-            },
-            user_id,
-            None,
-        )
-        .await
-        .expect("disconnect pairing");
-    assert_eq!(
-        disconnected.len(),
-        1,
-        "reciprocal board updated on disconnect"
-    );
-    assert_eq!(
-        disconnected[0].card_properties[0].paired_property_id, None,
-        "reciprocal pairing cleared on target board"
-    );
-}
-
-async fn assert_symmetric_links(
-    test: &Store,
-    source_board: &str,
-    target_board: &str,
-    prop_ab: &str,
-    prop_ba: &str,
-) {
-    let all_a = test
-        .get_blocks(&fvoci_store::BlockFilter::container(source_board).with_type(BlockType::Card))
-        .await
-        .expect("all a");
-    let all_b: BTreeMap<String, Block> = test
-        .get_blocks(&fvoci_store::BlockFilter::container(target_board).with_type(BlockType::Card))
-        .await
-        .expect("all b")
-        .into_iter()
-        .map(|b| (b.id.clone(), b))
-        .collect();
-    for ca in &all_a {
-        let linked_b: Vec<&str> = ca
-            .card_values()
-            .and_then(|v| v.0.get(prop_ab))
-            .and_then(Value::as_array)
-            .map_or_default(|arr| arr.iter().filter_map(relation_link_card).collect());
-        for b_id in linked_b {
-            let cb = &all_b[b_id];
-            let back_links: Vec<&str> = cb
-                .card_values()
-                .and_then(|v| v.0.get(prop_ba))
-                .and_then(Value::as_array)
-                .map_or_default(|arr| arr.iter().filter_map(relation_link_card).collect());
-            assert!(
-                back_links.contains(&ca.id.as_str()),
-                "symmetric link missing: {} -> {} but {} has {:?}",
-                ca.id,
-                b_id,
-                b_id,
-                back_links
-            );
+    // Each project links its task, while the task links the next project.
+    let mut writes = Vec::new();
+    for (index, [project, task]) in cards.iter().enumerate() {
+        let [next, _] = &cards[(index + 1) % 8];
+        for (card, patch) in [
+            (project.clone(), link_to(&to_task, &[task])),
+            (task.clone(), link_to(&to_project, &[next])),
+        ] {
+            let (store, user) = (maker.store.clone(), maker.user.clone());
+            writes.push(tokio::spawn(async move {
+                let written = store.patch_block_renumbering(&card, &patch, &user, None);
+                written.await.expect("written without a deadlock");
+            }));
         }
     }
+    for write in writes {
+        write.await.expect("concurrent relation task joined");
+    }
+    let there = links(&maker, &projects, &to_task).await;
+    let back = links(&maker, &tasks, &to_project).await;
+    let back = back.into_iter().map(|(task, project)| (project, task));
+    assert_eq!(there, back.collect(), "every link has its way back");
+    assert!(!there.is_empty(), "the cards are linked");
+
+    let [_, cleared] = &cards[0];
+    let clear = link_to(&to_project, &[]);
+    let patched = maker.patch_block_renumbering(cleared, &clear, &maker.user, None);
+    patched.await.expect("cleared at the task");
+    let left = links(&maker, &projects, &to_task).await;
+    let is_cleared = left.iter().all(|(_, task)| task != cleared);
+    assert!(is_cleared, "reciprocal link cleared: {left:?}");
+
+    let unpair = ContainerPatch {
+        updated_card_properties: vec![relation(&to_task, "Tasks", &tasks, None)],
+        ..ContainerPatch::default()
+    };
+    let (_, disconnected) = maker.relate(&projects, &unpair).await;
+    let [disconnected] = &disconnected[..] else {
+        panic!("the other board: {disconnected:?}");
+    };
+    let paired = &disconnected.card_properties[0].paired_property_id;
+    assert_eq!(*paired, None, "reciprocal pairing cleared");
 }
