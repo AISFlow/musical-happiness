@@ -661,7 +661,7 @@ async fn the_client_secret_is_sealed_and_never_answered() {
     let sealed = &stored.sealed_client_secret;
     assert!(
         sealed.starts_with("v1.") && !sealed.contains(CLIENT_SECRET) && !sealed.contains("secret"),
-        "sealed: {sealed}"
+        "stored sealed, and not as it was given"
     );
     assert!(!format!("{stored:?}").contains(sealed));
 
