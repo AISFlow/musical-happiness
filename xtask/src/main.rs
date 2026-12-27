@@ -41,6 +41,7 @@ mod secrets;
 mod steps;
 mod swallowed;
 mod test;
+mod test_ratio;
 mod tiers;
 mod times;
 #[cfg(test)]
