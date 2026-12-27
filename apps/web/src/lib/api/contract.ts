@@ -18773,7 +18773,10 @@ export interface components {
             at: number;
             /** @description For `typeMismatch`: the type the place takes, where it takes one type. */
             expected?: components["schemas"]["FormulaType"];
-            /** @description For `typeMismatch`: the type the operand there comes to. */
+            /**
+             * @description For `typeMismatch`: the type the operand there comes to; left out where it is a
+             *     number or a date and not known which.
+             */
             found?: components["schemas"]["FormulaType"];
             /** @description What is wrong. */
             kind: components["schemas"]["FormulaErrorKind"];
@@ -18787,7 +18790,7 @@ export interface components {
          * @description Why a formula has no value for a card, though it is well-formed.
          * @enum {string}
          */
-        FormulaFault: "divisionByZero" | "notFinite" | "textTooLong";
+        FormulaFault: "divisionByZero" | "notFinite" | "textTooLong" | "invalidUnit" | "wrongType" | "dateOutOfRange" | "tooManyLinks";
         /**
          * @description What a formula comes to on a board: its type and its value on the board's oldest
          *     cards (`FORMULA_PREVIEW_CARDS` of them, those where it comes to something), or what
@@ -24977,15 +24980,24 @@ export interface components {
         RollupSettings: {
             /**
              * @description What it comes to: `count`, `completedPercent`, `sum`, `average`, `min` and `max`
-             *     of sub-cards; `loggedHours`, `remainingHours` and `varianceHours` of time entries.
+             *     of sub-cards and of linked cards; `loggedHours`, `remainingHours` and
+             *     `varianceHours` of time entries.
              */
             aggregate: components["schemas"]["RollupAggregate"];
             /**
-             * @description The property it reads, by identifier: of the sub-cards for `sum`, `average`
-             *     (a number), `min` and `max` (a number or a date); the card's estimate in hours for
-             *     `remainingHours` and `varianceHours` (a number). Left out for the others.
+             * @description The property it reads, by identifier: of the sub-cards or the linked cards for
+             *     `sum`, `average` (a number), `min` and `max` (a number or a date); the card's
+             *     estimate in hours for `remainingHours` and `varianceHours` (a number). Left out for
+             *     the others. That of linked cards is a property of the board they are on, one that
+             *     computes nothing; where there is none, or none is given, as in a copy of a board
+             *     and in what a public link shows of one, the rollup comes to nothing.
              */
             propertyId?: string;
+            /**
+             * @description The `relation` property of the board that names the cards it gathers, by
+             *     identifier: given for the source `relation`, left out for the others.
+             */
+            relationPropertyId?: string;
             /** @description Where it gathers from. */
             source: components["schemas"]["RollupSource"];
         };
@@ -24993,7 +25005,7 @@ export interface components {
          * @description Where a rollup gathers from.
          * @enum {string}
          */
-        RollupSource: "subCards" | "timeEntries";
+        RollupSource: "subCards" | "timeEntries" | "relation";
         /**
          * @description The color of a routine: the key of a semantic token of the web's palette.
          * @enum {string}

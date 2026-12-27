@@ -44,8 +44,9 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns the store's error if the reader's logged time cannot be read, and a server
-    /// error for a board whose computed properties are refused, which no stored board is.
+    /// Returns the store's error if the reader's logged time or the linked cards cannot be
+    /// read, and a server error for a board whose computed properties are refused, which
+    /// no stored board is.
     pub(crate) async fn computed_of_cards(
         &self,
         user_id: &str,
@@ -61,12 +62,10 @@ impl App {
             return Ok(BoardComputed::default());
         }
         let zone = zone_of(&self.user_time_zone(user_id, device).await?);
-        let source = BoardSource {
-            definitions: board.card_properties.clone(),
-            done_when: board.done_when.clone(),
-            cards,
-            logged: self.store().board_logged_time(&board.id, user_id).await?,
-        };
+        let source = self
+            .store()
+            .board_source_of_cards(board, cards, user_id)
+            .await?;
         evaluate_source(source, zone).await
     }
 

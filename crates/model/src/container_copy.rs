@@ -11,7 +11,7 @@ use thiserror::Error;
 
 use crate::block::{Block, BlockType};
 use crate::board_ops::DuplicateAs;
-use crate::card_property::CardPropertyDefinition;
+use crate::card_property::{CardPropertyDefinition, hide_cross_board_pairings};
 use crate::container::{CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerVisibility};
 use crate::course_schedule::{
     CourseSchedule, CourseScheduleUpdate, TEMPLATE_SCHEDULE_PROPERTY, ValidatedCourseSchedule,
@@ -91,6 +91,8 @@ impl Container {
         self.is_template = as_template;
         self.is_builtin = false;
         self.card_id_prefix = None;
+        hide_cross_board_pairings(&mut self.card_properties, &self.id);
+        // A relation paired with the board itself is one of the copy to its own cards.
         for prop in &mut self.card_properties {
             prop.paired_board_id = None;
             prop.paired_property_id = None;

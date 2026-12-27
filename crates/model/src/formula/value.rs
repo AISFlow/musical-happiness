@@ -17,6 +17,17 @@ pub enum FormulaFault {
     NotFinite,
     /// A text came out longer than [`FORMULA_MAX_TEXT_CHARS`] characters.
     TextTooLong,
+    /// `dateAdd` was given a unit that is none of `days`, `weeks` and `months`.
+    InvalidUnit,
+    /// A number was met where a date is taken, or a date where a number is: the least or
+    /// the greatest of linked cards is either, by the property of theirs it reads, which
+    /// is not known when the formula is stored.
+    WrongType,
+    /// A date came out before the year 1 or after the year 9999.
+    DateOutOfRange,
+    /// The cards of the board link more cards of other boards than its rollups gather
+    /// (`LINKED_CARDS_MAX`), of which no part is shown as the whole.
+    TooManyLinks,
 }
 
 /// A day or a moment, as a formula reads a date.
@@ -78,6 +89,35 @@ impl FormulaValue {
             Self::Fault(FormulaFault::TextTooLong)
         } else {
             Self::Text(text)
+        }
+    }
+
+    /// The number it is, or `None` of nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the fault it is, and [`FormulaFault::WrongType`] for a value of another
+    /// type.
+    pub(crate) const fn as_number(&self) -> Result<Option<f64>, FormulaFault> {
+        match self {
+            Self::Number(number) => Ok(Some(*number)),
+            Self::Empty => Ok(None),
+            Self::Fault(fault) => Err(*fault),
+            Self::Text(_) | Self::Bool(_) | Self::Date(_) => Err(FormulaFault::WrongType),
+        }
+    }
+
+    /// The date it is, or `None` of nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::as_number`].
+    pub(crate) const fn as_date(&self) -> Result<Option<DatePoint>, FormulaFault> {
+        match self {
+            Self::Date(point) => Ok(Some(*point)),
+            Self::Empty => Ok(None),
+            Self::Fault(fault) => Err(*fault),
+            Self::Text(_) | Self::Bool(_) | Self::Number(_) => Err(FormulaFault::WrongType),
         }
     }
 

@@ -65,6 +65,84 @@ describe('ComputedSettings', () => {
     expect(screen.getByTestId('rollup-save')).toBeDisabled();
   });
 
+  it('gathers linked cards by a relation, and offers what the linked board stores', async () => {
+    const { board, template } = await setupBoard();
+    const own = board.board;
+    if (!own) throw new Error('no board');
+    const stored = { id: 'made', name: 'Made there', type: 'createdTime' as const, options: [] };
+    const total = { id: 'total', name: 'Total there', type: 'formula' as const, options: [] };
+    const linked = { ...own, id: 'linked', cardProperties: [stored, total] };
+    board.workspace.containers = [...board.workspace.containers, linked];
+    await board.changeBoard((current) => ({
+      ...current,
+      cardProperties: [
+        ...current.cardProperties,
+        { id: 'rel', name: 'Tasks', type: 'relation', options: [], pairedBoardId: linked.id },
+      ],
+    }));
+    render(ComputedSettings, { board, template: template('roll'), onDone: vi.fn() });
+    const choose = (id: string, value: string) =>
+      fireEvent.change(screen.getByTestId(`rollup-${id}`), { target: { value } });
+
+    await choose('source', 'relation');
+    expect(screen.getByTestId<HTMLSelectElement>('rollup-relation').value).toBe('rel');
+    await choose('aggregate', 'max');
+    expect(screen.getByTestId('rollup-save')).toBeDisabled();
+    expect(screen.getByTestId('rollup-property').textContent.trim()).toBe('Made there');
+    await choose('property', stored.id);
+    await fireEvent.click(screen.getByTestId('rollup-save'));
+    await waitFor(() => {
+      expect(template('roll').rollup).toEqual({
+        source: 'relation',
+        aggregate: 'max',
+        propertyId: stored.id,
+        relationPropertyId: 'rel',
+      });
+    });
+  });
+
+  it('writes a formula by its chips, and shows it on up to three cards or where it is wrong', async () => {
+    const { board, backend, template } = await setupBoard();
+    const told: { error?: FormulaError } = {};
+    const values = Object.fromEntries(
+      board.cards.slice(0, 4).map(({ id }) => [id, { type: 'number' as const, value: 7 }]),
+    );
+    const preview = vi.fn<Computed['preview']>(() =>
+      Promise.resolve(told.error ? { values: {}, ...told } : { values, valueType: 'number' }),
+    );
+    Object.assign(backend, {
+      computed: () => Promise.resolve({ values: () => Promise.resolve({}), preview }),
+    });
+    render(ComputedSettings, { board, template: template('calc'), onDone: vi.fn() });
+    const field = screen.getByTestId<HTMLTextAreaElement>('formula-text');
+    const chip = (name: string) => screen.getByRole('button', { name });
+
+    await fireEvent.click(chip(m.formula_preset_countdown()));
+    expect(field.value).toMatch(/^daysUntil\(prop\(".+"\)\)$/);
+    field.setSelectionRange(0, field.value.length);
+    await fireEvent.click(chip('round'));
+    expect(field.value).toMatch(/^round\(daysUntil\(.+\), 1\)$/);
+    const samples = await screen.findByTestId('formula-samples');
+    expect(samples.querySelectorAll('li')).toHaveLength(3);
+
+    // In another time zone the days are others: the text is tried again as it stands.
+    const tried = preview.mock.calls.length;
+    board.workspace.settings = { ...board.workspace.settings, timeZone: 'America/St_Johns' };
+    await waitFor(() => {
+      expect(preview.mock.calls.slice(tried).map(([, , text]) => text)).toEqual([field.value]);
+    });
+
+    told.error = { kind: 'unknownFunction', at: 4 };
+    await fireEvent.input(field, { target: { value: '1 + wat(2)' } });
+    const place = await screen.findByTestId('formula-error-place');
+    expect(place.querySelector('mark')).toHaveTextContent('w');
+    await fireEvent.click(place);
+    await waitFor(() => {
+      expect([field.selectionStart, field.selectionEnd]).toEqual([4, 5]);
+    });
+    expect(screen.queryByTestId('formula-samples')).toBeNull();
+  });
+
   it('allows clearing an existing formula back to empty', async () => {
     const { board, template } = await setupBoard();
     const onDone = vi.fn();

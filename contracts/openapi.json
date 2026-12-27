@@ -10358,7 +10358,7 @@
           },
           "found": {
             "$ref": "#/components/schemas/FormulaType",
-            "description": "For `typeMismatch`: the type the operand there comes to."
+            "description": "For `typeMismatch`: the type the operand there comes to; left out where it is a\nnumber or a date and not known which."
           },
           "kind": {
             "$ref": "#/components/schemas/FormulaErrorKind",
@@ -10393,7 +10393,11 @@
         "enum": [
           "divisionByZero",
           "notFinite",
-          "textTooLong"
+          "textTooLong",
+          "invalidUnit",
+          "wrongType",
+          "dateOutOfRange",
+          "tooManyLinks"
         ],
         "type": "string"
       },
@@ -24179,10 +24183,14 @@
         "properties": {
           "aggregate": {
             "$ref": "#/components/schemas/RollupAggregate",
-            "description": "What it comes to: `count`, `completedPercent`, `sum`, `average`, `min` and `max`\nof sub-cards; `loggedHours`, `remainingHours` and `varianceHours` of time entries."
+            "description": "What it comes to: `count`, `completedPercent`, `sum`, `average`, `min` and `max`\nof sub-cards and of linked cards; `loggedHours`, `remainingHours` and\n`varianceHours` of time entries."
           },
           "propertyId": {
-            "description": "The property it reads, by identifier: of the sub-cards for `sum`, `average`\n(a number), `min` and `max` (a number or a date); the card's estimate in hours for\n`remainingHours` and `varianceHours` (a number). Left out for the others.",
+            "description": "The property it reads, by identifier: of the sub-cards or the linked cards for\n`sum`, `average` (a number), `min` and `max` (a number or a date); the card's\nestimate in hours for `remainingHours` and `varianceHours` (a number). Left out for\nthe others. That of linked cards is a property of the board they are on, one that\ncomputes nothing; where there is none, or none is given, as in a copy of a board\nand in what a public link shows of one, the rollup comes to nothing.",
+            "type": "string"
+          },
+          "relationPropertyId": {
+            "description": "The `relation` property of the board that names the cards it gathers, by\nidentifier: given for the source `relation`, left out for the others.",
             "type": "string"
           },
           "source": {
@@ -24200,7 +24208,8 @@
         "description": "Where a rollup gathers from.",
         "enum": [
           "subCards",
-          "timeEntries"
+          "timeEntries",
+          "relation"
         ],
         "type": "string"
       },

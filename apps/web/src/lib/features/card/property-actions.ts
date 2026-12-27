@@ -163,7 +163,8 @@ function sameRollup(
   return (
     first?.source === second?.source &&
     first?.aggregate === second?.aggregate &&
-    (first?.propertyId ?? undefined) === (second?.propertyId ?? undefined)
+    (first?.propertyId ?? undefined) === (second?.propertyId ?? undefined) &&
+    (first?.relationPropertyId ?? undefined) === (second?.relationPropertyId ?? undefined)
   );
 }
 
