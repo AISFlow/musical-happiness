@@ -1,18 +1,17 @@
 <!--
   The list of the reader's work, of which only the rows in sight and a few around them are in
   the page, however many there are. It scrolls with the page around it (`scroller`), `above`
-  being the height of what is over it there; each row is measured once drawn, as a phone's
-  take two lines and a wide page's one.
+  being the height of what is over it there; each row is measured once drawn, as a
+  wide page's take one line and a phone's two or three.
 -->
 <script lang="ts">
   import { createVirtualizer } from '@tanstack/svelte-virtual';
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
 
-  import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { DisplayContext } from '$lib/logic/format.ts';
   import type { WorkEntry } from '$lib/logic/my-work-list.ts';
-  import type { WorkItem, WorkReader } from '$lib/logic/my-work.ts';
+  import type { WorkReader } from '$lib/logic/my-work.ts';
 
   import type { WorkActions } from './my-work-actions-of.ts';
   import { groupName, LENS_NAMES } from './my-work-texts.ts';
@@ -33,8 +32,6 @@
 
   /** Pixels a row is taken to be until it is measured: between a wide screen's 49 and a phone's 118. */
   const ROW = 76;
-
-  let list = $state<HTMLUListElement>();
 
   const virtualizer = createVirtualizer<HTMLElement, HTMLLIElement>({
     count: 0,
@@ -57,38 +54,17 @@
     });
   });
 
-  /**
-   * An action may take its card out of the lens, and the focus with it: it then goes to the
-   * card come in its place, or the last one.
-   */
-  async function keepingFocus(at: number, act: () => void): Promise<void> {
-    act();
-    await tick();
-    if (!focusAdrift(list)) return;
-    const rows = [...(list?.querySelectorAll<HTMLElement>('[data-index]') ?? [])];
-    const next = rows.find((row) => Number(row.dataset.index) >= at && row.querySelector('a'));
-    (next ?? rows.at(-1))?.querySelector<HTMLElement>('a')?.focus({ preventScroll: true });
+  /** Has a row measured while it is in the page: the library is told of one gone, or it keeps it. */
+  function measured(row: HTMLLIElement): () => void {
+    const measuring = untrack(() => $virtualizer);
+    measuring.measureElement(row);
+    return () => {
+      measuring.measureElement(null);
+    };
   }
-
-  const actionsAt = (at: number): WorkActions => ({
-    ...actions,
-    reschedule: (item: WorkItem, preset) =>
-      void keepingFocus(at, () => {
-        actions.reschedule(item, preset);
-      }),
-    toggle: (item: WorkItem) =>
-      void keepingFocus(at, () => {
-        actions.toggle(item);
-      }),
-    claim: (item: WorkItem) =>
-      void keepingFocus(at, () => {
-        actions.claim(item);
-      }),
-  });
 </script>
 
 <ul
-  bind:this={list}
   class="list"
   aria-label={LENS_NAMES[lens]()}
   data-testid="my-work-list"
@@ -102,11 +78,7 @@
         aria-setsize={entries.length}
         aria-posinset={row.index + 1}
         style:transform="translateY({row.start - above}px)"
-        {@attach (node: HTMLLIElement) => {
-          untrack(() => {
-            $virtualizer.measureElement(node);
-          });
-        }}
+        {@attach measured}
       >
         {#if entry.kind === 'group'}
           <h2 class="group" data-testid="my-work-group">
@@ -119,7 +91,7 @@
             {reader}
             {context}
             saving={saving.has(entry.item.card.id)}
-            actions={actionsAt(row.index)}
+            {actions}
           />
         {/if}
       </li>

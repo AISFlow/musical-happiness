@@ -4,8 +4,8 @@
  *
  * A change shows at once and is taken back if it fails. Nothing here watches the boards, so
  * each is sent with when its card was read (`readAt`): a card changed since is refused by the
- * server rather than written over, and its board is read again. Answers that come after the
- * visit, or after a newer reading, are dropped.
+ * server rather than written over, and its board is read again. Of the readings of a board
+ * the one asked for last counts (`Askings`); what comes after the visit is dropped.
  */
 import { SvelteSet } from 'svelte/reactivity';
 
@@ -19,37 +19,48 @@ import {
   type PropertyValue,
 } from '$lib/logic/wire.ts';
 import { applyCardPatch } from '$lib/state/patches.ts';
-import { isBackendError, isSignedOut } from '$lib/state/problems.ts';
+import { isBackendError } from '$lib/state/problems.ts';
 import { assignedIds } from '$lib/state/user-names.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import {
+  askBoard,
+  Askings,
   boardsOf,
   fitting,
-  isRefused,
-  readBoard,
   readBoards,
   WORK_LIMITS,
   type BoardRead,
 } from './my-work-read.ts';
 
-/** The statuses that say a board, or a card of it, is no longer as it was read. */
+/** The refusals that say a board, or a card of it, is no longer as it was read. */
 const CHANGED = [403, 404, 409];
+
+/**
+ * Whether a board may be other than it is shown after a change of it failed: it was changed
+ * meanwhile, or the change may have been written though no answer said so.
+ */
+const isUnsettled = (error: unknown): boolean =>
+  !isBackendError(error) ||
+  error.status === 0 ||
+  error.status >= 500 ||
+  CHANGED.includes(error.status);
+
+const sizeOf = (boards: readonly BoardRead[]): number =>
+  boards.reduce((sum, { cards }) => sum + cards.length, 0);
 
 /** One board read: a change of a card reckons its board anew, and no other. */
 class BoardWork implements BoardRead {
   readonly on: WorkBoard;
+  readonly cut: boolean;
   cards = $state.raw<readonly Card[]>([]);
   readonly items: readonly WorkItem[];
 
-  constructor({ on, cards }: BoardRead, timeZone: () => string) {
+  constructor({ on, cards, cut }: BoardRead, timeZone: () => string) {
     this.on = on;
+    this.cut = cut;
     this.cards = cards;
     this.items = $derived(workItems(this.on, this.cards, timeZone()));
-  }
-
-  has(card: Card): boolean {
-    return this.cards.includes(card);
   }
 
   /** Shows `card` in place of the one there, unless that one is newer. */
@@ -62,11 +73,12 @@ class BoardWork implements BoardRead {
 export class MyWorkStore {
   readonly #workspace: Workspace;
   readonly #workspaceId: string;
+  readonly #askings = new Askings();
   #over = false;
-  /** The reading in progress: another one ends it. */
-  #reading = new AbortController();
-  /** The cards written since the last reading began, which it may have as they were. */
-  #written: readonly Card[] = [];
+  /** Aborted when the reader goes: every reading of the visit is given up with it. */
+  #visit = new AbortController();
+  /** Each card changed here as it was last put, which a reading asked for before may have older. */
+  #written: Readonly<Record<string, { readonly boardId: string; readonly card: Card }>> = {};
   /** What the property of done of a card was before it was done here, by card. */
   #before: Readonly<Record<string, PropertyValue | undefined>> = {};
 
@@ -75,10 +87,8 @@ export class MyWorkStore {
   busy = $state(false);
   asked = $state(0);
   answered = $state(0);
-  /** Boards past what is read. */
+  /** Boards there are that were not asked for. */
   boardsLeft = $state(0);
-  /** Cards were left out of the boards read. */
-  cardsLeft = $state(false);
   /** The boards that could not be read. */
   failed = $state.raw<readonly Container[]>([]);
   /** The cards with a change on its way. */
@@ -87,15 +97,18 @@ export class MyWorkStore {
   #boards = $state.raw<readonly BoardWork[]>([]);
   readonly boards = $derived(this.#boards.map(({ on }) => on.board));
   readonly items = $derived(this.#boards.flatMap(({ items }) => items));
+  /** Cards were left out of the boards read. */
+  readonly cardsLeft = $derived(this.#boards.some(({ cut }) => cut));
 
   constructor(workspace: Workspace, workspaceId: string) {
     this.#workspace = workspace;
     this.#workspaceId = workspaceId;
   }
 
-  /** Asks for no more boards, and drops the answers still to come. */
+  /** Gives up what is being read. */
   stop(): void {
-    this.#reading.abort();
+    this.#visit.abort();
+    this.busy = false;
   }
 
   dispose(): void {
@@ -105,57 +118,67 @@ export class MyWorkStore {
 
   /**
    * Reads every board, what is shown staying until they are read; or again those that
-   * `failed`, beside the ones that did not.
+   * `failed`, beside the others. Nothing while a reading is on its way: the boards that
+   * failed are among those it asks for.
    */
   async load(which: 'all' | 'failed' = 'all'): Promise<void> {
-    if (this.#over) return;
-    this.stop();
-    const { signal } = (this.#reading = new AbortController());
-    this.#written = [];
+    if (this.#over || this.busy) return;
+    if (this.#visit.signal.aborted) this.#visit = new AbortController();
+    const { signal } = this.#visit;
+    const again = which === 'failed';
     const all = boardsOf(this.#workspace, this.#workspaceId);
-    const wanted = all.slice(0, WORK_LIMITS.boards);
-    const retried = which === 'failed' ? this.failed.map(({ id }) => id) : undefined;
-    const asked = retried ? wanted.filter(({ id }) => retried.includes(id)) : wanted;
+    const asked = again
+      ? all.filter(({ id }) => this.failed.some((one) => one.id === id))
+      : all.slice(0, WORK_LIMITS.boards);
+    const began = this.#askings.next();
     this.busy = true;
     this.asked = asked.length;
     this.answered = 0;
     if (this.#boards.length === 0) this.status = 'loading';
 
-    const { read, failed, unread } = await readBoards(this.#workspace.backend, asked, {
-      had: retried ? this.#boards.reduce((sum, { cards }) => sum + cards.length, 0) : 0,
+    const answers = await readBoards(this.#workspace.backend, asked, {
+      had: again ? sizeOf(this.#boards) : 0,
+      askings: this.#askings,
       signal,
-      onAnswer: () => {
+      onAnswer: (answer) => {
+        if (signal.aborted) return;
         this.answered += 1;
-      },
-      onError: (error) => {
-        if (isSignedOut(error)) this.#workspace.report('load', error);
+        if (answer.outcome === 'failed') this.#workspace.ends(answer.error, true);
       },
     });
     if (signal.aborted) return;
     this.busy = false;
-    this.failed = failed;
-    this.boardsLeft = (retried ? this.boardsLeft : all.length - wanted.length) + unread;
-    const cut = this.#show(wanted, retried ? [...this.#boards, ...read] : read);
-    // What was left out of the boards kept still is.
-    this.cardsLeft = cut || (retried !== undefined && this.cardsLeft);
-    this.status = this.#boards.length === 0 && failed.length > 0 ? 'failed' : 'ready';
+    // Beside those retried the others stay, and so does a board read again since this began.
+    const standing = this.#boards.filter(
+      ({ on }) => again || this.#askings.isSince(on.board.id, began),
+    );
+    const failed = asked.filter(({ id }) => {
+      const answer = answers.find(({ board }) => board.id === id);
+      // One there was no room to retry has failed still.
+      return answer ? answer.outcome === 'failed' : again;
+    });
+    this.#show(this.#askings.settle(standing, answers), failed);
+    this.status = this.#boards.length === 0 && this.failed.length > 0 ? 'failed' : 'ready';
   }
 
-  /** Shows what was read, with what was written meanwhile; whether that left cards out. */
-  #show(wanted: readonly Container[], read: readonly BoardRead[]): boolean {
-    const { shown, cut } = fitting(wanted, read);
+  /** Shows the boards `kept`, with what was written here since; the others are failed or left. */
+  #show(kept: ReadonlyMap<string, BoardRead>, failed: readonly Container[] = this.failed): void {
+    const all = boardsOf(this.#workspace, this.#workspaceId);
+    const shown = fitting(all, kept);
     this.#boards = shown.map((one) => new BoardWork(one, () => this.#workspace.regional.timeZone));
-    for (const card of this.#written) for (const board of this.#boards) board.put(card);
+    for (const { boardId, card } of Object.values(this.#written)) this.#board(boardId)?.put(card);
+    const missing = all.filter(({ id }) => !kept.has(id) && !this.#askings.isRefused(id));
+    this.failed = missing.filter(({ id }) => failed.some((one) => one.id === id));
+    this.boardsLeft = missing.length - this.failed.length;
     this.#learn(shown);
-    return cut;
   }
 
   /** The names of everybody the cards are set to; one that cannot be read is shown as unknown. */
   #learn(boards: readonly BoardRead[]): void {
     const ids = boards.flatMap(({ on, cards }) => assignedIds(cards, on.people));
     this.#workspace.learnUsers(ids).catch((error: unknown) => {
-      if (isSignedOut(error)) this.#workspace.report('load', error);
-      else console.warn('the names of the people of these cards were not read', error);
+      if (this.#workspace.ends(error, true)) return;
+      console.warn('the names of the people of these cards were not read', error);
     });
   }
 
@@ -172,58 +195,52 @@ export class MyWorkStore {
   async change(item: WorkItem, patch: WorkPatch): Promise<void> {
     const { card, on } = item;
     if (!on.canEdit || this.#over || this.saving.has(card.id)) return;
-    const boardId = on.board.id;
-    const shown = applyCardPatch(card, patch);
     this.saving.add(card.id);
-    this.#board(boardId)?.put(shown);
-    const again = await this.#send(item, shown, patch);
+    this.#put(on.board.id, applyCardPatch(card, patch));
+    const again = await this.#send(item, patch);
     this.saving.delete(card.id);
-    if (again) await this.#readAgain(boardId);
+    if (again) await this.#readAgain(on.board);
   }
 
-  /** Whether the board is to be read again: more of it changed than the card sent. */
-  async #send({ card, on, done }: WorkItem, shown: Card, patch: WorkPatch): Promise<boolean> {
+  /** Shows a card as it was changed here, now and in a reading still to come that has it older. */
+  #put(boardId: string, card: Card): void {
+    this.#written = { ...this.#written, [card.id]: { boardId, card } };
+    this.#board(boardId)?.put(card);
+  }
+
+  /** Whether the board is to be read again: more of it may have changed than is shown. */
+  async #send({ card, on, done }: WorkItem, patch: WorkPatch): Promise<boolean> {
     const boardId = on.board.id;
     const asked = { ...patch, readAt: card.updatedAt };
     try {
       const saved = await this.#workspace.backend.patchCard(boardId, card.id, asked);
       if (this.#over) return false;
-      this.#written = [...this.#written, saved];
-      this.#board(boardId)?.put(saved);
+      this.#put(boardId, saved);
       const doneBy = done ? undefined : on.doneBy?.id;
       if (doneBy === undefined || patch.updatedProperties?.[doneBy] === undefined) return false;
       this.#before = { ...this.#before, [card.id]: cardProperty(card, doneBy) };
       // Done, a card that repeats may have made its next one.
       return cardRecurrence(card) !== undefined;
     } catch (error) {
-      if (this.#over) return false;
-      const board = this.#board(boardId);
-      // Read again meanwhile, it is as the server has it.
-      if (board?.has(shown)) board.put(card);
+      // Said to a reader who has left too: they saw it done.
       this.#workspace.report('save', error);
-      return isBackendError(error) && CHANGED.includes(error.status);
+      if (this.#over) return false;
+      this.#put(boardId, card);
+      return isUnsettled(error);
     }
   }
 
   /** One board read again in its place, or gone from the list if the reader may no longer. */
-  async #readAgain(boardId: string): Promise<void> {
-    const { signal } = this.#reading;
-    let read: BoardRead | undefined;
-    try {
-      read = await readBoard(this.#workspace.backend, boardId);
-    } catch (error) {
-      if (signal.aborted) return;
-      if (!isRefused(error)) {
-        this.#workspace.report('load', error);
-        return;
-      }
-    }
-    // A reading of every board since then has it newer.
+  async #readAgain(board: Container): Promise<void> {
+    const { signal } = this.#visit;
+    const others = this.#boards.filter(({ on }) => on.board.id !== board.id);
+    const answer = await askBoard(this.#workspace.backend, board, {
+      turn: this.#askings.next(),
+      room: WORK_LIMITS.cards - sizeOf(others),
+      signal,
+    });
     if (signal.aborted) return;
-    const boards = this.#boards.flatMap<BoardRead>((one) =>
-      one.on.board.id === boardId ? (read ?? []) : one,
-    );
-    const wanted = boards.map(({ on }) => on.board);
-    if (this.#show(wanted, boards)) this.cardsLeft = true;
+    if (answer.outcome === 'failed') this.#workspace.report('load', answer.error);
+    else this.#show(this.#askings.settle(this.#boards, [answer]));
   }
 }

@@ -1,7 +1,7 @@
 <!--
   A card in the list of the reader's work: done or not, its title (a link to it on its board),
   its board, status, day and people, and the button that makes it the reader's. A phone has
-  them on two lines, a wide page in columns. Who may not edit the board sees the same without
+  them on two or three lines, a wide page in columns. Who may not edit the board sees the same without
   what changes it.
 -->
 <script lang="ts">
@@ -50,6 +50,10 @@
     inAWeek: m.my_work_next_week,
   };
 
+  let choosing = $state(false);
+  // Unavailable rather than disabled while a change is on its way (the store takes no other):
+  // a button disabled under the focus drops it to the page, and the place in the list with it.
+  const waiting = $derived(saving ? 'true' : undefined);
   const { card, on, done, dueDay, assignees, status } = $derived(item);
   const title = $derived(cardTitle(card.title));
   const board = $derived(boardTitle(on.board.title));
@@ -103,7 +107,9 @@
             actions.toggle(item);
           }
         }
-        disabled={!on.canEdit || saving}
+        disabled={!on.canEdit}
+        aria-disabled={waiting}
+        class="aria-disabled:opacity-50"
         aria-label={m.my_work_done({ title })}
         data-testid="my-work-done"
       />
@@ -134,14 +140,24 @@
     </span>
     <span class="due" class:late data-testid="my-work-due">
       {#if on.canEdit && on.due}
-        <ActionMenu title={m.my_work_due_menu({ title })} actions={days} align="start">
+        <ActionMenu
+          bind:open={
+            () => choosing,
+            (open: boolean) => {
+              choosing = open && !saving;
+            }
+          }
+          title={m.my_work_due_menu({ title })}
+          actions={days}
+          align="start"
+        >
           {#snippet trigger(props: Record<string, unknown>)}
             <Button
               {...props}
               variant="ghost"
               size="sm"
-              class="roomy:min-h-touch"
-              disabled={saving}
+              class="aria-disabled:opacity-50 roomy:min-h-touch"
+              aria-disabled={waiting}
               data-testid="my-work-reschedule"
             >
               <span class="sr-only">{m.my_work_due_menu({ title })}:</span>
@@ -172,7 +188,8 @@
       <IconButton
         variant="quiet"
         label={claimLabel(claim, on.people[0]?.name ?? '', people[0]?.name ?? '')}
-        disabled={saving}
+        aria-disabled={waiting}
+        class="aria-disabled:opacity-50"
         data-testid="my-work-claim"
         data-claim={claim}
         onclick={() => {

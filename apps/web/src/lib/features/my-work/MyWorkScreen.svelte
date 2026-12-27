@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import {
@@ -13,6 +13,7 @@
     PageLoadingSkeleton,
     ProblemAlert,
   } from '$lib/components/page-chrome/index.ts';
+  import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { displayCalendarDate, type DisplayContext } from '$lib/logic/format.ts';
@@ -77,9 +78,26 @@
       .join(' '),
   );
 
-  const change = (item: WorkItem, patch: WorkPatch | undefined): void => {
-    if (patch) void store.change(item, patch);
-  };
+  /** Where the focus was on what has gone: on the row now `at` that place, or the lens. */
+  async function keepFocus(at = Infinity): Promise<void> {
+    await tick();
+    if (!focusAdrift(scroller)) return;
+    const links = [...(scroller?.querySelectorAll<HTMLElement>('[data-index] a') ?? [])];
+    const next = links.find((link) => Number(link.closest('li')?.dataset.index) >= at);
+    const lens = scroller?.querySelector<HTMLElement>(`[data-testid="my-work-lens-${view.lens}"]`);
+    (next ?? (at < Infinity ? links.at(-1) : undefined) ?? lens)?.focus({ preventScroll: true });
+  }
+
+  /** Changes a card, which may leave the lens by it and take the focus along. */
+  function change(item: WorkItem, patch: WorkPatch | undefined): void {
+    if (!patch) return;
+    const at = view.entries.findIndex(
+      (entry) => entry.kind === 'card' && entry.item.card.id === item.card.id,
+    );
+    void store.change(item, patch);
+    void keepFocus(at);
+  }
+
   const actions: WorkActions = {
     href: ({ card, on }) => hrefOf(on.board.id, card.id),
     open: ({ card, on }) => {
@@ -114,7 +132,9 @@
         <IconButton
           variant="quiet"
           label={m.my_work_refresh()}
-          disabled={!here || store.busy}
+          disabled={!here}
+          aria-disabled={store.busy ? 'true' : undefined}
+          class="aria-disabled:opacity-50"
           data-testid="my-work-refresh"
           onclick={() => void store.load()}
         >
@@ -141,7 +161,7 @@
             detail={m.my_work_failed({
               boards: store.failed.map(({ title }) => boardTitle(title)).join(', '),
             })}
-            onRetry={() => void store.load('failed')}
+            onRetry={() => void store.load('failed').then(() => keepFocus())}
             testId="my-work-partly"
           />
         {/if}
