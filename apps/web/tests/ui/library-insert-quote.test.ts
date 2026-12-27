@@ -83,14 +83,14 @@ const lines = (body: unknown): string[] =>
     return block.type === 'paragraph' ? text : `${block.type}: ${text}`;
   });
 
-async function shown() {
+async function shown(paper: object = ITEM) {
   const made = await world();
   const listAnnotations = () => Promise.resolve({ annotations: [MARK], nextCursor: null });
   const store = new LibraryStore(made.shared.id, () =>
     Promise.resolve({ listAnnotations } as unknown as LibraryApi),
   );
   render(PaperAnnotationsSection, {
-    props: { workspace: made.workspace, store, item: ITEM as LibraryItemView },
+    props: { workspace: made.workspace, store, item: paper as LibraryItemView },
   });
   return { ...made, copy: await screen.findByTestId('library-highlight-copy') };
 }
@@ -119,6 +119,7 @@ describe('the quote of an annotation', () => {
     const press = () => fireEvent.click(screen.getByTestId('library-highlight-insert'));
     await press();
     expect(await screen.findByTestId('library-insert-preview')).toHaveTextContent(CITED);
+    expect(screen.queryByTestId('library-insert-made')).toBeNull();
     expect(optionsOf('library-insert-container')).toEqual(['Notes']);
     expect(screen.getByTestId('library-insert-submit')).toBeDisabled();
     await fireEvent.click(await screen.findByLabelText('Reading'));
@@ -152,6 +153,12 @@ describe('the quote of an annotation', () => {
     expect(sectionsOf(card.body).response).toContain(CITED);
     expect(diaryRead).not.toHaveBeenCalled();
   });
+});
+
+it('is told to lead nowhere where the paper has no key of its own', async () => {
+  await shown({ ...ITEM, citekey: null, year: 2026 });
+  await fireEvent.click(screen.getByTestId('library-highlight-insert'));
+  expect(await screen.findByTestId('library-insert-made')).toHaveTextContent('[@anon2026nets]');
 });
 
 describe('where a quote may be put', () => {

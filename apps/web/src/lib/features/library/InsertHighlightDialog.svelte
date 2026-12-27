@@ -11,6 +11,8 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { citationOf } from '$lib/logic/citation-export.ts';
+  import { hasCitekey } from '$lib/logic/citation-export-key.ts';
   import { foldCase } from '$lib/logic/text.ts';
   import type { LibraryAnnotation, LibraryItemView } from '$lib/state/library-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -154,6 +156,12 @@
           </p>
         {/each}
       </div>
+      {#if !hasCitekey(paper)}
+        <!-- The mark is made of the paper: on a page it is text that leads nowhere. -->
+        <p class="text-xs text-muted-foreground" data-testid="library-insert-made">
+          {m.library_citation_made({ citation: citationOf(paper) })}
+        </p>
+      {/if}
 
       <div class="grid min-w-0 gap-3 sm:grid-cols-2">
         <label class="flex min-w-0 flex-col gap-1 text-xs font-medium text-foreground">

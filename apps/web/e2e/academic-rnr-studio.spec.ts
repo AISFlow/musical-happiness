@@ -210,11 +210,16 @@ for (const [name, size] of [
     expect(paper.text).toContain('Summary of Revisions');
     expect(paper.text).toContain('R2.1');
     expect(paper.line).toBe('solid');
+    // The frame is outside the studio: the focus does not follow it there.
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
     if (name === 'phone') {
       // "Back" closes the studio, and the board stays.
       await page.goBack();
       await expect(studio(page)).toHaveCount(0);
       await expect(page.getByTestId('board-page')).toBeVisible();
+    } else {
+      await page.keyboard.press('Escape');
+      await expect(studio(page)).toHaveCount(0);
     }
   });
 }

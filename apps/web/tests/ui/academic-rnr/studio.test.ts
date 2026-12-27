@@ -292,7 +292,6 @@ describe('the letter as a page to print', () => {
     await citing(library);
     const print = vi.fn();
     vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue({
-      focus: vi.fn(),
       print,
     } as unknown as Window);
     for (let press = 0; press < 2; press += 1) {

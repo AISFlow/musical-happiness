@@ -11,12 +11,12 @@ export function printHtml(html: string): () => void {
   frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
   frame.setAttribute('aria-hidden', 'true');
   frame.tabIndex = -1;
+  // Never focused: the focus stays with who pressed, in the dialog the frame is outside of.
   // Laid out, as a frame that is not drawn prints nothing; and of a page's size.
   frame.style.cssText = 'position:fixed;left:-300vw;top:0;width:210mm;height:297mm;border:0';
   frame.addEventListener(
     'load',
     () => {
-      frame.contentWindow?.focus();
       frame.contentWindow?.print();
     },
     { once: true },
