@@ -3,7 +3,7 @@
  * each is asked for once, whenever its reference comes, by any spelling of its
  * key; and what the reader may no longer see is not kept.
  */
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { CitedPapers } from '$lib/features/canvas/cited-papers.svelte.ts';
 import type { ChangeListener } from '$lib/state/changes.ts';
@@ -45,10 +45,6 @@ function openLibrary(titles: Record<string, string>) {
     });
   return { papers, titles, asked, report, answer, titlesOf, listeners };
 }
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 it('asks for a paper that comes while others are asked for, also after one that failed', async () => {
   const { asked, answer, titlesOf, report } = openLibrary({ kim2026: 'One', lee2020: 'Two' });

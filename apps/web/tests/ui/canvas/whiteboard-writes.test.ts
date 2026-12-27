@@ -5,7 +5,7 @@
  * takes along what it holds, undo takes back the last thing done and nothing
  * another person did, and words that were refused are not lost.
  */
-import type { NodeChange, NodeChangeset } from '@xyflow/svelte';
+import type { NodeChangeset } from '@xyflow/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { CanvasState } from '$lib/features/canvas/canvas-state.svelte.ts';
@@ -54,7 +54,7 @@ async function openWhiteboard() {
   );
   const note = () => view().fields.canvasItems?.note as CanvasItem;
   /** What Svelte Flow tells of in one go. */
-  const told = (...changes: NodeChange[]) => {
+  const told = (...changes: ReturnType<NodeChangeset['toArray']>) => {
     whiteboard.nodesChanged({ toArray: () => changes } as unknown as NodeChangeset);
   };
   return { board, backend, other, workspace, view, canvas, whiteboard, note, told };

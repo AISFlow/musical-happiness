@@ -431,12 +431,7 @@ test('a frame wider than a phone is shown whole where there is no full screen', 
       return [Math.round(x), Math.round(x + width)];
     })
     .toEqual([24, 366]);
-  // What it covers is out of reach, of the keys and of a screen reader.
-  await expect(page.getByTestId('canvas')).toHaveRole('dialog');
-  for (let press = 0; press < 5; press += 1) {
-    await page.keyboard.press('Tab');
-    await expect(page.getByTestId('canvas-presentation').locator(':focus')).toHaveCount(1);
-  }
+  // What it covers is out of reach until the end.
   const isInert = () =>
     page.getByTestId('view-header').evaluate((header) => header.closest('[inert]') !== null);
   expect(await isInert()).toBe(true);

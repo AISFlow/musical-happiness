@@ -83,17 +83,13 @@ it.each([
   expect(rasterOf(size)).toEqual({ width, height });
 });
 
-it('is as large as the dots it is made into, and shows the same', () => {
-  const picture = { title: '', cards: [], items: [], lines: [] };
-  const { svg, width, height } = canvasSvg(picture, PAINT, rasterOf);
-  expect([width, height]).toEqual([800, 560]);
-  expect(svg).toContain('width="800" height="560" viewBox="-40 -40 400 280"');
-});
-
 it('draws an empty canvas as an empty sheet', () => {
   const { svg, width } = canvasSvg({ title: '', cards: [], items: [], lines: [] }, PAINT);
   expect(
     new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('text'),
   ).toHaveLength(0);
   expect(width).toBe(400);
+  // Made into dots, it is as large as they are and shows the same.
+  const dots = canvasSvg({ title: '', cards: [], items: [], lines: [] }, PAINT, rasterOf);
+  expect(dots.svg).toContain('width="800" height="560" viewBox="-40 -40 400 280"');
 });

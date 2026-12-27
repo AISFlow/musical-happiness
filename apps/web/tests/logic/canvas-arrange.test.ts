@@ -15,7 +15,7 @@ import {
   heldBy,
   type Alignment,
 } from '$lib/logic/canvas-arrange.ts';
-import type { Box } from '$lib/logic/canvas-items.ts';
+import { ITEM_SIDE, type Box } from '$lib/logic/canvas-items.ts';
 
 const box = (x: number, y: number, width = 100, height = 50): Box => ({ x, y, width, height });
 const BOXES = new Map([
@@ -76,14 +76,18 @@ describe('the layout along the arrows', () => {
 });
 
 it.each([
-  [1440, 900],
-  [390, 844],
-])('fills a screen of %i by %i with a frame, above the bar', (width, height) => {
-  const frame = box(500, -300, 640, 400);
-  const { x, y, zoom } = filledBy(frame, width, height, 24, 48);
-  const [left, top] = [frame.x * zoom + x, frame.y * zoom + y];
-  expect(left).toBeGreaterThanOrEqual(23.9);
-  expect(top).toBeGreaterThanOrEqual(23.9);
-  expect(left + frame.width * zoom).toBeLessThanOrEqual(width - 23.9);
-  expect(top + frame.height * zoom).toBeLessThanOrEqual(height - 48 - 23.9);
-});
+  [1440, 900, 640, 400],
+  [390, 844, 640, 400],
+  [390, 320, ITEM_SIDE.max, ITEM_SIDE.max],
+])(
+  'fills a screen of %i by %i with a frame of %i by %i, above the bar',
+  (width, height, ...size) => {
+    const frame = box(500, -300, ...size);
+    const { x, y, zoom } = filledBy(frame, width, height, 24, 48);
+    const [left, top] = [frame.x * zoom + x, frame.y * zoom + y];
+    expect(left).toBeGreaterThanOrEqual(23.9);
+    expect(top).toBeGreaterThanOrEqual(23.9);
+    expect(left + frame.width * zoom).toBeLessThanOrEqual(width - 23.9);
+    expect(top + frame.height * zoom).toBeLessThanOrEqual(height - 48 - 23.9);
+  },
+);

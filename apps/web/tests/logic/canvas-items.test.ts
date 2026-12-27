@@ -21,6 +21,7 @@ import {
   storedEdges,
   storedItems,
   type FrameItem,
+  type Items,
   type StickyItem,
 } from '$lib/logic/canvas-items.ts';
 
@@ -98,7 +99,7 @@ describe('changes', () => {
 
   it('are taken back member by member', () => {
     const { color: _, ...plain } = NOTE;
-    const held = { a: plain, b: NOTE };
+    const held: Items = { a: plain, b: NOTE };
     const changes = { a: { color: 'blue' as const }, b: null, made: NOTE };
     const back = changesBack(held, changes, changedItems(held, changes));
     const meanwhile = changedItems(changedItems(held, changes), { a: { x: 99 } });

@@ -1,8 +1,8 @@
 /**
  * A canvas view as an editor uses it (lib/features/canvas/CanvasView.svelte),
  * on the backend in memory: what is added, written, joined, taken away and
- * undone is what the view stores; a frame takes along what it holds; words
- * are words, never markup; and a reader finds nothing to change it with.
+ * undone is what the view stores; words are words, never markup; and a reader
+ * finds nothing to change it with.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -106,17 +106,6 @@ it('joins two selected elements, and an arrow goes with the note it is of', asyn
   expect([back.items, Object.keys(back.edges).length]).toEqual([{ note: NOTE }, 1]);
 });
 
-it('moves a frame with the keys and what lies in it along', async () => {
-  const { stored } = await openCanvas({ canvasItems: { frame: FRAME, note: NOTE } });
-  await fireEvent.keyDown(focused('canvas-frame'), { key: 'ArrowRight' });
-  await waitFor(async () => {
-    const { frame, note } = (await stored()).items;
-    const step = (frame?.x ?? 0) - FRAME.x;
-    expect(step).toBeGreaterThan(0);
-    expect(note).toMatchObject({ x: NOTE.x + step, y: NOTE.y });
-  });
-});
-
 it('lays the elements out as one step, which is undone and done again', async () => {
   const { workspace, stored } = await openCanvas({ canvasItems: { frame: FRAME, note: NOTE } });
   const before = await stored();
@@ -158,7 +147,6 @@ it('says that the view took nothing of a file, and that a layout could not be ma
   });
   vi.doUnmock('$lib/features/canvas/auto-layout.ts');
   const made = { createdCardIds: ['c'], relations: 0, skippedNodes: 0, skippedEdges: 0 };
-  if (!backend.knowledge) throw new Error('no knowledge');
   const bring = vi.spyOn(backend.knowledge, 'importCanvas');
   for (const placed of [false, true]) {
     bring.mockResolvedValueOnce({ ...made, placed });

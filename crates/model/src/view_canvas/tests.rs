@@ -1,9 +1,9 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    CANVAS_DRAWN_EDGES_MAX, CANVAS_EDGES_FIELD, CANVAS_ITEMS_FIELD, CANVAS_ITEMS_MAX,
-    CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, clear_whiteboard_references_but,
-    is_canvas_positions, rename_whiteboard, whiteboard_ids,
+    CANVAS_DRAWN_EDGES_MAX, CANVAS_EDGES_FIELD as EDGES, CANVAS_ITEMS_FIELD as ITEMS,
+    CANVAS_ITEMS_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX,
+    clear_whiteboard_references_but, is_canvas_positions, rename_whiteboard, whiteboard_ids,
 };
 use crate::knowledge::JsonCanvas;
 use crate::view_fields::{ViewFieldsError, drop_malformed_view_fields, validate_view_fields};
@@ -85,6 +85,10 @@ fn view_of(field: &str, members: Value) -> JsonMap {
     JsonMap([(field.to_owned(), members)].into_iter().collect())
 }
 
+fn reference(kind: &str, target: &str) -> Value {
+    placed(json!({"kind": "reference", "targetKind": kind, "targetId": target}))
+}
+
 #[test]
 fn items_and_edges_hold_only_what_a_whiteboard_can_draw() {
     let page = new_id();
@@ -92,9 +96,6 @@ fn items_and_edges_hold_only_what_a_whiteboard_can_draw() {
         let mut item = sticky();
         item[member] = value;
         item
-    };
-    let reference = |kind: &str, target: &str| {
-        placed(json!({"kind": "reference", "targetKind": kind, "targetId": target}))
     };
     let mut named_reference = reference("wiki", &page);
     named_reference["title"] = json!("Payroll");
@@ -108,58 +109,38 @@ fn items_and_edges_hold_only_what_a_whiteboard_can_draw() {
         edge
     };
     let cases = [
-        (CANVAS_ITEMS_FIELD, sticky(), true),
-        (CANVAS_ITEMS_FIELD, with("x", json!(1_000_000)), true),
-        (CANVAS_ITEMS_FIELD, with("x", json!(1_000_001)), false),
-        (CANVAS_ITEMS_FIELD, with("width", json!(39.9)), false),
-        (CANVAS_ITEMS_FIELD, with("height", json!(20_001)), false),
-        (
-            CANVAS_ITEMS_FIELD,
-            with("text", json!("가".repeat(4000))),
-            true,
-        ),
-        (
-            CANVAS_ITEMS_FIELD,
-            with("text", json!("a".repeat(4001))),
-            false,
-        ),
-        (CANVAS_ITEMS_FIELD, with("text", json!("a\0b")), false),
-        (CANVAS_ITEMS_FIELD, with("color", json!("#ff0000")), false),
-        (CANVAS_ITEMS_FIELD, with("order", json!(1)), false),
-        (CANVAS_ITEMS_FIELD, with("kind", json!("frame")), false),
-        (CANVAS_ITEMS_FIELD, reference("wiki", &page), true),
-        (CANVAS_ITEMS_FIELD, reference("wiki", "home"), false),
-        (
-            CANVAS_ITEMS_FIELD,
-            reference("paper", "kim2026attention"),
-            true,
-        ),
-        (CANVAS_ITEMS_FIELD, reference("paper", "../kim"), false),
-        (CANVAS_ITEMS_FIELD, reference("diary", &page), false),
-        (CANVAS_ITEMS_FIELD, titled(160), true),
-        (CANVAS_ITEMS_FIELD, titled(161), false),
-        (CANVAS_ITEMS_FIELD, labeled(500), true),
-        (CANVAS_ITEMS_FIELD, labeled(501), false),
+        (ITEMS, sticky(), true),
+        (ITEMS, with("x", json!(1_000_000)), true),
+        (ITEMS, with("x", json!(1_000_001)), false),
+        (ITEMS, with("width", json!(39.9)), false),
+        (ITEMS, with("height", json!(20_001)), false),
+        (ITEMS, with("text", json!("가".repeat(4000))), true),
+        (ITEMS, with("text", json!("a".repeat(4001))), false),
+        (ITEMS, with("text", json!("a\0b")), false),
+        (ITEMS, with("color", json!("#ff0000")), false),
+        (ITEMS, with("order", json!(1)), false),
+        (ITEMS, with("kind", json!("frame")), false),
+        (ITEMS, reference("wiki", &page), true),
+        (ITEMS, reference("wiki", "home"), false),
+        (ITEMS, reference("paper", "kim2026attention"), true),
+        (ITEMS, reference("paper", "../kim"), false),
+        (ITEMS, reference("diary", &page), false),
+        (ITEMS, titled(160), true),
+        (ITEMS, titled(161), false),
+        (ITEMS, labeled(500), true),
+        (ITEMS, labeled(501), false),
         // What a reference names is called what each reader may read: no title is stored.
-        (CANVAS_ITEMS_FIELD, named_reference, false),
-        (CANVAS_EDGES_FIELD, edge("label", json!("so")), true),
-        (CANVAS_EDGES_FIELD, edge("fromEnd", json!("arrow")), true),
-        (CANVAS_EDGES_FIELD, edge("toEnd", json!("dot")), false),
-        (CANVAS_EDGES_FIELD, edge("to", json!(page)), false),
-        (CANVAS_EDGES_FIELD, edge("to", json!("a/b")), false),
-        (
-            CANVAS_EDGES_FIELD,
-            edge("label", json!("a".repeat(161))),
-            false,
-        ),
-        (CANVAS_EDGES_FIELD, json!({"from": page}), false),
+        (ITEMS, named_reference, false),
+        (EDGES, edge("label", json!("so")), true),
+        (EDGES, edge("fromEnd", json!("arrow")), true),
+        (EDGES, edge("toEnd", json!("dot")), false),
+        (EDGES, edge("to", json!(page)), false),
+        (EDGES, edge("to", json!("a/b")), false),
+        (EDGES, edge("label", json!("a".repeat(161))), false),
+        (EDGES, json!({"from": page}), false),
     ];
     for (field, member, holds) in cases {
-        let name = if field == CANVAS_EDGES_FIELD {
-            "e_1"
-        } else {
-            "one"
-        };
+        let name = if field == EDGES { "e_1" } else { "one" };
         let mut fields = view_of(field, json!({name: member}));
         assert_eq!(validate_view_fields(&fields).is_ok(), holds, "{member}");
         drop_malformed_view_fields(&mut fields);
@@ -170,7 +151,7 @@ fn items_and_edges_hold_only_what_a_whiteboard_can_draw() {
     let shapes = ["rect", "ellipse", "diamond", "callout"];
     for (color, shape) in colors.iter().zip(shapes.iter().cycle()) {
         let drawn = json!({"kind": "shape", "shape": shape, "label": "", "color": color});
-        let fields = view_of(CANVAS_ITEMS_FIELD, json!({"one": placed(drawn)}));
+        let fields = view_of(ITEMS, json!({"one": placed(drawn)}));
         assert_eq!(validate_view_fields(&fields), Ok(()), "{color} {shape}");
     }
 }
@@ -190,12 +171,12 @@ fn a_view_holds_so_many_items_and_edges_by_names_of_their_own() {
         let one = |field, member: &Value| {
             validate_view_fields(&view_of(field, json!({name.clone(): member}))).is_ok()
         };
-        assert_eq!(one(CANVAS_ITEMS_FIELD, &sticky()), item, "item {name}");
-        assert_eq!(one(CANVAS_EDGES_FIELD, &drawn), line, "edge {name}");
+        assert_eq!(one(ITEMS, &sticky()), item, "item {name}");
+        assert_eq!(one(EDGES, &drawn), line, "edge {name}");
     }
     for (field, name, member, most) in [
-        (CANVAS_ITEMS_FIELD, "i_", sticky(), CANVAS_ITEMS_MAX),
-        (CANVAS_EDGES_FIELD, "e_", drawn, CANVAS_DRAWN_EDGES_MAX),
+        (ITEMS, "i_", sticky(), CANVAS_ITEMS_MAX),
+        (EDGES, "e_", drawn, CANVAS_DRAWN_EDGES_MAX),
     ] {
         for (count, holds) in [(most, true), (most + 1, false)] {
             let many = (0..count).map(|n| (format!("{name}{n}"), member.clone()));
@@ -212,8 +193,8 @@ fn a_whiteboard_comes_back_from_json_canvas_as_it_went() {
         "s": sticky(),
         "f": placed(json!({"kind": "frame", "title": "Intro", "color": "neutral", "order": 7})),
         "d": placed(json!({"kind": "shape", "shape": "diamond", "label": "", "color": "pink"})),
-        "w": placed(json!({"kind": "reference", "targetKind": "wiki", "targetId": page})),
-        "p": placed(json!({"kind": "reference", "targetKind": "paper", "targetId": "kim2026"})),
+        "w": reference("wiki", &page),
+        "p": reference("paper", "kim2026"),
     });
     let edges = json!({
         "e_1": {"from": card, "to": "s", "label": "so", "fromEnd": "none", "toEnd": "arrow",
@@ -221,8 +202,8 @@ fn a_whiteboard_comes_back_from_json_canvas_as_it_went() {
         "e_2": {"from": "f", "to": "d"},
         "e_gone": {"from": "s", "to": new_id()},
     });
-    let mut fields = view_of(CANVAS_ITEMS_FIELD, items.clone());
-    fields.0.insert(CANVAS_EDGES_FIELD.to_owned(), edges);
+    let mut fields = view_of(ITEMS, items.clone());
+    fields.0.insert(EDGES.to_owned(), edges);
     let mut canvas: JsonCanvas = serde_json::from_value(json!({"nodes": [
         {"id": card, "type": "text", "x": 0, "y": 0, "width": 220, "height": 76, "text": "# A"}
     ]}))
@@ -246,7 +227,7 @@ fn a_whiteboard_comes_back_from_json_canvas_as_it_went() {
     assert_eq!((cards.nodes.len(), cards.edges.len()), (1, 0));
     let back = whiteboard.whiteboard_fields(|node| (node == card).then(|| "made".to_owned()));
     let member = |field: &str| back.0[field].as_object().expect("an object").clone();
-    let (made, drawn) = (member(CANVAS_ITEMS_FIELD), member(CANVAS_EDGES_FIELD));
+    let (made, drawn) = (member(ITEMS), member(EDGES));
     let sorted = |of: Vec<&Value>| {
         let mut all: Vec<String> = of.into_iter().map(Value::to_string).collect();
         all.sort();
@@ -286,7 +267,7 @@ fn another_programs_groups_become_frames_and_its_colors_the_nearest_tints() {
     let (_, whiteboard) = read.checked().expect("parted");
     let fields = whiteboard.whiteboard_fields(|_| None);
     assert_eq!(validate_view_fields(&fields), Ok(()));
-    let mut frames: Vec<_> = fields.0[CANVAS_ITEMS_FIELD]
+    let mut frames: Vec<_> = fields.0[ITEMS]
         .as_object()
         .expect("an object")
         .values()
@@ -313,12 +294,9 @@ fn another_programs_groups_become_frames_and_its_colors_the_nearest_tints() {
 #[test]
 fn a_copy_joins_the_copies_of_its_cards_and_shows_the_page_that_went_along() {
     let (card, other, page) = (new_id(), new_id(), new_id());
-    let mut fields = view_of(
-        CANVAS_ITEMS_FIELD,
-        json!({"w": placed(json!({"kind": "reference", "targetKind": "wiki", "targetId": page}))}),
-    );
+    let mut fields = view_of(ITEMS, json!({"w": reference("wiki", &page)}));
     fields.0.insert(
-        CANVAS_EDGES_FIELD.to_owned(),
+        EDGES.to_owned(),
         json!({"e_kept": {"from": card, "to": "w"}, "e_gone": {"from": "w", "to": other}}),
     );
     let mut named: Vec<&str> = whiteboard_ids(&fields).collect();
@@ -331,9 +309,9 @@ fn a_copy_joins_the_copies_of_its_cards_and_shows_the_page_that_went_along() {
         |id| (id == card).then(|| "copy".to_owned()),
         |id| (id == page).then(|| "copied".to_owned()),
     );
-    assert_eq!(fields.0[CANVAS_ITEMS_FIELD]["w"]["targetId"], "copied");
+    assert_eq!(fields.0[ITEMS]["w"]["targetId"], "copied");
     assert_eq!(
-        fields.0[CANVAS_EDGES_FIELD],
+        fields.0[EDGES],
         json!({"e_kept": {"from": "copy", "to": "w"}})
     );
 }
@@ -343,17 +321,14 @@ fn a_copy_joins_the_copies_of_its_cards_and_shows_the_page_that_went_along() {
 #[test]
 fn a_whiteboard_goes_out_without_the_references_to_what_is_not_shown() {
     let (shown, hidden) = (new_id(), new_id());
-    let reference = |kind: &str, target: &str| {
-        placed(json!({"kind": "reference", "targetKind": kind, "targetId": target}))
-    };
     let mut fields = view_of(
-        CANVAS_ITEMS_FIELD,
+        ITEMS,
         json!({"note": sticky(), "shown": reference("wiki", &shown),
                "hidden": reference("wiki", &hidden), "paper": reference("paper", "kim2026"),
                "alike": reference("paper", &shown)}),
     );
     fields.0.insert(
-        CANVAS_EDGES_FIELD.to_owned(),
+        EDGES.to_owned(),
         json!({"e_1": {"from": "note", "to": "shown"}, "e_2": {"from": "hidden", "to": "note"},
                "e_3": {"from": "note", "to": "paper"}, "e_4": {"from": "alike", "to": "shown"}}),
     );
@@ -362,6 +337,6 @@ fn a_whiteboard_goes_out_without_the_references_to_what_is_not_shown() {
         let held = fields.0[field].as_object().expect("an object");
         held.keys().cloned().collect()
     };
-    assert_eq!(left(CANVAS_ITEMS_FIELD), ["note", "shown"]);
-    assert_eq!(left(CANVAS_EDGES_FIELD), ["e_1"]);
+    assert_eq!(left(ITEMS), ["note", "shown"]);
+    assert_eq!(left(EDGES), ["e_1"]);
 }

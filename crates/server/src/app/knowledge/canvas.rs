@@ -115,8 +115,9 @@ impl App {
     ///
     /// Returns [`IMPORT_CANVAS_DENIED`] as [`Reached::require`] does, 400 at the member
     /// of the canvas refused, for a view that is no canvas view and for one that would hold
-    /// more than a view may, a not-found error for a view that is no view of the board, 409 where the board's properties changed as
-    /// the canvas was read, and what a write of the cards refuses; nothing is made then.
+    /// more than a view may, a not-found error for a view that is no view of the board, 409
+    /// where the board's properties changed as the canvas was read, and what a write of the
+    /// cards refuses; nothing is made then.
     pub async fn import_canvas(
         &self,
         on: &Reached,
