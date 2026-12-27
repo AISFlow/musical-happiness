@@ -267,31 +267,13 @@ pub(super) async fn get_active_timer(
         ContainerKinds::SHARED,
     )
     .await?;
-    let now = now_millis();
-    // What meets the last millisecond, the latest begun first: the timer that runs, of
-    // which there is one at most, and what was logged to a time to come.
-    let query = TimeEntryQuery {
-        from: Some(now.saturating_sub(1)),
-        to: None,
-        kind: None,
-        block_id: None,
-        container_id: None,
-    };
-    let page = ListPage {
-        page: 0,
-        per_page: MAX_PER_PAGE,
-    };
-    let list = ws
+    let entry = ws
         .app
-        .list_workspace_time_entries(&ws.caller.user_id, &ws.workspace_id, &query, page)
+        .workspace_timer(&ws.workspace_id, &ws.caller.user_id)
         .await?;
-    let entry = list
-        .entries
-        .into_iter()
-        .find(|entry| entry.ended_at.is_none());
     let elapsed_minutes = entry
         .as_ref()
-        .map(|entry| (now - entry.started_at).max(0) / MINUTE_MILLIS);
+        .map(|entry| (now_millis() - entry.started_at).max(0) / MINUTE_MILLIS);
     Ok(to_json(&ActiveTimer {
         entry,
         elapsed_minutes,
@@ -360,6 +342,12 @@ mod tests {
             [(Some("board".to_owned()), 30), (None, 1)]
         );
         assert!(!truncated);
+        let many = (0..=TARGETS_GIVEN_MAX).map(|n| (Some(n.to_string()), Target::default()));
+        assert_eq!(
+            most_first(many.collect(), &mut truncated).len(),
+            TARGETS_GIVEN_MAX
+        );
+        assert!(truncated, "one is left out");
         assert_eq!(
             spent.by_day.into_iter().collect::<Vec<_>>(),
             [("1970-01-02".to_owned(), 31 * MINUTE_MILLIS)]

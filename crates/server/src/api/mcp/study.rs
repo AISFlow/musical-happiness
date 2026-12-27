@@ -4,24 +4,16 @@
 //! They enter as the tools of [`super::fsrs`] do. The two that write ask the plan
 //! (`can_use_fsrs`) where the routes ask it: in the transaction that writes.
 
-use fvoci_model::fsrs::{
-    FsrsCard, FsrsCardFilter, FsrsCardView, FsrsExportCursor, FsrsRating, FsrsState, PatchFsrsCard,
-};
+use fvoci_model::fsrs::{FsrsCardFilter, FsrsCardView, FsrsRating, FsrsState, PatchFsrsCard};
 use fvoci_model::{ApiTokenScope, ContainerKinds};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::reads::to_json;
 use super::tools::{McpPayload, ToolError, enter};
-use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
 use crate::auth::now_millis;
 use crate::error::AppError;
-
-/// How many cards are read at once to count them.
-const CARDS_READ: i64 = 500;
-/// The most reads of [`CARDS_READ`] cards `get_fsrs_stats` counts.
-const READS_MAX: usize = 10;
 
 /// Arguments for `get_fsrs_stats`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -84,32 +76,30 @@ struct FsrsStats {
     can_use_fsrs: bool,
     deck_container_id: Option<String>,
     counted: StateCounts,
-    /// Whether there are more cards than were counted by their state.
-    truncated: bool,
 }
 
 /// Cards counted by where they are in their learning.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 struct StateCounts {
-    total: u32,
-    due: u32,
-    new: u32,
-    learning: u32,
-    review: u32,
-    relearning: u32,
+    total: u64,
+    due: u64,
+    new: u64,
+    learning: u64,
+    review: u64,
+    relearning: u64,
 }
 
 impl StateCounts {
-    fn add(&mut self, card: &FsrsCard, now: i64) {
-        self.total += 1;
-        self.due += u32::from(card.due_at <= now);
-        let state = match card.state {
-            FsrsState::New => &mut self.new,
-            FsrsState::Learning => &mut self.learning,
-            FsrsState::Review => &mut self.review,
-            FsrsState::Relearning => &mut self.relearning,
-        };
-        *state += 1;
+    /// Adds the `cards` in `state`, of which `due` are due.
+    fn add(&mut self, (state, cards, due): (FsrsState, u64, u64)) {
+        self.total += cards;
+        self.due += due;
+        match state {
+            FsrsState::New => self.new += cards,
+            FsrsState::Learning => self.learning += cards,
+            FsrsState::Review => self.review += cards,
+            FsrsState::Relearning => self.relearning += cards,
+        }
     }
 }
 
@@ -152,50 +142,21 @@ pub(super) async fn get_fsrs_stats(
         .app
         .list_my_fsrs_cards(&ws.workspace_id, user_id, &one, now)
         .await?;
-    let (counted, truncated) = count_states(&ws, deck.as_deref(), now).await?;
+    let mut counted = StateCounts::default();
+    for state in ws
+        .app
+        .count_my_fsrs_cards_by_state((&ws.workspace_id, user_id), deck.as_deref(), now)
+        .await?
+    {
+        counted.add(state);
+    }
     Ok(to_json(&FsrsStats {
         due_count: all.due_count,
         total_count: all.total_count,
         can_use_fsrs: all.can_use_fsrs,
         deck_container_id: deck,
         counted,
-        truncated,
     })?)
-}
-
-/// The caller's cards of `deck`, or all of them, by their state; whether there are more
-/// than were read.
-async fn count_states(
-    ws: &InWorkspace,
-    deck: Option<&str>,
-    now: i64,
-) -> Result<(StateCounts, bool), AppError> {
-    let mut counted = StateCounts::default();
-    let mut after: Option<FsrsExportCursor> = None;
-    for _ in 0..READS_MAX {
-        let cards = ws
-            .app
-            .export_anki_tsv_page(
-                &ws.workspace_id,
-                &ws.caller.user_id,
-                deck,
-                after.as_ref(),
-                CARDS_READ,
-            )
-            .await?;
-        for card in &cards {
-            counted.add(card, now);
-        }
-        let full = i64::try_from(cards.len()).is_ok_and(|read| read >= CARDS_READ);
-        let Some(last) = cards.last().filter(|_| full) else {
-            return Ok((counted, false));
-        };
-        after = Some(FsrsExportCursor {
-            created_at: last.created_at,
-            id: last.id.clone(),
-        });
-    }
-    Ok((counted, true))
 }
 
 /// Records how well the caller recalled a card of theirs, which schedules it anew.

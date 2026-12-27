@@ -2,9 +2,9 @@
 //! days, of every kind the caller reads there, in one list.
 //!
 //! The cards, meetings, exams, reviews and units are the caller's calendar feed and study
-//! plan (`App::agenda_between`); the trips come through [`enter_trips`], the one door a
-//! token has to them, and the bookings are those of the caller's own links. A diary is
-//! none of these, and a person's own space has no such calendar.
+//! plan (`App::agenda_between`); the trips come through the door that is theirs alone, one
+//! request with the rest ([`enter_with_trips`]), and the bookings are those of the caller's
+//! own links. A diary is none of these, and a person's own space has no such calendar.
 
 use fvoci_model::scheduling::booking::{BookedSlot, BookingStatus};
 use fvoci_model::{ApiTokenScope, ContainerKinds, TimeZone, day_at, days_between};
@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 
 use super::bookings::{BookingsAsked, bookings_of};
 use super::reads::to_json;
-use super::tools::{McpPayload, ToolError, enter, enter_trips};
+use super::tools::{McpPayload, ToolError, enter_with_trips};
 use crate::api::booking_pages::host_of;
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller, Device};
@@ -27,6 +27,8 @@ const EVENTS_GIVEN_MAX: usize = 200;
 /// How many trips are read at once, and the most times.
 const TRIPS_READ: u32 = 50;
 const TRIP_READS_MAX: u64 = 4;
+/// How many bookings are read, the latest first.
+const BOOKINGS_READ: usize = 500;
 
 /// Arguments for `list_calendar_events`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -72,6 +74,9 @@ struct CalendarEvent {
     /// The board, course or trip; `null` for a booking whose card is not there with it.
     container_id: Option<String>,
     container_title: Option<String>,
+    /// The unit a review is of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit_id: Option<String>,
 }
 
 /// Lists what is dated in a workspace within a window of days.
@@ -97,7 +102,7 @@ pub(super) async fn list_calendar_events(
             "to is from's day or a later one, and the window at most 92 days",
         ));
     }
-    let ws = enter(
+    let (ws, trips) = enter_with_trips(
         app,
         caller,
         &workspace_id,
@@ -125,18 +130,20 @@ pub(super) async fn list_calendar_events(
             ends_at: item.ends_at,
             container_id: Some(item.container_id),
             container_title: Some(item.container_title),
+            unit_id: item.unit_id,
         })
         .collect();
+    let (first, last) = App::span_of(window, &zone).unzip();
     let asked = BookingsAsked {
+        link: None,
+        window: (first, last),
         status: Some(BookingStatus::Booked),
-        ..BookingsAsked::default()
     };
-    let (slots, more) = bookings_of(&ws, asked).await?;
+    let (slots, more) = bookings_of(&ws, asked, BOOKINGS_READ).await?;
     truncated |= more;
     for slot in slots {
         add_booking(slot, &zone, window, &mut events);
     }
-    let trips = enter_trips(app, caller, &workspace_id, ApiTokenScope::Read).await?;
     truncated |= add_trips(&trips, window, &mut events).await?;
     events.sort_unstable();
     truncated |= events.len() > limit;
@@ -176,6 +183,7 @@ fn add_booking(
         ends_at: Some(slot.slot_end),
         container_id: None,
         container_title: None,
+        unit_id: None,
     };
     if !in_window(&event, window) {
         return;
@@ -191,7 +199,7 @@ fn add_booking(
 }
 
 /// Adds the trips the caller reads that have a day in `window`, of the newest; whether
-/// there are more than were read. `trips` is the workspace as [`enter_trips`] enters it.
+/// there are more than were read. `trips` is the workspace as `enter_trips` enters it.
 async fn add_trips(
     trips: &InWorkspace,
     window: (&str, &str),
@@ -218,6 +226,7 @@ async fn add_trips(
                 ends_at: None,
                 container_id: Some(trip.container.id),
                 container_title: Some(trip.container.title),
+                unit_id: None,
             };
             if in_window(&event, window) {
                 events.push(event);

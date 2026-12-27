@@ -2,6 +2,9 @@
 //! a workspace, the booking links of the person with what was booked, and the intake forms
 //! of a board; and the one thing it changes there, a booking cancelled.
 
+use std::time::Instant;
+
+use fvoci_server::auth::api_token::ORGANIZATION_TOKEN_REQUESTS_PER_MINUTE;
 use serde_json::{Value, json};
 
 use super::boards::{day, due};
@@ -11,7 +14,8 @@ use crate::api_tokens::agent_writing;
 use crate::booking_pages::{claim, every_day};
 use crate::calendar_feed::{create_card, due_board, seed_course_with_events};
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID};
-use crate::mcp::{agent_of, called, refused};
+use crate::mcp::{agent_of, called, refused, request, send};
+use crate::org_admin::org_of;
 use crate::own_space::own_workspace;
 
 /// A booking link of the first user, and a time booked through it by somebody outside.
@@ -142,6 +146,7 @@ async fn everything_dated_in_the_window_is_in_one_list_by_its_day() {
         json!({"from": day(0), "to": day(-1)}),
         json!({"from": "2026-02-30", "to": day(0)}),
         json!({"from": day(0), "to": day(1), "limit": 201}),
+        json!({"from": day(0), "to": day(1), "limit": 0}),
         json!({"from": day(0)}),
     ] {
         let code = rpc_code(&agent, "list_calendar_events", &here(&wrong)).await;
@@ -150,6 +155,135 @@ async fn everything_dated_in_the_window_is_in_one_list_by_its_day() {
     let own = own_workspace(owner).await.id;
     let of_own = refused(&agent, "list_calendar_events", &in_workspace(&own, &window)).await;
     assert_eq!(of_own["status"], 404, "{of_own}");
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_card_due_over_days_is_told_of_while_it_is_under_way() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let owner = &ts.client;
+    let me = owner.me().await.id;
+    let board = due_board(owner, TEST_WS, "private", "Release").await;
+    let days = |from: i64, to: i64| json!({"from": day(from), "to": day(to)});
+    let hours = |from: i64, to: i64| {
+        let now = fvoci_server::auth::now_millis();
+        json!({"from": now + from * 86_400_000, "to": now + to * 86_400_000})
+    };
+    for (title, due) in [
+        ("under way", days(-2, 40)),
+        ("begins last", days(20, 21)),
+        ("ends first", days(-9, -1)),
+        ("by the hour", hours(-5, 40)),
+        ("over", days(-9, -2)),
+        ("to come", days(21, 40)),
+        ("to come by the hour", hours(22, 40)),
+    ] {
+        create_card(owner, TEST_WS, &board, title, &me, due, "todo").await;
+    }
+    // On a board with another date before the one its cards are due by.
+    let properties = json!([
+        {"id": "seen", "name": "Seen", "type": "date"},
+        {"id": "due", "name": "Due", "type": "date"},
+        {"id": "assignee", "name": "Assignee", "type": "person"},
+    ]);
+    let second = json!({"title": "Second", "visibility": "private",
+                        "dueDatePropertyId": "due", "cardProperties": properties});
+    let second = made(owner, "boards", &second).await;
+    let card = json!({"title": "by its board", "properties": {
+        "assignee": me, "seen": {"from": day(60)}, "due": days(0, 40)}});
+    made(owner, &format!("boards/{second}/cards"), &card).await;
+
+    let agent = agent_of(&ts, owner, "read", &[TEST_WORKSPACE_ID]).await;
+    let window = here(&json!({"from": day(-1), "to": day(20)}));
+    let told = called(&agent, "list_calendar_events", &window).await;
+    assert_eq!(
+        each(&told, "events", "title"),
+        [
+            "ends first",
+            "by the hour",
+            "under way",
+            "by its board",
+            "begins last"
+        ],
+        "{told}"
+    );
+    let under_way = &told["events"][2];
+    assert_eq!(
+        (&under_way["date"], &under_way["endDate"]),
+        (&json!(day(-2)), &json!(day(40)))
+    );
+    assert_eq!(told["truncated"], false);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_calendar_names_a_review_beside_its_unit_and_counts_as_one_request() {
+    let ts = Setup::native().start().await.init_basic().await;
+    seed_course_with_events(&ts.client, TEST_WS, &day(0)).await;
+    let agent = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let limits = ts.app.authenticator().token_limits();
+    let org_id = org_of(&ts).await;
+    for _ in 2..ORGANIZATION_TOKEN_REQUESTS_PER_MINUTE {
+        let counted = limits.admit_organization(&org_id, Instant::now());
+        counted.expect("within the minute's requests");
+    }
+    // The last two requests the organization's tokens have this minute: the one, trips and
+    // all, is not two.
+    let window = here(&json!({"from": day(-1), "to": day(20)}));
+    let told = called(&agent, "list_calendar_events", &window).await;
+    let events = told["events"].as_array().expect("events");
+    let review = events.iter().find(|event| event["kind"] == "review");
+    let review = review.unwrap_or_else(|| panic!("a review in {told}"));
+    let of_course = here(&json!({"courseId": review["containerId"]}));
+    let listed = called(&agent, "list_unit_reviews", &of_course).await;
+    let named = listed["reviews"].as_array().expect("reviews").iter();
+    let named =
+        named.filter(|one| (&one["id"], &one["unitId"]) == (&review["id"], &review["unitId"]));
+    assert_eq!(named.count(), 1, "{listed}");
+    assert!(review["unitId"].is_string() && events[0].get("unitId").is_none());
+    let call = json!({"name": "list_calendar_events", "arguments": window});
+    let held = send(&agent, &request("tools/call", &call)).await;
+    assert_eq!(held.error_reason(), "token_rate_limited", "{}", held.text());
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_booking_is_found_behind_all_that_was_cancelled_after_it() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let slot = booked(&ts).await;
+    let store = ts.app.store().system();
+    let seeded = store.execute_unchecked(
+        "INSERT INTO booking_slots (id, org_id, page_id, host_id, slot_start, slot_end, \
+             guest_name, guest_email, status, created_at, cancelled_at) \
+         SELECT gen_random_uuid(), org_id, page_id, host_id, \
+             slot_start + n * interval '1 minute', slot_end + n * interval '1 minute', \
+             'bo', 'bo@example.com', 'cancelled', created_at, created_at \
+         FROM booking_slots CROSS JOIN generate_series(1, 501) AS n",
+    );
+    seeded.await.expect("seeded");
+    let agent = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    for (asked, names, truncated) in [
+        (json!({"status": "booked", "limit": 1}), vec!["ada"], false),
+        (json!({"to": slot.start, "limit": 1}), vec!["ada"], false),
+        (
+            json!({"to": slot.start + 60_000, "limit": 1}),
+            vec!["bo"],
+            true,
+        ),
+        (
+            json!({"to": slot.start + 60_000, "limit": 2, "bookingLinkId": slot.link}),
+            vec!["bo", "ada"],
+            false,
+        ),
+    ] {
+        let told = called(&agent, "list_bookings", &here(&asked)).await;
+        assert_eq!(each(&told, "bookings", "guestName"), names, "{asked}");
+        assert_eq!(told["truncated"], truncated, "{asked}");
+    }
+    let window = here(&json!({"from": day(-1), "to": day(20)}));
+    let told = called(&agent, "list_calendar_events", &window).await;
+    assert_eq!(each(&told, "events", "title"), ["ada"], "{told}");
+    assert_eq!(told["truncated"], false, "{told}");
     ts.teardown().await;
 }
 
@@ -203,6 +337,7 @@ async fn a_booking_is_listed_to_its_host_without_the_email_and_cancelled_once_to
     }
     for wrong in [
         json!({"limit": 201}),
+        json!({"limit": 0}),
         json!({"from": 2, "to": 1}),
         json!({"status": "confirmed"}),
     ] {
@@ -253,6 +388,11 @@ async fn the_forms_of_a_board_are_listed_to_its_admin_without_their_address() {
     );
     let asked = f.form["fields"].as_array().map(Vec::len);
     assert_eq!(form["fields"].as_array().map(Vec::len), asked, "{told}");
+    assert_eq!(told["truncated"], false, "{told}");
+    let steps = json!({"propertyId": "steps", "label": "Steps", "required": true,
+                       "conditions": [{"propertyId": "kind", "equalsOptionId": "bug"}],
+                       "conditionMode": "all"});
+    assert_eq!(form["fields"][1], steps, "{told}");
     assert!(!told.to_string().contains(&f.token()), "{told}");
     // The board is open to every member, and its forms to its admins.
     let other = agent_of(&f.ts, &f.ts.client2, "read", &[TEST_WORKSPACE_ID]).await;

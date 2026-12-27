@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 
 pub(super) use self::catalog::listed_for;
 use self::entry::ENTERED_SHARED_ORG;
-pub(super) use self::entry::{enter, enter_trips};
+pub(super) use self::entry::{enter, enter_trips, enter_with_trips};
 pub(super) use self::registry::{TOOLS, Tool};
 use super::arguments::NoArguments;
 pub(super) use super::rpc::McpPayload;

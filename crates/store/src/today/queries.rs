@@ -2,13 +2,14 @@
 
 use fvoci_model::goal::TodayGoalCheckin;
 use fvoci_model::{
-    BlockType, ContainerKind, ContainerKinds, OrgKind, TODAY_SECTION_LIMIT, TodayCardItem,
-    TodayMeetingItem, TodayReviewEntry, TodayUnitEntry, TodayWorkspaceMeta, WorkspaceRole,
-    WorkspaceToday,
+    BlockType, ContainerKind, ContainerKinds, OrgKind, TEMPLATE_FIELD, TODAY_SECTION_LIMIT,
+    TodayCardItem, TodayMeetingItem, TodayReviewEntry, TodayUnitEntry, TodayWorkspaceMeta,
+    WorkspaceRole, WorkspaceToday,
 };
 
 use super::rows::today_card_from_row;
 use super::{TodayWindow, push_board_read_filter};
+use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
@@ -159,15 +160,15 @@ where
     })
 }
 
-/// Builds the workspace `'Today'` due-cards query (literal `is_template = false` and
-/// `is_done = false` so PostgreSQL generic prepared plans prove partial index predicates).
-pub(crate) fn workspace_today_cards_sql(
+/// The query for the incomplete cards with a due date given to `user_id` on the boards of
+/// `workspace_id` they read, as [`today_card_from_row`] reads them, up to its order (literal
+/// `is_template = false` and `is_done = false` so PostgreSQL generic prepared plans prove
+/// partial index predicates).
+fn assigned_cards_sql(
     scope: &Scope<'_>,
     workspace_id: &str,
     user_id: &str,
-    sql_max_due_date: &str,
 ) -> Result<Sql, StoreError> {
-    let fetch_limit = i64::try_from(TODAY_SECTION_LIMIT + 32).unwrap_or(132);
     let org = scope.org()?;
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
@@ -190,17 +191,84 @@ pub(crate) fn workspace_today_cards_sql(
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
         .push(" AND b.is_done = false")
         .push(" AND b.due_date IS NOT NULL")
-        .push_bind(" AND b.due_date <= ", sql_max_due_date)
         .push_bind(" AND w.org_id = ", org.clone())
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("ca", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]));
     push_board_read_filter(&mut sql, scope, Some(org), &inherited);
-    sql.push_bind(
-        " ORDER BY b.due_date ASC, b.created_at ASC, b.id ASC LIMIT ",
-        fetch_limit,
-    );
     Ok(sql)
+}
+
+/// Builds the workspace `'Today'` due-cards query.
+pub(crate) fn workspace_today_cards_sql(
+    scope: &Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+    sql_max_due_date: &str,
+) -> Result<Sql, StoreError> {
+    let fetch_limit = i64::try_from(TODAY_SECTION_LIMIT + 32).unwrap_or(132);
+    let mut sql = assigned_cards_sql(scope, workspace_id, user_id)?;
+    sql.push_bind(" AND b.due_date <= ", sql_max_due_date)
+        .push_bind(
+            " ORDER BY b.due_date ASC, b.created_at ASC, b.id ASC LIMIT ",
+            fetch_limit,
+        );
+    Ok(sql)
+}
+
+impl Store {
+    /// The incomplete cards given to `user_id` on the boards of `workspace_id` they read
+    /// that are overdue or due by the end of the day `last_day` (`YYYY-MM-DD`), which ends
+    /// for them at `ends_at`: the first to be due first, at most `limit`, on their days as
+    /// `day_of_millis` tells them, `today` being theirs.
+    ///
+    /// The statement alone chooses and orders them, so that one more than is wanted tells
+    /// whether there are more: a card due at a time is due then, one due on a day at the
+    /// end of it, as many whole days before `ends_at` as it is before `last_day`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
+    /// [`StoreError::Database`] if the query fails.
+    pub async fn workspace_cards_due_by<F>(
+        &self,
+        (workspace_id, user_id): (&str, &str),
+        (today, last_day, ends_at): (&str, &str, i64),
+        day_of_millis: F,
+        limit: i64,
+    ) -> Result<Vec<TodayCardItem>, StoreError>
+    where
+        F: Fn(i64) -> Option<String>,
+    {
+        self.with_conn(async |scope| {
+            let mut sql = assigned_cards_sql(scope, workspace_id, user_id)?;
+            sql.push(" AND ")
+                .push(&scope.json_is_not_true("b.fields", TEMPLATE_FIELD))
+                .push_bind(
+                    " AND CASE WHEN b.due_at IS NULL THEN b.due_date <= ",
+                    last_day,
+                )
+                .push_bind(" ELSE b.due_at < ", Time(ends_at))
+                .push_bind(" END ORDER BY COALESCE(b.due_at, ", Time(ends_at))
+                .push_bind(" - (", last_day)
+                .push("::date - b.due_date::date) * interval '24 hours') ASC, b.id ASC LIMIT ")
+                .bind(limit);
+            let unnamed = TodayWorkspaceMeta::default();
+            let rows = scope.fetch_all(sql).await?;
+            let mut cards = Vec::with_capacity(rows.len());
+            for row in &rows {
+                cards.extend(today_card_from_row(
+                    row,
+                    &unnamed,
+                    today,
+                    last_day,
+                    &day_of_millis,
+                )?);
+            }
+            Ok(cards)
+        })
+        .await
+    }
 }
 
 async fn workspace_today_cards_in<F>(

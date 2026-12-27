@@ -25,6 +25,8 @@ use crate::permissions::ContainerPermission;
 const BACKLINKS_GIVEN_MAX: u32 = 200;
 /// How many nodes `get_workspace_graph` gives unless told.
 const GRAPH_NODES_GIVEN: usize = 100;
+/// The most kinds of node it is asked for: as many as there are.
+const GRAPH_KINDS_MAX: usize = 8;
 /// How many revisions `list_page_revisions` gives unless told, and at most.
 const REVISIONS_GIVEN: u32 = 20;
 const REVISIONS_GIVEN_MAX: u32 = 100;
@@ -235,6 +237,13 @@ fn graph_asked(arguments: GetWorkspaceGraphArguments) -> Result<(String, GraphAs
         return Err(ToolError::arguments(
             "a graph has focusId or containerId, not both",
         ));
+    }
+    if arguments
+        .kinds
+        .as_ref()
+        .is_some_and(|kinds| kinds.len() > GRAPH_KINDS_MAX)
+    {
+        return Err(ToolError::arguments("kinds are at most 8"));
     }
     let kinds = arguments
         .kinds

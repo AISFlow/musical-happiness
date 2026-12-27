@@ -1639,7 +1639,6 @@
           },
           "limit": {
             "description": "How many cards to give (1 to 100; 50 if left out).",
-            "format": "int32",
             "maximum": 100,
             "minimum": 1,
             "type": [
@@ -1706,7 +1705,7 @@
         "readOnlyHint": true,
         "title": "Intake forms of a board"
       },
-      "description": "The intake forms of a board the caller administers: what each asks, whether it is open (enabled) and how many cards it took. Their public addresses are not told.",
+      "description": "The intake forms of a board the caller administers: what each asks, by which earlier answers a field is shown (conditions, conditionMode), whether it is open (enabled) and how many cards it took. Their public addresses are not told.",
       "inputSchema": {
         "additionalProperties": false,
         "description": "Arguments for `list_board_forms`.",
@@ -2067,7 +2066,7 @@
         "readOnlyHint": true,
         "title": "Calendar of a workspace"
       },
-      "description": "What is dated in the workspace within at most 92 days, the earliest first: the caller's incomplete cards by when they are due, course meetings and exams, their pending reviews and planned units, trips, and what was booked through their links. Never a diary; not in a person's own space (404).",
+      "description": "What is dated in the workspace within at most 92 days, the earliest first: the caller's incomplete cards over the days they are due, course meetings and exams, their pending reviews (of a unit: unitId) and planned units, trips, and what was booked through their links. Never a diary; not in a person's own space (404).",
       "inputSchema": {
         "additionalProperties": false,
         "description": "Arguments for `list_calendar_events`.",
@@ -2138,7 +2137,7 @@
         "readOnlyHint": true,
         "title": "Bookings of my links"
       },
-      "description": "What was booked through the caller's links, the latest first: when, the guest's name and note (never their email), and the card it became. Not in a person's own space (404).",
+      "description": "What was booked through the caller's links, the latest first: when, the guest's name and note, and the card it became. The guest's email (guestEmail) is left out of these records. Not in a person's own space (404).",
       "inputSchema": {
         "additionalProperties": false,
         "description": "Arguments for `list_bookings`.",

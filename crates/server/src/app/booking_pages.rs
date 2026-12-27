@@ -10,7 +10,7 @@
 use fvoci_model::new_id;
 use fvoci_model::scheduling::booking::{
     BookedSlot, BookingClaim, BookingClaimed, BookingPage, BookingPagePatch, BookingPageSettings,
-    PublicBookingPage, SLOT_NOT_OFFERED,
+    BookingStatus, PublicBookingPage, SLOT_NOT_OFFERED,
 };
 use fvoci_store::{HostPage, OpenBooking, SlotClaim, StoreError, Taken};
 
@@ -175,6 +175,34 @@ impl App {
             .booked_slots(of.stored())
             .await?
             .ok_or_else(|| AppError::not_found(PAGE))
+    }
+
+    /// The slots booked through the pages of `host_id` on the boards of `workspace_id`, or
+    /// through their page `page_id` alone, that end after `from`, start by `to` and are of
+    /// `status`, where those are given: the latest first, at most `limit`, and whether
+    /// there are more.
+    ///
+    /// # Errors
+    ///
+    /// Returns not found for a page that is not theirs.
+    pub(crate) async fn booked_slots_between(
+        &self,
+        host: (&str, &str),
+        page_id: Option<&str>,
+        window: (Option<i64>, Option<i64>),
+        status: Option<BookingStatus>,
+        limit: usize,
+    ) -> Result<(Vec<BookedSlot>, bool), AppError> {
+        // One more than is wanted tells whether there are more.
+        let read = i64::try_from(limit).map_or(i64::MAX, |limit| limit.saturating_add(1));
+        let mut slots = self
+            .store()
+            .booked_slots_between(host, page_id, window, status, read)
+            .await?
+            .ok_or_else(|| AppError::not_found(PAGE))?;
+        let more = slots.len() > limit;
+        slots.truncate(limit);
+        Ok((slots, more))
     }
 
     /// Cancels the slot `slot_id` booked through the page `of` names: its

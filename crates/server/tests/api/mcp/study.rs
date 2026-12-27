@@ -56,9 +56,10 @@ async fn review_cards_are_counted_rated_and_changed_by_their_owner_alone() {
     let all = called(&reader, "get_fsrs_stats", &here(&json!({}))).await;
     let numbers = json!([all["dueCount"], all["totalCount"], all["canUseFsrs"]]);
     assert_eq!(numbers, json!([1, 2, true]), "{all}");
+    let counted = &all["counted"];
     assert_eq!(
-        (&all["counted"]["total"], &all["counted"]["new"]),
-        (&json!(2), &json!(1)),
+        (&counted["total"], &counted["due"], &counted["new"]),
+        (&json!(2), &json!(1), &json!(1)),
         "{all}"
     );
     let of_deck = here(&json!({"deckContainerId": deck}));
@@ -221,5 +222,31 @@ async fn time_is_summed_up_for_its_owner_within_the_window_and_the_running_timer
         refused(&other, "get_fsrs_stats", &unknown).await["status"],
         404
     );
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn the_running_timer_is_told_of_whatever_was_logged_to_a_time_to_come() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = due_board(&ts.client, TEST_WS, "private", "Release").await;
+    let start = json!({"workspaceId": TEST_WORKSPACE_ID, "containerId": board, "kind": "work",
+                       "note": ""});
+    let started = ts.client.post("/users/me/time/start", &start).await;
+    started.check_created();
+    // As many as one read of the entries holds, each begun after the timer.
+    let store = ts.app.store().system();
+    let seeded = store.execute_unchecked(
+        "INSERT INTO time_entries (id, org_id, user_id, workspace_id, kind, started_at, \
+             ended_at, created_at, updated_at) \
+         SELECT gen_random_uuid(), org_id, user_id, workspace_id, kind, \
+             started_at + n * interval '1 day', started_at + (n + 1) * interval '1 day', \
+             created_at, updated_at \
+         FROM time_entries CROSS JOIN generate_series(1, 1000) AS n",
+    );
+    seeded.await.expect("seeded");
+    let reader = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let running = called(&reader, "get_active_timer", &here(&json!({}))).await;
+    assert_eq!(running["entry"]["containerId"], board, "{running}");
+    assert_eq!(running["entry"]["endedAt"], Value::Null, "{running}");
     ts.teardown().await;
 }

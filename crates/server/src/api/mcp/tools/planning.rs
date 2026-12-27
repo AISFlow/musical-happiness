@@ -23,8 +23,9 @@ impl Tool {
                  properties its cards take, its due date property and when a card is done."
             }
             Self::ListBoardForms => {
-                "The intake forms of a board the caller administers: what each asks, whether it is \
-                 open (enabled) and how many cards it took. Their public addresses are not told."
+                "The intake forms of a board the caller administers: what each asks, by which \
+                 earlier answers a field is shown (conditions, conditionMode), whether it is open \
+                 (enabled) and how many cards it took. Their public addresses are not told."
             }
             Self::ListPageBacklinks => {
                 "The pages, cards and units whose body or comments link to a page, card or unit, the \
@@ -60,9 +61,9 @@ impl Tool {
             }
             Self::ListCalendarEvents => {
                 "What is dated in the workspace within at most 92 days, the earliest first: the \
-                 caller's incomplete cards by when they are due, course meetings and exams, their \
-                 pending reviews and planned units, trips, and what was booked through their links. \
-                 Never a diary; not in a person's own space (404)."
+                 caller's incomplete cards over the days they are due, course meetings and exams, \
+                 their pending reviews (of a unit: unitId) and planned units, trips, and what was \
+                 booked through their links. Never a diary; not in a person's own space (404)."
             }
             Self::ListBookingLinks => {
                 "The booking pages (office hours) the caller hosts: title, weekly windows, slot \
@@ -71,8 +72,8 @@ impl Tool {
             }
             Self::ListBookings => {
                 "What was booked through the caller's links, the latest first: when, the guest's name \
-                 and note (never their email), and the card it became. Not in a person's own space \
-                 (404)."
+                 and note, and the card it became. The guest's email (guestEmail) is left out of \
+                 these records. Not in a person's own space (404)."
             }
             Self::ReviewFsrsCard => {
                 "Record how well the caller recalled a review card of theirs (again, hard, good or \

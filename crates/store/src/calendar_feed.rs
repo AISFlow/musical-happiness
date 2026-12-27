@@ -168,27 +168,58 @@ impl Store {
         user_id: &str,
         window: &CalendarFeedWindow<'_>,
     ) -> Result<WorkspaceCalendarFeedItems, StoreError> {
+        let of = (workspace_id, user_id);
+        self.feed_items(of, window, CardsHeld::DueIn).await
+    }
+
+    /// As [`Store::workspace_calendar_feed_items`], with every card whose due range has a
+    /// day in the window: one that is under way in it too, due after its end.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::workspace_calendar_feed_items`].
+    pub async fn workspace_agenda_items(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        window: &CalendarFeedWindow<'_>,
+    ) -> Result<WorkspaceCalendarFeedItems, StoreError> {
+        let of = (workspace_id, user_id);
+        self.feed_items(of, window, CardsHeld::UnderWayIn).await
+    }
+
+    async fn feed_items(
+        &self,
+        (workspace_id, user_id): (&str, &str),
+        window: &CalendarFeedWindow<'_>,
+        held: CardsHeld,
+    ) -> Result<WorkspaceCalendarFeedItems, StoreError> {
         self.with_conn(async |scope| {
-            let cards = query_cards(scope, workspace_id, user_id, window).await?;
-            let meetings = query_meetings(scope, workspace_id, user_id, window).await?;
-            let exams = query_exams(scope, workspace_id, user_id, window).await?;
-            let reviews = query_reviews(scope, workspace_id, user_id, window).await?;
             Ok(WorkspaceCalendarFeedItems {
-                cards,
-                meetings,
-                exams,
-                reviews,
+                cards: query_cards(scope, (workspace_id, user_id), window, held).await?,
+                meetings: query_meetings(scope, workspace_id, user_id, window).await?,
+                exams: query_exams(scope, workspace_id, user_id, window).await?,
+                reviews: query_reviews(scope, workspace_id, user_id, window).await?,
             })
         })
         .await
     }
 }
 
+/// Which cards a window holds.
+#[derive(Debug, Clone, Copy)]
+enum CardsHeld {
+    /// Those due in it.
+    DueIn,
+    /// Those due in it or after it whose range began by its end.
+    UnderWayIn,
+}
+
 async fn query_cards(
     scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
+    (workspace_id, user_id): (&str, &str),
     window: &CalendarFeedWindow<'_>,
+    held: CardsHeld,
 ) -> Result<Vec<CalendarFeedCard>, StoreError> {
     let org = scope.org()?;
     let inherited = inherited_members_source(scope);
@@ -213,51 +244,64 @@ async fn query_cards(
         .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
         .push(" AND c.is_template = false")
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
-        .push(" AND b.is_done = false")
-        .push(" AND b.due_date IS NOT NULL")
+        .push(" AND b.is_done = false AND b.due_date IS NOT NULL AND ")
+        .push(&scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD))
         .push_bind(" AND b.due_date >= ", window.min_date)
-        .push_bind(" AND b.due_date <= ", window.max_date)
-        .push_bind(" AND w.org_id = ", org.clone())
+        .push_bind(" AND (b.due_date <= ", window.max_date);
+    if let CardsHeld::UnderWayIn = held {
+        push_or_begun_by_the_end(&mut sql, window);
+    }
+    sql.push_bind(") AND w.org_id = ", org.clone())
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
         .push_bind(" AND o.is_system = ", false)
         .push_bind(" AND w.is_system = ", false)
-        .push(" AND w.deleted_at IS NULL")
-        .push(" AND o.deleted_at IS NULL")
+        .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("ca", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]));
     push_container_read_filter(&mut sql, scope, org, &inherited);
-    sql.push_bind(
-        " ORDER BY CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ",
-        Time(window.now_millis),
-    )
-    .push_bind(
-        ") OR (b.due_at IS NULL AND b.due_date >= ",
-        window.today_date,
-    )
-    .push(") THEN 0 ELSE 1 END ASC, CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
-    .bind(Time(window.now_millis))
-    .push_bind(
-        ") OR (b.due_at IS NULL AND b.due_date >= ",
-        window.today_date,
-    )
-    .push(") THEN b.due_date END ASC, CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
-    .bind(Time(window.now_millis))
-    .push_bind(
-        ") OR (b.due_at IS NULL AND b.due_date >= ",
-        window.today_date,
-    )
-    .push(") THEN CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END END ASC, CASE WHEN b.due_at IS NOT NULL AND b.due_at >= ")
-    .bind(Time(window.now_millis))
-    .push(" THEN b.due_at END ASC, b.due_date DESC, CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END ASC, b.due_at DESC, b.id ASC LIMIT ")
-    .bind(window.limit);
+    let (now, today) = (window.now_millis, window.today_date);
+    let push_upcoming = |sql: &mut Sql| {
+        sql.push("CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
+            .bind(Time(now))
+            .push_bind(") OR (b.due_at IS NULL AND b.due_date >= ", today)
+            .push(") THEN ");
+    };
+    sql.push(" ORDER BY ");
+    push_upcoming(&mut sql);
+    sql.push("0 ELSE 1 END ASC, ");
+    push_upcoming(&mut sql);
+    sql.push("b.due_date END ASC, ");
+    push_upcoming(&mut sql);
+    sql.push("CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END END ASC, ")
+        .push_bind("CASE WHEN b.due_at IS NOT NULL AND b.due_at >= ", Time(now))
+        .push(
+            " THEN b.due_at END ASC, b.due_date DESC, \
+             CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END ASC, b.due_at DESC, b.id ASC LIMIT ",
+        )
+        .bind(window.limit);
 
     let rows = scope.fetch_all(sql).await?;
-    let mut cards = Vec::with_capacity(rows.len());
-    for row in &rows {
-        if let Some(card) = card_from_row(row)? {
-            cards.push(card);
-        }
-    }
-    Ok(cards)
+    rows.iter()
+        .filter_map(|row| card_from_row(row).transpose())
+        .collect()
+}
+
+/// Appends, for the cards due later, that the due range of the card `b` began by the end
+/// of the window: the `from` of its value of the property its board `c` takes for the due
+/// date ([`fvoci_model::due_date_property_of`]), a day or a time. No column holds it.
+fn push_or_begun_by_the_end(sql: &mut Sql, window: &CalendarFeedWindow<'_>) {
+    sql.push(" OR (SELECT CASE jsonb_typeof(due.value -> 'from') WHEN 'string' THEN ")
+        .push_bind("due.value ->> 'from' <= ", window.max_date)
+        .push(" WHEN 'number' THEN (due.value -> 'from')::numeric <= ")
+        .bind(window.max_millis)
+        .push(" ELSE false END FROM (SELECT b.fields -> '")
+        .push(fvoci_model::CARD_VALUES_FIELD)
+        .push(
+            "' -> (SELECT p.value ->> 'id' \
+             FROM jsonb_array_elements(c.card_properties) WITH ORDINALITY AS p(value, place) \
+             WHERE p.value ->> 'type' = 'date' \
+             ORDER BY p.value ->> 'id' = c.due_date_property_id DESC NULLS LAST, p.place \
+             LIMIT 1) AS value) AS due)",
+        );
 }
 
 async fn query_meetings(

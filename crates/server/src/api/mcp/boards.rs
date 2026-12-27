@@ -9,8 +9,7 @@ use std::collections::BTreeMap;
 use fvoci_model::scheduling::deadline::{deadline_point, due_mode_of};
 use fvoci_model::{
     ApiTokenScope, Block, BlockType, Card, CardPropertyDefinition, Container, ContainerKinds,
-    DoneWhen, PropertyType, Recurrence, TimeZone, WorkspaceToday, add_days, assigned_users, day_at,
-    is_card_done,
+    DoneWhen, PropertyType, Recurrence, TimeZone, add_days, assigned_users, day_at, is_card_done,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -36,8 +35,8 @@ const ASSIGNEES_GIVEN_MAX: usize = 50;
 const WORK_DAYS: u32 = 14;
 const WORK_DAYS_MAX: u32 = 90;
 /// How many cards `list_my_work` gives unless told, and at most.
-const WORK_GIVEN: u32 = 50;
-const WORK_GIVEN_MAX: u32 = 100;
+const WORK_GIVEN: usize = 50;
+const WORK_GIVEN_MAX: usize = 100;
 
 /// Arguments for `get_board_insights`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -63,7 +62,7 @@ pub(super) struct ListMyWorkArguments {
     /// How many cards to give (1 to 100; 50 if left out).
     #[serde(default)]
     #[schema(minimum = 1, maximum = 100)]
-    limit: Option<u32>,
+    limit: Option<usize>,
 }
 
 /// Arguments for `list_board_views`.
@@ -414,17 +413,9 @@ pub(super) async fn list_my_work(
         ContainerKinds::BOARDS,
     )
     .await?;
-    let found = ws
-        .app
-        .work_ahead(&ws.workspace_id, &ws.caller.user_id, i64::from(days))
-        .await?;
-    Ok(to_json(&my_work(found, days, limit))?)
-}
-
-fn my_work(found: WorkspaceToday, days: u32, limit: u32) -> MyWork {
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    let has_more = found.has_more_cards || found.cards.len() > limit;
-    let cards = found.cards.into_iter().take(limit).map(|card| WorkCard {
+    let who = (ws.workspace_id.as_str(), ws.caller.user_id.as_str());
+    let found = ws.app.work_ahead(who, i64::from(days), limit).await?;
+    let cards = found.cards.into_iter().map(|card| WorkCard {
         card_id: card.card_id,
         number: card.card_number,
         title: card.title,
@@ -436,12 +427,12 @@ fn my_work(found: WorkspaceToday, days: u32, limit: u32) -> MyWork {
         recurrence: card.recurrence,
         updated_at: card.updated_at,
     });
-    MyWork {
-        until: add_days(&found.today, i64::from(days)).unwrap_or_else(|| found.today.clone()),
-        cards: cards.collect(),
+    Ok(to_json(&MyWork {
         today: found.today,
-        has_more,
-    }
+        until: found.until,
+        cards: cards.collect(),
+        has_more: found.has_more,
+    })?)
 }
 
 /// Lists the views of a board and the properties its cards take.
@@ -457,22 +448,21 @@ pub(super) async fn list_board_views(
         "access denied to board",
     )
     .await?;
-    let mut views = ws_app
-        .blocks(&board.id, None, Some(&BlockType::View))
-        .await?;
-    if let Some(only) = &arguments.view_id {
-        views.retain(|view| view.id == *only);
-        if views.is_empty() {
-            return Err(AppError::not_found("view").into());
-        }
-    }
+    let of_type = BlockType::View;
+    let views = if let Some(view_id) = &arguments.view_id {
+        let view = ws_app.block_of_board(&board.id, view_id, of_type);
+        vec![view.await?]
+    } else {
+        ws_app.blocks(&board.id, None, Some(&of_type)).await?
+    };
     let asked = views.len();
     let mut budget = TextBudget::new();
+    let mut full = !budget.takes(to_json(&board.card_properties)?.0.to_string().len());
     let mut given: Vec<Block> = Vec::new();
     for view in views.into_iter().map(Block::outward) {
-        let bytes = to_json(&view)?.0.to_string().len();
+        full |= !budget.takes(to_json(&view)?.0.to_string().len());
         // The first is given whatever it holds, so that a view asked for alone is read.
-        if !budget.takes(bytes) && !given.is_empty() {
+        if full && !given.is_empty() {
             break;
         }
         given.push(view);
@@ -486,4 +476,22 @@ pub(super) async fn list_board_views(
         truncated: given.len() < asked,
         views: given,
     })?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_people_past_the_most_told_of_are_left_out_and_said_to_be() {
+        let board = Container::default();
+        let mut tally = Tally::of(&board, (0, "1970-01-01"));
+        for person in 0..=ASSIGNEES_GIVEN_MAX {
+            let counts = AssigneeCounts::default();
+            tally.assignees.insert(person.to_string(), counts);
+        }
+        let told = tally.told();
+        assert_eq!(told.by_assignee.len(), ASSIGNEES_GIVEN_MAX);
+        assert!(told.assignees_truncated);
+    }
 }

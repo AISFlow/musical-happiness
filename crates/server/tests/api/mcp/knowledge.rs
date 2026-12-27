@@ -87,6 +87,7 @@ async fn links_mentions_and_the_graph_hold_what_the_person_reads_and_nothing_els
         json!({"depth": 3, "focusId": ledger}),
         json!({"focusId": ledger, "containerId": wiki}),
         json!({"kinds": ["diary"]}),
+        json!({"kinds": vec!["page"; 9]}),
     ] {
         let code = rpc_code(&agent, "get_workspace_graph", &here(&wrong)).await;
         assert_eq!(code, -32602, "{wrong}");
@@ -130,6 +131,13 @@ async fn the_versions_of_a_page_are_listed_by_who_reads_it() {
     let one = called(&agent, "list_page_revisions", &here(&one)).await;
     assert_eq!(each(&one, "revisions", "cause"), ["agent"]);
     assert_eq!(one["total"], 2, "{one}");
+    for limit in [0, 101] {
+        let wrong = here(&json!({"wikiId": wiki, "pageId": page, "limit": limit}));
+        assert_eq!(
+            rpc_code(&agent, "list_page_revisions", &wrong).await,
+            -32602
+        );
+    }
 
     let stranger = agent_of(&ts, &ts.client2, "read", &[TEST_WORKSPACE_ID]).await;
     let problem = refused(&stranger, "list_page_revisions", &here(&asked)).await;

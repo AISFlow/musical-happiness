@@ -158,3 +158,50 @@ async fn the_views_of_a_board_are_listed_with_what_its_cards_take() {
     }
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn work_is_chosen_and_ordered_by_the_days_of_the_person_it_is_given_to() {
+    const HOUR: i64 = 3_600_000;
+    let ts = Setup::native().start().await.init_basic().await;
+    let owner = &ts.client;
+    let me = owner.me().await.id;
+    let zone = "Pacific/Kiritimati";
+    let settings = json!({"timeZone": zone});
+    owner
+        .patch("/users/me/settings", &settings)
+        .await
+        .check_ok();
+    // Fourteen hours ahead of UTC, all year: the next midnight there.
+    let there = fvoci_server::auth::now_millis() + 14 * HOUR;
+    let midnight = (there.div_euclid(24 * HOUR) + 1) * 24 * HOUR - 14 * HOUR;
+    let zone = zone.parse().expect("a zone");
+    let today = fvoci_model::day_at(midnight - 1, &zone).expect("a day");
+    let board = due_board(owner, TEST_WS, "private", "Release").await;
+    for (title, due) in [
+        ("tomorrow", json!(midnight)),
+        ("today", json!(today)),
+        ("tonight", json!(midnight - 1_000)),
+        ("this morning", json!(midnight - 23 * HOUR)),
+    ] {
+        create_card(
+            owner,
+            TEST_WS,
+            &board,
+            title,
+            &me,
+            json!({"from": due}),
+            "todo",
+        )
+        .await;
+    }
+    let agent = agent_of(&ts, owner, "read", &[TEST_WORKSPACE_ID]).await;
+    let all = ["this morning", "tonight", "today"];
+    for (limit, has_more) in [(3, false), (2, true)] {
+        let asked = here(&json!({"daysAhead": 0, "limit": limit}));
+        let work = called(&agent, "list_my_work", &asked).await;
+        assert_eq!(each(&work, "cards", "title"), all[..limit], "{work}");
+        assert_eq!(each(&work, "cards", "dueDate"), vec![&today; limit]);
+        assert_eq!(work["hasMore"], has_more, "{work}");
+    }
+    ts.teardown().await;
+}

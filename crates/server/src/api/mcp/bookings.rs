@@ -8,7 +8,9 @@
 use fvoci_model::scheduling::booking::{
     BookedSlot, BookingPage, BookingPageSettings, BookingStatus,
 };
-use fvoci_model::{ApiTokenScope, BoardForm, ContainerKinds};
+use fvoci_model::{
+    ApiTokenScope, BoardForm, ConditionMode, ContainerKinds, FieldCondition, FormField,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -20,12 +22,11 @@ use crate::api::board_forms::admin_of;
 use crate::api::booking_pages::{host_of, page_of};
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
+use crate::error::AppError;
 
 /// How many bookings `list_bookings` gives unless told, and at most.
 const BOOKINGS_GIVEN: usize = 50;
 const BOOKINGS_GIVEN_MAX: usize = 200;
-/// How many bookings the application reads of one link, the latest first.
-const BOOKINGS_READ: usize = 500;
 
 /// Arguments for `list_bookings`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -119,7 +120,7 @@ struct BookingLinks {
     booking_links: Vec<BookingLink>,
 }
 
-/// A booking as an agent is told of it: never the guest's email.
+/// A booking as an agent is told of it: the slot's record without the guest's email.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Booking {
@@ -170,6 +171,8 @@ struct ChangedBooking {
 #[derive(Debug, Serialize)]
 struct BoardForms {
     forms: Vec<IntakeForm>,
+    /// Whether a form is told of in part (`descriptionTruncated`, `fieldsTruncated`).
+    truncated: bool,
 }
 
 /// An intake form: what it asks, and how many cards it took.
@@ -181,19 +184,34 @@ struct IntakeForm {
     description: String,
     description_truncated: bool,
     enabled: bool,
-    fields: Vec<AskedField>,
+    #[serde(flatten)]
+    asked: AskedFields,
     consent_required: bool,
     submission_count: u64,
     created_at: i64,
     updated_at: i64,
 }
 
+/// What a form asks, told among its other members.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AskedFields {
+    fields: Vec<AskedField>,
+    /// Whether the form asks for more than `fields`.
+    fields_truncated: bool,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AskedField {
     property_id: String,
+    /// Empty where the field is called as its property is.
     label: String,
     required: bool,
+    /// What it waits for to be shown: of the answers to earlier fields, every one of these
+    /// or any (`conditionMode`); with none, it always is.
+    conditions: Vec<FieldCondition>,
+    condition_mode: ConditionMode,
 }
 
 /// Lists the links by which people book the caller's time.
@@ -225,47 +243,26 @@ pub(super) async fn list_booking_links(
 }
 
 /// Which bookings are asked for.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(super) struct BookingsAsked<'a> {
     /// Those of this link, or of every link of the caller.
     pub(super) link: Option<&'a str>,
-    /// Those that end after this time.
-    pub(super) from: Option<i64>,
-    /// Those that start by this time.
-    pub(super) to: Option<i64>,
+    /// Those that end after the one time and start by the other.
+    pub(super) window: (Option<i64>, Option<i64>),
     pub(super) status: Option<BookingStatus>,
 }
 
-/// The bookings of the caller's links that `asked` chooses, the latest first, and whether
-/// a link has more than are read of it. For a workspace entered as [`host_of`] lets in.
-/// A member hosts at most `BOOKING_PAGES_PER_HOST_MAX` links (10), so no more are read.
+/// The bookings of the caller's links that `asked` chooses, the latest first and at most
+/// `limit`, and whether there are more. For a workspace entered as [`host_of`] lets in.
 pub(super) async fn bookings_of(
     ws: &InWorkspace,
     asked: BookingsAsked<'_>,
-) -> Result<(Vec<BookedSlot>, bool), ToolError> {
-    let links = match asked.link {
-        Some(link) => vec![link.to_owned()],
-        None => ws
-            .app
-            .booking_pages(&ws.workspace_id, &ws.caller.user_id)
-            .await?
-            .into_iter()
-            .map(|page| page.id)
-            .collect(),
-    };
-    let mut found = Vec::new();
-    let mut more = false;
-    for link in &links {
-        let slots = ws.app.booked_slots(page_of(ws, link)).await?;
-        more |= slots.len() >= BOOKINGS_READ;
-        found.extend(slots.into_iter().filter(|slot| {
-            asked.from.is_none_or(|from| slot.slot_end > from)
-                && asked.to.is_none_or(|to| slot.slot_start <= to)
-                && asked.status.is_none_or(|status| slot.status == status)
-        }));
-    }
-    found.sort_by(|a, b| (b.slot_start, &b.id).cmp(&(a.slot_start, &a.id)));
-    Ok((found, more))
+    limit: usize,
+) -> Result<(Vec<BookedSlot>, bool), AppError> {
+    let host = (ws.workspace_id.as_str(), ws.caller.user_id.as_str());
+    ws.app
+        .booked_slots_between(host, asked.link, asked.window, asked.status, limit)
+        .await
 }
 
 /// Lists what was booked through the caller's links.
@@ -294,13 +291,10 @@ pub(super) async fn list_bookings(
     let ws = host_of(ws)?;
     let asked = BookingsAsked {
         link: arguments.booking_link_id.as_deref(),
-        from: arguments.from,
-        to: arguments.to,
+        window: (arguments.from, arguments.to),
         status: arguments.status,
     };
-    let (mut found, more) = bookings_of(&ws, asked).await?;
-    let truncated = more || found.len() > limit;
-    found.truncate(limit);
+    let (found, truncated) = bookings_of(&ws, asked, limit).await?;
     let mut budget = TextBudget::new();
     Ok(to_json(&Bookings {
         bookings: found
@@ -359,39 +353,62 @@ pub(super) async fn list_board_forms(
     let forms = forms
         .into_iter()
         .map(|form| intake_form(form, &mut budget))
-        .collect();
-    Ok(to_json(&BoardForms { forms })?)
+        .collect::<Result<Vec<_>, _>>()?;
+    let truncated = forms
+        .iter()
+        .any(|form| form.description_truncated || form.asked.fields_truncated);
+    Ok(to_json(&BoardForms { forms, truncated })?)
 }
 
-/// `form` without its token, its description cut to what is left of `budget`.
-fn intake_form(form: BoardForm, budget: &mut TextBudget) -> IntakeForm {
+/// `form` without its token, its description cut to what is left of `budget`, and as many
+/// of its fields as fit in the rest.
+fn intake_form(form: BoardForm, budget: &mut TextBudget) -> Result<IntakeForm, AppError> {
     let mut settings = form.settings;
     let description_truncated = budget.cut(&mut settings.description);
-    IntakeForm {
+    Ok(IntakeForm {
         id: form.id,
         title: settings.title,
         description: settings.description,
         description_truncated,
         enabled: settings.enabled,
-        fields: settings
-            .fields
-            .into_iter()
-            .map(|field| AskedField {
-                property_id: field.property_id,
-                label: field.label,
-                required: field.required,
-            })
-            .collect(),
+        asked: asked_fields(settings.fields, budget)?,
         consent_required: settings.consent_required,
         submission_count: form.submission_count,
         created_at: form.created_at,
         updated_at: form.updated_at,
+    })
+}
+
+/// The first of `fields`, each whole, that fit in what is left of `budget`.
+fn asked_fields(fields: Vec<FormField>, budget: &mut TextBudget) -> Result<AskedFields, AppError> {
+    let of_form = fields.len();
+    let mut given = Vec::with_capacity(of_form);
+    for field in fields {
+        let conditions = field.show_when.into_iter().chain(field.conditions);
+        let field = AskedField {
+            property_id: field.property_id,
+            label: field.label,
+            required: field.required,
+            conditions: conditions.collect(),
+            condition_mode: field.condition_mode,
+        };
+        if !budget.takes(to_json(&field)?.0.to_string().len()) {
+            break;
+        }
+        given.push(field);
     }
+    Ok(AskedFields {
+        fields_truncated: given.len() < of_form,
+        fields: given,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use fvoci_model::scheduling::booking::BOOKING_NOTE_MAX_CHARS;
+    use fvoci_model::{BoardFormSettings, FORM_FIELDS_MAX};
 
     use super::*;
     use crate::api::mcp::reads::MAX_FILE_TEXT_BYTES;
@@ -419,5 +436,41 @@ mod tests {
         assert!(!told[0].note_truncated);
         assert!(told.last().is_some_and(|booking| booking.note_truncated));
         assert_eq!(told[0].card_id, None, "its card is gone");
+    }
+
+    #[test]
+    fn a_form_past_the_text_of_an_answer_keeps_its_first_fields_whole() {
+        let field = FormField {
+            property_id: "steps".to_owned(),
+            label: "가".repeat(200),
+            show_when: Some(FieldCondition::default()),
+            conditions: vec![FieldCondition::default()],
+            condition_mode: ConditionMode::Any,
+            ..FormField::default()
+        };
+        let form = BoardForm {
+            id: String::new(),
+            board_id: String::new(),
+            token: "the-secret-of-its-address".to_owned(),
+            settings: BoardFormSettings {
+                fields: vec![field; FORM_FIELDS_MAX],
+                ..BoardFormSettings::default()
+            },
+            assignment_counts: BTreeMap::new(),
+            submission_count: 0,
+            created_by: String::new(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let told = intake_form(form, &mut TextBudget::new()).expect("told");
+        assert!(told.asked.fields_truncated && !told.asked.fields.is_empty());
+        for field in &told.asked.fields {
+            assert_eq!((field.label.len(), field.conditions.len()), (600, 2));
+        }
+        let said = to_json(&told).expect("JSON").0;
+        assert_eq!(said["fieldsTruncated"], true, "beside its other members");
+        let said = said.to_string();
+        assert!(said.len() < MAX_FILE_TEXT_BYTES + 1_000);
+        assert!(!said.contains("the-secret") && said.contains(r#""conditionMode":"any""#));
     }
 }
