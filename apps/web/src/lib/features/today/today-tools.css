@@ -1,0 +1,32 @@
+/*
+ * The tools of the hub of today (`TodayTools.svelte`), loaded with the hub so that the boot
+ * stylesheet gains nothing. The plan and the timer stand side by side once both have room.
+ */
+
+.today-tools {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  margin-block-end: 1.25rem;
+}
+
+.today-tools-panels {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.today-tool {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+@media (min-width: 64rem) {
+  .today-tools-panels[data-both] {
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem);
+  }
+}

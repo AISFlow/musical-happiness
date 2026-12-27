@@ -1,0 +1,23 @@
+/* The review of a week or a month (`ReviewDialog.svelte`), in a chunk of its own. */
+
+.review-preview {
+  display: grid;
+  min-width: 0;
+  max-height: 24rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.875rem 1rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.review-save {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding-block-start: 0.875rem;
+  border-block-start: 1px solid var(--border);
+}

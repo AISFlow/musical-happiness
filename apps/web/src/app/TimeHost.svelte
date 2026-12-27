@@ -4,6 +4,8 @@
   - Gives the top bar `ActiveTimerPill` to draw whenever a timer is running: the bar moves it
     as its pane widens, and this host, whose going forgets the timer, stays where it is.
   - Shows a polite toast when starting a timer automatically stopped a previous one.
+  - Keeps the focus timer of the hub of today going on every other page (`FocusHost`), with
+    the time left of it beside the active timer.
   - Reuses `OwnSpacePasswordForm` / `SsoRequired` dialogs when a mutation hits a 401 session wall.
 -->
 <script lang="ts">
@@ -13,6 +15,9 @@
   import OwnSpacePasswordForm from '$lib/features/account/OwnSpacePasswordForm.svelte';
   import SsoRequired from '$lib/features/account/SsoRequired.svelte';
   import ActiveTimerPill from '$lib/features/time/ActiveTimerPill.svelte';
+  import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
+  import FocusHost from '$lib/features/today/FocusHost.svelte';
+  import FocusPill from '$lib/features/today/FocusPill.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { confirmPassword } from '$lib/state/account.ts';
   import type { WorkspaceInfo } from '$lib/state/backend.ts';
@@ -45,6 +50,10 @@
   const SWITCH_TOAST_MS = 6000;
 
   const tracker = $derived(workspace.me?.id ? timeTracker(workspace) : undefined);
+  const focus = $derived(focusSession(workspace));
+  const focusUnderWay = $derived(
+    focus !== undefined && focus.state.status !== 'idle' && !focus.inView,
+  );
 
   $effect(() => {
     const current = tracker;
@@ -82,6 +91,15 @@
 </script>
 
 {#snippet pill()}
+  {#if focus && focusUnderWay}
+    <FocusPill
+      session={focus}
+      href={router.href({ todayHub: true })}
+      onOpen={() => {
+        router.go({ todayHub: true });
+      }}
+    />
+  {/if}
   {#if tracker?.active}
     {@const active = tracker.active}
     <ActiveTimerPill
@@ -96,6 +114,10 @@
     />
   {/if}
 {/snippet}
+
+{#if focus}
+  <FocusHost session={focus} />
+{/if}
 
 {#if tracker?.lastSwitched}
   <div

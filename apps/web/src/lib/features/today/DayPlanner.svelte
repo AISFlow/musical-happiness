@@ -1,0 +1,321 @@
+<!--
+  The plan of the day: today's cards, units, reviews, meetings and routines of
+  the workspace put into blocks of time between 06:00 and 23:00, in the morning,
+  the afternoon and the evening. A thing is added at the next free time, now or
+  later (a meeting at its own), and its time, its length and its place among
+  the others are changed on its row. Two that share time are said to.
+
+  The plan is the reader's own and stays in this browser (`day-plan.svelte.ts`).
+-->
+<script lang="ts">
+  import './day-planner.css';
+
+  import { tick } from 'svelte';
+  import PlusIcon from '@lucide/svelte/icons/plus';
+
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { displayTime } from '$lib/logic/format.ts';
+  import { wallClockTime } from '$lib/logic/time.ts';
+  import { minuteOfDay, type PlanItem } from '$lib/logic/today-plan-items.ts';
+  import {
+    blockKey,
+    changeBlock,
+    DAY_END_MIN,
+    DAY_PARTS,
+    DAY_START_MIN,
+    dayPartOf,
+    dayTotals,
+    endOf,
+    freeStart,
+    MAX_BLOCKS,
+    overlapsOf,
+    placeBlock,
+    removeBlock,
+    STEP_MIN,
+    swapBlock,
+    type DayPart,
+    type TimeBlock,
+  } from '$lib/logic/today-time-blocks.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import type { DayPlan } from './day-plan.svelte.ts';
+  import { itemTitle, kindName, minutesText, partName, SELECT_CLASS } from './plan-text.ts';
+  import PlanBlockRow, { type PlanControl } from './PlanBlockRow.svelte';
+  import type { TodayItems } from './today-items.svelte.ts';
+
+  interface Props {
+    workspace: Workspace;
+    plan: DayPlan;
+    items: TodayItems;
+    onFocus: (item: PlanItem) => void;
+  }
+
+  let { workspace, plan, items, onFocus }: Props = $props();
+
+  const CLOCK_MS = 30_000;
+
+  const uid = $props.id();
+  let root = $state<HTMLElement>();
+  let now = $state(Date.now());
+  /** Where the next thing added goes: the next free time, or one of a part of the day. */
+  let into = $state<DayPart | 'next'>('next');
+  /** What the last change came to, for a screen reader. */
+  let said = $state('');
+
+  $effect(() => {
+    const clock = setInterval(() => {
+      now = Date.now();
+    }, CLOCK_MS);
+    return () => {
+      clearInterval(clock);
+    };
+  });
+
+  const { timeZone, hourCycle } = $derived(workspace.regional);
+  const nowMin = $derived(minuteOfDay(now, timeZone));
+  const totals = $derived(dayTotals(plan.blocks, nowMin));
+  const overlaps = $derived(overlapsOf(plan.blocks));
+  const planned = $derived(new Set(plan.blocks.map(blockKey)));
+  const waiting = $derived(items.list.filter((item) => !item.done && !planned.has(item.key)));
+  /** All there is to plan is known, but for routines that could not be read, which is said. */
+  const known = $derived(items.listed('card') === 'yes' && items.listed('routine') !== 'loading');
+  const full = $derived(plan.blocks.length >= MAX_BLOCKS);
+
+  const timeText = (minutes: number): string =>
+    displayTime(wallClockTime(plan.place.date, Math.floor(minutes / 60), minutes % 60, timeZone), {
+      locale: workspace.locale,
+      timeZone,
+      hourCycle,
+    });
+  const starts = $derived(
+    Array.from({ length: (DAY_END_MIN - DAY_START_MIN) / STEP_MIN }, (_, step) => {
+      const value = DAY_START_MIN + step * STEP_MIN;
+      return { value, label: timeText(value) };
+    }),
+  );
+  const parts = $derived(
+    DAY_PARTS.map(({ part, from, to }) => {
+      const blocks = plan.blocks.filter((block) => dayPartOf(block.startMin) === part);
+      return {
+        part,
+        blocks,
+        hours: m.today_plan_hours({ from: timeText(from), to: timeText(to) }),
+        minutes: blocks.reduce((sum, block) => sum + block.durationMin, 0),
+      };
+    }),
+  );
+
+  /** Where `item` goes when it is added; undefined where nothing that long is free. */
+  function startFor(item: PlanItem): number | undefined {
+    if (into === 'next' && item.startMin !== undefined) return item.startMin;
+    const part = DAY_PARTS.find((one) => one.part === into);
+    const from = Math.max(nowMin, part?.from ?? DAY_START_MIN);
+    return freeStart(plan.blocks, item.durationMin, from, part?.to);
+  }
+
+  /** What a block is of; no more than its kind until today's list says whether it is still on it. */
+  function titleOf(key: string): string {
+    const item = items.of(key);
+    if (item) return itemTitle(item);
+    const block = plan.blocks.find((one) => blockKey(one) === key);
+    if (!block || items.listed(block.kind) === 'yes') return m.today_plan_gone();
+    return kindName(block.kind);
+  }
+
+  function aboutOf(block: TimeBlock): string {
+    const place = items.of(blockKey(block))?.place;
+    if (place) return `${kindName(block.kind)} · ${place}`;
+    return items.listed(block.kind) === 'loading' ? m.app_loading() : kindName(block.kind);
+  }
+
+  function add(item: PlanItem): void {
+    const startMin = startFor(item);
+    if (startMin === undefined) {
+      said = m.today_plan_no_room({ title: itemTitle(item) });
+      return;
+    }
+    const { kind, refId, durationMin } = item;
+    plan.change((blocks) => placeBlock(blocks, { kind, refId, startMin, durationMin }));
+    said = m.today_plan_added({ title: itemTitle(item), time: timeText(startMin) });
+  }
+
+  /**
+   * Changes the plan at a control of a block's row, and leaves the focus on it: the row may
+   * have gone to another place, or to another part of the day, where it is drawn anew.
+   */
+  async function edit(
+    key: string,
+    control: PlanControl,
+    change: (blocks: readonly TimeBlock[]) => readonly TimeBlock[],
+  ): Promise<void> {
+    const before = plan.blocks;
+    plan.change(change);
+    const title = titleOf(key);
+    const block = plan.blocks.find((one) => blockKey(one) === key);
+    if (plan.blocks === before) said = m.today_plan_stays({ title });
+    else if (block) said = m.today_plan_moved({ title, time: timeText(block.startMin) });
+    await tick();
+    const row = Array.from(root?.querySelectorAll<HTMLElement>('[data-plan-key]') ?? []).find(
+      (one) => one.dataset.planKey === key,
+    );
+    row?.querySelector<HTMLElement>(`[data-control="${control}"]`)?.focus();
+  }
+
+  async function remove(key: string): Promise<void> {
+    said = m.today_plan_removed({ title: titleOf(key) });
+    plan.change((blocks) => removeBlock(blocks, key));
+    await tick();
+    root?.querySelector<HTMLElement>('h3')?.focus();
+  }
+
+  /** Moves a block that shares time with another to the next time it has to itself. */
+  function settle(block: TimeBlock): void {
+    const key = blockKey(block);
+    void edit(key, 'start', (blocks) => {
+      const startMin = freeStart(removeBlock(blocks, key), block.durationMin, block.startMin);
+      return startMin === undefined ? blocks : changeBlock(blocks, key, { startMin });
+    });
+  }
+</script>
+
+<section class="day-plan" aria-labelledby="{uid}-title" bind:this={root} data-testid="day-planner">
+  <header class="day-plan-head">
+    <h3 id="{uid}-title" class="text-sm font-medium outline-none" tabindex="-1">
+      {m.today_plan_title()}
+    </h3>
+    <p class="text-xs text-muted-foreground tabular-nums" data-testid="plan-totals">
+      {m.today_plan_totals({
+        planned: minutesText(totals.plannedMin),
+        left: minutesText(totals.remainingMin),
+      })}
+    </p>
+  </header>
+  {#if totals.overMin > 0}
+    <p class="text-xs text-destructive" data-testid="plan-over">
+      {m.today_plan_over({ over: minutesText(totals.overMin) })}
+    </p>
+  {/if}
+  {#if !plan.kept}
+    <p class="text-xs text-destructive" role="alert" data-testid="plan-not-kept">
+      {m.today_plan_not_kept()}
+    </p>
+  {/if}
+  <p class="sr-only" role="status" data-testid="plan-said">{said}</p>
+
+  <div class="day-plan-body">
+    <div class="day-plan-parts">
+      {#each parts as { part, blocks, hours, minutes } (part)}
+        <section class="day-plan-part" aria-labelledby="{uid}-{part}" data-testid="plan-{part}">
+          <h4 id="{uid}-{part}" class="flex flex-wrap items-baseline gap-2 text-sm font-medium">
+            {partName(part)}
+            <span class="text-xs text-muted-foreground tabular-nums">
+              {hours}{minutes > 0 ? ` · ${minutesText(minutes)}` : ''}
+            </span>
+          </h4>
+          {#if blocks.length > 0}
+            <ol class="day-plan-list">
+              {#each blocks as block (blockKey(block))}
+                {@const key = blockKey(block)}
+                {@const item = items.of(key)}
+                {@const over = overlaps.get(key)}
+                <PlanBlockRow
+                  {block}
+                  title={titleOf(key)}
+                  about={aboutOf(block)}
+                  done={items.listed(block.kind) === 'yes' && !items.isOpen(key)}
+                  now={block.startMin <= nowMin && nowMin < endOf(block)}
+                  overlap={over
+                    ? m.today_plan_overlaps({
+                        titles: over.map((one) => titleOf(blockKey(one))).join(', '),
+                      })
+                    : undefined}
+                  first={swapBlock(plan.blocks, key, -1) === plan.blocks}
+                  last={swapBlock(plan.blocks, key, 1) === plan.blocks}
+                  {starts}
+                  {timeText}
+                  onChange={(control: PlanControl, change: Partial<TimeBlock>) =>
+                    void edit(key, control, (all) => changeBlock(all, key, change))}
+                  onSwap={(control: PlanControl, direction: -1 | 1) =>
+                    void edit(key, control, (all) => swapBlock(all, key, direction))}
+                  onSettle={() => {
+                    settle(block);
+                  }}
+                  onRemove={() => void remove(key)}
+                  onFocus={item
+                    ? () => {
+                        onFocus(item);
+                      }
+                    : undefined}
+                />
+              {/each}
+            </ol>
+          {:else}
+            <p class="text-xs text-muted-foreground">{m.today_plan_part_empty()}</p>
+          {/if}
+        </section>
+      {/each}
+    </div>
+
+    <section class="day-plan-waiting" aria-labelledby="{uid}-waiting" data-testid="plan-waiting">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h4 id="{uid}-waiting" class="text-sm font-medium">
+          {m.today_plan_waiting({ count: known ? waiting.length : '…' })}
+        </h4>
+        <label class="flex items-center gap-2 text-xs text-muted-foreground">
+          {m.today_plan_into()}
+          <select class={SELECT_CLASS} bind:value={into} data-testid="plan-into">
+            <option value="next">{m.today_plan_into_next()}</option>
+            {#each DAY_PARTS as { part } (part)}
+              <option value={part}>{partName(part)}</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+      {#if items.routinesFailed}
+        <p class="text-xs text-destructive" data-testid="plan-routines-failed">
+          {m.today_plan_routines_failed()}
+        </p>
+      {/if}
+      {#if waiting.length > 0}
+        <ul class="day-plan-list day-plan-choices">
+          {#each waiting as item (item.key)}
+            {@const title = itemTitle(item)}
+            {@const room = !full && startFor(item) !== undefined}
+            <li class="flex items-center gap-2 rounded-md border py-1 pr-1 pl-3">
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-sm" {title}>{title}</span>
+                <span class="block truncate text-xs text-muted-foreground">
+                  {kindName(item.kind)}{item.place ? ` · ${item.place}` : ''}
+                </span>
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="shrink-0 roomy:min-h-touch"
+                disabled={!room}
+                title={room ? undefined : m.today_plan_no_room({ title })}
+                aria-label={m.today_plan_add({ title })}
+                data-testid="plan-add"
+                onclick={() => {
+                  add(item);
+                }}
+              >
+                <PlusIcon class="size-4" aria-hidden="true" />
+                {minutesText(item.durationMin)}
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      {:else if known}
+        <p class="text-xs text-muted-foreground">{m.today_plan_waiting_none()}</p>
+      {:else if items.listed('card') === 'failed'}
+        <p class="text-xs text-destructive" role="alert" data-testid="plan-unread">
+          {m.today_plan_unread()}
+        </p>
+      {:else}
+        <p class="text-xs text-muted-foreground" role="status">{m.app_loading()}</p>
+      {/if}
+    </section>
+  </div>
+</section>
