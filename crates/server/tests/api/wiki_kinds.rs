@@ -509,8 +509,8 @@ async fn written(client: &Client, path: &str, body: &Value) -> String {
         Some((workspace, _)) => format!("{workspace}/cards/{id}"),
         None => format!("{path}/{id}"),
     };
-    let patch = json!({"readAt": block["updatedAt"], "body": said()});
-    client.patch(&at, &patch).await.check_ok();
+    let change = json!({"readAt": block["updatedAt"], "body": said()});
+    client.patch(&at, &change).await.check_ok();
     id
 }
 
@@ -793,7 +793,7 @@ async fn check_archive_and_trash(client: &Client, ws: &str, made: &[(&str, &str,
     let trash = trash.as_array().expect("a list");
     assert_eq!(trash.len(), made.len(), "each once: {trash:?}");
     let listed = trash.iter().map(|one| (text(one, "kind"), text(one, "id")));
-    assert_eq!(listed.collect::<BTreeSet<_>>(), deleted);
+    assert_eq!(listed.collect::<BTreeSet<_>>(), deleted, "all of them");
 }
 
 /// The lists, the archive and the trash of a user's own space are of their kinds, the

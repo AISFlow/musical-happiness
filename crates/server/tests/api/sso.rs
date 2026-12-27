@@ -165,7 +165,8 @@ impl Scene {
     /// Has the organization take no password: the session its administrator did it in.
     async fn close(&self) -> Client {
         let admin = self.admin().await;
-        assert!(self.set(&admin, Passwords::Refused).await.sso_required);
+        let provider = self.set(&admin, Passwords::Refused).await;
+        assert!(provider.sso_required, "{provider:?}");
         admin
     }
 

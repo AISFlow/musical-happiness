@@ -375,7 +375,8 @@ impl Scene {
         let session = session.expect("the session is stored");
         assert_eq!(
             session.login.is_some(),
-            session.login_provider_id().is_some()
+            session.login_provider_id().is_some(),
+            "a login names its provider"
         );
         session.login_provider_id().map(str::to_owned)
     }
