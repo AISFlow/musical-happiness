@@ -9,13 +9,15 @@ use serde_json::Value;
 use super::{USER_SCHEME, VIEW_SCHEME, longest_run};
 
 mod format;
+mod marks;
 mod names;
 mod vault_links;
 
 use format::{
-    Line, MARKUP, Mark, block_formula_is_written, closing_mark, code_block, code_span, destination,
-    details_markdown, escape, inline_math_markdown, prefixed, split_emphasized,
+    Line, MARKUP, block_formula_is_written, code_block, code_span, destination, details_markdown,
+    escape, inline_math_markdown, prefixed,
 };
+use marks::{Mark, MarkedLine, closing_mark, split_emphasized};
 pub(crate) use names::{
     ExportMode, ExportPlaces, Exported, ExportedRef, Names, NamesRef, relative,
 };
@@ -397,26 +399,19 @@ impl Writer<'_> {
         written.join(" ")
     }
 
-    /// Inline nodes, their marks opened and closed as few times as they may be.
+    /// Inline nodes in Markdown, and their marks ([`MarkedLine`]).
     fn inlines(&mut self, nodes: &[Value], path: &str, within: Within) -> String {
         let pieces = pieces_of(nodes);
-        let mut out = String::new();
-        let mut open: Vec<&Mark> = Vec::new();
+        let mut out = MarkedLine::default();
         let mut line_empty = true;
         for (index, piece) in pieces.iter().enumerate() {
-            let kept = open
-                .iter()
-                .zip(&piece.marks)
-                .take_while(|(open, wanted)| **open == *wanted)
-                .count();
-            while open.len() > kept {
-                if let Some(mark) = open.pop() {
-                    out.push_str(&self.closing(mark, path, within));
-                }
-            }
+            let kept = out.close_all_but(&piece.marks);
             for mark in &piece.marks[kept..] {
-                out.push_str(mark.opening());
-                open.push(mark);
+                let (closing, markup) = closing_mark(mark, within);
+                if markup {
+                    self.complex(path, ComplexBlockReason::MarkupInSummary);
+                }
+                out.open(mark.clone(), closing);
                 line_empty = false;
             }
             let line_ends = pieces
@@ -428,39 +423,30 @@ impl Writer<'_> {
                 (false, true) => Line::Ends,
                 (false, false) => Line::Inside,
             };
-            match &piece.what {
-                What::Text(text) => out.push_str(&escape(text, line, within)),
+            out.push(match &piece.what {
+                What::Text(text) => escape(text, line, within),
                 What::Code(code) => {
                     if within == Within::Summary && code.contains(MARKUP) {
                         self.complex(path, ComplexBlockReason::MarkupInSummary);
                     }
-                    out.push_str(&code_span(code, within));
+                    code_span(code, within)
                 }
-                What::Mention(id) => out.push_str(&self.names.mention(id, USER_SCHEME, within)),
+                What::Mention(id) => self.names.mention(id, USER_SCHEME, within),
                 What::Reference(id) => {
                     let target = if within == Within::Summary {
                         Within::Summary
                     } else {
                         Within::Paragraph
                     };
-                    out.push_str(&self.names.reference(id, target));
+                    self.names.reference(id, target)
                 }
-                What::InlineMath(latex) => {
-                    out.push_str(&self.inline_math(latex, path, index, within));
-                }
-                What::Other => {}
-                What::Break => {
-                    out.push_str("\\\n");
-                    line_empty = true;
-                    continue;
-                }
-            }
-            line_empty = false;
+                What::InlineMath(latex) => self.inline_math(latex, path, index, within),
+                What::Other => String::new(),
+                What::Break => "\\\n".to_owned(),
+            });
+            line_empty = matches!(piece.what, What::Break);
         }
-        while let Some(mark) = open.pop() {
-            out.push_str(&self.closing(mark, path, within));
-        }
-        out
+        out.finish()
     }
 
     /// A transclusion as fvoci reads it back (`![[id]]` or `![[id#heading]]`).
@@ -485,15 +471,5 @@ impl Writer<'_> {
             );
         }
         rendered
-    }
-
-    /// The end of a mark; in a summary, a link whose target HTML would read as markup
-    /// is named, and its target written without it.
-    fn closing(&mut self, mark: &Mark, path: &str, within: Within) -> String {
-        let (closed, markup) = closing_mark(mark, within);
-        if markup {
-            self.complex(path, ComplexBlockReason::MarkupInSummary);
-        }
-        closed
     }
 }

@@ -23,10 +23,9 @@
 //! shows when it asks (`workspace_search_fts`), so a file that changes changes nothing
 //! here.
 
-use fvoci_analyzer::{ANALYZER_VERSION, Analysis};
+use fvoci_analyzer::Analysis;
 use fvoci_model::{Block, SearchKind};
 
-use crate::db::{Id, Ids, Scope, Time};
 use crate::error::StoreError;
 
 /// The most of a body that is indexed, in bytes: past it a word is not found. Within
@@ -40,8 +39,10 @@ pub(crate) const MAX_INDEXED_BODY_BYTES: usize = 64 * 1024;
 pub(crate) const INLINE_BYTES: usize = 32 * 1024;
 
 pub mod job;
+mod rows;
 
 pub use job::{IndexBatch, Indexed, StaleGroup};
+pub(crate) use rows::write_blocks;
 
 /// The most bytes of text one batch of the index job analyzes, and the most rows: the
 /// first row is taken whatever its size.
@@ -92,18 +93,6 @@ impl Lexemes {
         }
     }
 
-    /// Analyzed on a thread for blocking work: `None` if the analysis panicked, which
-    /// leaves the row to the job (and fails neither the write nor the request).
-    async fn of_owned(title: String, body: String) -> Result<Option<Self>, StoreError> {
-        let mut each = Self::of_each(vec![(title, body)]).await;
-        match each.pop() {
-            Some(Ok(lexemes)) => Ok(Some(lexemes)),
-            Some(Err(StoreError::AnalysisFailed)) => Ok(None),
-            Some(Err(error)) => Err(error),
-            None => Err(StoreError::AnalysisStopped),
-        }
-    }
-
     /// The lexemes of each title and body of `texts`, in order, analyzed on one thread
     /// for blocking work: one whose analysis panicked is [`StoreError::AnalysisFailed`],
     /// and fails none of the others (nor the job, of every organization).
@@ -148,92 +137,6 @@ fn push_vector(sql: &mut crate::db::Sql, lexemes: &Lexemes) {
             lexemes.added.clone(),
         )
         .push("), 'D')");
-}
-
-/// Writes the rows of `blocks` as they were just stored: the row of each that the
-/// search finds, analyzed while the transaction's budget lasts and stale past it, and
-/// none of each that it does not (a card that became a template).
-///
-/// # Errors
-///
-/// Returns [`StoreError::Database`] if a statement fails.
-pub(crate) async fn write_blocks(
-    scope: &mut Scope<'_>,
-    blocks: &[&Block],
-) -> Result<(), StoreError> {
-    let gone: Vec<&str> = blocks
-        .iter()
-        .filter(|block| !is_searched(block))
-        .map(|block| block.id.as_str())
-        .collect();
-    if !gone.is_empty() {
-        let mut sql = scope.sql("DELETE FROM search_blocks WHERE block_id = ANY(");
-        sql.changing_no_access().bind(Ids(&gone)).push(")");
-        scope.execute(sql).await?;
-    }
-    for block in blocks.iter().filter(|block| is_searched(block)) {
-        write_block(scope, block).await?;
-    }
-    Ok(())
-}
-
-/// Writes the row of `block`, which the search finds.
-async fn write_block(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreError> {
-    let title = block.title.clone();
-    let body_text = block
-        .body
-        .as_ref()
-        .map_or_else(String::new, fvoci_model::Body::text);
-    let body = cut(&body_text, MAX_INDEXED_BODY_BYTES).to_owned();
-    let lexemes = if scope.take_search_inline(title.len() + body.len()) {
-        Lexemes::of_owned(title.clone(), body.clone()).await?
-    } else {
-        None
-    };
-    let org_id = block_org(scope, block).await?;
-    let now = scope.now_millis();
-    let mut sql = scope.sql(
-        "INSERT INTO search_blocks \
-         (org_id, block_id, title, body, search_vector, analyzer_version, updated_at) VALUES (",
-    );
-    sql.changing_no_access()
-        .bind(Id(&org_id))
-        .push_bind(", ", Id(&block.id))
-        .push_bind(", ", title)
-        .push_bind(", ", body)
-        .push(", ");
-    let version = if let Some(lexemes) = &lexemes {
-        push_vector(&mut sql, lexemes);
-        i64::from(ANALYZER_VERSION)
-    } else {
-        sql.push("''::tsvector");
-        0
-    };
-    sql.push_bind(", ", version)
-        .push_bind(", ", Time(now))
-        .push(
-            // A row left to the job keeps the vector it had until the job makes its own.
-            ") ON CONFLICT (org_id, block_id) DO UPDATE SET title = EXCLUDED.title, \
-             body = EXCLUDED.body, search_vector = CASE WHEN EXCLUDED.analyzer_version = 0 \
-             THEN search_blocks.search_vector ELSE EXCLUDED.search_vector END, \
-             analyzer_version = EXCLUDED.analyzer_version, updated_at = EXCLUDED.updated_at",
-        );
-    scope.execute(sql).await?;
-    Ok(())
-}
-
-/// The organization of `block`: the scope's, or its board's where the scope reaches
-/// every organization.
-async fn block_org(scope: &mut Scope<'_>, block: &Block) -> Result<String, StoreError> {
-    if let Some(org_id) = scope.org_id() {
-        return Ok(org_id);
-    }
-    let mut sql = scope.sql("SELECT org_id FROM containers WHERE id = ");
-    sql.bind(Id(&block.container_id));
-    scope
-        .first(sql)
-        .await?
-        .ok_or_else(|| StoreError::NotFound(format!("board {}", block.container_id)))
 }
 
 #[cfg(test)]

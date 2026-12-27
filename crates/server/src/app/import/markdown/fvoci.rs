@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::super::summary::{ImportWarningCode, truncate_chars};
 use super::{
-    AssetResolver, BodyContext, Converter, Frame, InlineItem, MarkdownBlocks, ResolvedTarget,
+    AssetResolver, BodyContext, Converter, InlineItem, MarkdownBlocks, ResolvedTarget,
     collect_plain_text, convert, image_node,
 };
 use crate::error::AppError;
@@ -143,20 +143,10 @@ impl Converter<'_> {
 
     /// Takes the `@` before a mention (`@[name](fvoci-user://id)`) off the text it ends.
     pub(super) fn drop_mention_sign(&mut self) {
-        let Some(
-            Frame::Paragraph(inlines)
-            | Frame::Heading { inlines, .. }
-            | Frame::TableCell(inlines)
-            | Frame::Link { inlines, .. }
-            | Frame::ListItem {
-                pending_inlines: inlines,
-                ..
-            },
-        ) = self.frames.last_mut()
-        else {
+        let Some(run) = self.run() else {
             return;
         };
-        let Some(InlineItem::Node(node)) = inlines.last_mut() else {
+        let Some(InlineItem::Node(node)) = run.last_mut() else {
             return;
         };
         let Some(text) = node.0.get("text").and_then(Value::as_str) else {
@@ -166,7 +156,7 @@ impl Converter<'_> {
             return;
         };
         if kept.is_empty() {
-            inlines.pop();
+            run.pop();
         } else {
             node.0["text"] = Value::String(kept);
         }

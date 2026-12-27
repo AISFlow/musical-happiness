@@ -257,12 +257,14 @@ pub(crate) fn heading_level_num(level: HeadingLevel) -> u8 {
     }
 }
 
+/// The marks Markdown gives a text, in the order a text has them.
+pub(crate) const MARK_NAMES: [&str; 3] = ["bold", "italic", "strike"];
+
 /// Builds a `text` node with active formatting marks in deterministic order (`bold`,
 /// `italic`, `strike`) in O(1).
 pub(crate) fn text_node_with_marks(text: &str, counts: [usize; 3]) -> BodyNode {
-    const NAMES: [&str; 3] = ["bold", "italic", "strike"];
     let mut marks = Vec::new();
-    for (count, name) in counts.into_iter().zip(NAMES) {
+    for (count, name) in counts.into_iter().zip(MARK_NAMES) {
         if count > 0 {
             marks.push(json!({"type": name}));
         }

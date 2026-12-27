@@ -12,9 +12,10 @@
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use fvoci_store::{Store, TextFound, TextHit, TextSearch};
+use fvoci_model::{Block, BlockType, CardsPlan, SpreadsheetWarnings, new_id};
+use fvoci_store::{PlannedAppend, Projection, Store, TextFound, TextHit, TextSearch};
 
-use crate::attachment_search::{index, insert_card_with_files, save_doc_file};
+use crate::attachment_search::{index, insert_card_with_files, plain_body, save_doc_file};
 use crate::common;
 
 /// The version of the analysis the rows are made by.
@@ -541,4 +542,155 @@ async fn what_the_job_is_still_to_analyze_is_read_an_entry_a_group_not_a_row() {
     assert_eq!(found, [(org_id, 0)], "one group, of the one organization");
     assert!(read < 60, "{read} rows read of 600 stale, for one group");
     test.teardown().await;
+}
+
+/// What the index holds of the cards of `board_id`, by their titles: the text, the vector
+/// and the version of each, and its organization.
+async fn indexed_of(store: &Store, board_id: &str) -> Vec<String> {
+    store
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT concat_ws('|', t.title, md5(t.body), length(t.body), md5(t.search_vector::text), \
+             length(t.search_vector), t.analyzer_version, t.org_id) FROM search_blocks AS t \
+             JOIN blocks AS b ON b.id = t.block_id WHERE b.container_id = '{board_id}' ORDER BY 1"
+        ))
+        .await
+        .expect("the rows are read")
+}
+
+/// Cards stored all at once are indexed in a few statements, and as each is that is stored
+/// after the other in one transaction: the same of them analyzed at once, in their order,
+/// while there is room, the rest left to the job, over the bytes and the rows one statement
+/// writes too.
+#[tokio::test]
+async fn cards_stored_all_at_once_are_indexed_as_each_is() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let (user_id, workspace_id, each) = a_board(store).await;
+    let all = common::create_test_boards(store, &workspace_id, &user_id, 1)
+        .await
+        .remove(0);
+    let word = "환불규정 ";
+    let of_bytes = |bytes: usize| word.repeat(bytes / word.len());
+    let mut texts = vec![
+        ("01 안에".to_owned(), of_bytes(20_000)),
+        ("02 넘어".to_owned(), of_bytes(20_000)),
+        ("03 남은 곳에".to_owned(), of_bytes(6_000)),
+        ("04 빈 카드".to_owned(), String::new()),
+    ];
+    // Past the bytes of one statement, then past its rows.
+    texts.extend((0..20).map(|n| (format!("05 긴 {n:02}"), of_bytes(70_000))));
+    texts.extend((0..600).map(|n| (format!("06 짧은 {n:03}"), format!("{n}번째 결제"))));
+    let cards = |board_id: &str| -> Vec<Block> {
+        let card = |(title, body): &(String, String)| Block {
+            id: new_id(),
+            container_id: board_id.to_owned(),
+            block_type: BlockType::Card,
+            title: title.clone(),
+            body: (!body.is_empty()).then(|| plain_body(body)),
+            ..Block::default()
+        };
+        texts.iter().map(card).collect()
+    };
+    store
+        .insert_blocks(&mut cards(&each), &user_id)
+        .await
+        .expect("stored one by one");
+    let plan = CardsPlan {
+        card_properties: all.card_properties.clone(),
+        added_property_ids: Vec::new(),
+        cards: cards(&all.id),
+        warnings: SpreadsheetWarnings::new(),
+    };
+    let stored = store
+        .append_planned_cards(&all.id, &all.card_properties, plan, &user_id)
+        .await
+        .expect("the write answers");
+    assert!(matches!(stored, PlannedAppend::Stored(_)), "{stored:?}");
+
+    let indexed = indexed_of(store, &all.id).await;
+    assert_eq!(indexed.len(), texts.len());
+    assert_eq!(indexed, indexed_of(store, &each).await);
+    let versions: Vec<&str> = indexed
+        .iter()
+        .take(4)
+        .filter_map(|row| row.rsplit('|').nth(1))
+        .collect();
+    let now = VERSION.to_string();
+    assert_eq!(versions, [now.as_str(), "0", &now, &now]);
+    index(store).await;
+    assert_eq!(
+        indexed_of(store, &all.id).await,
+        indexed_of(store, &each).await
+    );
+    test.teardown().await;
+}
+
+/// A handle of every organization indexes each block in its board's; and a row left to the
+/// job keeps the vector it had, whose words are found until the job makes its own.
+#[tokio::test]
+async fn a_block_is_indexed_in_its_own_organization_and_found_by_what_it_said_until_the_job() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let (user_id, workspace_id, board_id) = a_board(store).await;
+    let (other_org, _) = common::organization(store, "other").await;
+    let other = store.for_org(&other_org).expect("an identifier");
+    let other_workspace = common::workspace(&other).await;
+    let other_board = common::create_test_boards(&other, &other_workspace, &user_id, 1)
+        .await
+        .remove(0);
+    let card = insert_card_with_files(store, &board_id, &user_id, "약관", "초안", &[]).await;
+    let theirs =
+        insert_card_with_files(&other, &other_board.id, &user_id, "약관", "초안", &[]).await;
+    // As the server writes the body of a document being edited: whatever organization it is of.
+    let system = store.system();
+    let says = async |id: &str, text: &str| {
+        let body = Some(plain_body(text));
+        let digest = fvoci_store::body_digest(body.as_ref());
+        let read_at = system.get_block(id).await.expect("read").updated_at;
+        let as_read = crate::body_docs::as_read(&system, id).await;
+        let written = Projection::Written { body, read_at };
+        system
+            .project_body(id, written, as_read.log_end, &digest, &user_id, as_read)
+            .await
+            .expect("written");
+    };
+    for (store, card) in [(store, &card), (&other, &theirs)] {
+        let digest = fvoci_store::body_digest(card.body.as_ref());
+        store
+            .create_body_doc(&card.id, b"a document", &digest)
+            .await
+            .expect("opened");
+    }
+    for (card, board, org) in [
+        (&card, &board_id, &test.org_id),
+        (&theirs, &other_board.id, &other_org),
+    ] {
+        says(&card.id, "환불").await;
+        let indexed = indexed_of(store, board).await;
+        assert!(
+            indexed.len() == 1 && indexed[0].ends_with(org.as_str()),
+            "{indexed:?}"
+        );
+    }
+
+    says(&card.id, &"결제 ".repeat(6_000)).await;
+    let finds = async |typed: &str| !found_now(store, &workspace_id, typed).await.is_empty();
+    assert_eq!(rows_of(store, &card.id).await, ["0"]);
+    assert!(finds("환불").await, "by what it said");
+    index(store).await;
+    assert!(!finds("환불").await, "it says so no more");
+    assert!(finds("결제").await);
+    test.teardown().await;
+}
+
+/// The version of the row of a block.
+async fn rows_of(store: &Store, block_id: &str) -> Vec<String> {
+    store
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT analyzer_version::text FROM search_blocks WHERE block_id = '{block_id}'"
+        ))
+        .await
+        .expect("the row is read")
 }

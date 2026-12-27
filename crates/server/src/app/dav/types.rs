@@ -4,7 +4,7 @@
 use fvoci_model::dav::{DavNode, DavRefusal, DavWriteGuard};
 use fvoci_store::StoreError;
 use fvoci_store::dav::props::DavLivePropPatch;
-use fvoci_store::dav::{CopyMoveOutcome, DavPropOp, PutDavOutcome};
+use fvoci_store::dav::{CopyMoveOutcome, DAV_MAX_PROP_NAME_CHARS, DavPropOp, PutDavOutcome};
 use fvoci_webdav::{Depth, Overwrite};
 
 use crate::error::AppError;
@@ -107,6 +107,9 @@ pub(crate) enum DavDeadPropOp<'a> {
 }
 
 impl<'a> DavDeadPropOp<'a> {
+    /// The most characters of the local name of a property that is set.
+    pub(crate) const MAX_NAME_CHARS: usize = DAV_MAX_PROP_NAME_CHARS;
+
     pub(super) fn into_store(self) -> DavPropOp<'a> {
         match self {
             Self::Set {

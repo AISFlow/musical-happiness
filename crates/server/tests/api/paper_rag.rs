@@ -5,6 +5,7 @@
 mod bounds;
 mod citations;
 mod cite;
+mod export_scale;
 pub(crate) mod fixtures;
 mod office;
 mod remote_items;

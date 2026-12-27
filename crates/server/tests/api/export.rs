@@ -1,60 +1,88 @@
 //! Archive export and import.
 use std::io::{Cursor, Read as _, Write as _};
+use std::time::Duration;
 
+use crate::blocks::child_of;
 use crate::common::ROOT_WS;
 use crate::common::TEST_WS;
 use crate::common::{ApiResponse, Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::files::{attach, key_of, save_raw_file_record, uploaded_id};
 use fvoci_model::{Block, BlockType, Container, ContainerVisibility, new_id};
+use fvoci_server::auth::secret::new_secret;
 use reqwest::StatusCode;
+use serde_json::{Value, json};
+use zip::write::SimpleFileOptions;
+
+type Zip = zip::ZipArchive<Cursor<Vec<u8>>>;
+
+/// The header of an archive this server reads.
+const VERSION_0: &str = r#"{"version":0,"date":1}"#;
 
 /// The identifier of the first card of `board_id` of the test workspace.
 pub(crate) async fn first_card_id(client: &Client, board_id: &str) -> String {
-    let cards: Vec<serde_json::Value> = client
-        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
-        .await
-        .ok_json();
-    cards[0]["id"]
-        .as_str()
-        .expect("a card has an id")
-        .to_owned()
+    let path = format!("{TEST_WS}/boards/{board_id}/cards");
+    let cards: Vec<Value> = client.get(&path).await.ok_json();
+    let id = cards[0]["id"].as_str();
+    id.expect("a card has an id").to_owned()
 }
 
-/// The cards of `board_id` of the test workspace, each as `getCard` answers, its body
+/// The first card of `board_id` of the test workspace as `getCard` answers it, its body
 /// with it.
-async fn cards_with_bodies(client: &Client, board_id: &str) -> Vec<serde_json::Value> {
-    let listed: Vec<serde_json::Value> = client
-        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
-        .await
-        .ok_json();
-    let mut cards = Vec::new();
-    for card in listed {
-        let id = card["id"].as_str().expect("a card has an id");
-        cards.push(client.get(&format!("{TEST_WS}/cards/{id}")).await.ok_json());
+async fn first_card(client: &Client, board_id: &str) -> Value {
+    let id = first_card_id(client, board_id).await;
+    client.get(&format!("{TEST_WS}/cards/{id}")).await.ok_json()
+}
+
+/// Makes a card of the test workspace as the first user, and returns it.
+async fn make_card(ts: &TestServer, board: &Container, card: Value) -> fvoci_model::Card {
+    let path = format!("{TEST_WS}/boards/{}/cards", board.id);
+    ts.client.post(&path, &card).await.created_json()
+}
+
+/// Uploads a file to a board of the test workspace as the first user.
+async fn upload(ts: &TestServer, board: &Container, name: &str, bytes: &[u8]) -> String {
+    uploaded_id(&crate::files::upload(&ts.client, &board.id, name, bytes).await)
+}
+
+fn file_path(board: &Container, file_id: &str) -> String {
+    format!("{TEST_WS}/containers/{}/files/{file_id}", board.id)
+}
+
+/// An attachment of the card that names `file`, or no file.
+fn attachment(board: &Container, card_id: &str, file: Option<&str>) -> Block {
+    let named = file.map(|file| ("fileId".to_owned(), json!(file)));
+    let card = Block {
+        id: card_id.to_owned(),
+        container_id: board.id.clone(),
+        ..Block::default()
+    };
+    Block {
+        fields: named.into_iter().collect(),
+        ..child_of(&card, BlockType::Attachment, "")
     }
-    cards
 }
 
 /// `blocks` stored by the application layer as they are, as an older server may have
 /// left them: an attachment route takes only a file recorded on the board.
 async fn stored_as_they_are(ts: &TestServer, blocks: &mut [Block]) {
-    ts.app
-        .insert_blocks_unchecked(
-            blocks,
-            &ts.stranger().await,
-            fvoci_server::app::ChangeNotification::Suppress,
-        )
-        .await
-        .expect("the blocks are stored");
+    let user_id = ts.stranger().await;
+    let quietly = fvoci_server::app::ChangeNotification::Suppress;
+    let stored = ts.app.insert_blocks_unchecked(blocks, &user_id, quietly);
+    stored.await.expect("the blocks are stored");
 }
 
 /// `GET /containers/{id}/archive/export` for a board.
 pub(crate) async fn export_board(client: &Client, board: &Container) -> ApiResponse {
-    client
-        .get(&format!(
-            "/w/{}/containers/{}/archive/export",
-            board.workspace_id, board.id
-        ))
-        .await
+    let (workspace_id, id) = (&board.workspace_id, &board.id);
+    let path = format!("/w/{workspace_id}/containers/{id}/archive/export");
+    client.get(&path).await
+}
+
+/// The archive of a board, as the first user has it.
+async fn exported(ts: &TestServer, board: &Container) -> Vec<u8> {
+    let response = export_board(&ts.client, board).await;
+    response.check_ok();
+    response.body
 }
 
 /// Imports archive bytes into a workspace via TUS v1.0.0 (`purpose=import`) + `importArchive`.
@@ -87,12 +115,8 @@ pub(crate) async fn import_upload(
     workspace_id: &str,
     upload_id: &str,
 ) -> ApiResponse {
-    client
-        .post(
-            &format!("/w/{workspace_id}/archive/import"),
-            &serde_json::json!({"uploadId": upload_id}),
-        )
-        .await
+    let path = format!("/w/{workspace_id}/archive/import");
+    client.post(&path, &json!({"uploadId": upload_id})).await
 }
 
 /// Sends a TUS v1.0.0 `PATCH` slice at `offset` with `Upload-Checksum: sha256 <base64>`.
@@ -120,104 +144,122 @@ pub(crate) async fn put_part(
 
 /// Makes a board with one card for the first client.
 pub(crate) async fn board_with_card(ts: &TestServer, workspace_id: &str) -> Container {
-    let board = ts
-        .create_board(workspace_id, ContainerVisibility::Open)
-        .await;
-    let card = Block {
-        id: new_id(),
-        parent_id: String::new(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        title: "a card for export".to_owned(),
-        created_at: 1,
-        updated_at: 1,
-        ..Block::default()
-    };
-    crate::blocks::insert_in(
-        &ts.client,
-        workspace_id,
-        &board.id,
-        std::slice::from_ref(&card),
-    )
-    .await;
+    let open = ContainerVisibility::Open;
+    let board = ts.create_board(workspace_id, open).await;
+    let card = crate::blocks::new_block(&board.id, BlockType::Card, "a card for export");
+    crate::blocks::insert_in(&ts.client, workspace_id, &board.id, &[card]).await;
     board
 }
 
-/// Exporting a single board and re-importing it preserves its card.
+/// The boards of a workspace that the first client sees.
+pub(crate) async fn boards_of(ts: &TestServer) -> Vec<Container> {
+    boards_in(ts, TEST_WORKSPACE_ID).await
+}
+
+async fn boards_in(ts: &TestServer, workspace_id: &str) -> Vec<Container> {
+    let path = format!("/w/{workspace_id}/boards");
+    ts.client.get(&path).await.ok_json()
+}
+
+/// Imports the archive of one board as the first user, and returns the board it makes.
+async fn imported(ts: &TestServer, workspace_id: &str, archive: &[u8]) -> Container {
+    let before = boards_in(ts, workspace_id).await;
+    let response = import(&ts.client, workspace_id, archive).await;
+    response.check_ok();
+    let mut boards = boards_in(ts, workspace_id).await;
+    boards.retain(|board| before.iter().all(|old| old.id != board.id));
+    assert_eq!(boards.len(), 1, "one board was made");
+    boards.remove(0)
+}
+
+fn unzip(archive: &[u8]) -> Zip {
+    zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("a zip")
+}
+
+/// The names of the entries, sorted.
+fn names_in(archive: &Zip) -> Vec<String> {
+    let names = archive.file_names();
+    let names = names.map(|name| name.expect("an entry's name").into_owned());
+    let mut names: Vec<String> = names.collect();
+    names.sort_unstable();
+    names
+}
+
+fn content_of(archive: &mut Zip, entry: &str) -> Vec<u8> {
+    let mut content = Vec::new();
+    let mut entry = archive.by_name(entry).expect("the entry is there");
+    entry.read_to_end(&mut content).expect("the entry is read");
+    content
+}
+
+/// The lines of the board's `container.jsonl` in an archive. The first is the board's own.
+fn lines_of(archive: &mut Zip, board: &Container) -> Vec<Value> {
+    let lines = content_of(archive, &format!("{}/container.jsonl", board.id));
+    let lines = serde_json::Deserializer::from_slice(&lines).into_iter();
+    lines.map(|line| line.expect("a JSON line")).collect()
+}
+
+/// A ZIP of `entries`, by name and content, stored as they are.
+fn zip_of(entries: &[(&str, &str)]) -> Vec<u8> {
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in entries {
+        writer.start_file(*name, stored).expect("start");
+        writer.write_all(content.as_bytes()).expect("write");
+    }
+    writer.finish().expect("finish").into_inner()
+}
+
+/// The line of a board in an archive, with `more` members.
+fn board_line(id: &str, more: Value) -> Value {
+    let mut board = json!({"id": id, "workspaceId": TEST_WORKSPACE_ID, "visibility": "private",
+        "title": id, "createdAt": 1, "updatedAt": 1});
+    let members = board.as_object_mut().expect("an object");
+    members.extend(serde_json::from_value::<fvoci_model::JsonMap>(more).expect("an object"));
+    json!({"type": "container", "data": board})
+}
+
+/// The line of a block in an archive, titled by its identifier.
+fn block_line(board_id: &str, id: &str, parent_id: &str, block_type: &str) -> Value {
+    json!({"type": "block", "data": {
+        "id": id, "containerId": board_id, "parentId": parent_id, "type": block_type,
+        "title": id, "createdAt": 1, "updatedAt": 1,
+    }})
+}
+
+fn jsonl(lines: &[Value]) -> String {
+    let ended = |line: &Value| [line.to_string(), "\n".to_owned()];
+    lines.iter().flat_map(ended).collect()
+}
+
+/// An archive of version 0 of the board `b1`, of these lines.
+fn archive_of(lines: &[Value]) -> Vec<u8> {
+    zip_of(&[
+        ("version.json", VERSION_0),
+        ("b1/container.jsonl", &jsonl(lines)),
+    ])
+}
+
+/// Exporting a single board and re-importing it preserves its card; one without blocks
+/// comes back as a board without blocks.
 #[tokio::test]
 async fn export_single_board_round_trips() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    assert!(!exported.body.is_empty(), "the archive has bytes");
-
-    import(&ts.client, ROOT_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
-
-    let user_id = ts.client.me().await.id;
-    let boards = ts
-        .app
-        .containers_for_user_and_workspace(
-            &user_id,
-            ROOT_WORKSPACE_ID,
-            fvoci_model::PublicContainers::Include,
-        )
-        .await
-        .expect("the imported boards");
-    assert!(!boards.is_empty(), "a board was imported into workspace 0");
-    let board_id = boards[0].id.clone();
-    let blocks = ts
-        .app
-        .blocks_for_container(&board_id)
-        .await
-        .expect("the imported blocks");
-    assert!(
-        blocks
-            .iter()
-            .any(|block| block.title == "a card for export"),
-        "the imported board keeps its card"
-    );
+    let open = ContainerVisibility::Open;
+    let empty = ts.create_board(TEST_WORKSPACE_ID, open).await;
+    let with_card = board_with_card(&ts, TEST_WORKSPACE_ID).await;
+    for (board, expected) in [(empty, vec![]), (with_card, vec!["a card for export"])] {
+        let copy = imported(&ts, ROOT_WORKSPACE_ID, &exported(&ts, &board).await).await;
+        let blocks = ts.app.blocks_for_container(&copy.id).await;
+        let blocks = blocks.expect("the imported blocks");
+        let mut titles: Vec<&str> = blocks.iter().map(|block| block.title.as_str()).collect();
+        titles.retain(|title| !title.is_empty());
+        assert_eq!(titles, expected, "of {} blocks", blocks.len());
+        assert_eq!(blocks.is_empty(), expected.is_empty(), "without blocks");
+    }
     ts.teardown().await;
 }
 
-/// A board without blocks exports and imports cleanly as a board without blocks.
-#[tokio::test]
-async fn export_of_a_board_without_blocks_round_trips() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    import(&ts.client, ROOT_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
-
-    let user_id = ts.client.me().await.id;
-    let boards = ts
-        .app
-        .containers_for_user_and_workspace(
-            &user_id,
-            ROOT_WORKSPACE_ID,
-            fvoci_model::PublicContainers::Include,
-        )
-        .await
-        .expect("the imported boards");
-    assert_eq!(boards.len(), 1, "the board was imported into workspace 0");
-    let blocks = ts
-        .app
-        .blocks_for_container(&boards[0].id)
-        .await
-        .expect("the imported blocks");
-    assert!(blocks.is_empty(), "without blocks");
-    ts.teardown().await;
-}
-
-/// An archive export carries the expected binary download and attachment headers.
 /// A view stored with a member no view has any more (`cardOrder`, as a board stored
 /// before may hold) leaves the server without it: `getBoardViews`, `getBoardView` and
 /// the archive, which the server then imports, as it refuses an archive with it.
@@ -226,253 +268,179 @@ async fn a_view_stored_with_a_retired_member_leaves_without_it_and_round_trips()
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
     let views = format!("{TEST_WS}/boards/{}/views", board.id);
-    let made: serde_json::Value = ts
-        .client
-        .post(
-            &views,
-            &serde_json::json!({"title": "Old", "viewType": "board"}),
-        )
-        .await
-        .created_json();
-    let view_id = made["view"]["id"].as_str().expect("a view").to_owned();
-    let set = "jsonb_set(fields, '{cardOrder}', '[\"a\"]')".to_owned();
-    ts.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE blocks SET fields = {set} WHERE id = '{view_id}'"
-        ))
-        .await
-        .expect("the old member stored");
+    let view = json!({"title": "Old", "viewType": "board"});
+    let made: Value = ts.client.post(&views, &view).await.created_json();
+    let view_id = made["view"]["id"].as_str().expect("a view");
+    let set = "jsonb_set(fields, '{cardOrder}', '[\"a\"]')";
+    let statement = format!("UPDATE blocks SET fields = {set} WHERE id = '{view_id}'");
+    let stored = ts.app.store().system().execute_unchecked(&statement).await;
+    stored.expect("the old member stored");
 
-    let listed: Vec<serde_json::Value> = ts.client.get(&views).await.ok_json();
-    let old = listed
-        .iter()
-        .find(|view| view["id"] == serde_json::json!(view_id))
-        .expect("the view is listed");
+    let listed: Vec<Value> = ts.client.get(&views).await.ok_json();
+    let mut listed = listed.iter();
+    let old = listed.find(|view| view["id"] == view_id);
+    let old = old.expect("the view is listed");
     assert_eq!(old["fields"].get("cardOrder"), None, "getBoardViews");
-    let one: serde_json::Value = ts.client.get(&format!("{views}/{view_id}")).await.ok_json();
+    let one: Value = ts.client.get(&format!("{views}/{view_id}")).await.ok_json();
     assert_eq!(one["fields"].get("cardOrder"), None, "getBoardView");
-    assert_eq!(one["title"], serde_json::json!("Old"));
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    import(&ts.client, ROOT_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
+    assert_eq!(one["title"], "Old");
+    imported(&ts, ROOT_WORKSPACE_ID, &exported(&ts, &board).await).await;
     ts.teardown().await;
 }
 
+/// An archive export carries the expected binary download and attachment headers. Its body
+/// is a ZIP of version 0 with the container's directory, where the lines of
+/// `container.jsonl` keep the contract's field name: a block and a member name their
+/// container `containerId`, never `boardId`.
 #[tokio::test]
-async fn export_has_the_download_headers() {
+async fn export_has_the_download_headers_and_the_lines_of_the_board() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
     let response = export_board(&ts.client, &board).await;
     response.check_ok();
-    assert_eq!(
-        response.header("content-type"),
-        "application/octet-stream",
-        "content type"
-    );
-    assert!(
-        response
-            .header("content-disposition")
-            .starts_with("attachment; filename=\"archive-"),
-        "disposition: {}",
-        response.header("content-disposition")
-    );
-    assert!(
-        std::path::Path::new(&response.header("content-disposition"))
-            .extension()
-            .is_some_and(|ext| ext == "fvoci"),
-        "the extension"
-    );
-    assert_eq!(
-        response.header("content-transfer-encoding"),
-        "binary",
-        "transfer encoding"
-    );
+    let content_type = response.header("content-type");
+    assert_eq!(content_type, "application/octet-stream");
+    let encoding = response.header("content-transfer-encoding");
+    assert_eq!(encoding, "binary", "transfer encoding");
+    let disposition = response.header("content-disposition");
+    let named = disposition.strip_prefix("attachment; filename=\"archive-");
+    let named = named.unwrap_or_else(|| panic!("disposition: {disposition}"));
+    let extension = std::path::Path::new(named).extension();
+    assert!(extension.is_some_and(|ext| ext == "fvoci"), "{disposition}");
 
-    // The body is a ZIP with version 0 and the container's directory.
-    let mut zip = zip::ZipArchive::new(Cursor::new(response.body.clone())).expect("a zip");
-    let mut version = String::new();
-    zip.by_name("version.json")
-        .expect("version.json")
-        .read_to_string(&mut version)
-        .expect("read");
-    assert!(version.contains("\"version\":0"), "version 0: {version}");
-    assert!(
-        (0..zip.len()).any(|index| {
-            zip.by_index(index)
-                .expect("entry")
-                .name()
-                .is_ok_and(|name| name.ends_with("container.jsonl"))
-        }),
-        "a container.jsonl is present"
-    );
-    ts.teardown().await;
-}
-
-/// The lines of `container.jsonl` keep the contract's field name: a block and a member
-/// name their container `containerId`, never `boardId`.
-#[tokio::test]
-async fn an_exported_block_and_member_name_their_board_by_the_archives_name() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
-    let response = export_board(&ts.client, &board).await;
-    response.check_ok();
-    let mut zip = zip::ZipArchive::new(Cursor::new(response.body.clone())).expect("a zip");
-    let jsonl = zip
-        .file_names()
-        .filter_map(Result::ok)
-        .find(|name| name.ends_with("container.jsonl"))
-        .map(std::borrow::Cow::into_owned)
-        .expect("a container.jsonl is present");
-    let mut lines = String::new();
-    zip.by_name(&jsonl)
-        .expect("container.jsonl")
-        .read_to_string(&mut lines)
-        .expect("read");
-    let mut kinds = Vec::new();
-    for line in lines.lines() {
-        let line: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
-        let kind = line["type"].as_str().expect("a line type").to_owned();
-        if kind == "block" || kind == "containerMember" {
-            assert_eq!(line["data"]["containerId"], board.id.as_str(), "{line}");
+    let mut zip = unzip(&response.body);
+    let version = content_of(&mut zip, "version.json");
+    let version: Value = serde_json::from_slice(&version).expect("JSON");
+    assert_eq!(version["version"], 0, "{version}");
+    let lines = lines_of(&mut zip, &board);
+    for kind in ["container", "block", "containerMember"] {
+        let mut of_kind = lines.iter().filter(|line| line["type"] == kind).peekable();
+        assert!(of_kind.peek().is_some(), "a {kind} line: {lines:?}");
+        for line in of_kind.filter(|_| kind != "container") {
+            assert_eq!(line["data"]["containerId"], board.id, "{line}");
             assert!(line["data"].get("boardId").is_none(), "{line}");
         }
-        kinds.push(kind);
-    }
-    for kind in ["container", "block", "containerMember"] {
-        assert!(
-            kinds.iter().any(|one| one == kind),
-            "a {kind} line: {kinds:?}"
-        );
     }
     ts.teardown().await;
 }
 
-/// Export is allowed for members and refused for non-members and anonymous clients.
+/// Export of a board is allowed for members and refused for non-members and anonymous
+/// clients, and so is that of a workspace, a ZIP. Any signed-in user may import; an
+/// anonymous one may not.
 #[tokio::test]
-async fn export_container_access_control() {
+async fn who_may_export_and_import() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
-
-    export_board(&ts.client, &board).await.check_ok();
+    let archive = exported(&ts, &board).await;
+    let nobody = ts.anonymous();
     export_board(&ts.client2, &board).await.check_forbidden();
-    export_board(&ts.anonymous(), &board)
-        .await
-        .check_unauthorized();
-    ts.teardown().await;
-}
+    export_board(&nobody, &board).await.check_unauthorized();
 
-/// Workspace archive export returns a 200 ZIP for members and refuses anonymous callers.
-#[tokio::test]
-async fn export_workspace_is_a_zip() {
-    let ts = Setup::native().start().await.init_basic().await;
     board_with_card(&ts, ROOT_WORKSPACE_ID).await;
-    let response = ts.client.get(&format!("{ROOT_WS}/archive/export")).await;
+    let workspace = format!("{ROOT_WS}/archive/export");
+    let response = ts.client.get(&workspace).await;
     response.check_ok();
-    assert!(
-        zip::ZipArchive::new(Cursor::new(response.body.clone())).is_ok(),
-        "a zip"
-    );
-    ts.anonymous()
-        .get(&format!("{ROOT_WS}/archive/export"))
-        .await
-        .check_unauthorized();
-    ts.teardown().await;
-}
+    unzip(&response.body);
+    nobody.get(&workspace).await.check_unauthorized();
 
-/// Any signed-in user may import; an anonymous one may not.
-#[tokio::test]
-async fn import_is_allowed_for_any_signed_in_user() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let board = board_with_card(&ts, ROOT_WORKSPACE_ID).await;
-    let archive = export_board(&ts.client, &board).await.body;
-
-    import(&ts.client2, ROOT_WORKSPACE_ID, &archive)
-        .await
-        .check_ok();
-    import(&ts.anonymous(), ROOT_WORKSPACE_ID, &archive)
-        .await
-        .check_unauthorized();
-    ts.teardown().await;
-}
-
-/// Importing non-archive bytes is rejected as a 400 bad request.
-#[tokio::test]
-async fn import_of_a_non_archive_is_a_bad_request() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let response = import(&ts.client, ROOT_WORKSPACE_ID, b"this is not a zip file").await;
-    response.check_bad_request();
-    assert_eq!(
-        response.problem_type(),
-        "/problems/bad-request",
-        "{}",
-        response.text()
-    );
-    ts.teardown().await;
-}
-
-/// An empty ZIP is no archive either.
-#[tokio::test]
-async fn import_of_an_empty_zip_is_a_bad_request() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let empty = zip::ZipWriter::new(Cursor::new(Vec::new()))
-        .finish()
-        .expect("an empty zip")
-        .into_inner();
-    let response = import(&ts.client, ROOT_WORKSPACE_ID, &empty).await;
-    response.check_bad_request();
-    assert_eq!(
-        response.problem_type(),
-        "/problems/bad-request",
-        "{}",
-        response.text()
-    );
-    ts.teardown().await;
-}
-
-/// Nor is an archive of a version this server does not read.
-#[tokio::test]
-async fn import_of_an_unsupported_version_is_a_bad_request() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let bytes = zip_of(&[("version.json", r#"{"version":99,"date":1}"#.to_owned())]);
-    let response = import(&ts.client, ROOT_WORKSPACE_ID, &bytes).await;
-    response.check_bad_request();
-    assert_eq!(
-        response.problem_type(),
-        "/problems/bad-request",
-        "{}",
-        response.text()
-    );
+    let response = import(&ts.client2, ROOT_WORKSPACE_ID, &archive).await;
+    response.check_ok();
+    let response = import(&nobody, ROOT_WORKSPACE_ID, &archive).await;
+    response.check_unauthorized();
     ts.teardown().await;
 }
 
 /// A hostile ZIP whose entry name escapes its directory is imported harmlessly: the file
 /// name is reduced to its base, so nothing is written outside the uploads root, and the
-/// orphan image (no board) is skipped.
+/// orphan image (no board directory matches it) is skipped.
 #[tokio::test]
 async fn import_of_a_traversing_entry_is_harmless() {
     let ts = Setup::native().start().await.init_basic().await;
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default();
-    writer.start_file("version.json", options).expect("start");
-    writer
-        .write_all(br#"{"version":0,"date":1}"#)
-        .expect("write");
-    writer
-        .start_file("board1/../../../evil.txt", options)
-        .expect("start file");
-    writer.write_all(b"pwned").expect("write");
-    let bytes = writer.finish().expect("finish").into_inner();
+    let evil = ("board1/../../../evil.txt", "pwned");
+    let bytes = zip_of(&[("version.json", VERSION_0), evil]);
+    let response = import(&ts.client, ROOT_WORKSPACE_ID, &bytes).await;
+    response.check_ok();
+    ts.teardown().await;
+}
 
-    // No board directory matches the orphan file, so it is skipped and the import
-    // succeeds.
-    import(&ts.client, ROOT_WORKSPACE_ID, &bytes)
-        .await
-        .check_ok();
+/// What is no archive, one of a version this server does not read (ZIP version 1, 2, or 3,
+/// line-based non-ZIP) or that names no version, one with retired lines and members, or with
+/// an entry that cannot be read (here its checksum does not match) is refused before
+/// anything of it is stored. Retired shapes are not normalized through a legacy
+/// compatibility path.
+#[tokio::test]
+async fn archives_that_cannot_be_read_are_refused() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = board_line("b1", json!({}));
+    let lines = jsonl(std::slice::from_ref(&board));
+    let headed = |header: &str| zip_of(&[("version.json", header), ("b1/container.jsonl", &lines)]);
+    let former = json!({"type": "block", "data": {"id": "b1", "type": "board", "title": "Former",
+        "createdAt": 1, "updatedAt": 1}});
+    let former = format!("{{\"version\":1,\"date\":1}}\n{former}\n");
+    let mut retired_board = board.clone();
+    retired_board["type"] = json!("board");
+    let legacy_flag = concat!("scheme", "Admin");
+    let member = |kind: &str| {
+        let member = json!({"containerId": "b1", "userId": "u1", (legacy_flag): true});
+        archive_of(&[board.clone(), json!({"type": kind, "data": member})])
+    };
+    let with_option = |option: Value| {
+        let status =
+            json!({"id": "status", "name": "Status", "type": "select", "options": [option]});
+        archive_of(&[board_line("b1", json!({"cardProperties": [status]}))])
+    };
+    let retired_color = concat!("prop", "ColorRed");
+    let picture = ("b1/picture.png", "the bytes of a picture");
+    let mut broken = zip_of(&[
+        ("version.json", VERSION_0),
+        ("b1/container.jsonl", &lines),
+        picture,
+    ]);
+    let at = broken.windows(5).position(|window| window == b"bytes");
+    broken[at.expect("the stored content")] = b'B';
+
+    let before = boards_of(&ts).await.len();
+    for (what, bytes) in [
+        ("no zip", b"this is not a zip file".to_vec()),
+        ("an empty zip", zip_of(&[])),
+        (
+            "version 99 alone",
+            zip_of(&[("version.json", r#"{"version":99,"date":1}"#)]),
+        ),
+        ("version 1", headed(r#"{"version":1,"date":1}"#)),
+        ("version 2", headed(r#"{"version":2,"date":1}"#)),
+        ("version 3", headed(r#"{"version":3,"date":1}"#)),
+        ("an empty header", headed("{}")),
+        ("a header without version", headed(r#"{"date":1}"#)),
+        ("a null version", headed(r#"{"version":null}"#)),
+        ("an array for a header", headed("[0]")),
+        ("no version.json", zip_of(&[("b1/container.jsonl", &lines)])),
+        ("non-zip jsonl", former.into_bytes()),
+        ("legacy board line", archive_of(&[retired_board])),
+        ("legacy boardMember line", member("boardMember")),
+        ("legacy containerMember flags", member("containerMember")),
+        (
+            "retired option value key",
+            with_option(json!({"id": "o1", "value": "Open", "color": "red"})),
+        ),
+        (
+            "retired option color prefix",
+            with_option(json!({"id": "o1", "label": "Open", "color": retired_color})),
+        ),
+        ("a broken entry", broken),
+    ] {
+        let response = import(&ts.client, TEST_WORKSPACE_ID, &bytes).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
+        response.check_bad_request();
+        let problem = response.problem_type();
+        assert_eq!(problem, "/problems/bad-request", "{what}");
+        assert_eq!(boards_of(&ts).await.len(), before, "{what}: no board made");
+    }
+    // The same board under version 0, its date left out, is an archive; and so is one with
+    // an option of today.
+    imported(&ts, TEST_WORKSPACE_ID, &headed(r#"{"version":0}"#)).await;
+    let option = with_option(json!({"id": "o1", "label": "Open", "color": "red"}));
+    imported(&ts, TEST_WORKSPACE_ID, &option).await;
     ts.teardown().await;
 }
 
@@ -484,357 +452,59 @@ async fn export_of_a_board_whose_blocks_share_a_file() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
     let card_id = first_card_id(&ts.client, &board.id).await;
-    let upload = async |name: &str| {
-        crate::files::uploaded_id(&crate::files::upload(&ts.client, &board.id, name, b"x").await)
-    };
-    let shared = upload("shared.png").await;
-    let own = upload("own.png").await;
-    let attachment = |file: &str| {
-        let mut fields = fvoci_model::JsonMap::new();
-        fields.insert(
-            "fileId".to_owned(),
-            serde_json::Value::String(file.to_owned()),
-        );
-        fvoci_model::Block {
-            id: fvoci_model::new_id(),
-            container_id: board.id.clone(),
-            parent_id: card_id.clone(),
-            block_type: fvoci_model::BlockType::Attachment,
-            fields,
-            created_at: 1,
-            updated_at: 1,
-            ..fvoci_model::Block::default()
-        }
-    };
-    crate::blocks::insert_one(&ts.client, &attachment(&shared)).await;
+    let shared = upload(&ts, &board, "shared.png", b"x").await;
+    let own = upload(&ts, &board, "own.png", b"x").await;
+    let naming = |file: &str| attachment(&board, &card_id, Some(file));
+    crate::blocks::insert_one(&ts.client, &naming(&shared)).await;
     // Another block shares the file, and a third has one that only it shows.
-    let mut others = [attachment(&shared), attachment(&own)];
-    ts.app
-        .insert_blocks_unchecked(
-            &mut others,
-            &ts.stranger().await,
-            fvoci_server::app::ChangeNotification::Send,
-        )
-        .await
-        .expect("the blocks are stored");
+    stored_as_they_are(&ts, &mut [naming(&shared), naming(&own)]).await;
 
-    let export = export_board(&ts.client, &board).await;
-    export.check_ok();
-    let archive = zip::ZipArchive::new(std::io::Cursor::new(export.body.clone()))
-        .expect("the export is an archive");
-    let mut files: Vec<String> = archive
-        .file_names()
-        .filter_map(Result::ok)
-        .filter(|name| name.ends_with(".png"))
-        .map(|name| name.rsplit('/').next().unwrap_or_default().to_owned())
-        .collect();
-    files.sort();
-    let mut expected = [shared, own];
-    expected.sort();
-    assert_eq!(
-        files, expected,
-        "the shared file has one entry, and the third block's own file one too"
-    );
+    let mut files = names_in(&unzip(&exported(&ts, &board).await));
+    files.retain(|name| !name.ends_with("/container.jsonl") && name != "version.json");
+    let mut expected = [shared, own].map(|file| format!("{}/{file}", board.id));
+    expected.sort_unstable();
+    assert_eq!(files, expected, "one entry for each file");
     ts.teardown().await;
 }
 
-/// The boards of a workspace that the first client sees.
-pub(crate) async fn boards_of(ts: &TestServer) -> Vec<Container> {
-    ts.client.get(&format!("{TEST_WS}/boards")).await.ok_json()
-}
-
-/// A ZIP of `entries`, by name and content.
-fn zip_of(entries: &[(&str, String)]) -> Vec<u8> {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, content) in entries {
-        writer
-            .start_file(*name, zip::write::SimpleFileOptions::default())
-            .expect("start");
-        writer.write_all(content.as_bytes()).expect("write");
-    }
-    writer.finish().expect("finish").into_inner()
-}
-
-/// Non-v0 archive versions (ZIP version 1, 2, or 3, line-based non-ZIP), a ZIP without
-/// `version.json` and one whose `version.json` names no version are refused, and nothing of
-/// them is stored.
+/// An archive carries the files that the images and file blocks of bodies show, and an
+/// import points the bodies at the board's new files, under the names they were uploaded
+/// with. An image block without a file, which an export used to answer with 500, is
+/// exported as it is.
 #[tokio::test]
-async fn archives_of_the_former_formats_are_refused() {
+async fn an_archive_carries_the_files_of_bodies() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = serde_json::json!({"type": "container", "data": {
-        "id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Former", "createdAt": 1, "updatedAt": 1,
-    }});
-    let with_header = |header: &str| {
-        zip_of(&[
-            ("version.json", header.to_owned()),
-            ("b1/container.jsonl", format!("{board}\n")),
-        ])
-    };
-    let without_version = zip_of(&[("b1/container.jsonl", format!("{board}\n"))]);
-    let legacy = format!(
-        "{{\"version\":1,\"date\":1}}\n{}\n",
-        serde_json::json!({"type": "block", "data": {
-            "id": "b1", "type": "board", "title": "Former", "createdAt": 1, "updatedAt": 1,
-        }})
-    );
-    let legacy_board_line = zip_of(&[
-        ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
-        (
-            "b1/container.jsonl",
-            format!(
-                "{}\n",
-                serde_json::json!({
-                    "type": "board",
-                    "data": {"id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Former"}
-                })
-            ),
-        ),
-    ]);
-    let legacy_flag = concat!("scheme", "Admin");
-    let legacy_member_line = zip_of(&[
-        ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
-        (
-            "b1/container.jsonl",
-            format!(
-                "{board}\n{}\n",
-                serde_json::json!({
-                    "type": "boardMember",
-                    "data": {"containerId": "b1", "userId": "u1", (legacy_flag): true}
-                })
-            ),
-        ),
-    ]);
-    let legacy_container_member_flags = zip_of(&[
-        ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
-        (
-            "b1/container.jsonl",
-            format!(
-                "{board}\n{}\n",
-                serde_json::json!({
-                    "type": "containerMember",
-                    "data": {"containerId": "b1", "userId": "u1", (legacy_flag): true}
-                })
-            ),
-        ),
-    ]);
-    let before = boards_of(&ts).await.len();
-    for (what, bytes) in [
-        ("version 1", with_header(r#"{"version":1,"date":1}"#)),
-        ("version 2", with_header(r#"{"version":2,"date":1}"#)),
-        ("version 3", with_header(r#"{"version":3,"date":1}"#)),
-        ("an empty header", with_header("{}")),
-        ("a header without version", with_header(r#"{"date":1}"#)),
-        ("a null version", with_header(r#"{"version":null}"#)),
-        ("an array for a header", with_header("[0]")),
-        ("no version.json", without_version),
-        ("non-zip jsonl", legacy.into_bytes()),
-        ("legacy board line", legacy_board_line),
-        ("legacy boardMember line", legacy_member_line),
-        (
-            "legacy containerMember flags",
-            legacy_container_member_flags,
-        ),
-    ] {
-        let response = import(&ts.client, TEST_WORKSPACE_ID, &bytes).await;
-        response.check_bad_request();
-        assert_eq!(
-            response.problem_type(),
-            "/problems/bad-request",
-            "{what}: {}",
-            response.text()
-        );
+    for kind in ["image", "file"] {
+        let private = ContainerVisibility::Private;
+        let board = ts.create_board(TEST_WORKSPACE_ID, private).await;
+        let file_id = upload(&ts, &board, "picture.png", b"png").await;
+        let body =
+            json!({"type": "doc", "content": [{"type": kind, "attrs": {"fileId": file_id}}]});
+        let card = make_card(&ts, &board, json!({"title": "Card", "body": body})).await;
+        stored_as_they_are(&ts, &mut [attachment(&board, &card.id, None)]).await;
+
+        let archive = exported(&ts, &board).await;
+        let mut zip = unzip(&archive);
+        let entries = names_in(&zip);
+        let entry = format!("{}/{file_id}", board.id);
+        assert!(entries.contains(&entry), "the {kind}'s file: {entries:?}");
+        // The board's line records the original upload file name under `fileNames`.
+        let names = &lines_of(&mut zip, &board)[0]["data"]["fileNames"];
+        assert_eq!(names, &json!({ file_id.as_str(): "picture.png" }));
+
+        let copy = imported(&ts, TEST_WORKSPACE_ID, &archive).await;
+        let node = first_card(&ts.client, &copy.id).await["body"]["content"][0].clone();
+        assert_eq!(node["type"], kind, "still the same node");
+        let new_file = node["attrs"]["fileId"].as_str().expect("names a file");
+        assert_ne!(new_file, file_id, "a file of the new board");
+        let path = file_path(&copy, new_file);
+        let file = ts.client.get(&path).await;
+        file.check_ok();
+        assert_eq!(file.body, b"png", "with the content of the old one");
+        // Under the name it was uploaded with, which a file block shows, not its stored name.
+        let info: Value = ts.client.get(&format!("{path}/info")).await.ok_json();
+        assert_eq!(info["name"], "picture.png", "{info}");
     }
-    assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
-    // The same board under version 0, its date left out, is an archive.
-    let current = with_header(r#"{"version":0}"#);
-    import(&ts.client, TEST_WORKSPACE_ID, &current)
-        .await
-        .check_ok();
-    assert_eq!(boards_of(&ts).await.len(), before + 1, "the board is made");
-    ts.teardown().await;
-}
-
-/// Version-0 `.fvoci` archives whose container line carries retired option shapes (`value`
-/// instead of `label`, or the retired color prefix) are refused as 400 bad requests rather
-/// than normalized through a legacy compatibility path.
-#[tokio::test]
-async fn archive_with_retired_card_property_option_shapes_is_refused() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let archive_of = |container_line: serde_json::Value| {
-        zip_of(&[
-            ("version.json", r#"{"version":0,"date":1}"#.to_owned()),
-            ("b1/container.jsonl", format!("{container_line}\n")),
-        ])
-    };
-    let retired_value_key = archive_of(serde_json::json!({
-        "type": "container",
-        "data": {
-            "id": "b1",
-            "workspaceId": TEST_WORKSPACE_ID,
-            "visibility": "private",
-            "title": "Retired Option Key",
-            "cardProperties": [{
-                "id": "status",
-                "name": "Status",
-                "type": "select",
-                "options": [{"id": "o1", "value": "Open", "color": "red"}],
-            }],
-            "createdAt": 1,
-            "updatedAt": 1,
-        }
-    }));
-    let retired_color_prefix = archive_of(serde_json::json!({
-        "type": "container",
-        "data": {
-            "id": "b1",
-            "workspaceId": TEST_WORKSPACE_ID,
-            "visibility": "private",
-            "title": "Retired Option Color",
-            "cardProperties": [{
-                "id": "status",
-                "name": "Status",
-                "type": "select",
-                "options": [{"id": "o1", "label": "Open", "color": concat!("prop", "ColorRed")}],
-            }],
-            "createdAt": 1,
-            "updatedAt": 1,
-        }
-    }));
-    let before = boards_of(&ts).await.len();
-    for (what, bytes) in [
-        ("retired option value key", retired_value_key),
-        ("retired option color prefix", retired_color_prefix),
-    ] {
-        let response = import(&ts.client, TEST_WORKSPACE_ID, &bytes).await;
-        response.check_bad_request();
-        assert_eq!(
-            response.problem_type(),
-            "/problems/bad-request",
-            "{what}: {}",
-            response.text()
-        );
-    }
-    assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
-    ts.teardown().await;
-}
-
-/// An archive carries the files that the images of bodies show, and an import points
-/// the bodies at the board's new files, under the names they were uploaded with. An
-/// image block without a file, which an export used to answer with 500, is exported as
-/// it is.
-#[tokio::test]
-async fn an_archive_carries_the_images_of_bodies() {
-    an_archive_carries_the_files_of_bodies("image").await;
-}
-
-#[tokio::test]
-async fn an_archive_carries_the_files_of_file_blocks() {
-    an_archive_carries_the_files_of_bodies("file").await;
-}
-
-/// The first line of the board's `container.jsonl` in an archive: the board's own.
-fn board_line(mut archive: zip::ZipArchive<Cursor<Vec<u8>>>, board_id: &str) -> serde_json::Value {
-    let mut lines = String::new();
-    std::io::Read::read_to_string(
-        &mut archive
-            .by_name(&format!("{board_id}/container.jsonl"))
-            .expect("the board's lines"),
-        &mut lines,
-    )
-    .expect("text");
-    serde_json::from_str(lines.lines().next().expect("a first line")).expect("JSON")
-}
-
-async fn an_archive_carries_the_files_of_bodies(kind: &str) {
-    let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
-    let file_id = crate::files::uploaded_id(
-        &crate::files::upload(&ts.client, &board.id, "picture.png", b"png").await,
-    );
-    let body = serde_json::json!({"type": "doc", "content": [
-        {"type": kind, "attrs": {"fileId": file_id}},
-    ]});
-    let card: serde_json::Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &serde_json::json!({"title": "Card", "body": body}),
-        )
-        .await
-        .created_json();
-    let without_file = Block {
-        id: new_id(),
-        parent_id: card["id"].as_str().expect("card id").to_owned(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Attachment,
-        created_at: 1,
-        updated_at: 1,
-        ..Block::default()
-    };
-    stored_as_they_are(&ts, &mut [without_file]).await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    let archive = zip::ZipArchive::new(Cursor::new(exported.body.clone())).expect("a zip");
-    let entry = format!("{}/{file_id}", board.id);
-    assert!(
-        archive
-            .file_names()
-            .any(|name| name.is_ok_and(|name| name == entry.as_str())),
-        "the body's image is in the archive: {:?}",
-        archive.file_names().collect::<Vec<_>>()
-    );
-    // The board's line records the original upload file name under `fileNames`.
-    assert_eq!(
-        board_line(archive, &board.id)["data"]["fileNames"],
-        serde_json::json!({ file_id.as_str(): "picture.png" }),
-        "the board's line names its file"
-    );
-
-    import(&ts.client, TEST_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
-    let imported = boards_of(&ts)
-        .await
-        .into_iter()
-        .find(|other| other.id != board.id)
-        .expect("the imported board");
-    let blocks = cards_with_bodies(&ts.client, &imported.id).await;
-    let new_file = blocks[0]["body"]["content"][0]["attrs"]["fileId"]
-        .as_str()
-        .expect("the image names a file")
-        .to_owned();
-    assert_ne!(new_file, file_id, "a file of the new board");
-    assert_eq!(
-        blocks[0]["body"]["content"][0]["type"],
-        serde_json::json!(kind),
-        "still the same node"
-    );
-    let file = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{new_file}",
-            imported.id
-        ))
-        .await;
-    file.check_ok();
-    assert_eq!(
-        file.body.as_slice(),
-        b"png",
-        "with the content of the old one"
-    );
-    // Under the name it was uploaded with, which a file block shows, not its stored name.
-    let info: serde_json::Value = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{new_file}/info",
-            imported.id
-        ))
-        .await
-        .ok_json();
-    assert_eq!(info["name"], serde_json::json!("picture.png"), "{info}");
     ts.teardown().await;
 }
 
@@ -844,170 +514,33 @@ async fn an_archive_carries_the_files_of_bodies(kind: &str) {
 #[tokio::test]
 async fn an_imported_comment_with_an_image_is_not_edited() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
-    let file_id = crate::files::uploaded_id(
-        &crate::files::upload(&ts.client, &board.id, "picture.png", b"png").await,
-    );
-    let card: serde_json::Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &serde_json::json!({"title": "Card"}),
-        )
-        .await
-        .created_json();
-    let body = serde_json::json!({"type": "doc", "content": [
-        {"type": "image", "attrs": {"fileId": file_id}},
-    ]});
-    ts.client
-        .post(
-            &format!(
-                "{TEST_WS}/boards/{}/cards/{}/comments",
-                board.id,
-                card["id"].as_str().expect("card id")
-            ),
-            &serde_json::json!({ "body": body }),
-        )
-        .await
-        .check_created();
+    let private = ContainerVisibility::Private;
+    let board = ts.create_board(TEST_WORKSPACE_ID, private).await;
+    let file_id = upload(&ts, &board, "picture.png", b"png").await;
+    let card = make_card(&ts, &board, json!({"title": "Card"})).await;
+    let image = json!({"type": "image", "attrs": {"fileId": file_id}});
+    let comment = json!({"body": {"type": "doc", "content": [image]}});
+    let comments_of = |board: &Container, card_id: &str| {
+        format!("{TEST_WS}/boards/{}/cards/{card_id}/comments", board.id)
+    };
+    let path = comments_of(&board, &card.id);
+    ts.client.post(&path, &comment).await.check_created();
 
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    import(&ts.client, TEST_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
-    let imported = boards_of(&ts)
-        .await
-        .into_iter()
-        .find(|other| other.id != board.id)
-        .expect("the imported board");
-    let imported_card = first_card_id(&ts.client, &imported.id).await;
-    let comments: Vec<serde_json::Value> = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/boards/{}/cards/{imported_card}/comments",
-            imported.id
-        ))
-        .await
-        .ok_json();
+    let copy = imported(&ts, TEST_WORKSPACE_ID, &exported(&ts, &board).await).await;
+    let path = comments_of(&copy, &first_card_id(&ts.client, &copy.id).await);
+    let comments: Vec<Value> = ts.client.get(&path).await.ok_json();
     let [comment] = comments.as_slice() else {
         panic!("one comment: {comments:?}");
     };
-    let new_file = comment["body"]["content"][0]["attrs"]["fileId"]
-        .as_str()
-        .expect("the image names a file");
+    let new_file = comment["body"]["content"][0]["attrs"]["fileId"].as_str();
+    let new_file = new_file.expect("the image names a file");
     assert_ne!(new_file, file_id, "a file of the new board");
     assert_eq!(comment.get("editedAt"), None, "not edited: {comment}");
-    let versions = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/boards/{}/cards/{imported_card}/comments/{}/versions",
-            imported.id,
-            comment["id"].as_str().expect("an id")
-        ))
-        .await
-        .value();
-    assert_eq!(versions, serde_json::json!([]));
-    ts.client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{new_file}",
-            imported.id
-        ))
-        .await
-        .check_ok();
-    ts.teardown().await;
-}
-
-/// A comment is on a card: an archive with a comment on the board itself, or on another
-/// comment, is refused and stores nothing.
-#[tokio::test]
-async fn an_archive_with_a_comment_off_a_card_stores_nothing() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let line = |kind: &str, data: serde_json::Value| {
-        format!("{}\n", serde_json::json!({"type": kind, "data": data}))
-    };
-    let block = |id: &str, parent: &str, kind: &str| {
-        line(
-            "block",
-            serde_json::json!({"id": id, "containerId": "b1", "parentId": parent, "type": kind,
-                               "title": id, "createdAt": 1, "updatedAt": 1}),
-        )
-    };
-    let board = line(
-        "container",
-        serde_json::json!({"id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Comments",
-                           "createdAt": 1, "updatedAt": 1}),
-    );
-    let before = boards_of(&ts).await.len();
-    for blocks in [
-        block("c1", "", "comment"),
-        [
-            block("k1", "", "card"),
-            block("c1", "k1", "comment"),
-            block("c2", "c1", "comment"),
-        ]
-        .concat(),
-    ] {
-        let stored = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        writer.start_file("version.json", stored).expect("start");
-        writer
-            .write_all(br#"{"version":0,"date":1}"#)
-            .expect("write");
-        writer
-            .start_file("b1/container.jsonl", stored)
-            .expect("start");
-        writer
-            .write_all(format!("{board}{blocks}").as_bytes())
-            .expect("write");
-        let bytes = writer.finish().expect("finish").into_inner();
-        let response = import(&ts.client, TEST_WORKSPACE_ID, &bytes).await;
-        response.check_error(
-            StatusCode::BAD_REQUEST,
-            "the parent of a comment is a card of the board, a page of the wiki or a unit of the course",
-        );
-        assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
-    }
-    ts.teardown().await;
-}
-
-/// An archive with an entry that cannot be read (here its checksum does not match) is
-/// refused before anything of it is stored.
-#[tokio::test]
-async fn an_archive_with_a_broken_entry_stores_nothing() {
-    let ts = Setup::native().start().await.init_basic().await;
-    let board = serde_json::json!({"type": "container", "data": {
-        "id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Broken", "createdAt": 1, "updatedAt": 1,
-    }});
-    let stored =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer.start_file("version.json", stored).expect("start");
-    writer
-        .write_all(br#"{"version":0,"date":1}"#)
-        .expect("write");
-    writer
-        .start_file("b1/container.jsonl", stored)
-        .expect("start");
-    writer
-        .write_all(format!("{board}\n").as_bytes())
-        .expect("write");
-    writer.start_file("b1/picture.png", stored).expect("start");
-    writer.write_all(b"the bytes of a picture").expect("write");
-    let mut bytes = writer.finish().expect("finish").into_inner();
-    let at = bytes
-        .windows(5)
-        .position(|window| window == b"bytes")
-        .expect("the stored content");
-    bytes[at] = b'B';
-
-    let before = boards_of(&ts).await.len();
-    let response = import(&ts.client, TEST_WORKSPACE_ID, &bytes).await;
-    response.check_bad_request();
-    assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
+    let id = comment["id"].as_str().expect("an id");
+    let versions = ts.client.get(&format!("{path}/{id}/versions")).await;
+    assert_eq!(versions.ok_json::<Value>(), json!([]));
+    let file = ts.client.get(&file_path(&copy, new_file)).await;
+    file.check_ok();
     ts.teardown().await;
 }
 
@@ -1018,120 +551,77 @@ async fn an_archive_reads_back_whatever_an_attachment_names() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
     let card_id = first_card_id(&ts.client, &board.id).await;
-    let image = |file: &str| {
-        let mut fields = fvoci_model::JsonMap::new();
-        fields.insert(
-            "fileId".to_owned(),
-            serde_json::Value::String(file.to_owned()),
-        );
-        Block {
-            id: new_id(),
-            container_id: board.id.clone(),
-            parent_id: card_id.clone(),
-            block_type: BlockType::Attachment,
-            fields,
-            created_at: 1,
-            updated_at: 1,
-            ..Block::default()
-        }
-    };
-    stored_as_they_are(
-        &ts,
-        &mut [
-            image("container.jsonl"),
-            image("x/container.jsonl"),
-            image("version.json"),
-        ],
-    )
-    .await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    let before = boards_of(&ts).await.len();
-    import(&ts.client, TEST_WORKSPACE_ID, &exported.body)
-        .await
-        .check_ok();
-    assert_eq!(boards_of(&ts).await.len(), before + 1, "one board was made");
+    let mut images = ["container.jsonl", "x/container.jsonl", "version.json"]
+        .map(|file| attachment(&board, &card_id, Some(file)));
+    stored_as_they_are(&ts, &mut images).await;
+    imported(&ts, TEST_WORKSPACE_ID, &exported(&ts, &board).await).await;
     ts.teardown().await;
 }
 
 /// A workspace's archive of two boards: the first is fine, the second has a card and the
 /// given blocks below it.
-pub(crate) fn two_board_archive(second_blocks: &[serde_json::Value]) -> Vec<u8> {
-    let board = |id: &str| {
-        serde_json::json!({"type": "container", "data": {
-            "id": id, "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": id, "createdAt": 1,
-            "updatedAt": 1,
-        }})
+pub(crate) fn two_board_archive(second_blocks: &[Value]) -> Vec<u8> {
+    let board = |id: &str, card: &str| {
+        let card = block_line(id, card, "", "card");
+        vec![board_line(id, json!({})), card]
     };
-    let card = |id: &str, board_id: &str| {
-        serde_json::json!({"type": "block", "data": {
-            "id": id, "containerId": board_id, "type": "card", "title": "card", "createdAt": 1,
-            "updatedAt": 1,
-        }})
-    };
-    let first = vec![board("b1"), card("c1", "b1")];
-    let mut second = vec![board("b2"), card("c2", "b2")];
-    second.extend(second_blocks.iter().cloned());
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default();
-    writer.start_file("version.json", options).expect("start");
-    writer
-        .write_all(br#"{"version":0,"date":1}"#)
-        .expect("write");
-    for (dir, lines) in [("b1", &first), ("b2", &second)] {
-        writer
-            .start_file(format!("{dir}/container.jsonl"), options)
-            .expect("start");
-        for line in lines {
-            writer
-                .write_all(format!("{line}\n").as_bytes())
-                .expect("write");
-        }
-    }
-    writer.finish().expect("finish").into_inner()
+    let mut second = board("b2", "c2");
+    second.extend_from_slice(second_blocks);
+    zip_of(&[
+        ("version.json", VERSION_0),
+        ("b1/container.jsonl", &jsonl(&board("b1", "c1"))),
+        ("b2/container.jsonl", &jsonl(&second)),
+    ])
 }
 
-/// An archive whose second board the server refuses stores neither board: every board
-/// is read and checked before the first is stored. The second board holds a block of a
+/// An archive with a block the server refuses stores nothing, of its other board neither:
+/// every board is read and checked before the first is stored. A comment is on a card, not
+/// on the board itself or on another comment. The second board of two holds a block of a
 /// type no new block has, as an export of a board that an older server stored can, or a
 /// card whose fields are over the limit of a card, as a card stored before the limit
 /// can be.
 #[tokio::test]
-async fn an_archive_with_a_refused_board_stores_nothing() {
+async fn an_archive_with_a_refused_block_stores_nothing() {
     let ts = Setup::native().start().await.init_basic().await;
-    let unknown_type = serde_json::json!({"type": "block", "data": {
-        "id": "t2", "containerId": "b2", "parentId": "c2", "type": "text", "title": "text",
-        "createdAt": 1, "updatedAt": 1,
-    }});
-    let non_board_type = serde_json::json!({"type": "block", "data": {
-        "id": "p2", "containerId": "b2", "parentId": "", "type": "page", "title": "page",
-        "createdAt": 1, "updatedAt": 1,
-    }});
-    let oversized = serde_json::json!({"type": "block", "data": {
-        "id": "c3", "containerId": "b2", "type": "card", "title": "big", "createdAt": 1,
-        "updatedAt": 1, "fields": {"note": "x".repeat(70_000)},
-    }});
-    for (block, says) in [
-        (unknown_type, "unknown variant `text`"),
-        (
-            non_board_type,
-            "a page is a block of a wiki, not of a board",
-        ),
-        (oversized, "block fields size limit exceeded"),
+    let before = boards_of(&ts).await.len();
+    let line = |id: &str, parent: &str, kind: &str| block_line("b1", id, parent, kind);
+    for blocks in [
+        vec![line("c1", "", "comment")],
+        vec![
+            line("k1", "", "card"),
+            line("c1", "k1", "comment"),
+            line("c2", "c1", "comment"),
+        ],
     ] {
-        let before = boards_of(&ts).await.len();
-        let response = import(&ts.client, TEST_WORKSPACE_ID, &two_board_archive(&[block])).await;
-        response.check_bad_request();
-        assert!(
-            response.value()["detail"]
-                .as_str()
-                .is_some_and(|message| message.contains(says)),
-            "the refusal says {says}: {}",
-            response.text()
+        let lines = [vec![board_line("b1", json!({}))], blocks].concat();
+        let response = import(&ts.client, TEST_WORKSPACE_ID, &archive_of(&lines)).await;
+        response.check_error(
+            StatusCode::BAD_REQUEST,
+            "the parent of a comment is a card of the board, a page of the wiki or a unit of the course",
         );
         assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
     }
+
+    let mut oversized = block_line("b2", "c3", "", "card");
+    oversized["data"]["fields"] = json!({"note": "x".repeat(70_000)});
+    let unknown = block_line("b2", "t2", "c2", "text");
+    let page = block_line("b2", "p2", "", "page");
+    for (block, says) in [
+        (unknown, "unknown variant `text`"),
+        (page, "a page is a block of a wiki, not of a board"),
+        (oversized, "block fields size limit exceeded"),
+    ] {
+        let archive = two_board_archive(&[block]);
+        let response = import(&ts.client, TEST_WORKSPACE_ID, &archive).await;
+        response.check_bad_request();
+        let message = response.error_message();
+        assert!(message.contains(says), "the refusal says {says}: {message}");
+        assert_eq!(boards_of(&ts).await.len(), before, "no board was made");
+    }
+    // Without such a block, both boards are made.
+    let response = import(&ts.client, TEST_WORKSPACE_ID, &two_board_archive(&[])).await;
+    response.check_ok();
+    assert_eq!(boards_of(&ts).await.len(), before + 2, "both boards");
     ts.teardown().await;
 }
 
@@ -1141,43 +631,27 @@ async fn an_archive_with_a_refused_board_stores_nothing() {
 async fn an_export_is_sent_with_its_length_and_leaves_nothing() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    assert_eq!(
-        exported.header("Content-Length"),
-        exported.body.len().to_string(),
-        "the length of the archive"
-    );
     // Whoever has the whole archive finds nothing of it held: the place of the export
     // is free for the next one, and the file goes when the sent stream is dropped,
     // which the end of the body does not wait for.
-    let exports = ts.app.config().tmp_dir().join("exports");
-    until("the temporary archive is removed", || {
-        temporary_archives(&ts) == 0
-    })
-    .await;
-    let left = std::fs::read_dir(&exports).map_or(0, Iterator::count);
-    assert_eq!(left, 0, "no temporary archive is left");
-    export_board(&ts.client, &board).await.check_ok();
-    until("the archive of the export after it is removed", || {
-        temporary_archives(&ts) == 0
-    })
-    .await;
-    let left = std::fs::read_dir(&exports).map_or(0, Iterator::count);
-    assert_eq!(left, 0, "nor of the export after it");
+    for _ in 0..2 {
+        let sent = export_board(&ts.client, &board).await;
+        sent.check_ok();
+        let length = sent.header("Content-Length");
+        assert_eq!(length, sent.body.len().to_string(), "the archive's length");
+        let removed = || temporary_archives(&ts) == 0;
+        until("the temporary archive is removed", removed).await;
+    }
 
     // What a stopped server left is removed when it starts.
+    let exports = ts.app.config().tmp_dir().join("exports");
     std::fs::create_dir_all(&exports).expect("the directory is made");
     std::fs::write(exports.join("stopped.fvoci"), b"half").expect("written");
-    let removed = ts
-        .app
-        .sweep_temporary_files()
-        .await
-        .expect("the sweep runs");
-    assert_eq!(removed, 1);
-    let left = std::fs::read_dir(&exports).map_or(0, Iterator::count);
+    let removed = ts.app.sweep_temporary_files().await;
+    assert_eq!(removed.expect("the sweep runs"), 1);
+    let left = temporary_archives(&ts);
     assert_eq!(left, 0, "the left-over archive is gone");
+    ts.teardown().await;
 }
 
 /// A file larger than what the archive writer gathers at a time is written across
@@ -1185,44 +659,17 @@ async fn an_export_is_sent_with_its_length_and_leaves_nothing() {
 #[tokio::test]
 async fn a_large_file_is_whole_in_the_archive() {
     let ts = Setup::native().start().await.init_basic().await;
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
+    let open = ContainerVisibility::Open;
+    let board = ts.create_board(TEST_WORKSPACE_ID, open).await;
     let data: Vec<u8> = (0..5 * 1024 * 1024 / 2)
         .map(|index: usize| u8::try_from(index % 251).expect("below 251"))
         .collect();
-    let response = crate::files::upload(&ts.client, &board.id, "large.bin", &data).await;
-    response.check_created();
-    let file_id = crate::files::uploaded_id(&response);
-    let card: serde_json::Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &serde_json::json!({"title": "Card"}),
-        )
-        .await
-        .created_json();
-    let attachment = Block {
-        id: new_id(),
-        parent_id: card["id"].as_str().expect("card id").to_owned(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Attachment,
-        fields: serde_json::from_value(serde_json::json!({"fileId": file_id})).expect("an object"),
-        created_at: 1,
-        updated_at: 1,
-        ..Block::default()
-    };
-    crate::blocks::insert_one(&ts.client, &attachment).await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    let mut zip = zip::ZipArchive::new(Cursor::new(exported.body)).expect("the export is a ZIP");
-    let mut entry = zip
-        .by_name(&format!("{}/{file_id}", board.id))
-        .expect("the file has its entry");
-    let mut content = Vec::new();
-    entry.read_to_end(&mut content).expect("the entry is read");
+    let file_id = upload(&ts, &board, "large.bin", &data).await;
+    attach(&ts.client, &board.id, &file_id).await;
+    let mut zip = unzip(&exported(&ts, &board).await);
+    let content = content_of(&mut zip, &format!("{}/{file_id}", board.id));
     assert!(content == data, "the file is whole in the archive");
+    ts.teardown().await;
 }
 
 /// A user runs one export at a time and the server `max_concurrent_exports` (2): over
@@ -1244,47 +691,28 @@ async fn exports_run_one_per_user_and_two_on_the_server() {
     refused(&export_board(&ts.client, &board).await, "export_running");
     refused(&ts.client.get(&workspace_export).await, "export_running");
     let other = ts.app.start_export(&new_id()).expect("a place for another");
-    refused(
-        &ts.client2.get(&workspace_export).await,
-        "server_exports_busy",
-    );
+    let response = ts.client2.get(&workspace_export).await;
+    refused(&response, "server_exports_busy");
     // Who may not export the board is told so first: a full server says nothing of it.
-    let outsider = export_board(&ts.client2, &board).await;
-    assert!(
-        [StatusCode::FORBIDDEN, StatusCode::NOT_FOUND].contains(&outsider.status),
-        "{}",
-        outsider.text()
-    );
+    export_board(&ts.client2, &board).await.check_forbidden();
 
     drop(mine);
     drop(other);
-    export_board(&ts.client, &board).await.check_ok();
+    exported(&ts, &board).await;
     // The place of a sent export is given back.
-    until("the place is given back", || {
-        ts.app.start_export(&me.id).is_ok()
-    })
-    .await;
-    export_board(&ts.client, &board).await.check_ok();
+    let given_back = || ts.app.start_export(&me.id).is_ok();
+    until("the place is given back", given_back).await;
+    exported(&ts, &board).await;
     ts.client2.get(&workspace_export).await.check_ok();
+    ts.teardown().await;
 }
 
 /// A board with three attachments of 6 MiB that do not compress (a request takes 8 MiB at
 /// most), so that its archive is larger than what the connection's buffers take in.
 async fn board_with_large_archive(ts: &TestServer) -> Container {
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let card: serde_json::Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &serde_json::json!({"title": "Card"}),
-        )
-        .await
-        .created_json();
-    let card_id = card["id"].as_str().expect("card id").to_owned();
+    let open = ContainerVisibility::Open;
+    let board = ts.create_board(TEST_WORKSPACE_ID, open).await;
     let mut state: u64 = 0x2545_f491_4f6c_dd1d;
-    let mut attachments = Vec::new();
     for index in 0..3 {
         let data: Vec<u8> = (0..6 * 1024 * 1024)
             .map(|_| {
@@ -1294,24 +722,9 @@ async fn board_with_large_archive(ts: &TestServer) -> Container {
                 state.to_le_bytes()[0]
             })
             .collect();
-        let response =
-            crate::files::upload(&ts.client, &board.id, &format!("noise{index}.bin"), &data).await;
-        response.check_created();
-        attachments.push(Block {
-            id: new_id(),
-            parent_id: card_id.clone(),
-            container_id: board.id.clone(),
-            block_type: BlockType::Attachment,
-            fields: serde_json::from_value(
-                serde_json::json!({"fileId": crate::files::uploaded_id(&response)}),
-            )
-            .expect("an object"),
-            created_at: 1,
-            updated_at: 1,
-            ..Block::default()
-        });
+        let file_id = upload(ts, &board, &format!("noise{index}.bin"), &data).await;
+        attach(&ts.client, &board.id, &file_id).await;
     }
-    crate::blocks::insert(&ts.client, &board.id, &attachments).await;
     board
 }
 
@@ -1347,10 +760,10 @@ async fn stalled_download(ts: &TestServer, board_id: &str) -> tokio::net::TcpStr
 /// Waits for `done`, up to a minute: enough for a machine under any load, and only a
 /// test that fails anyway waits that long.
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "{what}");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -1361,22 +774,17 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
 /// while a download goes on is `app::download`'s test, on the paused clock.
 #[tokio::test]
 async fn a_download_that_takes_nothing_is_given_up() {
-    let ts = Setup::native()
-        .configure(|config| config.export_stall_seconds = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().configure(|config| config.export_stall_seconds = 1);
+    let ts = setup.start().await.init_basic().await;
     let board = board_with_large_archive(&ts).await;
     let me = ts.client.me().await;
-
     // The head of the answer comes once the archive is written and its place taken.
     let mut stalled = stalled_download(&ts, &board.id).await;
     let mut head = Vec::new();
     let mut buffer = vec![0; 64 * 1024];
     while !head.windows(4).any(|window| window == b"\r\n\r\n") {
         let read = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
+            Duration::from_secs(60),
             tokio::io::AsyncReadExt::read(&mut stalled, &mut buffer),
         )
         .await
@@ -1397,15 +805,13 @@ async fn a_download_that_takes_nothing_is_given_up() {
         })
         .expect("the archive's length");
 
-    until("the place is given back", || {
-        ts.app.start_export(&me.id).is_ok()
-    })
-    .await;
+    let given_back = || ts.app.start_export(&me.id).is_ok();
+    until("the place is given back", given_back).await;
     assert_eq!(temporary_archives(&ts), 0, "the file went before the place");
 
     // What came after the head is of the archive.
     let mut received = head.len() - head_end;
-    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+    let ended = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             match tokio::io::AsyncReadExt::read(&mut stalled, &mut buffer).await {
                 Ok(0) | Err(_) => break,
@@ -1421,6 +827,40 @@ async fn a_download_that_takes_nothing_is_given_up() {
     );
 }
 
+/// A board whose card shows a file there is and one whose object is gone, its record
+/// kept, and whose attachment names a file of no record.
+struct MissingFiles {
+    board: Container,
+    present: String,
+    gone: String,
+    unrecorded: String,
+}
+
+async fn board_with_missing_files(ts: &TestServer) -> MissingFiles {
+    let private = ContainerVisibility::Private;
+    let board = ts.create_board(TEST_WORKSPACE_ID, private).await;
+    let present = upload(ts, &board, "here.png", b"here").await;
+    let gone = upload(ts, &board, "gone.png", b"gone").await;
+    let record = ts.app.store().get_file_record(&board.id, &gone).await;
+    let record = record.expect("the record of the file whose object goes");
+    let deleted = ts.app.files().delete(&record.path).await;
+    deleted.expect("its object goes");
+    let unrecorded = format!("{}.png", new_secret());
+    let body = json!({"type": "doc", "content": [
+        {"type": "image", "attrs": {"fileId": present}},
+        {"type": "image", "attrs": {"fileId": gone}},
+    ]});
+    let card = make_card(ts, &board, json!({"title": "Card", "body": body})).await;
+    let naming = attachment(&board, &card.id, Some(&unrecorded));
+    stored_as_they_are(ts, &mut [naming]).await;
+    MissingFiles {
+        board,
+        present,
+        gone,
+        unrecorded,
+    }
+}
+
 /// A file a block shows that is not there to be exported, its object gone or its record
 /// never made, gets no entry: the board's line lists it in `missingFiles` and leaves it
 /// out of `fileNames`. An import stores no file for it, also when an entry of its name
@@ -1433,162 +873,64 @@ async fn a_missing_file_is_listed_and_imported_as_missing(ts: &TestServer) {
         gone,
         unrecorded,
     } = board_with_missing_files(ts).await;
-
-    let exported = export_board(&ts.client, &board).await;
-    exported.check_ok();
-    let archive = zip::ZipArchive::new(Cursor::new(exported.body.clone())).expect("a zip");
-    let mut entries: Vec<String> = archive
-        .file_names()
-        .map(|name| name.expect("an entry's name").into_owned())
-        .collect();
-    entries.sort_unstable();
+    let id = &board.id;
+    let archive = exported(ts, &board).await;
+    let mut zip = unzip(&archive);
     let mut expected = vec![
         "version.json".to_owned(),
-        format!("{}/container.jsonl", board.id),
-        format!("{}/{present}", board.id),
+        format!("{id}/container.jsonl"),
+        format!("{id}/{present}"),
     ];
     expected.sort_unstable();
-    assert_eq!(entries, expected, "no entry for a missing file");
-    let line = board_line(archive, &board.id);
-    assert_eq!(
-        line["data"]["fileNames"],
-        serde_json::json!({ present.as_str(): "here.png" }),
-        "{line}"
-    );
-    let mut missing: Vec<String> =
-        serde_json::from_value(line["data"]["missingFiles"].clone()).expect("a list");
+    assert_eq!(names_in(&zip), expected, "no entry for a missing file");
+    let line = lines_of(&mut zip, &board).remove(0);
+    let names = json!({ present.as_str(): "here.png" });
+    assert_eq!(line["data"]["fileNames"], names, "{line}");
+    let missing = line["data"]["missingFiles"].clone();
+    let mut missing: Vec<String> = serde_json::from_value(missing).expect("a list");
     missing.sort_unstable();
-    let mut expected_missing = vec![gone.clone(), unrecorded.clone()];
-    expected_missing.sort_unstable();
-    assert_eq!(missing, expected_missing, "{line}");
+    let mut expected = [gone.as_str(), unrecorded.as_str()];
+    expected.sort_unstable();
+    assert_eq!(missing, expected, "{line}");
 
     // The same archive, and the same with an entry for the missing file put back.
-    let with_entry = with_extra_entry(&exported.body, &format!("{}/{gone}", board.id));
-    for archive in [exported.body.clone(), with_entry] {
-        imported_without(ts, &archive, [gone.as_str(), unrecorded.as_str()]).await;
-    }
-}
-
-/// A board whose card shows a file there is and one whose object is gone, its record
-/// kept, and whose attachment names a file of no record.
-struct MissingFiles {
-    board: Container,
-    present: String,
-    gone: String,
-    unrecorded: String,
-}
-
-async fn board_with_missing_files(ts: &TestServer) -> MissingFiles {
-    let board = ts
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
-        .await;
-    let upload = async |name: &str, bytes: &[u8]| {
-        crate::files::uploaded_id(&crate::files::upload(&ts.client, &board.id, name, bytes).await)
-    };
-    let present = upload("here.png", b"here").await;
-    let gone = upload("gone.png", b"gone").await;
-    let gone_info = ts
-        .app
-        .store()
-        .get_file_record(&board.id, &gone)
-        .await
-        .expect("the record of the file whose object goes");
-    ts.app
-        .files()
-        .delete(&gone_info.path)
-        .await
-        .expect("its object goes");
-    let unrecorded = format!("{}.png", fvoci_server::auth::secret::new_secret());
-    let body = serde_json::json!({"type": "doc", "content": [
-        {"type": "image", "attrs": {"fileId": present}},
-        {"type": "image", "attrs": {"fileId": gone}},
-    ]});
-    let card: serde_json::Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &serde_json::json!({"title": "Card", "body": body}),
-        )
-        .await
-        .created_json();
-    let mut fields = fvoci_model::JsonMap::new();
-    fields.insert("fileId".to_owned(), serde_json::json!(unrecorded));
-    let attachment = Block {
-        id: new_id(),
-        parent_id: card["id"].as_str().expect("card id").to_owned(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Attachment,
-        fields,
-        created_at: 1,
-        updated_at: 1,
-        ..Block::default()
-    };
-    stored_as_they_are(ts, &mut [attachment]).await;
-
-    MissingFiles {
-        board,
-        present,
-        gone,
-        unrecorded,
+    let with_entry = with_extra_entry(&archive, &format!("{id}/{gone}"));
+    for archive in [archive, with_entry] {
+        imported_without(ts, &archive, [&gone, &unrecorded]).await;
     }
 }
 
 /// Imports `archive` of [`board_with_missing_files`] and checks the new board: the
 /// present file is shown and there, the missing ones neither shown nor recorded.
 async fn imported_without(ts: &TestServer, archive: &[u8], missing: [&str; 2]) {
-    let before: Vec<String> = boards_of(ts).await.into_iter().map(|b| b.id).collect();
-    import(&ts.client, TEST_WORKSPACE_ID, archive)
-        .await
-        .check_ok();
-    let imported = boards_of(ts)
-        .await
-        .into_iter()
-        .find(|other| !before.contains(&other.id))
-        .expect("the imported board");
-    let cards = cards_with_bodies(&ts.client, &imported.id).await;
-    let content = &cards[0]["body"]["content"];
+    let copy = imported(ts, TEST_WORKSPACE_ID, archive).await;
+    let card = first_card(&ts.client, &copy.id).await;
+    let content = &card["body"]["content"];
     assert_eq!(content[0]["type"], "image", "the present file: {content}");
-    let new_present = content[0]["attrs"]["fileId"].as_str().expect("a file");
-    ts.client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/files/{new_present}",
-            imported.id
-        ))
-        .await
-        .check_ok();
-    assert_eq!(
-        content[1]["type"], "paragraph",
-        "the missing file: {content}"
-    );
-    let attachments: Vec<serde_json::Value> = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/boards/{}/cards/{}/attachments",
-            imported.id,
-            cards[0]["id"].as_str().expect("a card has an id")
-        ))
-        .await
-        .ok_json();
-    assert_eq!(
-        attachments[0]["fields"]["fileId"],
-        serde_json::json!(""),
-        "{attachments:?}"
-    );
+    let present = content[0]["attrs"]["fileId"].as_str().expect("a file");
+    let file = ts.client.get(&file_path(&copy, present)).await;
+    file.check_ok();
+    let shown = &content[1]["type"];
+    assert_eq!(shown, "paragraph", "the missing file: {content}");
+    let card_id = card["id"].as_str().expect("a card has an id");
+    let path = format!("{TEST_WS}/boards/{}/cards/{card_id}/attachments", copy.id);
+    let attachments: Vec<Value> = ts.client.get(&path).await.ok_json();
+    assert_eq!(attachments[0]["fields"]["fileId"], "", "{attachments:?}");
     for name in missing {
-        let missing = ts.app.store().get_file_record(&imported.id, name).await;
+        let missing = ts.app.store().get_file_record(&copy.id, name).await;
         assert!(missing.is_err(), "no record of {name}: {missing:?}");
     }
 }
 
 /// `archive` with one more entry, `name`, holding a few bytes.
 fn with_extra_entry(archive: &[u8], name: &str) -> Vec<u8> {
-    let mut source = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("a zip");
+    let mut source = unzip(archive);
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..source.len() {
         let entry = source.by_index_raw(index).expect("an entry");
         writer.raw_copy_file(entry).expect("copied");
     }
-    let options = zip::write::SimpleFileOptions::default();
+    let options = SimpleFileOptions::default();
     writer.start_file(name, options).expect("start");
     writer.write_all(b"not the file").expect("write");
     writer.finish().expect("finish").into_inner()
@@ -1609,62 +951,29 @@ async fn with_s3_a_missing_file_is_listed_in_the_archive_and_imported_as_missing
     ts.teardown().await;
 }
 
+/// A board, its card and the file its card shows, each named in decomposed Hangul as an
+/// older server stored it; and the stored name of the file.
 async fn seed_legacy_nfd_board(ts: &TestServer) -> (Container, String) {
-    let nfd_title = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}";
-    let board: Container = ts
-        .client
-        .create_board(&Container {
-            workspace_id: TEST_WORKSPACE_ID.to_owned(),
-            visibility: ContainerVisibility::Open,
-            title: nfd_title.to_owned(),
-            ..Container::default()
-        })
-        .await
-        .created_json();
-    let secret = fvoci_server::auth::secret::new_secret();
+    let title = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}";
+    let board = Container {
+        workspace_id: TEST_WORKSPACE_ID.to_owned(),
+        visibility: ContainerVisibility::Open,
+        title: title.to_owned(),
+        ..Container::default()
+    };
+    let board: Container = ts.client.create_board(&board).await.created_json();
+    let secret = new_secret();
     let stored_name = format!("{secret}.hwp");
-    let path = crate::files::key_of(ts, &board.id, &secret).await;
-    ts.app
-        .files()
-        .write(&path, &mut &b"archive file bytes"[..])
-        .await
-        .expect("write file object");
-    ts.app
-        .store()
-        .save_file_record(&fvoci_model::FileRecord {
-            id: fvoci_model::new_id(),
-            container_id: board.id.clone(),
-            stored_name: stored_name.clone(),
-            path,
-            size: 18,
-            name: format!("{nfd_title}.hwp"),
-            extension: ".hwp".to_owned(),
-            created_at: 1_700_000_000_000,
-            updated_at: None,
-            version: 1,
-            created_by: ts.client.me().await.id,
-            search_text: String::new(),
-            search_text_extracted: true,
-            search_text_truncated: false,
-            blob_id: None,
-        })
-        .await
-        .expect("save legacy NFD record");
-    let card: fvoci_model::Card = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &serde_json::json!({"title": nfd_title}),
-        )
-        .await
-        .created_json();
+    let path = key_of(ts, &board.id, &secret).await;
+    let content = b"archive file bytes";
+    let written = ts.app.files().write(&path, &mut &content[..]).await;
+    written.expect("write file object");
+    let name = format!("{title}.hwp");
+    save_raw_file_record(ts, &board.id, &stored_name, path, 18, &name, ".hwp").await;
+    let card = make_card(ts, &board, json!({"title": title})).await;
     // Attached as an older server left it, with no title of its own.
-    let attachment: Block = serde_json::from_value(serde_json::json!({
-        "id": new_id(), "parentId": card.id, "containerId": board.id,
-        "type": "attachment", "fields": {"fileId": stored_name},
-    }))
-    .expect("an attachment");
-    stored_as_they_are(ts, &mut [attachment]).await;
+    let naming = attachment(&board, &card.id, Some(&stored_name));
+    stored_as_they_are(ts, &mut [naming]).await;
     (board, stored_name)
 }
 
@@ -1672,71 +981,29 @@ async fn seed_legacy_nfd_board(ts: &TestServer) -> (Container, String) {
 /// NFC and read files directly without issuing any storage `HEAD` call.
 #[tokio::test]
 async fn exports_normalize_nfd_entries_and_avoid_storage_head_calls() {
-    let ts = Setup::native()
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
+    let setup = Setup::native().metrics_at("127.0.0.1:0");
+    let ts = setup.start().await.init_basic().await;
     let (board, stored_name) = seed_legacy_nfd_board(&ts).await;
 
     // 1. Native `.fvoci` export carries NFC in `fileNames`.
-    let fvoci = ts
-        .client
-        .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
-        .await;
-    fvoci.check_ok();
-    let mut fvoci_zip = zip::ZipArchive::new(Cursor::new(fvoci.body)).expect("fvoci zip");
-    let mut jsonl = String::new();
-    fvoci_zip
-        .by_name(&format!("{}/container.jsonl", board.id))
-        .expect("container.jsonl")
-        .read_to_string(&mut jsonl)
-        .expect("read jsonl");
-    let first_line: serde_json::Value =
-        serde_json::from_str(jsonl.lines().next().expect("container line")).expect("json");
-    assert_eq!(
-        first_line["data"]["fileNames"][&stored_name],
-        serde_json::json!("회의록.hwp"),
-        "native export fileNames normalizes legacy NFD to NFC"
-    );
+    let mut zip = unzip(&exported(&ts, &board).await);
+    let line = lines_of(&mut zip, &board).remove(0);
+    let name = &line["data"]["fileNames"][&stored_name];
+    assert_eq!(name, "회의록.hwp", "native export fileNames are NFC");
 
     // 2. Markdown `.zip` export entry names are NFC with zero Hangul Jamo.
-    let md = ts
-        .client
-        .get(&format!(
-            "{TEST_WS}/containers/{}/markdown/export",
-            board.id
-        ))
-        .await;
-    md.check_ok();
-    let md_zip = zip::ZipArchive::new(Cursor::new(md.body)).expect("markdown zip");
-    let entries: Vec<String> = md_zip
-        .file_names()
-        .map(|name| name.expect("zip entry name").into_owned())
-        .collect();
-    assert!(
-        entries.iter().any(|e| e == "회의록/attachments/회의록.hwp"),
-        "markdown ZIP carries NFC attachment entry: {entries:?}"
-    );
-    assert!(
-        entries
-            .iter()
-            .all(|e| !e.chars().any(|c| ('\u{1100}'..='\u{11FF}').contains(&c))),
-        "no Hangul Jamo in any ZIP entry name: {entries:?}"
-    );
+    let path = format!("{TEST_WS}/containers/{}/markdown/export", board.id);
+    let markdown = ts.client.get(&path).await;
+    markdown.check_ok();
+    let entries = names_in(&unzip(&markdown.body));
+    let expected = "회의록/attachments/회의록.hwp".to_owned();
+    assert!(entries.contains(&expected), "an NFC entry: {entries:?}");
+    let jamo = |entry: &String| entry.contains(|c| ('\u{1100}'..='\u{11FF}').contains(&c));
+    assert!(!entries.iter().any(jamo), "no Hangul Jamo: {entries:?}");
 
     // 3. Neither export issued any storage HEAD call.
     let metrics = crate::metrics::scrape(&ts).await;
-    let heads = crate::metrics::sample(
-        &metrics,
-        "fvoci_files_operation_duration_seconds_count",
-        &[("backend", "local"), ("operation", "head")],
-    )
-    .unwrap_or_default();
-    assert_eq!(
-        heads, 0.0,
-        "exports must perform 0 storage HEAD calls: {metrics}"
-    );
+    let heads = crate::files::local_file_op_count(&metrics, "head");
+    assert_eq!(heads, 0.0, "0 storage HEAD calls: {metrics}");
     ts.teardown().await;
 }

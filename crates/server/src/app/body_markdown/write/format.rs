@@ -1,5 +1,4 @@
-//! Low-level Markdown escaping, inline mark splitting, code fences/spans, and formula
-//! syntax helpers for [`super::body_to_markdown`].
+//! Low-level Markdown escaping, code fences/spans, and formula syntax helpers for [`super::body_to_markdown`].
 
 use super::{Within, longest_run};
 
@@ -179,49 +178,6 @@ pub(super) fn escape(text: &str, line: Line, within: Within) -> String {
     out
 }
 
-/// A mark of inline text, in the order they are opened: a link outside the others.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Mark {
-    Link(String),
-    Bold,
-    Italic,
-    Strike,
-}
-
-impl Mark {
-    pub(super) fn from_kind(kind: &str, href: &str) -> Option<Self> {
-        Some(match kind {
-            "link" => Self::Link(href.to_owned()),
-            "bold" => Self::Bold,
-            "italic" => Self::Italic,
-            "strike" => Self::Strike,
-            _ => return None,
-        })
-    }
-
-    pub(super) fn is_emphasis(&self) -> bool {
-        !matches!(self, Self::Link(_))
-    }
-
-    pub(super) fn opening(&self) -> &'static str {
-        match self {
-            Self::Link(_) => "[",
-            Self::Bold => "**",
-            Self::Italic => "*",
-            Self::Strike => "~~",
-        }
-    }
-
-    pub(super) fn closing(&self) -> String {
-        match self {
-            Self::Link(href) => format!("]({})", destination(href)),
-            Self::Bold => "**".to_owned(),
-            Self::Italic => "*".to_owned(),
-            Self::Strike => "~~".to_owned(),
-        }
-    }
-}
-
 pub(super) fn destination(href: &str) -> String {
     if href.contains(' ') {
         let bracket = |letter| match letter {
@@ -239,27 +195,6 @@ pub(super) fn destination(href: &str) -> String {
             '>' => Some("\\>"),
             _ => None,
         })
-    }
-}
-
-/// Formats a `Mark`'s closing delimiter, also reporting whether a link href in a summary
-/// contained raw HTML markup characters.
-pub(super) fn closing_mark(mark: &Mark, within: Within) -> (String, bool) {
-    match mark {
-        Mark::Link(href) if within == Within::Summary => {
-            let markup = href.contains(['<', '>', ' ']);
-            let target = escaped(href, |letter| match letter {
-                ' ' => Some("%20"),
-                '<' => Some("%3C"),
-                '>' => Some("%3E"),
-                _ => None,
-            });
-            (
-                format!("]({})", as_references(&destination(&target))),
-                markup,
-            )
-        }
-        _ => (mark.closing(), false),
     }
 }
 
@@ -282,22 +217,4 @@ pub(super) fn details_markdown(line: &str, inner: &str) -> String {
     } else {
         format!("<details>\n<summary>{line}</summary>\n\n{inner}\n\n</details>")
     }
-}
-
-/// Splits leading and trailing spaces out of emphasized text so Markdown opens and
-/// closes emphasis marks tightly around non-space characters.
-pub(super) fn split_emphasized(words: &str, marks: Vec<Mark>) -> Vec<(String, Vec<Mark>)> {
-    let core = words.trim_matches([' ', '\t']);
-    let lead = &words[..words.len() - words.trim_start_matches([' ', '\t']).len()];
-    let trail = &words[lead.len() + core.len()..];
-    let plain: Vec<Mark> = marks
-        .iter()
-        .filter(|mark| !mark.is_emphasis())
-        .cloned()
-        .collect();
-    [(lead, plain.clone()), (core, marks), (trail, plain)]
-        .into_iter()
-        .filter(|(text, _)| !text.is_empty())
-        .map(|(text, m)| (text.to_owned(), m))
-        .collect()
 }

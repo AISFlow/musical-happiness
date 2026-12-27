@@ -2,8 +2,8 @@
 //!
 //! The numbers are the constants of this file, and every file and function is held to
 //! them: there is no list of what may be longer. Code that would go over is split. A
-//! file grows only while it is short: the step "lengths ratchet" ([`ratchet`]), which
-//! reads git, as this step does not.
+//! file or a function, of tests as well, grows only while it is short: the step "lengths
+//! ratchet" ([`ratchet`]), which reads git, as this step does not.
 
 mod measure;
 pub(crate) mod ratchet;
@@ -40,7 +40,7 @@ pub(crate) const TEST_MODULE: &str = "tests";
 pub(crate) const DIRECTORIES: &[&str] = &["crates", "xtask"];
 
 /// What a length is the length of.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Subject {
     /// A file, by its path from the workspace root.
     File(String),

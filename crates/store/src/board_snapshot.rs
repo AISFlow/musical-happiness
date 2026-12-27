@@ -27,10 +27,6 @@ use crate::users_by_id::found_users_by_ids;
 
 mod computed;
 
-/// How many identifiers one statement looks people up by: as many as
-/// `getWorkspaceUsersById` takes at once.
-const PEOPLE_AT_ONCE: usize = 200;
-
 /// Who opens which board, and how much of it is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opening<'a> {
@@ -197,8 +193,8 @@ fn named_on<'a>(
     on_cards.into_iter().chain(others).collect()
 }
 
-/// The users of `named` whom the reader of `opening` sees by name in its workspace, as
-/// `getWorkspaceUsersById` finds them, read in `scope` [`PEOPLE_AT_ONCE`] at a time: the
+/// The users of `named`, at most [`SNAPSHOT_USERS_MAX`], whom the reader of `opening` sees by
+/// name in its workspace, as `getWorkspaceUsersById` finds them, read in `scope` at once: the
 /// oldest account first, an erased one (whose times are zero) before any.
 async fn seen_by_name(
     scope: &mut Scope<'_>,
@@ -211,14 +207,7 @@ async fn seen_by_name(
         reach: opening.reach,
         looking: Looking::ByName,
     };
-    let mut users = Vec::with_capacity(named.len());
-    for part in named.chunks(PEOPLE_AT_ONCE) {
-        let found = found_users_by_ids(scope, part, |sql, scope| push_seen(sql, scope, sight));
-        users.extend(found.await?);
-    }
-    // Each statement answers in this order; the parts together are put in it too.
-    users.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
-    Ok(users)
+    found_users_by_ids(scope, named, |sql, scope| push_seen(sql, scope, sight)).await
 }
 
 #[cfg(test)]

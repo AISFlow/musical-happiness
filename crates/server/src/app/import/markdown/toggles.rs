@@ -15,7 +15,7 @@ use pulldown_cmark::{BlockQuoteKind, Event, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
 
 use super::super::summary::ImportWarningCode;
-use super::{Converter, Frame, merge_text_nodes, partition_inlines};
+use super::{Converter, Frame, InlineRun, merge_text_nodes, partition_inlines};
 use crate::error::AppError;
 
 /// The tone of the callout of each kind of alert.
@@ -213,8 +213,12 @@ impl Converter<'_> {
         Ok(())
     }
 
-    /// HTML that is not read, as text: each line of it a text of its own, as before.
+    /// HTML that is not read, as text: each line of it a text of its own, as before. In the
+    /// line of a list's item it is still a block: no mark reaches over it.
     fn html_as_text(&mut self, html: &str) -> Result<(), AppError> {
+        if let Some(run) = self.run() {
+            run.cut();
+        }
         for line in html
             .split('\n')
             .map(str::trim)
@@ -259,7 +263,7 @@ impl Converter<'_> {
     /// The summary of the toggle open here: Markdown of a line. A block in it, such as a
     /// formula of its own, is the first of what the toggle hides.
     fn read_summary(&mut self, line: &str) -> Result<(), AppError> {
-        self.push_frame(Frame::Paragraph(Vec::new()))?;
+        self.push_frame(Frame::Paragraph(InlineRun::default()))?;
         for event in Parser::new_ext(line.trim(), self.dialect.options()) {
             match event {
                 Event::Start(tag) if !is_inline(&tag) => {}
@@ -271,7 +275,7 @@ impl Converter<'_> {
         let Some(Frame::Paragraph(inlines)) = self.frames.pop() else {
             return Ok(());
         };
-        let (nodes, extra) = partition_inlines(inlines);
+        let (nodes, extra) = partition_inlines(self.finish_run(inlines));
         let merged = merge_text_nodes(nodes);
         self.bump_nodes(merged.len().saturating_add(extra.len()))?;
         if let Some(Frame::Details {
