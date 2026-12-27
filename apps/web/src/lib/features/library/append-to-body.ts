@@ -174,9 +174,10 @@ function throughRoom(
     };
     room = backend.openDoc?.(workspaceId, containerId, blockId, {
       state: hear,
-      // Let go before the server said that it has the quote: it may have had it all the same.
-      discarded: () => {
-        end('unsure');
+      // Let go before the server said that it has the quote: it may have had it all the same,
+      // but for one too large to be sent.
+      discarded: (why) => {
+        end(why === 'update_too_large' ? 'too-large' : 'unsure');
       },
     });
     if (!room) end('unreachable');

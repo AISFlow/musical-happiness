@@ -160,6 +160,24 @@ describe('the papers a letter cites', () => {
     expect(texts(page, 'ol > li')).toEqual(['Lee, A. (2026). Lee.', 'Kim, A. (2026). Kim.']);
   });
 
+  it('are two papers though neither has a title, an author or a year', async () => {
+    const resolveCitekeys = (_: string, keys: readonly string[]) =>
+      Promise.resolve({
+        citations: keys.map((key) => ({ key, item: { title: '', fileName: `${key}.pdf` } })),
+      });
+    const library = () => Promise.resolve({ resolveCitekeys } as unknown as LibraryApi);
+    const response = 'As [@one] and [@two].';
+    const two = letterOf(
+      [entry('R1.1', { sections: { comment: '', response, changes: '' } })],
+      META,
+    );
+    const { signal } = new AbortController();
+    const { references } = await referencesOf(two, { library }, 'w', signal);
+    const page = read(letterHtml(two, references));
+    expect(page.body.textContent).toContain('As [1] and [2].');
+    expect(texts(page, 'ol > li')).toEqual(['one.pdf. (n.d.).', 'two.pdf. (n.d.).']);
+  });
+
   it('are asked for fifty at a time, and not at all where none is cited', async () => {
     const resolveCitekeys = vi.fn((_: string, _keys: readonly string[]) =>
       Promise.resolve({ citations: [] }),

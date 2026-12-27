@@ -43,6 +43,8 @@ const MARK = {
 };
 const QUOTE: QuoteBlock[] = [{ quoted: true, text: '"deep nets" (p. 7)', citation: '[@kim2026]' }];
 const CITED = '"deep nets" (p. 7) [@kim2026]';
+const linesOf = (text: string, count: number): QuoteBlock[] =>
+  Array.from({ length: count }, () => ({ quoted: false, text, citation: '' }));
 
 /** The shared workspace with a wiki of a page and an R&R board of an item; and a personal diary. */
 async function world() {
@@ -137,15 +139,28 @@ async function chosen(name: string | RegExp = 'Reading'): Promise<void> {
     expect(screen.getByTestId('library-insert-submit')).toBeEnabled();
   });
 }
-/** Has the rooms of `backend` wait; what is given lets them go on. */
-function heldRooms(workspace: Workspace): () => void {
+/** Has the rooms wait, then tell what the reader `may` there, if given; what is returned lets them go on. */
+function heldRooms(workspace: Workspace, may?: { canEdit: boolean }): () => void {
   const { backend } = workspace;
   let letGo = (): void => undefined;
   const held = new Promise<void>((resolve) => (letGo = resolve));
   const ask = backend.myPermissions.bind(backend);
-  vi.spyOn(backend, 'myPermissions').mockImplementation((id) => held.then(() => ask(id)));
+  vi.spyOn(backend, 'myPermissions').mockImplementation((id) =>
+    held.then(() => (may ? (may as never) : ask(id))),
+  );
   return letGo;
 }
+const close = () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+/** The dialog is open for the second quote, and tells nothing of the first. */
+function expectNextOpen(): void {
+  expect(screen.getByTestId('library-insert-dialog')).toHaveAttribute('data-state', 'open');
+  expect(screen.getByTestId('library-insert-preview')).toHaveTextContent('wide nets');
+  expect(screen.getByTestId('library-insert-problem').textContent.trim()).toBe('');
+}
+const chooseResponse = async () =>
+  fireEvent.change(await screen.findByTestId('library-insert-kind'), {
+    target: { value: 'response' },
+  });
 const optionsOf = (testId: string) =>
   [...screen.getByTestId<HTMLSelectElement>(testId).options].map((one) => one.text.trim());
 
@@ -189,9 +204,7 @@ describe('the quote of an annotation', () => {
     });
 
     await press();
-    await fireEvent.change(await screen.findByTestId('library-insert-kind'), {
-      target: { value: 'response' },
-    });
+    await chooseResponse();
     // Of the boards only the one of a revision.
     expect(optionsOf('library-insert-container')).toEqual(['Round 1']);
     await fireEvent.click(await screen.findByLabelText(/^R1\.1 — /));
@@ -239,18 +252,14 @@ describe('a quote still on its way', () => {
     const letGo = heldRooms(workspace);
     await submit();
     // While its code is fetched and its room asked for: another kind of place, then another quote.
-    await fireEvent.change(screen.getByTestId('library-insert-kind'), {
-      target: { value: 'response' },
-    });
-    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await chooseResponse();
+    await close();
     await press(1);
     letGo();
     await waitFor(() => {
       expect(screen.getByTestId('library-highlight-said')).toHaveTextContent('“Reading”');
     });
-    expect(screen.getByTestId('library-insert-dialog')).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('library-insert-preview')).toHaveTextContent('wide nets');
-    expect(screen.getByTestId('library-insert-problem').textContent.trim()).toBe('');
+    expectNextOpen();
     await waitFor(async () => {
       const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
       expect(lines(body)).toEqual([`blockquote: ${CITED}`, 'use this', '']);
@@ -260,17 +269,18 @@ describe('a quote still on its way', () => {
   });
 
   it.each([
-    ['read-only', { canEdit: false }, 1],
-    ['saved', { canEdit: true }, 0],
-  ])('is told by the workspace once the paper is left, if it failed: %s', async (_, may, told) => {
+    ['the paper left, read-only', { canEdit: false }, 1, false],
+    ['the paper left, saved', { canEdit: true }, 0, false],
+    ['the next one open over it, read-only', { canEdit: false }, 1, true],
+  ])('is told by the workspace if it failed: %s', async (_, may, told, isNext) => {
     const { workspace, backend, toPage } = await shown();
     await press();
     await chosen();
-    let answer = (): void => undefined;
-    const held = new Promise<void>((resolve) => (answer = resolve));
-    vi.spyOn(backend, 'myPermissions').mockImplementation(() => held.then(() => may as never));
+    const answer = heldRooms(workspace, may);
     await submit();
-    cleanup();
+    if (isNext) await close().then(() => press(1));
+    else cleanup();
+    expect(workspace.problems).toEqual([]);
     answer();
     await waitFor(async () => {
       const { body } = await backend.wiki.page(toPage.containerId, toPage.blockId);
@@ -280,6 +290,7 @@ describe('a quote still on its way', () => {
       expect(lines(body).includes(`blockquote: ${CITED}`)).toBe(told === 0);
     });
     expect(workspace.problems.map(({ action }) => action)).toEqual(Array(told).fill('save'));
+    if (isNext) expectNextOpen();
   });
 });
 
@@ -311,6 +322,22 @@ it('may go to fifty places at a time, of the container chosen last', async () =>
   for (const answer of late) answer();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.getAllByLabelText('Other')).toHaveLength(50);
+});
+
+it('is no longer looked for a place once its dialog is closed', async () => {
+  const { backend } = await shown();
+  const cards = vi.spyOn(backend, 'cards').mockReturnValue(new Promise(() => undefined));
+  await press();
+  await chooseResponse();
+  await waitFor(() => {
+    expect(cards).toHaveBeenCalledOnce();
+  });
+  const signal = cards.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await close();
+  await waitFor(() => {
+    expect(signal?.aborted).toBe(true);
+  });
 });
 
 describe('where a quote may be put', () => {
@@ -353,9 +380,7 @@ describe('where a quote may be put', () => {
     const before = await bodyOf(toCard.blockId);
     const at = before.indexOf('heading: Author Response') + 1;
     expect(await insertQuote(workspace, toCard, QUOTE)).toBe('saved');
-    expect(
-      await insertQuote(workspace, toCard, [{ quoted: false, text: 'next', citation: '' }]),
-    ).toBe('saved');
+    expect(await insertQuote(workspace, toCard, linesOf('next', 1))).toBe('saved');
     expect(await bodyOf(toCard.blockId)).toEqual(
       before.toSpliced(at, 0, `blockquote: ${CITED}`, 'next'),
     );
@@ -395,19 +420,22 @@ describe('a quote that cannot be put there', () => {
     ({ status: 'joined', mode: 'write', writable: false, pending: false, ...over }) as BodyDocState;
   const written = { writable: true, doc: new Y.Doc(), pending: true };
 
-  it.each([
+  it.each<[string, BodyDocState[], string, string?]>([
     ['read only since', [state({ mode: 'read' })], 'read-only'],
     ['shut out', [state({ status: 'out', retrying: false })], 'unreachable'],
     ['never let in', [state({ status: 'joining' })], 'unreachable'],
     ['written, and never told to be kept', [state(written)], 'unsure'],
     ['written, then shut out', [state(written), state({ status: 'out' })], 'unsure'],
-  ])('is told, and its room left: %s', async (_, states, came) => {
+    ['written, and let go with the body', [state(written)], 'unsure', 'document_reset'],
+    ['written, and too large to send', [state(written)], 'too-large', 'update_too_large'],
+  ])('is told, and its room left: %s', async (_, states, came, why) => {
     const { workspace, backend, toPage } = await world();
     vi.useFakeTimers();
     const room = { close: vi.fn(), retry: vi.fn(), settle: () => Promise.resolve() };
     vi.spyOn(backend, 'openDoc').mockImplementation((_w, _c, _b, hears) => {
       // Before `openDoc` returns, as a room may.
       for (const one of states) hears.state(one);
+      if (why) hears.discarded(why);
       return { ...room, state: states.at(-1) ?? state({}) };
     });
     const putting = insertQuote(workspace, toPage, QUOTE);
@@ -419,10 +447,8 @@ describe('a quote that cannot be put there', () => {
   it('is told where it is too long, or the container is only read', async () => {
     const { workspace, backend, toPage } = await world();
     const openDoc = vi.spyOn(backend, 'openDoc');
-    const line = (text: string) => ({ quoted: false, text, citation: '' });
-    const [long, short] = [[line('가'.repeat(21_500))], Array(2000).fill(line('ok'))];
-    for (const quote of [long, short]) {
-      expect(await insertQuote(workspace, toPage, quote as QuoteBlock[])).toBe('too-large');
+    for (const quote of [linesOf('가'.repeat(21_500), 1), linesOf('ok', 2000)]) {
+      expect(await insertQuote(workspace, toPage, quote)).toBe('too-large');
     }
     vi.spyOn(backend, 'myPermissions').mockResolvedValue({ canEdit: false } as never);
     expect(await insertQuote(workspace, toPage, QUOTE)).toBe('read-only');
@@ -450,12 +476,7 @@ describe('a quote that cannot be put there', () => {
     'is measured as the room is sent it, before what another wrote: %i lines',
     async (count, came) => {
       const { workspace, toPage, theirs } = await writtenByAnother();
-      const quote = Array.from({ length: count }, () => ({
-        quoted: false,
-        text: 'ok',
-        citation: '',
-      }));
-      expect(await insertQuote(workspace, toPage, quote)).toBe(came);
+      expect(await insertQuote(workspace, toPage, linesOf('ok', count))).toBe(came);
       theirs.close();
     },
   );

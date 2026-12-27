@@ -175,14 +175,15 @@
       error = refused;
     }
     busy = false;
-    if (isGone) {
-      const isLeft = space.entered !== 'ready' || space.info?.id !== spaceId;
-      // Of one that may be there or not the workspace says so, as of a request without an answer.
-      if (came === 'unsure') error = new BackendError(0);
-      if (came !== 'saved' && !isLeft) space.report('save', error);
-      return;
+    const isHere = !isGone && open && opening === begun;
+    const isLeft = space.entered !== 'ready' || space.info?.id !== spaceId;
+    // The line beside the annotations may be hidden, or behind the dialog of the next quote:
+    // a failure that its own dialog cannot tell is told above them all. Of a quote that may
+    // be there or not that is said as of a request without an answer.
+    if (!isHere && came !== 'saved' && !isLeft) {
+      space.report('save', came === 'unsure' ? new BackendError(0) : error);
     }
-    const isHere = open && opening === begun;
+    if (isGone) return;
     if (isHere && came !== 'saved') {
       problem = outcome(came, title);
       return;

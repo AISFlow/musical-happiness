@@ -49,7 +49,10 @@ export async function referencesOf(
     const asked = keys.slice(at, at + KEYS_AT_ONCE);
     const { citations } = await library.resolveCitekeys(workspaceId, asked, signal);
     for (const { key, item } of citations) {
-      if (item) references.set(key.toLowerCase(), apaReference(item));
+      if (!item) continue;
+      // Papers are told apart by their references: one without a title is named by its file.
+      const reference = apaReference({ ...item, title: item.title || item.fileName });
+      references.set(key.toLowerCase(), reference);
     }
   }
   return { references, unknown: keys.filter((key) => !references.has(key.toLowerCase())) };
