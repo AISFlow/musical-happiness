@@ -1,0 +1,33 @@
+//! What many tests say of the store, in a line each. A failure names the line of the test.
+
+use std::fmt::Debug;
+use std::panic::Location;
+
+use fvoci_store::{Store, StoreError};
+
+/// Asserts that the store answered that there is no such thing.
+#[track_caller]
+pub(crate) fn not_found<T: Debug>(answer: Result<T, StoreError>) {
+    let error = answer.expect_err("there is no such thing");
+    assert!(error.is_not_found(), "refused, but as {error:?}");
+}
+
+/// The texts that a statement of the test's own selects.
+#[track_caller]
+pub(crate) fn read(store: &Store, sql: impl Into<String>) -> impl Future<Output = Vec<String>> {
+    let (at, sql) = (Location::caller(), sql.into());
+    async move {
+        let texts = store.texts_unchecked(&sql).await;
+        texts.unwrap_or_else(|error| panic!("{at}: the rows are not read: {error}"))
+    }
+}
+
+/// Runs a statement of the test's own and says how many rows it changed.
+#[track_caller]
+pub(crate) fn run(store: &Store, sql: impl Into<String>) -> impl Future<Output = u64> {
+    let (at, sql) = (Location::caller(), sql.into());
+    async move {
+        let changed = store.execute_unchecked(&sql).await;
+        changed.unwrap_or_else(|error| panic!("{at}: the statement is refused: {error}"))
+    }
+}
