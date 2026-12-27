@@ -226,7 +226,16 @@ async fn handle_create_page(
     Path((_, wiki_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    Ok(created(&create_page_from(&ws, &wiki_id, &body).await?))
+    let on = ws.app.reach(&ws.caller.user_id, &wiki_id).await?;
+    // Asked before the body is read, as every route asks.
+    on.require(ContainerPermission::ManageCards, CREATE_PAGE_DENIED)?;
+    let (new, document): (NewPage, _) = decode_with_document(&body)?;
+    let page = ws
+        .app
+        .create_page_with_content(&on, &new, document.into_body(), None)
+        .await?;
+    tracing::debug!(wiki_id, page_id = %page.id, user_id = on.user_id(), "CreatePage");
+    Ok(created(&page))
 }
 
 /// Makes the page `new` describes in the wiki `wiki_id`, as `createPage` does with the
@@ -266,28 +275,6 @@ pub(super) async fn patch_page_with(
         .await?;
     tracing::debug!(wiki_id, page_id, user_id = on.user_id(), "PatchPage");
     Ok(patched)
-}
-
-/// Makes the page `body` describes, as `createPage` takes it, in the wiki `wiki_id`.
-///
-/// # Errors
-///
-/// As `createPage` answers.
-pub(super) async fn create_page_from(
-    ws: &InWorkspace,
-    wiki_id: &str,
-    body: &Bytes,
-) -> Result<Page, AppError> {
-    let on = ws.app.reach(&ws.caller.user_id, wiki_id).await?;
-    // Asked before the body is read, as every route asks.
-    on.require(ContainerPermission::ManageCards, CREATE_PAGE_DENIED)?;
-    let (new, document): (NewPage, _) = decode_with_document(body)?;
-    let page = ws
-        .app
-        .create_page_with_content(&on, &new, document.into_body(), None)
-        .await?;
-    tracing::debug!(wiki_id, page_id = %page.id, user_id = on.user_id(), "CreatePage");
-    Ok(page)
 }
 
 /// A page

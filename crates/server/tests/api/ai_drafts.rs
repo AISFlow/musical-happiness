@@ -145,14 +145,9 @@ async fn an_excerpt_is_sent_only_if_the_document_says_it_and_nothing_of_a_diary_
     fake.stop();
 }
 
-#[tokio::test]
-async fn an_answer_cites_the_papers_everyone_reads_and_none_of_ones_own() {
-    let fake = FakeAnthropic::start().await;
-    fake.set_answer("정렬은 회의에서 정했고 [1] 논문이 뒷받침합니다 [2].");
-    let (ts, org_id) = server_with(fake.settings()).await;
-    let client = &ts.client;
-    set(client, &org_id, &json!({"enabled": true})).await;
-    let page = a_page(client, ROOT_WS).await;
+/// Two papers are put in the caller's library, and `shared2024`, which is returned, is
+/// shared with the workspace.
+async fn a_shared_paper(client: &Client) -> Value {
     let bib = "@article{shared2024,\n title = {Alignment of 회의 transcripts},\n year = {2024}\n}\n\
                @article{own2024,\n title = {Unpublished 회의 alignment draft},\n year = {2024}\n}\n";
     let imported: Value = Client::send(
@@ -176,7 +171,18 @@ async fn an_answer_cites_the_papers_everyone_reads_and_none_of_ones_own() {
         .post(&format!("{ROOT_WS}/library/visibility"), &share)
         .await
         .check_ok();
+    shared.clone()
+}
 
+#[tokio::test]
+async fn an_answer_cites_the_papers_everyone_reads_and_none_of_ones_own() {
+    let fake = FakeAnthropic::start().await;
+    fake.set_answer("정렬은 회의에서 정했고 [1] 논문이 뒷받침합니다 [2].");
+    let (ts, org_id) = server_with(fake.settings()).await;
+    let client = &ts.client;
+    set(client, &org_id, &json!({"enabled": true})).await;
+    let page = a_page(client, ROOT_WS).await;
+    let shared = a_shared_paper(client).await;
     let ask = async |request: Value| -> WorkspaceAiAskResult {
         client
             .post(&format!("{ROOT_WS}/ai/ask"), &request)
