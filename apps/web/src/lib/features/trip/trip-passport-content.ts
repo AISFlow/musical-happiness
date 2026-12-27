@@ -247,7 +247,8 @@ export function tripPassport(given: PassportInput): Passport {
   );
   const nameOf = (userId: string): string | undefined => names.get(userId);
   const days = tripTimeline(trip.extractedPlaces, trip.daySummaries);
-  const total = days.reduce((sum, day) => sum + day.distanceKm, 0);
+  // As the trip's head has it: with the ways that the times of a day leave out of its stops.
+  const total = trip.daySummaries.reduce((sum, day) => sum + day.distanceKm, 0);
   const asides = trip.notes.flatMap((note): PassportSection[] => {
     if (note.sectionKind === 'day') return [];
     const places = trip.extractedPlaces.filter((place) => place.noteId === note.id);

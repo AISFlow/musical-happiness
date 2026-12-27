@@ -9,7 +9,7 @@ import TripPassportDialog from '$lib/features/trip/TripPassportDialog.svelte';
 import { saveBlob } from '$lib/save.ts';
 
 import { daySummaryOf, expense, notePlace } from '../../logic/support/trip-fixtures.ts';
-import { EXPENSES, shownTrip, tripNote } from './trip-shown.ts';
+import { EXPENSES, shownTrip, TRAVELERS, tripNote } from './trip-shown.ts';
 
 vi.mock(import('$lib/save.ts'), async (original) => ({ ...(await original()), saveBlob: vi.fn() }));
 beforeEach(() => {
@@ -38,6 +38,8 @@ const body = (words: string) => ({
 const PLACES = [
   notePlace('first', 1, { time: '09:00', label: 'Pier' }),
   notePlace('first', 2, { label: 'Market' }),
+  // Before both by its time: the way to it from the market is not one of the day's stops.
+  notePlace('first', 3, { time: '08:00', label: 'Bakery' }),
   notePlace('overview', 1, { label: 'Hill Inn', sectionKind: 'overview' }),
 ];
 /** The trip, its settings as `hides` has them: with the words each part of it is known by. */
@@ -88,6 +90,8 @@ async function expectPage(has: string[], not: string[]): Promise<void> {
 it('is of the whole trip on the reader’s own, less what they leave out', async () => {
   show(false);
   await expectPage([...ALWAYS, ...PRIVATE, ...MEMOS, 'Villa', '₩213,000 left'], []);
+  // The whole way as the trip's head has it, a day's as its stops have it.
+  await expectPage(['<dt>Total distance</dt><dd>2 km</dd>', '· 1 km · 10 min</small>'], []);
   await fireEvent.click(screen.getByTestId('trip-passport-with-notes'));
   await expectPage([...ALWAYS, 'Villa'], [...PRIVATE, ...MEMOS]);
   await fireEvent.click(screen.getByTestId('trip-passport-with-money'));
@@ -148,20 +152,31 @@ it('is there before the names of its files, which are asked for a few at a time'
         });
       }),
   );
-  const receipts = Array.from({ length: 9 }, (_, at) => `r${String(at)}`);
-  const trip = tripOf();
-  trip.expenses = [{ ...(trip.expenses[0] ?? expect.fail('none')), fileIds: receipts }];
-  const props = { open: true, trip, shared: false, files: { ...FILES, details }, locale: 'en' };
-  const { unmount } = render(TripPassportDialog, { props });
+  const attached = (count: number) => {
+    const fileIds = Array.from({ length: count }, (_, at) => `r${String(at)}`);
+    return { ...tripOf(), expenses: [{ ...(EXPENSES[0] ?? expect.fail('none')), fileIds }] };
+  };
+  const props = { shared: true, files: { ...FILES, details }, locale: 'en' };
+  const { rerender } = render(TripPassportButton, { props: { ...props, trip: attached(9) } });
+  await fireEvent.click(screen.getByTestId('trip-passport-open'));
+  await screen.findByTestId('trip-passport-preview');
   expect(page()).toContain('<td>Voucher</td>');
   expect(details).toHaveBeenCalledTimes(4);
   for (const answer of answers.splice(0)) answer();
   await expectPage(['boarding.pdf', 'r2.pdf', '<td>Voucher</td>'], ['r3.pdf']);
   expect(details).toHaveBeenCalledTimes(8);
-  unmount();
+
+  // Closed, it asks for no more and makes no page anew, also as its trip is read again.
+  await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() => {
+    expect(screen.queryByTestId('trip-passport')).toBeNull();
+  });
   for (const answer of answers.splice(0)) answer();
+  const reads = vi.fn(() => TRAVELERS);
+  await rerender({ trip: Object.defineProperty(attached(12), 'travelers', { get: reads }) });
   await new Promise((done) => setTimeout(done));
   expect(details).toHaveBeenCalledTimes(8);
+  expect(reads).not.toHaveBeenCalled();
 });
 
 it('is closed by Escape pressed in its page', async () => {

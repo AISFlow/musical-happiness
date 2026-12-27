@@ -43,33 +43,38 @@ describe('the pace of a trip', () => {
   };
 
   it.each([
-    ['under way: the days begun', {}, [4, 2, 125]],
-    ['today without an expense counts too', { today: '2031-05-03' }, [4, 3, 83]],
-    ['over: every day', { today: '2031-06-01' }, [4, 4, 63]],
-    ['ahead: only the days paid for', { today: '2031-04-01' }, [4, 2, 125]],
-    ['ahead with nothing paid', { today: '2031-04-01', totalsByDay: [] }, [4, 0, undefined]],
+    ['under way: the days begun', {}, [4, 2, 125, 100]],
+    ['today without an expense counts too', { today: '2031-05-03' }, [4, 3, 83, 100]],
+    ['over: every day', { today: '2031-06-01' }, [4, 4, 63, 100]],
+    ['ahead: only the days paid for', { today: '2031-04-01' }, [4, 2, 125, 100]],
+    ['ahead with nothing paid', { today: '2031-04-01', totalsByDay: [] }, [4, 0, undefined, 100]],
     [
       'without dates of its own: those of its notes',
       { startDate: null, endDate: null, noteDays: ['2031-05-02', null, '2031-05-01'] },
-      [2, 2, 125],
+      [2, 2, 125, 200],
     ],
-    ['without any date', { startDate: null, endDate: null }, [0, 0, undefined]],
-    ['of one day known alone', { endDate: null, noteDays: ['2031-05-01'] }, [0, 0, undefined]],
+    ['without any date', { startDate: null, endDate: null }, [0, 0, undefined, undefined]],
+    [
+      'of one day known alone',
+      { endDate: null, noteDays: ['2031-05-01'] },
+      [0, 0, undefined, undefined],
+    ],
     [
       'gone on after the last day known, its end open',
       { endDate: null, noteDays: ['2031-04-30'], today: '2031-05-09' },
-      [2, 3, 83],
+      [3, 3, 83, 133],
     ],
   ] as [string, Partial<PaceInput>, (number | undefined)[]][])('%s', (_what, given, expected) => {
     const pace = dailyPace({ ...trip, ...given });
-    expect([pace.tripDays, pace.activeDays, pace.averageMinor]).toEqual(expected);
+    expect([pace.tripDays, pace.activeDays, pace.averageMinor, pace.targetMinor]).toEqual(expected);
     expect([pace.outsideMinor, pace.days.some((one) => one.outside)]).toEqual([0, false]);
   });
 
   it('marks each day over its part of the budget, and one outside the trip apart', () => {
-    const totalsByDay = spent({ '2031-04-20': 200, '2031-05-01': 101, '2031-05-02': 100 });
+    const outside = { '2031-04-20': 200, '2031-05-20': 10 };
+    const totalsByDay = spent({ ...outside, '2031-05-01': 101, '2031-05-02': 100 });
     const pace = dailyPace({ ...trip, totalsByDay });
-    expect(pace).toMatchObject({ targetMinor: 100, targetPart: 0.5, outsideMinor: 200 });
+    expect(pace).toMatchObject({ targetMinor: 100, targetPart: 0.5, outsideMinor: 210 });
     expect(pace.averageMinor).toBe(101);
     expect(pace.days.map((one) => [one.day, one.part, one.over, one.outside])).toEqual([
       ['2031-04-20', 1, false, true],
@@ -77,18 +82,25 @@ describe('the pace of a trip', () => {
       ['2031-05-02', 0.5, false, false],
       ['2031-05-03', 0, false, false],
       ['2031-05-04', 0, false, false],
+      ['2031-05-20', 0.05, false, true],
     ]);
   });
 
   it('has only the days with expenses of a trip too long to show day by day', () => {
-    const expenseDays = ['2031-05-02', '2031-07-01'];
-    const long = dailyPace({ ...trip, endDate: '2031-12-31', expenseDays });
+    const expenses = [
+      ['2031-05-02', 'EUR'],
+      ['2031-07-01', 'EUR'],
+      ['2031-07-02', 'KRW'],
+    ].map(([expenseDate = '', currency = '']) => ({ expenseDate, currency }));
+    const unmappedCurrencies = ['EUR'];
+    const long = dailyPace({ ...trip, endDate: '2031-12-31', expenses, unmappedCurrencies });
     expect(long.tripDays).toBeGreaterThan(MAX_STRIP_DAYS);
-    // The last is of an expense without a rate alone, which is in no sum.
-    expect(long.days.map((one) => [one.day, one.unknown])).toEqual([
-      ['2031-05-01', false],
-      ['2031-05-02', false],
-      ['2031-07-01', true],
+    // The last two are in no sum: one has no rate, the other was written after the sums.
+    expect(long.days.map((one) => [one.day, one.cost])).toEqual([
+      ['2031-05-01', 'known'],
+      ['2031-05-02', 'known'],
+      ['2031-07-01', 'unconverted'],
+      ['2031-07-02', 'behind'],
     ]);
   });
 });

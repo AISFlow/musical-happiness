@@ -347,6 +347,7 @@ describe('the budget', () => {
     show(shownTrip({ expenses: [...EXPENSES, { ...euro, title: 'Late fee' }] }));
     expect(screen.queryByRole('meter')).toBeNull();
     expect(screen.getByTestId('trip-spend-unmapped')).toHaveTextContent('EUR expenses');
+    expect(screen.getAllByTestId('trip-pace-unknown')).toHaveLength(1);
     await fireEvent.click(screen.getByRole('button', { name: /^6\/20: not converted/ }));
     expect(titles()).toEqual(['Late fee']);
   });

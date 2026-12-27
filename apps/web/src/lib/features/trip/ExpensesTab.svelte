@@ -147,7 +147,8 @@
       today,
       budgetMinor: trip.settlement?.budgetHomeMinor,
       totalsByDay: trip.settlement?.totalsByDay ?? [],
-      expenseDays: paidDays,
+      expenses: trip.expenses,
+      unmappedCurrencies: trip.settlement?.unmappedCurrencies,
     }),
   );
   const kinds = $derived(

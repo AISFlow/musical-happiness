@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { DailyPace } from '$lib/logic/trip-budget.ts';
+  import type { DailyPace, DaySpend } from '$lib/logic/trip-budget.ts';
   import { formatMoney } from '$lib/logic/trip-settle.ts';
 
   import { shortDate } from './trip-format.ts';
@@ -26,6 +26,14 @@
   let { pace, paidDays, currency, locale, day, onDay }: Props = $props();
 
   const money = (minor: number): string => formatMoney(minor, currency, locale);
+  /** A day with what it cost, as far as that is known. */
+  const told = ({ day: date, spentMinor, cost }: DaySpend): string =>
+    [
+      shortDate(date),
+      cost === 'unconverted' ? m.trip_pace_unknown() : cost === 'known' ? money(spentMinor) : '',
+    ]
+      .filter(Boolean)
+      .join(': ');
   const words = $derived(
     [
       pace.averageMinor === undefined
@@ -47,7 +55,11 @@
         {#snippet bar()}
           <span class="column" aria-hidden="true">
             {#if pace.targetPart > 0 && !one.outside}<span class="target"></span>{/if}
-            <span class="bar" class:outside={one.outside} style:--part={one.part}></span>
+            {#if one.cost === 'unconverted'}
+              <span class="unknown" data-testid="trip-pace-unknown">?</span>
+            {:else}
+              <span class="bar" class:outside={one.outside} style:--part={one.part}></span>
+            {/if}
           </span>
           <span aria-hidden="true">{shortDate(one.day)}</span>
         {/snippet}
@@ -56,7 +68,7 @@
             type="button"
             aria-pressed={day === one.day}
             aria-label={[
-              `${shortDate(one.day)}: ${one.unknown ? m.trip_pace_unknown() : money(one.spentMinor)}`,
+              told(one),
               one.over ? m.trip_pace_over() : one.outside ? m.trip_pace_outside() : '',
             ]
               .filter(Boolean)
@@ -142,6 +154,10 @@
   }
   .bar.outside {
     background: var(--chart-2);
+  }
+  .unknown {
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
   .target {
     position: absolute;

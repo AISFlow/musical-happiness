@@ -58,7 +58,9 @@
     passportHtml(tripPassport({ trip, limits, fileNames, language: getLocale(), locale, today })),
   );
 
+  // Closed, the dialog stays on the page behind its button: it follows the trip no more.
   $effect(() => {
+    if (!open) return;
     let alive = true;
     const all = attachedFiles(withinLimits(trip, limits)).map((one) => one.fileId);
     const known = untrack(() => fileNames);
@@ -86,7 +88,7 @@
   /** How far down the reader is in the page, which a newer one takes up. */
   let scrolled = 0;
   $effect.pre(() => {
-    if (html !== drawn && drawn !== undefined && frame?.srcdoc === drawn) {
+    if (open && html !== drawn && drawn !== undefined && frame?.srcdoc === drawn) {
       scrolled = frame.contentWindow?.scrollY ?? 0;
     }
   });
