@@ -11,6 +11,9 @@
   Nested synced blocks are disabled (`syncedBlocks={undefined}`). Unauthorized
   or deleted synced blocks render the uniform unavailable placeholder with zero
   title or content leak.
+
+  In a talk (`detachContext.roomView`) it is what the room sees of the block,
+  and no button in it does anything.
 -->
 <script lang="ts" module>
   let nextEditorToken = 0;
@@ -26,6 +29,7 @@
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { viewerLinkOf } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { readOnlyViews } from '$lib/editor/board-view-read.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
   import { emptyDoc, type DocNode } from '$lib/editor/schema.ts';
   import { formatSyncedBlockLink } from '$lib/editor/synced-block.ts';
@@ -100,8 +104,11 @@
   });
 
   const references = $derived(bodyReferences({ workspace }, hostBlockId));
-  const actionButtons = $derived(embeddedActionButtons(workspace).host);
-  const transclusions = $derived(embeddedTransclusions(workspace).hostFor(hostBlockId));
+  const roomView = $derived(detachContext.roomView);
+  const actionButtons = $derived(roomView ? undefined : embeddedActionButtons(workspace).host);
+  const boards = $derived(embeddedBoards(workspace).host);
+  const boardViews = $derived(roomView ? readOnlyViews(boards) : boards);
+  const transclusions = $derived(embeddedTransclusions(workspace).hostFor(hostBlockId, roomView));
 
   onMount(() => {
     const id = untrack(() => syncedBlockId);
@@ -348,7 +355,7 @@
           editable={true}
           {resolveUser}
           {references}
-          boardViews={embeddedBoards(workspace).host}
+          {boardViews}
           {transclusions}
           syncedBlocks={undefined}
           {actionButtons}
@@ -365,11 +372,11 @@
         />
       {:else}
         <BodyView
-          doc={view.bodyJson}
+          doc={roomView ? roomView(view.bodyJson) : view.bodyJson}
           {resolveUser}
           {files}
           {references}
-          boardViews={embeddedBoards(workspace).host}
+          {boardViews}
           {transclusions}
           syncedBlocks={undefined}
           {actionButtons}

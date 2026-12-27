@@ -356,6 +356,8 @@ export const LAZY_FEATURES: readonly {
   },
   // The goals of a workspace: only their page opens them.
   { directory: 'src/lib/features/goals/', opens: [] },
+  // A wiki's page shown as slides: fetched when a reader first presents one.
+  { directory: 'src/lib/features/wiki-slides/', opens: [] },
   // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
   // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
   {

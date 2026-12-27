@@ -7,6 +7,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 
 import { isBlockId, type DocNode } from './schema-rules.ts';
+import type { RoomView } from './transclusion-read.ts';
 
 export const SYNCED_BLOCK_ATTRIBUTE = 'data-synced-block';
 export const SYNCED_BLOCK_ID_ATTRIBUTE = 'data-synced-block-id';
@@ -14,6 +15,8 @@ export const SYNCED_BLOCK_ID_ATTRIBUTE = 'data-synced-block-id';
 /** Callbacks supplied by the active editor when a synced block is detached into local content. */
 export interface SyncedBlockDetachContext {
   readonly editable: boolean;
+  /** Given in a talk, where the block is drawn as the room sees it. */
+  readonly roomView?: RoomView | undefined;
   detach?: (localBody: DocNode) => void;
 }
 
