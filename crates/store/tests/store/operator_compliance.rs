@@ -4,55 +4,73 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fvoci_model::{
-    AdminPrivilegeChannel, Block, BlockType, Container, ContainerKind, ContainerVisibility,
-    CourseLimits, InstanceRole, NewCourseMeeting, NewUnit, NewUnitReview, OperatorAuditChannel,
-    OperatorAuditOutcome, OrgRole, PrivacyDestructionChannel, PrivacyDestructionKind, UnitKind,
+    AdminPrivilegeChannel, BlockPatch, BlockType, CardPropertyDefinition, Container, ContainerRole,
+    ContainerVisibility, CourseLimits, InstanceRole, JsonMap, NewCourseMeeting, NewUnit,
+    NewUnitReview, OperatorAuditChannel, OperatorAuditOutcome, OrgKind, OrgRole,
+    PrivacyDestructionChannel, PrivacyDestructionKind, PropertyChanges, PropertyType, UnitKind,
     new_id,
 };
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
-    AgeConfirmation, AuditListScope, Erasing, ErasureAudit, ErasureEnd, ErasureInitiator,
-    NewAdminPrivilege, NewOperatorAudit, ReconsentInput, RegisterQuery, Signup, SignupStart,
+    AgeConfirmation, AuditListScope, Erasing, ErasureAudit, ErasureEnd, ErasureInitiator, Making,
+    NewOperatorAudit, ReconsentInput, RegisterQuery, Signup, SignupStart, StoreError,
     SuspensionAction, SuspensionOutcome,
 };
 use serde_json::json;
 
+use crate::account_erasure::erase_from_organizations;
+use crate::calls::run;
 use crate::common::{self, TestStore};
+use crate::course_exams::create_course;
+use crate::rows::{member, save_members, users};
 
 const DAY_MS: i64 = 86_400_000;
 
 fn wall_now_ms() -> i64 {
-    i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_millis(),
-    )
-    .expect("epoch millis fits i64")
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.expect("system clock after epoch").as_millis();
+    i64::try_from(since).expect("epoch millis fits i64")
 }
 
-async fn record_audit_row(
-    test: &TestStore,
-    actor: &str,
-    channel: OperatorAuditChannel,
-    reason: &str,
-    created_at: i64,
-) -> String {
-    test.record_operator_audit(&NewOperatorAudit {
+/// Asserts that the database refuses the statement.
+async fn refused(test: &TestStore, statement: &str) {
+    let answer = test.execute_unchecked(statement).await;
+    assert!(answer.is_err(), "must be blocked: {statement}");
+}
+
+/// An entry of the operators' audit log that `actor` makes on the web.
+fn entry(actor: &str, created_at: i64) -> NewOperatorAudit<'_> {
+    NewOperatorAudit {
         actor_user_id: Some(actor),
-        actor_channel: channel,
+        actor_channel: OperatorAuditChannel::WebAdmin,
         client_ip: "127.0.0.1",
         user_agent: "test-agent",
         action: "users_search",
         subject_user_id: None,
         target_org_id: None,
-        reason,
+        reason: "PIPA Art 35 lookup",
         outcome: OperatorAuditOutcome::Succeeded,
         detail: json!({}).into(),
         created_at,
-    })
-    .await
-    .expect("audit recorded")
+    }
+}
+
+async fn recorded(test: &TestStore, entry: &NewOperatorAudit<'_>) -> String {
+    let recorded = test.record_operator_audit(entry).await;
+    recorded.expect("audit recorded")
+}
+
+/// Signs the log off up to the entry; how many entries that inspected.
+async fn inspect(test: &TestStore, inspector: &str, up_to: &str, now: i64) -> i64 {
+    let inspection = NewOperatorAudit {
+        action: "inspect_audit_log",
+        reason: "Monthly PIPA safety inspection",
+        detail: json!({"upToId": up_to}).into(),
+        ..entry(inspector, now)
+    };
+    let inspected = test.inspect_operator_audit(inspector, up_to, now, &inspection);
+    let inspected = inspected.await.expect("the inspection succeeds");
+    i64::try_from(inspected.inspected_count).expect("a count")
 }
 
 /// Statutory triggers on `operator_audit_log` prevent arbitrary updates and deletions
@@ -63,95 +81,64 @@ async fn operator_audit_log_enforces_immutability_and_one_time_inspection() {
     let test = common::setup().await;
     let admin = common::user(&test, "auditor").await;
     let now = wall_now_ms();
-
-    let audit_id = record_audit_row(
-        &test,
-        &admin,
-        OperatorAuditChannel::WebAdmin,
-        "PIPA Art 35 lookup",
-        now,
-    )
-    .await;
-
-    assert!(
-        test.execute_unchecked(&format!(
-            "UPDATE operator_audit_log SET reason = 'tampered' WHERE id = '{audit_id}'"
-        ))
-        .await
-        .is_err(),
-        "tampering with operator_audit_log.reason must be blocked by trigger"
-    );
-    assert!(
-        test.execute_unchecked(&format!(
-            "DELETE FROM operator_audit_log WHERE id = '{audit_id}'"
-        ))
-        .await
-        .is_err(),
-        "deleting a recent operator_audit_log row (< 731d) must be blocked by trigger"
-    );
-
-    // Leap-year boundary: 730 days old is still under 731 days and MUST be blocked.
-    let audit_730d = record_audit_row(
-        &test,
-        &admin,
-        OperatorAuditChannel::UnixSocket,
-        "730-day boundary check",
-        now - 730 * DAY_MS,
-    )
-    .await;
-    assert!(
-        test.execute_unchecked(&format!(
-            "DELETE FROM operator_audit_log WHERE id = '{audit_730d}'"
-        ))
-        .await
-        .is_err(),
-        "deleting a 730-day-old operator_audit_log row (< 731d) must be blocked"
-    );
-
-    let inspect_entry = NewOperatorAudit {
-        actor_user_id: Some(&admin),
-        actor_channel: OperatorAuditChannel::WebAdmin,
-        client_ip: "127.0.0.1",
-        user_agent: "test-agent",
-        action: "inspect_audit_log",
-        subject_user_id: None,
-        target_org_id: None,
-        reason: "Monthly PIPA safety inspection",
-        outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({"upToId": audit_id}).into(),
-        created_at: now + 1000,
+    let aged = async |days: i64| {
+        let entry = NewOperatorAudit {
+            actor_channel: OperatorAuditChannel::UnixSocket,
+            ..entry(&admin, now - days * DAY_MS)
+        };
+        recorded(&test, &entry).await
     };
-    let inspected = test
-        .inspect_operator_audit(&admin, &audit_id, now + 1000, &inspect_entry)
-        .await
-        .expect("first inspection succeeds");
-    assert_eq!(inspected.inspected_count, 2);
+    let change =
+        |id: &str, set: &str| format!("UPDATE operator_audit_log SET {set} WHERE id = '{id}'");
+    let delete = |id: &str| format!("DELETE FROM operator_audit_log WHERE id = '{id}'");
 
-    assert!(
-        test.execute_unchecked(&format!(
-            "UPDATE operator_audit_log SET inspected_at = {} WHERE id = '{audit_id}'",
-            time_sql(now + 2000)
-        ))
-        .await
-        .is_err(),
-        "overwriting an already-inspected operator_audit_log row must be blocked"
-    );
+    let recent = recorded(&test, &entry(&admin, now)).await;
+    refused(&test, &change(&recent, "reason = 'tampered'")).await;
+    refused(&test, &delete(&recent)).await;
+    // Leap-year boundary: 730 days old is still under 731 days and MUST be blocked.
+    refused(&test, &delete(&aged(730).await)).await;
 
-    let old_audit_id = record_audit_row(
-        &test,
-        &admin,
-        OperatorAuditChannel::UnixSocket,
-        "historical check",
-        now - 732 * DAY_MS,
-    )
-    .await;
-    test.execute_unchecked(&format!(
-        "DELETE FROM operator_audit_log WHERE id = '{old_audit_id}'"
-    ))
-    .await
-    .expect("deleting an expired (> 731d) operator_audit_log row is permitted");
-    test.teardown().await;
+    assert_eq!(inspect(&test, &admin, &recent, now + 1000).await, 2);
+    let again = format!("inspected_at = {}", time_sql(now + 2000));
+    refused(&test, &change(&recent, &again)).await;
+    let expired = aged(732).await;
+    assert_eq!(run(&test, delete(&expired)).await, 1, "over 731 days");
 }
+
+/// The statement that puts a row in `admin_privilege_log`: `actor` made themselves an
+/// administrator through the channel.
+fn privilege(id: &str, actor: &str, channel: &str, created_at: i64) -> String {
+    let at = time_sql(created_at);
+    format!(
+        "INSERT INTO admin_privilege_log (id, actor_user_id, actor_channel, target_user_id, \
+         granted, reason, client_ip, created_at) VALUES ('{id}', '{actor}', '{channel}', \
+         '{actor}', true, 'grant test', '127.0.0.1', {at})"
+    )
+}
+
+/// The statement that puts a row in `privacy_destruction_log`: what of whom was destroyed,
+/// as its kind, the channel and the reason, by the actor (an SQL value).
+fn destruction(id: &str, [kind, channel, reason]: [&str; 3], actor: &str, at: i64) -> String {
+    let at = time_sql(at);
+    format!(
+        "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
+         actor_user_id, reason, destroyed_items, created_at) VALUES ('{id}', 'sha256:abc', \
+         '{kind}', '{channel}', {actor}, '{reason}', '{{\"profile\":true}}', {at})"
+    )
+}
+
+/// What `privacy_destruction_log` takes, as its kind, the channel and the reason.
+const GRACE: [&str; 3] = [
+    "account_erased_grace",
+    "housekeeping",
+    "grace_period_expired",
+];
+const BY_OPERATOR: [&str; 3] = ["account_erased_operator", "web_admin", "operator_erasure"];
+const SIGNUP: [&str; 3] = [
+    "expired_signup_purged",
+    "housekeeping",
+    "expired_signup_purged",
+];
 
 /// Statutory triggers on `admin_privilege_log` and `privacy_destruction_log` block all
 /// updates and deletions under 1,096 days (3 years including leap day) while allowing
@@ -161,159 +148,77 @@ async fn privilege_and_destruction_logs_enforce_three_year_immutability() {
     let test = common::setup().await;
     let admin = common::user(&test, "auditor2").await;
     let now = wall_now_ms();
-
-    let priv_recent = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO admin_privilege_log (id, actor_user_id, actor_channel, target_user_id, \
-         granted, reason, client_ip, created_at) VALUES ('{priv_recent}', '{admin}', 'web_admin', \
-         '{admin}', true, 'grant test', '127.0.0.1', {})",
-        time_sql(now - 1095 * DAY_MS)
-    ))
-    .await
-    .expect("1095d privilege row inserted");
-    assert!(
-        test.execute_unchecked(&format!(
-            "UPDATE admin_privilege_log SET reason = 'edited' WHERE id = '{priv_recent}'"
-        ))
-        .await
-        .is_err(),
-        "UPDATE on admin_privilege_log must be blocked"
-    );
-    assert!(
-        test.execute_unchecked(&format!(
-            "DELETE FROM admin_privilege_log WHERE id = '{priv_recent}'"
-        ))
-        .await
-        .is_err(),
-        "DELETE at 1095d (< 1096d) on admin_privilege_log must be blocked"
-    );
-    let priv_old = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO admin_privilege_log (id, actor_user_id, actor_channel, target_user_id, \
-         granted, reason, client_ip, created_at) VALUES ('{priv_old}', '{admin}', 'bootstrap', \
-         '{admin}', true, 'old bootstrap', '', {})",
-        time_sql(now - 1097 * DAY_MS)
-    ))
-    .await
-    .expect("old privilege row inserted");
-    test.execute_unchecked(&format!(
-        "DELETE FROM admin_privilege_log WHERE id = '{priv_old}'"
-    ))
-    .await
-    .expect("DELETE > 1096d on admin_privilege_log is permitted");
-
-    let dest_recent = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
-         actor_user_id, reason, destroyed_items, created_at) VALUES ('{dest_recent}', \
-         'sha256:abc', 'account_erased_grace', 'housekeeping', NULL, 'grace_period_expired', \
-         '{{\"profile\":true}}', {})",
-        time_sql(now - 1095 * DAY_MS)
-    ))
-    .await
-    .expect("1095d destruction row inserted");
-    assert!(
-        test.execute_unchecked(&format!(
-            "UPDATE privacy_destruction_log SET reason = 'edited' WHERE id = '{dest_recent}'"
-        ))
-        .await
-        .is_err(),
-        "UPDATE on privacy_destruction_log must be blocked"
-    );
-    assert!(
-        test.execute_unchecked(&format!(
-            "DELETE FROM privacy_destruction_log WHERE id = '{dest_recent}'"
-        ))
-        .await
-        .is_err(),
-        "DELETE at 1095d (< 1096d) on privacy_destruction_log must be blocked"
-    );
-    let dest_old = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
-         actor_user_id, reason, destroyed_items, created_at) VALUES ('{dest_old}', \
-         'sha256:old', 'expired_signup_purged', 'housekeeping', NULL, 'expired_signup_purged', \
-         '{{\"signup\":true}}', {})",
-        time_sql(now - 1097 * DAY_MS)
-    ))
-    .await
-    .expect("old destruction row inserted");
-    test.execute_unchecked(&format!(
-        "DELETE FROM privacy_destruction_log WHERE id = '{dest_old}'"
-    ))
-    .await
-    .expect("DELETE > 1096d on privacy_destruction_log is permitted");
-    test.teardown().await;
-}
-
-async fn setup_founder_and_target(test: &TestStore, now: i64) -> (String, String) {
-    let admin1 = common::user(test, "founder_admin").await;
-    let admin2 = common::user(test, "target_secret_person").await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{admin1}'"
-    ))
-    .await
-    .expect("founder is admin");
-    test.execute_unchecked(&format!(
-        "UPDATE organization_members SET role = '{}' WHERE user_id = '{admin1}'",
-        OrgRole::Admin.as_str()
-    ))
-    .await
-    .expect("founder is org admin");
-    test.set_user_admin_with_audit(
-        &admin2,
-        InstanceRole::Administrator,
-        &admin1,
-        "promoted for PIPA audit",
-        "10.0.0.5",
-    )
-    .await
-    .expect("promoted admin2");
-    test.record_reconsent(
-        &admin2,
-        ReconsentInput {
-            terms_version: Some("2026-01"),
-            privacy_version: Some("2026-01"),
-            age_confirmation: AgeConfirmation::Confirmed,
-            now,
-        },
-    )
-    .await
-    .expect("consent recorded");
-    (admin1, admin2)
-}
-
-async fn erase_every_org_and_finish(test: &TestStore, actor_id: &str, target_id: &str, now: i64) {
-    test.system()
-        .begin_account_erasure(target_id, now, Erasing::AtOnce)
-        .await
-        .expect("erasure started");
-    for org_id in test
-        .organizations_of_account(target_id)
-        .await
-        .expect("account orgs")
-    {
-        test.for_org(&org_id)
-            .expect("org handle")
-            .erase_account_from_organization(target_id, Erasing::AtOnce)
-            .await
-            .expect("erased from org");
+    let (kept, pruned) = (now - 1095 * DAY_MS, now - 1097 * DAY_MS);
+    for (table, insert) in [
+        (
+            "admin_privilege_log",
+            [
+                privilege("ID", &admin, "web_admin", kept),
+                privilege("ID", &admin, "bootstrap", pruned),
+            ],
+        ),
+        (
+            "privacy_destruction_log",
+            [
+                destruction("ID", GRACE, "NULL", kept),
+                destruction("ID", SIGNUP, "NULL", pruned),
+            ],
+        ),
+    ] {
+        let ids = [new_id(), new_id()];
+        for (insert, id) in insert.iter().zip(&ids) {
+            assert_eq!(run(&test, insert.replace("ID", id)).await, 1);
+        }
+        let [recent, old] = ids;
+        let delete = |id: &str| format!("DELETE FROM {table} WHERE id = '{id}'");
+        let edit = format!("UPDATE {table} SET reason = 'edited' WHERE id = '{recent}'");
+        refused(&test, &edit).await;
+        refused(&test, &delete(&recent)).await;
+        assert_eq!(run(&test, delete(&old)).await, 1, "{table}: over 1096 days");
     }
-    let ended = test
-        .system()
-        .finish_account_erasure_with_audit(
-            target_id,
-            now + 10,
-            ErasureAudit {
-                kind: PrivacyDestructionKind::AccountErasedOperator,
-                actor_channel: PrivacyDestructionChannel::WebAdmin,
-                actor_user_id: Some(actor_id),
-                personal_space_destroyed: false,
-            },
-            None,
-        )
-        .await
-        .expect("erasure finished");
+}
+
+async fn consent(test: &TestStore, user_id: &str, now: i64) {
+    let consent = ReconsentInput {
+        terms_version: Some("2026-01"),
+        privacy_version: Some("2026-01"),
+        age_confirmation: AgeConfirmation::Confirmed,
+        now,
+    };
+    let consented = test.record_reconsent(user_id, consent).await;
+    consented.expect("consent recorded");
+}
+
+/// The founder, and somebody they made an administrator of the instance, who consented.
+async fn founder_and_target(test: &TestStore, now: i64) -> [String; 2] {
+    let [founder, target] = users(test, ["founder_admin", "target_secret_person"]).await;
+    let is_admin = format!("UPDATE users SET is_admin = true WHERE id = '{founder}'");
+    run(test, is_admin).await;
+    let role = OrgRole::Admin.as_str();
+    let in_org =
+        format!("UPDATE organization_members SET role = '{role}' WHERE user_id = '{founder}'");
+    run(test, in_org).await;
+    let (made, reason) = (InstanceRole::Administrator, "promoted for PIPA audit");
+    let promoted = test.set_user_admin_with_audit(&target, made, &founder, reason, "10.0.0.5");
+    promoted.await.expect("the target is promoted");
+    consent(test, &target, now).await;
+    [founder, target]
+}
+
+/// Erases the account, as an operator does on the web.
+async fn erase_by_operator(test: &TestStore, actor_id: &str, target_id: &str, now: i64) {
+    let system = test.system();
+    let begun = system.begin_account_erasure(target_id, now, Erasing::AtOnce);
+    begun.await.expect("erasure started");
+    erase_from_organizations(test, target_id, Erasing::AtOnce).await;
+    let audit = ErasureAudit {
+        kind: PrivacyDestructionKind::AccountErasedOperator,
+        actor_channel: PrivacyDestructionChannel::WebAdmin,
+        actor_user_id: Some(actor_id),
+        personal_space_destroyed: false,
+    };
+    let ended = system.finish_account_erasure_with_audit(target_id, now + 10, audit, None);
+    let ended = ended.await.expect("erasure finished");
     assert_eq!(ended, ErasureEnd::Erased, "erasure should finish cleanly");
 }
 
@@ -322,10 +227,10 @@ async fn erase_every_org_and_finish(test: &TestStore, actor_id: &str, target_id:
 #[tokio::test]
 async fn privilege_and_destruction_registers_log_automatically_without_pii() {
     let test = common::setup().await;
-    let now = 1_800_000_000_000_i64;
-    let (admin1, admin2) = setup_founder_and_target(&test, now).await;
-
-    let mut expired_signup = Signup {
+    let now = 1_800_000_000_000;
+    let [founder, target] = founder_and_target(&test, now).await;
+    let asked = now - 8 * DAY_MS;
+    let mut expired = Signup {
         id: new_id(),
         username: "secret_signup_user".to_owned(),
         email: "secret.signup@example.test".to_owned(),
@@ -337,78 +242,50 @@ async fn privilege_and_destruction_registers_log_automatically_without_pii() {
         terms_version: Some("2026-01".to_owned()),
         privacy_version: Some("2026-01".to_owned()),
         age_confirmed: true,
-        consented_at: Some(now - 8 * DAY_MS),
-        created_at: now - 8 * DAY_MS,
+        consented_at: Some(asked),
+        created_at: asked,
         expires_at: now - DAY_MS,
     };
-    test.create_signup(&mut expired_signup, None, now - 8 * DAY_MS, None, None)
-        .await
-        .expect("expired signup stored");
+    let stored = test.create_signup(&mut expired, None, asked, None, None);
+    stored.await.expect("expired signup stored");
     assert_eq!(test.remove_ended_signups(now).await.expect("purged"), 1);
+    erase_by_operator(&test, &founder, &target, now).await;
 
-    erase_every_org_and_finish(&test, &admin1, &admin2, now).await;
+    let privileges = test.list_admin_privileges(RegisterQuery::default()).await;
+    let privileges = privileges.expect("privilege log listed").entries;
+    let of_target = privileges.iter().filter(|one| one.target_user_id == target);
+    let mut of_target: Vec<_> = of_target
+        .map(|one| (one.granted, one.actor_channel, one.client_ip.as_str()))
+        .collect();
+    of_target.sort_by_key(|(granted, _, _)| !granted);
+    let [granted, revoked] = of_target[..] else {
+        panic!("a grant and its end: {privileges:?}");
+    };
+    assert_eq!(granted, (true, AdminPrivilegeChannel::WebAdmin, "10.0.0.5"));
+    let end = (revoked.0, revoked.1);
+    assert_eq!(end, (false, AdminPrivilegeChannel::Erasure));
 
-    let priv_page = test
-        .list_admin_privileges(RegisterQuery::default())
-        .await
-        .expect("privilege log listed");
-    assert!(
-        priv_page.entries.iter().any(|e| e.target_user_id == admin2
-            && e.granted
-            && e.actor_channel == AdminPrivilegeChannel::WebAdmin
-            && e.client_ip == "10.0.0.5"),
-        "grant logged: {:?}",
-        priv_page.entries
-    );
-    assert!(
-        priv_page.entries.iter().any(|e| e.target_user_id == admin2
-            && !e.granted
-            && e.actor_channel == AdminPrivilegeChannel::Erasure),
-        "erasure admin revocation logged: {:?}",
-        priv_page.entries
-    );
-
-    let dest_page = test
-        .list_privacy_destructions(RegisterQuery::default())
-        .await
-        .expect("destruction log listed");
-    assert!(dest_page.entries.len() >= 2, "{:?}", dest_page.entries);
-    let serialized = serde_json::to_string(&dest_page).expect("json");
+    let destroyed = test.list_privacy_destructions(RegisterQuery::default());
+    let destroyed = destroyed.await.expect("destruction log listed");
+    assert!(destroyed.entries.len() >= 2, "{:?}", destroyed.entries);
+    let serialized = serde_json::to_string(&destroyed).expect("json");
     for pii in [
         "secret_signup_user",
         "secret.signup@example.test",
         "target_secret_person",
         "target_secret_person@example.com",
     ] {
-        assert!(
-            !serialized.contains(pii),
-            "PII {pii:?} leaked: {serialized}"
-        );
+        assert!(!serialized.contains(pii), "{pii:?} leaked: {serialized}");
     }
-    let erasure_entry = dest_page
-        .entries
-        .iter()
-        .find(|e| e.kind == PrivacyDestructionKind::AccountErasedOperator)
-        .expect("operator erasure entry present");
-    assert!(erasure_entry.subject_ref.starts_with("sha256:"));
-    assert_eq!(erasure_entry.destroyed_items["consents"], json!(1));
+    let by_operator = PrivacyDestructionKind::AccountErasedOperator;
+    let mut entries = destroyed.entries.iter();
+    let erasure = entries.find(|entry| entry.kind == by_operator);
+    let erasure = erasure.expect("operator erasure entry present");
+    assert!(erasure.subject_ref.starts_with("sha256:"), "{erasure:?}");
+    assert_eq!(erasure.destroyed_items["consents"], json!(1));
 
-    let audit_page = test
-        .list_operator_audit(RegisterQuery::default(), AuditListScope::UninspectedOnly)
-        .await
-        .expect("audit list");
-    assert_eq!(audit_page.entries, []);
-
-    let _ = NewAdminPrivilege {
-        actor_user_id: Some(&admin1),
-        actor_channel: AdminPrivilegeChannel::Bootstrap,
-        target_user_id: &admin1,
-        change: fvoci_store::PrivilegeChange::Grant,
-        reason: "smoke",
-        client_ip: "",
-        created_at: now,
-    };
-    test.teardown().await;
+    let audit = test.list_operator_audit(RegisterQuery::default(), AuditListScope::UninspectedOnly);
+    assert_eq!(audit.await.expect("audit list").entries, []);
 }
 
 /// Operator overview, operator user search, and `PersonalDataPackage` strictly exclude
@@ -416,79 +293,51 @@ async fn privilege_and_destruction_registers_log_automatically_without_pii() {
 #[tokio::test]
 async fn operator_queries_and_package_exclude_personal_spaces() {
     let test = common::setup().await;
-    let now = 1_850_000_000_000_i64;
     let user_id = common::user(&test, "kim_subject").await;
-
-    let all_workspaces = test
-        .workspaces_of_user(&user_id, fvoci_store::Making::with_password())
-        .await
-        .expect("workspaces");
-    let personal_ws = all_workspaces
-        .iter()
-        .find(|w| w.kind == fvoci_model::OrgKind::Personal)
-        .expect("user has a personal space");
-    let personal_org_id = personal_ws.org_id.clone();
-    let personal_ws_id = personal_ws.id.clone();
-    test.execute_unchecked(&format!(
-        "UPDATE organizations SET name = 'PRIVATE_PERSONAL_SPACE' WHERE id = '{personal_org_id}'"
-    ))
-    .await
-    .expect("label personal org");
-    test.execute_unchecked(&format!(
-        "UPDATE workspaces SET name = 'PRIVATE_DIARY_WS' WHERE id = '{personal_ws_id}'"
-    ))
-    .await
-    .expect("label personal ws");
-
+    let spaces = test.workspaces_of_user(&user_id, Making::with_password());
+    let mut spaces = spaces.await.expect("workspaces").into_iter();
+    let personal = spaces.find(|space| space.kind == OrgKind::Personal);
+    let personal = personal.expect("user has a personal space");
+    let (org, workspace) = (&personal.org_id, &personal.id);
+    let (org_name, name) = ("PRIVATE_PERSONAL_SPACE", "PRIVATE_DIARY_WS");
+    // Through the space's own handle: the shared organization's wall takes none of its rows.
+    let space = test.for_org(org).expect("the personal space");
+    for statement in [
+        format!("UPDATE organizations SET name = '{org_name}' WHERE id = '{org}'"),
+        format!("UPDATE workspaces SET name = '{name}' WHERE id = '{workspace}'"),
+    ] {
+        assert_eq!(run(&space, statement).await, 1, "the space is labelled");
+    }
     let overview = test.operator_overview().await.expect("overview");
     assert_eq!(overview.shared_organization_count, 1);
 
-    let search = test
-        .operator_search_users("KIM_SUBJECT", 20)
-        .await
-        .expect("search by username");
-    assert_eq!(search.len(), 1);
-    let search_json = serde_json::to_string(&search).expect("json");
-    assert!(!search_json.contains(&personal_org_id), "{search_json}");
-    assert!(
-        !search_json.contains("PRIVATE_PERSONAL_SPACE"),
-        "{search_json}"
-    );
-
-    let by_id = test
-        .operator_search_users(&user_id, 20)
-        .await
-        .expect("search by UUID");
-    assert_eq!(by_id.len(), 1);
-    let nul_results = test
-        .operator_search_users("kim\0", 20)
-        .await
-        .expect("NUL search safe");
-    assert_eq!(nul_results, []);
-
-    let package = test
-        .personal_data_package(&user_id, now)
-        .await
-        .expect("package");
-    let pkg_json = serde_json::to_string(&package).expect("json");
-    assert!(!pkg_json.contains(&personal_org_id), "{pkg_json}");
-    assert!(!pkg_json.contains(&personal_ws_id), "{pkg_json}");
-    assert!(!pkg_json.contains("PRIVATE_PERSONAL_SPACE"), "{pkg_json}");
-    assert!(!pkg_json.contains("PRIVATE_DIARY_WS"), "{pkg_json}");
-    assert_eq!(package.organizations.len(), 1);
-    assert_eq!(package.organizations[0].id, test.org_id);
-    test.teardown().await;
+    let mut told = Vec::new();
+    for (asked, found) in [("KIM_SUBJECT", 1), (&user_id, 1), ("kim\0", 0)] {
+        let search = test.operator_search_users(asked, 20).await;
+        let search = search.expect("searched");
+        assert_eq!(search.len(), found, "{asked:?}");
+        told.push(serde_json::to_string(&search).expect("json"));
+    }
+    let package = test.personal_data_package(&user_id, 1_850_000_000_000);
+    let package = package.await.expect("package");
+    told.push(serde_json::to_string(&package).expect("json"));
+    for json in told {
+        for private in [org, workspace, org_name, name] {
+            assert!(!json.contains(private), "{private}: {json}");
+        }
+    }
+    let mut organizations = package.organizations.iter().map(|org| &org.id);
+    assert_eq!(organizations.next(), Some(&test.org_id));
+    assert_eq!(organizations.next(), None, "the shared one alone");
 }
 
 async fn insert_bare_user(test: &TestStore, username: &str, now: i64) -> String {
-    let id = new_id();
-    let ts = time_sql(now);
-    test.execute_unchecked(&format!(
+    let (id, at) = (new_id(), time_sql(now));
+    let insert = format!(
         "INSERT INTO users (id, username, email, password_hash, created_at, updated_at) \
-         VALUES ('{id}', '{username}', '{username}@example.test', 'hash', {ts}, {ts})"
-    ))
-    .await
-    .expect("bare user inserted");
+         VALUES ('{id}', '{username}', '{username}@example.test', 'hash', {at}, {at})"
+    );
+    run(test, insert).await;
     id
 }
 
@@ -499,46 +348,20 @@ async fn insert_bare_user(test: &TestStore, username: &str, now: i64) -> String 
 async fn user_consent_log_immutability_and_on_delete_restrict() {
     let test = common::setup().await;
     let now = wall_now_ms();
-    let (admin, target) = setup_founder_and_target(&test, now).await;
-
-    assert!(
-        test.execute_unchecked(&format!(
-            "UPDATE user_consent_log SET terms_version = 'tampered' WHERE user_id = '{target}'"
-        ))
-        .await
-        .is_err(),
-        "UPDATE on user_consent_log must be blocked by trigger"
-    );
-    assert!(
-        test.execute_unchecked(&format!(
-            "DELETE FROM user_consent_log WHERE user_id = '{target}'"
-        ))
-        .await
-        .is_err(),
-        "DELETE on user_consent_log for an active user must be blocked by trigger"
-    );
-
+    let [admin, target] = founder_and_target(&test, now).await;
+    let of_target = format!("WHERE user_id = '{target}'");
+    let tamper = format!("UPDATE user_consent_log SET terms_version = 'tampered' {of_target}");
+    refused(&test, &tamper).await;
+    refused(&test, &format!("DELETE FROM user_consent_log {of_target}")).await;
     // Account erasure sets erase_started_at before deleting user_consent_log and succeeds.
-    erase_every_org_and_finish(&test, &admin, &target, now).await;
+    erase_by_operator(&test, &admin, &target, now).await;
 
     // A standalone user with consent rows and no statutory log FK references can be removed
     // via ON DELETE CASCADE without tripping the consent trigger.
-    let cascade_user = insert_bare_user(&test, "cascade_consent_user", now).await;
-    test.record_reconsent(
-        &cascade_user,
-        ReconsentInput {
-            terms_version: Some("2026-01"),
-            privacy_version: Some("2026-01"),
-            age_confirmation: AgeConfirmation::Confirmed,
-            now,
-        },
-    )
-    .await
-    .expect("consent recorded for cascade user");
-    test.execute_unchecked(&format!("DELETE FROM users WHERE id = '{cascade_user}'"))
-        .await
-        .expect("ON DELETE CASCADE on user_consent_log succeeds when parent user is deleted");
-    test.teardown().await;
+    let alone = insert_bare_user(&test, "cascade_consent_user", now).await;
+    consent(&test, &alone, now).await;
+    let deleted = run(&test, format!("DELETE FROM users WHERE id = '{alone}'")).await;
+    assert_eq!(deleted, 1, "its consents go with the user");
 }
 
 /// Foreign keys on `admin_privilege_log`, `operator_audit_log`, and `privacy_destruction_log`
@@ -547,72 +370,21 @@ async fn user_consent_log_immutability_and_on_delete_restrict() {
 async fn statutory_logs_enforce_on_delete_restrict() {
     let test = common::setup().await;
     let now = wall_now_ms();
-    let priv_actor = insert_bare_user(&test, "priv_actor_restrict", now).await;
-    let audit_actor = insert_bare_user(&test, "audit_actor_restrict", now).await;
+    let promoted = insert_bare_user(&test, "priv_actor_restrict", now).await;
+    let audited = insert_bare_user(&test, "audit_actor_restrict", now).await;
     let inspector = insert_bare_user(&test, "inspector_restrict", now).await;
-    let dest_actor = insert_bare_user(&test, "dest_actor_restrict", now).await;
-    let priv_id = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO admin_privilege_log (id, actor_user_id, actor_channel, target_user_id, \
-         granted, reason, client_ip, created_at) VALUES ('{priv_id}', '{priv_actor}', \
-         'web_admin', '{priv_actor}', true, 'restrict check', '127.0.0.1', {})",
-        time_sql(now)
-    ))
-    .await
-    .expect("privilege row inserted");
-    let audit_id = record_audit_row(
-        &test,
-        &audit_actor,
-        OperatorAuditChannel::WebAdmin,
-        "restrict check",
-        now,
-    )
-    .await;
-    test.inspect_operator_audit(
-        &inspector,
-        &audit_id,
-        now + 1000,
-        &NewOperatorAudit {
-            actor_user_id: Some(&inspector),
-            actor_channel: OperatorAuditChannel::WebAdmin,
-            client_ip: "127.0.0.1",
-            user_agent: "test",
-            action: "inspect_audit_log",
-            subject_user_id: None,
-            target_org_id: None,
-            reason: "monthly inspection",
-            outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({"upToId": audit_id}).into(),
-            created_at: now + 1000,
-        },
-    )
-    .await
-    .expect("inspected");
-    let dest_id = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
-         actor_user_id, reason, destroyed_items, created_at) VALUES ('{dest_id}', \
-         'sha256:restrict', 'account_erased_operator', 'web_admin', '{dest_actor}', \
-         'operator_erasure', '{{}}', {})",
-        time_sql(now)
-    ))
-    .await
-    .expect("destruction row inserted");
+    let destroyer = insert_bare_user(&test, "dest_actor_restrict", now).await;
+    run(&test, privilege(&new_id(), &promoted, "web_admin", now)).await;
+    let audit_id = recorded(&test, &entry(&audited, now)).await;
+    inspect(&test, &inspector, &audit_id, now + 1000).await;
+    let actor = format!("'{destroyer}'");
+    run(&test, destruction(&new_id(), BY_OPERATOR, &actor, now)).await;
 
-    for (label, uid) in [
-        ("admin_privilege_log.actor_user_id", &priv_actor),
-        ("operator_audit_log.actor_user_id", &audit_actor),
-        ("operator_audit_log.inspected_by", &inspector),
-        ("privacy_destruction_log.actor_user_id", &dest_actor),
-    ] {
-        assert!(
-            test.execute_unchecked(&format!("DELETE FROM users WHERE id = '{uid}'"))
-                .await
-                .is_err(),
-            "ON DELETE RESTRICT must reject deleting user referenced by {label}"
-        );
+    // `admin_privilege_log.actor_user_id`, `operator_audit_log.actor_user_id` and
+    // `.inspected_by`, and `privacy_destruction_log.actor_user_id`.
+    for user_id in [&promoted, &audited, &inspector, &destroyer] {
+        refused(&test, &format!("DELETE FROM users WHERE id = '{user_id}'")).await;
     }
-    test.teardown().await;
 }
 
 /// Persisted erasure initiator metadata survives a crash between `begin_account_erasure`
@@ -621,55 +393,27 @@ async fn statutory_logs_enforce_on_delete_restrict() {
 #[tokio::test]
 async fn erasure_crash_recovery_preserves_operator_initiator() {
     let test = common::setup().await;
-    let now = 1_820_000_000_000_i64;
-    let (admin, target) = setup_founder_and_target(&test, now).await;
-
-    let initiator = ErasureInitiator::operator_web(&admin);
-    test.system()
-        .begin_account_erasure_with_initiator(&target, now, Erasing::AtOnce, &initiator)
-        .await
-        .expect("erasure started with initiator");
-    assert_eq!(
-        test.system()
-            .erasure_initiator(&target)
-            .await
-            .expect("initiator read"),
-        Some(initiator),
-    );
-
-    for org_id in test
-        .organizations_of_account(&target)
-        .await
-        .expect("account orgs")
-    {
-        test.for_org(&org_id)
-            .expect("org handle")
-            .erase_account_from_organization(&target, Erasing::AtOnce)
-            .await
-            .expect("erased from org");
-    }
-
+    let now = 1_820_000_000_000;
+    let [admin, target] = founder_and_target(&test, now).await;
+    let system = test.system();
+    let (at_once, initiator) = (Erasing::AtOnce, ErasureInitiator::operator_web(&admin));
+    let begun = system.begin_account_erasure_with_initiator(&target, now, at_once, &initiator);
+    begun.await.expect("erasure started with initiator");
+    let kept = system.erasure_initiator(&target).await;
+    assert_eq!(kept.expect("initiator read"), Some(initiator));
+    erase_from_organizations(&test, &target, at_once).await;
     // Simulate housekeeping recovery calling finish_account_erasure with default grace audit.
-    let ended = test
-        .system()
-        .finish_account_erasure(&target, now + 50)
-        .await
-        .expect("recovery finish");
-    assert_eq!(ended, ErasureEnd::Erased);
+    let ended = system.finish_account_erasure(&target, now + 50).await;
+    assert_eq!(ended.expect("recovery finish"), ErasureEnd::Erased);
 
-    let dest = test
-        .list_privacy_destructions(RegisterQuery::default())
-        .await
-        .expect("destructions");
-    let entry = dest
-        .entries
-        .iter()
-        .find(|e| e.kind == PrivacyDestructionKind::AccountErasedOperator)
-        .expect("recovered erasure keeps AccountErasedOperator kind");
+    let destroyed = test.list_privacy_destructions(RegisterQuery::default());
+    let mut destroyed = destroyed.await.expect("destructions").entries.into_iter();
+    let by_operator = PrivacyDestructionKind::AccountErasedOperator;
+    let entry = destroyed.find(|entry| entry.kind == by_operator);
+    let entry = entry.expect("recovered erasure keeps AccountErasedOperator kind");
     assert_eq!(entry.actor_channel, PrivacyDestructionChannel::WebAdmin);
-    assert_eq!(entry.actor_user_id.as_deref(), Some(admin.as_str()));
+    assert_eq!(entry.actor_user_id, Some(admin));
     assert_eq!(entry.reason, "operator_erasure");
-    test.teardown().await;
 }
 
 /// If the atomic `operator_audit_log` insert fails (e.g., blank reason violating DB CHECK),
@@ -677,161 +421,81 @@ async fn erasure_crash_recovery_preserves_operator_initiator() {
 #[tokio::test]
 async fn atomic_operator_mutation_rolls_back_when_audit_insert_fails() {
     let test = common::setup().await;
-    let now = 1_830_000_000_000_i64;
-    let admin = common::user(&test, "atomic_admin").await;
-    let target = common::user(&test, "atomic_target").await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{admin}'"
-    ))
-    .await
-    .expect("admin set");
-
-    let broken_audit = NewOperatorAudit {
-        actor_user_id: Some(&admin),
-        actor_channel: OperatorAuditChannel::WebAdmin,
-        client_ip: "127.0.0.1",
-        user_agent: "test",
+    let now = 1_830_000_000_000;
+    let [admin, target] = users(&test, ["atomic_admin", "atomic_target"]).await;
+    let is_admin = format!("UPDATE users SET is_admin = true WHERE id = '{admin}'");
+    run(&test, is_admin).await;
+    let broken = NewOperatorAudit {
         action: "suspend_processing",
         subject_user_id: Some(&target),
-        target_org_id: None,
         reason: "",
-        outcome: OperatorAuditOutcome::Succeeded,
-        detail: json!({}).into(),
-        created_at: now,
+        ..entry(&admin, now)
     };
-    assert!(
-        test.operator_set_processing_suspended(
-            &target,
-            SuspensionAction::Suspend {
-                reason: "valid suspend reason",
-            },
-            now,
-            Some(&broken_audit),
-        )
-        .await
-        .is_err(),
-        "invalid audit entry must abort transaction"
-    );
-    assert!(
-        !test
-            .is_processing_suspended(&target)
-            .await
-            .expect("suspension status"),
-        "target suspension must roll back when audit insert fails"
-    );
+    let reason = "valid suspend reason";
+    let suspend = SuspensionAction::Suspend { reason };
+    let aborted = test.operator_set_processing_suspended(&target, suspend, now, Some(&broken));
+    aborted.await.expect_err("an invalid entry aborts it");
+    let suspended = test.is_processing_suspended(&target).await;
+    assert!(!suspended.expect("read"), "the suspension is rolled back");
 
-    assert!(
-        test.update_instance_policies("2099-01", "2099-01", now, Some(&broken_audit))
-            .await
-            .is_err(),
-        "invalid audit entry must abort policy update"
-    );
+    let aborted = test.update_instance_policies("2099-01", "2099-01", now, Some(&broken));
+    aborted.await.expect_err("an invalid entry aborts it");
     let policies = test.instance_policies().await.expect("policies");
     assert_eq!(policies.terms_version, "", "policy update rolled back");
-    test.teardown().await;
 }
 
-async fn seed_due_card(test: &TestStore, admin: &str, learner: &str, now: i64) {
-    let assignee_prop = new_id();
-    let due_prop = new_id();
+/// A card of the learner's that is due on 2026-11-20.
+async fn seed_due_card(test: &TestStore, admin: &str, learner: &str) {
+    let (assignee, due) = (new_id(), new_id());
     let mut board = Container {
         id: new_id(),
         workspace_id: test.workspace_id.clone(),
         visibility: ContainerVisibility::Open,
-        kind: ContainerKind::Board,
         title: "Due Board".to_owned(),
         card_properties: vec![
-            fvoci_model::CardPropertyDefinition::new(
-                assignee_prop.clone(),
-                "Assignee",
-                fvoci_model::PropertyType::Person,
-            ),
-            fvoci_model::CardPropertyDefinition::new(
-                due_prop.clone(),
-                "Due",
-                fvoci_model::PropertyType::Date,
-            ),
+            CardPropertyDefinition::new(assignee.clone(), "Assignee", PropertyType::Person),
+            CardPropertyDefinition::new(due.clone(), "Due", PropertyType::Date),
         ],
-        due_date_property_id: Some(due_prop.clone()),
+        due_date_property_id: Some(due.clone()),
         ..Container::default()
     };
-    test.insert_container_with_admin(&mut board, admin)
-        .await
-        .expect("board");
-    let mut card = Block {
-        id: new_id(),
-        container_id: board.id.clone(),
-        block_type: BlockType::Card,
-        title: "Due Card".to_owned(),
-        created_at: now,
-        updated_at: now,
-        ..Block::default()
-    };
-    test.insert_block(&mut card, admin).await.expect("card");
-    let mut updated_props = fvoci_model::JsonMap::new();
-    updated_props.insert(assignee_prop, json!(learner));
-    updated_props.insert(due_prop, json!({"from": "2026-11-20"}));
-    test.patch_block(
-        &card.id,
-        &fvoci_model::BlockPatch {
-            property_changes: fvoci_model::PropertyChanges {
-                updated: updated_props,
-                deleted: Vec::new(),
-            },
-            ..fvoci_model::BlockPatch::default()
+    let stored = test.insert_container_with_admin(&mut board, admin).await;
+    stored.expect("board");
+    let mut card = [crate::rows::new_block(&board.id, "", BlockType::Card)];
+    common::insert_blocks(test, &mut card, admin).await;
+    let mut updated = JsonMap::new();
+    updated.insert(assignee, json!(learner));
+    updated.insert(due, json!({"from": "2026-11-20"}));
+    let patch = BlockPatch {
+        property_changes: PropertyChanges {
+            updated,
+            deleted: Vec::new(),
         },
-        admin,
-    )
-    .await
-    .expect("card assigned with due date");
+        ..BlockPatch::default()
+    };
+    let patched = test.patch_block(&card[0].id, &patch, admin).await;
+    patched.expect("card assigned with due date");
 }
 
+/// A review of the learner's that is due on 2026-11-20, and a meeting of their course an
+/// hour from now.
 async fn seed_course_review_and_meeting(test: &TestStore, admin: &str, learner: &str, now: i64) {
-    let mut course = Container {
-        id: new_id(),
-        workspace_id: test.workspace_id.clone(),
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Course,
-        title: "Suspended Course".to_owned(),
-        ..Container::default()
+    let course = create_course(test, &test.workspace_id, admin).await;
+    save_members(test, &[member(&course, learner, ContainerRole::Viewer)]).await;
+    let unit = NewUnit {
+        kind: UnitKind::Unit,
+        title: "Chapter 1".to_owned(),
+        ..NewUnit::default()
     };
-    test.insert_container_with_admin(&mut course, admin)
-        .await
-        .expect("course");
-    test.save_member(&fvoci_model::ContainerMember::new(
-        course.id.clone(),
-        learner.to_owned(),
-        fvoci_model::ContainerRole::Viewer,
-    ))
-    .await
-    .expect("enroll learner");
-    let unit = test
-        .create_unit(
-            &course.id,
-            &NewUnit {
-                kind: UnitKind::Unit,
-                title: "Chapter 1".to_owned(),
-                ..NewUnit::default()
-            },
-            CourseLimits::DEFAULT,
-            admin,
-        )
-        .await
-        .expect("unit")
-        .first;
-    test.schedule_unit_review(
-        &course.id,
-        &unit.id,
-        learner,
-        &NewUnitReview {
-            scheduled_date: "2026-11-20".to_owned(),
-            interval_days: 1,
-        },
-        None,
-    )
-    .await
-    .expect("review");
-    let meeting_req = NewCourseMeeting {
+    let unit = test.create_unit(&course, &unit, CourseLimits::DEFAULT, admin);
+    let unit = unit.await.expect("unit").first.id;
+    let review = NewUnitReview {
+        scheduled_date: "2026-11-20".to_owned(),
+        interval_days: 1,
+    };
+    let scheduled = test.schedule_unit_review(&course, &unit, learner, &review, None);
+    scheduled.await.expect("review");
+    let meeting = NewCourseMeeting {
         title: "Upcoming Session".to_owned(),
         starts_at: now + 3_600_000,
         location: String::new(),
@@ -839,12 +503,10 @@ async fn seed_course_review_and_meeting(test: &TestStore, admin: &str, learner: 
         presenter_id: None,
         host_id: None,
         notes: String::new(),
-    }
-    .check_request()
-    .expect("valid meeting");
-    test.create_course_meeting(&course.id, &meeting_req)
-        .await
-        .expect("meeting");
+    };
+    let meeting = meeting.check_request().expect("valid meeting");
+    let stored = test.create_course_meeting(&course, &meeting).await;
+    stored.expect("meeting");
 }
 
 /// Suspended accounts (`processing_suspended_at IS NOT NULL`) are excluded from due-soon
@@ -852,80 +514,40 @@ async fn seed_course_review_and_meeting(test: &TestStore, admin: &str, learner: 
 #[tokio::test]
 async fn suspended_user_excluded_from_background_notification_queries() {
     let test = common::setup().await;
-    let now = 1_840_000_000_000_i64;
-    let admin = common::user(&test, "bg_admin").await;
-    let learner = common::user(&test, "bg_learner").await;
-    common::works_in(&test, &test.workspace_id, &admin).await;
-    common::works_in(&test, &test.workspace_id, &learner).await;
-    test.execute_unchecked(&format!(
-        "UPDATE users SET is_admin = true WHERE id = '{admin}'"
-    ))
-    .await
-    .expect("admin");
-
-    seed_due_card(&test, &admin, &learner, now).await;
+    let now = 1_840_000_000_000;
+    let [admin, learner] = users(&test, ["bg_admin", "bg_learner"]).await;
+    for user_id in [&admin, &learner] {
+        common::works_in(&test, &test.workspace_id, user_id).await;
+    }
+    let is_admin = format!("UPDATE users SET is_admin = true WHERE id = '{admin}'");
+    run(&test, is_admin).await;
+    seed_due_card(&test, &admin, &learner).await;
     seed_course_review_and_meeting(&test, &admin, &learner, now).await;
-
-    // Before suspension: due card and due review both include learner.
-    let due_cards_before = test
-        .system()
-        .due_soon_card_candidates(None, "2026-11-24", None, 50)
-        .await
-        .expect("due cards before");
-    assert!(due_cards_before.iter().any(|c| c.user_id == learner));
-    let due_reviews_before = test
-        .system()
-        .due_unnotified_reviews("2026-11-24", None, 50)
-        .await
-        .expect("due reviews before");
-    assert!(due_reviews_before.iter().any(|r| r.user_id == learner));
-
-    // Suspend learner: all three background scans must exclude learner.
-    let outcome = test
-        .operator_set_processing_suspended(
-            &learner,
-            SuspensionAction::Suspend {
-                reason: "PIPA Art 37 suspension",
-            },
-            now,
-            None,
+    let system = test.system();
+    // Whether the learner is among the candidates of the due cards, and of the due reviews.
+    let is_found = async || {
+        let cards = system.due_soon_card_candidates(None, "2026-11-24", None, 50);
+        let mut cards = cards.await.expect("due cards").into_iter();
+        let reviews = system.due_unnotified_reviews("2026-11-24", None, 50);
+        let mut reviews = reviews.await.expect("due reviews").into_iter();
+        (
+            cards.any(|card| card.user_id == learner),
+            reviews.any(|review| review.user_id == learner),
         )
-        .await
-        .expect("suspended");
-    assert!(matches!(outcome, SuspensionOutcome::Applied(_)));
+    };
 
-    let due_cards_after = test
-        .system()
-        .due_soon_card_candidates(None, "2026-11-24", None, 50)
-        .await
-        .expect("due cards after");
-    assert!(
-        !due_cards_after.iter().any(|c| c.user_id == learner),
-        "suspended learner excluded from due_soon_card_candidates"
-    );
-    let due_reviews_after = test
-        .system()
-        .due_unnotified_reviews("2026-11-24", None, 50)
-        .await
-        .expect("due reviews after");
-    assert!(
-        !due_reviews_after.iter().any(|r| r.user_id == learner),
-        "suspended learner excluded from due_unnotified_reviews"
-    );
-    let notified = test
-        .system()
-        .notify_upcoming_meetings(now, 24 * 60 * 60 * 1000)
-        .await
-        .expect("meeting notify");
-    assert!(
-        !notified.iter().any(|m| m.recipient_id == learner),
-        "suspended learner excluded from notify_upcoming_meetings: {notified:?}"
-    );
-    assert!(
-        notified.iter().any(|m| m.recipient_id == admin),
-        "unsuspended admin still notified of upcoming meeting: {notified:?}"
-    );
-    test.teardown().await;
+    assert_eq!(is_found().await, (true, true), "before");
+    let reason = "PIPA Art 37 suspension";
+    let suspend = SuspensionAction::Suspend { reason };
+    let outcome = test.operator_set_processing_suspended(&learner, suspend, now, None);
+    let outcome = outcome.await.expect("asked");
+    assert!(matches!(outcome, SuspensionOutcome::Applied(_)));
+    assert_eq!(is_found().await, (false, false), "suspended");
+    let notified = system.notify_upcoming_meetings(now, DAY_MS).await;
+    let notified = notified.expect("meeting notify").into_iter();
+    let notified: Vec<String> = notified.map(|told| told.recipient_id).collect();
+    assert!(!notified.contains(&learner), "nor told of the meeting");
+    assert!(notified.contains(&admin), "who is not suspended is told");
 }
 
 /// `privacy_destruction_log` locks `kind`, `actor_channel`, and `reason` to canonical
@@ -933,68 +555,26 @@ async fn suspended_user_excluded_from_background_notification_queries() {
 #[tokio::test]
 async fn privacy_destruction_log_reason_check_rejects_arbitrary_values() {
     let test = common::setup().await;
-    let now = time_sql(wall_now_ms());
-    let sql = |k: &str, c: &str, r: &str| {
-        format!(
-            "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
-             actor_user_id, reason, destroyed_items, created_at) \
-             VALUES ('{}', 'sha256:t', '{k}', '{c}', NULL, '{r}', '{{}}', {now})",
-            new_id()
-        )
-    };
-    for (suffix, k, c, r) in [
-        (
-            "reason",
-            "account_erased_operator",
-            "web_admin",
-            "freeform PII",
-        ),
-        (
-            "kind",
-            "organization_erased",
-            "web_admin",
-            "operator_erasure",
-        ),
-        (
-            "actor_channel",
-            "org_purged_operator",
-            "org_admin",
-            "operator_erasure",
-        ),
-        (
-            "reason",
-            "org_purged_operator",
-            "web_admin",
-            "organization_erasure",
-        ),
+    let now = wall_now_ms();
+    let [_, _, by_operator] = BY_OPERATOR;
+    let purged = "org_purged_operator";
+    for (column, refused) in [
+        ("reason", [BY_OPERATOR[0], "web_admin", "freeform PII"]),
+        ("kind", ["organization_erased", "web_admin", by_operator]),
+        ("actor_channel", [purged, "org_admin", by_operator]),
+        ("reason", [purged, "web_admin", "organization_erasure"]),
     ] {
-        let want = format!("privacy_destruction_log_{suffix}_check");
-        let fvoci_store::StoreError::Database(sqlx::Error::Database(db)) = test
-            .execute_unchecked(&sql(k, c, r))
-            .await
-            .expect_err(&want)
-        else {
-            panic!("{want}: expected DB CHECK violation");
+        let check = format!("privacy_destruction_log_{column}_check");
+        let insert = destruction(&new_id(), refused, "NULL", now);
+        let answer = test.execute_unchecked(&insert).await;
+        let Err(StoreError::Database(sqlx::Error::Database(error))) = answer else {
+            panic!("{check}: expected DB CHECK violation");
         };
-        assert_eq!(db.code().as_deref(), Some("23514"), "{want}: {db}");
-        assert_eq!(db.constraint(), Some(want.as_str()), "{want}: {db}");
+        assert_eq!(error.code().as_deref(), Some("23514"), "{check}: {error}");
+        assert_eq!(error.constraint(), Some(&*check), "{check}: {error}");
     }
-    for (k, c, r) in [
-        (
-            "account_erased_grace",
-            "housekeeping",
-            "grace_period_expired",
-        ),
-        ("account_erased_operator", "web_admin", "operator_erasure"),
-        (
-            "expired_signup_purged",
-            "housekeeping",
-            "expired_signup_purged",
-        ),
-    ] {
-        test.execute_unchecked(&sql(k, c, r))
-            .await
-            .unwrap_or_else(|e| panic!("canonical {r} should succeed: {e}"));
+    for canonical in [GRACE, BY_OPERATOR, SIGNUP] {
+        let insert = destruction(&new_id(), canonical, "NULL", now);
+        assert_eq!(run(&test, insert).await, 1, "{canonical:?}");
     }
-    test.teardown().await;
 }
