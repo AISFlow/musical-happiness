@@ -7,8 +7,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use fvoci_model::computed::{
-    BoardSource, CardSource, LINKED_CARDS_MAX, LinkedBoard, LinkedBoards, linked_card_ids,
-    rolled_up_boards,
+    BoardSource, CardSource, LINKED_CARDS_MAX, LINKED_NAMES_MAX, LinkedBoard, LinkedBoards,
+    linked_card_ids, reads_stored_values, rolled_up_boards,
 };
 use fvoci_model::{
     BlockType, CARDS_PER_BOARD, Container, ContainerKinds, JsonMap, PublicContainers,
@@ -96,6 +96,7 @@ impl Store {
             (HashMap::new(), LinkedBoards::new())
         };
         Ok(BoardSource {
+            id: board.id.clone(),
             definitions: board.card_properties.clone(),
             done_when: board.done_when.clone(),
             cards,
@@ -154,6 +155,7 @@ impl Store {
             let logged = logged_time(scope, board_id, user_id).await?;
             let linked = linked_boards(scope, &board, &cards, user_id).await?;
             let source = BoardSource {
+                id: board.id,
                 definitions: board.card_properties,
                 done_when: board.done_when,
                 cards,
@@ -189,15 +191,20 @@ async fn logged_time(
 /// What `user_id` reads of the boards whose cards the rollups of `board` gather, with
 /// those of their cards that `cards` name: the boards of its workspace they may read, as
 /// their list of boards holds them, and nothing that tells of another. Two statements at
-/// most however many relations there are, none for a board that gathers no linked cards,
-/// and together at most [`LINKED_CARDS_MAX`] cards.
+/// most however many relations there are, none for a board that gathers no linked cards
+/// but its own.
+///
+/// Together at most [`LINKED_CARDS_MAX`] cards that are there: the boards are read in the
+/// order of their identifiers, and the one that goes past it is [`LinkedBoard::TooMany`]
+/// with those after it.
 async fn linked_boards(
     scope: &mut Scope<'_>,
     board: &Container,
     cards: &[CardSource],
     user_id: &str,
 ) -> Result<LinkedBoards, StoreError> {
-    let named: Vec<&str> = rolled_up_boards(&board.card_properties)
+    let definitions = &board.card_properties;
+    let named: Vec<&str> = rolled_up_boards(definitions, &board.id)
         .into_iter()
         .collect();
     if named.is_empty() {
@@ -214,13 +221,18 @@ async fn linked_boards(
         .push(") ORDER BY b.id");
     let mut linked = LinkedBoards::new();
     let mut wanted: BTreeSet<&str> = BTreeSet::new();
+    // The boards of which a rollup reads what their cards store.
+    let mut of_values: Vec<String> = Vec::new();
     for row in scope.fetch_all(sql).await? {
         let other = containers::container_from_row_at(&row, 0)?;
         // What is left of the bound once the boards before it took theirs.
-        let left = LINKED_CARDS_MAX.saturating_sub(wanted.len());
-        let read = match linked_card_ids(&board.card_properties, cards, &other.id, left) {
+        let left = LINKED_NAMES_MAX.saturating_sub(wanted.len());
+        let read = match linked_card_ids(definitions, cards, &other.id, left) {
             Some(ids) => {
                 wanted.extend(ids);
+                if reads_stored_values(definitions, &other) {
+                    of_values.push(other.id.clone());
+                }
                 LinkedBoard::Read {
                     definitions: other.card_properties,
                     done_when: other.done_when,
@@ -234,20 +246,37 @@ async fn linked_boards(
     if wanted.is_empty() {
         return Ok(linked);
     }
-    let boards: Vec<&str> = linked.keys().map(String::as_str).collect();
+    let boards: Vec<&str> = linked
+        .iter()
+        .filter(|(_, board)| **board != LinkedBoard::TooMany)
+        .map(|(id, _)| id.as_str())
+        .collect();
     let wanted: Vec<&str> = wanted.into_iter().collect();
-    let mut sql = scope.sql(
-        "SELECT id, container_id, fields -> 'properties', created_at, updated_at \
-         FROM blocks WHERE id = ANY(",
-    );
-    sql.bind(Ids(&wanted))
+    let of_values: Vec<&str> = of_values.iter().map(String::as_str).collect();
+    let mut sql = scope.sql("SELECT id, container_id, CASE WHEN container_id = ANY(");
+    sql.bind(Ids(&of_values))
+        .push_bind(
+            ") THEN fields -> 'properties' END, created_at, updated_at FROM blocks \
+             WHERE id = ANY(",
+            Ids(&wanted),
+        )
         .push_bind(") AND container_id = ANY(", Ids(&boards))
         .push_bind(") AND type = ", BlockType::Card.as_str())
         .push(" AND ")
         .push(&scope.json_is_not_true("fields", TEMPLATE_FIELD))
-        .push(OLDEST_FIRST);
-    for row in scope.fetch_all(sql).await? {
-        if let Some(LinkedBoard::Read { cards, .. }) = linked.get_mut(&row.id(1)?) {
+        .push(" ORDER BY container_id, created_at, id")
+        // One more than is gathered tells that there are more.
+        .push_bind(
+            " LIMIT ",
+            i64::try_from(LINKED_CARDS_MAX + 1).unwrap_or(i64::MAX),
+        );
+    for (at, row) in scope.fetch_all(sql).await?.iter().enumerate() {
+        let on: String = row.id(1)?;
+        if at == LINKED_CARDS_MAX {
+            for (_, unread) in linked.iter_mut().filter(|(id, _)| **id >= on) {
+                *unread = LinkedBoard::TooMany;
+            }
+        } else if let Some(LinkedBoard::Read { cards, .. }) = linked.get_mut(&on) {
             cards.push(CardSource {
                 id: row.id(0)?,
                 parent_id: String::new(),

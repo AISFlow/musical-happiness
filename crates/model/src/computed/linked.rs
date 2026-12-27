@@ -15,12 +15,18 @@ use super::rollup::{RollupAggregate, RollupSettings, RollupSource};
 use crate::JsonMap;
 use crate::board_ops::{DoneWhen, is_card_done};
 use crate::card_property::{CardPropertyDefinition, PropertyType};
+use crate::container::Container;
 use crate::formula::{FormulaFault, FormulaValue};
 use crate::relation::relation_link_card;
 
 /// The most cards of other boards that the rollups of one board gather together: as many
 /// as a board holds.
 pub const LINKED_CARDS_MAX: usize = 10_000;
+
+/// The most identifiers that are looked for as those cards. A link stays when its card
+/// goes to the trash, so that more may be named than there are; what is looked for is
+/// bounded all the same.
+pub const LINKED_NAMES_MAX: usize = 5 * LINKED_CARDS_MAX;
 
 /// What is read of a board whose cards relations of another board name.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,8 +40,9 @@ pub enum LinkedBoard {
         /// The named cards that are on it and are no templates.
         cards: Vec<CardSource>,
     },
-    /// Nothing: its named cards would be more than [`LINKED_CARDS_MAX`] with those of
-    /// the boards before it, and a part of them is not shown as the whole.
+    /// Nothing: with those of the boards before it, its named cards are more than
+    /// [`LINKED_CARDS_MAX`], or its links name more than [`LINKED_NAMES_MAX`], and a part
+    /// of them is not shown as the whole.
     TooMany,
 }
 
@@ -56,23 +63,47 @@ fn relation_of<'d>(
     })
 }
 
-/// The relations to another board that the rollups among `definitions` gather by, each
-/// with that board.
-fn rolled_up_relations(
+/// The rollups among `definitions` of the cards of a board their relation is paired with,
+/// each with that board and the relation.
+fn paired_rollups(
     definitions: &[CardPropertyDefinition],
-) -> impl Iterator<Item = (&str, &CardPropertyDefinition)> {
+) -> impl Iterator<Item = (&str, &CardPropertyDefinition, &RollupSettings)> {
     definitions.iter().filter_map(|definition| {
-        let relation = relation_of(definition.rollup.as_ref()?, definitions)?;
-        Some((relation.paired_board_id.as_deref()?, relation))
+        let settings = definition.rollup.as_ref()?;
+        let relation = relation_of(settings, definitions)?;
+        Some((relation.paired_board_id.as_deref()?, relation, settings))
     })
 }
 
-/// The other boards whose cards the rollups among `definitions` gather.
+/// The boards other than `own_id` whose cards the rollups among `definitions`, those of
+/// the board `own_id`, gather. A relation may be paired with its own board, whose cards
+/// are read already.
 #[must_use]
-pub fn rolled_up_boards(definitions: &[CardPropertyDefinition]) -> BTreeSet<&str> {
-    rolled_up_relations(definitions)
-        .map(|(board, _)| board)
+pub fn rolled_up_boards<'d>(
+    definitions: &'d [CardPropertyDefinition],
+    own_id: &str,
+) -> BTreeSet<&'d str> {
+    paired_rollups(definitions)
+        .map(|(board, ..)| board)
+        .filter(|board| *board != own_id)
         .collect()
+}
+
+/// Whether the rollups among `definitions` read what the cards of `board` store, and not
+/// only that the cards are there and when they were made and changed.
+#[must_use]
+pub fn reads_stored_values(definitions: &[CardPropertyDefinition], board: &Container) -> bool {
+    paired_rollups(definitions)
+        .filter(|(id, ..)| *id == board.id)
+        .any(|(_, _, settings)| match settings.aggregate {
+            RollupAggregate::CompletedPercent => board.done_when.is_some(),
+            _ => gathered(settings, &board.card_properties).is_some_and(|property| {
+                matches!(
+                    property.property_type,
+                    PropertyType::Number | PropertyType::Date
+                )
+            }),
+        })
 }
 
 /// The cards of the board `board_id` that `cards` name in the relations the rollups among
@@ -84,9 +115,9 @@ pub fn linked_card_ids<'s>(
     board_id: &str,
     at_most: usize,
 ) -> Option<HashSet<&'s str>> {
-    let relations: BTreeSet<&str> = rolled_up_relations(definitions)
-        .filter(|(board, _)| *board == board_id)
-        .map(|(_, relation)| relation.id.as_str())
+    let relations: BTreeSet<&str> = paired_rollups(definitions)
+        .filter(|(board, ..)| *board == board_id)
+        .map(|(_, relation, _)| relation.id.as_str())
         .collect();
     let mut named = HashSet::new();
     for card in cards {
@@ -122,6 +153,18 @@ fn gathers(aggregate: RollupAggregate, kind: PropertyType) -> bool {
     }
 }
 
+/// The property of linked cards that the rollup `settings` gathers, among the
+/// `definitions` of their board.
+fn gathered<'d>(
+    settings: &RollupSettings,
+    definitions: &'d [CardPropertyDefinition],
+) -> Option<&'d CardPropertyDefinition> {
+    let id = settings.property_id.as_deref()?;
+    definitions.iter().find(|definition| {
+        definition.id == id && gathers(settings.aggregate, definition.property_type)
+    })
+}
+
 /// The cards one rollup gathers from, read once for all the cards of its board.
 pub(super) enum Links<'b> {
     /// It gathers nothing: the board of the linked cards is not there for the reader, or
@@ -151,7 +194,8 @@ impl<'b> Links<'b> {
         let Some(relation) = relation_of(settings, board.definitions) else {
             return Self::Nowhere;
         };
-        let Some(other) = relation.paired_board_id.as_deref() else {
+        let paired = relation.paired_board_id.as_deref();
+        let Some(other) = paired.filter(|paired| *paired != board.id) else {
             let own = (board.definitions, board.done_when);
             return Self::on(settings, &relation.id, own, board.cards.iter().copied());
         };
@@ -176,15 +220,10 @@ impl<'b> Links<'b> {
         (definitions, done_when): (&[CardPropertyDefinition], Option<&DoneWhen>),
         cards: impl Iterator<Item = ComputedCard<'b>>,
     ) -> Self {
-        let property = settings.property_id.as_deref().map(|id| {
-            definitions.iter().find(|definition| {
-                definition.id == id && gathers(settings.aggregate, definition.property_type)
-            })
-        });
-        if property == Some(None) {
+        let property = gathered(settings, definitions);
+        if settings.property_id.is_some() && property.is_none() {
             return Self::Nowhere;
         }
-        let property = property.flatten();
         let rule = done_when.filter(|_| settings.aggregate == RollupAggregate::CompletedPercent);
         let mut linked = LinkedCards {
             relation,

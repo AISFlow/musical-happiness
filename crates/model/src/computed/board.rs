@@ -76,6 +76,8 @@ impl CardSource {
 /// boards that its rollups gather.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoardSource {
+    /// The board's identifier.
+    pub id: String,
     /// The board's card properties.
     pub definitions: Vec<CardPropertyDefinition>,
     /// The board's rule of done.
@@ -91,6 +93,8 @@ pub struct BoardSource {
 /// What a board's computed values are made of.
 #[derive(Debug, Clone, Copy)]
 pub struct BoardCards<'b> {
+    /// The board's identifier, by which a relation may be paired with the board itself.
+    pub id: &'b str,
     /// The board's card properties.
     pub definitions: &'b [CardPropertyDefinition],
     /// The board's rule of done, which `completedPercent` counts by.
@@ -129,15 +133,32 @@ impl BoardSource {
         if plan.is_empty() {
             return Ok(BoardComputed::default());
         }
-        let cards: Vec<ComputedCard<'_>> = self.cards.iter().map(CardSource::as_computed).collect();
-        Ok(plan.evaluate(&BoardCards {
-            definitions: &self.definitions,
+        let cards = self.computed_cards();
+        Ok(plan.evaluate(&self.with(&self.definitions, &cards, clock)))
+    }
+
+    /// The board's cards as its computed values are made of them.
+    pub(super) fn computed_cards(&self) -> Vec<ComputedCard<'_>> {
+        self.cards.iter().map(CardSource::as_computed).collect()
+    }
+
+    /// What the values of `cards`, its cards, are made of where its properties are
+    /// `definitions`.
+    pub(super) fn with<'b>(
+        &'b self,
+        definitions: &'b [CardPropertyDefinition],
+        cards: &'b [ComputedCard<'b>],
+        clock: Clock<'b>,
+    ) -> BoardCards<'b> {
+        BoardCards {
+            id: &self.id,
+            definitions,
             done_when: self.done_when.as_ref(),
-            cards: &cards,
+            cards,
             logged: &self.logged,
             linked: &self.linked,
             clock,
-        }))
+        }
     }
 }
 

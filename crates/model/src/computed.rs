@@ -21,7 +21,10 @@ pub use board::{
     BoardCards, BoardComputed, BoardSource, COMPUTED_TEXT_BYTES, CardSource, ComputedCard,
 };
 use linked::Links;
-pub use linked::{LINKED_CARDS_MAX, LinkedBoard, LinkedBoards, linked_card_ids, rolled_up_boards};
+pub use linked::{
+    LINKED_CARDS_MAX, LINKED_NAMES_MAX, LinkedBoard, LinkedBoards, linked_card_ids,
+    reads_stored_values, rolled_up_boards,
+};
 pub use preview::{FORMULA_PREVIEW_CARDS, FormulaPreview, FormulaPreviewRequest};
 use rollup::RollupRead;
 pub use rollup::{RollupAggregate, RollupSettings, RollupSource};

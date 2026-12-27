@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::board::{CELL_OVERHEAD_BYTES, leading_number};
 use super::{
-    BoardCards, COMPUTED_TEXT_BYTES, ComputedCard, ComputedPlan, MAX_COMPUTED_PROPERTIES,
-    RollupAggregate, RollupSettings, RollupSource,
+    BoardCards, BoardSource, COMPUTED_TEXT_BYTES, CardSource, ComputedCard, ComputedPlan,
+    MAX_COMPUTED_PROPERTIES, RollupAggregate, RollupSettings, RollupSource,
 };
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
@@ -98,6 +98,7 @@ impl Board {
             })
             .collect();
         let board = BoardCards {
+            id: "",
             definitions: &self.definitions,
             done_when: self.done_when.as_ref(),
             cards: &cards,
@@ -455,28 +456,21 @@ fn what_goes_to_the_client_leaves_out_what_comes_to_nothing() {
         formula("half", "Half", "prop(\"N\") / 2"),
         formula("bad", "Bad", "1 / (prop(\"N\") - 4)"),
     ];
-    let first = values(json!({"n": "4"}));
-    let empty = values(json!({}));
-    let card = |id, properties| ComputedCard {
-        id,
-        parent_id: "",
-        properties,
-        created_at: 0,
-        updated_at: 0,
+    let card = |id: &str, stored| CardSource {
+        id: id.to_owned(),
+        properties: values(stored),
+        ..CardSource::default()
     };
-    let cards = [card("a", &first), card("b", &empty)];
-    let plan = ComputedPlan::of(&definitions).expect("a plan");
-    let computed = plan.evaluate(&BoardCards {
-        definitions: &definitions,
-        done_when: None,
-        cards: &cards,
-        logged: &HashMap::new(),
-        linked: &HashMap::new(),
-        clock: Clock {
-            now: NOW,
-            zone: &TimeZone::UTC,
-        },
-    });
+    let source = BoardSource {
+        definitions,
+        cards: vec![card("a", json!({"n": "4"})), card("b", json!({}))],
+        ..BoardSource::default()
+    };
+    let clock = Clock {
+        now: NOW,
+        zone: &TimeZone::UTC,
+    };
+    let computed = source.evaluate(clock).expect("a plan");
     let a = &computed.cards["a"];
     assert_eq!(a["half"], ComputedValue::Number(2.0));
     assert_eq!(a["bad"], ComputedValue::Error(FormulaFault::DivisionByZero));

@@ -129,11 +129,12 @@ impl RollupSettings {
             }
             (true, RollupRead::Unreadable) => Err("propertyId names no property a rollup reads"),
             (true, RollupRead::Of(found)) => match found {
-                ReadType::Known(FormulaType::Date) if is_bound => Ok(found),
-                ReadType::NumberOrDate if is_bound => Ok(found),
+                ReadType::Known(FormulaType::Date) | ReadType::NumberOrDate if is_bound => {
+                    Ok(found)
+                }
                 ReadType::Known(FormulaType::Number) | ReadType::NumberOrDate => Ok(number),
                 _ if is_bound => Err("min and max read a number or a date property"),
-                _ => Err("the aggregate reads a number property"),
+                ReadType::Known(_) => Err("the aggregate reads a number property"),
             },
         }
     }

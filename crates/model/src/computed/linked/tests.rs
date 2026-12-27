@@ -236,19 +236,23 @@ fn a_bound_of_linked_cards_is_read_as_the_number_or_the_date_each_formula_takes(
 
 #[test]
 fn a_rollup_by_a_relation_of_the_board_itself_gathers_its_own_cards() {
-    let source = BoardSource {
-        definitions: definitions(None),
-        cards: vec![
-            card("home", &[CARDS[0]], "1", "2026-01-01"),
-            card(CARDS[0], &["home"], "5", "2026-02-01"),
-        ],
-        ..BoardSource::default()
-    };
-    let values = computed(&source);
-    assert_eq!(
-        (&values["count"], &values["sum"]),
-        (&number(1.0), &number(5.0))
-    );
+    // The relation is paired with no board, or with the board itself, as a two-way one is.
+    for paired in [None, Some(CARDS[2])] {
+        let source = BoardSource {
+            id: CARDS[2].to_owned(),
+            definitions: definitions(paired),
+            cards: vec![
+                card("home", &[CARDS[0]], "1", "2026-01-01"),
+                card(CARDS[0], &["home"], "5", "2026-02-01"),
+            ],
+            ..BoardSource::default()
+        };
+        let values = computed(&source);
+        assert_eq!(values["count"], number(1.0), "{paired:?}");
+        assert_eq!(values["sum"], number(5.0), "{paired:?}");
+        let elsewhere = rolled_up_boards(&source.definitions, &source.id);
+        assert!(elsewhere.is_empty(), "its cards are read already");
+    }
 }
 
 #[test]
@@ -282,15 +286,37 @@ fn a_rollup_of_linked_cards_is_checked_by_its_own_board_alone() {
 
 #[test]
 fn the_linked_cards_of_a_board_are_named_once_and_only_as_many_as_are_asked_for() {
-    let definitions = definitions(Some(OTHER));
+    let mut definitions = definitions(Some(OTHER));
     let cards = [
         card("home", &[CARDS[0], CARDS[1], "no-id"], "", ""),
         card("away", &[CARDS[0]], "", ""),
     ];
     let named =
         |board, at_most| linked_card_ids(&definitions, &cards, board, at_most).map(|ids| ids.len());
-    assert_eq!(rolled_up_boards(&definitions), BTreeSet::from([OTHER]));
+    assert_eq!(
+        rolled_up_boards(&definitions, "home"),
+        BTreeSet::from([OTHER])
+    );
     assert_eq!(named(OTHER, 2), Some(2));
     assert_eq!(named(OTHER, 1), None);
     assert_eq!(named(CARDS[0], 0), Some(0));
+
+    // What a rollup reads of them beside that they are there: a due day, but neither the
+    // time a card was made nor what is done on a board without a rule of it.
+    definitions.retain(|definition| {
+        ["links", "count", "completedPercent", "min"].contains(&definition.id.as_str())
+    });
+    for (due, done_when, reads) in [
+        (PropertyType::Date, None, true),
+        (PropertyType::CreatedTime, None, false),
+        (PropertyType::CreatedTime, Some(DoneWhen::default()), true),
+    ] {
+        let board = Container {
+            id: OTHER.to_owned(),
+            card_properties: vec![property("due", due)],
+            done_when,
+            ..Container::default()
+        };
+        assert_eq!(reads_stored_values(&definitions, &board), reads, "{due}");
+    }
 }
