@@ -135,24 +135,27 @@ fn an_overflow_is_a_fault_and_never_a_number_json_cannot_hold() {
 
 #[test]
 fn empty_values_count_as_zero_beside_numbers_and_stay_empty_alone() {
-    let a = ("a", FormulaValue::Number(5.0));
-    assert_eq!(
-        value_with("$a + $b", std::slice::from_ref(&a)),
-        FormulaValue::Number(5.0)
-    );
+    let five = FormulaValue::Number(5.0);
+    let day = FormulaValue::Date(DatePoint::Day(date(2026, 3, 5)));
+    let values = [("a", five.clone()), ("d", day.clone())];
+    for (written, comes_to) in [
+        ("$a + $b", five.clone()),
+        ("$a > $b", FormulaValue::Empty),
+        ("$e < $d", FormulaValue::Empty),
+        ("$d == $e", FormulaValue::Bool(false)),
+        ("$t != \"x\"", FormulaValue::Bool(true)),
+        ("$f == true", FormulaValue::Bool(false)),
+        ("if($a > $b, 1, 2)", FormulaValue::Number(2.0)),
+        ("min($b, max($a, $b))", five),
+        ("min($e, $d)", day),
+    ] {
+        assert_eq!(value_with(written, &values), comes_to, "{written}");
+    }
     assert_eq!(value_with("$a + $b", &[]), FormulaValue::Empty);
     assert_eq!(value_with("$a * 2", &[]), FormulaValue::Empty);
     assert_eq!(value_with("-$a", &[]), FormulaValue::Empty);
     assert_eq!(value_with("round($a)", &[]), FormulaValue::Empty);
     assert_eq!(value_with("$a == $b", &[]), FormulaValue::Bool(true));
-    assert_eq!(
-        value_with("$a > $b", std::slice::from_ref(&a)),
-        FormulaValue::Empty
-    );
-    assert_eq!(
-        value_with("if($a > $b, 1, 2)", &[a]),
-        FormulaValue::Number(2.0)
-    );
     assert_eq!(value_with("empty($t)", &[]), FormulaValue::Bool(true));
     assert_eq!(value_with("len($t)", &[]), FormulaValue::Number(0.0));
     assert_eq!(
