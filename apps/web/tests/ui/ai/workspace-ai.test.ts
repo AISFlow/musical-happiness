@@ -390,6 +390,7 @@ describe('briefingBody', () => {
   it('leaves code as it is, no link that leads out, and no list where nothing is cited', () => {
     const answer = answerOf('`[1]` [밖](https://evil.example/?q=1) [안](/w/a)\n\n```\n[1]\n```');
     const body = briefingBody(answer, '참고 문헌');
+    expect(validateDoc(body)).toEqual([]);
     expect(body.content?.map((node) => node.type)).toEqual(['paragraph', 'codeBlock']);
     const written = JSON.stringify(body);
     expect(written).not.toContain('evil.example');
@@ -433,5 +434,16 @@ describe('SaveBriefing', () => {
     expect(pages.map((page) => page.title)).toEqual(['배포 일정은?']);
     const page = await backend.wiki.page(wiki.id, pages[0]?.id ?? '');
     expect(JSON.stringify(page.body)).toContain('답은 이것입니다.');
+
+    // A page with a body by now is opened as it is: nothing in it is written over.
+    cleanup();
+    const other = { ...answer, answerMarkdown: '다른 답' };
+    const props = { workspace, answer: other, question: 'q', wikis: [wiki], onCancel: vi.fn() };
+    render(SaveBriefing, { props: { ...props, onSaved, made: page } });
+    await fireEvent.click(screen.getByTestId('ai-page-submit'));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledTimes(2);
+    });
+    expect((await backend.wiki.page(wiki.id, page.id)).body).toEqual(page.body);
   });
 });

@@ -9,7 +9,7 @@
 
   import { FSRS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { hasClozeSyntax } from '$lib/logic/fsrs-cloze.ts';
+  import { clozeIndicesOf, hasClozeSyntax } from '$lib/logic/fsrs-cloze.ts';
   import type { AiFlashcardDraft, AiTarget, Assistant } from '$lib/state/assistant.ts';
   import type { FsrsSourceAnchor } from '$lib/state/fsrs-types.ts';
   import { Textarea } from '$lib/ui/textarea/index.js';
@@ -92,6 +92,8 @@
       if (!api) throw new Error('a workspace without flashcards');
       await api.createCard(workspaceId, {
         cardKind: kind,
+        // The deletion asked for: the first the front has, as `c1` need not be one of them.
+        ...(kind === 'cloze' ? { clozeIndex: clozeIndicesOf(front)[0] ?? 1 } : {}),
         front: front.trim(),
         back: back.trim(),
         deckContainerId,

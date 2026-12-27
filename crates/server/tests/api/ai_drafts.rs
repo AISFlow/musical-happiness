@@ -197,7 +197,7 @@ async fn an_answer_cites_the_papers_everyone_reads_and_none_of_ones_own() {
         json!({"question": "회의 alignment는?", "includeKinds": ["wiki"]}),
         json!({"question": "회의 alignment는?", "scopeContainerIds": [page.container]}),
     ] {
-        assert!(ask(scoped).await.papers.is_empty());
+        assert_eq!(ask(scoped).await.papers.len(), 0);
     }
 
     ts.stop().await.expect("the server stops");

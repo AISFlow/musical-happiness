@@ -1,18 +1,21 @@
 <!--
   Saving an answer of the workspace's assistant as a wiki page: its title, the wiki it goes
   in (one the reader may edit), and the page as it will read. The page is made first and
-  its body written into it: where the body fails, another try writes into the same page.
+  its body written into it: where the body fails, another try writes into the same page
+  (`made`), unless something was written into it meanwhile.
 -->
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
 
+  import { validateDoc } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { cutText } from '$lib/logic/canvas-items.ts';
   import { PAGE_TITLE_MAX } from '$lib/logic/page-tree.ts';
   import type { Container } from '$lib/logic/wire.ts';
   import type { WorkspaceAiAskResult } from '$lib/state/assistant.ts';
   import { problemLine } from '$lib/state/problem-line.ts';
-  import type { WikiPage } from '$lib/state/wiki-types.ts';
+  import { isBackendError } from '$lib/state/problems.ts';
+  import type { WikiPage, Wikis } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
@@ -27,21 +30,47 @@
     question: string;
     /** The wikis the reader may edit; never empty. */
     wikis: readonly Container[];
+    /** The page, once it is made and while its body may not be in it. */
+    made?: WikiPage | undefined;
     onCancel: () => void;
     onSaved: (page: WikiPage) => void;
   }
 
-  let { workspace, answer, question, wikis, onCancel, onSaved }: Props = $props();
+  let {
+    workspace,
+    answer,
+    question,
+    wikis,
+    made = $bindable(),
+    onCancel,
+    onSaved,
+  }: Props = $props();
 
   const uid = $props.id();
   let title = $state(untrack(() => cutText(question.replace(/\s+/g, ' '), PAGE_TITLE_MAX)));
-  let wikiId = $state(untrack(() => wikis[0]?.id ?? ''));
+  let wikiId = $state(untrack(() => made?.wikiId ?? wikis[0]?.id ?? ''));
   let saving = $state(false);
   let problem = $state('');
-  /** The page, once it is made and while its body is not in it. */
-  let made = $state.raw<WikiPage>();
   let gone = false;
   const listed = $derived(citedSources(answer));
+
+  /**
+   * The page of the answer. A page made by a try before is read again: with a body, the
+   * answer of that try was lost or somebody wrote in it, and it is left as it is.
+   */
+  async function write(api: Wikis, named: string): Promise<WikiPage> {
+    const body = briefingBody(answer, m.ai_page_references());
+    const [wrong] = validateDoc(body);
+    // Found before the page is made: no page is left without its body for it.
+    if (wrong !== undefined) throw new Error(`no body of a page: ${wrong}`);
+    if (made) {
+      const now = await api.page(made.wikiId, made.id);
+      if (now.body?.content?.some((block) => block.content?.length)) return now;
+      made = now;
+    }
+    made ??= await api.createPage(wikiId, { title: named });
+    return api.patchPage(made.wikiId, made.id, { title: named, body, readAt: made.updatedAt });
+  }
 
   async function save(): Promise<void> {
     const api = workspace.backend.wiki;
@@ -50,12 +79,11 @@
     saving = true;
     problem = '';
     try {
-      made ??= await api.createPage(wikiId, { title: named });
-      const body = briefingBody(answer, m.ai_page_references());
-      const patch = { title: named, body, readAt: made.updatedAt };
-      const page = await api.patchPage(made.wikiId, made.id, patch);
+      const page = await write(api, named);
       if (!gone) onSaved(page);
     } catch (error) {
+      // Deleted meanwhile: another try makes another.
+      if (isBackendError(error) && error.status === 404) made = undefined;
       if (!workspace.ends(error)) {
         problem = problemLine(error, m.ai_page_not_saved);
       }

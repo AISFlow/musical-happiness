@@ -7,6 +7,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
 
+  import { AI } from '$lib/api/contract-bounds.ts';
   import type { DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { cardValues, EMPTY_DRAFT, noteLines } from '$lib/logic/command-palette-create.ts';
@@ -34,10 +35,6 @@
   }
 
   let { open = $bindable(), assistant, workspaceId, ask, places }: Props = $props();
-
-  /** The most characters the server drafts of a title and of notes. */
-  const TITLE_MAX = 200;
-  const NOTES_MAX = 2000;
 
   interface ActionDraft {
     title: string;
@@ -150,7 +147,7 @@
     {@const locked = drafts.making !== undefined}
     <Input
       bind:value={draft.value.title}
-      maxlength={TITLE_MAX}
+      maxlength={AI.actionItemTitleMaxChars}
       disabled={locked}
       aria-label={m.ai_actions_item_title()}
       aria-invalid={draft.checked && draft.value.title.trim() === ''}
@@ -159,7 +156,7 @@
     <Textarea
       bind:value={draft.value.notes}
       rows={1}
-      maxlength={NOTES_MAX}
+      maxlength={AI.actionItemNotesMaxChars}
       disabled={locked}
       placeholder={m.ai_actions_item_notes()}
       aria-label={m.ai_actions_item_notes()}

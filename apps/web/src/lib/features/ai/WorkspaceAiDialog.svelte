@@ -380,12 +380,13 @@
           <p class="px-1 py-4 text-sm text-muted-foreground" data-testid="workspace-ai-no-match">
             {m.ai_qa_no_match()}
           </p>
-        {:else if session.result && session.saving}
+        {:else if session.result && session.saving && session.wikis}
           <SaveBriefing
             {workspace}
             answer={session.result}
             question={session.asked}
             wikis={session.wikis}
+            bind:made={session.page}
             onCancel={() => {
               session.saving = false;
             }}
@@ -412,7 +413,7 @@
                 {/if}
               </div>
               <div class="flex items-center gap-1.5">
-                {#if session.wikis.length > 0 || session.wikisFailed}
+                {#if session.wikis?.length || session.wikisFailed}
                   <Button
                     type="button"
                     variant="outline"

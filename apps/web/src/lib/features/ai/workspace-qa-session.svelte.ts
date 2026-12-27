@@ -14,6 +14,7 @@ import {
   type WorkspaceAiKind,
   newConversationId,
 } from '$lib/state/assistant.ts';
+import type { WikiPage } from '$lib/state/wiki-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { assistProblem } from './ai-problem.ts';
@@ -30,10 +31,12 @@ export class WorkspaceQaSession {
   /** What the answer shown was asked: the field may say something else by now. */
   asked = $state('');
   /** The wikis the reader may save an answer in, looked for once there is one to save. */
-  wikis = $state.raw<readonly Container[]>([]);
+  wikis = $state.raw<readonly Container[]>();
   wikisFailed = $state(false);
   /** Whether the answer is being saved as a page: its form stands in the answer's place. */
   saving = $state(false);
+  /** The page made of the answer, once there is one, though its body may not be in it. */
+  page = $state.raw<WikiPage>();
   problem = $state('');
   notice = $state('');
   activeCitation = $state<number | undefined>(undefined);
@@ -143,6 +146,7 @@ export class WorkspaceQaSession {
       if (this.#disposed || seq !== this.#askSeq || this.asking !== control) return;
       this.result = answered;
       this.asked = trimmed;
+      this.page = undefined;
     } catch (error) {
       if (control.signal.aborted || this.#disposed || seq !== this.#askSeq) return;
       this.problem = assistProblem(error);
@@ -151,9 +155,9 @@ export class WorkspaceQaSession {
     }
   }
 
-  /** Looks for the wikis an answer may be saved in; those found once stay. */
+  /** Looks for the wikis an answer may be saved in, once. */
   async findWikis(workspace: Workspace): Promise<void> {
-    if (!this.result || this.sources.size === 0 || this.wikis.length > 0) return;
+    if (!this.result || this.sources.size === 0 || this.wikis) return;
     if (!workspace.backend.wiki) return;
     this.wikisFailed = false;
     try {
@@ -169,7 +173,7 @@ export class WorkspaceQaSession {
   async save(workspace: Workspace): Promise<void> {
     this.notice = '';
     await this.findWikis(workspace);
-    if (this.wikis.length > 0) this.saving = true;
+    if (this.wikis?.length) this.saving = true;
     else this.notice = this.wikisFailed ? m.ai_page_wikis_failed() : m.ai_page_no_wiki();
   }
 

@@ -122,12 +122,9 @@ impl Assisting {
                 if self.result.trim().is_empty() {
                     return Err(ai_failure(&Failure::Unreachable));
                 }
-                return Ok(AiAssistResult {
-                    result: self.result.trim().to_owned(),
-                    drafts: None,
-                    model: self.model.clone(),
-                    usage: None,
+                return self.result_of(Finished {
                     truncated: true,
+                    ..Finished::default()
                 });
             };
             match piece? {
