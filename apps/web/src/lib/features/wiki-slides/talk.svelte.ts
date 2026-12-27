@@ -3,8 +3,9 @@
  * how long the speaker has talked. All of it is this reader's alone and ends
  * with the talk.
  */
+import { MAX_NODES } from '$lib/editor/schema.ts';
 import type { BodyNode } from '$lib/logic/body-nodes.ts';
-import { buildWikiDeck, type SplitMode, type WikiSlide } from '$lib/logic/wiki-slides.ts';
+import { buildWikiDeck, type SplitMode } from '$lib/logic/wiki-slides.ts';
 
 export class Talk {
   readonly #title: string;
@@ -12,7 +13,9 @@ export class Talk {
   /** What the speaker asked the page to be parted at; the page itself says until then. */
   #asked = $state<SplitMode | undefined>();
   #at = $state(0);
-  readonly deck = $derived.by(() => buildWikiDeck(this.#title, this.#body, { mode: this.#asked }));
+  readonly deck = $derived.by(() =>
+    buildWikiDeck(this.#title, this.#body, { mode: this.#asked, maxNodes: MAX_NODES }),
+  );
   readonly count = $derived(this.deck.slides.length);
   readonly at = $derived(Math.min(this.#at, this.count - 1));
   readonly slide = $derived(this.deck.slides[this.at]);
@@ -32,17 +35,13 @@ export class Talk {
     this.go(this.at + by);
   };
 
-  /** Parts the page otherwise, and stays at what is shown. */
+  /** Parts the page otherwise, and stays at what is shown: by its place on the page. */
   splitAt(mode: SplitMode): void {
     if (mode === this.deck.mode || (mode === 'rule' && !this.deck.divided)) return;
-    const at = this.at;
-    // A paragraph a note was cut from is made anew each time: another block tells the slide then.
-    const shown = (this.slide?.body?.content ?? []).slice(0, 3);
-    const holds = ({ body }: WikiSlide): boolean =>
-      shown.some((block) => body?.content?.includes(block) ?? false);
+    const [at, from] = [this.at, this.slide?.from ?? -1];
     this.#asked = mode;
-    // The first is the first either way.
-    this.go(at === 0 ? 0 : Math.max(0, this.deck.slides.findIndex(holds)));
+    // The first is the first either way; any other goes on from the last that begins no later.
+    this.go(at === 0 ? 0 : this.deck.slides.findLastIndex((slide) => slide.from <= from));
   }
 }
 

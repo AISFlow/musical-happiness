@@ -1,21 +1,15 @@
 /**
- * The body of a wiki's page as the slides of a talk, and what the speaker
- * wrote for themselves apart from what the room sees.
+ * The body of a wiki's page as the slides of a talk.
  *
  * A slide is some of the page's own blocks, in their order and as they are
  * stored: nothing here makes markup, so a slide is checked and drawn as any
  * body is (editor/BodyView.svelte). The page is parted at its dividers
  * (`rule`), or before each heading of the first two levels (`headings`).
- *
- * The speaker's notes are written on the page itself: a quote or a callout
- * that begins with `Note:` or `노트:`, a comment (`<!-- notes: … -->`), or
- * what stands between `:::notes` and `:::`. The last two are text to the
- * editor, in one paragraph or around several blocks. They are taken out
- * before the page is parted, so that a heading or a divider in a note parts
- * nothing. A marker that nothing closes is text like any other, as an open
- * `:::columns` is; so is one written as code, on a page about writing notes.
+ * What the speaker wrote for themselves (speaker-notes.ts) is taken out
+ * first, so that a heading or a divider in a note parts nothing.
  */
 import { textOf, type BodyNode } from './body-nodes.ts';
+import { lineOf, partsOf, type Part } from './speaker-notes.ts';
 
 /** What parts the page: its dividers, or its headings of the first two levels. */
 export type SplitMode = 'rule' | 'headings';
@@ -31,6 +25,8 @@ export interface WikiSlide {
   readonly body: BodyNode | null;
   /** What the speaker wrote for themselves. */
   readonly notes: BodyNode | null;
+  /** Which block of the page it begins with, however the page is parted; -1 for a title alone. */
+  readonly from: number;
 }
 
 export interface WikiDeck {
@@ -47,121 +43,12 @@ export const MAX_SLIDES = 200;
 const NAME_LENGTH = 80;
 const EXCERPT_LENGTH = 160;
 
-/** Stands in a paragraph's line for what is not its text: a formula, a mention, code. */
-const OBJECT = '\uFFFC';
-const NOTE = '(?:speaker\\s+)?notes?|(?:발표자\\s*)?노트';
-const QUOTED = new RegExp(`^\\s*(?:${NOTE})\\s*[:：]`, 'i');
-/** A colon after the marker is part of it, but not the first of a `:::` that closes it. */
-const OPENS = new RegExp(
-  `(?:(?<comment><!--\\s*(?:${NOTE})(?=[\\s:：]|-->))|(?:^|\\n)[^\\S\\n]*:::\\s*(?:${NOTE})(?=[\\s:：]|$))` +
-    '(?:\\s*[:：](?!::))?',
-  'gi',
-);
-const CLOSES = { comment: /-->/g, fence: /(?:^|\s):::(?=\s|$)/g };
-type Marker = keyof typeof CLOSES;
-
-/** A piece of the page, for the room or for the speaker. */
-interface Part {
-  readonly node: BodyNode;
-  readonly note: boolean;
-}
-
 /** Some of the page's blocks, before they are a slide. */
 interface Section {
   blocks: BodyNode[];
   notes: BodyNode[];
-}
-
-/** The text of a paragraph, a place in it for each thing that is no text a marker is read in. */
-function lineOf(paragraph: BodyNode): string {
-  return (paragraph.content ?? [])
-    .map((inline) => {
-      if (inline.type === 'hardBreak') return '\n';
-      if (inline.type !== 'text') return OBJECT;
-      const text = inline.text ?? '';
-      return inline.marks?.some((mark) => mark.type === 'code') ? OBJECT.repeat(text.length) : text;
-    })
-    .join('');
-}
-
-/** The paragraph from one place of its line to another, without the space around; none if empty. */
-function cut(paragraph: BodyNode, line: string, from: number, to: number): BodyNode | undefined {
-  let [start, end] = [from, to];
-  while (start < end && /\s/.test(line.charAt(start))) start += 1;
-  while (end > start && /\s/.test(line.charAt(end - 1))) end -= 1;
-  const content: BodyNode[] = [];
-  let at = 0;
-  for (const inline of paragraph.content ?? []) {
-    const size = inline.type === 'text' ? (inline.text ?? '').length : 1;
-    const [first, last] = [Math.max(start - at, 0), Math.min(end - at, size)];
-    at += size;
-    if (first >= last) continue;
-    content.push(
-      inline.type === 'text' ? { ...inline, text: (inline.text ?? '').slice(first, last) } : inline,
-    );
-  }
-  return content.length > 0 ? { ...paragraph, content } : undefined;
-}
-
-/** What a quote or a callout that begins with `Note:` says after it; nothing for any other block. */
-function quotedNote(block: BodyNode): BodyNode[] | undefined {
-  if (block.type !== 'blockquote' && block.type !== 'callout') return undefined;
-  const [first, ...rest] = block.content ?? [];
-  if (first?.type !== 'paragraph') return undefined;
-  const line = lineOf(first);
-  const marker = QUOTED.exec(line);
-  if (!marker) return undefined;
-  const opening = cut(first, line, marker[0].length, line.length);
-  return opening ? [opening, ...rest] : rest;
-}
-
-/** Where a kind of marker is closed for the last time: the block, and the place in its line. */
-function lastClose(lines: readonly string[], marker: Marker): { block: number; at: number } {
-  for (let block = lines.length - 1; block >= 0; block -= 1) {
-    CLOSES[marker].lastIndex = 0;
-    const at = [...(lines[block] ?? '').matchAll(CLOSES[marker])].at(-1)?.index;
-    if (at !== undefined) return { block, at };
-  }
-  return { block: -1, at: -1 };
-}
-
-/** The page's blocks, what is a note told apart from what is not. */
-function partsOf(blocks: readonly BodyNode[]): Part[] {
-  const lines = blocks.map((block) => (block.type === 'paragraph' ? lineOf(block) : ''));
-  const last = { comment: lastClose(lines, 'comment'), fence: lastClose(lines, 'fence') };
-  const parts: Part[] = [];
-  let open: Marker | undefined;
-  for (const [index, block] of blocks.entries()) {
-    const quoted = open ? undefined : quotedNote(block);
-    if (quoted) {
-      for (const node of quoted) parts.push({ node, note: true });
-      continue;
-    }
-    const line = lines[index] ?? '';
-    /** Where what is not put yet begins, and where the next marker is looked for. */
-    let [from, at] = [0, 0];
-    const put = (to: number): void => {
-      const node = cut(block, line, from, to);
-      if (node) parts.push({ node, note: open !== undefined });
-    };
-    while (block.type === 'paragraph') {
-      const pattern: RegExp = open ? CLOSES[open] : OPENS;
-      pattern.lastIndex = at;
-      const found = pattern.exec(line);
-      if (!found) break;
-      at = pattern.lastIndex;
-      const marker = found.groups?.comment === undefined ? 'fence' : 'comment';
-      const { block: closing, at: place } = last[marker];
-      // Nothing closes it: it is text.
-      if (!open && (closing < index || (closing === index && place < at))) continue;
-      put(found.index);
-      open = open ? undefined : marker;
-      from = at;
-    }
-    if (from > 0) put(line.length);
-    else parts.push({ node: block, note: open !== undefined });
-  }
-  return parts;
+  /** The place on the page of the first block. */
+  from: number;
 }
 
 const isRule = (node: BodyNode): boolean => node.type === 'horizontalRule';
@@ -175,23 +62,27 @@ const partsAt: Record<SplitMode, (node: BodyNode) => boolean> = {
 const isBlank = (node: BodyNode): boolean =>
   isRule(node) || (node.type === 'paragraph' && lineOf(node).trim() === '');
 
-function trimmed(blocks: readonly BodyNode[]): BodyNode[] {
-  const first = blocks.findIndex((node) => !isBlank(node));
-  return first < 0 ? [] : blocks.slice(first, blocks.findLastIndex((node) => !isBlank(node)) + 1);
-}
-
 /** The page parted: what is before the first divider or heading, which may be nothing, then the rest. */
 function sectionsOf(parts: readonly Part[], mode: SplitMode): Section[] {
-  let current: Section = { blocks: [], notes: [] };
+  let current: { blocks: Part[]; notes: BodyNode[] } = { blocks: [], notes: [] };
   const sections = [current];
-  for (const { node, note } of parts) {
-    if (!note && partsAt[mode](node)) {
+  for (const part of parts) {
+    if (part.note) {
+      current.notes.push(part.node);
+      continue;
+    }
+    if (partsAt[mode](part.node)) {
       current = { blocks: [], notes: [] };
       sections.push(current);
     }
-    (note ? current.notes : current.blocks).push(node);
+    current.blocks.push(part);
   }
-  return sections.map(({ blocks, notes }) => ({ blocks: trimmed(blocks), notes }));
+  return sections.map(({ blocks, notes }) => {
+    const first = blocks.findIndex(({ node }) => !isBlank(node));
+    const seen =
+      first < 0 ? [] : blocks.slice(first, blocks.findLastIndex(({ node }) => !isBlank(node)) + 1);
+    return { blocks: seen.map(({ node }) => node), notes, from: seen[0]?.at ?? -1 };
+  });
 }
 
 /** The page's title, unless the page begins with it, or with a title of its own. */
@@ -202,16 +93,30 @@ function coverOf(title: string, sections: readonly Section[]): string {
   return textOf(first).trim() === title || (opens && first.attrs?.level === 1) ? '' : title;
 }
 
-/** What is left past the last slide there may be goes on that one, a line between each two. */
-function capped(sections: Section[]): Section[] {
-  if (sections.length <= MAX_SLIDES) return sections;
+const sizeOf = (node: BodyNode): number =>
+  (node.content ?? []).reduce((sum, child) => sum + sizeOf(child), 1);
+
+/**
+ * What is left past the last slide there may be goes on that one, a line
+ * between each two, unless the lines make it a larger body than is drawn.
+ */
+function capped(sections: Section[], maxNodes: number): Section[] {
   const rest = sections.slice(MAX_SLIDES - 1);
+  if (rest.length <= 1) return sections;
   const line: BodyNode = { type: 'horizontalRule' };
+  const blocks = rest.flatMap((section) => section.blocks);
+  const size = blocks.reduce((sum, node) => sum + sizeOf(node), 1);
+  const lined = size + rest.length - 1 <= maxNodes;
   return [
     ...sections.slice(0, MAX_SLIDES - 1),
     {
-      blocks: rest.flatMap(({ blocks }, index) => (index === 0 ? blocks : [line, ...blocks])),
+      blocks: lined
+        ? rest.flatMap((section, index) =>
+            index === 0 ? section.blocks : [line, ...section.blocks],
+          )
+        : blocks,
       notes: rest.flatMap(({ notes }) => notes),
+      from: rest[0]?.from ?? -1,
     },
   ];
 }
@@ -219,7 +124,7 @@ function capped(sections: Section[]): Section[] {
 const short = (text: string, length: number): string =>
   text.replace(/\s+/g, ' ').trim().slice(0, length);
 
-function slideOf({ blocks, notes }: Section, cover: string): WikiSlide {
+function slideOf({ blocks, notes, from }: Section, cover: string): WikiSlide {
   const heading = blocks.find((node) => node.type === 'heading');
   const words = (nodes: readonly BodyNode[]): string => nodes.map(textOf).join(' ');
   const doc = (nodes: readonly BodyNode[]): BodyNode | null =>
@@ -233,41 +138,51 @@ function slideOf({ blocks, notes }: Section, cover: string): WikiSlide {
     ),
     body: doc(blocks),
     notes: doc(notes),
+    from,
   };
 }
 
-function slidesOf(title: string, parts: readonly Part[], mode: SplitMode): WikiSlide[] {
+function slidesOf(
+  title: string,
+  parts: readonly Part[],
+  mode: SplitMode,
+  maxNodes: number,
+): WikiSlide[] {
   const sections = sectionsOf(parts, mode);
   const cover = coverOf(title, sections);
   const kept: Section[] = [];
   /** Notes of a part that shows nothing go on the slide before it, or wait for the first. */
   let waiting: BodyNode[] = [];
-  for (const [index, { blocks, notes }] of sections.entries()) {
+  for (const [index, { blocks, notes, from }] of sections.entries()) {
     const before = kept.at(-1);
     if (blocks.length > 0 || (index === 0 && cover !== '')) {
-      kept.push({ blocks, notes: waiting.concat(notes) });
+      kept.push({ blocks, notes: waiting.concat(notes), from });
       waiting = [];
     } else for (const note of notes) (before?.notes ?? waiting).push(note);
   }
-  if (kept.length === 0) kept.push({ blocks: [], notes: waiting });
-  return capped(kept).map((section, index) => slideOf(section, index === 0 ? cover : ''));
+  if (kept.length === 0) kept.push({ blocks: [], notes: waiting, from: -1 });
+  return capped(kept, maxNodes).map((section, index) => slideOf(section, index === 0 ? cover : ''));
 }
 
 /**
  * The slides of a page. Without a `mode`, a page is parted at its dividers
  * when they part it, and at its headings when they do not; a page asked by
- * dividers that has none is parted at its headings too.
+ * dividers that has none is parted at its headings too. No slide is made a
+ * larger body than one of `maxNodes`, the most the page itself may be.
  */
 export function buildWikiDeck(
   pageTitle: string,
   body: BodyNode | null | undefined,
-  { mode }: { mode?: SplitMode | undefined } = {},
+  {
+    mode,
+    maxNodes = Infinity,
+  }: { mode?: SplitMode | undefined; maxNodes?: number | undefined } = {},
 ): WikiDeck {
   const title = pageTitle.trim();
   const parts = partsOf(body?.content ?? []);
-  const ruled = slidesOf(title, parts, 'rule');
+  const ruled = slidesOf(title, parts, 'rule', maxNodes);
   const divided = ruled.length > 1;
   return divided && mode !== 'headings'
     ? { mode: 'rule', divided, slides: ruled }
-    : { mode: 'headings', divided, slides: slidesOf(title, parts, 'headings') };
+    : { mode: 'headings', divided, slides: slidesOf(title, parts, 'headings', maxNodes) };
 }

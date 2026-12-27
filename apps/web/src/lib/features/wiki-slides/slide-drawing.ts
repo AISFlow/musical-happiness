@@ -1,14 +1,19 @@
 /**
  * What a slide draws the mentions, references and embedded blocks of a page
- * from, as the page itself does. An action button is shown and does nothing
- * in a talk, and a reference is its title: no press leaves the page by one.
+ * from. In a talk a reference is its title, an action button does nothing at
+ * any depth, and what an embedded block shows is without its speaker's notes
+ * (`withoutNotes`). A question of the notes is shown as its text. The links of
+ * an embedded block itself (its "Open") lead where they do on the page, and
+ * end the talk.
  */
 import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
 import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
 import type { SyncedBlockHost } from '$lib/editor/synced-block-read.ts';
 import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { withoutNotes } from '$lib/logic/speaker-notes.ts';
 import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
+import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
 import type { PageStore } from '$lib/state/page.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 
@@ -23,7 +28,7 @@ export interface SlideDrawing {
 export function slideDrawing({ wiki, pageId }: PageStore): SlideDrawing {
   const { workspace, wikiId } = wiki;
   const titles = referenceTitles(workspace);
-  const { boardViews, transclusions, syncedBlocks } = embeddedBodyHosts(workspace, wikiId, pageId);
+  const { boardViews, syncedBlocks } = embeddedBodyHosts(workspace, wikiId, pageId);
   return {
     resolveUser: (userId) => workspace.userName(userId) ?? m['centerPanel.unknown-user'](),
     references: {
@@ -35,7 +40,10 @@ export function slideDrawing({ wiki, pageId }: PageStore): SlideDrawing {
       },
     },
     boardViews,
-    transclusions,
-    syncedBlocks,
+    transclusions: embeddedTransclusions(workspace).hostFor(pageId, withoutNotes),
+    syncedBlocks: syncedBlocks && {
+      mount: (place, id, context) =>
+        syncedBlocks.mount(place, id, { ...context, roomView: withoutNotes }),
+    },
   };
 }

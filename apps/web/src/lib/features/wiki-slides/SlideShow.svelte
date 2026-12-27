@@ -6,11 +6,15 @@
   → PageDown and Space go on, ← PageUp and Shift+Space back, Home and End to
   either end; ↑ and ↓ scroll a slide longer than its room. N shows the notes,
   G all slides, T starts and pauses the timer, Escape closes what is open and
-  then the talk. The keys are read from the window, for a slide that nothing
-  in is focused, and left alone where they are somebody else's: a field, a
-  button's own Space, a dialog or a menu that opened over the slides.
+  then the talk. They are left alone where they are somebody else's: a field,
+  a button's own Space, the notes while they have the focus (which they
+  scroll), a block of the slide that takes one for itself (a list it opened),
+  a dialog or a menu that opened over the slides, an image made larger.
 -->
 <script lang="ts">
+  import { on } from 'svelte/events';
+
+  import { NO_PREVIEWS_ATTRIBUTE } from '$lib/editor/reference-preview.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { inField, isLetterKey } from '$lib/keys.ts';
   import type { BodyNode } from '$lib/logic/body-nodes.ts';
@@ -37,7 +41,11 @@
   // svelte-ignore state_referenced_locally (made anew for each talk)
   const talk = new Talk(title, body);
   const timer = new TalkTimer();
-  const screen = new FullScreen(back);
+  // The browser takes the Escape that leaves the full screen, and no page hears it: with something
+  // open over the slides it was meant for that, and the talk goes on in the window.
+  const screen = new FullScreen(() => {
+    if (!covered()) back();
+  });
   $effect(timer.run);
 
   let show: HTMLElement | undefined;
@@ -48,6 +56,15 @@
   const STOPS =
     'a[href], summary, :is(button, input, select, textarea):enabled, [tabindex]:not([tabindex="-1"])';
   const HIDDEN = '[inert], details:not([open]) > :not(summary)';
+  /** What the notes do with their focus: scroll. */
+  const SCROLLS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+
+  /** Whether something open over the slides has the keys: a dialog or a menu of the app, or an image of an embedded block made larger. */
+  function covered(): boolean {
+    const dialogs = [...document.querySelectorAll('dialog[open]')];
+    const others = [...document.querySelectorAll(OVERLAYS)].filter((each) => !show?.contains(each));
+    return [...dialogs, ...others].some((each) => !each.closest('[inert]'));
+  }
 
   /** Escape: out of all slides first, then out of the talk. */
   function back(): void {
@@ -57,10 +74,13 @@
 
   function presented(element: HTMLElement): () => void {
     show = element;
+    element.setAttribute(NO_PREVIEWS_ATTRIBUTE, '');
     const uncover = coverPage(element);
+    const unhear = on(element, 'keydown', heard);
     element.focus({ preventScroll: true });
     screen.enter();
     return () => {
+      unhear();
       screen.end();
       uncover();
     };
@@ -95,6 +115,7 @@
     else if (talk.gridOpen) return false;
     else if (!event.repeat && isLetterKey(event, 'n')) talk.notesOpen = !talk.notesOpen;
     else if (!event.repeat && isLetterKey(event, 't')) timer.toggle();
+    else if (SCROLLS.has(key) && target.closest('[data-testid="wiki-slides-notes"]')) return false;
     else if (key === 'ArrowDown' || key === 'ArrowUp') {
       const slide = show?.querySelector('[data-testid="wiki-slide"]');
       slide?.scrollBy({ top: key === 'ArrowDown' ? 80 : -80 });
@@ -103,26 +124,32 @@
     return true;
   }
 
-  function onkeydown(event: KeyboardEvent): void {
+  function heard(event: KeyboardEvent): void {
     const { target } = event;
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     if (!show || !(target instanceof Element)) return;
     // The boxes of a checklist change nothing here, and are no field.
     const field = inField(target) && !target.matches('[type="checkbox"]');
     if (field && event.key !== 'Tab' && event.key !== 'Escape') return;
     if (target !== document.body && !show.contains(target)) return;
-    const over = [...document.querySelectorAll(OVERLAYS)].some(
-      (each) => !show?.contains(each) && !each.closest('[inert]'),
-    );
-    if (over || !pressed(event, target)) return;
+    if (covered() || !pressed(event, target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+  }
+
+  /**
+   * Before anything else hears it: Tab, which nothing in a slide may let out of the talk, and a
+   * key pressed on nothing, which the app's own keys would take. Any other is heard as it comes
+   * up from where it was pressed (`presented`), after the block that is there.
+   */
+  function first(event: KeyboardEvent): void {
+    if (event.key === 'Tab' || event.target === document.body) heard(event);
   }
 
   const label = $derived(m.wiki_slides_number({ number: talk.at + 1, count: talk.count }));
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} />
+<svelte:window onkeydowncapture={first} />
 <svelte:document onfullscreenchange={screen.changed} />
 
 <div

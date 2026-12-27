@@ -69,7 +69,11 @@
 
   const slides = slidesChunk();
   let presenting = $state(false);
-  const presentable = $derived(slides !== undefined && wiki.container?.kind === 'wiki');
+  const hasSlides = $derived(slides !== undefined && wiki.container?.kind === 'wiki');
+  /** Once there is a body to show: a talk keeps the one it begins with. */
+  const presentable = $derived(
+    hasSlides && (store.status === 'ready' || store.room?.doc !== undefined),
+  );
   const present = (): void => {
     presenting = presentable;
   };
@@ -309,7 +313,7 @@
   {@render body(store)}
 </article>
 
-{#if slides && presentable}
+{#if slides && hasSlides}
   <LazyDialog chunk={slides} bind:open={presenting}>
     {#snippet children(WikiSlidesModal)}
       <WikiSlidesModal bind:open={presenting} {store} {page} />

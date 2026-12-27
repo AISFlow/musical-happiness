@@ -8,6 +8,7 @@
   import { tick } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { focusAdrift, focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { WikiSlide } from '$lib/logic/wiki-slides.ts';
 
@@ -23,14 +24,19 @@
 
   let grid: HTMLElement | undefined;
 
-  /** The focus on the slide shown, and back at the end. */
+  /**
+   * The focus on the slide shown, and back at the end; to the talk itself where what had it is
+   * gone, as a link of a slide is once another slide is chosen.
+   */
   function opened(element: HTMLElement): () => void {
     grid = element;
     const before = document.activeElement;
+    const show = element.closest<HTMLElement>('[data-testid="wiki-slides"]');
     element.querySelector<HTMLElement>('[aria-current="true"]')?.focus();
     return () => {
       void tick().then(() => {
-        if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+        if (before instanceof HTMLElement) focusRevealed(before, { preventScroll: true });
+        if (focusAdrift(show)) focusRevealed(show, { preventScroll: true });
       });
     };
   }

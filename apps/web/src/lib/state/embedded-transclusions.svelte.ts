@@ -10,14 +10,22 @@
  * one too deep is a link (transclusion-parts.ts), and `![[` never offers the
  * body itself.
  */
-import type { TranscludedTarget, TransclusionHost } from '../editor/transclusion-read.ts';
+import type { RoomView, TranscludedTarget, TransclusionHost } from '../editor/transclusion-read.ts';
 
 import type { Workspace } from './workspace.svelte.ts';
 
 /** What the app draws and offers transclusions with. */
 export interface TransclusionDrawing {
-  /** Draws what `target` names into `place`, inside the bodies of `chain`, outermost first. */
-  mount(place: HTMLElement, target: TranscludedTarget, chain: readonly string[]): () => void;
+  /**
+   * Draws what `target` names into `place`, inside the bodies of `chain`, outermost first; in a
+   * talk, as `roomView` has it.
+   */
+  mount(
+    place: HTMLElement,
+    target: TranscludedTarget,
+    chain: readonly string[],
+    roomView?: RoomView,
+  ): () => void;
   /** What `![[` offers in the body of `ownerId` for what was typed after it. */
   choices(query: string, ownerId: string): Promise<{ value: string; label: string }[]>;
 }
@@ -27,11 +35,11 @@ export class EmbeddedTransclusions {
   drawing = $state.raw<TransclusionDrawing | undefined>(undefined);
 
   /** The host of the body of the card, page or unit `ownerId`; none until the app draws them. */
-  hostFor(ownerId: string): TransclusionHost | undefined {
+  hostFor(ownerId: string, roomView?: RoomView): TransclusionHost | undefined {
     const drawing = this.drawing;
     if (!drawing) return undefined;
     return {
-      mount: (place, target) => drawing.mount(place, target, [ownerId]),
+      mount: (place, target) => drawing.mount(place, target, [ownerId], roomView),
       choices: (query) => drawing.choices(query, ownerId),
     };
   }

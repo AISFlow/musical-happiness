@@ -1,8 +1,15 @@
 /** A wiki's page shown as slides: how it opens, what its keys do, and that the page is given back. */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import SyncedBlockHost from '../../../src/app/embedded/SyncedBlockHost.svelte';
+import TransclusionHost from '../../../src/app/embedded/TransclusionHost.svelte';
+import type { Router } from '../../../src/app/router.svelte.ts';
+import { watchPreviewIntent } from '$lib/editor/reference-preview.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
+import { embeddedActionButtons } from '$lib/state/embedded-action-buttons.svelte.ts';
+import type { PageStore } from '$lib/state/page.svelte.ts';
 import { WikiStore } from '$lib/state/wiki.svelte.ts';
 
 import { settle, setup } from '../../state/support.ts';
@@ -25,7 +32,7 @@ const BODY: DocNode = {
     },
     h('Costs'),
     { type: 'horizontalRule' },
-    p('Thanks'),
+    p('Thanks <!-- notes: bow -->'),
   ],
 };
 
@@ -36,8 +43,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openPage(kind: 'wiki' | 'journal' = 'wiki'): Promise<void> {
-  const { workspace, backend, world } = setup();
+interface Opened extends ReturnType<typeof setup> {
+  readonly store: PageStore;
+  readonly wikiId: string;
+}
+
+async function openPage(kind: 'wiki' | 'journal' = 'wiki', body = BODY): Promise<Opened> {
+  const opened = setup();
+  const { workspace, backend, world } = opened;
   await workspace.load();
   const made = await backend.wiki.createWiki(world.workspace.id, {
     title: 'W',
@@ -55,13 +68,15 @@ async function openPage(kind: 'wiki' | 'journal' = 'wiki'): Promise<void> {
   const store = wiki.showPage(id);
   await waitFor(() => {
     expect(wiki.page(id)).toBeDefined();
+    expect(store?.status).toBe('ready');
   });
   const page = wiki.page(id);
   if (!store || !page || !wiki.container) throw new Error('the page');
-  vi.spyOn(store, 'body', 'get').mockReturnValue(BODY);
+  vi.spyOn(store, 'body', 'get').mockReturnValue(body);
   vi.spyOn(store, 'room', 'get').mockReturnValue(undefined);
   vi.spyOn(wiki, 'container', 'get').mockReturnValue({ ...wiki.container, kind });
   render(SlidesPageHarness, { props: { wiki, store, page } });
+  return { ...opened, store, wikiId: made.id };
 }
 
 const press = (key: string, more: KeyboardEventInit = {}) =>
@@ -107,6 +122,16 @@ it('is in the menu of a wiki page, and nowhere in a diary', async () => {
   await fireEvent.click(screen.getByTestId('page-menu'));
   expect(await screen.findByText('Copy link')).toBeTruthy();
   expect(screen.queryByText('Present as slides')).toBeNull();
+});
+
+it('is offered once there is a body to show', async () => {
+  const { store } = await openPage();
+  store.status = 'loading';
+  await tick();
+  expect(screen.queryByTestId('page-present')).toBeNull();
+  store.status = 'ready';
+  await tick();
+  expect(screen.getByTestId('page-present')).toBeTruthy();
 });
 
 it('turns at the keys, but not at those of something opened over it', async () => {
@@ -158,6 +183,99 @@ it('shows what is written as text, and the notes to the speaker alone', async ()
   expect(screen.getByTestId('wiki-slide').querySelector('img')).toBeNull();
 });
 
+it('leaves the keys that scroll to the notes while they have the focus', async () => {
+  await openPage();
+  await present();
+  await press('n');
+  await press('ArrowRight');
+  screen.getByTestId('wiki-slides-notes').focus();
+  for (const key of ['PageDown', 'ArrowDown', 'ArrowUp', 'PageUp']) {
+    // Not prevented: the browser scrolls what has the focus.
+    expect(await press(key), key).toBe(true);
+  }
+  expect(count()).toBe('2 / 3');
+});
+
+it('leaves Escape to what is open in a slide, and ends at the next one', async () => {
+  await openPage();
+  await present();
+  const slide = screen.getByTestId('wiki-slide');
+  const enlarged = slide.appendChild(document.createElement('dialog'));
+  enlarged.setAttribute('open', '');
+  await press('Escape');
+  await press('ArrowRight');
+  enlarged.remove();
+  const list = slide.appendChild(document.createElement('button'));
+  list.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+  });
+  list.focus();
+  await press('Escape');
+  expect(count()).toBe('1 / 3');
+  list.remove();
+  await press('Escape');
+  expect(screen.queryByTestId('wiki-slides')).toBeNull();
+});
+
+it(
+  'shows the room no note of an embedded block, runs no button of it, and previews no page',
+  { timeout: 20_000 },
+  async () => {
+    const { workspace, backend, world, wikiId, store } = await openPage();
+    const { id } = await backend.wiki.createPage(wikiId, { title: 'Other' });
+    const noted = { type: 'blockquote', content: [p('Note: secret')] };
+    const other = world.blocks.get(id);
+    if (!other) throw new Error('the other page');
+    other.body = { type: 'doc', content: [h('Seen <!-- notes: secret -->'), noted, p('Below')] };
+    const actionsJson = JSON.stringify([
+      { type: 'open_target', targetKind: 'url', href: 'https://example.com/' },
+    ]);
+    const synced = await (
+      await backend.syncedBlocks()
+    ).create(world.workspace.id, {
+      sourceContainerId: wikiId,
+      bodyJson: {
+        type: 'doc',
+        content: [
+          p('Shared'),
+          noted,
+          { type: 'actionButton', attrs: { label: 'Make a card', actionsJson } },
+        ],
+      },
+    });
+    const run = vi.fn(() => () => undefined);
+    embeddedActionButtons(workspace).drawing = { mount: run };
+    render(TransclusionHost, { props: { workspace } });
+    const router = { go: vi.fn() } as unknown as Router;
+    render(SyncedBlockHost, { props: { workspace, router } });
+    vi.spyOn(store, 'body', 'get').mockReturnValue({
+      type: 'doc',
+      content: [
+        { type: 'transclusion', attrs: { id } },
+        { type: 'syncedBlock', attrs: { id: synced.id } },
+        { type: 'paragraph', content: [{ type: 'reference', attrs: { id } }] },
+      ],
+    });
+    await present();
+    const slide = screen.getByTestId('wiki-slide');
+    // Both are drawn by chunks of their own, fetched here for the first time.
+    await waitFor(
+      () => {
+        expect(slide).toHaveTextContent(/Seen.*Below.*Shared.*Make a card/);
+      },
+      { timeout: 10_000 },
+    );
+    expect(slide).not.toHaveTextContent('secret');
+    expect(within(slide).getByText('Make a card')).toBeDisabled();
+    expect(run).not.toHaveBeenCalled();
+
+    const show = vi.fn();
+    ended.push(watchPreviewIntent(document.body, { show, hide: vi.fn() }));
+    await fireEvent.focusIn(slide.querySelector('[data-reference]') ?? slide);
+    expect(show).not.toHaveBeenCalled();
+  },
+);
+
 it('parts the page at its headings instead, and stays at what is shown', async () => {
   await openPage();
   await present();
@@ -166,6 +284,8 @@ it('parts the page at its headings instead, and stays at what is shown', async (
   expect(screen.getByTestId('wiki-slides-split-headings')).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByTestId('wiki-slide')).toHaveTextContent('Costs');
   expect(screen.getByTestId('wiki-slide')).toHaveTextContent('Thanks');
+  await fireEvent.click(screen.getByTestId('wiki-slides-split-rule'));
+  expect(count()).toBe('2 / 3');
 });
 
 it('goes to a slide of the overview, which Escape closes before the talk', async () => {
@@ -176,6 +296,16 @@ it('goes to a slide of the overview, which Escape closes before the talk', async
   await press('End');
   await fireEvent.click(document.activeElement ?? document.body);
   expect(count()).toBe('3 / 3');
+  // What had the focus goes with its slide: the talk has it, and not nothing.
+  await press('Home');
+  await press('ArrowRight');
+  screen.getByRole('checkbox').focus();
+  await press('g');
+  await press('Home');
+  await fireEvent.click(document.activeElement ?? document.body);
+  await waitFor(() => {
+    expect(focused()).toBe('wiki-slides');
+  });
   await press('g');
   await press('Escape');
   expect(screen.queryByTestId('wiki-slides-grid')).toBeNull();
@@ -228,6 +358,14 @@ it('takes the whole screen where it may, and ends as the browser leaves it', asy
   await openPage();
   await present();
   expect(full).toBe(root);
+  // Escape was for what is open over the slides: they stay, in the window.
+  const viewer = document.body.appendChild(document.createElement('div'));
+  viewer.role = 'dialog';
+  await change(null);
+  viewer.remove();
+  await tick();
+  expect(screen.getByTestId('wiki-slides')).toBeTruthy();
+  await change(root);
   await change(null);
   await waitFor(() => {
     expect(screen.queryByTestId('wiki-slides')).toBeNull();

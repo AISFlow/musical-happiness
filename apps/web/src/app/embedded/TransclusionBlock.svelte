@@ -15,6 +15,10 @@
   page shown, where the wiki on screen opens it so (`splitOpener`), else as
   the browser opens a link so. The transclusions in what is shown are drawn
   through `nested`, one body further in.
+
+  In a talk (`roomView`) it is what the room sees of the body. The heading is
+  looked for in that, and not named in the bar: one with a note in its line is
+  held here with the note.
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
@@ -23,7 +27,11 @@
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { DocNode } from '$lib/editor/schema.ts';
   import { sectionOf, type TransclusionVerdict } from '$lib/editor/transclusion-parts.ts';
-  import type { MountTransclusion, TranscludedTarget } from '$lib/editor/transclusion-read.ts';
+  import type {
+    MountTransclusion,
+    RoomView,
+    TranscludedTarget,
+  } from '$lib/editor/transclusion-read.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
@@ -43,9 +51,11 @@
     verdict: TransclusionVerdict;
     /** Draws the transclusions of what is shown, one body further in. */
     nested: MountTransclusion;
+    /** Given in a talk. */
+    roomView?: RoomView | undefined;
   }
 
-  let { workspace, target, verdict, nested }: Props = $props();
+  let { workspace, target, verdict, nested, roomView }: Props = $props();
 
   const titles = $derived(referenceTitles(workspace));
   const resolveUser = (userId: string): string =>
@@ -138,8 +148,9 @@
   /** The document shown: the whole body, the part below the heading, or `missing` for a heading it has not. */
   const shown = $derived.by((): DocNode | null | 'missing' => {
     if (status !== 'shown' || readState?.status !== 'shown') return null;
-    if (target.heading === undefined) return readState.body;
-    const part = sectionOf(readState.body, target.heading, resolveUser);
+    const body = roomView ? roomView(readState.body) : readState.body;
+    if (target.heading === undefined) return body;
+    const part = sectionOf(body, target.heading, resolveUser);
     return part ? { type: 'doc', content: part } : 'missing';
   });
 
@@ -199,7 +210,7 @@
         {#if linked.icon}<span aria-hidden="true">{linked.icon}</span>{/if}
         {title}
       </span>
-      {#if target.heading !== undefined}
+      {#if target.heading !== undefined && !roomView}
         <span class="badge" data-testid="transclusion-heading"># {target.heading}</span>
       {/if}
       <a class="open" {href} onclick={open} data-testid="transclusion-open">

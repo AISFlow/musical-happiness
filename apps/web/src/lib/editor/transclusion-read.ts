@@ -16,7 +16,7 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 
-import { isBlockId, isTransclusionHeading } from './schema-rules.ts';
+import { isBlockId, isTransclusionHeading, type DocNode } from './schema-rules.ts';
 
 export const TRANSCLUSION_ATTRIBUTE = 'data-transclusion';
 export const TARGET_ID_ATTRIBUTE = 'data-target-id';
@@ -27,6 +27,14 @@ export interface TranscludedTarget {
   readonly id: string;
   readonly heading?: string | undefined;
 }
+
+/**
+ * What the room sees of a body in a talk: it without what the speaker wrote
+ * for themselves (logic/speaker-notes.ts). A body drawn in a talk hands it on
+ * to every body drawn inside it, and where it is given nothing is written: an
+ * action button is drawn, and does nothing.
+ */
+export type RoomView = (body: DocNode | null) => DocNode | null;
 
 /** Draws what `target` names into `place`, and gives back what stops drawing it. */
 export type MountTransclusion = (place: HTMLElement, target: TranscludedTarget) => () => void;

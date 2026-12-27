@@ -1,6 +1,7 @@
 <!--
   What the speaker wrote for themselves on the slide shown: beside it, or
-  below it where there is little width.
+  below it where there is little width. It takes the focus, so that the keys
+  scroll it where it is longer than its room (SlideShow.svelte leaves them).
 -->
 <script lang="ts">
   import BodyView from '$lib/editor/BodyView.svelte';
@@ -17,7 +18,13 @@
   let { notes, drawing }: Props = $props();
 </script>
 
-<aside class="notes" aria-label={m.wiki_slides_notes()} data-testid="wiki-slides-notes">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<aside
+  class="notes"
+  aria-label={m.wiki_slides_notes()}
+  tabindex="0"
+  data-testid="wiki-slides-notes"
+>
   <h2>{m.wiki_slides_notes()}</h2>
   {#if notes}
     <BodyView doc={notes} zoomImages={false} {...drawing}>
@@ -38,6 +45,10 @@
     overflow-y: auto;
     border-inline-start: 1px solid var(--border);
     padding: 1rem 1.25rem;
+  }
+  .notes:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   h2 {
     font-size: 0.875rem;

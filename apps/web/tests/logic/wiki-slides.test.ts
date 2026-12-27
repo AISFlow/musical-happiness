@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { validateDoc } from '$lib/editor/schema.ts';
 import { textOf, type BodyNode } from '$lib/logic/body-nodes.ts';
+import { withoutNotes } from '$lib/logic/speaker-notes.ts';
 import { buildWikiDeck, MAX_SLIDES, type SplitMode } from '$lib/logic/wiki-slides.ts';
 
 const text = (value: string, ...marks: string[]): BodyNode => ({
@@ -12,7 +13,9 @@ const text = (value: string, ...marks: string[]): BodyNode => ({
 });
 const p = (...inline: (string | BodyNode)[]): BodyNode => ({
   type: 'paragraph',
-  content: inline.map((one) => (typeof one === 'string' ? text(one) : one)),
+  ...(inline.length > 0 && {
+    content: inline.map((one) => (typeof one === 'string' ? text(one) : one)),
+  }),
 });
 const h = (level: number, title: string): BodyNode => ({
   type: 'heading',
@@ -26,6 +29,12 @@ const code = (source: string): BodyNode => ({
   type: 'codeBlock',
   attrs: { language: 'rust' },
   content: [text(source)],
+});
+const box = (type: string, ...content: BodyNode[]): BodyNode => ({ type, content });
+const task = (...content: BodyNode[]): BodyNode => ({
+  type: 'taskItem',
+  attrs: { checked: false },
+  content,
 });
 const math: BodyNode = { type: 'blockMath', attrs: { latex: 'E=mc^2' } };
 
@@ -60,7 +69,7 @@ describe('a page is parted', () => {
   });
 
   it('into one slide that says nothing, when it has neither a title nor a body', () => {
-    const blank = { cover: '', name: '', excerpt: '', body: null, notes: null };
+    const blank = { cover: '', name: '', excerpt: '', body: null, notes: null, from: -1 };
     expect(buildWikiDeck(' ', null)).toEqual({ mode: 'headings', divided: false, slides: [blank] });
   });
 
@@ -86,7 +95,8 @@ describe('the notes of the speaker', () => {
       'Talk//hi',
     ],
     ['a comment', [p('<!-- notes: ask\nthem -->'), p('x')], 'Talk/x/ask\nthem'],
-    ['a comment in a line', [p('a <!--notes b--> c <!-- 노트: d -->')], 'Talk/a|c/b|d'],
+    ['a comment in a line', [p('a <!--notes b--> c <!-- 노트: d -->')], 'Talk/a c/b|d'],
+    ['a comment closed as HTML may be', [p('a<!-- notes: b --!>, c')], 'Talk/a, c/b'],
     ['a fence in a line', [p('x'), p(':::notes hi :::')], 'Talk/x/hi'],
     ['a fence over lines', [p(':::notes', br, 'hi', br, ':::', br, 'x')], 'Talk/x/hi'],
     [
@@ -96,6 +106,45 @@ describe('the notes of the speaker', () => {
     ],
   ])('are read from %s', (_name, blocks, slide) => {
     expect(said(blocks)).toEqual([slide]);
+  });
+
+  const [secret, comment] = [quote(p('Note: secret')), '<!-- notes: secret -->'];
+  const cells = (...content: BodyNode[][]): BodyNode =>
+    box('table', box('tableRow', ...content.map((each) => box('tableCell', ...each))));
+  it.each<[string, BodyNode, BodyNode | undefined]>([
+    [
+      'an entry of a list',
+      box('bulletList', box('listItem', p(`a ${comment} b`)), box('listItem', p(comment))),
+      box('bulletList', box('listItem', p('a b'))),
+    ],
+    [
+      'an entry that goes on with a list',
+      box('orderedList', box('listItem', p(comment), box('bulletList', box('listItem', p('a'))))),
+      box('orderedList', box('listItem', p(), box('bulletList', box('listItem', p('a'))))),
+    ],
+    ['a task', box('taskList', task(p('a'), secret)), box('taskList', task(p('a')))],
+    [
+      'a column',
+      box('columnList', box('columnItem', secret), box('columnItem', p('a'))),
+      box('columnList', box('columnItem', p()), box('columnItem', p('a'))),
+    ],
+    ['a cell', cells([secret], [p('a'), p(comment)]), cells([p()], [p('a')])],
+    [
+      'a toggle, and its summary',
+      box('details', box('detailsSummary', text(`a ${comment}`)), box('detailsContent', secret)),
+      box('details', box('detailsSummary', text('a')), box('detailsContent', p())),
+    ],
+    ['a quote in a quote', quote(p('a'), secret), quote(p('a'))],
+    ['a heading', h(2, `a ${comment}`), h(2, 'a')],
+    ['a block of nothing else', box('bulletList', box('listItem', p(comment))), undefined],
+  ])('are taken out of %s, and leave a body that may be stored', (_name, block, left) => {
+    const [first, second] = deckOf([block, p('.')], 'rule', '').slides;
+    expect(second).toBeUndefined();
+    const content = left ? [left, p('.')] : [p('.')];
+    expect(first?.body).toEqual({ type: 'doc', content: content });
+    expect(words(first?.notes ?? null)).toMatch(/^secret(\|secret)*$/);
+    expect(validateDoc(first?.body)).toEqual([]);
+    expect(withoutNotes({ type: 'doc', content: [block, p('.')] })).toEqual(first?.body);
   });
 
   it.each<[string, BodyNode[]]>([
@@ -113,6 +162,22 @@ describe('the notes of the speaker', () => {
       said([note('0'), rule, note('1'), h(1, 'A'), note('2'), rule, note('3')], 'rule', ''),
     ).toEqual(['/A/0|1|2|3']);
   });
+});
+
+it('reads a line of many notes once, and lines the last slide only while it may be drawn', () => {
+  const marked = Array.from({ length: 40_000 }, (_, at) =>
+    text(`${at % 9} <!--notes a-->`, ...(at % 2 ? ['bold'] : [])),
+  );
+  const began = performance.now();
+  expect(textOf(deckOf([p(...marked)]).slides[0]?.notes ?? p())).toHaveLength(79_999);
+  // Reading it anew for each note took 25 seconds.
+  expect(performance.now() - began).toBeLessThan(5_000);
+
+  const page = { type: 'doc', content: Array.from({ length: 300 }, () => h(2, 'a')) };
+  const last = (maxNodes: number) =>
+    buildWikiDeck('', page, { maxNodes }).slides.at(-1)?.body?.content?.length;
+  // 101 headings of two nodes each, the lines between them, and the body itself.
+  expect([last(303), last(302)]).toEqual([201, 101]);
 });
 
 it('keeps every block as it is stored, in slides that are bodies themselves', () => {

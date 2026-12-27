@@ -11,6 +11,9 @@
   Nested synced blocks are disabled (`syncedBlocks={undefined}`). Unauthorized
   or deleted synced blocks render the uniform unavailable placeholder with zero
   title or content leak.
+
+  In a talk (`detachContext.roomView`) it is what the room sees of the block,
+  and no button in it does anything.
 -->
 <script lang="ts" module>
   let nextEditorToken = 0;
@@ -100,8 +103,9 @@
   });
 
   const references = $derived(bodyReferences({ workspace }, hostBlockId));
-  const actionButtons = $derived(embeddedActionButtons(workspace).host);
-  const transclusions = $derived(embeddedTransclusions(workspace).hostFor(hostBlockId));
+  const roomView = $derived(detachContext.roomView);
+  const actionButtons = $derived(roomView ? undefined : embeddedActionButtons(workspace).host);
+  const transclusions = $derived(embeddedTransclusions(workspace).hostFor(hostBlockId, roomView));
 
   onMount(() => {
     const id = untrack(() => syncedBlockId);
@@ -365,7 +369,7 @@
         />
       {:else}
         <BodyView
-          doc={view.bodyJson}
+          doc={roomView ? roomView(view.bodyJson) : view.bodyJson}
           {resolveUser}
           {files}
           {references}

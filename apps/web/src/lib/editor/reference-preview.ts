@@ -9,11 +9,16 @@
  * Where the screen is narrow and nothing on it hovers (a phone: `previewsHere`),
  * none opens: a finger opens what a reference names. What the reader may not
  * see opens none either; that is the host's to know, which is told the
- * identifier and decides.
+ * identifier and decides. None opens in what is marked `NO_PREVIEWS_ATTRIBUTE`:
+ * the slides of a talk, where a preview would show the room a page as it is
+ * written, the speaker's notes in it too.
  */
 import { REFERENCE_ID_ATTRIBUTE } from './drawing.ts';
 import { REFERENCE_SELECTOR } from './reference-chip.ts';
 import { isBlockId } from './schema-rules.ts';
+
+/** On an element: no preview opens for a reference in it. */
+export const NO_PREVIEWS_ATTRIBUTE = 'data-no-previews';
 
 /** How long a pointer rests over a reference before its preview opens, in milliseconds. */
 export const INTENT_MS = 250;
@@ -46,6 +51,7 @@ export function watchPreviewIntent(root: HTMLElement, intent: PreviewIntent): ()
 
   const open = (anchor: HTMLElement): void => {
     if (anchor.dataset.state === 'unseen') return;
+    if (anchor.closest(`[${NO_PREVIEWS_ATTRIBUTE}]`)) return;
     const id = anchor.getAttribute(REFERENCE_ID_ATTRIBUTE);
     if (!id || !isBlockId(id) || !view || !previewsHere(view)) return;
     shown = anchor;
