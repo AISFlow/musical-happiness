@@ -307,7 +307,7 @@ async fn assert_nothing_is_made_where_there_is_no_room(
     full.push(json!({"id": "c", "type": "text", "x": 0, "y": 0, "width": 90, "height": 90, "text": "Late"}));
     for _ in 0..2 {
         let refused = client.post(import, &json!({"nodes": full})).await;
-        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "no room for all");
     }
     let after = client.get(&cards).await.value();
     assert_eq!(after, before, "cards of refused imports");
