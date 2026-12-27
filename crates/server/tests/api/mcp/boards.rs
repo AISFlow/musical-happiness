@@ -140,6 +140,16 @@ async fn the_views_of_a_board_are_listed_with_what_its_cards_take() {
     let one = here(&json!({"boardId": board, "viewId": made[1]}));
     let one = called(&agent, "list_board_views", &one).await;
     assert_eq!(each(&one, "views", "title"), ["Table"]);
+    // Of views past the text of an answer the first is given, and one asked for alone.
+    let store = ts.app.store().system();
+    let long = "UPDATE blocks SET title = repeat('x', 40000) WHERE type = 'view'";
+    assert_eq!(store.execute_unchecked(long).await.expect("lengthened"), 2);
+    for (view, truncated) in [(Value::Null, true), (made[1].clone(), false)] {
+        let asked = here(&json!({"boardId": board, "viewId": view}));
+        let told = called(&agent, "list_board_views", &asked).await;
+        assert_eq!(each(&told, "views", "id").len(), 1);
+        assert_eq!(told["truncated"], truncated, "{view}");
+    }
     let none = here(&json!({"boardId": board, "viewId": UNKNOWN_ID}));
     assert_eq!(
         refused(&agent, "list_board_views", &none).await["status"],

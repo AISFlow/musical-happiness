@@ -407,5 +407,17 @@ mod tests {
             assert_eq!(item.end_date.as_deref(), end_date.then_some("1970-01-04"));
             assert_eq!((item.starts_at, item.ends_at), times);
         }
+        // One due from an hour to another is on the days these are for its reader: in Seoul
+        // the days after those of UTC.
+        let (start, end) = (57_600_000, 316_800_000);
+        let by_the_hour = CalendarFeedCard {
+            due_span_millis: Some((start, end)),
+            ..card(None, Some(end))
+        };
+        let seoul = "Asia/Seoul".parse().expect("a zone");
+        let item = item_of_card(by_the_hour, &seoul);
+        assert_eq!(item.date, "1970-01-02");
+        assert_eq!(item.end_date.as_deref(), Some("1970-01-05"));
+        assert_eq!((item.starts_at, item.ends_at), (Some(start), Some(end)));
     }
 }
