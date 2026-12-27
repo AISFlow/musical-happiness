@@ -2,7 +2,8 @@
   The frames of a canvas shown one after another, each filling the screen, as
   the slides of a talk: in the order they are numbered. → and Space go on, ←
   goes back, Escape ends it, and so does leaving full screen; the list jumps to
-  any. Where the browser has no full screen, the canvas covers the page. The
+  any. Where the browser has no full screen, the canvas covers the page. Tab
+  stays in the bar, and keys pressed in what opened over it are not taken. The
   view moves for this reader alone, and goes back to where it was at the end
   (CanvasView.svelte).
 -->
@@ -73,13 +74,28 @@
     if (next) shown = next[0];
   }
 
+  let bar: HTMLElement | undefined;
+
+  /** The focus goes round the controls of the bar. */
+  function onTab(from: EventTarget | null, by: 1 | -1): void {
+    const stops = [...(bar?.querySelectorAll<HTMLElement>('button:not(:disabled), select') ?? [])];
+    const next = stops.findIndex((stop) => stop === from) + by;
+    stops.at(next < 0 ? -1 : next % stops.length)?.focus();
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const { key, target } = event;
+    // Nothing has the focus (`body`), or something of the canvas shown.
+    const surface = bar?.closest('.svelte-flow');
+    if (!(target instanceof Node) || (target !== document.body && !surface?.contains(target))) {
+      return;
+    }
     // The list has its own use for the arrows, and a button for Space.
     const taken =
       target instanceof HTMLSelectElement || (target instanceof HTMLButtonElement && key === ' ');
-    if (key === 'Escape') onEnd();
+    if (key === 'Tab') onTab(target, event.shiftKey ? -1 : 1);
+    else if (key === 'Escape') onEnd();
     else if (taken) return;
     else if (key === 'ArrowRight' || key === 'PageDown' || key === ' ') go(1);
     else if (key === 'ArrowLeft' || key === 'PageUp') go(-1);
@@ -89,6 +105,7 @@
   }
 
   function focus(element: HTMLElement): void {
+    bar = element;
     element.focus({ preventScroll: true });
   }
 </script>

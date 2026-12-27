@@ -5177,6 +5177,7 @@
   "canvas_export": "Save as .canvas (JSON Canvas)",
   "canvas_import": "Bring in a .canvas file",
   "canvas_import_too_large": "A .canvas file can be 5 MiB at most.",
+  "canvas_import_unplaced": "The canvas could not be changed: the cards are not where the file had them, and its notes, frames, shapes and arrows are left out.",
   "canvas_imported": "Brought in: {cards} cards, {relations} relations; left out: {skipped}.",
   "knowledge_note_query_not_object": "A note query is a JSON object.",
   "editor_reference_alias": "{alias} → {title}",

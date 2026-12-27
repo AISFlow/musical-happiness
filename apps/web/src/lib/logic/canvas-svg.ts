@@ -214,14 +214,41 @@ function drawnHead(id: string, fill: string): string {
   );
 }
 
-/** The picture, and how large it is. */
+/** Twice as large as the plane has it, where a picture made of dots may be. */
+const RASTER_SCALE = 2;
+/** The longest side and the most dots of a picture that every browser draws: iOS draws no more. */
+const RASTER_SIDE_MAX = 8192;
+const RASTER_AREA_MAX = 16_777_216;
+
+interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** How many dots a picture of `width` by `height` is made of. */
+export function rasterOf({ width, height }: Size): Size {
+  const scale = Math.min(
+    RASTER_SCALE,
+    RASTER_SIDE_MAX / Math.max(width, height),
+    Math.sqrt(RASTER_AREA_MAX / (width * height)),
+  );
+  const dots = (side: number) => Math.max(1, Math.floor(side * scale));
+  return { width: dots(width), height: dots(height) };
+}
+
+/**
+ * The picture, and how large it is: as large as what it shows, or as `sized` makes of that, all
+ * of it shown still.
+ */
 export function canvasSvg(
   picture: Picture,
   paint: Paint,
-): { svg: string; width: number; height: number } {
+  sized: (whole: Size) => Size = (whole) => whole,
+): Size & { svg: string } {
   const boxes = [...picture.cards.map(({ box }) => box), ...picture.items.map(({ item }) => item)];
   const all = inset(around(boxes) ?? { x: 0, y: 0, width: 320, height: 200 }, -MARGIN);
   const { width, height } = all;
+  const size = sized({ width, height });
   const frames = picture.items.filter(({ item }) => item.kind === 'frame');
   const notes = picture.items.filter(({ item }) => item.kind === 'sticky');
   const others = picture.items.filter(
@@ -242,10 +269,9 @@ export function canvasSvg(
   ];
   const root = {
     xmlns: 'http://www.w3.org/2000/svg',
-    width,
-    height,
+    ...size,
     viewBox: `${all.x} ${all.y} ${width} ${height}`,
     'font-family': FONT,
   };
-  return { svg: `${XML_DECLARATION}\n${tag('svg', root, drawn.join('\n'))}\n`, width, height };
+  return { svg: `${XML_DECLARATION}\n${tag('svg', root, drawn.join('\n'))}\n`, ...size };
 }

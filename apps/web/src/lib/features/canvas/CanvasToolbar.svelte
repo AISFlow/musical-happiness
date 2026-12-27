@@ -73,8 +73,13 @@
   );
 
   async function layout(direction: 'TB' | 'LR'): Promise<void> {
-    await whiteboard.layout(direction);
-    onLaidOut();
+    try {
+      await whiteboard.layout(direction);
+      onLaidOut();
+    } catch (error) {
+      // The layout is read on demand: offline, or after a new version was put out, it may not be.
+      canvas.board.workspace.report('load', error);
+    }
   }
   const layouts: MenuAction[] = $derived([
     { id: 'TB', label: m.canvas_layout_down(), run: () => void layout('TB') },

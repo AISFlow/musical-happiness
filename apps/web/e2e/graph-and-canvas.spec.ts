@@ -403,3 +403,44 @@ test('neither the graph nor a canvas is wider than a phone', async ({ page }, in
   expect(await overflow(page)).toBe(0);
   await expect(page.getByTestId('canvas-toolbar')).toBeInViewport();
 });
+
+test('a frame wider than a phone is shown whole where there is no full screen', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error('refused'));
+  });
+  await openCanvas(page, info);
+  await page.evaluate(
+    async ([boardId, viewId]) => {
+      type Backend = { patchView(board: string, view: string, patch: object): Promise<unknown> };
+      const { backend } = (window as unknown as { fvociDev: { backend: Backend } }).fvociDev;
+      const box = { x: 0, y: -900, width: 6000, height: 800 };
+      const canvasItems = { wide: { kind: 'frame', ...box, title: 'Wide', order: 0 } };
+      await backend.patchView(boardId, viewId, { updatedFields: { canvasItems } });
+    },
+    [placeOfAddress(page.url()).boardId, placeOfAddress(page.url()).viewId] as const,
+  );
+  await page.getByTestId('canvas-present').click();
+  await expect(page.getByTestId('canvas-slide')).toContainText('Wide');
+  // Whole from side to side, once the plane came to rest.
+  await expect
+    .poll(async () => {
+      const { x = -1, width = 0 } = (await page.getByTestId('canvas-frame').boundingBox()) ?? {};
+      return [Math.round(x), Math.round(x + width)];
+    })
+    .toEqual([24, 366]);
+  // What it covers is out of reach, of the keys and of a screen reader.
+  await expect(page.getByTestId('canvas')).toHaveRole('dialog');
+  for (let press = 0; press < 5; press += 1) {
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('canvas-presentation').locator(':focus')).toHaveCount(1);
+  }
+  const isInert = () =>
+    page.getByTestId('view-header').evaluate((header) => header.closest('[inert]') !== null);
+  expect(await isInert()).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('canvas-present')).toBeFocused();
+  expect(await isInert()).toBe(false);
+});

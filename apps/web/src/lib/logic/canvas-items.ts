@@ -3,7 +3,9 @@
  * and references (`canvasItems`), and the arrows drawn from one element to
  * another (`canvasEdges`), each by a name of its own. The server holds them
  * to the same bounds (crates/model/src/view_canvas/). What is no item or no
- * edge is left out as it is read, and never written.
+ * edge is left out as it is read, and never written. A name tells what it is
+ * of: a card's is its identifier, a drawn edge's begins with `e_`, and an
+ * item's is any other.
  *
  * A change is written as what it changes of each element (`Changes`), put
  * over what the view holds at the time: a note moved by one person and
@@ -11,6 +13,7 @@
  */
 import { CANVAS } from '$lib/api/contract-bounds.ts';
 import type { Point } from '$lib/logic/viewport.ts';
+import { createId } from '$lib/logic/wire.ts';
 
 /** The most items and drawn edges a view holds. */
 export const CANVAS_ITEMS_MAX = 500;
@@ -21,7 +24,6 @@ export const ITEM_SIDE = { min: 40, max: 20_000 } as const;
 export const STICKY_TEXT_MAX = 4000;
 export const FRAME_TITLE_MAX = 160;
 export const SHAPE_LABEL_MAX = 500;
-export const REFERENCE_TITLE_MAX = 200;
 export const EDGE_LABEL_MAX = 160;
 
 export const CANVAS_COLORS = ['amber', 'blue', 'green', 'pink', 'purple', 'neutral'] as const;
@@ -56,12 +58,11 @@ export interface ShapeItem extends Box {
   readonly label: string;
   readonly color?: CanvasColor;
 }
+/** What it names is called what each reader may read of it: the board keeps no title. */
 export interface ReferenceItem extends Box {
   readonly kind: 'reference';
   readonly targetKind: ReferenceTarget;
   readonly targetId: string;
-  /** A caption for every reader of the board: never the target's own title, which some may not see. */
-  readonly title?: string;
 }
 export type CanvasItem = StickyItem | FrameItem | ShapeItem | ReferenceItem;
 
@@ -149,6 +150,16 @@ function colorOf(raw: Raw): { color?: CanvasColor } {
 
 /** What an element is named by: a card's identifier, or a name made here. */
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const EDGE_NAME = 'e_';
+/** The identifier of a block, such as a card. */
+const BLOCK_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+export const newItemName = () => `i_${createId('none')}`;
+export const newEdgeName = () => `${EDGE_NAME}${createId('none')}`;
+const isEdgeName = (id: string) => LOCAL_ID.test(id) && id.startsWith(EDGE_NAME);
+const isItemName = (id: string) =>
+  LOCAL_ID.test(id) && !id.startsWith(EDGE_NAME) && !BLOCK_ID.test(id);
+
 /** The citation key of a paper, as crates/model/src/paper/citekey.rs holds one. */
 const CITEKEY = /^[A-Za-z0-9_](?:[A-Za-z0-9_:.+-]{0,98}[A-Za-z0-9_])?$/;
 
@@ -177,11 +188,10 @@ export function itemOf(value: unknown): CanvasItem | undefined {
         : undefined;
     }
     case 'reference': {
-      const { targetId, title } = value;
+      const { targetId } = value;
       const targetKind = oneOf(['wiki', 'paper'], value.targetKind);
       if (!targetKind || !isReferenceTarget(targetKind, targetId)) return undefined;
-      const caption = isText(title, REFERENCE_TITLE_MAX) ? { title } : {};
-      return { kind: 'reference', targetKind, targetId, ...box, ...caption };
+      return { kind: 'reference', targetKind, targetId, ...box };
     }
     default:
       return undefined;
@@ -209,12 +219,13 @@ export function edgeOf(value: unknown): DrawnEdge | undefined {
 
 function storedSet<One>(
   stored: unknown,
+  isName: (id: string) => boolean,
   read: (value: unknown) => One | undefined,
 ): Record<string, One> {
   if (!isRecord(stored)) return {};
   return Object.fromEntries(
     Object.entries(stored).flatMap(([id, value]) => {
-      const one = LOCAL_ID.test(id) ? read(value) : undefined;
+      const one = isName(id) ? read(value) : undefined;
       return one ? [[id, one]] : [];
     }),
   );
@@ -222,12 +233,12 @@ function storedSet<One>(
 
 /** The items a view keeps, of what it stored. */
 export function storedItems(stored: unknown): Record<string, CanvasItem> {
-  return storedSet(stored, itemOf);
+  return storedSet(stored, isItemName, itemOf);
 }
 
 /** The drawn edges a view keeps, of what it stored. */
 export function storedEdges(stored: unknown): Record<string, DrawnEdge> {
-  return storedSet(stored, edgeOf);
+  return storedSet(stored, isEdgeName, edgeOf);
 }
 
 /**
@@ -257,22 +268,24 @@ export function changedEdges(held: Edges, changes: Changes<DrawnEdge>): Edges {
 }
 
 /**
- * What takes `changes` back from `held`: the members they change as they were, everything
- * of what they take away, and nothing of what they make.
+ * What takes `changes` back from `after`, which they made of `held`: the members they change
+ * as they were, everything of what they take away, and nothing of what they make. Of what was
+ * gone already they changed nothing, and nothing is taken back.
  */
 export function changesBack<One extends object>(
   held: Readonly<Record<string, One>>,
   changes: Changes<One>,
+  after: Readonly<Record<string, One>>,
 ): Changes<One> {
-  return Object.fromEntries(
-    Object.entries(changes).map(([id, change]) => {
-      const was = held[id];
-      if (!was) return [id, null];
-      if (change === null) return [id, was];
-      const members = Object.keys(change) as (keyof One)[];
-      return [id, Object.fromEntries(members.map((member) => [member, was[member]]))];
-    }),
-  ) as Changes<One>;
+  const back: Record<string, One | Partial<One> | null> = {};
+  for (const [id, change] of Object.entries(changes)) {
+    const was = held[id];
+    if (was) {
+      const members = Object.keys(change ?? was) as (keyof One)[];
+      back[id] = Object.fromEntries(members.map((member) => [member, was[member]])) as Partial<One>;
+    } else if (Object.hasOwn(after, id)) back[id] = null;
+  }
+  return back;
 }
 
 /** The edges of `edges` whose both ends are among `present`. */

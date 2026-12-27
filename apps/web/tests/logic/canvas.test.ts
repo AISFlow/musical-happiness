@@ -13,6 +13,7 @@ import {
   cardBox,
   CARD_HEIGHT,
   CARD_WIDTH,
+  filledBy,
   layoutCards,
   mergedPositions,
   placeOf,
@@ -22,6 +23,7 @@ import {
   storedViewport,
   viewportOf,
 } from '$lib/features/canvas/canvas.ts';
+import { ITEM_SIDE } from '$lib/logic/canvas-items.ts';
 import { curveBetween } from '$lib/logic/canvas-paths.ts';
 import {
   boxOf,
@@ -228,6 +230,20 @@ describe('the plane', () => {
     expect(middle.x).toBeCloseTo((1000 + CARD_WIDTH) / 2);
     expect(fitBox(boxOf([{ x: 0, y: 0 }]), 800, 600, 24, CANVAS_ZOOM).zoom).toBe(1);
     expect(fitBox(undefined, 800, 600, 24, CANVAS_ZOOM)).toEqual(HOME_VIEWPORT);
+  });
+
+  it.each([
+    ['a wide one on a phone', { width: 6000, height: 400 }, 390, 700],
+    ['the largest there may be', { width: ITEM_SIDE.max, height: ITEM_SIDE.max }, 390, 390],
+    ['one of any other size', { width: 640, height: 400 }, 1920, 1080],
+  ])('shows all of a frame above the bar: %s', (_name, size, width, height) => {
+    const box = { x: -300, y: 70, ...size };
+    const { x, y, zoom } = filledBy(box, width, height, 24, 48);
+    const [left, top] = [x + box.x * zoom, y + box.y * zoom];
+    expect(left).toBeGreaterThanOrEqual(23.9);
+    expect(left + box.width * zoom).toBeLessThanOrEqual(width - 23.9);
+    expect(top).toBeGreaterThanOrEqual(23.9);
+    expect(top + box.height * zoom).toBeLessThanOrEqual(height - 48 - 23.9);
   });
 
   it('tells one pointer from two', () => {

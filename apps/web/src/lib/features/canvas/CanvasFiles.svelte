@@ -97,6 +97,8 @@
         relations: made.relations,
         skipped: made.skippedNodes + made.skippedEdges,
       });
+      // The cards are there, and the view did not take where they were nor what lay beside them.
+      if (!made.placed) said += ` ${m.canvas_import_unplaced()}`;
     } catch (error) {
       board.workspace.report('import', error);
     } finally {

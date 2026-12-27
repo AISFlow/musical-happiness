@@ -31,8 +31,11 @@
       max={FRAME_TITLE_MAX}
       label={m.canvas_frame_title()}
       {editing}
-      onWrite={(title: string) => void canvas.whiteboard.write(id, { title })}
-      onCancel={() => (canvas.whiteboard.editing = undefined)}
+      draft={canvas.whiteboard.drafts.get(id)}
+      onWrite={(words: string) => void canvas.whiteboard.write(id, 'title', words)}
+      onCancel={() => {
+        canvas.whiteboard.leave(id);
+      }}
     />
   </div>
 </div>

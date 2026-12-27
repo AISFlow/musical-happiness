@@ -3,7 +3,7 @@
   reader may see it: its title and how it begins, or its authors, read for
   each reader (reference-titles.svelte.ts, `resolveCitekeys`) and kept nowhere
   on the board. A press on the title goes there. A reader who may not see it,
-  and one on a public link, is told no more than the caption of the reference.
+  is told that there is one; whoever reads the board from outside gets none.
   A page is shown only where what is named is a page: never an entry of a
   diary, nor anything else.
 -->
@@ -34,8 +34,7 @@
   const paper = $derived(item.targetKind === 'paper' ? canvas.papers.of(item.targetId) : undefined);
   const asking = $derived(item.targetKind === 'wiki' ? linked === undefined : paper === undefined);
   const title = $derived(
-    item.title ??
-      (page && (page.title || m['KanbanCard.untitled']())) ??
+    (page && (page.title || m['KanbanCard.untitled']())) ??
       (paper && (paper.title ?? paper.citekey ?? item.targetId)),
   );
   const places = $derived(titles.places);

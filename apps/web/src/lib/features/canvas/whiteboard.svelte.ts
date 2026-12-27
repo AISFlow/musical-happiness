@@ -8,7 +8,7 @@
  * A frame that is moved takes along what lies in it.
  */
 import type { EdgeChangeset, NodeChangeset } from '@xyflow/svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 import {
   aligned,
@@ -25,6 +25,8 @@ import {
   boxAsStored,
   CANVAS_EDGES_MAX,
   CANVAS_ITEMS_MAX,
+  newEdgeName,
+  newItemName,
   nextOrder,
   slidesOf,
   type CanvasColor,
@@ -35,7 +37,7 @@ import {
   type ShapeKind,
 } from '$lib/logic/canvas-items.ts';
 import type { Point } from '$lib/logic/viewport.ts';
-import { createId, type Card } from '$lib/logic/wire.ts';
+import type { Card } from '$lib/logic/wire.ts';
 
 import type { Direction } from './auto-layout.ts';
 import type { CanvasState } from './canvas-state.svelte.ts';
@@ -79,6 +81,8 @@ export class Whiteboard {
   readonly selected = new SvelteSet<string>();
   /** The item or the drawn edge being written in. */
   editing = $state<string | undefined>();
+  /** The words written in an element and refused, by its name: its field opens with them again. */
+  readonly drafts = new SvelteMap<string, string>();
   /** Whether elements are put on a grid as they are moved. */
   snaps = $state(false);
   /** What the frames being moved take along, and how far from its frame each is. */
@@ -133,6 +137,11 @@ export class Whiteboard {
 
   // ------------------------------------------------ what Svelte Flow did
 
+  /** A drag begins: one before it may have gone without its end. */
+  readonly dragBegan = (): void => {
+    this.#carried = undefined;
+  };
+
   nodesChanged(changes: NodeChangeset): void {
     const places: Places = {};
     const items: ItemEdit = {};
@@ -152,11 +161,12 @@ export class Whiteboard {
         settled ||= !resizing;
       }
     }
+    if (!settled && Object.keys(places).length + Object.keys(items).length === 0) return;
     const edit = this.#moveEdit(places, items);
     if (settled) {
       this.#carried = undefined;
       this.canvas.arrange(edit);
-    } else if (Object.keys(places).length + Object.keys(items).length > 0) {
+    } else {
       this.canvas.show(edit);
     }
   }
@@ -183,9 +193,12 @@ export class Whiteboard {
 
   // ------------------------------------------------ moves
 
-  /** `places` with what the frames among them take along, as an edit; `items` are changed besides. */
-  #moveEdit(places: Places, items: ItemEdit = {}): CanvasEdit {
-    this.#carried ??= Object.keys(places).flatMap((frame) => {
+  /** What the frames among `places` take along, told once: as they begin to move. */
+  #carriedBy(places: Places, items: ItemEdit) {
+    const moved = Object.keys(places);
+    // Nothing moves yet where elements were only selected or sized.
+    if (moved.length === 0) return [];
+    this.#carried ??= moved.flatMap((frame) => {
       const box = this.boxes.get(frame);
       if (!box || this.canvas.items[frame]?.kind !== 'frame' || items[frame]) return [];
       return heldBy(box, this.boxes)
@@ -195,8 +208,13 @@ export class Whiteboard {
           return { id, frame, dx: held.x - box.x, dy: held.y - box.y };
         });
     });
+    return this.#carried;
+  }
+
+  /** `places` with what the frames among them take along, as an edit; `items` are changed besides. */
+  #moveEdit(places: Places, items: ItemEdit = {}): CanvasEdit {
     const all: Places = { ...places };
-    for (const { id, frame, dx, dy } of this.#carried) {
+    for (const { id, frame, dx, dy } of this.#carriedBy(places, items)) {
       const at = places[frame];
       if (at) all[id] = { x: at.x + dx, y: at.y + dy };
     }
@@ -214,11 +232,11 @@ export class Whiteboard {
   }
 
   /** Moves elements to `places` as one change of its own, what lies in a frame with it. */
-  #place(places: Places, description: string): Promise<void> {
+  async #place(places: Places, description: string): Promise<void> {
     this.#carried = undefined;
     const edit = this.#moveEdit(places);
     this.#carried = undefined;
-    return this.canvas.edit(edit, description);
+    await this.canvas.edit(edit, description);
   }
 
   /** Moves the element that has the focus, or all that are selected with it, by a step of the keys. */
@@ -265,7 +283,7 @@ export class Whiteboard {
     if (this.full) return;
     const { width, height } = item;
     const corner = { x: middle.x - width / 2, y: middle.y - height / 2 };
-    const id = createId('none');
+    const id = newItemName();
     const made = {
       ...item,
       ...freeBox(boxAsStored({ width, height, ...corner }), this.boxes, 2 * GRID),
@@ -298,7 +316,7 @@ export class Whiteboard {
   async connect(from: string, to: string): Promise<void> {
     const joined = this.canvas.edges.some(([, edge]) => edge.from === from && edge.to === to);
     if (from === to || joined || this.canvas.edges.length >= CANVAS_EDGES_MAX) return;
-    const id = createId('none');
+    const id = newEdgeName();
     const written = this.canvas.edit(
       { edges: { [id]: { from, to, toEnd: 'arrow' } } },
       'connectCanvas',
@@ -330,13 +348,25 @@ export class Whiteboard {
 
   // ------------------------------------------------ what is written of one
 
-  /** Writes a text of an item, where it is another than it was, and ends the writing. */
-  async write(id: string, change: ItemChange): Promise<void> {
+  /** Ends the writing in `id` without a change; words refused before are given up. */
+  leave(id: string): void {
     if (this.editing === id) this.editing = undefined;
+    this.drafts.delete(id);
+  }
+
+  /** Writes a text of an item, where it is another than it was, and ends the writing. */
+  async write(id: string, member: 'text' | 'title' | 'label', words: string): Promise<void> {
     const item: object | undefined = this.canvas.items[id];
-    const now = Object.entries(change);
-    if (!item || now.every(([name, value]) => Reflect.get(item, name) === value)) return;
-    await this.canvas.edit({ items: { [id]: change } }, 'writeCanvasItem');
+    this.leave(id);
+    if (!item || Reflect.get(item, member) === words) return;
+    const edit = { items: { [id]: { [member]: words } } };
+    if (!(await this.canvas.edit(edit, 'writeCanvasItem'))) this.#keepDraft(id, words);
+  }
+
+  /** The words were refused, which was told: they stay in the field, open again. */
+  #keepDraft(id: string, words: string): void {
+    this.drafts.set(id, words);
+    this.editing ??= id;
   }
 
   async changeEdges(change: (edge: DrawnEdge) => Partial<DrawnEdge>): Promise<void> {
@@ -345,8 +375,9 @@ export class Whiteboard {
   }
 
   async writeEdge(id: string, label: string): Promise<void> {
-    if (this.editing === id) this.editing = undefined;
-    await this.canvas.edit({ edges: { [id]: { label } } }, 'changeCanvasEdge');
+    this.leave(id);
+    const edit = { edges: { [id]: { label } } };
+    if (!(await this.canvas.edit(edit, 'changeCanvasEdge'))) this.#keepDraft(id, label);
   }
 
   async recolor(color: CanvasColor): Promise<void> {

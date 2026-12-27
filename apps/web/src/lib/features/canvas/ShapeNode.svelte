@@ -38,8 +38,11 @@
       max={SHAPE_LABEL_MAX}
       label={m.canvas_shape_label()}
       {editing}
-      onWrite={(label: string) => void canvas.whiteboard.write(id, { label })}
-      onCancel={() => (canvas.whiteboard.editing = undefined)}
+      draft={canvas.whiteboard.drafts.get(id)}
+      onWrite={(words: string) => void canvas.whiteboard.write(id, 'label', words)}
+      onCancel={() => {
+        canvas.whiteboard.leave(id);
+      }}
     />
   </div>
 </div>

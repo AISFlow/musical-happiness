@@ -8,8 +8,9 @@
  * when the view changed since, as it does when another editor moved another
  * card at the same moment; the view is then read again and the changes put
  * over what it holds now, a few times at most. Undo puts back what the edit
- * changed as it was, and only that: a card another editor moved meanwhile
- * stays where it was put, and a note keeps the words they wrote.
+ * changed as it was in the view it was written over, and only that: a card
+ * another editor moved meanwhile stays where it was put, and a note keeps the
+ * words they wrote.
  */
 import {
   CANVAS_EDGES_MAX,
@@ -50,46 +51,64 @@ export function isEmptyEdit({ places = {}, items = {}, edges = {} }: CanvasEdit)
   return [places, items, edges].every((part) => Object.keys(part).length === 0);
 }
 
-/** Makes `edit` on the view, as one change that undo takes back. */
+/**
+ * Makes `edit` on the view, as one change that undo takes back, of the gesture `groupId` where
+ * there is one. Answers whether it was made: one refused is told, and forgotten.
+ */
 export async function writeCanvas(
   board: BoardStore,
   viewId: string,
   edit: CanvasEdit,
   description: string,
-): Promise<void> {
-  const view = board.view(viewId);
-  if (!view) return;
-  const { canvasPositions, canvasItems, canvasEdges } = view.fields;
-  const stored = storedPositions(canvasPositions);
-  const back: CanvasEdit = {
-    places:
-      edit.places &&
-      Object.fromEntries(Object.keys(edit.places).map((id) => [id, stored[id] ?? null])),
-    items: edit.items && changesBack(storedItems(canvasItems), edit.items),
-    edges: edit.edges && changesBack(storedEdges(canvasEdges), edit.edges),
-  };
+  groupId?: string,
+): Promise<boolean> {
+  let made = true;
   await performBoardAction(
     board,
     () => writeEdit(board, viewId, edit),
-    () => writeEdit(board, viewId, back),
+    async (back) => {
+      await writeEdit(board, viewId, back);
+    },
     description,
+    groupId,
+    undefined,
+    () => (made = false),
   );
+  return made;
 }
 
-/** Writes `edit` over the view as it is read, again over a newer reading when it changed. */
-async function writeEdit(board: BoardStore, viewId: string, edit: CanvasEdit): Promise<void> {
-  let read: BoardView | undefined = board.view(viewId);
+/** What takes `edit` back from the view it was written over, `read`. */
+function inverseOf(read: BoardView, edit: CanvasEdit): CanvasEdit {
+  const { canvasPositions, canvasItems, canvasEdges } = read.fields;
+  const places = storedPositions(canvasPositions);
+  const [items, edges] = [storedItems(canvasItems), storedEdges(canvasEdges)];
+  return {
+    places:
+      edit.places &&
+      Object.fromEntries(Object.keys(edit.places).map((id) => [id, places[id] ?? null])),
+    items: edit.items && changesBack(items, edit.items, changedItems(items, edit.items)),
+    edges: edit.edges && changesBack(edges, edit.edges, changedEdges(edges, edit.edges)),
+  };
+}
+
+/**
+ * Writes `edit` over the view as it is read, again over a newer reading when it changed, and
+ * answers what takes it back from there.
+ */
+async function writeEdit(board: BoardStore, viewId: string, edit: CanvasEdit): Promise<CanvasEdit> {
+  let read = isEmptyEdit(edit) ? undefined : board.view(viewId);
   for (let attempt = 1; read; attempt += 1) {
     const [forward, backward] = patches(read, edit, board);
     try {
       await board.writeView(viewId, { ...forward, readAt: read.updatedAt }, backward);
-      return;
+      return inverseOf(read, edit);
     } catch (error) {
       const changed = isBackendError(error) && error.status === 409;
       if (!changed || attempt >= CANVAS_WRITE_ATTEMPTS) throw error;
       read = await readAgain(board, viewId);
     }
   }
+  return {};
 }
 
 /** Over the most a view holds, the edges of elements that are gone go. */

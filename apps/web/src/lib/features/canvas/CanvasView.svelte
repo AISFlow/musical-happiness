@@ -135,6 +135,8 @@
     });
   });
 
+  $effect(() => papers.follow());
+
   // What was moved is written before the view goes.
   $effect(() => () => {
     if (sightFrame !== undefined) cancelAnimationFrame(sightFrame);
@@ -304,8 +306,12 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
   class={['canvas relative h-full overflow-hidden', presenting.on && 'presenting']}
+  role={presenting.on ? 'dialog' : undefined}
+  aria-modal={presenting.on || undefined}
+  aria-label={presenting.on ? m.canvas_present() : undefined}
   data-testid="canvas"
   onfullscreenchange={presenting.fullscreenChanged}
+  {@attach presenting.on && presenting.cover}
 >
   <SvelteFlow
     bind:nodes={() => whiteboard.nodes, toldBelow}
@@ -314,6 +320,8 @@
     onnodeschange={(changes) => {
       whiteboard.nodesChanged(changes);
     }}
+    onnodedragstart={whiteboard.dragBegan}
+    onselectiondragstart={whiteboard.dragBegan}
     onedgeschange={(changes) => {
       whiteboard.edgesChanged(changes);
     }}
@@ -321,8 +329,8 @@
     {onconnectend}
     {nodeTypes}
     {edgeTypes}
-    minZoom={CANVAS_ZOOM.min}
-    maxZoom={CANVAS_ZOOM.max}
+    minZoom={presenting.zoom.min}
+    maxZoom={presenting.zoom.max}
     connectionMode={ConnectionMode.Loose}
     connectionRadius={32}
     nodeDragThreshold={4}

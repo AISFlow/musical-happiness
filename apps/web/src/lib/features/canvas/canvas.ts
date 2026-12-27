@@ -14,7 +14,7 @@
  */
 import { CANVAS } from '$lib/api/contract-bounds.ts';
 import { around, type Boxes } from '$lib/logic/canvas-arrange.ts';
-import type { Box } from '$lib/logic/canvas-items.ts';
+import { ITEM_SIDE, type Box } from '$lib/logic/canvas-items.ts';
 import { curveBetween } from '$lib/logic/canvas-paths.ts';
 import { parseRelationValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 import {
@@ -30,6 +30,8 @@ import {
 export const CANVAS_POSITIONS_MAX = CANVAS.positionsMax;
 export const CANVAS_COORDINATE_MAX = CANVAS.coordinateMax;
 export const CANVAS_ZOOM: ZoomRange = { min: 0.1, max: 4 };
+/** As a frame is shown to a room: the largest one there may be is whole on the smallest screen. */
+export const SLIDE_ZOOM: ZoomRange = { min: 200 / ITEM_SIDE.max, max: CANVAS_ZOOM.max };
 /**
  * How far the plane may be shifted on the screen (`Viewport.x`, `y`, in
  * pixels): to show a card at the edge of the plane at the largest zoom, and
@@ -234,7 +236,7 @@ export function inSight(view: Viewport, box: Box, width: number, height: number)
   return dx === 0 && dy === 0 ? view : panBy(view, dx, dy);
 }
 
-/** The view in which `box` fills a screen, `margin` around it and `below` it left for the tools. */
+/** The view in which the frame `box` fills a screen, `margin` around it and `below` it left for the tools. */
 export function filledBy(
   box: Box,
   width: number,
@@ -244,7 +246,7 @@ export function filledBy(
 ): Viewport {
   const across = Math.max(1, width - 2 * margin) / box.width;
   const down = Math.max(1, height - 2 * margin - below) / box.height;
-  const zoom = clampZoom(Math.min(across, down), CANVAS_ZOOM);
+  const zoom = clampZoom(Math.min(across, down), SLIDE_ZOOM);
   return {
     x: width / 2 - (box.x + box.width / 2) * zoom,
     y: (height - below) / 2 - (box.y + box.height / 2) * zoom,

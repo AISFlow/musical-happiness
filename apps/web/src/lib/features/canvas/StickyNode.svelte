@@ -33,8 +33,11 @@
     label={m.canvas_note_text()}
     multiline
     {editing}
-    onWrite={(text: string) => void canvas.whiteboard.write(id, { text })}
-    onCancel={() => (canvas.whiteboard.editing = undefined)}
+    draft={canvas.whiteboard.drafts.get(id)}
+    onWrite={(words: string) => void canvas.whiteboard.write(id, 'text', words)}
+    onCancel={() => {
+      canvas.whiteboard.leave(id);
+    }}
   />
 </div>
 <NodeHandles />

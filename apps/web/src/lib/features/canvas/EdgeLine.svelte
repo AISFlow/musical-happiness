@@ -36,7 +36,6 @@
 {#if curve}
   <BaseEdge
     path={curve.path}
-    data-canvas-arrow={id}
     markerStart={head(heads.start)}
     markerEnd={head(heads.end)}
     interactionWidth={edge ? 24 : 0}
@@ -60,8 +59,11 @@
           max={EDGE_LABEL_MAX}
           label={m.canvas_edge_label()}
           {editing}
+          draft={canvas.whiteboard.drafts.get(id)}
           onWrite={(label: string) => void canvas.whiteboard.writeEdge(id, label)}
-          onCancel={() => (canvas.whiteboard.editing = undefined)}
+          onCancel={() => {
+            canvas.whiteboard.leave(id);
+          }}
         />
       </div>
     </EdgeLabel>

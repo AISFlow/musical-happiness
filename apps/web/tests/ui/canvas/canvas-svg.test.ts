@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 
 import { SHAPES, type CanvasItem } from '$lib/logic/canvas-items.ts';
 import { curveBetween } from '$lib/logic/canvas-paths.ts';
-import { canvasSvg, wrapped, type Paint } from '$lib/logic/canvas-svg.ts';
+import { canvasSvg, rasterOf, wrapped, type Paint } from '$lib/logic/canvas-svg.ts';
 
 const COLORS = { amber: '#a00', blue: '#00a', green: '#0a0', pink: '#a0a', purple: '#50a' };
 const PAINT: Paint = {
@@ -73,6 +73,21 @@ it.each([
   ['more than there is room for', 'a\nb\nc', 60, 2, ['a', 'b…']],
 ])('breaks a text %s', (_name, text, width, most, lines) => {
   expect(wrapped(text, width, 10, most)).toEqual(lines);
+});
+
+it.each([
+  ['twice as large where it may be', { width: 400, height: 280 }, [800, 560]],
+  ['no more dots than iOS draws', { width: 4560, height: 4560 }, [4096, 4096]],
+  ['no side past the longest', { width: 40_000, height: 100 }, [8192, 20]],
+])('makes a picture of dots %s', (_name, size, [width, height]) => {
+  expect(rasterOf(size)).toEqual({ width, height });
+});
+
+it('is as large as the dots it is made into, and shows the same', () => {
+  const picture = { title: '', cards: [], items: [], lines: [] };
+  const { svg, width, height } = canvasSvg(picture, PAINT, rasterOf);
+  expect([width, height]).toEqual([800, 560]);
+  expect(svg).toContain('width="800" height="560" viewBox="-40 -40 400 280"');
 });
 
 it('draws an empty canvas as an empty sheet', () => {

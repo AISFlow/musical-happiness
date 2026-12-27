@@ -69,6 +69,9 @@ it('adds a note, keeps what is written in it as words, and undo takes it away', 
   const field = await screen.findByLabelText('Write a note');
   await fireEvent.input(field, { target: { value: '<img src=x>' } });
   field.focus();
+  // Safari tells of a key that ends a composition by its code alone: the writing goes on.
+  await fireEvent.keyDown(field, { key: 'Escape', keyCode: 229 });
+  expect(field.isConnected).toBe(true);
   await fireEvent.keyDown(field, { key: 'Escape' });
   await vi.waitFor(async () => {
     expect(Object.values((await stored()).items)).toMatchObject([
@@ -140,6 +143,65 @@ it('moves the plane with the keys where nothing is selected', async () => {
   await fireEvent.keyDown(surface, { key: 'ArrowRight' });
   await fireEvent.keyDown(surface, { key: 'ArrowUp', shiftKey: true });
   expect(plane()).toEqual([x - 60, y + 240]);
+});
+
+it('says that the view took nothing of a file, and that a layout could not be made', async () => {
+  const { workspace, backend } = await openCanvas();
+  const report = vi.spyOn(workspace, 'report').mockImplementation(() => undefined);
+  vi.doMock('$lib/features/canvas/auto-layout.ts', () => {
+    throw new Error('the chunk is gone');
+  });
+  await fireEvent.click(screen.getByTestId('canvas-layout'));
+  await fireEvent.click(await screen.findByRole('menuitem', { name: 'Left to right' }));
+  await waitFor(() => {
+    expect(report).toHaveBeenCalledWith('load', expect.any(Error));
+  });
+  vi.doUnmock('$lib/features/canvas/auto-layout.ts');
+  const made = { createdCardIds: ['c'], relations: 0, skippedNodes: 0, skippedEdges: 0 };
+  if (!backend.knowledge) throw new Error('no knowledge');
+  const bring = vi.spyOn(backend.knowledge, 'importCanvas');
+  for (const placed of [false, true]) {
+    bring.mockResolvedValueOnce({ ...made, placed });
+    const files = [new File(['{}'], 'a.canvas')];
+    await fireEvent.change(screen.getByTestId('canvas-import-file'), { target: { files } });
+    await waitFor(() => {
+      expect(screen.queryAllByText(/The canvas could not be changed/)).toHaveLength(placed ? 0 : 1);
+    });
+  }
+});
+
+it('keeps the keys in the bar while the frames are shown, and the page behind out of reach', async () => {
+  await openCanvas({ canvasItems: { one: FRAME, two: { ...FRAME, title: 'Next', order: 1 } } });
+  const behind = document.body.appendChild(document.createElement('button'));
+  const canvas = screen.getByTestId('canvas');
+  await fireEvent.click(screen.getByTestId('canvas-present'));
+  const said = () => screen.getByTestId('canvas-slide').textContent;
+  expect([canvas.role, canvas.ariaModal, behind.hasAttribute('inert')]).toEqual([
+    'dialog',
+    'true',
+    true,
+  ]);
+  const press = (key: string, shiftKey = false) =>
+    fireEvent.keyDown(document.activeElement ?? document.body, { key, shiftKey });
+  const now = () => (document.activeElement as HTMLElement).dataset.testid;
+  // The first of two is shown: there is no going back from it.
+  const round = ['canvas-slide-next', 'canvas-slide-jump', 'canvas-present-end'];
+  for (const stop of [...round, round[0]]) {
+    await press('Tab');
+    expect(now()).toBe(stop);
+  }
+  await press('Tab', true);
+  expect(now()).toBe('canvas-present-end');
+  // A key pressed in what opened over the slides is not theirs.
+  await fireEvent.keyDown(behind, { key: 'ArrowRight' });
+  expect(said()).toContain('Intro');
+  await press('ArrowRight');
+  expect(said()).toContain('Next');
+  await press('Escape');
+  await waitFor(() => {
+    expect([canvas.role, behind.hasAttribute('inert')]).toEqual([null, false]);
+  });
+  behind.remove();
 });
 
 it('gives a reader who may not change the board nothing to change it with', async () => {

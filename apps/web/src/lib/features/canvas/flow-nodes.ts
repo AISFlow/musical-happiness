@@ -80,7 +80,7 @@ export function nameOfItem(item: CanvasItem, slide = 0): string {
     case 'shape':
       return m.canvas_shape_named({ text: item.label });
     case 'reference':
-      return m.canvas_reference_named({ title: item.title ?? nameOfTarget(item.targetKind) });
+      return m.canvas_reference_named({ title: nameOfTarget(item.targetKind) });
   }
 }
 
@@ -190,6 +190,7 @@ export class FlowNodes {
         focusable: edge !== undefined,
         deletable: false,
         domAttributes: {
+          'data-canvas-arrow': id,
           ...saidOfEdge(edge, nameOf(source), nameOf(target), this.#uid),
           ...(edge && { tabindex: use.reached && use.writes ? 0 : -1 }),
         },

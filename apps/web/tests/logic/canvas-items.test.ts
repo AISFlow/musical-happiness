@@ -14,8 +14,11 @@ import {
   edgeOf,
   edgesBetween,
   itemOf,
+  newEdgeName,
+  newItemName,
   nextOrder,
   slidesOf,
+  storedEdges,
   storedItems,
   type FrameItem,
   type StickyItem,
@@ -68,10 +71,20 @@ describe('what is an item, and what is an edge', () => {
     expect(edgesBetween(edges, new Set(['a', 'b'])).map(([id]) => id)).toEqual(['one']);
   });
 
+  it('keeps no title of what a reference names', () => {
+    const paper = reference('paper', 'kim2026');
+    expect(itemOf({ ...paper, title: 'Payroll' })).toEqual(paper);
+  });
+
   it('leaves out an item of a name the server refuses, and one with a color nobody knows its color', () => {
-    const stored = { ok: { ...NOTE, color: '#ff0000' }, 'a.b': NOTE };
+    const card = '01930000-0000-7000-8000-000000000001';
+    const stored = { ok: { ...NOTE, color: '#ff0000' }, 'a.b': NOTE, e_1: NOTE, [card]: NOTE };
     const { color: _, ...plain } = NOTE;
     expect(storedItems(stored)).toEqual({ ok: plain });
+    const edge = { from: card, to: 'ok' };
+    expect(storedEdges({ e_1: edge, ok: edge, [card]: edge })).toEqual({ e_1: edge });
+    expect(Object.keys(storedItems({ [newItemName()]: NOTE }))).toHaveLength(1);
+    expect(Object.keys(storedEdges({ [newEdgeName()]: edge }))).toHaveLength(1);
   });
 });
 
@@ -87,9 +100,11 @@ describe('changes', () => {
     const { color: _, ...plain } = NOTE;
     const held = { a: plain, b: NOTE };
     const changes = { a: { color: 'blue' as const }, b: null, made: NOTE };
-    const back = changesBack(held, changes);
+    const back = changesBack(held, changes, changedItems(held, changes));
     const meanwhile = changedItems(changedItems(held, changes), { a: { x: 99 } });
     expect(changedItems(meanwhile, back)).toEqual({ a: { ...plain, x: 99 }, b: NOTE });
+    // One that was gone was not changed: it is not taken away should it have come back.
+    expect(changesBack({}, { gone: { x: 1 } }, {})).toEqual({});
   });
 });
 
