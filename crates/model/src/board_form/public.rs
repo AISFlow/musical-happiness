@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::settings_check::{asked_definition, check_value, is_value_of};
+use super::condition::{Asked, is_blank};
+use super::settings_check::{asked_definition, check_value};
 use super::{
-    BoardFormSettings, FORM_NOTE_MAX_CHARS, FieldCondition, consent_digest, is_asked_type,
+    BoardFormSettings, ConditionMode, FORM_NOTE_MAX_CHARS, FieldCondition, consent_digest,
+    is_asked_type,
 };
 use crate::block::BLOCK_TITLE_MAX_CHARS;
 use crate::json_types::PropertyValueRef;
@@ -64,9 +66,15 @@ pub struct PublicFormField {
     pub property_type: PropertyType,
     /// The options of a `select` or `multiSelect` field; empty for any other.
     pub options: Vec<PropertyOption>,
-    /// When it is shown; left out, always.
+    /// A rule it is shown by; with none here nor in `conditions`, it always is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_when: Option<FieldCondition>,
+    /// More rules it is shown by, after `showWhen`; left out, none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<FieldCondition>,
+    /// Whether all of its rules have to hold or any; left out, `all`.
+    #[serde(skip_serializing_if = "ConditionMode::is_all")]
+    pub condition_mode: ConditionMode,
 }
 
 /// What whoever fills a form in sends.
@@ -108,7 +116,8 @@ pub struct FormSubmitted {
 impl PublicBoardForm {
     /// The form of `settings` as its board's properties `definitions` are now: a field
     /// whose property is gone or became of a kind a form does not ask for is left out,
-    /// and so is one shown only on a value that its earlier field no longer has.
+    /// and so is one that its rules can no longer show, as they wait for a value its
+    /// earlier field no longer has.
     #[must_use]
     pub fn of(settings: &BoardFormSettings, definitions: &[CardPropertyDefinition]) -> Self {
         let mut fields: Vec<PublicFormField> = Vec::with_capacity(settings.fields.len());
@@ -116,28 +125,25 @@ impl PublicBoardForm {
             let Some(definition) = asked_definition(definitions, &field.property_id) else {
                 continue;
             };
-            if let Some(condition) = &field.show_when {
-                let holds = fields.iter().any(|earlier| {
-                    earlier.property_id == condition.property_id
-                        && asked_definition(definitions, &earlier.property_id)
-                            .is_some_and(|def| is_value_of(def, &condition.equals_option_id))
-                });
-                if !holds {
-                    continue;
-                }
-            }
+            let asked = |id: &str| {
+                let earlier = fields.iter().find(|earlier| earlier.property_id == id);
+                earlier.map(|earlier| Asked::by(earlier.rules()))
+            };
+            let Some(field) = field.as_the_board_is(asked, definitions) else {
+                continue;
+            };
             let chooses = matches!(
                 definition.property_type,
                 PropertyType::Select | PropertyType::MultiSelect
             );
             fields.push(PublicFormField {
-                property_id: field.property_id.clone(),
+                property_id: field.property_id,
                 label: if field.label.trim().is_empty() {
                     definition.name.clone()
                 } else {
-                    field.label.clone()
+                    field.label
                 },
-                help_text: field.help_text.clone(),
+                help_text: field.help_text,
                 required: field.required,
                 property_type: definition.property_type,
                 options: if chooses {
@@ -145,7 +151,9 @@ impl PublicBoardForm {
                 } else {
                     Vec::new()
                 },
-                show_when: field.show_when.clone(),
+                show_when: field.show_when,
+                conditions: field.conditions,
+                condition_mode: field.condition_mode,
             });
         }
         Self {
@@ -162,6 +170,24 @@ impl PublicBoardForm {
             fields,
             show_badge: true,
         }
+    }
+
+    /// Which of the fields, in order, the answers of `submission` show: those without a
+    /// rule, and those whose rules hold of the answers to earlier fields that are shown.
+    pub(super) fn shown(&self, submission: &FormSubmission) -> Vec<bool> {
+        let mut shown: Vec<bool> = Vec::with_capacity(self.fields.len());
+        for field in &self.fields {
+            let visible = field.condition_mode.shows(field.rules(), |rule| {
+                let earlier = self.fields.iter().zip(&shown);
+                earlier.filter(|&(_, &shown)| shown).any(|(earlier, _)| {
+                    let answer = submission.values.0.get(&earlier.property_id);
+                    earlier.property_id == rule.property_id
+                        && rule.holds(earlier.property_type, answer.map(PropertyValueRef))
+                })
+            });
+            shown.push(visible);
+        }
+        shown
     }
 
     /// The answers of `submission` that become the card's values: those of the fields
@@ -194,24 +220,8 @@ impl PublicBoardForm {
                 );
             }
         }
-        let mut shown: Vec<bool> = Vec::with_capacity(self.fields.len());
         let mut answers = JsonMap::new();
-        for (index, field) in self.fields.iter().enumerate() {
-            let visible = field.show_when.as_ref().is_none_or(|condition| {
-                self.fields[..index]
-                    .iter()
-                    .zip(&shown)
-                    .any(|(earlier, &earlier_shown)| {
-                        earlier_shown
-                            && earlier.property_id == condition.property_id
-                            && answer_is(
-                                earlier.property_type,
-                                submission.values.0.get(&earlier.property_id),
-                                condition,
-                            )
-                    })
-            });
-            shown.push(visible);
+        for (field, visible) in self.fields.iter().zip(self.shown(submission)) {
             if !visible {
                 continue;
             }
@@ -219,7 +229,7 @@ impl PublicBoardForm {
                 .values
                 .0
                 .get(&field.property_id)
-                .filter(|value| !is_blank(field.property_type, value));
+                .filter(|value| !is_blank(field.property_type, PropertyValueRef(value)));
             match answer {
                 None if field.required => refused.refuse_within(
                     "values",
@@ -324,32 +334,12 @@ fn check_title_and_note(refused: &mut Refusals, submission: &FormSubmission) {
     }
 }
 
-/// Whether the answer of an earlier field is what `condition` waits for: the option of
-/// a `select`, or the state of a `checkbox` (one not sent is not checked).
-fn answer_is(kind: PropertyType, answer: Option<&Value>, condition: &FieldCondition) -> bool {
-    let text = answer.and_then(Value::as_str).unwrap_or_default();
-    match (kind, condition.equals_option_id.as_str()) {
-        (PropertyType::Checkbox, "false") => text != "true",
-        (_, wanted) => text == wanted,
-    }
-}
-
-/// Whether an answer says nothing: `null`, an empty text, a `multiSelect` with no choice,
-/// or a checkbox that is not checked. A list is the answer of a `multiSelect` alone: an
-/// empty one to a question of another kind is no answer of its kind, and is refused
-/// ([`check_value`]) rather than taken as none.
-fn is_blank(kind: PropertyType, value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::String(text) => {
-            text.trim().is_empty() || (kind == PropertyType::Checkbox && text == "false")
-        }
-        Value::Array(items) => kind == PropertyType::MultiSelect && items.is_empty(),
-        _ => false,
-    }
-}
-
 impl PublicFormField {
+    /// The rules it is shown by, `showWhen` first; none for a field always shown.
+    fn rules(&self) -> impl Iterator<Item = &FieldCondition> {
+        self.show_when.iter().chain(&self.conditions)
+    }
+
     /// Whether `value`, an answer of the shape of a choice, names an option the
     /// question does not offer: a text of a `select`, or a text of the list of a
     /// `multiSelect`. An answer of another shape, or an empty text, is no choice

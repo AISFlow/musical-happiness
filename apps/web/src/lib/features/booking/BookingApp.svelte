@@ -1,12 +1,17 @@
 <!--
   The page of a booking page's address (`/book/<token>`), for whoever holds
   it, signed in or not: the page's title and description, its free slots by
-  day on the reader's clock, and, once one is chosen, who books it.
+  day on the reader's clock, and, once one is chosen, who books it. The clock
+  is of the zone the reader is in, or of the one they pick instead; where the
+  host's hours are in another, a slot is told on the host's clock too
+  (`booking-clock.ts`). A slot booked is told the same way, with its invite to
+  save (`booking-invite.ts`).
 
   An address that offers no slots (never did, turned off, given a new token,
   or of an organization whose public links are off) says only that it is not
-  there: the server answers all of them alike. A slot booked first by
-  someone else, or no longer offered, says so and reads the slots again;
+  there: the server answers all of them alike. A slot that is free no more
+  (booked, too near one that is, or of a day that is full), or no longer
+  offered, says so and reads the slots again;
   what was typed is kept. A reading asked for again stops the one before it.
   The page is narrow and scrolls as a whole; nothing in it is wider than a
   phone.
@@ -17,9 +22,10 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
-  import { dateOfInstant } from '$lib/logic/dates.ts';
+  import { bookingInvite } from '$lib/logic/booking-invite.ts';
   import { displayDayLong, displayTime, type DisplayContext } from '$lib/logic/format.ts';
   import { regional } from '$lib/regional.ts';
+  import { fileName, saveBlob } from '$lib/save.ts';
   import { isBackendError } from '$lib/state/backend.ts';
   import type {
     BookingClaimed,
@@ -32,7 +38,14 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { BOOKING_LIMITS, guestProblem, slotsByDay } from './booking-slots.ts';
+  import { slotText, startTexts } from './booking-clock.ts';
+  import {
+    BOOKING_LIMITS,
+    guestProblem,
+    isKnownZone,
+    slotsByDay,
+    zoneChoices,
+  } from './booking-slots.ts';
 
   interface Props {
     /** The calls of a page's address, fetched with the page. */
@@ -44,8 +57,15 @@
   const uid = $props.id();
 
   const locale = getLocale();
-  const zone = regional(locale);
-  const context: DisplayContext = { locale, timeZone: zone.timeZone, hourCycle: zone.hourCycle };
+  const here = regional(locale);
+  /** The zone times are shown in: where the reader is, until they pick another. */
+  let timeZone = $state(here.timeZone);
+  const contextIn = (zone: string): DisplayContext => ({
+    locale,
+    timeZone: zone,
+    hourCycle: here.hourCycle,
+  });
+  const context = $derived(contextIn(timeZone));
 
   let page = $state.raw<PublicBookingPage>();
   let failed = $state<'missing' | 'failed'>();
@@ -55,17 +75,53 @@
   let note = $state('');
   let sending = $state(false);
   let problem = $state('');
-  let booked = $state.raw<{ claimed: BookingClaimed; email: string }>();
+  /** The slot booked, and the page as it was then. */
+  let booked = $state.raw<{ claimed: BookingClaimed; email: string; of: PublicBookingPage }>();
   nameWindow(() => [page?.title || m.app_name()]);
 
-  const days = $derived(page ? slotsByDay(page.slots, context.timeZone) : []);
+  const days = $derived(
+    (page ? slotsByDay(page.slots, context.timeZone) : []).map((group) => ({
+      ...group,
+      starts: startTexts(group.slots, context),
+    })),
+  );
+  /** When the slot chosen starts, as its button says it. */
+  const chosenStart = $derived.by(() => {
+    const at = chosen?.start;
+    if (at === undefined) return '';
+    return days.find(({ starts }) => starts.has(at))?.starts.get(at) ?? displayTime(at, context);
+  });
 
-  const slotText = (slot: { start: number; end: number }): string =>
-    m.book_slot({
-      day: displayDayLong(dateOfInstant(slot.start, context.timeZone), locale),
-      from: displayTime(slot.start, context),
-      to: displayTime(slot.end, context),
-    });
+  const zones = $derived(
+    zoneChoices(
+      here.timeZone,
+      timeZone,
+      ...(page && isKnownZone(page.timeZone) ? [page.timeZone] : []),
+    ),
+  );
+
+  /**
+   * A slot on the clock of the host, whose hours are in `hostZone`; nothing where that is
+   * the clock shown, or one this browser cannot tell.
+   */
+  const hostText = (slot: OpenSlot, hostZone: string): string | undefined =>
+    hostZone === timeZone || !isKnownZone(hostZone)
+      ? undefined
+      : m.book_host_time({ slot: slotText(slot, contextIn(hostZone)) });
+
+  /** Saves the invite of the slot booked. */
+  function saveInvite({ claimed, of }: NonNullable<typeof booked>): void {
+    const slot = { start: claimed.slotStart, end: claimed.slotEnd };
+    const said = [of.description, hostText(slot, claimed.timeZone)];
+    const invite = bookingInvite(
+      { id: claimed.id, title: of.title, description: said.filter(Boolean).join('\n\n'), ...slot },
+      Date.now(),
+    );
+    saveBlob(
+      new Blob([invite], { type: 'text/calendar;charset=utf-8' }),
+      fileName(of.title, '.ics', 'invite'),
+    );
+  }
 
   let reading: AbortController | undefined;
 
@@ -107,14 +163,15 @@
   async function book(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const slot = chosen;
-    if (!slot || sending) return;
+    const of = page;
+    if (!slot || !of || sending) return;
     sending = true;
     problem = '';
     try {
       const claimed = await (
         await bookings
       ).claim(token, { slotStart: slot.start, name: name.trim(), email: email.trim(), note });
-      booked = { claimed, email: email.trim() };
+      booked = { claimed, email: email.trim(), of };
       chosen = undefined;
       note = '';
     } catch (error) {
@@ -139,24 +196,39 @@
   <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="booking-page">
     {#if booked}
       {@const done = booked}
+      {@const slot = { start: done.claimed.slotStart, end: done.claimed.slotEnd }}
+      {@const onHostClock = hostText(slot, done.claimed.timeZone)}
       <div class="grid gap-3" role="status" data-testid="booking-booked">
         <h1 class="text-2xl font-semibold tracking-tight">{m.book_booked_title()}</h1>
         <p class="text-base break-words">
-          {m.book_booked({
-            slot: slotText({ start: done.claimed.slotStart, end: done.claimed.slotEnd }),
-            email: done.email,
-          })}
+          {m.book_booked({ slot: slotText(slot, context), email: done.email })}
         </p>
-        <Button
-          variant="outline"
-          class="min-h-touch justify-self-start"
-          onclick={() => {
-            booked = undefined;
-            void read();
-          }}
-        >
-          {m.book_another()}
-        </Button>
+        {#if onHostClock}
+          <p class="text-sm text-muted-foreground" data-testid="booking-booked-host">
+            {onHostClock}
+          </p>
+        {/if}
+        <div class="flex flex-wrap gap-2">
+          <Button
+            class="min-h-touch"
+            data-testid="booking-invite"
+            onclick={() => {
+              saveInvite(done);
+            }}
+          >
+            {m.book_invite()}
+          </Button>
+          <Button
+            variant="outline"
+            class="min-h-touch"
+            onclick={() => {
+              booked = undefined;
+              void read();
+            }}
+          >
+            {m.book_another()}
+          </Button>
+        </div>
       </div>
     {:else if page}
       {@const shown = page}
@@ -167,7 +239,22 @@
             {shown.description}
           </p>
         {/if}
-        <p class="text-sm text-muted-foreground">{m.book_zone({ zone: context.timeZone })}</p>
+        <label class="grid min-w-0 gap-1 text-sm">
+          {m.book_zone_label()}
+          <select
+            class="min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm"
+            bind:value={timeZone}
+            data-testid="booking-zone"
+          >
+            {#each zones as one (one)}
+              <option value={one}>{one}</option>
+            {/each}
+          </select>
+        </label>
+        <p class="text-sm text-muted-foreground" data-testid="booking-zones">
+          {m.book_zone({ zone: timeZone })}
+          {#if shown.timeZone !== timeZone}{m.book_host_zone({ zone: shown.timeZone })}{/if}
+        </p>
       </header>
       {#if failed === 'failed'}
         <div class="grid gap-2 rounded-lg border p-3">
@@ -199,7 +286,7 @@
                       problem = '';
                     }}
                   >
-                    {displayTime(slot.start, context)}
+                    {group.starts.get(slot.start)}
                   </Button>
                 {/each}
               </div>
@@ -209,8 +296,16 @@
       {/if}
       {#if chosen}
         {@const slot = chosen}
+        {@const onHostClock = hostText(slot, shown.timeZone)}
         <form class="grid gap-3 rounded-lg border p-4" onsubmit={book} data-testid="booking-form">
-          <p class="font-medium">{slotText(slot)}</p>
+          <div class="grid gap-1">
+            <p class="font-medium">{slotText(slot, context)}</p>
+            {#if onHostClock}
+              <p class="text-sm text-muted-foreground" data-testid="booking-slot-host">
+                {onHostClock}
+              </p>
+            {/if}
+          </div>
           <div class="grid gap-1">
             <Label for="{uid}-name">{m.book_name()}</Label>
             <Input
@@ -247,7 +342,7 @@
             />
           </div>
           <Button type="submit" class="min-h-touch" disabled={sending} data-testid="booking-submit">
-            {sending ? m.book_sending() : m.book_submit({ time: displayTime(slot.start, context) })}
+            {sending ? m.book_sending() : m.book_submit({ time: chosenStart })}
           </Button>
         </form>
       {/if}

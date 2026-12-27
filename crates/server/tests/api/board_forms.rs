@@ -478,3 +478,102 @@ async fn a_form_naming_what_its_board_no_longer_has_is_turned_off_and_edited() {
     assert_eq!(saved["enabled"], json!(true), "left as it was");
     f.ts.teardown().await;
 }
+
+/// The settings of a form that asks what kind it is, whether it is urgent, for the steps
+/// where it is an urgent bug, and for an address where it is either.
+fn waiting_on_several() -> Value {
+    let bug = json!({"propertyId": "kind", "equalsOptionId": "bug"});
+    let calm = json!({"propertyId": "urgent", "equalsOptionId": "true", "operator": "notEquals"});
+    let urgent = json!({"propertyId": "urgent", "equalsOptionId": "true"});
+    json!({
+        "title": "Report a problem",
+        "fields": [
+            {"propertyId": "kind"},
+            {"propertyId": "urgent"},
+            {"propertyId": "steps", "required": true, "conditions": [bug, urgent]},
+            {"propertyId": "mail", "required": true, "conditionMode": "any", "conditions": [
+                calm,
+                {"propertyId": "steps", "equalsOptionId": "", "operator": "isNotEmpty"},
+            ]},
+        ],
+    })
+}
+
+#[tokio::test]
+async fn a_field_waits_on_several_rules_and_what_they_hide_is_neither_asked_nor_kept() {
+    let f = fixture().await;
+    let made: Value =
+        f.ts.client
+            .post(&f.forms(), &waiting_on_several())
+            .await
+            .created_json();
+    let address = format!("/forms/{}", made["token"].as_str().expect("a token"));
+    let anonymous = f.ts.anonymous();
+    let read: Value = anonymous.get(&address).await.ok_json();
+    assert_eq!(read["fields"][3]["conditionMode"], json!("any"));
+    assert_eq!(
+        read["fields"][3]["conditions"],
+        waiting_on_several()["fields"][3]["conditions"]
+    );
+    assert!(
+        read["fields"][2].get("conditionMode").is_none(),
+        "all is what a form without it says: {read}"
+    );
+    let send = async |values: Value| {
+        anonymous
+            .post(
+                &format!("{address}/submit"),
+                &json!({"title": "It broke", "values": values}),
+            )
+            .await
+    };
+    // Urgent, and an idea: neither the steps nor the address is asked for, and both go.
+    send(json!({"kind": "idea", "urgent": "true", "steps": "Open it", "mail": "x"}))
+        .await
+        .check_ok();
+    let cards: Vec<Value> =
+        f.ts.client
+            .get(&format!("{TEST_WS}/boards/{}/cards", f.board.id))
+            .await
+            .ok_json();
+    let kept = &cards[0]["properties"];
+    assert_eq!(kept["kind"], json!("idea"));
+    assert!(
+        kept.get("steps").is_none() && kept.get("mail").is_none(),
+        "hidden, and not kept: {kept}"
+    );
+    // Both rules of the steps hold: they are required, and answered they ask for the mail.
+    let refused = send(json!({"kind": "bug", "urgent": "true"})).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/values/steps"]);
+    let refused = send(json!({"kind": "bug", "urgent": "true", "steps": "Open it"})).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/values/mail"]);
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_rule_an_earlier_field_cannot_answer_is_refused_where_it_is() {
+    let f = fixture().await;
+    let refused_at = async |change: &dyn Fn(&mut Value)| {
+        let mut settings = waiting_on_several();
+        change(&mut settings["fields"]);
+        let refused = f.ts.client.post(&f.forms(), &settings).await;
+        refused.check_bad_request();
+        refused.refused_places()
+    };
+    let includes = |fields: &mut Value| fields[2]["conditions"][1]["operator"] = json!("includes");
+    assert_eq!(refused_at(&includes).await, ["/fields/2/conditions/1"]);
+    let later = |fields: &mut Value| {
+        fields[2]["conditions"][0] =
+            json!({"propertyId": "mail", "equalsOptionId": "", "operator": "isEmpty"});
+    };
+    assert_eq!(refused_at(&later).await, ["/fields/2/conditions/0"]);
+    let six = |fields: &mut Value| {
+        let rule = fields[2]["conditions"][0].clone();
+        fields[2]["conditions"] = json!(vec![rule.clone(); 5]);
+        fields[2]["showWhen"] = rule;
+    };
+    assert_eq!(refused_at(&six).await, ["/fields/2/conditions"]);
+    f.ts.teardown().await;
+}

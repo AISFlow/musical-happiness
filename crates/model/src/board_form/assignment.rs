@@ -45,7 +45,7 @@ impl RandomAssignment {
 /// passed over, so no index is favoured as the remainder of a division would favour
 /// the low ones. `None` if `len` is zero or `rolls` ends first.
 #[must_use]
-pub fn pick_index(len: usize, rolls: impl Iterator<Item = u64>) -> Option<usize> {
+pub(super) fn pick_index(len: usize, rolls: impl Iterator<Item = u64>) -> Option<usize> {
     let count = u64::try_from(len).ok().filter(|count| *count > 0)?;
     let limit = u64::MAX - u64::MAX % count;
     rolls

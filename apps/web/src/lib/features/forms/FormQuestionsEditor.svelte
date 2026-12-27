@@ -1,9 +1,11 @@
 <!--
   The questions of an intake form, as its board's admin sets them: which of
   the board's properties it asks for, in which order, under which label and
-  help, whether an answer is required, and the earlier select or checkbox
-  answer a question waits for before it is shown. Moving a question above the
-  one it waits for takes its condition away (`movedField`).
+  help, whether an answer is required, and the rules on earlier answers it is
+  shown by (`FormRulesEditor`). Moving a question above one it waits for takes
+  that rule away (`movedField`), and so does removing the one it waits for. A
+  question that no answer can show any more, as an option or a property its
+  rules name went from the board, says so until its rules are mended.
 -->
 <script lang="ts">
   import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
@@ -17,12 +19,18 @@
     conditionCandidates,
     FORM_FIELDS_MAX,
     isAskedType,
+    keepingRules,
     movedField,
+    rulesOf,
+    type ShownBy,
   } from '$lib/logic/intake-form.ts';
   import type { PropertyTemplate, PropertyType } from '$lib/logic/wire.ts';
-  import type { FieldCondition, FormField } from '$lib/state/board-form-types.ts';
+  import type { FormField } from '$lib/state/board-form-types.ts';
   import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
+
+  import { settledFields } from './form-rules.ts';
+  import FormRulesEditor from './FormRulesEditor.svelte';
 
   interface Props {
     fields: FormField[];
@@ -44,7 +52,14 @@
     ),
   );
 
-  /** A question as far as conditions go: its property's type. */
+  /** The questions that no answer can show as the board is now. */
+  const unreachable = $derived(
+    new Set(
+      settledFields(fields, byId).flatMap(({ field, left }) => (left ? [] : field.propertyId)),
+    ),
+  );
+
+  /** A question as far as rules go: its property's type. */
   const typed = $derived(
     fields.map((field) => ({
       ...field,
@@ -52,46 +67,12 @@
     })),
   );
 
-  interface Choice {
-    readonly label: string;
-    readonly condition: FieldCondition;
-  }
-
-  /** The answers a question at `index` may wait for, each a choice of the picker. */
-  function choicesAt(index: number): Choice[] {
-    const choices: Choice[] = [];
-    for (const earlier of conditionCandidates(typed, index)) {
-      const property = byId.get(earlier.propertyId);
-      if (!property) continue;
-      const label = earlier.label || property.name;
-      if (property.type === 'checkbox') {
-        for (const [equalsOptionId, text] of [
-          ['true', m.boardform_checked({ label })],
-          ['false', m.boardform_unchecked({ label })],
-        ] as const) {
-          choices.push({ label: text, condition: { propertyId: property.id, equalsOptionId } });
-        }
-        continue;
-      }
-      for (const option of property.options) {
-        choices.push({
-          label: m.boardform_is({ label, option: option.label }),
-          condition: { propertyId: property.id, equalsOptionId: option.id },
-        });
-      }
-    }
-    return choices;
-  }
-
-  function chosenAt(index: number, choices: readonly Choice[]): string {
-    const condition = fields[index]?.showWhen;
-    if (!condition) return '';
-    const at = choices.findIndex(
-      (choice) =>
-        choice.condition.propertyId === condition.propertyId &&
-        choice.condition.equalsOptionId === condition.equalsOptionId,
-    );
-    return at < 0 ? '' : String(at);
+  /** The questions a question at `index` may wait for, as the form calls them. */
+  function earlierThan(index: number): { label: string; property: PropertyTemplate }[] {
+    return conditionCandidates(typed, index).flatMap(({ propertyId, label }) => {
+      const property = byId.get(propertyId);
+      return property ? [{ label: label || property.name, property }] : [];
+    });
   }
 
   function add(propertyId: string): void {
@@ -112,9 +93,7 @@
     const gone = fields[index]?.propertyId;
     fields = fields
       .filter((_, at) => at !== index)
-      .map((field) =>
-        field.showWhen?.propertyId === gone ? { ...field, showWhen: undefined } : field,
-      );
+      .map((field) => keepingRules(field, (rule) => rule.propertyId !== gone));
   }
 
   const SELECT_CLASS =
@@ -129,7 +108,7 @@
   <ol class="grid gap-3">
     {#each fields as field, index (field.propertyId)}
       {@const property = byId.get(field.propertyId)}
-      {@const choices = choicesAt(index)}
+      {@const earlier = earlierThan(index)}
       <li class="grid gap-2 rounded-lg border p-3" data-testid="form-question">
         <div class="flex items-center gap-1">
           <span class="min-w-0 flex-1 truncate text-sm font-medium">
@@ -195,24 +174,19 @@
             }}
           />
         </label>
-        {#if choices.length > 0}
-          <label class="grid gap-1 text-sm">
-            {m.boardform_show_when()}
-            <select
-              class={SELECT_CLASS}
-              value={chosenAt(index, choices)}
-              data-testid="form-question-show-when"
-              onchange={(event) => {
-                const at = event.currentTarget.value;
-                change(index, { showWhen: at === '' ? undefined : choices[Number(at)]?.condition });
-              }}
-            >
-              <option value="">{m.boardform_show_always()}</option>
-              {#each choices as choice, at (`${choice.condition.propertyId}:${choice.condition.equalsOptionId}`)}
-                <option value={String(at)}>{choice.label}</option>
-              {/each}
-            </select>
-          </label>
+        {#if unreachable.has(field.propertyId)}
+          <p class="text-sm text-destructive" data-testid="form-question-unreachable">
+            {m.boardform_question_unreachable()}
+          </p>
+        {/if}
+        {#if earlier.length > 0 || rulesOf(field).length > 0}
+          <FormRulesEditor
+            shown={field}
+            {earlier}
+            onChange={(shown: ShownBy) => {
+              change(index, shown);
+            }}
+          />
         {/if}
       </li>
     {/each}

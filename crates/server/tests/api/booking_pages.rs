@@ -13,6 +13,9 @@ use crate::common::{ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_W
 use crate::fake_smtp::FakeSmtp;
 use crate::guests::guest_of_the_workspace;
 
+/// An hour, in milliseconds.
+const HOUR: i64 = 3_600_000;
+
 /// A board of the first user with a due date property and a person property, and a
 /// page of it that offers every 20 minutes of every day, a week ahead, in Seoul.
 struct Fixture {
@@ -472,4 +475,105 @@ async fn booking_confirmation_mail_omits_root_link_and_carries_fvoci_sender() {
     );
     ts.teardown().await;
     smtp.stop().await;
+}
+
+#[tokio::test]
+async fn a_page_keeps_minutes_free_around_a_booking_and_a_day_to_its_most() {
+    let f = fixture().await;
+    let anonymous = f.ts.anonymous();
+    let windows = |room: &Value| {
+        let mut windows = every_day()["windows"].clone();
+        for window in windows.as_array_mut().expect("a list") {
+            for (member, value) in room.as_object().expect("an object") {
+                window[member] = value.clone();
+            }
+        }
+        json!({"windows": windows})
+    };
+    let refused =
+        f.ts.client
+            .patch(
+                &f.page_path(),
+                &windows(&json!({"bufferAfterMinutes": 121, "maxBookingsPerDay": 0})),
+            )
+            .await;
+    refused.check_bad_request();
+    assert_eq!(
+        refused.refused_places()[..2],
+        [
+            "/windows/0/bufferAfterMinutes",
+            "/windows/0/maxBookingsPerDay"
+        ]
+    );
+    let room = json!({"bufferBeforeMinutes": 5, "bufferAfterMinutes": 10, "maxBookingsPerDay": 2});
+    let changed: Value =
+        f.ts.client
+            .patch(&f.page_path(), &windows(&room))
+            .await
+            .ok_json();
+    assert_eq!(changed["windows"][0]["bufferAfterMinutes"], json!(10));
+
+    // A day that is whole and still ahead: the day after tomorrow, in Seoul.
+    let day = |slot: &Value| (slot["start"].as_i64().expect("millis") + 9 * HOUR) / (24 * HOUR);
+    let slots_then = async || -> Vec<Value> {
+        let read: Value = anonymous.get(&f.address()).await.ok_json();
+        assert!(!read.to_string().contains("buffer"), "not told: {read}");
+        read["slots"].as_array().expect("a list").clone()
+    };
+    let before = slots_then().await;
+    let whole = day(&before[0]) + 2;
+    let of_the_day = |slots: &[Value]| -> Vec<Value> {
+        let slots = slots.iter().filter(|slot| day(slot) == whole);
+        slots.map(|slot| slot["start"].clone()).collect()
+    };
+    let offered = of_the_day(&before);
+    let booked = anonymous
+        .post(
+            &format!("{}/slots", f.address()),
+            &claim("ada", &offered[10]),
+        )
+        .await;
+    booked.check_ok();
+    let id = booked.value()["id"].clone();
+    let hosted: Value =
+        f.ts.client
+            .get(&format!("{}/slots", f.page_path()))
+            .await
+            .ok_json();
+    assert_eq!(hosted[0]["id"], id, "the booking as its host has it");
+
+    let left = of_the_day(&slots_then().await);
+    let gone: Vec<&Value> = offered
+        .iter()
+        .filter(|start| !left.contains(start))
+        .collect();
+    assert_eq!(gone, [&offered[9], &offered[10], &offered[11]]);
+    let beside = anonymous
+        .post(
+            &format!("{}/slots", f.address()),
+            &claim("bea", &offered[11]),
+        )
+        .await;
+    assert_eq!(beside.status, StatusCode::CONFLICT, "{:?}", beside.value());
+    assert_eq!(beside.value()["reason"], json!("slot_taken"));
+
+    anonymous
+        .post(
+            &format!("{}/slots", f.address()),
+            &claim("cyd", &offered[20]),
+        )
+        .await
+        .check_ok();
+    let full = anonymous
+        .post(
+            &format!("{}/slots", f.address()),
+            &claim("dee", &offered[30]),
+        )
+        .await;
+    assert_eq!(full.status, StatusCode::CONFLICT, "{:?}", full.value());
+    assert_eq!(full.value()["reason"], json!("slot_taken"));
+    let after = slots_then().await;
+    assert_eq!(of_the_day(&after), Vec::<Value>::new());
+    assert!(!after.is_empty(), "the other days have room");
+    f.ts.teardown().await;
 }

@@ -9,6 +9,12 @@ export interface BookingWindow {
   weekday: number;
   start: string;
   end: string;
+  /** The minutes kept free of the host's other bookings before each slot; none where left out. */
+  bufferBeforeMinutes?: number | undefined;
+  /** The minutes kept free after each slot; none where left out. */
+  bufferAfterMinutes?: number | undefined;
+  /** The bookings from which on a day offers no more; as many as fit where left out. */
+  maxBookingsPerDay?: number | undefined;
 }
 
 /** What a page is: what its guests read, and when it offers slots. */
@@ -99,6 +105,8 @@ export interface BookingClaim {
 
 /** The slot booked, and the page's time zone. */
 export interface BookingClaimed {
+  /** The booking's identifier, which opens nothing: what its calendar event is told apart by. */
+  id: string;
   slotStart: number;
   slotEnd: number;
   timeZone: string;

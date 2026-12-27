@@ -3,7 +3,7 @@
  * (`BoardForms`, through the backend's `boardForms`), and what whoever holds a
  * form's address reads and sends (`PublicForms`), without an account.
  */
-import type { AskedType, Condition } from '../logic/intake-form.ts';
+import type { AskedType, Condition, ConditionMode } from '../logic/intake-form.ts';
 import type { PropertyOption } from '../logic/wire.ts';
 
 export type FieldCondition = Condition;
@@ -15,8 +15,12 @@ export interface FormField {
   label: string;
   helpText: string;
   required: boolean;
-  /** Shown only while an earlier select or checkbox question has this answer. */
+  /** Shown only while the answer to an earlier question is what this waits for. */
   showWhen?: FieldCondition | undefined;
+  /** The rules of a question with several, besides `showWhen`: at most five of both. */
+  conditions?: FieldCondition[] | undefined;
+  /** Whether all of the rules have to hold, as where it is left out, or any is enough. */
+  conditionMode?: ConditionMode | undefined;
 }
 
 /** How the option of a form's assignment is drawn: any, or one drawn the fewest times. */
@@ -114,6 +118,8 @@ export interface PublicFormField {
   /** The options of a select or a multi-select. */
   options: PropertyOption[];
   showWhen?: FieldCondition | undefined;
+  conditions?: FieldCondition[] | undefined;
+  conditionMode?: ConditionMode | undefined;
 }
 
 /** A form as whoever holds its address reads it: what it asks, and nothing of the board. */

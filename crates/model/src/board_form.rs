@@ -3,12 +3,12 @@
 //!
 //! A form asks for a card's title and for some of the board's properties
 //! ([`FormField`]), each of a kind that names nobody and nothing of the board
-//! ([`ASKED_TYPES`]). A field may be shown only when an earlier choice was made
-//! ([`FieldCondition`]); a field that is not shown is not required, and what is sent for
-//! it is dropped. The board's admins also set what every card the form makes gets
-//! unasked ([`BoardFormSettings::default_properties`]) and, optionally, one option of a
-//! choice drawn for each card ([`RandomAssignment`]): neither is told to whoever fills
-//! the form in ([`PublicBoardForm`]).
+//! ([`ASKED_TYPES`]). A field may be shown only when the answers to earlier ones are what
+//! its rules wait for ([`FieldCondition`]); a field that is not shown is not required, and
+//! what is sent for it is dropped. The board's admins also set what every card the form
+//! makes gets unasked ([`BoardFormSettings::default_properties`]) and, optionally, one
+//! option of a choice drawn for each card ([`RandomAssignment`]): neither is told to
+//! whoever fills the form in ([`PublicBoardForm`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -18,11 +18,12 @@ use serde::{Deserialize, Serialize};
 use crate::{JsonMap, PropertyType};
 
 mod assignment;
+mod condition;
 mod consent;
 mod public;
 mod settings_check;
 
-pub use assignment::pick_index;
+pub use condition::{ConditionMode, ConditionOperator, FIELD_CONDITIONS_MAX, FieldCondition};
 pub use consent::{
     CONSENT_DIGEST_CHARS, ConsentChanged, ConsentGiven, FormConsentRecord, consent_digest,
 };
@@ -72,20 +73,8 @@ pub const ASKED_TYPES: [PropertyType; 9] = [
 
 /// Whether a form may ask for, or set, a property of this kind ([`ASKED_TYPES`]).
 #[must_use]
-pub fn is_asked_type(kind: PropertyType) -> bool {
+fn is_asked_type(kind: PropertyType) -> bool {
     ASKED_TYPES.contains(&kind)
-}
-
-/// When a field is shown: while an earlier field of the form, a `select` or a
-/// `checkbox`, has this value.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FieldCondition {
-    /// The property of the earlier field.
-    pub property_id: String,
-    /// The option of the `select` it must have, or `"true"` (checked) or `"false"`
-    /// (not checked) for a `checkbox`.
-    pub equals_option_id: String,
 }
 
 /// A property of the board that a form asks for.
@@ -105,9 +94,17 @@ pub struct FormField {
     /// Whether the form is not sent without it, while it is shown.
     #[serde(default)]
     pub required: bool,
-    /// When the field is shown; left out, always.
+    /// A rule the field is shown by; with none here nor in `conditions`, it always is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_when: Option<FieldCondition>,
+    /// More rules it is shown by, after `showWhen`: at most 5 of a field, that one among
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_items = 5)]
+    pub conditions: Vec<FieldCondition>,
+    /// Whether all of its rules have to hold or any. Left out, `all`.
+    #[serde(default, skip_serializing_if = "ConditionMode::is_all")]
+    pub condition_mode: ConditionMode,
 }
 
 /// How a [`RandomAssignment`] draws.

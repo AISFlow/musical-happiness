@@ -6,10 +6,12 @@
 //! holds the page's address reads the slots it offers (times alone: nothing of the
 //! board, its cards or anyone's diary) and books one ([`BookingClaim`]). A slot is
 //! offered while it is in the future, within the days the page books ahead, on a step
-//! of the page's slots within one of its windows, and overlaps no slot booked of the
-//! host's pages.
+//! of the page's slots within one of its windows, keeps the time free that its window and
+//! those of the slots booked of the host's pages ask for between them, and falls on a day
+//! with room left ([`BookingWindow`]).
 
 mod slots;
+mod window;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +19,10 @@ use serde_json::{Value, json};
 use crate::refusal::{RefusalReason, Refusals};
 use crate::{Body, Card, CardPropertyDefinition, PropertyType};
 
-pub use slots::{OpenSlot, offered_slots, offers};
+pub use slots::{
+    BookedSpan, OpenSlot, PageSlot, SlotOffer, Stretch, offered_slots, offered_within, slot_at,
+};
+pub use window::{BookingWindow, Buffers};
 
 /// The most characters of a page's title.
 pub const BOOKING_TITLE_MAX_CHARS: usize = 200;
@@ -29,6 +34,10 @@ pub const BOOKING_WINDOWS_MAX: usize = 28;
 pub const BOOKING_SLOT_MINUTES_MIN: u16 = 10;
 /// The longest slot, in minutes.
 pub const BOOKING_SLOT_MINUTES_MAX: u16 = 240;
+/// The longest time a window keeps free before or after a slot, in minutes.
+pub const BOOKING_BUFFER_MINUTES_MAX: u16 = 120;
+/// The most bookings a window lets a day have.
+pub const BOOKING_PER_DAY_MAX: u16 = 50;
 /// The most days a page books ahead.
 pub const BOOKING_DAYS_AHEAD_MAX: u16 = 60;
 /// The most characters of a guest's name.
@@ -44,41 +53,6 @@ pub const BOOKING_PER_GUEST_MAX: u32 = 3;
 pub const SLOT_NOT_OFFERED: &str = "the page offers no slot that starts then";
 /// The most pages a member has in an organization.
 pub const BOOKING_PAGES_PER_HOST_MAX: u32 = 10;
-
-/// A window of the week a page offers slots in, in the page's time zone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BookingWindow {
-    /// The day of the week, 1 for Monday to 7 for Sunday.
-    pub weekday: u8,
-    /// When it opens, `HH:MM`.
-    pub start: String,
-    /// When it closes, `HH:MM`, after it opens on the same day.
-    pub end: String,
-}
-
-impl BookingWindow {
-    /// The minutes since midnight it opens and closes at; `None` unless both are
-    /// `HH:MM` and it closes after it opens.
-    #[must_use]
-    pub fn minutes(&self) -> Option<(u16, u16)> {
-        let start = minutes_of(&self.start)?;
-        let end = minutes_of(&self.end)?;
-        (start < end).then_some((start, end))
-    }
-}
-
-/// The minutes since midnight of `HH:MM`, from `00:00` to `24:00`.
-fn minutes_of(text: &str) -> Option<u16> {
-    let (hours, minutes) = text.split_once(':')?;
-    if hours.len() != 2 || minutes.len() != 2 {
-        return None;
-    }
-    let hours: u16 = hours.parse().ok()?;
-    let minutes: u16 = minutes.parse().ok()?;
-    let total = hours.checked_mul(60)?.checked_add(minutes)?;
-    (minutes < 60 && total <= 24 * 60).then_some(total)
-}
 
 /// What a page is: what its host sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -151,13 +125,7 @@ impl BookingPageSettings {
             refused.refuse("windows", RefusalReason::TooLong, "at most 28 windows");
         }
         for (at, window) in self.windows.iter().enumerate() {
-            if !(1..=7).contains(&window.weekday) || window.minutes().is_none() {
-                refused.refuse(
-                    &format!("windows/{at}"),
-                    RefusalReason::Invalid,
-                    "a weekday from 1 to 7, and HH:MM that closes after it opens",
-                );
-            }
+            window.check(at, &mut refused);
         }
         if !(BOOKING_SLOT_MINUTES_MIN..=BOOKING_SLOT_MINUTES_MAX).contains(&self.slot_minutes) {
             refused.refuse(
@@ -441,6 +409,9 @@ impl BookingClaim {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BookingClaimed {
+    /// The booking's identifier: what its event in the guest's calendar is told apart by.
+    /// It opens nothing.
+    pub id: String,
     /// When it starts, in milliseconds since the Unix epoch.
     pub slot_start: i64,
     /// When it ends, in milliseconds since the Unix epoch.
