@@ -277,6 +277,39 @@ async fn a_booking_of_the_day_before_or_after_counts_to_the_last_minute_it_reach
 }
 
 #[tokio::test]
+async fn the_last_slot_of_the_days_ahead_is_booked_once_and_none_past_it() {
+    let test = common::setup().await;
+    let host = common::user(&test, "host").await;
+    let board_id = board(&test, &test.workspace_id, &host).await;
+    // A week ahead of Monday: Sunday is its last day, to midnight.
+    let sunday = hours(
+        (&board_id, &host, 'k'),
+        ("Asia/Seoul", 7, "23:40", "24:00"),
+        (20, 0, 0),
+    );
+    let sunday = test.create_booking_page(&sunday).await.expect("a page");
+    let at = opened(&test.org_id, &sunday);
+    let last = MONDAY_SEOUL + 7 * 24 * 3_600_000 - SLOT;
+    let starts = [(last - TWO_PM) / SLOT];
+    assert_eq!(offered(&test, &sunday).await, starts);
+    let past = book(&test, &at, &sunday.token, &claim("ada", last + SLOT)).await;
+    assert!(
+        matches!(past, Err(StoreError::InvalidInput(SLOT_NOT_OFFERED))),
+        "{past:?}"
+    );
+    book(&test, &at, &sunday.token, &claim("ada", last))
+        .await
+        .expect("the last slot is booked");
+    assert_eq!(offered(&test, &sunday).await, [0_i64; 0]);
+    let again = book(&test, &at, &sunday.token, &claim("bea", last)).await;
+    assert!(
+        matches!(again, Err(StoreError::Conflict(Taken::Slot))),
+        "{again:?}"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
 async fn a_time_the_page_has_no_slot_at_is_refused_without_reading_what_is_booked() {
     let test = common::setup().await;
     let host = common::user(&test, "host").await;

@@ -269,6 +269,68 @@ fn what_is_booked_outside_the_stretch_of_a_slot_changes_nothing_of_it() {
     }
 }
 
+/// The slots of the last day a page books ahead count like those of the first, up to the
+/// midnight it ends at, where the clocks pass over that midnight or come to it twice too.
+#[test]
+fn a_slot_booked_at_either_end_of_the_days_ahead_is_offered_no_more() {
+    let around_the_clock = |time_zone: &str, most: Option<u16>| BookingPageSettings {
+        time_zone: time_zone.to_owned(),
+        windows: (1..=7)
+            .map(|weekday| BookingWindow {
+                weekday,
+                start: "00:00".to_owned(),
+                end: "24:00".to_owned(),
+                max_bookings_per_day: most,
+                ..BookingWindow::default()
+            })
+            .collect(),
+        slot_minutes: 60,
+        days_ahead: 2,
+        ..page()
+    };
+    for (time_zone, midnight) in [
+        ("Asia/Seoul", MONDAY_SEOUL),
+        // Passed over on 30 April 2027, and on 5 September.
+        ("Africa/Cairo", 1_809_036_000_000),
+        ("America/Santiago", 1_820_116_800_000),
+        // Come to for the second time on 7 November 2027.
+        ("America/Havana", 1_825_563_600_000),
+    ] {
+        // It is the end of the days ahead, one between them, the start of today, and past.
+        for hours in [-40, -20, 0, 20] {
+            let now = midnight + hours * HOUR + MINUTE;
+            let settings = around_the_clock(time_zone, None);
+            let zone = settings.zone().expect("a zone");
+            let day = |slot: &OpenSlot| {
+                let start = jiff::Timestamp::from_millisecond(slot.start).expect("a time");
+                zone.to_datetime(start).date()
+            };
+            let within = offered_within(&settings, now);
+            let open = offered_slots(&settings, now, &[], 100);
+            let (first, last) = (open[0], open[open.len() - 1]);
+            for slot in [first, last] {
+                let what = format!("{time_zone}, {hours} hours on: {slot:?}");
+                assert!(
+                    slot.end > within.from && slot.start < within.until,
+                    "{what}"
+                );
+                let booked = [BookedSpan::through(&settings, slot)];
+                let left = offered_slots(&settings, now, &booked, 100);
+                assert_eq!(left.len(), open.len() - 1, "{what}");
+                assert!(!left.contains(&slot), "{what}");
+                assert!(slot_at(&settings, slot.start, now).is_some(), "{what}");
+                let one_a_day = around_the_clock(time_zone, Some(1));
+                let left = offered_slots(&one_a_day, now, &booked, 100);
+                assert!(left.iter().all(|one| day(one) != day(&slot)), "{what}");
+            }
+            assert!(
+                slot_at(&settings, last.end, now).is_none(),
+                "{time_zone}, {hours}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_time_the_page_has_no_slot_at_is_none_before_anything_booked_is_known() {
     let settings = mornings(0, 0, None);
