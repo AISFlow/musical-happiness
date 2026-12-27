@@ -966,14 +966,21 @@ test.describe('the summary row', () => {
     await expect(result).toHaveText(String(Math.max(...(await numbersOf(page, hours)))));
     await undo(page);
     await expect(name).toHaveText('Sum');
+  });
 
-    // A checkbox column can count its ticks.
+  // On a page of its own: a change of the view, an undo too, scrolls the table back to its start
+  // once it is made and once it is answered, and a press in between misses a column on the right.
+  test('a checkbox column can count its ticks', async ({ page }) => {
+    await openView(page, ...SCHEDULE);
     const milestone = await columnId(page, 'Milestone');
-    await press(calculation(page, milestone));
+    const cell = calculation(page, milestone);
+    await press(cell);
     await menuItem(page, 'countChecked').click();
+    // Before, it shows the share of them, "Checked 17%".
+    await expect(cell).toHaveAttribute('data-calculation', 'countChecked');
     const boxes = table(page).locator(`[data-kind="checkbox"][data-col="${milestone}"]`);
     const ticked = await boxes.locator('[role="checkbox"][aria-checked="true"]').count();
-    await expect(calculation(page, milestone)).toHaveText(new RegExp(`Checked\\s*${ticked}`));
+    await expect(cell).toHaveText(new RegExp(`Checked\\s*${ticked}$`));
   });
 });
 
