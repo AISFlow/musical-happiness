@@ -209,6 +209,11 @@ async fn a_registration_answers_the_user_that_was_made() {
     let th = Setup::native().start().await;
     let response = th.client.get(ME).await;
     response.check_error(StatusCode::UNAUTHORIZED, "no session token");
+    // A login where there is no user yet is told what any wrong one is.
+    let unknown = json!({"email": "nobody@example.com", "password": PASSWORD});
+    let response = th.client.post("/login", &unknown).await;
+    response.check_error(StatusCode::UNAUTHORIZED, "incorrect login");
+    assert_eq!(response.error_reason(), "invalid_credentials");
 
     let request = json!({"username": " newUsername ", "email": " new@example.com ",
         "password": PASSWORD, "organizationName": ORG_NAME});
@@ -911,8 +916,10 @@ async fn changing_the_password_ends_the_other_sessions_of_the_user() {
     assert_ne!(new_token, here.token, "a new token");
     th.client_with_token(&new_token).get(ME).await.check_ok();
     for (client, whose) in [(here, "old token"), (&phone, "phone"), (&tablet, "tablet")] {
-        let status = client.get(ME).await.status;
+        let response = client.get(ME).await;
+        let status = response.status;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "the {whose}'s session");
+        response.check_unauthorized();
     }
     // The other user is not signed out by it.
     th.client2.get(ME).await.check_ok();
@@ -1042,7 +1049,7 @@ async fn a_user_has_a_display_name_of_their_choosing() {
         (json!("   "), ""),
         (Value::Null, ""),
     ] {
-        rename(&jim, json!("Jim")).await.check_ok();
+        rename(&jim, json!("Jim Halpert")).await.check_ok();
         let user: User = rename(&jim, name).await.ok_json();
         assert_eq!(user.display_name, kept);
     }

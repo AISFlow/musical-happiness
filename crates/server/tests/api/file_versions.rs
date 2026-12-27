@@ -434,7 +434,9 @@ async fn an_upload_that_cannot_become_a_version_is_refused() {
     attach(&ts.client, &file.board_id, &shown.id).await;
     let versioned = file.named(&file.next(b"bytes").await);
     versioned.add(1, b"again").await;
-    let elsewhere = board_with_file(&ts).await;
+    // Of other bytes, so that its board is all that is wrong with it.
+    let open = ContainerVisibility::Open;
+    let elsewhere = file_on(&ts, open, "c.txt", b"elsewhere").await;
     for (what, upload_id) in [
         ("missing", "nothing.txt"),
         ("itself", &file.id),

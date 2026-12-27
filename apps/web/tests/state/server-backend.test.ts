@@ -129,7 +129,9 @@ describe('a request', () => {
     ['GET /notifications?page=1&perPage=2', (b) => b.notifications.list({ page: 1, perPage: 2 })],
     ['POST /notifications/read?through=5', (b) => b.notifications.readAll(5)],
     ['POST /notifications/read', (b) => b.notifications.readAll()],
-    // No live test takes these two.
+    ['DELETE /users/me/email-change', (b) => b.emailChange.cancel()],
+    // No live test takes these three.
+    ['DELETE /w/w1/boards/b/views/v', (b) => b.deleteView('b', 'v')],
     ['POST /w/w1/boards/b/views/v/restore', (b) => b.restoreView('b', 'v')],
     [
       'POST /w/w1/boards/b/cards/c/attachments/a/restore',
@@ -203,7 +205,7 @@ describe('a request', () => {
 });
 
 describe('the account on the server', () => {
-  it('has its address and the one it waits for; a token to confirm goes in the body', async () => {
+  it('has its address and the one it waits for; what changes it goes in the body', async () => {
     const own = { id: 'u', username: 'ada', hasPassword: true, email: 'a@old.example' };
     serve(own);
     const { email, hasPassword, pendingEmail } = await backend.me();
@@ -212,16 +214,31 @@ describe('the account on the server', () => {
     expect(await backend.me()).toMatchObject({ pendingEmail: 'a@new.example' });
     // An address is logged, and kept in histories.
     const sent = serve(undefined, 204);
+    await backend.emailChange.request('a@new.example', 'secret pass', 'ko');
+    await backend.emailChange.resend('ko');
     await backend.emailChange.confirm('the token');
-    expect(asked(sent)).toEqual([['POST /email-change/confirm', { token: 'the token' }]]);
+    const request = { email: 'a@new.example', password: 'secret pass', language: 'ko' };
+    expect(asked(sent)).toEqual([
+      ['POST /users/me/email-change', request],
+      ['POST /users/me/email-change/resend', { language: 'ko' }],
+      ['POST /email-change/confirm', { token: 'the token' }],
+    ]);
   });
 
   it('has settings, workspaces, a count of the unread, and links with a token once on', async () => {
     serve({ theme: 'dark', cardOpen: 'center', density: 'compact', haptics: false });
     expect(await backend.settings()).toMatchObject({ theme: 'dark', haptics: false });
-    const workspace = { id: 'w1', orgId: 'o', role: 'guest', ssoRequired: false };
-    serve([{ ...workspace, name: 'Work' }]);
-    expect(await backend.workspaces()).toEqual([{ ...workspace, title: 'Work' }]);
+    const saved = serve({ theme: 'light', haptics: true });
+    await backend.patchSettings({ theme: 'light', haptics: true });
+    expect(asked(saved)).toEqual([['PATCH /users/me/settings', { theme: 'light', haptics: true }]]);
+    const rest = { orgId: 'o', ssoRequired: false };
+    const workspaces = ['guest', 'member', 'admin'].map((role) => ({ ...rest, id: role, role }));
+    serve(workspaces.map((one) => ({ ...one, name: `The ${one.id}'s` })));
+    const titled = workspaces.map((one) => ({ ...one, title: `The ${one.id}'s` }));
+    expect(await backend.workspaces()).toEqual(titled);
+    const organizations = [{ id: 'org-1', name: 'Acme', role: 'admin' }];
+    serve(organizations);
+    expect(await backend.organizations()).toEqual(organizations);
     serve({ count: 3 });
     expect(await backend.notifications.unread()).toBe(3);
     serve({ enabled: false });
@@ -384,9 +401,18 @@ describe('a card on the server', () => {
 });
 
 describe('boards and views on the server', () => {
+  it('adds a member with the role asked for, and has them as the answer says', async () => {
+    const member = { containerId: 'b1', userId: 'u2', role: 'commenter' };
+    const sent = serve(member);
+    expect(await backend.addMember('b1', 'u2', 'commenter')).toMatchObject(member);
+    const request = { userId: 'u2', role: 'commenter' };
+    expect(asked(sent)).toEqual([['POST /w/w1/containers/b1/members', request]]);
+  });
+
   it('sends a view only what its patch has, in one request, and takes it as answered', async () => {
     const sent = serve(VIEW);
-    const patch = { title: 'Renamed', deletedFields: ['sort'], readAt: 3 };
+    const updatedFields = { hiddenGroups: ['o1', 'o2'] };
+    const patch = { title: 'Renamed', updatedFields, deletedFields: ['sort'], readAt: 3 };
     const view = await backend.patchView('b', 'v', { ...patch, parentId: 'p', type: 'view' });
     expect(asked(sent)).toEqual([['PATCH /w/w1/boards/b/views/v', patch]]);
     expect(view).toMatchObject({ title: 'Board', fields: { hiddenGroups: ['o1'] } });

@@ -246,7 +246,9 @@ async fn upload_names() {
         ("photo.JPEG", "jpg"),
         ("../../evil.sh", "sh"),
     ] {
-        let file_id = uploaded_id(&upload(&ts.client, &board.id, name, b"x").await);
+        let response = upload(&ts.client, &board.id, name, b"x").await;
+        response.check_created();
+        let file_id = uploaded_id(&response);
         let (stem, extension) = file_id.split_once('.').expect("name has an extension");
         assert_eq!(extension, expected, "{name}: {file_id}");
         assert_eq!(stem.len(), SECRET_LENGTH, "a secret: {file_id}");
@@ -828,7 +830,10 @@ async fn download_new_file_version_updates_last_modified_and_if_range() {
     let board = open_board(&ts).await;
     let file_id = uploaded_id(&upload(&ts.client, &board.id, "doc.txt", b"v1 content").await);
     let url = file_path(&board, &file_id);
-    let lm_v1 = ts.client.get(&url).await.header("last-modified");
+    let v1 = ts.client.get(&url).await;
+    v1.check_ok();
+    assert_eq!(v1.body, b"v1 content");
+    let lm_v1 = v1.header("last-modified");
     assert!(!lm_v1.is_empty(), "v1 has Last-Modified");
     // Past HTTP-date 1-second granularity.
     let next_second = || tokio::time::sleep(Duration::from_millis(1_100));
@@ -836,6 +841,7 @@ async fn download_new_file_version_updates_last_modified_and_if_range() {
     let payload = b"v2 updated bytes payload";
     add_version(&ts, &board, &file_id, 1, payload).await;
     let v2 = ts.client.get(&url).await;
+    v2.check_ok();
     assert_eq!(v2.body, payload);
     let lm_v2 = v2.header("last-modified");
     assert_ne!(lm_v2, lm_v1, "v2 must update Last-Modified");

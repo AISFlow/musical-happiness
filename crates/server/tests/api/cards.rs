@@ -365,6 +365,11 @@ async fn create_card_answer_and_stored_block() {
         "a card block directly on its board, with the times that were answered"
     );
 
+    // On a board that has no card yet.
+    let open = ContainerVisibility::Open;
+    let board = th.create_board(TEST_WORKSPACE_ID, open).await;
+    assert_eq!(cards_of(&th.client, &board.id, "").await, [], "no card");
+    let path = cards_path(&board.id);
     let response = th.client.post(&path, &json!({})).await;
     let card: Card = response.created_json();
     let expected = json!({
@@ -565,13 +570,16 @@ async fn get_cards_paging() {
     }
 
     // Pages do not overlap and leave nothing out.
-    let mut titles = BTreeSet::new();
+    let (mut lengths, mut titles) = (Vec::new(), BTreeSet::new());
     for page in 0..6 {
         let query = format!("?page={page}&perPage=20");
         let cards = cards_of(&th.client, &board.id, &query).await;
+        lengths.push(cards.len());
         titles.extend(cards.into_iter().map(|card| card.title));
     }
-    assert_eq!(titles.len(), total, "every card is on one of the pages");
+    assert_eq!(lengths, [20, 20, 20, 20, 20, 3], "the length of each page");
+    let every: BTreeSet<String> = (0..total).map(|number| number.to_string()).collect();
+    assert_eq!(titles, every, "every card is on one of the pages");
     th.teardown().await;
 }
 

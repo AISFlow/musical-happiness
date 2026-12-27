@@ -431,6 +431,7 @@ async fn archives_that_cannot_be_read_are_refused() {
     ] {
         let response = import(&ts.client, TEST_WORKSPACE_ID, &bytes).await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
+        response.check_bad_request();
         let problem = response.problem_type();
         assert_eq!(problem, "/problems/bad-request", "{what}");
         assert_eq!(boards_of(&ts).await.len(), before, "{what}: no board made");
@@ -537,7 +538,7 @@ async fn an_imported_comment_with_an_image_is_not_edited() {
     assert_eq!(comment.get("editedAt"), None, "not edited: {comment}");
     let id = comment["id"].as_str().expect("an id");
     let versions = ts.client.get(&format!("{path}/{id}/versions")).await;
-    assert_eq!(versions.value(), json!([]));
+    assert_eq!(versions.ok_json::<Value>(), json!([]));
     let file = ts.client.get(&file_path(&copy, new_file)).await;
     file.check_ok();
     ts.teardown().await;
