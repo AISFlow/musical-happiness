@@ -1,4 +1,4 @@
-/** What follows `/w/{workspace}` in an address: a board, wiki, diary, journal, course, trip, graph, routines, goals, reader, library, module or studio (`route-path.ts`). */
+/** What follows `/w/{workspace}` in an address: a board, wiki, diary, journal, course, trip, graph, my work, routines, goals, reader, library, module or studio (`route-path.ts`). */
 import { buildUrl } from '$lib/logic/urls.ts';
 
 import type { Route } from './route-path.ts';
@@ -38,6 +38,7 @@ const RESERVED_SECTIONS = new Set([
   'learning',
   'containers',
   'graph',
+  'my-work',
   'routines',
   'goals',
   'migrate',
@@ -108,6 +109,7 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
   if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
   if (
     (section === 'graph' ||
+      section === 'my-work' ||
       section === 'catalog' ||
       section === 'routines' ||
       section === 'migrate' ||

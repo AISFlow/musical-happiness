@@ -62,6 +62,8 @@
     timeHref?: string | undefined;
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
+    /** The reader's cards of every board of the workspace. */
+    myWork?: { active: boolean; onOpen: () => void } | undefined;
     /** The knowledge graph of the workspace; none of an own space. */
     graph?: { active: boolean; onOpen: () => void } | undefined;
     /** The routines of the workspace, own space included. */
@@ -104,6 +106,7 @@
     timeHref,
     onOpenTime,
     todayHub,
+    myWork,
     graph,
     routines,
     goals,
@@ -339,6 +342,7 @@
   {ownSpace}
   {beside}
   {todayHub}
+  {myWork}
   {graph}
   {routines}
   {goals}

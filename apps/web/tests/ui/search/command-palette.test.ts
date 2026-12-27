@@ -425,26 +425,24 @@ describe('what a reader may do', () => {
     await made.workspace.load(made.shared);
     await openPalette(made);
     await typeIn('search-field', '>');
-    const kinds = rows().map((row) => {
-      const route = parseRoute(row.getAttribute('href') ?? '', '');
-      return [row.dataset.command, route.kind];
-    });
-    expect(kinds).toEqual([
-      ['go-today', 'todayHub'],
-      ['go-time', 'meTime'],
-      ['go-library', 'library'],
-      ['go-graph', 'graph'],
-      ['go-routines', 'routines'],
-      ['go-goals', 'goals'],
-      ['go-reader', 'reader'],
-      ['go-catalog', 'catalog'],
+    const kinds = rows().map((row) => parseRoute(row.getAttribute('href') ?? '', '').kind);
+    expect(pages().map((page, at) => [page, kinds[at]])).toEqual([
+      ['today', 'todayHub'],
+      ['my-work', 'my-work'],
+      ['time', 'meTime'],
+      ['library', 'library'],
+      ['graph', 'graph'],
+      ['routines', 'routines'],
+      ['goals', 'goals'],
+      ['reader', 'reader'],
+      ['catalog', 'catalog'],
     ]);
   });
 
   it.each([
-    ['member', ['today', 'time', 'library', 'graph', 'routines', 'goals', 'reader', 'catalog']],
+    ['member', 'today my-work time library graph routines goals reader catalog'],
     // As the sidebar has them for one invited to a board or two.
-    ['guest', ['today', 'time', 'graph']],
+    ['guest', 'today my-work time graph'],
   ] as const)('goes for a %s to the pages the sidebar has', async (role, there) => {
     const made = await paletteWorld();
     withEveryPage(made);
@@ -452,7 +450,7 @@ describe('what a reader may do', () => {
     await made.workspace.load(made.shared);
     await openPalette(made);
     await typeIn('search-field', '>');
-    expect(pages()).toEqual(there);
+    expect(pages().join(' ')).toBe(there);
   });
 
   it('leaves out of the own space the pages of a team', async () => {
@@ -461,7 +459,7 @@ describe('what a reader may do', () => {
     await made.workspace.load(made.own);
     await openPalette(made);
     await typeIn('search-field', '>');
-    expect(pages()).toEqual(['today', 'time', 'library', 'routines', 'goals', 'catalog']);
+    expect(pages().join(' ')).toBe('today my-work time library routines goals catalog');
   });
 
   it.each(['guest', 'member'] as const)(

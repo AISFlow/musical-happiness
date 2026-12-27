@@ -63,6 +63,7 @@
     timeHref?: string | undefined;
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
+    myWork?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
     routines?: { active: boolean; onOpen: () => void } | undefined;
     goals?: { active: boolean; onOpen: () => void } | undefined;
@@ -107,6 +108,7 @@
     timeHref,
     onOpenTime,
     todayHub,
+    myWork,
     graph,
     routines,
     goals,
@@ -223,14 +225,6 @@
     sidebar.drawerOpen = false;
   }
 
-  const todayHubEntry = $derived(sidebar.drawerEntry(todayHub));
-  const graphEntry = $derived(sidebar.drawerEntry(graph));
-  const routinesEntry = $derived(sidebar.drawerEntry(routines));
-  const goalsEntry = $derived(sidebar.drawerEntry(goals));
-  const catalogEntry = $derived(sidebar.drawerEntry(catalog));
-  const readerEntry = $derived(sidebar.drawerEntry(reader));
-  const libraryEntry = $derived(sidebar.drawerEntry(library));
-
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
 
@@ -343,7 +337,7 @@
     {meTime}
     {timeHref}
     onOpenTime={sidebar.closeDrawerThen(onOpenTime)}
-    todayHub={todayHubEntry}
+    todayHub={sidebar.drawerEntry(todayHub)}
     {containerHref}
     hidden={!layout.strip}
     inert={drawerOut || paneCovered()}
@@ -392,15 +386,16 @@
       {meTime}
       {timeHref}
       onOpenTime={sidebar.closeDrawerThen(onOpenTime)}
-      todayHub={todayHubEntry}
-      graph={graphEntry}
-      routines={routinesEntry}
-      goals={goalsEntry}
-      catalog={catalogEntry}
+      todayHub={sidebar.drawerEntry(todayHub)}
+      myWork={sidebar.drawerEntry(myWork)}
+      graph={sidebar.drawerEntry(graph)}
+      routines={sidebar.drawerEntry(routines)}
+      goals={sidebar.drawerEntry(goals)}
+      catalog={sidebar.drawerEntry(catalog)}
       {secretNav}
       onSecretNavOpened={() => void (sidebar.drawerOpen = false)}
-      reader={readerEntry}
-      library={libraryEntry}
+      reader={sidebar.drawerEntry(reader)}
+      library={sidebar.drawerEntry(library)}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,
