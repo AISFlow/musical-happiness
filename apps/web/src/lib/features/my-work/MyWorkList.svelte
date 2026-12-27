@@ -31,7 +31,7 @@
 
   let { entries, lens, scroller, above, reader, context, saving, actions }: Props = $props();
 
-  /** Pixels a row is taken to be until it is measured: a phone's is about this. */
+  /** Pixels a row is taken to be until it is measured: between a wide screen's 49 and a phone's 118. */
   const ROW = 76;
 
   let list = $state<HTMLUListElement>();

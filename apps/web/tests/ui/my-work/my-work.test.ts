@@ -204,6 +204,7 @@ describe('the quick actions', () => {
     expect(await stored(made, made.late, STATUS)).toBe('doing');
   });
 
+  // The next is after today, the 27th, which the week from the 20th is not: it is January 3.
   it('shows the next card of one that repeats, once it is done', async () => {
     const made = await world();
     await made.backend.patchCard(made.boardId, made.late.id, {
