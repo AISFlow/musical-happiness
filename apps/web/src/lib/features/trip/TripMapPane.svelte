@@ -60,6 +60,12 @@
     picked = next;
   }
 
+  function toggleWhole(): void {
+    wholeTrip = !wholeTrip;
+    // A stop of another day is not on the open note's map: it would stay chosen without a pin.
+    if (selected !== undefined && !mapped.numbers.has(selected)) picked = undefined;
+  }
+
   /** The day the map shows, when it shows one note's: its picture is of that day. */
   const shownDay = $derived(only ? (note?.dayDate ?? undefined) : undefined);
   /** The map service's picture of the days shown, where the trip may use it. */
@@ -105,7 +111,7 @@
           class="trip-map-scope"
           aria-pressed={wholeTrip}
           data-testid="trip-map-whole"
-          onclick={() => (wholeTrip = !wholeTrip)}
+          onclick={toggleWhole}
         >
           {m.trip_all_days()}
         </button>

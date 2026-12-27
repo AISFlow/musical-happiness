@@ -51,10 +51,12 @@ export interface DaySpend {
   over: boolean;
   /** Paid before or after the trip: no day of it, and not in its pace. */
   outside: boolean;
+  /** Its expenses are all without a rate: what it cost is not known, and not 0. */
+  unknown: boolean;
 }
 
 export interface DailyPace {
-  /** How many days the trip has; 0 without dates. */
+  /** How many days the trip has, as far as is known; 0 while it is not. */
   tripDays: number;
   /** A day's part of the budget; undefined without a budget or dates. */
   targetMinor: number | undefined;
@@ -80,22 +82,30 @@ export interface PaceInput {
   today: string;
   budgetMinor?: number | null | undefined;
   totalsByDay: readonly TripDayExpenseTotal[];
+  /** The days with an expense, those in no sum too. */
+  expenseDays?: Iterable<string>;
 }
 
-/** The first and the last day of the trip: its own dates, else those its notes have. */
+/**
+ * The first and the last day of the trip: its own dates, else the first and last that it and
+ * its notes name. One day named alone is no trip of one day: how long it goes on is not known.
+ */
 function tripSpan(input: PaceInput): [CalendarDate, CalendarDate] | undefined {
   const dates = (all: readonly (string | null | undefined)[]): CalendarDate[] =>
     all.flatMap((day) => (day ? (parseCalendarDate(day) ?? []) : [])).sort();
   const own = dates([input.startDate, input.endDate]);
   const all = own.length === 2 ? own : dates([...own, ...input.noteDays]);
   const [first, last] = [all[0], all.at(-1)];
-  return first && last ? [first, last] : undefined;
+  return first && last && (own.length === 2 || first !== last) ? [first, last] : undefined;
 }
 
 /** What the trip costs a day, against a day's part of its budget. */
 export function dailyPace(input: PaceInput): DailyPace {
   const span = tripSpan(input);
-  const within = (day: string): boolean => span !== undefined && day >= span[0] && day <= span[1];
+  // Without an end of its own the trip may go on past the last day named: a later one is its too.
+  const open = !input.endDate;
+  const within = (day: string): boolean =>
+    span !== undefined && day >= span[0] && (open || day <= span[1]);
   const tripDays = span ? daysBetween(span[0], span[1]) + 1 : 0;
   const spent = new Map(input.totalsByDay.map((one) => [one.dayDate, one.homeMinor]));
   const budget = input.budgetMinor ?? undefined;
@@ -106,7 +116,8 @@ export function dailyPace(input: PaceInput): DailyPace {
   // make each day look cheaper than it was.
   const until = span && (input.today > span[1] ? span[1] : parseCalendarDate(input.today));
   const begun = span && until && until >= span[0] ? daysBetween(span[0], until) + 1 : 0;
-  const activeDays = begun + paidDays.filter((day) => day > input.today).length;
+  const counted = begun > 0 ? (until ?? '') : '';
+  const activeDays = begun + paidDays.filter((day) => day > counted).length;
   const onTrip = paidDays.reduce((sum, day) => sum + (spent.get(day) ?? 0), 0);
   const whole = [...spent.values()].reduce((sum, one) => sum + one, 0);
 
@@ -114,7 +125,8 @@ export function dailyPace(input: PaceInput): DailyPace {
     span && tripDays <= MAX_STRIP_DAYS
       ? Array.from({ length: tripDays }, (_, at) => addDays(span[0], at))
       : [];
-  const days = [...new Set<string>([...everyDay, ...spent.keys()])].sort();
+  const expenseDays = new Set(input.expenseDays);
+  const days = [...new Set<string>([...everyDay, ...spent.keys(), ...expenseDays])].sort();
   const tallest = Math.max(1, target ?? 0, ...spent.values());
   return {
     tripDays,
@@ -132,6 +144,7 @@ export function dailyPace(input: PaceInput): DailyPace {
         part: spentMinor / tallest,
         over: !outside && target !== undefined && spentMinor > target,
         outside,
+        unknown: expenseDays.has(day) && !spent.has(day),
       };
     }),
   };

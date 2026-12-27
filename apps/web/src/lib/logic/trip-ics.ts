@@ -8,7 +8,7 @@
  * The `UID`s are those of the server's own export (`trip_exports.rs`), so that a calendar
  * given either file updates the events it has in place of adding them twice.
  */
-import { addDays, parseCalendarDate, type CalendarDate } from './dates.ts';
+import { addDays, daysBetween, parseCalendarDate, type CalendarDate } from './dates.ts';
 import { foldLine, icsMoment, icsText, icsUrl } from './ics.ts';
 import { placeName, type TimelineDay } from './trip-timeline.ts';
 import type { TripNotePlace } from './trip-wire.ts';
@@ -25,6 +25,8 @@ export interface TripCalendar {
 
 const STOP_MINUTES = 60;
 const DAY_MINUTES = 24 * 60;
+/** The last day a year of four digits has: an end after it is told by how long it takes. */
+const LAST_DAY = '9999-12-31';
 
 const compact = (date: CalendarDate): string => date.replaceAll('-', '');
 const dateOf = (text: string | null | undefined): CalendarDate | undefined =>
@@ -47,7 +49,9 @@ function floating(date: CalendarDate, minutes: number): string {
 /** Whole days, which leave the reader free in between: a calendar takes others for busy. */
 const allDay = (first: CalendarDate, last: CalendarDate): string[] => [
   `DTSTART;VALUE=DATE:${compact(first)}`,
-  `DTEND;VALUE=DATE:${compact(addDays(last, 1))}`,
+  last === LAST_DAY
+    ? `DURATION:P${String(daysBetween(first, last) + 1)}D`
+    : `DTEND;VALUE=DATE:${compact(addDays(last, 1))}`,
   'TRANSP:TRANSPARENT',
 ];
 
@@ -56,7 +60,9 @@ function stopLines(date: CalendarDate, place: TripNotePlace, start: number, end:
   return [
     `UID:${icsText(`trip-place-${place.noteId}-${String(place.ordinal)}@fvoci`)}`,
     `DTSTART:${floating(date, start)}`,
-    `DTEND:${floating(date, end)}`,
+    date === LAST_DAY && end >= DAY_MINUTES
+      ? `DURATION:PT${String(end - start)}M`
+      : `DTEND:${floating(date, end)}`,
     `SUMMARY:${icsText(placeName(place))}`,
     `LOCATION:${icsText(placeName(place))}`,
     `GEO:${place.lat.toFixed(6)};${place.lng.toFixed(6)}`,

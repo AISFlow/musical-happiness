@@ -85,6 +85,11 @@ test('the passport prints its page alone, and is saved as a file that needs no c
     page.waitForEvent('download'),
     page.getByTestId('trip-passport-save').click(),
   ]);
+  // Escape closes it also from inside the page, where the keys do not reach the dialog.
+  await preview.contentFrame().getByText('Example Inn').first().click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('trip-passport')).toHaveCount(0);
+  await expect(page.getByTestId('trip-passport-open')).toBeFocused();
   expect(saved.suggestedFilename()).toBe('synthetic-coast-trip-passport.html');
   const file = await context.newPage();
   const asked: string[] = [];

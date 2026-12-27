@@ -241,9 +241,13 @@ export function tripPassport(given: PassportInput): Passport {
   const trip = withinLimits(given.trip, given.limits);
   const input = { ...given, trip };
   const { settings } = trip;
-  const names = new Map(trip.travelers.map((one) => [one.userId ?? '', one.name]));
+  // A link's answer says of no traveler and of no mention which user it is: they name nobody.
+  const names = new Map(
+    trip.travelers.flatMap((one) => (one.userId ? [[one.userId, one.name] as const] : [])),
+  );
   const nameOf = (userId: string): string | undefined => names.get(userId);
-  const total = trip.daySummaries.reduce((sum, day) => sum + day.distanceKm, 0);
+  const days = tripTimeline(trip.extractedPlaces, trip.daySummaries);
+  const total = days.reduce((sum, day) => sum + day.distanceKm, 0);
   const asides = trip.notes.flatMap((note): PassportSection[] => {
     if (note.sectionKind === 'day') return [];
     const places = trip.extractedPlaces.filter((place) => place.noteId === note.id);
@@ -277,10 +281,7 @@ export function tripPassport(given: PassportInput): Passport {
     sections: [
       ...under(m.trip_travelers(), list([travelersPart(trip.travelers)])),
       ...group(m.trip_passport_overview(), asides),
-      ...group(
-        m.trip_passport_schedule(),
-        daySections(input, tripTimeline(trip.extractedPlaces, trip.daySummaries), nameOf),
-      ),
+      ...group(m.trip_passport_schedule(), daySections(input, days, nameOf)),
       ...under(m.trip_passport_lodging(), lodgingParts(input)),
       ...under(m.trip_passport_money(), moneyParts(input)),
     ],

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { TripFiles } from '$lib/features/trip/trip-files.ts';
 import TripHead from '$lib/features/trip/TripHead.svelte';
+import TripPassportButton from '$lib/features/trip/TripPassportButton.svelte';
 import TripPassportDialog from '$lib/features/trip/TripPassportDialog.svelte';
 import { saveBlob } from '$lib/save.ts';
 
@@ -23,7 +24,14 @@ const FILES: TripFiles = {
 const body = (words: string) => ({
   type: 'doc',
   content: [
-    { type: 'paragraph', content: [{ type: 'text', text: words }] },
+    {
+      type: 'paragraph',
+      // A mention as a link's answer has it: of nobody.
+      content: [
+        { type: 'text', text: words },
+        { type: 'mention', attrs: { userId: '' } },
+      ],
+    },
     { type: 'file', attrs: { fileId: 'boarding' } },
   ],
 });
@@ -57,32 +65,33 @@ const tripOf = (hides: { shareHideExpenses?: boolean; shareHideSensitiveNotes?: 
     ],
   });
 
-const page = (): string => screen.getByTestId<HTMLIFrameElement>('trip-passport-preview').srcdoc;
+const frame = () => screen.getByTestId<HTMLIFrameElement>('trip-passport-preview');
+const page = (): string => frame().srcdoc;
 const ALWAYS = ['Coast Trip', 'Ari', 'Pier', 'Bring a coat', 'Museum if it rains', 'KRW'];
 const MONEY = ['Villa', '₩213,000 left', 'Ari → Bom', 'Transfers'];
 const PRIVATE = ['Door code 4321', 'Hill Inn', 'boarding.pdf'];
 const MEMOS = ['Key box 99', 'receipt.pdf'];
 
-async function show(shared: boolean, hides = {}) {
-  const trip = tripOf(hides);
-  render(TripPassportDialog, { props: { open: true, trip, shared, files: FILES, locale: 'en' } });
-  await waitFor(() => {
-    expect(page()).toContain('Coast Trip');
-  });
+function show(shared: boolean, hides = {}): void {
+  const props = { open: true, trip: tripOf(hides), shared, files: FILES, locale: 'en' };
+  render(TripPassportDialog, { props });
+  expect(page()).toContain('Coast Trip');
 }
-function expectPage(has: string[], not: string[]): void {
-  const text = page();
-  expect(has.filter((words) => !text.includes(words))).toEqual([]);
-  expect(not.filter((words) => text.includes(words))).toEqual([]);
+/** What the page has and has not, once the names of its files are read. */
+async function expectPage(has: string[], not: string[]): Promise<void> {
+  await waitFor(() => {
+    expect(has.filter((words) => !page().includes(words))).toEqual([]);
+  });
+  expect(not.filter((words) => page().includes(words))).toEqual([]);
 }
 
 it('is of the whole trip on the reader’s own, less what they leave out', async () => {
-  await show(false);
-  expectPage([...ALWAYS, ...PRIVATE, ...MEMOS, 'Villa', '₩213,000 left'], []);
+  show(false);
+  await expectPage([...ALWAYS, ...PRIVATE, ...MEMOS, 'Villa', '₩213,000 left'], []);
   await fireEvent.click(screen.getByTestId('trip-passport-with-notes'));
-  expectPage([...ALWAYS, 'Villa'], [...PRIVATE, ...MEMOS]);
+  await expectPage([...ALWAYS, 'Villa'], [...PRIVATE, ...MEMOS]);
   await fireEvent.click(screen.getByTestId('trip-passport-with-money'));
-  expectPage(ALWAYS, [...MONEY, ...PRIVATE, ...MEMOS, 'Budget']);
+  await expectPage(ALWAYS, [...MONEY, ...PRIVATE, ...MEMOS, 'Budget']);
 });
 
 it.each([
@@ -90,21 +99,78 @@ it.each([
   ['its expenses', { shareHideExpenses: true }, PRIVATE, [...MONEY, ...MEMOS, 'Budget']],
   ['its private notes', { shareHideSensitiveNotes: true }, ['Villa'], [...PRIVATE, ...MEMOS]],
 ])('of a link that hides %s has that, with nothing to choose', async (_what, hides, has, not) => {
-  await show(true, hides);
+  show(true, hides);
   expect(screen.queryByRole('checkbox')).toBeNull();
-  expectPage([...ALWAYS, ...has], not);
+  // A link says of no traveler and of no mention which user it is.
+  await expectPage([...ALWAYS, ...has], [...not, 'coat@']);
 });
 
 it('is saved as the page shown, under the name of the trip', async () => {
-  await show(false);
+  show(false);
+  await expectPage(PRIVATE, []);
   await fireEvent.click(screen.getByTestId('trip-passport-save'));
   const [file, name] = vi.mocked(saveBlob).mock.calls[0] ?? expect.fail('nothing was saved');
   expect(name).toBe('coast-trip-passport.html');
   expect(await file.text()).toBe(page());
   // The frame is of the app's own origin, to be printed from: so no script may run in it.
-  expect(screen.getByTestId('trip-passport-preview').getAttribute('sandbox')).not.toContain(
-    'allow-scripts',
+  expect(frame().getAttribute('sandbox')).not.toContain('allow-scripts');
+});
+
+it('lets go of what its link comes to hide, on its way and open, before it is saved or printed', async () => {
+  const props = { trip: tripOf(), shared: true, files: FILES, locale: 'en' };
+  const { rerender } = render(TripPassportButton, { props });
+  const refresh = (stricter: object) => rerender({ trip: tripOf(stricter) });
+  await fireEvent.click(screen.getByTestId('trip-passport-open'));
+  await refresh({ shareHideExpenses: true });
+  await screen.findByTestId('trip-passport-preview');
+  await expectPage(PRIVATE, [...MONEY, ...MEMOS]);
+  const print = vi.spyOn(frame().contentWindow ?? expect.fail('no page'), 'print');
+  print.mockImplementation(() => undefined);
+  await fireEvent.load(frame());
+  await refresh({ shareHideExpenses: true, shareHideSensitiveNotes: true });
+  await expectPage(ALWAYS, [...MONEY, ...PRIVATE, ...MEMOS]);
+  await fireEvent.click(screen.getByTestId('trip-passport-save'));
+  expect(await vi.mocked(saveBlob).mock.calls[0]?.[0].text()).toBe(page());
+  // The frame still has the page before it: it is printed once the new one is drawn.
+  await fireEvent.click(screen.getByTestId('trip-passport-print'));
+  expect(print).not.toHaveBeenCalled();
+  await fireEvent.load(frame());
+  expect(print).toHaveBeenCalledOnce();
+});
+
+it('is there before the names of its files, which are asked for a few at a time', async () => {
+  const answers: (() => void)[] = [];
+  const details = vi.fn(
+    (id: string) =>
+      new Promise<{ name: string; size: number }>((done) => {
+        answers.push(() => {
+          done({ name: `${id}.pdf`, size: 1 });
+        });
+      }),
   );
+  const receipts = Array.from({ length: 9 }, (_, at) => `r${String(at)}`);
+  const trip = tripOf();
+  trip.expenses = [{ ...(trip.expenses[0] ?? expect.fail('none')), fileIds: receipts }];
+  const props = { open: true, trip, shared: false, files: { ...FILES, details }, locale: 'en' };
+  const { unmount } = render(TripPassportDialog, { props });
+  expect(page()).toContain('<td>Voucher</td>');
+  expect(details).toHaveBeenCalledTimes(4);
+  for (const answer of answers.splice(0)) answer();
+  await expectPage(['boarding.pdf', 'r2.pdf', '<td>Voucher</td>'], ['r3.pdf']);
+  expect(details).toHaveBeenCalledTimes(8);
+  unmount();
+  for (const answer of answers.splice(0)) answer();
+  await new Promise((done) => setTimeout(done));
+  expect(details).toHaveBeenCalledTimes(8);
+});
+
+it('is closed by Escape pressed in its page', async () => {
+  show(false);
+  await fireEvent.load(frame());
+  await fireEvent.keyDown(frame().contentDocument ?? expect.fail('no page'), { key: 'Escape' });
+  await waitFor(() => {
+    expect(screen.queryByTestId('trip-passport')).toBeNull();
+  });
 });
 
 it('a link’s reader saves the trip as a calendar, or is told why there is none', async () => {

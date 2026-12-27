@@ -8,6 +8,7 @@
  */
 import { icsUrl } from './ics.ts';
 import { parseLocationText } from './trip-location.ts';
+import { trimSeparators } from './trip-places.ts';
 import type { NotePlace, SharedTripSnapshot } from './trip-wire.ts';
 import { escapeXml } from './xml.ts';
 
@@ -91,28 +92,56 @@ const LINE_KINDS: Readonly<Record<string, NoteLine['kind']>> = {
 };
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-const AROUND = /^[\s\-–—~·:;.!?|,()[\]→]+|[\s\-–—~·:;.!?|,()[\]→]+$/g;
-
 /** Whether a line says nothing but its one place, which the schedule has: a time, a name, where it is. */
 function saysOnlyPlace(text: string, places: readonly NotePlace[]): boolean {
   const [place] = places;
   if (!place || places.length > 1) return false;
   const link = /https?:\/\/\S+/.exec(text)?.[0] ?? '';
   const isMap = link !== '' && parseLocationText(link) !== undefined;
-  const rest = [/^\s*\d{1,2}:\d{2}/, place.label, isMap ? link : '']
-    .reduce<string>((left, part) => left.replace(part, ''), text)
-    .replace(AROUND, '');
+  const rest = trimSeparators(
+    [/^\s*\d{1,2}:\d{2}/, place.label, isMap ? link : ''].reduce<string>(
+      (left, part) => left.replace(part, ''),
+      text,
+    ),
+  );
   return rest === '' || (!rest.includes('://') && parseLocationText(rest) !== undefined);
 }
 
+const hrefOf = ({ marks }: BodyNode): string =>
+  textOf(marks?.find((mark) => mark.type === 'link')?.attrs?.href);
+
+/** `nodes` with the neighbouring texts of one link as one: a part of its words may be bold. */
+function wholeLinks(nodes: readonly BodyNode[]): BodyNode[] {
+  const whole: BodyNode[] = [];
+  for (const node of nodes) {
+    const last = whole.at(-1);
+    if (last?.type === 'text' && node.type === 'text' && hrefOf(last) === hrefOf(node)) {
+      whole[whole.length - 1] = { ...last, text: textOf(last.text) + textOf(node.text) };
+    } else whole.push(node);
+  }
+  return whole;
+}
+
+const MAIL = /^mailto:([^\s@?]+(?:@[^\s@?]+)+)(?:\?|$)/i;
+
 /**
- * A text with where its link goes, unless it says so itself: on paper nothing can be pressed.
- * Not the link of a place, where `placed`: the schedule has that.
+ * A text with where its link goes, a page or a mail address, unless it says so itself: on
+ * paper nothing can be pressed. Not the link of a place, where `placed`: the schedule has that.
  */
-function linkedText({ text = '', marks }: BodyNode, placed = false): string {
-  const href = icsUrl(textOf(marks?.find((mark) => mark.type === 'link')?.attrs?.href));
-  if (!href || text.includes('://') || (placed && parseLocationText(href))) return text;
-  return `${text} (${href})`;
+function linkedText(node: BodyNode, placed = false): string {
+  const text = textOf(node.text);
+  const href = hrefOf(node);
+  const mail = MAIL.exec(href)?.[1];
+  if (mail) return text.includes(mail) ? text : `${text} (${mail})`;
+  const page = icsUrl(href);
+  if (!page || text.includes('://') || (placed && parseLocationText(page))) return text;
+  return `${text} (${page})`;
+}
+
+/** The title of a bookmark with its address, or the one of them it has. */
+function bookmarkText({ title, url }: Readonly<Record<string, unknown>>): string {
+  const [name, address] = [textOf(title).trim(), textOf(url).trim()];
+  return name && address ? `${name} (${address})` : name || address;
 }
 
 const TASK = { open: '☐', done: '☑' } as const;
@@ -140,7 +169,7 @@ export function noteLines(
     if (type === 'text') return linkedText(node);
     if (type === 'hardBreak') return '\n';
     if (type === 'inlineMath' || type === 'blockMath') return textOf(attrs?.latex);
-    if (type === 'bookmarkCard') return `${textOf(attrs?.title)} (${textOf(attrs?.url)})`;
+    if (type === 'bookmarkCard') return bookmarkText(attrs ?? {});
     const name = type === 'mention' ? nameOf(textOf(attrs?.userId)) : undefined;
     return name ? `@${name}` : '';
   };
@@ -154,8 +183,9 @@ export function noteLines(
       const kind = LINE_KINDS[node.type ?? ''];
       const inside = node.content ?? [];
       if (kind) {
-        const text = inside.map(wordsOf).join('');
-        const unlinked = inside
+        const words = wholeLinks(inside);
+        const text = words.map(wordsOf).join('');
+        const unlinked = words
           .map((one) => (one.type === 'text' ? linkedText(one, true) : wordsOf(one)))
           .join('');
         const named = places.filter((place) => place.line === at);

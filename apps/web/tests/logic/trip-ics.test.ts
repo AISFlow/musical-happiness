@@ -111,6 +111,17 @@ describe('a stop', () => {
   );
 });
 
+it('tells how long an event takes where its end would be in a year of five digits', () => {
+  const dates = { startDate: '9999-12-30', endDate: '9999-12-31' };
+  const late = [notePlace('d1', 1, { time: '22:00' }), notePlace('d1', 2, { time: '23:30' })];
+  expect(calendar(late, dates, '9999-12-31')?.match(/^(DTEND|DURATION).*$/gm)).toEqual([
+    'DURATION:P2D',
+    'DURATION:P1D',
+    'DTEND:99991231T230000',
+    'DURATION:PT60M',
+  ]);
+});
+
 it('is no file where nothing has a date, and the trip’s days alone where its notes have none', () => {
   const place = notePlace('d1', 1, { time: '09:00' });
   for (const date of ['', '2031-02-30']) expect(calendar([place], {}, date)).toBeUndefined();

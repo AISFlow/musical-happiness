@@ -139,12 +139,19 @@
     {/each}
     {#if chosen}
       {@const p = at(chosen)}
-      <!-- Drawn again over the pins beside it: its own stays in the order of the days, for the keys. -->
+      <!--
+        Drawn again over the pins beside it, and pressed where it is seen: its own stays in the
+        order of the days, for the keys, and a pin beside it keeps the room around its dot.
+      -->
       <g
-        class="map-pin over"
+        class="map-pin"
+        data-pin={chosen.id}
         data-selected
         aria-hidden="true"
         transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
+        onclick={() => {
+          onSelect(chosen.id);
+        }}
       >
         <circle class="pin-dot" r="15" />
         <text text-anchor="middle" dy="4">{numbers.get(chosen.id) ?? ''}</text>
@@ -199,9 +206,6 @@
   }
   .map-pin[data-selected] .pin-dot {
     fill: var(--destructive);
-  }
-  .map-pin.over {
-    pointer-events: none;
   }
   .map-pin:focus-visible .pin-dot {
     stroke: var(--ring);

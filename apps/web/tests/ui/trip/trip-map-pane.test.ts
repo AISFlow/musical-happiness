@@ -90,7 +90,8 @@ it('chooses a stop on both, tells where it is, and lets it go when pressed again
   await fireEvent.click(screen.getByRole('button', { name: '① Pier' }));
   expect(names('trip-timeline-stop', true)).toEqual(['Pier']);
   expect(scrolled.mock.contexts).toEqual([screen.getByText('Pier').closest('[data-stop]')]);
-  await fireEvent.click(screen.getByRole('button', { name: '① Pier' }));
+  // Pressed where it is seen, over any pin at the same spot.
+  await fireEvent.click(document.querySelector('.map-pin[aria-hidden]') ?? expect.fail('no pin'));
   expect(names('trip-timeline-stop', true)).toEqual([]);
 });
 
@@ -122,6 +123,9 @@ it('shows the whole trip for a stop the map of the overview leaves out, and no l
   expect(screen.getByTestId('trip-map-whole')).toHaveAttribute('aria-pressed', 'true');
   expect(names('trip-map-pin', true)).toEqual(['① Ridge']);
   expect(screen.queryByRole('link')).toBeNull();
+  // Back to the overview's map, which has no pin for it.
+  await fireEvent.click(screen.getByTestId('trip-map-whole'));
+  expect(names('trip-timeline-stop', true)).toEqual([]);
 });
 
 it('gives the vector map the stop chosen, and no pins anew as the same trip is read again', async () => {

@@ -342,10 +342,13 @@ describe('the budget', () => {
     expect(screen.queryByTestId('trip-spend-unmapped')).toBeNull();
   });
 
-  it('names what its sums leave out, with a budget or without', () => {
-    show(withBudget(null, {}));
+  it('names what its sums leave out, and brings a day of that alone into view', async () => {
+    const euro = expense({ id: 'e', amountMinor: 1, currency: 'EUR', expenseDate: '2031-06-20' });
+    show(shownTrip({ expenses: [...EXPENSES, { ...euro, title: 'Late fee' }] }));
     expect(screen.queryByRole('meter')).toBeNull();
-    expect(screen.getByTestId('trip-spend-unmapped')).toHaveTextContent('USD expenses');
+    expect(screen.getByTestId('trip-spend-unmapped')).toHaveTextContent('EUR expenses');
+    await fireEvent.click(screen.getByRole('button', { name: /^6\/20: not converted/ }));
+    expect(titles()).toEqual(['Late fee']);
   });
 });
 
@@ -448,6 +451,8 @@ describe('copying the settlement', () => {
     const button = screen.getByTestId('trip-settle-copy');
     expect(button).toBeDisabled();
     expect(button).toHaveTextContent('Updating the settlement…');
+    expect(screen.getByTestId('trip-spend')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('trip-spend-stale')).toBeNull();
     // As a person presses it: an event made by hand reaches a disabled button, a press does not.
     button.click();
     expect(writeText).not.toHaveBeenCalled();
@@ -456,6 +461,7 @@ describe('copying the settlement', () => {
     await rerender({ ...props, edit: editing({ settlementState: 'unread', load }) });
     expect(button).toBeDisabled();
     expect(screen.getByTestId('trip-settle-unread')).toHaveTextContent('Could not read the latest');
+    expect(screen.getByTestId('trip-spend-stale')).toHaveTextContent('before the latest change');
     await fireEvent.click(screen.getByTestId('trip-settle-reread'));
     expect(load).toHaveBeenCalledOnce();
     expect(screen.getByRole('heading', { name: 'Settle up' })).toHaveFocus();

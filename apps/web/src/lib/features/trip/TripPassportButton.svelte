@@ -1,6 +1,7 @@
 <!--
   Opens the passport of a trip (`TripPassportDialog`), whose code is fetched the first time.
-  Each opening is of the trip as it is then.
+  Of the reader's own trip each opening is of it as it is then. A trip read by its link is
+  given as it is now, also while the code is on its way: its link may come to hide more.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -47,7 +48,13 @@
   {#snippet children(TripPassportDialog)}
     {#if opened}
       {#key opened}
-        <TripPassportDialog bind:open trip={opened.trip} {shared} {files} {locale} />
+        <TripPassportDialog
+          bind:open
+          trip={shared ? trip : opened.trip}
+          {shared}
+          {files}
+          {locale}
+        />
       {/key}
     {/if}
   {/snippet}

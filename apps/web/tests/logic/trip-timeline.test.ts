@@ -34,6 +34,9 @@ describe('the stops of a day', () => {
       (ordinal) => `${withWay.includes(ordinal) ? '+' : ''}${times[ordinal - 1] ?? ''} P${ordinal}`,
     );
     expect(told(places)).toEqual(expected);
+    // Its sums are of the ways it shows, of a km and ten minutes each.
+    const [first] = tripTimeline(places, [day('a', places)]);
+    expect([first?.distanceKm, first?.minutes]).toEqual([withWay.length, withWay.length * 10]);
   });
 });
 
@@ -57,7 +60,7 @@ describe('the days', () => {
 });
 
 describe('a place chosen, as its note changes', () => {
-  const chosen = notePlace('a', 2, { lat: 10, lng: 20 });
+  const chosen = notePlace('a', 2, { lat: 10, lng: 20, time: '18:00', label: 'Hotel ' });
   it.each([
     [
       'moved by another named before it',
@@ -76,6 +79,15 @@ describe('a place chosen, as its note changes', () => {
       'a:1',
     ],
     [
+      'of two at one spot, that of its time and name, though farther in number',
+      [
+        ['a', 2, 10, '08:00'],
+        ['a', 5, 10, '18:00', 'Hotel'],
+        ['a', 3, 10, '18:00', 'Bar'],
+      ],
+      'a:5',
+    ],
+    [
       'gone from its note',
       [
         ['a', 2, 1],
@@ -84,7 +96,9 @@ describe('a place chosen, as its note changes', () => {
       undefined,
     ],
   ] as const)('%s', (_what, now, found) => {
-    const places = now.map(([note, ordinal, lat]) => notePlace(note, ordinal, { lat, lng: 20 }));
+    const places = now.map(([note, ordinal, lat, time, label = '']) =>
+      notePlace(note, ordinal, { lat, lng: 20, time, label }),
+    );
     const again = placeAgain(places, chosen);
     expect(again && `${again.noteId}:${String(again.ordinal)}`).toBe(found);
   });

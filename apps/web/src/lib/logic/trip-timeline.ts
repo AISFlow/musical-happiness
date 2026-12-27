@@ -24,6 +24,7 @@ export interface TimelineDay {
   noteId: string;
   dayDate: string | undefined;
   stops: TimelineStop[];
+  /** The way of the day: of the legs shown alone, where its times leave out some of its note's. */
   distanceKm: number;
   minutes: number;
 }
@@ -55,31 +56,39 @@ export function tripTimeline(
       before = place;
       return { id: placeKey(place), place, leg: follows ? leg : undefined };
     });
+    const shownLegs = stops.flatMap(({ leg }) => leg ?? []);
+    const whole = shownLegs.length === day.legs.length;
+    const sum = (of: 'distanceKm' | 'minutes'): number =>
+      whole ? day[of] : shownLegs.reduce((all, leg) => all + leg[of], 0);
     return {
       noteId: day.noteId,
       dayDate: day.dayDate ?? undefined,
       stops,
-      distanceKm: day.distanceKm,
-      minutes: day.minutes,
+      distanceKm: sum('distanceKm'),
+      minutes: sum('minutes'),
     };
   });
 }
 
 /**
  * A place chosen, found again among `places` as its note is written: by where it is, as its
- * number moves when a place is named before it; of several there, the one nearest its number.
+ * number moves when a place is named before it. Of several there (a hotel in the morning and
+ * in the evening), the one with its time and its name, then the one nearest its number.
  */
 export function placeAgain(
   places: readonly TripNotePlace[],
   chosen: TripNotePlace,
 ): TripNotePlace | undefined {
+  const changed = (place: TripNotePlace): number =>
+    Number((place.time ?? '') !== (chosen.time ?? '')) +
+    Number(place.label.trim() !== chosen.label.trim());
   const away = (place: TripNotePlace): number => Math.abs(place.ordinal - chosen.ordinal);
   return places
     .filter(
       (place) =>
         place.noteId === chosen.noteId && place.lat === chosen.lat && place.lng === chosen.lng,
     )
-    .sort((a, b) => away(a) - away(b))[0];
+    .sort((a, b) => changed(a) - changed(b) || away(a) - away(b))[0];
 }
 
 /** A place's name, or where it is for one without. */

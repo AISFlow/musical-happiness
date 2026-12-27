@@ -124,10 +124,37 @@ describe('a note as lines', () => {
     ['Pier — https://www.google.com/maps/@1,2,15z', []],
     ['Pier https://www.google.com/maps/@1,2,15z bring cash', ['bring cash']],
     ['09:00 Pier 1.0, 2.0 https://menu.example', ['menu.example']],
-  ])('leaves out a line only where the schedule says all of it: %s', (line, kept) => {
+    [`Pier 1.0, 2.0 a${' '.repeat(80_000)}b`, ['a ', ' b']],
+  ])('leaves out a line only where the schedule says all of it: %.40s', (line, kept) => {
+    const from = performance.now();
     const left = lines([p(text(line))]);
-    expect(left).toHaveLength(kept.length);
-    for (const [at, words] of kept.entries()) expect(left[at]).toContain(words);
+    expect(performance.now() - from).toBeLessThan(1_000);
+    expect(left).toHaveLength(Math.min(kept.length, 1));
+    for (const words of kept) expect(left[0]).toContain(words);
+  });
+
+  const stay = 'https://stay.example/7';
+  const bold = (words: string, href: string): Node => {
+    const { marks, ...rest } = text(words, href);
+    return { ...rest, marks: [{ type: 'bold' }, ...(marks as Node[])] };
+  };
+  it.each([
+    ['a link partly bold', p(bold('Boo', stay), text('king', stay)), `Booking (${stay})`],
+    [
+      'a mail link',
+      p(text('Help', 'mailto:help@example.com?subject=x')),
+      'Help (help@example.com)',
+    ],
+    [
+      'one that says so',
+      p(text('help@example.com', 'mailto:help@example.com')),
+      'help@example.com',
+    ],
+    ['a mail link of none', p(text('Help', 'mailto:javascript:x')), 'Help'],
+    ['a bookmark', node('bookmarkCard', [], { title: 'Inn', url: stay }), `Inn (${stay})`],
+    ['one without an address', node('bookmarkCard', [], { title: 'Inn', url: ' ' }), 'Inn'],
+  ])('writes where %s goes, once', (_what, line, told) => {
+    expect(lines([line])).toEqual([`0 ${told}`]);
   });
 });
 

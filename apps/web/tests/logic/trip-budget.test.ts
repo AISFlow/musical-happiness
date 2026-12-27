@@ -54,9 +54,16 @@ describe('the pace of a trip', () => {
       [2, 2, 125],
     ],
     ['without any date', { startDate: null, endDate: null }, [0, 0, undefined]],
+    ['of one day known alone', { endDate: null, noteDays: ['2031-05-01'] }, [0, 0, undefined]],
+    [
+      'gone on after the last day known, its end open',
+      { endDate: null, noteDays: ['2031-04-30'], today: '2031-05-09' },
+      [2, 3, 83],
+    ],
   ] as [string, Partial<PaceInput>, (number | undefined)[]][])('%s', (_what, given, expected) => {
     const pace = dailyPace({ ...trip, ...given });
     expect([pace.tripDays, pace.activeDays, pace.averageMinor]).toEqual(expected);
+    expect([pace.outsideMinor, pace.days.some((one) => one.outside)]).toEqual([0, false]);
   });
 
   it('marks each day over its part of the budget, and one outside the trip apart', () => {
@@ -74,9 +81,15 @@ describe('the pace of a trip', () => {
   });
 
   it('has only the days with expenses of a trip too long to show day by day', () => {
-    const long = dailyPace({ ...trip, endDate: '2031-12-31' });
+    const expenseDays = ['2031-05-02', '2031-07-01'];
+    const long = dailyPace({ ...trip, endDate: '2031-12-31', expenseDays });
     expect(long.tripDays).toBeGreaterThan(MAX_STRIP_DAYS);
-    expect(long.days.map((one) => one.day)).toEqual(['2031-05-01', '2031-05-02']);
+    // The last is of an expense without a rate alone, which is in no sum.
+    expect(long.days.map((one) => [one.day, one.unknown])).toEqual([
+      ['2031-05-01', false],
+      ['2031-05-02', false],
+      ['2031-07-01', true],
+    ]);
   });
 });
 

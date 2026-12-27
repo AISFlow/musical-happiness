@@ -56,7 +56,7 @@
             type="button"
             aria-pressed={day === one.day}
             aria-label={[
-              `${shortDate(one.day)}: ${money(one.spentMinor)}`,
+              `${shortDate(one.day)}: ${one.unknown ? m.trip_pace_unknown() : money(one.spentMinor)}`,
               one.over ? m.trip_pace_over() : one.outside ? m.trip_pace_outside() : '',
             ]
               .filter(Boolean)

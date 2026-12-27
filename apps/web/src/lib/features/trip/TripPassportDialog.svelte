@@ -2,20 +2,26 @@
   The passport of a trip: the page as it is printed, in a frame where no script runs, to
   print from there or to save as one HTML file that reads without a connection. On the
   reader's own trip they choose whether the money and the private notes go in; of a trip
-  read by its link it has what the link shows, and there is nothing to choose. The trip is
-  the one there was as this opened: one read again meanwhile does not redraw the page.
+  read by its link it has what the link shows now, and there is nothing to choose. The page
+  is there at once: the names of the files attached come into it as they are read.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
   import PrinterIcon from '@lucide/svelte/icons/printer';
   import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
+  import { on } from 'svelte/events';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { dateOfInstant } from '$lib/logic/dates.ts';
-  import { linkLimits, passportHtml, passportName } from '$lib/logic/trip-passport.ts';
+  import {
+    linkLimits,
+    passportHtml,
+    passportName,
+    withinLimits,
+  } from '$lib/logic/trip-passport.ts';
   import { browserTimeZone } from '$lib/regional.ts';
   import { fileName, saveBlob } from '$lib/save.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -35,46 +41,85 @@
     locale: string;
   }
 
-  let { open = $bindable(), trip: given, shared, files, locale }: Props = $props();
+  let { open = $bindable(), trip, shared, files, locale }: Props = $props();
 
+  /** How many names are asked for at once: the server reads the whole trip for each. */
+  const AT_ONCE = 4;
   const uid = $props.id();
-  const trip = untrack(() => given);
   const today = dateOfInstant(Date.now(), browserTimeZone());
   let money = $state(true);
   let privateNotes = $state(true);
   let frame = $state<HTMLIFrameElement | null>(null);
-  /** The names of the files attached, once read; they are not known at first. */
-  let fileNames = $state.raw<ReadonlyMap<string, string>>();
+  /** The names of the files attached read so far; the others are called vouchers. */
+  let fileNames = $state.raw<ReadonlyMap<string, string>>(new Map());
+
+  const limits = $derived(shared ? linkLimits(trip) : { money, privateNotes });
+  const html = $derived(
+    passportHtml(tripPassport({ trip, limits, fileNames, language: getLocale(), locale, today })),
+  );
 
   $effect(() => {
     let alive = true;
-    const ids = [...new Set(attachedFiles(trip).map((one) => one.fileId))];
-    void Promise.all(ids.map(async (id) => [id, (await files.details(id)).name] as const)).then(
-      (read) => {
-        if (alive) fileNames = new Map(read);
-      },
-    );
+    const all = attachedFiles(withinLimits(trip, limits)).map((one) => one.fileId);
+    const known = untrack(() => fileNames);
+    const ids = [...new Set(all)].filter((id) => !known.has(id));
+    const readNames = async (): Promise<void> => {
+      for (let at = 0; at < ids.length; at += AT_ONCE) {
+        const some = ids.slice(at, at + AT_ONCE);
+        const read = await Promise.all(
+          some.map(async (id) => [id, (await files.details(id)).name] as const),
+        );
+        if (!alive) return;
+        fileNames = new Map([...fileNames, ...read]);
+      }
+    };
+    void readNames();
     return () => {
       alive = false;
     };
   });
 
-  const html = $derived(
-    fileNames &&
-      passportHtml(
-        tripPassport({
-          trip,
-          limits: untrack(() => shared) ? linkLimits(trip) : { money, privateNotes },
-          fileNames,
-          language: getLocale(),
-          locale,
-          today,
-        }),
-      ),
-  );
+  /** The page the frame has drawn: a newer one, which may tell less, takes a moment to come. */
+  let drawn: string | undefined;
+  /** Print was pressed before the newest page was drawn. */
+  let printing = false;
+  /** How far down the reader is in the page, which a newer one takes up. */
+  let scrolled = 0;
+  $effect.pre(() => {
+    if (html !== drawn && drawn !== undefined && frame?.srcdoc === drawn) {
+      scrolled = frame.contentWindow?.scrollY ?? 0;
+    }
+  });
+
+  function print(): void {
+    printing = drawn !== html;
+    if (!printing) frame?.contentWindow?.print();
+  }
+
+  function onEscape(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    open = false;
+  }
+
+  /** Keys pressed in the page stay in it: Escape is taken there to close the dialog, as beside it. */
+  function follow(node: HTMLIFrameElement): () => void {
+    let leavePage: (() => void) | undefined;
+    const leaveFrame = on(node, 'load', () => {
+      leavePage?.();
+      const page = node.contentDocument;
+      leavePage = page ? on(page, 'keydown', onEscape) : undefined;
+      drawn = node.srcdoc;
+      if (scrolled > 0) node.contentWindow?.scrollTo(0, scrolled);
+      if (printing) print();
+    });
+    return () => {
+      leaveFrame();
+      leavePage?.();
+    };
+  }
 
   function save(): void {
-    if (html === undefined) return;
     const name = fileName(passportName(trip.container.title), '.html', 'passport');
     saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), name);
   }
@@ -124,29 +169,21 @@
       bind:this={frame}
       title={m.trip_passport_preview()}
       sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox"
-      srcdoc={html ?? ''}
-      aria-busy={html === undefined}
+      srcdoc={html}
       data-testid="trip-passport-preview"
+      {@attach follow}
     ></iframe>
     <Dialog.Footer>
       <Button
         variant="outline"
         class="roomy:min-h-touch"
-        aria-disabled={html === undefined}
         data-testid="trip-passport-save"
         onclick={save}
       >
         <DownloadIcon />
         {m.trip_passport_save()}
       </Button>
-      <Button
-        class="roomy:min-h-touch"
-        aria-disabled={html === undefined}
-        data-testid="trip-passport-print"
-        onclick={() => {
-          if (html !== undefined) frame?.contentWindow?.print();
-        }}
-      >
+      <Button class="roomy:min-h-touch" data-testid="trip-passport-print" onclick={print}>
         <PrinterIcon />
         {m.trip_passport_print()}
       </Button>

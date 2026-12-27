@@ -138,6 +138,7 @@
       : undefined,
   );
 
+  const paidDays = $derived(new Set(trip.expenses.map((one) => one.expenseDate)));
   const pace = $derived(
     dailyPace({
       startDate: trip.settings.startDate,
@@ -146,9 +147,9 @@
       today,
       budgetMinor: trip.settlement?.budgetHomeMinor,
       totalsByDay: trip.settlement?.totalsByDay ?? [],
+      expenseDays: paidDays,
     }),
   );
-  const paidDays = $derived(new Set(trip.expenses.map((one) => one.expenseDate)));
   const kinds = $derived(
     categoryBuckets(EXPENSE_CATEGORIES, trip.settlement?.totalsByCategory ?? [], trip.expenses),
   );
@@ -226,8 +227,17 @@
 
   {#if trip.settlement}
     {#if listed || typeof trip.settlement.budgetHomeMinor === 'number'}
-      <section class="block" aria-labelledby="spend-title" data-testid="trip-spend">
+      <section
+        class="block"
+        aria-labelledby="spend-title"
+        aria-busy={edit?.settlementState === 'updating'}
+        data-testid="trip-spend"
+      >
         <h2 id="spend-title" class="block-title">{m.trip_spend_title()}</h2>
+        <!-- The settlement below announces it, with the button to read it again. -->
+        {#if edit?.settlementState === 'unread'}
+          <p class="muted" data-testid="trip-spend-stale">{m.trip_spend_stale()}</p>
+        {/if}
         <BudgetGauge settlement={trip.settlement} {locale} />
         {#if listed}
           <DailyPace
