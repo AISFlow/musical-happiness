@@ -457,22 +457,14 @@ fn what_goes_to_the_client_leaves_out_what_comes_to_nothing() {
     ];
     let first = values(json!({"n": "4"}));
     let empty = values(json!({}));
-    let cards = [
-        ComputedCard {
-            id: "a",
-            parent_id: "",
-            properties: &first,
-            created_at: 0,
-            updated_at: 0,
-        },
-        ComputedCard {
-            id: "b",
-            parent_id: "",
-            properties: &empty,
-            created_at: 0,
-            updated_at: 0,
-        },
-    ];
+    let card = |id, properties| ComputedCard {
+        id,
+        parent_id: "",
+        properties,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let cards = [card("a", &first), card("b", &empty)];
     let plan = ComputedPlan::of(&definitions).expect("a plan");
     let computed = plan.evaluate(&BoardCards {
         definitions: &definitions,
