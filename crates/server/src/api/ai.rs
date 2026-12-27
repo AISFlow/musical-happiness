@@ -73,9 +73,15 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 /// course that the user reads, together with the extracted text of files currently
 /// attached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),
 /// and what is asked (`action`, and `prompt`, the user's own words), to the provider of
-/// the organization's assistant, and answers with its suggestion. The `quiz` action is
-/// available for course units alone (400 at `action` for a card or a page). Nothing of
-/// the block is changed: the user takes the suggestion, or leaves it. A guest of the
+/// the organization's assistant, and answers with its suggestion. With an `excerpt`, only
+/// that part of the body is sent: 400 at `excerpt` (`invalid`) unless the body holds each
+/// of its lines in their order, so that nothing else is sent under a block's name. The
+/// `quiz` action is available for course units alone (400 at `action` for a card or a
+/// page). `extract_actions` and `draft_flashcards` answer with `drafts` in place of a
+/// text: at most 25 action items or 20 flashcards, each held to its limits, one that is
+/// not as asked left out. `improve` takes no `excerpt` (400), and flashcards are 403
+/// (`plan_limit`) where the organization's plan has none. Nothing of the block is changed
+/// and no card is made: the user takes the suggestion, or leaves it. A guest of the
 /// workspace is not answered, as the workspace is not there for them (404). A block of
 /// another container, a block that is no card, page, or course unit, and anything of a
 /// diary (including its attachments) are not found (404), and nothing is sent; who may
@@ -92,16 +98,17 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 /// does not fit in what is left is cut, and the rewrite of a cut document could not
 /// replace the body. A summary, checklist, or quiz of it is answered. Then the hourly
 /// limits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the
-/// request is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).
+/// request is 503 (`ai_unavailable`), as is an answer that holds no drafts where they
+/// were asked for, and a model that declines is 409 (`ai_refused`).
 ///
 /// With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
-/// events whose data is `{"text": …}`, the text that follows, then one `done` event
-/// whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its
-/// length limit: a beginning, and no rewrite to put in place of the body). A comment
-/// (`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.
-/// A stream that breaks off ends with an `error`
-/// event whose data is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`),
-/// and what came before it is not to be used. Otherwise the answer is the
+/// events whose data is `{"text": …}`, the text that follows (none of drafts, which come
+/// whole), then one `done` event whose data is the `AiAssistResult` (`truncated` true for
+/// an answer that stopped at its length limit: a beginning, and no rewrite to put in place
+/// of the body). A comment (`: ping`) comes whenever nothing else did for 15 seconds, as
+/// while the model thinks. A stream that breaks off ends with an `error` event whose data
+/// is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`), and what came before
+/// it is not to be used. Otherwise the answer is the
 /// `AiAssistResult` as JSON, once it is whole.
 #[utoipa::path(
     post,
@@ -136,14 +143,19 @@ async fn handle_ai_assist(InShared(ws): InShared, headers: HeaderMap, body: Byte
 ///
 /// Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)
 /// in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
-/// and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
-/// private containers the caller cannot read are excluded in SQL and rejected (404) if named
-/// in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
+/// and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Asked of the
+/// whole workspace (no `scopeContainerIds`, no `includeKinds`), up to 3 of the 8 are
+/// passages of papers in the library that are shared with the workspace and have a
+/// citekey, numbered after the documents (`papers`): those that hold every word of the
+/// question, or where none does, those that hold some, in what room the documents leave.
+/// A paper in a library of the caller's own is never read. Diaries and private containers
+/// the caller cannot read are excluded in SQL and rejected (404) if named in
+/// `scopeContainerIds`. Every ask counts against the caller's search allowance and the
 /// hourly AI limits before anything is read; the sources are read within the time of a
-/// search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
-/// and without calling the external provider, when zero readable snippets match. A
-/// question given up (its connection closed) is answered no more: the provider is not
-/// asked, or its request is closed. Its turn of the hour stays spent.
+/// search (503 `search_unavailable` otherwise). Returns an empty answer without
+/// citations, and without calling the external provider, when zero readable snippets
+/// match. A question given up (its connection closed) is answered no more: the provider
+/// is not asked, or its request is closed. Its turn of the hour stays spent.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/ai/ask",

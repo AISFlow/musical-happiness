@@ -18,6 +18,7 @@ use fvoci_model::{
     DoneWhen, FormField, HourCycle, InitialContainerMembers, JsonMap, MinimumRole, NameShown,
     NewBoardView, RandomAssignment, Theme, Title, WeekStart,
 };
+use serde::Deserialize;
 use utoipa::ToSchema;
 
 /// The identifiers of the users asked for: at least one, at most
@@ -148,6 +149,28 @@ pub(crate) struct NewCard {
     /// not.
     #[schema(nullable = false)]
     recurrence: Option<fvoci_model::Recurrence>,
+}
+
+/// A page to make.
+// `Deserialize` has the schema say what decoding does: no other member is taken.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NewPage {
+    /// The page's title (at most 16,383 characters). Left out, empty.
+    #[schema(nullable = false, max_length = 16_383)]
+    title: Option<String>,
+    /// The page's icon, at most one grapheme. Left out, none.
+    #[schema(nullable = false)]
+    icon: Option<String>,
+    /// The identifier of the page it goes below: a page of the same wiki. Left out or
+    /// empty, the page is at the top of the wiki.
+    #[schema(nullable = false)]
+    parent_id: Option<String>,
+    /// The identifier of the page it goes right after: a page of the same parent. Empty
+    /// for the first place; left out or `null`, the last place.
+    after: Option<String>,
+    /// The page's body, written with the page or not at all; left out or `null` for none.
+    body: Option<Body>,
 }
 
 /// A sidebar category to make.

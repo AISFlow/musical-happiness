@@ -66,6 +66,8 @@ export interface PageDraft {
    * place, left out for the last.
    */
   after?: string;
+  /** Written with the page, or neither is; left out or `null` for none. */
+  body?: DocNode | null;
 }
 
 /** Options when importing a `.hwp`, `.hwpx`, or `.docx` document as a new wiki page. */

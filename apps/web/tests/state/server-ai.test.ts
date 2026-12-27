@@ -135,6 +135,20 @@ describe('a suggestion of the assistant', () => {
     expect(sent[0]?.body).toEqual({ containerId: 'k1', blockId: 'p1', action: 'summarize' });
   });
 
+  it('sends what was picked, and reads the drafts of the answer', async () => {
+    const items = [{ title: '배포', notes: null, dueDate: '2026-12-31' }, 'x'];
+    const done = JSON.stringify({
+      result: '',
+      model: 'm',
+      drafts: { kind: 'action_items', items },
+    });
+    const sent = serve(() => stream([`event: done\ndata: ${done}\n\n`]));
+    const ask = { target: CARD, action: 'extract_actions', excerpt: '고른 글' } as const;
+    const answer = await new ServerAssistant(new Http('')).suggest('w1', ask, () => undefined);
+    expect(answer.drafts).toEqual({ kind: 'action_items', items: items.slice(0, 1) });
+    expect(sent[0]?.body).toMatchObject({ action: 'extract_actions', excerpt: '고른 글' });
+  });
+
   it('names a course unit by its course and unit identifiers, supports quiz, and sends includeAttachments', async () => {
     const sent = serve(() => stream(['event: done\ndata: {"result":"단원 요약","model":"m"}\n\n']));
     const assistant = new ServerAssistant(new Http(''));
@@ -366,13 +380,15 @@ describe('MemoryAssistant personal workspace guard', () => {
         () => undefined,
       ),
     ).rejects.toSatisfy((error: unknown) => isBackendError(error) && error.status === 404);
-    await expect(
-      assistant.suggest(
-        made.world.workspace.id,
-        { target: { kind: 'card', boardId: 'd1', cardId: 'e1' }, action: 'summarize' },
-        () => undefined,
-      ),
-    ).rejects.toSatisfy((error: unknown) => isBackendError(error) && error.status === 404);
+    for (const action of ['summarize', 'extract_actions', 'draft_flashcards'] as const) {
+      await expect(
+        assistant.suggest(
+          made.world.workspace.id,
+          { target: { kind: 'card', boardId: 'd1', cardId: 'e1' }, action },
+          () => undefined,
+        ),
+      ).rejects.toSatisfy((error: unknown) => isBackendError(error) && error.status === 404);
+    }
 
     // A real readable board card in a personal workspace returns 403 ai_disabled,
     // while `quiz` on a non-unit returns 400 `/action` `invalid`.
@@ -417,6 +433,7 @@ describe('workspace AI Q&A and board property autofill requests', () => {
             excerpt: '5월 14일 배포',
           },
         ],
+        papers: [],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         usage: null,

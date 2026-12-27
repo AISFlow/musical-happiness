@@ -51,6 +51,7 @@
   import { offersAssistant } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { AssistedBody } from './assisted-body.ts';
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
   import LazyView from './LazyView.svelte';
@@ -85,19 +86,12 @@
   /** The wiki of the address, made anew for another one. */
   const wiki = $derived(wikiId ? new WikiStore(workspace, wikiId) : undefined);
 
-  /** The editor of the shown page's body, once its room's editor is made: not reactive on purpose. */
-  let pageEditor: { pageId: string; editor: TiptapEditor } | undefined;
+  /** The body of the shown page, as the assistant is asked about it. */
+  const assisted = new AssistedBody();
 
   /** The studios the page body's `/` opens. */
   const studios = new BodyStudios();
 
-  /** Puts a suggestion of the assistant at the end of the page's body, as the reader's own change. */
-  async function insertInto(pageId: string, markdown: string): Promise<boolean> {
-    const held = pageEditor;
-    if (held?.pageId !== pageId) return false;
-    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
-    return appendMarkdown(held.editor, markdown);
-  }
   nameWindow(() => {
     const shownPage = wiki?.openPage && wiki.page(wiki.openPage.pageId);
     return [
@@ -328,7 +322,7 @@
               keep={() => keepVersion(pageVersions(page))}
               {...studios.slashFor(workspace.secretAccountingEnabled)}
               onEditor={(editor: TiptapEditor) => {
-                pageEditor = { pageId: page.pageId, editor };
+                assisted.hold(page.pageId, editor);
                 studios.adopt(page.pageId, editor);
               }}
             />
@@ -376,7 +370,8 @@
                   {workspaceId}
                   target={{ kind: 'page', wikiId: wiki.wikiId, pageId: page.pageId }}
                   canEdit={wiki.canEdit}
-                  insert={(markdown: string) => insertInto(page.pageId, markdown)}
+                  insert={(markdown: string) => assisted.insert(page.pageId, markdown)}
+                  drafts={assisted.drafts(workspace, router, page.pageId)}
                 />
               {/key}
             {/if}

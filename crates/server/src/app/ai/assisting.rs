@@ -1,13 +1,51 @@
 //! Streaming assistant answer handle ([`Assisting`] and [`Suggesting`]).
+//!
+//! What a drafting action answers with is JSON a model wrote: none of it is passed on as
+//! it comes. It is read whole into drafts within their limits, and those alone are the
+//! answer.
 
 use std::time::Duration;
 
-use fvoci_model::{AiAssistResult, AiUsage};
+use fvoci_model::ai::{AiDraftKind, DraftsRead};
+use fvoci_model::{AiAction, AiAssistResult, AiUsage, Block, BlockType, RefusalReason, Refusals};
 use tokio::time::Instant;
 
+use super::super::App;
 use super::ai_failure;
 use crate::ai::{Answering, CUT_SHORT, Failure, Finished, Piece};
 use crate::error::AppError;
+
+/// What is said of an answer that was to be drafts and holds none.
+const NO_DRAFTS: &str = "the answer holds no list of drafts";
+
+impl App {
+    /// Refuses an `action` that what it makes of `block` could not be used for, before
+    /// anything is sent or paid for.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 at `action` for a quiz of what is no course unit, and 403 (`plan_limit`)
+    /// for flashcards where the organization's plan has none.
+    pub(super) async fn check_ai_action(
+        &self,
+        action: AiAction,
+        block: &Block,
+    ) -> Result<(), AppError> {
+        match action {
+            AiAction::Quiz if block.block_type != BlockType::Unit => {
+                let mut refused = Refusals::new();
+                refused.refuse(
+                    "action",
+                    RefusalReason::Invalid,
+                    "quiz is only available for course units",
+                );
+                Err(refused.into())
+            }
+            AiAction::DraftFlashcards => Ok(self.store().check_can_use_fsrs().await?),
+            _ => Ok(()),
+        }
+    }
+}
 
 /// A piece of what the assistant suggests, as it comes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +67,8 @@ pub struct Assisting {
     model: String,
     result: String,
     keep_alive: Duration,
+    /// What the answer is read into; `None` for a text.
+    drafting: Option<AiDraftKind>,
 }
 
 impl Assisting {
@@ -38,6 +78,15 @@ impl Assisting {
             model,
             result: String::new(),
             keep_alive,
+            drafting: None,
+        }
+    }
+
+    /// The same answer, read into drafts of `kind` where there is one.
+    pub(super) fn drafting(self, kind: Option<AiDraftKind>) -> Self {
+        Self {
+            drafting: kind,
+            ..self
         }
     }
 
@@ -47,23 +96,31 @@ impl Assisting {
         self.keep_alive
     }
 
-    /// The next piece of the suggestion; `None` after [`Suggesting::Done`].
+    /// The next piece of the suggestion; `None` after [`Suggesting::Done`]. Of drafts no
+    /// text comes: they are in [`Suggesting::Done`].
     ///
     /// Cancel-safe: dropping before readiness loses nothing because chunks are read whole.
     ///
     /// # Errors
     ///
-    /// Returns 503 (`ai_unavailable`) for a broken answer, and 409 (`ai_refused`) for a refusal.
+    /// Returns 503 (`ai_unavailable`) for a broken answer, or one that holds no drafts
+    /// where they were asked for, and 409 (`ai_refused`) for a refusal.
     pub async fn next(&mut self) -> Result<Option<Suggesting>, AppError> {
-        match self.answering.next().await {
-            Ok(Some(Piece::Text(text))) => {
-                self.result.push_str(&text);
-                Ok(Some(Suggesting::Text(text)))
+        loop {
+            match self.answering.next().await {
+                Ok(Some(Piece::Text(text))) => {
+                    self.result.push_str(&text);
+                    if self.drafting.is_none() {
+                        return Ok(Some(Suggesting::Text(text)));
+                    }
+                }
+                Ok(Some(Piece::Ping)) => return Ok(Some(Suggesting::Ping)),
+                Ok(Some(Piece::Done(finished))) => {
+                    return self.result_of(finished).map(Suggesting::Done).map(Some);
+                }
+                Ok(None) => return Ok(None),
+                Err(failure) => return Err(ai_failure(&failure)),
             }
-            Ok(Some(Piece::Ping)) => Ok(Some(Suggesting::Ping)),
-            Ok(Some(Piece::Done(finished))) => Ok(Some(Suggesting::Done(self.result_of(finished)))),
-            Ok(None) => Ok(None),
-            Err(failure) => Err(ai_failure(&failure)),
         }
     }
 
@@ -95,11 +152,9 @@ impl Assisting {
                 if self.result.trim().is_empty() {
                     return Err(ai_failure(&Failure::Unreachable));
                 }
-                return Ok(AiAssistResult {
-                    result: self.result.trim().to_owned(),
-                    model: self.model.clone(),
-                    usage: None,
+                return self.result_of(Finished {
                     truncated: true,
+                    ..Finished::default()
                 });
             };
             match piece? {
@@ -110,7 +165,13 @@ impl Assisting {
         }
     }
 
-    fn result_of(&self, finished: Finished) -> AiAssistResult {
+    /// The whole suggestion of the answer that `finished`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 503 (`ai_unavailable`) for an answer that holds no drafts where they were
+    /// asked for: it is not told as a document that names nothing.
+    fn result_of(&self, finished: Finished) -> Result<AiAssistResult, AppError> {
         let usage = match (finished.input_tokens, finished.output_tokens) {
             (None, None) => None,
             (input, output) => Some(AiUsage {
@@ -118,11 +179,22 @@ impl Assisting {
                 output_tokens: output.unwrap_or_default(),
             }),
         };
-        AiAssistResult {
-            result: self.result.trim().to_owned(),
+        let written = self.result.trim();
+        let (result, drafts, cut) = match self.drafting {
+            None => (written.to_owned(), None, false),
+            Some(kind) => {
+                let (drafts, read) = kind
+                    .read(written)
+                    .ok_or_else(|| ai_failure(&Failure::Broken(NO_DRAFTS.to_owned())))?;
+                (String::new(), Some(drafts), read == DraftsRead::Beginning)
+            }
+        };
+        Ok(AiAssistResult {
+            result,
+            drafts,
             model: finished.model.unwrap_or_else(|| self.model.clone()),
             usage,
-            truncated: finished.truncated,
-        }
+            truncated: finished.truncated || cut,
+        })
     }
 }

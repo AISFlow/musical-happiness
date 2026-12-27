@@ -236,6 +236,27 @@ pub struct WorkspaceAiCitation {
     pub excerpt: String,
 }
 
+/// A paper of the workspace's library an answer was written from, cited as its documents
+/// are, by number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceAiPaperCitation {
+    /// Its number in the answer (`[N]`), after those of the documents.
+    pub index: u32,
+    /// The key a body cites it by (`[@citekey]`).
+    pub citekey: String,
+    /// Its title.
+    pub title: String,
+    /// The owner of its library item.
+    pub owner_id: String,
+    /// The library of its item.
+    pub library_id: String,
+    /// The key of its item.
+    pub item_key: String,
+    /// A short excerpt around what matched.
+    pub excerpt: String,
+}
+
 /// Grounded answer returned by workspace-wide AI Q&A (`POST /w/{workspaceId}/ai/ask`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -245,6 +266,9 @@ pub struct WorkspaceAiAskResult {
     pub answer_markdown: String,
     /// Numbered source documents provided as context, in citation order.
     pub citations: Vec<WorkspaceAiCitation>,
+    /// Papers of the workspace's library provided as context, numbered after `citations`;
+    /// empty for a question asked of some containers or kinds of them alone.
+    pub papers: Vec<WorkspaceAiPaperCitation>,
     /// Model name that answered (or configured model when no snippets matched).
     pub model: String,
     /// Provider name (`anthropic`).

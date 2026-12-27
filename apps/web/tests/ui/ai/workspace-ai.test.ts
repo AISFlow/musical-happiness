@@ -1,11 +1,13 @@
 /**
  * UI tests for `WorkspaceAiDialog.svelte`: unconfigured calm empty state,
  * non-diary scope chips, grounded Markdown answer with clickable `[1]` citation
- * chips, expandable `<ol>` source cards, and 1-click navigation.
+ * chips, expandable `<ol>` source cards, and 1-click navigation; and of its host in the top
+ * bar (`WorkspaceAiHost.svelte`).
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { AnswerSource } from '$lib/features/ai/briefing-page.ts';
 import WorkspaceAiDialog from '$lib/features/ai/WorkspaceAiDialog.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type {
@@ -13,11 +15,16 @@ import type {
   WorkspaceAiAskInput,
   WorkspaceAiAskResult,
   WorkspaceAiCitation,
+  WorkspaceAiPaper,
 } from '$lib/state/assistant.ts';
+import type { MyContainerPermissions } from '$lib/state/authority-types.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
+import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
+import { Router } from '../../../src/app/router.svelte.ts';
+import WorkspaceAiHost from '../../../src/app/WorkspaceAiHost.svelte';
 
 afterEach(cleanup);
 
@@ -64,7 +71,14 @@ function makeWorkspace(aiEnabled: boolean, askSpy?: Assistant['askWorkspace']) {
 
 function renderDialog(workspace: Workspace) {
   render(WorkspaceAiDialog, {
-    props: { open: true, workspace, hrefOf: () => '#', onJump: vi.fn(), returnTo: () => undefined },
+    props: {
+      open: true,
+      workspace,
+      hrefOf: () => '#',
+      onJump: vi.fn(),
+      onSaved: vi.fn(),
+      returnTo: () => undefined,
+    },
   });
 }
 
@@ -86,6 +100,7 @@ describe('WorkspaceAiDialog', () => {
       Promise.resolve<WorkspaceAiAskResult>({
         answerMarkdown: '없습니다.',
         citations: [],
+        papers: [],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         truncated: false,
@@ -190,6 +205,7 @@ describe('WorkspaceAiDialog', () => {
         workspace,
         hrefOf: () => '#',
         onJump: vi.fn(),
+        onSaved: vi.fn(),
         returnTo: () => undefined,
       },
     });
@@ -202,6 +218,7 @@ describe('WorkspaceAiDialog', () => {
       Promise.resolve({
         answerMarkdown: '',
         citations: [],
+        papers: [],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         truncated: false,
@@ -214,6 +231,7 @@ describe('WorkspaceAiDialog', () => {
         workspace,
         hrefOf: () => '#',
         onJump: vi.fn(),
+        onSaved: vi.fn(),
         returnTo: () => undefined,
       },
     });
@@ -237,10 +255,20 @@ describe('WorkspaceAiDialog', () => {
       title: '배포 일정',
       excerpt: '5월 14일 목요일에 스테이징 배포를 진행합니다.',
     };
+    const paper: WorkspaceAiPaper = {
+      index: 2,
+      citekey: 'kim2026',
+      title: 'Release trains',
+      ownerId: 'o',
+      libraryId: 'l',
+      itemKey: 'k',
+      excerpt: 'Trains leave on time.',
+    };
     const askSpy = vi.fn((_wsId: string, _input: WorkspaceAiAskInput) =>
       Promise.resolve({
-        answerMarkdown: '스테이징 배포는 **5월 14일**입니다 [1].',
+        answerMarkdown: '스테이징 배포는 **5월 14일**입니다 [1] [2].',
         citations: [citation],
+        papers: [paper],
         model: 'claude-opus-5-5',
         provider: 'anthropic',
         truncated: false,
@@ -248,13 +276,18 @@ describe('WorkspaceAiDialog', () => {
     );
     const onJump = vi.fn();
     const { workspace } = makeWorkspace(true, askSpy);
+    const permissions = vi.spyOn(workspace.backend, 'myPermissions');
+    permissions.mockImplementation((id) =>
+      Promise.resolve({ canEdit: id === 'w-open' } as MyContainerPermissions),
+    );
 
     render(WorkspaceAiDialog, {
       props: {
         open: true,
         workspace,
-        hrefOf: (c: WorkspaceAiCitation) => `/w/acme/b/${c.containerId}/c/${c.blockId}`,
+        hrefOf: (source: AnswerSource) => `/${source.of}`,
         onJump,
+        onSaved: vi.fn(),
         returnTo: () => undefined,
       },
     });
@@ -281,11 +314,60 @@ describe('WorkspaceAiDialog', () => {
     });
 
     const citeButton = await screen.findByTestId('ai-qa-cite-1');
+    expect(citeButton.textContent.trim()).toBe('[[배포 일정]]');
+    expect(screen.getByTestId('ai-qa-cite-2').textContent.trim()).toBe('[@kim2026]');
+    expect(screen.getByTestId('ai-qa-jump-2')).toHaveAttribute('href', '/paper');
     expect(screen.queryByTestId('ai-qa-excerpt-1')).toBeNull();
     await fireEvent.click(citeButton);
     expect((await screen.findByTestId('ai-qa-excerpt-1')).textContent).toContain('5월 14일');
 
+    // Only a wiki is asked about for saving, and the diary never is.
+    await fireEvent.click(await screen.findByTestId('workspace-ai-save'));
+    expect(permissions.mock.calls).toEqual([['w-open']]);
+    const wikis = await screen.findByTestId('ai-page-wiki');
+    expect([...wikis.querySelectorAll('option')].map((one) => one.value)).toEqual(['w-open']);
+    await fireEvent.click(screen.getByRole('button', { name: m.shared_cancel() }));
+
     await fireEvent.click(screen.getByTestId('ai-qa-jump-1'));
-    expect(onJump).toHaveBeenCalledWith(citation);
+    expect(onJump).toHaveBeenCalledWith({ of: 'document', ...citation });
+  });
+});
+
+describe('WorkspaceAiHost', () => {
+  it('leaves a cited paper for the library, and looks for the wikis at each save', async () => {
+    const paper = { citekey: 'kim2026', title: 'Attention', excerpt: '', itemKey: 'k' };
+    const answer: WorkspaceAiAskResult = {
+      answerMarkdown: '근거 [1].',
+      citations: [],
+      papers: [{ index: 1, ...paper, ownerId: 'o', libraryId: 'l' }],
+      model: 'm',
+      provider: 'p',
+      truncated: false,
+    };
+    const { workspace } = makeWorkspace(true, () => Promise.resolve(answer));
+    const editable = vi.spyOn(workspace.backend, 'myPermissions');
+    editable.mockResolvedValueOnce({ canEdit: false } as MyContainerPermissions);
+    editable.mockResolvedValue({ canEdit: true } as MyContainerPermissions);
+    workspace.entered = 'ready';
+    const router = new Router('');
+    render(WorkspaceAiHost, { props: { workspace, router } });
+    await fireEvent.click(screen.getByTestId('open-workspace-ai'));
+    const field = await screen.findByTestId('workspace-ai-input');
+    await fireEvent.input(field, { target: { value: '배포' } });
+    await fireEvent.click(await screen.findByTestId('workspace-ai-submit'));
+    const save = await screen.findByTestId('workspace-ai-save');
+    await fireEvent.click(save);
+    await screen.findByText(m.ai_page_no_wiki());
+    await fireEvent.click(save);
+    await screen.findByTestId('ai-page-form');
+    await fireEvent.click(screen.getByRole('button', { name: m.shared_cancel() }));
+
+    await fireEvent.click(await screen.findByTestId('ai-qa-jump-1'));
+    await waitFor(() => {
+      expect(router.route.kind).toBe('library');
+    });
+    const ref = { kind: 'item', ownerId: 'o', libraryId: 'l', itemKey: 'k' };
+    const workspaceId = workspace.info?.id ?? '';
+    expect(takePaperJump(workspaceId)).toEqual({ workspaceId, ref, page: 1 });
   });
 });

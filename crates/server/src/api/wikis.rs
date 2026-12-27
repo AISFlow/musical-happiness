@@ -199,8 +199,9 @@ pub(super) async fn page_tree_read(
 /// editors of the wiki. The page goes below `parentId`, a page of the same wiki (400 at
 /// `/parentId` otherwise), or at the top of the wiki; among the pages of that parent it
 /// goes right after the page `after` (400 at `/after` if that is no page of the same
-/// parent), first if `after` is empty, and last if it is left out. Its body is written
-/// by `patchPage`, or together in its room (`joinDoc`).
+/// parent), first if `after` is empty, and last if it is left out. A `body` sent with it
+/// is written with it in one step: one that may not be stored is 400 at `/body`, and then
+/// no page is made. It is changed by `patchPage`, or together in its room (`joinDoc`).
 ///
 /// The tree is held to the organization's limits: a page deeper than its depth is 400
 /// at `/parentId` with the reason `page_too_deep`, and one more page than a wiki may
@@ -217,7 +218,7 @@ pub(super) async fn page_tree_read(
     operation_id = "createPage",
     tag = tag::WIKIS,
     params(MemberWorkspaceId, WikiId),
-    request_body = NewPage,
+    request_body = super::contract::bodies::NewPage,
     responses((status = 201, description = "The page that was made.", body = Page)),
 )]
 async fn handle_create_page(
@@ -225,7 +226,16 @@ async fn handle_create_page(
     Path((_, wiki_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    Ok(created(&create_page_from(&ws, &wiki_id, &body).await?))
+    let on = ws.app.reach(&ws.caller.user_id, &wiki_id).await?;
+    // Asked before the body is read, as every route asks.
+    on.require(ContainerPermission::ManageCards, CREATE_PAGE_DENIED)?;
+    let (new, document): (NewPage, _) = decode_with_document(&body)?;
+    let page = ws
+        .app
+        .create_page_with_content(&on, &new, document.into_body(), None)
+        .await?;
+    tracing::debug!(wiki_id, page_id = %page.id, user_id = on.user_id(), "CreatePage");
+    Ok(created(&page))
 }
 
 /// Makes the page `new` describes in the wiki `wiki_id`, as `createPage` does with the
@@ -265,25 +275,6 @@ pub(super) async fn patch_page_with(
         .await?;
     tracing::debug!(wiki_id, page_id, user_id = on.user_id(), "PatchPage");
     Ok(patched)
-}
-
-/// Makes the page `body` describes, as `createPage` takes it, in the wiki `wiki_id`.
-///
-/// # Errors
-///
-/// As `createPage` answers.
-pub(super) async fn create_page_from(
-    ws: &InWorkspace,
-    wiki_id: &str,
-    body: &Bytes,
-) -> Result<Page, AppError> {
-    let on = ws.app.reach(&ws.caller.user_id, wiki_id).await?;
-    // Asked before the body is read, as every route asks.
-    on.require(ContainerPermission::ManageCards, CREATE_PAGE_DENIED)?;
-    let new: NewPage = decode_object(body)?;
-    let page = ws.app.create_page(&on, &new).await?;
-    tracing::debug!(wiki_id, page_id = %page.id, user_id = on.user_id(), "CreatePage");
-    Ok(page)
 }
 
 /// A page
