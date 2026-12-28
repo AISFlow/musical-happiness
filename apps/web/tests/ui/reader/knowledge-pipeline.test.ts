@@ -18,6 +18,9 @@ afterEach(() => {
 
 const shown = () => screen.queryAllByTestId('reader-highlight').map((one) => one.dataset.color);
 
+const search = (value: string) =>
+  fireEvent.input(screen.getByTestId('reader-filter-words'), { target: { value } });
+
 describe('the highlights of an article', () => {
   it('are narrowed by colour and words, and still lead to their place', async () => {
     const scrolled = vi.fn();
@@ -28,9 +31,7 @@ describe('the highlights of an article', () => {
     expect(shown()).toEqual(['blue']);
     await fireEvent.click(screen.getByRole('button', { name: 'Second there.' }));
     expect(scrolled.mock.contexts).toEqual([document.getElementById('hl-h2')]);
-    const type = (value: string) =>
-      fireEvent.input(screen.getByTestId('reader-filter-words'), { target: { value } });
-    await type('WHY');
+    await search('WHY');
     expect(screen.getByTestId('reader-filter-none')).toBeInTheDocument();
     expect(screen.queryByTestId('reader-copy-highlights')).toBeNull();
     await press('reader-filter-all');
@@ -38,7 +39,7 @@ describe('the highlights of an article', () => {
     // The one highlight the words match goes: the other is hidden by them, and they can be cleared.
     await rerender([second]);
     expect(shown()).toEqual([]);
-    await type('');
+    await search('');
     expect(shown()).toEqual(['blue']);
   });
 
@@ -73,6 +74,44 @@ describe('the highlights of an article', () => {
   });
 });
 
+describe('a highlight changed while others are narrowed', () => {
+  const note = () => screen.getByTestId('reader-highlight-edit-note');
+  /** The first of the two, its note changed and not yet sent. */
+  async function editing() {
+    const made = await openArticle();
+    const [first] = screen.getAllByTestId('reader-highlight-edit-open');
+    if (first) await fireEvent.click(first);
+    await fireEvent.input(note(), { target: { value: 'typed' } });
+    return made;
+  }
+  const submit = () => fireEvent.submit(screen.getByTestId('reader-highlight-edit'));
+
+  it('stays with what is typed of it, and is in no file or page of those shown', async () => {
+    const { patchHighlight } = await editing();
+    await search('second');
+    expect(shown()).toEqual(['yellow', 'blue']);
+    expect(note()).toHaveValue('typed');
+    await search('no such words');
+    expect(shown()).toEqual(['yellow']);
+    // It is there to be changed alone: narrowed, there is nothing to copy.
+    expect(screen.queryByTestId('reader-copy-highlights')).toBeNull();
+    await submit();
+    expect(patchHighlight.mock.calls[0]?.[2]).toEqual({ note: 'typed' });
+  });
+
+  it('gives the focus to the search once its change takes it out of view', async () => {
+    const { store, rerender } = await editing();
+    await search('why first');
+    await submit();
+    await rerender(store.open?.highlights ?? []);
+    await waitFor(() => {
+      expect(screen.getByTestId('reader-filter-words')).toHaveFocus();
+    });
+    expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
+    expect(shown()).toEqual([]);
+  });
+});
+
 describe('the list of articles', () => {
   it('is narrowed as words are typed, and the keys go through what is shown', async () => {
     const pages: ReaderItem[][] = [
@@ -90,11 +129,11 @@ describe('the list of articles', () => {
     } as unknown as ReaderApi;
     const { onOpen } = await showReader(api, 'a');
     const cards = () => screen.queryAllByTestId('reader-card').map((card) => card.textContent);
-    const search = screen.getByTestId('reader-search');
-    await fireEvent.input(search, { target: { value: 'kim' } });
+    const words = screen.getByTestId('reader-search');
+    await fireEvent.input(words, { target: { value: 'kim' } });
     expect(cards()).toEqual([expect.stringContaining('Title c')]);
     expect(items).toHaveBeenCalledOnce();
-    await fireEvent.input(search, { target: { value: '' } });
+    await fireEvent.input(words, { target: { value: '' } });
     await press('reader-with-highlights');
     expect(cards()).toHaveLength(1);
     // None after it on this page: the next one is read, and gone through as it is shown.

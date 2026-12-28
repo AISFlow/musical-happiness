@@ -144,13 +144,23 @@ describe('the flashcards of an article that are not all made', () => {
     expect(screen.getByTestId('reader-card-refused')).toHaveTextContent(m.ai_drafts_answer_lost());
   });
 
-  it('say what the server refused them for', async () => {
-    const { makeCard } = await openCards();
-    makeCard.mockRejectedValueOnce(new BackendError(403));
+  it.each([
+    ['one is gone, which leaves the others to be made', 404, m.problem_gone, false, 2],
+    ['the deck picked may be what is gone', 404, m.problem_gone, true, 1],
+    ['the place refuses them, and no more are sent', 403, m.problem_forbidden, false, 1],
+  ] as const)('say so where %s', async (_name, status, said, inDeck, sent) => {
+    const { makeCard, wiki } = await openCards();
+    const value = inDeck ? wiki.id : '';
+    await fireEvent.change(screen.getByTestId('reader-cards-deck'), { target: { value } });
+    makeCard.mockRejectedValueOnce(new BackendError(status));
     await make();
-    expect(await screen.findByTestId('reader-card-refused')).toHaveTextContent(
-      m.problem_forbidden(),
-    );
+    expect(await screen.findByTestId('reader-card-refused')).toHaveTextContent(said());
+    await waitFor(() => {
+      expect(pickOf(0)).toBeEnabled();
+    });
+    // What is gone is not tried again unasked: the next press goes on to the rest.
+    expect(pickOf(0)).toHaveAttribute('aria-checked', String(status !== 404));
+    expect(makeCard).toHaveBeenCalledTimes(sent);
   });
 
   it('leave out a highlight that has its card, picked by hand alone', async () => {

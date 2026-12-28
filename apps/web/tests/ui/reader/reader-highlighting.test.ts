@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
-import type { ReaderApi, ReaderHighlight, ReaderItem } from '$lib/state/reader-types.ts';
+import type { ReaderApi, ReaderItem } from '$lib/state/reader-types.ts';
 
 import { highlight } from './article-fixtures.ts';
 import { item } from './reader-fixtures.ts';
@@ -15,65 +15,59 @@ const PASSAGE = { start: 0, end: 4, text: 'Body' };
 /** A server of the articles `a`, with one highlight, and `b`; a kind held is answered by `letGo`. */
 async function openStore() {
   const [old, made] = [highlight('old', 'Body', 0), highlight('made', 'Body', 0)];
-  const kept = new Map<string, ReaderHighlight[]>([
-    ['a', [old]],
-    ['b', []],
-  ]);
+  /** The highlights of `a`, as the server has them. */
+  let kept = [old];
   const rowOf = (id: string, change: Partial<ReaderItem> = {}) =>
-    item(id, { highlightCount: kept.get(id)?.length ?? 0, ...change });
+    item(id, { highlightCount: id === 'a' ? kept.length : 0, ...change });
   const held = new Map<string, (() => void)[]>();
   /** Answers with what is so as it is asked, once `kind` is held no longer. */
-  const answer = <T>(kind: string, value: T): Promise<T> => {
-    const waiting = held.get(kind);
-    if (!waiting) return Promise.resolve(value);
-    return new Promise((resolve) => {
-      waiting.push(() => {
+  const answer = <T>(kind: string, value: T) =>
+    new Promise<T>((resolve) => {
+      const go = () => {
         resolve(value);
-      });
+      };
+      if (held.get(kind)?.push(go) === undefined) go();
     });
-  };
-  const change = (next: ReaderHighlight[]) => kept.set('a', next);
   const api = {
     feeds: () => Promise.reject(new Error('none')),
     items: () => answer('list', { items: [rowOf('a'), rowOf('b')], nextCursor: null }),
-    item: (_ws: string, id: string) =>
-      answer('item', {
-        item: rowOf(id),
-        contentMarkdown: 'Body',
-        highlights: kept.get(id) ?? [],
-      }),
+    item: (_ws: string, id: string) => {
+      const highlights = id === 'a' ? kept : [];
+      return answer('item', { item: rowOf(id), contentMarkdown: 'Body', highlights });
+    },
     patchItem: (_ws: string, id: string, of: Partial<ReaderItem>) => answer('patch', rowOf(id, of)),
     highlight: () => {
-      change([old, made]);
+      kept = [old, made];
       return answer('highlight', made);
     },
     deleteHighlight: () => {
-      change([]);
+      kept = [];
       return answer('delete', undefined);
     },
   } as unknown as ReaderApi;
   const store = new ReaderStore('ws', () => Promise.resolve(api));
   await store.list();
   await store.show('a');
+  /** Waits until `kind` is asked for. */
+  const asked = (kind: string) =>
+    vi.waitFor(() => {
+      const waiting = held.get(kind) ?? [];
+      expect(waiting, `${kind} was asked for`).not.toHaveLength(0);
+      return waiting;
+    });
   return {
-    store,
-    old,
+    ...{ store, old, asked },
+    /** Takes the highlights away on another device: nothing here says so but the server. */
+    clearElsewhere: () => {
+      kept = [];
+    },
     hold: (kind: string) => held.set(kind, []),
     letGo: async (kind: string) => {
-      const waiting = await vi.waitFor(() => {
-        const some = held.get(kind) ?? [];
-        expect(some, `${kind} was asked for`).not.toHaveLength(0);
-        return some;
-      });
+      const waiting = await asked(kind);
       held.delete(kind);
       for (const go of waiting) go();
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
-    /** Waits until `kind` is asked for. */
-    asked: (kind: string) =>
-      vi.waitFor(() => {
-        expect(held.get(kind)).not.toHaveLength(0);
-      }),
     counts: () => store.items.map(({ highlightCount }) => highlightCount),
   };
 }
@@ -144,17 +138,18 @@ describe('how many highlights an article has', () => {
   });
 
   it('is what a list asked for after it says, not a mark answered in between', async () => {
-    const { store, hold, letGo, asked, counts } = await openStore();
+    const { store, hold, letGo, asked, counts, clearElsewhere } = await openStore();
     hold('patch');
     hold('list');
     const marked = store.change(item('a', { highlightCount: 1 }), { isRead: true });
     await asked('patch');
     await store.highlighting.add(PASSAGE, '', 'yellow');
+    clearElsewhere();
     const listed = store.list();
     await asked('list');
     await letGo('patch');
     await letGo('list');
     await Promise.all([marked, listed]);
-    expect(counts()).toEqual([2, 0]);
+    expect(counts()).toEqual([0, 0]);
   });
 });

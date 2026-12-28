@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { JOURNAL } from '$lib/api/contract-bounds.ts';
 import { MAX_NODES } from '$lib/editor/schema.ts';
+import type { SendKind } from '$lib/features/reader/reader-send.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/problems.ts';
 
@@ -30,6 +31,7 @@ const isClosed = () =>
   waitFor(() => {
     expect(screen.queryByTestId('reader-send-dialog')).toBeNull();
   });
+const escape = () => fireEvent.keyDown(screen.getByTestId('reader-send-dialog'), { key: 'Escape' });
 const typeTitle = (value: string) =>
   fireEvent.input(screen.getByTestId('reader-send-title'), { target: { value } });
 
@@ -75,7 +77,7 @@ describe('sending an article', () => {
     await screen.findByTestId('reader-send-done');
     const { entries } = await (await backend.journals()).listEntries(journal.id);
     expect(entries.map(({ title }) => title)).toEqual(['X']);
-    await fireEvent.keyDown(screen.getByTestId('reader-send-dialog'), { key: 'Escape' });
+    await escape();
     await isClosed();
     await press('reader-send-open');
     expect(await screen.findByTestId('reader-send-title')).toHaveValue('Title a');
@@ -124,7 +126,7 @@ describe('sending an article', () => {
   it('asks before what was written is lost', async () => {
     await openSend(await openArticle());
     await typeTitle('Mine');
-    await fireEvent.keyDown(screen.getByTestId('reader-send-dialog'), { key: 'Escape' });
+    await escape();
     expect(await screen.findByText(m.ui_close_guard_unsaved())).toBeInTheDocument();
   });
 
@@ -163,41 +165,42 @@ describe('sending an article', () => {
 });
 
 describe('an article being sent', () => {
-  /** Sent, with its page not made until `answer` is called. */
-  async function sending() {
+  /** Sent with a title of its own, and made or refused as `answer` is called. */
+  async function sending(kind: SendKind = 'page') {
     const made = await openSend(await openArticle());
-    const createPage = made.backend.wiki.createPage.bind(made.backend.wiki);
+    const { wiki } = made.backend;
+    const createPage = wiki.createPage.bind(wiki);
     let answer: (refusal?: BackendError) => void = () => undefined;
-    const create = vi.spyOn(made.backend.wiki, 'createPage').mockImplementation(
-      (...of) =>
-        new Promise((resolve, reject) => {
-          answer = (refusal) => {
-            if (refusal) reject(refusal);
-            else resolve(createPage(...of));
-          };
-        }),
-    );
+    const answered = new Promise<void>((resolve, reject) => {
+      answer = (refusal) => {
+        if (refusal) reject(refusal);
+        else resolve();
+      };
+    });
+    const create = vi.spyOn(wiki, 'createPage').mockImplementation(async (...of) => {
+      await answered;
+      return createPage(...of);
+    });
+    const createEntry = vi.spyOn(await made.backend.journals(), 'createEntry');
+    createEntry.mockImplementation(() => answered as Promise<never>);
+    await press(`reader-send-kind-${kind}`);
+    await typeTitle('Mine');
     await press('reader-send-submit');
     await waitFor(() => {
-      expect(create).toHaveBeenCalledOnce();
+      expect(create.mock.calls.length + createEntry.mock.calls.length).toBe(1);
     });
     const leave = async () => {
       await fireEvent.click(screen.getByRole('button', { name: m.reader_send_leave() }));
       await isClosed();
     };
-    return {
-      ...made,
-      create,
-      leave,
-      answer: (refusal?: BackendError) => {
-        answer(refusal);
-      },
-    };
+    return { ...made, create, leave, answer };
   }
 
   it('is sent once though the dialog is closed and opened again, and leads to its page', async () => {
-    const { create, answer, leave, onNavigate } = await sending();
-    await leave();
+    const { create, answer, onNavigate } = await sending();
+    // It goes on, title and all: nothing is lost that would have to be asked about.
+    await escape();
+    await isClosed();
     await press('reader-send-open');
     expect(await screen.findByTestId('reader-send-submit')).toBeDisabled();
     await press('reader-send-submit');
@@ -239,5 +242,39 @@ describe('an article being sent', () => {
     await press('reader-send-open');
     await screen.findByTestId('reader-send-into');
     expect(screen.queryByTestId('reader-send-problem')).toBeNull();
+  });
+
+  it.each([
+    ['journals alone', ['journal']],
+    ['wikis as well', ['journal', 'wiki']],
+  ])('is still told of as the entry it is, once there are %s to send to', async (_name, kinds) => {
+    const { answer, leave, unmount, show, workspace } = await sending('journal_entry');
+    await leave();
+    unmount();
+    workspace.containers = workspace.containers.filter(({ kind }) => kinds.includes(kind));
+    answer(new BackendError(0));
+    show();
+    await press('reader-send-open');
+    await screen.findByTestId('reader-send-into');
+    const unsure = m.reader_send_unsure({ title: 'Lab' });
+    expect(screen.getByTestId('reader-send-problem')).toHaveTextContent(unsure);
+    const chosen = screen.getByTestId('reader-send-kind-journal_entry');
+    expect(chosen).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each([
+    ['in its workspace once the reader is left', {}, 1],
+    ['to no other account signed in since', { me: { id: 'other' } }, 0],
+    ['in no other workspace opened since', { info: { id: 'other' } }, 0],
+  ])('is told of %s, where it fails', async (_name, since, times) => {
+    const { answer, leave, leaveReader, workspace } = await sending();
+    const report = vi.spyOn(workspace, 'report').mockReturnValue(undefined);
+    await leave();
+    await leaveReader();
+    Object.assign(workspace, since);
+    const refusal = new BackendError(503);
+    answer(refusal);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(report.mock.calls).toEqual(Array(times).fill(['save', refusal]));
   });
 });

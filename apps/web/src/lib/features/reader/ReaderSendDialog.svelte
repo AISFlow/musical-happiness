@@ -6,7 +6,7 @@
   the dialog may be closed over it, and opened again shows the same one.
 -->
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
 
   import { focusAdrift, focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -21,7 +21,7 @@
   import { Input } from '$lib/ui/input/index.js';
 
   import ReaderDialog from './ReaderDialog.svelte';
-  import type { SentPlace } from './reader-place.ts';
+  import { stillIn, type SentPlace } from './reader-place.ts';
   import { answerLost } from './reader-problem.ts';
   import {
     articleDoc,
@@ -58,7 +58,8 @@
     },
   };
 
-  let kind = $state<SendKind>('page');
+  /** Starts as what was sent of the article, while what came of that is still to be read. */
+  let kind = $state<SendKind>(untrack(() => store.sends.of(item.id)?.kind ?? 'page'));
   /** The title as it was written here; until then it is the article's. */
   let typed = $state<string>();
   let leftOut = $state.raw<readonly string[]>([]);
@@ -100,7 +101,8 @@
         sendTargets(workspace, store.workspaceId, 'journal_entry'),
       ]);
       places = { page, journal_entry };
-      if (page.length === 0 && journal_entry.length > 0) choose('journal_entry');
+      // Not chosen by the reader: what came of an earlier sending is still to be read.
+      if (page.length === 0 && journal_entry.length > 0) kind = 'journal_entry';
     } catch (error) {
       if (!workspace.ends(error)) problem = problemLine(error, m.reader_send_places_failed);
     }
@@ -116,17 +118,25 @@
     if (sending || !target || tooLong || title.trim() === '') return;
     const [as, to, into] = [kind, target, nameOf(target)];
     const draft = { title: title.trim(), body };
+    // The reader may be in another workspace by the time an answer comes, with another store.
+    const [from, sender] = [store, workspace.me?.id];
     begun = true;
     let asked = false;
-    const came = await store.sends.run(
+    const came = await from.sends.run(
       item.id,
       { kind: as, into },
       async () => {
-        await enter(workspace, store.workspaceId, to);
+        await enter(workspace, from.workspaceId, to);
         asked = true;
-        return sendArticle(workspace, store.workspaceId, as, to.id, draft);
+        return sendArticle(workspace, from.workspaceId, as, to.id, draft);
       },
       (error) => {
+        if (from.left) {
+          // Said as any write refused, and only to who sent it: another may be signed in by now.
+          const theirs = workspace.me?.id === sender && stillIn(workspace, from.workspaceId);
+          if (theirs) workspace.report('save', error);
+          return undefined;
+        }
         if (workspace.ends(error)) return undefined;
         // Lost on the way in, nothing was made yet.
         return asked && answerLost(error)
@@ -137,7 +147,7 @@
     if (!came) return;
     // Closed meanwhile, what came of it is said over the article.
     if (gone || !open) {
-      store.say(came.state === 'refused' ? came.problem : m.reader_send_done({ title: into }));
+      from.say(came.state === 'refused' ? came.problem : m.reader_send_done({ title: into }));
       return;
     }
     // The button pressed is gone with the form: the way on takes the focus it had.
@@ -279,7 +289,7 @@
   testId="reader-send-dialog"
   title={m.reader_send_open()}
   description={m.reader_send_hint()}
-  holds={() => sending || dirty}
+  holds={() => !sending && dirty}
 >
   {#if sent}
     <p class="py-4 text-sm" role="status" data-testid="reader-send-done">

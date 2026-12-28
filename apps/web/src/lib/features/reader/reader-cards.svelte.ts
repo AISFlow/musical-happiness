@@ -50,6 +50,9 @@ export function wrongOf(
   return back.trim() === '' ? 'back' : undefined;
 }
 
+/** Whether something a card names is there no longer: its highlight, or the deck picked. */
+const isGone = (error: unknown): boolean => isBackendError(error) && error.status === 404;
+
 /** Whether a refusal is of what the card says, and not of the place, the plan or the server. */
 const ofTheCard = (error: unknown): boolean =>
   isBackendError(error) && [400, 413, 422].includes(error.status) && !error.refusalAt('/cards');
@@ -100,10 +103,14 @@ export class CardDrafts {
   /**
    * Makes the ticked cards with `write`, which answers false where the highlight had one, and
    * says whether all were made. After a refusal of the place, the plan or the server the rest
-   * is not sent, as it would be refused too. One no answer came to may have been made: it is
-   * unticked, not to be made twice unasked.
+   * is not sent, as it would be refused too. One no answer came to may have been made, and one
+   * whose highlight is gone never can be: they are unticked, not to be tried again unasked.
+   * With a deck picked (`inDeck`) it may be the deck that is gone, which the rest would name too.
    */
-  async make(write: (kind: CardKind, card: CardDraft) => Promise<boolean>): Promise<boolean> {
+  async make(
+    write: (kind: CardKind, card: CardDraft) => Promise<boolean>,
+    inDeck: boolean,
+  ): Promise<boolean> {
     const [kind, picked] = [this.kind, this.picked];
     if (this.making || !this.ready) return false;
     this.making = true;
@@ -122,8 +129,8 @@ export class CardDrafts {
       } catch (error) {
         if (this.#workspace.ends(error)) break;
         row.refusal = error;
-        if (answerLost(error)) row.checked = false;
-        if (!ofTheCard(error)) break;
+        if (answerLost(error) || isGone(error)) row.checked = false;
+        if (!ofTheCard(error) && (inDeck || !isGone(error))) break;
       }
     }
     this.making = false;

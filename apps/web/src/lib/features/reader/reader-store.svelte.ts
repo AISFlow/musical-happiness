@@ -85,6 +85,10 @@ export class ReaderStore {
   #isLeft(): boolean {
     return this.#left;
   }
+  /** Whether the reader was left: what is said here is heard by nobody then. */
+  get left(): boolean {
+    return this.#left;
+  }
   /** Says `text` in the live region, for five seconds. */
   say(text: string): void {
     clearTimeout(this.#quiet);

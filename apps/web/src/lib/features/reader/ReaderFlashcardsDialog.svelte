@@ -121,7 +121,7 @@
 
   async function make(): Promise<void> {
     const deck = deckId || null;
-    const made = await drafts.make((kind, draft) => save(kind, draft, deck));
+    const made = await drafts.make((kind, draft) => save(kind, draft, deck), deck !== null);
     // A card left out may still hold what was written, or a refusal not seen to its end.
     const done = made && !drafts.holds();
     if (drafts.made > 0 && (done || gone || !open)) {

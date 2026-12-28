@@ -42,13 +42,17 @@ export async function openArticle(highlights = HIGHLIGHTS) {
   vi.spyOn(backend, 'myPermissions').mockImplementation((id) =>
     permissionsOf(id === 'diary' ? wiki.id : id),
   );
+  const patchHighlight = vi.fn<ReaderApi['patchHighlight']>((_ws, { highlightId }, change) =>
+    Promise.resolve({ ...(highlights.find(({ id }) => id === highlightId) ?? second), ...change }),
+  );
   /** The card of the reader's own highlight, which has it from then on. */
   const makeCard = vi.fn<ReaderApi['makeCard']>((_ws, { highlightId }) => {
     const of = highlights.find(({ id }) => id === highlightId) ?? second;
     const highlight = { ...of, fsrsCardId: `card-${highlightId}` };
     return Promise.resolve({ highlight, created: true } as ReaderHighlightCard);
   });
-  const store = new ReaderStore(ws, () => Promise.resolve({ makeCard } as unknown as ReaderApi));
+  const api = { makeCard, patchHighlight } as unknown as ReaderApi;
+  const store = new ReaderStore(ws, () => Promise.resolve(api));
   const onNavigate = vi.fn();
   const detail = {
     item: item('a', { workspaceId: ws, excerpt: 'In short.' }),
@@ -60,9 +64,15 @@ export async function openArticle(highlights = HIGHLIGHTS) {
     render(ReaderArticle, { store, detail, onBack: vi.fn(), workspace, onNavigate });
   const { rerender, unmount } = show();
   return {
-    ...{ ...made, ws, wiki, journal, store, onNavigate, makeCard, unmount },
+    ...{ ...made, ws, wiki, journal, store, onNavigate, makeCard, patchHighlight, unmount },
     /** Shows the article anew, as once it was left for another. */
     show,
+    /** Goes where the reader has another store, with no article open in it. */
+    leaveReader: async () => {
+      await rerender({ store: new ReaderStore(ws, () => Promise.resolve(api)) });
+      unmount();
+      store.dispose();
+    },
     rerender: (left: ReaderHighlight[]) => rerender({ detail: { ...detail, highlights: left } }),
   };
 }
