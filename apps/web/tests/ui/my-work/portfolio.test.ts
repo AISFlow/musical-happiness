@@ -195,29 +195,64 @@ describe('several cards together', () => {
     expect([patch.mock.calls.length, chosen()]).toEqual([1, [false, true]]);
   });
 
-  it('lets go of a card that repeats and went on to its next day with no answer', async () => {
-    const made = await world();
-    const recurrence = { every: 1, unit: 'week', anchor: 'due', mode: 'advance_due' } as const;
-    await made.backend.patchCard(made.boardId, made.late.id, { recurrence });
-    await made.addCard('Once', '2026-12-20');
-    open(made);
-    await list();
-    const write = made.backend.patchCard.bind(made.backend);
-    vi.spyOn(made.backend, 'patchCard').mockImplementation(async (boardId, id, patch) => {
-      if (id === made.late.id) await write(boardId, id, patch);
-      throw refused(0);
-    });
-    await press('my-work-choose-shown');
-    await press('my-work-batch-done');
+  it('keeps a card chosen that is pressed while it is changed, to try it again', async () => {
+    const made = await opened();
+    await look('due');
+    const { answer, asked } = held();
+    vi.spyOn(made.backend, 'patchCard').mockImplementation(() =>
+      asked.then(() => Promise.reject(refused(500))),
+    );
+    await choose('Nobody');
+    await press('my-work-batch-claim');
+    await choose('Nobody');
+    expect(chosen()).toEqual([false, true]);
+    answer();
     await waitFor(() => {
-      expect(said()).toMatch(/^Not updated: 2\. You can try again/);
+      expect(said()).toMatch(/^Not updated: 1\. You can try again/);
     });
-    // Late is open again and a week on: the same press would do that one too.
-    expect([titles(), chosen()]).toEqual([
-      ['Once', 'Late'],
-      [true, false],
-    ]);
+    expect(chosen()).toEqual([false, true]);
   });
+
+  it.each([
+    ['at once', 0],
+    ['at a later refresh', 1],
+  ])(
+    'lets go of a card done with no answer that repeats, its next day read %s',
+    async (_, lost) => {
+      const made = await world();
+      const recurrence = { every: 1, unit: 'week', anchor: 'due', mode: 'advance_due' } as const;
+      await made.backend.patchCard(made.boardId, made.late.id, { recurrence });
+      await made.addCard('Once', '2026-12-20');
+      open(made);
+      await list();
+      const write = made.backend.patchCard.bind(made.backend);
+      vi.spyOn(made.backend, 'patchCard').mockImplementation(async (boardId, id, patch) => {
+        if (id === made.late.id) await write(boardId, id, patch);
+        throw refused(0);
+      });
+      if (lost > 0) vi.spyOn(made.backend, 'cards').mockRejectedValueOnce(refused(0));
+      await press('my-work-choose-shown');
+      await press('my-work-batch-done');
+      await waitFor(() => {
+        expect(said()).toMatch(/^Not updated: 2\. You can try again/);
+      });
+      if (lost > 0) {
+        expect(chosen()).toEqual([true, true]);
+        await press('my-work-refresh');
+        await settle();
+      }
+      // Late is open again and a week on: the same press would do that one too.
+      expect([titles(), chosen()]).toEqual([
+        ['Once', 'Late'],
+        [true, false],
+      ]);
+      // Chosen as it stands now, it stays.
+      await choose('Late');
+      await press('my-work-refresh');
+      await settle();
+      expect(chosen()).toEqual([true, true]);
+    },
+  );
 
   it.each([
     ['deleted by somebody', 404],

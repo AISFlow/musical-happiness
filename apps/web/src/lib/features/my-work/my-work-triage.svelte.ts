@@ -6,13 +6,17 @@
  * A card that leaves the list (another lens, a day looked at, a reading) leaves the choice, and
  * does not come back chosen with it. While an action is under way the choice stands: done, a card
  * is gone from the list at once, and is back if that fails.
+ *
+ * A card that repeats may have been done though no answer said so, and stand at its next day once
+ * its board is read, then or at a later refresh. It leaves the choice too, as the same press would
+ * do that day as well.
  */
 import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 
-import { planBatch, type BatchAction, type WorkChange } from '$lib/logic/my-work-batch.ts';
+import { planBatch, type BatchAction } from '$lib/logic/my-work-batch.ts';
 import type { WorkItem } from '$lib/logic/my-work.ts';
-import { cardRecurrence } from '$lib/logic/wire.ts';
+import { cardRecurrence, type Card } from '$lib/logic/wire.ts';
 import { CARD_BATCH_LIMIT } from '$lib/state/backend.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -38,6 +42,8 @@ export class WorkTriage {
   readonly #store: MyWorkStore;
   readonly #view: MyWorkView;
   readonly #chosen = new SvelteSet<string>();
+  /** When each card last sent to be done had been changed, unless it was chosen anew since. */
+  #sent: Readonly<Record<string, Card['updatedAt'] | undefined>> = {};
   /** The action under way. */
   run = $state.raw<TriageRun | undefined>();
 
@@ -59,6 +65,7 @@ export class WorkTriage {
     if (this.#chosen.delete(cardId)) return true;
     if (this.#chosen.size >= CARD_BATCH_LIMIT) return false;
     this.#chosen.add(cardId);
+    this.#sent = { ...this.#sent, [cardId]: undefined };
     return true;
   }
 
@@ -72,29 +79,25 @@ export class WorkTriage {
   }
 
   clear(): void {
-    if (!this.run) this.#chosen.clear();
+    if (this.run) return;
+    this.#chosen.clear();
+    this.#sent = {};
   }
 
-  /** Lets go of what the list has no more; called from an effect too, which follows the list. */
+  /** Lets go of what the list has no more, or has at its next day; an effect calls it as well. */
   keepShown(): void {
     if (this.run) return;
     const { items } = this.#view;
     untrack(() => {
-      const kept = items.map(({ card }) => card.id).filter((id) => this.has(id));
+      const chosen = items.filter(({ card }) => this.has(card.id) && !this.#hasMovedOn(card));
+      const kept = chosen.map(({ card }) => card.id);
       for (const id of [...this.#chosen]) if (!kept.includes(id)) this.#chosen.delete(id);
     });
   }
 
-  /**
-   * Lets go of a card that repeats and is another than was sent: it may have been done though no
-   * answer said so, and stand at its next day, which the same press would do as well.
-   */
-  #letMovedGo(changes: readonly WorkChange[]): void {
-    for (const { item } of changes) {
-      const { id, updatedAt } = item.card;
-      const now = this.#view.items.find(({ card }) => card.id === id)?.card;
-      if (now && cardRecurrence(now) && now.updatedAt > updatedAt) this.#chosen.delete(id);
-    }
+  #hasMovedOn(card: Card): boolean {
+    const sent = this.#sent[card.id];
+    return sent !== undefined && card.updatedAt > sent && cardRecurrence(card) !== undefined;
   }
 
   /** Does `action` to every card chosen, and tells what came of it; nothing while one is under way. */
@@ -119,8 +122,12 @@ export class WorkTriage {
       answered += 1;
       this.run = { total, answered };
     });
+    if (action.kind === 'done') {
+      this.#sent = Object.fromEntries(
+        changes.map(({ item: { card } }) => [card.id, card.updatedAt]),
+      );
+    }
     this.run = undefined;
-    if (action.kind === 'done') this.#letMovedGo(changes);
     this.keepShown();
     const kept = failed.filter((id) => this.has(id)).length;
     return { updated, failed: failed.length, kept, skipped: skipped.length };
