@@ -56,6 +56,10 @@ interface Sent {
   readonly refused?: { readonly error: unknown };
 }
 
+/** Whether a refusal is of the session itself, or of the whole space: it is said before any other. */
+const isOfSession = (refused: Sent['refused']): boolean =>
+  isBackendError(refused?.error) && refused.error.status === 401;
+
 const sizeOf = (boards: readonly BoardRead[]): number =>
   boards.reduce((sum, { cards }) => sum + cards.length, 0);
 
@@ -209,17 +213,32 @@ export class MyWorkStore {
   /** Sends a change of a card, shown at once and taken back if it fails. */
   async change(item: WorkItem, patch: WorkPatch): Promise<void> {
     if (!this.#isFree(item)) return;
+    const account = this.#account;
     this.#begin({ item, patch });
-    const { again, refused } = await this.#send({ item, patch });
-    // Said to a reader who has left too: they saw it done.
-    if (refused) this.#workspace.report('save', refused.error);
+    const { again, refused } = await this.#send({ item, patch }, account);
+    this.#tell(refused, account);
     if (again) await this.#readAgain(item.on.board);
+  }
+
+  get #account(): string | undefined {
+    return this.#workspace.me?.id;
+  }
+
+  /** Whether whoever began a change, as `account`, has left the page or signed out since. */
+  #isGone(account: string | undefined): boolean {
+    return this.#over || this.#account !== account;
+  }
+
+  /** Said to a reader who has left the page too, as they saw it done; to nobody else since. */
+  #tell(refused: Sent['refused'], account: string | undefined): void {
+    if (refused && this.#account === account) this.#workspace.report('save', refused.error);
   }
 
   /**
    * Sends a change of each of several cards, a few at a time, `onAnswer` told of each as it is
    * answered. All show at once, and those that fail are taken back; that is said once however
-   * many they are, and a board that may be other than it is shown is read again once.
+   * many they are, and a board that may be other than it is shown is read again once. Those
+   * still waiting once the reader has gone are not sent: they fail.
    */
   async changeAll(
     changes: readonly WorkChange[],
@@ -228,17 +247,18 @@ export class MyWorkStore {
     const free = changes.filter(({ item }) => this.#isFree(item));
     // One with a change on its way already takes no other.
     for (const { item } of changes) if (!this.#isFree(item)) onAnswer(item.card.id, false);
+    const account = this.#account;
     for (const change of free) this.#begin(change);
     const unsettled: Container[] = [];
-    let first: Sent['refused'];
+    let said: Sent['refused'];
     await eachInTurn(free, CHANGES_AT_ONCE, async (change) => {
       const { board } = change.item.on;
-      const { again, refused } = await this.#send(change);
+      const { again, refused } = await this.#send(change, account);
       if (again && !unsettled.some(({ id }) => id === board.id)) unsettled.push(board);
-      first ??= refused;
+      if (!said || (isOfSession(refused) && !isOfSession(said))) said = refused;
       onAnswer(change.item.card.id, !refused);
     });
-    if (first) this.#workspace.report('save', first.error);
+    this.#tell(said, account);
     for (const board of unsettled) await this.#readAgain(board);
   }
 
@@ -253,11 +273,20 @@ export class MyWorkStore {
     this.#board(boardId)?.put(card);
   }
 
-  async #send({ item: { card, on, done }, patch }: WorkChange): Promise<Sent> {
+  /** Sends a change begun as `account`, whose it stays: once they have gone it is taken back. */
+  async #send(
+    { item: { card, on, done }, patch }: WorkChange,
+    account: string | undefined,
+  ): Promise<Sent> {
     const boardId = on.board.id;
+    if (this.#isGone(account)) {
+      this.saving.delete(card.id);
+      if (!this.#over) this.#put(boardId, card);
+      return { again: false, refused: { error: new Error('the reader left before it was sent') } };
+    }
     const asked = { ...patch, readAt: card.updatedAt };
     try {
-      const saved = await this.#workspace.backend.patchCard(boardId, card.id, asked);
+      const saved = await this.#workspace.backend.patchCard(boardId, card.id, asked, { account });
       if (this.#over) return { again: false };
       this.#put(boardId, saved);
       const doneBy = done ? undefined : on.doneBy?.id;

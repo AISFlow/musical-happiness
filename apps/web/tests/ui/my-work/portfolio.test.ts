@@ -2,41 +2,41 @@
  * The page of the reader's work as a whole: the two weeks ahead, several cards changed together
  * and what stays chosen when some are refused, the reader's own day, and the list as a file.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
 
 import { focusSession } from '$lib/features/today/focus-session.svelte.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import type { CalendarDate } from '$lib/logic/dates.ts';
+import { FIRST_FOCUS, type FocusState } from '$lib/logic/pomodoro-timer.ts';
+import { planItems } from '$lib/logic/today-plan-items.ts';
+import { blockKey, MAX_BLOCKS, type TimeBlock } from '$lib/logic/today-time-blocks.ts';
 import { READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 
-import MyWorkPage from '../../../src/app/MyWorkPage.svelte';
-import { Router } from '../../../src/app/router.svelte.ts';
 import { settle } from '../../state/support.ts';
-import { stopClock, type TodayMade } from '../today/support.ts';
+import { NOON_IN_SEOUL, stopClock } from '../today/support.ts';
 
 import {
+  choose,
+  chosen,
+  exportLine,
   firstOf,
   held,
   list,
   look,
   open,
   opened,
+  openPage,
   press,
   refused,
+  said,
+  savedFiles,
   titles,
   world,
 } from './support.ts';
 
-afterEach(() => {
-  localStorage.clear();
-});
-
 const cell = (key: string) =>
   firstOf([...document.querySelectorAll<HTMLElement>(`[data-due="${key}"]`)]);
-const chosen = () =>
-  screen.getAllByTestId('my-work-choose').map((one) => one.getAttribute('aria-checked') === 'true');
-const said = () => screen.getByTestId('my-work-said').textContent;
-const choose = (title: string) =>
-  fireEvent.click(screen.getByRole('checkbox', { name: `Select ${title}` }));
 
 describe('the two weeks ahead', () => {
   it('counts the lens by day, and narrows the list to one until pressed again', async () => {
@@ -65,6 +65,23 @@ describe('the two weeks ahead', () => {
     expect(titles()).toEqual([]);
     await press('my-work-clear');
     expect(titles()).toEqual(['Late', 'Nobody']);
+  });
+
+  it('counts and shows the second week in the lens that ends with the first', async () => {
+    const made = await world();
+    await made.addCard('Last day', '2027-01-09');
+    await made.addCard('After it', '2027-01-10');
+    await made.addCard('Done ahead', '2027-01-09', { status: 'done' });
+    open(made);
+    await list();
+    await look('due');
+    expect([titles(), cell('2027-01-09').querySelector('.count')?.textContent]).toEqual([
+      ['Late', 'Nobody'],
+      '1',
+    ]);
+    await fireEvent.click(cell('2027-01-09'));
+    expect(titles()).toEqual(['Last day']);
+    expect(screen.getByTestId('my-work-lens-due')).toHaveTextContent('1');
   });
 
   it('is one stop of Tab, with the arrows from day to day', async () => {
@@ -139,7 +156,7 @@ describe('several cards together', () => {
     await press('my-work-batch-clear');
     answer();
     await waitFor(() => {
-      expect(said()).toMatch(/^Updated: 5\. Not updated: 2\. They are still selected/);
+      expect(said()).toMatch(/^Updated: 5\. Not updated: 2\. You can try again/);
     });
     expect([titles(), chosen()]).toEqual([
       ['Card 2', 'Card 5'],
@@ -152,6 +169,44 @@ describe('several cards together', () => {
     await press('my-work-batch-done');
     await settle();
     expect([patch.mock.calls.length, said(), titles()]).toEqual([2, 'Updated: 2.', []]);
+  });
+
+  it('takes a card for changed no sooner than the change on its way is answered', async () => {
+    const made = await opened();
+    await look('due');
+    const { answer, asked } = held();
+    const patch = vi
+      .spyOn(made.backend, 'patchCard')
+      .mockImplementation(() => asked.then(() => Promise.reject(refused(500))));
+    await fireEvent.click(screen.getByRole('button', { name: /^Assign to me/ }));
+    await choose('Nobody');
+    await press('my-work-batch-claim');
+    await settle();
+    expect(said()).toMatch(/^Not updated: 1\. You can try again/);
+    answer();
+    await settle();
+    expect([patch.mock.calls.length, chosen()]).toEqual([1, [false, true]]);
+  });
+
+  it.each([
+    ['deleted by somebody', 404],
+    ['of a lens looked at before', 500],
+  ] as const)('promises no other try of a card %s', async (_, status) => {
+    const made = await opened();
+    const { answer, asked } = held();
+    vi.spyOn(made.backend, 'patchCard').mockImplementation(async () => {
+      await asked;
+      throw refused(status);
+    });
+    await choose('Late');
+    await press('my-work-batch-tomorrow');
+    if (status === 404) await made.backend.batchDeleteCards(made.boardId, [made.late.id]);
+    else await look('completed');
+    answer();
+    await waitFor(() => {
+      expect(said()).toBe('Not updated: 1.');
+    });
+    expect(screen.queryByTestId('my-work-batch')).toBeNull();
   });
 
   it('leaves the cards of a board that is read-only, and says how many', async () => {
@@ -191,124 +246,146 @@ describe('several cards together', () => {
   it('takes no more cards than may be changed at once', async () => {
     const made = await world();
     const { late } = made;
-    const many = Array.from({ length: 201 }, (_, at) => ({ ...late, id: `c-${at}`, snippet: '' }));
+    const many = Array.from({ length: 201 }, (_, at) => ({
+      ...late,
+      id: `c-${at}`,
+      snippet: '',
+      // The last of them by its identifier is the one changed last.
+      updatedAt: late.updatedAt + (at === 99 ? 1 : 0),
+    }));
     vi.spyOn(made.backend, 'cards').mockResolvedValue(many as never);
     open(made);
     await list();
     await press('my-work-choose-shown');
     expect(screen.getByTestId('my-work-batch-count')).toHaveTextContent('200 selected');
     expect(said()).toBe('Up to 200 cards can be selected at once');
+    // The one left out comes first by when it was changed; its own box does not take it either.
+    await fireEvent.change(screen.getByTestId('my-work-sorting'), { target: { value: 'updated' } });
+    await fireEvent.click(firstOf(screen.getAllByTestId('my-work-choose')));
+    expect(chosen().slice(0, 2)).toEqual([false, true]);
+    expect(screen.getByTestId('my-work-batch-count')).toHaveTextContent('200 selected');
   });
 });
 
 describe('the reader’s own day', () => {
-  function openPage({ workspace, workspaceId }: TodayMade) {
-    return render(MyWorkPage, { props: { workspace, workspaceId, router: new Router('') } });
-  }
-  const plans = () => screen.getAllByTestId('my-work-plan');
-  /** What the browser keeps of plans, as text. */
-  const kept = () =>
-    Object.keys(localStorage)
-      .filter((key) => key.startsWith('fvoci:day-plan:'))
-      .map((key) => [key, localStorage.getItem(key) ?? ''] as const);
+  const plans = () => screen.queryAllByTestId('my-work-plan');
+  const planKey = ({ me, workspaceId }: { me: string; workspaceId: string }) =>
+    `fvoci:day-plan:${me}:${workspaceId}:2026-12-27`;
+  const blocksOf = (made: { me: string; workspaceId: string }) => {
+    const plan = JSON.parse(localStorage.getItem(planKey(made)) ?? '{}') as {
+      blocks?: TimeBlock[];
+    };
+    return plan.blocks ?? [];
+  };
 
-  it('plans a card at the next free half hour of today, by its identifier alone', async () => {
+  it('plans what the hub can name at the next free half hour, by its identifier alone', async () => {
     const made = await world();
+    await made.addCard('Soon', '2026-12-28');
+    await made.addCard('Later', '2026-12-29');
     openPage(made);
     await list();
     await look('due');
+    // Nobody's card and a later one are not on the list of today, which names the plan.
+    expect([titles().length, plans().length]).toEqual([4, 2]);
+    expect(screen.getAllByTestId('my-work-focus')).toHaveLength(4);
     for (const button of plans()) await fireEvent.click(button);
     expect(plans().map((one) => one.getAttribute('aria-label'))).toEqual([
       'Planned today: Late',
-      'Planned today: Nobody',
+      'Planned today: Soon',
     ]);
-    expect(said()).toContain('Nobody is planned today at 12:30');
+    expect(said()).toContain('Soon is planned today at 12:30');
     await fireEvent.click(firstOf(plans()));
-    const [[key, plan] = ['', '']] = kept();
-    expect(key).toBe(`fvoci:day-plan:${made.me}:${made.workspaceId}:2026-12-27`);
-    const { blocks } = JSON.parse(plan) as { blocks: { refId: string; startMin: number }[] };
-    expect(blocks.map(({ startMin }) => startMin)).toEqual([720, 750]);
-    expect(blocks[0]?.refId).toBe(made.late.id);
-    expect(plan).not.toContain('Late');
+    expect(blocksOf(made).map(({ startMin }) => startMin)).toEqual([720, 750]);
+    expect(localStorage.getItem(planKey(made))).not.toContain('Late');
+    const hub = planItems(await made.backend.accountToday(), [], {
+      workspaceId: made.workspaceId,
+      today: '2026-12-27' as CalendarDate,
+      timeZone: 'Asia/Seoul',
+    });
+    const named = blocksOf(made).map((one) => hub.find(({ key }) => key === blockKey(one))?.title);
+    expect(named).toEqual(['Late', 'Soon']);
   });
 
-  it('says so when today has no half hour left', async () => {
+  it.each([
+    ['no half hour is left of today', Date.UTC(2026, 11, 27, 13, 45), 0],
+    ['the day holds all it can', NOON_IN_SEOUL, MAX_BLOCKS],
+  ])('says so when %s', async (_, now, count) => {
     const made = await world();
-    // A quarter to eleven at night in Seoul.
-    stopClock({ now: Date.UTC(2026, 11, 27, 13, 45) });
+    stopClock({ now });
+    const blocks = Array.from({ length: count }, (__, at) => {
+      return { kind: 'unit', refId: `u-${at}`, startMin: 360 + 15 * at, durationMin: 15 };
+    });
+    if (count > 0) localStorage.setItem(planKey(made), JSON.stringify({ blocks }));
     openPage(made);
     await list();
     await press('my-work-plan');
     expect(said()).toBe('There is no free time long enough for Late');
-    expect([kept(), firstOf(plans()).dataset.planned]).toEqual([[], 'false']);
+    expect(firstOf(plans()).dataset.planned).toBe('false');
+    expect(blocksOf(made)).toHaveLength(count);
   });
 
-  it('starts the focus timer on a card', async () => {
+  it('says so when the browser keeps no plan', async () => {
+    openPage(await world());
+    await list();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full');
+    });
+    await press('my-work-plan');
+    expect(said()).toMatch(/^Late is planned today at 12:00/);
+    expect(said()).toContain(m.today_plan_not_kept());
+  });
+
+  it('starts the focus timer on a card, and keeps what the browser has of the one before', async () => {
     const made = await world();
+    const key = `fvoci:focus:${made.me}`;
+    const records = [{ id: 'r-1', endedAt: 1, ms: 60_000, target: null, saving: null }];
+    const closing = [{ entryId: 'e-1', from: 1, to: 2, target: null }];
+    // Its entry cannot be ended now, and waits.
+    made.backend.time.getActiveTimeEntry = () => Promise.reject(refused(503));
+    localStorage.setItem(key, JSON.stringify({ ...FIRST_FOCUS, records, closing }));
     openPage(made);
     await list();
     await press('my-work-focus');
     await waitFor(() => {
       expect(said()).toBe('Focus started: Late');
     });
-    const session = focusSession(made.workspace);
     const target = {
       kind: 'card',
       workspaceId: made.workspaceId,
       containerId: made.boardId,
       refId: made.late.id,
-    };
-    expect(session?.state).toMatchObject({ status: 'running', phase: 'focus', target });
-    expect(session?.titleOf(session.state.target)).toBe('Late');
-    // The browser keeps the timer without the title, for whoever opens it next.
-    expect(JSON.stringify(localStorage)).toContain(made.late.id);
-    expect(JSON.stringify(localStorage)).not.toContain('Late');
-    session?.reset();
+    } as const;
+    const kept = localStorage.getItem(key) ?? '';
+    const running = { status: 'running', phase: 'focus', target };
+    expect(JSON.parse(kept) as FocusState).toMatchObject({ ...running, records, closing });
+    expect(kept).not.toContain('Late');
+    expect(focusSession(made.workspace)?.titleOf(target)).toBe('Late');
   });
 
-  it('offers neither where the space is not open to the reader', async () => {
+  it.each([
+    ['neither where the space is not open to the reader', { passwordRequired: true }, 0],
+    ['a guest no plan, as the hub lists them no cards', { role: 'guest' }, 1],
+  ] as const)('offers %s', async (_, change, focuses) => {
     const made = await world();
     const { info } = made.workspace;
-    if (info) made.workspace.info = { ...info, passwordRequired: true };
+    if (info) made.workspace.info = { ...info, ...change };
     openPage(made);
     await list();
-    expect(screen.queryByTestId('my-work-plan')).toBeNull();
-    expect(screen.queryByTestId('my-work-focus')).toBeNull();
+    expect([plans().length, screen.queryAllByTestId('my-work-focus').length]).toEqual([0, focuses]);
   });
 });
 
 describe('the list as a file', () => {
-  /** The files saved from here on: the name of each and its bytes. */
-  function saving() {
-    const files: { name: string; blob: Blob }[] = [];
-    let blob = new Blob();
-    const createObjectURL = (one: Blob) => {
-      blob = one;
-      return 'blob:work';
-    };
-    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click(
-      this: HTMLAnchorElement,
-    ) {
-      files.push({ name: this.download, blob });
-    });
-    return files;
-  }
-  async function choice(name: RegExp) {
-    await fireEvent.keyDown(screen.getByTestId('my-work-export'), { key: 'Enter' });
-    return screen.findByRole('menuitem', { name });
-  }
-
   it('saves the cards shown, and no others', async () => {
     const made = await opened();
-    const files = saving();
+    const files = savedFiles();
     await look('due');
     await fireEvent.click(cell('overdue'));
-    await fireEvent.click(await choice(/CSV/));
+    await fireEvent.click(await exportLine(/CSV/));
     await waitFor(() => {
       expect(files).toHaveLength(1);
     });
-    await fireEvent.click(await choice(/calendar/));
+    await fireEvent.click(await exportLine(/calendar/));
     await waitFor(() => {
       expect(files).toHaveLength(2);
     });
@@ -329,7 +406,7 @@ describe('the list as a file', () => {
     await made.backend.patchCard(made.boardId, made.late.id, { deletedProperties: ['due'] });
     open(made);
     await list();
-    expect(await choice(/calendar/)).toHaveAttribute('aria-disabled', 'true');
+    expect(await exportLine(/calendar/)).toHaveAttribute('aria-disabled', 'true');
     await fireEvent.input(screen.getByTestId('my-work-search'), { target: { value: 'nothing' } });
     expect(screen.getByTestId('my-work-export')).toBeDisabled();
     expect(screen.getByTestId('my-work-choose-shown')).toBeDisabled();

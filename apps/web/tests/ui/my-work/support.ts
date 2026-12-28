@@ -9,6 +9,8 @@ import MyWorkScreen from '$lib/features/my-work/MyWorkScreen.svelte';
 import type { Card } from '$lib/logic/wire.ts';
 import { BackendError } from '$lib/state/backend.ts';
 
+import MyWorkPage from '../../../src/app/MyWorkPage.svelte';
+import { Router } from '../../../src/app/router.svelte.ts';
 import { OWNER, settle, STATUS } from '../../state/support.ts';
 import { makeToday, stopClock, type TodayMade } from '../today/support.ts';
 
@@ -22,6 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -43,6 +46,10 @@ export function open({ workspace, workspaceId }: TodayMade) {
   const hrefOf = (boardId: string, cardId: string) => `/${boardId}/${cardId}`;
   return render(MyWorkScreen, { props: { workspace, workspaceId, hrefOf, onOpenCard } });
 }
+/** The page as the app has it: with the reader's plan and focus timer. */
+export function openPage({ workspace, workspaceId }: TodayMade) {
+  return render(MyWorkPage, { props: { workspace, workspaceId, router: new Router('') } });
+}
 export const list = () => screen.findByTestId('my-work-list');
 /** The page opened over the world, its cards shown. */
 export async function opened() {
@@ -57,11 +64,37 @@ export const groups = () =>
   screen.queryAllByTestId('my-work-group').map((one) => one.textContent.trim());
 export const look = (lens: string) => fireEvent.click(screen.getByTestId(`my-work-lens-${lens}`));
 export const press = (testId: string) => fireEvent.click(screen.getByTestId(testId));
+export const chosen = () =>
+  screen.getAllByTestId('my-work-choose').map((one) => one.getAttribute('aria-checked') === 'true');
+export const choose = (title: string) =>
+  fireEvent.click(screen.getByRole('checkbox', { name: `Select ${title}` }));
+export const said = () => screen.getByTestId('my-work-said').textContent;
+/** A line of the menu of files, once it is open. */
+export async function exportLine(name: RegExp): Promise<HTMLElement> {
+  await fireEvent.keyDown(screen.getByTestId('my-work-export'), { key: 'Enter' });
+  return screen.findByRole('menuitem', { name });
+}
+/** The files saved from here on: the name of each and its bytes. */
+export function savedFiles(): { name: string; blob: Blob }[] {
+  const files: { name: string; blob: Blob }[] = [];
+  let blob = new Blob();
+  const createObjectURL = (one: Blob) => {
+    blob = one;
+    return 'blob:work';
+  };
+  Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click(
+    this: HTMLAnchorElement,
+  ) {
+    files.push({ name: this.download, blob });
+  });
+  return files;
+}
 export function firstOf<T>([first]: readonly T[]): T {
   if (first === undefined) throw new Error('there is none');
   return first;
 }
-export const refused = (status: 0 | 409 | 500 | 503) =>
+export const refused = (status: 0 | 400 | 401 | 404 | 409 | 500 | 503) =>
   new BackendError(status, { detail: 'refused' });
 /** An answer that comes when the test lets it. */
 export function held(): { answer: () => void; asked: Promise<void> } {

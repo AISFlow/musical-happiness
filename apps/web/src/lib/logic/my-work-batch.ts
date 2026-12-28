@@ -9,7 +9,7 @@ import {
   claimPatch,
   donePatch,
   dueDayPatch,
-  type WorkClaim,
+  leavePatch,
   type WorkPatch,
 } from './my-work-actions.ts';
 import type { WorkItem } from './my-work.ts';
@@ -54,10 +54,13 @@ function stepOf(
     return dueDayPatch(item, action.day, timeZone);
   }
   if (action.kind === 'done') return item.done ? 'settled' : donePatch(item);
-  // The button of a row turns whose a card is to and fro; of several, each goes the one way.
-  const claim: WorkClaim | undefined = claimOf(item, me);
-  if (!claim) return undefined;
-  return (claim === 'unassign') === (action.kind === 'unassign') ? claimPatch(item, me) : 'settled';
+  if (item.on.people.length === 0) return undefined;
+  // The button of a row turns whose a card is to and fro, by one property. Of several, each goes
+  // the one way, and out of every property: a card is the reader's (`assignees`) by any.
+  if (action.kind === 'unassign') {
+    return item.assignees.includes(me) ? leavePatch(item, me) : 'settled';
+  }
+  return claimOf(item, me) === 'unassign' ? 'settled' : claimPatch(item, me);
 }
 
 export function planBatch(

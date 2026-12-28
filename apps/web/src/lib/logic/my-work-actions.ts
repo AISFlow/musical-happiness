@@ -91,6 +91,20 @@ export function claimOf(item: WorkItem, me: string): WorkClaim | undefined {
   return property.type === 'person' && held.length > 0 ? 'take' : 'claim';
 }
 
+/** The reader's no more, by any of its properties of people; everybody else stays on it. */
+export function leavePatch({ card, on }: WorkItem, me: string): WorkPatch {
+  const updatedProperties: Record<string, PropertyValue> = {};
+  const deletedProperties: string[] = [];
+  for (const property of on.people) {
+    const held = idsIn(card, property);
+    const others = held.filter((id) => id !== me);
+    if (others.length === held.length) continue;
+    if (others.length > 0) updatedProperties[property.id] = others;
+    else deletedProperties.push(property.id);
+  }
+  return { updatedProperties, deletedProperties };
+}
+
 export function claimPatch(item: WorkItem, me: string): WorkPatch | undefined {
   const property = item.on.people[0];
   const claim = claimOf(item, me);

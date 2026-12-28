@@ -15,6 +15,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import type { WorkFile, WorkFormat } from './my-work-save.ts';
+  import { visitOf } from './my-work-visit.ts';
 
   let { workspace, file }: { workspace: Workspace; file: WorkFile } = $props();
 
@@ -42,14 +43,15 @@
 
   /** The cards as they are at the press, whatever the list shows once the code for it is here. */
   function save(format: WorkFormat): void {
-    const [asked, failed] = [
+    const [asked, visit, failed] = [
       file,
+      visitOf(workspace),
       (error: unknown) => {
         workspace.report('load', error);
       },
     ];
     void loadModule(() => import('./my-work-save.ts'), failed)
-      .then((module) => module?.saveWork(workspace, format, asked))
+      .then((module) => module?.saveWork(workspace, visit, format, asked))
       .catch(failed);
   }
 </script>

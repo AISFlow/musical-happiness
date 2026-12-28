@@ -151,6 +151,13 @@ export function inLens(
   }
 }
 
+/** Whether the hub of today lists the card: the reader's, open and due by tomorrow. */
+export const isOnToday = (
+  { assignees, done, dueDay }: WorkItem,
+  { me, today }: WorkReader,
+): boolean =>
+  !done && assignees.includes(me) && dueDay !== undefined && dueDay <= addDays(today, 1);
+
 export interface WorkFilter {
   /** The one board shown; all of them without. */
   readonly boardId: string | undefined;

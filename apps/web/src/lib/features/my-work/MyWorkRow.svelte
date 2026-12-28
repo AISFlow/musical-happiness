@@ -24,7 +24,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { DisplayContext } from '$lib/logic/format.ts';
   import { claimOf, DUE_PRESETS, type WorkClaim } from '$lib/logic/my-work-actions.ts';
-  import { dueWindow, type WorkItem, type WorkReader } from '$lib/logic/my-work.ts';
+  import { dueWindow, isOnToday, type WorkItem, type WorkReader } from '$lib/logic/my-work.ts';
   import { rescheduleDay } from '$lib/logic/today-reschedule.ts';
   import { cardIcon } from '$lib/logic/wire.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -208,8 +208,9 @@
       {#if people.length === 1}<span class="name truncate">{people[0]?.name}</span>{/if}
     </span>
     <div class="own">
-      {#if !done && actions.plan}
-        <!-- Planned, it says so and does nothing more: the plan itself is changed on Today. -->
+      {#if !done && actions.plan && (planned || isOnToday(item, reader))}
+        <!-- Of what Today can name alone. Planned, it says so and does nothing more: the plan
+          itself is changed there. -->
         <IconButton
           variant="quiet"
           label={planned ? m.my_work_planned({ title }) : m.my_work_plan({ title })}

@@ -10,6 +10,7 @@ import { fileName, saveBlob } from '$lib/save.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { boardTitle, cardTitle, LENS_NAMES, WINDOW_NAMES } from './my-work-texts.ts';
+import { isStill, type WorkVisit } from './my-work-visit.ts';
 
 export type WorkFormat = 'csv' | 'ics';
 
@@ -23,9 +24,7 @@ export interface WorkFile {
 const boardOf = ({ on }: WorkItem): string => boardTitle(on.board.title);
 const cardOf = ({ card }: WorkItem): string => cardTitle(card.title);
 
-/** The rows, once everybody the cards are set to is known by name. */
-async function csvOf(workspace: Workspace, { items, reader }: WorkFile): Promise<Blob> {
-  await workspace.learnUsers(items.flatMap(({ assignees }) => assignees));
+function csvOf(workspace: Workspace, { items, reader }: WorkFile): Blob {
   const rows = workRows(items, reader, {
     headings: [
       m.my_work_board(),
@@ -60,12 +59,20 @@ function icsOf({ items, hrefOf }: WorkFile, name: string): Blob {
   });
 }
 
+/** Saves the file for the `visit` it was asked for in, and none once that is over. */
 export async function saveWork(
   workspace: Workspace,
+  visit: WorkVisit | undefined,
   format: WorkFormat,
   file: WorkFile,
 ): Promise<void> {
+  if (!isStill(workspace, visit)) return;
+  if (format === 'csv') {
+    await workspace.learnUsers(file.items.flatMap(({ assignees }) => assignees));
+    // The names known are those of the workspace shown by now.
+    if (!isStill(workspace, visit)) return;
+  }
   const name = `${m.my_work_title()} - ${LENS_NAMES[file.lens]()}`;
-  const blob = format === 'csv' ? await csvOf(workspace, file) : icsOf(file, name);
+  const blob = format === 'csv' ? csvOf(workspace, file) : icsOf(file, name);
   saveBlob(blob, fileName(name, `.${format}`, 'my-work'));
 }

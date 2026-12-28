@@ -6,7 +6,7 @@ import type { WorkClaim } from '$lib/logic/my-work-actions.ts';
 import type { WorkGroupOf } from '$lib/logic/my-work-list.ts';
 import type { DueWindow, WorkGrouping, WorkLens, WorkSorting } from '$lib/logic/my-work.ts';
 
-import type { TriageRun } from './my-work-triage.svelte.ts';
+import type { TriageOutcome } from './my-work-triage.svelte.ts';
 
 type Words = () => string;
 
@@ -69,10 +69,11 @@ export function dayName(day: CalendarDate, today: CalendarDate, context: Display
 }
 
 /** How an action on the cards chosen went: nothing is said of what there was none of. */
-export function runText({ updated, failed, skipped }: TriageRun): string {
+export function runText({ updated, failed, kept, skipped }: TriageOutcome): string {
   return [
     (updated > 0 || failed + skipped === 0) && m.my_work_batch_updated({ count: updated }),
     failed > 0 && m.my_work_batch_failed({ count: failed }),
+    kept > 0 && m.my_work_batch_kept(),
     skipped > 0 && m.my_work_batch_skipped({ count: skipped }),
   ]
     .filter(Boolean)

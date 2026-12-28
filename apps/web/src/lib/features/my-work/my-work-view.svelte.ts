@@ -2,7 +2,9 @@
  * How the reader looks at their work: the lens, what narrows it, and for each lens its own
  * grouping and order, with the list and the counts that follow from them.
  */
+import { addDays } from '$lib/logic/dates.ts';
 import {
+  HORIZON_DAYS,
   horizonKeyOf,
   horizonKeys,
   horizonOf,
@@ -50,12 +52,19 @@ export class MyWorkView {
   });
 
   readonly #isShown = (item: WorkItem): boolean =>
-    inLens(item, this.lens, this.reader, this.withDone);
+    inLens(item, this.lens, this.due === undefined ? this.reader : this.#ahead, this.withDone);
+  readonly #isAhead = (item: WorkItem): boolean =>
+    inLens(item, this.lens, this.#ahead, this.withDone);
   readonly #isDue = (item: WorkItem): boolean => horizonKeyOf(item, this.reader) === this.due;
 
   readonly reader = $derived.by(() =>
     workReader(this.#workspace.me?.id ?? '', this.#today.date, this.#workspace.regional.weekStart),
   );
+  /** To whom a card is due soon on every day of the horizon: for what is looked at by its day. */
+  readonly #ahead = $derived.by(() => ({
+    ...this.reader,
+    soon: addDays(this.reader.today, HORIZON_DAYS - 1),
+  }));
   /** The board looked at alone, while it is one of those read. */
   readonly boardId = $derived.by(() =>
     this.#store.boards.some(({ id }) => id === this.#boardId) ? this.#boardId : undefined,
@@ -77,11 +86,11 @@ export class MyWorkView {
   readonly lenses = $derived(
     this.due === undefined
       ? this.tally.lenses
-      : tallyWork(this.#onDay, this.reader, this.withDone).lenses,
+      : tallyWork(this.#onDay, this.#ahead, this.withDone).lenses,
   );
   readonly items = $derived(this.#onDay.filter(this.#isShown));
   /** The cards of the lens by their day, those of the days not looked at with them. */
-  readonly horizon = $derived(horizonOf(this.#found.filter(this.#isShown), this.reader));
+  readonly horizon = $derived(horizonOf(this.#found.filter(this.#isAhead), this.reader));
   readonly entries = $derived.by(() => {
     const { locale } = this.#workspace;
     return workEntries(

@@ -135,7 +135,7 @@ describe('an action on several cards', () => {
     [
       'not the reader’s, and none taken',
       { kind: 'unassign' },
-      { mine: unset('owner') },
+      { mine: { updatedProperties: {}, ...unset('owner') } },
       ['theirs', 'done'],
     ],
   ])('makes them %s', (_, action, patches, settled) => {
@@ -144,6 +144,18 @@ describe('an action on several cards', () => {
     expect(Object.fromEntries(written)).toEqual(patches);
     // A board that is read-only or has no such property is told of, and written nothing.
     expect([plan.settled, plan.skipped]).toEqual([settled, ['bare', 'fixed']]);
+  });
+
+  it('takes the reader off every property that has them, and nobody else', () => {
+    const types = ['multiPerson', 'multiPerson', 'person'];
+    const board = { cardProperties: [OWNER, ...types.map((type, at) => property(`p${at}`, type))] };
+    const held = { owner: 'you', p0: ['you', 'me', 'them'], p1: ['me'], p2: 'me' };
+    const cards = [item('mine', held, { board }), item('theirs', { p0: ['them'] }, { board })];
+    const plan = planBatch(cards, { kind: 'unassign' }, { me: 'me', timeZone: SEOUL });
+    expect(plan.changes.map(({ patch }) => patch)).toEqual([
+      { updatedProperties: { p0: ['you', 'them'] }, deletedProperties: ['p1', 'p2'] },
+    ]);
+    expect([plan.settled, plan.skipped]).toEqual([['theirs'], []]);
   });
 
   it('runs in their order, no more at a time than asked', async () => {
