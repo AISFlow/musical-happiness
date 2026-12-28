@@ -337,10 +337,12 @@ test('an open wiki is listed to and read by whoever works in the workspace, and 
   await title.press('Enter');
   await expect(waiting.getByRole('link', { name: 'Open notes, wiki' })).toHaveCount(0);
   await expect(sidebar(page).getByRole('link', { name: 'Open notes, wiki' })).toBeVisible();
-  const read = (await (
-    await api.get(`${inWorkspace}/wikis/${wiki.id}/pages/${first.id}`)
-  ).json()) as Schemas['Page'];
-  expect(read.title).toBe('Hello, joined');
+  // The sidebar moves with the joining, before the title's own write is answered.
+  const storedTitle = async (): Promise<string> => {
+    const read = await api.get(`${inWorkspace}/wikis/${wiki.id}/pages/${first.id}`);
+    return ((await read.json()) as Schemas['Page']).title;
+  };
+  await expect.poll(storedTitle).toBe('Hello, joined');
   expect(errors).toEqual([]);
   await page.context().close();
   await api.dispose();
