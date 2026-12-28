@@ -146,6 +146,7 @@
 
   /** Lets the cards chosen go; a focus on their bar goes to the first of them. */
   function clearChosen(): void {
+    if (triage.run) return;
     const at = view.entries.findIndex(
       (entry) => entry.kind === 'card' && triage.has(entry.item.card.id),
     );

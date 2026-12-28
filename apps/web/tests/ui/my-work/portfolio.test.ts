@@ -132,10 +132,11 @@ describe('several cards together', () => {
     const cards = vi.spyOn(made.backend, 'cards');
     await press('my-work-choose-shown');
     await press('my-work-batch-done');
-    // All are done at once, four of them asked for, and another press adds none.
+    // All are done at once, four of them asked for; another press adds none, and lets none go.
     expect([titles(), patch.mock.calls.length]).toEqual([[], 4]);
     expect(screen.getByTestId('my-work-batch-count')).toHaveTextContent('Updating: 0 of 7');
     await press('my-work-batch-claim');
+    await press('my-work-batch-clear');
     answer();
     await waitFor(() => {
       expect(said()).toMatch(/^Updated: 5\. Not updated: 2\. They are still selected/);
@@ -259,6 +260,9 @@ describe('the reader’s own day', () => {
     };
     expect(session?.state).toMatchObject({ status: 'running', phase: 'focus', target });
     expect(session?.titleOf(session.state.target)).toBe('Late');
+    // The browser keeps the timer without the title, for whoever opens it next.
+    expect(JSON.stringify(localStorage)).toContain(made.late.id);
+    expect(JSON.stringify(localStorage)).not.toContain('Late');
     session?.reset();
   });
 

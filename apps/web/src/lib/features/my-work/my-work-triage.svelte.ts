@@ -57,14 +57,17 @@ export class WorkTriage {
 
   /** Chooses the cards of the list from its top; false where not all of them may be. */
   chooseShown(): boolean {
+    this.clear();
     const { shown } = this.#view;
-    this.#chosen.clear();
-    for (const { card } of shown.slice(0, CARD_BATCH_LIMIT)) this.#chosen.add(card.id);
-    return shown.length <= CARD_BATCH_LIMIT;
+    for (const { card } of shown) {
+      if (this.#chosen.size < CARD_BATCH_LIMIT) this.#chosen.add(card.id);
+    }
+    return shown.every(({ card }) => this.has(card.id));
   }
 
+  /** Lets all go; not while an action is under way, which leaves the refused chosen. */
   clear(): void {
-    this.#chosen.clear();
+    if (!this.run) this.#chosen.clear();
   }
 
   /** Lets go of what the list has no more; called from an effect, which follows the list. */

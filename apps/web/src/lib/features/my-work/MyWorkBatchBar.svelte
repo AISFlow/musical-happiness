@@ -103,6 +103,8 @@
       variant="quiet"
       label={m.bulk_clear()}
       tooltipSide="top"
+      aria-disabled={busy ? 'true' : undefined}
+      class="aria-disabled:opacity-50"
       data-testid="my-work-batch-clear"
       onclick={onClear}
     >
