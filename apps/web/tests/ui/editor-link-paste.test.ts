@@ -273,13 +273,26 @@ describe('an address pasted at the caret', () => {
     );
   });
 
-  it('is no link where its scheme makes it longer than one may be', () => {
-    const editor = create(paragraph(text('x')));
-    const domain = `${'a'.repeat(2041)}.com`;
-    editor.commands.insertContent(`${domain} `);
-    expect(editor.getText()).toContain(domain);
-    expect(JSON.stringify(stored(editor))).not.toContain('"href"');
-    expect(validateDoc(stored(editor))).toEqual([]);
+  it.each([
+    ['pasted', pasteText],
+    [
+      'typed, a space after it',
+      (editor: Editor, value: string) => editor.commands.insertContent(`${value} `),
+    ],
+  ])('is a link up to the 2,048 letters one may have with its scheme: %s', (_way, put) => {
+    for (const [letters, linked] of [
+      [2048, true],
+      [2049, false],
+    ] as const) {
+      const domain = `${'a'.repeat(letters - 'https://.com'.length)}.com`;
+      const editor = create(paragraph(text('see ')));
+      chooseIn(editor, 5);
+      put(editor, domain);
+      expect(editor.getText()).toContain(domain);
+      const [href] = /"href":"[^"]*"/.exec(JSON.stringify(stored(editor))) ?? [];
+      expect(href, String(letters)).toBe(linked ? `"href":"https://${domain}"` : undefined);
+      expect(validateDoc(stored(editor))).toEqual([]);
+    }
   });
 });
 

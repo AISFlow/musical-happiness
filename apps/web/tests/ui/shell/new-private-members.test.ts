@@ -184,16 +184,38 @@ describe('5d initial container members contract, API, and memory double', () => 
     expect(inheritedRead.permissions.canEdit).toBe(true);
     expect((await teamMemberBackend.myPermissions(teamWiki.id)).canEdit).toBe(true);
 
-    // Teams cannot hold `admin`, and > 200 users or > 200 teams are refused with 400.
-    const tooMany = Array.from({ length: INITIAL_MEMBERS_MAX + 1 }, (_, i) => `id-${i}`);
+    // Teams cannot hold `admin`.
+    const teamAdmin = { teams: [{ teamId: TEAM_DESIGN.id, role: 'admin' as never }] };
+    await expect(privateWiki('Refused', teamAdmin)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('takes 200 users and 200 teams with a new container, and refuses one more of either', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
     const role = 'viewer' as const;
-    for (const members of [
-      { teams: [{ teamId: TEAM_DESIGN.id, role: 'admin' as never }] },
-      { users: tooMany.map((userId) => ({ userId, role })) },
-      { teams: tooMany.map((teamId) => ({ teamId, role })) },
-    ]) {
-      await expect(privateWiki('Refused', members)).rejects.toMatchObject({ status: 400 });
+    // All of them people of the workspace: nothing but how many they are can refuse them.
+    const ids = Array.from({ length: INITIAL_MEMBERS_MAX + 1 }, (_, at) => `id-${at}`);
+    const users = ids.map((id, at) => ({ userId: join(world, id, `Person ${at}`), role }));
+    const teams = ids.map((teamId) => ({ teamId, role }));
+    const create = (members: ContainerDraft['members']) =>
+      backend.wiki.createWiki(world.workspace.id, {
+        title: 'Many',
+        visibility: 'private',
+        members,
+      });
+
+    const most = { users: users.slice(1), teams: teams.slice(1) };
+    const { id } = await create(most);
+    expect(await backend.members(id)).toHaveLength(INITIAL_MEMBERS_MAX + 1);
+    expect(world.containerTeams.get(id)).toEqual(most.teams);
+    const containers = world.containers.size;
+    for (const [members, message] of [
+      [{ users, teams: [] }, 'too many initial users'],
+      [{ users: [], teams }, 'too many initial teams'],
+    ] as const) {
+      await expect(create(members)).rejects.toMatchObject({ status: 400, message });
     }
+    expect(world.containers.size).toBe(containers);
   });
 });
 

@@ -76,16 +76,24 @@ describe('the exports of a view', () => {
     expect(addresses).toEqual(cards.map(({ id }) => `/asked?card=${id}`));
   });
 
-  it('tell the workspace when the module that saves them cannot be loaded', async () => {
-    const { workspace, board, view, cards } = await dated();
-    const stale = vi.spyOn(staleBuild, 'check').mockResolvedValue(false);
-    const report = vi.spyOn(workspace, 'report');
-    const gone = () => Promise.reject(new Error('the chunk is gone'));
-    const loaders = { csv: gone, ics: gone };
-    const [csv] = viewExportActions(board, view, () => cards, String, false, loaders);
-    csv?.run?.();
-    await settle();
-    expect(stale).toHaveBeenCalled();
-    expect(report).toHaveBeenCalledWith('load', expect.any(Error));
-  });
+  it.each(['export-csv', 'export-ics'])(
+    'tell the workspace when the module that saves them cannot be loaded: %s',
+    async (id) => {
+      const { workspace, board, view, cards } = await dated();
+      const stale = vi.spyOn(staleBuild, 'check').mockResolvedValue(false);
+      const report = vi.spyOn(workspace, 'report');
+      const csvGone = new Error('the chunk of the spreadsheet is gone');
+      const icsGone = new Error('the chunk of the calendar is gone');
+      const actions = viewExportActions(board, view, () => cards, String, false, {
+        csv: () => Promise.reject(csvGone),
+        ics: () => Promise.reject(icsGone),
+      });
+      const action = actions.find((one) => one.id === id);
+      expect(action).toBeDefined();
+      action?.run?.();
+      await settle();
+      expect(stale).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls).toEqual([['load', id === 'export-csv' ? csvGone : icsGone]]);
+    },
+  );
 });
