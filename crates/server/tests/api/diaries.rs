@@ -12,7 +12,9 @@ use fvoci_store::NewContainers;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{ApiResponse, Client, ROOT_WORKSPACE_ID, Setup, TestServer, UNKNOWN_ID};
+use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TestServer};
+use crate::export::import;
+use crate::steps::{Steps, says};
 
 /// A server, and the path of the workspace of its first user's own space.
 pub(crate) async fn in_a_space() -> (TestServer, String) {
@@ -21,22 +23,30 @@ pub(crate) async fn in_a_space() -> (TestServer, String) {
     (th, format!("/w/{own}"))
 }
 
-pub(crate) fn id_of(answer: &ApiResponse) -> String {
-    text_of(&answer.value(), "id")
+/// As [`in_a_space`], where the steps name the space `ws` and a diary of it `D`.
+async fn with_a_diary() -> (TestServer, Steps) {
+    let (th, ws) = in_a_space().await;
+    let mut steps = Steps::of(&th);
+    steps.name("own", last_of(&ws));
+    steps.name("ws", ws);
+    steps.name("most", DIARIES_PER_SPACE.to_string());
+    steps.name("D", a_diary(&th.client, steps.named("ws")).await);
+    (th, steps)
 }
 
 pub(crate) fn text_of(value: &Value, member: &str) -> String {
-    value[member]
-        .as_str()
-        .unwrap_or_else(|| panic!("{member} in {value}"))
+    let text = value[member].as_str();
+    text.unwrap_or_else(|| panic!("{member} in {value}"))
         .to_owned()
 }
 
 /// Makes a diary in the space and returns its path.
 pub(crate) async fn a_diary(client: &Client, ws: &str) -> String {
-    let made = client.post(&format!("{ws}/diaries"), &json!({})).await;
-    made.check_created();
-    format!("{ws}/diaries/{}", id_of(&made))
+    let made: Value = client
+        .post(&format!("{ws}/diaries"), &json!({}))
+        .await
+        .created_json();
+    format!("{ws}/diaries/{}", text_of(&made, "id"))
 }
 
 /// The identifier a path ends with.
@@ -46,129 +56,77 @@ pub(crate) fn last_of(path: &str) -> &str {
 
 /// Makes the entry of the day, which had none, and returns it.
 pub(crate) async fn written(client: &Client, diary: &str, entry: &Value) -> Value {
-    let made = client.post(&format!("{diary}/entries"), entry).await;
-    made.check_created();
-    made.value()
-}
-
-fn body(text: &str) -> Value {
-    json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": text}]},
-    ]})
+    client
+        .post(&format!("{diary}/entries"), entry)
+        .await
+        .created_json()
 }
 
 /// Writes the body of the entry `made`, as who read it as it was made.
 pub(crate) async fn write_body(client: &Client, entry: &str, made: &Value, text: &str) -> Value {
-    let patch = json!({"readAt": made["updatedAt"], "body": body(text)});
-    let patched = client.patch(entry, &patch).await;
-    patched.check_ok();
-    patched.value()
+    let patch = json!({"readAt": made["updatedAt"], "body": says(text)});
+    client.patch(entry, &patch).await.ok_json()
 }
 
-/// The days of the diary that are written, as `query` asks, or those of 2024 (the year
-/// the tests write in) where it asks nothing: each day and its entry.
-async fn days(client: &Client, diary: &str, query: &str) -> Vec<(String, String)> {
-    let query = match query {
-        "" => "?from=2024-01-01&to=2024-12-31",
-        query => query,
-    };
-    let listed = client.get(&format!("{diary}/days{query}")).await;
-    listed.check_ok();
-    let listed = listed.value();
-    let listed = listed.as_array().expect("a list");
-    listed
-        .iter()
-        .map(|day| (text_of(day, "date"), text_of(day, "entryId")))
-        .collect()
-}
-
-/// The statuses of two answers, the lower first.
-fn both(one: &ApiResponse, other: &ApiResponse) -> [StatusCode; 2] {
+/// Asks twice at once, and names what both are answered with: one made it, and the other
+/// found it.
+async fn made_once(steps: &mut Steps, name: &str, step: &str) {
+    let (one, other) = tokio::join!(steps.ask(step), steps.ask(step));
     let mut statuses = [one.status, other.status];
     statuses.sort();
-    statuses
+    let expected = [StatusCode::OK, StatusCode::CREATED];
+    assert_eq!(statuses, expected, "made once");
+    let id = text_of(&one.value(), "id");
+    assert_eq!(id, text_of(&other.value(), "id"), "one for both");
+    steps.name(name, id);
 }
 
 /// What opens "the diary" of a space makes it once, whoever asks first, and a space
 /// has so many diaries: one more is refused with the limit, until one goes to the
-/// trash.
+/// trash. One in the trash is not counted, and does not come back to a full space.
 #[tokio::test]
 async fn a_space_has_its_first_diary_once_and_so_many_at_most() {
     let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diaries = format!("{ws}/diaries");
-    let first = json!({"ifNone": true});
-    let (one, other) = tokio::join!(client.post(&diaries, &first), client.post(&diaries, &first));
-    assert_eq!(both(&one, &other), [StatusCode::OK, StatusCode::CREATED]);
-    assert_eq!(id_of(&one), id_of(&other), "one diary for both");
-    let made = one.value();
-    assert_eq!(
-        (&made["kind"], &made["visibility"], &made["title"]),
-        (&json!("diary"), &json!("private"), &json!("")),
-        "{made}"
-    );
-    let again = client.post(&diaries, &first).await;
-    again.check_ok();
-    assert_eq!(id_of(&again), id_of(&one));
-
-    let unknown = client.post(&diaries, &json!({"kind": "wiki"})).await;
-    unknown.check_bad_request();
-    for number in 1..DIARIES_PER_SPACE {
-        let more = json!({"title": format!("Volume {number}")});
-        client.post(&diaries, &more).await.check_created();
+    let mut steps = Steps::of(&th);
+    steps.name("ws", ws);
+    steps.name("most", DIARIES_PER_SPACE.to_string());
+    made_once(&mut steps, "d", r#"POST {ws}/diaries {"ifNone": true}"#).await;
+    let asked = r#"
+POST {ws}/diaries {"ifNone": true} => 200 | /id is "{d}"
+  | has {"kind": "diary", "visibility": "private", "title": ""}
+POST {ws}/diaries {"kind": "wiki"} => 400"#;
+    steps.run(asked).await;
+    for _ in 1..DIARIES_PER_SPACE {
+        steps
+            .run(r#"POST {ws}/diaries {"title": "Volume"} => 201"#)
+            .await;
     }
-    let listed = client.get(&diaries).await.value();
-    let most = usize::try_from(DIARIES_PER_SPACE).expect("a count");
-    assert_eq!(listed.as_array().map(Vec::len), Some(most));
-    assert_eq!(listed[0]["id"], made["id"], "the oldest first");
-    let over = client.post(&diaries, &json!({})).await;
-    over.check_bad_request();
-    assert_eq!(over.error_reason(), "too_many_diaries", "{}", over.text());
-    assert_eq!(over.value()["limit"], json!(DIARIES_PER_SPACE));
-    // One in the trash is not counted, and does not come back to a full space.
-    let trashed = format!("{ws}/containers/{}", id_of(&one));
-    let deleted = client.delete(&trashed).await;
-    deleted.check_status(StatusCode::NO_CONTENT);
-    client.post(&diaries, &json!({})).await.check_created();
-    let back = client.post(&format!("{trashed}/restore"), &json!({})).await;
-    back.check_bad_request();
-    assert_eq!(back.error_reason(), "too_many_diaries", "{}", back.text());
+    let asked = r#"
+GET {ws}/diaries => 200 | len {most} | /0/id is "{d}"
+POST {ws}/diaries {} => 400 | because too_many_diaries | /limit is {most}
+DELETE {ws}/containers/{d} => 204
+POST {ws}/diaries {} => 201
+POST {ws}/containers/{d}/restore {} => 400 | because too_many_diaries"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 /// A day has one entry: who asks for the entry of a day that has one is answered with
-/// it, and nothing of the request is stored.
+/// it, and nothing of the request is stored. A day says its entry and its mood, and
+/// nothing else.
 #[tokio::test]
 async fn a_day_has_one_entry_whoever_asks_for_it() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let entries = format!("{diary}/entries");
-    let leap = json!({"date": "2024-02-29", "mood": "good", "weather": "맑음", "place": "집"});
-    let (one, other) = tokio::join!(client.post(&entries, &leap), client.post(&entries, &leap));
-    assert_eq!(both(&one, &other), [StatusCode::OK, StatusCode::CREATED]);
-    assert_eq!(id_of(&one), id_of(&other), "one entry for both");
-    let again = json!({"date": "2024-02-29", "mood": "awful", "weather": "비"});
-    let there = client.post(&entries, &again).await;
-    there.check_ok();
-    let entry = there.value();
-    assert_eq!(
-        (&entry["mood"], &entry["weather"], &entry["place"]),
-        (&json!("good"), &json!("맑음"), &json!("집")),
-        "the entry as it was: {entry}"
-    );
-    assert_eq!(
-        (&entry["diaryId"], &entry["body"], &entry["date"]),
-        (&json!(last_of(&diary)), &Value::Null, &json!("2024-02-29")),
-        "{entry}"
-    );
-    let listed = format!("{diary}/days?from=2024-02-01&to=2024-02-29");
-    let listed = client.get(&listed).await;
-    assert_eq!(
-        listed.value(),
-        json!([{"date": "2024-02-29", "entryId": id_of(&one), "mood": "good"}]),
-        "a day says its entry and its mood, and nothing else"
-    );
+    let (th, mut steps) = with_a_diary().await;
+    let leap = r#"POST {D}/entries {"date": "2024-02-29", "mood": "good", "weather": "맑음", "place": "집"}"#;
+    made_once(&mut steps, "e", leap).await;
+    steps.name("d", last_of(steps.named("D")).to_owned());
+    let asked = r#"
+POST {D}/entries {"date": "2024-02-29", "mood": "awful", "weather": "비"} => 200
+  | has {"mood": "good", "weather": "맑음", "place": "집"}
+  | has {"diaryId": "{d}", "body": null, "date": "2024-02-29"}
+GET {D}/days?from=2024-02-01&to=2024-02-29 => 200
+  | is [{"date": "2024-02-29", "entryId": "{e}", "mood": "good"}]"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -177,216 +135,119 @@ async fn a_day_has_one_entry_whoever_asks_for_it() {
 /// be, and an entry is made with nothing else.
 #[tokio::test]
 async fn the_day_of_an_entry_is_a_day_of_the_calendar_not_far_ahead() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let entries = format!("{diary}/entries");
-    for date in [
-        "2026-02-30",
-        "2025-02-29",
-        "2026-13-01",
-        "2026-00-10",
-        "0000-01-01",
-        "20260101",
-        "2026-1-1",
-        "2026-11-21T00:00:00Z",
-        " 2026-11-21",
-        "어제",
-        "",
-    ] {
-        let refused = client.post(&entries, &json!({ "date": date })).await;
-        refused.check_bad_request();
-        assert_eq!(refused.refused_at(), "/date", "{date}: {}", refused.text());
-    }
-    for (member, value) in [
-        ("date", json!(20_261_121)),
-        ("mood", json!("ecstatic")),
-        ("mood", json!(3)),
-        ("weather", json!("가".repeat(101))),
-        ("place", json!("p".repeat(101))),
-        ("title", json!("a title of its own")),
-        ("body", body("not written here")),
-    ] {
-        let mut entry = json!({"date": "2024-03-01"});
-        entry[member] = value;
-        client.post(&entries, &entry).await.check_bad_request();
-    }
-    let longest = json!({"date": "2024-03-01", "weather": "가".repeat(100), "mood": null});
-    written(client, &diary, &longest).await;
-
+    let (th, mut steps) = with_a_diary().await;
     // The server does not know where the writer is: every time zone's today is within
     // two days of its own day.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a time after 1970");
-    let now = i64::try_from(now.as_millis()).expect("milliseconds");
+    let now = jiff::Timestamp::now().as_millisecond();
     let today = DiaryDate::of_utc_millis(now).expect("today");
     let ahead = |days: i32| today.plus_days(days).expect("a day").to_string();
-    for days in [3, 400] {
-        let refused = client.post(&entries, &json!({"date": ahead(days)})).await;
-        refused.check_bad_request();
-        assert_eq!(refused.refused_at(), "/date", "{}", refused.text());
+    let far = [ahead(3), ahead(400)];
+    let days = "2026-02-30, 2025-02-29, 2026-13-01, 2026-00-10, 0000-01-01, 20260101, 2026-1-1, \
+                2026-11-21T00:00:00Z,  2026-11-21, 어제, ";
+    for day in days.split(", ").chain(far.iter().map(String::as_str)) {
+        steps.name("day", day);
+        steps
+            .run(r#"POST {D}/entries {"date": "{day}"} => 400 | at /date"#)
+            .await;
     }
-    for days in [-1, 0, 2] {
-        written(client, &diary, &json!({"date": ahead(days)})).await;
-    }
-    written(client, &diary, &json!({"date": "1987-06-10"})).await;
-    for (from, to, written) in [
-        (ahead(-1), ahead(2), 3),
-        ("1987-06-10".to_owned(), "1987-06-10".to_owned(), 1),
-        ("2024-03-01".to_owned(), "2024-03-01".to_owned(), 1),
+    steps.name("longest", "가".repeat(100));
+    for member in [
+        r#""date": 20261121"#,
+        r#""date": "2024-03-01", "mood": "ecstatic""#,
+        r#""date": "2024-03-01", "mood": 3"#,
+        r#""date": "2024-03-01", "weather": "{longest}가""#,
+        r#""date": "2024-03-01", "place": "{longest}p""#,
+        r#""date": "2024-03-01", "title": "a title of its own""#,
+        r#""date": "2024-03-01", "body": {says not written here}"#,
     ] {
-        let listed = days(client, &diary, &format!("?from={from}&to={to}")).await;
-        assert_eq!(listed.len(), written, "from {from} to {to}");
+        steps
+            .run(&format!("POST {{D}}/entries {{{member}}} => 400"))
+            .await;
     }
+    for (name, days) in [("yesterday", -1), ("today", 0), ("last", 2)] {
+        steps.name(name, ahead(days));
+        steps
+            .run(&format!(
+                r#"POST {{D}}/entries {{"date": "{{{name}}}"}} => 201"#
+            ))
+            .await;
+    }
+    let asked = r#"
+POST {D}/entries {"date": "2024-03-01", "weather": "{longest}", "mood": null} => 201
+POST {D}/entries {"date": "1987-06-10"} => 201
+GET {D}/days?from={yesterday}&to={last} => 200 | len 3
+GET {D}/days?from=1987-06-10&to=1987-06-10 => 200 | len 1
+GET {D}/days?from=2024-03-01&to=2024-03-01 => 200 | len 1"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 /// The page of a day lists its entries in every year, the latest first, and the 29th of
 /// February those of leap years; the days that are written are listed the earliest
-/// first, as far as they are asked.
+/// first, as far as they are asked: a year at most, both of its ends counted, and a range
+/// that ends before it begins is of no days.
 #[tokio::test]
 async fn the_days_of_a_diary_are_read_by_month_and_day_and_by_range() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    for date in ["2023-02-28", "2020-02-29", "2024-02-29", "2020-02-28"] {
-        written(client, &diary, &json!({ "date": date })).await;
-    }
-    let other = a_diary(client, &ws).await;
-    written(client, &other, &json!({"date": "2016-02-29"})).await;
-    let on = async |month_day: &str| {
-        let listed = client.get(&format!("{diary}/days/{month_day}")).await;
-        listed.check_ok();
-        let listed = listed.value();
-        let listed = listed.as_array().expect("a list");
-        let dates: Vec<String> = listed.iter().map(|entry| text_of(entry, "date")).collect();
-        dates
-    };
-    assert_eq!(on("02-29").await, ["2024-02-29", "2020-02-29"]);
-    assert_eq!(on("02-28").await, ["2023-02-28", "2020-02-28"]);
-    assert_eq!(on("12-25").await, [""; 0]);
+    let (th, mut steps) = with_a_diary().await;
+    steps.name("other", a_diary(&th.client, steps.named("ws")).await);
+    steps.name("limit", fvoci_model::DAYS_PER_LIST.to_string());
+    let asked = r#"
+POST {D}/entries {"date": "2023-02-28"} => 201
+POST {D}/entries {"date": "2020-02-29"} => 201
+POST {D}/entries {"date": "2024-02-29"} => 201
+POST {D}/entries {"date": "2020-02-28"} => 201
+POST {other}/entries {"date": "2016-02-29"} => 201
+GET {D}/days/02-29 => 200 | /*/date is ["2024-02-29", "2020-02-29"]
+GET {D}/days/02-28 => 200 | /*/date is ["2023-02-28", "2020-02-28"]
+GET {D}/days/12-25 => 200 | is []
+GET {D}/days?from=2020-01-01&to=2020-12-31 => 200 | /*/date is ["2020-02-28", "2020-02-29"]
+GET {D}/days?from=2024-02-01&to=2024-02-29 => 200 | /*/date is ["2024-02-29"]
+GET {D}/days?from=2023-02-28&to=2024-02-28 => 200 | /*/date is ["2023-02-28"]
+GET {D}/days?from=2024-03-01&to=2024-03-31 => 200 | is []
+GET {D}/days?from=2024-03-01&to=2020-01-01 => 200 | is []
+GET {D}/days?from=2024-02-30&to=2024-03-01 => 400 | at parameter from
+GET {D}/days?from=2024-02-01&to=march => 400 | at parameter to
+GET {D}/days => 400 | at parameter from
+GET {D}/days?to=2024-02-01 => 400 | at parameter from
+GET {D}/days?from=2024-02-01 => 400 | at parameter to
+GET {D}/days?from=2023-02-28&to=2024-02-29 => 400 | at parameter to | /limit is {limit}"#;
+    steps.run(asked).await;
     for no_day in ["02-30", "2-29", "13-01", "0229", "2024-02-29", "today"] {
-        let refused = client.get(&format!("{diary}/days/{no_day}")).await;
-        refused.check_bad_request();
-        assert_eq!(refused.refused_at(), "parameter monthDay", "{no_day}");
+        steps.name("no-day", no_day);
+        steps
+            .run("GET {D}/days/{no-day} => 400 | at parameter monthDay")
+            .await;
     }
-
-    let dates = async |query: &str| -> Vec<String> {
-        let listed = days(client, &diary, query).await;
-        listed.into_iter().map(|(date, _)| date).collect()
-    };
-    assert_eq!(
-        dates("?from=2020-01-01&to=2020-12-31").await,
-        ["2020-02-28", "2020-02-29"]
-    );
-    assert_eq!(
-        dates("?from=2024-02-01&to=2024-02-29").await,
-        ["2024-02-29"]
-    );
-    // A year at most, both of its ends counted; a range that ends before it begins is
-    // of no days.
-    assert_eq!(
-        dates("?from=2023-02-28&to=2024-02-28").await,
-        ["2023-02-28"]
-    );
-    assert_eq!(dates("?from=2024-03-01&to=2024-03-31").await, [""; 0]);
-    assert_eq!(dates("?from=2024-03-01&to=2020-01-01").await, [""; 0]);
-    for (query, place) in [
-        ("?from=2024-02-30&to=2024-03-01", "from"),
-        ("?from=2024-02-01&to=march", "to"),
-        ("", "from"),
-        ("?to=2024-02-01", "from"),
-        ("?from=2024-02-01", "to"),
-        ("?from=2023-02-28&to=2024-02-29", "to"),
-    ] {
-        let refused = client.get(&format!("{diary}/days{query}")).await;
-        refused.check_bad_request();
-        assert_eq!(
-            refused.refused_at(),
-            format!("parameter {place}"),
-            "{query}"
-        );
-    }
-    let too_wide = format!("{diary}/days?from=2023-02-28&to=2024-02-29");
-    let too_wide = client.get(&too_wide).await.value();
-    assert_eq!(too_wide["limit"], json!(fvoci_model::DAYS_PER_LIST));
     th.teardown().await;
 }
 
 /// The runs of a diary are its written days one after the other, across the ends of
 /// months and years and through 29 February, of that diary alone; an entry in the trash
-/// breaks its run, and one brought back joins it again.
+/// breaks its run, and one brought back joins it again. 2025 has no 29 February.
 #[tokio::test]
 async fn the_runs_of_a_diary_are_its_written_days_one_after_the_other() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let runs = async || -> Vec<(String, String, u64)> {
-        let listed = client.get(&format!("{diary}/runs")).await;
-        listed.check_ok();
-        let listed = listed.value();
-        let listed = listed.as_array().expect("a list");
-        listed
-            .iter()
-            .map(|run| {
-                let days = run["days"].as_u64().expect("a count");
-                (text_of(run, "from"), text_of(run, "to"), days)
-            })
-            .collect()
-    };
-    let run = |from: &str, to: &str, days: u64| (from.to_owned(), to.to_owned(), days);
-    assert_eq!(runs().await, []);
-    let mut made = Vec::new();
-    for date in [
-        "2024-03-03",
-        "2023-12-31",
-        "2024-02-28",
-        "2024-01-01",
-        "2024-02-29",
-        "2024-03-01",
-        "2025-02-28",
-        "2025-03-01",
-    ] {
-        let entry = if date == "2024-02-29" {
-            json!({ "date": date, "mood": "good" })
-        } else {
-            json!({ "date": date })
-        };
-        made.push(written(client, &diary, &entry).await);
-    }
-    let other = a_diary(client, &ws).await;
-    written(client, &other, &json!({"date": "2024-03-02"})).await;
-    assert_eq!(
-        runs().await,
-        [
-            run("2023-12-31", "2024-01-01", 2),
-            run("2024-02-28", "2024-03-01", 3),
-            run("2024-03-03", "2024-03-03", 1),
-            // 2025 has no 29 February.
-            run("2025-02-28", "2025-03-01", 2),
-        ]
-    );
-    let leap = format!("{diary}/entries/{}", text_of(&made[4], "id"));
-    client
-        .delete(&leap)
-        .await
-        .check_status(StatusCode::NO_CONTENT);
-    assert_eq!(
-        runs().await,
-        [
-            run("2023-12-31", "2024-01-01", 2),
-            run("2024-02-28", "2024-02-28", 1),
-            run("2024-03-01", "2024-03-01", 1),
-            run("2024-03-03", "2024-03-03", 1),
-            run("2025-02-28", "2025-03-01", 2),
-        ]
-    );
-    client
-        .post(&format!("{leap}/restore"), &json!({}))
-        .await
-        .check_ok();
-    assert_eq!(runs().await[1], run("2024-02-28", "2024-03-01", 3));
+    let (th, mut steps) = with_a_diary().await;
+    steps.name("other", a_diary(&th.client, steps.named("ws")).await);
+    let asked = r#"
+GET {D}/runs => 200 | is []
+POST {D}/entries {"date": "2024-03-03"} => 201
+POST {D}/entries {"date": "2023-12-31"} => 201
+POST {D}/entries {"date": "2024-02-28"} => 201
+POST {D}/entries {"date": "2024-01-01"} => 201
+POST {D}/entries {"date": "2024-02-29", "mood": "good"} => 201 | leap=/id
+POST {D}/entries {"date": "2024-03-01"} => 201
+POST {D}/entries {"date": "2025-02-28"} => 201
+POST {D}/entries {"date": "2025-03-01"} => 201
+POST {other}/entries {"date": "2024-03-02"} => 201
+GET {D}/runs => 200 | /*/from is ["2023-12-31", "2024-02-28", "2024-03-03", "2025-02-28"]
+  | /*/to is ["2024-01-01", "2024-03-01", "2024-03-03", "2025-03-01"] | /*/days is [2, 3, 1, 2]
+DELETE {D}/entries/{leap} => 204
+GET {D}/runs => 200 | /*/days is [2, 1, 1, 1, 2]
+  | /*/from is ["2023-12-31", "2024-02-28", "2024-03-01", "2024-03-03", "2025-02-28"]
+  | /*/to is ["2024-01-01", "2024-02-28", "2024-03-01", "2024-03-03", "2025-03-01"]
+POST {D}/entries/{leap}/restore {} => 200
+GET {D}/runs => 200 | /1 has {"from": "2024-02-28", "to": "2024-03-01", "days": 3}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -395,31 +256,14 @@ async fn the_runs_of_a_diary_are_its_written_days_one_after_the_other() {
 /// neither.
 #[tokio::test]
 async fn the_body_and_the_notes_are_written_together_or_not_at_all() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let made = written(client, &diary, &json!({"date": "2024-03-01"})).await;
-    let entry = format!("{diary}/entries/{}", text_of(&made, "id"));
-    let together = json!({
-        "readAt": made["updatedAt"], "body": body("함께"), "mood": "good", "weather": "비",
-    });
-    let both = client.patch(&entry, &together).await.value();
-    assert_eq!(
-        (&both["body"], &both["mood"], &both["weather"]),
-        (&body("함께"), &json!("good"), &json!("비"))
-    );
-    let stale = json!({
-        "readAt": made["updatedAt"], "body": body("늦게"), "mood": "awful", "place": "집",
-    });
-    client
-        .patch(&entry, &stale)
-        .await
-        .check_status(StatusCode::CONFLICT);
-    let read = client.get(&entry).await.value();
-    assert_eq!(
-        (&read["body"], &read["mood"], &read["place"]),
-        (&body("함께"), &json!("good"), &json!(""))
-    );
+    let (th, mut steps) = with_a_diary().await;
+    let asked = r#"
+POST {D}/entries {"date": "2024-03-01"} => 201 | e=/id | made=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 함께}, "mood": "good", "weather": "비"} => 200
+  | has {"body": {says 함께}, "mood": "good", "weather": "비"}
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 늦게}, "mood": "awful", "place": "집"} => 409
+GET {D}/entries/{e} => 200 | has {"body": {says 함께}, "mood": "good", "place": ""}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -428,81 +272,53 @@ async fn the_body_and_the_notes_are_written_together_or_not_at_all() {
 /// entry of this one.
 #[tokio::test]
 async fn an_entry_is_changed_by_its_patch_and_keeps_its_day() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let made = written(
-        client,
-        &diary,
-        &json!({"date": "2024-02-29", "mood": "bad"}),
-    )
-    .await;
-    let id = text_of(&made, "id");
-    let entry = format!("{diary}/entries/{id}");
-
-    let noted = json!({"mood": "great", "weather": "눈", "place": "속초"});
-    let patched = client.patch(&entry, &noted).await;
-    patched.check_ok();
-    let patched = patched.value();
-    assert_eq!(
-        (&patched["mood"], &patched["weather"], &patched["place"]),
-        (&json!("great"), &json!("눈"), &json!("속초"))
-    );
-    let cleared = json!({"mood": null, "place": ""});
-    let cleared = client.patch(&entry, &cleared).await.value();
-    assert_eq!(
-        (&cleared["mood"], &cleared["weather"], &cleared["place"]),
-        (&Value::Null, &json!("눈"), &json!(""))
-    );
-    for refused in [
-        json!({"date": "2024-03-01"}),
-        json!({"title": "2024-03-01"}),
-        json!({"fields": {"date": "2024-03-01"}}),
-        json!({"mood": "ecstatic"}),
-        json!({"weather": "w".repeat(101)}),
-        json!({"body": body("without having read it")}),
-    ] {
-        client.patch(&entry, &refused).await.check_bad_request();
-    }
-    let read = client.get(&entry).await.value();
-    assert_eq!(read["date"], "2024-02-29", "the day is what it was");
-
-    // The body, written whole by who read the entry as it is.
-    let with_body = write_body(client, &entry, &read, "첫 줄").await;
-    assert_eq!(with_body["body"], body("첫 줄"));
-    let stale = json!({"readAt": read["updatedAt"], "body": body("늦은 줄")});
-    let late = client.patch(&entry, &stale).await;
-    late.check_status(StatusCode::CONFLICT);
-    write_body(client, &entry, &with_body, "둘째 줄").await;
-    let versions = client.get(&format!("{entry}/body-versions")).await;
-    versions.check_ok();
-    let versions = versions.value();
-    let numbers = versions.as_array().expect("a list").iter();
-    let oldest = numbers
+    let (th, mut steps) = with_a_diary().await;
+    steps.name("other", a_diary(&th.client, steps.named("ws")).await);
+    steps.name("long", "w".repeat(101));
+    // The body is written whole by who read the entry as it is.
+    let asked = r#"
+POST {D}/entries {"date": "2024-02-29", "mood": "bad"} => 201 | e=/id
+PATCH {D}/entries/{e} {"mood": "great", "weather": "눈", "place": "속초"} => 200
+  | has {"mood": "great", "weather": "눈", "place": "속초"}
+PATCH {D}/entries/{e} {"mood": null, "place": ""} => 200 | has {"mood": null, "weather": "눈", "place": ""}
+PATCH {D}/entries/{e} {"date": "2024-03-01"} => 400
+PATCH {D}/entries/{e} {"title": "2024-03-01"} => 400
+PATCH {D}/entries/{e} {"fields": {"date": "2024-03-01"}} => 400
+PATCH {D}/entries/{e} {"mood": "ecstatic"} => 400
+PATCH {D}/entries/{e} {"weather": "{long}"} => 400
+PATCH {D}/entries/{e} {"body": {says without having read it}} => 400
+GET {D}/entries/{e} => 200 | /date is "2024-02-29" | read=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {read}, "body": {says 첫 줄}} => 200 | /body is {says 첫 줄} | first=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {read}, "body": {says 늦은 줄}} => 409
+PATCH {D}/entries/{e} {"readAt": {first}, "body": {says 둘째 줄}} => 200
+GET {D}/entries/{e}/body-versions => 200"#;
+    let versions = steps.run(asked).await;
+    let versions: Vec<Value> = versions.json();
+    let oldest = versions
+        .iter()
         .filter_map(|version| version["version"].as_i64())
-        .min()
-        .unwrap_or_else(|| panic!("the body has versions: {versions}"));
-    let version = format!("{entry}/body-versions/{oldest}");
-    let kept = client.get(&version).await;
-    kept.check_ok();
-    let restored = client.post(&format!("{version}/restore"), &json!({})).await;
-    restored.check_ok();
-    assert_eq!(restored.value()["body"], kept.value()["body"]);
-    assert_eq!(restored.value()["date"], "2024-02-29");
-    let no_version = client.get(&format!("{entry}/body-versions/999")).await;
-    no_version.check_not_found();
-
-    let other = a_diary(client, &ws).await;
+        .min();
+    steps.name("v", oldest.expect("the body has versions").to_string());
+    let asked = r#"
+GET {D}/entries/{e}/body-versions/{v} => 200 | kept=/body
+POST {D}/entries/{e}/body-versions/{v}/restore {} => 200 | has {"body": {kept}, "date": "2024-02-29"}
+GET {D}/entries/{e}/body-versions/999 => 404"#;
+    steps.run(asked).await;
     for elsewhere in [
-        format!("{other}/entries/{id}"),
-        format!("{diary}/entries/{UNKNOWN_ID}"),
-        format!("{ws}/diaries/{UNKNOWN_ID}/entries/{id}"),
+        "{other}/entries/{e}",
+        "{D}/entries/{unknown}",
+        "{ws}/diaries/{unknown}/entries/{e}",
     ] {
-        client.get(&elsewhere).await.check_not_found();
-        client.patch(&elsewhere, &noted).await.check_not_found();
-        client.delete(&elsewhere).await.check_not_found();
+        steps.name("elsewhere", steps.filled(elsewhere));
+        let asked = r#"
+GET {elsewhere} => 404
+PATCH {elsewhere} {"mood": "great", "weather": "눈", "place": "속초"} => 404
+DELETE {elsewhere} => 404"#;
+        steps.run(asked).await;
     }
-    assert_eq!(days(client, &other, "").await, []);
+    steps
+        .run("GET {other}/days?from=2024-01-01&to=2024-12-31 => 200 | is []")
+        .await;
     th.teardown().await;
 }
 
@@ -510,162 +326,114 @@ async fn an_entry_is_changed_by_its_patch_and_keeps_its_day() {
 /// does not come back until the day is free again.
 #[tokio::test]
 async fn an_entry_in_the_trash_holds_no_day_and_comes_back_to_a_free_one() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let made = written(
-        client,
-        &diary,
-        &json!({"date": "2024-02-29", "mood": "bad"}),
-    )
-    .await;
-    let id = text_of(&made, "id");
-    let entry = format!("{diary}/entries/{id}");
-    let with_body = write_body(client, &entry, &made, "남겨 둔 글").await;
-
-    let deleted = client.delete(&entry).await;
-    deleted.check_status(StatusCode::NO_CONTENT);
-    client.get(&entry).await.check_not_found();
-    assert_eq!(days(client, &diary, "").await, []);
-    let trash = client.get(&format!("{diary}/trash/entries")).await;
-    trash.check_ok();
-    let trash = trash.value();
-    assert_eq!(trash.as_array().map(Vec::len), Some(1), "{trash}");
-    assert_eq!(
-        (&trash[0]["id"], &trash[0]["date"], &trash[0]["mood"]),
-        (&json!(id), &json!("2024-02-29"), &json!("bad")),
-        "{trash}"
-    );
-    let anew = written(client, &diary, &json!({"date": "2024-02-29"})).await;
-    assert_ne!(anew["id"], json!(id), "a new entry of the day");
-    let undelete = format!("{entry}/restore");
-    let taken = client.post(&undelete, &json!({})).await;
-    taken.check_status(StatusCode::CONFLICT);
-    assert_eq!(taken.error_reason(), "day_taken", "{}", taken.text());
-    assert_eq!(taken.problem_type(), "/problems/day-taken");
-    let the_new = format!("{diary}/entries/{}", text_of(&anew, "id"));
-    let deleted = client.delete(&the_new).await;
-    deleted.check_status(StatusCode::NO_CONTENT);
-    let back = client.post(&undelete, &json!({})).await;
-    back.check_ok();
-    assert_eq!(back.value()["body"], with_body["body"], "with its body");
-    assert_eq!(
-        days(client, &diary, "").await,
-        [("2024-02-29".to_owned(), id.clone())]
-    );
-    client.post(&undelete, &json!({})).await.check_not_found();
-    let nothing = format!("{diary}/entries/{UNKNOWN_ID}/restore");
-    client.post(&nothing, &json!({})).await.check_not_found();
+    let (th, mut steps) = with_a_diary().await;
+    let asked = r#"
+POST {D}/entries {"date": "2024-02-29", "mood": "bad"} => 201 | e=/id | made=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 남겨 둔 글}} => 200
+DELETE {D}/entries/{e} => 204
+GET {D}/entries/{e} => 404
+GET {D}/days?from=2024-01-01&to=2024-12-31 => 200 | is []
+GET {D}/trash/entries => 200 | len 1 | /0 has {"id": "{e}", "date": "2024-02-29", "mood": "bad"}
+POST {D}/entries {"date": "2024-02-29"} => 201 | /id not "{e}" | anew=/id
+POST {D}/entries/{e}/restore {} => 409 | because day_taken | /type is "/problems/day-taken"
+DELETE {D}/entries/{anew} => 204
+POST {D}/entries/{e}/restore {} => 200 | /body is {says 남겨 둔 글}
+GET {D}/days?from=2024-01-01&to=2024-12-31 => 200 | /*/date is ["2024-02-29"] | /*/entryId is ["{e}"]
+POST {D}/entries/{e}/restore {} => 404
+POST {D}/entries/{unknown}/restore {} => 404"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
-/// A diary of the space with the entries of two days, one with a body, and an entry in
-/// the trash: its path, the entry with the body, and its archive.
-async fn an_archived_diary(client: &Client, ws: &str) -> (String, Value, Vec<u8>) {
-    let diary = a_diary(client, ws).await;
-    let first = written(
-        client,
-        &diary,
-        &json!({"date": "2024-02-29", "mood": "good"}),
-    )
-    .await;
-    let entry = format!("{diary}/entries/{}", text_of(&first, "id"));
-    write_body(client, &entry, &first, "보름달을 봤다").await;
-    written(
-        client,
-        &diary,
-        &json!({"date": "2024-03-01", "place": "강릉"}),
-    )
-    .await;
-    let gone = written(
-        client,
-        &diary,
-        &json!({"date": "2024-03-02", "mood": "okay"}),
-    )
-    .await;
-    let gone = format!("{diary}/entries/{}", text_of(&gone, "id"));
-    let deleted = client.delete(&gone).await;
-    deleted.check_status(StatusCode::NO_CONTENT);
-    let exported = format!("{ws}/containers/{}/archive/export", last_of(&diary));
-    let exported = client.get(&exported).await;
-    exported.check_ok();
-    (diary, first, exported.body)
+/// Writes in the diary `D` the entries of two days, `e` with a body, and an entry in the
+/// trash, and returns its archive.
+async fn an_archived_diary(steps: &mut Steps) -> Vec<u8> {
+    steps.name("d", last_of(steps.named("D")).to_owned());
+    let asked = r#"
+POST {D}/entries {"date": "2024-02-29", "mood": "good"} => 201 | e=/id | made=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 보름달을 봤다}} => 200
+POST {D}/entries {"date": "2024-03-01", "place": "강릉"} => 201
+POST {D}/entries {"date": "2024-03-02", "mood": "okay"} => 201 | gone=/id
+DELETE {D}/entries/{gone} => 204
+GET {ws}/containers/{d}/archive/export => 200"#;
+    let archive = steps.run(asked).await;
+    archive.body
 }
 
 /// A diary goes into an archive with its entries and comes out of one as a new diary of
-/// the space, beside the one it was taken of.
+/// the space, beside the one it was taken of. What is asked of one diary is of that diary
+/// alone.
 #[tokio::test]
 async fn a_diary_is_archived_and_comes_back_as_a_new_one() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let own = last_of(&ws).to_owned();
-    let (diary, first, archive) = an_archived_diary(client, &ws).await;
-    crate::export::import(client, &own, &archive)
+    let (th, mut steps) = with_a_diary().await;
+    let archive = an_archived_diary(&mut steps).await;
+    import(&th.client, steps.named("own"), &archive)
         .await
         .check_ok();
-    let listed = client.get(&format!("{ws}/diaries")).await.value();
-    let listed = listed.as_array().expect("a list");
-    assert_eq!(listed.len(), 2, "a new diary beside the first");
+    let listed: Vec<Value> = steps.run("GET {ws}/diaries => 200 | len 2").await.json();
     let copy = listed
         .iter()
-        .find(|listed| listed["id"] != json!(last_of(&diary)))
-        .expect("the new one");
+        .find(|listed| listed["id"] != steps.named("d"));
+    let copy = copy.expect("a new diary beside the first");
     assert_eq!(copy["kind"], "diary", "{copy}");
-    let copy = format!("{ws}/diaries/{}", text_of(copy, "id"));
-    let (of_first, of_copy) = (
-        days(client, &diary, "").await,
-        days(client, &copy, "").await,
+    steps.name(
+        "copy",
+        format!("{}/diaries/{}", steps.named("ws"), text_of(copy, "id")),
     );
-    let dates = |days: &[(String, String)]| -> Vec<String> {
-        days.iter().map(|(date, _)| date.clone()).collect()
-    };
-    assert_eq!(dates(&of_copy), ["2024-02-29", "2024-03-01"]);
-    assert_eq!(dates(&of_copy), dates(&of_first));
-    assert!(
-        of_copy.iter().all(|day| !of_first.contains(day)),
-        "the entries of the copy are its own: {of_copy:?}"
-    );
-    let read = client.get(&format!("{copy}/days/02-29")).await.value();
-    assert_eq!(
-        (&read[0]["mood"], &read[0]["body"]),
-        (&json!("good"), &body("보름달을 봤다")),
-        "{read}"
-    );
-    // What is asked of one diary is of that diary alone.
-    let on_the_day = client.get(&format!("{diary}/days/02-29")).await.value();
-    assert_eq!(on_the_day.as_array().map(Vec::len), Some(1));
-    assert_eq!(on_the_day[0]["id"], first["id"]);
+    let asked = r#"
+GET {D}/days?from=2024-01-01&to=2024-12-31 => 200 | /*/date is ["2024-02-29", "2024-03-01"]
+  | first=/0/entryId | second=/1/entryId
+GET {copy}/days?from=2024-01-01&to=2024-12-31 => 200 | /*/date is ["2024-02-29", "2024-03-01"]
+  | without {first} | without {second}
+GET {copy}/days/02-29 => 200 | /0 has {"mood": "good", "body": {says 보름달을 봤다}}
+GET {D}/days/02-29 => 200 | /*/id is ["{e}"]"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 /// The files of an archive, each with its lines.
-fn archive_lines(bytes: &[u8]) -> Vec<(String, Vec<Value>)> {
+type Files = Vec<(String, Vec<Value>)>;
+
+fn archive_lines(bytes: &[u8]) -> Files {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("an archive");
     let mut files = Vec::new();
     for index in 0..zip.len() {
         let mut file = zip.by_index(index).expect("a file");
         let name = file.name().expect("its name").into_owned();
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut file, &mut text).expect("its text");
+        let text = std::io::read_to_string(&mut file).expect("its text");
         let lines = text
             .lines()
-            .map(|line| serde_json::from_str(line).expect("a line of JSON"))
-            .collect();
-        files.push((name, lines));
+            .map(|line| serde_json::from_str(line).expect("a line of JSON"));
+        files.push((name, lines.collect()));
     }
     files
 }
 
-fn archive_of_lines(files: &[(String, Vec<Value>)]) -> Vec<u8> {
+/// The lines as a file has them.
+fn lines_of(lines: &[Value]) -> Vec<u8> {
+    let lines: Vec<String> = lines.iter().map(Value::to_string).collect();
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text.into_bytes()
+}
+
+fn archive_of_lines(files: &Files) -> Vec<u8> {
+    let files = files
+        .iter()
+        .map(|(name, lines)| (name.as_str(), lines_of(lines)));
+    zip_of(files)
+}
+
+/// An archive of these files.
+fn zip_of<'a>(files: impl IntoIterator<Item = (&'a str, Vec<u8>)>) -> Vec<u8> {
     use std::io::Write as _;
 
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
-    for (name, lines) in files {
-        zip.start_file(name.as_str(), options).expect("a file");
-        for line in lines {
-            writeln!(zip, "{line}").expect("a line");
-        }
+    let options = options.compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in files {
+        zip.start_file(name, options).expect("a file");
+        zip.write_all(&bytes).expect("its bytes");
     }
     zip.finish().expect("the archive").into_inner()
 }
@@ -679,11 +447,19 @@ fn spoiled(archive: &[u8], change: &dyn Fn(&mut Value, &Value)) -> Vec<u8> {
             continue;
         };
         let mut more = entry.clone();
-        more["data"]["id"] = json!(fvoci_model::new_id());
+        more["data"]["id"] = json!(new_id());
         change(&mut more, entry);
         lines.push(more);
     }
     archive_of_lines(&files)
+}
+
+/// How many rows the server has of `from`, of every organization: the space is none of the
+/// server's own.
+async fn stored(th: &TestServer, from: &str) -> i64 {
+    let count = format!("SELECT CAST(count(*) AS TEXT) FROM {from}");
+    let counted = th.app.store().system().texts_unchecked(&count).await;
+    counted.expect("counted")[0].parse().expect("a count")
 }
 
 /// No workspace of an organization takes a diary from an archive, and an archive in
@@ -691,24 +467,23 @@ fn spoiled(archive: &[u8], change: &dyn Fn(&mut Value, &Value)) -> Vec<u8> {
 /// day is none is taken nowhere: nothing of any of them is stored.
 #[tokio::test]
 async fn an_archive_puts_a_diary_in_a_space_alone_and_as_a_diary_is() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let own = last_of(&ws).to_owned();
-    let (_, _, archive) = an_archived_diary(client, &ws).await;
-    let stored = async || {
-        let count = "SELECT CAST(count(*) AS TEXT) FROM containers WHERE kind = 'diary'";
-        // Of every organization: the space is none of the server's own.
-        let counted = th.app.store().system().texts_unchecked(count).await;
-        counted.expect("counted")
-    };
-    assert_eq!(stored().await, ["1"]);
-    let refused = crate::export::import(client, ROOT_WORKSPACE_ID, &archive).await;
-    refused.check_bad_request();
-    let whole = client.get(&format!("{ws}/archive/export")).await;
-    whole.check_ok();
-    let refused = crate::export::import(client, ROOT_WORKSPACE_ID, &whole.body).await;
-    refused.check_bad_request();
-    assert_eq!(stored().await, ["1"], "an organization takes no diary");
+    const DIARIES: &str = "containers WHERE kind = 'diary'";
+
+    let (th, mut steps) = with_a_diary().await;
+    let archive = an_archived_diary(&mut steps).await;
+    let own = steps.named("own").to_owned();
+    assert_eq!(stored(&th, DIARIES).await, 1);
+    let whole = steps.run("GET {ws}/archive/export => 200").await.body;
+    for archive in [&archive, &whole] {
+        import(&th.client, ROOT_WORKSPACE_ID, archive)
+            .await
+            .check_bad_request();
+    }
+    assert_eq!(
+        stored(&th, DIARIES).await,
+        1,
+        "an organization takes no diary"
+    );
 
     let another_day = |more: &mut Value, date: &str| {
         more["data"]["title"] = json!(date);
@@ -729,19 +504,17 @@ async fn an_archive_puts_a_diary_in_a_space_alone_and_as_a_diary_is() {
         ("a day that is none", no_day),
         ("a day yet to come", to_come),
     ] {
-        let refused = crate::export::import(client, &own, &spoiled).await;
+        let refused = import(&th.client, &own, &spoiled).await;
         let (status, text) = (refused.status, refused.text());
         assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {text}");
-        assert_eq!(stored().await, ["1"], "{what}: nothing was stored");
+        assert_eq!(stored(&th, DIARIES).await, 1, "{what}: nothing was stored");
     }
     // One more entry of a day of its own is taken, as the archive itself is.
     let one_more = spoiled(&archive, &|more, _| another_day(more, "2019-01-01"));
     for archive in [&one_more, &archive] {
-        crate::export::import(client, &own, archive)
-            .await
-            .check_ok();
+        import(&th.client, &own, archive).await.check_ok();
     }
-    assert_eq!(stored().await, ["3"]);
+    assert_eq!(stored(&th, DIARIES).await, 3);
     th.teardown().await;
 }
 
@@ -750,116 +523,79 @@ async fn an_archive_puts_a_diary_in_a_space_alone_and_as_a_diary_is() {
 /// takes a diary, and a space takes no more diaries than it may have.
 #[tokio::test]
 async fn an_archive_with_diaries_a_workspace_does_not_take_stores_nothing() {
-    let (th, ws) = in_a_space().await;
+    let (th, mut steps) = with_a_diary().await;
     let client = &th.client;
-    let own = last_of(&ws).to_owned();
-    let board = json!({"visibility": "private", "title": "Beside the diaries"});
-    let board = client.post(&format!("{ws}/boards"), &board).await;
-    assert!(board.status.is_success(), "{}", board.text());
-    let (_, _, one_diary) = an_archived_diary(client, &ws).await;
+    let (own, ws) = (steps.named("own").to_owned(), steps.named("ws").to_owned());
+    let board =
+        r#"POST {ws}/boards {"visibility": "private", "title": "Beside the diaries"} => 201"#;
+    steps.run(board).await;
+    let one_diary = an_archived_diary(&mut steps).await;
     a_diary(client, &ws).await;
-    let whole = client.get(&format!("{ws}/archive/export")).await;
-    whole.check_ok();
+    let whole = steps.run("GET {ws}/archive/export => 200").await;
     // The board first, as an archive may have it: it would be stored before a diary
     // is refused.
-    let of_a_diary = |lines: &Vec<Value>| lines.iter().any(|line| line["data"]["kind"] == "diary");
+    let of_a_diary = |lines: &[Value]| lines.iter().any(|line| line["data"]["kind"] == "diary");
     let mut files = archive_lines(&whole.body);
     files.sort_by_key(|(_, lines)| of_a_diary(lines));
     let diaries = files.iter().filter(|(_, lines)| of_a_diary(lines)).count();
-    let boards = files
+    let all = files
         .iter()
-        .filter(|(name, _)| name.ends_with("container.jsonl"));
-    assert_eq!((boards.count(), diaries), (3, 2), "a board and two diaries");
+        .filter(|(name, _)| name.ends_with("container.jsonl"))
+        .count();
+    assert_eq!((all, diaries), (3, 2), "a board and two diaries");
     let whole = archive_of_lines(&files);
-    let stored = async || {
-        let count = "SELECT CAST(count(*) AS TEXT) FROM containers";
-        let counted = th.app.store().system().texts_unchecked(count).await;
-        counted.expect("counted")
-    };
 
-    let before = stored().await;
-    let refused = crate::export::import(client, ROOT_WORKSPACE_ID, &whole).await;
-    refused.check_bad_request();
-    assert_eq!(stored().await, before, "nor the board beside the diaries");
+    let before = stored(&th, "containers").await;
+    import(client, ROOT_WORKSPACE_ID, &whole)
+        .await
+        .check_bad_request();
+    assert_eq!(stored(&th, "containers").await, before, "nor the board");
     // One diary short of full, the space has no room for the two of the archive.
     for _ in 2..DIARIES_PER_SPACE - 1 {
         a_diary(client, &ws).await;
     }
-    let before = stored().await;
-    let refused = crate::export::import(client, &own, &whole).await;
-    refused.check_bad_request();
-    assert_eq!(
-        refused.error_reason(),
-        "too_many_diaries",
-        "{}",
-        refused.text()
+    let before = stored(&th, "containers").await;
+    let refused = import(client, &own, &whole).await;
+    steps.check(
+        "the whole archive",
+        &refused,
+        "400 | because too_many_diaries",
     );
-    assert_eq!(stored().await, before, "nor the board beside the diaries");
-    crate::export::import(client, &own, &one_diary)
-        .await
-        .check_ok();
-    let listed = client.get(&format!("{ws}/diaries")).await.value();
-    let most = usize::try_from(DIARIES_PER_SPACE).expect("a count");
-    assert_eq!(listed.as_array().map(Vec::len), Some(most));
+    assert_eq!(stored(&th, "containers").await, before, "nor the board");
+    import(client, &own, &one_diary).await.check_ok();
+    steps.run("GET {ws}/diaries => 200 | len {most}").await;
     th.teardown().await;
 }
 
 /// An entry is found by what its body says, in the search of its space, as an entry of
-/// its diary; and the account's deletion counts the diaries of its space.
+/// its diary, which is titled by its day; and the account's deletion counts the diaries
+/// of its space. The workspace of the organization the user works in finds nothing of it,
+/// and no reference names an entry.
 #[tokio::test]
 async fn an_entry_is_searched_and_a_diary_is_counted_in_its_space() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-    let made = written(client, &diary, &json!({"date": "2024-02-29"})).await;
-    let entry = format!("{diary}/entries/{}", text_of(&made, "id"));
-    write_body(client, &entry, &made, "보름달을 봤다").await;
+    let (th, mut steps) = with_a_diary().await;
+    steps.name("d", last_of(steps.named("D")).to_owned());
+    let asked = r#"
+POST {D}/entries {"date": "2024-02-29"} => 201 | e=/id | made=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 보름달을 봤다}} => 200"#;
+    steps.run(asked).await;
     let told = th.app.finish_background(std::time::Duration::from_secs(5));
     assert!(told.await, "the background work ends");
-
-    let found = client.get(&format!("{ws}/search?q=보름달")).await;
-    found.check_ok();
-    let found = found.value();
-    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
-    let hit = &found[0];
-    assert_eq!(
-        (&hit["id"], &hit["kind"], &hit["containerKind"]),
-        (&made["id"], &json!("entry"), &json!("diary")),
-        "{found}"
-    );
-    assert_eq!(
-        (&hit["containerId"], &hit["title"]),
-        (&json!(last_of(&diary)), &json!("2024-02-29")),
-        "an entry is titled by its day: {found}"
-    );
-    for (query, hits) in [("kind=entry", 1), ("kind=card", 0), ("kind=page", 0)] {
-        let found = client.get(&format!("{ws}/search?q=보름달&{query}")).await;
-        found.check_ok();
-        assert_eq!(
-            found.value().as_array().map(Vec::len),
-            Some(hits),
-            "{query}"
-        );
-    }
-    // The workspace of the organization the user works in finds nothing of it.
-    let elsewhere = format!("/w/{ROOT_WORKSPACE_ID}/search?q=보름달");
-    let elsewhere = client.get(&elsewhere).await;
-    elsewhere.check_ok();
-    assert_eq!(elsewhere.value(), json!([]));
-    // No reference names an entry.
-    let resolve = format!("{ws}/references/resolve");
-    let named = client.post(&resolve, &json!([made["id"]])).await;
-    named.check_ok();
-    assert!(!named.text().contains("2024-02-29"), "{}", named.text());
-
-    let deletion = client.get("/users/me/deletion").await;
-    deletion.check_ok();
-    let deletion = deletion.value();
+    let asked = r#"
+GET {ws}/search?q=보름달 => 200 | len 1 | /0 has {"id": "{e}", "kind": "entry", "containerKind": "diary",
+  "containerId": "{d}", "title": "2024-02-29"}
+GET {ws}/search?q=보름달&kind=entry => 200 | len 1
+GET {ws}/search?q=보름달&kind=card => 200 | len 0
+GET {ws}/search?q=보름달&kind=page => 200 | len 0
+GET {root}/search?q=보름달 => 200 | is []
+POST {ws}/references/resolve ["{e}"] => 200 | without 2024-02-29
+GET /users/me/deletion => 200"#;
+    let deletion: Value = steps.run(asked).await.value();
     let organizations = deletion["organizations"].as_array().expect("a list");
     let space = organizations
         .iter()
-        .find(|organization| organization["kind"] == "personal")
-        .expect("the space");
+        .find(|organization| organization["kind"] == "personal");
+    let space = space.expect("the space");
     assert_eq!(
         (&space["diaries"], &space["boards"]),
         (&json!(1), &json!(0)),
@@ -868,222 +604,106 @@ async fn an_entry_is_searched_and_a_diary_is_counted_in_its_space() {
     th.teardown().await;
 }
 
+/// The number at a name of the steps, and what is added to it.
+fn plus(steps: &Steps, name: &str, more: i64) -> i64 {
+    steps.named(name).parse::<i64>().expect("a number") + more
+}
+
 /// Conditional body writes compare `readAt` against when the entry's body last changed:
 /// metadata patches (`mood`, `weather`, `place`) do not cause 409 conflicts, while any
 /// body write (patch or collaborative edit) or forged timestamp still returns 409.
 #[tokio::test]
 async fn metadata_patches_do_not_conflict_with_conditional_body_writes() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let own = last_of(&ws).to_owned();
-    let diary = a_diary(client, &ws).await;
-    let made = written(client, &diary, &json!({"date": "2024-05-01"})).await;
-    let entry_id = text_of(&made, "id");
-    let entry = format!("{diary}/entries/{entry_id}");
-    let t0 = made["updatedAt"].as_i64().expect("t0");
-
-    // Metadata-only patches advance updatedAt without advancing the body timestamp.
-    for meta in [
-        json!({"mood": "good"}),
-        json!({"weather": "맑음"}),
-        json!({"place": "서울"}),
-    ] {
-        client.patch(&entry, &meta).await.check_ok();
-    }
-    let after_meta = client.get(&entry).await.value();
-    let t_meta = after_meta["updatedAt"].as_i64().expect("t_meta");
-    assert!(t_meta > t0, "metadata patches advanced updatedAt");
-
-    // Body write using pre-metadata readAt succeeds!
-    let with_body = client
-        .patch(&entry, &json!({"readAt": t0, "body": body("본문 첫 저장")}))
+    let (th, mut steps) = with_a_diary().await;
+    // Notes advance `updatedAt` without advancing the time of the body, so that what was
+    // read before them still writes it, but not what was read before the body changed.
+    let asked = r#"
+POST {D}/entries {"date": "2024-05-01"} => 201 | e=/id | made=/updatedAt
+PATCH {D}/entries/{e} {"mood": "good"} => 200
+PATCH {D}/entries/{e} {"weather": "맑음"} => 200
+PATCH {D}/entries/{e} {"place": "서울"} => 200
+GET {D}/entries/{e} => 200 | noted=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 본문 첫 저장}} => 200 | first=/updatedAt
+  | has {"mood": "good", "weather": "맑음", "place": "서울"}
+PATCH {D}/entries/{e} {"mood": "great"} => 200 | noted again=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {first}, "body": {says 본문 둘째}} => 200 | second=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {first}, "body": {says stale}} => 409"#;
+    steps.run(asked).await;
+    assert!(plus(&steps, "noted", 0) > plus(&steps, "made", 0));
+    assert!(plus(&steps, "noted again", 0) > plus(&steps, "first", 0));
+    steps.name("to come", plus(&steps, "second", 60_000).to_string());
+    steps
+        .run(r#"PATCH {D}/entries/{e} {"readAt": {to come}, "body": {says future}} => 409"#)
         .await;
-    with_body.check_ok();
-    let with_body = with_body.value();
-    let t_body = with_body["updatedAt"].as_i64().expect("t_body");
-    assert_eq!(with_body["mood"], "good");
-    assert_eq!(with_body["weather"], "맑음");
-    assert_eq!(with_body["place"], "서울");
-
-    // Another metadata patch does not invalidate t_body, and t_meta2 also works.
-    let meta2 = client
-        .patch(&entry, &json!({"mood": "great"}))
-        .await
-        .value();
-    let t_meta2 = meta2["updatedAt"].as_i64().expect("t_meta2");
-    assert!(t_meta2 > t_body);
-    let body2 = client
-        .patch(
-            &entry,
-            &json!({"readAt": t_body, "body": body("본문 둘째")}),
-        )
-        .await;
-    body2.check_ok();
-    let body2 = body2.value();
-    let t_body2 = body2["updatedAt"].as_i64().expect("t_body2");
-
-    // Stale readAt from before the body write is still 409, as is a forged future readAt.
-    client
-        .patch(&entry, &json!({"readAt": t_body, "body": body("stale")}))
-        .await
-        .check_status(StatusCode::CONFLICT);
-    client
-        .patch(
-            &entry,
-            &json!({"readAt": t_body2 + 60_000, "body": body("future")}),
-        )
-        .await
-        .check_status(StatusCode::CONFLICT);
 
     // Collaborative body edit advances the body timestamp and blocks stale readAt.
-    let mut peer = crate::rooms::Peer::connect(client, 201).await;
-    peer.joined(&own, &entry_id).await;
+    let mut peer = crate::rooms::Peer::connect(&th.client, 201).await;
+    peer.joined(steps.named("own"), steps.named("e")).await;
     peer.write_acked("방에서 추가").await;
-    client
-        .patch(
-            &entry,
-            &json!({"readAt": t_body2, "body": body("overwrite")}),
-        )
-        .await
-        .check_status(StatusCode::CONFLICT);
+    steps
+        .run(r#"PATCH {D}/entries/{e} {"readAt": {second}, "body": {says overwrite}} => 409"#)
+        .await;
     peer.leave().await;
     th.teardown().await;
 }
 
-/// `appendBody` appends blocks atomically without `readAt`, coordinates with open
-/// collaborative rooms, rejects simultaneous `body` + `appendBody`, and enforces
-/// `BODY_MAX_BYTES` and `BODY_MAX_NODES` across existing + appended content.
-async fn assert_append_body_limits(client: &Client, diary: &str) {
-    // Combined BODY_MAX_BYTES overflow is refused at `/appendBody` without modifying notes.
-    let big_entry = written(client, diary, &json!({"date": "2024-06-02"})).await;
-    let big_at = format!("{diary}/entries/{}", text_of(&big_entry, "id"));
-    let half_bytes = body(&"a".repeat(BODY_MAX_BYTES / 2 + 1024));
-    client
-        .patch(&big_at, &json!({"appendBody": half_bytes}))
-        .await
-        .check_ok();
-    let too_big = client
-        .patch(
-            &big_at,
-            &json!({"appendBody": half_bytes, "place": "저장되면 안 됨"}),
-        )
-        .await;
-    too_big.check_bad_request();
-    assert_eq!(too_big.refused_at(), "/appendBody", "{}", too_big.text());
-    assert_eq!(
-        client.get(&big_at).await.value()["place"],
-        "",
-        "refused appendBody must not modify notes"
+/// `appendBody` enforces `BODY_MAX_BYTES` and `BODY_MAX_NODES` across existing + appended
+/// content, and refuses a file that is not there, at `/appendBody` (not `/body`); what is
+/// refused changes no notes.
+async fn assert_append_body_limits(steps: &mut Steps) {
+    steps.name(
+        "half the bytes",
+        says(&"a".repeat(BODY_MAX_BYTES / 2 + 1024)).to_string(),
     );
-
-    // Combined BODY_MAX_NODES overflow is refused at `/appendBody`.
-    let node_entry = written(client, diary, &json!({"date": "2024-06-03"})).await;
-    let node_at = format!("{diary}/entries/{}", text_of(&node_entry, "id"));
-    let half_nodes = json!({
-        "type": "doc",
-        "content": vec![json!({"type": "horizontalRule"}); BODY_MAX_NODES / 2],
-    });
-    client
-        .patch(&node_at, &json!({"appendBody": half_nodes}))
-        .await
-        .check_ok();
-    let too_many_nodes = client
-        .patch(&node_at, &json!({"appendBody": half_nodes}))
-        .await;
-    too_many_nodes.check_bad_request();
-    assert_eq!(
-        too_many_nodes.refused_at(),
-        "/appendBody",
-        "{}",
-        too_many_nodes.text()
+    let rules = vec![json!({"type": "horizontalRule"}); BODY_MAX_NODES / 2];
+    steps.name(
+        "half the nodes",
+        json!({"type": "doc", "content": rules}).to_string(),
     );
-
-    // Foreign/missing file reference in appendBody reports `/appendBody` (not `/body`).
-    let missing_file_body = json!({
-        "type": "doc",
-        "content": [{"type": "image", "attrs": {"fileId": "does-not-exist.png"}}],
-    });
-    let bad_file = client
-        .patch(&node_at, &json!({"appendBody": missing_file_body}))
-        .await;
-    bad_file.check_bad_request();
-    assert_eq!(bad_file.refused_at(), "/appendBody", "{}", bad_file.text());
+    let asked = r#"
+POST {D}/entries {"date": "2024-06-02"} => 201 | e=/id
+PATCH {D}/entries/{e} {"appendBody": {half the bytes}} => 200
+PATCH {D}/entries/{e} {"appendBody": {half the bytes}, "place": "저장되면 안 됨"} => 400 | at /appendBody
+GET {D}/entries/{e} => 200 | /place is ""
+POST {D}/entries {"date": "2024-06-03"} => 201 | e=/id
+PATCH {D}/entries/{e} {"appendBody": {half the nodes}} => 200
+PATCH {D}/entries/{e} {"appendBody": {half the nodes}} => 400 | at /appendBody
+PATCH {D}/entries/{e} {"appendBody": {"type": "doc",
+  "content": [{"type": "image", "attrs": {"fileId": "does-not-exist.png"}}]}} => 400 | at /appendBody"#;
+    steps.run(asked).await;
 }
 
+/// `appendBody` appends blocks atomically without `readAt`, coordinates with open
+/// collaborative rooms, and rejects simultaneous `body` + `appendBody`.
 #[tokio::test]
 async fn append_body_appends_atomically_coordinates_with_room_and_enforces_limits() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let own = last_of(&ws).to_owned();
-    let diary = a_diary(client, &ws).await;
-    let made = written(client, &diary, &json!({"date": "2024-06-01"})).await;
-    let entry_id = text_of(&made, "id");
-    let entry = format!("{diary}/entries/{entry_id}");
-
-    // Append to an empty entry (no readAt required) together with notes.
-    let first = client
-        .patch(
-            &entry,
-            &json!({"appendBody": body("첫 문단"), "weather": "비"}),
-        )
-        .await;
-    first.check_ok();
-    let first = first.value();
-    assert_eq!(first["body"], body("첫 문단"));
-    assert_eq!(first["weather"], "비");
-
-    // Append a second paragraph; null or empty paragraph leaves body unchanged.
-    let second = client
-        .patch(&entry, &json!({"appendBody": body("둘째 문단")}))
-        .await;
-    second.check_ok();
-    assert_eq!(
-        second.value()["body"],
-        json!({"type": "doc", "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": "첫 문단"}]},
-            {"type": "paragraph", "content": [{"type": "text", "text": "둘째 문단"}]},
-        ]})
-    );
-    client
-        .patch(&entry, &json!({"appendBody": Value::Null, "mood": "okay"}))
-        .await
-        .check_ok();
-    assert_eq!(
-        client.get(&entry).await.value()["body"],
-        second.value()["body"]
-    );
-
-    // Sending both `body` and `appendBody` is refused with 400 at `/appendBody`.
-    let both = client
-        .patch(
-            &entry,
-            &json!({"readAt": second.value()["updatedAt"], "body": body("a"), "appendBody": body("b")}),
-        )
-        .await;
-    both.check_bad_request();
-    assert_eq!(both.refused_at(), "/appendBody", "{}", both.text());
-
+    let (th, mut steps) = with_a_diary().await;
+    let paragraphs = |texts: &[&str]| {
+        let each = texts.iter().map(|text| says(text)["content"][0].clone());
+        json!({"type": "doc", "content": each.collect::<Vec<_>>()}).to_string()
+    };
+    steps.name("two", paragraphs(&["첫 문단", "둘째 문단"]));
+    let four = ["첫 문단", "둘째 문단", "방에서 쓴 줄", "초안 덧붙임"];
+    steps.name("four", paragraphs(&four));
+    let asked = r#"
+POST {D}/entries {"date": "2024-06-01"} => 201 | e=/id
+PATCH {D}/entries/{e} {"appendBody": {says 첫 문단}, "weather": "비"} => 200
+  | has {"body": {says 첫 문단}, "weather": "비"}
+PATCH {D}/entries/{e} {"appendBody": {says 둘째 문단}} => 200 | /body is {two} | second=/updatedAt
+PATCH {D}/entries/{e} {"appendBody": null, "mood": "okay"} => 200
+GET {D}/entries/{e} => 200 | /body is {two}
+PATCH {D}/entries/{e} {"readAt": {second}, "body": {says a}, "appendBody": {says b}} => 400 | at /appendBody"#;
+    steps.run(asked).await;
     // Open collaborative room: pending edits flush first, then appendBody adds after them
     // and resets the room to the combined document.
-    let mut peer = crate::rooms::Peer::connect(client, 202).await;
-    peer.joined(&own, &entry_id).await;
+    let mut peer = crate::rooms::Peer::connect(&th.client, 202).await;
+    peer.joined(steps.named("own"), steps.named("e")).await;
     peer.write_acked("방에서 쓴 줄").await;
-    let appended = client
-        .patch(&entry, &json!({"appendBody": body("초안 덧붙임")}))
+    steps
+        .run(r#"PATCH {D}/entries/{e} {"appendBody": {says 초안 덧붙임}} => 200 | /body is {four}"#)
         .await;
-    appended.check_ok();
-    assert_eq!(
-        appended.value()["body"],
-        json!({"type": "doc", "content": [
-            {"type": "paragraph", "content": [{"type": "text", "text": "첫 문단"}]},
-            {"type": "paragraph", "content": [{"type": "text", "text": "둘째 문단"}]},
-            {"type": "paragraph", "content": [{"type": "text", "text": "방에서 쓴 줄"}]},
-            {"type": "paragraph", "content": [{"type": "text", "text": "초안 덧붙임"}]},
-        ]})
-    );
     peer.leave().await;
-
-    assert_append_body_limits(client, &diary).await;
+    assert_append_body_limits(&mut steps).await;
     th.teardown().await;
 }
 
@@ -1092,309 +712,166 @@ async fn append_body_appends_atomically_coordinates_with_room_and_enforces_limit
 /// or metadata still move to the trash and restore cleanly.
 #[tokio::test]
 async fn deleting_an_empty_entry_purges_it_while_non_empty_entries_go_to_trash() {
-    let (th, ws) = in_a_space().await;
-    let client = &th.client;
-    let diary = a_diary(client, &ws).await;
-
-    // 1. Fresh empty entry -> purged directly.
-    let blank = written(client, &diary, &json!({"date": "2024-07-01"})).await;
-    let blank_id = text_of(&blank, "id");
-    let blank_at = format!("{diary}/entries/{blank_id}");
-    client
-        .delete(&blank_at)
-        .await
-        .check_status(StatusCode::NO_CONTENT);
-    assert_eq!(
-        client.get(&format!("{diary}/trash/entries")).await.value(),
-        json!([])
-    );
-    client
-        .post(&format!("{blank_at}/restore"), &json!({}))
-        .await
-        .check_not_found();
-
-    // 2. Entry written then cleared completely (body = null) -> purged directly, including versions.
-    let cleared = written(client, &diary, &json!({"date": "2024-07-02"})).await;
-    let cleared_id = text_of(&cleared, "id");
-    let cleared_at = format!("{diary}/entries/{cleared_id}");
-    let with_text = write_body(client, &cleared_at, &cleared, "지울 글").await;
-    client
-        .patch(
-            &cleared_at,
-            &json!({"readAt": with_text["updatedAt"], "body": Value::Null}),
-        )
-        .await
-        .check_ok();
-    client
-        .delete(&cleared_at)
-        .await
-        .check_status(StatusCode::NO_CONTENT);
-    assert_eq!(
-        client.get(&format!("{diary}/trash/entries")).await.value(),
-        json!([])
-    );
-    let left_versions = th
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT CAST(count(*) AS TEXT) FROM body_versions WHERE block_id = '{cleared_id}'"
-        ))
-        .await
-        .expect("count body_versions");
-    assert_eq!(left_versions, ["0"], "purged entry leaves no body versions");
-
-    // 3. Entries with ONLY mood, weather, place, or body still move to trash and restore.
-    let cases = [
-        (
-            "2024-07-03",
-            json!({"date": "2024-07-03", "mood": "good"}),
-            false,
-        ),
-        (
-            "2024-07-04",
-            json!({"date": "2024-07-04", "weather": "맑음"}),
-            false,
-        ),
-        (
-            "2024-07-05",
-            json!({"date": "2024-07-05", "place": "부산"}),
-            false,
-        ),
-        ("2024-07-06", json!({"date": "2024-07-06"}), true),
-    ];
-    for (date, create_body, add_text) in cases {
-        let made = written(client, &diary, &create_body).await;
-        let id = text_of(&made, "id");
-        let at = format!("{diary}/entries/{id}");
-        if add_text {
-            write_body(client, &at, &made, "남겨야 할 본문").await;
+    let (th, mut steps) = with_a_diary().await;
+    // A new entry, and one written and then cleared, whose versions go with it.
+    let asked = r#"
+POST {D}/entries {"date": "2024-07-01"} => 201 | e=/id
+DELETE {D}/entries/{e} => 204
+GET {D}/trash/entries => 200 | is []
+POST {D}/entries/{e}/restore {} => 404
+POST {D}/entries {"date": "2024-07-02"} => 201 | e=/id | made=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {made}, "body": {says 지울 글}} => 200 | read=/updatedAt
+PATCH {D}/entries/{e} {"readAt": {read}, "body": null} => 200
+DELETE {D}/entries/{e} => 204
+GET {D}/trash/entries => 200 | is []"#;
+    steps.run(asked).await;
+    let versions = format!("body_versions WHERE block_id = '{}'", steps.named("e"));
+    assert_eq!(stored(&th, &versions).await, 0, "no body versions are left");
+    // Entries with only a mood, a weather, a place or a body.
+    for (day, note, body) in [
+        ("2024-07-03", r#", "mood": "good""#, "null"),
+        ("2024-07-04", r#", "weather": "맑음""#, "null"),
+        ("2024-07-05", r#", "place": "부산""#, "null"),
+        ("2024-07-06", "", "{says 남겨야 할 본문}"),
+    ] {
+        steps
+            .run(&format!(
+                r#"POST {{D}}/entries {{"date": "{day}"{note}}} => 201 | e=/id | made=/updatedAt"#
+            ))
+            .await;
+        if body != "null" {
+            steps
+                .run(&format!(
+                    r#"PATCH {{D}}/entries/{{e}} {{"readAt": {{made}}, "body": {body}}} => 200"#
+                ))
+                .await;
         }
-        client
-            .delete(&at)
-            .await
-            .check_status(StatusCode::NO_CONTENT);
-        let trash = client.get(&format!("{diary}/trash/entries")).await.value();
-        assert!(
-            trash
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item["id"] == json!(id))),
-            "{date}: expected non-empty entry in trash: {trash}"
-        );
-        client
-            .post(&format!("{at}/restore"), &json!({}))
-            .await
-            .check_ok();
+        let asked = r#"
+DELETE {D}/entries/{e} => 204
+GET {D}/trash/entries => 200 | /*/id is ["{e}"]
+POST {D}/entries/{e}/restore {} => 200"#;
+        steps.run(asked).await;
     }
     th.teardown().await;
 }
 
-/// Builds a two-diary archive where diary 1 has an image in its entry body and diary 2
-/// has an entry (optionally customized) and an optional file entry.
-fn two_diary_archive_with_files(
-    own_ws: &str,
-    diary2_entries: &[Value],
-    diary2_file: Option<(&str, &[u8])>,
-) -> Vec<u8> {
-    use std::io::Write as _;
-
-    let d1 = json!({"type": "container", "data": {
-        "id": "d1", "workspaceId": own_ws, "visibility": "private", "kind": "diary", "title": "First",
-        "createdAt": 1, "updatedAt": 1, "fileNames": {"photo1.png": "photo1.png"},
-    }});
-    let e1 = json!({"type": "block", "data": {
+/// An archive of two diaries, `d1` with an image in the body of its entry, and `d2` with
+/// these entries and a file.
+fn two_diaries(own_ws: &str, entries: &[Value], file: Option<(&str, &[u8])>) -> Vec<u8> {
+    let diary = |id: &str| {
+        json!({"type": "container", "data": {
+            "id": id, "workspaceId": own_ws, "visibility": "private", "kind": "diary",
+            "title": id, "createdAt": 1, "updatedAt": 1,
+        }})
+    };
+    let mut first = diary("d1");
+    first["data"]["fileNames"] = json!({"photo1.png": "photo1.png"});
+    let pictured = json!({"type": "block", "data": {
         "id": "e1", "containerId": "d1", "parentId": "", "type": "entry", "title": "2024-08-01",
         "fields": {"date": "2024-08-01", "mood": "good"},
         "body": {"type": "doc", "content": [{"type": "image", "attrs": {"fileId": "photo1.png"}}]},
         "createdAt": 1, "updatedAt": 1,
     }});
-    let d2 = json!({"type": "container", "data": {
-        "id": "d2", "workspaceId": own_ws, "visibility": "private", "kind": "diary", "title": "Second",
-        "createdAt": 1, "updatedAt": 1,
-    }});
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    writer.start_file("version.json", options).expect("version");
-    writer
-        .write_all(br#"{"version":0,"date":1}"#)
-        .expect("write version");
-    writer
-        .start_file("d1/container.jsonl", options)
-        .expect("d1");
-    writeln!(writer, "{d1}").expect("d1");
-    writeln!(writer, "{e1}").expect("e1");
-    writer.start_file("d1/photo1.png", options).expect("photo1");
-    writer.write_all(b"png-bytes-1").expect("write photo1");
-    writer
-        .start_file("d2/container.jsonl", options)
-        .expect("d2");
-    writeln!(writer, "{d2}").expect("d2");
-    for entry in diary2_entries {
-        writeln!(writer, "{entry}").expect("d2 entry");
-    }
-    if let Some((name, bytes)) = diary2_file {
-        writer
-            .start_file(format!("d2/{name}"), options)
-            .expect("d2 file");
-        writer.write_all(bytes).expect("write d2 file");
-    }
-    writer.finish().expect("finish").into_inner()
+    let second: Vec<Value> = [diary("d2")]
+        .into_iter()
+        .chain(entries.iter().cloned())
+        .collect();
+    let mut files = vec![
+        ("version.json", br#"{"version":0,"date":1}"#.to_vec()),
+        ("d1/container.jsonl", lines_of(&[first, pictured])),
+        ("d1/photo1.png", b"png-bytes-1".to_vec()),
+        ("d2/container.jsonl", lines_of(&second)),
+    ];
+    files.extend(file.map(|(name, bytes)| (name, bytes.to_vec())));
+    zip_of(files)
 }
 
-async fn diary_rollback_snapshot(th: &TestServer) -> (i64, i64, i64, i64, usize, usize) {
-    use futures_util::TryStreamExt as _;
-
-    let count_sql = async |sql: &str| -> i64 {
-        th.app
-            .store()
-            .system()
-            .texts_unchecked(sql)
-            .await
-            .expect("query")[0]
-            .parse()
-            .expect("int")
-    };
-    let stages = std::fs::read_dir(th.app.config().tmp_dir()).map_or(0, |read| {
-        read.filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with("import-stage-"))
-            .count()
-    });
-    let stored_files = th
-        .app
-        .files()
-        .list()
-        .try_collect::<Vec<_>>()
-        .await
-        .expect("list files")
-        .len();
-    (
-        count_sql("SELECT CAST(count(*) AS TEXT) FROM containers WHERE kind = 'diary'").await,
-        count_sql("SELECT CAST(count(*) AS TEXT) FROM diary_days").await,
-        count_sql("SELECT CAST(count(*) AS TEXT) FROM files").await,
-        count_sql("SELECT CAST(count(*) AS TEXT) FROM loose_objects").await,
-        stages,
-        stored_files,
-    )
+/// What a server stores of diaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Stored {
+    diaries: i64,
+    days: i64,
+    files: i64,
+    loose_objects: i64,
+    stages: usize,
+    objects: usize,
 }
 
-fn test_diary_and_entry(own_ws: &str, title: &str, date: &str) -> (Container, Block) {
-    let diary = Container {
+impl Stored {
+    async fn of(th: &TestServer) -> Self {
+        use futures_util::TryStreamExt as _;
+
+        let staged = std::fs::read_dir(th.app.config().tmp_dir()).map_or(0, |read| {
+            let names = read.filter_map(Result::ok).map(|entry| entry.file_name());
+            names
+                .filter(|name| name.to_string_lossy().starts_with("import-stage-"))
+                .count()
+        });
+        let objects = th.app.files().list().try_collect::<Vec<_>>().await;
+        Self {
+            diaries: stored(th, "containers WHERE kind = 'diary'").await,
+            days: stored(th, "diary_days").await,
+            files: stored(th, "files").await,
+            loose_objects: stored(th, "loose_objects").await,
+            stages: staged,
+            objects: objects.expect("list files").len(),
+        }
+    }
+}
+
+/// The store refuses, at the commit, two diaries and a file: for the day of an entry that
+/// is there twice, on the day `twice`, or else for the number of diaries. What is stored is as
+/// before.
+async fn assert_commit_time_diary_rollback(
+    th: &TestServer,
+    own: &fvoci_model::UserWorkspace,
+    twice: Option<&str>,
+) {
+    let before = Stored::of(th).await;
+    let diary = || Container {
         id: new_id(),
-        workspace_id: own_ws.to_owned(),
+        workspace_id: own.id.clone(),
         visibility: ContainerVisibility::Private,
         kind: ContainerKind::Diary,
-        title: title.to_owned(),
         ..Container::default()
     };
-    let entry = Block {
+    let entry = |diary: &Container, date: &str| Block {
         id: new_id(),
         container_id: diary.id.clone(),
         block_type: BlockType::Entry,
         title: date.to_owned(),
-        fields: serde_json::from_value(json!({"date": date})).expect("obj"),
+        fields: serde_json::from_value(json!({"date": date})).expect("an object"),
         ..Block::default()
     };
-    (diary, entry)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CommitRollbackCase {
-    DuplicateEntryDate,
-    DiaryLimit,
-}
-
-async fn assert_commit_time_diary_rollback(
-    th: &TestServer,
-    own_org_id: &str,
-    own_ws: &str,
-    me_id: &str,
-    expected: (i64, i64, i64, i64, usize, usize),
-    case: CommitRollbackCase,
-) {
-    let own_store = th.app.store().for_org(own_org_id).expect("own store");
-    let (d1, e1) = test_diary_and_entry(own_ws, "TxFirst", "2024-08-05");
-    let (d2, e2a) = test_diary_and_entry(own_ws, "TxSecond", "2024-08-06");
-    let f1 = fvoci_model::FileRecord {
+    let (first, second) = (diary(), diary());
+    let files = [fvoci_model::FileRecord {
         id: new_id(),
         name: "photo1.png".to_owned(),
         stored_name: "stored-photo1.png".to_owned(),
         extension: ".png".to_owned(),
         size: 12,
-        container_id: d1.id.clone(),
-        path: format!("{own_org_id}/{}/stored-photo1.png", d1.id),
+        container_id: first.id.clone(),
+        path: format!("{}/{}/stored-photo1.png", own.org_id, first.id),
         created_at: 1,
         ..fvoci_model::FileRecord::default()
-    };
-    let mut blocks = vec![e1];
-    if case == CommitRollbackCase::DuplicateEntryDate {
-        let mut e2b = e2a.clone();
-        e2b.id = new_id();
-        blocks.push(e2a);
-        blocks.push(e2b);
+    }];
+    let mut blocks = vec![entry(&first, "2024-08-05")];
+    if let Some(day) = twice {
+        blocks.extend([entry(&second, day), entry(&second, day)]);
     }
-    let mut combined = ContainersAndBlocks {
-        containers: vec![d1, d2],
+    let mut both = ContainersAndBlocks {
+        containers: vec![first, second],
         blocks,
     };
-    let files = [f1];
-    let err = own_store
-        .create_containers(NewContainers::whole(&mut combined).recording(&files), me_id)
-        .await
-        .expect_err("commit transaction must fail and roll back");
-    if case == CommitRollbackCase::DiaryLimit {
-        assert!(
-            err.to_string().contains("20"),
-            "expected TooManyDiaries error, got: {err}"
-        );
-    }
-    assert_eq!(
-        diary_rollback_snapshot(th).await,
-        expected,
-        "commit-time rollback left zero partial diaries, diary_days, or files"
+    let store = th.app.store().for_org(&own.org_id).expect("own store");
+    let new = NewContainers::whole(&mut both).recording(&files);
+    let refused = store.create_containers(new, &th.client.me().await.id).await;
+    let refused = refused.expect_err("the commit fails").to_string();
+    assert!(
+        twice.is_some() || refused.contains("20"),
+        "too many diaries: {refused}"
     );
-}
-
-async fn assert_storage_write_failure_cleans_staged_files(
-    th: &TestServer,
-    own_ws: &str,
-    entry_line: &Value,
-    before: (i64, i64, i64, i64, usize, usize),
-) {
-    let two_files = two_diary_archive_with_files(
-        own_ws,
-        std::slice::from_ref(entry_line),
-        Some(("photo2.png", b"png-bytes-2")),
-    );
-    th.app
-        .files()
-        .faults()
-        .expect("test storage faults")
-        .fail_after(fvoci_server::storage::FaultyOp::Write, 1, 1);
-    crate::export::import(&th.client, own_ws, &two_files)
-        .await
-        .check_status(StatusCode::INTERNAL_SERVER_ERROR);
-    let after_fault = diary_rollback_snapshot(th).await;
-    assert_eq!(
-        (
-            after_fault.0,
-            after_fault.1,
-            after_fault.2,
-            after_fault.4,
-            after_fault.5
-        ),
-        (0, 0, 0, 0, 0),
-        "diary 1 object, DB rows, and staging dir must all be gone: {after_fault:?}"
-    );
-    // The 1 remaining loose_objects row is the unsettled doomed mark for failed photo2.png;
-    // sweeping after the write settle window removes it cleanly too.
-    assert_eq!(after_fault.3, 1, "only unsettled mark for failed write");
-    crate::loose_objects::remove_doomed(
-        th,
-        fvoci_server::auth::now_millis() + 2 * fvoci_server::app::WRITING_GRACE_MILLIS,
-    )
-    .await;
-    assert_eq!(diary_rollback_snapshot(th).await, before, "after sweep");
+    assert_eq!(Stored::of(th).await, before, "nothing is left of either");
 }
 
 /// Multi-diary archive import failure (second diary violating limits, duplicate/future
@@ -1406,89 +883,67 @@ async fn multi_diary_archive_failure_rolls_back_all_diaries_and_staged_files() {
     let (th, ws) = in_a_space().await;
     let client = &th.client;
     let (_, own) = crate::own_space::workspaces_and_own(client).await;
-    let own_ws = own.id.clone();
-
-    let entry_line = |id: &str, date: &str| {
+    let on = |id: &str, date: &str| {
         json!({"type": "block", "data": {
             "id": id, "boardId": "d2", "parentId": "", "type": "entry", "title": date,
             "fields": {"date": date}, "createdAt": 1, "updatedAt": 1,
         }})
     };
+    let entry = [on("e2ok", "2024-08-02")];
 
-    // 1. Diary 2 fails due to duplicate date, >2 days future date, or corrupt ZIP file.
-    let before = diary_rollback_snapshot(&th).await;
-    let dup_dates = two_diary_archive_with_files(
-        &own_ws,
-        &[
-            entry_line("e2a", "2024-08-02"),
-            entry_line("e2b", "2024-08-02"),
-        ],
-        None,
-    );
-    crate::export::import(client, &own_ws, &dup_dates)
-        .await
-        .check_bad_request();
-    assert_eq!(diary_rollback_snapshot(&th).await, before, "duplicate date");
+    // The second diary has a day twice, one to come, or a file whose bytes are not those
+    // of its checksum.
+    let before = Stored::of(&th).await;
+    assert_eq!(before, Stored::default());
+    let twice = [on("e2a", "2024-08-02"), on("e2b", "2024-08-02")];
+    let payload = b"payload-corrupt-me";
+    let mut corrupt = two_diaries(&own.id, &entry, Some(("d2/d2file.png", payload)));
+    let at = corrupt
+        .windows(payload.len())
+        .position(|bytes| bytes == payload);
+    corrupt[at.expect("the payload")] = b'X';
+    for (what, archive) in [
+        ("duplicate date", two_diaries(&own.id, &twice, None)),
+        (
+            "future date",
+            two_diaries(&own.id, &[on("e2f", "9999-12-31")], None),
+        ),
+        ("corrupt zip", corrupt),
+    ] {
+        import(client, &own.id, &archive).await.check_bad_request();
+        assert_eq!(Stored::of(&th).await, before, "{what}");
+    }
 
-    let future_date =
-        two_diary_archive_with_files(&own_ws, &[entry_line("e2f", "9999-12-31")], None);
-    crate::export::import(client, &own_ws, &future_date)
-        .await
-        .check_bad_request();
-    assert_eq!(diary_rollback_snapshot(&th).await, before, "future date");
+    // The storage fails at the second file: the first diary's object, the rows and the
+    // staging directory are gone. The one loose object is the unsettled mark of the write
+    // that failed, which a sweep after the write settle window removes too.
+    let faults = th.app.files().faults().expect("test storage faults");
+    faults.fail_after(fvoci_server::storage::FaultyOp::Write, 1, 1);
+    let two_files = two_diaries(&own.id, &entry, Some(("d2/photo2.png", b"png-bytes-2")));
+    let failed = import(client, &own.id, &two_files).await;
+    failed.check_status(StatusCode::INTERNAL_SERVER_ERROR);
+    let unsettled = Stored {
+        loose_objects: 1,
+        ..before
+    };
+    assert_eq!(Stored::of(&th).await, unsettled);
+    let settled = 2 * fvoci_server::app::WRITING_GRACE_MILLIS;
+    crate::loose_objects::remove_doomed(&th, fvoci_server::auth::now_millis() + settled).await;
+    assert_eq!(Stored::of(&th).await, before, "after the sweep");
 
-    let mut bad_zip = two_diary_archive_with_files(
-        &own_ws,
-        &[entry_line("e2ok", "2024-08-02")],
-        Some(("d2file.png", b"payload-corrupt-me")),
-    );
-    let pos = bad_zip
-        .windows(b"payload-corrupt-me".len())
-        .position(|w| w == b"payload-corrupt-me")
-        .expect("payload bytes");
-    bad_zip[pos] = b'X';
-    crate::export::import(client, &own_ws, &bad_zip)
-        .await
-        .check_bad_request();
-    assert_eq!(diary_rollback_snapshot(&th).await, before, "corrupt zip");
-
-    // 2. Post-staging FileBackend failure cleans diary 1's written object + staging dir.
-    let ok_entry = entry_line("e2ok", "2024-08-02");
-    assert_storage_write_failure_cleans_staged_files(&th, &own_ws, &ok_entry, before).await;
-
-    // 3. Commit-time DB rollback after containers, files, and diary_days are inserted.
+    // Commit-time DB rollback after containers, files, and diary_days are inserted.
     for _ in 0..DIARIES_PER_SPACE - 2 {
         a_diary(client, &ws).await;
     }
-    let me = client.me().await;
-    let at_18 = diary_rollback_snapshot(&th).await;
-    assert_commit_time_diary_rollback(
-        &th,
-        &own.org_id,
-        &own_ws,
-        &me.id,
-        at_18,
-        CommitRollbackCase::DuplicateEntryDate,
-    )
-    .await;
+    assert_commit_time_diary_rollback(&th, &own, Some("2024-08-06")).await;
 
-    // 4. Space at DIARIES_PER_SPACE - 1 (19): HTTP import returns too_many_diaries and
-    // commit-time limit race rolls back d1 cleanly.
+    // One short of full: the import is refused with the limit, and what the store is given
+    // past that check is rolled back at the commit.
     a_diary(client, &ws).await;
-    let at_19 = diary_rollback_snapshot(&th).await;
-    let valid_two = two_diary_archive_with_files(&own_ws, &[ok_entry], None);
-    let full = crate::export::import(client, &own_ws, &valid_two).await;
-    full.check_bad_request();
-    assert_eq!(full.error_reason(), "too_many_diaries", "{}", full.text());
-    assert_eq!(diary_rollback_snapshot(&th).await, at_19, "limit refusal");
-    assert_commit_time_diary_rollback(
-        &th,
-        &own.org_id,
-        &own_ws,
-        &me.id,
-        at_19,
-        CommitRollbackCase::DiaryLimit,
-    )
-    .await;
+    let at_19 = Stored::of(&th).await;
+    let full = import(client, &own.id, &two_diaries(&own.id, &entry, None)).await;
+    Steps::of(&th).check("full", &full, "400 | because too_many_diaries");
+    assert_eq!(Stored::of(&th).await, at_19, "limit refusal");
+    assert_commit_time_diary_rollback(&th, &own, None).await;
     th.teardown().await;
 }

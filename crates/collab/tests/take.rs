@@ -3,15 +3,16 @@
 
 mod support;
 
-use fvoci_collab::testing::{copy_of, to_body, with_update};
+use fvoci_collab::testing::{Editor, copy_of, to_body, with_update};
 use fvoci_collab::{
-    BodyDoc, BodyTakeError, FIELD, READING_STEPS, TakeError, UpdateError, UpdateLimits, from_body,
-    from_state, new_doc, reading_steps, state_counts, state_of, take_update,
+    BodyDoc, BodyTakeError, FIELD, READING_STEPS, TakeError, Taken, TakenInPlace, UpdateError,
+    UpdateLimits, from_body, from_state, new_doc, reading_steps, same_state, state_counts,
+    state_of, take_update,
 };
 use fvoci_model::BodyError;
 use serde_json::{Value, json};
 use support::random::{self, Random};
-use support::wire::{Change, Content, Parent, Update};
+use support::wire::{Change, Content, Id, Parent, Run, Update, value};
 use support::{ROOMY, body_of, json_of};
 use yrs::updates::decoder::Decode as _;
 use yrs::{
@@ -56,15 +57,89 @@ fn stray_entry(doc: &Doc) -> Vec<u8> {
     })
 }
 
+/// The limits of [`ROOMY`], but for what `change` says.
+fn roomy_but(change: impl FnOnce(&mut UpdateLimits)) -> UpdateLimits {
+    let mut limits = ROOMY;
+    change(&mut limits);
+    limits
+}
+
+/// How many bytes the body of these paragraphs has.
+fn size_of(texts: &[&str]) -> usize {
+    let body = serde_json::to_vec(&paragraphs(texts));
+    body.expect("JSON").len()
+}
+
+/// How many changes a state holds.
+fn changes_of(state: &[u8]) -> u64 {
+    state_counts(state).expect("counts").changes
+}
+
+/// The update of one client's first changes.
+fn sent(client: u64, changes: Vec<Change>) -> Vec<u8> {
+    Update::of(client, 0, changes).bytes()
+}
+
+/// The update of the first changes of each client, and of what is deleted.
+fn sent_by(clients: Vec<(u64, Vec<Change>)>, deleted: Vec<(u64, Vec<Id>)>) -> Vec<u8> {
+    let runs = clients.into_iter().map(|(client, changes)| Run {
+        client,
+        clock: 0,
+        changes,
+    });
+    let runs = runs.collect();
+    Update { runs, deleted }.bytes()
+}
+
+/// A change that says it was made between these two.
+fn between(left: Option<Id>, right: Option<Id>, content: Content) -> Change {
+    Change::Item {
+        left,
+        right,
+        parent: Parent::body(),
+        key: None,
+        content,
+    }
+}
+
+/// The paragraph that a client begins the body with, and the text in it, as two blocks
+/// that the library squashes when it reads them back: a state that is not canonical.
+fn two_blocks_of_text() -> Vec<u8> {
+    let changes = vec![
+        Change::under(Parent::body(), Content::element("paragraph")),
+        Change::under(Parent::Change((7, 0)), Content::xml_text()),
+        Change::under(Parent::Change((7, 1)), Content::text("ab")),
+        Change::after((7, 3), Content::text("cd")),
+    ];
+    sent(7, changes)
+}
+
+/// A document opened from its state, with what the server keeps of it.
+struct Held {
+    doc: BodyDoc,
+    state: Vec<u8>,
+}
+
+impl Held {
+    fn open(state: Vec<u8>, limits: &UpdateLimits) -> Self {
+        let doc = BodyDoc::from_state(&state, limits).expect("opened").doc;
+        Self { doc, state }
+    }
+
+    fn take(self, update: &[u8], limits: &UpdateLimits) -> Result<TakenInPlace, BodyTakeError> {
+        let changes = changes_of(&self.state);
+        let doc = self.doc;
+        doc.take_in_place(Some(&self.state), changes, update, limits)
+    }
+}
+
 #[test]
 fn an_update_that_leaves_a_body_is_taken_as_it_is() {
     let doc = from_body(&body_of(&paragraphs(&["first"])));
     let before = state_of(&doc);
     let taken = take_update(&doc, &appended(&doc, "second"), &ROOMY).expect("taken");
-    assert_eq!(
-        json_of(taken.repair.body.as_ref()),
-        paragraphs(&["first", "second"])
-    );
+    let both = paragraphs(&["first", "second"]);
+    assert_eq!(json_of(taken.repair.body.as_ref()), both);
     assert_eq!((taken.repair.deleted, &taken.repair.update), (0, &None));
     assert_eq!(to_body(&taken.doc), Ok(taken.repair.body.clone()));
     assert_eq!(state_of(&doc), before, "the document given is as it was");
@@ -99,10 +174,7 @@ fn a_refused_update_leaves_the_document_as_it_was() {
         "{refused:?}"
     );
     let update = appended(&doc, "second");
-    let tight = UpdateLimits {
-        update_bytes: update.len() - 1,
-        ..ROOMY
-    };
+    let tight = roomy_but(|it| it.update_bytes = update.len() - 1);
     assert!(matches!(
         take_update(&doc, &update, &tight),
         Err(TakeError::Update(UpdateError::TooLarge { .. }))
@@ -128,41 +200,17 @@ fn a_refused_update_leaves_the_document_as_it_was() {
 fn a_body_past_its_limit_is_refused() {
     let doc = from_body(&body_of(&paragraphs(&["first"])));
     let update = appended(&doc, "second");
-    let size = serde_json::to_vec(&paragraphs(&["first", "second"]))
-        .expect("JSON")
-        .len();
-    let exact = UpdateLimits {
-        body_bytes: size,
-        ..ROOMY
-    };
+    let size = size_of(&["first", "second"]);
+    let exact = roomy_but(|it| it.body_bytes = size);
     assert!(take_update(&doc, &update, &exact).is_ok(), "at the limit");
-    let tight = UpdateLimits {
-        body_bytes: size - 1,
-        ..ROOMY
-    };
-    assert_eq!(
-        take_update(&doc, &update, &tight).map(|_| ()),
-        Err(TakeError::BodyTooLarge {
-            size,
-            limit: size - 1
-        })
-    );
     // A repaired body is held to it as well.
     let stray = stray_entry(&doc);
-    let kept = serde_json::to_vec(&paragraphs(&["first"]))
-        .expect("JSON")
-        .len();
-    let tight = UpdateLimits {
-        body_bytes: kept - 1,
-        ..ROOMY
-    };
-    assert_eq!(
-        take_update(&doc, &stray, &tight).map(|_| ()),
-        Err(TakeError::BodyTooLarge {
-            size: kept,
-            limit: kept - 1
-        })
-    );
+    for (update, size) in [(update, size), (stray, size_of(&["first"]))] {
+        let limit = size - 1;
+        let tight = roomy_but(|it| it.body_bytes = limit);
+        let refused = take_update(&doc, &update, &tight).map(|_| ());
+        assert_eq!(refused, Err(TakeError::BodyTooLarge { size, limit }));
+    }
 }
 
 #[test]
@@ -170,20 +218,12 @@ fn a_stored_state_is_opened_as_an_update_to_an_empty_document_is_taken() {
     let doc = from_body(&body_of(&paragraphs(&["first", "second"])));
     let state = state_of(&doc);
     // A state may be larger than an update.
-    let limits = UpdateLimits {
-        update_bytes: 1,
-        ..ROOMY
-    };
+    let limits = roomy_but(|it| it.update_bytes = 1);
     let opened = from_state(&state, &limits).expect("opened");
     assert_eq!(state_of(&opened.doc), state);
-    assert_eq!(
-        json_of(opened.repair.body.as_ref()),
-        paragraphs(&["first", "second"])
-    );
-    let small = UpdateLimits {
-        state_bytes: state.len() - 1,
-        ..ROOMY
-    };
+    let both = paragraphs(&["first", "second"]);
+    assert_eq!(json_of(opened.repair.body.as_ref()), both);
+    let small = roomy_but(|it| it.state_bytes = state.len() - 1);
     assert!(matches!(
         from_state(&state, &small),
         Err(TakeError::Update(UpdateError::DocumentTooLarge { .. }))
@@ -204,51 +244,44 @@ fn a_repaired_document_past_the_limit_of_its_state_is_refused() {
     let taken = take_update(&doc, &stray, &ROOMY).expect("taken, repaired");
     let (unrepaired, repaired) = (state_of(&with).len(), state_of(&taken.doc).len());
     assert!(repaired > unrepaired, "{repaired} > {unrepaired}");
-    let tight = UpdateLimits {
-        state_bytes: unrepaired,
-        ..ROOMY
-    };
+    let tight = roomy_but(|it| it.state_bytes = unrepaired);
     assert!(matches!(
         take_update(&doc, &stray, &tight),
         Err(TakeError::Update(UpdateError::DocumentTooLarge { .. }))
     ));
 }
 
-struct RollbackPoint<'a> {
-    base: &'a [u8],
-    since: &'a [Vec<u8>],
-    state: &'a [u8],
+/// What a document is rebuilt from, and what it then is.
+struct RollbackPoint {
+    base: Vec<u8>,
+    since: Vec<Vec<u8>>,
+    state: Vec<u8>,
     changes: u64,
 }
 
-/// Applies an arbitrary random or crafted rejected update in place, then rebuilds from
-/// `base` + `since` when `Dirty`, asserting the restored document state is 100%
-/// byte-for-byte identical to `point.state`.
-fn assert_rollback_byte_equal(
-    doc: BodyDoc,
-    point: &RollbackPoint<'_>,
-    rejected: &[u8],
-    limits: &UpdateLimits,
-    context: &str,
-) -> BodyDoc {
-    match doc.take_in_place(Some(point.state), point.changes, rejected, limits) {
-        Ok(unexpected) => panic!("{context}: expected refusal, got Ok ({unexpected:?})"),
-        Err(BodyTakeError::Untouched { doc, .. }) => {
-            assert_eq!(
-                doc.state(),
-                point.state,
-                "{context}: untouched doc state differs"
-            );
-            doc
-        }
-        Err(BodyTakeError::Dirty(_)) => {
-            let rebuilt = BodyDoc::rebuild(point.base, point.since).expect("rebuild succeeds");
-            assert_eq!(
-                rebuilt.state(),
-                point.state,
-                "{context}: rebuilt state differs byte-for-byte from prior state"
-            );
-            rebuilt
+impl RollbackPoint {
+    /// The document rebuilt from `base` and `since`, which is `state` byte for byte.
+    fn rebuilt(&self, context: &str) -> BodyDoc {
+        let rebuilt = BodyDoc::rebuild(&self.base, &self.since).expect("rebuild succeeds");
+        let state = rebuilt.state();
+        assert_eq!(state, self.state, "{context}: rebuilt state differs");
+        rebuilt
+    }
+
+    /// Applies an arbitrary random or crafted update in place that is refused, then
+    /// rebuilds when `Dirty`: the state is 100% byte-for-byte that of before.
+    fn refuse(&self, doc: BodyDoc, update: &[u8], limits: &UpdateLimits, context: &str) -> BodyDoc {
+        match doc.take_in_place(Some(&self.state), self.changes, update, limits) {
+            Ok(unexpected) => panic!("{context}: expected refusal, got Ok ({unexpected:?})"),
+            Err(BodyTakeError::Untouched { doc, .. }) => {
+                assert_eq!(
+                    doc.state(),
+                    self.state,
+                    "{context}: untouched state differs"
+                );
+                doc
+            }
+            Err(BodyTakeError::Dirty(_)) => self.rebuilt(context),
         }
     }
 }
@@ -264,14 +297,15 @@ fn random_refused_in_place_updates_rebuild_to_exact_prior_bytes() {
         let initial = body_of(&random::document(&mut rng));
         let mut doc = BodyDoc::from_body(Some(&initial));
         let base = doc.state();
-        let mut state = base.clone();
-        let mut doc_changes = state_counts(&state).expect("counts").changes;
-        let mut since: Vec<Vec<u8>> = Vec::new();
-        let mut saw_dirty = false;
-
-        for step in 0..5_usize {
-            let client = 100 + u64::try_from(step).expect("fits");
-            let editor = fvoci_collab::testing::Editor::join(client, &state);
+        let mut point = RollbackPoint {
+            state: base.clone(),
+            changes: changes_of(&base),
+            base,
+            since: Vec::new(),
+        };
+        for step in 0..5_u64 {
+            let at = format!("seed {seed} step {step}");
+            let editor = Editor::join(100 + step, &point.state);
             let update = match rng.below(4) {
                 0 => editor.append_paragraph(&format!("seed-{seed}-step-{step}")),
                 1 => editor.append_element("nothing-a-body-has"),
@@ -279,182 +313,77 @@ fn random_refused_in_place_updates_rebuild_to_exact_prior_bytes() {
                 _ => editor.append_mention("01930000-0000-7000-8000-00000000c001"),
             };
             // Reference copy-based take must agree with in-place take.
-            let ref_doc = from_state(&state, &ROOMY).expect("ref").doc;
+            let ref_doc = from_state(&point.state, &ROOMY).expect("ref").doc;
             let expected = take_update(&ref_doc, &update, &ROOMY).expect("ref taken");
-
-            let changed = doc
-                .take_in_place(Some(&state), doc_changes, &update, &ROOMY)
-                .expect("in-place taken");
-            let changed_state = changed.state.unwrap_or_else(|| changed.doc.state());
-            assert_eq!(
-                changed_state, expected.state,
-                "seed {seed} step {step}: state"
-            );
-            assert_eq!(
-                changed.state_bytes,
-                expected.state.len(),
-                "seed {seed} step {step}: state_bytes"
-            );
-            assert_eq!(
-                changed.doc.body().expect("in-place body"),
-                expected.repair.body,
-                "seed {seed} step {step}: body"
-            );
-            let expected_files: Vec<String> =
-                expected.repair.body.as_ref().map_or_default(|body| {
-                    body.file_ids().into_iter().map(str::to_owned).collect()
-                });
-            assert_eq!(
-                changed.doc.file_ids(),
-                expected_files,
-                "seed {seed} step {step}: file_ids"
-            );
-            assert_eq!(
-                changed.repair.update, expected.repair.update,
-                "seed {seed} step {step}: repair"
-            );
-            if changed_state != state || changed.repair.update.is_some() {
-                since.push(update);
-                if let Some(repair) = changed.repair.update {
-                    since.push(repair);
-                }
-                state = changed_state;
-                doc_changes = changed.changes;
+            let changed = doc.take_in_place(Some(&point.state), point.changes, &update, &ROOMY);
+            let changed = changed.expect("in-place taken");
+            let state = changed.state.unwrap_or_else(|| changed.doc.state());
+            assert_eq!(state, expected.state, "{at}: state");
+            assert_eq!(changed.state_bytes, state.len(), "{at}: state_bytes");
+            let body = changed.doc.body().expect("in-place body");
+            assert_eq!(body, expected.repair.body, "{at}: body");
+            let files = expected.repair.body.as_ref();
+            let files = files.map_or_default(fvoci_model::Body::file_ids);
+            assert_eq!(changed.doc.file_ids(), files, "{at}: file_ids");
+            let repair = changed.repair.update;
+            assert_eq!(repair, expected.repair.update, "{at}: repair");
+            if state != point.state || repair.is_some() {
+                point.since.push(update);
+                point.since.extend(repair);
+                point.state = state;
+                point.changes = changed.changes;
             }
-            doc = changed.doc;
-
-            let point = RollbackPoint {
-                base: &base,
-                since: &since,
-                state: &state,
-                changes: doc_changes,
-            };
-            let (rebuilt_doc, hit_dirty) =
-                exercise_step_refusals(doc, &mut rng, seed, step, &point);
-            doc = rebuilt_doc;
-            saw_dirty |= hit_dirty;
+            doc = exercise_refusals(changed.doc, &mut rng, seed, step, &point);
         }
-        assert!(saw_dirty, "seed {seed}: exercised Dirty rollback path");
     }
 }
 
-fn exercise_step_refusals(
+/// Refuses each kind of update once: before it is applied (`Untouched`), and after
+/// (`Dirty`).
+fn exercise_refusals(
     mut doc: BodyDoc,
     rng: &mut Random,
     seed: u64,
-    step: usize,
-    point: &RollbackPoint<'_>,
-) -> (BodyDoc, bool) {
+    step: u64,
+    point: &RollbackPoint,
+) -> BodyDoc {
+    let at = |what: &str| format!("seed {seed} step {step} {what}");
     // 1. Pre-apply refusal (Untouched): random unreadable bytes and gap update.
     let junk_len = 1 + rng.below(32);
     let junk = rng.bytes(junk_len);
-    let is_refused = take_update(
-        &from_state(point.state, &ROOMY).expect("ref").doc,
-        &junk,
-        &ROOMY,
-    )
-    .is_err();
-    if is_refused {
-        doc = assert_rollback_byte_equal(
-            doc,
-            point,
-            &junk,
-            &ROOMY,
-            &format!("seed {seed} step {step} random bytes"),
-        );
+    let ref_doc = from_state(&point.state, &ROOMY).expect("ref").doc;
+    if take_update(&ref_doc, &junk, &ROOMY).is_err() {
+        doc = point.refuse(doc, &junk, &ROOMY, &at("random bytes"));
     }
-    let gap = Update::of(
-        9_000 + seed,
-        5,
-        vec![Change::under(Parent::body(), Content::element("paragraph"))],
-    )
-    .bytes();
-    doc = assert_rollback_byte_equal(
-        doc,
-        point,
-        &gap,
-        &ROOMY,
-        &format!("seed {seed} step {step} missing changes"),
-    );
+    let paragraph = |parent| vec![Change::under(parent, Content::element("paragraph"))];
+    let gap = Update::of(9_000 + seed, 5, paragraph(Parent::body())).bytes();
+    doc = point.refuse(doc, &gap, &ROOMY, &at("missing changes"));
 
-    exercise_post_apply_refusals(doc, seed, step, point)
-}
-
-fn exercise_post_apply_refusals(
-    mut doc: BodyDoc,
-    seed: u64,
-    step: usize,
-    point: &RollbackPoint<'_>,
-) -> (BodyDoc, bool) {
     // 2. Post-apply refusals (Dirty -> rebuild from base + since):
     //    unexpected root, state_bytes too small, body_bytes too small, and
     //    unrepairable root value.
-    let bad_root = Update::of(
-        20_000 + seed * 10 + u64::try_from(step).expect("fits"),
-        0,
-        vec![Change::under(
-            Parent::Root(b"other".to_vec()),
-            Content::element("paragraph"),
-        )],
-    )
-    .bytes();
-    let hit_dirty = match doc.take_in_place(Some(point.state), point.changes, &bad_root, &ROOMY) {
+    let client = seed * 10 + step;
+    let other = Parent::Root(b"other".to_vec());
+    let bad_root = sent(20_000 + client, paragraph(other));
+    doc = match doc.take_in_place(Some(&point.state), point.changes, &bad_root, &ROOMY) {
         Err(BodyTakeError::Dirty(TakeError::Update(UpdateError::UnexpectedRoot(_)))) => {
-            doc = BodyDoc::rebuild(point.base, point.since).expect("rebuilt");
-            assert_eq!(doc.state(), point.state, "seed {seed} step {step} bad_root");
-            true
+            point.rebuilt(&at("bad_root"))
         }
-        other => {
-            panic!("seed {seed} step {step}: expected Dirty(UnexpectedRoot), got {other:?}")
-        }
+        other => panic!("{}, got {other:?}", at("expected Dirty(UnexpectedRoot)")),
     };
-
-    let probe = fvoci_collab::testing::Editor::join(30_000 + seed, point.state);
+    let probe = Editor::join(30_000 + seed, &point.state);
     let grown = probe.append_paragraph("too large for tight limit");
-    let tight_state = UpdateLimits {
-        state_bytes: point.state.len(),
-        ..ROOMY
-    };
-    doc = assert_rollback_byte_equal(
-        doc,
-        point,
-        &grown,
-        &tight_state,
-        &format!("seed {seed} step {step} tight state_bytes"),
-    );
-
-    let tight_body = UpdateLimits {
-        body_bytes: 1,
-        ..ROOMY
-    };
-    doc = assert_rollback_byte_equal(
-        doc,
-        point,
-        &grown,
-        &tight_body,
-        &format!("seed {seed} step {step} tight body_bytes"),
-    );
-
-    let root_value = Update::of(
-        40_000 + seed * 10 + u64::try_from(step).expect("fits"),
-        0,
-        vec![Change::under(
-            Parent::body(),
-            Content::values(vec![support::wire::value::whole(7)]),
-        )],
-    )
-    .bytes();
-    doc = assert_rollback_byte_equal(
-        doc,
-        point,
-        &root_value,
-        &ROOMY,
-        &format!("seed {seed} step {step} unrepairable root value"),
-    );
-    (doc, hit_dirty)
+    let tight_state = roomy_but(|it| it.state_bytes = point.state.len());
+    doc = point.refuse(doc, &grown, &tight_state, &at("tight state_bytes"));
+    let tight_body = roomy_but(|it| it.body_bytes = 1);
+    doc = point.refuse(doc, &grown, &tight_body, &at("tight body_bytes"));
+    let seven = Content::values(vec![value::whole(7)]);
+    let seven = vec![Change::under(Parent::body(), seven)];
+    let root_value = sent(40_000 + client, seven);
+    point.refuse(doc, &root_value, &ROOMY, &at("unrepairable root value"))
 }
 
-fn two_by_two_table_body() -> serde_json::Value {
+fn two_by_two_table_body() -> Value {
     let cell = json!({"type": "tableCell", "content": [{"type": "paragraph"}]});
     let row = json!({"type": "tableRow", "content": [cell.clone(), cell]});
     json!({"type": "doc", "content": [{"type": "table", "content": [row.clone(), row]}]})
@@ -489,151 +418,73 @@ fn table_mend_past_reading_steps_is_taken_in_place_and_marked_for_remake() {
         ..served
     };
     let doc = from_body(&body_of(&two_by_two_table_body()));
-    let typed_paras: Vec<Change> = (0..CHILDREN)
-        .map(|clock| match clock.checked_sub(1) {
-            None => Change::under(Parent::body(), Content::element("paragraph")),
-            Some(before) => Change::after((TYPIST, before), Content::element("paragraph")),
-        })
-        .collect();
-    let base_doc = take_update(
-        &doc,
-        &Update::of(TYPIST, 0, typed_paras).bytes(),
-        &uncounted,
-    )
-    .expect("table + typed paragraphs")
-    .doc;
-    let base_state = state_of(&base_doc);
-    let base_changes = state_counts(&base_state).expect("counts").changes;
+    let paragraph = || Content::element("paragraph");
+    let typed = (0..CHILDREN).map(|clock| match clock.checked_sub(1) {
+        None => Change::under(Parent::body(), paragraph()),
+        Some(before) => Change::after((TYPIST, before), paragraph()),
+    });
+    let typed = sent(TYPIST, typed.collect());
+    let base = take_update(&doc, &typed, &uncounted).expect("table + typed paragraphs");
+    let base = state_of(&base.doc);
 
     // One update from a concurrent editor adds a 1-cell row to the 2-column table
     // (needing Mend::Pad!) while also adding enough walking changes to exceed
     // READING_STEPS.
-    let editor = fvoci_collab::testing::Editor::join(200, &base_state);
-    let short_row = editor.add_table_row(1);
-    let walkers_count = READING_STEPS / CHILDREN + 5;
-    let walkers = Update::of(
-        1_u64 << 40,
-        0,
-        (0..walkers_count)
-            .map(|_| Change::Item {
-                left: None,
-                right: Some((TYPIST, CHILDREN - 1)),
-                parent: Parent::body(),
-                key: None,
-                content: Content::Deleted(1),
-            })
-            .collect(),
-    )
-    .bytes();
+    let short_row = Editor::join(200, &base).add_table_row(1);
+    let last = Some((TYPIST, CHILDREN - 1));
+    let walkers =
+        (0..READING_STEPS / CHILDREN + 5).map(|_| between(None, last, Content::Deleted(1)));
+    let walkers = sent(1_u64 << 40, walkers.collect());
     let combined = yrs::merge_updates_v1([&short_row, &walkers]).expect("merged");
 
-    let held = BodyDoc::from_state(&base_state, &served)
-        .expect("opened")
-        .doc;
-    let changed = held
-        .take_in_place(Some(&base_state), base_changes, &combined, &served)
-        .expect("table mend + reading steps is taken in place");
+    let changed = Held::open(base, &served).take(&combined, &served);
+    let changed = changed.expect("table mend + reading steps is taken in place");
     assert!(changed.remake, "past reading steps: must remake");
     assert_eq!(changed.repair.mended, 1, "short row padded by 1 cell");
     assert!(changed.repair.update.is_some(), "mend update emitted");
-    assert!(
-        changed.reading_steps > READING_STEPS,
-        "{} steps",
-        changed.reading_steps
-    );
-    let body = changed
-        .doc
-        .body()
-        .expect("valid mended body")
-        .expect("non-empty mended body");
-    let rows = body.document()["content"]
-        .as_array()
-        .expect("content")
-        .iter()
-        .find(|n| n["type"] == "table")
-        .expect("table")["content"]
-        .as_array()
-        .expect("rows");
-    assert_eq!(rows.len(), 3, "three rows");
-    assert_eq!(
-        rows[2]["content"].as_array().expect("cells").len(),
-        2,
-        "third row padded to 2 cells"
-    );
-    let remade = from_body(&body);
-    assert_eq!(
-        reading_steps(&state_of(&remade), u64::MAX).expect("steps"),
-        0,
-        "remade takes 0 reading steps"
-    );
+    let steps = changed.reading_steps;
+    assert!(steps > READING_STEPS, "{steps} steps");
+    let body = changed.doc.body().expect("valid mended body");
+    let body = body.expect("non-empty mended body");
+    let blocks = body.document()["content"].as_array().expect("content");
+    let table = blocks.iter().find(|block| block["type"] == "table");
+    let rows = &table.expect("table")["content"];
+    assert_eq!(rows.as_array().expect("rows").len(), 3, "three rows");
+    let cells = rows[2]["content"].as_array().expect("cells").len();
+    assert_eq!(cells, 2, "third row padded to 2 cells");
+    let remade = state_of(&from_body(&body));
+    let steps = reading_steps(&remade, u64::MAX).expect("steps");
+    assert_eq!(steps, 0, "remade takes 0 reading steps");
 }
 
 /// `from_state` opens canonical states (single-count fast path) and non-canonical states
 /// cleanly, and refuses states past `READING_STEPS` before `yrs` reads them.
 #[test]
 fn from_state_opens_canonical_and_non_canonical_and_refuses_slow_states() {
-    let doc = from_body(&body_of(&paragraphs(&["alpha", "beta"])));
-    let canonical = state_of(&doc);
+    let canonical = state_of(&from_body(&body_of(&paragraphs(&["alpha", "beta"]))));
     let opened = from_state(&canonical, &ROOMY).expect("canonical state");
     assert_eq!(opened.state, canonical);
     assert_eq!(opened.state_bytes, canonical.len());
-    assert_eq!(
-        opened.changes,
-        state_counts(&canonical).expect("counts").changes
-    );
+    assert_eq!(opened.changes, changes_of(&canonical));
     assert!(!opened.remake);
 
-    // Non-canonical state: two separate adjacent text blocks of one client that `yrs`
-    // squashes on read-back (so `state_of(&doc) != input`).
-    let non_canonical = Update::of(
-        7,
-        0,
-        vec![
-            Change::under(Parent::body(), Content::element("paragraph")),
-            Change::under(Parent::Change((7, 0)), Content::xml_text()),
-            Change::under(Parent::Change((7, 1)), Content::text("ab")),
-            Change::after((7, 3), Content::text("cd")),
-        ],
-    )
-    .bytes();
+    // Non-canonical state: `state_of(&doc) != input`.
+    let non_canonical = two_blocks_of_text();
     let opened = from_state(&non_canonical, &ROOMY).expect("non-canonical state settles");
     assert_ne!(opened.state, non_canonical, "squashed into canonical form");
     assert_eq!(json_of(opened.repair.body.as_ref()), paragraphs(&["abcd"]));
-    assert_eq!(
-        from_state(&opened.state, &ROOMY).expect("reopen").state,
-        opened.state
-    );
+    let again = from_state(&opened.state, &ROOMY).expect("reopen");
+    assert_eq!(again.state, opened.state);
 
     // State past `reading_steps` is refused before `yrs` reads it.
-    let slow_limits = UpdateLimits {
-        reading_steps: Some(0),
-        ..ROOMY
-    };
-    let with_step = Update {
-        runs: vec![
-            support::wire::Run {
-                client: 1,
-                clock: 0,
-                changes: vec![
-                    Change::under(Parent::body(), Content::element("paragraph")),
-                    Change::after((1, 0), Content::element("paragraph")),
-                ],
-            },
-            support::wire::Run {
-                client: 2,
-                clock: 0,
-                changes: vec![Change::Item {
-                    left: None,
-                    right: Some((1, 1)),
-                    parent: Parent::body(),
-                    key: None,
-                    content: Content::element("paragraph"),
-                }],
-            },
-        ],
-        deleted: Vec::new(),
-    }
-    .bytes();
+    let paragraph = || Content::element("paragraph");
+    let first = vec![
+        Change::under(Parent::body(), paragraph()),
+        Change::after((1, 0), paragraph()),
+    ];
+    let second = vec![between(None, Some((1, 1)), paragraph())];
+    let with_step = sent_by(vec![(1, first), (2, second)], Vec::new());
+    let slow_limits = roomy_but(|it| it.reading_steps = Some(0));
     assert!(matches!(
         from_state(&with_step, &slow_limits),
         Err(TakeError::Update(UpdateError::TooManyReadingSteps { .. }))
@@ -648,9 +499,6 @@ fn from_state_opens_canonical_and_non_canonical_and_refuses_slow_states() {
 #[test]
 fn mend_spans_replaces_non_empty_nested_shared_type_attr() {
     let base_doc = from_body(&body_of(&two_by_two_table_body()));
-    let base_state = state_of(&base_doc);
-    let base_changes = state_counts(&base_state).expect("counts").changes;
-
     // Peer sets `colspan` to a non-empty YArray and `rowspan` to a non-empty YMap on cell (0,0).
     let peer = copy_of(&base_doc).expect("copy");
     let before_sv = peer.transact().state_vector();
@@ -671,65 +519,41 @@ fn mend_spans_replaces_non_empty_nested_shared_type_attr() {
     }
     let bad_spans = peer.transact().encode_diff_v1(&before_sv);
 
-    let held = BodyDoc::from_state(&base_state, &ROOMY).expect("open").doc;
-    let changed = held
-        .take_in_place(Some(&base_state), base_changes, &bad_spans, &ROOMY)
-        .expect("nested shared-type spans mended cleanly in place");
+    let changed = Held::open(state_of(&base_doc), &ROOMY).take(&bad_spans, &ROOMY);
+    let changed = changed.expect("nested shared-type spans mended cleanly in place");
     assert_eq!(changed.repair.mended, 1, "cell spans mended");
     let changed_state = changed.state.unwrap_or_else(|| changed.doc.state());
     let repair_update = changed.repair.update.expect("mend update emitted");
-    assert_eq!(
-        json_of(changed.doc.body().expect("mended body").as_ref()),
-        two_by_two_table_body(),
-        "mended table has valid default spans (1x1)"
-    );
+    let mended = changed.doc.body().expect("mended body");
+    // The mended table has valid default spans (1x1).
+    assert_eq!(json_of(mended.as_ref()), two_by_two_table_body());
 
     // Applying the emitted repair update to the peer converges to the exact same state and body.
     let decoded = yrs::Update::decode_v1(&repair_update).expect("valid repair update");
     peer.transact_mut().apply_update(decoded).expect("applies");
-    assert_eq!(
-        json_of(to_body(&peer).expect("peer body").as_ref()),
-        two_by_two_table_body(),
-        "peer converges after repair update"
-    );
-    assert!(
-        fvoci_collab::same_state(&state_of(&peer), &changed_state),
-        "peer and server states match"
-    );
+    let converged = to_body(&peer).expect("peer body");
+    assert_eq!(json_of(converged.as_ref()), two_by_two_table_body());
+    let same = same_state(&state_of(&peer), &changed_state);
+    assert!(same, "peer and server states match");
 }
 
 /// A table mend that adds `writer_for` as a new client must still enforce `limits.clients`
 /// and roll back byte-for-byte via `BodyDoc::rebuild` when exceeded.
 #[test]
 fn table_mend_refused_when_writer_exceeds_max_clients() {
-    let base_doc = from_body(&body_of(&two_by_two_table_body()));
-    let base_state = state_of(&base_doc);
-    let base_changes = state_counts(&base_state).expect("counts").changes;
-    let editor = fvoci_collab::testing::Editor::join(200, &base_state);
-    let short_row = editor.add_table_row(1);
-
-    let two_clients = UpdateLimits {
-        clients: Some(2),
-        ..ROOMY
+    let base = state_of(&from_body(&body_of(&two_by_two_table_body())));
+    let short_row = Editor::join(200, &base).add_table_row(1);
+    let two_clients = roomy_but(|it| it.clients = Some(2));
+    let refused = Held::open(base.clone(), &two_clients).take(&short_row, &two_clients);
+    let err = refused.expect_err("3rd client from mend writer refused");
+    let BodyTakeError::Dirty(TakeError::Update(UpdateError::TooManyClients { clients, limit })) =
+        err
+    else {
+        panic!("expected Dirty(TooManyClients), got {err:?}");
     };
-    let held = BodyDoc::from_state(&base_state, &two_clients)
-        .expect("open")
-        .doc;
-    let err = held
-        .take_in_place(Some(&base_state), base_changes, &short_row, &two_clients)
-        .expect_err("3rd client from mend writer refused");
-    assert!(
-        matches!(
-            err,
-            BodyTakeError::Dirty(TakeError::Update(UpdateError::TooManyClients {
-                clients: 3,
-                limit: 2
-            }))
-        ),
-        "expected Dirty(TooManyClients(3, 2)), got {err:?}"
-    );
-    let rebuilt = BodyDoc::rebuild::<&[u8]>(&base_state, &[]).expect("rebuilt");
-    assert_eq!(rebuilt.state(), base_state, "exact rollback");
+    assert_eq!((clients, limit), (3, 2));
+    let rebuilt = BodyDoc::rebuild::<&[u8]>(&base, &[]).expect("rebuilt");
+    assert_eq!(rebuilt.state(), base, "exact rollback");
 }
 
 /// Builds a valid base state with two paragraphs, two texts, and two distinct attributes
@@ -738,42 +562,23 @@ fn table_mend_refused_when_writer_exceeds_max_clients() {
 /// - `(7, 8)` attr `k1="v1"` on P1
 /// - `(7, 9)` paragraph 2, `(7, 10)` `xml_text` 2, `(7, 11..14)` `"xyz"`
 /// - `(7, 14)` attr `k2="v2"` on P2, `(7, 15)` attr `k3="v3"` on P1
-fn origin_test_base() -> fvoci_collab::Taken {
-    let base_update = Update::of(
-        7,
-        0,
-        vec![
-            Change::under(Parent::body(), Content::element("paragraph")),
-            Change::under(Parent::Change((7, 0)), Content::xml_text()),
-            Change::under(Parent::Change((7, 1)), Content::text("abcdef")),
-            Change::Item {
-                left: None,
-                right: None,
-                parent: Parent::Change((7, 0)),
-                key: Some(b"k1".to_vec()),
-                content: Content::values(vec![support::wire::value::text("v1")]),
-            },
-            Change::after((7, 0), Content::element("paragraph")),
-            Change::under(Parent::Change((7, 9)), Content::xml_text()),
-            Change::under(Parent::Change((7, 10)), Content::text("xyz")),
-            Change::Item {
-                left: None,
-                right: None,
-                parent: Parent::Change((7, 9)),
-                key: Some(b"k2".to_vec()),
-                content: Content::values(vec![support::wire::value::text("v2")]),
-            },
-            Change::Item {
-                left: None,
-                right: None,
-                parent: Parent::Change((7, 0)),
-                key: Some(b"k3".to_vec()),
-                content: Content::values(vec![support::wire::value::text("v3")]),
-            },
-        ],
-    )
-    .bytes();
-    from_state(&base_update, &ROOMY).expect("valid base state")
+fn origin_test_base() -> Taken {
+    let within = |clock| Parent::Change((7, clock));
+    let attr = |clock, key, text| {
+        Change::member(within(clock), key, Content::values(vec![value::text(text)]))
+    };
+    let base = vec![
+        Change::under(Parent::body(), Content::element("paragraph")),
+        Change::under(within(0), Content::xml_text()),
+        Change::under(within(1), Content::text("abcdef")),
+        attr(0, "k1", "v1"),
+        Change::after((7, 0), Content::element("paragraph")),
+        Change::under(within(9), Content::xml_text()),
+        Change::under(within(10), Content::text("xyz")),
+        attr(9, "k2", "v2"),
+        attr(0, "k3", "v3"),
+    ];
+    from_state(&sent(7, base), &ROOMY).expect("valid base state")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -781,13 +586,9 @@ enum RefusalStage {
     Any,
     PreApply,
 }
+use RefusalStage::{Any, PreApply};
 
-fn assert_origin_refused(
-    base: &fvoci_collab::Taken,
-    label: &str,
-    update: &[u8],
-    stage: RefusalStage,
-) {
+fn assert_origin_refused(base: &Taken, label: &str, update: &[u8], stage: RefusalStage) {
     let copy_err = take_update(&base.doc, update, &ROOMY).expect_err(label);
     assert!(
         matches!(
@@ -801,15 +602,12 @@ fn assert_origin_refused(
         "{label}: unexpected error {copy_err:?}"
     );
     let held = BodyDoc::from_state(&base.state, &ROOMY).expect("open").doc;
-    let in_place = held
-        .take_in_place(Some(&base.state), base.changes, update, &ROOMY)
-        .expect_err(label);
-    if stage == RefusalStage::PreApply {
-        assert!(
-            matches!(in_place, BodyTakeError::Untouched { .. }),
-            "{label}: expected Untouched pre-apply refusal, got {in_place:?}"
-        );
-    }
+    let in_place = held.take_in_place(Some(&base.state), base.changes, update, &ROOMY);
+    let in_place = in_place.expect_err(label);
+    assert!(
+        stage == Any || matches!(in_place, BodyTakeError::Untouched { .. }),
+        "{label}: expected Untouched pre-apply refusal, got {in_place:?}"
+    );
 }
 
 /// Cross-parent, cross-member, 2-item `squash_left` panic bomb, non-type parent, and
@@ -817,88 +615,27 @@ fn assert_origin_refused(
 #[test]
 fn misplaced_origins_and_invalid_parents_are_refused() {
     let base = origin_test_base();
-
-    // 1. Cross-parent left & right (text 1 vs text 2).
-    let cross_parent = Update::of(
-        10,
-        0,
-        vec![Change::Item {
-            left: Some((7, 2)),
-            right: Some((7, 11)),
-            parent: Parent::body(),
-            key: None,
-            content: Content::text("q"),
-        }],
-    )
-    .bytes();
-    assert_origin_refused(&base, "cross-parent", &cross_parent, RefusalStage::Any);
-
-    // 2. Cross-member: list item in text 1 vs attribute k1 on paragraph 1.
-    let list_vs_attr = Update::of(
-        11,
-        0,
-        vec![Change::Item {
-            left: Some((7, 2)),
-            right: Some((7, 8)),
-            parent: Parent::body(),
-            key: None,
-            content: Content::text("q"),
-        }],
-    )
-    .bytes();
-    assert_origin_refused(&base, "list vs attr", &list_vs_attr, RefusalStage::Any);
-
-    // 3. Cross-member: attribute k1 vs attribute k3 on same paragraph.
-    let diff_attrs = Update::of(
-        12,
-        0,
-        vec![Change::Item {
-            left: Some((7, 8)),
-            right: Some((7, 15)),
-            parent: Parent::body(),
-            key: None,
-            content: Content::values(vec![support::wire::value::text("x")]),
-        }],
-    )
-    .bytes();
-    assert_origin_refused(&base, "different attrs", &diff_attrs, RefusalStage::Any);
-
-    // 4. Non-type parent (text item (7, 2) used as parent).
-    let non_type_parent = Update::of(
-        18,
-        0,
-        vec![Change::under(Parent::Change((7, 2)), Content::text("a"))],
-    )
-    .bytes();
-    assert_origin_refused(
-        &base,
-        "non-type parent",
-        &non_type_parent,
-        RefusalStage::Any,
-    );
-
-    // 5. Mixed GC (Collected) neighbour paired with a live neighbour.
-    let with_gc = Update::of(
-        19,
-        0,
-        vec![
-            Change::Collected(1),
-            Change::Item {
-                left: Some((19, 0)),
-                right: Some((7, 2)),
-                parent: Parent::body(),
-                key: None,
-                content: Content::text("x"),
-            },
-        ],
-    )
-    .bytes();
-    assert_origin_refused(
-        &base,
-        "mixed GC and live neighbour",
-        &with_gc,
-        RefusalStage::Any,
-    );
+    let text_1 = Some((7, 2));
+    // Left and right of two parents: text 1 and text 2.
+    let cross_parent = between(text_1, Some((7, 11)), Content::text("q"));
+    // A list item in text 1, and the attribute k1 on paragraph 1.
+    let list_vs_attr = between(text_1, Some((7, 8)), Content::text("q"));
+    // The attributes k1 and k3 of the same paragraph.
+    let x = Content::values(vec![value::text("x")]);
+    let diff_attrs = between(Some((7, 8)), Some((7, 15)), x);
+    // A text item, (7, 2), used as parent.
+    let non_type_parent = Change::under(Parent::Change((7, 2)), Content::text("a"));
+    let after_gc = between(Some((19, 0)), text_1, Content::text("x"));
+    for (label, client, changes) in [
+        ("cross-parent", 10, vec![cross_parent]),
+        ("list vs attr", 11, vec![list_vs_attr]),
+        ("different attrs", 12, vec![diff_attrs]),
+        ("non-type parent", 18, vec![non_type_parent]),
+        // A collected (GC) neighbour paired with a live neighbour.
+        ("mixed GC", 19, vec![Change::Collected(1), after_gc]),
+    ] {
+        assert_origin_refused(&base, label, &sent(client, changes), Any);
+    }
 }
 
 /// All five untrusted update shapes that can reach `yrs`'s `ClientBlockList::squash_left`
@@ -907,86 +644,26 @@ fn misplaced_origins_and_invalid_parents_are_refused() {
 #[test]
 fn squash_left_panic_bombs_are_refused_pre_apply() {
     let base = origin_test_base();
-    let item = |left: (u64, u64), right: Option<(u64, u64)>, text: &str| Change::Item {
-        left: Some(left),
-        right,
-        parent: Parent::body(),
-        key: None,
-        content: Content::text(text),
-    };
-    let cases = [
-        (
-            "direct two-item bomb",
-            Update::of(
-                1,
-                0,
-                vec![
-                    item((7, 2), Some((7, 8)), "a"),
-                    item((1, 0), Some((7, 8)), "b"),
-                ],
-            )
-            .bytes(),
-        ),
-        (
-            "zero-length item bypass",
-            Update::of(
-                1,
-                0,
-                vec![
-                    item((7, 2), Some((7, 8)), "a"),
-                    item((1, 0), None, ""),
-                    item((1, 0), Some((7, 8)), "b"),
-                ],
-            )
-            .bytes(),
-        ),
-        (
-            "right==None propagation",
-            Update::of(
-                1,
-                0,
-                vec![
-                    item((7, 2), Some((7, 8)), "a"),
-                    item((1, 0), None, "b"),
-                    item((1, 1), None, "c"),
-                ],
-            )
-            .bytes(),
-        ),
-        (
-            "cross-client split-then-squash",
-            Update {
-                runs: vec![
-                    support::wire::Run {
-                        client: 2,
-                        clock: 0,
-                        changes: vec![item((7, 2), Some((7, 8)), "ab")],
-                    },
-                    support::wire::Run {
-                        client: 1,
-                        clock: 0,
-                        changes: vec![item((7, 2), Some((2, 1)), "x")],
-                    },
-                ],
-                deleted: Vec::new(),
-            }
-            .bytes(),
-        ),
+    let k1 = Some((7, 8));
+    let in_text = |right, text| between(Some((7, 2)), right, Content::text(text));
+    let next = |clock, right, text| between(Some((1, clock)), right, Content::text(text));
+    let direct = vec![in_text(k1, "a"), next(0, k1, "b")];
+    let zero_length = vec![in_text(k1, "a"), next(0, None, ""), next(0, k1, "b")];
+    let propagated = vec![in_text(k1, "a"), next(0, None, "b"), next(1, None, "c")];
+    let split = || (2, vec![in_text(k1, "ab")]);
+    let across = vec![split(), (1, vec![in_text(Some((2, 1)), "x")])];
+    let deleted = vec![(2, vec![(0, 1), (1, 1)])];
+    for (label, update) in [
+        ("direct two-item bomb", sent(1, direct)),
+        ("zero-length item bypass", sent(1, zero_length)),
+        ("right==None propagation", sent(1, propagated)),
+        ("cross-client split-then-squash", sent_by(across, vec![])),
         (
             "delete-set split-then-squash",
-            Update {
-                runs: vec![support::wire::Run {
-                    client: 2,
-                    clock: 0,
-                    changes: vec![item((7, 2), Some((7, 8)), "ab")],
-                }],
-                deleted: vec![(2, vec![(0, 1), (1, 1)])],
-            }
-            .bytes(),
+            sent_by(vec![split()], deleted),
         ),
-    ];
-    for (label, update) in cases {
-        assert_origin_refused(&base, label, &update, RefusalStage::PreApply);
+    ] {
+        assert_origin_refused(&base, label, &update, PreApply);
     }
 }
 
@@ -995,111 +672,33 @@ fn squash_left_panic_bombs_are_refused_pre_apply() {
 #[test]
 fn inverted_self_and_partial_overlap_origins_are_refused() {
     let base = origin_test_base();
+    let x = || Content::text("x");
+    let same = between(Some((7, 3)), Some((7, 3)), x());
+    // `right_origin <= origin` inside one text block (double-split bug).
+    let inverted = between(Some((7, 6)), Some((7, 3)), x());
+    let self_left = Change::after((16, 1), Content::text("abc"));
+    let self_parent = Change::under(Parent::Change((17, 0)), Content::text("a"));
+    for (label, client, change, stage) in [
+        ("identical left == right", 14, same, PreApply),
+        ("inverted inside same text block", 15, inverted, Any),
+        ("self left origin", 16, self_left, PreApply),
+        ("self parent", 17, self_parent, PreApply),
+    ] {
+        assert_origin_refused(&base, label, &sent(client, vec![change]), stage);
+    }
+    // Partial overlap whose original parent disagrees with `(7, 15)` (attr k3 on P1).
+    let overlap = Change::under(Parent::body(), Content::Deleted(2));
+    let overlap = Update::of(7, 15, vec![overlap]).bytes();
+    assert_origin_refused(&base, "cross-parent partial overlap", &overlap, PreApply);
 
-    // 1. Identical left == right.
-    let same_lr = Update::of(
-        14,
-        0,
-        vec![Change::Item {
-            left: Some((7, 3)),
-            right: Some((7, 3)),
-            parent: Parent::body(),
-            key: None,
-            content: Content::text("x"),
-        }],
-    )
-    .bytes();
-    assert_origin_refused(
-        &base,
-        "identical left == right",
-        &same_lr,
-        RefusalStage::PreApply,
-    );
-
-    // 2. Inverted right_origin <= origin inside one text block (double-split bug).
-    let inverted_same_block = Update::of(
-        15,
-        0,
-        vec![Change::Item {
-            left: Some((7, 6)),
-            right: Some((7, 3)),
-            parent: Parent::body(),
-            key: None,
-            content: Content::text("x"),
-        }],
-    )
-    .bytes();
-    assert_origin_refused(
-        &base,
-        "inverted inside same text block",
-        &inverted_same_block,
-        RefusalStage::Any,
-    );
-
-    // 3. Self-origin and self-parent.
-    let self_left = Update::of(
-        16,
-        0,
-        vec![Change::Item {
-            left: Some((16, 1)),
-            right: None,
-            parent: Parent::body(),
-            key: None,
-            content: Content::text("abc"),
-        }],
-    )
-    .bytes();
-    assert_origin_refused(
-        &base,
-        "self left origin",
-        &self_left,
-        RefusalStage::PreApply,
-    );
-    let self_parent = Update::of(
-        17,
-        0,
-        vec![Change::under(Parent::Change((17, 0)), Content::text("a"))],
-    )
-    .bytes();
-    assert_origin_refused(&base, "self parent", &self_parent, RefusalStage::PreApply);
-
-    // 4. Partial overlap whose original parent disagrees with `(7, 15)` (attr k3 on P1).
-    let bad_overlap = Update::of(
-        7,
-        15,
-        vec![Change::under(Parent::body(), Content::Deleted(2))],
-    )
-    .bytes();
-    assert_origin_refused(
-        &base,
-        "cross-parent partial overlap",
-        &bad_overlap,
-        RefusalStage::PreApply,
-    );
-
-    // 5. Inverted origins across a contiguous squashable chain `(8, 0..2)` + `(8, 2..4)`.
-    let chain = Update::of(
-        8,
-        0,
-        vec![
-            Change::after((7, 7), Content::text("gh")),
-            Change::after((8, 1), Content::text("ij")),
-        ],
-    )
-    .bytes();
-    let chained = take_update(&base.doc, &chain, &ROOMY).expect("valid contiguous text chain");
-    let inverted_chain = Update::of(
-        20,
-        0,
-        vec![Change::Item {
-            left: Some((8, 3)),
-            right: Some((8, 1)),
-            parent: Parent::body(),
-            key: None,
-            content: Content::text("x"),
-        }],
-    )
-    .bytes();
+    // Inverted origins across a contiguous squashable chain `(8, 0..2)` + `(8, 2..4)`.
+    let chain = vec![
+        Change::after((7, 7), Content::text("gh")),
+        Change::after((8, 1), Content::text("ij")),
+    ];
+    let chained = take_update(&base.doc, &sent(8, chain), &ROOMY);
+    let chained = chained.expect("valid contiguous text chain");
+    let inverted_chain = sent(20, vec![between(Some((8, 3)), Some((8, 1)), x())]);
     assert!(
         take_update(&chained.doc, &inverted_chain, &ROOMY).is_err(),
         "inverted origins across squashable chain must be refused"
@@ -1111,105 +710,49 @@ fn inverted_self_and_partial_overlap_origins_are_refused() {
 /// edits.
 #[test]
 fn body_doc_settle_verifies_canonical_and_non_canonical_and_preserves_doc_on_error() {
-    let empty_state = state_of(&new_doc());
-    let empty_changes = state_counts(&empty_state).expect("counts").changes;
-
+    let empty = || Held {
+        doc: BodyDoc::new(),
+        state: state_of(&new_doc()),
+    };
     // 1. Non-canonical update (two adjacent text changes of client 7) taken in place is
     //    not squashed until `settle` runs; `settle` converges to canonical form.
-    let non_canonical = Update::of(
-        7,
-        0,
-        vec![
-            Change::under(Parent::body(), Content::element("paragraph")),
-            Change::under(Parent::Change((7, 0)), Content::xml_text()),
-            Change::under(Parent::Change((7, 1)), Content::text("ab")),
-            Change::after((7, 3), Content::text("cd")),
-        ],
-    )
-    .bytes();
-    let held = BodyDoc::new();
-    let changed = held
-        .take_in_place(Some(&empty_state), empty_changes, &non_canonical, &ROOMY)
-        .expect("taken");
-    let changed_state = changed.state.unwrap_or_else(|| changed.doc.state());
-    let settled = changed
-        .doc
-        .settle(changed_state, &ROOMY)
-        .expect("non-canonical settles cleanly");
-    assert_eq!(
-        json_of(settled.doc.body().expect("body").as_ref()),
-        paragraphs(&["abcd"])
-    );
+    let changed = empty().take(&two_blocks_of_text(), &ROOMY).expect("taken");
+    let state = changed.state.unwrap_or_else(|| changed.doc.state());
+    let settled = changed.doc.settle(state, &ROOMY);
+    let settled = settled.expect("non-canonical settles cleanly");
+    let body = settled.doc.body().expect("body");
+    assert_eq!(json_of(body.as_ref()), paragraphs(&["abcd"]));
     // Settling an already-canonical doc succeeds in 1 pass with matching state.
     let canonical = settled.state.clone();
-    let again = settled
-        .doc
-        .settle(settled.state, &ROOMY)
-        .expect("canonical settles");
-    assert!(fvoci_collab::same_state(&again.state, &canonical));
+    let again = settled.doc.settle(settled.state, &ROOMY);
+    let again = again.expect("canonical settles");
+    assert!(same_state(&again.state, &canonical));
 
     // 2. When settling fails (`reading_steps: Some(0)` on a 1-step doc, or tight
     //    `state_bytes`), `SettleError::doc` returns the live doc completely intact.
-    let with_step = Update {
-        runs: vec![
-            support::wire::Run {
-                client: 1,
-                clock: 0,
-                changes: vec![
-                    Change::under(Parent::body(), Content::element("paragraph")),
-                    Change::under(Parent::Change((1, 0)), Content::xml_text()),
-                    Change::under(Parent::Change((1, 1)), Content::text("keep-me")),
-                    Change::after((1, 0), Content::element("paragraph")),
-                ],
-            },
-            support::wire::Run {
-                client: 2,
-                clock: 0,
-                changes: vec![Change::Item {
-                    left: None,
-                    right: Some((1, 9)),
-                    parent: Parent::body(),
-                    key: None,
-                    content: Content::element("paragraph"),
-                }],
-            },
-        ],
-        deleted: Vec::new(),
-    }
-    .bytes();
-    let taken = BodyDoc::new()
-        .take_in_place(Some(&empty_state), empty_changes, &with_step, &ROOMY)
-        .expect("taken under roomy limits");
-    let taken_state = taken.state.unwrap_or_else(|| taken.doc.state());
+    let paragraph = || Content::element("paragraph");
+    let first = vec![
+        Change::under(Parent::body(), paragraph()),
+        Change::under(Parent::Change((1, 0)), Content::xml_text()),
+        Change::under(Parent::Change((1, 1)), Content::text("keep-me")),
+        Change::after((1, 0), paragraph()),
+    ];
+    let second = vec![between(None, Some((1, 9)), paragraph())];
+    let with_step = sent_by(vec![(1, first), (2, second)], Vec::new());
+    let taken = empty().take(&with_step, &ROOMY);
+    let taken = taken.expect("taken under roomy limits");
+    let state = taken.state.unwrap_or_else(|| taken.doc.state());
     let expected_body = taken.doc.body().expect("body");
-    let zero_steps = UpdateLimits {
-        reading_steps: Some(0),
-        ..ROOMY
-    };
-    let err = taken
-        .doc
-        .settle(taken_state.clone(), &zero_steps)
-        .expect_err("zero reading steps fails settle");
+    let zero_steps = roomy_but(|it| it.reading_steps = Some(0));
+    let err = taken.doc.settle(state.clone(), &zero_steps);
+    let err = err.expect_err("zero reading steps fails settle");
     assert!(matches!(err.error, UpdateError::TooManyReadingSteps { .. }));
-    assert_eq!(
-        err.doc.body().expect("intact body"),
-        expected_body,
-        "live doc stays intact after reading-step settle failure"
-    );
-    let tight_bytes = UpdateLimits {
-        state_bytes: 1,
-        ..ROOMY
-    };
-    let err2 = err
-        .doc
-        .settle(taken_state, &tight_bytes)
-        .expect_err("tight state_bytes fails settle");
-    assert!(matches!(err2.error, UpdateError::DocumentTooLarge { .. }));
-    assert_eq!(
-        err2.doc.body().expect("intact body"),
-        expected_body,
-        "live doc stays intact after state_bytes settle failure"
-    );
+    assert_eq!(err.doc.body().expect("intact body"), expected_body);
+    let tight_bytes = roomy_but(|it| it.state_bytes = 1);
+    let err = err.doc.settle(state, &tight_bytes);
+    let err = err.expect_err("tight state_bytes fails settle");
+    assert!(matches!(err.error, UpdateError::DocumentTooLarge { .. }));
+    assert_eq!(err.doc.body().expect("intact body"), expected_body);
 }
 
 /// A board view of the `n`th view.
@@ -1270,18 +813,14 @@ fn an_eleventh_board_view_is_refused() {
             "{within:?}"
         );
         let state = state_of(&taken.doc);
-        let changes = state_counts(&state).expect("counts").changes;
         let opened = BodyDoc::from_state(&state, &ROOMY).expect("opened").doc;
         assert_eq!(opened.board_views(), 10);
         let Err(BodyTakeError::Untouched { error: refused, .. } | BodyTakeError::Dirty(refused)) =
-            opened.take_in_place(None, changes, &eleventh, &ROOMY)
+            opened.take_in_place(None, changes_of(&state), &eleventh, &ROOMY)
         else {
             panic!("an eleventh board view is taken in place");
         };
-        assert_eq!(
-            refused,
-            TakeError::Body(BodyError::TooManyBoardViews),
-            "{within:?}"
-        );
+        let too_many = TakeError::Body(BodyError::TooManyBoardViews);
+        assert_eq!(refused, too_many, "{within:?}");
     }
 }
