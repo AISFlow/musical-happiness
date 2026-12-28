@@ -106,7 +106,8 @@
     <h3 class="title">{m.reader_highlights_title({ count: highlights.length })}</h3>
   </div>
   <ReaderExport {store} item={detail.item} highlights={shown} {...made} />
-  {#if highlights.length > 1}
+  <!-- With words still in it the field stays: the one highlight left may be hidden by them. -->
+  {#if highlights.length > 1 || words}
     <div class="narrow">
       <div class="pills" role="group" aria-label={m.reader_filter_color()}>
         {@render pill(undefined, m.reader_filter_all(), highlights.length)}

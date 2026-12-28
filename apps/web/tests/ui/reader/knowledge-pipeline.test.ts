@@ -33,9 +33,10 @@ const highlight = (id: string, quoteText: string, startOffset: number, change = 
     startOffset,
     ...change,
   }) as ReaderHighlight;
+const second = highlight('h2', 'Second there.', 12, { color: 'blue', endOffset: 25 });
 const HIGHLIGHTS = [
   highlight('h1', 'First here.', 0, { note: 'Why first?', endOffset: 11 }),
-  highlight('h2', 'Second there.', 12, { color: 'blue', endOffset: 25 }),
+  second,
 ];
 
 /** An article open in a workspace with a wiki, a journal and, in its list, a diary. */
@@ -55,18 +56,21 @@ async function openArticle(highlights = HIGHLIGHTS) {
   );
   const store = new ReaderStore(ws, () => Promise.reject(new Error('not asked')));
   const onNavigate = vi.fn();
-  render(ReaderArticle, {
+  const detail = {
+    item: item('a', { workspaceId: ws, excerpt: 'In short.' }),
+    contentMarkdown: 'First here. Second there.',
+    highlights,
+  };
+  const shownArticle = render(ReaderArticle, {
     store,
-    detail: {
-      item: item('a', { workspaceId: ws, excerpt: 'In short.' }),
-      contentMarkdown: 'First here. Second there.',
-      highlights,
-    },
+    detail,
     onBack: vi.fn(),
     workspace,
     onNavigate,
   });
-  return { ...made, ws, wiki, journal, store, onNavigate };
+  const rerender = (left: ReaderHighlight[]) =>
+    shownArticle.rerender({ detail: { ...detail, highlights: left } });
+  return { ...made, ws, wiki, journal, store, onNavigate, rerender };
 }
 
 const press = (testId: string) => fireEvent.click(screen.getByTestId(testId));
@@ -76,18 +80,24 @@ describe('the highlights of an article', () => {
   it('are narrowed by colour and words, and still lead to their place', async () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;
-    await openArticle();
+    const { rerender } = await openArticle();
     expect(screen.queryByTestId('reader-filter-green')).toBeNull();
     await press('reader-filter-blue');
     expect(shown()).toEqual(['blue']);
     await fireEvent.click(screen.getByRole('button', { name: 'Second there.' }));
     expect(scrolled.mock.contexts).toEqual([document.getElementById('hl-h2')]);
-    const words = screen.getByTestId('reader-filter-words');
-    await fireEvent.input(words, { target: { value: 'WHY' } });
+    const type = (value: string) =>
+      fireEvent.input(screen.getByTestId('reader-filter-words'), { target: { value } });
+    await type('WHY');
     expect(screen.getByTestId('reader-filter-none')).toBeInTheDocument();
     expect(screen.queryByTestId('reader-copy-highlights')).toBeNull();
     await press('reader-filter-all');
     expect(shown()).toEqual(['yellow']);
+    // The one highlight the words match goes: the other is hidden by them, and they can be cleared.
+    await rerender([second]);
+    expect(shown()).toEqual([]);
+    await type('');
+    expect(shown()).toEqual(['blue']);
   });
 });
 
@@ -137,8 +147,8 @@ describe('sending an article', () => {
     expect(offered()).not.toContain('diary');
     await fireEvent.change(screen.getByTestId('reader-send-into'), { target: { value: wiki.id } });
     await fireEvent.input(screen.getByTestId('reader-send-title'), { target: { value: 'Mine' } });
-    const [, second] = within(screen.getByTestId('reader-send-passages')).getAllByRole('checkbox');
-    if (second) await fireEvent.click(second);
+    const [, other] = within(screen.getByTestId('reader-send-passages')).getAllByRole('checkbox');
+    if (other) await fireEvent.click(other);
     await press('reader-send-submit');
     await fireEvent.click(await screen.findByTestId('reader-send-go'));
     const [page] = await backend.wiki.pages(wiki.id);
