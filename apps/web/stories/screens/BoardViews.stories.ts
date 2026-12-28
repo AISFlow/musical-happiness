@@ -6,8 +6,17 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
-import { STORY_BOARD_ID, STORY_CARD_IDS, STORY_TEAM_WS_ID, STORY_VIEW_IDS } from './ids.ts';
+import { clickTrigger, refuseFullScreen, storyLocale } from './actions.ts';
+import {
+  bi,
+  STORY_BOARD_ID,
+  STORY_CARD_IDS,
+  STORY_EFFORT_IDS,
+  STORY_TEAM_WS_ID,
+  STORY_VIEW_IDS,
+} from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
+import { STORY_CANVAS_FRAMES } from './seed-canvas.ts';
 import { SCREEN_TIMEOUT, waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
 
 function boardRoute(viewId: string, cardId?: string) {
@@ -45,7 +54,10 @@ export const Kanban: Story = {
   },
 };
 
-/** Table board view with status-grouped rows, property columns, and sticky summary footer. */
+/**
+ * Table board view with status-grouped rows, property columns, and sticky summary footer: a
+ * rollup of the effort of the cards a card depends on, and a formula that adds its own.
+ */
 export const Table: Story = {
   args: {
     route: boardRoute(STORY_VIEW_IDS.table),
@@ -58,6 +70,24 @@ export const Table: Story = {
     await waitForTestId(canvasElement, 'table');
     await waitForSelector(canvasElement, `[data-card="${STORY_CARD_IDS.releaseChecklist}"]`);
     await waitForSelector(canvasElement, '[data-row="calculations"]');
+    const effortOf = (cardId: string): (string | undefined)[] =>
+      Object.values(STORY_EFFORT_IDS).map((id) =>
+        canvasElement
+          .querySelector(`[data-card="${cardId}"] [data-col="${id}"]`)
+          ?.textContent.trim(),
+      );
+    await waitFor(
+      async () => {
+        // The number a text begins with counts: three days before the four of the queue, seven in all.
+        await expect(effortOf(STORY_CARD_IDS.releaseChecklist)).toEqual([
+          bi(storyLocale(), '3 days', '3일'),
+          '',
+          '3',
+        ]);
+        await expect(effortOf(STORY_CARD_IDS.offlineSync)).toEqual(['4', '3', '7']);
+      },
+      { timeout: SCREEN_TIMEOUT },
+    );
   },
 };
 
@@ -110,7 +140,10 @@ export const Gantt: Story = {
   },
 };
 
-/** Spatial canvas view laying out positioned cards with dependency relation arrows. */
+/**
+ * Spatial canvas view: cards with their dependency arrows among numbered frames, sticky
+ * notes, shapes, a wiki page and a paper, joined by labeled connectors.
+ */
 export const Canvas: Story = {
   args: {
     route: boardRoute(STORY_VIEW_IDS.canvas),
@@ -124,6 +157,36 @@ export const Canvas: Story = {
     await waitForTestId(canvasElement, 'canvas-toolbar');
     await waitForSelector(canvasElement, `[data-canvas-card="${STORY_CARD_IDS.releaseChecklist}"]`);
     await waitForSelector(canvasElement, '[data-canvas-arrow]');
+    for (const kind of ['frame', 'sticky', 'shape', 'reference']) {
+      await waitForSelector(canvasElement, `.svelte-flow__node-${kind}`);
+    }
+    await waitForTestId(canvasElement, 'canvas-edge-label');
+    await waitForTestId(canvasElement, 'canvas-reference-open');
+  },
+};
+
+/** The frames of the canvas presented as the slides of a talk, gone on to the second of three. */
+export const CanvasPresentation: Story = {
+  args: {
+    route: boardRoute(STORY_VIEW_IDS.canvas),
+    workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await clickTrigger(root, '[data-testid="canvas-present"]', signal);
+      await clickTrigger(root, '[data-testid="canvas-slide-next"]:enabled', signal);
+    },
+  },
+  beforeEach: refuseFullScreen,
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(canvasElement, 'canvas-presentation');
+    const slide = await waitForTestId(canvasElement, 'canvas-slide');
+    await expect(slide.textContent).toContain(`2`);
+    const jump = await waitForSelector<HTMLSelectElement>(
+      canvasElement,
+      '[data-testid="canvas-slide-jump"]',
+    );
+    await expect(jump.options.length).toBe(STORY_CANVAS_FRAMES);
+    await expect(await waitForTestId(canvasElement, 'canvas-slide-previous')).toBeEnabled();
   },
 };
 

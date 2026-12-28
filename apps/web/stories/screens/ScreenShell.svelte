@@ -35,7 +35,7 @@
   import WorkspaceShellHost from '../../src/app/WorkspaceShellHost.svelte';
 
   import { STORY_READER_ID, STORY_TEAM_WS_ID } from './ids.ts';
-  import { createStoryWorld, type StoryWorldBundle } from './world.ts';
+  import { createStoryWorld, type StoryExtras, type StoryWorldBundle } from './world.ts';
 
   export type SidebarStoryState = 'default' | 'collapsed' | 'drawer-open';
 
@@ -45,10 +45,13 @@
     personalLocked?: boolean;
     emptyWorkspace?: boolean;
     diaryWrittenToday?: boolean;
+    /** What the world has beyond every story's, before anything reads it. */
+    extras?: StoryExtras;
     sidebarState?: SidebarStoryState;
     settingsOpen?: boolean;
     shortcutsOpen?: boolean;
-    onReady?: (root: HTMLElement) => Promise<void> | void;
+    /** Opens what the story shows; `signal` aborts once the story is left. */
+    onReady?: (root: HTMLElement, signal: AbortSignal) => Promise<void> | void;
   }
 
   let {
@@ -57,6 +60,7 @@
     personalLocked = false,
     emptyWorkspace = false,
     diaryWrittenToday = true,
+    extras,
     sidebarState = 'default',
     settingsOpen: initialSettingsOpen = false,
     shortcutsOpen = false,
@@ -131,8 +135,8 @@
   }
 
   onMount(() => {
-    let alive = true;
-    const isAlive = (): boolean => alive;
+    const shown = new AbortController();
+    const isAlive = (): boolean => !shown.signal.aborted;
     resetShellStorage(sidebarState);
 
     const created = createStoryWorld({
@@ -140,6 +144,7 @@
       personalLocked,
       emptyWorkspace,
       diaryWrittenToday,
+      extras,
     });
     const made = new Workspace({
       backend: created.backend,
@@ -177,18 +182,20 @@
         await tick();
         if (!isAlive()) return;
         if (onReady) {
-          await onReady(currentRoot);
+          await onReady(currentRoot, shown.signal);
           await tick();
         }
         if (isAlive()) ready = true;
       })
       .catch((error: unknown) => {
+        // What stops because the story was left is no failure of the one shown now.
+        if (!isAlive()) return;
         console.error('ScreenShell load failed:', error);
-        if (isAlive()) loadError = error instanceof Error ? error.message : String(error);
+        loadError = error instanceof Error ? error.message : String(error);
       });
 
     return () => {
-      alive = false;
+      shown.abort();
       releaseOverlayEntries();
       viewing.forget();
       setFileSource({ url: () => undefined });

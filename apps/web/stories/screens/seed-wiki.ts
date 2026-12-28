@@ -1,8 +1,10 @@
 /**
  * Deterministic synthetic Engineering Handbook Wiki (`wiki-handbook`) with a
  * 3-level nested page tree, H2/H3 outline headings, callouts, code blocks,
- * and cross-references / backlinks.
+ * a formula, dividers that part its overview into slides, and cross-references
+ * / backlinks.
  */
+import type { DocNode } from '$lib/editor/schema.ts';
 import { spreadOrders } from '$lib/logic/card-places.ts';
 import { createBoard, type Container } from '$lib/logic/wire.ts';
 import { memberOf } from '$lib/state/memory/backend.ts';
@@ -11,9 +13,12 @@ import type { StoredBlock, World } from '$lib/state/memory/world.ts';
 import { STORY_NOW } from '../fixtures.ts';
 import {
   bi,
+  blockMath,
+  blockquote,
   bulletList,
   callout,
   codeBlock,
+  divider,
   doc,
   heading,
   paragraph,
@@ -34,8 +39,21 @@ import {
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
+/** The page as a talk: a divider parts each slide from the next, and one has a note for the speaker. */
 function overviewBody(locale: StoryLocaleCode): ReturnType<typeof doc> {
   return doc(
+    ...boundariesSlides(locale),
+    divider(),
+    ...layoutSlide(locale),
+    divider(),
+    ...searchSlide(locale),
+    divider(),
+    ...referencesSlide(locale),
+  );
+}
+
+function boundariesSlides(locale: StoryLocaleCode): DocNode[] {
+  return [
     heading(2, bi(locale, 'Workspace Boundaries', '워크스페이스 경계')),
     paragraph(
       bi(
@@ -54,11 +72,17 @@ function overviewBody(locale: StoryLocaleCode): ReturnType<typeof doc> {
         ),
       ),
     ),
+    divider(),
     heading(3, bi(locale, 'Tenant Isolation Rules', '테넌트 격리 규칙')),
     codeBlock(
       'sql',
       '-- Every tenant query runs inside an org_wall transaction\nSELECT id, title FROM containers WHERE workspace_id = $1;',
     ),
+  ];
+}
+
+function layoutSlide(locale: StoryLocaleCode): DocNode[] {
+  return [
     heading(2, bi(locale, 'Responsive Layout Tiers', '반응형 레이아웃 단계')),
     bulletList([
       bi(
@@ -85,6 +109,36 @@ function overviewBody(locale: StoryLocaleCode): ReturnType<typeof doc> {
         '544px, 704px, 992px 컨테이너 쿼리가 상태를 유지한 채 내비게이션 레일과 보드 도구를 전환합니다.',
       ),
     ),
+  ];
+}
+
+function searchSlide(locale: StoryLocaleCode): DocNode[] {
+  return [
+    heading(2, bi(locale, 'How Search Ranks', '검색 순위를 매기는 법')),
+    paragraph(
+      bi(
+        locale,
+        'Keyword and meaning are ranked apart, then joined by reciprocal rank:',
+        '낱말과 뜻의 순위를 따로 매긴 뒤 순위의 역수로 합칩니다:',
+      ),
+    ),
+    blockMath(
+      String.raw`\operatorname{score}(d) = \sum_{r \in R} \frac{1}{k + r(d)}, \quad k = 60`,
+    ),
+    blockquote(
+      paragraph(
+        bi(
+          locale,
+          'Note: ask the room for a query their last tool could not answer.',
+          '노트: 예전 도구로 찾지 못했던 검색어를 청중에게 물어본다.',
+        ),
+      ),
+    ),
+  ];
+}
+
+function referencesSlide(locale: StoryLocaleCode): DocNode[] {
+  return [
     heading(2, bi(locale, 'Related References', '연관 문서')),
     {
       type: 'paragraph',
@@ -96,7 +150,7 @@ function overviewBody(locale: StoryLocaleCode): ReturnType<typeof doc> {
         text(bi(locale, ' before every release.', '을 출시 전에 검토합니다.')),
       ],
     },
-  );
+  ];
 }
 
 function childPages(locale: StoryLocaleCode, orders: readonly string[]): StoredBlock[] {

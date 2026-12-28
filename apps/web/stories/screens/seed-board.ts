@@ -1,7 +1,8 @@
 /**
  * Deterministic synthetic product roadmap board (`board-roadmap`) with all 7
  * board views and rich card property schemas (`status`, `priority`, `owner`,
- * `due`, `before`, `tags`, `location`).
+ * `due`, `before`, `tags`, `location`, `effort`), a rollup over the relation
+ * and a formula over both.
  */
 import { spreadOrders } from '$lib/logic/card-places.ts';
 import {
@@ -18,7 +19,7 @@ import { STORY_NOW } from '../fixtures.ts';
 import {
   bi,
   STORY_BOARD_ID,
-  STORY_CARD_IDS,
+  STORY_EFFORT_IDS,
   STORY_MEMBER_ALEX_ID,
   STORY_MEMBER_MINJUN_ID,
   STORY_MEMBER_SEOYEON_ID,
@@ -28,6 +29,8 @@ import {
   type StoryLocaleCode,
 } from './ids.ts';
 import { seedBoardCards, seedFlagshipExtras, seedTrashedCard } from './seed-board-cards.ts';
+import { storyCanvasFields } from './seed-canvas.ts';
+import { leadTimeFormula } from './story-computed.ts';
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -109,12 +112,40 @@ function roadmapProperties(locale: StoryLocaleCode): PropertyTemplate[] {
       ],
     },
     { id: 'location', name: bi(locale, 'Location', '위치'), type: 'text', options: [] },
+    ...effortProperties(locale),
+  ];
+}
+
+/** A number, its sum over the cards a card depends on, and a formula of the two (`story-computed.ts`). */
+function effortProperties(locale: StoryLocaleCode): PropertyTemplate[] {
+  const effort = bi(locale, 'Effort (days)', '공수(일)');
+  const upstream = bi(locale, 'Upstream effort', '선행 공수');
+  return [
+    { id: STORY_EFFORT_IDS.effort, name: effort, type: 'number', options: [] },
+    {
+      id: STORY_EFFORT_IDS.upstream,
+      name: upstream,
+      type: 'rollup',
+      options: [],
+      rollup: {
+        source: 'relation',
+        relationPropertyId: 'before',
+        aggregate: 'sum',
+        propertyId: STORY_EFFORT_IDS.effort,
+      },
+    },
+    {
+      id: STORY_EFFORT_IDS.lead,
+      name: bi(locale, 'Lead time', '누적 공수'),
+      type: 'formula',
+      options: [],
+      formula: leadTimeFormula(effort, upstream),
+    },
   ];
 }
 
 function seedBoardViews(world: World, locale: StoryLocaleCode): void {
   const viewOrders = spreadOrders(7);
-  const commonShown = ['status', 'priority', 'owner', 'due', 'tags'];
   const visibleGroups = ['backlog', 'progress', 'review', 'done', ''];
   const definitions: { id: string; title: string; fields: Record<string, unknown> }[] = [
     {
@@ -133,11 +164,20 @@ function seedBoardViews(world: World, locale: StoryLocaleCode): void {
       fields: {
         viewType: 'table',
         groupBy: 'status',
-        shownProperties: [...commonShown, 'location'],
+        shownProperties: [
+          'status',
+          'priority',
+          ...Object.values(STORY_EFFORT_IDS),
+          'owner',
+          'due',
+          'tags',
+          'location',
+        ],
         columnCalculations: {
           [TITLE_COLUMN_ID]: 'count',
           priority: 'countNotEmpty',
           due: 'dateRange',
+          [STORY_EFFORT_IDS.effort]: 'sum',
         },
       },
     },
@@ -169,15 +209,7 @@ function seedBoardViews(world: World, locale: StoryLocaleCode): void {
       fields: {
         viewType: 'canvas',
         shownProperties: ['status', 'priority', 'tags'],
-        canvasPositions: {
-          [STORY_CARD_IDS.designTokens]: { x: 60, y: 60 },
-          [STORY_CARD_IDS.mobileDrawer]: { x: 380, y: 60 },
-          [STORY_CARD_IDS.releaseChecklist]: { x: 60, y: 240 },
-          [STORY_CARD_IDS.offlineSync]: { x: 380, y: 240 },
-          [STORY_CARD_IDS.searchIndex]: { x: 700, y: 240 },
-          [STORY_CARD_IDS.fieldAudit]: { x: 380, y: 420 },
-          [STORY_CARD_IDS.undatedBacklog]: { x: 700, y: 60 },
-        },
+        ...storyCanvasFields(locale),
       },
     },
     {

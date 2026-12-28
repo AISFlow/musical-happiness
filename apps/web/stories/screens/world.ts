@@ -7,17 +7,20 @@
 import { display } from '$lib/display.svelte.ts';
 import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 import { DEFAULT_ACCOUNT_SETTINGS } from '$lib/logic/account-settings.ts';
+import type { Assistant } from '$lib/state/assistant.ts';
 import type { Account, AccountToday, Category } from '$lib/state/backend.ts';
 import type { BoardAutomations } from '$lib/state/board-automation-types.ts';
 import type { BoardForms } from '$lib/state/board-form-types.ts';
 import type { Bookings } from '$lib/state/booking-types.ts';
 import type { CatalogsApi } from '$lib/state/catalog-types.ts';
+import type { Computed } from '$lib/state/computed-types.ts';
 import type { GoalsApi } from '$lib/state/goal-types.ts';
 import type { LibraryApi } from '$lib/state/library-types.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { MemoryOrganizations } from '$lib/state/memory/organizations.ts';
 import { seedUsers } from '$lib/state/memory/users.ts';
 import { World } from '$lib/state/memory/world.ts';
+import type { Offline } from '$lib/state/offline.svelte.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 import type { People } from '$lib/state/people-types.ts';
 import type { ReaderApi } from '$lib/state/reader-types.ts';
@@ -36,6 +39,7 @@ import {
   STORY_ORG_ID,
   STORY_PERSONAL_WS_ID,
   STORY_READER_ID,
+  STORY_RNR_BOARD_ID,
   STORY_TEAM_WS_ID,
   STORY_TRIP_EMPTY_ID,
   STORY_TRIP_ID,
@@ -45,25 +49,43 @@ import {
 import { seedRoadmapBoard } from './seed-board.ts';
 import { seedTeamContainers } from './seed-containers.ts';
 import { seedPersonalAndActivity, seedStoryAsyncDomains } from './seed-personal.ts';
+import { seedRevisionBoard } from './seed-rnr-board.ts';
 import { createStoryAccount, createStoryPeople } from './story-account.ts';
+import { createStoryAssistant } from './story-assistant.ts';
 import {
   createStoryBoardAutomations,
   createStoryBoardForms,
   createStoryBookings,
   seedWorkspaceTemplates,
 } from './story-board-extras.ts';
+import { createStoryComputed } from './story-computed.ts';
 import {
   createStoryCatalogsApi,
   createStoryGoalsApi,
   createStoryLibraryApi,
   createStoryReaderApi,
 } from './story-domains.ts';
+import { createStoryOffline } from './story-offline.ts';
+
+/**
+ * What a story asks for beyond the world every story has: each would show on other screens
+ * too (a tool in the top bar, a strip over the page, a board in the sidebar and the graph).
+ */
+export interface StoryExtras {
+  /** The AI assistant is on, and answers from `story-assistant.ts`. */
+  readonly assistant?: boolean;
+  /** The connection dropped: copies are shown, and changes wait or were refused. */
+  readonly offline?: boolean;
+  /** The board of a journal revision. */
+  readonly revisionBoard?: boolean;
+}
 
 export interface StoryWorldOptions {
   readonly locale?: StoryLocaleCode;
   readonly personalLocked?: boolean;
   readonly emptyWorkspace?: boolean;
   readonly diaryWrittenToday?: boolean;
+  readonly extras?: StoryExtras | undefined;
 }
 
 export interface StoryWorldBundle {
@@ -87,6 +109,7 @@ export class StoryBackend extends MemoryBackend {
   readonly #automationsApi: BoardAutomations;
   readonly #formsApi: BoardForms;
   readonly #bookingsApi: Bookings;
+  readonly #assistantApi: Assistant | undefined;
 
   readonly goals: () => Promise<GoalsApi>;
   readonly catalogs: () => Promise<CatalogsApi>;
@@ -95,8 +118,15 @@ export class StoryBackend extends MemoryBackend {
   readonly boardAutomations: () => Promise<BoardAutomations>;
   readonly boardForms: () => Promise<BoardForms>;
   readonly bookings: () => Promise<Bookings>;
+  readonly computed: () => Promise<Computed>;
+  readonly offline?: Offline;
 
-  constructor(world: World, userId: string, locale: StoryLocaleCode, emptyWorkspace: boolean) {
+  constructor(
+    world: World,
+    userId: string,
+    locale: StoryLocaleCode,
+    { emptyWorkspace = false, extras = {} }: Pick<StoryWorldOptions, 'emptyWorkspace' | 'extras'>,
+  ) {
     super(world, userId);
     this.latency = 0;
     this.#locale = locale;
@@ -115,6 +145,13 @@ export class StoryBackend extends MemoryBackend {
     this.boardAutomations = () => Promise.resolve(this.#automationsApi);
     this.boardForms = () => Promise.resolve(this.#formsApi);
     this.bookings = () => Promise.resolve(this.#bookingsApi);
+    this.computed = () => Promise.resolve(createStoryComputed(world));
+    this.#assistantApi = extras.assistant ? createStoryAssistant(locale) : undefined;
+    if (extras.offline) this.offline = createStoryOffline();
+  }
+
+  override get assistant(): Assistant | undefined {
+    return this.#assistantApi;
   }
 
   override async accountToday(): Promise<AccountToday> {
@@ -185,7 +222,11 @@ function seedStoryMembers(world: World, locale: StoryLocaleCode): void {
   ]);
 }
 
-function buildStoryCategories(locale: StoryLocaleCode, emptyWorkspace: boolean): Category[] {
+function buildStoryCategories(
+  locale: StoryLocaleCode,
+  emptyWorkspace: boolean,
+  revisionBoard: boolean,
+): Category[] {
   const teamCategories: Category[] = emptyWorkspace
     ? [
         {
@@ -221,7 +262,12 @@ function buildStoryCategories(locale: StoryLocaleCode, emptyWorkspace: boolean):
           workspaceId: STORY_TEAM_WS_ID,
           type: 'custom',
           sortOrder: 1,
-          containerIds: [STORY_COURSE_ID, STORY_TRIP_ID, STORY_TRIP_EMPTY_ID],
+          containerIds: [
+            STORY_COURSE_ID,
+            STORY_TRIP_ID,
+            STORY_TRIP_EMPTY_ID,
+            ...(revisionBoard ? [STORY_RNR_BOARD_ID] : []),
+          ],
           hiddenContainerIds: [],
           createdAt: STORY_NOW - 30 * DAY,
           updatedAt: STORY_NOW - DAY,
@@ -292,6 +338,7 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
     seedRoadmapBoard(world, locale);
     seedTeamContainers(world, locale);
     seedWorkspaceTemplates(world, locale);
+    if (options.extras?.revisionBoard) seedRevisionBoard(world, locale);
     world.publicLinks.set(STORY_BOARD_ID, { enabled: true, token: 'story-board-read-token' });
     world.publicLinks.set(STORY_WIKI_ID, { enabled: true, token: 'story-wiki-read-token' });
     world.publicLinks.set(STORY_JOURNAL_ID, { enabled: true, token: 'story-journal-read-token' });
@@ -303,9 +350,12 @@ export function createStoryWorld(options: StoryWorldOptions = {}): StoryWorldBun
     personalLocked: options.personalLocked,
     diaryWrittenToday: options.diaryWrittenToday,
   });
-  world.categories.set(STORY_READER_ID, buildStoryCategories(locale, emptyWorkspace));
+  world.categories.set(
+    STORY_READER_ID,
+    buildStoryCategories(locale, emptyWorkspace, options.extras?.revisionBoard === true),
+  );
 
-  const backend = new StoryBackend(world, STORY_READER_ID, locale, emptyWorkspace);
+  const backend = new StoryBackend(world, STORY_READER_ID, locale, options);
   const account = createStoryAccount(world, backend, STORY_READER_ID, locale);
   const people = createStoryPeople(world);
   const organizations = new MemoryOrganizations(world, STORY_READER_ID);
