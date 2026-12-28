@@ -88,12 +88,14 @@
       : gridTemplate(table.headerColumns.map((column) => column.width)),
   );
 
-  // Another view starts at its top left corner, with nothing being edited or selected.
+  // Another view starts at its top left corner, with nothing being edited or selected. A change
+  // of the one shown (a filter, a width, somebody else's) is a new object too, and moves nothing.
+  let previousViewId: string | undefined;
   $effect(() => {
-    // Read the identifier: that is what makes this run again for another view.
     const shown = view.id;
+    if (shown === '' || shown === previousViewId) return;
+    previousViewId = shown;
     untrack(() => {
-      if (shown === '') return;
       keeper.reset();
       win.reset();
       editing.stop();
@@ -101,9 +103,13 @@
       selection.clear();
     });
   });
-  // After the rows or the columns were drawn anew, one cell is still the Tab stop.
+  // After the rows or the columns were drawn anew, one cell is still the Tab stop, and the one
+  // edited is still there or edited no more.
   $effect(() => {
     grid.ensure(table.shownLists, table.headerColumns);
+    untrack(() => {
+      editing.drawn();
+    });
   });
   $effect(() => editing.watch());
   $effect(() => {
