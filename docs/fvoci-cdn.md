@@ -46,7 +46,7 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | `allowed_origins` | `server_url` 외에 쓰기 요청과 WebSocket 핸드셰이크를 허용할 출처(`https://host[:port]`) 목록입니다. |
 | `session_idle_days`, `session_max_days` | 기본값은 각각 14일과 90일입니다. 쿠키 `Max-Age`는 유휴 만료 기간(`session_idle_days`)과 같습니다. |
 | `websocket_ping_seconds` | 기본값 30초(허용 범위 1–59초)입니다. 서버가 이 간격으로 WebSocket ping 프레임을 보냅니다. |
-| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청은 12 MiB(`max_request_bytes`), 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx`와 문서 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. CDN과 중간 프록시의 요청 본문 한도를 이보다 크게 두십시오. |
+| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청은 12 MiB(`max_request_bytes`), 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx`와 문서 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. WebDAV `PUT`과 파일 업로드 API(`POST /api/v1/w/{workspaceId}/containers/{containerId}/files`)는 파일 전체를 한 요청으로 받습니다. 이 둘을 쓰면 CDN과 중간 프록시의 요청 본문 한도를 `max_file_bytes`보다 크게 두십시오. 쓰지 않으면 64 MiB보다 크게 두십시오. |
 
 서버는 (계정, 주소) 쌍의 연속 실패, 계정 전체의 연속 실패, 주소당 분당 시도 수, 비밀번호 해시 대기열로 로그인 시도를 제한합니다.
 한도를 넘으면 429와 `Retry-After`로 응답합니다.
@@ -320,7 +320,7 @@ Cloudflare의 기본 캐시 동작은 다음과 같습니다([Default Cache Beha
 웹 앱은 서버를 거치는 파일·아카이브 업로드를 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다.
 Cloudflare의 본문 한도는 요청마다 적용되므로 `max_file_bytes`와 `max_import_bytes`가 100 MB를 넘어도 업로드할 수 있습니다.
 `file_storage_s3.public_url`을 설정한 서명 직접 업로드(S3/R2 10 MiB 멀티파트)는 브라우저가 버킷으로 직접 전송하므로 CDN 본문 한도를 거치지 않습니다.
-WebDAV `PUT`은 파일 하나를 요청 하나로 보내므로 플랜의 본문 한도가 파일 전체에 적용됩니다.
+WebDAV `PUT`과 파일 업로드 API는 파일 하나를 요청 하나로 받으므로 플랜의 본문 한도가 파일 전체에 적용됩니다.
 
 업로드 완료나 아카이브 가져오기 처리가 125초를 넘기면 `524` 오류가 발생합니다.
 `__Host-fvoci_session` 쿠키와 `Origin` 검사는 `server_url` 호스트에 묶이므로 특정 요청만 DNS-only 호스트로 분리할 수 없습니다.
