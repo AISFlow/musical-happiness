@@ -90,6 +90,11 @@ fn is_an_attribute(code: &str) -> bool {
     code.starts_with("#[") && code.ends_with(']')
 }
 
+/// The lines a server compiles of a file, as a text.
+fn read_of(text: &str) -> String {
+    compiled_lines(text).collect::<Vec<_>>().join("\n")
+}
+
 /// Whether what a server compiles of a file asks for the system's reach.
 fn file_asks(text: &str) -> bool {
     compiled_lines(text).any(asks_for_the_systems_reach)
@@ -100,21 +105,38 @@ fn file_takes(text: &str) -> usize {
     compiled_lines(text).map(housekeeping_takings).sum()
 }
 
-/// A source file of the lines given, for the tests of what is read of one.
-fn source(lines: &[&str]) -> String {
-    lines.join("\n")
+/// The sources under `crates/<dir>`, each by its path from there, in order.
+fn sources(dir: &str) -> Vec<(String, String)> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+    let root = crates.expect("the crates directory").join(dir);
+    let mut files = Vec::new();
+    rust_sources(&root, &mut files);
+    let read = |file: &std::path::PathBuf| {
+        let name = file.strip_prefix(&root).expect("under the directory");
+        let text = std::fs::read_to_string(file).expect("a source file");
+        (name.to_string_lossy().replace('\\', "/"), text)
+    };
+    let mut sources: Vec<(String, String)> = files.iter().map(read).collect();
+    sources.sort();
+    sources
+}
+
+/// The files under `crates/<dir>` whose text `is` so.
+fn files_where(dir: &str, is: impl Fn(&str) -> bool) -> Vec<String> {
+    let sources = sources(dir).into_iter();
+    sources
+        .filter(|(_, text)| is(text))
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// The files that may ask for the system's reach, by which a handle reaches the rows of
-/// every organization: the store itself, the directory (and the two reads of it that a
-/// transaction of one organization makes of all, each named for what it asks:
-/// `directory/every_organization.rs`; and those of a feature that finds its rows before
-/// it enters an organization: `directory/board_forms.rs`, `directory/board_automations.rs`,
-/// `directory/public_sites.rs`),
-/// the records of the server's
-/// operator in each organization of a person, the deleting of a person's account (whose
-/// memberships are of several organizations), and the one function of the server that its housekeeping works through;
-/// the revisions of the cached checks, which name it to tell what its writes move;
+/// every organization: the store itself, the directory (and what it reads of all in a
+/// transaction of one, `directory/every_organization.rs`, or before a feature enters an
+/// organization), the records of the server's operator in each organization of a person,
+/// the deleting of a person's account (whose memberships are of several organizations),
+/// and the one function of the server that its housekeeping works through; the revisions
+/// of the cached checks, which name it to tell what its writes move;
 /// what a person was told (`notifications.rs`, and its sorting as an inbox,
 /// `notification_triage.rs`), which is theirs in whichever organization it was made, of
 /// those their session opens; and a person's time entries (`time_entries.rs`), where one
@@ -126,7 +148,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 30] = [
+    const ALLOWED: [&str; 32] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -145,6 +167,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/directory/board_forms.rs",
         "store/src/directory/every_organization.rs",
         "store/src/directory/public_sites.rs",
+        "store/src/directory/sight.rs",
         "store/src/directory/sign_in.rs",
         // The operator's switch of secret modules: the flag's trigger wants the system.
         "store/src/entitlements/secret_modules.rs",
@@ -155,6 +178,8 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/operator_records.rs",
         "store/src/product_stats.rs",
         "store/src/signups.rs",
+        // What a registration by a link holds of the link's organization, its wall open.
+        "store/src/signups/rows.rs",
         "store/src/visibility.rs",
         // Its unit tests, in a file of their own: writes of no organization's handle.
         "store/src/visibility/tests.rs",
@@ -166,30 +191,15 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/tests.rs",
         "server/src/app/housekeeping.rs",
     ];
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the crates directory");
-    let mut files = Vec::new();
-    for source in ["store/src", "server/src"] {
-        rust_sources(&crates.join(source), &mut files);
-    }
-    assert!(files.len() > 50, "the sources are found: {}", files.len());
+    // A file's unit tests are compiled into no server; an item that is `#[cfg(test)]`
+    // alone among the rest is still read. The test support is compiled into no server.
     let mut asking = Vec::new();
-    for file in files {
-        let name = file
-            .strip_prefix(crates)
-            .expect("under the crates directory")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let text = std::fs::read_to_string(&file).expect("a source file");
-        // A file's unit tests are compiled into no server; an item that is
-        // `#[cfg(test)]` alone among the rest is still read.
-        let asks = file_asks(&text);
-        // The test support is compiled into no server.
-        if asks && name != "store/src/testing.rs" {
-            asking.push(name);
-        }
+    for dir in ["store/src", "server/src"] {
+        assert!(sources(dir).len() > 50, "the sources of {dir} are found");
+        let files = files_where(dir, file_asks).into_iter();
+        asking.extend(files.map(|name| format!("{dir}/{name}")));
     }
+    asking.retain(|name| name != "store/src/testing.rs");
     asking.sort();
     let mut allowed = ALLOWED.map(str::to_owned).to_vec();
     allowed.sort();
@@ -290,76 +300,61 @@ fn every_way_of_asking_for_the_systems_reach_is_found() {
 /// reach as any other does, and so does a `mod tests` that is compiled into the server.
 #[test]
 fn what_follows_the_tests_of_a_file_is_read() {
-    let declared = [
-        "#[cfg(test)]",
-        "mod tests;",
-        "",
-        "fn reach(store: &Store) -> Store {",
-        "    store.system()",
-        "}",
-    ]
-    .join("\n");
-    assert!(file_asks(&declared), "the code after a `mod tests;`");
-    let inline = [
-        "fn before() {}",
-        "",
-        "#[cfg(test)]",
-        "mod tests {",
-        "    const ONE: Tenant = Tenant::System;",
-        "",
-        "    fn helper() {",
-        "    }",
-        "}",
-        "",
-        "// store.system()",
-        "fn after(store: &Store) -> Store {",
-        "    store.system()",
-        "}",
-    ]
-    .join("\n");
+    let declared = r"
+#[cfg(test)]
+mod tests;
+
+fn reach(store: &Store) -> Store {
+    store.system()
+}";
+    assert!(file_asks(declared), "the code after a `mod tests;`");
+    let inline = r"fn before() {}
+
+#[cfg(test)]
+mod tests {
+    const ONE: Tenant = Tenant::System;
+
+    fn helper() {
+    }
+}
+
+// store.system()
+fn after(store: &Store) -> Store {
+    store.system()
+}";
     assert_eq!(
-        compiled_lines(&inline).collect::<Vec<_>>(),
-        [
-            "fn before() {}",
-            "",
-            "#[cfg(test)]",
-            "",
-            "fn after(store: &Store) -> Store {",
-            "    store.system()",
-            "}",
-        ],
+        read_of(inline),
+        r"fn before() {}
+
+#[cfg(test)]
+
+fn after(store: &Store) -> Store {
+    store.system()
+}",
         "all but the comments and the inline tests"
     );
-    let nested = [
-        "mod inner {",
-        "    #[cfg(all(test, debug_assertions))]",
-        "    mod tests {",
-        "        fn helper() {",
-        "        }",
-        "    }",
-        "",
-        "    fn after() {}",
-        "}",
-    ]
-    .join("\n");
+    let nested = r"mod inner {
+    #[cfg(all(test, debug_assertions))]
+    mod tests {
+        fn helper() {
+        }
+    }
+
+    fn after() {}
+}";
     assert_eq!(
-        compiled_lines(&nested).collect::<Vec<_>>(),
-        [
-            "mod inner {",
-            "    #[cfg(all(test, debug_assertions))]",
-            "",
-            "    fn after() {}",
-            "}",
-        ],
+        read_of(nested),
+        r"mod inner {
+    #[cfg(all(test, debug_assertions))]
+
+    fn after() {}
+}",
         "a module ends where its own brace closes"
     );
-    let compiled = [
-        "mod tests {",
-        "    const ONE: Tenant = Tenant::System;",
-        "}",
-    ]
-    .join("\n");
-    assert!(file_asks(&compiled), "a `mod tests` that is no test's");
+    let compiled = r"mod tests {
+    const ONE: Tenant = Tenant::System;
+}";
+    assert!(file_asks(compiled), "a `mod tests` that is no test's");
 }
 
 /// A `mod tests` that is not plainly a file's tests is read. One a server holds:
@@ -369,36 +364,29 @@ fn what_follows_the_tests_of_a_file_is_read() {
 /// name that only begins as `tests` does, or written another way than `mod tests {`.
 #[test]
 fn a_module_that_is_not_plainly_tests_is_read() {
-    let body = [
-        "mod tests {",
-        "    fn reach(app: &App) -> Store {",
-        "        app.housekeeping().store().system()",
-        "    }",
-        "}",
-    ];
+    let body = r"mod tests {
+    fn reach(app: &App) -> Store {
+        app.housekeeping().store().system()
+    }
+}";
     for above in [
-        &["#[cfg(unix)]"][..],
-        &["#[cfg(not(test))]"],
-        &["#[cfg(any(test, debug_assertions))]"],
-        &["#[cfg(any(test, feature = \"test-util\"))]"],
-        &["#[cfg(test)]", "fn helper() {}"],
-        &["#[cfg(test)]", "#[allow(dead_code)] fn helper() {}"],
-        &["#[cfg(all(test, unix))] fn helper() {}"],
-        &["#[cfg(test)] fn helper() {}"],
-        &["#[cfg(test)]", ""],
-        &["#[cfg(test)]", "const ONE: u8 = 1;", "#[allow(dead_code)]"],
+        "#[cfg(unix)]",
+        "#[cfg(not(test))]",
+        "#[cfg(any(test, debug_assertions))]",
+        "#[cfg(any(test, feature = \"test-util\"))]",
+        "#[cfg(test)]\nfn helper() {}",
+        "#[cfg(test)]\n#[allow(dead_code)] fn helper() {}",
+        "#[cfg(all(test, unix))] fn helper() {}",
+        "#[cfg(test)] fn helper() {}",
+        "#[cfg(test)]\n",
+        "#[cfg(test)]\nconst ONE: u8 = 1;\n#[allow(dead_code)]",
     ] {
-        let text = source(&[above, &body[..]].concat());
+        let text = format!("{above}\n{body}");
         assert!(file_asks(&text), "the system's reach under {above:?}");
         assert_eq!(file_takes(&text), 1, "the housekeeping's under {above:?}");
     }
     for line in ["mod tests_of_reach {", "pub(crate) mod tests {"] {
-        let other = source(&[
-            "#[cfg(test)]",
-            line,
-            "    const ONE: Tenant = Tenant::System;",
-            "}",
-        ]);
+        let other = format!("#[cfg(test)]\n{line}\n    const ONE: Tenant = Tenant::System;\n}}");
         assert!(file_asks(&other), "a module that begins `{line}`");
     }
 }
@@ -409,34 +397,25 @@ fn a_module_that_is_not_plainly_tests_is_read() {
 /// counted as the server's.
 #[test]
 fn the_tests_of_a_file_are_passed_over_under_other_attributes() {
-    let body = [
-        "mod tests {",
-        "    const ONE: Tenant = Tenant::System;",
-        "",
-        "    fn reach(app: &App) -> Store {",
-        "        app.housekeeping().store().system()",
-        "    }",
-        "}",
-        "",
-        "fn after() {}",
-    ];
+    let body = r"mod tests {
+    const ONE: Tenant = Tenant::System;
+
+    fn reach(app: &App) -> Store {
+        app.housekeeping().store().system()
+    }
+}
+
+fn after() {}";
     for above in [
-        &["#[cfg(test)]"][..],
-        &["#[cfg(test)]", "#[allow(dead_code)]"],
-        &["#[cfg(test)]", "// The tests of the reach."],
-        &[
-            "#[cfg(test)]",
-            "/// The tests of the reach.",
-            "#[allow(dead_code)]",
-        ],
-        &["#[cfg(all(test, debug_assertions))]"],
-        &[
-            "#[cfg(all(test, debug_assertions))]",
-            "#[expect(clippy::too_many_lines, reason = \"one table\")]",
-        ],
-        &["#[allow(dead_code)]", "#[cfg(test)]"],
+        "#[cfg(test)]",
+        "#[cfg(test)]\n#[allow(dead_code)]",
+        "#[cfg(test)]\n// The tests of the reach.",
+        "#[cfg(test)]\n/// The tests of the reach.\n#[allow(dead_code)]",
+        "#[cfg(all(test, debug_assertions))]",
+        "#[cfg(all(test, debug_assertions))]\n#[expect(clippy::too_many_lines, reason = \"one table\")]",
+        "#[allow(dead_code)]\n#[cfg(test)]",
     ] {
-        let text = source(&[above, &body[..]].concat());
+        let text = format!("{above}\n{body}");
         assert!(!file_asks(&text), "the system's reach under {above:?}");
         assert_eq!(file_takes(&text), 0, "the housekeeping's under {above:?}");
         assert_eq!(
@@ -453,73 +432,63 @@ fn the_tests_of_a_file_are_passed_over_under_other_attributes() {
 /// of the module itself that stands at the margin, which is then read too.
 #[test]
 fn a_module_of_tests_ends_at_the_first_line_at_its_margin() {
-    let commented = source(&[
-        "mod inner {",
-        "    #[cfg(all(test, debug_assertions))]",
-        "    mod tests {",
-        "        const ONE: Tenant = Tenant::System;",
-        "    } // tests",
-        "",
-        "    fn reach(app: &App) -> Store {",
-        "        app.housekeeping().store().system()",
-        "    }",
-        "}",
-    ]);
+    let commented = r"mod inner {
+    #[cfg(all(test, debug_assertions))]
+    mod tests {
+        const ONE: Tenant = Tenant::System;
+    } // tests
+
+    fn reach(app: &App) -> Store {
+        app.housekeeping().store().system()
+    }
+}";
     assert_eq!(
-        compiled_lines(&commented).collect::<Vec<_>>(),
-        [
-            "mod inner {",
-            "    #[cfg(all(test, debug_assertions))]",
-            "",
-            "    fn reach(app: &App) -> Store {",
-            "        app.housekeeping().store().system()",
-            "    }",
-            "}",
-        ],
+        read_of(commented),
+        r"mod inner {
+    #[cfg(all(test, debug_assertions))]
+
+    fn reach(app: &App) -> Store {
+        app.housekeeping().store().system()
+    }
+}",
         "a closing brace that a comment follows"
     );
-    assert!(file_asks(&commented), "after `}} // tests`");
-    assert_eq!(file_takes(&commented), 1, "after `}} // tests`");
+    assert!(file_asks(commented), "after `}} // tests`");
+    assert_eq!(file_takes(commented), 1, "after `}} // tests`");
 
-    let one_line = source(&[
-        "#[cfg(all(test, debug_assertions))]",
-        "mod tests {} // {",
-        "",
-        "impl App {",
-        "    fn reach(&self) -> Store {",
-        "        self.housekeeping().store().system()",
-        "    }",
-        "}",
-    ]);
-    assert!(file_asks(&one_line), "after `mod tests {{}} // {{`");
-    assert_eq!(file_takes(&one_line), 1, "after `mod tests {{}} // {{`");
+    let one_line = r"#[cfg(all(test, debug_assertions))]
+mod tests {} // {
+
+impl App {
+    fn reach(&self) -> Store {
+        self.housekeeping().store().system()
+    }
+}";
+    assert!(file_asks(one_line), "after `mod tests {{}} // {{`");
+    assert_eq!(file_takes(one_line), 1, "after `mod tests {{}} // {{`");
 
     // A text of a test written at the margin: the reader takes the module to end
     // there, and reads that line and the rest of the tests as the server's.
-    let at_the_margin = source(&[
-        "#[cfg(test)]",
-        "mod tests {",
-        "    const TEXT: &str = \"",
-        "store.system()",
-        "\";",
-        "",
-        "    fn reach(app: &App) -> App {",
-        "        app.housekeeping()",
-        "    }",
-        "}",
-    ]);
+    let at_the_margin = r#"#[cfg(test)]
+mod tests {
+    const TEXT: &str = "
+store.system()
+";
+
+    fn reach(app: &App) -> App {
+        app.housekeeping()
+    }
+}"#;
     assert_eq!(
-        compiled_lines(&at_the_margin).collect::<Vec<_>>(),
-        [
-            "#[cfg(test)]",
-            "store.system()",
-            "\";",
-            "",
-            "    fn reach(app: &App) -> App {",
-            "        app.housekeeping()",
-            "    }",
-            "}",
-        ],
+        read_of(at_the_margin),
+        r#"#[cfg(test)]
+store.system()
+";
+
+    fn reach(app: &App) -> App {
+        app.housekeeping()
+    }
+}"#,
         "from the line at the margin on"
     );
 }
@@ -546,38 +515,25 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
         "'{SYSTEM_SETTING}'",
         "'fvoci.system'",
     ];
-    let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rust_sources(&store, &mut files);
     let mut callers = Vec::new();
     let mut setting = Vec::new();
     let mut unknown = Vec::new();
     // The unit tests of a file of their own (`mod tests;`) are no server's, as an inline
     // module of them is not.
-    for file in files.iter().filter(|file| !file.ends_with("tests.rs")) {
-        let text = std::fs::read_to_string(file).expect("a source file");
-        let name = file
-            .strip_prefix(&store)
-            .expect("under the sources")
-            .to_string_lossy()
-            .replace('\\', "/");
+    let files = sources("store/src").into_iter();
+    for (name, text) in files.filter(|(name, _)| !name.ends_with("/tests.rs") && name != "tests.rs")
+    {
         for line in compiled_lines(&text) {
             let code = line.trim_start();
             if !code.starts_with("pub(crate) async fn in_new_organization") {
-                for _ in code.matches("in_new_organization(") {
-                    callers.push(name.clone());
-                }
+                callers.extend(code.matches("in_new_organization(").map(|_| name.clone()));
             }
             // The setting by its constant or by its name in a literal, which would move
             // the wall as well; reading it (`current_setting`) moves nothing.
             let reads_alone = code.contains("current_setting(") && !code.contains("set_config(");
             if !code.starts_with("pub(crate) const ORG_SETTING") && !reads_alone {
-                for _ in code.matches("ORG_SETTING") {
-                    setting.push(name.clone());
-                }
-                for _ in code.matches("fvoci.org") {
-                    setting.push(name.clone());
-                }
+                setting.extend(code.matches("ORG_SETTING").map(|_| name.clone()));
+                setting.extend(code.matches("fvoci.org").map(|_| name.clone()));
             }
             for (at, _) in code.match_indices("set_config(") {
                 let set = &code[at + "set_config(".len()..];
@@ -587,8 +543,6 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
             }
         }
     }
-    callers.sort();
-    setting.sort();
     // One caller (`accounts.rs`) and two uses of the setting: where a transaction begins
     // (`lib.rs`) and where `in_new_organization` moves it (`db.rs`).
     assert_eq!(
@@ -596,16 +550,8 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
         ["accounts.rs"],
         "call sites of in_new_organization"
     );
-    assert_eq!(
-        setting,
-        ["db.rs", "lib.rs"],
-        "uses of the organization's setting"
-    );
-    assert_eq!(
-        unknown,
-        Vec::<String>::new(),
-        "settings made but those known"
-    );
+    assert_eq!(setting, ["db.rs", "lib.rs"], "uses of the setting");
+    assert!(unknown.is_empty(), "settings not known: {unknown:?}");
 }
 
 /// The files of the server that say whose rows a handle reaches: the way into a
@@ -669,29 +615,9 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         "collab/mod.rs",
         "search/embed/job.rs",
     ];
-    let server = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the crates directory")
-        .join("server/src");
-    let mut files = Vec::new();
-    rust_sources(&server, &mut files);
-    let mut naming = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).expect("a source file");
-        let names = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .any(|line| NAMING.split(' ').any(|naming| line.contains(naming)));
-        if names {
-            naming.push(
-                file.strip_prefix(&server)
-                    .expect("under the server's sources")
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
-        }
-    }
-    naming.sort();
+    let naming = files_with_lines("server/src", |code| {
+        NAMING.split(' ').any(|naming| code.contains(naming))
+    });
     assert_eq!(
         naming, ALLOWED,
         "the files that name an organization for a handle"
@@ -747,22 +673,20 @@ fn every_way_of_taking_the_housekeepings_reach_is_found() {
 /// `the_tests_of_a_file_are_passed_over_under_other_attributes`.)
 #[test]
 fn the_takings_of_a_file_are_those_a_server_compiles() {
-    let text = source(&[
-        "fn before(app: &App) -> App {",
-        "    app.housekeeping()",
-        "}",
-        "",
-        "#[cfg(test)]",
-        "mod tests;",
-        "",
-        "impl App {",
-        "    fn both(&self) -> (Self, Self) {",
-        "        (self.housekeeping(), App::housekeeping(self))",
-        "    }",
-        "    // self.housekeeping()",
-        "}",
-    ]);
-    assert_eq!(file_takes(&text), 3);
+    let text = r"fn before(app: &App) -> App {
+    app.housekeeping()
+}
+
+#[cfg(test)]
+mod tests;
+
+impl App {
+    fn both(&self) -> (Self, Self) {
+        (self.housekeeping(), App::housekeeping(self))
+    }
+    // self.housekeeping()
+}";
+    assert_eq!(file_takes(text), 3);
 }
 
 /// The tests that connect to PostgreSQL as a superuser, whom no policy holds: those of
@@ -864,54 +788,15 @@ fn few_tests_act_as_the_administrator_of_the_tables() {
 
 /// The source files under `crates/` that name any of `names`, by their paths from there.
 fn files_naming(names: &[&str]) -> Vec<String> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the crates directory");
-    let mut files = Vec::new();
-    rust_sources(crates, &mut files);
-    let mut naming: Vec<String> = files
-        .iter()
-        .filter(|file| {
-            let text = std::fs::read_to_string(file).expect("a source file");
-            names.iter().any(|name| text.contains(name))
-        })
-        .map(|file| {
-            file.strip_prefix(crates)
-                .expect("under the crates directory")
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
-        .collect();
-    naming.sort();
-    naming
+    files_where("", |text| names.iter().any(|name| text.contains(name)))
 }
 
-/// The lines of the Rust sources under `crates/<dir>` that `matches`, by their file.
+/// The files under `crates/<dir>` with a line of code, no comment, that `matches`.
 fn files_with_lines(dir: &str, matches: impl Fn(&str) -> bool) -> Vec<String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the crates directory")
-        .join(dir);
-    let mut files = Vec::new();
-    rust_sources(&root, &mut files);
-    let mut found: Vec<String> = files
-        .into_iter()
-        .filter(|file| {
-            let text = std::fs::read_to_string(file).expect("a source file");
-            text.lines().any(|line| {
-                let code = line.trim_start();
-                !code.starts_with("//") && matches(code)
-            })
-        })
-        .map(|file| {
-            file.strip_prefix(&root)
-                .expect("under the directory")
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
-        .collect();
-    found.sort();
-    found
+    files_where(dir, |text| {
+        let mut code = text.lines().map(str::trim_start);
+        code.any(|code| !code.starts_with("//") && matches(code))
+    })
 }
 
 /// What the organizations' webhooks are posted leaves the server for addresses their
@@ -925,12 +810,10 @@ fn files_with_lines(dir: &str, matches: impl Fn(&str) -> bool) -> Vec<String> {
 fn the_webhooks_are_noted_and_posted_from_one_place() {
     // A unit test's text of such a statement (what the visibility makes of it) notes
     // nothing.
-    let noting: Vec<String> = files_with_lines("store/src", |code| {
+    let mut noting = files_with_lines("store/src", |code| {
         code.contains("INSERT INTO webhook_deliveries")
-    })
-    .into_iter()
-    .filter(|file| !file.ends_with("tests.rs"))
-    .collect();
+    });
+    noting.retain(|file| !file.ends_with("tests.rs"));
     assert_eq!(
         noting,
         ["webhook_deliveries.rs", "webhook_outbox.rs"],
@@ -950,7 +833,7 @@ fn the_webhooks_are_noted_and_posted_from_one_place() {
 /// cannot mix (`1.4.3 H-5`).
 #[test]
 fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
-    const SYSTEM_READERS: [&str; 15] = [
+    const SYSTEM_READERS: [&str; 18] = [
         "notifications.rs",
         "notification_triage.rs",
         "time_entries/mutations.rs",
@@ -958,12 +841,15 @@ fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
         "time_entries/rows.rs",
         "account_deletion.rs",
         "account_erasure.rs",
+        "account_erasure/leaving.rs",
         "directory.rs",
         "directory/board_forms.rs",
         "directory/every_organization.rs",
+        "directory/sight.rs",
         "directory/sign_in.rs",
         "operator_compliance.rs",
         "operator_compliance/package.rs",
+        "operator_compliance/records.rs",
         "operator_records.rs",
         "visibility.rs",
     ];
@@ -986,9 +872,12 @@ fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
         let text = std::fs::read_to_string(store_src.join(rel)).expect("system reader source");
         let prod: String = compiled_lines(&text).collect::<Vec<_>>().join("\n");
         let mentions_org_table = fvoci_store::testing::ORG_TABLES.iter().any(|table| {
-            prod.contains(&format!("FROM {table} "))
-                || prod.contains(&format!("FROM {table}\n"))
-                || prod.contains(&format!("JOIN {table} "))
+            let named = [
+                format!("FROM {table} "),
+                format!("FROM {table}\n"),
+                format!("JOIN {table} "),
+            ];
+            named.iter().any(|read| prod.contains(read))
         });
         if mentions_org_table {
             assert!(
