@@ -9,7 +9,6 @@
 
   import { FSRS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { clozeIndicesOf } from '$lib/logic/fsrs-cloze.ts';
   import {
     cardSource,
     clozeCard,
@@ -18,7 +17,7 @@
     type Section,
   } from '$lib/logic/reader-flashcards.ts';
   import type { ContainerKind } from '$lib/logic/wire.ts';
-  import { isBackendError } from '$lib/state/problems.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
   import type { ReaderHighlight, ReaderItem } from '$lib/state/reader-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -26,7 +25,13 @@
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import ReaderDialog from './ReaderDialog.svelte';
-  import { CARD_KINDS, CardDrafts, wrongOf, type CardDraft } from './reader-cards.svelte.ts';
+  import {
+    CARD_KINDS,
+    CardDrafts,
+    wrongOf,
+    type CardDraft,
+    type CardKind,
+  } from './reader-cards.svelte.ts';
   import { answerLost, readerProblem } from './reader-problem.ts';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
@@ -48,6 +53,7 @@
     front: m.fsrs_create_error_front,
     cloze: () => m.fsrs_create_error_cloze({ syntax: '{{c1::…}}' }),
     back: m.fsrs_create_error_back,
+    long: () => m.reader_cards_long({ max: FSRS.cardTextMaxChars }),
   };
 
   const uid = $props.id();
@@ -69,13 +75,14 @@
   let problem = $state('');
   /** The fields the words to hide are chosen in; never shown. */
   const fronts: Record<string, HTMLTextAreaElement | null> = {};
-  const all = $derived(drafts.picked.length === drafts.rows.length);
+  const all = $derived(drafts.fresh.length > 0 && drafts.fresh.every(({ checked }) => checked));
 
   function draftOf(highlight: ReaderHighlight): CardDraft {
     return {
       id: highlight.id,
       texts: { qa: qaCard(item, highlight, sections), cloze: clozeCard(item, highlight) },
       source: cardSource(item.id, highlight),
+      had: highlight.fsrsCardId !== null,
     };
   }
 
@@ -96,22 +103,27 @@
     }
   }
 
+  /**
+   * Saves one card. That of the reader's own highlight is made of the highlight, which is then
+   * known to have it and never gets a second; another's highlight only names the card's source.
+   */
+  async function save(kind: CardKind, draft: CardDraft, deck: string | null): Promise<boolean> {
+    const { front, back } = draft.texts[kind];
+    const text = { front: front.trim(), back: back.trim(), deckContainerId: deck };
+    const highlight = highlights.find(({ id }) => id === draft.id);
+    if (highlight?.mine) return store.highlighting.saveCard(highlight, kind, text);
+    const api = await workspace.backend.fsrs?.();
+    if (!api) throw new Error('a workspace without flashcards');
+    const { source } = draft;
+    await api.createCard(store.workspaceId, { cardKind: kind, clozeIndex: 1, ...text, source });
+    return true;
+  }
+
   async function make(): Promise<void> {
-    const deckContainerId = deckId || null;
-    const done = await drafts.make(async (kind, { texts, source }) => {
-      const api = await workspace.backend.fsrs?.();
-      if (!api) throw new Error('a workspace without flashcards');
-      const [front, back] = [texts[kind].front.trim(), texts[kind].back.trim()];
-      const hidden = kind === 'cloze' ? { clozeIndex: clozeIndicesOf(front)[0] ?? 1 } : {};
-      await api.createCard(store.workspaceId, {
-        cardKind: kind,
-        ...hidden,
-        front,
-        back,
-        deckContainerId,
-        source,
-      });
-    });
+    const deck = deckId || null;
+    const made = await drafts.make((kind, draft) => save(kind, draft, deck));
+    // A card left out may still hold what was written, or a refusal not seen to its end.
+    const done = made && !drafts.holds();
     if (drafts.made > 0 && (done || gone || !open)) {
       store.say(m.reader_cards_made({ count: drafts.made }));
     }
@@ -119,11 +131,8 @@
   }
 
   /** What is said under a card that was refused. */
-  function refusedLine(refusal: unknown): string {
-    if (answerLost(refusal)) return m.ai_drafts_answer_lost();
-    if (isBackendError(refusal) && refusal.reason === 'plan_limit') return m.fsrs_plan_readonly();
-    return m.ai_drafts_not_made();
-  }
+  const refusedLine = (refusal: unknown): string =>
+    answerLost(refusal) ? m.ai_drafts_answer_lost() : problemLine(refusal, m.ai_drafts_not_made);
 
   onMount(() => {
     if (open) void askPlan();
@@ -160,6 +169,11 @@
 {#snippet fields(draft: CardDrafts['rows'][number])}
   {@const text = draft.texts[drafts.kind]}
   {@const wrong = draft.checked ? wrongOf(drafts.kind, text) : undefined}
+  {#if draft.had || draft.kept}
+    <p class="text-xs text-muted-foreground" role="status" data-testid="reader-card-had">
+      {draft.kept ? m.reader_notice_card_kept() : m.reader_card_exists()}
+    </p>
+  {/if}
   <Textarea
     bind:ref={
       () => fronts[draft.id] ?? null,
@@ -225,9 +239,9 @@
         <Checkbox
           checked={all}
           indeterminate={!all && drafts.picked.length > 0}
-          disabled={drafts.making}
+          disabled={drafts.making || drafts.fresh.length === 0}
           onCheckedChange={(checked: boolean) => {
-            for (const row of drafts.rows) row.checked = checked;
+            for (const row of drafts.fresh) row.checked = checked;
           }}
         />
         {m.ai_drafts_all()}

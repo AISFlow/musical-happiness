@@ -3,7 +3,8 @@
  * ticked, and made one after another. What is made leaves the list; what a refusal kept from
  * being made stays as it was written, to be changed or tried again.
  */
-import { hasClozeSyntax } from '$lib/logic/fsrs-cloze.ts';
+import { FSRS } from '$lib/api/contract-bounds.ts';
+import { clozeIndicesOf } from '$lib/logic/fsrs-cloze.ts';
 import type { CardText } from '$lib/logic/reader-flashcards.ts';
 import type { FsrsSourceAnchor } from '$lib/state/fsrs-types.ts';
 import { isBackendError } from '$lib/state/problems.ts';
@@ -21,23 +22,31 @@ export interface CardDraft {
   /** The card as each kind asks it: what was changed in one is kept while the other is shown. */
   readonly texts: Record<CardKind, CardText>;
   readonly source: FsrsSourceAnchor;
+  /** Whether the reader has a card of the highlight already: it is not picked, and may be. */
+  readonly had: boolean;
 }
 
 interface CardRow extends CardDraft {
   checked: boolean;
+  /** Tried, the server had a card of the highlight already: what is written here was not kept. */
+  kept?: boolean;
   /** `texts` as they were drafted. */
   readonly drafted: string;
   /** What refused it, the last time it was tried. */
   refusal?: unknown;
 }
 
-/** The part of a card that keeps it from being made as it stands. */
+/**
+ * What keeps a card from being made as it stands. The card of a highlight is reviewed by its
+ * first deletion, `c1`, whatever others are written in it.
+ */
 export function wrongOf(
   kind: CardKind,
   { front, back }: CardText,
-): 'front' | 'cloze' | 'back' | undefined {
+): 'front' | 'cloze' | 'back' | 'long' | undefined {
   if (front.trim() === '') return 'front';
-  if (kind === 'cloze') return hasClozeSyntax(front) ? undefined : 'cloze';
+  if ([front, back].some((side) => side.trim().length > FSRS.cardTextMaxChars)) return 'long';
+  if (kind === 'cloze') return clozeIndicesOf(front).includes(1) ? undefined : 'cloze';
   return back.trim() === '' ? 'back' : undefined;
 }
 
@@ -51,6 +60,8 @@ export class CardDrafts {
   making = $state(false);
   /** How many were made since the dialog opened. */
   made = $state(0);
+  /** Those of highlights without a card: what "all" picks. */
+  readonly fresh = $derived.by(() => this.rows.filter(({ had, kept }) => !had && !kept));
   readonly picked = $derived.by(() => this.rows.filter(({ checked }) => checked));
   readonly ready = $derived.by(
     () =>
@@ -72,7 +83,7 @@ export class CardDrafts {
     this.#workspaceId = workspaceId;
     this.#over = over;
     this.rows = drafts.map((draft) => {
-      return { ...draft, checked: true, drafted: JSON.stringify(draft.texts) };
+      return { ...draft, checked: !draft.had, drafted: JSON.stringify(draft.texts) };
     });
   }
 
@@ -87,11 +98,12 @@ export class CardDrafts {
   }
 
   /**
-   * Makes the ticked cards with `write`, and says whether all were made. After a refusal of
-   * the place, the plan or the server the rest is not sent, as it would be refused too. One
-   * no answer came to may have been made: it is unticked, not to be made twice unasked.
+   * Makes the ticked cards with `write`, which answers false where the highlight had one, and
+   * says whether all were made. After a refusal of the place, the plan or the server the rest
+   * is not sent, as it would be refused too. One no answer came to may have been made: it is
+   * unticked, not to be made twice unasked.
    */
-  async make(write: (kind: CardKind, card: CardDraft) => Promise<unknown>): Promise<boolean> {
+  async make(write: (kind: CardKind, card: CardDraft) => Promise<boolean>): Promise<boolean> {
     const [kind, picked] = [this.kind, this.picked];
     if (this.making || !this.ready) return false;
     this.making = true;
@@ -100,10 +112,13 @@ export class CardDrafts {
       if (this.#over() || !stillIn(this.#workspace, this.#workspaceId)) break;
       row.refusal = undefined;
       try {
-        await write(kind, $state.snapshot(row));
-        this.rows = this.rows.filter(({ id }) => id !== row.id);
-        this.made += 1;
-        left -= 1;
+        if (await write(kind, $state.snapshot(row))) {
+          this.rows = this.rows.filter(({ id }) => id !== row.id);
+          this.made += 1;
+          left -= 1;
+        } else {
+          [row.kept, row.checked] = [true, false];
+        }
       } catch (error) {
         if (this.#workspace.ends(error)) break;
         row.refusal = error;

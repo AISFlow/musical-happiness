@@ -6042,6 +6042,7 @@
   "reader_cards_hint": "One card for each highlight. Check and edit them before they are made.",
   "reader_cards_hide": "Hide the selected words",
   "reader_cards_made": "Flashcards made: {count}.",
+  "reader_cards_long": "Each side of a card holds up to {max} characters.",
   "import_warning_refused_address": "an address that can't be fetched",
   "import_warning_no_address": "no address",
   "import_warning_too_long": "too long",
