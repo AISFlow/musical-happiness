@@ -28,6 +28,20 @@ interface FakeMapRecord {
   pin: { x: number; y: number; contained: boolean };
 }
 
+const newRecord = (options: Record<string, unknown>): FakeMapRecord => ({
+  options,
+  listeners: new Map(),
+  setData: vi.fn(async () => undefined),
+  fitBounds: vi.fn(),
+  easeTo: vi.fn(),
+  zoomIn: vi.fn(),
+  zoomOut: vi.fn(),
+  resize: vi.fn(),
+  remove: vi.fn(),
+  setStyle: vi.fn(),
+  pin: { x: 0, y: 0, contained: true },
+});
+
 function createFakeEngine() {
   const maps: FakeMapRecord[] = [];
   const removedMarkers: HTMLElement[] = [];
@@ -57,19 +71,7 @@ function createFakeEngine() {
     readonly _record: FakeMapRecord;
     constructor(options: Record<string, unknown>) {
       this._container = options.container as HTMLElement;
-      this._record = {
-        options,
-        listeners: new Map(),
-        setData: vi.fn(async () => undefined),
-        fitBounds: vi.fn(),
-        easeTo: vi.fn(),
-        zoomIn: vi.fn(),
-        zoomOut: vi.fn(),
-        resize: vi.fn(),
-        remove: vi.fn(),
-        setStyle: vi.fn(),
-        pin: { x: 0, y: 0, contained: true },
-      };
+      this._record = newRecord(options);
       maps.push(this._record);
     }
     on(event: string, cb: (e: unknown) => void): void {
