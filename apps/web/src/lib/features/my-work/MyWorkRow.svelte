@@ -39,12 +39,14 @@
     context: DisplayContext;
     saving: boolean;
     chosen: boolean;
+    /** Cards are being changed together, and which are chosen stands until they are. */
+    busy: boolean;
     /** In the reader's plan of today. */
     planned: boolean;
     actions: WorkActions;
   }
 
-  let { item, reader, context, saving, chosen, planned, actions }: Props = $props();
+  let { item, reader, context, saving, chosen, busy, planned, actions }: Props = $props();
 
   const CLAIM_ICONS: Record<WorkClaim, typeof UserPlusIcon> = {
     claim: UserPlusIcon,
@@ -105,9 +107,7 @@
 {/snippet}
 
 <div
-  class="row"
-  class:done
-  class:chosen
+  class={['row', { done, chosen }]}
   aria-busy={saving}
   data-testid="my-work-row"
   data-card={card.id}
@@ -120,6 +120,8 @@
           actions.choose(item);
         }
       }
+      aria-disabled={busy ? 'true' : undefined}
+      class="aria-disabled:opacity-50"
       aria-label={m.bulk_select_card({ title })}
       data-testid="my-work-choose"
     />

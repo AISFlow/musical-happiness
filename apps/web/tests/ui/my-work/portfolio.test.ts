@@ -149,11 +149,18 @@ describe('several cards together', () => {
     const cards = vi.spyOn(made.backend, 'cards');
     await press('my-work-choose-shown');
     await press('my-work-batch-done');
-    // All are done at once, four of them asked for; another press adds none, and lets none go.
+    // All are done at once, four of them asked for; another press adds none, and none is let go
+    // or taken in until they are answered.
     expect([titles(), patch.mock.calls.length]).toEqual([[], 4]);
     expect(screen.getByTestId('my-work-batch-count')).toHaveTextContent('Updating: 0 of 7');
     await press('my-work-batch-claim');
     await press('my-work-batch-clear');
+    await look('unassigned');
+    await press('my-work-choose-shown');
+    expect(chosen()).toEqual([false]);
+    await choose('Nobody');
+    expect(chosen()).toEqual([false]);
+    await look('assigned');
     answer();
     await waitFor(() => {
       expect(said()).toMatch(/^Updated: 5\. Not updated: 2\. You can try again/);
@@ -186,6 +193,30 @@ describe('several cards together', () => {
     answer();
     await settle();
     expect([patch.mock.calls.length, chosen()]).toEqual([1, [false, true]]);
+  });
+
+  it('lets go of a card that repeats and went on to its next day with no answer', async () => {
+    const made = await world();
+    const recurrence = { every: 1, unit: 'week', anchor: 'due', mode: 'advance_due' } as const;
+    await made.backend.patchCard(made.boardId, made.late.id, { recurrence });
+    await made.addCard('Once', '2026-12-20');
+    open(made);
+    await list();
+    const write = made.backend.patchCard.bind(made.backend);
+    vi.spyOn(made.backend, 'patchCard').mockImplementation(async (boardId, id, patch) => {
+      if (id === made.late.id) await write(boardId, id, patch);
+      throw refused(0);
+    });
+    await press('my-work-choose-shown');
+    await press('my-work-batch-done');
+    await waitFor(() => {
+      expect(said()).toMatch(/^Not updated: 2\. You can try again/);
+    });
+    // Late is open again and a week on: the same press would do that one too.
+    expect([titles(), chosen()]).toEqual([
+      ['Once', 'Late'],
+      [true, false],
+    ]);
   });
 
   it.each([

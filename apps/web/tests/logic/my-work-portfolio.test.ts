@@ -146,7 +146,7 @@ describe('an action on several cards', () => {
     expect([plan.settled, plan.skipped]).toEqual([settled, ['bare', 'fixed']]);
   });
 
-  it('takes the reader off every property that has them, and nobody else', () => {
+  it('takes the reader off every property that has them, and gives them no second one', () => {
     const types = ['multiPerson', 'multiPerson', 'person'];
     const board = { cardProperties: [OWNER, ...types.map((type, at) => property(`p${at}`, type))] };
     const held = { owner: 'you', p0: ['you', 'me', 'them'], p1: ['me'], p2: 'me' };
@@ -156,6 +156,9 @@ describe('an action on several cards', () => {
       { updatedProperties: { p0: ['you', 'them'] }, deletedProperties: ['p1', 'p2'] },
     ]);
     expect([plan.settled, plan.skipped]).toEqual([['theirs'], []]);
+    const claimed = planBatch(cards, { kind: 'claim' }, { me: 'me', timeZone: SEOUL });
+    expect(claimed.changes.map(({ item: { card } }) => card.id)).toEqual(['theirs']);
+    expect(claimed.settled).toEqual(['mine']);
   });
 
   it('runs in their order, no more at a time than asked', async () => {

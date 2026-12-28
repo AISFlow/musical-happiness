@@ -146,7 +146,6 @@
 
   /** Lets the cards chosen go; a focus on their bar goes to the first of them. */
   function clearChosen(): void {
-    if (triage.run) return;
     const at = view.entries.findIndex(
       (entry) => entry.kind === 'card' && triage.has(entry.item.card.id),
     );
@@ -283,6 +282,7 @@
           {view}
           boards={store.boards}
           locale={workspace.locale}
+          busy={triage.run !== undefined}
           onChooseShown={() => {
             if (!triage.chooseShown()) sayFull();
           }}
@@ -300,6 +300,7 @@
           reader={view.reader}
           {context}
           saving={store.saving}
+          busy={triage.run !== undefined}
           isChosen={(cardId: string) => triage.has(cardId)}
           isPlanned={(cardId: string) => isPlannedToday?.(cardId) ?? false}
           {actions}
@@ -325,7 +326,7 @@
         <EmptyState title={LENS_EMPTY[view.lens]()} testId="my-work-empty" />
       {/if}
       <div class="dock">
-        <p role="status" class:said data-testid="my-work-said">{said}</p>
+        <p role="status" class={{ said }} data-testid="my-work-said">{said}</p>
         {#if triage.count > 0 || triage.run}
           <MyWorkBatchBar
             {triage}

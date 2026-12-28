@@ -4,14 +4,15 @@
  * again and no others.
  *
  * A card that leaves the list (another lens, a day looked at, a reading) leaves the choice, and
- * does not come back chosen with it. While an action is under way it may well: done, a card is
- * gone from the list at once, and is back if that fails.
+ * does not come back chosen with it. While an action is under way the choice stands: done, a card
+ * is gone from the list at once, and is back if that fails.
  */
 import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 
-import { planBatch, type BatchAction } from '$lib/logic/my-work-batch.ts';
+import { planBatch, type BatchAction, type WorkChange } from '$lib/logic/my-work-batch.ts';
 import type { WorkItem } from '$lib/logic/my-work.ts';
+import { cardRecurrence } from '$lib/logic/wire.ts';
 import { CARD_BATCH_LIMIT } from '$lib/state/backend.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -54,6 +55,7 @@ export class WorkTriage {
 
   /** Takes a card in, or out when it was in; false where no more may be chosen. */
   toggle(cardId: string): boolean {
+    if (this.run) return true;
     if (this.#chosen.delete(cardId)) return true;
     if (this.#chosen.size >= CARD_BATCH_LIMIT) return false;
     this.#chosen.add(cardId);
@@ -62,15 +64,13 @@ export class WorkTriage {
 
   /** Chooses the cards of the list from its top; false where not all of them may be. */
   chooseShown(): boolean {
-    this.clear();
+    if (this.run) return true;
     const { shown } = this.#view;
-    for (const { card } of shown) {
-      if (this.#chosen.size < CARD_BATCH_LIMIT) this.#chosen.add(card.id);
-    }
-    return shown.every(({ card }) => this.has(card.id));
+    this.clear();
+    for (const { card } of shown.slice(0, CARD_BATCH_LIMIT)) this.#chosen.add(card.id);
+    return shown.length <= CARD_BATCH_LIMIT;
   }
 
-  /** Lets all go; not while an action is under way, which leaves the refused chosen. */
   clear(): void {
     if (!this.run) this.#chosen.clear();
   }
@@ -83,6 +83,18 @@ export class WorkTriage {
       const kept = items.map(({ card }) => card.id).filter((id) => this.has(id));
       for (const id of [...this.#chosen]) if (!kept.includes(id)) this.#chosen.delete(id);
     });
+  }
+
+  /**
+   * Lets go of a card that repeats and is another than was sent: it may have been done though no
+   * answer said so, and stand at its next day, which the same press would do as well.
+   */
+  #letMovedGo(changes: readonly WorkChange[]): void {
+    for (const { item } of changes) {
+      const { id, updatedAt } = item.card;
+      const now = this.#view.items.find(({ card }) => card.id === id)?.card;
+      if (now && cardRecurrence(now) && now.updatedAt > updatedAt) this.#chosen.delete(id);
+    }
   }
 
   /** Does `action` to every card chosen, and tells what came of it; nothing while one is under way. */
@@ -108,6 +120,7 @@ export class WorkTriage {
       this.run = { total, answered };
     });
     this.run = undefined;
+    if (action.kind === 'done') this.#letMovedGo(changes);
     this.keepShown();
     const kept = failed.filter((id) => this.has(id)).length;
     return { updated, failed: failed.length, kept, skipped: skipped.length };

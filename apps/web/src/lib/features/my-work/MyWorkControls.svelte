@@ -17,10 +17,12 @@
     view: MyWorkView;
     boards: readonly Container[];
     locale: string;
+    /** Cards are being changed together. */
+    busy: boolean;
     onChooseShown: () => void;
   }
 
-  let { view, boards, locale, onChooseShown }: Props = $props();
+  let { view, boards, locale, busy, onChooseShown }: Props = $props();
 
   const uid = $props.id();
   const tiles = $derived([
@@ -134,8 +136,9 @@
     {/if}
     <Button
       variant="outline"
-      class="ml-auto roomy:min-h-touch"
+      class="ml-auto aria-disabled:opacity-50 roomy:min-h-touch"
       disabled={view.items.length === 0}
+      aria-disabled={busy ? 'true' : undefined}
       data-testid="my-work-choose-shown"
       onclick={onChooseShown}
     >

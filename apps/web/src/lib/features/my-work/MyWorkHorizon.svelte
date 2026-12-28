@@ -55,9 +55,7 @@
   {#each cells as { key, count, share, late, name, day, long } (key)}
     <button
       type="button"
-      class="cell roomy:min-h-touch"
-      class:late
-      class:none={count === 0}
+      class={['cell roomy:min-h-touch', { late, none: count === 0 }]}
       tabindex={key === stop ? 0 : -1}
       aria-pressed={key === view.due}
       aria-label={m.my_work_horizon_day({ day: long, count })}

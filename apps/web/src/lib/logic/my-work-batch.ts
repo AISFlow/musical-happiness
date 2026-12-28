@@ -5,7 +5,6 @@
  */
 import type { CalendarDate } from './dates.ts';
 import {
-  claimOf,
   claimPatch,
   donePatch,
   dueDayPatch,
@@ -55,12 +54,11 @@ function stepOf(
   }
   if (action.kind === 'done') return item.done ? 'settled' : donePatch(item);
   if (item.on.people.length === 0) return undefined;
-  // The button of a row turns whose a card is to and fro, by one property. Of several, each goes
-  // the one way, and out of every property: a card is the reader's (`assignees`) by any.
-  if (action.kind === 'unassign') {
-    return item.assignees.includes(me) ? leavePatch(item, me) : 'settled';
-  }
-  return claimOf(item, me) === 'unassign' ? 'settled' : claimPatch(item, me);
+  // The button of a row turns whose a card is to and fro, by its first property of people. Of
+  // several, each goes the one way, and a card is the reader's (`assignees`) by any property.
+  const isMine = item.assignees.includes(me);
+  if (isMine === (action.kind === 'claim')) return 'settled';
+  return isMine ? leavePatch(item, me) : claimPatch(item, me);
 }
 
 export function planBatch(
