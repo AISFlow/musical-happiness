@@ -49,7 +49,7 @@ test.describe('what a view shows', () => {
     await open(page, '/', 'Status board');
     const all = await properties(page);
     const phase = all.Phase?.id ?? '';
-    expect((await fields(page)).shownProperties).not.toContain(phase);
+    await expect.poll(async () => (await fields(page)).shownProperties).not.toContain(phase);
 
     await openTool(page, 'properties');
     const panel = page.getByTestId('properties-panel');
@@ -81,7 +81,7 @@ test.describe('what a view shows', () => {
     await are(true, true);
     await undo(page);
     await are(false, true);
-    expect((await fields(page)).shownProperties).not.toContain(phase);
+    await expect.poll(async () => (await fields(page)).shownProperties).not.toContain(phase);
   });
 
   test('grouping by another property starts its columns over, and one undo takes it back', async ({
@@ -117,7 +117,9 @@ test.describe('what a view shows', () => {
 
     await undo(page);
     await isGroupedBy(page, all.Status?.id);
-    expect(await fields(page)).toMatchObject({ visibleGroups, hiddenGroups: [firstStatus] });
+    await expect
+      .poll(() => fields(page))
+      .toMatchObject({ visibleGroups, hiddenGroups: [firstStatus] });
   });
 });
 
@@ -222,7 +224,7 @@ test.describe('filter', () => {
     await expect(everyOne).toBeChecked();
     await match.getByRole('radio', { name: 'Any condition' }).click();
     await expect(cards(page)).toHaveCount(5);
-    expect((await fields(page)).filter.operation).toBe('or');
+    await expect.poll(async () => (await fields(page)).filter.operation).toBe('or');
 
     // Undo: back to "all", then the text goes, then the condition on the title.
     await undo(page);
@@ -280,10 +282,12 @@ test.describe('sort', () => {
     // A second sort only orders what the first leaves equal: here nothing.
     await addSort(page, 'Phase');
     await stand(page, descending);
-    expect((await fields(page)).sort).toEqual([
-      { propertyId: '__title', reversed: true },
-      { propertyId: phaseId, reversed: false },
-    ]);
+    await expect
+      .poll(async () => (await fields(page)).sort)
+      .toEqual([
+        { propertyId: '__title', reversed: true },
+        { propertyId: phaseId, reversed: false },
+      ]);
 
     // Moved up, the phase decides first and the title, still reversed, within it.
     const byPhase = sortEditor(page).locator(`[data-sort="${phaseId}"]`);

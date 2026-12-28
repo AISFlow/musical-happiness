@@ -8,6 +8,7 @@ import type { BackendError } from '../src/lib/state/backend.ts';
 
 import {
   cardMenu,
+  cardStands,
   commentField,
   comments,
   dialog,
@@ -196,9 +197,9 @@ test('an upload shows how far it is, in place and in the stack, and can be given
   page,
 }) => {
   await openTaskCard(page);
-  // Wait for the body room and editor to settle before slowing backend latency for the upload,
-  // or the slow-join status line can appear mid-click and shift the attachments section down.
-  await expect(page.getByTestId('card-body')).toHaveAttribute('data-editor', 'ready');
+  // Before the backend is slowed down for the upload: a slow join of the body's room says so in
+  // a line of its own, which would push the attachments down under a click.
+  await cardStands(page);
   const section = page.getByTestId('card-attachments');
   const uploads = section.locator('[data-upload]');
   const file = (name: string): { name: string; mimeType: string; buffer: Buffer } => ({
@@ -243,6 +244,8 @@ test('an upload shows how far it is, in place and in the stack, and can be given
 
 test('files dropped on the attachments are attached', async ({ page }) => {
   await openTaskCard(page);
+  // The place of the button is measured, and dropped on: the body above it is all there.
+  await cardStands(page);
   // Expand sub-cards first so a relocated drop zone would move below `card-subcards`.
   await page.getByTestId('card-subcards-add').click();
   await expect(page.getByTestId('card-subcards')).toBeVisible();

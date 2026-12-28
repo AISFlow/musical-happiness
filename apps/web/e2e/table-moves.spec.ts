@@ -119,7 +119,9 @@ test.describe('columns', () => {
     await carry(page, grip, { x: 30, y: 0 }, { x: grip.x + 60, y: grip.y });
     // The table follows while it is dragged, and nothing is stored yet.
     await expect.poll(width).toBe(210);
-    expect((await storedView(page, opened)).columnWidths[status]).toBeUndefined();
+    await expect
+      .poll(async () => (await storedView(page, opened)).columnWidths[status])
+      .toBeUndefined();
     await page.mouse.up();
     await keeps(page, opened, { columnWidths: { [status]: 210 } });
     await expect.poll(width).toBe(210);
@@ -205,7 +207,9 @@ test.describe('columns', () => {
     // Escape puts a carried column back.
     for (const key of ['Space', 'ArrowLeft', 'Escape']) await page.keyboard.press(key);
     await expect(table(page)).not.toHaveAttribute('data-dragging');
-    expect((await storedView(page, opened)).shownProperties).toEqual(firstMoved(before));
+    await expect
+      .poll(async () => (await storedView(page, opened)).shownProperties)
+      .toEqual(firstMoved(before));
   });
 
   test('the menu of a heading sorts the view by its column', async ({ page }) => {

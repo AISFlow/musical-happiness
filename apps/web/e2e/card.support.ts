@@ -72,6 +72,22 @@ export const comments = (page: Page): Locator =>
 export const wayOut = (page: Page): Locator =>
   page.getByTestId(stageHere() === 'compact' ? 'card-back' : 'card-close');
 
+/**
+ * Waits until what a card draws late is there: the editor of its body with the line under it, and
+ * the comments. Each pushes what is below it down, "Attach" and "Sub-cards" among it, and a press on what is
+ * pushed away meanwhile gives it the focus and no click.
+ */
+export async function cardStands(page: Page): Promise<Locator> {
+  const frame = dialog(page);
+  await expect(frame).toBeVisible({ timeout: 20_000 });
+  const body = frame.getByTestId('card-body');
+  await expect(body).toHaveAttribute('data-editor', 'ready', { timeout: 20_000 });
+  await expect(body.getByTestId('doc-info')).toBeVisible();
+  await expect(frame.getByTestId('card-comments')).toBeVisible();
+  await atRest(frame);
+  return frame;
+}
+
 /** The editor of the body, once the piece of the app that holds it has arrived. */
 export async function bodyEditor(page: Page): Promise<Locator> {
   await expect(page.getByTestId('card-body')).toHaveAttribute('data-editor', 'ready');

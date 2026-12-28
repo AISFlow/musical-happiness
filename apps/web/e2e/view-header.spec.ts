@@ -230,11 +230,11 @@ test.describe('views', () => {
     await showView(page, 'Task table');
     await expect(page).not.toHaveURL(first);
     const overview = page.url();
-    expect((await storedView(page)).title).toBe('Task table');
+    await expect.poll(async () => (await storedView(page)).title).toBe('Task table');
 
     // The address is the view: loaded on its own it shows the same one.
     await open(page, overview);
-    expect((await storedView(page)).title).toBe('Task table');
+    await expect.poll(async () => (await storedView(page)).title).toBe('Task table');
     await expect(tool(page, 'views')).toHaveText('Task table');
     await tool(page, 'views').click();
     const shown = listed(page).filter({ hasText: 'Task table' });
@@ -278,14 +278,14 @@ test.describe('views', () => {
     await name.fill('Not this');
     await name.press('Escape');
     await expect(name).toBeHidden();
-    expect((await storedView(page)).title).toBe('Mine');
+    await expect.poll(async () => (await storedView(page)).title).toBe('Mine');
 
     // Copied: the copy is shown.
     const original = page.url();
     await viewCommand(page, 'duplicate');
     await expect(page).not.toHaveURL(original);
     await isTitled(page, 'Mine copy');
-    expect((await fields(page)).shownProperties).toEqual(everyProperty);
+    await expect.poll(async () => (await fields(page)).shownProperties).toEqual(everyProperty);
 
     // Deleted, after asking: another view of the board is shown.
     const copy = page.url();
@@ -579,7 +579,7 @@ test.describe('a board the reader may only look at', () => {
     await closeTop(page);
 
     await showView(page, 'By subject');
-    expect((await storedView(page)).title).toBe('By subject');
+    await expect.poll(async () => (await storedView(page)).title).toBe('By subject');
     // The list switches views and offers nothing else: its lines are the five views.
     await tool(page, 'views').click();
     await expect(page.getByRole('menuitem')).toHaveCount(5);
@@ -622,7 +622,7 @@ test.describe('while the window changes size', () => {
     const text = titleValue(await addCondition(page, 'Title', 'contains'));
     const holds = async (...values: string[]): Promise<void> => {
       const contains = { propertyId: 'title', condition: 'contains', values };
-      expect((await fields(page)).filter.filters).toEqual([contains]);
+      await expect.poll(async () => (await fields(page)).filter.filters).toEqual([contains]);
     };
     await text.pressSequentially('scope');
     await holds();
@@ -708,7 +708,7 @@ test.describe('while the window changes size', () => {
     await resize(page, 700);
     await expect(sheet(page)).toHaveCount(0);
     await expect(name).toHaveValue('Half typed');
-    expect((await storedView(page)).title).toBe('Status board');
+    await expect.poll(async () => (await storedView(page)).title).toBe('Status board');
     await name.press('Enter');
     await isTitled(page, 'Half typed');
   });

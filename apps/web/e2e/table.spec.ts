@@ -545,7 +545,7 @@ test.describe('a board the reader may only look at', () => {
     await expect(titles).not.toHaveCount(0);
     await heading.getByRole('button', { name: /^Collapse / }).click();
     await expect(titles).toHaveCount(0);
-    expect((await storedView(page, opened)).collapsedGroups).toEqual([]);
+    await expect.poll(async () => (await storedView(page, opened)).collapsedGroups).toEqual([]);
   });
 });
 

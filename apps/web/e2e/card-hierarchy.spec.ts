@@ -10,6 +10,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { boardPath } from './address.ts';
+import { cardStands } from './card.support.ts';
 import { addGantt, bars, clearDates, gantt, NOW, setDates, WELCOME } from './gantt.support.ts';
 import { openView } from './kanban.support.ts';
 import { atRest, chooseFromMenu, pressInBar } from './shell.support.ts';
@@ -70,22 +71,6 @@ async function seedPlace(page: Page, boardTitle: string): Promise<Place> {
       cards,
     };
   }, boardTitle);
-}
-
-/**
- * Waits until what a card draws late is there: the editor of its body with the line under it, and
- * the comments. Each pushes what is below it down, "Sub-cards" among it, and a press on what is
- * pushed away meanwhile gives it the focus and no click.
- */
-async function cardStands(page: Page): Promise<Locator> {
-  const dialog = page.getByTestId('card-dialog');
-  await expect(dialog).toBeVisible({ timeout: 20_000 });
-  const body = dialog.getByTestId('card-body');
-  await expect(body).toHaveAttribute('data-editor', 'ready', { timeout: 20_000 });
-  await expect(body.getByTestId('doc-info')).toBeVisible();
-  await expect(dialog.getByTestId('card-comments')).toBeVisible();
-  await atRest(dialog);
-  return dialog;
 }
 
 /** Goes from the card shown to another in the same dialog: `crumbs` are the cards above it then. */
