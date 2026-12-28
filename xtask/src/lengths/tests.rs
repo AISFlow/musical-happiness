@@ -84,16 +84,16 @@ fn what_is_at_its_limit_is_within_it() {
 #[test]
 fn a_long_file_and_a_long_function_are_refused() {
     let measured = [
-        file(CODE, 1001),
-        file("crates/a/tests/api/main.rs", 2001),
+        file(CODE, 871),
+        file("crates/a/tests/api/main.rs", 1601),
         function("grown", 101, 7),
         function("tests::a_scene", 201, 900),
     ];
     assert_eq!(
         judge(&measured),
         [
-            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 1001 lines, the limit is 1000",
-            "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 2001 lines, the limit is 2000",
+            "crates/a/src/lib.rs:1: crates/a/src/lib.rs has 871 lines, the limit is 870",
+            "crates/a/tests/api/main.rs:1: crates/a/tests/api/main.rs has 1601 lines, the limit is 1600",
             "crates/a/src/lib.rs:7: crates/a/src/lib.rs: fn grown has 101 lines, the limit is 100",
             "crates/a/src/lib.rs:900: crates/a/src/lib.rs: fn tests::a_scene has 201 lines, the limit is 200",
         ]
@@ -338,12 +338,14 @@ fn a_file_is_measured_in_lines() {
 #[test]
 fn planted_long_code_is_found_in_a_workspace() {
     let root = scratch("lengths-workspace");
+    let within = "// a line\n".repeat(MAX_FILE_LINES);
+    let over = format!("{within}// a line\n");
     write(&root, "crates/a/src/lib.rs", &long("planted", 101));
-    write(&root, "crates/a/src/long.rs", &"// a line\n".repeat(1001));
+    write(&root, "crates/a/src/long.rs", &over);
     write(
         &root,
         "crates/a/tests/it.rs",
-        &format!("{}{}", long("scene", 200), "// a line\n".repeat(801)),
+        &format!("{}{within}", long("scene", 200)),
     );
     write(&root, "crates/a/assets/data.txt", &"a line\n".repeat(5000));
     write(&root, "xtask/src/main.rs", "fn main() {}\n");
@@ -351,7 +353,7 @@ fn planted_long_code_is_found_in_a_workspace() {
     assert_eq!(
         differences(&root),
         [
-            "crates/a/src/long.rs:1: crates/a/src/long.rs has 1001 lines, the limit is 1000",
+            "crates/a/src/long.rs:1: crates/a/src/long.rs has 871 lines, the limit is 870",
             "crates/a/src/lib.rs:1: crates/a/src/lib.rs: fn planted has 101 lines, the limit is 100",
         ],
         "a test file and a test of that length are within their limits, and only Rust is measured"
@@ -362,7 +364,7 @@ fn planted_long_code_is_found_in_a_workspace() {
         "2 files or functions are over their limit"
     );
 
-    write(&root, "crates/a/src/long.rs", &"// a line\n".repeat(1000));
+    write(&root, "crates/a/src/long.rs", &within);
     write(&root, "crates/a/src/lib.rs", &long("planted", 100));
     run(&root).expect("the step passes once both are within their limits");
 

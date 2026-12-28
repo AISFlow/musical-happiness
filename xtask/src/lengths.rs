@@ -16,21 +16,22 @@ use crate::files;
 use crate::steps;
 
 /// The most lines a file may have.
-pub(crate) const MAX_FILE_LINES: usize = 1000;
+pub(crate) const MAX_FILE_LINES: usize = 870;
 
 /// The most lines a function may have, from the line of its `fn` to the line of its
 /// closing brace, comments and empty lines included. (clippy's `too_many_lines`, which
 /// the workspace has on as well, counts 100 lines of code alone; this is the stricter.)
 pub(crate) const MAX_FUNCTION_LINES: usize = 100;
 
-/// The most lines a file of tests may have (see [`is_test_file`]). Tests get twice the
-/// limits of the code: a test file is a list of cases that are read one at a time, and
-/// a test is often one long scene.
-pub(crate) const MAX_TEST_FILE_LINES: usize = 2 * MAX_FILE_LINES;
+/// The most lines a file of tests may have (see [`is_test_file`]): more than code may,
+/// as a test file is a list of cases that are read one at a time. It is a number of its
+/// own, so that either limit is lowered alone.
+pub(crate) const MAX_TEST_FILE_LINES: usize = 1600;
 
-/// The most lines a function of tests may have: one in a file of tests, or in a module
-/// named `tests`. The step refuses a module of that name that is not `#[cfg(test)]`,
-/// and a function, a type or a trait of that name, so that the name says it.
+/// The most lines a function of tests may have, twice what one of code may, as a test is
+/// often one long scene: one in a file of tests, or in a module named `tests`. The step
+/// refuses a module of that name that is not `#[cfg(test)]`, and a function, a type or a
+/// trait of that name, so that the name says it.
 pub(crate) const MAX_TEST_FUNCTION_LINES: usize = 2 * MAX_FUNCTION_LINES;
 
 /// The name of the module that holds tests.

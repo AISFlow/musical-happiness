@@ -1,27 +1,62 @@
 //! What an agent writes through the MCP server: as the routes write it, kept as the
 //! agent's version after the body before, added to a body people type in without
-//! taking what they typed, and refused where the routes refuse it.
+//! taking what they typed, and refused where the routes refuse it. How the steps of any
+//! test call a tool ([`tool_answer`], [`protocol_error`]) is here too.
 
+use reqwest::StatusCode;
+use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use crate::api_tokens::agent_writing;
 use crate::body_versions::versions;
-use crate::card_recurrence::{DUE, STATUS, chores, weekly};
-use crate::common::{
-    Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID,
-};
-use crate::mcp::{agent_of, call, called, refused, request, send};
+use crate::card_recurrence::{chores, weekly};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TestServer, UNKNOWN_ID};
+use crate::mcp::{agent_of, call, request, send};
 use crate::rooms::{QUIET, paragraphs, two_in_a_room};
+use crate::steps::Steps;
 
-/// Whether `text` says each of `words`.
+/// What the result of a call of `tool` says, and its status: 200, or that of the problem.
+///
+/// # Panics
+///
+/// Panics where `isError` is no boolean: whether a call was refused is not to be guessed.
 #[track_caller]
-fn check_says(text: &Value, words: &[&str]) {
-    let text = text
-        .as_str()
-        .map_or_else(|| text.to_string(), str::to_owned);
-    for word in words {
-        assert!(text.contains(word), "{word} in {text}");
+pub(crate) fn told_by(tool: &str, result: &Value) -> (StatusCode, String) {
+    let said = result["content"][0]["text"].as_str().expect("a text");
+    let refused = result["isError"].as_bool();
+    if !refused.unwrap_or_else(|| panic!("{tool}: `isError` is no boolean")) {
+        return (StatusCode::OK, said.to_owned());
     }
+    let problem: Value = serde_json::from_str(said).expect("the text is JSON");
+    let status = problem["status"].as_u64().map(u16::try_from);
+    let status = status.expect("a status").expect("one of HTTP");
+    assert!(status >= 400, "{tool} is refused with {status}");
+    let status = StatusCode::from_u16(status).expect("a status of HTTP");
+    (status, said.to_owned())
+}
+
+/// An answer that no route gives: it has no headers, and its path is a name.
+pub(crate) fn plain(name: &str, (status, body): (StatusCode, String)) -> ApiResponse {
+    ApiResponse {
+        path: name.to_owned(),
+        status,
+        headers: HeaderMap::new(),
+        body: body.into_bytes(),
+    }
+}
+
+/// What a tool says to a call, or the problem it refuses it with ([`told_by`]).
+pub(crate) async fn tool_answer(client: &Client, tool: &str, arguments: &Value) -> ApiResponse {
+    plain(tool, told_by(tool, &call(client, tool, arguments).await))
+}
+
+/// The error of the protocol for a call that is none of the tool.
+pub(crate) async fn protocol_error(client: &Client, tool: &str, arguments: &Value) -> ApiResponse {
+    let params = json!({"name": tool, "arguments": arguments});
+    let answer = send(client, &request("tools/call", &params)).await;
+    let error = answer.value()["error"].clone();
+    assert!(error.is_object(), "{tool}: the protocol refuses nothing");
+    plain(tool, (answer.status, error.to_string()))
 }
 
 /// Whether one of `kept` is the agent's, named by its token.
@@ -34,392 +69,170 @@ fn check_an_agents_version(kept: &[Value]) {
     );
 }
 
+/// The steps on a server, with an `agent` that writes for `client`, and the first user's
+/// private containers of each kind: `board` with a `card` of that title, `wiki` and `course`.
+async fn with_an_agent(ts: &TestServer, client: &Client, title: &str) -> Steps {
+    let mut steps = Steps::of(ts);
+    steps.name("title", title);
+    let asked = r#"
+POST {ws}/boards {"visibility": "private"} => 201 | board=/id
+POST {ws}/boards/{board}/cards {"title": "{title}"} => 201 | card=/id
+POST {ws}/wikis {"visibility": "private", "title": "wikis"} => 201 | wiki=/id
+POST {ws}/courses {"visibility": "private", "title": "courses"} => 201 | course=/id"#;
+    steps.run(asked).await;
+    steps.person("agent", &agent_writing(ts, client).await);
+    steps
+}
+
 #[tokio::test]
 async fn markdown_added_to_a_card_people_type_in_keeps_what_they_typed_and_is_the_agents() {
     let th = Setup::native().start().await.init_basic().await;
     let (table, mut one, mut two) = two_in_a_room(&th, &paragraphs(&["before"])).await;
     let epochs = (one.epoch, two.epoch);
     let unsent = one.editor().append_paragraph("typed by one");
-    let agent = agent_writing(&th, &th.client).await;
-    let card = |more: Value| {
-        let mut arguments = json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": table.card_id});
-        arguments
-            .as_object_mut()
-            .expect("an object")
-            .extend(more.as_object().expect("an object").clone());
-        arguments
-    };
+    let mut steps = Steps::of(&th);
+    steps.person("agent", &agent_writing(&th, &th.client).await);
+    steps.name("c", &table.card_id);
 
     // Written whole, the body would lose what they typed.
-    let read: Value = th
-        .client
-        .get(&format!("{TEST_WS}/cards/{}", table.card_id))
-        .await
-        .ok_json();
-    let problem = refused(
-        &agent,
-        "save_card",
-        &card(json!({"bodyMarkdown": "whole", "readAt": read["updatedAt"]})),
-    )
-    .await;
-    assert_eq!(problem["reason"], "room_has_active_editors", "{problem}");
-
-    let added = called(
-        &agent,
-        "save_card",
-        &card(json!({"appendMarkdown": "From the **agent**"})),
-    )
-    .await;
-    check_says(&added["bodyMarkdown"], &["before", "agent"]);
+    let asked = r#"
+GET {ws}/cards/{c} => 200 | read=/updatedAt
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{c}", "bodyMarkdown": "whole", "readAt": {read}}
+  => 409 | because room_has_active_editors
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{c}", "appendMarkdown": "From the **agent**"} => 200
+  | /bodyMarkdown with before | /bodyMarkdown with agent"#;
+    steps.run(asked).await;
     while one.step(QUIET).await {}
     while two.step(QUIET).await {}
-    assert_eq!(
-        (one.epoch, two.epoch),
-        epochs,
-        "nobody loads the document anew"
-    );
+    let now = (one.epoch, two.epoch);
+    assert_eq!(now, epochs, "nobody loads the document anew");
     assert!(one.editor.is_some() && two.editor.is_some(), "no docReset");
     one.send_update(&unsent).await;
     one.text("docAck").await;
     while two.step(QUIET).await {}
     assert_eq!(one.body(), two.body(), "the editors hold one document");
-    th.app
-        .collab()
-        .close(&th.app, &table.card_id)
-        .await
-        .expect("closed");
-    let stored = called(
-        &agent,
-        "get_item",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "card", "id": table.card_id}),
-    )
-    .await;
-    check_says(
-        &stored["item"]["bodyMarkdown"],
-        &["before", "typed by one", "agent"],
-    );
+    let closed = th.app.collab().close(&th.app, &table.card_id).await;
+    closed.expect("closed");
+    let asked = r#"
+agent: TOOL get_item {"workspaceId": "{workspace}", "kind": "card", "id": "{c}"} => 200
+  | /item/bodyMarkdown with before | /item/bodyMarkdown with typed by one | /item/bodyMarkdown with agent"#;
+    steps.run(asked).await;
     check_an_agents_version(&versions(&th.client, &table.card_id).await);
 
     // The fields first, then what is added; and never both bodies at once.
-    let renamed = called(
-        &agent,
-        "save_card",
-        &card(json!({"title": "renamed", "appendMarkdown": "and more"})),
-    )
-    .await;
-    assert_eq!(renamed["title"], "renamed", "{renamed}");
-    check_says(&renamed["bodyMarkdown"], &["agent", "and more"]);
-    let params = json!({"name": "save_card", "arguments":
-        card(json!({"bodyMarkdown": "a", "appendMarkdown": "b", "readAt": 1}))});
-    let answer: Value = agent
-        .post(
-            "/mcp",
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}),
-        )
-        .await
-        .ok_json();
-    assert_eq!(answer["error"]["code"], -32_602, "{answer}");
-
+    let asked = r#"
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{c}", "title": "renamed", "appendMarkdown": "and more"}
+  => 200 | /title is "renamed" | /bodyMarkdown with agent | /bodyMarkdown with and more
+agent: POST /mcp {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "save_card", "arguments":
+  {"workspaceId": "{workspace}", "cardId": "{c}", "bodyMarkdown": "a", "appendMarkdown": "b", "readAt": 1}}} => 200
+  | /error/code is -32602"#;
+    steps.run(asked).await;
     th.teardown().await;
-}
-
-/// Makes a wiki or course of `kind` in the test workspace as `client`.
-async fn container(client: &Client, kind: &str, visibility: &str) -> String {
-    let made: Value = client
-        .post(
-            &format!("{TEST_WS}/{kind}"),
-            &json!({"visibility": visibility, "title": kind}),
-        )
-        .await
-        .created_json();
-    made["id"].as_str().expect("an id").to_owned()
 }
 
 #[tokio::test]
 async fn a_page_is_made_written_and_added_to_as_the_agents_and_commented_on() {
     let th = Setup::native().start().await.init_basic().await;
-    let wiki = container(&th.client, "wikis", "private").await;
-    let agent = agent_writing(&th, &th.client).await;
-    let page = |more: Value| {
-        let mut arguments =
-            json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "page", "containerId": wiki});
-        arguments
-            .as_object_mut()
-            .expect("an object")
-            .extend(more.as_object().expect("an object").clone());
-        arguments
-    };
-
-    let made = called(
-        &agent,
-        "save_page_or_unit",
-        &page(json!({"title": "Notes", "bodyMarkdown": "# Notes\n\nfirst"})),
-    )
-    .await;
-    assert_eq!(made["title"], "Notes", "{made}");
-    check_says(&made["bodyMarkdown"], &["Notes", "first"]);
-    let page_id = made["id"].as_str().expect("an id").to_owned();
-    let added = called(
-        &agent,
-        "save_page_or_unit",
-        &page(json!({"id": page_id, "appendMarkdown": "second"})),
-    )
-    .await;
-    check_says(&added["bodyMarkdown"], &["first", "second"]);
-    let kept: Vec<Value> = th
-        .client
-        .get(&format!(
-            "{TEST_WS}/wikis/{wiki}/pages/{page_id}/body-versions"
-        ))
-        .await
-        .ok_json();
-    check_an_agents_version(&kept);
-    // Written whole as it was read: refused once it changed since.
-    let problem = refused(
-        &agent,
-        "save_page_or_unit",
-        &page(json!({"id": page_id, "bodyMarkdown": "over", "readAt": made["updatedAt"]})),
-    )
-    .await;
-    assert_eq!(problem["status"], 409, "{problem}");
-    // What is added to it takes none: it keeps what changed since. Nothing is added.
-    let alone = json!({"name": "save_page_or_unit",
-                       "arguments": page(json!({"id": page_id, "appendMarkdown": "late",
-                                                "readAt": made["updatedAt"]}))});
-    let answer: Value = send(&agent, &request("tools/call", &alone)).await.ok_json();
-    assert_eq!(answer["error"]["code"], -32602, "{answer}");
-    let read = called(
-        &agent,
-        "get_item",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "page", "containerId": wiki,
-                "id": page_id}),
-    )
-    .await;
-    assert!(
-        !read["item"]["bodyMarkdown"].to_string().contains("late"),
-        "{read}"
-    );
-
-    let comment = json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "page",
-                         "containerId": wiki, "itemId": page_id});
-    let mut posted = comment.clone();
-    posted["markdown"] = json!("Read it, **twice**.");
-    let written = called(&agent, "post_comment", &posted).await;
-    assert_eq!(written["agentTokenName"], "agent", "{written}");
-    check_says(&written["markdown"], &["twice"]);
-    let listed = called(&agent, "list_comments", &comment).await;
-    assert_eq!(listed["comments"][0]["id"], written["id"], "{listed}");
-    let by_route: Vec<Value> = th
-        .client
-        .get(&format!("{TEST_WS}/wikis/{wiki}/pages/{page_id}/comments"))
-        .await
-        .ok_json();
-    assert_eq!(by_route[0]["fields"]["agentTokenName"], "agent");
-    let mut empty = comment.clone();
-    empty["markdown"] = json!("   ");
-    let problem = refused(&agent, "post_comment", &empty).await;
-    assert_eq!(problem["status"], 400, "{problem}");
-
+    let mut steps = with_an_agent(&th, &th.client, "a card").await;
+    let page = r#""workspaceId": "{workspace}", "kind": "page", "containerId": "{wiki}""#;
+    steps.name("in-wiki", steps.filled(page));
+    let asked = r##"
+agent: TOOL save_page_or_unit {{in-wiki}, "title": "Notes", "bodyMarkdown": "# Notes\n\nfirst"} => 200
+  | /title is "Notes" | /bodyMarkdown with Notes | /bodyMarkdown with first | p=/id | made=/updatedAt
+agent: TOOL save_page_or_unit {{in-wiki}, "id": "{p}", "appendMarkdown": "second"} => 200
+  | /bodyMarkdown with first | /bodyMarkdown with second
+GET {ws}/wikis/{wiki}/pages/{p}/body-versions => 200 | some {"cause": "agent", "agentTokenName": "agent"}
+# Written whole as it was read: refused once it changed since.
+agent: TOOL save_page_or_unit {{in-wiki}, "id": "{p}", "bodyMarkdown": "over", "readAt": {made}} => 409
+# What is added to it takes none: it keeps what changed since. Nothing is added.
+agent: POST /mcp {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "save_page_or_unit",
+  "arguments": {{in-wiki}, "id": "{p}", "appendMarkdown": "late", "readAt": {made}}}} => 200 | /error/code is -32602
+agent: TOOL get_item {{in-wiki}, "id": "{p}"} => 200 | /item/bodyMarkdown with second | /item/bodyMarkdown without late
+agent: TOOL post_comment {{in-wiki}, "itemId": "{p}", "markdown": "Read it, **twice**."} => 200
+  | /agentTokenName is "agent" | /markdown with twice | said=/id
+agent: TOOL list_comments {{in-wiki}, "itemId": "{p}"} => 200 | /comments/0/id is "{said}"
+GET {ws}/wikis/{wiki}/pages/{p}/comments => 200 | /0/fields/agentTokenName is "agent"
+agent: TOOL post_comment {{in-wiki}, "itemId": "{p}", "markdown": "   "} => 400"##;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 #[tokio::test]
 async fn progress_is_recorded_in_a_course_the_caller_joined_and_refused_in_one_they_did_not() {
     let th = Setup::native().start().await.init_basic().await;
-    let mine = container(&th.client, "courses", "private").await;
-    let theirs = container(&th.client2, "courses", "open").await;
-    let their_unit: Value = th
-        .client2
-        .post(
-            &format!("{TEST_WS}/courses/{theirs}/units"),
-            &json!({"kind": "unit", "title": "Theirs"}),
-        )
-        .await
-        .created_json();
-    let their_unit = their_unit["id"].as_str().expect("an id");
-    let agent = agent_writing(&th, &th.client).await;
+    let mut steps = with_an_agent(&th, &th.client, "a card").await;
     let reader = agent_of(&th, &th.client, "read", &[TEST_WORKSPACE_ID]).await;
-
-    let made = called(
-        &agent,
-        "save_page_or_unit",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "unit", "containerId": mine,
-                "title": "Week 1", "bodyMarkdown": "Read chapter one.",
-                "progress": {"completed": true}}),
-    )
-    .await;
-    check_says(&made["bodyMarkdown"], &["chapter one"]);
-    assert!(made["myProgress"]["completedAt"].is_i64(), "{made}");
-    let outline = called(
-        &reader,
-        "get_outline",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "containerId": mine}),
-    )
-    .await;
-    assert_eq!(outline["kind"], "course", "{outline}");
-    assert!(outline["units"][0]["updatedAt"].is_i64(), "{outline}");
-    assert_eq!(outline["myProgress"].as_array().map(Vec::len), Some(1));
-
-    // Open to them, and not joined: read, with no progress of theirs, and none recorded.
-    let open = called(
-        &reader,
-        "get_outline",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "containerId": theirs}),
-    )
-    .await;
-    assert_eq!(open["myProgress"], json!([]), "{open}");
-    let problem = refused(
-        &agent,
-        "save_page_or_unit",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "unit", "containerId": theirs,
-                "id": their_unit, "progress": {"completed": true}}),
-    )
-    .await;
-    assert_eq!(problem["status"], 403, "{problem}");
-    let result = call(
-        &reader,
-        "get_item",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "unit", "containerId": theirs,
-                "id": their_unit}),
-    )
-    .await;
-    assert_eq!(result["isError"], false, "{result}");
-
+    steps.person("reader", &reader);
+    // The other's course is open to them, and not joined: read, with no progress of theirs,
+    // and none recorded.
+    let asked = r#"
+member: POST {ws}/courses {"visibility": "open", "title": "courses"} => 201 | theirs=/id
+member: POST {ws}/courses/{theirs}/units {"kind": "unit", "title": "Theirs"} => 201 | their-unit=/id
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "unit", "containerId": "{course}",
+  "title": "Week 1", "bodyMarkdown": "Read chapter one.", "progress": {"completed": true}} => 200
+  | /bodyMarkdown with chapter one | /myProgress/completedAt number
+reader: TOOL get_outline {"workspaceId": "{workspace}", "containerId": "{course}"} => 200
+  | /kind is "course" | /units/0/updatedAt number | /myProgress len 1
+reader: TOOL get_outline {"workspaceId": "{workspace}", "containerId": "{theirs}"} => 200 | /myProgress is []
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "unit", "containerId": "{theirs}",
+  "id": "{their-unit}", "progress": {"completed": true}} => 403
+reader: TOOL get_item {"workspaceId": "{workspace}", "kind": "unit", "containerId": "{theirs}",
+  "id": "{their-unit}"} => 200"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 #[tokio::test]
 async fn what_a_tool_refuses_it_writes_nothing_of() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let course = container(&th.client, "courses", "private").await;
-    let agent = agent_writing(&th, &th.client).await;
-
-    // A page whose body names a file its wiki does not have is not made.
-    let wiki = container(&th.client, "wikis", "private").await;
-    let problem = refused(
-        &agent,
-        "save_page_or_unit",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "page", "containerId": wiki,
-                "title": "half", "bodyMarkdown": format!("[gone](attachments/{UNKNOWN_ID})")}),
-    )
-    .await;
-    assert_eq!(problem["status"], 400, "{problem}");
-    let outline = called(
-        &agent,
-        "get_outline",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "containerId": wiki}),
-    )
-    .await;
-    assert_eq!(outline["pages"], json!([]), "no page was made: {outline}");
-    // A card made with what is added is made with it as its body; one that is there is
-    // not renamed when what it would add is refused.
-    let made = called(
-        &agent,
-        "save_card",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board.id, "title": "kept",
-                "appendMarkdown": "made with it"}),
-    )
-    .await;
-    check_says(&made["bodyMarkdown"], &["made with it"]);
-    let problem = refused(
-        &agent,
-        "save_card",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": made["id"], "title": "renamed",
-                "appendMarkdown": "   "}),
-    )
-    .await;
-    assert_eq!(problem["status"], 400, "{problem}");
-    let card: Value = th
-        .client
-        .get(&format!(
-            "{TEST_WS}/cards/{}",
-            made["id"].as_str().expect("an id")
-        ))
-        .await
-        .ok_json();
-    assert_eq!(card["title"], "kept", "{card}");
-
-    // A chapter has no body: one is not made with one.
-    for body in [json!({"bodyMarkdown": "x"}), json!({"appendMarkdown": "x"})] {
-        let mut arguments = json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "unit",
-                                   "containerId": course, "unitKind": "chapter",
-                                   "title": "Part one"});
-        arguments
-            .as_object_mut()
-            .expect("an object")
-            .extend(body.as_object().expect("an object").clone());
-        let problem = refused(&agent, "save_page_or_unit", &arguments).await;
-        assert_eq!(problem["status"], 400, "{body}: {problem}");
-    }
-    // Nor is one with progress: a chapter has none.
-    let problem = refused(
-        &agent,
-        "save_page_or_unit",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "unit", "containerId": course,
-                "unitKind": "chapter", "title": "Part two", "progress": {"completed": true}}),
-    )
-    .await;
-    assert_eq!(problem["status"], 400, "{problem}");
-    let outline = called(
-        &agent,
-        "get_outline",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "containerId": course}),
-    )
-    .await;
-    assert_eq!(
-        outline["units"],
-        json!([]),
-        "no chapter was made: {outline}"
-    );
-
+    let mut steps = with_an_agent(&th, &th.client, "a card").await;
+    let asked = r#"
+# A page whose body names a file its wiki does not have is not made.
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "page", "containerId": "{wiki}",
+  "title": "half", "bodyMarkdown": "[gone](attachments/{unknown})"} => 400
+agent: TOOL get_outline {"workspaceId": "{workspace}", "containerId": "{wiki}"} => 200 | /pages is []
+# A card made with what is added is made with it as its body; one that is there is
+# not renamed when what it would add is refused.
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{board}", "title": "kept",
+  "appendMarkdown": "made with it"} => 200 | /bodyMarkdown with made with it | made=/id
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{made}", "title": "renamed",
+  "appendMarkdown": "   "} => 400
+GET {ws}/cards/{made} => 200 | /title is "kept"
+# A chapter has no body: one is not made with one. Nor is one with progress.
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "unit", "containerId": "{course}",
+  "unitKind": "chapter", "title": "Part one", "bodyMarkdown": "x"} => 400
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "unit", "containerId": "{course}",
+  "unitKind": "chapter", "title": "Part one", "appendMarkdown": "x"} => 400
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "unit", "containerId": "{course}",
+  "unitKind": "chapter", "title": "Part two", "progress": {"completed": true}} => 400
+agent: TOOL get_outline {"workspaceId": "{workspace}", "containerId": "{course}"} => 200 | /units is []"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 #[tokio::test]
 async fn a_card_made_with_its_body_keeps_the_body_as_the_agents() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let agent = agent_writing(&th, &th.client).await;
-    for body in [
-        json!({"bodyMarkdown": "Made **whole**."}),
-        json!({"appendMarkdown": "Made by adding."}),
+    let mut steps = with_an_agent(&th, &th.client, "a card").await;
+    for (member, body) in [
+        ("bodyMarkdown", "Made **whole**."),
+        ("appendMarkdown", "Made by adding."),
     ] {
-        let mut arguments =
-            json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board.id, "title": "new"});
-        arguments
-            .as_object_mut()
-            .expect("an object")
-            .extend(body.as_object().expect("an object").clone());
-        let made = called(&agent, "save_card", &arguments).await;
-        check_says(&made["bodyMarkdown"], &["Made"]);
-        let card_id = made["id"].as_str().expect("an id");
-        check_an_agents_version(&versions(&th.client, card_id).await);
+        steps.name("member", member);
+        steps.name("body", body);
+        let asked = r#"
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{board}", "title": "new", "{member}": "{body}"} => 200
+  | /bodyMarkdown with Made | made=/id"#;
+        steps.run(asked).await;
+        check_an_agents_version(&versions(&th.client, steps.named("made")).await);
     }
-
     th.teardown().await;
 }
 
 #[tokio::test]
 async fn a_comment_that_names_nobody_or_someone_unseen_is_kept_and_read_without_their_name() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let card: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "talked of"}),
-        )
-        .await
-        .created_json();
-    let agent = agent_writing(&th, &th.client).await;
-    let mut named = vec![(UNKNOWN_ID.to_owned(), "ghost".to_owned())];
+    let mut steps = with_an_agent(&th, &th.client, "talked of").await;
     // An account of another organization is somebody, whom the reader does not see.
     let (theirs, _, _) = crate::workspaces::another_organization(&th).await;
     let mut stranger = fvoci_model::User {
@@ -428,99 +241,47 @@ async fn a_comment_that_names_nobody_or_someone_unseen_is_kept_and_read_without_
         email: "stranger.elsewhere@sample.com".to_owned(),
         ..fvoci_model::User::default()
     };
-    theirs
-        .create_user(&mut stranger)
-        .await
-        .expect("their user is stored");
-    named.push((stranger.id, stranger.username));
+    let stored = theirs.create_user(&mut stranger).await;
+    stored.expect("their user is stored");
 
-    let on_the_card = json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "card",
-                             "containerId": board.id, "itemId": card["id"]});
-    for (id, name) in &named {
-        let mut posted = on_the_card.clone();
-        posted["markdown"] = json!(format!("ask @[{name}](fvoci-user://{id})"));
-        let comment = called(&agent, "post_comment", &posted).await;
-        let said = comment["markdown"].as_str().expect("Markdown");
-        assert!(said.contains(&format!("fvoci-user://{id}")), "{comment}");
-        assert!(!said.contains(name.as_str()), "{comment}");
+    let on_the_card = r#""workspaceId": "{workspace}", "kind": "card", "containerId": "{board}", "itemId": "{card}""#;
+    steps.name("on-the-card", steps.filled(on_the_card));
+    for (id, name) in [(UNKNOWN_ID, "ghost"), (&stranger.id, &stranger.username)] {
+        steps.name("one", id);
+        steps.name("name", name);
+        let asked = r#"
+agent: TOOL post_comment {{on-the-card}, "markdown": "ask @[{name}](fvoci-user://{one})"} => 200
+  | /markdown with fvoci-user://{one} | without {name}"#;
+        steps.run(asked).await;
     }
-    let listed = called(&agent, "list_comments", &on_the_card).await;
-    let comments = listed["comments"].as_array().expect("comments");
-    assert_eq!(comments.len(), named.len(), "{listed}");
-    for (_, name) in &named {
-        assert!(!listed.to_string().contains(name.as_str()), "{listed}");
-    }
-
+    let asked = r"
+agent: TOOL list_comments {{on-the-card}} => 200 | /comments len 2 | without ghost | without stranger.elsewhere";
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 #[tokio::test]
 async fn an_agent_makes_a_card_repeat_completes_cards_alike_and_reads_what_was_done() {
     let th = Setup::native().start().await.init_basic().await;
-    let board_id = chores(&th.client).await;
-    let agent = agent_writing(&th, &th.client).await;
-    let made = called(
-        &agent,
-        "save_card",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board_id, "title": "water",
-                "recurrence": weekly(), "properties": {DUE: {"from": "2099-01-15"}}}),
-    )
-    .await;
-    assert_eq!(made["recurrence"], weekly(), "{made}");
-    let id = made["id"].as_str().expect("an identifier").to_owned();
-    let other = called(
-        &agent,
-        "save_card",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board_id, "title": "sweep"}),
-    )
-    .await;
-    let stopped = called(
-        &agent,
-        "save_card",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": other["id"], "recurrence": null}),
-    )
-    .await;
-    assert_eq!(stopped.get("recurrence"), None, "{stopped}");
-
-    let cards = |ids: Value| {
-        json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board_id, "cardIds": ids,
-               "properties": {STATUS: "done"}})
-    };
-    let done = called(&agent, "save_cards", &cards(json!([id, other["id"]]))).await;
-    assert_eq!(done["cards"].as_array().map(Vec::len), Some(2), "{done}");
-    let listed: Value = th
-        .client
-        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
-        .await
-        .ok_json();
-    assert_eq!(listed.as_array().map(Vec::len), Some(3), "one next card");
-    let problem = refused(&agent, "save_cards", &cards(json!([]))).await;
-    assert_eq!(problem["status"], 400, "{problem}");
-
-    let activity = called(
-        &agent,
-        "list_activity",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": id, "perPage": 1}),
-    )
-    .await;
-    let lines = activity["lines"].as_array().expect("lines");
-    assert_eq!(lines.len(), 1, "{activity}");
-    assert_eq!(
-        (
-            &lines[0]["kind"],
-            &lines[0]["after"],
-            &lines[0]["actorTokenName"]
-        ),
-        (&json!("property"), &json!("done"), &json!("agent")),
-        "{activity}"
-    );
-    let second = called(
-        &agent,
-        "list_activity",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": id, "page": 2, "perPage": 1}),
-    )
-    .await;
-    assert_eq!(second["lines"][0]["kind"], "created", "{second}");
+    let mut steps = with_an_agent(&th, &th.client, "a card").await;
+    steps.name("chores", chores(&th.client).await);
+    steps.name("weekly", weekly().to_string());
+    // Completed alike, one of the two has a next card.
+    let asked = r#"
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{chores}", "title": "water", "recurrence": {weekly},
+  "properties": {"due": {"from": "2099-01-15"}}} => 200 | /recurrence is {weekly} | water=/id
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{chores}", "title": "sweep"} => 200 | sweep=/id
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{sweep}", "recurrence": null} => 200 | lacks recurrence
+agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{chores}", "cardIds": ["{water}", "{sweep}"],
+  "properties": {"status": "done"}} => 200 | /cards len 2
+GET {ws}/boards/{chores}/cards => 200 | len 3
+agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{chores}", "cardIds": [],
+  "properties": {"status": "done"}} => 400
+agent: TOOL list_activity {"workspaceId": "{workspace}", "cardId": "{water}", "perPage": 1} => 200 | /lines len 1
+  | /lines/0 has {"kind": "property", "after": "done", "actorTokenName": "agent"}
+agent: TOOL list_activity {"workspaceId": "{workspace}", "cardId": "{water}", "page": 2, "perPage": 1} => 200
+  | /lines/0/kind is "created""#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -530,48 +291,21 @@ async fn an_agent_makes_a_card_repeat_completes_cards_alike_and_reads_what_was_d
 #[tokio::test]
 async fn too_many_cards_and_a_card_out_of_reach_are_refused_to_an_agent() {
     let th = Setup::native().start().await.init_basic().await;
-    let board_id = chores(&th.client).await;
-    let agent = agent_writing(&th, &th.client).await;
+    let mut steps = with_an_agent(&th, &th.client, "a card").await;
+    steps.name("chores", chores(&th.client).await);
+    steps.name("theirs", chores(&th.client2).await);
     let ids: Vec<String> = (0..201).map(|_| fvoci_model::new_id()).collect();
-    let problem = refused(
-        &agent,
-        "save_cards",
-        &json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board_id, "cardIds": ids,
-                "properties": {STATUS: "done"}}),
-    )
-    .await;
-    assert_eq!(problem["status"], 400, "{problem}");
-
-    let theirs = chores(&th.client2).await;
-    let card = |client: &Client, path: String| {
-        let client = client.clone();
-        async move {
-            let made: Value = client
-                .post(&path, &json!({"title": "theirs"}))
-                .await
-                .created_json();
-            made["id"].as_str().expect("an identifier").to_owned()
-        }
-    };
-    let private = card(&th.client2, format!("{TEST_WS}/boards/{theirs}/cards")).await;
-    let elsewhere: Value = th
-        .client
-        .post(
-            &format!("{ROOT_WS}/boards"),
-            &json!({"workspaceId": ROOT_WORKSPACE_ID, "visibility": "open", "title": "root"}),
-        )
-        .await
-        .created_json();
-    let elsewhere_id = elsewhere["id"].as_str().expect("an identifier");
-    let root_card = card(&th.client, format!("{ROOT_WS}/boards/{elsewhere_id}/cards")).await;
-    let activity = |card_id: &str| json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": card_id});
-    let unknown = refused(&agent, "list_activity", &activity(UNKNOWN_ID)).await;
-    assert_eq!(unknown["status"], 404, "{unknown}");
-    for card_id in [&private, &root_card] {
-        let problem = refused(&agent, "list_activity", &activity(card_id)).await;
-        assert_eq!(problem["status"], 404, "{card_id}: {problem}");
-        assert_eq!(problem["detail"], unknown["detail"], "{problem} {unknown}");
-    }
+    steps.name("ids", json!(ids).to_string());
+    let asked = r#"
+agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{chores}", "cardIds": {ids},
+  "properties": {"status": "done"}} => 400
+member: POST {ws}/boards/{theirs}/cards {"title": "theirs"} => 201 | private=/id
+POST {root}/boards {"visibility": "open", "title": "root"} => 201 | elsewhere=/id
+POST {root}/boards/{elsewhere}/cards {"title": "theirs"} => 201 | of-root=/id
+agent: TOOL list_activity {"workspaceId": "{workspace}", "cardId": "{unknown}"} => 404 | detail=/detail
+agent: TOOL list_activity {"workspaceId": "{workspace}", "cardId": "{private}"} => 404 | /detail is "{detail}"
+agent: TOOL list_activity {"workspaceId": "{workspace}", "cardId": "{of-root}"} => 404 | /detail is "{detail}""#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -582,27 +316,19 @@ async fn too_many_cards_and_a_card_out_of_reach_are_refused_to_an_agent() {
 #[tokio::test]
 async fn times_at_and_past_the_ends_are_the_tools_outcome_and_no_failure() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let card: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "dated"}),
-        )
-        .await
-        .created_json();
-    let agent = agent_writing(&th, &th.client).await;
+    let steps = with_an_agent(&th, &th.client, "dated").await;
     for value in [i64::MAX, i64::MIN, fvoci_model::MAX_TIME_MILLIS + 1, -1] {
-        let listing = json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board.id,
-                             "updatedSince": value});
-        let listed = call(&agent, "list_cards", &listing).await;
-        assert_not_internal_error(&listed, "list_cards", value);
-        let write = json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": card["id"],
-                           "bodyMarkdown": "whole", "readAt": value});
-        let written = call(&agent, "save_card", &write).await;
-        assert_not_internal_error(&written, "save_card", value);
+        let of_board = r#"{"workspaceId": "{workspace}", "boardId": "{board}"}"#;
+        let mut listing = steps.json(of_board);
+        listing["updatedSince"] = json!(value);
+        let written =
+            r#"{"workspaceId": "{workspace}", "cardId": "{card}", "bodyMarkdown": "whole"}"#;
+        let mut write = steps.json(written);
+        write["readAt"] = json!(value);
+        for (tool, arguments) in [("list_cards", listing), ("save_card", write)] {
+            let result = call(steps.client("agent"), tool, &arguments).await;
+            assert_not_internal_error(&result, tool, value);
+        }
     }
     th.teardown().await;
 }
@@ -612,19 +338,15 @@ async fn times_at_and_past_the_ends_are_the_tools_outcome_and_no_failure() {
 fn assert_not_internal_error(result: &Value, tool: &str, value: i64) {
     assert!(result["isError"].is_boolean(), "{tool} {value}: {result}");
     if result["isError"] == true {
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{tool} {value}: missing error text: {result}"));
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
         let problem: Value = serde_json::from_str(text)
-            .unwrap_or_else(|_| panic!("{tool} {value}: error text is not JSON: {text}"));
+            .unwrap_or_else(|_| panic!("{tool} {value}: error text is not JSON: {result}"));
         let status = problem["status"].as_u64().unwrap_or(500);
-        assert!(
-            status < 500,
-            "{tool} {value}: returned internal server error ({status}): {problem}"
-        );
+        assert!(status < 500, "{tool} {value}: failed: {problem}");
+        let kind = &problem["type"];
         assert_ne!(
-            problem["type"], "/problems/internal-error",
-            "{tool} {value}: returned internal-error: {problem}"
+            kind, "/problems/internal-error",
+            "{tool} {value}: {problem}"
         );
     }
 }
@@ -635,93 +357,29 @@ fn assert_not_internal_error(result: &Value, tool: &str, value: i64) {
 #[tokio::test]
 async fn u0000_is_refused_by_a_tool_that_writes_and_finds_nothing_for_one_that_reads() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let card: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "plain"}),
-        )
-        .await
-        .created_json();
-    let agent = agent_writing(&th, &th.client).await;
-    let (ws, nul) = (TEST_WORKSPACE_ID, "a\u{0}b");
-    let on_board = |more: Value| {
-        let mut arguments = json!({"workspaceId": ws, "boardId": board.id});
-        arguments
-            .as_object_mut()
-            .expect("an object")
-            .extend(more.as_object().expect("an object").clone());
-        arguments
-    };
-    for (tool, arguments) in [
-        ("find_people", json!({"workspaceId": ws, "q": nul})),
-        ("search_workspace", json!({"workspaceId": ws, "q": nul})),
-        ("list_cards", on_board(json!({"q": nul}))),
-        (
-            "list_cards",
-            on_board(json!({"propertyId": nul, "propertyValue": nul, "assigneeId": nul})),
-        ),
-    ] {
-        let found = called(&agent, tool, &arguments).await;
-        let listed = found
-            .as_object()
-            .and_then(|members| members.values().find_map(Value::as_array))
-            .unwrap_or_else(|| panic!("{tool}: {found}"));
-        assert!(listed.is_empty(), "{tool}: {found}");
-    }
-    for (tool, arguments) in [
-        ("list_cards", json!({"workspaceId": ws, "boardId": nul})),
-        (
-            "list_comments",
-            json!({"workspaceId": ws, "kind": "card", "containerId": board.id, "itemId": nul}),
-        ),
-        ("get_workspace_overview", json!({"workspaceId": nul})),
-    ] {
-        let problem = refused(&agent, tool, &arguments).await;
-        assert_eq!(problem["status"], 404, "{tool}: {problem}");
-    }
-    let id = &card["id"];
-    for (tool, arguments, pointer) in [
-        ("save_card", on_board(json!({"title": nul})), "/title"),
-        (
-            "save_card",
-            json!({"workspaceId": ws, "cardId": id, "appendMarkdown": nul}),
-            "/markdown",
-        ),
-        (
-            "save_card",
-            json!({"workspaceId": ws, "cardId": id, "bodyMarkdown": nul}),
-            "/bodyMarkdown",
-        ),
-        (
-            "save_card",
-            json!({"workspaceId": ws, "cardId": id, "properties": {nul: nul}}),
-            "/updatedProperties",
-        ),
-        (
-            "post_comment",
-            json!({"workspaceId": ws, "kind": "card", "containerId": board.id,
-                   "itemId": id, "markdown": nul}),
-            "/markdown",
-        ),
-    ] {
-        let problem = refused(&agent, tool, &arguments).await;
-        assert_eq!(
-            (&problem["status"], &problem["errors"][0]["pointer"]),
-            (&json!(400), &json!(pointer)),
-            "{tool}: {problem}"
-        );
-    }
-    let kept: Value = th
-        .client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .ok_json();
-    assert_eq!(kept[0]["title"], "plain", "{kept}");
-    assert_eq!(kept.as_array().map(Vec::len), Some(1), "{kept}");
+    let mut steps = with_an_agent(&th, &th.client, "plain").await;
+    steps.name("nul", r"a\u0000b");
+    let asked = r#"
+agent: TOOL find_people {"workspaceId": "{workspace}", "q": "{nul}"} => 200 | /people is []
+agent: TOOL search_workspace {"workspaceId": "{workspace}", "q": "{nul}"} => 200 | /hits is []
+agent: TOOL list_cards {"workspaceId": "{workspace}", "boardId": "{board}", "q": "{nul}"} => 200 | /cards is []
+agent: TOOL list_cards {"workspaceId": "{workspace}", "boardId": "{board}", "propertyId": "{nul}",
+  "propertyValue": "{nul}", "assigneeId": "{nul}"} => 200 | /cards is []
+agent: TOOL list_cards {"workspaceId": "{workspace}", "boardId": "{nul}"} => 404
+agent: TOOL list_comments {"workspaceId": "{workspace}", "kind": "card", "containerId": "{board}",
+  "itemId": "{nul}"} => 404
+agent: TOOL get_workspace_overview {"workspaceId": "{nul}"} => 404
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{board}", "title": "{nul}"} => 400 | at /title
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{card}", "appendMarkdown": "{nul}"} => 400
+  | at /markdown
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{card}", "bodyMarkdown": "{nul}"} => 400
+  | at /bodyMarkdown
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{card}", "properties": {"{nul}": "{nul}"}} => 400
+  | at /updatedProperties
+agent: TOOL post_comment {"workspaceId": "{workspace}", "kind": "card", "containerId": "{board}",
+  "itemId": "{card}", "markdown": "{nul}"} => 400 | at /markdown
+GET {ws}/boards/{board}/cards => 200 | /*/title is ["plain"]"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -731,102 +389,37 @@ async fn u0000_is_refused_by_a_tool_that_writes_and_finds_nothing_for_one_that_r
 #[tokio::test]
 async fn a_write_token_writes_no_more_than_its_persons_role_on_the_board() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let card: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "kept"}),
-        )
-        .await
-        .created_json();
-    let (wiki, page) = crate::wiki_isolation::wiki_of(&th.client, "private").await;
-    let user2 = th.client2.me().await.id;
-    let agent = agent_writing(&th, &th.client2).await;
-    let (ws, id) = (TEST_WORKSPACE_ID, &card["id"]);
-    for role in [
-        fvoci_model::ContainerRole::Viewer,
-        fvoci_model::ContainerRole::Commenter,
-    ] {
-        for container in [&board.id, &wiki] {
-            let member = crate::boards::member(container, &user2, role);
-            crate::boards::add_member(&th, &member).await;
-            // A member already stays as they are: the role is changed as an update.
-            th.app
-                .update_container_member(&member)
-                .await
-                .expect("the role is changed")
-                .expect("the member is there");
-        }
-        for (tool, arguments) in [
-            (
-                "save_card",
-                json!({"workspaceId": ws, "boardId": board.id, "title": "made"}),
-            ),
-            (
-                "save_card",
-                json!({"workspaceId": ws, "boardId": board.id, "bodyMarkdown": "made"}),
-            ),
-            (
-                "save_card",
-                json!({"workspaceId": ws, "cardId": id, "title": "changed"}),
-            ),
-            (
-                "save_card",
-                json!({"workspaceId": ws, "cardId": id, "appendMarkdown": "added"}),
-            ),
-            (
-                "save_cards",
-                json!({"workspaceId": ws, "boardId": board.id, "cardIds": [id],
-                       "properties": {"p": "v"}}),
-            ),
-            (
-                "save_page_or_unit",
-                json!({"workspaceId": ws, "kind": "page", "containerId": wiki, "title": "made"}),
-            ),
-            (
-                "save_page_or_unit",
-                json!({"workspaceId": ws, "kind": "page", "containerId": wiki, "id": page,
-                       "title": "changed"}),
-            ),
-        ] {
-            let problem = refused(&agent, tool, &arguments).await;
-            assert_eq!(
-                problem["status"], 403,
-                "{role:?} {tool} {arguments}: {problem}"
-            );
-        }
-        let comment = json!({"workspaceId": ws, "kind": "card", "containerId": board.id,
-                             "itemId": id, "markdown": "said"});
-        let commented = call(&agent, "post_comment", &comment).await;
-        assert_eq!(
-            commented["isError"],
-            role == fvoci_model::ContainerRole::Viewer,
-            "{role:?}: {commented}"
-        );
+    let mut steps = with_an_agent(&th, &th.client2, "kept").await;
+    steps.identify("member").await;
+    let asked = r#"
+POST {ws}/wikis/{wiki}/pages {"title": "Secret"} => 201 | page=/id
+POST {ws}/containers/{board}/members {"userId": "{member}", "role": "viewer"} => 200
+POST {ws}/containers/{wiki}/members {"userId": "{member}", "role": "viewer"} => 200"#;
+    steps.run(asked).await;
+    for (role, commented) in [("viewer", "403"), ("commenter", "200")] {
+        steps.name("role", role);
+        let asked = r#"
+PUT {ws}/containers/{board}/members/{member} {"role": "{role}"} => 200
+PUT {ws}/containers/{wiki}/members/{member} {"role": "{role}"} => 200
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{board}", "title": "made"} => 403
+agent: TOOL save_card {"workspaceId": "{workspace}", "boardId": "{board}", "bodyMarkdown": "made"} => 403
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{card}", "title": "changed"} => 403
+agent: TOOL save_card {"workspaceId": "{workspace}", "cardId": "{card}", "appendMarkdown": "added"} => 403
+agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{board}", "cardIds": ["{card}"],
+  "properties": {"p": "v"}} => 403
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "page", "containerId": "{wiki}",
+  "title": "made"} => 403
+agent: TOOL save_page_or_unit {"workspaceId": "{workspace}", "kind": "page", "containerId": "{wiki}",
+  "id": "{page}", "title": "changed"} => 403"#;
+        steps.run(asked).await;
+        let comment = r#"agent: TOOL post_comment {"workspaceId": "{workspace}", "kind": "card",
+  "containerId": "{board}", "itemId": "{card}", "markdown": "said"}"#;
+        steps.run(&format!("{comment} => {commented}")).await;
     }
-    let cards: Value = th
-        .client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
-        .await
-        .ok_json();
-    assert_eq!(cards.as_array().map(Vec::len), Some(1), "{cards}");
-    assert_eq!(
-        (&cards[0]["title"], &cards[0]["properties"]),
-        (&json!("kept"), &json!({})),
-        "{cards}"
-    );
-    let pages: Value = th
-        .client
-        .get(&format!("{TEST_WS}/wikis/{wiki}/pages"))
-        .await
-        .ok_json();
-    assert!(
-        !pages.to_string().contains("made") && !pages.to_string().contains("changed"),
-        "{pages}"
-    );
+    let asked = r#"
+GET {ws}/boards/{board}/cards => 200 | len 1 | /0 has {"title": "kept", "properties": {}}
+GET {ws}/wikis/{wiki}/pages => 200 | without made | without changed | some {"id": "{page}"}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -836,84 +429,30 @@ async fn a_write_token_writes_no_more_than_its_persons_role_on_the_board() {
 #[tokio::test]
 async fn an_argument_past_its_bound_is_refused_where_it_is() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
-        .await;
-    let card: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "kept"}),
-        )
-        .await
-        .created_json();
-    let agent = agent_writing(&th, &th.client).await;
-    let (ws, id) = (TEST_WORKSPACE_ID, &card["id"]);
-    let too_many: Vec<Value> = (0..201).map(|_| id.clone()).collect();
+    let mut steps = with_an_agent(&th, &th.client, "kept").await;
+    steps.name(
+        "too-many",
+        json!(vec![steps.named("card"); 201]).to_string(),
+    );
     let mut every_366 = weekly();
     every_366["every"] = json!(366);
-    for (tool, arguments, at) in [
-        (
-            "search_workspace",
-            json!({"workspaceId": ws, "q": "kept", "limit": 51}),
-            ("parameter", "limit"),
-        ),
-        (
-            "search_workspace",
-            json!({"workspaceId": ws, "q": "kept", "limit": 0}),
-            ("parameter", "limit"),
-        ),
-        (
-            "list_cards",
-            json!({"workspaceId": ws, "boardId": board.id, "perPage": 1001}),
-            ("parameter", "perPage"),
-        ),
-        (
-            "list_activity",
-            json!({"workspaceId": ws, "cardId": id, "perPage": 1001}),
-            ("parameter", "perPage"),
-        ),
-        (
-            "save_cards",
-            json!({"workspaceId": ws, "boardId": board.id, "cardIds": too_many,
-                   "properties": {}}),
-            ("pointer", "/cardIds"),
-        ),
-        (
-            "save_cards",
-            json!({"workspaceId": ws, "boardId": board.id, "cardIds": [], "properties": {}}),
-            ("pointer", "/cardIds"),
-        ),
-    ] {
-        let problem = refused(&agent, tool, &arguments).await;
-        assert_eq!(problem["status"], 400, "{tool} {arguments}: {problem}");
-        assert_eq!(
-            problem["errors"][0][at.0], at.1,
-            "{tool} {arguments}: {problem}"
-        );
-    }
+    steps.name("every-366", every_366.to_string());
     // A repetition is read as its arguments are: past 365 it is no argument of the tool.
-    let params = json!({"name": "save_card", "arguments":
-        {"workspaceId": ws, "cardId": id, "recurrence": every_366}});
-    let answer: Value = send(&agent, &request("tools/call", &params))
-        .await
-        .ok_json();
-    assert_eq!(answer["error"]["code"], -32602, "{answer}");
-    assert!(
-        answer["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("1 to 365")),
-        "{answer}"
-    );
-    let read: Value = th
-        .client
-        .get(&format!("{TEST_WS}/cards/{}", id.as_str().expect("an id")))
-        .await
-        .ok_json();
-    assert_eq!(
-        (&read["title"], &read["recurrence"]),
-        (&json!("kept"), &Value::Null),
-        "{read}"
-    );
+    let asked = r#"
+agent: TOOL search_workspace {"workspaceId": "{workspace}", "q": "kept", "limit": 51} => 400 | at parameter limit
+agent: TOOL search_workspace {"workspaceId": "{workspace}", "q": "kept", "limit": 0} => 400 | at parameter limit
+agent: TOOL list_cards {"workspaceId": "{workspace}", "boardId": "{board}", "perPage": 1001} => 400
+  | at parameter perPage
+agent: TOOL list_activity {"workspaceId": "{workspace}", "cardId": "{card}", "perPage": 1001} => 400
+  | at parameter perPage
+agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{board}", "cardIds": {too-many},
+  "properties": {}} => 400 | at /cardIds
+agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{board}", "cardIds": [], "properties": {}} => 400
+  | at /cardIds
+agent: POST /mcp {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "save_card", "arguments":
+  {"workspaceId": "{workspace}", "cardId": "{card}", "recurrence": {every-366}}}} => 200
+  | /error/code is -32602 | /error/message with 1 to 365
+GET {ws}/cards/{card} => 200 | has {"title": "kept"} | lacks recurrence"#;
+    steps.run(asked).await;
     th.teardown().await;
 }

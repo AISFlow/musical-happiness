@@ -1,36 +1,17 @@
 //! A check of a request's own shape tells of everything it refuses at once: every
 //! entry of `errors` with where it is, what is wrong and why.
 
+use fvoci_model::computed::MAX_COMPUTED_PROPERTIES;
 use fvoci_model::{
     CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS,
-    CategoryType, Container, ContainerVisibility, PROPERTY_NAME_MAX_CHARS, new_id,
+    CategoryType, PROPERTY_NAME_MAX_CHARS, new_id,
 };
-use reqwest::StatusCode;
-use serde_json::{Value, json};
-
-use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use fvoci_store::testing::time_sql;
+use reqwest::Method;
+use serde_json::{Map, Value, json};
 
-/// The entries of `errors` as `(place, reason)`, in their order.
-#[track_caller]
-fn refused(response: &ApiResponse) -> Vec<(String, String)> {
-    let places = response.refused_places();
-    let body = response.value();
-    let reasons = body["errors"].as_array().map_or_default(|errors| {
-        errors
-            .iter()
-            .map(|entry| entry["reason"].as_str().unwrap_or_default().to_owned())
-            .collect::<Vec<_>>()
-    });
-    places.into_iter().zip(reasons).collect()
-}
-
-fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
-    expected
-        .iter()
-        .map(|(place, reason)| ((*place).to_owned(), (*reason).to_owned()))
-        .collect()
-}
+use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS};
+use crate::steps::Steps;
 
 /// A registration whose chosen handle, email address, password and organization name are all
 /// wrong is told of all four in one answer, and of a fifth with them; nothing is registered.
@@ -38,101 +19,27 @@ fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
 #[tokio::test]
 async fn a_registration_is_told_of_every_member_that_is_wrong_at_once() {
     let th = Setup::native().start().await;
-    let anonymous = th.anonymous();
-
-    let response = anonymous
-        .post(
-            "/register",
-            &json!({"username": "a@b", "email": "not-an-address", "password": "short"}),
-        )
-        .await;
-    response.check_error(
-        StatusCode::BAD_REQUEST,
-        "4 members of the request were refused",
-    );
-    assert_eq!(
-        response.value()["errors"],
-        json!([
-            {"pointer": "/username", "reason": "invalid_characters"},
-            {"pointer": "/email", "reason": "invalid_format"},
-            {"pointer": "/password", "reason": "too_short"},
-            {"pointer": "/organizationName", "reason": "required"},
-        ]),
-        "each member with its place and cause, and no prose, in the order of the members"
-    );
-
-    // A blank handle is none chosen, and no refusal.
-    let response = anonymous
-        .post(
-            "/register",
-            &json!({
-                "username": "", "email": "", "password": "", "displayName": "a\u{202e}b",
-            }),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/email", "required"),
-            ("/displayName", "invalid_characters"),
-            ("/password", "required"),
-            ("/organizationName", "required"),
-        ])
-    );
-
-    // An address that has the form of one and is too long is told as that.
-    let response = anonymous
-        .post(
-            "/register",
-            &json!({
-                "username": "pam", "email": format!("{}@sample.com", "a".repeat(250)),
-                "password": "Pa$$word1", "organizationName": "\u{202e}ours",
-            }),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/email", "too_long"),
-            ("/organizationName", "invalid_characters")
-        ])
-    );
-    assert!(
-        response.value()["errors"][0].get("detail").is_none(),
-        "no prose detail on an entry: {}",
-        response.value()
-    );
-
-    // One member wrong: the answer's detail is that member's.
-    let response = anonymous
-        .post(
-            "/register",
-            &json!({
-                "username": "pam", "email": "pam@sample.com", "password": "short",
-                "organizationName": "Ours",
-            }),
-        )
-        .await;
-    response.check_error(
-        StatusCode::BAD_REQUEST,
-        "password must be at least 8 characters",
-    );
-    assert_eq!(refused(&response), pairs(&[("/password", "too_short")]));
-
-    // Nothing was registered: the next one is still the first user, the administrator.
-    let made: Value = anonymous
-        .post(
-            "/register",
-            &json!({
-                "username": "pam", "email": "pam@sample.com", "password": "Pa$$word1",
-                "organizationName": "Ours",
-            }),
-        )
-        .await
-        .created_json();
-    assert_eq!(made["isAdmin"], json!(true), "{made}");
+    let mut steps = Steps::asked_by(&th.anonymous());
+    steps.name("long", "a".repeat(250));
+    // Each member with its place and cause, and no prose, in the order of the members; a
+    // blank handle is no refusal; an address that has the form of one and is too long is
+    // told as that; where one member is wrong, the answer's detail is that member's.
+    // Nothing was registered: the last one is still the first user, the administrator.
+    let asked = r#"
+POST /register {"username": "a@b", "email": "not-an-address", "password": "short"} => 400
+  | /detail is "4 members of the request were refused" | /errors is [
+  {"pointer": "/username", "reason": "invalid_characters"}, {"pointer": "/email", "reason": "invalid_format"},
+  {"pointer": "/password", "reason": "too_short"}, {"pointer": "/organizationName", "reason": "required"}]
+POST /register {"username": "", "email": "", "password": "", "displayName": "a\u202eb"} => 400
+  | refuses /email required, /displayName invalid_characters, /password required, /organizationName required
+POST /register {"username": "pam", "email": "{long}@sample.com", "password": "{password}",
+  "organizationName": "\u202eours"} => 400 | /errors is [
+  {"pointer": "/email", "reason": "too_long"}, {"pointer": "/organizationName", "reason": "invalid_characters"}]
+POST /register {"username": "pam", "email": "pam@sample.com", "password": "short", "organizationName": "Ours"} => 400
+  | /detail is "password must be at least 8 characters" | refuses /password too_short
+POST /register {"username": "pam", "email": "pam@sample.com", "password": "{password}",
+  "organizationName": "Ours"} => 201 | /isAdmin is true"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -141,93 +48,26 @@ async fn a_registration_is_told_of_every_member_that_is_wrong_at_once() {
 #[tokio::test]
 async fn the_requests_of_a_user_list_everything_they_refuse() {
     let th = Setup::native().start().await.init_basic().await;
-
-    let response = th
-        .client
-        .post(
-            "/users/me/password",
-            &json!({"oldPassword": "", "newPassword": "short"}),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[("/oldPassword", "required"), ("/newPassword", "too_short")])
-    );
-
-    let response = th
-        .client
-        .patch(
-            "/users/me",
-            &json!({"customName": 7, "username": 7, "email": "x"}),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/customName", "invalid"),
-            ("/email", "unknown"),
-            ("/username", "invalid"),
-        ]),
-        "in the order of the names"
-    );
-
-    // A name of the client's own is never echoed into the message; the pointer names it.
-    let long = "n".repeat(300);
-    let response = th.client.patch("/users/me", &json!({&long: 1})).await;
-    response.check_error(StatusCode::BAD_REQUEST, "unknown member");
-    assert_eq!(
-        response.value()["errors"],
-        json!([{"pointer": format!("/{long}"), "reason": "unknown"}]),
-        "the code and exact place, with no prose and no echoed request text"
-    );
-
-    let before = th.client.get("/users/me/settings").await.value();
-    let response = th
-        .client
-        .patch(
-            "/users/me/settings",
-            &json!({"theme": "sepia", "locale": "ko", "density": "compact", "haptics": 1}),
-        )
-        .await;
-    response.check_error(
-        StatusCode::BAD_REQUEST,
-        "3 members of the request were refused",
-    );
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/haptics", "invalid"),
-            ("/locale", "unknown"),
-            ("/theme", "invalid"),
-        ])
-    );
-    assert_eq!(
-        th.client.get("/users/me/settings").await.value(),
-        before,
-        "the member that was fine is not stored either"
-    );
-
-    let response = th
-        .client
-        .patch(
-            "/users/me/client-state",
-            &json!({"updatedFields": {
-                "fine": "x", "no good": "x", "a/b": "x", "long": "x".repeat(4097),
-            }}),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/updatedFields/a~1b", "invalid_characters"),
-            ("/updatedFields/long", "too_long"),
-            ("/updatedFields/no good", "invalid_characters"),
-        ]),
-        "each entry where it is, the name written as a JSON Pointer writes it"
-    );
+    let mut steps = Steps::of(&th);
+    steps.name("long", "n".repeat(300));
+    steps.name("too-long", "x".repeat(4097));
+    // In the order of the names. A name of the client's own is never echoed into the message;
+    // the pointer names it. The setting that was fine is not stored either. Each entry of the
+    // state is where it is, the name written as a JSON Pointer writes it.
+    let asked = r#"
+POST /users/me/password {"oldPassword": "", "newPassword": "short"} => 400
+  | refuses /oldPassword required, /newPassword too_short
+PATCH /users/me {"customName": 7, "username": 7, "email": "x"} => 400
+  | refuses /customName invalid, /email unknown, /username invalid
+PATCH /users/me {"{long}": 1} => 400 | /detail is "unknown member"
+  | /errors is [{"pointer": "/{long}", "reason": "unknown"}]
+GET /users/me/settings => 200 | settings=/
+PATCH /users/me/settings {"theme": "sepia", "locale": "ko", "density": "compact", "haptics": 1} => 400
+  | /detail is "3 members of the request were refused" | refuses /haptics invalid, /locale unknown, /theme invalid
+GET /users/me/settings => 200 | is {settings}
+PATCH /users/me/client-state {"updatedFields": {"fine": "x", "no good": "x", "a/b": "x", "long": "{too-long}"}} => 400
+  | refuses /updatedFields/a~1b invalid_characters, /updatedFields/long too_long, /updatedFields/no good invalid_characters"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -236,153 +76,51 @@ async fn the_requests_of_a_user_list_everything_they_refuse() {
 #[tokio::test]
 async fn the_requests_of_cards_list_everything_they_refuse() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let cards = format!("{TEST_WS}/boards/{}/cards", board.id);
-
-    let response = th.client.get(&format!("{cards}?page=x&perPage=1.5")).await;
-    response.check_error(
-        StatusCode::BAD_REQUEST,
-        "2 things of the request were refused",
-    );
-    assert_eq!(
-        response.value()["errors"],
-        json!([
-            {"parameter": "page", "reason": "invalid"},
-            {"parameter": "perPage", "reason": "invalid"},
-        ])
-    );
-
-    let values = json!({"fine": "text", "number": 7, "flag": true, "list": ["a", 1]});
-    let response = th
-        .client
-        .post(
-            &cards,
-            &json!({"title": "Card", "icon": "ab", "boardId": "another", "properties": values}),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/icon", "invalid"),
-            ("/properties/flag", "invalid"),
-            ("/properties/list", "invalid"),
-            ("/properties/number", "invalid"),
-            ("/boardId", "invalid"),
-        ]),
-        "the icon and the board with the values"
-    );
-    let made: Value = th
-        .client
-        .post(&cards, &json!({"title": "Card"}))
-        .await
-        .created_json();
-    let card = made["id"].as_str().expect("an id");
-    let response = th
-        .client
-        .patch(
-            &format!("{TEST_WS}/cards/{card}"),
-            &json!({
-                "icon": "ab", "body": {"type": "doc", "content": [{"type": "paragraph"}]},
-                "updatedProperties": values, "deletedProperties": ["flag"],
-            }),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/readAt", "required"),
-            ("/icon", "invalid"),
-            ("/updatedProperties/list", "invalid"),
-            ("/updatedProperties/number", "invalid"),
-        ]),
-        "the icon and the missing readAt with the values; a value the patch also deletes \
-         is not looked at"
-    );
-    check_more(&th.client, card).await;
-
-    // A document that may not be stored is told of by its first node that is refused.
-    let document = json!({"type": "doc", "content": [
-        {"type": "paragraph"}, {"type": "table"}, {"type": "table"},
-    ]});
-    let response = th
-        .client
-        .post(&cards, &json!({"title": "Card", "body": document}))
-        .await;
-    response.check_bad_request();
-    assert_eq!(response.refused_at(), "/body/content/1");
-
+    let mut steps = Steps::of(&th);
+    let values = r#"{"fine": "text", "number": 7, "flag": true, "list": ["a", 1]}"#;
+    steps.name("values", values);
+    let many: Map<String, Value> = (0..150).map(|n| (format!("p{n:03}"), json!(n))).collect();
+    steps.name("many", json!(many).to_string());
+    // The icon and the board, or the missing `readAt`, with the values; a value the patch also
+    // deletes is not looked at: it is gone, whatever it was. Of more refusals than an answer
+    // lists the first hundred are listed, and the detail says so. A document that may not be
+    // stored is told of by its first node that is refused.
+    let asked = r#"
+POST {ws}/boards {"visibility": "open"} => 201 | b=/id
+GET {ws}/boards/{b}/cards?page=x&perPage=1.5 => 400 | /detail is "2 things of the request were refused"
+  | /errors is [{"parameter": "page", "reason": "invalid"}, {"parameter": "perPage", "reason": "invalid"}]
+POST {ws}/boards/{b}/cards {"title": "Card", "icon": "ab", "boardId": "another", "properties": {values}} => 400
+  | refuses /icon invalid, /properties/flag invalid, /properties/list invalid, /properties/number invalid, /boardId invalid
+POST {ws}/boards/{b}/cards {"title": "Card"} => 201 | c=/id
+PATCH {ws}/cards/{c} {"icon": "ab", "body": {"type": "doc", "content": [{"type": "paragraph"}]},
+  "updatedProperties": {values}, "deletedProperties": ["flag"]} => 400
+  | refuses /readAt required, /icon invalid, /updatedProperties/list invalid, /updatedProperties/number invalid
+PATCH {ws}/cards/{c} {"updatedProperties": {"flag": true}, "deletedProperties": ["flag"]} => 200
+PATCH {ws}/cards/{c} {"updatedProperties": {many}} => 400 | /errors len 100
+  | /detail is "150 members of the request were refused; the first 100 are listed"
+POST {ws}/boards/{b}/cards {"title": "Card", "body": {"type": "doc", "content": [
+  {"type": "paragraph"}, {"type": "table"}, {"type": "table"}]}} => 400 | at /body/content/1"#;
+    steps.run(asked).await;
     th.teardown().await;
-}
-
-/// A value that is set and deleted in one patch is gone, whatever it was, as before; and
-/// of more refusals than an answer lists the first hundred are listed, and the detail
-/// says so.
-async fn check_more(client: &crate::common::Client, card: &str) {
-    client
-        .patch(
-            &format!("{TEST_WS}/cards/{card}"),
-            &json!({"updatedProperties": {"flag": true}, "deletedProperties": ["flag"]}),
-        )
-        .await
-        .check_ok();
-
-    let many: serde_json::Map<String, Value> =
-        (0..150).map(|n| (format!("p{n:03}"), json!(n))).collect();
-    let response = client
-        .patch(
-            &format!("{TEST_WS}/cards/{card}"),
-            &json!({"updatedProperties": many}),
-        )
-        .await;
-    response.check_error(
-        StatusCode::BAD_REQUEST,
-        "150 members of the request were refused; the first 100 are listed",
-    );
-    assert_eq!(
-        response.refused_places().len(),
-        100,
-        "no more entries than an answer lists"
-    );
 }
 
 /// The opening of an upload and the change of the sharing of a board.
 #[tokio::test]
 async fn an_upload_and_the_sharing_list_everything_they_refuse() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-
-    let response = crate::common::Client::send(
-        th.client
-            .request(reqwest::Method::POST, &format!("{TEST_WS}/uploads"))
-            .header("Tus-Resumable", "1.0.0")
-            .header("Upload-Length", "-1"),
-    )
-    .await;
-    response.check_bad_request();
-    assert_eq!(response.refused_at(), "header Upload-Length");
-
-    let response = th
+    let upload = th
         .client
-        .post(
-            &format!("{TEST_WS}/containers/{}/public-link", board.id),
-            &json!({"token": "mine", "regenerate": "yes"}),
-        )
-        .await;
-    response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/token", "invalid"),
-            ("/enabled", "required"),
-            ("/regenerate", "invalid"),
-        ])
-    );
+        .request(Method::POST, &format!("{TEST_WS}/uploads"));
+    let upload = upload.header("Tus-Resumable", "1.0.0");
+    let refused = Client::send(upload.header("Upload-Length", "-1")).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_at(), "header Upload-Length");
+    let mut steps = Steps::of(&th);
+    let asked = r#"
+POST {ws}/boards {"visibility": "open"} => 201 | b=/id
+POST {ws}/containers/{b}/public-link {"token": "mine", "regenerate": "yes"} => 400
+  | refuses /token invalid, /enabled required, /regenerate invalid"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
@@ -392,115 +130,60 @@ async fn an_upload_and_the_sharing_list_everything_they_refuse() {
 #[tokio::test]
 async fn the_first_user_is_told_the_organizations_name_is_another_workspaces() {
     let th = Setup::native().start().await;
-    th.app
-        .store()
-        .system()
-        .execute_unchecked(&format!(
-            "INSERT INTO workspaces (id, settings, created_at, updated_at, org_id, name) \
-             SELECT '{}', '{{}}', {at}, {at}, org_id, 'Design' FROM workspaces WHERE id = '{}'",
-            fvoci_model::new_id(),
-            crate::common::ROOT_WORKSPACE_ID,
-            at = time_sql(1)
-        ))
-        .await
-        .expect("another workspace of the organization");
-    let register = async |name: &str| {
-        th.anonymous()
-            .post(
-                "/register",
-                &json!({
-                    "username": "first", "email": "first@sample.com",
-                    "password": crate::common::PASSWORD, "organizationName": name,
-                }),
-            )
-            .await
-    };
-
-    let taken = register("Design").await;
-    taken.check_status(StatusCode::CONFLICT);
-    assert_eq!(taken.error_reason(), "workspace_name_taken");
-    assert_eq!(taken.refused_at(), "/organizationName");
-    assert_eq!(
-        th.app.registered_user_count().await.expect("user count"),
-        0,
-        "nobody is made"
+    let another = format!(
+        "INSERT INTO workspaces (id, settings, created_at, updated_at, org_id, name) \
+         SELECT '{}', '{{}}', {at}, {at}, org_id, 'Design' FROM workspaces \
+         WHERE id = '{ROOT_WORKSPACE_ID}'",
+        new_id(),
+        at = time_sql(1)
     );
-    register("Design studio").await.check_created();
+    let made = th.app.store().system().execute_unchecked(&another).await;
+    made.expect("another workspace of the organization");
+    let mut steps = Steps::asked_by(&th.anonymous());
+    let asked = r#"
+POST /register {"username": "first", "email": "first@sample.com", "password": "{password}",
+  "organizationName": "Design"} => 409 | because workspace_name_taken | at /organizationName"#;
+    steps.run(asked).await;
+    let users = th.app.registered_user_count().await;
+    assert_eq!(users.expect("user count"), 0, "nobody is made");
+    let asked = r#"
+POST /register {"username": "first", "email": "first@sample.com", "password": "{password}",
+  "organizationName": "Design studio"} => 201"#;
+    steps.run(asked).await;
     th.teardown().await;
 }
 
 /// A course schedule refusal sends typed reason codes (`out_of_range`, `too_long`,
-/// `invalid`) with pointers and no prose `detail` on `errors` entries.
+/// `invalid`) with pointers and no prose `detail` on `errors` entries; the key of a property
+/// is not echoed into the detail.
 #[tokio::test]
 async fn a_course_schedule_sends_typed_reason_codes_without_entry_prose() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let made = th
-        .client
-        .post(
-            &format!("{TEST_WS}/courses"),
-            &json!({"visibility": "open", "title": "Plan"}),
-        )
-        .await;
-    made.check_created();
-    let course = made.value()["id"].as_str().expect("course id").to_owned();
-    let schedule = format!("{TEST_WS}/courses/{course}/schedule");
-
-    for (sent, expected) in [
-        (
-            json!({"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 0}),
-            json!([{"pointer": "/studyDays", "reason": "out_of_range"}]),
-        ),
-        (
-            json!({"startDate": "2020-01-01", "targetDate": "2035-01-01", "studyDays": 31}),
-            json!([{"pointer": "/targetDate", "reason": "too_long"}]),
-        ),
-        (
-            json!({"startDate": "2026-12-05", "targetDate": "2026-12-06", "studyDays": 31}),
-            json!([{"pointer": "/studyDays", "reason": "invalid"}]),
-        ),
-    ] {
-        let response = th.client.put(&schedule, &sent).await;
-        response.check_bad_request();
-        assert_eq!(response.value()["errors"], expected, "{sent}");
-    }
-    let bad_unit = th
-        .client
-        .post(
-            &format!("{TEST_WS}/courses/{course}/units"),
-            &json!({"title": "U", "amount": 0}),
-        )
-        .await;
-    bad_unit.check_bad_request();
-    assert_eq!(
-        bad_unit.value()["errors"],
-        json!([{"pointer": "/amount", "reason": "out_of_range"}])
-    );
-
-    let board = th
-        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
-        .await;
-    let long_key = "p".repeat(300);
-    let bad_prop = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "Card", "properties": {&long_key: 7}}),
-        )
-        .await;
-    bad_prop.check_bad_request();
-    assert_eq!(
-        bad_prop.value()["errors"],
-        json!([{"pointer": format!("/properties/{long_key}"), "reason": "invalid"}])
-    );
-    assert!(
-        !bad_prop.value()["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(&long_key),
-        "property key must not be echoed into detail: {}",
-        bad_prop.value()
-    );
+    let mut steps = Steps::of(&th);
+    steps.name("key", "p".repeat(300));
+    let asked = r#"
+POST {ws}/courses {"visibility": "open", "title": "Plan"} => 201 | c=/id
+PUT {ws}/courses/{c}/schedule {"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 0} => 400
+  | /errors is [{"pointer": "/studyDays", "reason": "out_of_range"}]
+PUT {ws}/courses/{c}/schedule {"startDate": "2020-01-01", "targetDate": "2035-01-01", "studyDays": 31} => 400
+  | /errors is [{"pointer": "/targetDate", "reason": "too_long"}]
+PUT {ws}/courses/{c}/schedule {"startDate": "2026-12-05", "targetDate": "2026-12-06", "studyDays": 31} => 400
+  | /errors is [{"pointer": "/studyDays", "reason": "invalid"}]
+POST {ws}/courses/{c}/units {"title": "U", "amount": 0} => 400
+  | /errors is [{"pointer": "/amount", "reason": "out_of_range"}]
+POST {ws}/boards {"visibility": "open"} => 201 | b=/id
+POST {ws}/boards/{b}/cards {"title": "Card", "properties": {"{key}": 7}} => 400
+  | /errors is [{"pointer": "/properties/{key}", "reason": "invalid"}]"#;
+    let refused: Value = steps.run(asked).await.value();
+    assert_unechoed(&refused, steps.named("key"));
     th.teardown().await;
+}
+
+/// The detail of a refusal does not have `word`, which the client wrote.
+#[track_caller]
+fn assert_unechoed(refused: &Value, word: &str) {
+    let detail = refused["detail"].as_str().unwrap_or_default();
+    assert!(!detail.contains(word), "{word} is echoed: {refused}");
 }
 
 /// Card template default property mismatches (`InvalidTypedValue`, `ComputedValue`) land
@@ -509,119 +192,33 @@ async fn a_course_schedule_sends_typed_reason_codes_without_entry_prose() {
 #[tokio::test]
 async fn card_template_and_relation_link_refusals_use_pointers_without_echoing_keys() {
     let th = Setup::local_mode().start().await.init_basic().await;
-    let made = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({
-                "workspaceId": TEST_WORKSPACE_ID,
-                "visibility": "open",
-                "title": "Templates",
-                "cardProperties": [
-                    {"id": "score", "name": "Score", "type": "number"},
-                    {"id": "calc", "name": "Calc", "type": "formula", "formula": "1 + 1"},
-                    {"id": "rel", "name": "Rel", "type": "relation"}
-                ]
-            }),
-        )
-        .await;
-    made.check_created();
-    let board_id = made.value()["id"].as_str().expect("board id").to_owned();
-    let templates_url = format!("{TEST_WS}/boards/{board_id}/card-templates");
-
-    for (prop_id, prop_val) in [("score", json!("not-a-number")), ("calc", json!("2"))] {
-        let response = th
-            .client
-            .post(
-                &templates_url,
-                &json!({
-                    "name": "Daily",
-                    "defaultProperties": { prop_id: prop_val }
-                }),
-            )
-            .await;
-        response.check_bad_request();
-        assert_eq!(
-            response.value()["errors"],
-            json!([{"pointer": format!("/defaultProperties/{prop_id}"), "reason": "invalid"}]),
-            "{prop_id}: {}",
-            response.value()
-        );
-        assert!(
-            !response.value()["detail"]
-                .as_str()
-                .unwrap_or_default()
-                .contains(prop_id),
-            "template property ID must not be echoed into detail: {}",
-            response.value()
-        );
+    let mut steps = Steps::of(&th);
+    let asked = r#"
+POST {ws}/boards {"visibility": "open", "title": "Templates", "cardProperties": [
+  {"id": "score", "name": "Score", "type": "number"}, {"id": "rel", "name": "Rel", "type": "relation"},
+  {"id": "calc", "name": "Calc", "type": "formula", "formula": "1 + 1"}]} => 201 | b=/id"#;
+    steps.run(asked).await;
+    for (key, step) in [
+        (
+            "score",
+            r#"POST {ws}/boards/{b}/card-templates {"name": "Daily", "defaultProperties": {"score": "not-a-number"}} => 400
+  | /errors is [{"pointer": "/defaultProperties/score", "reason": "invalid"}]"#,
+        ),
+        (
+            "calc",
+            r#"POST {ws}/boards/{b}/card-templates {"name": "Daily", "defaultProperties": {"calc": "2"}} => 400
+  | /errors is [{"pointer": "/defaultProperties/calc", "reason": "invalid"}]"#,
+        ),
+        (
+            "clientUnknownRelationKey",
+            r#"POST {ws}/boards/{b}/cards {"title": "Linked",
+  "properties": {"rel": [{"card": "c1", "clientUnknownRelationKey": 1}]}} => 400
+  | /errors is [{"pointer": "/properties/rel", "reason": "invalid"}]"#,
+        ),
+    ] {
+        assert_unechoed(&steps.run(step).await.value(), key);
     }
-
-    let secret_field = "clientUnknownRelationKey";
-    let bad_rel = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{board_id}/cards"),
-            &json!({
-                "title": "Linked",
-                "properties": {"rel": [{"card": "c1", secret_field: 1}]}
-            }),
-        )
-        .await;
-    bad_rel.check_bad_request();
-    assert_eq!(
-        bad_rel.value()["errors"],
-        json!([{"pointer": "/properties/rel", "reason": "invalid"}])
-    );
-    assert!(
-        !bad_rel.value()["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(secret_field),
-        "unknown relation link field must not be echoed into detail: {}",
-        bad_rel.value()
-    );
     th.teardown().await;
-}
-
-async fn check_category_name_bounds(client: &Client, user_id: &str) {
-    let at_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS);
-    let over_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS + 1);
-
-    let bad_cat = client
-        .post(
-            &format!("{TEST_WS}/categories"),
-            &json!({ "name": over_cat, "userId": user_id, "workspaceId": TEST_WORKSPACE_ID }),
-        )
-        .await;
-    bad_cat.check_bad_request();
-    assert_eq!(
-        refused(&bad_cat),
-        pairs(&[("/name", "too_long")]),
-        "overlong category create names /name with too_long"
-    );
-
-    let created_cat: Value = client
-        .post(
-            &format!("{TEST_WS}/categories"),
-            &json!({ "name": at_cat, "userId": user_id, "workspaceId": TEST_WORKSPACE_ID }),
-        )
-        .await
-        .created_json();
-    let cat_id = created_cat["id"].as_str().expect("category id");
-
-    let bad_cat_patch = client
-        .patch(
-            &format!("{TEST_WS}/categories/{cat_id}"),
-            &json!({ "name": over_cat }),
-        )
-        .await;
-    bad_cat_patch.check_bad_request();
-    assert_eq!(
-        refused(&bad_cat_patch),
-        pairs(&[("/name", "too_long")]),
-        "overlong category patch names /name with too_long"
-    );
 }
 
 /// Container title/description (create + patch), category name (create + patch), and card
@@ -629,247 +226,73 @@ async fn check_category_name_bounds(client: &Client, user_id: &str) {
 #[tokio::test]
 async fn container_category_and_property_name_bounds_refuse_over_limit_with_400() {
     let th = Setup::native().start().await.init_basic().await;
-    let me = th.client.me().await;
-
-    let at_title = "가".repeat(CONTAINER_TITLE_MAX_CHARS);
-    let over_title = "가".repeat(CONTAINER_TITLE_MAX_CHARS + 1);
-    let at_desc = "한".repeat(CONTAINER_DESCRIPTION_MAX_CHARS);
-    let over_desc = "한".repeat(CONTAINER_DESCRIPTION_MAX_CHARS + 1);
-    let at_prop = "속".repeat(PROPERTY_NAME_MAX_CHARS);
-    let over_prop = "속".repeat(PROPERTY_NAME_MAX_CHARS + 1);
-
-    let bad_title = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({ "visibility": "open", "title": over_title }),
-        )
-        .await;
-    assert_too_long(&bad_title, "/title", CONTAINER_TITLE_MAX_CHARS);
-
-    let bad_desc = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({ "visibility": "open", "title": "ok", "description": over_desc }),
-        )
-        .await;
-    assert_too_long(&bad_desc, "/description", CONTAINER_DESCRIPTION_MAX_CHARS);
-
-    let bad_prop = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({
-                "visibility": "open",
-                "title": "ok",
-                "cardProperties": [{ "id": "p1", "name": over_prop, "type": "text" }],
-            }),
-        )
-        .await;
-    assert_too_long(&bad_prop, "/cardProperties/0/name", PROPERTY_NAME_MAX_CHARS);
-
-    let created: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({
-                "visibility": "open",
-                "title": at_title,
-                "description": at_desc,
-                "cardProperties": [{ "id": "p1", "name": at_prop, "type": "text" }],
-            }),
-        )
-        .await
-        .created_json();
-    let board_id = created["id"].as_str().expect("board id");
-    let patch_path = format!("{TEST_WS}/containers/{board_id}");
-
-    let bad_patch_title = th
-        .client
-        .patch(&patch_path, &json!({ "title": over_title }))
-        .await;
-    assert_too_long(&bad_patch_title, "/title", CONTAINER_TITLE_MAX_CHARS);
-
-    let bad_patch_desc = th
-        .client
-        .patch(&patch_path, &json!({ "description": over_desc }))
-        .await;
-    assert_too_long(
-        &bad_patch_desc,
-        "/description",
-        CONTAINER_DESCRIPTION_MAX_CHARS,
-    );
-
-    let bad_patch_prop = th
-        .client
-        .patch(
-            &patch_path,
-            &json!({
-                "updatedCardProperties": [{ "id": "p2", "name": over_prop, "type": "text" }],
-            }),
-        )
-        .await;
-    assert_too_long(
-        &bad_patch_prop,
-        "/updatedCardProperties/0/name",
-        PROPERTY_NAME_MAX_CHARS,
-    );
-
-    check_category_name_bounds(&th.client, &me.id).await;
-    check_system_category_patch_ignores_overlong_name(&th, &me.id).await;
-    check_duplicate_and_two_way_relation_at_title_limit(&th.client, board_id).await;
-    th.teardown().await;
-}
-
-#[track_caller]
-fn assert_too_long(res: &ApiResponse, pointer: &str, limit: usize) {
-    res.check_bad_request();
-    assert_eq!(refused(res), pairs(&[(pointer, "too_long")]), "{pointer}");
-    assert_eq!(res.value()["limit"], json!(limit), "{pointer} limit");
-}
-
-async fn check_system_category_patch_ignores_overlong_name(
-    th: &crate::common::TestServer,
-    user_id: &str,
-) {
-    let over_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS + 1);
-    let system = th
+    let me = th.client.me().await.id;
+    let mut steps = Steps::of(&th);
+    for (name, one, limit) in [
+        ("title", "가", CONTAINER_TITLE_MAX_CHARS),
+        ("description", "한", CONTAINER_DESCRIPTION_MAX_CHARS),
+        ("property", "속", PROPERTY_NAME_MAX_CHARS),
+        ("category", "분", CATEGORY_NAME_MAX_CHARS),
+    ] {
+        steps.name(name, one.repeat(limit));
+        steps.name(&format!("long-{name}"), one.repeat(limit + 1));
+        steps.name(&format!("{name}-limit"), limit.to_string());
+    }
+    let categories = th
         .app
-        .user_category_containers(user_id, TEST_WORKSPACE_ID)
-        .await
-        .expect("list categories")
-        .into_iter()
-        .map(|entry| entry.category)
-        .find(|category| category.category_type == CategoryType::System)
-        .expect("default system category");
-    let patched: Value = th
-        .client
-        .patch(
-            &format!("{TEST_WS}/categories/{}", system.id),
-            &json!({ "name": over_cat }),
-        )
-        .await
-        .ok_json();
-    assert_eq!(patched["name"], json!(system.name), "{patched}");
-}
-
-async fn check_duplicate_and_two_way_relation_at_title_limit(client: &Client, max_board_id: &str) {
-    let duplicated: Value = client
-        .post(
-            &format!("{TEST_WS}/containers/{max_board_id}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .created_json();
-    let copy_title = duplicated["containers"][0]["title"]
-        .as_str()
-        .expect("duplicated board title");
-    assert!(
-        copy_title.chars().count() <= CONTAINER_TITLE_MAX_CHARS,
-        "{copy_title}"
-    );
-    assert!(copy_title.ends_with(" copy"), "{copy_title}");
-
-    let long_source_title = "보".repeat(230);
-    let source: Value = client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({ "visibility": "open", "title": long_source_title }),
-        )
-        .await
-        .created_json();
-    let source_id = source["id"].as_str().expect("source id");
-    let target: Value = client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({ "visibility": "open", "title": "Target" }),
-        )
-        .await
-        .created_json();
-    let target_id = target["id"].as_str().expect("target id");
-
-    let prop_ab = new_id();
-    let prop_ba = new_id();
-    client
-        .patch(
-            &format!("{TEST_WS}/containers/{source_id}"),
-            &json!({
-                "updatedCardProperties": [{
-                    "id": prop_ab,
-                    "name": "Links",
-                    "type": "relation",
-                    "pairedBoardId": target_id,
-                    "pairedPropertyId": prop_ba,
-                }],
-            }),
-        )
-        .await
-        .check_ok();
-    let reloaded_target: Container = client
-        .get(&format!("{TEST_WS}/containers/{target_id}"))
-        .await
-        .ok_json();
-    let reciprocal = reloaded_target
-        .card_properties
-        .iter()
-        .find(|prop| prop.id == prop_ba)
-        .expect("reciprocal property");
-    assert_eq!(
-        reciprocal.name.chars().count(),
-        PROPERTY_NAME_MAX_CHARS,
-        "default reciprocal name clamped to PROPERTY_NAME_MAX_CHARS: {}",
-        reciprocal.name
-    );
-    assert_eq!(
-        reciprocal.name,
-        "보".repeat(PROPERTY_NAME_MAX_CHARS),
-        "default reciprocal name keeps the leading 200 chars of the source board title"
-    );
-
-    check_paired_property_name_bounds(client, source_id, target_id, &prop_ab, &prop_ba).await;
-}
-
-async fn check_paired_property_name_bounds(
-    client: &Client,
-    source_id: &str,
-    target_id: &str,
-    prop_ab: &str,
-    prop_ba: &str,
-) {
-    let over_paired = "속".repeat(PROPERTY_NAME_MAX_CHARS + 1);
-    let bad_paired = client
-        .patch(
-            &format!("{TEST_WS}/containers/{source_id}"),
-            &json!({
-                "updatedCardProperties": [{
-                    "id": prop_ab,
-                    "name": "Links",
-                    "type": "relation",
-                    "pairedBoardId": target_id,
-                    "pairedPropertyId": prop_ba,
-                }],
-                "pairedPropertyNames": { prop_ab: over_paired },
-            }),
-        )
+        .user_category_containers(&me, TEST_WORKSPACE_ID)
         .await;
-    assert_too_long(
-        &bad_paired,
-        &format!("/pairedPropertyNames/{prop_ab}"),
-        PROPERTY_NAME_MAX_CHARS,
-    );
+    let categories = categories.expect("the categories").into_iter();
+    let mut system =
+        categories.filter(|entry| entry.category.category_type == CategoryType::System);
+    let system = system.next().expect("default system category").category;
+    steps.name("system", system.id);
+    steps.name("system-name", json!(system.name).to_string());
+    steps.name("me", me);
+    // The name of the system's own category is not the user's to change: it is not read.
+    let asked = r#"
+POST {ws}/boards {"visibility": "open", "title": "{long-title}"} => 400 | refuses /title too_long | /limit is {title-limit}
+POST {ws}/boards {"visibility": "open", "title": "ok", "description": "{long-description}"} => 400
+  | refuses /description too_long | /limit is {description-limit}
+POST {ws}/boards {"visibility": "open", "title": "ok",
+  "cardProperties": [{"id": "p1", "name": "{long-property}", "type": "text"}]} => 400
+  | refuses /cardProperties/0/name too_long | /limit is {property-limit}
+POST {ws}/boards {"visibility": "open", "title": "{title}", "description": "{description}",
+  "cardProperties": [{"id": "p1", "name": "{property}", "type": "text"}]} => 201 | b=/id
+PATCH {ws}/containers/{b} {"title": "{long-title}"} => 400 | refuses /title too_long | /limit is {title-limit}
+PATCH {ws}/containers/{b} {"description": "{long-description}"} => 400
+  | refuses /description too_long | /limit is {description-limit}
+PATCH {ws}/containers/{b} {"updatedCardProperties": [{"id": "p2", "name": "{long-property}", "type": "text"}]} => 400
+  | refuses /updatedCardProperties/0/name too_long | /limit is {property-limit}
+POST {ws}/categories {"name": "{long-category}", "userId": "{me}", "workspaceId": "{workspace}"} => 400
+  | refuses /name too_long
+POST {ws}/categories {"name": "{category}", "userId": "{me}", "workspaceId": "{workspace}"} => 201 | c=/id
+PATCH {ws}/categories/{c} {"name": "{long-category}"} => 400 | refuses /name too_long
+PATCH {ws}/categories/{system} {"name": "{long-category}"} => 200 | /name is {system-name}
+POST {ws}/containers/{b}/duplicate {} => 201 | copy=/containers/0/title"#;
+    steps.run(asked).await;
+    let copy = steps.named("copy");
+    assert!(copy.chars().count() <= CONTAINER_TITLE_MAX_CHARS, "{copy}");
+    assert!(copy.ends_with(" copy"), "{copy}");
 
-    let escaped_paired = client
-        .patch(
-            &format!("{TEST_WS}/containers/{source_id}"),
-            &json!({ "pairedPropertyNames": { "a/b~c": over_paired } }),
-        )
-        .await;
-    assert_too_long(
-        &escaped_paired,
-        "/pairedPropertyNames/a~1b~0c",
-        PROPERTY_NAME_MAX_CHARS,
-    );
+    // The other side of a relation is named as the board it comes from, as far as a name goes.
+    steps.name("source-title", "보".repeat(230));
+    steps.name("clamped", "보".repeat(PROPERTY_NAME_MAX_CHARS));
+    steps.name("ab", new_id());
+    steps.name("ba", new_id());
+    let asked = r#"
+POST {ws}/boards {"visibility": "open", "title": "{source-title}"} => 201 | source=/id
+POST {ws}/boards {"visibility": "open", "title": "Target"} => 201 | target=/id
+PATCH {ws}/containers/{source} {"updatedCardProperties": [{"id": "{ab}", "name": "Links", "type": "relation",
+  "pairedBoardId": "{target}", "pairedPropertyId": "{ba}"}]} => 200
+GET {ws}/containers/{target} => 200 | /cardProperties some {"id": "{ba}", "name": "{clamped}"}
+PATCH {ws}/containers/{source} {"updatedCardProperties": [{"id": "{ab}", "name": "Links", "type": "relation",
+  "pairedBoardId": "{target}", "pairedPropertyId": "{ba}"}], "pairedPropertyNames": {"{ab}": "{long-property}"}} => 400
+  | refuses /pairedPropertyNames/{ab} too_long | /limit is {property-limit}
+PATCH {ws}/containers/{source} {"pairedPropertyNames": {"a/b~c": "{long-property}"}} => 400
+  | refuses /pairedPropertyNames/a~1b~0c too_long | /limit is {property-limit}"#;
+    steps.run(asked).await;
+    th.teardown().await;
 }
 
 /// Deliverable 6 (`#394`/`#395`): invalid `groupValue` on `moveViewCards` points at
@@ -878,97 +301,30 @@ async fn check_paired_property_name_bounds(
 #[tokio::test]
 async fn card_moves_points_at_group_value_and_formula_preview_reports_computed_limit() {
     let th = Setup::native().start().await.init_basic().await;
-    let mut props: Vec<Value> = (0..fvoci_model::computed::MAX_COMPUTED_PROPERTIES)
-        .map(|i| {
-            json!({
-                "id": format!("f{i}"),
-                "name": format!("F{i}"),
-                "type": "formula",
-                "formula": "1",
-            })
-        })
-        .collect();
-    props.push(json!({
-        "id": "status",
-        "name": "Status",
-        "type": "select",
-        "options": [{"id": "open", "label": "Open", "color": "default"}],
-    }));
-    let board: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards"),
-            &json!({
-                "visibility": "open",
-                "title": "Moves & Formulas",
-                "cardProperties": props,
-            }),
-        )
-        .await
-        .created_json();
-    let board_id = board["id"].as_str().expect("board id");
-    let view_id = crate::card_moves::view_of(&th.client, board_id).await;
-    let card: Value = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{board_id}/cards"),
-            &json!({"title": "Card 1"}),
-        )
-        .await
-        .created_json();
-    let card_id = card["id"].as_str().expect("card id");
-
-    let bad_move = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{board_id}/views/{view_id}/card-moves"),
-            &json!({
-                "cardIds": [card_id],
-                "groupPropertyId": "status",
-                "groupValue": {"not": "a select string"},
-            }),
-        )
-        .await;
-    bad_move.check_bad_request();
-    assert_eq!(refused(&bad_move), pairs(&[("/groupValue", "invalid")]));
-
-    let bad_preview = th
-        .client
-        .post(
-            &format!("{TEST_WS}/boards/{board_id}/formula-preview"),
-            &json!({"formula": "1 + 1"}),
-        )
-        .await;
-    bad_preview.check_bad_request();
-    let preview_body = bad_preview.value();
-    assert_eq!(
-        preview_body["reason"],
-        json!("too_many_computed_properties"),
-        "{preview_body}"
-    );
-    assert_eq!(
-        preview_body["limit"],
-        json!(fvoci_model::computed::MAX_COMPUTED_PROPERTIES),
-        "{preview_body}"
-    );
-    assert!(
-        preview_body.get("errors").is_none(),
-        "formula-preview computed cap must not attach /cardProperties pointer: {preview_body}"
-    );
-
-    // Copy-to-workspace with a 256-char or padded 255+space title returns 400 at /title.
-    for over_copy in [
-        "복".repeat(CONTAINER_TITLE_MAX_CHARS + 1),
-        format!("{} ", "복".repeat(CONTAINER_TITLE_MAX_CHARS)),
-    ] {
-        let bad_copy = th
-            .client
-            .post(
-                &format!("{TEST_WS}/containers/{board_id}/copy-to-workspace"),
-                &json!({"targetWorkspaceId": TEST_WORKSPACE_ID, "title": over_copy}),
-            )
-            .await;
-        assert_too_long(&bad_copy, "/title", CONTAINER_TITLE_MAX_CHARS);
-    }
+    let mut steps = Steps::of(&th);
+    let formula = |i| json!({"id": format!("f{i}"), "name": format!("F{i}"), "type": "formula", "formula": "1"});
+    let mut properties: Vec<Value> = (0..MAX_COMPUTED_PROPERTIES).map(formula).collect();
+    let options = json!([{"id": "open", "label": "Open", "color": "default"}]);
+    let status = json!({"id": "status", "name": "Status", "type": "select", "options": options});
+    properties.push(status);
+    steps.name("properties", json!(properties).to_string());
+    steps.name("computed", MAX_COMPUTED_PROPERTIES.to_string());
+    steps.name("title-limit", CONTAINER_TITLE_MAX_CHARS.to_string());
+    steps.name("title", "복".repeat(CONTAINER_TITLE_MAX_CHARS));
+    // The cap of a preview names no property, for it is not of one. A copy to a workspace
+    // with a title of one character too many, or with a blank after it, is refused at it.
+    let asked = r#"
+POST {ws}/boards {"visibility": "open", "title": "Moves & Formulas", "cardProperties": {properties}} => 201 | b=/id
+POST {ws}/boards/{b}/views {"title": "Kanban", "viewType": "board"} => 201 | v=/view/id
+POST {ws}/boards/{b}/cards {"title": "Card 1"} => 201 | c=/id
+POST {ws}/boards/{b}/views/{v}/card-moves {"cardIds": ["{c}"], "groupPropertyId": "status",
+  "groupValue": {"not": "a select string"}} => 400 | refuses /groupValue invalid
+POST {ws}/boards/{b}/formula-preview {"formula": "1 + 1"} => 400 | /reason is "too_many_computed_properties"
+  | /limit is {computed} | lacks errors
+POST {ws}/containers/{b}/copy-to-workspace {"targetWorkspaceId": "{workspace}", "title": "{title}복"} => 400
+  | refuses /title too_long | /limit is {title-limit}
+POST {ws}/containers/{b}/copy-to-workspace {"targetWorkspaceId": "{workspace}", "title": "{title} "} => 400
+  | refuses /title too_long | /limit is {title-limit}"#;
+    steps.run(asked).await;
     th.teardown().await;
 }

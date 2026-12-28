@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use super::*;
+use crate::settings::TimeZone;
+use crate::unit::{UnitKind, UnitNode};
+use crate::unit_progress::UnitProgress;
 
 fn day(text: &str) -> DiaryDate {
     text.parse().expect("valid test date")
