@@ -435,7 +435,7 @@ wrangler r2 bucket lifecycle list "$BUCKET"
 
 - 로그인 요청 로그 주소가 CloudFront 대역(`CLOUDFRONT_ORIGIN_FACING`)이나 `edge` 게이트웨이로 찍히면 `FVOCI_TRUSTED_PROXIES` 또는 Traefik `forwardedHeaders.trustedIPs` 설정을 고치십시오.
 - 8 KB를 넘는 카드 본문을 `PATCH /api/v1/w/{workspaceId}/cards/{cardId}`로 저장했을 때 서버 JSON이 아닌 403이 오면 AWS WAF `SizeRestrictions_BODY` 예외 규칙을 확인하십시오.
-- 서명 직접 업로드를 켜고 `max_file_bytes`를 2 GiB보다 크게 두었으면 3 GiB 파일 하나를 올려 보십시오. 마지막 완료 요청(`POST .../signed-uploads/{uploadId}/commit`)의 본문이 8,192바이트를 넘습니다. 이 요청만 403이면 같은 예외 규칙을 확인하십시오.
+- 서명 직접 업로드를 켜고 `max_file_bytes`를 3 GiB 이상으로 두었으면 3 GiB 파일 하나를 올려 보십시오. 마지막 완료 요청(`POST .../signed-uploads/{uploadId}/commit`)의 본문이 8,192바이트를 넘습니다. 이 요청만 403이면 같은 예외 규칙을 확인하십시오.
 - `docker/backup.sh --offsite` 실행 뒤 `docker/offsite.sh fetch <이름>`으로 내려받아 다른 기기의 빈 설치에 `docker/restore.sh`로 복원하십시오. 누락 파일이 보고되면 `docker/offsite.sh restore-files` 실행 뒤 관리 소켓 `files/reconcile`로 대조하십시오.
 
 ## 6. 자주 생기는 문제
