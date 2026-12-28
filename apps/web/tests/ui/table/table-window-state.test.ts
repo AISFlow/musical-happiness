@@ -154,4 +154,36 @@ describe('the window of a long table, as the page keeps it', () => {
     stop();
     detach?.();
   });
+
+  it('of rows of another shape forgets the heights of those not drawn, and stays at the row it was at', async () => {
+    const table = new TableWindow(source(240));
+    const box = scrollingBox(800, 240 * 100);
+    const detach = table.attach(box);
+    let height = 100;
+    const elements = Array.from({ length: 24 }, (_, at) => {
+      const row = placed(at * 100);
+      row.getBoundingClientRect = () => new DOMRect(0, 0, 0, height);
+      return row;
+    });
+    const unmeasure = elements.map((row, at) => table.measure(`c${String(at)}`)?.(row));
+    // Rows 100 pixels high, c0 to c23 when drawn, are scrolled past to c40.
+    for (const row of elements) FakeResizeObserver.of(row).resize([row, 100]);
+    for (const drop of unmeasure.slice(0, 20)) if (typeof drop === 'function') drop();
+    const above = (): number => {
+      const [first] = table.layout.lists[0]?.pieces ?? [];
+      return first?.kind === 'blank' ? first.height : NaN;
+    };
+    box.scrollTop = 4000;
+    box.dispatchEvent(new Event('scroll'));
+    const was = drawn(table.layout);
+    expect(above()).toBe((was[0] ?? 0) * 100);
+
+    // The four still drawn are lower now, and so is every other taken to be.
+    height = 40;
+    await table.reshape();
+    expect(box.scrollTop).toBe(1600);
+    expect(drawn(table.layout)).toContain(40);
+    expect(above()).toBe((drawn(table.layout)[0] ?? 0) * 40);
+    detach?.();
+  });
 });

@@ -17,6 +17,7 @@ use fvoci_model::{
 use serde_json::{Value, json};
 
 use super::App;
+use super::calendar_feed::ics::{escape_text, format_utc_datetime, push_folded_line};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -60,7 +61,8 @@ impl App {
             TripExport::Gpx => (format!("{stem}.gpx"), render_gpx(&source)),
             TripExport::GeoJson => (format!("{stem}.geojson"), render_geojson(&source)?),
             TripExport::Ics => {
-                let stamp = format_utc_stamp(now_millis());
+                let stamp = format_utc_datetime(now_millis())
+                    .ok_or_else(|| AppError::internal("the clock is past the calendar's years"))?;
                 (format!("{stem}.ics"), render_ics(&source, &stamp))
             }
         })
@@ -287,48 +289,48 @@ pub(crate) fn render_ics(source: &ExportSource, dtstamp: &str) -> String {
         "VERSION:2.0",
         "PRODID:-//FVOCI//trip//EN",
     ] {
-        push_ics_line(&mut out, line);
+        push_folded_line(&mut out, line);
     }
-    push_ics_line(
+    push_folded_line(
         &mut out,
-        &format!("X-WR-CALNAME:{}", escape_ics(&source.title)),
+        &format!("X-WR-CALNAME:{}", escape_text(&source.title)),
     );
     let labels = note_labels(source);
     for (note, places) in day_routes(source) {
         let Some(day) = note.day_date.as_deref().map(compact_date) else {
             continue;
         };
-        push_ics_line(&mut out, "BEGIN:VEVENT");
-        push_ics_line(&mut out, &format!("UID:trip-note-{}@fvoci", note.id));
-        push_ics_line(&mut out, &format!("DTSTAMP:{dtstamp}"));
-        push_ics_line(&mut out, &format!("DTSTART;VALUE=DATE:{day}"));
-        let summary = escape_ics(label_of(&labels, &note.id));
-        push_ics_line(&mut out, &format!("SUMMARY:{summary}"));
-        push_ics_line(&mut out, "END:VEVENT");
+        push_folded_line(&mut out, "BEGIN:VEVENT");
+        push_folded_line(&mut out, &format!("UID:trip-note-{}@fvoci", note.id));
+        push_folded_line(&mut out, &format!("DTSTAMP:{dtstamp}"));
+        push_folded_line(&mut out, &format!("DTSTART;VALUE=DATE:{day}"));
+        let summary = escape_text(label_of(&labels, &note.id));
+        push_folded_line(&mut out, &format!("SUMMARY:{summary}"));
+        push_folded_line(&mut out, "END:VEVENT");
         for place in places {
             let Some(time) = place.place.time.as_deref() else {
                 continue;
             };
             let at = time.replace(':', "");
-            push_ics_line(&mut out, "BEGIN:VEVENT");
+            push_folded_line(&mut out, "BEGIN:VEVENT");
             let uid = format!("UID:trip-place-{}-{}@fvoci", note.id, place.place.ordinal);
-            push_ics_line(&mut out, &uid);
-            push_ics_line(&mut out, &format!("DTSTAMP:{dtstamp}"));
-            push_ics_line(&mut out, &format!("DTSTART:{day}T{at}00"));
-            push_ics_line(
+            push_folded_line(&mut out, &uid);
+            push_folded_line(&mut out, &format!("DTSTAMP:{dtstamp}"));
+            push_folded_line(&mut out, &format!("DTSTART:{day}T{at}00"));
+            push_folded_line(
                 &mut out,
-                &format!("SUMMARY:{}", escape_ics(&place_name(place))),
+                &format!("SUMMARY:{}", escape_text(&place_name(place))),
             );
             let (lat, lng) = (place.place.lat, place.place.lng);
-            push_ics_line(&mut out, &format!("GEO:{lat:.6};{lng:.6}"));
-            push_ics_line(
+            push_folded_line(&mut out, &format!("GEO:{lat:.6};{lng:.6}"));
+            push_folded_line(
                 &mut out,
-                &format!("LOCATION:{}", escape_ics(&place_name(place))),
+                &format!("LOCATION:{}", escape_text(&place_name(place))),
             );
-            push_ics_line(&mut out, "END:VEVENT");
+            push_folded_line(&mut out, "END:VEVENT");
         }
     }
-    push_ics_line(&mut out, "END:VCALENDAR");
+    push_folded_line(&mut out, "END:VCALENDAR");
     out
 }
 
@@ -349,62 +351,6 @@ fn push_xml_escaped(out: &mut String, text: &str) {
             c => out.push(c),
         }
     }
-}
-
-fn escape_ics(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            ';' => out.push_str("\\;"),
-            ',' => out.push_str("\\,"),
-            '\n' => out.push_str("\\n"),
-            '\r' => {}
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Appends one RFC 5545 content line folded to <= 75 UTF-8 octets with CRLF endings.
-fn push_ics_line(out: &mut String, line: &str) {
-    const MAX_OCTETS: usize = 75;
-    let mut rest = line;
-    let mut first = true;
-    while !rest.is_empty() {
-        let limit = if first { MAX_OCTETS } else { MAX_OCTETS - 1 };
-        if !first {
-            out.push(' ');
-        }
-        if rest.len() <= limit {
-            out.push_str(rest);
-            out.push_str("\r\n");
-            break;
-        }
-        let mut split = rest.floor_char_boundary(limit);
-        if split == 0 {
-            split = rest.chars().next().map_or(0, char::len_utf8);
-        }
-        out.push_str(&rest[..split]);
-        out.push_str("\r\n");
-        rest = &rest[split..];
-        first = false;
-    }
-}
-
-fn format_utc_stamp(millis: i64) -> String {
-    let ts = jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-    let dt = jiff::tz::TimeZone::UTC.to_datetime(ts);
-    format!(
-        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
-        dt.year(),
-        dt.month(),
-        dt.day(),
-        dt.hour(),
-        dt.minute(),
-        dt.second()
-    )
 }
 
 /// What the file of an export of a trip is named before its extension: the trip's title as

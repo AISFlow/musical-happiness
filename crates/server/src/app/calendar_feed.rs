@@ -10,7 +10,7 @@
 //! spaces and diaries (`ContainerKind::Diary` / `BlockType::Entry`) are never accessed or
 //! exposed.
 
-mod ics;
+pub(super) mod ics;
 
 use std::fmt::Write as _;
 

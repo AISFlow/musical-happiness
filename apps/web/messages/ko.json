@@ -3074,7 +3074,7 @@
   "org_embeddings_refused_plan": "조직의 요금제로는 할 수 없습니다.",
   "org_embeddings_refused_invalid": "서버가 엔드포인트, 모델 또는 키를 거절했습니다. 확인하고 다시 저장하세요.",
   "ai_assist": "AI 도우미",
-  "ai_assist_note": "제안을 만들기 위해 제목과 본문(선택 시 첨부 문서 텍스트 포함)이 조직의 AI 제공자로 전송됩니다. 받아들이기 전에는 아무것도 바뀌지 않습니다.",
+  "ai_assist_note": "제안을 만들기 위해 제목과 본문이 조직의 AI 제공자로 전송됩니다. 첨부 문서의 이름과 추출한 텍스트도 기본으로 함께 전송되며, 아래에서 끌 수 있습니다. 받아들이기 전에는 아무것도 바뀌지 않습니다.",
   "ai_assist_summarize": "요약",
   "ai_assist_improve": "글 다듬기",
   "ai_assist_checklist": "체크리스트 만들기",

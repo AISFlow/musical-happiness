@@ -88,12 +88,23 @@
       : gridTemplate(table.headerColumns.map((column) => column.width)),
   );
 
-  // Another view starts at its top left corner, with nothing being edited or selected.
+  /** What the rows of the view shown are as high as, besides their values. */
+  const columnShape = $derived(
+    JSON.stringify([view.fields.shownProperties, view.fields.columnWidths]),
+  );
+  // Another view starts at its top left corner, with nothing being edited or selected. A change
+  // of the one shown (a filter, a width, somebody else's) is a new object too, and moves nothing.
+  let previous: { id: string; shape: string } | undefined;
   $effect(() => {
-    // Read the identifier: that is what makes this run again for another view.
-    const shown = view.id;
+    const shown = { id: view.id, shape: columnShape };
+    if (shown.id === '') return;
+    const last = previous;
+    previous = shown;
     untrack(() => {
-      if (shown === '') return;
+      if (shown.id === last?.id) {
+        if (shown.shape !== last.shape) void win.reshape();
+        return;
+      }
       keeper.reset();
       win.reset();
       editing.stop();
@@ -101,9 +112,13 @@
       selection.clear();
     });
   });
-  // After the rows or the columns were drawn anew, one cell is still the Tab stop.
+  // After the rows or the columns were drawn anew, one cell is still the Tab stop, and the one
+  // edited is still there or edited no more.
   $effect(() => {
     grid.ensure(table.shownLists, table.headerColumns);
+    untrack(() => {
+      editing.drawn();
+    });
   });
   $effect(() => editing.watch());
   $effect(() => {

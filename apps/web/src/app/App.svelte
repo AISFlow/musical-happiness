@@ -48,7 +48,13 @@
   import { Administered } from './administered.svelte.ts';
   import { resendLink, startBackend } from './backend.ts';
   import { earlyChunksForRoute } from './early-chunks.ts';
-  import { forgetStudioDrafts, forgetUnscoped, lastWorkspace } from './last-workspace.ts';
+  import {
+    endFocus,
+    forgetStudioDrafts,
+    forgetTodayKept,
+    forgetUnscoped,
+    lastWorkspace,
+  } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
   import { currentLocale, followAccountLanguage } from './locale.ts';
   import { boardPageChunk } from './page-chunks.ts';
@@ -163,7 +169,8 @@
   });
 
   // A session that is over (401) forgets unscoped state and open files, as signing out does.
-  // The studio's drafts stay: they name their reader, and are offered back once they sign in.
+  // The studio's drafts, the plans of the day and the focus timer stay: they name their reader,
+  // and are there again once they sign in.
   $effect(() => {
     if (workspace?.status === 'signedOut') {
       forgetUnscoped();
@@ -181,12 +188,13 @@
   });
 
   // Signed in, lock the active view-look reader immediately at session acceptance (before lazy
-  // `WorkspaceShellHost` mounts) and clear studio drafts left by any prior account.
+  // `WorkspaceShellHost` mounts) and clear what any prior account left: drafts, plans, a timer.
   $effect(() => {
     const me = workspace?.me;
     if (me) {
       signedInHere(me);
       forgetStudioDrafts(me.id);
+      forgetTodayKept(me.id);
     }
   });
 
@@ -223,6 +231,7 @@
   function leaveAccount(): void {
     forgetUnscoped();
     forgetStudioDrafts();
+    forgetTodayKept();
     viewing.forget();
     workspace?.close();
     takeReturn();
@@ -247,6 +256,8 @@
   }
 
   async function signOut(): Promise<void> {
+    // First, while the session may still change the time log.
+    if (workspace) await endFocus(workspace);
     try {
       await account?.signOut();
     } catch (error) {

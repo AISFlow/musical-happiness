@@ -1,6 +1,6 @@
 /**
- * DOM marker reconciliation and ResizeObserver / theme MutationObserver lifecycle
- * helpers for `VectorMap.svelte`.
+ * DOM marker reconciliation, and ResizeObserver / theme MutationObserver lifecycle helpers
+ * for `VectorMap.svelte`.
  */
 import type * as maplibregl from 'maplibre-gl';
 

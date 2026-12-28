@@ -1,6 +1,8 @@
 //! What no tool that looks across a workspace passes: a diary, a workspace that is not the
 //! token's, a board of another workspace, and a workspace the person is a guest of.
 
+mod diary_identifiers;
+
 use serde_json::{Value, json};
 
 use super::boards::{day, due};

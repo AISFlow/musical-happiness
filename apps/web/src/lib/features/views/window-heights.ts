@@ -91,6 +91,21 @@ export class WindowHeights {
     }
   }
 
+  /** Forgets every height but those of the rows drawn, which are measured now: they are of another shape. */
+  remeasure(): void {
+    this.#measured.clear();
+    this.measureDrawn();
+  }
+
+  /** Measures the rows drawn now, for whom the observer would scroll the box a frame later. */
+  measureDrawn(): void {
+    for (const [element, key] of this.#keys) {
+      const { height } = element.getBoundingClientRect();
+      if (height > 0) this.#measured.set(key, height);
+    }
+    this.#changed();
+  }
+
   /**
    * The window is about to draw other rows for a reader at `top`; none when it draws the
    * same. The blanks keep the whole as high as it was, so the reader stays where they

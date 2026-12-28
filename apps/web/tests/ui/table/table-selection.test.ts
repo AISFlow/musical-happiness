@@ -279,16 +279,43 @@ describe('a row that leaves the view', () => {
 });
 
 describe('another view of the board', () => {
-  it('starts with nothing selected', async () => {
+  it('starts at its corner with nothing selected, edited or folded, and a change of the one shown leaves all of that', async () => {
     const board = await mount();
+    const [shown, other] = ['All', 'Other'].map(
+      (title) => board.orderedViews.find((view) => view.title === title)?.id ?? '',
+    ) as [string, string];
+    await board.changeCard(rowOf('Beta').dataset.card ?? '', (card) => ({
+      ...card,
+      parentId: rowOf('Alpha').dataset.card ?? '',
+    }));
+    await settle();
+    await fireEvent.click(one(rowOf('Alpha'), '[data-hierarchy-toggle]'));
     await fireEvent.click(titleOf('Alpha'), { ctrlKey: true });
-    expect(bar()).not.toBeNull();
-    const other = board.orderedViews.find((view) => view.title === 'Other')?.id;
-    if (!other || !rerenderTable) throw new Error('no second view');
-    await rerenderTable(other);
+    cellOf('Gamma', 'note').focus();
+    await fireEvent.keyDown(cellOf('Gamma', 'note'), { key: 'Enter' });
+    grid().scrollLeft = 120;
+    const place = () => ({
+      scrolled: grid().scrollLeft,
+      selected: selected(),
+      edited: grid().querySelectorAll('[data-editing]').length,
+      rows: grid().querySelectorAll('[data-card]').length,
+    });
+    const before = { scrolled: 120, selected: ['Alpha'], edited: 1, rows: 2 };
+    expect(place()).toEqual(before);
+
+    await board.setViewFields(shown, { columnWidths: { note: 240 } });
+    await settle();
+    expect(place()).toEqual(before);
+    // The column edited is hidden, by somebody else say, and shown again: nothing is edited.
+    for (const shownProperties of [['status'], ['status', 'note']]) {
+      await board.setViewFields(shown, { shownProperties });
+      await settle();
+    }
+    expect(place()).toEqual({ ...before, edited: 0 });
+
+    await rerenderTable?.(other);
     await tick();
-    expect(bar()).toBeNull();
-    expect(selected()).toEqual([]);
+    expect(place()).toEqual({ scrolled: 0, selected: [], edited: 0, rows: 3 });
   });
 });
 

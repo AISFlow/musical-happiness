@@ -17,7 +17,7 @@ mod serving;
 const HELLO: &[u8] = b"hello world, a file\n";
 
 /// The name of a file nobody stored.
-const UNKNOWN_FILE: &str = "7unknownunknownunknownunk12.png";
+pub(crate) const UNKNOWN_FILE: &str = "7unknownunknownunknownunk12.png";
 
 /// A time before every file of a test.
 const LONG_AGO: &str = "Sat, 01 Jan 2000 00:00:00 GMT";
