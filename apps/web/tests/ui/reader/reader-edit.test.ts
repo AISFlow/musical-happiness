@@ -372,7 +372,8 @@ describe('a highlight changed while others are narrowed', () => {
 
   it('stays with what is typed of it, and is in no file or page of those shown', async () => {
     const { patchHighlight } = await shown();
-    await fireEvent.click(screen.getAllByTestId(edit)[0] as HTMLElement);
+    const [first] = screen.getAllByTestId(edit);
+    if (first) await fireEvent.click(first);
     await fireEvent.input(screen.getByTestId(note), { target: { value: 'typed' } });
     await search('Passage green');
     expect(passages()).toEqual(['yellow', 'green']);

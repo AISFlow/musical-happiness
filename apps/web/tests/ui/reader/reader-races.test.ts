@@ -20,6 +20,7 @@ import { item, showReader } from './reader-fixtures.ts';
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, 'clipboard');
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
 });
 
@@ -51,6 +52,17 @@ function heldServer(all: ReaderItem[]) {
       return next;
     }),
   );
+  const items = vi.fn((_ws: string, query: ReaderItemQuery) =>
+    answer(query.cursor ? 'page' : 'list', () => {
+      const ids = [...rows.keys()];
+      const after = ids
+        .slice(query.cursor ? ids.indexOf(query.cursor) + 1 : 0)
+        .map(rowOf)
+        .filter((row) => inView(row, query.view ?? 'inbox'));
+      const items = after.slice(0, 2);
+      return { items, nextCursor: after.length > 2 ? (items.at(-1)?.id ?? null) : null };
+    }),
+  );
   const api = {
     feeds: () =>
       Promise.resolve({
@@ -59,17 +71,7 @@ function heldServer(all: ReaderItem[]) {
         feedLimit: 200,
         itemLimit: 20000,
       }),
-    items: vi.fn((_ws: string, query: ReaderItemQuery) =>
-      answer(query.cursor ? 'page' : 'list', () => {
-        const ids = [...rows.keys()];
-        const after = ids
-          .slice(query.cursor ? ids.indexOf(query.cursor) + 1 : 0)
-          .map(rowOf)
-          .filter((row) => inView(row, query.view ?? 'inbox'));
-        const items = after.slice(0, 2);
-        return { items, nextCursor: after.length > 2 ? (items.at(-1)?.id ?? null) : null };
-      }),
-    ),
+    items,
     item: (_ws: string, id: string) =>
       answer(`item ${id}`, () => ({
         item: rowOf(id),
@@ -80,6 +82,7 @@ function heldServer(all: ReaderItem[]) {
   } as unknown as ReaderApi;
   return {
     api,
+    items,
     patchItem,
     hold: (kind: string) => held.set(kind, []),
     /** Answers what was held of `kind`, and whatever comes of it from now on. */
@@ -230,21 +233,22 @@ describe('the next article of a list narrowed', () => {
   const marked = { highlightCount: 1 };
   const search = (value: string) =>
     fireEvent.input(screen.getByTestId('reader-search'), { target: { value } });
-  const pages = (api: ReaderApi) => vi.mocked(api.items).mock.calls.length;
 
   it('is looked for in three pages a press, and none found is said', async () => {
-    const { api, onOpen } = await open(many({ a: marked, p: marked }), 'a');
+    const { items, onOpen } = await open(many({ a: marked, p: marked }), 'a');
     await fireEvent.click(screen.getByTestId('reader-with-highlights'));
     await press('j');
     const said = m.reader_step_none({ more: m.reader_list_more() });
     expect(await screen.findByText(said)).toBeInTheDocument();
     await settled();
-    expect(pages(api)).toBe(1 + 3);
+    expect(items).toHaveBeenCalledTimes(1 + 3);
     expect(onOpen).not.toHaveBeenCalled();
     // Pressed again it goes on from there; the seventh page after the first has it.
     await press('j');
+    await waitFor(() => {
+      expect(items).toHaveBeenCalledTimes(1 + 6);
+    });
     await settled();
-    expect(pages(api)).toBe(1 + 6);
     await press('j');
     await waitFor(() => {
       expect(onOpen).toHaveBeenCalledExactlyOnceWith('p');
@@ -255,7 +259,7 @@ describe('the next article of a list narrowed', () => {
     ['with highlights or not', () => fireEvent.click(screen.getByTestId('reader-with-highlights'))],
     ['by other words', () => search('Title')],
   ])('is not opened once it is narrowed otherwise, %s', async (_name, change) => {
-    const { api, hold, letGo, onOpen } = await open(many({ a: marked, d: marked }), 'a');
+    const { items, hold, letGo, onOpen } = await open(many({ a: marked, d: marked }), 'a');
     await fireEvent.click(screen.getByTestId('reader-with-highlights'));
     hold('page');
     await press('j');
@@ -263,7 +267,7 @@ describe('the next article of a list narrowed', () => {
     await change();
     await letGo('page');
     expect(onOpen).not.toHaveBeenCalled();
-    expect(pages(api)).toBe(2);
+    expect(items).toHaveBeenCalledTimes(2);
   });
 
   it('is the one after the article archived, though the words leave others out', async () => {
@@ -354,7 +358,7 @@ describe('the bar of what was read', () => {
 
   it('is where it was read to since, though what was kept of it is answered later', async () => {
     const writeText = vi.fn((_text: string) => Promise.resolve());
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     let kept: (at: number) => void = () => undefined;
     const server = heldServer(four());
     const highlight = { id: 'h', quoteText: 'Body.', note: '', color: 'yellow', startOffset: 0 };

@@ -138,7 +138,7 @@ describe('the digest', () => {
     expect(html).toContain('Literal &amp;copy; &amp; *R&amp;D*');
     expect(html).toContain('>&amp;lt;b&amp;gt;</a>');
     const links: string[] = [];
-    marked.walkTokens(marked.lexer(markdown), (token) => {
+    void marked.walkTokens(marked.lexer(markdown), (token) => {
       if (token.type === 'link') links.push(token.href as string);
     });
     expect(links).toEqual([url]);

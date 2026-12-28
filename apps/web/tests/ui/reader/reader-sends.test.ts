@@ -185,7 +185,14 @@ describe('an article being sent', () => {
       await fireEvent.click(screen.getByRole('button', { name: m.reader_send_leave() }));
       await isClosed();
     };
-    return { ...made, create, leave, answer: (refusal?: BackendError) => answer(refusal) };
+    return {
+      ...made,
+      create,
+      leave,
+      answer: (refusal?: BackendError) => {
+        answer(refusal);
+      },
+    };
   }
 
   it('is sent once though the dialog is closed and opened again, and leads to its page', async () => {

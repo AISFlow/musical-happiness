@@ -143,10 +143,18 @@ describe('how many highlights an article has', () => {
     expect(store.open?.highlights.map(({ id }) => id)).toEqual(['old', 'made']);
   });
 
-  it('is what a list asked for after says', async () => {
-    const { store, counts } = await openStore();
+  it('is what a list asked for after it says, not a mark answered in between', async () => {
+    const { store, hold, letGo, asked, counts } = await openStore();
+    hold('patch');
+    hold('list');
+    const marked = store.change(item('a', { highlightCount: 1 }), { isRead: true });
+    await asked('patch');
     await store.highlighting.add(PASSAGE, '', 'yellow');
-    await store.list();
+    const listed = store.list();
+    await asked('list');
+    await letGo('patch');
+    await letGo('list');
+    await Promise.all([marked, listed]);
     expect(counts()).toEqual([2, 0]);
   });
 });

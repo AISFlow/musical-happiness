@@ -112,7 +112,11 @@ describe('the flashcards of an article', () => {
 
 describe('the flashcards of an article that are not all made', () => {
   const rows = () => screen.getAllByTestId('reader-card-draft');
-  const pickOf = (at: number) => within(rows()[at] as HTMLElement).getByRole('checkbox');
+  const pickOf = (at: number) => {
+    const row = rows()[at];
+    if (!row) throw new Error(`no card at ${at}`);
+    return within(row).getByRole('checkbox');
+  };
 
   it('stay while one no answer came to is left, with what was written of it', async () => {
     const { makeCard, store } = await openCards();
