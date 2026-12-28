@@ -15,14 +15,23 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+  import { safeHref } from '$lib/logic/reader-digest.ts';
   import type { HighlightColor, ReaderApi, ReaderItemDetail } from '$lib/state/reader-types.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import ReaderHighlightPopover from './ReaderHighlightPopover.svelte';
   import ReaderHighlights from './ReaderHighlights.svelte';
   import ReaderOutline from './ReaderOutline.svelte';
   import ReaderProgress from './ReaderProgress.svelte';
-  import { drawMarkdown, markHighlights, safeHref, selectionIn } from './reader-markdown.ts';
-  import { goToHeading, minutesToRead, outlineOf, type OutlineEntry } from './reader-outline.ts';
+  import { drawMarkdown, markHighlights, selectionIn } from './reader-markdown.ts';
+  import {
+    goToHeading,
+    minutesToRead,
+    outlineOf,
+    sectionsOf,
+    type OutlineEntry,
+  } from './reader-outline.ts';
+  import type { SentPlace } from './reader-place.ts';
   import type { ReaderStore } from './reader-store.svelte.ts';
   import { readTypography, writeTypography } from './typography.ts';
 
@@ -32,9 +41,11 @@
     onBack: () => void;
     /** Keeps how far the article was read on this device, where the backend does. */
     reader?: (() => Promise<ReaderApi>) | undefined;
+    workspace?: Workspace | undefined;
+    onNavigate?: ((to: SentPlace) => void) | undefined;
   }
 
-  let { store, detail, onBack, reader }: Props = $props();
+  let { store, detail, onBack, reader, workspace, onNavigate }: Props = $props();
 
   const item = $derived(detail.item);
   /** One article for as long as this is shown (ReaderScreen.svelte). */
@@ -53,6 +64,8 @@
   let at = $state.raw<{ top: number; left: number }>({ top: 0, left: 0 });
   /** The headings of the text as it was drawn last. */
   let outline = $state.raw<readonly OutlineEntry[]>([]);
+  /** How far the article was read, as it was kept or last told. */
+  let read = $state<number>();
   let drawnKey: string | undefined;
   let followedHash: string | undefined;
 
@@ -198,8 +211,12 @@
 >
   <ReaderProgress
     {body}
-    resume={async () => (await reader?.())?.progress?.(store.workspaceId, itemId)}
+    resume={async () => {
+      read = await (await reader?.())?.progress?.(store.workspaceId, itemId);
+      return read;
+    }}
     onRead={(progress: number) => {
+      read = progress;
       void reader?.().then((api) => api.keepProgress?.(store.workspaceId, itemId, progress));
     }}
   />
@@ -312,7 +329,14 @@
         </div>
       {/if}
     </div>
-    <ReaderHighlights {store} {detail} />
+    <ReaderHighlights
+      {store}
+      {detail}
+      {workspace}
+      {onNavigate}
+      progress={read}
+      sections={() => (body ? sectionsOf(body) : [])}
+    />
   </div>
 </article>
 

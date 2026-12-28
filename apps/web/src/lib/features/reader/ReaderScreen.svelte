@@ -20,12 +20,14 @@
     type ReaderFilter,
     type ReaderItem,
   } from '$lib/state/reader-types.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
   import ReaderRail from './ReaderRail.svelte';
   import { neighbourAt, readerCommand, sameList } from './reader-keys.ts';
+  import type { SentPlace } from './reader-place.ts';
   import { ReaderStore } from './reader-store.svelte.ts';
   import './reader-panes.css';
 
@@ -38,9 +40,14 @@
     onOpen: (itemId: string | undefined) => void;
     /** Turned when the connection is back: what is shown is read again (`Offline.synced`). */
     synced?: number | undefined;
+    /** Where the articles are: what is made of one goes in it. */
+    workspace?: Workspace | undefined;
+    /** Goes to what was made. */
+    onNavigate?: ((to: SentPlace) => void) | undefined;
   }
 
-  let { reader, workspaceId, itemId, hrefOf, onOpen, synced }: Props = $props();
+  let { reader, workspaceId, itemId, hrefOf, onOpen, synced, workspace, onNavigate }: Props =
+    $props();
 
   const store = $derived(new ReaderStore(workspaceId, reader));
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -83,7 +90,7 @@
   /** The article open and the rows of the list it was last in: archived, it is no longer there. */
   let stood: { id: string; list: ReaderFilter; rows: readonly ReaderItem[] } | undefined;
   $effect(() => {
-    const [rows, list] = [store.items, store.shown];
+    const [rows, list] = [store.narrowing.items, store.shown];
     if (itemId && list && rows.some((row) => row.id === itemId)) stood = { id: itemId, list, rows };
   });
 
@@ -98,8 +105,8 @@
     for (;;) {
       const was =
         stood && stood.id === from && sameList(stood.list, store.shown) ? stood : undefined;
-      const at = neighbourAt(store.items, from, was?.rows, by);
-      const next = store.items[at];
+      const rows = store.narrowing.items;
+      const next = rows[neighbourAt(rows, from, was?.rows, by)];
       if (next) {
         await goTo(next);
         return;
@@ -208,6 +215,8 @@
             {store}
             {reader}
             detail={store.open}
+            {workspace}
+            {onNavigate}
             onBack={() => {
               onOpen(undefined);
             }}

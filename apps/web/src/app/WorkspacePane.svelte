@@ -403,7 +403,13 @@
     {@const workspaceId = router.route.workspaceId}
     <LazyView chunk={readerPageChunk}>
       {#snippet children(ReaderPage)}
-        <ReaderPage {router} {reader} {workspaceId} synced={workspace.backend.offline?.synced} />
+        <ReaderPage
+          {router}
+          {reader}
+          {workspaceId}
+          {workspace}
+          synced={workspace.backend.offline?.synced}
+        />
       {/snippet}
     </LazyView>
   {:else}

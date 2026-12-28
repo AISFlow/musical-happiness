@@ -13,3 +13,16 @@ export function readerProblem(error: unknown): string {
   if (error.status === 404) return m.reader_problem_gone();
   return m.reader_problem_offline();
 }
+
+/** Fetching pages has a limit of its own, by the minute. */
+export function snapshotProblem(error: unknown): string {
+  return isBackendError(error) && error.status === 429
+    ? m.reader_problem_fetches_used()
+    : readerProblem(error);
+}
+
+/** Whether what was sent may have been done all the same: no answer of the server's own came. */
+export function answerLost(error: unknown): boolean {
+  if (!isBackendError(error)) return false;
+  return error.status === 0 || (error.status >= 500 && error.type === 'about:blank');
+}

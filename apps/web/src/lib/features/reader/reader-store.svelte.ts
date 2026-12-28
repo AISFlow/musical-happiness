@@ -9,7 +9,6 @@
 import { importProblem } from '$lib/state/import-problem.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError } from '$lib/state/problems.ts';
-import type { FsrsCardKind } from '$lib/state/fsrs-types.ts';
 import {
   inView,
   NO_READER_COUNTS,
@@ -27,12 +26,14 @@ import {
 } from '$lib/state/reader-types.ts';
 
 import { ReaderMarks } from './reader-marks.svelte.ts';
-import { readerProblem } from './reader-problem.ts';
+import { ReaderNarrowing } from './reader-narrowing.svelte.ts';
+import { readerProblem, snapshotProblem } from './reader-problem.ts';
 
 export class ReaderStore {
   readonly workspaceId: string;
   readonly #api: () => Promise<ReaderApi>;
   readonly marks = new ReaderMarks(this);
+  readonly narrowing = new ReaderNarrowing(this);
 
   feeds = $state.raw<ReaderFeed[]>([]);
   counts = $state.raw(NO_READER_COUNTS);
@@ -345,7 +346,9 @@ export class ReaderStore {
 
   #withHighlights(itemId: string, update: (all: ReaderHighlight[]) => ReaderHighlight[]): void {
     if (this.open?.item.id !== itemId) return;
-    this.open = { ...this.open, highlights: update(this.open.highlights) };
+    const highlights = update(this.open.highlights);
+    this.open = { ...this.open, highlights };
+    this.#replace({ ...this.open.item, highlightCount: highlights.length });
   }
   async highlight(
     passage: { start: number; end: number; text: string },
@@ -406,9 +409,9 @@ export class ReaderStore {
     void this.loadFeeds();
     return true;
   }
-  async makeCard(highlight: ReaderHighlight, kind: FsrsCardKind = 'qa'): Promise<void> {
+  async makeCard(highlight: ReaderHighlight): Promise<void> {
     const made = await this.#doing(
-      (api) => api.makeCard(this.workspaceId, this.#place(highlight), kind),
+      (api) => api.makeCard(this.workspaceId, this.#place(highlight), 'qa'),
       (card) => (card.created ? m.reader_notice_card_made() : m.reader_notice_card_kept()),
     );
     if (!made || this.#isLeft()) return;
@@ -459,10 +462,7 @@ export class ReaderStore {
         read.missed.length === 0
           ? m.reader_notice_snapshots({ count: read.items.length })
           : m.reader_notice_snapshots_missed({ count: read.missed.length }),
-      (error) =>
-        isBackendError(error) && error.status === 429
-          ? m.reader_problem_fetches_used()
-          : readerProblem(error),
+      snapshotProblem,
     );
     if (!done || this.#isLeft()) return false;
     const missed = done.missed.map((one) => one.itemId);

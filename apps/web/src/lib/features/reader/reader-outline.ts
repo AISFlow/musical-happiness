@@ -2,7 +2,9 @@
  * What the article open says of itself beside its text: how long it takes to read, the
  * headings a reader may jump to, and how far down the text they are.
  */
-import { HEADINGS } from './reader-markdown.ts';
+import type { Section } from '$lib/logic/reader-flashcards.ts';
+
+import { HEADINGS, offsetOf } from './reader-markdown.ts';
 
 /** Letters of the scripts written without spaces: Hangul, kana and Chinese characters. */
 const DENSE = /[\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u4E00-\u9FFF\uAC00-\uD7AF]/g;
@@ -45,6 +47,16 @@ export function outlineOf(root: HTMLElement): OutlineEntry[] {
   return headings.flatMap((heading, at) => {
     const text = heading.textContent.replace(/\s+/g, ' ').trim();
     return text ? [{ at, text, under: levelOf(heading) - first }] : [];
+  });
+}
+
+/** The headings by where they start in the text, as the offsets of a highlight count it. */
+export function sectionsOf(root: HTMLElement): Section[] {
+  const headings = headingsOf(root);
+  return outlineOf(root).flatMap(({ at, text }) => {
+    const heading = headings[at];
+    const start = heading && offsetOf(root, heading, 0);
+    return start === undefined ? [] : [{ start, text }];
   });
 }
 
