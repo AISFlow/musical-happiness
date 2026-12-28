@@ -7,6 +7,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
 
+  import { focusAdrift, focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { cutText } from '$lib/logic/canvas-items.ts';
   import { oneLine } from '$lib/logic/reader-digest.ts';
@@ -63,6 +64,7 @@
   let sending = $state(false);
   let sent = $state.raw<{ kind: SendKind; into: string; place: SentPlace }>();
   let problem = $state('');
+  let onward = $state<HTMLElement | null>(null);
   let gone = false;
 
   const offered = $derived(places?.[kind] ?? []);
@@ -112,7 +114,13 @@
       sending = false;
     }
     // Closed meanwhile, what came of it is said over the article.
-    if (gone || !open) store.say(failed || m.reader_send_done({ title: into }));
+    if (gone || !open) {
+      store.say(failed || m.reader_send_done({ title: into }));
+      return;
+    }
+    // The button pressed is gone with the form: the way on takes the focus it had.
+    await tick();
+    if (focusAdrift(onward)) focusRevealed(onward);
   }
 
   async function go(place: SentPlace): Promise<void> {
@@ -263,6 +271,7 @@
         size="sm"
         class="roomy:min-h-touch"
         data-testid="reader-send-go"
+        bind:ref={onward}
         onclick={() => void go(place)}
       >
         {kinds[made].go()}

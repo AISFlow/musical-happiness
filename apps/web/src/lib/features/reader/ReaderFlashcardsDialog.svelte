@@ -118,7 +118,7 @@
     if (done && !gone) open = false;
   }
 
-  /** What is said of a card that was refused; of the plan it is said once, over the cards. */
+  /** What is said under a card that was refused. */
   function refusedLine(refusal: unknown): string {
     if (answerLost(refusal)) return m.ai_drafts_answer_lost();
     if (isBackendError(refusal) && refusal.reason === 'plan_limit') return m.fsrs_plan_readonly();

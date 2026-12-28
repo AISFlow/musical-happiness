@@ -149,8 +149,14 @@ describe('sending an article', () => {
     await fireEvent.input(screen.getByTestId('reader-send-title'), { target: { value: 'Mine' } });
     const [, other] = within(screen.getByTestId('reader-send-passages')).getAllByRole('checkbox');
     if (other) await fireEvent.click(other);
+    screen.getByTestId('reader-send-submit').focus();
     await press('reader-send-submit');
-    await fireEvent.click(await screen.findByTestId('reader-send-go'));
+    const go = await screen.findByTestId('reader-send-go');
+    // The button pressed is gone: the way on has the focus in its place.
+    await waitFor(() => {
+      expect(go).toHaveFocus();
+    });
+    await fireEvent.click(go);
     const [page] = await backend.wiki.pages(wiki.id);
     expect(page?.title).toBe('Mine');
     const body = JSON.stringify((await backend.wiki.page(wiki.id, page?.id ?? '')).body);
