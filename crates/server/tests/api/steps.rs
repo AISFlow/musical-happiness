@@ -16,7 +16,7 @@
 //!   is nothing. `*` in a pointer is each of a list: `/*/id` are the identifiers of a list;
 //! - `/pointer not JSON`: the value there is another one, and there is one;
 //! - `/pointer number`: there is a whole number, as a time is;
-//! - `has {…}` and `/pointer has {…}`: it has these members, whatever else it has;
+//! - `has {…}` and `/pointer has {…}`: it has these members, null ones too, whatever else it has;
 //! - `/pointer >= /other` and `/pointer >= 5`: a number, and one that is not above it;
 //! - `lacks name` and `/pointer lacks name`: it has no member of that name;
 //! - `/pointer some {…}` and `/pointer no {…}`: one in the list there has these members, or
@@ -190,8 +190,8 @@ impl Steps {
         }
         if let Some(body) = body {
             let body = self.filled(body).replace("{password}", PASSWORD);
-            let json: Option<Value> = serde_json::from_str(&body).ok();
-            request = request.json(&json.unwrap_or_else(|| panic!("no JSON in {call}")));
+            let json = serde_json::from_str::<Value>(&body);
+            request = request.json(&json.unwrap_or_else(|error| panic!("{call}: {error}")));
         }
         Client::send(request).await
     }
@@ -376,8 +376,7 @@ fn redact(value: &Value, redacted: &mut BTreeSet<String>) {
 #[track_caller]
 fn has(value: &Value, wanted: &Value) -> bool {
     let mut wanted = wanted.as_object().expect("members").iter();
-    value.is_object()
-        && wanted.all(|(member, wanted)| value.get(member).unwrap_or(&Value::Null) == wanted)
+    value.is_object() && wanted.all(|(member, wanted)| value.get(member) == Some(wanted))
 }
 
 /// Whether there is what a pointer names a member of: a null of nothing is no null.
@@ -442,7 +441,7 @@ mod tests {
         assert_eq!(call(&json!(true)), StatusCode::NOT_FOUND);
         assert_eq!(call(&json!(false)), StatusCode::OK);
         let checks = r#"/id is "a" | /gone is null | /all/*/x is [1] | /id not "b" | /of has {"x": 1}
-            | /all no {"x": 2} | /of lacks y | without {link} | /id without b | /n number | /n >= 7"#;
+            | has {"gone": null} | /all no {"x": 2} | /all no {"y": null} | /of lacks y | without {link} | /id without b | /n number | /n >= 7"#;
         hold(ANSWER, &checks.replace("\n           ", ""));
     }
 
@@ -476,6 +475,7 @@ mod tests {
         is_null_of_nothing "asked: /nothing/id is": hold(ANSWER, "/nothing/id is null");
         not_of_a_missing_member "asked: /nothing not": hold(ANSWER, "/nothing not 1");
         has_another "asked: /of has": hold(ANSWER, r#"/of has {"x": 2}"#);
+        has_null_of_a_missing_member "asked: /of has": hold(ANSWER, r#"/of has {"y": null}"#);
         has_null_of_nothing "asked: /nothing has": hold(ANSWER, r#"/nothing has {"x": null}"#);
         no_where_one_is "asked: /all no": hold(ANSWER, r#"/all no {"x": 1}"#);
         no_of_a_missing_list "asked: /nothing no": hold(ANSWER, r#"/nothing no {"x": 1}"#);

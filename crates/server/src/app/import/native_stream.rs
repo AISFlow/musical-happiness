@@ -97,7 +97,8 @@ pub(crate) struct ScannedBoard {
     referenced: HashSet<String>,
     pub(super) external_refs: HashSet<String>,
     pub(crate) diaries: u32,
-    /// The first [`MAX_DETECTED_AUTHORS`] distinct `createdBy` of its blocks.
+    /// The first [`MAX_DETECTED_AUTHORS`](crate::app::import::staged_authors::MAX_DETECTED_AUTHORS)
+    /// distinct `createdBy` of its blocks.
     pub(crate) creators: BTreeSet<String>,
 }
 

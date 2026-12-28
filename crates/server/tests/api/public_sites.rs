@@ -524,7 +524,7 @@ PATCH {ws}/containers/{board} {"updatedCardProperties": [{"id": "plans", "name":
   "pairedBoardId": "{hidden}", "pairedPropertyId": "roadmap"}]} => 200
 PUT {of-board} {"slug": "roadmap", "enabled": true, "allowTemplateClone": true} => 200
 nobody: GET /public/sites/roadmap => 200 | without {hidden} | /cardProperties some {"id": "plans",
-  "type": "relation", "pairedBoardId": null, "pairedPropertyId": null}
+  "type": "relation"} | without pairedBoardId | without pairedPropertyId
 member: POST /public/sites/roadmap/clone {"workspaceId": "{theirs}"} => 201 | /container/cardIdPrefix is null
   | without {hidden}"#;
     steps.run(asked).await;

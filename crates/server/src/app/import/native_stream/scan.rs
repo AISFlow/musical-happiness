@@ -372,7 +372,7 @@ fn may_expand_fields_on_rewrite(block: &Block, container: Pass1Container) -> boo
     })
 }
 
-/// Same O(N) reachability walk as [`super::drop_orphans`], operating on [`BlockMeta`].
+/// Same O(N) reachability walk as [`super::super::drop_orphans`], operating on [`BlockMeta`].
 fn compute_reachable(blocks: &[BlockMeta]) -> (Vec<bool>, usize) {
     let mut below: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut reached: Vec<usize> = Vec::new();

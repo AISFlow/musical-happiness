@@ -452,7 +452,7 @@ agent: TOOL save_cards {"workspaceId": "{workspace}", "boardId": "{board}", "car
 agent: POST /mcp {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "save_card", "arguments":
   {"workspaceId": "{workspace}", "cardId": "{card}", "recurrence": {every-366}}}} => 200
   | /error/code is -32602 | /error/message with 1 to 365
-GET {ws}/cards/{card} => 200 | has {"title": "kept", "recurrence": null}"#;
+GET {ws}/cards/{card} => 200 | has {"title": "kept"} | lacks recurrence"#;
     steps.run(asked).await;
     th.teardown().await;
 }

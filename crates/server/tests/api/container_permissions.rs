@@ -241,7 +241,7 @@ POST {root}/containers/{board}/members {"userId": "{member}", "role": "viewer"} 
     // A guest is told the role alone, not where it comes from.
     let asked = r#"
 member: GET {root}/containers/{board}/members => 200 | some {"userId": "{boosted}", "role": "editor",
-  "effectiveRole": "editor", "inheritedRole": null, "synthetic": null}
+  "effectiveRole": "editor"}
   | without inheritedRole | without synthetic"#;
     steps.run(asked).await;
     assert_member_write_and_ws_parity(&th, &mut steps).await;

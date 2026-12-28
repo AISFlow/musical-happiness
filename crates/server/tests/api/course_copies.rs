@@ -97,7 +97,7 @@ POST {ws}/containers/{c}/duplicate {} => 201 | copy=/containers/0/id | /containe
   "visibility": "private", "title": "Rust Systems copy", "description": "Study plan", "icon": "🎓"}
 GET {ws}/courses/{copy}/units => 200 | /*/title is ["Chapter 1", "Ownership", "Borrowing"] | chapter-2=/0/id
   | /*/amount is [null, 45, 20] | /*/amountUnit is [null, "minutes", "pages"]
-  | /*/scheduledDate is [null, "2026-12-02", "2026-12-04"] | /0/id not "{chapter}"
+  | /*/scheduledDate is [null, "2026-12-02", "2026-12-04"] | /0/parentId is "" | /0/id not "{chapter}"
   | /1/id not "{u1}" | /2/id not "{u2}" | copy-1=/1/id | copy-2=/2/id
   | /1/parentId is "{chapter-2}" | /2/parentId is "{chapter-2}"
 GET {ws}/courses/{copy}/units/{copy-2} => 200 | /body/content/0/attrs/fileId not "{pic}"

@@ -470,10 +470,10 @@ PUT {base}/settings {set} => 200 | has {set}
 # What is left out keeps its value, and null clears each.
 PUT {base}/settings {} => 200 | has {set}
 PUT {base}/settings {"startDate": null, "endDate": null, "budgetHomeMinor": null} => 200
-  | has {"startDate": null, "endDate": null, "budgetHomeMinor": null}
+  | lacks startDate | lacks endDate | lacks budgetHomeMinor
 # An empty text clears a date and preserves the one that is left out.
 PUT {base}/settings {"startDate": "2026-07-01", "endDate": "2026-07-05"} => 200
-PUT {base}/settings {"startDate": ""} => 200 | has {"startDate": null, "endDate": "2026-07-05"}
+PUT {base}/settings {"startDate": ""} => 200 | has {"endDate": "2026-07-05"} | lacks startDate
 GET {base} => 200 | /notes/1/id is "{day}" | was=/notes/1/title"#;
     steps.run(asked).await;
     // Failed `after` move rolls back concurrent `title` patch atomically.
