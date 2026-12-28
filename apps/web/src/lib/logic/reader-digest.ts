@@ -56,11 +56,12 @@ const quoted = (text: string): string[] =>
 /**
  * `text` with what Markdown would read as markup escaped: what a page or a note says is text.
  * At the start of a line that is a heading (`#`, or `=` and `-` under a text), an item of a list
- * (`-`, `+`, `1.`, `1)`) and the spaces that make a line code, which are left out.
+ * (`-`, `+`, `1.`, `1)`) and the spaces that make a line code, which are left out. An `&` is
+ * escaped where it would begin a character reference (`&copy;`), and left as it is elsewhere.
  */
 const asText = (text: string): string =>
   text.replace(
-    /^[ \t]*(?:([-+=#])|(\d{1,9})([.)])(?=\s|$))|^[ \t]+|[\\`*_[\]<>~$]/gm,
+    /^[ \t]*(?:([-+=#])|(\d{1,9})([.)])(?=\s|$))|^[ \t]+|[\\`*_[\]<>~$]|&(?=#?\w+;)/gm,
     (found: string, sign?: string, number?: string, stop?: string) => {
       if (sign !== undefined) return `\\${sign}`;
       if (number !== undefined) return `${number}\\${stop ?? ''}`;
@@ -73,13 +74,17 @@ function linkMarkdown(label: string, url: string): string {
   const words = asText(oneLine(label));
   const href = safeHref(url);
   if (href === undefined) return words;
-  const kept = href.replaceAll('\\', '%5C').replaceAll('(', '%28').replaceAll(')', '%29');
+  const kept = href
+    .replaceAll('\\', '%5C')
+    .replaceAll('(', '%28')
+    .replaceAll(')', '%29')
+    .replace(/&(?=#?\w+;)/g, '\\&');
   return `[${words}](${kept})`;
 }
 
 /** The quote of a passage in Markdown: `> quote — [title](url)`. */
 export function quoteMarkdown(quote: string, title: string, url: string): string {
-  const lines = quoted(quote);
+  const lines = quoted(asText(quote));
   const last = lines.pop() ?? '>';
   return [...lines, `${last} — ${linkMarkdown(title, url)}`].join('\n');
 }

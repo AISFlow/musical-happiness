@@ -2,11 +2,19 @@
  * What is made of an article and its highlights: the digest in Markdown, the page or the entry
  * and where it may go, and the flashcards; and how the highlights and the list are narrowed.
  */
-import { describe, expect, it } from 'vitest';
+import { marked } from 'marked';
+import { describe, expect, it, vi } from 'vitest';
 
-import { articleDoc, sendTargets } from '$lib/features/reader/reader-send.ts';
-import { validateDoc } from '$lib/editor/schema.ts';
-import { clozeIndicesOf } from '$lib/logic/fsrs-cloze.ts';
+import {
+  articleDoc,
+  enter,
+  fits,
+  sendTargets,
+  type SendTarget,
+} from '$lib/features/reader/reader-send.ts';
+import { MAX_BODY_BYTES, MAX_NODES, validateDoc } from '$lib/editor/schema.ts';
+import { FSRS } from '$lib/api/contract-bounds.ts';
+import { clozeIndicesOf, parseClozeSegments } from '$lib/logic/fsrs-cloze.ts';
 import {
   digestFileName,
   digestMarkdown,
@@ -115,10 +123,26 @@ describe('the digest', () => {
     ['    code', 'code'],
     ['  * item', '\\* item'],
     ['1.5 million - and #1 + more', '1.5 million - and #1 + more'],
+    ['Literal &copy; &#38; &#x26;', 'Literal \\&copy; \\&#38; \\&#x26;'],
+    ['R&D; AT&T, a && b', 'R\\&D; AT&T, a && b'],
   ])('keeps %j the text it is, in a quote and in a note', (text, escaped) => {
     const lines = digestMarkdown(ARTICLE, [passage(text, 0, { note: `n\n${text}` })], OPTIONS);
     const set = (before: string) => escaped.replace(/^/gm, before);
     expect(lines).toContain(`\n\n${set('> ')}\n\n  n\n${set('  ')}\n`);
+  });
+
+  it('reads as the text it is, and links the address it is, whatever character they name', () => {
+    const url = 'https://example.com/a?x=1&copy;=2';
+    const markdown = quoteMarkdown('Literal &copy; & *R&D*', '&lt;b&gt;', url);
+    const html = marked.parse(markdown, { async: false });
+    expect(html).toContain('Literal &amp;copy; &amp; *R&amp;D*');
+    expect(html).toContain('>&amp;lt;b&amp;gt;</a>');
+    const links: string[] = [];
+    marked.walkTokens(marked.lexer(markdown), (token) => {
+      if (token.type === 'link') links.push(token.href as string);
+    });
+    expect(links).toEqual([url]);
+    expect(markdown).toContain('x=1\\&copy;=2');
   });
 
   it.each([
@@ -186,6 +210,15 @@ describe('the page or the entry of an article', () => {
     expect(validateDoc(articleDoc(of, passages, { source: both, notes: both }))).toEqual([]);
   });
 
+  it.each([
+    ['as many lines as there are nodes for', 'a\n'.repeat(MAX_NODES / 2 - 2), true],
+    ['a line more than there are nodes for', 'a\n'.repeat(MAX_NODES / 2), false],
+    ['more letters than a body holds', '가'.repeat(MAX_BODY_BYTES / 3), false],
+  ])('holds %s: %#', (_name, quoteText, held) => {
+    const body = articleDoc(ARTICLE, [passage(quoteText)], { source: false, notes: false });
+    expect(fits(body)).toBe(held);
+  });
+
   it('says what the article says of itself where no passage is picked', () => {
     expect(articleDoc(ARTICLE, [], { source: false, notes: true }).content).toEqual([
       paragraph('In short.'),
@@ -211,6 +244,11 @@ describe('where an article may be sent', () => {
     container('elsewhere-journal', 'journal', { workspaceId: 'other' }),
   ];
   const refused: Record<string, 403 | 404> = { forbidden: 403, gone: 404 };
+  /** What the reader may do in one they may join, by its id. */
+  const joining: Record<string, object> = {
+    joinable: { canEdit: true },
+    'read-by-joining': { canEdit: false },
+  };
   function open(change: object = {}, failing?: BackendError) {
     const asked: string[] = [];
     const myPermissions = (id: string) => {
@@ -218,6 +256,8 @@ describe('where an article may be sent', () => {
       const status = refused[id];
       if (failing) return Promise.reject(failing);
       if (status) return Promise.reject(new BackendError(status, { detail: 'no' }));
+      const joinPermissions = joining[id];
+      if (joinPermissions) return Promise.resolve({ canEdit: false, joinPermissions });
       return Promise.resolve({ canEdit: id !== 'read-only' });
     };
     const info = { id: 'ws', kind: 'shared' };
@@ -235,6 +275,33 @@ describe('where an article may be sent', () => {
   it('is a wiki or a journal of this workspace the reader may write in', async () => {
     const { workspace } = open();
     expect(await idsOf(workspace)).toEqual([['wiki'], ['journal']]);
+  });
+
+  it('may be one to join first, after those the reader is in', async () => {
+    const some = ['joinable', 'read-by-joining', 'wiki'].map((id) => container(id, 'wiki'));
+    const diary = container('joinable', 'diary');
+    const { workspace } = open({ containers: [diary, ...some] });
+    const offered = await sendTargets(workspace, 'ws', 'page');
+    expect(offered.map(({ id, kind, joins }) => [id, kind, joins])).toEqual([
+      ['wiki', 'wiki', false],
+      ['joinable', 'wiki', true],
+    ]);
+  });
+
+  it('is joined only while the workspace is still the one open', async () => {
+    const left = { info: { id: 'other', kind: 'shared' } };
+    const { workspace } = open();
+    const joinContainer = vi.fn(() => {
+      Object.assign(workspace, left);
+      return Promise.resolve();
+    });
+    Object.assign(workspace.backend, { joinContainer });
+    const target = { ...container('wiki', 'wiki'), joins: true } as unknown as SendTarget;
+    // Left while it is joined, nothing is made in it; and once left, it is not joined at all.
+    await expect(enter(workspace, 'ws', target)).rejects.toThrow('left');
+    await expect(enter(workspace, 'ws', target)).rejects.toThrow('left');
+    expect(joinContainer).toHaveBeenCalledOnce();
+    await expect(enter(workspace, 'ws', { ...target, joins: false })).rejects.toThrow('left');
   });
 
   it('is NEVER a diary, even one the reader may write in: it is not so much as asked about', async () => {
@@ -295,6 +362,7 @@ describe('a flashcard of a passage', () => {
     [':x:', ' :x: '],
     ['a}}}b', 'a} } }b'],
     ['a::::b', 'a: : : :b'],
+    ['a\\', 'a\\ '],
   ])('hides %j whole, as the server does', (phrase, safe) => {
     expect(clozeSafe(phrase)).toBe(safe);
     const { front } = clozeCard(ARTICLE, passage(phrase));
@@ -313,8 +381,52 @@ describe('a flashcard of a passage', () => {
     ['the words without the blanks around them', 'One two three', 3, 8, 'One {{c1::two}} three'],
     ['a phrase of its own where none is chosen', 'An apple a day', 3, 3, 'An {{c1::apple}} a day'],
     ['words around a hint', '{{c2::One::hint}} two', 0, 21, '{{c1::One two}}'],
+    [
+      'words after a deletion with braces of its own',
+      '{{c1::a {b{c}} d}} tail',
+      19,
+      23,
+      'a {b{c}} d {{c1::tail}}',
+    ],
+    ['words after an escaped brace', '{{c1::a\\}}} tail', 12, 16, 'a\\} {{c1::tail}}'],
+    ['words before braces around nothing', 'One {{}} two', 0, 3, '{{c1::One}} {{}} two'],
   ])('hides %s', (_name, front, start, end, hidden) => {
     expect(hideWords(front, start, end)).toBe(hidden);
+  });
+
+  it('leaves the words hidden before where a brace alone is chosen, which none can hide', () => {
+    const { front } = clozeCard(ARTICLE, passage('In JavaScript, { opens a block.'));
+    expect(front).toBe('In {{c1::JavaScript}}, { opens a block.');
+    const brace = front.indexOf(', {') + 2;
+    expect(hideWords(front, brace, brace + 1)).toBe(front);
+  });
+
+  it.each([
+    ['He said "a { b" today'],
+    ['It ends with a \\'],
+    ['"\\" “{” {a { b}'],
+    ['{ } { \\ }'],
+    ['a}}b {{c1::'],
+  ])('has one phrase of %j hidden, and all of its words', (text) => {
+    const { front } = clozeCard(ARTICLE, passage(text));
+    const parts = parseClozeSegments(front);
+    expect(parts.filter(({ kind }) => kind === 'cloze')).toHaveLength(1);
+    expect(clozeIndicesOf(front)).toEqual([1]);
+    const letters = (of: string) => of.replace(/\s/g, '');
+    const read = parts.map((part) => (part.kind === 'cloze' ? part.answer : part.text)).join('');
+    expect(letters(read)).toBe(letters(text));
+  });
+
+  it('is no longer than a side of a card holds, its source and its hidden words kept', () => {
+    const long = passage(`${'가 '.repeat(FSRS.cardTextMaxChars)}끝`, 0, {
+      note: 'n'.repeat(FSRS.cardTextMaxChars + 1),
+    });
+    const [qa, cloze] = [qaCard(ARTICLE, long), clozeCard(ARTICLE, long)];
+    for (const side of [qa.front, qa.back, cloze.front, cloze.back]) {
+      expect(side.trim().length).toBeLessThanOrEqual(FSRS.cardTextMaxChars);
+    }
+    expect(qa.back.endsWith(CITED)).toBe(true);
+    expect(clozeIndicesOf(cloze.front)).toEqual([1]);
   });
 
   it('is anchored to its highlight, with a line of the passage the server takes', () => {
