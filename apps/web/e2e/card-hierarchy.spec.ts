@@ -7,12 +7,12 @@
  * - Gantt parent-child grouping & expand/collapse
  * - Parent card deletion & trash restore cascading to sub-cards
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { boardPath } from './address.ts';
 import { addGantt, bars, clearDates, gantt, NOW, setDates, WELCOME } from './gantt.support.ts';
 import { openView } from './kanban.support.ts';
-import { pressInBar } from './shell.support.ts';
+import { atRest, chooseFromMenu, pressInBar } from './shell.support.ts';
 
 test.use({ timezoneId: 'Asia/Seoul', locale: 'en-US' });
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
@@ -51,7 +51,8 @@ interface Place {
 /** Finds a seeded board, its kanban & table views, and its real cards. */
 async function seedPlace(page: Page, boardTitle: string): Promise<Place> {
   await page.goto('/');
-  await expect(page.getByTestId('board-page')).toBeVisible();
+  // The whole app is read here for the first time: on a busy machine that takes its time.
+  await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
   return page.evaluate(async (wantedTitle) => {
     const { backend } = (window as unknown as { fvociDev: { backend: DevBackend } }).fvociDev;
     const [ws] = await backend.workspaces();
@@ -71,11 +72,44 @@ async function seedPlace(page: Page, boardTitle: string): Promise<Place> {
   }, boardTitle);
 }
 
-/** Closes the open card dialog in any viewport stage (desktop/middle close button or mobile back). */
+/**
+ * Waits until what a card draws late is there: the editor of its body with the line under it, and
+ * the comments. Each pushes what is below it down, "Sub-cards" among it, and a press on what is
+ * pushed away meanwhile gives it the focus and no click.
+ */
+async function cardStands(page: Page): Promise<Locator> {
+  const dialog = page.getByTestId('card-dialog');
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  const body = dialog.getByTestId('card-body');
+  await expect(body).toHaveAttribute('data-editor', 'ready', { timeout: 20_000 });
+  await expect(body.getByTestId('doc-info')).toBeVisible();
+  await expect(dialog.getByTestId('card-comments')).toBeVisible();
+  await atRest(dialog);
+  return dialog;
+}
+
+/** Goes from the card shown to another in the same dialog: `crumbs` are the cards above it then. */
+async function goToCard(page: Page, press: Locator, crumbs: string[]): Promise<void> {
+  await press.click();
+  const above = page.getByTestId('card-dialog').locator('[data-parent-crumb]');
+  await expect(above).toHaveCount(crumbs.length);
+  await expect(above).toContainText(crumbs);
+  await cardStands(page);
+}
+
+/** Makes a sub-card of the card shown, by its title and Enter. */
+async function addSubcard(dialog: Locator, title: string): Promise<void> {
+  await dialog.getByTestId('card-subcards-add').click();
+  const input = dialog.getByTestId('subcard-new-input');
+  await expect(input).toBeFocused();
+  await input.fill(title);
+  await input.press('Enter');
+  await expect(dialog.getByTestId('subcards-list')).toContainText(title);
+}
+
+/** Closes the open card by the one way out its stage has: the close button, or a phone's arrow. */
 async function closeCardDialog(page: Page): Promise<void> {
-  const close = page.getByTestId('card-close');
-  if (await close.isVisible()) await close.click();
-  else await page.getByTestId('card-back').click();
+  await page.getByTestId('card-close').or(page.getByTestId('card-back')).click();
   await expect(page.getByTestId('card-dialog')).toHaveCount(0);
 }
 
@@ -89,8 +123,7 @@ test('creates, links, detaches sub-cards, enforces depth 3, updates progress and
 
   // Navigate to root card first (each `page.goto` starts a fresh in-memory backend).
   await page.goto(boardPath(place.boardId, place.kanbanViewId, root.id));
-  const dialog = page.getByTestId('card-dialog');
-  await expect(dialog).toBeVisible();
+  const dialog = await cardStands(page);
   await expect(dialog.getByTestId('card-subcards-add')).toBeVisible();
 
   // Mark `existingDone` as Completed on the live backend so progress shows 1/2 (50%).
@@ -108,12 +141,7 @@ test('creates, links, detaches sub-cards, enforces depth 3, updates progress and
   );
 
   // 1. Expand empty sub-cards and create a new sub-card inline with Enter.
-  await dialog.getByTestId('card-subcards-add').click();
-  const input = dialog.getByTestId('subcard-new-input');
-  await expect(input).toBeFocused();
-  await input.fill('Subtask One');
-  await input.press('Enter');
-  await expect(dialog.getByTestId('subcards-list')).toContainText('Subtask One');
+  await addSubcard(dialog, 'Subtask One');
   await expect(dialog.getByTestId('subcards-progress')).toContainText('0/1 (0%)');
 
   // 2. Attach an existing completed card as a sub-card via picker.
@@ -124,37 +152,30 @@ test('creates, links, detaches sub-cards, enforces depth 3, updates progress and
   await expect(dialog.getByTestId('subcards-progress-bar')).toHaveAttribute('aria-valuenow', '50');
 
   // 3. Navigate into depth-2 sub-card (`Subtask One`) and create a depth-3 grandchild.
-  await dialog
-    .getByTestId('subcards-list')
-    .getByRole('button', { name: /Open sub-card.*Subtask One/ })
-    .click();
-  await expect(dialog.getByTestId('card-parent-breadcrumb')).toContainText('Open a card');
-  await dialog.getByTestId('card-subcards-add').click();
-  await dialog.getByTestId('subcard-new-input').fill('Grandchild Leaf');
-  await dialog.getByTestId('subcard-new-input').press('Enter');
-  await expect(dialog.getByTestId('subcards-list')).toContainText('Grandchild Leaf');
+  const listed = dialog.getByTestId('subcards-list');
+  await goToCard(page, listed.getByRole('button', { name: /Open sub-card.*Subtask One/ }), [
+    'Open a card',
+  ]);
+  await addSubcard(dialog, 'Grandchild Leaf');
 
   // 4. Open depth-3 grandchild -> 2-step breadcrumb shown, add-subcard section hidden!
-  await dialog
-    .getByTestId('subcards-list')
-    .getByRole('button', { name: /Open sub-card.*Grandchild Leaf/ })
-    .click();
-  const crumb = dialog.getByTestId('card-parent-breadcrumb');
-  await expect(crumb).toContainText('Open a card');
-  await expect(crumb).toContainText('Subtask One');
+  await goToCard(page, listed.getByRole('button', { name: /Open sub-card.*Grandchild Leaf/ }), [
+    'Open a card',
+    'Subtask One',
+  ]);
   await expect(dialog.getByTestId('card-subcards')).toHaveCount(0);
   await expect(dialog.getByTestId('card-subcards-add')).toHaveCount(0);
 
   // Navigate back to root via breadcrumb click.
-  await crumb.locator(`[data-parent-crumb="${root.id}"]`).click();
+  const crumb = dialog.getByTestId('card-parent-breadcrumb');
+  await goToCard(page, crumb.locator(`[data-parent-crumb="${root.id}"]`), []);
   await expect(dialog.getByTestId('subcards-progress')).toContainText('1/2 (50%)');
 
   // Detach `Filter, sort and group` and verify progress drops back to 0/1, then undo via card menu.
   await dialog.locator(`[data-subcard-detach="${existingDone.id}"]`).click();
   await expect(dialog.getByTestId('subcards-progress')).toContainText('0/1 (0%)');
 
-  await dialog.getByTestId('card-menu').click();
-  await page.getByRole('menuitem', { name: 'Undo' }).click();
+  await chooseFromMenu(page, dialog.getByTestId('card-menu'), 'undo');
   await expect(dialog.getByTestId('subcards-progress')).toContainText('1/2 (50%)');
 
   // Close card without reloading and verify Kanban CardFace displays sub-card badge and parent hint.
@@ -175,7 +196,7 @@ test('groups sub-cards under parents in Table view with expand/collapse and filt
 
   await page.goto(boardPath(place.boardId, place.tableViewId));
   const table = page.getByTestId('table');
-  await expect(table).toBeVisible();
+  await expect(table).toBeVisible({ timeout: 20_000 });
 
   // Set up 3-level hierarchy on the live backend after navigation.
   await page.evaluate(
@@ -197,9 +218,12 @@ test('groups sub-cards under parents in Table view with expand/collapse and filt
   await expect(table.locator(`[data-row="${child.id}"]`)).toHaveAttribute('data-level', '1');
   await expect(table.locator(`[data-row="${grand.id}"]`)).toHaveAttribute('data-level', '2');
 
-  const idsBefore = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-card')));
-  const pIdx = idsBefore.indexOf(parent.id);
-  expect(idsBefore.slice(pIdx, pIdx + 3)).toEqual([parent.id, child.id, grand.id]);
+  // Drawn one after the other: read until the rows the changes moved have settled.
+  const family = async (): Promise<(string | null)[]> => {
+    const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-card')));
+    return ids.slice(ids.indexOf(parent.id)).slice(0, 3);
+  };
+  await expect.poll(family).toEqual([parent.id, child.id, grand.id]);
 
   // Collapse parent -> hides both child and grandchild.
   await table.locator(`[data-hierarchy-toggle="${parent.id}"]`).click();
@@ -292,16 +316,11 @@ test('deleting and restoring a parent card cascades to its sub-cards in the UI',
 
   // Create a sub-card under root.
   await page.goto(boardPath(place.boardId, place.kanbanViewId, root.id));
-  const dialog = page.getByTestId('card-dialog');
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId('card-subcards-add').click();
-  await dialog.getByTestId('subcard-new-input').fill('Cascade Child');
-  await dialog.getByTestId('subcard-new-input').press('Enter');
-  await expect(dialog.getByTestId('subcards-list')).toContainText('Cascade Child');
+  const dialog = await cardStands(page);
+  await addSubcard(dialog, 'Cascade Child');
 
   // Delete parent card from its menu -> both parent and child disappear from the board.
-  await dialog.getByTestId('card-menu').click();
-  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await chooseFromMenu(page, dialog.getByTestId('card-menu'), 'delete');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('Open a card')).toHaveCount(0);
   await expect(page.getByText('Cascade Child')).toHaveCount(0);
@@ -309,12 +328,15 @@ test('deleting and restoring a parent card cascades to its sub-cards in the UI',
   // Restore parent from card trash -> both parent and child return with hierarchy intact!
   await pressInBar(page, 'card-trash');
   const trash = page.getByTestId('card-trash');
-  await expect(trash).toBeVisible();
+  // The list is read as the dialog opens, and grows it: pressed once the row is there and stands.
   const row = trash.locator('[data-trash-item="Open a card"]');
   await expect(row).toBeVisible();
+  await atRest(row);
   await row.getByRole('button', { name: 'Restore Open a card' }).click();
   await expect(row).toHaveCount(0);
   await page.keyboard.press('Escape');
+  // Gone, with its step of the history: the card opens from the board, not from under the dialog.
+  await expect(trash).toHaveCount(0);
 
   const rootFace = page.locator(`[data-card="${root.id}"]`);
   await expect(rootFace).toBeVisible();
@@ -322,6 +344,6 @@ test('deleting and restoring a parent card cascades to its sub-cards in the UI',
 
   // Open restored parent and verify the sub-card came back under it.
   await rootFace.click();
-  await expect(dialog).toBeVisible();
+  await cardStands(page);
   await expect(dialog.getByTestId('subcards-list')).toContainText('Cascade Child');
 });

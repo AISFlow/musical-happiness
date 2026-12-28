@@ -50,7 +50,8 @@ export async function openApp(page: Page, address = '/'): Promise<void> {
   page.on('pageerror', onPageError);
   try {
     await page.goto(address);
-    await expect(page.getByTestId('board-page')).toBeVisible();
+    // The whole app is read here for the first time: on a busy machine that takes its time.
+    await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
     // The address has settled on the first view of the board, and lazy chunks have finished arriving.
     await expect(page).toHaveURL(SETTLED);
     await page.waitForLoadState('networkidle');
@@ -209,7 +210,10 @@ export async function unfold(toggle: Locator): Promise<void> {
 /** Opens the "…" menu of a board or a category and presses one of its lines. */
 export async function chooseFromMenu(page: Page, menu: Locator, action: string): Promise<void> {
   await menu.click();
-  await page.locator(`[data-action="${action}"]`).click();
+  const line = page.locator(`[data-action="${action}"]`);
+  // On a phone the menu is a sheet that slides in.
+  await atRest(line);
+  await line.click();
 }
 
 export const boardMenu = (page: Page, title: string): Locator =>
@@ -319,6 +323,26 @@ export async function barMenuLines(
   await page.keyboard.press('Escape');
   await expect(lines).toHaveCount(0);
   return { actions, narrow };
+}
+
+/**
+ * Waits until nothing moves `target` or what holds it: a drawer that slides in, a dialog that
+ * grows. A press on what still moves can end beside it: it has the focus then, and no click.
+ * Playwright presses what stood still for two frames, which on a busy machine is not that.
+ */
+export async function atRest(target: Locator): Promise<void> {
+  const moving = (): Promise<number> =>
+    target.evaluate((element) => {
+      let count = 0;
+      for (let up: Element | null = element; up; up = up.parentElement) {
+        count += up
+          .getAnimations()
+          .filter((one) => Number.isFinite(Number(one.effect?.getComputedTiming().endTime)))
+          .filter((one) => one.playState === 'running').length;
+      }
+      return count;
+    });
+  await expect.poll(moving).toBe(0);
 }
 
 export async function nextFrame(page: Page): Promise<void> {
