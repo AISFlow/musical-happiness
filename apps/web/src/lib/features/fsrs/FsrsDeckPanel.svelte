@@ -40,6 +40,12 @@
   let { workspace, workspaceId, onJumpSource, onChanged, quickImport }: Props = $props();
 
   const store = $derived(new FsrsStore(workspace));
+  const offline = $derived(workspace.backend.offline);
+  /** The reviews given here without a connection, which the server does not have yet. */
+  const waiting = $derived(
+    offline?.waiting.filter((one) => one.kind === 'fsrs_review' && one.workspaceId === workspaceId)
+      .length ?? 0,
+  );
   let filter = $state<DeckFilter>('due');
   let search = $state('');
   /** The server tells what is due; the other filters are read off the whole deck. */
@@ -78,6 +84,17 @@
       unavailableCardId = undefined;
       paperNotice = '';
       void current.load(ws, query);
+    });
+  });
+
+  // The connection is back, or the reviews that waited are sent: the server's deck, and its counts.
+  let syncedBefore = untrack(() => offline?.synced);
+  $effect(() => {
+    if (offline?.synced === syncedBefore) return;
+    syncedBefore = offline?.synced;
+    untrack(() => {
+      void store.reload();
+      onChanged?.();
     });
   });
 
@@ -130,6 +147,17 @@
             data-testid="fsrs-deck-summary"
           >
             {m.fsrs_due_summary({ due: store.dueCount, total: store.totalCount })}
+          </span>
+        {/if}
+        {#if waiting > 0}
+          <span
+            class="rounded-full border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground tabular-nums"
+            role="status"
+            data-testid="fsrs-offline-waiting"
+          >
+            {waiting === 1
+              ? m.offline_reviews_waiting_one()
+              : m.offline_reviews_waiting({ count: waiting })}
           </span>
         {/if}
       </div>
@@ -210,7 +238,10 @@
       locale={workspace.locale}
       initialQueue={dueQueue}
       onJumpSource={handleJump}
-      onReviewed={onChanged}
+      onReviewed={() => {
+        // What the reviews change elsewhere is read once the server has them.
+        if (waiting === 0) onChanged?.();
+      }}
       onClose={() => {
         reviewing = false;
         void store.reload();

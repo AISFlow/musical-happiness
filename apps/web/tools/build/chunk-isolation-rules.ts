@@ -336,6 +336,14 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  // What is kept on the browser for when the connection drops: fetched once somebody is
+  // signed in, with what sends the changes that waited (`AccountRequests.offline`).
+  {
+    directory: 'src/lib/offline/',
+    opens: [],
+    elsewhere: ['src/lib/api/offline.ts'],
+  },
+  { directory: 'node_modules/idb/', opens: [] },
   // Strictly lazy inline comment threads & Suggest Edits review UI.
   { directory: 'src/lib/features/card/inline-review/', opens: [] },
   { directory: 'src/lib/features/journal/', opens: [] },

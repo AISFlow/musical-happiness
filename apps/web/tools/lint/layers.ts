@@ -270,8 +270,9 @@ export const LAYERS: Readonly<Record<string, number>> = {
   editor: 3,
   state: 4,
   components: 4,
-  api: 5,
-  features: 6,
+  offline: 5,
+  api: 6,
+  features: 7,
 };
 
 /** Imports the levels would allow and the design does not. */

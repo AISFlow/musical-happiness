@@ -33,6 +33,7 @@ export const LAZY_LIBRARIES: Readonly<Record<string, readonly string[]>> = {
   'docx-preview': VIEWERS,
   '@aiden0z/pptx-renderer': VIEWERS,
   '@rhwp/core': [...VIEWERS, 'src/editor-frame/'],
+  idb: ['src/lib/offline/'],
 };
 
 /** What is loaded before anything is asked for: the boot, every page read signed out, the shell. */

@@ -15,7 +15,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
-  import type { HighlightColor, ReaderItemDetail } from '$lib/state/reader-types.ts';
+  import type { HighlightColor, ReaderApi, ReaderItemDetail } from '$lib/state/reader-types.ts';
 
   import ReaderHighlightPopover from './ReaderHighlightPopover.svelte';
   import ReaderHighlights from './ReaderHighlights.svelte';
@@ -30,11 +30,15 @@
     store: ReaderStore;
     detail: ReaderItemDetail;
     onBack: () => void;
+    /** Keeps how far the article was read on this device, where the backend does. */
+    reader?: (() => Promise<ReaderApi>) | undefined;
   }
 
-  let { store, detail, onBack }: Props = $props();
+  let { store, detail, onBack, reader }: Props = $props();
 
   const item = $derived(detail.item);
+  /** One article for as long as this is shown (ReaderScreen.svelte). */
+  const itemId = untrack(() => detail.item.id);
   const renderKey = $derived(
     `${detail.item.id}\0${detail.contentMarkdown}\0${detail.highlights.map((h) => `${h.id}:${h.color}:${h.startOffset}:${h.endOffset}`).join('|')}`,
   );
@@ -192,7 +196,13 @@
   data-serif={typography.serif ? 'true' : undefined}
   data-large={typography.large ? 'true' : undefined}
 >
-  <ReaderProgress {body} />
+  <ReaderProgress
+    {body}
+    resume={async () => (await reader?.())?.progress?.(store.workspaceId, itemId)}
+    onRead={(progress: number) => {
+      void reader?.().then((api) => api.keepProgress?.(store.workspaceId, itemId, progress));
+    }}
+  />
   <header class="reader-head">
     <div class="head-row">
       <span class="reader-back">

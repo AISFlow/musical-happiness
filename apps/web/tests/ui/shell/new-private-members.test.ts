@@ -30,6 +30,7 @@ import {
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import type { ContainerDraft, NewKind } from '$lib/state/new-container.ts';
+import { Offline } from '$lib/state/offline.svelte.ts';
 import { providePeople } from '$lib/state/people.ts';
 import type { People, WorkspaceMember } from '$lib/state/people-types.ts';
 import type { Team, Teams } from '$lib/state/team-types.ts';
@@ -105,10 +106,7 @@ describe('5d initial container members contract, API, and memory double', () => 
           visibility: 'private',
           minimumRole: 'editor',
           title: 'Spec',
-          description: '',
-          icon: '',
           createdBy: 'u1',
-          modifiedBy: 'u1',
           createdAt: 1,
           updatedAt: 1,
           isTemplate: false,
@@ -116,6 +114,8 @@ describe('5d initial container members contract, API, and memory double', () => 
         } as never);
       },
       () => undefined,
+      new Offline(vi.fn()),
+      () => 'w1',
     );
     await wikis.createWiki('w1', { title: 'Spec', visibility: 'private', members });
     expect(sent[0]).toMatchObject({ title: 'Spec', visibility: 'private', members });

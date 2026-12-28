@@ -66,12 +66,15 @@ export abstract class OpenTreeItem<
     this.#bodyUploads = new BodyUploads(() => this.#workspace);
     this.#collab = new CollaborativeBodyState({
       workspace: init.workspace,
-      probeStillThere: () => this.readItem(),
+      probeStillThere: () => this.readItem(true),
       onGone: () => {
         this.gone();
       },
       onDocReleased: () => {
         this.#catchUp();
+      },
+      onState: (state) => {
+        if (state.status === 'joined') this.#asOnServer();
       },
     });
     this.comments = new CommentThreadStore({
@@ -86,7 +89,8 @@ export abstract class OpenTreeItem<
     });
   }
 
-  protected abstract readItem(): Promise<WithReactions<TDetail>>;
+  /** Reads the item; `held`, again: no copy kept on this browser takes the place of what is shown. */
+  protected abstract readItem(held: boolean): Promise<WithReactions<TDetail>>;
   protected abstract isStillSpeculative(): boolean;
   protected abstract onSpeculativeFailed(): void;
   protected abstract sendUpload(file: File, options: TransferOptions): Promise<UploadedFile>;
@@ -159,7 +163,7 @@ export abstract class OpenTreeItem<
     const reading = this.#readings;
     const mark = this.comments.reactionsMark();
     try {
-      const { reactions, ...rest } = await this.readItem();
+      const { reactions, ...rest } = await this.readItem(!initial);
       const detail = rest as unknown as TDetail;
       if (this.#closed || reading !== this.#readings) return;
       if (this.isNonBodyItem(detail)) {
@@ -167,6 +171,7 @@ export abstract class OpenTreeItem<
         else this.gone();
         return;
       }
+      if (this.room?.status === 'joined') this.#asOnServer();
       // A reaction changes nothing of the item: they are taken whatever its `updatedAt`.
       this.comments.takeReactions(reactions, mark);
       if (!initial && detail.updatedAt <= this.#readAt) return;
@@ -223,12 +228,20 @@ export abstract class OpenTreeItem<
   protected itemChanged(node: TNode): void {
     if (node.id !== this.id || this.missing) return;
     this.onNodeChanged?.(node);
-    if (node.updatedAt <= this.#readAt) return;
+    if (node.updatedAt <= this.#readAt) {
+      this.#asOnServer();
+      return;
+    }
     if (this.#busy() || this.status === 'loading') {
       this.#news = node;
       return;
     }
     void this.#rereadBody();
+  }
+
+  /** What is shown is what the server has, whether or not it came from a copy (`Offline.copies`). */
+  #asOnServer(): void {
+    this.#workspace.backend.offline?.copies.delete(this.id);
   }
 
   #busy(): boolean {
