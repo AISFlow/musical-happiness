@@ -184,3 +184,33 @@ export function snapshotOf<T>(page: Page, trip: SeededTrip): Promise<T> {
 export function overflowOf(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
+
+/** The controls of the trip shorter or narrower than a finger, named by test id or text. */
+export function smallTargets(page: Page, within = 'trip-screen'): Promise<string[]> {
+  return page.evaluate(
+    (root) =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          `[data-testid="${root}"] :is(button, a[href], input:not([type="hidden"]), select, [role="switch"], [role="tab"], [role="button"])`,
+        ),
+      ].flatMap((control) => {
+        // A switch or a box to tick is reached by its label.
+        const labelled =
+          ['switch', 'checkbox'].includes(control.getAttribute('role') ?? '') ||
+          (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type));
+        const target = labelled ? (control.closest('label') ?? control) : control;
+        const box = target.getBoundingClientRect();
+        const style = getComputedStyle(control);
+        if (box.width === 0 || box.height === 0 || style.visibility === 'hidden') return [];
+        if (control.closest('[inert], [aria-hidden="true"], .sr-only, [data-body-editor]'))
+          return [];
+        if (box.width >= 43.5 && box.height >= 43.5) return [];
+        const name =
+          control.dataset.testid ?? control.getAttribute('aria-label') ?? control.textContent;
+        return [
+          `${name.trim().slice(0, 30)} ${String(Math.round(box.width))}×${String(Math.round(box.height))}`,
+        ];
+      }),
+    within,
+  );
+}

@@ -58,6 +58,7 @@ const EXPENSES = [
     amountMinor: 60_000,
     currency: 'krw',
     category: 'transport',
+    expenseDate: '2031-05-02',
     title: '주유',
     paidByTravelerId: 'bom',
   }),
@@ -71,6 +72,7 @@ describe('filtering expenses', () => {
     expect(left({ query: '   ' })).toEqual(['inn', 'soup', 'fuel']);
     expect(left({ category: 'food' })).toEqual(['soup']);
     expect(left({ payer: 'bom' })).toEqual(['fuel']);
+    expect(left({ day: '2031-05-01' })).toEqual(['inn', 'soup']);
     // A code is one currency however it was written.
     expect(left({ currency: 'KRW' })).toEqual(['inn', 'fuel']);
     expect(left({ currency: 'KRW', payer: 'bom' })).toEqual(['fuel']);
@@ -98,6 +100,7 @@ describe('filtering expenses', () => {
       category: 'transport',
       payer: 'bom',
       currency: 'USD',
+      day: '2031-05-02',
       query: 'x',
     };
     expect(standingFilter(chosen, EXPENSES, TRAVELERS)).toEqual(chosen);
@@ -106,6 +109,7 @@ describe('filtering expenses', () => {
       category: '',
       payer: '',
       currency: '',
+      day: '',
       query: 'x',
     });
   });

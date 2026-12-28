@@ -5,11 +5,13 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { rebasedRates } from '$lib/logic/trip-settle.ts';
+import { placeKey } from '$lib/logic/trip-timeline.ts';
 import type {
   SharedTripSnapshot,
   TripDaySummary,
   TripExpenseCategory,
   TripGeoStatus,
+  TripLocationSource,
   TripNote,
   TripNotePlace,
   TripSettings,
@@ -63,6 +65,19 @@ export function modeName(mode: TripTransitMode): string {
       return m.trip_mode_ferry();
     case 'none':
       return m.trip_mode_none();
+  }
+}
+
+/** How a place was named in its note: by a link of a map app, or by its coordinates. */
+export function sourceName(source: TripLocationSource): string {
+  switch (source) {
+    case 'google_maps_url':
+      return m.trip_source_google();
+    case 'apple_maps_url':
+      return m.trip_source_apple();
+    case 'decimal_coords':
+    case 'dms_coords':
+      return m.trip_source_coordinates();
   }
 }
 
@@ -158,10 +173,6 @@ export interface PlacesMap {
   lodgings: MapMark[];
   planB: MapMark[];
 }
-
-/** The id a place is known by on the map: its note and its number there. */
-export const placeKey = (place: Pick<TripNotePlace, 'noteId' | 'ordinal'>): string =>
-  `${place.noteId}:${String(place.ordinal)}`;
 
 /** The places of the notes as the map draws them; `noteId` given, that day's alone beside the others' marks. */
 export function placesMap(

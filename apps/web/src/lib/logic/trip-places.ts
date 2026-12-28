@@ -270,6 +270,15 @@ function leadingTime(line: string): [string | undefined, number] {
 
 const SEPARATORS = '-–—~·:;.!?|,()[]→';
 
+/** `text` without the blanks and separators around it, in one pass from either end. */
+export function trimSeparators(text: string): string {
+  const around = (char: string): boolean => char.trim() === '' || SEPARATORS.includes(char);
+  let [from, to] = [0, text.length];
+  while (from < to && around(text.charAt(from))) from += 1;
+  while (to > from && around(text.charAt(to - 1))) to -= 1;
+  return text.slice(from, to);
+}
+
 function restOfLine(line: string, timeEnd: number, found: readonly Found[]): string {
   const spans = [...found.map((one) => one.span), [0, timeEnd] as const].sort(
     (a, b) => a[0] - b[0] || a[1] - b[1],
@@ -281,12 +290,7 @@ function restOfLine(line: string, timeEnd: number, found: readonly Found[]): str
     at = Math.max(at, end);
   }
   rest += line.slice(Math.min(at, line.length));
-  const words = rest.split(/\s+/).filter(Boolean).join(' ');
-  const trimmed = (char: string): boolean => char === ' ' || SEPARATORS.includes(char);
-  let [from, to] = [0, words.length];
-  while (from < to && trimmed(words.charAt(from))) from += 1;
-  while (to > from && trimmed(words.charAt(to - 1))) to -= 1;
-  return words.slice(from, to);
+  return trimSeparators(rest.split(/\s+/).filter(Boolean).join(' '));
 }
 
 const cut = (label: string): string => Array.from(label).slice(0, PLACE_LABEL_MAX_CHARS).join('');

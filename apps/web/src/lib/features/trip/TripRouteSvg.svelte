@@ -46,6 +46,7 @@
     onwheel,
   }: Props = $props();
 
+  const chosen = $derived(placed.find((stop) => stop.id === selected));
   const at = (point: GeoPoint): { x: number; y: number } => toScreen(point, view, width, height);
 </script>
 
@@ -136,6 +137,26 @@
         <text text-anchor="middle" dy="4">{numbers.get(stop.id) ?? ''}</text>
       </g>
     {/each}
+    {#if chosen}
+      {@const p = at(chosen)}
+      <!--
+        Drawn again over the pins beside it, and pressed where it is seen: its own stays in the
+        order of the days, for the keys, and a pin beside it keeps the room around its dot.
+      -->
+      <g
+        class="map-pin"
+        data-pin={chosen.id}
+        data-selected
+        aria-hidden="true"
+        transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
+        onclick={() => {
+          onSelect(chosen.id);
+        }}
+      >
+        <circle class="pin-dot" r="15" />
+        <text text-anchor="middle" dy="4">{numbers.get(chosen.id) ?? ''}</text>
+      </g>
+    {/if}
   {/if}
 </svg>
 {#if empty}
