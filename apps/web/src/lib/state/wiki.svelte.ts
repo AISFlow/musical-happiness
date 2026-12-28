@@ -37,8 +37,8 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
   readonly wikiId: string;
 
   pagesReady = $state(false);
-  /** The page in sight beside the one open, which may be a copy though that is not (WikiWorkbench.svelte). */
-  besidePageId = $state<string | undefined>(undefined);
+  /** The pages in sight while a second is open beside the first (WikiWorkbench.svelte): both, or that of the tab shown. */
+  pagesInSight = $state.raw<readonly (string | undefined)[] | undefined>(undefined);
 
   constructor(workspace: Workspace, wikiId: string) {
     super({

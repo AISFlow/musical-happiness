@@ -1,6 +1,6 @@
 /**
- * DOM marker reconciliation, whether a pin is well in sight, and ResizeObserver / theme
- * MutationObserver lifecycle helpers for `VectorMap.svelte`.
+ * DOM marker reconciliation, and ResizeObserver / theme MutationObserver lifecycle helpers
+ * for `VectorMap.svelte`.
  */
 import type * as maplibregl from 'maplibre-gl';
 
@@ -13,45 +13,6 @@ export interface ActiveMarker {
   marker: maplibregl.Marker;
   button: HTMLButtonElement;
   onSelectPin: ((pinId: string) => void) | undefined;
-}
-
-/** How near an edge of the map a selected pin may stand, in pixels. */
-const PIN_INSET = { side: 48, bottom: 56 };
-/** How near the buttons over the map its middle may come: half a pin, and a gap. */
-const TOOLS_GAP = 20;
-/** The room a fit leaves, more than the inset: a pin at the edge of what was fitted is well in sight. */
-const FIT_PADDING = { top: 56, right: 56, bottom: 64, left: 56 };
-
-/** The room a fit leaves in `host`: above the buttons too (`tools`), where that leaves a third of the map. */
-export function fitPadding(
-  host: HTMLElement | undefined,
-  tools: HTMLElement | undefined,
-): typeof FIT_PADDING {
-  const height = host?.clientHeight ?? 0;
-  if (height <= 0 || !tools?.offsetWidth) return FIT_PADDING;
-  const above = height - tools.offsetTop + TOOLS_GAP + FIT_PADDING.bottom - PIN_INSET.bottom;
-  const bottom = Math.max(FIT_PADDING.bottom, above);
-  return height - FIT_PADDING.top - bottom < height / 3 ? FIT_PADDING : { ...FIT_PADDING, bottom };
-}
-
-/**
- * Whether a pin at `at` is in sight, clear of the edges of the map and of the buttons over it
- * (`tools`); by the bounds alone where `host`, the map's box, is not laid out.
- */
-export function pinInSight(
-  instance: maplibregl.Map,
-  at: [number, number],
-  host: HTMLElement | undefined,
-  tools: HTMLElement | undefined,
-): boolean {
-  if (!instance.getBounds().contains(at)) return false;
-  const [width, height] = [host?.clientWidth ?? 0, host?.clientHeight ?? 0];
-  if (width <= 0 || height <= 0) return true;
-  const { x, y } = instance.project(at);
-  if (x < PIN_INSET.side || x > width - PIN_INSET.side) return false;
-  if (y < PIN_INSET.side || y > height - PIN_INSET.bottom) return false;
-  if (!tools?.offsetWidth) return true;
-  return x < tools.offsetLeft - TOOLS_GAP || y < tools.offsetTop - TOOLS_GAP;
 }
 
 export function pinTestId(prefix: string, kind: VectorMapPin['kind']): string {

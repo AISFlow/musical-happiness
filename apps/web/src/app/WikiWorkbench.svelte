@@ -199,12 +199,14 @@
     }
   });
 
-  // The shell says of a page in sight beside too that it is a copy (OfflineStatus.svelte).
+  // The shell says of the pages in sight alone that they are copies (OfflineStatus.svelte).
   $effect(() => {
     const of = wiki;
-    of.besidePageId = tabbed && tab === 'shown' ? undefined : besideId;
+    if (besideId === undefined) return;
+    if (!tabbed) of.pagesInSight = [shownId, besideId];
+    else of.pagesInSight = [tab === 'shown' ? shownId : besideId];
     return () => {
-      of.besidePageId = undefined;
+      of.pagesInSight = undefined;
     };
   });
 

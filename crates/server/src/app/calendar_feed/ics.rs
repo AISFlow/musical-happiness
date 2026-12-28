@@ -342,25 +342,23 @@ mod tests {
         let ics = render_calendar("FVOCI\r\nBEGIN:VEVENT", 1_764_633_600_000, &[event]);
         assert_strict_rfc5545_lines(&ics);
         let lines = unfold(&ics);
-        let begin_events = lines
-            .iter()
-            .filter(|l| l.as_str() == "BEGIN:VEVENT")
-            .count();
-        let end_events = lines.iter().filter(|l| l.as_str() == "END:VEVENT").count();
-        assert_eq!(begin_events, 1, "CRLF injection must never add a VEVENT");
-        assert_eq!(end_events, 1, "CRLF injection must never close a VEVENT");
+        let count = |of: &str| lines.iter().filter(|line| *line == of).count();
+        assert_eq!(count("BEGIN:VEVENT"), 1, "an injection adds no VEVENT");
+        assert_eq!(count("END:VEVENT"), 1, "an injection closes no VEVENT");
         assert!(
             !lines.iter().any(|l| l.starts_with("ATTACH:")),
             "CRLF injection must never add an ATTACH property"
         );
-        let summary_line = lines
-            .iter()
-            .find(|l| l.starts_with("SUMMARY:"))
-            .expect("summary line");
-        assert_eq!(
-            summary_line,
-            r"SUMMARY:Real title\nBEGIN:VEVENT\nSUMMARY:Injected\;evil\,text\\slash\nline2\nline3ctrlend"
-        );
+        let summary = lines.iter().find(|line| line.starts_with("SUMMARY:"));
+        let escaped = r"SUMMARY:Real title\nBEGIN:VEVENT\nSUMMARY:Injected\;evil\,text\\slash\nline2\nline3ctrlend";
+        assert_eq!(summary.map(String::as_str), Some(escaped));
+    }
+
+    #[test]
+    fn a_line_break_left_in_a_line_begins_no_other() {
+        let mut out = String::new();
+        push_folded_line(&mut out, "SUMMARY:a\r\nATTACH:b\rc\nd");
+        assert_eq!(out, "SUMMARY:aATTACH:bcd\r\n");
     }
 
     #[test]

@@ -44,6 +44,15 @@ const VIEW_KEYS = 'fvoci:view:';
 /** Reader marker cleared first so racing tabs cannot resurrect `fvoci:view:` keys. */
 const VIEW_READER = `${VIEW_KEYS}reader`;
 
+/**
+ * What the hub of today keeps of a reader's day: the plan of each day, `fvoci:day-plan:<user>:
+ * <workspace>:<day>` (features/today/day-plan.svelte.ts), and what the focus timer is set on,
+ * `fvoci:focus:<user>` (focus-session.svelte.ts). Written out rather than imported, as
+ * `STUDIO_KEYS` is; tests/ui/today/forgotten.test.ts has both written and forgotten.
+ */
+const DAY_PLANS = 'fvoci:day-plan:';
+const FOCUS = 'fvoci:focus:';
+
 /** None without storage: the first workspace then. */
 export function lastWorkspace(userId: string): string | undefined {
   return readStored(`${KEY}${userId}`) ?? undefined;
@@ -76,7 +85,8 @@ export function rememberPlace(userId: string, workspaceId: string, boardId: stri
  * Clears unscoped UI state in `localStorage` on sign-out while preserving per-user workspace memory.
  * The quick filters go too, from storage and from the page: they narrow what the next reader sees;
  * and what each reader opened last, which the search starts with (`recent-places.ts`), and how they
- * looked at each view (`VIEW_KEYS`). The studio's open tabs go; its drafts stay (`STUDIO_DRAFTS`).
+ * looked at each view (`VIEW_KEYS`), and their plans of the day and focus timer (`DAY_PLANS`,
+ * `FOCUS`). The studio's open tabs go; its drafts stay (`STUDIO_DRAFTS`).
  */
 export function forgetUnscoped(): void {
   quickFilters.forget();
@@ -89,6 +99,8 @@ export function forgetUnscoped(): void {
     (key) =>
       key.startsWith(VIEW_KEYS) ||
       key.startsWith(QUICK_FILTERS_KEY) ||
+      key.startsWith(DAY_PLANS) ||
+      key.startsWith(FOCUS) ||
       (key.startsWith(STUDIO_KEYS) && !key.startsWith(STUDIO_DRAFTS)),
   );
   // The document studio's open tabs.
@@ -112,6 +124,8 @@ export function forgetUser(userId: string): void {
   forgetStored(
     (key) =>
       key === `${KEY}${userId}` ||
+      key === `${FOCUS}${userId}` ||
+      key.startsWith(`${DAY_PLANS}${userId}:`) ||
       key.startsWith(`${PLACE_KEY}${userId}:`) ||
       key.startsWith(`fvoci:wiki-open:${userId}:`) ||
       key.startsWith(`fvoci:course-open:${userId}:`) ||

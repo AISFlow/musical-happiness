@@ -88,14 +88,23 @@
       : gridTemplate(table.headerColumns.map((column) => column.width)),
   );
 
+  /** What the rows of the view shown are as high as, besides their values. */
+  const columnShape = $derived(
+    JSON.stringify([view.fields.shownProperties, view.fields.columnWidths]),
+  );
   // Another view starts at its top left corner, with nothing being edited or selected. A change
   // of the one shown (a filter, a width, somebody else's) is a new object too, and moves nothing.
-  let previousViewId: string | undefined;
+  let previous: { id: string; shape: string } | undefined;
   $effect(() => {
-    const shown = view.id;
-    if (shown === '' || shown === previousViewId) return;
-    previousViewId = shown;
+    const shown = { id: view.id, shape: columnShape };
+    if (shown.id === '') return;
+    const last = previous;
+    previous = shown;
     untrack(() => {
+      if (shown.id === last?.id) {
+        if (shown.shape !== last.shape) void win.reshape();
+        return;
+      }
       keeper.reset();
       win.reset();
       editing.stop();

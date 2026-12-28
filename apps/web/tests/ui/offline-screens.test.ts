@@ -39,23 +39,33 @@ function kept() {
 describe('the status of the shell', () => {
   const at = (route: object) => ({ route }) as unknown as Router;
 
-  it('says of the page shown, or of one beside it, that it is a copy, and from when', async () => {
+  it('says of the pages in sight alone that they are copies, and from when', async () => {
     const { workspace, offline } = kept();
     const router = at({ kind: 'wiki', workspaceId: 'w', wikiId: 'k', pageId: 'p' });
     const wiki = new WikiStore(workspace, 'k');
     workspace.activateContainer(wiki);
-    offline.copies.set('beside', 1);
+    const on = (day: number) => new Date(new Date().getFullYear(), 2, day, 15, 30).getTime();
+    const says = () => screen.queryByTestId('offline-cached-notice')?.textContent.trim();
     const { rerender } = render(OfflineStatus, { workspace, router });
-    expect(screen.queryByTestId('offline-cached-notice')).toBeNull();
-    wiki.besidePageId = 'beside';
-    await screen.findByTestId('offline-cached-notice');
-    offline.copies.delete('beside');
-    await expect.poll(() => screen.queryByTestId('offline-cached-notice')).toBeNull();
-    offline.copies.set('p', new Date(new Date().getFullYear(), 2, 4, 15, 30).getTime());
-    const notice = await screen.findByTestId('offline-cached-notice');
-    expect(notice).toHaveTextContent('Offline copy (saved at 3:30 PM, March 04)');
+    for (const [copies, inSight, day] of [
+      [{}, undefined, undefined],
+      [{ p: on(4) }, undefined, '04'],
+      // As tabs, the page not shown says nothing, whether it is the only copy or the older one.
+      [{ p: on(4) }, ['beside'], undefined],
+      [{ p: on(4), beside: on(6) }, ['beside'], '06'],
+      [{ p: on(4), beside: on(6) }, ['p'], '04'],
+      // Side by side, the older of the two.
+      [{ beside: on(6) }, ['p', 'beside'], '06'],
+      [{ p: on(4), beside: on(6) }, ['p', 'beside'], '04'],
+    ] as const) {
+      offline.copies.clear();
+      for (const [id, saved] of Object.entries(copies)) offline.copies.set(id, saved);
+      wiki.pagesInSight = inSight;
+      const notice = day && `Offline copy (saved at 3:30 PM, March ${day})`;
+      await expect.poll(says, { message: JSON.stringify([copies, inSight]) }).toBe(notice);
+    }
     await rerender({ router: at({ kind: 'trip', workspaceId: 'w', tripId: 't' }) });
-    expect(screen.queryByTestId('offline-cached-notice')).toBeNull();
+    expect(says()).toBeUndefined();
   });
 
   it('says of the note open in a trip that it is a copy, though the trip is not', async () => {

@@ -15,7 +15,7 @@
  * names (`pins`: the row being edited, the one a dragged row would land
  * before), and every row being dragged.
  */
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 
 import { WindowHeights } from '../window-heights.ts';
@@ -61,6 +61,8 @@ export class TableWindow {
    */
   #openedLast: string | undefined;
   #scroller: HTMLElement | undefined;
+  /** Where the reader is, as the last scroll told: a table drawn lower since may have cut that down. */
+  #top = 0;
   /** The reader is scrolled to the very end. */
   #atEnd = false;
   // The scroll it makes for a row is followed by the scroll event that comes of it.
@@ -135,7 +137,25 @@ export class TableWindow {
     if (this.#atEnd && scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
+  /** Every card, and how far its row starts below the headings. */
+  #starts(): { cardId: string; at: number }[] {
+    const measured = this.#heights.reader();
+    const height = (key: string): number => measured(key) ?? this.#typical;
+    const starts: { cardId: string; at: number }[] = [];
+    let at = 0;
+    for (const list of this.#source.lists()) {
+      if (list.group) at += height(`group:${list.id}`);
+      for (const { card } of list.rows) {
+        starts.push({ cardId: card.id, at });
+        at += height(card.id);
+      }
+      if (!list.collapsed && this.#source.canAddTo(list)) at += height(`add:${list.id}`);
+    }
+    return starts;
+  }
+
   #follow(scrollTop: number): void {
+    this.#top = scrollTop;
     const band = bandFor(this.#band, scrollTop, this.#scroller?.clientHeight ?? 0);
     this.#heights.hold(band === this.#band ? undefined : scrollTop);
     this.#band = band;
@@ -234,9 +254,38 @@ export class TableWindow {
     };
   }
 
-  /** Another view, or rows of another shape: every height is measured again. */
+  /** Another view: every height is measured again. */
   reset(): void {
     this.#heights.clear();
     this.#sized = false;
+  }
+
+  /**
+   * Other columns, or of other widths, were drawn, and the rows are as high as their values
+   * now wrap: those drawn are measured at once, the others when they are drawn. The first row
+   * that began in sight stays where it is, and a reader at the end stays there.
+   */
+  async reshape(): Promise<void> {
+    const scroller = this.#scroller;
+    if (!scroller || !this.windowed) {
+      this.reset();
+      return;
+    }
+    const [top, atEnd, before] = [this.#top, this.#atEnd, this.#starts()];
+    // The headings stick to the top: a row that starts at `top` starts right under them, and one
+    // less than a pixel above it was put there, by a scroll rounded to the pixels of the screen.
+    const held = before.findIndex((row) => row.at > top - 1);
+    const was = before[held]?.at ?? 0;
+    const place = (): number => top + (this.#starts()[held]?.at ?? was) - was;
+    this.#heights.remeasure();
+    const measured = this.#heights.reader();
+    const drawn = before.flatMap((row) => measured(row.cardId) ?? []);
+    if (drawn.length > 0) this.#typical = Math.min(...drawn);
+    this.#band = undefined;
+    this.#follow(place());
+    await tick();
+    // A row drawn for this may be lower yet than `#typical`, and make those not drawn lower.
+    this.#heights.measureDrawn();
+    scroller.scrollTop = atEnd ? scroller.scrollHeight : place();
   }
 }

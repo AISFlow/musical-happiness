@@ -1,20 +1,22 @@
 //! What no tool that looks across a workspace passes: a diary, a workspace that is not the
 //! token's, a board of another workspace, and a workspace the person is a guest of.
 
-use serde_json::{Map, Value, json};
+mod diary_identifiers;
+
+use serde_json::{Value, json};
 
 use super::boards::{day, due};
 use super::expansion::join_another_org;
 use super::records::{each, here, in_workspace};
 use crate::api_tokens::agent_writing;
-use crate::api_tokens_diaries::{Space, WORD, a_space_with_a_diary, agent_of_the_space};
+use crate::api_tokens_diaries::{Space, WORD, a_space_with_a_diary};
 use crate::calendar_feed::{create_card, due_board};
 use crate::common::{
     Client, HIDDEN_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID,
 };
 use crate::diaries::last_of;
 use crate::guests::guest_of_the_workspace;
-use crate::mcp::{call, called, refused, request, send};
+use crate::mcp::{call, called, refused};
 use crate::obsidian_vault::{page_of, says, text, wiki_of};
 use crate::references::let_read;
 
@@ -168,128 +170,6 @@ async fn no_tool_tells_of_a_diary_its_days_or_what_it_links_and_names() {
         assert!(!told.to_string().contains(entry_id), "{told}");
     }
     th.teardown().await;
-}
-
-/// Whether the argument `name` identifies one thing.
-fn is_id(name: &str) -> bool {
-    name == "id" || name.ends_with("Id")
-}
-
-/// The calls of `tool`, as the server lists it, about a diary, its entry and its file in the
-/// workspace `own`: with what it requires, then with each identifier it may take, then all.
-fn calls_about(tool: &Value, own: &str, [diary, entry, file]: [&str; 3]) -> Vec<Value> {
-    let schema = &tool["inputSchema"];
-    let value = |name: &str| {
-        let takes = &schema["properties"][name];
-        let kind = takes["type"].as_str().or(takes["type"][0].as_str());
-        // One that may be left out has its words in the first of its shapes.
-        let word = [&takes["enum"][0], &takes["oneOf"][0]["enum"][0]];
-        if let Some(word) = word.into_iter().find(|word| word.is_string()) {
-            return word.clone();
-        }
-        match (name, kind) {
-            ("workspaceId", _) => json!(own),
-            ("fileId", _) => json!(file),
-            (
-                "boardId" | "bookingLinkId" | "collectionId" | "containerId" | "courseId"
-                | "deckContainerId" | "journalId" | "sourceContainerId" | "tripId" | "wikiId",
-                _,
-            ) => json!(diary),
-            ("cardIds", _) => json!([entry]),
-            ("cardKind", _) => json!("qa"),
-            ("date" | "from" | "to", Some("string")) => json!("2024-02-29"),
-            ("format", _) => json!("bibtex"),
-            ("to", _) => json!(2),
-            ("sourceKind", _) => json!("wiki"),
-            (_, Some("integer")) => json!(1),
-            (_, Some("boolean")) => json!(false),
-            (_, Some("array")) => json!([WORD]),
-            _ if is_id(name) => json!(entry),
-            _ => json!(WORD),
-        }
-    };
-    let required = schema["required"].as_array().into_iter().flatten();
-    // What a write says beside: the schema does not tell which of them it needs.
-    let said = [
-        "back",
-        "endedAt",
-        "kind",
-        "sourceKind",
-        "startedAt",
-        "title",
-    ];
-    let said = said
-        .into_iter()
-        .filter(|name| !schema["properties"][*name].is_null());
-    let base: Map<String, Value> = required
-        .filter_map(Value::as_str)
-        .chain(said)
-        .map(|name| (name.to_owned(), value(name)))
-        .collect();
-    let properties = schema["properties"].as_object().into_iter().flatten();
-    let optional: Map<String, Value> = properties
-        .filter(|(name, _)| is_id(name) && !base.contains_key(*name))
-        .map(|(name, _)| (name.clone(), value(name)))
-        .collect();
-    let with = |more: Map<String, Value>| {
-        json!(base.clone().into_iter().chain(more).collect::<Map<_, _>>())
-    };
-    let each = optional
-        .iter()
-        .map(|(name, id)| with(Map::from_iter([(name.clone(), id.clone())])));
-    let mut calls: Vec<Value> = std::iter::once(with(Map::new())).chain(each).collect();
-    if optional.len() > 1 {
-        calls.push(with(optional));
-    }
-    calls
-}
-
-/// Every tool the server lists, one added later too, is asked about the diary by each
-/// identifier it takes: it finds nothing, or answers without a word of it.
-#[tokio::test]
-async fn no_listed_tool_reads_or_writes_a_diary_named_in_any_argument() {
-    let space = a_space_with_a_diary().await;
-    let client = &space.th.client;
-    // More calls than one token may make in a minute.
-    let agents = [&space.agent, &agent_of_the_space(&space.th).await];
-    let ids = [&space.diary_id, last_of(&space.entry), &space.file_id];
-    let days = format!("{}/days?from=2024-01-01&to=2024-12-31", space.diary);
-    let diary: Value = client.get(&days).await.ok_json();
-    let entry: Value = client.get(&space.entry).await.ok_json();
-    let listed = send(agents[0], &request("tools/list", &json!({}))).await;
-    let listed: Value = listed.ok_json();
-    let (mut asked, mut unasked) = (agents.iter().cycle(), Vec::new());
-    for tool in listed["result"]["tools"].as_array().expect("tools") {
-        let name = tool["name"].as_str().expect("a name");
-        let (mut names_it, mut let_in) = (false, false);
-        for arguments in calls_about(tool, &space.own, ids) {
-            let names = ids.iter().any(|id| arguments.to_string().contains(id));
-            names_it |= names;
-            let params = json!({"name": name, "arguments": arguments});
-            let agent = asked.next().expect("an agent");
-            let told = send(agent, &request("tools/call", &params)).await;
-            let told: Value = told.ok_json();
-            // A call refused for its shape has not come to the diary.
-            let Some(text) = told["result"]["content"][0]["text"].as_str() else {
-                continue;
-            };
-            let said: Value = serde_json::from_str(text).expect("the text is JSON");
-            let refused = told["result"]["isError"] == true;
-            let_in |= names && (!refused || said["status"] == 404);
-            for secret in ids.into_iter().chain(["moon.png", "봤다"]) {
-                assert!(!text.contains(secret), "{name} {arguments}: {text}");
-            }
-        }
-        if names_it && !let_in {
-            unasked.push(name);
-        }
-    }
-    assert_eq!(unasked, [""; 0], "every call was refused for its shape");
-    let after: Value = client.get(&days).await.ok_json();
-    assert_eq!(after, diary, "no tool wrote to the diary");
-    let after: Value = client.get(&space.entry).await.ok_json();
-    assert_eq!(after, entry, "nor to its entry");
-    space.th.teardown().await;
 }
 
 #[tokio::test]

@@ -413,6 +413,35 @@
   .map :global(.vm-root) {
     min-height: 0;
   }
+  /*
+    Over a phone's timeline (`TripMapPane`) the map is low, and two rows of buttons would cover
+    half of it: they stay in one, which scrolls sideways where they are wider than the map.
+  */
+  @media (max-width: 1023.98px) and (min-height: 36rem) {
+    .map :global(.vm-tools) {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      max-width: calc(100% - 1rem);
+      overflow-x: auto;
+      scrollbar-width: thin;
+      touch-action: pan-x;
+    }
+    .map :global(.vm-tools > *) {
+      flex: none;
+    }
+    .map :global(.vm-tools > :focus-visible) {
+      outline-offset: -2px;
+    }
+  }
+  /* What the basemap is made of stays on one line under the buttons, on the narrowest phones too. */
+  .map :global(.vm-attribution) {
+    white-space: nowrap;
+  }
+  @media (max-width: 22rem) {
+    .map :global(.vm-attribution > :first-child) {
+      display: none;
+    }
+  }
   /* The chosen pin over those beside it: MapLibre puts them in the order they came. */
   .map :global(.vm-pin[data-selected]) {
     z-index: 1;

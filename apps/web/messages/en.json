@@ -3074,7 +3074,7 @@
   "org_embeddings_refused_plan": "The organization's plan does not allow that.",
   "org_embeddings_refused_invalid": "The server refused the endpoint, model or key. Check them and save again.",
   "ai_assist": "AI assistant",
-  "ai_assist_note": "The title, body, and attached document text (when enabled) are sent to your organization's AI provider to make a suggestion. Nothing changes until you take it.",
+  "ai_assist_note": "The title and body are sent to your organization's AI provider to make a suggestion, with the names and extracted text of attached documents unless you turn them off below. Nothing changes until you take it.",
   "ai_assist_summarize": "Summarize",
   "ai_assist_improve": "Improve the writing",
   "ai_assist_checklist": "Make a checklist",
