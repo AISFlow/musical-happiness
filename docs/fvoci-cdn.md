@@ -46,7 +46,7 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | `allowed_origins` | `server_url` 외에 쓰기 요청과 WebSocket 핸드셰이크를 허용할 출처(`https://host[:port]`) 목록입니다. |
 | `session_idle_days`, `session_max_days` | 기본값은 각각 14일과 90일입니다. 쿠키 `Max-Age`는 유휴 만료 기간(`session_idle_days`)과 같습니다. |
 | `websocket_ping_seconds` | 기본값 30초(허용 범위 1–59초)입니다. 서버가 이 간격으로 WebSocket ping 프레임을 보냅니다. |
-| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청은 12 MiB(`max_request_bytes`), 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx`와 문서 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. WebDAV `PUT`과 파일 업로드 API(`POST /api/v1/w/{workspaceId}/containers/{containerId}/files`)는 파일 전체를 한 요청으로 받습니다. 이 둘을 쓰면 CDN과 중간 프록시의 요청 본문 한도를 `max_file_bytes`보다 크게 두십시오. 쓰지 않으면 64 MiB보다 크게 두십시오. |
+| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청은 12 MiB(`max_request_bytes`), 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx`와 문서 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. WebDAV `PUT`과 파일 업로드 API(`POST /api/v1/w/{workspaceId}/containers/{containerId}/files`)는 파일 전체를 한 요청으로 받습니다. CDN과 중간 프록시의 요청 본문 한도를 64 MiB와 `max_file_bytes` 가운데 큰 값보다 크게 두십시오. 스프레드시트, 여행 `.xlsx`, 이전 파일 검사의 한도는 `max_file_bytes`를 낮춰도 그대로입니다. |
 
 서버는 (계정, 주소) 쌍의 연속 실패, 계정 전체의 연속 실패, 주소당 분당 시도 수, 비밀번호 해시 대기열로 로그인 시도를 제한합니다.
 한도를 넘으면 429와 `Retry-After`로 응답합니다.
@@ -264,7 +264,7 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
    }
    ```
 
-   `/api/` 전체를 제외하는 위 규칙을 권장합니다. 업로드와 가져오기 경로만 제외하면 8 KB를 넘는 카드·위키 본문 저장이 403으로 막힙니다.
+   `/api/` 전체를 제외하는 위 규칙을 권장합니다. 업로드와 가져오기 경로만 제외하면 본문이 8 KB를 넘는 다른 요청이 403으로 막힙니다. 카드·위키 본문 저장, Zotero 라이브러리 동기화(`POST /api/v1/library/sync`, 최대 4 MiB), MCP 요청(`POST /api/v1/mcp`)이 여기에 해당합니다.
    그래도 범위를 좁혀야 하면 아래 세 정규식을 정규식 패턴 집합 하나에 넣으십시오. 그다음 `NotStatement` 내부를 그 집합을 참조하는 `RegexPatternSetReferenceStatement`로 바꾸십시오. AWS WAF의 정규식은 하나에 200자까지이므로 셋으로 나누었습니다([출처](https://docs.aws.amazon.com/waf/latest/developerguide/limits.html)).
 
    ```text
