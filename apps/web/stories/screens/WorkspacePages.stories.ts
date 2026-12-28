@@ -1,11 +1,12 @@
 /**
  * Full-screen assembled Storybook stories for FVOCI workspace & personal
  * feature pages: `MyWork`, `KnowledgeGraph`, `Routines`, `Goals`, `MyTime`,
- * `PaperLibrary`, `Catalog`, and `Reader`.
+ * `PaperLibrary`, `PaperCompareMatrix`, `Catalog`, and `Reader`.
  */
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect } from 'storybook/test';
 
+import { clickTrigger } from './actions.ts';
 import { STORY_GOAL_ID, STORY_TEAM_WS_ID } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
 import { waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
@@ -119,6 +120,33 @@ export const PaperLibrary: Story = {
     await waitForTestId(canvasElement, 'library-items-list');
     await waitForTestId(canvasElement, 'library-item-row');
     await expect(canvasElement.querySelector('[data-testid="library-skeleton"]')).toBeNull();
+  },
+};
+
+/** Three papers of the library side by side: who, when, where, and what the reader marked in each. */
+export const PaperCompareMatrix: Story = {
+  args: {
+    route: { kind: 'library', workspaceId: STORY_TEAM_WS_ID },
+    workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement) => {
+      await waitForSelector(root, '[data-testid="library-items-list"]');
+      for (const pick of root.querySelectorAll<HTMLElement>(
+        '[data-testid="library-compare-pick"]',
+      )) {
+        pick.click();
+      }
+      await clickTrigger(root, '[data-testid="library-compare-open"]:enabled');
+      // Saving is offered once the marks of every paper are read.
+      await waitForSelector(document, '[data-testid="library-compare-csv"]:enabled');
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    const matrix = await waitForTestId(document, 'library-compare-matrix');
+    const cited = [...matrix.querySelectorAll('tbody th')].map((head) => head.textContent.trim());
+    await expect(cited).toEqual(['kim2026localfirst', 'lee2025hybrid', 'rivera2026fsrs']);
+    await expect(matrix.querySelectorAll('thead th').length).toBeGreaterThan(5);
+    await expect(document.querySelector('[data-testid="library-compare-failed"]')).toBeNull();
   },
 };
 

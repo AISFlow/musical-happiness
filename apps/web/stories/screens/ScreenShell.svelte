@@ -35,7 +35,7 @@
   import WorkspaceShellHost from '../../src/app/WorkspaceShellHost.svelte';
 
   import { STORY_READER_ID, STORY_TEAM_WS_ID } from './ids.ts';
-  import { createStoryWorld, type StoryWorldBundle } from './world.ts';
+  import { createStoryWorld, type StoryExtras, type StoryWorldBundle } from './world.ts';
 
   export type SidebarStoryState = 'default' | 'collapsed' | 'drawer-open';
 
@@ -45,6 +45,8 @@
     personalLocked?: boolean;
     emptyWorkspace?: boolean;
     diaryWrittenToday?: boolean;
+    /** What the world has beyond every story's, before anything reads it. */
+    extras?: StoryExtras;
     sidebarState?: SidebarStoryState;
     settingsOpen?: boolean;
     shortcutsOpen?: boolean;
@@ -57,6 +59,7 @@
     personalLocked = false,
     emptyWorkspace = false,
     diaryWrittenToday = true,
+    extras,
     sidebarState = 'default',
     settingsOpen: initialSettingsOpen = false,
     shortcutsOpen = false,
@@ -140,6 +143,7 @@
       personalLocked,
       emptyWorkspace,
       diaryWrittenToday,
+      extras,
     });
     const made = new Workspace({
       backend: created.backend,

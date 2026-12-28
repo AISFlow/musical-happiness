@@ -22,6 +22,8 @@ export const STORY_JOURNAL_ID = 'journal-log';
 export const STORY_DIARY_ID = 'diary-personal';
 export const STORY_TRIP_ID = 'trip-jeju';
 export const STORY_TRIP_EMPTY_ID = 'trip-empty';
+export const STORY_RNR_BOARD_ID = 'board-revision';
+export const STORY_RNR_VIEW_ID = 'view-revision';
 
 export const STORY_VIEW_IDS = {
   kanban: 'view-kanban',
@@ -42,6 +44,13 @@ export const STORY_CARD_IDS = {
   fieldAudit: '01930000-0000-7000-8000-00000000c006',
   undatedBacklog: '01930000-0000-7000-8000-00000000c007',
   trashedDraft: '01930000-0000-7000-8000-00000000c008',
+} as const;
+
+/** The roadmap's number, and what is computed from it. */
+export const STORY_EFFORT_IDS = {
+  effort: 'effort',
+  upstream: 'upstreamEffort',
+  lead: 'leadTime',
 } as const;
 
 export const STORY_WIKI_PAGE_IDS = {
@@ -73,6 +82,7 @@ export const STORY_TRIP_NOTE_IDS = {
   overview: 'trip-jeju-overview',
   day1: 'trip-jeju-day-1',
   day2: 'trip-jeju-day-2',
+  day3: 'trip-jeju-day-3',
   planB: 'trip-jeju-plan-b',
 } as const;
 
@@ -123,6 +133,18 @@ export function codeBlock(language: string, code: string): DocNode {
 
 export function callout(tone: 'info' | 'tip' | 'warn' | 'danger', ...content: DocNode[]): DocNode {
   return { type: 'callout', attrs: { tone }, content };
+}
+
+export function divider(): DocNode {
+  return { type: 'horizontalRule' };
+}
+
+export function blockMath(latex: string): DocNode {
+  return { type: 'blockMath', attrs: { latex } };
+}
+
+export function blockquote(...content: DocNode[]): DocNode {
+  return { type: 'blockquote', content };
 }
 
 export function doc(...content: DocNode[]): DocNode {

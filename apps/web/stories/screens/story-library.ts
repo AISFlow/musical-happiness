@@ -16,6 +16,7 @@ import {
   STORY_WIKI_PAGE_IDS,
   type StoryLocaleCode,
 } from './ids.ts';
+import { storyAnnotations } from './story-library-marks.ts';
 
 const DAY = 86_400_000;
 
@@ -191,6 +192,13 @@ export function createStoryLibraryApi(locale: StoryLocaleCode): LibraryApi {
     listCardCitations: () => Promise.resolve([]),
     createCardCitation: () => Promise.reject(new Error('static story')),
     deleteCardCitation: () => Promise.resolve(),
+    listAnnotations: (_ws, query) =>
+      Promise.resolve({
+        annotations: papers
+          .filter((one) => query?.itemKey === undefined || one.itemKey === query.itemKey)
+          .flatMap((one) => storyAnnotations(one, locale)),
+        nextCursor: null,
+      }),
     resolveCitekeys: (_ws, keys) =>
       Promise.resolve({
         citations: keys.map((key) => ({

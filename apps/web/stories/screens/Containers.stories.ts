@@ -1,11 +1,13 @@
 /**
  * Full-screen assembled Storybook stories for FVOCI workspace & personal
- * containers: Wiki (`WikiReading`, `WikiMobileTreeDrawer`), `Course`,
- * `Journal`, Personal `ThreeYearDiary`, and offline `Trip`.
+ * containers: Wiki (`WikiReading`, `WikiMobileTreeDrawer`, `WikiSlideShow`),
+ * `Course`, `Journal`, Personal `ThreeYearDiary`, and offline `Trip` with its
+ * money and its passport.
  */
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
+import { clickTrigger, refuseFullScreen } from './actions.ts';
 import {
   STORY_COURSE_ID,
   STORY_COURSE_NODE_IDS,
@@ -29,6 +31,32 @@ async function openWikiMobileTree(root: HTMLElement): Promise<void> {
   const button = await waitForTestId(root, 'open-page-tree');
   button.click();
   await waitForTestId(root, 'page-tree-scrim');
+}
+
+/** How many days the seeded trip has, each with a note of its own. */
+const TRIP_DAYS = 3;
+
+const TRIP_ROUTE = {
+  kind: 'trip',
+  workspaceId: STORY_TEAM_WS_ID,
+  tripId: STORY_TRIP_ID,
+  tripNote: STORY_TRIP_NOTE_IDS.day1,
+} as const;
+
+/** The page of a passport, once its frame has drawn it. */
+async function passportPage(): Promise<HTMLElement> {
+  const frame = await waitForSelector<HTMLIFrameElement>(
+    document,
+    '[data-testid="trip-passport-preview"]',
+  );
+  return waitFor(
+    () => {
+      const page = frame.contentDocument?.body;
+      if (!page?.querySelector('table')) throw new Error('The passport is not drawn yet');
+      return page;
+    },
+    { timeout: SCREEN_TIMEOUT },
+  );
 }
 
 const meta = {
@@ -87,6 +115,41 @@ export const WikiMobileTreeDrawer: Story = {
     } else {
       await waitFor(() => expect(panel).toBeVisible(), { timeout: SCREEN_TIMEOUT });
     }
+  },
+};
+
+/**
+ * The overview page presented as a talk, on the slide of its formula with the speaker's
+ * notes beside it: the page is parted at its dividers, its code and callout on slides of
+ * their own.
+ */
+export const WikiSlideShow: Story = {
+  args: {
+    route: {
+      kind: 'wiki',
+      workspaceId: STORY_TEAM_WS_ID,
+      wikiId: STORY_WIKI_ID,
+      pageId: STORY_WIKI_PAGE_IDS.overview,
+    },
+    workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement) => {
+      await clickTrigger(root, '[data-testid="page-present"]');
+      await waitForSelector(document, '[data-testid="wiki-slide"]');
+      for (let slide = 1; slide < 4; slide += 1) {
+        await clickTrigger(document, '[data-testid="wiki-slides-next"]:enabled');
+      }
+      await clickTrigger(document, '[data-testid="wiki-slides-notes-toggle"]');
+    },
+  },
+  beforeEach: refuseFullScreen,
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    const show = await waitForTestId(document, 'wiki-slides');
+    await expect((await waitForTestId(show, 'wiki-slides-count')).textContent).toMatch(/4.*5/);
+    const slide = await waitForTestId(show, 'wiki-slide');
+    await waitForSelector(slide, 'h2');
+    await waitForSelector(slide, '.katex, math');
+    await expect((await waitForTestId(show, 'wiki-slides-notes')).textContent).not.toBe('');
   },
 };
 
@@ -156,17 +219,19 @@ export const ThreeYearDiary: Story = {
 
 /**
  * Offline Jeju workshop Trip screen with multi-day itinerary, timed coordinate
- * stops, budget expenses, packing notes, and offline SVG route map (zero tiles).
+ * stops as a timeline linked to its map, budget expenses, packing notes, and
+ * offline SVG route map (zero tiles). All days are shown, and the stop chosen on
+ * the timeline is chosen on the map.
  */
 export const Trip: Story = {
   args: {
-    route: {
-      kind: 'trip',
-      workspaceId: STORY_TEAM_WS_ID,
-      tripId: STORY_TRIP_ID,
-      tripNote: STORY_TRIP_NOTE_IDS.day1,
-    },
+    route: TRIP_ROUTE,
     workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement) => {
+      await clickTrigger(root, '[data-testid="trip-map-whole"]');
+      await waitForSelector(root, '[data-testid="trip-timeline-day"]:nth-of-type(3)');
+      await clickTrigger(root, '[data-testid="trip-timeline-stop"]');
+    },
   },
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
@@ -175,8 +240,73 @@ export const Trip: Story = {
     await waitForTestId(canvasElement, 'trip-map-pane');
     await waitForTestId(canvasElement, 'trip-map');
     await waitForSelector(canvasElement, '.ProseMirror');
+    const timeline = await waitForTestId(canvasElement, 'trip-timeline');
+    await expect(timeline.querySelectorAll('[data-testid="trip-timeline-day"]').length).toBe(
+      TRIP_DAYS,
+    );
+    await waitForTestId(timeline, 'trip-timeline-leg');
+    await waitForTestId(timeline, 'trip-timeline-where');
     await expect(canvasElement.querySelector('[data-testid="trip-workbook-bar"]')).toBeNull();
     await expect(canvasElement.querySelector('[data-testid="trip-skeleton"]')).toBeNull();
+  },
+};
+
+/** The money of the trip: its budget and what is left, what each day cost, and what for. */
+export const TripExpensesBudget: Story = {
+  args: {
+    route: TRIP_ROUTE,
+    workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement) => {
+      await clickTrigger(root, '[data-testid="trip-tab-money"]');
+      const meter = await waitForSelector(root, '[data-testid="trip-budget-meter"]');
+      meter.scrollIntoView({ block: 'center' });
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    const money = await waitForTestId(canvasElement, 'trip-money-pane');
+    const meter = await waitForTestId(money, 'trip-budget-meter');
+    await expect(meter).toHaveAttribute('aria-valuemax', '1800000');
+    await expect(Number(meter.getAttribute('aria-valuenow'))).toBeGreaterThan(1_000_000);
+    await expect(money.querySelectorAll('[data-testid="trip-pace-day"]').length).toBe(TRIP_DAYS);
+    await expect(
+      money.querySelectorAll('[data-testid="trip-category-share"]').length,
+    ).toBeGreaterThan(5);
+    await waitForTestId(money, 'trip-expense');
+  },
+};
+
+/**
+ * The passport of the trip, to print or to keep on a phone: its days, where to stay, who
+ * travels, and what each owes, with the budget and the private notes told.
+ */
+export const TripPassport: Story = {
+  args: {
+    route: TRIP_ROUTE,
+    workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement) => {
+      await clickTrigger(root, '[data-testid="trip-passport-open"]');
+      for (const part of ['money', 'notes']) {
+        const told = await waitForSelector(document, `[data-testid="trip-passport-with-${part}"]`);
+        if (told.getAttribute('aria-checked') !== 'true') told.click();
+      }
+      await passportPage();
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(document, 'trip-passport');
+    const korean = document.documentElement.lang === 'ko';
+    const told = korean
+      ? ['제주 팀 워크숍', '서귀포 게스트하우스', '비자림 숲길', '이민준', '1,800,000']
+      : ['Jeju Team Workshop', 'Seogwipo Guesthouse', 'Bijarim', 'Minjun Lee', '1,800,000'];
+    await waitFor(
+      async () => {
+        const page = (await passportPage()).textContent;
+        for (const words of told) await expect(page).toContain(words);
+      },
+      { timeout: SCREEN_TIMEOUT },
+    );
   },
 };
 
