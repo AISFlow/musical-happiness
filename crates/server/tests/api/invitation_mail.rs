@@ -267,7 +267,7 @@ nobody: POST /invitations/preview {"token": "{token}"} => 200"#;
         "the link that was made stays its maker's"
     );
     for token in tokens {
-        steps.name("mailed", token);
+        steps.name_redacted("mailed", token);
         let asked = r#"
 nobody: POST /invitations/preview {"token": "{mailed}"} => 200"#;
         steps.run(asked).await;
@@ -316,7 +316,7 @@ POST {root}/invitations/mail {"token": "{token}", "recipients": ["refused@exampl
     links.retain(|link| link["id"] != steps.named("link"));
     let makers: Vec<&Value> = links.iter().map(|link| &link["createdBy"]).collect();
     assert_eq!(makers, [steps.named("sender")], "who sent it made it");
-    steps.name("mailed", its_token(&messages[0]));
+    steps.name_redacted("mailed", its_token(&messages[0]));
     let asked = r#"
 nobody: POST /invitations/preview {"token": "{mailed}"} => 200"#;
     steps.run(asked).await;
@@ -334,7 +334,7 @@ POST {root}/invitations {"role": "guest", "containerId": "{wiki}"} => 201 | toke
 POST {root}/invitations/mail {"token": "{token}", "recipients": ["reader@example.test"]} => 204"#;
     steps.run(asked).await;
     let messages = sent(&ts, &smtp, 1).await;
-    steps.name("mailed", its_token(&messages[0]));
+    steps.name_redacted("mailed", its_token(&messages[0]));
     let asked = r#"
 nobody: POST /invitations/accept {"token": "{mailed}", "account": {"username": "mailed.reader",
   "email": "reader@example.test", "password": "{password}"}} => 200 | /containerId is "{wiki}""#;

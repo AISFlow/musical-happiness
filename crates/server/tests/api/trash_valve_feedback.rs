@@ -464,7 +464,7 @@ async fn signup_valve_rechecked_on_email_verification_complete() {
         "ada-ws",
         crate::diaries::text_of(&ada.value(), "workspaceId"),
     );
-    steps.name("chosen", SIGNUP_PASSWORD);
+    steps.name_redacted("chosen", SIGNUP_PASSWORD);
 
     // Queue a pending non-EDU registration and an invited registration while valve is open.
     let asked = r#"

@@ -142,7 +142,7 @@ const THIRD_JOINS: &str = r#"nobody: POST /invitations/accept {"token": "{invite
 #[tokio::test]
 async fn a_full_organization_refuses_a_member_with_plan_limit() {
     let (ts, mut steps) = with_plans(Setup::native()).await;
-    steps.name("invited", ts.member_link().await);
+    steps.name_redacted("invited", ts.member_link().await);
     set_plan(&ts, "max_members", "2").await;
     let asked = r#"
 POST {root}/invitations {"role": "member"} => 403 | because plan_limit | /capability is "max_members""#;
@@ -190,7 +190,7 @@ async fn with_the_plans_off_nothing_is_refused() {
     set_plan(&ts, "max_members", "2").await;
     set_plan(&ts, "max_file_bytes", "10").await;
     set_plan(&ts, "max_api_tokens_per_member", "1").await;
-    steps.name("invited", ts.member_link().await);
+    steps.name_redacted("invited", ts.member_link().await);
     steps.run(&format!("{THIRD_JOINS} => 200")).await;
     sends(&mut steps, 11, "201").await;
     steps.run(&format!("{A_TOKEN} => 201")).await;

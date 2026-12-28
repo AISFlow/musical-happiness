@@ -213,7 +213,7 @@ POST {root}/invitations {"role": "guest", "containerId": "{b}", "containerRole":
 POST {root}/invitations/mail {"token": "{link}", "recipients": ["mailed@sample.com"]} => 204"#;
     steps.run(asked).await;
     let mailed = crate::invitation_mail::invite_tokens(&smtp.received(1).await[0]).remove(0);
-    steps.name("mailed", mailed);
+    steps.name_redacted("mailed", mailed);
     let asked = r#"
 nobody: POST /invitations/accept {"token": "{mailed}", "account": {"username": "mailed_user",
   "email": "mailed@sample.com", "password": "{password}", {consent}}} => 200"#;

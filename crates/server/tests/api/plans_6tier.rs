@@ -326,10 +326,10 @@ async fn rotate_idp_in_place(
         ("idp1", idp1.issuer.as_str()),
         ("idp2", &idp2.issuer),
         ("client", CLIENT_ID),
-        ("secret", CLIENT_SECRET),
     ] {
         steps.name(name, value);
     }
+    steps.name_redacted("secret", CLIENT_SECRET);
     let asked = r#"
 by idp1: PUT /org/{org}/oidc {"issuer": "{idp2}", "clientId": "{client}", "clientSecret": "{secret}", "autoJoin": true,
   "enabled": true, "ssoRequired": true} => 200 | /pending/issuer is "{idp2}""#;
