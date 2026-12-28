@@ -43,19 +43,50 @@ function expectedStageOf(viewport: StoryViewport): 'compact' | 'medium' | 'expan
   return viewport.tier === 'wide' ? 'expanded' : viewport.tier;
 }
 
-function attachNetworkWatchers(page: Page): {
+/** How long no request may begin or end before the network has settled, as long as `networkidle` asks. */
+const QUIET_MS = 500;
+
+interface NetworkWatchers {
   readonly failedRequests: string[];
   readonly badResponses: string[];
-} {
+  /**
+   * Waits until nothing loads. Playwright's own `networkidle` at times never comes on a slow
+   * machine when a frame joins the page late (the preview of a trip's passport), though every
+   * request ended and the browser calls each frame idle.
+   */
+  readonly settled: () => Promise<void>;
+}
+
+function attachNetworkWatchers(page: Page): NetworkWatchers {
   const failedRequests: string[] = [];
   const badResponses: string[] = [];
+  const inflight = new Set<Request>();
+  let changedAt = performance.now();
+  const ended = (request: Request): void => {
+    inflight.delete(request);
+    changedAt = performance.now();
+  };
+  page.on('request', (request) => {
+    inflight.add(request);
+    changedAt = performance.now();
+  });
+  page.on('requestfinished', ended);
   page.on('requestfailed', (request) => {
+    ended(request);
     failedRequests.push(`${request.url()} (${request.failure()?.errorText ?? 'failed'})`);
   });
   page.on('response', (response) => {
     if (response.status() >= 400) badResponses.push(`${response.status()} ${response.url()}`);
   });
-  return { failedRequests, badResponses };
+  const loading = (): string[] => {
+    if (inflight.size > 0) return [...inflight].map((request) => request.url());
+    return performance.now() - changedAt < QUIET_MS ? ['(a request ended just now)'] : [];
+  };
+  return {
+    failedRequests,
+    badResponses,
+    settled: () => expect.poll(loading, { message: 'still loading', timeout: 15_000 }).toEqual([]),
+  };
 }
 
 async function settleFrame(page: Page): Promise<void> {
@@ -74,17 +105,7 @@ async function settleFrame(page: Page): Promise<void> {
 for (const story of overviewStories) {
   test(`overview: ${story.id}`, async ({ page }, info) => {
     const errors = browserErrors(page);
-    const { failedRequests, badResponses } = attachNetworkWatchers(page);
-    const inflight = new Set<Request>();
-    page.on('request', (request) => {
-      inflight.add(request);
-    });
-    page.on('requestfinished', (request) => {
-      inflight.delete(request);
-    });
-    page.on('requestfailed', (request) => {
-      inflight.delete(request);
-    });
+    const { failedRequests, badResponses, settled } = attachNetworkWatchers(page);
 
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean
@@ -99,7 +120,7 @@ for (const story of overviewStories) {
     await expect(page.locator('iframe[data-overview-viewport]')).toHaveCount(
       STORY_VIEWPORTS.length,
     );
-    await expect.poll(() => inflight.size).toBe(0);
+    await settled();
     for (const frame of page.frames()) {
       await frame.evaluate(() => document.fonts.ready);
     }
@@ -112,7 +133,7 @@ for (const story of overviewStories) {
 for (const story of screenStories) {
   test(`6-viewports: ${story.id}`, async ({ page }, info) => {
     const errors = browserErrors(page);
-    const { failedRequests, badResponses } = attachNetworkWatchers(page);
+    const { failedRequests, badResponses, settled } = attachNetworkWatchers(page);
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean
       ? 'locale:ko;theme:dark;density:comfortable'
@@ -129,7 +150,7 @@ for (const story of screenStories) {
       'data-density',
       korean ? 'comfortable' : 'compact',
     );
-    await page.waitForLoadState('networkidle');
+    await settled();
 
     for (const vp of STORY_VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
