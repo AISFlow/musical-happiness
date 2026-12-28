@@ -46,7 +46,7 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | `allowed_origins` | `server_url` 외에 쓰기 요청과 WebSocket 핸드셰이크를 허용할 출처(`https://host[:port]`) 목록입니다. |
 | `session_idle_days`, `session_max_days` | 기본값은 각각 14일과 90일입니다. 쿠키 `Max-Age`는 유휴 만료 기간(`session_idle_days`)과 같습니다. |
 | `websocket_ping_seconds` | 기본값 30초(허용 범위 1–59초)입니다. 서버가 이 간격으로 WebSocket ping 프레임을 보냅니다. |
-| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청은 12 MiB(`max_request_bytes`), 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx`와 문서 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. WebDAV `PUT`과 파일 업로드 API(`POST /api/v1/w/{workspaceId}/containers/{containerId}/files`)는 파일 전체를 한 요청으로 받습니다. CDN과 중간 프록시의 요청 본문 한도를 64 MiB와 `max_file_bytes` 가운데 큰 값보다 크게 두십시오. 스프레드시트, 여행 `.xlsx`, 이전 파일 검사의 한도는 `max_file_bytes`를 낮춰도 그대로입니다. |
+| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청의 상한은 `max_request_bytes`(기본 12 MiB)로 정합니다. 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx` 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. 이 세 한도는 `max_file_bytes`를 낮춰도 그대로입니다. 문서 가져오기는 32 MiB와 유효 파일 한도(`max_file_bytes`와 조직 요금제의 파일 한도 가운데 작은 값) 중 작은 값까지 받습니다. 그래서 `max_file_bytes`를 32 MiB보다 낮추면 문서 가져오기 한도도 함께 낮아집니다. WebDAV `PUT`과 파일 업로드 API(`POST /api/v1/w/{workspaceId}/containers/{containerId}/files`)는 파일 전체를 한 요청으로 받습니다. multipart 요청의 본문에는 파일 외에 경계와 머리글이 더 붙습니다. CDN과 중간 프록시의 요청 본문 한도는 64 MiB, `max_file_bytes`, `max_request_bytes` 가운데 가장 큰 값보다 1 MiB 이상 크게 두십시오. |
 
 서버는 (계정, 주소) 쌍의 연속 실패, 계정 전체의 연속 실패, 주소당 분당 시도 수, 비밀번호 해시 대기열로 로그인 시도를 제한합니다.
 한도를 넘으면 429와 `Retry-After`로 응답합니다.
