@@ -396,12 +396,13 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 
 ## 키: 본문 검색
 
-본문 검색은 별도 외부 검색 서버 없이 PostgreSQL 17–19 데이터베이스 내부에서 PostgreSQL RLS 경계 안에서 동작합니다.
+본문 검색은 별도 외부 검색 서버 없이 PostgreSQL 17–19 데이터베이스 안에서 동작합니다.
 카드, 위키 페이지, 저널·일기 항목, 학습 단원의 제목·본문과 첨부 파일의 이름·추출 텍스트를 Rust 한국어 형태소 분석기(`crates/analyzer`)로 색인합니다.
 형태소 일치가 요청 수보다 적고 검색어가 3글자 이상이면 `pg_trgm` 부분 일치·오타 검색을 함께 실행합니다.
 
 - **색인 구조와 백그라운드 갱신**: `search_blocks`(제목·본문 64 KiB·`tsvector`)는 쓰기 트랜잭션에서 32 KiB까지 즉시 분석하고, 대량 복원·가져오기나 파일 변경은 `index_search` 작업(2초 주기, 서버 잠금 보유 노드)이 조직별로 공정하게 분석합니다.
-- **검색 함수와 속도 제한**: `workspace_search_fts`와 `workspace_search_trgm`이 조직의 PostgreSQL RLS 경계 안에서 GIN 색인을 읽습니다. 이어서 서버가 항목별 열람 권한을 다시 검증합니다. 검색 문장 시간 제한은 3초이며(초과 시 503 `search_unavailable`), 동시 DB 검색은 서버 전체 4건(공개 사이트 `/s/{slug}`는 별도 2건)으로 제한합니다. 사용자당 초당 5회(초과 시 429 `Retry-After`) 제한을 적용하며 `getClientConfig`의 `searchEnabled`는 항상 `true`입니다.
+- **조직 격리**: `workspace_search_fts`와 `workspace_search_trgm`은 함수를 정의한 역할의 권한으로 GIN 색인을 읽습니다. 그 역할이 슈퍼유저이면 테이블의 RLS가 적용되지 않으므로, 두 함수는 RLS에만 기대지 않습니다. 함수 안에서 현재 조직(`fvoci.org`)의 행만 고르고 조직 ID까지 맞춰 조인합니다. 현재 조직이 없으면 결과를 반환하지 않습니다. 이어서 서버가 찾은 항목마다 열람 권한을 다시 확인합니다.
+- **검색 속도 제한**: 검색 문장 시간 제한은 3초이며(초과 시 503 `search_unavailable`), 동시 DB 검색은 서버 전체 4건(공개 사이트 `/s/{slug}`는 별도 2건)으로 제한합니다. 사용자당 초당 5회(초과 시 429 `Retry-After`) 제한을 적용하며 `getClientConfig`의 `searchEnabled`는 항상 `true`입니다.
 
 **의미 검색(하이브리드 RAG)과 플랫폼 임베딩 서비스 (`oci-embed`)**: 공유 조직의 `search_blocks`, 첨부 파일, 논문 서재 페이지를 512토큰 이하 조각(출처당 최대 32조각)으로 나누어 `pgvector` `halfvec(1024)` L2 정규화 벡터(`block_vectors`, `file_vectors`, `page_vectors`)로 저장합니다.
 개인 공간(`내 공간`)과 일기의 글은 트리거와 작업 쿼리 양쪽에서 임베딩 대기열(`embedding_jobs`)과 의미(벡터) 검색에서 제외합니다(소유자의 낱말 전체 텍스트 검색은 동작합니다).
@@ -464,10 +465,10 @@ DB 장애나 5초(연결 획득 포함) 시간 초과로 억제 목록을 읽지
 
 AI 도우미는 공유 조직에서 아래 기능을 제공합니다:
 
-- **문서 보조**: 카드·위키 페이지·학습 단원·저널 항목을 요약하고 다듬으며, 체크리스트와 자가 점검 퀴즈를 만듭니다.
-- **할 일과 복습 카드 초안**: 카드·위키 페이지·학습 단원에서 할 일을 최대 25개, 플래시카드를 최대 20개 뽑습니다. 사용자가 고른 초안만 카드로 만듭니다.
-- **워크스페이스 Q&A**: `⌘J` 질문에 출처를 인용해 답하며, 답을 위키 페이지로 저장할 수 있습니다. 논문은 워크스페이스에 공유된 것만 인용합니다.
-- **보드 속성 자동 채우기**: 카드의 본문과 최근 댓글로 텍스트·다중 선택 속성을 채웁니다(한 번에 최대 20장).
+- **문서 보조**: 카드·위키 페이지·학습 단원·저널 항목을 요약하고 다듬으며, 체크리스트를 만듭니다. 자가 점검 퀴즈는 학습 단원에서만 만듭니다. 다른 문서의 퀴즈 요청은 `400`으로 거절합니다.
+- **할 일과 복습 카드 초안**: 카드·위키 페이지·학습 단원·공유 저널 항목에서 할 일을 최대 25개 뽑습니다. 플래시카드는 최대 20개를 뽑으며, 웹 앱은 저널 항목에서 플래시카드 초안을 제공하지 않습니다. 초안은 모두 선택된 상태로 나옵니다. 앱은 사용자가 확인한 초안만 카드로 만듭니다.
+- **워크스페이스 Q&A**: `⌘J` 질문에 출처를 인용해 답하며, 답을 위키 페이지로 저장할 수 있습니다. 보드·위키·학습 문서와 워크스페이스에 공유된 논문을 근거로 씁니다. 저널과 여행은 읽지 않습니다.
+- **보드 속성 자동 채우기**: 카드의 본문과 최근 댓글로 텍스트·다중 선택 속성을 채웁니다(한 번에 최대 20장). 결과를 카드에 바로 저장하는 쓰기 작업입니다.
 
 할 일과 복습 카드 초안도 문서 보조와 같은 권한 검사와 시간당 요청 한도를 따릅니다.
 조직 관리자가 조직 화면의 AI 절(`PUT /api/v1/org/{orgId}/ai`)에서 활성화하기 전에는 외부로 아무것도 전송하지 않습니다.
@@ -475,8 +476,13 @@ AI 도우미는 공유 조직에서 아래 기능을 제공합니다:
 
 - **지원 공급자 6종과 BYOK 우선순위**: 조직 관리자는 `anthropic`(기본 Anthropic Messages API), `openai`(OpenAI Chat Completions), `gemini`(Google Gemini OpenAI 호환), `openrouter`(OpenRouter), `openai_compatible`(조직이 지정한 HTTPS OpenAI 호환 엔드포인트, SSRF 공인 주소 가드 적용), `opencode`(OpenCode Console `pay_as_you_go` / `go`) 여섯 가지 공급자 중 하나를 선택할 수 있습니다. 조직이 자체 API 키(BYOK, `FVOCI_SECRET_KEY`로 AES-256-GCM 봉인, 키 미설정 시 409 `secret_key_required`)를 저장하면 운영자 기본 키보다 우선하며, 키는 응답·로그·오류·`Debug`에 출력하지 않습니다(응답에는 끝 네 글자 표시 `…abcd`만 포함).
 - **OpenCode 제공자 규칙**: OpenCode 약관은 서면 승인 없이 제3자 재제공을 금지합니다. 따라서 `ai_api_url`과 `anthropic_api_url`은 `opencode.ai` 및 하위 도메인을 서버 기본값으로 거절합니다. 조직이 `opencode` 공급자(대화 식별자 `x-opencode-session: ses_<id>`)를 선택하려면 해당 조직이 운영자 본인의 인스턴스 조직(`isInstanceOrg: true`)이거나, 서버 운영자가 `/admin`에서 서면 승인(`PUT /api/v1/operator/orgs/{orgId}/opencode-approval`: 승인 참조·승인일·선택 만료일·감사 사유)을 기록해 유효 상태여야 합니다. 승인을 철회(`DELETE .../opencode-approval`)하면 같은 트랜잭션에서 해당 조직의 `opencode` 설정과 봉인된 키를 함께 삭제합니다.
-- **전송 범위와 Traefik `:443` SSE·장시간 전송 설정**: 요청자가 열람 권한을 가진 문서 제목·평문 본문(최대 6만 자), 선택 첨부 텍스트(최대 24 KiB), 사용자 프롬프트만 전송합니다. 응답은 제안이며 문서를 직접 바꾸지 않습니다. 응답은 Server-Sent Events(SSE)로 흐르며 전체 10분, 침묵 1분(15초마다 `: ping` 전송), 연결 10초, 키 시험 15초 상한을 둡니다. 앞단 Traefik v3(`entryPoints.websecure` `:443`, `docker/traefik/traefik.yaml`)는 아래와 같이 설정하십시오:
-  - `transport.respondingTimeouts.readTimeout: "0s"`(`idleTimeout: "180s"`)로 설정하십시오. AI SSE, 대용량 HTTP/1.1 파일 다운로드, 아카이브 내보내기, WebDAV 전송이 요청 전체 제한으로 끊기지 않습니다.
+- **공급자에게 보내는 내용**: 기능마다 보내는 내용이 다릅니다. 요청자가 열람할 수 있는 내용만 보냅니다.
+  - **문서 보조와 초안**: 문서 제목과 평문 본문(합쳐서 최대 6만 자), 선택한 첨부 텍스트(최대 24 KiB), 사용자 프롬프트를 보냅니다. 응답은 제안이며 문서를 직접 바꾸지 않습니다.
+  - **워크스페이스 Q&A**: 질문(최대 1,000자)과 질문에 맞는 발췌를 최대 8개 보냅니다. 발췌는 하나에 1,500자, 합쳐서 12,000자까지입니다. 발췌마다 문서 제목과 그 문서가 든 보드·위키·강좌의 제목을 함께 보냅니다. 워크스페이스 전체에 질문하면 공유된 논문의 발췌(최대 3편)를 논문 제목·인용 키와 함께 보냅니다.
+  - **보드 속성 자동 채우기**: 카드마다 제목, 본문(최대 6,000자), 최근 댓글(최대 10개, 하나에 500자)을 보냅니다. 채울 속성의 이름과 선택지, 사용자가 적은 지시문도 보냅니다. 서버는 형식에 맞는 값을 사용자 확인 단계 없이 카드에 저장합니다. 실행하는 동안 다른 사람이 바꾼 값은 덮어쓰지 않습니다.
+- **문서 보조의 SSE와 Traefik `:443` 장시간 전송 설정**: 문서 보조 응답은 Server-Sent Events(SSE)로 흐릅니다. 전체 10분, 침묵 1분(15초마다 `: ping` 전송), 연결 10초, 키 시험 15초 상한을 둡니다. 앞단 Traefik v3(`entryPoints.websecure` `:443`, `docker/traefik/traefik.yaml`)는 아래와 같이 설정하십시오:
+  - `transport.respondingTimeouts.readTimeout: "0s"`(`idleTimeout: "180s"`)로 설정하십시오. `readTimeout`은 요청을 본문까지 읽는 시간을 제한합니다. 기본값(`60s`)을 두면 60초를 넘는 파일 업로드와 WebDAV `PUT`이 끊깁니다.
+  - `writeTimeout`은 기본값(`0s`, 제한 없음)으로 두십시오. 파일 다운로드, 아카이브 내보내기, SSE처럼 응답이 오래 걸리는 요청은 `readTimeout`이 아니라 `writeTimeout`과 CDN의 응답 타임아웃이 제한합니다(`docs/fvoci-cdn.md` 참고).
   - `/api/v1/*`에 `buffering` 미들웨어를 붙이지 마십시오(서버는 `X-Accel-Buffering: no` 전송).
   - `fvoci-compress`는 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`을 제외하십시오.
 
@@ -648,7 +654,7 @@ AI 도우미는 공유 조직에서 아래 기능을 제공합니다:
 | `FVOCI_BASE_PATH` | 웹앱과 API를 마운트할 경로 접두사. 비우거나 `/boards` 같은 절대 경로로 지정하십시오 |
 | `FVOCI_LOG_LEVEL` | 로그 수준과 필터(`tracing`의 `EnvFilter` 문법, 예: `info`, `fvoci_server=debug`). 기본값 `info` |
 | `FVOCI_LOG_FORMAT` | `json`이면 줄마다 JSON 형식으로 출력하고, 그 밖에는 사람이 읽기 쉬운 형식으로 출력합니다. `docker/compose.yaml` 기본값은 `json`입니다 |
-| `FVOCI_SECRET_KEY` | DB에 봉인하는 비밀 값(조직 OIDC client secret, 조직 BYOK AI·임베딩·지도 API 키, 조직 웹훅 서명 비밀, 보낼함 봉인 메일 링크)의 AES-256-GCM 암호화 키이자 메일 억제 목록·EDU 학술 이메일 다이제스트(`edu-verification-address/v1`)·`log_client_address=hmac` 키 유도 원본입니다. 표준 base64 32바이트(`openssl rand -base64 32`)이며 환경 변수로만 받습니다(설정 파일에 `secret_key`가 있으면 시작 거절). 메일 발송을 켜면 필수이며, 메일이 꺼져 있고 키가 없으면 OIDC·BYOK·웹훅 저장을 409(`secret_key_required`)로 거절합니다. 키를 바꾸면 보낼함 봉인 메일은 `given_up`(`unreadable`) 처리되고, 메일 억제 목록 다이제스트가 더 이상 일치하지 않습니다. 웹훅은 `secret_unreadable`을 반환합니다. 조직 AI 키는 운영자 키로 대체하지 않고 `503 ai_key_unreadable`을 반환합니다. 키를 바꾼 뒤에는 관련 키와 시크릿을 다시 저장하십시오 |
+| `FVOCI_SECRET_KEY` | DB에 봉인하는 비밀 값(조직 OIDC client secret, 조직 BYOK AI·임베딩·지도 API 키, 조직 웹훅 서명 비밀, 보낼함 봉인 메일 링크)의 AES-256-GCM 암호화 키이자 메일 억제 목록·EDU 학술 이메일 다이제스트(`edu-verification-address/v1`)·`log_client_address=hmac` 키 유도 원본입니다. 표준 base64 32바이트(`openssl rand -base64 32`)이며 환경 변수로만 받습니다(설정 파일에 `secret_key`가 있으면 시작 거절). 메일 발송을 켜면 필수이며, 메일이 꺼져 있고 키가 없으면 OIDC·BYOK·웹훅 저장을 409(`secret_key_required`)로 거절합니다. 키를 바꾸면 보낼함 봉인 메일은 `given_up`(`unreadable`) 처리되고, 메일 억제 목록 다이제스트가 더 이상 일치하지 않습니다. 웹훅은 서명 비밀을 풀 수 없으면 아무것도 보내지 않고, 그 전송 시도를 `secret_unreadable` 실패로 기록합니다. 조직 AI 키는 운영자 키로 대체하지 않고 `503 ai_key_unreadable`을 반환합니다. 키를 바꾼 뒤에는 관련 키와 시크릿을 다시 저장하십시오 |
 | `FVOCI_BUILD_HASH`, `FVOCI_BUILD_DATE` | 서버를 빌드할 때만 읽습니다. 빌드한 커밋 해시와 시각을 `GET /api/v1/ping`의 `commit`·`buildDate`로 반환하며, `cargo xtask docker`가 넘길 때 작업 트리에 커밋하지 않은 변경이 있으면 커밋 해시 뒤에 `-dirty`가 붙습니다 |
 | `AWS_*` | `file_storage_s3.access_key_id`가 비어 있을 때 S3 클라이언트가 읽는 표준 AWS 자격 증명과 설정입니다(위 "S3 구성 예시" 참고) |
 

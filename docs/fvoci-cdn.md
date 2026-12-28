@@ -46,7 +46,7 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | `allowed_origins` | `server_url` 외에 쓰기 요청과 WebSocket 핸드셰이크를 허용할 출처(`https://host[:port]`) 목록입니다. |
 | `session_idle_days`, `session_max_days` | 기본값은 각각 14일과 90일입니다. 쿠키 `Max-Age`는 유휴 만료 기간(`session_idle_days`)과 같습니다. |
 | `websocket_ping_seconds` | 기본값 30초(허용 범위 1–59초)입니다. 서버가 이 간격으로 WebSocket ping 프레임을 보냅니다. |
-| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. CDN의 요청 본문 한도를 조각 하나보다 크게 두십시오. |
+| `max_file_bytes` | 서버의 파일 크기 상한(기본 100 MiB)입니다. 웹 앱은 파일을 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다. 한 요청으로 보내는 본문은 조각보다 클 수 있습니다. JSON 요청은 12 MiB(`max_request_bytes`), 스프레드시트 가져오기는 16 MiB, 여행 `.xlsx`와 문서 가져오기는 32 MiB, 다른 도구의 이전 파일 검사는 64 MiB까지 받습니다. CDN과 중간 프록시의 요청 본문 한도를 이보다 크게 두십시오. |
 
 서버는 (계정, 주소) 쌍의 연속 실패, 계정 전체의 연속 실패, 주소당 분당 시도 수, 비밀번호 해시 대기열로 로그인 시도를 제한합니다.
 한도를 넘으면 429와 `Retry-After`로 응답합니다.
@@ -176,7 +176,9 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
 
 배포 전 아래 다섯 단계를 차례대로 구성하십시오:
 
-1. **CloudFront Response timeout을 `120`초로, 앞단 Traefik v3의 `readTimeout`을 `0s`(`idleTimeout: "180s"`)로 설정하십시오.** CloudFront `120`초는 할당량 상향 없이 지정할 수 있는 최댓값입니다. Traefik v3의 `respondingTimeouts.readTimeout`은 Go `http.Server.ReadTimeout`을 설정해 요청 전체를 제한합니다. 기본값(`60s`)이나 고정 초(예: `630s`)를 두면 HTTP/1.1 다중 GiB 파일 다운로드, 대용량 WebDAV `PUT`, 아카이브 내보내기, 10분 AI SSE 스트림이 중도 취소됩니다. `docker/traefik/traefik.yaml`과 `docker/compose.yaml --profile proxy`처럼 `readTimeout: "0s"`, `idleTimeout: "180s"`를 두고 `/api/v1/*`에는 `buffering` 미들웨어를 붙이지 마십시오. 경로별 시간·속도 제한은 `fvoci-server`가 맡습니다.
+1. **CloudFront Response timeout을 `120`초로, 앞단 Traefik v3의 `readTimeout`을 `0s`(`idleTimeout: "180s"`)로 설정하십시오.** CloudFront `120`초는 할당량 상향 없이 지정할 수 있는 최댓값입니다. Traefik v3의 `respondingTimeouts.readTimeout`은 요청을 본문까지 읽는 시간을 제한합니다([출처](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/)). 기본값(`60s`)이나 고정 초(예: `630s`)를 두면 그보다 오래 걸리는 파일 업로드와 대용량 WebDAV `PUT`이 중간에 끊깁니다. `docker/traefik/traefik.yaml`과 `docker/compose.yaml --profile proxy`처럼 `readTimeout: "0s"`, `idleTimeout: "180s"`를 두고 `/api/v1/*`에는 `buffering` 미들웨어를 붙이지 마십시오. 경로별 시간·속도 제한은 `fvoci-server`가 맡습니다.
+
+   파일 다운로드, 아카이브 내보내기, AI SSE처럼 응답이 오래 걸리는 요청은 `readTimeout`의 영향을 받지 않습니다. 이런 요청은 Traefik의 `writeTimeout`(기본값 `0s`, 제한 없음)과 CloudFront Response timeout이 제한합니다. `writeTimeout`은 기본값으로 두십시오. Response timeout은 다음 패킷을 기다리는 시간이므로, 서버가 15초마다 `: ping`을 보내는 AI SSE는 이 한도에 걸리지 않습니다.
 
    압축은 `fvoci-compress`(`encodings: [zstd, br, gzip]`, 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`과 바이너리 자동 제외)를 적용하되, `/dav/`(WebDAV `GET`)와 `/api/geo/`(PMTiles)는 별도 높은 우선순위 라우터(`fvoci-passthrough`)로 압축을 우회시켜 `206 Partial Content` Range 응답의 `Content-Length` 보존과 Office·HWPX 재압축 방지를 보장하십시오(`docker/traefik/dynamic/fvoci.yaml` 참고).
 2. **Traefik `forwardedHeaders.trustedIPs`와 `FVOCI_TRUSTED_PROXIES`를 함께 맞추십시오.** AWS [`ip-ranges.json`](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)의 `CLOUDFRONT_ORIGIN_FACING` 대역(2026-11-29 기준 IPv4 52개, IPv6 37개)을 Traefik `entryPoints.websecure.forwardedHeaders.trustedIPs`(`FVOCI_PROXY_TRUSTED_IPS`)에 등록하고, `FVOCI_TRUSTED_PROXIES`에는 `CLOUDFRONT_ORIGIN_FACING`과 `docker/compose.yaml`의 `edge` 네트워크 대역(또는 호스트 Traefik 루프백 주소)을 함께 적으십시오. AWS SNS 주제 `arn:aws:sns:us-east-1:806199016981:AmazonIpSpaceChanged`를 구독해 대역 변경 시 `FVOCI_PROXY_TRUSTED_IPS`, `FVOCI_TRUSTED_PROXIES`, 3번 방화벽 규칙을 함께 갱신하십시오([출처](https://docs.aws.amazon.com/vpc/latest/userguide/subscribe-notifications.html)).
@@ -262,7 +264,18 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
    }
    ```
 
-   업로드 경로만 좁혀서 제외해야 하면 `NotStatement` 내부를 `RegexMatchStatement` `^/api/v1/w/[^/]+/(containers/[^/]+/files(/[^/]+/versions)?|uploads/[^/]+)$`로 바꾼 뒤 8 KB를 넘는 본문 저장이 막히지 않는지 시험하십시오.
+   `/api/` 전체를 제외하는 위 규칙을 권장합니다. 업로드와 가져오기 경로만 제외하면 8 KB를 넘는 카드·위키 본문 저장이 403으로 막힙니다.
+   그래도 범위를 좁혀야 하면 아래 세 정규식을 정규식 패턴 집합 하나에 넣으십시오. 그다음 `NotStatement` 내부를 그 집합을 참조하는 `RegexPatternSetReferenceStatement`로 바꾸십시오. AWS WAF의 정규식은 하나에 200자까지이므로 셋으로 나누었습니다([출처](https://docs.aws.amazon.com/waf/latest/developerguide/limits.html)).
+
+   ```text
+   ^/api/v1/w/[^/]+/(?:containers/[^/]+/files|uploads(?:/[^/]+)?|signed-uploads/[^/]+/commit|appearances/[^/]+/[^/]+/cover|catalogs/[^/]+/entries/[^/]+/cover)$
+   ^/api/v1/w/[^/]+/(?:boards/(?:[^/]+/)?import-(?:spreadsheet|canvas)|boards/preview-spreadsheet|trips/(?:[^/]+/)?import-xlsx|wikis/[^/]+/pages/import|catalogs/import-places)$
+   ^/api/v1/w/[^/]+/(?:reader/import-(?:opml|bookmarks)|library/import/bibliography|learning/fsrs/import/tsv|migrations/(?:inspect|commit))$
+   ```
+
+   - 첫째 줄은 파일 업로드와 커버 이미지입니다. 웹 앱은 `PATCH /uploads/{uploadId}`로 본문을 보내지만, 다른 TUS 클라이언트는 `POST /uploads`에 첫 바이트를 담을 수 있습니다.
+   - `signed-uploads/{uploadId}/commit`은 서명 직접 업로드의 완료 요청입니다. 부분마다 ETag를 담으므로 파일이 약 2 GiB를 넘으면 본문이 8,192바이트를 넘습니다.
+   - 둘째 줄과 셋째 줄은 가져오기입니다.
 
 ## 4. Cloudflare
 
@@ -305,7 +318,7 @@ Cloudflare의 기본 캐시 동작은 다음과 같습니다([Default Cache Beha
 | Proxy Write Timeout | 30초. 초과 시 `524`. 조정 불가 | 위 두 문서 |
 
 웹 앱은 서버를 거치는 파일·아카이브 업로드를 10 MiB 조각(TUS `PATCH`)으로 나누어 보냅니다.
-Cloudflare의 본문 한도는 조각 하나에만 적용되므로 `max_file_bytes`와 `max_import_bytes`가 100 MB를 넘어도 업로드할 수 있습니다.
+Cloudflare의 본문 한도는 요청마다 적용되므로 `max_file_bytes`와 `max_import_bytes`가 100 MB를 넘어도 업로드할 수 있습니다.
 `file_storage_s3.public_url`을 설정한 서명 직접 업로드(S3/R2 10 MiB 멀티파트)는 브라우저가 버킷으로 직접 전송하므로 CDN 본문 한도를 거치지 않습니다.
 WebDAV `PUT`은 파일 하나를 요청 하나로 보내므로 플랜의 본문 한도가 파일 전체에 적용됩니다.
 
@@ -409,7 +422,8 @@ curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 --resolve "$ORIGIN:443:12
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 --resolve "$ORIGIN:443:127.0.0.1" \
   -H "X-Origin-Verify: $ORIGIN_SECRET" "https://$ORIGIN/api/v1/ping"
 
-# 10. 장시간 요청 타임아웃 확인: 큰 아카이브 가져오기를 실행해 30초(CloudFront) 또는 60초(Traefik 기본) 504가 나지 않는지 확인
+# 10. 장시간 요청 타임아웃 확인: 큰 아카이브 가져오기가 30초(CloudFront 기본 Response timeout)에 504로 끊기지 않는지,
+#     60초 넘게 걸리는 파일 업로드가 Traefik의 기본 readTimeout(60s)에 끊기지 않는지 확인
 
 # 11. R2 버킷 비공개 확인 (대시보드에서 r2.dev 공개 주소와 사용자 지정 도메인이 모두 꺼져 있는지 확인하고,
 #     S3 엔드포인트 및 설정된 공개 호스트명이 있다면 알려진 객체에 익명 요청 시 400·401·403인지 확인; 200이면 공개 상태)
@@ -421,6 +435,7 @@ wrangler r2 bucket lifecycle list "$BUCKET"
 
 - 로그인 요청 로그 주소가 CloudFront 대역(`CLOUDFRONT_ORIGIN_FACING`)이나 `edge` 게이트웨이로 찍히면 `FVOCI_TRUSTED_PROXIES` 또는 Traefik `forwardedHeaders.trustedIPs` 설정을 고치십시오.
 - 8 KB를 넘는 카드 본문을 `PATCH /api/v1/w/{workspaceId}/cards/{cardId}`로 저장했을 때 서버 JSON이 아닌 403이 오면 AWS WAF `SizeRestrictions_BODY` 예외 규칙을 확인하십시오.
+- 서명 직접 업로드를 켜고 `max_file_bytes`를 2 GiB보다 크게 두었으면 3 GiB 파일 하나를 올려 보십시오. 마지막 완료 요청(`POST .../signed-uploads/{uploadId}/commit`)의 본문이 8,192바이트를 넘습니다. 이 요청만 403이면 같은 예외 규칙을 확인하십시오.
 - `docker/backup.sh --offsite` 실행 뒤 `docker/offsite.sh fetch <이름>`으로 내려받아 다른 기기의 빈 설치에 `docker/restore.sh`로 복원하십시오. 누락 파일이 보고되면 `docker/offsite.sh restore-files` 실행 뒤 관리 소켓 `files/reconcile`로 대조하십시오.
 
 ## 6. 자주 생기는 문제
