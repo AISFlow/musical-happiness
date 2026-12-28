@@ -227,7 +227,8 @@ describe('several cards together', () => {
       await list();
       const write = made.backend.patchCard.bind(made.backend);
       vi.spyOn(made.backend, 'patchCard').mockImplementation(async (boardId, id, patch) => {
-        if (id === made.late.id) await write(boardId, id, patch);
+        // The other is changed by somebody else meanwhile, and is still the one to be done.
+        await write(boardId, id, id === made.late.id ? patch : { title: 'Once more' });
         throw refused(0);
       });
       if (lost > 0) vi.spyOn(made.backend, 'cards').mockRejectedValueOnce(refused(0));
@@ -243,7 +244,7 @@ describe('several cards together', () => {
       }
       // Late is open again and a week on: the same press would do that one too.
       expect([titles(), chosen()]).toEqual([
-        ['Once', 'Late'],
+        ['Once more', 'Late'],
         [true, false],
       ]);
       // Chosen as it stands now, it stays.
