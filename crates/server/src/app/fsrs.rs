@@ -8,7 +8,7 @@
 use fvoci_model::fsrs::{
     ANKI_TSV_MAX_BYTES, AnkiImportResult, AnkiTsvError, FsrsCard, FsrsCardFilter, FsrsCardList,
     FsrsCardView, FsrsExportCursor, FsrsRating, FsrsSourceAnchor, FsrsSourceJump, FsrsSourceKind,
-    ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewedFsrsCard, parse_anki_tsv,
+    FsrsState, ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewedFsrsCard, parse_anki_tsv,
 };
 use fvoci_model::{BlockType, CleanFilename, ContainerKind, WorkspaceRole, is_id};
 
@@ -16,6 +16,16 @@ use super::App;
 use crate::error::{AppError, ErrorKind};
 
 const DEFAULT_EXPORT_NAME: &str = "fsrs-cards.tsv";
+
+/// One learner's FSRS cards in a workspace, counted at one moment.
+#[derive(Debug)]
+pub(crate) struct FsrsCounts {
+    pub(crate) due_count: u64,
+    pub(crate) total_count: u64,
+    pub(crate) can_use_fsrs: bool,
+    /// Of the deck asked for, or of all: a state, the cards in it, and those of them due.
+    pub(crate) by_state: Vec<(FsrsState, u64, u64)>,
+}
 
 impl App {
     /// Lists the caller's personal FSRS cards in `workspace_id`, attaching backend-computed
@@ -44,6 +54,30 @@ impl App {
             due_count,
             total_count,
             can_use_fsrs,
+        })
+    }
+
+    /// Counts the caller's personal FSRS cards in `workspace_id`, and by their state those
+    /// of its deck `deck_container_id`, or all of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the query fails.
+    pub(crate) async fn count_my_fsrs_cards(
+        &self,
+        (workspace_id, user_id): (&str, &str),
+        deck_container_id: Option<&str>,
+        now_ms: i64,
+    ) -> Result<FsrsCounts, AppError> {
+        let (by_state, due_count, total_count, can_use_fsrs) = self
+            .store()
+            .count_my_fsrs_cards(workspace_id, user_id, deck_container_id, now_ms)
+            .await?;
+        Ok(FsrsCounts {
+            due_count,
+            total_count,
+            can_use_fsrs,
+            by_state,
         })
     }
 

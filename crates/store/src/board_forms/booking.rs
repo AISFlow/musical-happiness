@@ -7,8 +7,8 @@
 //! claim under way never cross.
 
 use fvoci_model::scheduling::booking::{
-    BOOKING_PAGES_PER_HOST_MAX, BookedSlot, BookingPage, BookingPagePatch, BookingPageSettings,
-    BookingStatus, BookingWindow,
+    BOOKING_PAGES_PER_HOST_MAX, BOOKING_SLOT_MINUTES_MAX, BookedSlot, BookingPage,
+    BookingPagePatch, BookingPageSettings, BookingStatus, BookingWindow,
 };
 use fvoci_model::{RefusalReason, Refusals};
 
@@ -228,26 +228,67 @@ impl Store {
         &self,
         of: HostPage<'_>,
     ) -> Result<Option<Vec<BookedSlot>>, StoreError> {
+        let host = (of.workspace_id, of.host_id);
+        self.booked_slots_between(host, Some(of.page_id), (None, None), None, SLOTS_READ_MAX)
+            .await
+    }
+
+    /// The slots booked through the pages of `host_id` on the boards of `workspace_id`, or
+    /// through their page `page_id` alone, that end after `from`, start by `to` and are of
+    /// `status`, where those are given: latest first, at most `limit`. `None` for a page
+    /// that is not theirs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub async fn booked_slots_between(
+        &self,
+        (workspace_id, host_id): (&str, &str),
+        page_id: Option<&str>,
+        (from, to): (Option<i64>, Option<i64>),
+        status: Option<BookingStatus>,
+        limit: i64,
+    ) -> Result<Option<Vec<BookedSlot>>, StoreError> {
         self.read_snapshot(async |snapshot| {
             let scope = snapshot.scope();
-            if page_of_host(scope, of).await?.is_none() {
-                return Ok(None);
+            let mut sql = scope.sql(["SELECT ", SLOT_COLUMNS, " FROM booking_slots WHERE "]);
+            sql.push_bind("org_id = ", scope.org()?)
+                .push_bind(" AND host_id = ", Id(host_id));
+            if let Some(page_id) = page_id {
+                let of = HostPage {
+                    workspace_id,
+                    host_id,
+                    page_id,
+                };
+                if page_of_host(scope, of).await?.is_none() {
+                    return Ok(None);
+                }
+                sql.push_bind(" AND page_id = ", Id(page_id));
             }
-            let mut sql = scope.sql([
-                "SELECT ",
-                SLOT_COLUMNS,
-                " FROM booking_slots WHERE page_id = ",
-            ]);
-            sql.bind(Id(of.page_id))
-                .push(" ORDER BY slot_start DESC, id")
-                .push_bind(" LIMIT ", SLOTS_READ_MAX);
-            let slots: Result<Vec<BookedSlot>, StoreError> = scope
-                .fetch_all(sql)
-                .await?
+            sql.push(" AND page_id IN (SELECT id FROM booking_pages WHERE host_id = ")
+                .bind(Id(host_id));
+            push_in_workspace(&mut sql, workspace_id);
+            sql.push(")");
+            if let Some(from) = from {
+                // A slot is no longer than the longest: said of the start as well, for the
+                // index of a host's slots.
+                let longest = i64::from(BOOKING_SLOT_MINUTES_MAX) * 60_000;
+                sql.push_bind(" AND slot_end > ", Time(from))
+                    .push_bind(" AND slot_start > ", Time(from.saturating_sub(longest)));
+            }
+            if let Some(to) = to {
+                sql.push_bind(" AND slot_start <= ", Time(to));
+            }
+            if let Some(status) = status {
+                sql.push_bind(" AND status = ", status.as_str());
+            }
+            sql.push_bind(" ORDER BY slot_start DESC, id LIMIT ", limit);
+            let slots = scope.fetch_all(sql).await?;
+            slots
                 .iter()
                 .map(slot_of_row)
-                .collect();
-            slots.map(Some)
+                .collect::<Result<_, _>>()
+                .map(Some)
         })
         .await
     }

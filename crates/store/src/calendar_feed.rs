@@ -10,9 +10,11 @@ use fvoci_model::{
     BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
 };
 
+mod held;
 mod rows;
 mod tokens;
 
+use held::CardsHeld;
 use rows::{card_from_row, exam_from_row, meeting_from_row, review_from_row};
 pub(crate) use tokens::revoke_of_user;
 pub use tokens::{
@@ -33,9 +35,9 @@ pub struct CalendarFeedWindow<'a> {
     pub max_date: &'a str,
     /// Anchor "today" calendar date (`YYYY-MM-DD`) used to prioritize upcoming items.
     pub today_date: &'a str,
-    /// Lower-bound epoch milliseconds for timestamped meetings (inclusive).
+    /// Lower-bound epoch milliseconds for what has a time (inclusive).
     pub min_millis: i64,
-    /// Upper-bound epoch milliseconds for timestamped meetings (inclusive).
+    /// Upper-bound epoch milliseconds for what has a time (inclusive).
     pub max_millis: i64,
     /// Anchor "now" epoch milliseconds used to prioritize upcoming meetings.
     pub now_millis: i64,
@@ -168,16 +170,40 @@ impl Store {
         user_id: &str,
         window: &CalendarFeedWindow<'_>,
     ) -> Result<WorkspaceCalendarFeedItems, StoreError> {
+        let of = (workspace_id, user_id);
+        self.feed_items(of, window, CardsHeld::DueIn).await
+    }
+
+    /// As [`Store::workspace_calendar_feed_items`], for a `window` of the reader's own days,
+    /// whose milliseconds run from the first of its dates to the last where they are: with
+    /// every card that has a day in it, one under way in it and due after it too, and no
+    /// other, before the limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::workspace_calendar_feed_items`].
+    pub async fn workspace_agenda_items(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        window: &CalendarFeedWindow<'_>,
+    ) -> Result<WorkspaceCalendarFeedItems, StoreError> {
+        let of = (workspace_id, user_id);
+        self.feed_items(of, window, CardsHeld::UnderWayIn).await
+    }
+
+    async fn feed_items(
+        &self,
+        (workspace_id, user_id): (&str, &str),
+        window: &CalendarFeedWindow<'_>,
+        held: CardsHeld,
+    ) -> Result<WorkspaceCalendarFeedItems, StoreError> {
         self.with_conn(async |scope| {
-            let cards = query_cards(scope, workspace_id, user_id, window).await?;
-            let meetings = query_meetings(scope, workspace_id, user_id, window).await?;
-            let exams = query_exams(scope, workspace_id, user_id, window).await?;
-            let reviews = query_reviews(scope, workspace_id, user_id, window).await?;
             Ok(WorkspaceCalendarFeedItems {
-                cards,
-                meetings,
-                exams,
-                reviews,
+                cards: query_cards(scope, (workspace_id, user_id), window, held).await?,
+                meetings: query_meetings(scope, workspace_id, user_id, window).await?,
+                exams: query_exams(scope, workspace_id, user_id, window).await?,
+                reviews: query_reviews(scope, workspace_id, user_id, window).await?,
             })
         })
         .await
@@ -186,9 +212,9 @@ impl Store {
 
 async fn query_cards(
     scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
+    (workspace_id, user_id): (&str, &str),
     window: &CalendarFeedWindow<'_>,
+    held: CardsHeld,
 ) -> Result<Vec<CalendarFeedCard>, StoreError> {
     let org = scope.org()?;
     let inherited = inherited_members_source(scope);
@@ -213,51 +239,41 @@ async fn query_cards(
         .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
         .push(" AND c.is_template = false")
         .push_bind(" AND b.type = ", BlockType::Card.as_str())
-        .push(" AND b.is_done = false")
-        .push(" AND b.due_date IS NOT NULL")
-        .push_bind(" AND b.due_date >= ", window.min_date)
-        .push_bind(" AND b.due_date <= ", window.max_date)
-        .push_bind(" AND w.org_id = ", org.clone())
+        .push(" AND b.is_done = false AND b.due_date IS NOT NULL AND ")
+        .push(&scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD));
+    held.push_filter(&mut sql, window);
+    sql.push_bind(" AND w.org_id = ", org.clone())
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
         .push_bind(" AND o.is_system = ", false)
         .push_bind(" AND w.is_system = ", false)
-        .push(" AND w.deleted_at IS NULL")
-        .push(" AND o.deleted_at IS NULL")
+        .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("ca", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]));
     push_container_read_filter(&mut sql, scope, org, &inherited);
-    sql.push_bind(
-        " ORDER BY CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ",
-        Time(window.now_millis),
-    )
-    .push_bind(
-        ") OR (b.due_at IS NULL AND b.due_date >= ",
-        window.today_date,
-    )
-    .push(") THEN 0 ELSE 1 END ASC, CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
-    .bind(Time(window.now_millis))
-    .push_bind(
-        ") OR (b.due_at IS NULL AND b.due_date >= ",
-        window.today_date,
-    )
-    .push(") THEN b.due_date END ASC, CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
-    .bind(Time(window.now_millis))
-    .push_bind(
-        ") OR (b.due_at IS NULL AND b.due_date >= ",
-        window.today_date,
-    )
-    .push(") THEN CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END END ASC, CASE WHEN b.due_at IS NOT NULL AND b.due_at >= ")
-    .bind(Time(window.now_millis))
-    .push(" THEN b.due_at END ASC, b.due_date DESC, CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END ASC, b.due_at DESC, b.id ASC LIMIT ")
-    .bind(window.limit);
+    let (now, today) = (window.now_millis, window.today_date);
+    let push_upcoming = |sql: &mut Sql| {
+        sql.push("CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
+            .bind(Time(now))
+            .push_bind(") OR (b.due_at IS NULL AND b.due_date >= ", today)
+            .push(") THEN ");
+    };
+    sql.push(" ORDER BY ");
+    push_upcoming(&mut sql);
+    sql.push("0 ELSE 1 END ASC, ");
+    push_upcoming(&mut sql);
+    sql.push("b.due_date END ASC, ");
+    push_upcoming(&mut sql);
+    sql.push("CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END END ASC, ")
+        .push_bind("CASE WHEN b.due_at IS NOT NULL AND b.due_at >= ", Time(now))
+        .push(
+            " THEN b.due_at END ASC, b.due_date DESC, \
+             CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END ASC, b.due_at DESC, b.id ASC LIMIT ",
+        )
+        .bind(window.limit);
 
     let rows = scope.fetch_all(sql).await?;
-    let mut cards = Vec::with_capacity(rows.len());
-    for row in &rows {
-        if let Some(card) = card_from_row(row)? {
-            cards.push(card);
-        }
-    }
-    Ok(cards)
+    rows.iter()
+        .filter_map(|row| card_from_row(row).transpose())
+        .collect()
 }
 
 async fn query_meetings(

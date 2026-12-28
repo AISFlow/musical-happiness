@@ -64,6 +64,36 @@ impl Store {
         .await
     }
 
+    /// `user_id`'s running time entry, if it belongs to `workspace_id` in this handle's
+    /// organization. One runs at most (`time_entries_one_active_per_user`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
+    /// [`StoreError::Database`] or [`StoreError::Corrupt`] if the query fails.
+    pub async fn active_workspace_time_entry(
+        &self,
+        user_id: &str,
+        workspace_id: &str,
+    ) -> Result<Option<TimeEntry>, StoreError> {
+        if !is_id(user_id) || !is_id(workspace_id) {
+            return Ok(None);
+        }
+        self.with_conn(async |scope| {
+            let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            let mut sql = scope.sql([
+                "SELECT ",
+                TIME_ENTRY_COLUMNS,
+                " FROM time_entries WHERE ended_at IS NULL AND user_id = ",
+            ]);
+            sql.bind(Id(user_id))
+                .push_bind(" AND org_id = ", Id(&org_id))
+                .push_bind(" AND workspace_id = ", Id(workspace_id));
+            scope.first(sql).await
+        })
+        .await
+    }
+
     /// Updates mutable fields (`kind`, `started_at`, `ended_at`, `note`) of one of
     /// `user_id`'s time entries belonging to `workspace_id` in this handle's organization.
     ///

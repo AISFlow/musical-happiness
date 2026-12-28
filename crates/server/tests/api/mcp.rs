@@ -2,16 +2,22 @@
 //! a request, a personal API token and nothing else, the tools its scope covers and no
 //! other, and the workspaces it was given and never a diary.
 
+mod boards;
+mod calendar;
 mod expansion;
+mod knowledge;
 mod record_bounds;
 mod records;
+mod study;
 mod trip_bounds;
 mod trips;
+mod walls;
 
 use fvoci_model::{ContainerVisibility, IssuedApiToken, OrgRole, WorkspaceRole};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use self::walls::WRITES;
 use crate::api_tokens_diaries::{Space, WORD, a_space_with_a_diary};
 use crate::common::{
     ApiResponse, Client, HIDDEN_WORKSPACE_ID, PASSWORD, ROOT_WORKSPACE_ID, Setup,
@@ -22,28 +28,6 @@ use crate::workspaces::another_organization;
 
 /// The path of the server.
 const MCP: &str = "/mcp";
-
-/// The tools that write.
-const WRITES: [&str; 18] = [
-    "save_card",
-    "save_cards",
-    "save_page_or_unit",
-    "post_comment",
-    "save_time_entry",
-    "delete_time_entry",
-    "record_unit_review",
-    "set_automation_enabled",
-    "create_review_card",
-    "paper_ingest_identifier",
-    "create_journal_entry",
-    "update_journal_entry",
-    "save_trip_note",
-    "save_trip_expense",
-    "log_routine",
-    "record_goal_checkin",
-    "clip_reader_url",
-    "save_catalog_entry",
-];
 
 /// Sends one JSON-RPC message to the server as `client`.
 pub(crate) async fn send(client: &Client, message: &Value) -> ApiResponse {
@@ -287,7 +271,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
     let writer = agent_of(&ts, &ts.client, "write", &[TEST_WORKSPACE_ID]).await;
 
     let read = tool_names(&reader).await;
-    assert_eq!(read.len(), 31, "{read:?}");
+    assert_eq!(read.len(), 45, "{read:?}");
     assert!(
         WRITES
             .iter()
@@ -295,7 +279,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
         "{read:?}"
     );
     let written = tool_names(&writer).await;
-    assert_eq!(written.len(), 49, "{written:?}");
+    assert_eq!(written.len(), 66, "{written:?}");
     assert!(
         WRITES
             .iter()

@@ -196,11 +196,13 @@ pub(super) const TAGS: [(&str, &str); 33] = [
     (
         tag::MCP,
         "The Model Context Protocol server, by which an agent with a personal API token \
-         reads and writes what the token reaches, through 49 tools: 31 read and 18 write. \
-         They cover the workspaces, their search and activity; boards with their cards, \
-         comments, files and automations; wikis and their pages; journals; courses with \
-         their units, reviews and review cards; trips; routines; goals; the reader; \
-         catalogs; the paper library; and time entries. No tool reaches a diary.",
+         reads and writes what the token reaches, through 66 tools: 45 read and 21 write. \
+         They cover the workspaces, their search, activity, calendar and graph of links; \
+         boards with their cards, comments, files, automations, views, forms and numbers; \
+         wikis with their pages and versions; journals; courses with their units, reviews and \
+         review cards; trips; routines; goals; the reader; catalogs; the paper library; \
+         booking links and what was booked through them; and time entries with their sums. \
+         No tool reaches a diary.",
     ),
     (
         tag::CATALOGS,
