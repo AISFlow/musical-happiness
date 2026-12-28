@@ -5,7 +5,7 @@
  * rejects non-course container IDs.
  */
 import { flushSync } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { pageRows } from '$lib/logic/page-tree.ts';
 import type { ContainerMember } from '$lib/logic/wire.ts';
@@ -21,21 +21,59 @@ import { CourseStore } from '$lib/state/course.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
+import { held, holdNext } from '../support/held.ts';
 import { settle, setup, text } from './support.ts';
 import { watched } from './watched.svelte.ts';
 
+const opened: CourseStore[] = [];
+afterEach(() => {
+  for (const store of opened.splice(0)) store.close();
+});
+
+/** A store of the course, not yet loaded, closed when the test ends. */
+function storeOf(workspace: Workspace, courseId: string): CourseStore {
+  const store = new CourseStore(workspace, courseId);
+  opened.push(store);
+  return store;
+}
+
+/** A course open to its owner, and `add` for a unit the store hears of only. */
 async function openCourse(visibility: 'open' | 'private' = 'private') {
   const made = setup();
   await made.workspace.load();
-  const workspaceId = made.world.workspace.id;
-  const course = await made.backend.course.createCourse(workspaceId, {
+  const { id: courseId } = await made.backend.course.createCourse(made.world.workspace.id, {
     title: 'Onboarding',
     visibility,
   });
-  const store = new CourseStore(made.workspace, course.id);
+  const store = storeOf(made.workspace, courseId);
   await store.load();
-  return { ...made, workspaceId, courseId: course.id, store };
+  const add = (title: string): Promise<CourseUnit> =>
+    made.backend.course.createUnit(courseId, { kind: 'unit', title });
+  return { ...made, courseId, store, add };
 }
+type Course = Awaited<ReturnType<typeof openCourse>>;
+
+/** The same course for the other person, an editor of it where `joined`; not yet loaded. */
+async function forOther(made: Course, joined: 'joined' | 'not joined') {
+  if (joined === 'joined') {
+    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
+  }
+  const workspace = new Workspace({ backend: made.other, locale: () => 'en' });
+  await workspace.load();
+  return { workspace, store: storeOf(workspace, made.courseId) };
+}
+
+/** The other person writes the body of a unit of the course. */
+async function theyWrite(made: Course, unitId: string, body: string): Promise<void> {
+  const { updatedAt } = await made.other.course.unit(made.courseId, unitId);
+  await made.other.course.patchUnit(made.courseId, unitId, {
+    body: text(body),
+    readAt: updatedAt,
+  });
+}
+
+const roleOfOther = (made: Course, role: 'viewer' | 'commenter' | 'editor'): Promise<unknown> =>
+  made.backend.setMemberRole(made.courseId, made.other.userId, role);
 
 const titles = (store: CourseStore): string[] =>
   pageRows<CourseUnit>(store.tree, () => true).map(
@@ -43,180 +81,164 @@ const titles = (store: CourseStore): string[] =>
       `${'  '.repeat(row.depth)}${row.page.kind === 'chapter' ? '[C] ' : ''}${row.page.title}`,
   );
 
+const ids = (store: CourseStore): string[] => store.units.map((unit) => unit.id);
+
+const progress = ({ progress: { completedUnits, totalUnits, percent } }: CourseStore): number[] => [
+  completedUnits,
+  totalUnits,
+  percent,
+];
+
+/** What a reader sees of the way into the course. */
+const entry = ({ status, joinable, canEdit }: CourseStore) => ({ status, joinable, canEdit });
+
+/** Everything `entry` shows from now on, in turn. */
+function entriesOf(store: CourseStore) {
+  const seen: ReturnType<typeof entry>[] = [];
+  onTestFinished(
+    watched(() => {
+      seen.push(entry(store));
+    }),
+  );
+  seen.length = 0;
+  return seen;
+}
+
 describe('an open course', () => {
   it('reads the course, its chapters and units as a tree, and the reader’s role', async () => {
-    const made = setup();
-    await made.workspace.load();
-    const course = await made.backend.course.createCourse(made.world.workspace.id, {
-      title: 'Onboarding',
-      visibility: 'private',
-    });
-    const ch = await made.backend.course.createUnit(course.id, {
+    const made = await openCourse();
+    const { id: parentId } = await made.backend.course.createUnit(made.courseId, {
       kind: 'chapter',
       title: 'Chapter 1',
     });
-    await made.backend.course.createUnit(course.id, {
+    await made.backend.course.createUnit(made.courseId, {
       kind: 'unit',
       title: 'Unit 1',
-      parentId: ch.id,
+      parentId,
     });
-    const store = new CourseStore(made.workspace, course.id);
+    const store = storeOf(made.workspace, made.courseId);
     await store.load();
     expect(store.status).toBe('ready');
     expect(store.course?.title).toBe('Onboarding');
     expect(titles(store)).toEqual(['[C] Chapter 1', '  Unit 1']);
     expect([store.role, store.canEdit, store.canManage]).toEqual(['admin', true, true]);
-    store.close();
   });
 
   it('reports missing when given a board ID instead of a course ID', async () => {
     const { workspace, backend, world } = setup();
     await workspace.load();
     const [board] = await backend.boards(world.workspace.id);
-    const store = new CourseStore(workspace, board?.id ?? '');
+    if (!board) throw new Error('the seed has no board');
+    const store = storeOf(workspace, board.id);
     await store.load();
-    expect(store.missing).toBe(true);
-    expect(store.status).toBe('failed');
-    store.close();
+    expect([store.missing, store.status]).toEqual([true, 'failed']);
   });
 
   it('reads an open course unjoined and lets a workspace member join as commenter by default', async () => {
-    const made = await openCourse('open');
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const { store } = await forOther(await openCourse('open'), 'not joined');
     await store.load();
-    expect([store.joinable, store.missing, store.status, store.canEdit]).toEqual([
-      true,
-      false,
-      'ready',
-      false,
-    ]);
+    expect(store.missing).toBe(false);
+    expect(entry(store)).toEqual({ status: 'ready', joinable: true, canEdit: false });
     expect(await store.join()).toBe(true);
-    expect([
-      store.joinable,
-      store.status,
-      store.role,
-      store.canEdit,
-      store.permissions.canComment,
-    ]).toEqual([false, 'ready', 'commenter', false, true]);
-    store.close();
-    made.store.close();
+    expect(entry(store)).toEqual({ status: 'ready', joinable: false, canEdit: false });
+    expect([store.role, store.permissions.canComment]).toEqual(['commenter', true]);
   });
 
   it('creates, moves, deletes, and undoes chapters and units', async () => {
-    const made = await openCourse();
-    const ch = await made.store.createUnit({ kind: 'chapter', title: 'Part 1' });
-    const u1 = await made.store.createUnit({ kind: 'unit', title: 'Lesson 1', parentId: ch?.id });
-    const u2 = await made.store.createUnit({ kind: 'unit', title: 'Lesson 2' });
+    const { store, workspace } = await openCourse();
+    const ch = await store.createUnit({ kind: 'chapter', title: 'Part 1' });
+    const u1 = await store.createUnit({ kind: 'unit', title: 'Lesson 1', parentId: ch?.id });
+    const u2 = await store.createUnit({ kind: 'unit', title: 'Lesson 2' });
     if (!ch || !u1 || !u2) throw new Error('expected units');
-    expect(titles(made.store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
+    expect(titles(store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
 
-    await made.store.moveUnit(u2.id, { parentId: ch.id });
-    expect(titles(made.store)).toEqual(['[C] Part 1', '  Lesson 1', '  Lesson 2']);
+    await store.moveUnit(u2.id, { parentId: ch.id });
+    expect(titles(store)).toEqual(['[C] Part 1', '  Lesson 1', '  Lesson 2']);
+    await workspace.undoLast();
+    expect(titles(store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
 
-    await made.workspace.undoLast();
-    expect(titles(made.store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
-
-    const shown = made.store.showUnit(u1.id);
+    const shown = store.showUnit(u1.id);
     await settle();
     expect(shown?.status).toBe('ready');
 
-    await made.store.deleteUnit(ch.id);
-    expect(titles(made.store)).toEqual(['Lesson 2']);
+    await store.deleteUnit(ch.id);
+    expect(titles(store)).toEqual(['Lesson 2']);
     expect(shown?.removed).toEqual({ by: 'reader', title: 'Lesson 1' });
-
-    await made.workspace.undoLast();
-    expect(titles(made.store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
-    made.store.close();
+    await workspace.undoLast();
+    expect(titles(store)).toEqual(['[C] Part 1', '  Lesson 1', 'Lesson 2']);
   });
 
   it('follows live changes made by another editor', async () => {
-    const made = await openCourse();
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const ch = await made.other.course.createUnit(made.courseId, {
-      kind: 'chapter',
-      title: 'Their Chapter',
-    });
-    const u = await made.other.course.createUnit(made.courseId, {
+    const { store, backend, other, courseId } = await openCourse();
+    await backend.addMember(courseId, other.userId, 'editor');
+    const ch = await other.course.createUnit(courseId, { kind: 'chapter', title: 'Their Chapter' });
+    const u = await other.course.createUnit(courseId, {
       kind: 'unit',
       title: 'Their Unit',
       parentId: ch.id,
     });
     await settle();
-    expect(titles(made.store)).toEqual(['[C] Their Chapter', '  Their Unit']);
+    expect(titles(store)).toEqual(['[C] Their Chapter', '  Their Unit']);
 
-    const shown = made.store.showUnit(u.id);
+    const shown = store.showUnit(u.id);
     await settle();
-    await made.other.course.deleteUnit(made.courseId, ch.id);
+    await other.course.deleteUnit(courseId, ch.id);
     await settle();
-    expect(titles(made.store)).toEqual([]);
+    expect(titles(store)).toEqual([]);
     expect(shown?.missing).toBe(true);
     expect(shown?.removed).toEqual({ by: 'others', title: 'Their Unit' });
-    made.store.close();
   });
 
   it('loads unit comments, receives live comment changes, toggles watching, and updates reference titles', async () => {
-    const made = await openCourse('open');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const ch = await made.store.createUnit({ kind: 'chapter', title: 'Ch 1' });
-    const u = await made.store.createUnit({ kind: 'unit', title: 'Unit A', parentId: ch?.id });
+    const { store, workspace, backend, other, courseId } = await openCourse('open');
+    await backend.addMember(courseId, other.userId, 'editor');
+    const ch = await store.createUnit({ kind: 'chapter', title: 'Ch 1' });
+    const u = await store.createUnit({ kind: 'unit', title: 'Unit A', parentId: ch?.id });
     if (!ch || !u) throw new Error('expected unit');
 
-    const shown = made.store.showUnit(u.id);
+    const shown = store.showUnit(u.id);
     await settle();
     if (!shown) throw new Error('expected open unit');
-    expect(shown.status).toBe('ready');
-    expect(shown.comments.status).toBe('ready');
-    expect(shown.canWatch).toBe(true);
-    expect(shown.watching).toBe(true);
+    expect([shown.status, shown.comments.status]).toEqual(['ready', 'ready']);
+    expect([shown.canWatch, shown.watching]).toEqual([true, true]);
 
     // Toggle watching off and back on.
-    await shown.setWatching(false);
-    expect(shown.watching).toBe(false);
-    await shown.setWatching(true);
-    expect(shown.watching).toBe(true);
+    for (const watching of [false, true]) {
+      await shown.setWatching(watching);
+      expect(shown.watching).toBe(watching);
+    }
 
     // Add comment, receive live comment from other, delete and undo.
+    const commentIds = (): string[] => shown.comments.comments.map((c) => c.id);
     expect(await shown.comments.addComment(text('Mine'))).toBe(true);
-    const theirs = await made.other.course.createComment(made.courseId, u.id, text('Theirs'));
+    const theirs = await other.course.createComment(courseId, u.id, text('Theirs'));
     await settle();
-    expect(shown.comments.comments.map((c) => c.id)).toContain(theirs.id);
+    expect(commentIds()).toContain(theirs.id);
 
-    const mine = shown.comments.comments.find((c) => c.id !== theirs.id);
+    const mine = commentIds().find((id) => id !== theirs.id);
     if (!mine) throw new Error('expected own comment');
-    await shown.comments.deleteComment(mine.id);
-    expect(shown.comments.comments.some((c) => c.id === mine.id)).toBe(false);
-    await made.workspace.undoLast();
-    expect(shown.comments.comments.some((c) => c.id === mine.id)).toBe(true);
+    await shown.comments.deleteComment(mine);
+    expect(commentIds()).not.toContain(mine);
+    await workspace.undoLast();
+    expect(commentIds()).toContain(mine);
 
     // Keep version works once room is open and writable.
-    const outcome = await keepVersion(unitVersions(shown));
-    expect(outcome).toBe('notNow');
+    expect(await keepVersion(unitVersions(shown))).toBe('notNow');
 
     // ReferenceTitles tracks live renames of units.
-    const titlesStore = referenceTitles(made.workspace);
-    expect(titlesStore.of(u.id)).toBeUndefined();
+    const known = referenceTitles(workspace);
+    expect(known.of(u.id)).toBeUndefined();
     await settle();
-    expect(titlesStore.of(u.id)).toMatchObject({ id: u.id, kind: 'unit', title: 'Unit A' });
-    await made.store.changeUnitTitle(u.id, 'Unit A Renamed');
+    expect(known.of(u.id)).toMatchObject({ id: u.id, kind: 'unit', title: 'Unit A' });
+    await store.changeUnitTitle(u.id, 'Unit A Renamed');
     await settle();
-    expect(titlesStore.of(u.id)?.title).toBe('Unit A Renamed');
-
-    made.store.close();
+    expect(known.of(u.id)?.title).toBe('Unit A Renamed');
   });
 
   it('closes and clears the open unit when the course is deleted or access is revoked, and opens a fresh store on recovery', async () => {
     const made = await openCourse('private');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Lesson 1',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const unit = await made.add('Lesson 1');
+    const { store } = await forOther(made, 'joined');
     await store.load();
     const firstOpen = store.showUnit(unit.id);
     await settle();
@@ -243,73 +265,51 @@ describe('an open course', () => {
     await store.load();
     expect(store.missing).toBe(true);
     expect(store.openUnit).toBeUndefined();
-
-    store.close();
-    made.store.close();
   });
 
   it('reports 401 session expiry on course resync and unit refresh', async () => {
-    const made = setup();
+    const { workspace, backend, courseId, add } = await openCourse();
+    const unit = await add('Unit 1');
     let emit: ((change: Change) => void) | undefined;
-    const origWatch = made.backend.watchContainer.bind(made.backend);
-    made.backend.watchContainer = (id, listener) => {
-      const stop = origWatch(id, listener);
+    const watch = backend.watchContainer.bind(backend);
+    backend.watchContainer = (id, listener) => {
       emit = listener;
-      return stop;
+      return watch(id, listener);
     };
-    await made.workspace.load();
-    const course = await made.backend.course.createCourse(made.world.workspace.id, {
-      title: 'Session Check',
-      visibility: 'private',
-    });
-    const unit = await made.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Unit 1',
-    });
-    const store = new CourseStore(made.workspace, course.id);
+    const store = storeOf(workspace, courseId);
     await store.load();
     const open = store.showUnit(unit.id);
     await settle();
     expect(open?.status).toBe('ready');
 
     // 401 during UnitStore.refresh() reports session expiration to Workspace.
-    made.backend.course.unit = () => Promise.reject(new BackendError(401, { detail: 'expired' }));
+    const expired = new BackendError(401, { detail: 'expired' });
+    vi.spyOn(backend.course, 'unit').mockRejectedValue(expired);
     await open?.refresh();
-    expect(made.workspace.status).toBe('signedOut');
+    expect(workspace.status).toBe('signedOut');
 
     // Reset workspace status and verify 401 during CourseStore resync also reports it.
-    made.workspace.status = 'ready';
-    made.backend.container = () => Promise.reject(new BackendError(401, { detail: 'expired' }));
+    workspace.status = 'ready';
+    const container = vi.spyOn(backend, 'container').mockRejectedValue(expired);
     emit?.({ kind: 'resync' });
     await settle();
-    expect(made.workspace.status).toBe('signedOut');
+    expect(workspace.status).toBe('signedOut');
 
     // A late 401 from resync after store.close() must not sign out the workspace.
-    made.workspace.status = 'ready';
-    let rejectLate: ((reason?: unknown) => void) | undefined;
-    made.backend.container = () =>
-      new Promise((_, reject) => {
-        rejectLate = reject;
-      });
+    workspace.status = 'ready';
+    const late = holdNext(container);
     emit?.({ kind: 'resync' });
     store.close();
-    rejectLate?.(new BackendError(401, { detail: 'late' }));
+    late.refuse(new BackendError(401, { detail: 'late' }));
     await settle();
-    expect(made.workspace.status).toBe('ready');
+    expect(workspace.status).toBe('ready');
   });
 
   it('does not evict an open course when a member is removed, and tears down openUnit on join 404', async () => {
     const made = await openCourse('open');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Open Unit',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const evictSpy = vi.spyOn(otherWorkspace, 'evictContainer');
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const unit = await made.add('Open Unit');
+    const { workspace, store } = await forOther(made, 'joined');
+    const evictSpy = vi.spyOn(workspace, 'evictContainer');
     await store.load();
     store.showUnit(unit.id);
     await settle();
@@ -325,122 +325,67 @@ describe('an open course', () => {
     expect(await store.join()).toBe(false);
     expect([store.missing, store.status, store.openUnit]).toEqual([true, 'failed', undefined]);
     expect(evictSpy).toHaveBeenCalledWith(made.courseId);
-
-    store.close();
-    made.store.close();
   });
 
   it('does not resurrect units deleted via blocksDeleted while load() is in flight, and lists an open course on load', async () => {
-    const made = setup();
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    await made.workspace.load();
+    const made = await openCourse('open');
+    const keep = await made.add('Keep Unit');
+    const gone = await made.add('Deleted During Load');
+    const { workspace, store } = await forOther(made, 'not joined');
 
-    const course = await made.backend.course.createCourse(made.world.workspace.id, {
-      title: 'Live Delete Race',
-      visibility: 'open',
-    });
-    const keep = await made.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Keep Unit',
-    });
-    const gone = await made.backend.course.createUnit(course.id, {
-      kind: 'unit',
-      title: 'Deleted During Load',
-    });
+    // A pre-delete snapshot of `units` that resolves AFTER `blocksDeleted` arrives.
+    const staleSnapshot = await made.other.course.units(made.courseId);
+    const units = holdNext(vi.spyOn(made.other.course, 'units'));
 
-    // Capture a pre-delete snapshot of `units` that resolves AFTER `blocksDeleted` arrives.
-    const staleSnapshot = await made.other.course.units(course.id);
-    let releaseUnits = (): void => undefined;
-    const unitsGate = new Promise<void>((resolve) => {
-      releaseUnits = resolve;
-    });
-    vi.spyOn(made.other.course, 'units').mockImplementationOnce(async () => {
-      await unitsGate;
-      return staleSnapshot;
-    });
-
-    // Simulate opening an open course created after `otherWorkspace.containers` was loaded.
-    otherWorkspace.containers = otherWorkspace.containers.filter((c) => c.id !== course.id);
-
-    const store = new CourseStore(otherWorkspace, course.id);
+    // Simulate opening an open course created after `workspace.containers` was loaded.
+    workspace.containers = workspace.containers.filter((c) => c.id !== made.courseId);
     const loading = store.load();
     await settle();
 
     // Delete `gone` while `load()` is still awaiting `reads`: `watchContainer` delivers `blocksDeleted`.
-    await made.backend.course.deleteUnit(course.id, gone.id);
+    await made.backend.course.deleteUnit(made.courseId, gone.id);
     await settle();
-
-    releaseUnits();
+    units.answer(staleSnapshot);
     await loading;
 
-    expect(store.units.map((u) => u.id)).toEqual([keep.id]);
-    expect(otherWorkspace.containers.some((c) => c.id === course.id)).toBe(true);
-    expect(store.joinsOnWrite).toBe(false);
-    expect(store.canEdit).toBe(false);
-    store.close();
+    expect(ids(store)).toEqual([keep.id]);
+    expect(workspace.containers.some((c) => c.id === made.courseId)).toBe(true);
+    expect([store.joinsOnWrite, store.canEdit]).toEqual([false, false]);
   });
 
   it('clears speculative openUnit when initial speculative #fetchBody fails with 404, 403, or 500', async () => {
     const made = await openCourse('private');
-    const valid = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Valid Unit',
-    });
+    const valid = await made.add('Valid Unit');
 
     for (const status of [404, 403, 500] as const) {
-      let releaseUnits = (): void => undefined;
-      const unitsGate = new Promise<CourseUnit[]>((resolve) => {
-        releaseUnits = () => {
-          resolve([valid]);
-        };
-      });
-      vi.spyOn(made.backend.course, 'units').mockReturnValueOnce(unitsGate);
+      const units = holdNext(vi.spyOn(made.backend.course, 'units'));
       vi.spyOn(made.backend.course, 'unit').mockRejectedValueOnce(
         new BackendError(status, { detail: `err-${status}` }),
       );
-
-      const store = new CourseStore(made.workspace, made.courseId);
+      const store = storeOf(made.workspace, made.courseId);
       const loading = store.load({ unitId: `speculative-${status}` });
       expect(store.openUnit?.unitId).toBe(`speculative-${status}`);
-
       await vi.waitFor(() => {
         expect(store.openUnit).toBeUndefined();
       });
       expect(made.workspace.problems).toEqual([]);
 
-      releaseUnits();
+      units.answer([valid]);
       await loading;
       expect(store.status).toBe('ready');
       expect(store.openUnit).toBeUndefined();
       store.close();
     }
-
-    made.store.close();
   });
 
   it('drops units deleted on the server while access was revoked, restoring 1/1 (100%) progress on reload', async () => {
     const made = await openCourse('private');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const u1 = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Unit 1',
-    });
-    const u2 = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Unit 2',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const u1 = await made.add('Unit 1');
+    const u2 = await made.add('Unit 2');
+    const { store } = await forOther(made, 'joined');
     await store.load();
     expect(await store.toggleUnitComplete(u1.id)).toBe(true);
-    expect([
-      store.progress.completedUnits,
-      store.progress.totalUnits,
-      store.progress.percent,
-    ]).toEqual([1, 2, 50]);
+    expect(progress(store)).toEqual([1, 2, 50]);
 
     // Revoke access -> `containerDeleted` marks `missing === true` while `store.units` still holds `[u1, u2]`.
     await made.backend.removeMember(made.courseId, made.other.userId);
@@ -454,711 +399,388 @@ describe('an open course', () => {
     await made.backend.addMember(made.courseId, made.other.userId, 'editor');
     await made.backend.patchContainer(made.courseId, { title: 'Onboarding Reloaded' });
     await vi.waitFor(() => {
-      expect(store.status).toBe('ready');
-      expect(store.missing).toBe(false);
+      expect([store.status, store.missing]).toEqual(['ready', false]);
     });
-
-    expect(store.units.map((u) => u.id)).toEqual([u1.id]);
-    expect([
-      store.progress.completedUnits,
-      store.progress.totalUnits,
-      store.progress.percent,
-    ]).toEqual([1, 1, 100]);
-
-    store.close();
-    made.store.close();
+    expect(ids(store)).toEqual([u1.id]);
+    expect(progress(store)).toEqual([1, 1, 100]);
   });
 
-  it('notifies openUnit.gone("others", beforeTitle) when a ready openUnit is absent after load() reloads', async () => {
+  it.each([
+    ['load() reloads', (store: CourseStore) => store.load()],
+    [
+      'join() reloads',
+      async (store: CourseStore) => {
+        expect(await store.join()).toBe(true);
+      },
+    ],
+  ])('marks an open ready unit removed by others when it is gone after %s', async (_, again) => {
     const made = await openCourse('open');
-    await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Remaining Unit',
-    });
-    const doomed = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Deleted While Reloading',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const remaining = await made.add('Remaining Unit');
+    const doomed = await made.add('Deleted Meanwhile');
+    const { store } = await forOther(made, 'not joined');
     await store.load();
     const shown = store.showUnit(doomed.id);
     await settle();
     expect(shown?.status).toBe('ready');
 
-    // Simulate `doomed` deleted on the backend without a live `blocksDeleted` message before `load()` runs again.
-    const remaining = (await made.other.course.units(made.courseId)).filter(
-      (u) => u.id !== doomed.id,
-    );
-    vi.spyOn(made.other.course, 'units').mockResolvedValueOnce(remaining);
-
-    await store.load();
-    expect(store.units.some((u) => u.id === doomed.id)).toBe(false);
+    // `doomed` is deleted on the backend without a live `blocksDeleted` message before the reading.
+    vi.spyOn(made.other.course, 'units').mockResolvedValueOnce([remaining]);
+    await again(store);
+    expect(ids(store)).toEqual([remaining.id]);
+    expect(store.openUnit).toBe(shown);
     expect(shown?.missing).toBe(true);
-    expect(shown?.removed).toEqual({ by: 'others', title: 'Deleted While Reloading' });
-
-    store.close();
-    made.store.close();
+    expect(shown?.removed).toEqual({ by: 'others', title: 'Deleted Meanwhile' });
   });
 
   it('keeps initial body and status ready when unitChanged arrives during initial load and follow-up re-read fails with 500', async () => {
     const made = await openCourse('private');
     await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Lesson 1',
-    });
+    const unit = await made.add('Lesson 1');
     await made.backend.course.patchUnit(made.courseId, unit.id, {
       body: text('Initial Body'),
       readAt: unit.updatedAt,
     });
     const initialDetail = await made.backend.course.unit(made.courseId, unit.id);
-
-    let resolveFirst: ((detail: typeof initialDetail) => void) | undefined;
-    const firstGate = new Promise<typeof initialDetail>((resolve) => {
-      resolveFirst = resolve;
-    });
-    vi.spyOn(made.backend.course, 'unit')
-      .mockReturnValueOnce(firstGate)
-      .mockRejectedValueOnce(new BackendError(500, { detail: 'transient' }));
+    const read = vi.spyOn(made.backend.course, 'unit');
+    const first = holdNext(read);
+    read.mockRejectedValueOnce(new BackendError(500, { detail: 'transient' }));
 
     const shown = made.store.showUnit(unit.id);
     if (!shown) throw new Error('expected open unit');
     expect(shown.status).toBe('loading');
 
     // Live summary update arrives while initial `#fetchBody('first')` is still loading.
-    const latest = await made.other.course.unit(made.courseId, unit.id);
-    await made.other.course.patchUnit(made.courseId, unit.id, {
-      body: text('Newer Body'),
-      readAt: latest.updatedAt,
-    });
+    await theyWrite(made, unit.id, 'Newer Body');
     await settle();
     expect(shown.status).toBe('loading');
 
     // Initial read resolves with the older snapshot; `#catchUp` triggers `#rereadBody`, which fails with 500.
-    resolveFirst?.(initialDetail);
+    first.answer(initialDetail);
     await settle();
-
+    expect(read).toHaveBeenCalledTimes(2);
     expect(shown.status).toBe('ready');
     expect(shown.body).toEqual(text('Initial Body'));
     expect(made.workspace.problems).toEqual([]);
-
-    made.store.close();
   });
 
   it('keeps newer demoted permissions when members or workspaceRole updates race with load() or each other', async () => {
     const made = await openCourse('private');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
+    const { store } = await forOther(made, 'joined');
 
     // 1. Demotion during an in-flight `load()` must not be overwritten by `load()`'s older permissions.
-    let releaseUnits = (): void => undefined;
-    const unitsGate = new Promise<CourseUnit[]>((resolve) => {
-      releaseUnits = () => {
-        resolve([]);
-      };
-    });
-    vi.spyOn(made.other.course, 'units').mockReturnValueOnce(unitsGate);
-
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const units = holdNext(vi.spyOn(made.other.course, 'units'));
     const loading = store.load();
     await settle();
-
-    await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
+    await roleOfOther(made, 'viewer');
     await settle();
     expect(store.permissions.canEdit).toBe(false);
 
-    releaseUnits();
+    units.answer([]);
     await loading;
     expect(store.status).toBe('ready');
-    expect(store.permissions.canEdit).toBe(false);
-    expect(store.canEdit).toBe(false);
+    expect([store.permissions.canEdit, store.canEdit]).toEqual([false, false]);
 
     // 2. Two overlapping `refreshPermissions()` calls resolving out of order keep the newer one.
-    let resolveFirst: ((permissions: ContainerPermissions) => void) | undefined;
-    let resolveSecond: ((permissions: ContainerPermissions) => void) | undefined;
-    const firstPerms = new Promise<ContainerPermissions>((resolve) => {
-      resolveFirst = resolve;
-    });
-    const secondPerms = new Promise<ContainerPermissions>((resolve) => {
-      resolveSecond = resolve;
-    });
-    vi.spyOn(made.other, 'myPermissions')
-      .mockReturnValueOnce(firstPerms)
-      .mockReturnValueOnce(secondPerms);
-
-    await made.backend.setMemberRole(made.courseId, made.other.userId, 'editor');
-    await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
+    const permissions = vi.spyOn(made.other, 'myPermissions');
+    const [first, second] = [holdNext(permissions), holdNext(permissions)];
+    await roleOfOther(made, 'editor');
+    await roleOfOther(made, 'viewer');
     await settle();
 
-    resolveSecond?.({ ...READ_ONLY_PERMISSIONS, canEdit: false });
+    second.answer({ ...READ_ONLY_PERMISSIONS, canEdit: false });
     await settle();
     expect(store.permissions.canEdit).toBe(false);
-
-    resolveFirst?.({ ...READ_ONLY_PERMISSIONS, canEdit: true, canComment: true });
+    first.answer({ ...READ_ONLY_PERMISSIONS, canEdit: true, canComment: true });
     await settle();
-    expect(store.permissions.canEdit).toBe(false);
-    expect(store.canEdit).toBe(false);
-
-    store.close();
-    made.store.close();
-  });
-
-  it('marks an open ready unit removed by others when deleted on the server before join() reloads', async () => {
-    const made = await openCourse('open');
-    await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Remaining Unit',
-    });
-    const doomed = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Deleted Before Join',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
-    await store.load();
-    const shown = store.showUnit(doomed.id);
-    await settle();
-    expect(shown?.status).toBe('ready');
-
-    const remaining = (await made.other.course.units(made.courseId)).filter(
-      (u) => u.id !== doomed.id,
-    );
-    vi.spyOn(made.other.course, 'units').mockResolvedValueOnce(remaining);
-
-    expect(await store.join()).toBe(true);
-    expect(store.units.some((u) => u.id === doomed.id)).toBe(false);
-    expect(store.openUnit).toBe(shown);
-    expect(shown?.missing).toBe(true);
-    expect(shown?.removed).toEqual({ by: 'others', title: 'Deleted Before Join' });
-
-    store.close();
-    made.store.close();
+    expect([store.permissions.canEdit, store.canEdit]).toEqual([false, false]);
   });
 
   it('preserves a unit created while load() reloads over an already-populated store', async () => {
-    const made = await openCourse('private');
-    const existing = await made.store.createUnit({ kind: 'unit', title: 'Existing Unit' });
-    if (!existing) throw new Error('expected existing unit');
-
-    const staleSnapshot = await made.backend.course.units(made.courseId);
-    let releaseUnits = (): void => undefined;
-    const unitsGate = new Promise<CourseUnit[]>((resolve) => {
-      releaseUnits = () => {
-        resolve(staleSnapshot);
-      };
-    });
-    vi.spyOn(made.backend.course, 'units').mockReturnValueOnce(unitsGate);
-
-    const reloading = made.store.load();
+    const { store, backend, courseId } = await openCourse('private');
+    const existing = await store.createUnit({ kind: 'unit', title: 'Existing Unit' });
+    const staleSnapshot = await backend.course.units(courseId);
+    const units = holdNext(vi.spyOn(backend.course, 'units'));
+    const reloading = store.load();
     await settle();
 
-    const createdDuringLoad = await made.store.createUnit({
-      kind: 'unit',
-      title: 'Created During Load',
-    });
-    if (!createdDuringLoad) throw new Error('expected created unit');
-
-    releaseUnits();
+    const during = await store.createUnit({ kind: 'unit', title: 'Created During Load' });
+    if (!existing || !during) throw new Error('expected created units');
+    units.answer(staleSnapshot);
     await reloading;
-
-    expect(made.store.units.map((u) => u.id)).toEqual([existing.id, createdDuringLoad.id]);
-    made.store.close();
+    expect(ids(store)).toEqual([existing.id, during.id]);
   });
 
   it('has canEdit === true the moment status becomes ready when members WS refreshPermissions() resolves after units() during join()', async () => {
     const made = await openCourse('open');
     await made.store.setMinimumRole('editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Lesson 1',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
+    const unit = await made.add('Lesson 1');
+    const { store } = await forOther(made, 'not joined');
 
     // Hold the WS `members` frame from `joinContainer` so it arrives while `reload()` (`load()`) is in flight,
     // matching the live server where HTTP 200 on POST /join beats the WebSocket broadcast by a few milliseconds.
-    let heldMembersChange: Change | undefined;
-    let activeListener: ((change: Change) => void) | undefined;
+    let holdsMembers = false;
+    let deliverMembers: (() => void) | undefined;
     const realWatch = made.other.watchContainer.bind(made.other);
-    let holdNextMembers = false;
-    vi.spyOn(made.other, 'watchContainer').mockImplementation((id, onChange) => {
-      activeListener = onChange;
-      return realWatch(id, (change) => {
-        if (holdNextMembers && change.kind === 'members') {
-          holdNextMembers = false;
-          heldMembersChange = change;
+    vi.spyOn(made.other, 'watchContainer').mockImplementation((id, onChange) =>
+      realWatch(id, (change) => {
+        if (!holdsMembers || change.kind !== 'members') {
+          onChange(change);
           return;
         }
-        onChange(change);
-      });
-    });
-
-    const store = new CourseStore(otherWorkspace, made.courseId);
+        holdsMembers = false;
+        deliverMembers = () => {
+          onChange(change);
+        };
+      }),
+    );
     await store.load({ unitId: unit.id });
-    expect([store.status, store.joinable, store.canEdit]).toEqual(['ready', true, false]);
-    holdNextMembers = true;
+    expect(entry(store)).toEqual({ status: 'ready', joinable: true, canEdit: false });
+    holdsMembers = true;
 
     const unitsSnapshot = await made.other.course.units(made.courseId);
-    let releaseUnits = (): void => undefined;
-    const unitsGate = new Promise<CourseUnit[]>((resolve) => {
-      releaseUnits = () => {
-        resolve(unitsSnapshot);
-      };
-    });
-    vi.spyOn(made.other.course, 'units').mockReturnValueOnce(unitsGate);
+    const units = holdNext(vi.spyOn(made.other.course, 'units'));
+    const latest = made.other.myPermissions.bind(made.other);
+    // Call #1 is `refreshPermissions()` from the WS `members` event (`load()` reads permissions from `container()`).
+    const permissions = vi.spyOn(made.other, 'myPermissions');
+    const refreshed = holdNext(permissions);
 
-    const realMyPermissions = made.other.myPermissions.bind(made.other);
-    let myPermCalls = 0;
-    let resolveRefreshPermissions: ((perms: ContainerPermissions) => void) | undefined;
-    const refreshPermissionsGate = new Promise<ContainerPermissions>((resolve) => {
-      resolveRefreshPermissions = resolve;
-    });
-    vi.spyOn(made.other, 'myPermissions').mockImplementation((id) => {
-      myPermCalls += 1;
-      // Call #1 is `refreshPermissions()` from the WS `members` event (`load()` reads permissions from `container()`).
-      if (myPermCalls === 1) return refreshPermissionsGate;
-      return realMyPermissions(id);
+    const seen = entriesOf(store);
+    // Also capture state synchronously at the exact line `CourseStore.load()` sets `this.status = 'ready'`.
+    let atReady: ReturnType<typeof entry> | undefined;
+    const realRefreshAll = store.events.refreshAll.bind(store.events);
+    vi.spyOn(store.events, 'refreshAll').mockImplementation(() => {
+      atReady = entry(store);
+      return realRefreshAll();
     });
 
-    const snapshots: { status: string; canEdit: boolean; joinable: boolean }[] = [];
-    const stopEffect = watched(() => {
-      snapshots.push({
-        status: store.status,
-        canEdit: store.canEdit,
-        joinable: store.joinable,
-      });
-    });
-    snapshots.length = 0;
+    const joining = store.join();
+    await settle();
+    expect(store.status).toBe('loading');
 
-    try {
-      // Also capture state synchronously at the exact line `CourseStore.load()` sets `this.status = 'ready'`.
-      let atReadyMoment: { status: string; canEdit: boolean; joinable: boolean } | undefined;
-      const realRefreshAll = store.events.refreshAll.bind(store.events);
-      vi.spyOn(store.events, 'refreshAll').mockImplementation(() => {
-        atReadyMoment = {
-          status: store.status,
-          canEdit: store.canEdit,
-          joinable: store.joinable,
-        };
-        return realRefreshAll();
-      });
+    // Deliver the WS `members` event while `load()` is in flight; `refreshPermissions()` starts call #1.
+    if (!deliverMembers) throw new Error('expected held members change');
+    deliverMembers();
+    await settle();
+    expect(permissions).toHaveBeenCalledTimes(1);
 
-      const joining = store.join();
-      await settle();
-      expect(store.status).toBe('loading');
-      expect(heldMembersChange?.kind).toBe('members');
+    // `units()` finishes BEFORE `refreshPermissions()` resolves: `load()` applies its own fresh `canEdit: true`
+    // (`permSeq > appliedSeq`) and waits for pending `refreshPermissions()` before exposing `status === 'ready'`.
+    units.answer(unitsSnapshot);
+    await settle();
+    expect(store.permissions.canEdit).toBe(true);
+    expect(store.status).toBe('loading');
 
-      // Deliver the WS `members` event while `load()` is in flight; `refreshPermissions()` starts call #1.
-      if (!heldMembersChange || !activeListener) throw new Error('expected held members change');
-      activeListener(heldMembersChange);
-      await settle();
-      expect(myPermCalls).toBe(1);
+    refreshed.answer(await latest(made.courseId));
+    expect(await joining).toBe(true);
+    flushSync();
 
-      // `units()` finishes BEFORE `refreshPermissions()` call #2 resolves:
-      // `load()` applies its own fresh `canEdit: true` (`permSeq > appliedSeq`) and waits for pending `refreshPermissions()`
-      // before exposing `status === 'ready'`.
-      releaseUnits();
-      await settle();
-      expect(store.permissions.canEdit).toBe(true);
-      expect(store.status).toBe('loading');
-
-      const latestPerms = await realMyPermissions(made.courseId);
-      resolveRefreshPermissions?.(latestPerms);
-      expect(await joining).toBe(true);
-      flushSync();
-
-      expect(atReadyMoment).toEqual({ status: 'ready', canEdit: true, joinable: false });
-      const readySnapshots = snapshots.filter((entry) => entry.status === 'ready');
-      expect(readySnapshots.length).toBeGreaterThan(0);
-      for (const entry of readySnapshots) {
-        expect(entry).toEqual({ status: 'ready', canEdit: true, joinable: false });
-      }
-      expect([store.status, store.canEdit, store.joinable, store.joining]).toEqual([
-        'ready',
-        true,
-        false,
-        false,
-      ]);
-    } finally {
-      stopEffect();
-      store.close();
-      made.store.close();
-    }
+    const ready = { status: 'ready', canEdit: true, joinable: false };
+    expect(atReady).toEqual(ready);
+    const readySeen = seen.filter(({ status }) => status === 'ready');
+    expect(readySeen.length).toBeGreaterThan(0);
+    for (const one of readySeen) expect(one).toEqual(ready);
+    expect(entry(store)).toEqual(ready);
+    expect(store.joining).toBe(false);
   });
 
   it('keeps joinable true when a members WS event arrives before joinContainer() resolves, until reload() transitions status', async () => {
     const made = await openCourse('open');
     await made.store.setMinimumRole('editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Lesson 1',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const unit = await made.add('Lesson 1');
+    const { store } = await forOther(made, 'not joined');
     await store.load({ unitId: unit.id });
-    expect([store.status, store.joinable, store.canEdit]).toEqual(['ready', true, false]);
+    expect(entry(store)).toEqual({ status: 'ready', joinable: true, canEdit: false });
 
     // Simulate WS `members` broadcast arriving before HTTP 200 of `POST /join` resolves.
     const realJoin = made.other.joinContainer.bind(made.other);
-    let releaseJoinHttp: ((member: ContainerMember) => void) | undefined;
+    const joinHttp = held<ContainerMember>();
     let joinedMember: ContainerMember | undefined;
     vi.spyOn(made.other, 'joinContainer').mockImplementation(async (id) => {
       joinedMember = await realJoin(id);
-      return new Promise<ContainerMember>((resolve) => {
-        releaseJoinHttp = resolve;
-      });
+      return joinHttp.promise;
     });
-
     const unitsSnapshot = await made.other.course.units(made.courseId);
-    let releaseUnits = (): void => undefined;
-    const unitsGate = new Promise<CourseUnit[]>((resolve) => {
-      releaseUnits = () => {
-        resolve(unitsSnapshot);
-      };
-    });
-    vi.spyOn(made.other.course, 'units').mockReturnValueOnce(unitsGate);
+    const units = holdNext(vi.spyOn(made.other.course, 'units'));
+    const seen = entriesOf(store);
 
-    const transitions: { status: string; joinable: boolean; canEdit: boolean }[] = [];
-    const stopEffect = watched(() => {
-      transitions.push({
-        status: store.status,
-        joinable: store.joinable,
-        canEdit: store.canEdit,
-      });
-    });
-    transitions.length = 0;
+    const joining = store.join();
+    await settle();
+    // WS `members` already set `role === 'editor'`, yet `joinContainer()` has not resolved:
+    // `joinable` must stay `true` while `status === 'ready'` so `course-join` does not unmount over read-only `<h1>`.
+    expect([store.role, store.status]).toEqual(['editor', 'ready']);
+    expect([store.joining, store.joinable]).toEqual([true, true]);
 
-    try {
-      const joining = store.join();
-      await settle();
+    // Resolve `joinContainer()` HTTP 200 -> `reload()` transitions `status` to `'loading'` and `joinable` to `false`.
+    if (!joinedMember) throw new Error('expected pending join HTTP');
+    joinHttp.answer(joinedMember);
+    await settle();
+    expect([store.status, store.joining, store.joinable]).toEqual(['loading', true, false]);
 
-      // WS `members` already set `role === 'editor'`, yet `joinContainer()` has not resolved:
-      // `joinable` must stay `true` while `status === 'ready'` so `course-join` does not unmount over read-only `<h1>`.
-      expect(store.role).toBe('editor');
-      expect(store.status).toBe('ready');
-      expect(store.joining).toBe(true);
-      expect(store.joinable).toBe(true);
+    // Finish `reload()` -> transitions directly to `status === 'ready'` with `joinable === false` and `canEdit === true`.
+    units.answer(unitsSnapshot);
+    expect(await joining).toBe(true);
+    flushSync();
+    expect(entry(store)).toEqual({ status: 'ready', joinable: false, canEdit: true });
+    expect(store.joining).toBe(false);
 
-      // Resolve `joinContainer()` HTTP 200 -> `reload()` transitions `status` to `'loading'` and `joinable` to `false`.
-      if (!joinedMember || !releaseJoinHttp) throw new Error('expected pending join HTTP');
-      releaseJoinHttp(joinedMember);
-      await settle();
-      expect(store.status).toBe('loading');
-      expect(store.joining).toBe(true);
-      expect(store.joinable).toBe(false);
-
-      // Finish `reload()` -> transitions directly to `status === 'ready'` with `joinable === false` and `canEdit === true`.
-      releaseUnits();
-      expect(await joining).toBe(true);
-      flushSync();
-
-      expect([store.status, store.joining, store.joinable, store.canEdit]).toEqual([
-        'ready',
-        false,
-        false,
-        true,
-      ]);
-      // Never exposed `status === 'ready'` with `joinable === false` while `canEdit === false`,
-      // and never bounced `joinable` back to `true` after `status === 'loading'`.
-      const sawLoadingIndex = transitions.findIndex((t) => t.status === 'loading');
-      expect(sawLoadingIndex).toBeGreaterThanOrEqual(0);
-      for (const beforeReload of transitions.slice(0, sawLoadingIndex)) {
-        if (beforeReload.status === 'ready') expect(beforeReload.joinable).toBe(true);
-      }
-      for (const afterReload of transitions.slice(sawLoadingIndex)) {
-        expect(afterReload.joinable).toBe(false);
-        if (afterReload.status === 'ready') expect(afterReload.canEdit).toBe(true);
-      }
-    } finally {
-      stopEffect();
-      store.close();
-      made.store.close();
+    // Never exposed `status === 'ready'` with `joinable === false` while `canEdit === false`,
+    // and never bounced `joinable` back to `true` after `status === 'loading'`.
+    const sawLoading = seen.findIndex(({ status }) => status === 'loading');
+    expect(sawLoading).toBeGreaterThanOrEqual(0);
+    for (const before of seen.slice(0, sawLoading)) {
+      if (before.status === 'ready') expect(before.joinable).toBe(true);
+    }
+    for (const after of seen.slice(sawLoading)) {
+      expect(after.joinable).toBe(false);
+      if (after.status === 'ready') expect(after.canEdit).toBe(true);
     }
   });
 
   it('invalidates an in-flight load() when a private course receives containerDeleted', async () => {
     const made = await openCourse('private');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Secret Lesson',
-    });
-
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+    const unit = await made.add('Secret Lesson');
+    const { store } = await forOther(made, 'joined');
     await store.load();
     expect(store.course?.visibility).toBe('private');
 
     const staleUnits = await made.other.course.units(made.courseId);
-    let releaseUnits = (): void => undefined;
-    const unitsGate = new Promise<CourseUnit[]>((resolve) => {
-      releaseUnits = () => {
-        resolve(staleUnits);
-      };
-    });
-    vi.spyOn(made.other.course, 'units').mockReturnValueOnce(unitsGate);
-
+    const units = holdNext(vi.spyOn(made.other.course, 'units'));
     const reloading = store.load({ unitId: unit.id });
     expect(store.isSpeculativeUnit(unit.id)).toBe(true);
     await settle();
 
-    // Delete the private course while `reloading` is still awaiting `unitsGate`.
+    // Delete the private course while `reloading` is still awaiting its units.
     await made.backend.deleteContainer(made.courseId);
     await settle();
-    expect([store.missing, store.status, store.openUnit, store.isSpeculativeUnit(unit.id)]).toEqual(
-      [true, 'failed', undefined, false],
-    );
+    const isGone = (): void => {
+      expect([store.missing, store.status, store.openUnit]).toEqual([true, 'failed', undefined]);
+    };
+    isGone();
+    expect(store.isSpeculativeUnit(unit.id)).toBe(false);
 
-    releaseUnits();
+    units.answer(staleUnits);
     await reloading;
     await settle();
-
-    expect(store.missing).toBe(true);
-    expect(store.status).toBe('failed');
-    expect(store.openUnit).toBeUndefined();
-
-    store.close();
-    made.store.close();
+    isGone();
   });
 
   it('re-reads once instead of treating a stale initial 404 as terminal when live unitChanged arrived during loading (bounded to one retry)', async () => {
     const made = await openCourse('private');
     await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const unit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Restored Lesson',
-    });
+    const unit = await made.add('Restored Lesson');
+    const notFound = (detail: string) => new BackendError(404, { detail });
 
     // 1. Stale initial 404 resolves after live `unitChanged` queued `#news`: recovers to `'ready'`.
-    let rejectInitial404: ((err: Error) => void) | undefined;
-    const stale404Gate = new Promise<never>((_, reject) => {
-      rejectInitial404 = reject;
-    });
-    const realUnit = made.backend.course.unit.bind(made.backend.course);
-    const unitSpy = vi
-      .spyOn(made.backend.course, 'unit')
-      .mockImplementationOnce(() => stale404Gate)
-      .mockImplementation((courseId, unitId) => realUnit(courseId, unitId));
-
+    const unitSpy = vi.spyOn(made.backend.course, 'unit');
+    const initial = holdNext(unitSpy);
     const shown = made.store.showUnit(unit.id);
     if (!shown) throw new Error('expected open unit');
     expect(shown.status).toBe('loading');
 
     // Live update/restoration broadcast arrives while initial `#fetchBody('first')` is still in flight.
-    const latest = await made.other.course.unit(made.courseId, unit.id);
-    await made.other.course.patchUnit(made.courseId, unit.id, {
-      body: text('Restored Body'),
-      readAt: latest.updatedAt,
-    });
+    await theyWrite(made, unit.id, 'Restored Body');
     await settle();
     expect(shown.status).toBe('loading');
-
-    rejectInitial404?.(new BackendError(404, { detail: 'not found before restore' }));
+    initial.refuse(notFound('not found before restore'));
     await settle();
-
     expect(unitSpy).toHaveBeenCalledTimes(2);
-    expect(shown.missing).toBe(false);
-    expect(shown.status).toBe('ready');
+    expect([shown.missing, shown.status]).toEqual([false, 'ready']);
     expect(shown.body).toEqual(text('Restored Body'));
 
     // 2. Bounded against infinite retry: if both `'first'` and `'retry'` fail with 404 despite `#news`, stops after 1 retry.
-    const secondUnit = await made.backend.course.createUnit(made.courseId, {
-      kind: 'unit',
-      title: 'Repeatedly Failing Lesson',
-    });
-    let rejectAttempt1: ((err: Error) => void) | undefined;
-    let rejectAttempt2: ((err: Error) => void) | undefined;
-    unitSpy.mockReset();
-    unitSpy
-      .mockImplementationOnce(
-        () =>
-          new Promise<never>((_, reject) => {
-            rejectAttempt1 = reject;
-          }),
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<never>((_, reject) => {
-            rejectAttempt2 = reject;
-          }),
-      );
-
-    const bounded = made.store.showUnit(secondUnit.id);
+    const second = await made.add('Repeatedly Failing Lesson');
+    unitSpy.mockClear();
+    const [attempt1, attempt2] = [holdNext(unitSpy), holdNext(unitSpy)];
+    const bounded = made.store.showUnit(second.id);
     if (!bounded) throw new Error('expected second open unit');
-    bounded.unitChanged({ ...secondUnit, updatedAt: secondUnit.updatedAt + 1_000 });
-    rejectAttempt1?.(new BackendError(404, { detail: 'attempt 1' }));
+    bounded.unitChanged({ ...second, updatedAt: second.updatedAt + 1_000 });
+    attempt1.refuse(notFound('attempt 1'));
     await settle();
     expect(unitSpy).toHaveBeenCalledTimes(2);
     expect(bounded.status).toBe('loading');
 
     // Queue another `#news` during `'retry'` and reject `'retry'` too -> must NOT issue a 3rd call.
-    bounded.unitChanged({ ...secondUnit, updatedAt: secondUnit.updatedAt + 2_000 });
-    rejectAttempt2?.(new BackendError(404, { detail: 'attempt 2' }));
+    bounded.unitChanged({ ...second, updatedAt: second.updatedAt + 2_000 });
+    attempt2.refuse(notFound('attempt 2'));
     await settle();
-
     expect(unitSpy).toHaveBeenCalledTimes(2);
-    expect(bounded.missing).toBe(true);
-    expect(bounded.status).toBe('failed');
+    expect([bounded.missing, bounded.status]).toEqual([true, 'failed']);
+  });
+});
 
-    made.store.close();
+describe('a course loading while the permissions of its reader change', () => {
+  /** A load under way, its units held, and the next `refreshes` of the permissions held too. */
+  async function loadingOver(refreshes: number, before: 'never loaded' | 'loaded') {
+    const made = await openCourse('private');
+    const { store } = await forOther(made, 'joined');
+    if (before === 'loaded') {
+      await store.load();
+      expect(store.canEdit).toBe(true);
+    }
+    const units = holdNext(vi.spyOn(made.other.course, 'units'));
+    const permissions = vi.spyOn(made.other, 'myPermissions');
+    const asked = Array.from({ length: refreshes }, () =>
+      holdNext<ContainerPermissions>(permissions),
+    );
+    const loading = store.load();
+    await settle();
+    return { made, store, units, permissions, asked, loading };
+  }
+  const isReadOnly = (store: CourseStore): void => {
+    expect(store.status).toBe('ready');
+    expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
+    expect(store.canEdit).toBe(false);
+  };
+  const unavailable = new BackendError(500, { detail: 'permissions unavailable' });
+
+  it('settles without waiting on a stale older refresh once a newer one applied', async () => {
+    // The first refresh is held, the second answers by itself.
+    const { made, store, units, asked, permissions, loading } = await loadingOver(
+      1,
+      'never loaded',
+    );
+    await roleOfOther(made, 'viewer');
+    await roleOfOther(made, 'editor');
+    await settle();
+    expect(permissions).toHaveBeenCalledTimes(2);
+
+    units.answer([]);
+    await loading;
+    expect([store.status, store.canEdit]).toEqual(['ready', true]);
+    asked[0]?.answer({ ...READ_ONLY_PERMISSIONS, canEdit: false });
+    await settle();
+    expect(store.canEdit).toBe(true);
   });
 
-  it('settles load() without waiting on stale older refreshPermissions() and falls back to read-only if the latest refresh fails', async () => {
-    const made = await openCourse('private');
-    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
-    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
-    await otherWorkspace.load();
-    const store = new CourseStore(otherWorkspace, made.courseId);
+  it('falls back to read-only when the refresh of a demotion fails, not to what it read before', async () => {
+    const { made, store, units, asked, permissions, loading } = await loadingOver(1, 'loaded');
+    await roleOfOther(made, 'viewer');
+    await settle();
+    expect(permissions).toHaveBeenCalledTimes(1);
+    units.answer([]);
+    await settle();
+    expect(store.status).toBe('loading');
+    asked[0]?.refuse(unavailable);
+    await loading;
+    isReadOnly(store);
+  });
 
-    try {
-      // 1. Stale slow `refreshPermissions()` A (`seq = 2`) must not block `load()` once newer B (`seq = 3`) applies.
-      let releaseUnits1 = (): void => undefined;
-      vi.spyOn(made.other.course, 'units').mockReturnValueOnce(
-        new Promise<CourseUnit[]>((resolve) => {
-          releaseUnits1 = () => {
-            resolve([]);
-          };
-        }),
-      );
-      const realPerms = made.other.myPermissions.bind(made.other);
-      let resolveSlowStaleA: ((perms: ContainerPermissions) => void) | undefined;
-      let calls = 0;
-      const permSpy = vi.spyOn(made.other, 'myPermissions').mockImplementation((id) => {
-        calls += 1;
-        if (calls === 1) {
-          return new Promise<ContainerPermissions>((resolve) => {
-            resolveSlowStaleA = resolve;
-          });
-        }
-        return realPerms(id);
-      });
+  it('is not kept loading by a stalled older refresh once the newer one failed, nor opened by it later', async () => {
+    const { made, store, units, asked, permissions, loading } = await loadingOver(2, 'loaded');
+    await roleOfOther(made, 'commenter');
+    await roleOfOther(made, 'viewer');
+    await settle();
+    expect(permissions).toHaveBeenCalledTimes(2);
+    units.answer([]);
+    await settle();
+    expect(store.status).toBe('loading');
+    asked[1]?.refuse(unavailable);
+    await loading;
+    isReadOnly(store);
 
-      const loading1 = store.load();
-      await settle();
-
-      // Trigger slow `refreshPermissions()` A (`seq = 2`) then fast `refreshPermissions()` B (`seq = 3`).
-      await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
-      await made.backend.setMemberRole(made.courseId, made.other.userId, 'editor');
-      await settle();
-
-      // Release `units()` while A (`seq = 2`) is STILL unresolved -> `load()` settles immediately because `appliedSeq === 3 >= 2`.
-      releaseUnits1();
-      await loading1;
-      expect([store.status, store.canEdit]).toEqual(['ready', true]);
-      resolveSlowStaleA?.({ ...READ_ONLY_PERMISSIONS, canEdit: false });
-      await settle();
-      expect(store.canEdit).toBe(true);
-
-      // 2. If a demotion's `refreshPermissions()` is the latest request and fails, `load()` falls back to read-only instead of exposing stale `canEdit: true`.
-      permSpy.mockReset();
-      let releaseUnits2 = (): void => undefined;
-      vi.spyOn(made.other.course, 'units').mockReturnValueOnce(
-        new Promise<CourseUnit[]>((resolve) => {
-          releaseUnits2 = () => {
-            resolve([]);
-          };
-        }),
-      );
-      let permCall2 = 0;
-      let rejectLatestRefresh: ((err: Error) => void) | undefined;
-      permSpy.mockImplementation((id) => {
-        permCall2 += 1;
-        if (permCall2 === 1) {
-          return new Promise<ContainerPermissions>((_, reject) => {
-            rejectLatestRefresh = reject;
-          });
-        }
-        return realPerms(id);
-      });
-
-      const loading2 = store.load();
-      await settle();
-
-      // Demote to `viewer` while `loading2` already read `canEdit: true` (`permCall2 === 1`), starting `permCall2 === 2`.
-      await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
-      await settle();
-      releaseUnits2();
-      await settle();
-      expect(store.status).toBe('loading');
-
-      rejectLatestRefresh?.(new BackendError(500, { detail: 'permissions unavailable' }));
-      await loading2;
-
-      expect(store.status).toBe('ready');
-      expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
-      expect(store.canEdit).toBe(false);
-
-      // 3. Stalled older refresh A (`seq` superseded) must NOT keep `load()` stuck in `'loading'` once newer refresh B fails.
-      permSpy.mockReset();
-      let releaseUnits3 = (): void => undefined;
-      vi.spyOn(made.other.course, 'units').mockReturnValueOnce(
-        new Promise<CourseUnit[]>((resolve) => {
-          releaseUnits3 = () => {
-            resolve([]);
-          };
-        }),
-      );
-      await made.backend.setMemberRole(made.courseId, made.other.userId, 'editor');
-      await settle();
-
-      let permCall3 = 0;
-      let resolveStalledA: ((perms: ContainerPermissions) => void) | undefined;
-      let rejectNewerB: ((err: Error) => void) | undefined;
-      permSpy.mockImplementation((id) => {
-        permCall3 += 1;
-        // `loading3` reads permissions from `container()`; WS refreshes start at call 1.
-        if (permCall3 === 1) {
-          // Stalled older refresh A: never resolves before `loading3` finishes.
-          return new Promise<ContainerPermissions>((resolve) => {
-            resolveStalledA = resolve;
-          });
-        }
-        if (permCall3 === 2) {
-          // Newer refresh B: fails with 500, superseding stalled A.
-          return new Promise<ContainerPermissions>((_, reject) => {
-            rejectNewerB = reject;
-          });
-        }
-        return realPerms(id);
-      });
-
-      const loading3 = store.load();
-      await settle();
-
-      // Trigger refresh A (`permCall3 === 2`) then refresh B (`permCall3 === 3`), release `units()`, and fail B while A stays stalled.
-      await made.backend.setMemberRole(made.courseId, made.other.userId, 'commenter');
-      await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
-      await settle();
-      releaseUnits3();
-      await settle();
-      expect(store.status).toBe('loading');
-
-      rejectNewerB?.(new BackendError(500, { detail: 'newer refresh failed' }));
-      await loading3;
-
-      expect(store.status).toBe('ready');
-      expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
-      expect(store.canEdit).toBe(false);
-
-      // Even when stalled A eventually resolves with `canEdit: true`, `#failedSeq` rejects it.
-      resolveStalledA?.({ ...READ_ONLY_PERMISSIONS, canEdit: true, canComment: true });
-      await settle();
-      expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
-      expect(store.canEdit).toBe(false);
-    } finally {
-      store.close();
-      made.store.close();
-    }
+    // Even when the stalled one resolves with `canEdit: true`, `#failedSeq` rejects it.
+    asked[0]?.answer({ ...READ_ONLY_PERMISSIONS, canEdit: true, canComment: true });
+    await settle();
+    isReadOnly(store);
   });
 });

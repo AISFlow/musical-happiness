@@ -246,6 +246,7 @@ describe('an address pasted over chosen text', () => {
     ['a script, its scheme broken up', 'java\tscript:alert(1)'],
     ['data', 'data:text/html,<b>x</b>'],
     ['a file of the disk', 'file:///etc/passwd'],
+    ['a scheme a link may not have', 'ftp://files.example.com/a.zip'],
     ["a file's name", 'README.md'],
     ['words around an address', `see ${ADDRESS}`],
     ['two addresses', `${ADDRESS} ${ADDRESS}`],
@@ -270,6 +271,15 @@ describe('an address pasted at the caret', () => {
     expect(stored(editor)).toEqual(
       doc(paragraph(text('see '), text(value, link(href)), text(' now'))),
     );
+  });
+
+  it('is no link where its scheme makes it longer than one may be', () => {
+    const editor = create(paragraph(text('x')));
+    const domain = `${'a'.repeat(2041)}.com`;
+    editor.commands.insertContent(`${domain} `);
+    expect(editor.getText()).toContain(domain);
+    expect(JSON.stringify(stored(editor))).not.toContain('"href"');
+    expect(validateDoc(stored(editor))).toEqual([]);
   });
 });
 
