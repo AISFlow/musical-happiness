@@ -79,6 +79,22 @@
   );
 
   const opened = (): Opened => ({ item, highlights, sections: sections?.() ?? [] });
+
+  /** An article being sent, or sent and not seen to its end, is shown as it was left. */
+  function openSend(): void {
+    const send = store.sends.of(item.id);
+    if (!send || send.seen) {
+      store.sends.forget(item.id);
+      sending = undefined;
+    }
+    sending ??= opened();
+    sendOpen = true;
+  }
+
+  function turnSend(open: boolean): void {
+    sendOpen = open;
+    if (!open) store.sends.closed(item.id);
+  }
 </script>
 
 <div class="made" role="group" aria-label={m.reader_export_label()}>
@@ -112,10 +128,7 @@
       size="sm"
       class="roomy:min-h-touch"
       data-testid="reader-send-open"
-      onclick={() => {
-        sending = opened();
-        sendOpen = true;
-      }}
+      onclick={openSend}
     >
       <SendIcon aria-hidden="true" />
       {m.reader_send_open()}
@@ -139,12 +152,12 @@
 </div>
 
 {#if workspace && onNavigate}
-  <LazyDialog chunk={sendChunk} bind:open={sendOpen}>
+  <LazyDialog chunk={sendChunk} bind:open={() => sendOpen, turnSend}>
     {#snippet children(ReaderSendDialog)}
       {#key sending}
         {#if sending}
           <ReaderSendDialog
-            bind:open={sendOpen}
+            bind:open={() => sendOpen, turnSend}
             {workspace}
             {store}
             item={sending.item}

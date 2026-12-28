@@ -27,6 +27,7 @@ import { ReaderHighlighting } from './reader-highlighting.ts';
 import { ReaderMarks } from './reader-marks.svelte.ts';
 import { ReaderNarrowing } from './reader-narrowing.svelte.ts';
 import { readerProblem, snapshotProblem } from './reader-problem.ts';
+import { ReaderSends } from './reader-sends.svelte.ts';
 
 export class ReaderStore {
   readonly workspaceId: string;
@@ -34,6 +35,7 @@ export class ReaderStore {
   readonly marks = new ReaderMarks(this);
   readonly narrowing = new ReaderNarrowing(this);
   readonly highlighting = new ReaderHighlighting(this);
+  readonly sends = new ReaderSends();
 
   feeds = $state.raw<ReaderFeed[]>([]);
   counts = $state.raw(NO_READER_COUNTS);

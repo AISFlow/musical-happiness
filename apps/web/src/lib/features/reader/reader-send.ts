@@ -6,7 +6,7 @@
  */
 import { JOURNAL } from '$lib/api/contract-bounds.ts';
 import { isAllowedHref } from '$lib/editor/schema-rules.ts';
-import { validateDoc, type DocNode } from '$lib/editor/schema.ts';
+import { MAX_BODY_BYTES, storedSize, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import { createTargets } from '$lib/logic/command-palette-create.ts';
 import { PAGE_TITLE_MAX } from '$lib/logic/page-tree.ts';
 import { oneLine, sourceOf } from '$lib/logic/reader-digest.ts';
@@ -28,32 +28,45 @@ export const TITLE_MAX: Readonly<Record<SendKind, number>> = {
 /** How many containers are asked about at once. */
 const AT_ONCE = 6;
 
-async function mayWrite(workspace: Workspace, containerId: string): Promise<boolean> {
+/** A container to send to, and whether the reader becomes a member of it by writing there. */
+export interface SendTarget extends Container {
+  readonly joins: boolean;
+}
+
+/** `container` where the reader may write in it: as they are, or, where it is open, by joining it. */
+async function targetOf(
+  workspace: Workspace,
+  container: Container,
+): Promise<SendTarget | undefined> {
   try {
-    return (await workspace.backend.myPermissions(containerId)).canEdit;
+    const { canEdit, joinPermissions } = await workspace.backend.myPermissions(container.id);
+    return canEdit || joinPermissions?.canEdit ? { ...container, joins: !canEdit } : undefined;
   } catch (error) {
     // Gone, or no longer the reader's: none to write in. Anything else is no answer.
     if (isProcessingSuspended(error)) throw error;
-    if (isBackendError(error) && [403, 404].includes(error.status)) return false;
+    if (isBackendError(error) && [403, 404].includes(error.status)) return undefined;
     throw error;
   }
 }
 
-/** The wikis or the journals of the workspace the reader may write in, in the sidebar's order. */
+/**
+ * The wikis or the journals of the workspace the reader may write in, in the sidebar's order:
+ * first those they are in, so that nobody joins one they did not choose.
+ */
 export async function sendTargets(
   workspace: Workspace,
   workspaceId: string,
   kind: SendKind,
-): Promise<Container[]> {
+): Promise<SendTarget[]> {
   if (!stillIn(workspace, workspaceId)) return [];
   const listed = createTargets(kind, workspace.containers, { workspaceId, shownId: undefined });
-  const writable: Container[] = [];
+  const writable: SendTarget[] = [];
   for (let at = 0; at < listed.length; at += AT_ONCE) {
     const some = listed.slice(at, at + AT_ONCE);
-    const may = await Promise.all(some.map(({ id }) => mayWrite(workspace, id)));
-    writable.push(...some.filter((_, index) => may[index]));
+    const asked = await Promise.all(some.map((container) => targetOf(workspace, container)));
+    writable.push(...asked.filter((target) => target !== undefined));
   }
-  return writable;
+  return [...writable.filter(({ joins }) => !joins), ...writable.filter(({ joins }) => joins)];
 }
 
 export interface SendOptions {
@@ -98,6 +111,25 @@ export function articleDoc(
   const said = highlights.length > 0 ? passages : paragraphs(item.excerpt);
   const content = [...(source ? sourceLine(item) : []), ...said];
   return { type: 'doc', content: content.length > 0 ? content : [{ type: 'paragraph' }] };
+}
+
+/** Whether a page or an entry holds as much as `body`: so many bytes and so many nodes. */
+export const fits = (body: DocNode): boolean =>
+  storedSize(body) <= MAX_BODY_BYTES && validateDoc(body).length === 0;
+
+/** Goes in where the article is sent, joining it where that is what lets the reader write. */
+export async function enter(
+  workspace: Workspace,
+  workspaceId: string,
+  target: SendTarget,
+): Promise<void> {
+  const here = (): void => {
+    if (!stillIn(workspace, workspaceId)) throw new Error('the workspace was left');
+  };
+  here();
+  if (!target.joins) return;
+  await workspace.backend.joinContainer(target.id);
+  here();
 }
 
 /** Makes the page or the entry with its body in one request, and says where it is. */

@@ -2,10 +2,11 @@
   Sends an article on: a new page of a wiki or a new entry of a journal, made of its
   highlights (its summary where none is picked), with its source and the notes if wanted.
   Only where the reader may write is offered, never a diary (`sendTargets`). Once it is
-  made, the way to it takes the place of the form.
+  made, the way to it takes the place of the form. The sending is the store's (`ReaderSends`):
+  the dialog may be closed over it, and opened again shows the same one.
 -->
 <script lang="ts">
-  import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
 
   import { focusAdrift, focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -24,11 +25,14 @@
   import { answerLost } from './reader-problem.ts';
   import {
     articleDoc,
+    enter,
+    fits,
     SEND_KINDS,
     sendArticle,
     sendTargets,
     TITLE_MAX,
     type SendKind,
+    type SendTarget,
   } from './reader-send.ts';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
@@ -55,14 +59,15 @@
   };
 
   let kind = $state<SendKind>('page');
-  let title = $state(untrack(() => cutText(oneLine(item.title), TITLE_MAX.page)));
+  /** The title as it was written here; until then it is the article's. */
+  let typed = $state<string>();
   let leftOut = $state.raw<readonly string[]>([]);
   let source = $state(true);
   let notes = $state(true);
-  let places = $state.raw<Record<SendKind, Container[]>>();
+  let places = $state.raw<Record<SendKind, SendTarget[]>>();
   let chosen = $state<string>();
-  let sending = $state(false);
-  let sent = $state.raw<{ kind: SendKind; into: string; place: SentPlace }>();
+  /** Whether it is sent from the form shown here, and not from one opened before. */
+  let begun = $state(false);
   let problem = $state('');
   let onward = $state<HTMLElement | null>(null);
   let gone = false;
@@ -70,6 +75,18 @@
   const offered = $derived(places?.[kind] ?? []);
   const target = $derived(offered.find(({ id }) => id === chosen) ?? offered[0]);
   const picked = $derived(highlights.filter(({ id }) => !leftOut.includes(id)));
+  const named = $derived(oneLine(item.title));
+  const title = $derived(cutText(typed ?? named, TITLE_MAX[kind]));
+  const body = $derived(articleDoc(item, picked, { source, notes }));
+  const tooLong = $derived(!fits(body));
+
+  const send = $derived(store.sends.of(item.id));
+  const sending = $derived(send?.state === 'going');
+  const sent = $derived(send?.state === 'made' ? send : undefined);
+  const said = $derived(problem || (send?.state === 'refused' ? send.problem : ''));
+  const dirty = $derived(
+    !sent && ((typed ?? named) !== named || leftOut.length > 0 || !source || !notes),
+  );
 
   const nameOf = (container: Container): string =>
     container.title.trim() ||
@@ -91,31 +108,36 @@
 
   function choose(next: SendKind): void {
     kind = next;
-    title = cutText(title, TITLE_MAX[next]);
+    // What was refused was the other one.
+    store.sends.forget(item.id);
   }
 
-  async function send(): Promise<void> {
-    if (sending || !target || title.trim() === '') return;
-    const [as, id, into] = [kind, target.id, nameOf(target)];
-    const draft = { title: title.trim(), body: articleDoc(item, picked, { source, notes }) };
-    sending = true;
-    problem = '';
-    let failed = '';
-    try {
-      const place = await sendArticle(workspace, store.workspaceId, as, id, draft);
-      sent = { kind: as, into, place };
-    } catch (error) {
-      if (workspace.ends(error)) return;
-      failed = answerLost(error)
-        ? m.reader_send_unsure({ title: into })
-        : problemLine(error, m.reader_send_failed);
-      problem = failed;
-    } finally {
-      sending = false;
-    }
+  async function submit(): Promise<void> {
+    if (sending || !target || tooLong || title.trim() === '') return;
+    const [as, to, into] = [kind, target, nameOf(target)];
+    const draft = { title: title.trim(), body };
+    begun = true;
+    let asked = false;
+    const came = await store.sends.run(
+      item.id,
+      { kind: as, into },
+      async () => {
+        await enter(workspace, store.workspaceId, to);
+        asked = true;
+        return sendArticle(workspace, store.workspaceId, as, to.id, draft);
+      },
+      (error) => {
+        if (workspace.ends(error)) return undefined;
+        // Lost on the way in, nothing was made yet.
+        return asked && answerLost(error)
+          ? m.reader_send_unsure({ title: into })
+          : problemLine(error, m.reader_send_failed);
+      },
+    );
+    if (!came) return;
     // Closed meanwhile, what came of it is said over the article.
     if (gone || !open) {
-      store.say(failed || m.reader_send_done({ title: into }));
+      store.say(came.state === 'refused' ? came.problem : m.reader_send_done({ title: into }));
       return;
     }
     // The button pressed is gone with the form: the way on takes the focus it had.
@@ -144,7 +166,7 @@
   </label>
 {/snippet}
 
-{#snippet form()}
+{#snippet where()}
   <div class="flex items-center gap-1.5" role="group" aria-label={m.reader_send_as()}>
     {#each SEND_KINDS as one (one)}
       <button
@@ -182,15 +204,29 @@
         <option value={one.id}>{nameOf(one)}</option>
       {/each}
     </select>
+    {#if target.joins}
+      <p class="text-xs text-muted-foreground" role="status" data-testid="reader-send-joins">
+        {m.reader_send_joins()}
+      </p>
+    {/if}
   {:else}
     <p class="text-sm text-muted-foreground" data-testid="reader-send-none">
       {kinds[kind].none()}
     </p>
   {/if}
+{/snippet}
+
+{#snippet form()}
+  {@render where()}
   <label class="grid gap-1 text-sm">
     {m.reader_send_name()}
     <Input
-      bind:value={title}
+      bind:value={
+        () => title,
+        (value: string) => {
+          typed = value;
+        }
+      }
       maxlength={TITLE_MAX[kind]}
       disabled={sending}
       data-testid="reader-send-title"
@@ -231,6 +267,11 @@
       {item.excerpt.trim() ? m.reader_send_summary() : m.reader_send_no_summary()}
     </p>
   {/if}
+  {#if tooLong}
+    <p class="text-sm text-destructive" role="alert" data-testid="reader-send-too-long">
+      {m.reader_send_too_long()}
+    </p>
+  {/if}
 {/snippet}
 
 <ReaderDialog
@@ -238,11 +279,15 @@
   testId="reader-send-dialog"
   title={m.reader_send_open()}
   description={m.reader_send_hint()}
-  holds={() => false}
+  holds={() => sending || dirty}
 >
   {#if sent}
     <p class="py-4 text-sm" role="status" data-testid="reader-send-done">
       {m.reader_send_done({ title: sent.into })}
+    </p>
+  {:else if send && sending && !begun}
+    <p class="py-4 text-sm" role="status" aria-busy="true" data-testid="reader-send-going">
+      {m.reader_send_going({ title: send.into })}
     </p>
   {:else if places}
     {@render form()}
@@ -251,8 +296,8 @@
       {m.reader_send_asking()}
     </p>
   {/if}
-  {#if problem}
-    <p class="text-sm text-destructive" role="alert" data-testid="reader-send-problem">{problem}</p>
+  {#if said}
+    <p class="text-sm text-destructive" role="alert" data-testid="reader-send-problem">{said}</p>
   {/if}
   {#snippet footer()}
     <Button
@@ -263,7 +308,7 @@
         open = false;
       }}
     >
-      {sent ? m.ui_close() : m.shared_cancel()}
+      {#if sending}{m.reader_send_leave()}{:else}{sent ? m.ui_close() : m.shared_cancel()}{/if}
     </Button>
     {#if sent}
       {@const { kind: made, place } = sent}
@@ -276,14 +321,14 @@
       >
         {kinds[made].go()}
       </Button>
-    {:else if places}
+    {:else if places && (begun || !sending)}
       <Button
         size="sm"
         class="roomy:min-h-touch"
-        disabled={sending || !target || title.trim() === ''}
+        disabled={sending || !target || tooLong || title.trim() === ''}
         aria-busy={sending ? true : undefined}
         data-testid="reader-send-submit"
-        onclick={() => void send()}
+        onclick={() => void submit()}
       >
         {sending ? m.reader_send_working() : m.reader_send_submit()}
       </Button>
