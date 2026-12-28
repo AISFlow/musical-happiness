@@ -55,6 +55,17 @@ pub(crate) struct Space {
     pub(crate) th: TestServer,
 }
 
+/// A token of the space's owner that writes and was given the space.
+pub(crate) async fn agent_of_the_space(th: &TestServer) -> Client {
+    let asked = json!({
+        "name": "agent", "scope": "write",
+        "allowPersonalSpace": true, "password": PASSWORD,
+    });
+    let issued = th.client.post("/users/me/api-tokens", &asked).await;
+    let issued: IssuedApiToken = issued.created_json();
+    th.client_with_token(&issued.token)
+}
+
 pub(crate) async fn a_space_with_a_diary() -> Space {
     let (th, ws) = in_a_space().await;
     let client = &th.client;
@@ -79,17 +90,7 @@ pub(crate) async fn a_space_with_a_diary() -> Space {
             .await,
         "the background work ends"
     );
-    let issued: IssuedApiToken = client
-        .post(
-            "/users/me/api-tokens",
-            &json!({
-                "name": "agent", "scope": "write",
-                "allowPersonalSpace": true, "password": PASSWORD,
-            }),
-        )
-        .await
-        .created_json();
-    let agent = th.client_with_token(&issued.token);
+    let agent = agent_of_the_space(&th).await;
 
     Space {
         ws,
