@@ -1,6 +1,6 @@
 # 서버 설정
 
-작성일: 2026-11-11 05:05 KST, 최종 수정일: 2026-12-13. 이 문서는 `fvoci-server`가 읽는 전체 설정을 정리합니다. 구현 코드는 `crates/server/src/config.rs`에 있습니다.
+작성일: 2026-11-11 05:05 KST, 최종 수정일: 2026-12-28. 이 문서는 `fvoci-server`가 읽는 전체 설정을 정리합니다. 구현 코드는 `crates/server/src/config.rs`에 있습니다.
 
 설정 키를 추가하거나 바꾸면 같은 커밋에서 이 문서를 함께 수정하십시오. `crates/server/src/config/tests.rs`의 `the_configuration_document_lists_every_key` 단위 시험이 아래 세 항목의 일치를 검사합니다:
 
@@ -19,7 +19,7 @@
    - 값의 타입이 틀리면 서버는 시작을 거절합니다(`file_storage_s3`가 객체도 `null`도 아닌 경우 포함).
 2. **환경 변수**: `FVOCI_` 뒤에 키 이름을 대문자로 이어 붙입니다(예: `FVOCI_SESSION_IDLE_DAYS`, `FVOCI_FILE_STORAGE_S3_BUCKET`). 표의 "환경 변수" 칸에 이름이 적힌 키만 덮어쓸 수 있습니다.
    - 숫자는 정수로 읽습니다.
-   - 불리언은 `true`, `1`, `t`, `yes`, `on`을 참으로, `false`, `0`, `f`, `no`, `off`를 거짓으로 읽습니다.
+   - 참·거짓 값은 `true`, `1`, `t`, `yes`, `on`을 참으로, `false`, `0`, `f`, `no`, `off`를 거짓으로 읽습니다.
    - 목록은 쉼표(`,`)로 나눕니다.
 3. **명령줄 인자**: `--port`, `--database-kind`, `--database-connection` 세 가지를 받습니다("명령줄 인자" 절 참고). 빈 문자열이나 0은 무시합니다.
 
@@ -71,13 +71,13 @@ WebSocket 알림, 로그인 제한, 열린 업로드 한도, 임시 업로드 �
 | `database_max_connections` | `FVOCI_DATABASE_MAX_CONNECTIONS` | 정수(1 이상) | `20` | 서버가 여는 데이터베이스 연결 풀의 최대 연결 수. 0이면 시작하지 않습니다 |
 | `database_connect_attempts` | `FVOCI_DATABASE_CONNECT_ATTEMPTS` | 정수(0 이상) | `5` | 시작할 때 DB에 닿으려고 해 보는 횟수. 0이어도 한 번은 해 봅니다 |
 | `server_lock_wait_seconds` | `FVOCI_SERVER_LOCK_WAIT_SECONDS` | 정수(0 이상) | `30` | 시작할 때 다른 프로세스가 쥔 서버 잠금(위)을 기다리는 시간(초). 지나면 시작을 거절합니다. 0이면 기다리지 않습니다. 재시작에서 앞선 서버가 내려가는 시간보다 길게 둡니다 |
-| `org_creation` | `FVOCI_ORG_CREATION` | 문자열 | `"first_user_only"` | 서버가 조직을 하나만 두는가(`first_user_only`), 여럿을 받는가(`open`). 조직의 행은 행 단위 보안 정책이 갈라 둡니다. 서버가 붙는 DB 역할이 슈퍼유저이거나 `BYPASSRLS`이면 그 정책이 걸리지 않습니다: `open`이면 DB에 아무것도 만들기 전에 시작을 거부하고, `first_user_only`면 경고를 남기고 시작합니다. 그 밖의 값은 시작 오류입니다. 가입(`register`)이 이 값을 따릅니다: `first_user_only`에서는 첫 사용자만 가입해 조직을 시작하고 그 뒤의 사람은 초대 링크로만 들어옵니다(403 `invitation_required`). `open`에서는 가입하는 사람마다 새 조직을 시작합니다 |
+| `org_creation` | `FVOCI_ORG_CREATION` | 문자열 | `"first_user_only"` | 서버가 조직을 하나만 두는가(`first_user_only`), 여럿을 받는가(`open`). 조직의 행은 PostgreSQL RLS가 갈라 둡니다. 서버가 붙는 DB 역할이 슈퍼유저이거나 `BYPASSRLS`이면 RLS가 걸리지 않습니다: `open`이면 DB에 아무것도 만들기 전에 시작을 거부하고, `first_user_only`면 경고를 남기고 시작합니다. 그 밖의 값은 시작 오류입니다. 가입(`register`)이 이 값을 따릅니다: `first_user_only`에서는 첫 사용자만 가입해 조직을 시작하고 그 뒤의 사람은 초대 링크로만 들어옵니다(403 `invitation_required`). `open`에서는 가입하는 사람마다 새 조직을 시작합니다 |
 
 `docker/compose.yaml` 설치의 백업·복원·갱신은 `docker/` 아래 세 스크립트로 수행합니다(상세 사용법은 각 스크립트 머리 주석 참고):
 
-- **공통 검증**: 세 스크립트는 `docker compose`가 `.env`나 compose 파일에서 오류나 경고를 내면 아무것도 바꾸지 않고 중단합니다. `.env` 값에 `$` 문자를 넣으려면 `$$`로 쓰거나 작은따옴표로 감싸십시오. 다만 기존 설치에서 `$NAME` 부분이 빈 값으로 치환돼 있었다면 그 부분을 지워야 이전에 적용된 값과 같게 유지되며, `$$`나 따옴표로 바꾸면 유효 키·비밀번호가 달라져 기존 봉인 값을 열지 못할 수 있습니다.
+- **공통 검증**: 세 스크립트는 `docker compose`가 `.env`나 compose 파일에서 오류나 경고를 내면 아무것도 바꾸지 않고 중단합니다. `.env` 값에 `$` 문자를 넣으려면 `$$`로 쓰거나 작은따옴표로 감싸십시오. 다만 기존 설치에서 `$NAME` 부분이 빈 값으로 치환돼 있었다면 그 부분을 지우십시오. 그래야 이전에 적용된 값이 그대로 유지됩니다. `$$`나 따옴표로 바꾸면 유효 키·비밀번호가 달라져 기존 봉인 값을 열지 못할 수 있습니다.
 - **`docker/backup.sh`**: DB(`pg_dump -Fc`), 로컬 파일 볼륨, `.env`와 compose 파일 사본을 소유자 전용 폴더(권한 `700`, 파일 `600`)에 저장합니다. `--keep-days`(기본 14일)보다 오래된 백업은 정리합니다. `file_storage`가 `s3`이면 DB만 백업하며 객체 사본은 `--offsite`로 함께 남깁니다.
-- **`docker/restore.sh`**: 빈 DB와 빈 파일 볼륨에만 복원합니다. 기존 fvoci 컨테이너, 비어 있지 않은 DB·볼륨, 파일 저장소 방식 불일치, 알려진 `FVOCI_SECRET_KEY` 불일치는 아무것도 바꾸지 않고 항상 거절합니다. 다른 프로젝트 백업은 `--other-project`로, 키 해시가 기록되지 않은 백업만 `--key-not-checked`로 우회할 수 있습니다. 복원 후 `up`으로 스키마를 올리고 관리 소켓의 `files/reconcile`로 파일 기록을 대조합니다.
+- **`docker/restore.sh`**: 빈 DB와 빈 파일 볼륨에만 복원합니다. 기존 `fvoci` 컨테이너, 비어 있지 않은 DB·볼륨, 파일 저장소 방식 불일치, 알려진 `FVOCI_SECRET_KEY` 불일치는 아무것도 바꾸지 않고 항상 거절합니다. 다른 프로젝트 백업은 `--other-project`로, 키 해시가 기록되지 않은 백업만 `--key-not-checked`로 우회할 수 있습니다. 복원 후 `up`으로 스키마를 올리고 관리 소켓의 `files/reconcile`로 파일 기록을 대조합니다.
 - **`docker/update.sh`**: 새 compose 파일과 `.env`를 검사한 뒤 `pull` → 새 이미지의 `--migrate --check` → 백업 → `fvoci` 중지 → `up`(이주) → `/api/v1/ready` 및 `/api/v1/ping` 커밋 확인 순서로 진행합니다. 직전 이미지에는 `fvoci-server:before-update-<프로젝트>-<UTC 시각>` 태그를 남깁니다.
 
 ### PostgreSQL 컨테이너 튜닝
@@ -144,12 +144,12 @@ PostgreSQL 17로 새 설치를 띄우거나 복원할 때는 `override.yaml`의 
 | `file_storage_path` | `FVOCI_FILE_STORAGE_PATH` | 문자열 | `"./files"` | `local`일 때 파일을 두는 디렉터리. 파일은 그 아래 `.tmp/writing`에 다 쓴 뒤 제자리로 옮깁니다(같은 파일시스템이라 원자적입니다. `tmp_path`와 상관없습니다). 이 DB의 서버만 씁니다: 관리 소켓의 파일 대조(`removeUnrecorded`)는 서버가 만드는 모양의 자리(`<조직>/<보드>/<비밀>`)에서 이 DB가 이름하지 않는 파일을 지웁니다. 준비 상태(`GET /api/v1/ready`)는 5초에 한 번까지 `<file_storage_path>/.fvoci-ready`를 같은 길로 써서 읽고 지워 보고, 디렉터리가 없으면 만듭니다 |
 | `max_file_bytes` | `FVOCI_MAX_FILE_BYTES` | 정수(1 이상, 바이트) | `104857600` | 올릴 수 있는 파일의 가장 큰 크기(100 MiB). 0이나 음수는 시작 오류입니다(예전에는 0이 "한도 없음"이었습니다). `upload_part_bytes` × 10,000(S3 멀티파트의 부분 수 한도)을 넘어도 시작 오류입니다. 단일 요청(`uploadFile`)과 TUS v1.0.0 재개 업로드(`tusCreate`/`tusPatch`) 모두 유효 `max_file_bytes`(요금제와 서버 설정 중 더 작은 값)를 넘으면 413(`file_too_large`)으로 거절합니다 |
 | `max_org_storage_bytes` | `FVOCI_MAX_ORG_STORAGE_BYTES` | 정수(`max_file_bytes` 이상, 바이트) | `53687091200` | 조직 하나가 저장할 수 있는 논리 파일·옛 판·열린 예약 바이트의 누적 상한(50 GiB, 휴지통 포함). 원자적 카운터(`org_storage`)로 검사하며 넘으면 507(`storage_full`, `limit`)으로 거절합니다. `max_file_bytes`보다 작으면 시작 오류입니다 |
-| `file_storage_s3.access_key_id` | — | 문자열 | `""` | 액세스 키. **비워 두면 S3 클라이언트가 환경에서 자격을 읽는다**(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` 등. 아래 "S3 구성 예시") |
+| `file_storage_s3.access_key_id` | — | 문자열 | `""` | 액세스 키. **비워 두면 S3 클라이언트가 환경에서 자격을 읽습니다**(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` 등. 아래 "S3 구성 예시") |
 | `file_storage_s3.secret_access_key` | — | 문자열 | `""` | 비밀 키. `access_key_id`가 있을 때만 씁니다. 로그에 남기지 않습니다 |
 | `file_storage_s3.bucket` | `FVOCI_FILE_STORAGE_S3_BUCKET` | 문자열 | `""` | 버킷. `s3`이면 비어 있을 수 없습니다. 자격에는 읽고 쓰고 지우는 것 말고 버킷을 나열하는 권한(`s3:ListBucket`)도 있어야 합니다: 없는 파일을 물으면 그것 없이는 403이 오고, 준비 상태(`GET /api/v1/ready`)는 작은 파일(`<key_prefix>/.fvoci-ready`)을 써서 읽고 지워 봅니다(5초에 한 번까지). 그래서 자격은 그 키에도 쓰고 읽고 지울 수 있어야 합니다. 버전 관리가 켜진 버킷에서는 검사마다 그 키에 옛 판과 지움 표시가 쌓이므로, 그 키에 옛 판을 하루 뒤 지우는 수명 주기 규칙(NoncurrentVersionExpiration, ExpiredObjectDeleteMarker)을 겁니다. 또한 버전 관리를 켰다면 접두어 전체에도 `NoncurrentVersionExpiration`과 `ExpiredObjectDeleteMarker`를 함께 겁니다: 그러지 않으면 보드·조직·계정이 영구 삭제된 뒤에도 객체의 옛 판 바이트가 버킷에 남습니다 |
 | `file_storage_s3.key_prefix` | `FVOCI_FILE_STORAGE_S3_KEY_PREFIX` | 문자열 | `""` | 모든 객체 키 앞에 붙는 접두어. 앞뒤의 `/`는 떼고 씁니다. 버킷의 이 접두어 아래는 이 DB의 서버만 씁니다(`file_storage_path`의 파일 대조와 같습니다) |
 | `file_storage_s3.region` | `FVOCI_FILE_STORAGE_S3_REGION` | 문자열 | `""` | 버킷의 리전. 비우면 S3 클라이언트의 기본값입니다 |
-| `file_storage_s3.endpoint` | `FVOCI_FILE_STORAGE_S3_ENDPOINT` | 문자열 | `""` | AWS가 아닌 S3 호환 저장소의 호스트(포트 포함, 스킴 없이). 있으면 경로 방식(`호스트/버킷/키`)으로 부릅니다. 비우면 AWS다 |
+| `file_storage_s3.endpoint` | `FVOCI_FILE_STORAGE_S3_ENDPOINT` | 문자열 | `""` | AWS가 아닌 S3 호환 저장소의 호스트(포트 포함, 스킴 없이). 있으면 경로 방식(`호스트/버킷/키`)으로 부릅니다. 비우면 AWS입니다 |
 | `file_storage_s3.https` | `FVOCI_FILE_STORAGE_S3_HTTPS` | 참·거짓 | `false` | `endpoint`에 HTTPS로 닿는지. 거짓이면 HTTP도 허락합니다 |
 | `file_storage_s3.server_side_encryption` | `FVOCI_FILE_STORAGE_S3_SERVER_SIDE_ENCRYPTION` | 참·거짓 | `false` | 참이면 저장하는 객체에 서버 쪽 암호화(SSE-S3, `AES256`)를 청합니다(서명한 업로드도 그 헤더를 서명합니다). R2는 이 헤더를 받지 않고 모든 객체를 스스로 암호화하니 R2에서는 거짓으로 둡니다 |
 | `file_storage_s3.timeout_ms` | `FVOCI_FILE_STORAGE_S3_TIMEOUT_MS` | 정수(밀리초) | `0` | S3 요청 하나의 시간 제한(연결부터 답의 마지막 바이트까지). 0 이하면 답의 첫 바이트와 이어지는 바이트를 30초씩 기다리고, 요청 하나는 한 시간까지 갑니다(움직이는 긴 내려받기는 끊지 않습니다). 어느 쪽이든 연결은 5초, 실패한 요청은 두 번까지 다시 보내되 처음 보낸 뒤 10초가 지나면 다시 보내지 않습니다. 4초 넘게 답이 없는 요청은 준비 검사가 버킷을 다시 확인하게 합니다 |
@@ -179,7 +179,8 @@ AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… fvoci-server --config config.jso
 `file_storage_s3` 키 가운데 자격 증명(`access_key_id`, `secret_access_key`)을 제외한 항목은 `FVOCI_FILE_STORAGE_S3_<KEY>` 환경 변수로도 덮어쓸 수 있습니다.
 
 **멀티파트 업로드 중단 수명 주기 규칙**: 청크 업로드(`createUpload`)는 S3 멀티파트 업로드로 처리합니다.
-서버는 5분마다 만료 업로드를 정리하고 시작 24시간이 지난 주인 없는 멀티파트 업로드를 중단하지만, 서버가 오래 멈추면 고아 멀티파트 업로드가 버킷에 남아 저장 요금이 발생할 수 있습니다.
+서버는 5분마다 만료 업로드를 정리하고, 시작 24시간이 지난 주인 없는 멀티파트 업로드를 중단합니다.
+서버가 오래 멈추면 주인 없는 멀티파트 업로드가 버킷에 남아 저장 요금이 발생할 수 있습니다.
 따라서 AWS S3 버킷에는 `AbortIncompleteMultipartUpload`(2일 권장) 규칙을 설정하십시오. 아래 명령은 기존 수명 주기 규칙이 없는 버킷용 예시입니다. 기존 규칙이 있으면 먼저 `aws s3api get-bucket-lifecycle-configuration --bucket <버킷>`으로 규칙을 조회해 병합한 뒤 적용하십시오:
 
 ```sh
@@ -188,7 +189,8 @@ aws s3api put-bucket-lifecycle-configuration --bucket <버킷> --lifecycle-confi
 ```
 
 Cloudflare R2 버킷에는 서버의 24시간 경과 주인 없는 멀티파트 중단 뒤 안전망으로 **7일 후 미완료 멀티파트 업로드 중단 규칙**이 기본 설정돼 있어야 합니다.
-객체 읽기·쓰기용 R2 토큰은 수명 주기 규칙 조회 권한이 없어(403) 서버가 이를 자동 검사하지 않으므로, 버킷 관리 권한을 가진 계정에서 읽기 전용 명령 한 번으로 직접 확인하십시오([출처](https://developers.cloudflare.com/r2/buckets/object-lifecycles/), 2026-12-08 확인):
+객체 읽기·쓰기용 R2 토큰은 수명 주기 규칙 조회 권한이 없으므로(403) 서버가 이를 자동 검사하지 않습니다.
+버킷 관리 권한을 가진 계정에서 읽기 전용 명령 한 번으로 직접 확인하십시오([출처](https://developers.cloudflare.com/r2/buckets/object-lifecycles/), 2026-12-08 확인):
 
 ```sh
 wrangler r2 bucket lifecycle list <bucket>
@@ -264,7 +266,7 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 | `max_concurrent_large_bodies` | `FVOCI_MAX_CONCURRENT_LARGE_BODIES` | 정수(1 이상) | `8` | JSON을 받는 경로가 한꺼번에 읽고 푸는 64 KiB 넘는 본문의 서버 전체 수. 세션이나 쓰는 토큰의 본문은 실제로 보낸 것이 64 KiB를 넘는 순간 자리를 하나 잡고(밝힌 `Content-Length`로는 잡지 않습니다), 처리기가 답할 때까지 쥡니다. 자리가 없으면 429(`large_bodies_busy`)로 거절하고, `Retry-After`는 길을 막은 자리 가운데 가장 최근 것이 지금까지 쥐어진 시간과 최근에 자리가 쥐어진 시간 가운데 긴 쪽(1–60초)입니다. 그런 본문은 다 올 때까지 계속 와야 하고, 아니면 408(`request_too_slow`)로 끊어 자리를 곧바로 돌려줍니다. 429와 408은 정해지는 즉시 답하고(HTTP/1.1에서는 답 뒤에 연결을 닫습니다), 클라이언트가 그동안 보내는 남은 본문은 답 뒤에서 5초·16 MiB까지 읽어 버립니다: 그러지 않으면 읽지 않은 본문을 두고 닫힌 연결이 답 대신 리셋으로 갈 수 있습니다. 5초 넘게 멈추면 끊습니다. 64 KiB를 넘기 전에는 11초(유예 10초와 64 KiB가 초당 64 KiB로 걸리는 1초) 안에 넘어야 합니다(그 앞에 서서 기다릴 수 없습니다). 자리를 잡은 뒤로는 그 앞의 64 KiB까지 쳐서 평균 초당 64 KiB(바닥, 0.5 Mbit/s)보다 뒤처지면 끊습니다. 유예 10초는 요청이 아니라 계정의 것입니다: 한 번에 그 계정의 본문 하나에만, 서버 전체로는 자리의 절반까지만 빌려 주고, 그것이 필요했던(바닥보다 1초 넘게 뒤처진) 본문이 끝나면 그 계정은 60초 동안 유예가 없습니다(12 MiB는 바닥으로 3분 12초, 유예까지 3분 22초를 쥘 수 있습니다). 그래서 자리 하나를 지키려면 요청을 어떻게 나눠 보내든 초당 64 KiB를 올려야 하고(자리를 다시 잡는 요청은 그 앞의 64 KiB로 1초를 삽니다), 유예가 덜어 주는 것은 계정마다 71초에 한 번 64 KiB로 11초입니다. 한 계정으로는 자리 하나에 초당 약 55 KiB, 두 자리에 초당 약 119 KiB(자리마다 약 59.5 KiB), 네 계정이 8자리를 다 쥐려면 초당 약 476 KiB(3.9 Mbit/s)가 들고, 계정이 아무리 많아도 유예는 4자리까지라 초당 약 279 KiB(2.3 Mbit/s)보다 싸지 않습니다. 다 온 본문은 처리기가 답할 때까지 자리를 쥐는데 이것은 바닥이 묶지 않습니다(AI 경로는 AI 호출 하나마다 최대 25초). 본문을 JSON 나무(`serde_json::Value`)로 풀면 본문의 약 21배가 듭니다(12 MiB 본문 하나에 268.4 MB를 쟀습니다). 문서(`body`), MCP 메시지, 대상이 거절한 본문의 오류 답이 그렇게 풀리고 본문의 버퍼가 12 MiB(길이를 밝히지 않으면 두 배씩 늘어 최대 16 MiB) 더 들므로, 최악의 메모리는 대략 `max_concurrent_large_bodies × max_request_bytes × 23`(기본 `8 × (268 MB + 16 MiB) ≈ 2.3 GB`)입니다. 다른 본문은 나무 없이 바로 풀어 그보다 훨씬 적습니다. 64 KiB 이하의 본문은 세지 않습니다(하나의 나무가 약 1.4 MB) |
 | `max_concurrent_large_bodies_per_account` | `FVOCI_MAX_CONCURRENT_LARGE_BODIES_PER_ACCOUNT` | 정수(1 이상) | `2` | 그 가운데 한 계정(세션이든 개인 API 토큰이든, 그 사용자)이 한꺼번에 보내는 수. 한 계정이 서버의 자리를 다 잡지 못하게 합니다. 넘으면 `Retry-After`와 함께 429(`large_bodies_busy`) |
 | `trash_retention_days` | `FVOCI_TRASH_RETENTION_DAYS` | 정수(1 이상 1000000 이하) | `30` | 지운 보드와 블록이 휴지통에 남아 되살릴 수 있는 날. 지나면 영구히 지웁니다. 어느 블록도(휴지통의 것까지) 가리키지 않는 파일도 그렇게 된 지 이만큼 지나면 지웁니다 |
-| `upload_part_bytes` | `FVOCI_UPLOAD_PART_BYTES` | 정수(5242880–5368709120, 바이트) | `8388608` | 시작 시 `max_file_bytes`와 `max_import_bytes` 상한(`upload_part_bytes` × 10,000) 검증에 쓰이는 기준값(8 MiB). 실제 S3/R2 멀티파트 업로드(`StreamingBlobSink`·TUS v1.0.0)는 이 값을 파트 크기로 쓰지 않고, Cloudflare R2의 동일 비-말단 파트 크기 규칙을 지키기 위해 고정 `10 MiB`(`10,485,760` B) 버퍼를 씁니다 |
+| `upload_part_bytes` | `FVOCI_UPLOAD_PART_BYTES` | 정수(5242880–5368709120, 바이트) | `8388608` | 시작 시 `max_file_bytes`와 `max_import_bytes` 상한(`upload_part_bytes` × 10,000) 검증에 쓰이는 기준값(8 MiB). 실제 S3/R2 멀티파트 업로드(`StreamingBlobSink`·TUS v1.0.0)는 이 값을 파트 크기로 쓰지 않습니다. Cloudflare R2는 마지막을 뺀 모든 파트의 크기가 같아야 하므로 고정 `10 MiB`(`10,485,760` B) 버퍼를 씁니다 |
 | `max_concurrent_large_uploads` | `FVOCI_MAX_CONCURRENT_LARGE_UPLOADS` | 정수(1 이상) | `8` | 서버 전체에서 동시에 진행할 수 있는 대용량(`> 10 MiB`) 업로드 수. 넘으면 `Retry-After`와 함께 429(`uploads_busy`)로 거절합니다. 최악 업로드 메모리 상한은 `max_in_flight_s3_parts × 10 MiB + max_concurrent_large_uploads × 10 MiB`(기본 `4 × 10 MiB + 8 × 10 MiB = 120 MiB`, 파일 크기와 무관한 O(1))이며 텍스트 추출 캡처는 RAM 대신 `tmp_path`로 스필합니다 |
 | `max_concurrent_large_uploads_per_org` | `FVOCI_MAX_CONCURRENT_LARGE_UPLOADS_PER_ORG` | 정수(1 이상) | `4` | 조직 하나가 동시에 진행할 수 있는 대용량(`> 10 MiB`) 업로드 수. 넘으면 `Retry-After`와 함께 429(`uploads_busy`)로 거절합니다 |
 | `max_in_flight_s3_parts` | `FVOCI_MAX_IN_FLIGHT_S3_PARTS` | 정수(1 이상) | `4` | S3/R2로 동시에 전송 중인 `10 MiB` 멀티파트 조각의 서버 전체 상한. 최악 메모리 공식(`parts × part size × concurrency`: 전송 중 파트 `max_in_flight_s3_parts × 10 MiB` + 활성 대용량 스트림 버퍼 `max_concurrent_large_uploads × 10 MiB`)을 직접 상한 짓습니다 |
@@ -324,7 +326,7 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 관리 소켓은 HTTP 리스너에 노출되지 않으며 운영자의 복구·관리 명령을 처리합니다:
 
 - **비밀번호 재설정 및 가입 확인**: `POST /api/v1/admin/users/{username}/password-reset`은 1시간 유효한 일회용 재설정 링크(URL 조각 `#`에 256비트 비밀, 서버에는 해시만 저장)를 발급합니다. `POST /api/v1/password-reset/complete` 완료 시 비밀번호를 바꾸고 모든 세션과 WebSocket을 닫습니다. 메일이 닿지 않는 가입은 `POST /api/v1/admin/users/{username}/email-verification`으로 직접 확인할 수 있습니다.
-- **계정 삭제와 즉시 소거**: 사용자가 계정 설정에서 삭제를 요청하면 30일 유예 기간 동안 로그인 시 취소 화면만 열리며, 유예 종료 후 매시간 정리 작업이 영구 소거합니다. 운영자는 `POST /api/v1/admin/users/{username}/erase`로 즉시 소거할 수 있습니다(유일한 서버 관리자 또는 다른 구성원이 있는 조직의 유일한 관리자는 409). 소거 시 개인 신원·세션·SSO 연결·`내 공간`·일기와 1인 단독 조직(첫 인스턴스 조직 제외)을 지우고, 공유 조직의 작성물은 `"탈퇴한 사용자"`로 남깁니다. 이미 내려받은 아카이브, 이미 보낸 메일, 서버 로그, 데이터베이스 백업에 남은 사본은 소거로 지울 수 없습니다.
+- **계정 삭제와 즉시 소거**: 사용자가 계정 설정에서 삭제를 요청하면 30일 유예 기간 동안 로그인 시 취소 화면만 열립니다. 유예가 끝나면 매시간 정리 작업이 계정을 영구 소거합니다. 운영자는 `POST /api/v1/admin/users/{username}/erase`로 즉시 소거할 수 있습니다(유일한 서버 관리자 또는 다른 구성원이 있는 조직의 유일한 관리자는 409). 소거 시 개인 신원·세션·SSO 연결·`내 공간`·일기와 1인 단독 조직(첫 인스턴스 조직 제외)을 지우고, 공유 조직의 작성물은 `"탈퇴한 사용자"`로 남깁니다. 이미 내려받은 아카이브, 이미 보낸 메일, 서버 로그, 데이터베이스 백업에 남은 사본은 소거로 지울 수 없습니다.
 - **이메일 주소 변경**: 사용자가 계정 설정에서 새 주소와 비밀번호를 입력하면 메일 활성 서버는 새 주소로 24시간 유효한 확인 링크(`/confirm-email#토큰`)를 보냅니다. 확인 완료 시 옛 주소로 7일간 유효한 되돌리기 링크가 포함된 알림을 보내며, 대기 중인 변경은 7일 뒤 만료합니다. 메일이 꺼진 서버에서는 비밀번호 확인만으로 즉시 바꾸며 중복 주소는 409(`email_taken`)로 거절합니다.
 
 
@@ -337,8 +339,8 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `metrics_address` | `FVOCI_METRICS_ADDRESS` | 문자열(`호스트:포트`) | `""` | Prometheus 지표를 내는 주소. 비어 있으면 지표를 모으지 않고 아무것도 듣지 않습니다. 주소가 있으면 API와 **다른 리스너**를 그 주소에 열고 `GET /metrics`만 Prometheus의 글 형식으로 답합니다(그 밖의 길은 404이고, 거절은 API와 같은 `application/problem+json`이며 그것이 가리키는 `/problems`의 글도 여기서 내줍니다). API의 리스너에는 지표의 길이 없습니다. 호스트는 이름(글자·숫자·`-`의 마디를 점으로 이은 것, 끝 마디는 글자로 시작), 점 넷의 IPv4, 괄호 안의 IPv6(`[::1]:9092`)이고 빠질 수 없습니다(`0x7f.1`, `127.1` 같은 다른 IPv4 표기는 받지 않습니다). 모든 인터페이스는 `0.0.0.0:9092`(IPv4)나 `[::]:9092`(IPv6)이고, `listen_loopback_only`가 참이면 모든 인터페이스에서 듣게 되는 주소(이 둘, `[::ffff:0.0.0.0]`, 그리로 풀리는 이름)는 시작 오류입니다. 그 밖의 주소는 적힌 대로 듣습니다. 포트는 0–65535의 수(앞에 0 없이)이고, 0은 빈 포트 아무것이며 고른 주소를 로그에 남깁니다. 꼴이 틀리면(`:9092`, `localhost`, 괄호 없는 IPv6, 영역이 붙은 IPv6, 서비스 이름) 무엇이 틀렸는지 말하며, 그 주소에서 들을 수 없으면(이미 쓰임, 이 기기의 주소가 아님) 시작하지 않습니다. 인증은 `metrics_token`을 따르고, `serve_https`와 관계없이 평문 HTTP다. 모니터링만 닿는 안쪽 주소(루프백, 사설망)에 묶습니다. 요청 로그에 남기지 않습니다. 긁을 때 DB를 세는 조회가 둘 있습니다: 열린 업로드는 5초에 한 번까지, 살아 있는 세션은 1분에 한 번까지(세션 표 전체를 훑습니다). 긁기가 아무리 잦아도 DB에 묻는 것은 그만큼입니다. 둘은 나란히 돌고 긁기는 각각 2초까지 기다리며, 같은 조회는 DB가 답할 때까지 동시에 하나입니다. 준비 상태(`GET /api/v1/ready`의 확인, 5초 동안 기억합니다)도 긁을 때 보고 `fvoci_ready`로 냅니다 |
-| `metrics_token` | `FVOCI_METRICS_TOKEN` | 문자열 | `""` | 지표 리스너의 `GET /metrics`가 요구하는 bearer 토큰. 비어 있으면 인증이 없습니다. 값이 있으면 `Authorization: Bearer <토큰>`이 맞아야 하고, 없거나 틀리면 401(`WWW-Authenticate: Bearer realm="metrics"`, 틀린 것에는 `error="invalid_token"`)이며 그때는 아무것도 읽지 않습니다. `Authorization` 머리글이 둘 이상이면 어느 것도 받지 않고 순서와 값에 상관없이 401(`error="invalid_request"`)입니다. 환경 변수가 빈 값이면 파일의 값을 둡니다. 글자열이 아닌 값(따옴표 없는 수)은 그 값을 되풀이하지 않는 오류로 시작하지 않습니다. 설정돼 있으면 32자 이상이어야 하고, 짧으면(환경 변수로 준 것도) 키 이름과 '32자 이상'만 말하고 값도 그 길이도 말하지 않는 오류로 시작하지 않습니다. 비교는 SHA-256 다이제스트를 일정 시간에 견줍니다. 글자는 RFC 6750의 것(영문자, 숫자, `-._~+/`, 끝의 `=`)만 받고, 아니면 시작하지 않습니다. 로그, 오류 문구, `Debug` 출력에 나오지 않습니다. 토큰이 있어도 평문 HTTP이므로 지표 리스너는 안쪽 주소에 둡니다 |
+| `metrics_address` | `FVOCI_METRICS_ADDRESS` | 문자열(`호스트:포트`) | `""` | Prometheus 지표를 내는 주소. 비어 있으면 지표를 모으지 않고 아무것도 듣지 않습니다. 주소가 있으면 API와 **다른 리스너**를 그 주소에 열고 `GET /metrics`만 Prometheus의 글 형식으로 답합니다(그 밖의 길은 404이고, 거절은 API와 같은 `application/problem+json`이며 그것이 가리키는 `/problems`의 글도 여기서 내줍니다). API의 리스너에는 지표의 길이 없습니다. 호스트는 이름(글자·숫자·`-`의 마디를 점으로 이은 것, 끝 마디는 글자로 시작), 점 넷의 IPv4, 괄호 안의 IPv6(`[::1]:9092`)이고 빠질 수 없습니다(`0x7f.1`, `127.1` 같은 다른 IPv4 표기는 받지 않습니다). 모든 인터페이스는 `0.0.0.0:9092`(IPv4)나 `[::]:9092`(IPv6)이고, `listen_loopback_only`가 참이면 모든 인터페이스에서 듣게 되는 주소(이 둘, `[::ffff:0.0.0.0]`, 그리로 풀리는 이름)는 시작 오류입니다. 그 밖의 주소는 적힌 대로 듣습니다. 포트는 0–65535의 수(앞에 0 없이)이고, 0은 빈 포트 아무것이며 고른 주소를 로그에 남깁니다. 꼴이 틀리면(`:9092`, `localhost`, 괄호 없는 IPv6, 영역이 붙은 IPv6, 서비스 이름) 무엇이 틀렸는지 말하며, 그 주소에서 들을 수 없으면(이미 쓰임, 이 기기의 주소가 아님) 시작하지 않습니다. 인증은 `metrics_token`을 따르고, `serve_https`와 관계없이 평문 HTTP입니다. 모니터링만 닿는 안쪽 주소(루프백, 사설망)에 묶습니다. 요청 로그에 남기지 않습니다. 긁을 때 DB를 세는 조회가 둘 있습니다: 열린 업로드는 5초에 한 번까지, 살아 있는 세션은 1분에 한 번까지(세션 표 전체를 훑습니다). 긁기가 아무리 잦아도 DB에 묻는 것은 그만큼입니다. 둘은 나란히 돌고 긁기는 각각 2초까지 기다리며, 같은 조회는 DB가 답할 때까지 동시에 하나입니다. 준비 상태(`GET /api/v1/ready`의 확인, 5초 동안 기억합니다)도 긁을 때 보고 `fvoci_ready`로 냅니다 |
+| `metrics_token` | `FVOCI_METRICS_TOKEN` | 문자열 | `""` | 지표 리스너의 `GET /metrics`가 요구하는 bearer 토큰. 비어 있으면 인증이 없습니다. 값이 있으면 `Authorization: Bearer <토큰>`이 맞아야 하고, 없거나 틀리면 401(`WWW-Authenticate: Bearer realm="metrics"`, 틀린 것에는 `error="invalid_token"`)이며 그때는 아무것도 읽지 않습니다. `Authorization` 머리글이 둘 이상이면 어느 것도 받지 않고 순서와 값에 상관없이 401(`error="invalid_request"`)입니다. 환경 변수가 빈 값이면 파일의 값을 둡니다. 문자열이 아닌 값(따옴표 없는 수)은 그 값을 되풀이하지 않는 오류로 시작하지 않습니다. 설정돼 있으면 32자 이상이어야 하고, 짧으면(환경 변수로 준 것도) 키 이름과 '32자 이상'만 말하고 값도 그 길이도 말하지 않는 오류로 시작하지 않습니다. 비교는 SHA-256 다이제스트를 일정 시간에 견줍니다. 글자는 RFC 6750의 것(영문자, 숫자, `-._~+/`, 끝의 `=`)만 받고, 아니면 시작하지 않습니다. 로그, 오류 문구, `Debug` 출력에 나오지 않습니다. 토큰이 있어도 평문 HTTP이므로 지표 리스너는 안쪽 주소에 둡니다 |
 
 ## 키: 메일 보내기
 
@@ -348,18 +350,18 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 
 - **필수 비밀과 시작 검증**: 메일을 켜면 보낼함의 봉인된 링크를 재시작 뒤에도 열어야 하므로 `FVOCI_SECRET_KEY`가 필수입니다. 선택한 경로에 없는 다른 공급자 키가 있거나 필수 키가 빠지면 서버는 시작을 거절합니다. API 토큰·비밀 키·OCI 개인 키 내용은 로그·오류·`Debug`에 출력하지 않습니다.
 - **초대 및 복구 메일 처리**: 초대 메일은 수신자마다 개별 발송하며, 손님 초대 링크는 수신자별 1회용 자식 링크를 생성합니다. 전달 여부가 불확실한 시간 초과·연결 끊김 시에는 자식 링크를 회수하지 않고 보낼함에 봉인해 다음 시도에서 그대로 재사용합니다. 비밀번호 재설정 요청은 계정 유무와 무관하게 같은 응답(204)을 반환합니다.
-- **Docker Secret 및 환경 변수 전달**: `docker/compose.yaml`은 `.env`의 메일 비밀(`FVOCI_SMTP_PASSWORD`, `FVOCI_CLOUDFLARE_API_TOKEN`, `FVOCI_SES_SECRET_ACCESS_KEY`, `FVOCI_OCI_PRIVATE_KEY`)을 `/run/secrets/` 파일로 마운트합니다. `smtp_*`, `mail_from`, 비밀 `*_FILE`은 비어 있어도 항상 전달돼 `config.json`의 값보다 우선하며(`mail_transport`, `email_verification`, 공급자 키·한도는 `.env`에 설정된 경우에만 전달), Docker Compose 시작을 위해 쓰지 않는 공급자의 비밀 줄도 `.env`에 빈 값으로 반드시 두어야 합니다.
+- **Docker Secret 및 환경 변수 전달**: `docker/compose.yaml`은 `.env`의 메일 비밀(`FVOCI_SMTP_PASSWORD`, `FVOCI_CLOUDFLARE_API_TOKEN`, `FVOCI_SES_SECRET_ACCESS_KEY`, `FVOCI_OCI_PRIVATE_KEY`)을 `/run/secrets/` 파일로 마운트합니다. `smtp_*`, `mail_from`, 비밀 `*_FILE`은 비어 있어도 항상 전달돼 `config.json`의 값보다 우선합니다(`mail_transport`, `email_verification`, 공급자 키·한도는 `.env`에 설정된 경우에만 전달). 쓰지 않는 공급자의 비밀 줄도 `.env`에 빈 값으로 두십시오. 줄이 없으면 Docker Compose가 시작하지 않습니다.
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `email_verification` | `FVOCI_EMAIL_VERIFICATION` | 불 | `false` | 켜면 가입은 계정을 만들지 않고(답은 202, 세션 없음) 가입한 주소로 확인 링크(`/verify-email#토큰`, 24시간, 한 번)를 보냅니다. 링크를 열면 그때 계정과 조직·첫 워크스페이스를 만들고 그 브라우저를 로그인시킵니다. 확인은 가입한 사람만 끝냅니다: 가입한 브라우저(202가 준 `HttpOnly` 쿠키 `fvoci_signup`, https에서는 `__Host-fvoci_signup`, 7일, 세션이 아닙니다)에서는 링크만으로, 다른 곳에서는 가입 때 정한 비밀번호를 함께 내야 합니다(없으면 403 `password_required`, 틀리면 로그인의 401과 같은 한도, 링크는 쓰이지 않습니다). 그 전의 가입은 누구의 조회에도 나오지 않고 이름과 주소만 쥐며(같은 이름·주소의 가입은 409. 다만 가입한 브라우저에서 다시 가입하면 앞 가입을 버리고 받아, 주소를 고쳐 같은 사용자 이름으로 바로 가입할 수 있고 초대 링크의 쓰임도 돌아옵니다), 7일 안에 확인하지 않으면 주기 청소가 지워 이름과 주소가 다시 풀립니다. 확인 전의 로그인은 비밀번호가 맞을 때만 403(`email_unverified`)이고, 틀리면 계정이 없을 때와 같은 401입니다. 확인 메일은 재설정 메일과 같은 줄·차례로 가고 한 주소에 시간당 `mail_reset_per_account_hour`통까지입니다. 메일을 보낼 길이 없으면 이 키를 말하며 시작하지 않습니다. 켜기 전에 만든 계정, 공급자로 만든 계정은 그대로 들어옵니다. 조직의 공급자가 주소를 증명하며 들어오면(새 계정이든 있던 계정이든) 같은 주소로 그 조직의 초대 링크에서 기다리던 가입은 그때 지워집니다(이름과 링크의 쓰임이 풀립니다). `getLoginOptions`의 `emailVerification`이 웹에 알립니다 |
+| `email_verification` | `FVOCI_EMAIL_VERIFICATION` | 참·거짓 | `false` | 켜면 가입은 계정을 만들지 않고(답은 202, 세션 없음) 가입한 주소로 확인 링크(`/verify-email#토큰`, 24시간, 한 번)를 보냅니다. 링크를 열면 그때 계정과 조직·첫 워크스페이스를 만들고 그 브라우저를 로그인시킵니다. 확인은 가입한 사람만 끝냅니다: 가입한 브라우저(202가 준 `HttpOnly` 쿠키 `fvoci_signup`, https에서는 `__Host-fvoci_signup`, 7일, 세션이 아닙니다)에서는 링크만으로, 다른 곳에서는 가입 때 정한 비밀번호를 함께 내야 합니다(없으면 403 `password_required`, 틀리면 로그인의 401과 같은 한도, 링크는 쓰이지 않습니다). 그 전의 가입은 누구의 조회에도 나오지 않고 이름과 주소만 쥐며(같은 이름·주소의 가입은 409. 다만 가입한 브라우저에서 다시 가입하면 앞 가입을 버리고 받아, 주소를 고쳐 같은 사용자 이름으로 바로 가입할 수 있고 초대 링크의 쓰임도 돌아옵니다), 7일 안에 확인하지 않으면 주기 청소가 지워 이름과 주소가 다시 풀립니다. 확인 전의 로그인은 비밀번호가 맞을 때만 403(`email_unverified`)이고, 틀리면 계정이 없을 때와 같은 401입니다. 확인 메일은 재설정 메일과 같은 줄·차례로 가고 한 주소에 시간당 `mail_reset_per_account_hour`통까지입니다. 메일을 보낼 길이 없으면 이 키를 말하며 시작하지 않습니다. 켜기 전에 만든 계정, 공급자로 만든 계정은 그대로 들어옵니다. 조직의 공급자가 주소를 증명하며 들어오면(새 계정이든 있던 계정이든) 같은 주소로 그 조직의 초대 링크에서 기다리던 가입은 그때 지워집니다(이름과 링크의 쓰임이 풀립니다). `getLoginOptions`의 `emailVerification`이 웹에 알립니다 |
 | `mail_transport` | `FVOCI_MAIL_TRANSPORT` | 문자열 | `""` | `smtp`, `cloudflare`, `ses`, `oci`. 비우면 `smtp_host`가 있을 때 `smtp`, 없으면 메일을 보내지 않습니다. 다른 값은 시작하지 않습니다 |
 | `mail_api_endpoint` | `FVOCI_MAIL_API_ENDPOINT` | 문자열 | `""` | 공급자의 요청이 공급자의 공식 주소 대신 가는 곳(`https://호스트[:포트]`, 경로·질의·자격 없이). 테스트의 가짜 공급자를 위한 것이고 `http`는 루프백 IP로 쓴 주소(`127.0.0.1`, `[::1]`)만 받습니다(이름은 받지 않습니다). 공급자로의 요청은 프록시 환경 변수를 쓰지 않습니다. 비우면 공급자의 주소(Cloudflare `https://api.cloudflare.com`, SES `https://email.{ses_region}.amazonaws.com`, OCI `https://cell0.submit.email.{oci_region}.oci.oraclecloud.com`: 다른 렐름은 이 키로 줍니다). SMTP에는 쓰지 않습니다 |
 | `cloudflare_account_id` | `FVOCI_CLOUDFLARE_ACCOUNT_ID` | 문자열 | `""` | `cloudflare`일 때 필수. Email Service로 보내는 Cloudflare 계정 ID(영문자·숫자) |
-| `cloudflare_api_token` | `FVOCI_CLOUDFLARE_API_TOKEN` | 문자열 | `""` | `cloudflare`일 때 필수. 메일 보내기 권한이 있는 API 토큰(`Authorization: Bearer`). 로그에 남기지 않고, 글자열이 아닌 값은 그 값을 되풀이하지 않는 오류로 시작하지 않습니다 |
+| `cloudflare_api_token` | `FVOCI_CLOUDFLARE_API_TOKEN` | 문자열 | `""` | `cloudflare`일 때 필수. 메일 보내기 권한이 있는 API 토큰(`Authorization: Bearer`). 로그에 남기지 않고, 문자열이 아닌 값은 그 값을 되풀이하지 않는 오류로 시작하지 않습니다 |
 | `ses_region` | `FVOCI_SES_REGION` | 문자열 | `""` | `ses`일 때 필수. SES가 보내는 AWS 지역(`us-east-1` 같은 것, 영소문자·숫자·`-`). 끝점의 호스트와 서명(SigV4, 서비스 `ses`)에 씁니다 |
 | `ses_access_key_id` | `FVOCI_SES_ACCESS_KEY_ID` | 문자열 | `""` | `ses`일 때 필수. `ses:SendEmail`을 할 수 있는 IAM 사용자의 장기 접근 키(영문자·숫자). 세션 토큰이 필요한 임시 키(`ASIA`로 시작)는 시작하지 않습니다 |
-| `ses_secret_access_key` | `FVOCI_SES_SECRET_ACCESS_KEY` | 문자열 | `""` | `ses`일 때 필수. 그 비밀 키. 로그에 남기지 않고, 글자열이 아닌 값은 그 값을 되풀이하지 않는 오류로 시작하지 않습니다 |
+| `ses_secret_access_key` | `FVOCI_SES_SECRET_ACCESS_KEY` | 문자열 | `""` | `ses`일 때 필수. 그 비밀 키. 로그에 남기지 않고, 문자열이 아닌 값은 그 값을 되풀이하지 않는 오류로 시작하지 않습니다 |
 | `oci_region` | `FVOCI_OCI_REGION` | 문자열 | `""` | `oci`일 때 필수. Email Delivery가 보내는 OCI 지역(`us-ashburn-1` 같은 것, 영소문자·숫자·`-`). 승인된 보내는 사람이 있는 지역이어야 합니다 |
 | `oci_tenancy` | `FVOCI_OCI_TENANCY` | 문자열 | `""` | `oci`일 때 필수. 테넌시의 OCID(서명의 `keyId` 첫 조각) |
 | `oci_user` | `FVOCI_OCI_USER` | 문자열 | `""` | `oci`일 때 필수. API 키를 가진 사용자의 OCID |
@@ -376,7 +378,7 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 | `mail_reset_per_account_hour` | `FVOCI_MAIL_RESET_PER_ACCOUNT_HOUR` | 정수(1 이상) | `3` | 한 계정에 지난 한 시간에 보낼함에 넣은 재설정 메일의 천장(메모리에서 셉니다). 재설정 메일의 수는 이것과 복구 메일의 15분이 묶습니다. 넘으면 메일을 보내지 않고(답은 그대로 204) 정보 로그와 `fvoci_password_reset_mail_dropped_total{reason="account_limit"}`에 셉니다. 계정도 출처도 잠그지 않습니다 |
 | `mail_drain_concurrency` | `FVOCI_MAIL_DRAIN_CONCURRENCY` | 정수(3–64) | `4` | 보낼함에서 동시에 보내는 메일의 수. 하나는 늘 복구(재설정·가입 확인·주소 변경)의 몫이고 나머지를 초대·마감 알림·연 1회 통지가 씁니다. 조직이 여럿이면 다른 조직의 메일이 기다리는 동안 한 조직은 이보다 둘 적게(적어도 1) 씁니다. 공급자의 동시 연결 한도를 넘지 않게 정합니다 |
 | `mail_attempts` | `FVOCI_MAIL_ATTEMPTS` | 정수(1–20) | `8` | 메일 하나의 시도의 천장. 길이 "잠시 뒤 다시"라고 하면 1초에서 네 배씩 자라 한 시간까지 기다리며 이만큼 시도하고 포기합니다(`given_up`). 기본 8이면 마지막 시도는 첫 시도의 40분에서 83분 뒤입니다. 막힌 길의 시도는 세지 않습니다 |
-| `mail_outbox_retention_days` | `FVOCI_MAIL_OUTBOX_RETENTION_DAYS` | 정수(1–90) | `7` | 결과가 난 메일을 받는 주소와 함께 보낼함에 두는 날 수. 지나면 매시간 지우며, 메일 보내기가 꺼진 서버에서도 잠금을 쥔 서버가 보존 기간이 지난 행을 계속 정리합니다. 결과 없이 그만큼 기다린 메일은 포기로 적습니다 |
+| `mail_outbox_retention_days` | `FVOCI_MAIL_OUTBOX_RETENTION_DAYS` | 정수(1–90) | `7` | 결과가 난 메일을 받는 주소와 함께 보낼함에 두는 날 수. 지나면 매시간 지웁니다. 메일 보내기가 꺼진 서버에서도 잠금을 쥔 서버가 보존 기간이 지난 행을 계속 정리합니다. 결과 없이 그만큼 기다린 메일은 포기로 적습니다 |
 | `invitation_mail_recipients` | `FVOCI_INVITATION_MAIL_RECIPIENTS` | 정수(1 이상) | `20` | 초대 메일 요청 하나의 받는 사람 수(중복 포함)의 천장. 넘으면 400(`too_many_recipients`) |
 | `invitation_mail_per_hour` | `FVOCI_INVITATION_MAIL_PER_HOUR` | 정수(`invitation_mail_recipients` 이상) | `100` | 워크스페이스마다 지난 한 시간에 줄 세운 초대 메일의 천장(메모리에서 셉니다). 이 요청의 메일까지 넘으면 아무것도 보내지 않고 429(`invitation_mail_limit`, `Retry-After`) |
 | `invitation_mail_per_org_hour` | `FVOCI_INVITATION_MAIL_PER_ORG_HOUR` | 정수(`invitation_mail_recipients`와 `invitation_mail_per_hour` 이상, 작으면 시작하지 않습니다) | `300` | 한 조직(그 워크스페이스 모두)이 지난 한 시간에 줄 세운 초대 메일의 천장(메모리에서 셉니다). 이 요청의 메일까지 넘으면 아무것도 보내지 않고 429(`invitation_mail_limit`, `Retry-After`). 지금은 모든 조직이 이 값이고, 서버는 조직의 한도(`App::limits`)로 읽습니다 |
@@ -384,19 +386,23 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 
 메일은 전역 보낼함(`mail_outbox`)에 수신자당 한 행으로 쌓이며 서버 잠금을 쥔 프로세스가 비웁니다:
 
-- **우선순위, 동시성, 세 가지 실패 분류**: `mail_drain_concurrency`만큼 동시 발송하며, 슬롯 하나는 항상 복구 메일(재설정·가입 확인·주소 변경·주소 변경 알림)에 예약합니다. 순서는 복구 → 초대·마감 알림 → 연 1회 통지입니다. 실패는 세 가지로 나누어 처리합니다: (1) 일시 오류("잠시 뒤 다시": SMTP 4xx, 시간 초과, HTTP 408/429/5xx, 공급자 속도 제한)는 지수 백오프(1초→1시간)로 `mail_attempts`까지 재시도합니다. (2) 영구 실패(SMTP 5xx, 기타 HTTP 4xx, Cloudflare `permanent_bounces`)는 즉시 `refused`로 마칩니다. (3) "길이 막힘(path down)"(SMTP 인증 오류 530·534·535·538, 연결·TLS 실패, HTTP 401·403, OCI·Cloudflare 404, SES 전송 중지)은 시도 횟수를 소모하지 않고 1분마다 재시도하며 `fvoci_mail_path_down`(막힘 1, 정상 0) 지표를 기록합니다. `email_changed`(7일 유효 되돌리기 링크 포함)를 제외한 복구 메일은 넣은 지 15분이 지나면 `given_up`으로 만료합니다.
+- **우선순위, 동시성, 세 가지 실패 분류**: `mail_drain_concurrency`만큼 동시 발송하며, 슬롯 하나는 항상 복구 메일(재설정·가입 확인·주소 변경·주소 변경 알림)에 예약합니다. 순서는 복구 → 초대·마감 알림 → 연 1회 통지입니다. `email_changed`(7일 유효 되돌리기 링크 포함)를 제외한 복구 메일은 넣은 지 15분이 지나면 `given_up`으로 만료합니다. 실패는 세 가지로 나누어 처리합니다:
+  1. 일시 오류("잠시 뒤 다시": SMTP 4xx, 시간 초과, HTTP 408/429/5xx, 공급자 속도 제한)는 지수 백오프(1초→1시간)로 `mail_attempts`까지 재시도합니다.
+  2. 영구 실패(SMTP 5xx, 기타 HTTP 4xx, Cloudflare `permanent_bounces`)는 즉시 `refused`로 마칩니다.
+  3. "길이 막힘(path down)"(SMTP 인증 오류 530·534·535·538, 연결·TLS 실패, HTTP 401·403, OCI·Cloudflare 404, SES 전송 중지)은 시도 횟수를 소모하지 않고 1분마다 재시도합니다. 서버는 `fvoci_mail_path_down`(막힘 1, 정상 0) 지표를 기록합니다.
 - **결과 불변과 지표**: 최종 결과(`sent`, `refused`, `suppressed`, `given_up`, `withdrawn`)는 트리거가 한 번만 기록하도록 강제합니다. Prometheus 지표는 `fvoci_mail_outcomes_total{kind,outcome}`, `fvoci_mail_outbox_waiting{lane}`, `fvoci_mail_outbox_oldest_due_seconds{lane}`, `fvoci_mail_path_down`으로 제공합니다.
-- **링크 봉인과 장애·중복 주의**: 재사용이 필요한 링크는 `FVOCI_SECRET_KEY`(`mail-outbox/v1`)로 AES-256-GCM 봉인해 저장합니다. `FVOCI_SECRET_KEY`를 바꾸면 기존 봉인 메일은 `given_up`(`unreadable`) 처리됩니다. 요청이 보낼함에 커밋되기 전에 장애가 나면 해당 메일은 유실될 수 있으며, 공급자 수락과 DB 결과 커밋 사이에 장애나 잠금 상실이 나면 같은 메일이 1회 중복 발송될 수 있습니다(모든 메일 종류는 중복 수신에 안전합니다).
+- **링크 봉인과 장애·중복 주의**: 재사용이 필요한 링크는 `FVOCI_SECRET_KEY`(`mail-outbox/v1`)로 AES-256-GCM 봉인해 저장합니다. `FVOCI_SECRET_KEY`를 바꾸면 기존 봉인 메일은 `given_up`(`unreadable`) 처리됩니다. 요청이 보낼함에 커밋되기 전에 장애가 나면 해당 메일은 유실될 수 있습니다. 공급자 수락과 DB 결과 커밋 사이에 장애나 잠금 상실이 나면 같은 메일이 1회 중복 발송될 수 있습니다(모든 메일 종류는 중복 수신에 안전합니다).
 - **보존 기간 정리**: 매시간 정리 작업이 결과가 확정된 지 `mail_outbox_retention_days`(기본 7일, 최대 90일)가 지난 행을 수신자 주소와 함께 삭제합니다. 계정 삭제 시 해당 계정의 행도 즉시 삭제합니다.
 
 ## 키: 본문 검색
 
-본문 검색은 별도 외부 검색 서버 없이 PostgreSQL 17–19 데이터베이스 내부에서 PostgreSQL RLS 경계 안에서 동작합니다.
+본문 검색은 별도 외부 검색 서버 없이 PostgreSQL 17–19 데이터베이스 안에서 동작합니다.
 카드, 위키 페이지, 저널·일기 항목, 학습 단원의 제목·본문과 첨부 파일의 이름·추출 텍스트를 Rust 한국어 형태소 분석기(`crates/analyzer`)로 색인합니다.
 형태소 일치가 요청 수보다 적고 검색어가 3글자 이상이면 `pg_trgm` 부분 일치·오타 검색을 함께 실행합니다.
 
 - **색인 구조와 백그라운드 갱신**: `search_blocks`(제목·본문 64 KiB·`tsvector`)는 쓰기 트랜잭션에서 32 KiB까지 즉시 분석하고, 대량 복원·가져오기나 파일 변경은 `index_search` 작업(2초 주기, 서버 잠금 보유 노드)이 조직별로 공정하게 분석합니다.
-- **검색 함수와 속도 제한**: `workspace_search_fts`와 `workspace_search_trgm`이 `fvoci.org` 경계 안에서 GIN 색인을 읽고, 서버가 항목별 열람 권한을 다시 검증합니다. 검색 문장 시간 제한은 3초이며(초과 시 503 `search_unavailable`), 동시 DB 검색은 서버 전체 4건(공개 사이트 `/s/{slug}`는 별도 2건)으로 제한합니다. 사용자당 초당 5회(초과 시 429 `Retry-After`) 제한을 적용하며 `getClientConfig`의 `searchEnabled`는 항상 `true`입니다.
+- **조직 격리**: `workspace_search_fts`와 `workspace_search_trgm`은 함수를 정의한 역할의 권한으로 GIN 색인을 읽습니다. 그 역할이 슈퍼유저이면 테이블의 RLS가 적용되지 않으므로, 두 함수는 RLS에만 기대지 않습니다. 함수 안에서 현재 조직(`fvoci.org`)의 행만 고르고 조직 ID까지 맞춰 조인합니다. 현재 조직이 없으면 결과를 반환하지 않습니다. 이어서 서버가 찾은 항목마다 열람 권한을 다시 확인합니다.
+- **검색 속도 제한**: 검색 문장 시간 제한은 3초이며(초과 시 503 `search_unavailable`), 동시 DB 검색은 서버 전체 4건(공개 사이트 `/s/{slug}`는 별도 2건)으로 제한합니다. 사용자당 초당 5회(초과 시 429 `Retry-After`) 제한을 적용하며 `getClientConfig`의 `searchEnabled`는 항상 `true`입니다.
 
 **의미 검색(하이브리드 RAG)과 플랫폼 임베딩 서비스 (`oci-embed`)**: 공유 조직의 `search_blocks`, 첨부 파일, 논문 서재 페이지를 512토큰 이하 조각(출처당 최대 32조각)으로 나누어 `pgvector` `halfvec(1024)` L2 정규화 벡터(`block_vectors`, `file_vectors`, `page_vectors`)로 저장합니다.
 개인 공간(`내 공간`)과 일기의 글은 트리거와 작업 쿼리 양쪽에서 임베딩 대기열(`embedding_jobs`)과 의미(벡터) 검색에서 제외합니다(소유자의 낱말 전체 텍스트 검색은 동작합니다).
@@ -408,7 +414,7 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 - **이그레스 보호와 RRF 결합**: 조직이 지정한 공급자 주소는 HTTPS·공인 주소 전용 이그레스 가드를 거칩니다(리다이렉트 금지, 연결 3초·요청 30초). 워크스페이스 검색, 논문 서재 검색, MCP `paper_search`는 낱말 결과와 벡터 결과를 `RRF(k=60)`로 합칩니다. 질문 차선(1초 제한, 3회 연속 실패 시 30초 차단기)이 응답하지 못해도 검색은 실패하지 않고 낱말 결과를 200으로 반환하며 `search-vectors` 헤더(`on`, `vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed`)로 상태를 알립니다.
 - **조직 설정 화면**: 조직 관리자는 `/org/{orgId}/embeddings`에서 공급자·모델·엔드포인트·키·"플랫폼으로 보내지 않음"을 설정하고 연결 시험을 실행할 수 있습니다. 지표는 `fvoci_search_requests_total`, `fvoci_search_request_duration_seconds`, `fvoci_search_empty_results_total`, `fvoci_search_vectors_total{used}`로 수집합니다.
 
-| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
 | `embed_url` | `FVOCI_EMBED_URL` | 문자열 | `""` | 플랫폼의 임베딩 서비스. 아래의 차선이 비었을 때 그 차선의 주소입니다. 비우면 플랫폼의 서비스가 없습니다 |
 | `embed_query_url` | `FVOCI_EMBED_QUERY_URL` | 문자열 | `""` | 질문 차선(검색이 기다리는 질문, 1초 안에). 비우면 `embed_url` |
@@ -426,11 +432,11 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 |---|---|---|---|---|
 | `oidc_allow_private_addresses` | `FVOCI_OIDC_ALLOW_PRIVATE_ADDRESSES` | 참·거짓 | `false` | 참이면 공인 주소가 아닌 곳(루프백, 사설망, 링크 로컬 등)의 공급자에도 붙습니다. 같은 망 안의 공급자를 쓰는 직접 설치를 위한 것입니다. 거짓이면 그런 주소로 풀리는 공급자는 저장도 로그인도 거절됩니다. `https`가 아닌 주소는 이것과 관계없이 거절됩니다 |
 | `oidc_extra_ca_file` | `FVOCI_OIDC_EXTRA_CA_FILE` | 문자열 | `""` | OIDC 클라이언트가 시스템 루트에 더해 신뢰할 인증서의 PEM 파일 경로. 빈 값은 추가 없음. 읽을 수 없거나 유효한 인증서가 없으면 시작을 거절합니다 |
-| `oidc_former_provider_days` | `FVOCI_OIDC_FORMER_PROVIDER_DAYS` | 정수(0 이상 1000000 이하) | `30` | 조직이 공급자를 다른 issuer로 옮긴 뒤 옛 공급자를 '연결용'으로 남겨 두는 날. 그동안 옛 공급자로는 로그인되지 않고, 새 공급자로 처음 들어온 사람이 옛 공급자에 한 번 로그인해 자기 계정을 이어 받는 데만 쓰입니다. 조직 관리자가 일찍 끝낼 수 있고, 지나면 지워집니다. 0이면 남기지 않습니다 |
+| `oidc_former_provider_days` | `FVOCI_OIDC_FORMER_PROVIDER_DAYS` | 정수(0 이상 1000000 이하) | `30` | 조직이 공급자를 다른 issuer로 옮긴 뒤 옛 공급자를 '연결용'으로 남겨 두는 날. 그동안 옛 공급자로는 로그인되지 않습니다. 새 공급자로 처음 들어온 사람이 옛 공급자에 한 번 로그인해 자기 계정을 이어받는 데만 쓰입니다. 조직 관리자가 일찍 끝낼 수 있고, 지나면 지워집니다. 0이면 남기지 않습니다 |
 
 조직 관리자는 조직 화면의 통합 로그인(SSO) 절에서 공급자·자동 가입·콜백 주소를 설정합니다:
 
-- **SSO 강제와 대기 설정 교체**: SSO 강제(`sso_required`)는 현재 저장된 공급자로 로그인한 세션에서만 켤 수 있습니다. 강제 중에 issuer, client ID, client secret을 바꾸면 즉시 덮어쓰지 않고 대기 설정으로 저장하며, 관리자가 "새 설정으로 로그인해 보기"로 자기 계정 인증을 끝까지 마치면 한 트랜잭션으로 교체합니다. 다른 issuer로 옮길 때 새 공급자의 관리자 신원 연결은 현재 공급자 세션으로 5분 안에 돌아온 동일 브라우저에서만 허용합니다. 장애로 잠기면 로컬 관리 소켓의 `POST /api/v1/admin/orgs/{orgId}/sso/release`로 강제를 해제하십시오.
+- **SSO 강제와 대기 설정 교체**: SSO 강제(`sso_required`)는 현재 저장된 공급자로 로그인한 세션에서만 켤 수 있습니다. 강제 중에 issuer, client ID, client secret을 바꾸면 즉시 덮어쓰지 않고 대기 설정으로 저장합니다. 관리자가 "새 설정으로 로그인해 보기"로 자기 계정 인증을 끝까지 마치면 한 트랜잭션으로 교체합니다. 다른 issuer로 옮길 때 새 공급자의 관리자 신원 연결은 현재 공급자 세션으로 5분 안에 돌아온 동일 브라우저에서만 허용합니다. 장애로 잠기면 로컬 관리 소켓의 `POST /api/v1/admin/orgs/{orgId}/sso/release`로 강제를 해제하십시오.
 - **옛 공급자 연결 유예(`oidc_former_provider_days`)**: issuer를 바꾸면 기존 공급자 세션은 즉시 끝나며, 옛 공급자는 지정한 일수 동안 신규 로그인용이 아니라 기존 계정 연결 전용으로 남습니다. 새 공급자로 처음 들어온 사용자의 대기 세션은 브라우저 쿠키로 10분간 1회용으로 보관하며, "이미 계정이 있음(예전 로그인으로 잇기)"으로 옛 공급자 재인증을 거치면 기존 계정에 연결합니다. 만료·다른 브라우저·기간 종료·권한 없음 등 모든 거부 사유에는 동일한 `oidc_carry_over_refused` 응답을 반환합니다.
 - **세션 종료와 감사 기록**: 공급자를 삭제·교체하거나 계정에서 OIDC 신원을 끊으면 해당 신원 세션과 WebSocket 연결을 즉시 종료합니다. 모든 공급자 변경·강제 전환·신원 연결은 조직 감사 로그에 남습니다.
 
@@ -457,15 +463,30 @@ DB 장애나 5초(연결 획득 포함) 시간 초과로 억제 목록을 읽지
 
 ## 키: AI 도우미
 
-AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널 항목 보조(요약·다듬기·체크리스트·자가 점검 퀴즈), `⌘J` 워크스페이스 출처 인용 Q&A, 보드 속성 AI 자동 채우기를 제공합니다.
+AI 도우미는 공유 조직에서 아래 기능을 제공합니다:
+
+- **문서 보조**: 카드·위키 페이지·학습 단원·저널 항목을 요약하고 다듬으며, 체크리스트를 만듭니다. 자가 점검 퀴즈는 학습 단원에서만 만듭니다. 다른 문서의 퀴즈 요청은 `400`으로 거절합니다.
+- **할 일과 복습 카드 초안**: 카드·위키 페이지·학습 단원·공유 저널 항목에서 할 일을 최대 25개 뽑습니다. 플래시카드는 최대 20개를 뽑으며, 웹 앱은 저널 항목에서 플래시카드 초안을 제공하지 않습니다. 초안은 모두 선택된 상태로 나옵니다. 앱은 사용자가 확인한 초안만 카드로 만듭니다.
+- **워크스페이스 Q&A**: `⌘J` 질문에 출처를 인용해 답하며, 답을 위키 페이지로 저장할 수 있습니다. 보드·위키·학습 문서와 워크스페이스에 공유된 논문을 근거로 씁니다. 저널과 여행은 읽지 않습니다.
+- **보드 속성 자동 채우기**: 카드의 본문과 최근 댓글로 텍스트·다중 선택 속성을 채웁니다(한 번에 최대 20장). 결과를 카드에 바로 저장하는 쓰기 작업입니다.
+
+할 일과 복습 카드 초안도 문서 보조와 같은 권한 검사와 시간당 요청 한도를 따릅니다.
 조직 관리자가 조직 화면의 AI 절(`PUT /api/v1/org/{orgId}/ai`)에서 활성화하기 전에는 외부로 아무것도 전송하지 않습니다.
 개인 공간(`내 공간`)의 AI 요청은 `403 ai_disabled`로 거절하며, 개인 일기 식별자 요청은 존재 여부와 무관하게 `404`로 거절합니다.
 
 - **지원 공급자 6종과 BYOK 우선순위**: 조직 관리자는 `anthropic`(기본 Anthropic Messages API), `openai`(OpenAI Chat Completions), `gemini`(Google Gemini OpenAI 호환), `openrouter`(OpenRouter), `openai_compatible`(조직이 지정한 HTTPS OpenAI 호환 엔드포인트, SSRF 공인 주소 가드 적용), `opencode`(OpenCode Console `pay_as_you_go` / `go`) 여섯 가지 공급자 중 하나를 선택할 수 있습니다. 조직이 자체 API 키(BYOK, `FVOCI_SECRET_KEY`로 AES-256-GCM 봉인, 키 미설정 시 409 `secret_key_required`)를 저장하면 운영자 기본 키보다 우선하며, 키는 응답·로그·오류·`Debug`에 출력하지 않습니다(응답에는 끝 네 글자 표시 `…abcd`만 포함).
 - **OpenCode 제공자 규칙**: OpenCode 약관은 서면 승인 없이 제3자 재제공을 금지합니다. 따라서 `ai_api_url`과 `anthropic_api_url`은 `opencode.ai` 및 하위 도메인을 서버 기본값으로 거절합니다. 조직이 `opencode` 공급자(대화 식별자 `x-opencode-session: ses_<id>`)를 선택하려면 해당 조직이 운영자 본인의 인스턴스 조직(`isInstanceOrg: true`)이거나, 서버 운영자가 `/admin`에서 서면 승인(`PUT /api/v1/operator/orgs/{orgId}/opencode-approval`: 승인 참조·승인일·선택 만료일·감사 사유)을 기록해 유효 상태여야 합니다. 승인을 철회(`DELETE .../opencode-approval`)하면 같은 트랜잭션에서 해당 조직의 `opencode` 설정과 봉인된 키를 함께 삭제합니다.
-- **전송 범위와 Traefik `:443` SSE·장시간 전송 설정**: 요청자가 열람 권한을 가진 문서 제목·평문 본문(최대 6만 자), 선택 첨부 텍스트(최대 24 KiB), 사용자 프롬프트만 전송하며, 응답은 제안일 뿐 문서를 직접 바꾸지 않습니다. 응답은 Server-Sent Events(SSE)로 흐르며 전체 10분, 침묵 1분(15초마다 `: ping` 전송), 연결 10초, 키 시험 15초 상한을 둡니다. 앞단 Traefik v3(`entryPoints.websecure` `:443`, `docker/traefik/traefik.yaml`)에서는 `transport.respondingTimeouts.readTimeout: "0s"`(`idleTimeout: "180s"`)로 설정해 AI SSE뿐 아니라 대용량 HTTP/1.1 파일 다운로드·아카이브 내보내기·WebDAV 전송이 요청 전체 제한으로 끊기지 않게 두고, `/api/v1/*`에 `buffering` 미들웨어를 붙이지 않으며(서버는 `X-Accel-Buffering: no` 전송), `fvoci-compress`는 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`을 제외하십시오.
+- **공급자에게 보내는 내용**: 기능마다 보내는 내용이 다릅니다. 요청자가 열람할 수 있는 내용만 보냅니다.
+  - **문서 보조와 초안**: 문서 제목과 평문 본문(합쳐서 최대 6만 자), 그 문서에 첨부된 파일의 이름과 추출 텍스트(합쳐서 최대 24 KiB), 사용자 프롬프트를 보냅니다. 첨부 파일은 기본으로 포함하며, 사용자가 **첨부 문서 포함**을 끄면 보내지 않습니다. 웹 앱에서 본문 일부를 골라 초안을 만들면 고른 부분만 보내고, 첨부 파일은 보내지 않습니다. API로 직접 요청할 때는 `excerpt`를 보내도 첨부 파일을 기본으로 포함합니다. 첨부 파일을 빼려면 `includeAttachments: false`를 함께 보내십시오. 응답은 제안이며 문서를 직접 바꾸지 않습니다.
+  - **워크스페이스 Q&A**: 질문(최대 1,000자)과 질문에 맞는 발췌를 최대 8개 보냅니다. 발췌는 하나에 1,500자, 합쳐서 12,000자까지입니다. 발췌마다 문서 제목과 그 문서가 든 보드·위키·강좌의 제목을 함께 보냅니다. 워크스페이스 전체에 질문하면 공유된 논문의 발췌(최대 3편)를 논문 제목·인용 키와 함께 보냅니다.
+  - **보드 속성 자동 채우기**: 카드마다 제목, 본문(최대 6,000자), 최근 댓글(최대 10개, 하나에 500자)을 보냅니다. 채울 속성의 이름과 선택지, 사용자가 적은 지시문도 보냅니다. 서버는 형식에 맞는 값을 사용자 확인 단계 없이 카드에 저장합니다. 저장하기 전에 값을 다시 확인하고, 실행하는 동안 바뀐 값이 있는 카드는 건너뜁니다. 다만 확인과 저장은 별개의 단계입니다. 그 사이에 다른 사람이 바꾼 값은 덮어쓸 수 있습니다.
+- **문서 보조의 SSE와 Traefik `:443` 장시간 전송 설정**: 문서 보조 응답은 Server-Sent Events(SSE)로 흐릅니다. 전체 10분, 침묵 1분(15초마다 `: ping` 전송), 연결 10초, 키 시험 15초 상한을 둡니다. 앞단 Traefik v3(`entryPoints.websecure` `:443`, `docker/traefik/traefik.yaml`)는 아래와 같이 설정하십시오:
+  - `transport.respondingTimeouts.readTimeout: "0s"`(`idleTimeout: "180s"`)로 설정하십시오. `readTimeout`은 요청을 본문까지 읽는 시간을 제한합니다. 기본값(`60s`)을 두면 60초를 넘는 파일 업로드와 WebDAV `PUT`이 끊깁니다.
+  - `writeTimeout`은 기본값(`0s`, 제한 없음)으로 두십시오. 파일 다운로드, 아카이브 내보내기, SSE처럼 응답이 오래 걸리는 요청은 `readTimeout`이 아니라 `writeTimeout`과 CDN의 응답 타임아웃이 제한합니다(`docs/fvoci-cdn.md` 참고).
+  - `/api/v1/*`에 `buffering` 미들웨어를 붙이지 마십시오(서버는 `X-Accel-Buffering: no` 전송).
+  - `fvoci-compress`는 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`을 제외하십시오.
 
-| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
 | `ai_provider` | `FVOCI_AI_PROVIDER` | 문자열 | `"anthropic"` | 운영자의 기본 AI 제공자 형식(`"anthropic"` 또는 `"openai_compatible"`). 자체 키를 저장하지 않은 조직이 이 기본값을 씁니다 |
 | `ai_api_url` | `FVOCI_AI_API_URL` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 쓰는 기본 주소(`https://` 또는 `http://`, 경로 포함 가능, 자격·질의·조각 없이). 사설 주소(자체 호스팅 vLLM·llama-server 등)를 허용하되 `opencode.ai` 호스트는 거부합니다 |
@@ -485,7 +506,7 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 개인 공간(`OrgKind::Personal`)의 여행은 기본으로 외부 전송이 꺼져 있으며(`allow_external_geo = false`), 본인이 명시적으로 켤 때만 프록시를 부릅니다.
 키가 없거나 외부 전송이 꺼져 있어도 경로 계산은 순수 Rust Haversine 추정과 내장 벡터 지도로 자동 폴백합니다.
 
-| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
 | `google_maps_api_key` | `FVOCI_GOOGLE_MAPS_API_KEY` | 문자열 | `""` | 운영자의 Google Maps Platform API 키. 조직 BYOK 키가 없을 때 사용합니다. 비우면 조직 키만 사용합니다. 공백 없는 ASCII 512자까지이며 로그·오류·`Debug`에 남기지 않습니다 |
 | `google_places_api_url` | `FVOCI_GOOGLE_PLACES_API_URL` | 문자열 | `"https://places.googleapis.com"` | Google Places API (New) 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
@@ -573,12 +594,13 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 
 ## 키: 벡터 지도 베이스맵 (PMTiles)
 
-여행 경로 지도(`TripRouteMap`), 보드 지도 보기, 카드·도감 위치 지도는 브라우저가 제3자 타일·글꼴 서버에 연결하지 않도록 자체 호스팅 벡터 베이스맵(`planet.pmtiles`, PBF 글꼴 글리프, 라이트·다크 스프라이트)을 **동일 출처(same-origin)** 또는 운영자가 직접 통제하는 **자사 HTTPS 베이스맵 출처**(예: 전용 R2 사용자 지정 도메인 `https://maps.fvoci.com`)에서만 읽습니다.
+여행 경로 지도(`TripRouteMap`), 보드 지도 보기, 카드·도감 위치 지도는 자체 호스팅 벡터 베이스맵(`planet.pmtiles`, PBF 글꼴 글리프, 라이트·다크 스프라이트)을 사용합니다.
+브라우저는 **동일 출처(same-origin)** 또는 운영자가 직접 통제하는 **자사 HTTPS 베이스맵 출처**(예: 전용 R2 사용자 지정 도메인 `https://maps.fvoci.com`)에서만 베이스맵을 읽으며, 제3자 타일·글꼴 서버에 연결하지 않습니다.
 `https://` 주소를 지정할 때는 **반드시 운영자가 직접 통제하는 자사 호스트**여야 하며 제3자 타일 CDN은 쓰지 마십시오(바이트 범위 요청이 개인 공간 여행을 포함한 지도 뷰포트와 클라이언트 IP를 드러내기 때문입니다).
 베이스맵 저장소는 조직 파일 저장소(`file_storage_path`, `file_storage_s3`)와 물리적·논리적으로 분리되어 있으며 조직 저장 용량이나 파일 정리 대상에 포함하지 않습니다.
 
 - **로컬 개발·오프라인·폐쇄망 설치**: `map_base_path`를 기본값 `"/api/geo"`로 두고 `map_tiles_storage`를 `"local"`(`map_tiles_path` 지정) 또는 `"s3"`(전용 `fvoci-maps` 버킷)로 설정하십시오. `/api/geo/planet.pmtiles`는 최대 `4 MiB` 단일 `Range` 요청만 `206 Partial Content`로 스트리밍하며, 전체 다운로드나 `4 MiB` 초과 범위는 `416`으로 거절합니다.
-- **권장 운영 환경(무-Worker R2 사용자 지정 도메인 직접 서빙)**: 전용 `fvoci-maps` R2 버킷에 운영자 소유의 사용자 지정 도메인(예: `https://maps.fvoci.com` 또는 무중단 교체를 위한 버전 경로 `https://maps.fvoci.com/v4`)을 연결하고, 버킷 CORS(`AllowedOrigins`: 앱 출처만 허용, `AllowedMethods: ["GET", "HEAD"]`, `AllowedHeaders: ["Range", "If-None-Match", "If-Match"]`, **`ExposeHeaders: ["ETag", "Content-Length", "Content-Range", "Accept-Ranges"]`** — PMTiles 4.5.0의 아카이브 교체 감지 및 `416` 복구에 필수)와 무료 Cloudflare WAF·Cache Rules를 적용한 뒤 서버에 `FVOCI_MAP_BASE_PATH="https://maps.fvoci.com"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오. 서버가 `index.html`의 `Content-Security-Policy` `connect-src`에 해당 단일 출처만 자동 추가하고 웹 클라이언트는 `credentials: 'omit'`으로 쿠키·공유 토큰 없이 요청하므로, Worker 유지 비용·CloudFront `/tiles/*` 송신(egress) 과금·Cloudflare Tunnel 헤어핀과 제3자 IP 노출이 모두 0입니다.
+- **권장 운영 환경(Worker 없는 R2 사용자 지정 도메인 직접 서빙)**: 전용 `fvoci-maps` R2 버킷에 운영자 소유의 사용자 지정 도메인(예: `https://maps.fvoci.com` 또는 무중단 교체를 위한 버전 경로 `https://maps.fvoci.com/v4`)을 연결하십시오. 버킷 CORS(`AllowedOrigins`: 앱 출처만 허용, `AllowedMethods: ["GET", "HEAD"]`, `AllowedHeaders: ["Range", "If-None-Match", "If-Match"]`, **`ExposeHeaders: ["ETag", "Content-Length", "Content-Range", "Accept-Ranges"]`** — PMTiles 4.5.0의 아카이브 교체 감지 및 `416` 복구에 필수)와 무료 Cloudflare WAF·Cache Rules를 적용하십시오. 이어서 서버에 `FVOCI_MAP_BASE_PATH="https://maps.fvoci.com"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오. 서버는 `index.html`의 `Content-Security-Policy` `connect-src`에 해당 단일 출처만 자동 추가합니다. 웹 클라이언트는 `credentials: 'omit'`으로 쿠키·공유 토큰 없이 요청합니다. 이 구성은 Worker, CloudFront `/tiles/*` 송신(egress), Cloudflare Tunnel을 거치지 않습니다.
 - **선택 동일 출처 엣지 경로(`/tiles`)**: Cloudflare Worker/규칙으로 동일 출처 `/tiles/*`를 전용 `fvoci-maps` R2 버킷에 연결하는 경우 `FVOCI_MAP_BASE_PATH="/tiles"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오(`connect-src 'self'` 유지).
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
@@ -605,7 +627,8 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 
 `docker/compose.yaml`은 `offsite`(`driver: none`)를 제외한 모든 서비스(`fvoci`, `migrate`, `roles`, `postgres`, 프로필 서비스 `proxy`, `s3`, `mailpit`, `cloudflared`, `prometheus`)에 Docker `local` 압축 로그 드라이버를 적용합니다.
 기본 한도는 컨테이너당 `FVOCI_LOG_MAX_SIZE`(기본 `20m`) × `FVOCI_LOG_MAX_FILE`(기본 `5`) = `100 MB`입니다.
-일정 기간(예: 90일 또는 1년) 보존이 필요하면 별도 로그 수집기(`syslog`, `fluentd`)로 전송하거나 컨테이너를 다시 만들기 전·매일 1회 외부 저장소로 반출한 뒤 만료 수명 주기 규칙을 적용하십시오.
+일정 기간(예: 90일 또는 1년) 보존이 필요하면 별도 로그 수집기(`syslog`, `fluentd`)로 로그를 전송하십시오.
+수집기가 없으면 매일 1회, 그리고 컨테이너를 다시 만들기 전에 로그를 외부 저장소로 반출하고 만료 수명 주기 규칙을 적용하십시오.
 
 요청 로그는 DB의 불변 대장(`operator_audit_log`, `admin_privilege_log`)과 별도로 관리합니다.
 개인정보 처리방침(`privacy_url`)에는 요청 로그에 남는 항목과 보존 기간, 그리고 메일 보낼함의 수신자 주소 보존 기간(`mail_outbox_retention_days`, 기본 7일)을 함께 명시하십시오.
@@ -631,7 +654,7 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 | `FVOCI_BASE_PATH` | 웹앱과 API를 마운트할 경로 접두사. 비우거나 `/boards` 같은 절대 경로로 지정하십시오 |
 | `FVOCI_LOG_LEVEL` | 로그 수준과 필터(`tracing`의 `EnvFilter` 문법, 예: `info`, `fvoci_server=debug`). 기본값 `info` |
 | `FVOCI_LOG_FORMAT` | `json`이면 줄마다 JSON 형식으로 출력하고, 그 밖에는 사람이 읽기 쉬운 형식으로 출력합니다. `docker/compose.yaml` 기본값은 `json`입니다 |
-| `FVOCI_SECRET_KEY` | DB에 봉인하는 비밀 값(조직 OIDC client secret, 조직 BYOK AI·임베딩·지도 API 키, 조직 웹훅 서명 비밀, 보낼함 봉인 메일 링크)의 AES-256-GCM 암호화 키이자 메일 억제 목록·EDU 학술 이메일 다이제스트(`edu-verification-address/v1`)·`log_client_address=hmac` 키 유도 원본입니다. 표준 base64 32바이트(`openssl rand -base64 32`)이며 환경 변수로만 받습니다(설정 파일에 `secret_key`가 있으면 시작 거절). 메일 발송을 켜면 필수이며, 메일이 꺼져 있고 키가 없으면 OIDC·BYOK·웹훅 저장을 409(`secret_key_required`)로 거절합니다. 키를 바꾸면 보낼함 봉인 메일은 `given_up`(`unreadable`) 처리되고, 메일 억제 목록 다이제스트가 더 이상 일치하지 않으며, 웹훅은 `secret_unreadable`, 조직 AI 키는 운영자 키로 대체하지 않고 `503 ai_key_unreadable`을 반환하므로 관련 키와 시크릿을 다시 저장하십시오 |
+| `FVOCI_SECRET_KEY` | DB에 봉인하는 비밀 값(조직 OIDC client secret, 조직 BYOK AI·임베딩·지도 API 키, 조직 웹훅 서명 비밀, 보낼함 봉인 메일 링크)의 AES-256-GCM 암호화 키이자 메일 억제 목록·EDU 학술 이메일 다이제스트(`edu-verification-address/v1`)·`log_client_address=hmac` 키 유도 원본입니다. 표준 base64 32바이트(`openssl rand -base64 32`)이며 환경 변수로만 받습니다(설정 파일에 `secret_key`가 있으면 시작 거절). 메일 발송을 켜면 필수이며, 메일이 꺼져 있고 키가 없으면 OIDC·BYOK·웹훅 저장을 409(`secret_key_required`)로 거절합니다. 키를 바꾸면 보낼함 봉인 메일은 `given_up`(`unreadable`) 처리되고, 메일 억제 목록 다이제스트가 더 이상 일치하지 않습니다. 웹훅은 서명 비밀을 풀 수 없으면 아무것도 보내지 않고, 그 전송 시도를 `secret_unreadable` 실패로 기록합니다. 조직 AI 키는 운영자 키로 대체하지 않고 `503 ai_key_unreadable`을 반환합니다. 키를 바꾼 뒤에는 관련 키와 시크릿을 다시 저장하십시오 |
 | `FVOCI_BUILD_HASH`, `FVOCI_BUILD_DATE` | 서버를 빌드할 때만 읽습니다. 빌드한 커밋 해시와 시각을 `GET /api/v1/ping`의 `commit`·`buildDate`로 반환하며, `cargo xtask docker`가 넘길 때 작업 트리에 커밋하지 않은 변경이 있으면 커밋 해시 뒤에 `-dirty`가 붙습니다 |
 | `AWS_*` | `file_storage_s3.access_key_id`가 비어 있을 때 S3 클라이언트가 읽는 표준 AWS 자격 증명과 설정입니다(위 "S3 구성 예시" 참고) |
 
@@ -662,5 +685,6 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 | `RUST_LOG` | `info` | `EnvFilter` 로그 필터(줄마다 JSON 출력) |
 
 컨테이너 실행 계약(`docker/ocr-lane/Dockerfile` 머리 주석)은 외부 송신이 전혀 없는 환경을 전제로 합니다.
-`--read-only`, `--cap-drop=ALL`, `no-new-privileges` 옵션만으로는 기본 Docker 브리지의 외부 송신이 막히지 않으므로, 외부 경로가 없는 내부 네트워크(`docker network create --internal`)에 배치해 호출 서버만 접근하도록 구성하십시오.
+`--read-only`, `--cap-drop=ALL`, `no-new-privileges` 옵션만으로는 기본 Docker 브리지의 외부 송신이 막히지 않습니다.
+외부 경로가 없는 내부 네트워크(`docker network create --internal`)에 배치해 호출 서버만 접근하도록 구성하십시오.
 저장소에는 아직 이 차선을 띄우는 배포 Compose 파일이 없습니다.

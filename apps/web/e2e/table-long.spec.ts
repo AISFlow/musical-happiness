@@ -7,8 +7,9 @@
  * and where each stands, the arrows go from row to row past the window and
  * from the first and last rows to rows not drawn, a title being typed
  * survives being scrolled away, a dragged row is carried
- * past the window to where its gap is, and a range is selected across rows
- * that are not drawn.
+ * past the window to where its gap is, a range is selected across rows
+ * that are not drawn, and a column hidden, shown or resized leaves the row
+ * being read where it was.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -16,6 +17,8 @@ import { boardPath } from './address.ts';
 
 const MORE = 240;
 const ALL = MORE + 6;
+/** The property of "Project schedule" that names the cards one waits for. */
+const WAITS_FOR = '5c4a770c-c3a3-558d-ac9f-5280261b7ae6';
 
 interface Dev {
   backend: {
@@ -26,7 +29,10 @@ interface Dev {
     cards(
       boardId: string,
     ): Promise<{ id: string; fields: { isTemplate: boolean; order?: string } }[]>;
-    createCard(boardId: string, draft: { title: string }): Promise<{ id: string }>;
+    createCard(
+      boardId: string,
+      draft: { title: string; properties?: object },
+    ): Promise<{ id: string }>;
     patchView(boardId: string, viewId: string, patch: object): Promise<unknown>;
   };
 }
@@ -84,9 +90,10 @@ async function go(page: Page, address: string): Promise<void> {
 /**
  * Makes the 240 cards of "Project schedule" while another board is shown,
  * clears the sort of its "Task table", and shows that by the app's own way
- * of going to an address: a reload would make the seed anew.
+ * of going to an address: a reload would make the seed anew. With `tall`, each
+ * waits for five others, whose names its row wraps over some lines.
  */
-async function openLong(page: Page): Promise<Opened> {
+async function openLong(page: Page, tall = false): Promise<Opened> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
@@ -114,15 +121,20 @@ async function openLong(page: Page): Promise<Opened> {
     )
     .toBe(found.elsewhere);
   await page.evaluate(
-    async ({ boardId, viewId, many }) => {
+    async ({ boardId, viewId, many, waits }) => {
       const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
       backend.latency = 0;
+      const others = (await backend.cards(boardId)).filter((card) => !card.fields.isTemplate);
+      const five = others.slice(0, 5).map(({ id }) => ({ card: id, kind: 'fs', lagDays: 0 }));
       for (let at = 0; at < many; at += 1) {
-        await backend.createCard(boardId, { title: `Row ${String(at + 1).padStart(3, '0')}` });
+        await backend.createCard(boardId, {
+          title: `Row ${String(at + 1).padStart(3, '0')}`,
+          ...(waits && { properties: { [waits]: five } }),
+        });
       }
       await backend.patchView(boardId, viewId, { updatedFields: { sort: [] } });
     },
-    { ...found, many: MORE },
+    { ...found, many: MORE, waits: tall ? WAITS_FOR : '' },
   );
   const opened = { boardId: found.boardId, viewId: found.viewId };
   await go(page, boardPath(opened.boardId, opened.viewId));
@@ -304,5 +316,59 @@ test.describe('a table of more rows than it draws', () => {
     await last.locator('[data-kind="title"]').click({ modifiers: ['Shift'] });
     // As far as a selection goes: the 200 rows from the first, most of them never drawn.
     await expect(page.getByTestId('selection-status')).toHaveText('200 selected');
+  });
+
+  test('a column hidden, shown or resized leaves the row being read where it was', async ({
+    page,
+  }) => {
+    const { boardId, viewId } = await openLong(page, true);
+    // The rows gone past are measured as they were drawn: high, and then not.
+    for (let at = 0; at < 10; at += 1) {
+      await scrollBy(page, 500);
+      await rowInSight(page);
+    }
+    /** The first row that begins under the headings: what is read from. */
+    const read = (): Promise<string> =>
+      table(page).evaluate((element) => {
+        const head = element.querySelector('[data-sticky="top"]')?.getBoundingClientRect().bottom;
+        const rows = [...element.querySelectorAll<HTMLElement>('[data-nav-row][data-card]')];
+        const first = rows.find((row) => row.getBoundingClientRect().top >= (head ?? NaN) - 1);
+        return first?.dataset.card ?? '';
+      });
+    const shown = await page.evaluate(
+      async (ids) => {
+        const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+        const view = (await backend.views(ids.boardId)).find(({ id }) => id === ids.viewId);
+        return (view as unknown as { fields: { shownProperties: string[] } }).fields
+          .shownProperties;
+      },
+      { boardId, viewId },
+    );
+    for (const fields of [
+      { shownProperties: shown.filter((id) => id !== WAITS_FOR) },
+      { shownProperties: shown },
+      { columnWidths: { [WAITS_FOR]: 900 } },
+      { columnWidths: { [WAITS_FOR]: 120 } },
+    ]) {
+      const row = rowOf(page, await read());
+      const was = await row.boundingBox();
+      await page.evaluate(
+        async (change) => {
+          const { workspace } = (
+            window as unknown as {
+              fvociDev: {
+                workspace: { board: { setViewFields(id: string, fields: object): Promise<void> } };
+              };
+            }
+          ).fvociDev;
+          await workspace.board.setViewFields(change.viewId, change.fields);
+        },
+        { viewId, fields },
+      );
+      await expect.poll(async () => (await row.boundingBox())?.height).not.toBe(was?.height);
+      await expect
+        .poll(async () => Math.abs((await top(row)) - (was?.y ?? NaN)), JSON.stringify(fields))
+        .toBeLessThan(2);
+    }
   });
 });

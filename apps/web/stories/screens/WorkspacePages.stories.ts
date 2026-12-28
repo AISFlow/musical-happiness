@@ -1,20 +1,23 @@
 /**
  * Full-screen assembled Storybook stories for FVOCI workspace & personal
  * feature pages: `MyWork`, `KnowledgeGraph`, `Routines`, `Goals`, `MyTime`,
- * `PaperLibrary`, `Catalog`, and `Reader`.
+ * `PaperLibrary`, `PaperCompareMatrix`, `Catalog`, and `Reader`.
  */
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect } from 'storybook/test';
 
-import { STORY_GOAL_ID, STORY_TEAM_WS_ID } from './ids.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+
+import { clickTrigger, storyLocale } from './actions.ts';
+import { bi, STORY_GOAL_ID, STORY_TEAM_WS_ID } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
 import { waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
 
-async function selectFirstPaperOnSplitPane(root: HTMLElement): Promise<void> {
-  const firstRow = await waitForTestId(root, 'library-item-row');
+async function selectFirstPaperOnSplitPane(root: HTMLElement, signal: AbortSignal): Promise<void> {
+  const firstRow = await waitForTestId(root, 'library-item-row', signal);
   if (window.matchMedia('(min-width: 48rem)').matches) {
     firstRow.click();
-    await waitForTestId(root, 'library-detail-title');
+    await waitForTestId(root, 'library-detail-title', signal);
   }
 }
 
@@ -119,6 +122,43 @@ export const PaperLibrary: Story = {
     await waitForTestId(canvasElement, 'library-items-list');
     await waitForTestId(canvasElement, 'library-item-row');
     await expect(canvasElement.querySelector('[data-testid="library-skeleton"]')).toBeNull();
+  },
+};
+
+/** Three papers of the library side by side: who, when, where, and what the reader marked in each. */
+export const PaperCompareMatrix: Story = {
+  args: {
+    route: { kind: 'library', workspaceId: STORY_TEAM_WS_ID },
+    workspaceId: STORY_TEAM_WS_ID,
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await waitForSelector(root, '[data-testid="library-items-list"]', signal);
+      for (const pick of root.querySelectorAll<HTMLElement>(
+        '[data-testid="library-compare-pick"]',
+      )) {
+        pick.click();
+      }
+      await clickTrigger(root, '[data-testid="library-compare-open"]:enabled', signal);
+      // Saving is offered once the marks of every paper are read.
+      await waitForSelector(document, '[data-testid="library-compare-csv"]:enabled', signal);
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    const matrix = await waitForTestId(document, 'library-compare-matrix');
+    const cited = [...matrix.querySelectorAll('tbody th')].map((head) => head.textContent.trim());
+    await expect(cited).toEqual(['kim2026localfirst', 'lee2025hybrid', 'rivera2026fsrs']);
+    // What the reader marked, in the row of its paper: two highlights, one with a comment.
+    const heads = [...matrix.querySelectorAll('thead th')].map((head) => head.textContent.trim());
+    const row = [...matrix.querySelectorAll('tbody tr')].find(
+      (one) => one.querySelector('th[scope="row"]')?.textContent.trim() === 'kim2026localfirst',
+    );
+    const cells = row?.querySelectorAll('th, td');
+    const cellOf = (name: string): string | undefined => cells?.[heads.indexOf(name)]?.textContent;
+    await expect(cellOf(m.library_compare_highlights())).toBe('2');
+    await expect(cellOf(m.library_compare_notes())).toContain(
+      bi(storyLocale(), 'Use for the offline queue.', '오프라인 큐 설계에 쓴다.'),
+    );
+    await expect(document.querySelector('[data-testid="library-compare-failed"]')).toBeNull();
   },
 };
 

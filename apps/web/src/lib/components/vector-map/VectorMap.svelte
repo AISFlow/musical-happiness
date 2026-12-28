@@ -31,6 +31,7 @@
     syncMapMarkers,
     type ActiveMarker,
   } from './map-overlays.ts';
+  import { clearOffset, fitPadding, pinToShow, type MapBoxes } from './map-sight.ts';
   import { buildBasemapUrls } from './map-style.ts';
   import type { VectorBasemapConfig, VectorMapPin, VectorMapRoute } from './types.ts';
 
@@ -71,6 +72,7 @@
   }: Props = $props();
 
   let canvasHost = $state<HTMLDivElement | undefined>(undefined);
+  let toolsHost: HTMLDivElement | undefined;
   let mapInstance = $state.raw<maplibregl.Map | undefined>(undefined);
   let loadedEngine = $state.raw<LoadedMapEngine | undefined>(undefined);
   let ready = $state(false);
@@ -86,19 +88,24 @@
     console.error(error);
   }
 
+  const boxes = (): MapBoxes => ({ host: canvasHost, tools: toolsHost });
+
   function fitToContent(instance: maplibregl.Map, immediate = false): void {
     const bounds = computeBounds(pins, routes);
     if (!bounds) return;
     const [[minLng, minLat], [maxLng, maxLat]] = bounds;
+    const duration = immediate ? 0 : 250;
     if (Math.abs(maxLng - minLng) < 1e-4 && Math.abs(maxLat - minLat) < 1e-4) {
-      instance.easeTo({ center: [minLng, minLat], zoom: 13, duration: immediate ? 0 : 250 });
+      const offset = clearOffset(boxes());
+      instance.easeTo({ center: [minLng, minLat], zoom: 13, offset, duration });
       return;
     }
-    instance.fitBounds(bounds, {
-      padding: 48,
-      maxZoom: 15,
-      duration: immediate ? 0 : 250,
-    });
+    instance.fitBounds(bounds, { padding: fitPadding(boxes()), maxZoom: 15, duration });
+  }
+
+  function goToSelected(instance: maplibregl.Map): void {
+    const center = pinToShow(instance, pins, boxes());
+    if (center) instance.easeTo({ center, offset: clearOffset(boxes()), duration: 250 });
   }
 
   function applyRoutes(
@@ -248,26 +255,25 @@
     syncMapMarkers(activeMarkers, instance, engine, currentPins, pinTestIdPrefix, selectPin);
   });
 
-  // Re-fit bounds when the caller changes the active view/day key.
-  $effect(() => {
-    const instance = mapInstance;
-    const key = fitKey;
-    if (!instance || !ready || !key) return;
-    untrack(() => {
-      fitToContent(instance);
-    });
-  });
+  const selectedPin = $derived(pins.find((pin) => pin.selected));
+  /** Which pin is selected and where: a string, so the same one read again leaves a map the reader moved. */
+  const selectedAt = $derived(
+    selectedPin ? `${selectedPin.id}:${selectedPin.lng}:${selectedPin.lat}` : '',
+  );
+  /** What the map was last moved for. */
+  let settled: { key: string; at: string } | undefined;
 
-  // Center on a selected pin if it is outside the current viewport.
+  // Fit again when the caller changes the active view/day key, which brings a selected pin into
+  // clear view too: going to it as well would stop the fit. Else go to a pin once it is selected
+  // or moved, if it is not in clear view.
   $effect(() => {
     const instance = mapInstance;
-    const selectedPin = pins.find((pin) => pin.selected);
-    if (!instance || !ready || !selectedPin) return;
+    const [last, next] = [settled, { key: fitKey, at: selectedAt }];
+    settled = instance && ready ? next : undefined;
+    if (!instance || !ready) return;
     untrack(() => {
-      const bounds = instance.getBounds();
-      if (!bounds.contains([selectedPin.lng, selectedPin.lat])) {
-        instance.easeTo({ center: [selectedPin.lng, selectedPin.lat], duration: 250 });
-      }
+      if (next.key && next.key !== last?.key) fitToContent(instance);
+      else if (next.at && next.at !== last?.at) goToSelected(instance);
     });
   });
 
@@ -295,7 +301,7 @@
     <p class="vm-status" data-testid="vector-map-empty">{emptyMessage}</p>
   {/if}
 
-  <div class="vm-tools">
+  <div class="vm-tools" bind:this={toolsHost}>
     <Tooltip.Tip text={m.trip_zoom_in()}>
       {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
         <button

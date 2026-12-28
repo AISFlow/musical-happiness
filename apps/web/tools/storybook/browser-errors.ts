@@ -5,10 +5,12 @@ import { expect, type Page } from '@playwright/test';
  * not a retry that makes an assertion pass. Errors remain recorded throughout it. */
 const OBSERVATION_MS = 2000;
 
-export function browserErrors(page: Page): string[] {
+/** The errors of `page` from here on, but for those a test says why it `expects`, word for word. */
+export function browserErrors(page: Page, expects: readonly string[] = []): string[] {
   const errors: string[] = [];
   page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
+    const text = message.text();
+    if (message.type() === 'error' && !expects.includes(text)) errors.push(text);
   });
   page.on('pageerror', (error) => errors.push(error.message));
   return errors;

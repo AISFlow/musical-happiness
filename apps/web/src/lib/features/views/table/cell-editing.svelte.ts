@@ -22,6 +22,8 @@ export class CellEditing {
   /** The cell that shows its editor, if one does. */
   current = $state.raw<EditedCell | undefined>(undefined);
   readonly #find: (at: EditedCell) => HTMLElement | undefined;
+  /** The element of that cell, while it is followed. */
+  #cell: HTMLElement | undefined;
 
   /** `find` gives the element of a cell, or undefined when the table does not show it. */
   constructor(find: (at: EditedCell) => HTMLElement | undefined) {
@@ -50,6 +52,11 @@ export class CellEditing {
         cell.focus({ preventScroll: true });
       }
     });
+  }
+
+  /** After the rows or the columns were drawn anew: over, where the cell went with its column or row. */
+  drawn(): void {
+    if (this.#cell && !this.#cell.isConnected) this.stop();
   }
 
   /**
@@ -84,6 +91,7 @@ export class CellEditing {
       );
       if (closed) this.stop(true);
     });
+    this.#cell = cell;
     cell.addEventListener('focusout', onFocusOut);
     observer.observe(cell, {
       subtree: true,
@@ -92,6 +100,7 @@ export class CellEditing {
       attributeOldValue: true,
     });
     return () => {
+      this.#cell = undefined;
       cell.removeEventListener('focusout', onFocusOut);
       observer.disconnect();
     };

@@ -18,7 +18,8 @@ import {
   type StoryLocaleCode,
 } from './ids.ts';
 import { seedRustCourse } from './seed-course.ts';
-import { seedJejuTrip, seedTeamJournal } from './seed-journal-trip.ts';
+import { seedTeamJournal } from './seed-journal.ts';
+import { seedJejuTrip } from './seed-trip.ts';
 import { seedHandbookWiki } from './seed-wiki.ts';
 
 const HOUR = 3_600_000;

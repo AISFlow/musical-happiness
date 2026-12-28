@@ -1,0 +1,105 @@
+import { cleanup, fireEvent, waitFor } from '@testing-library/svelte';
+import type { ComponentProps } from 'svelte';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import type VectorMap from '$lib/components/vector-map/VectorMap.svelte';
+
+import { createFakeEngine, layOut, mountMap, samplePins } from './fake-map.ts';
+
+/** The map drawn 400 px wide over `samplePins`, what lays it out, and what selects its pins. */
+async function laidOut(props: Partial<ComponentProps<typeof VectorMap>> = {}) {
+  const { rendered, rec, emit } = await mountMap(createFakeEngine(), props);
+  emit('load');
+  await waitFor(() => {
+    expect(rendered.getByTestId('vector-map').dataset.ready).toBe('true');
+  });
+  const canvas = rendered.getByTestId('vector-map-canvas');
+  const tools = rendered.getByTestId('vector-map-fit').parentElement;
+  if (!tools) throw new Error('expected the tools');
+  const lay = (clientHeight: number, offsetTop: number): void => {
+    layOut(canvas, { clientWidth: 400, clientHeight });
+    layOut(tools, { offsetWidth: 190, offsetLeft: 200, offsetTop });
+  };
+  /** Where the map goes as `ids` are selected, each pin standing at `x`, `y` until then. */
+  const goesTo = async (x: number, y: number, contained = true, ids = ['s1']) => {
+    await rendered.rerender({ pins: samplePins });
+    rec.easeTo.mockClear();
+    rec.places.set('any', { x, y, contained });
+    await rendered.rerender({
+      pins: samplePins.map((pin) => ({ ...pin, selected: ids.includes(pin.id) })),
+    });
+    return rec.easeTo.mock.calls.map(([to]) => to as { center: unknown; offset: [number, number] });
+  };
+  return { rendered, rec, lay, goesTo };
+}
+
+afterEach(cleanup);
+
+describe('a pin of the vector map in clear view', () => {
+  it('goes to a pin once selected unless it is in clear view, and not again when the same one is read anew', async () => {
+    const { rendered, rec, lay, goesTo } = await laidOut();
+    expect(await goesTo(0, 0), 'the map not laid out').toEqual([]);
+    lay(300, 220);
+    for (const [where, x, y, contained, goes] of [
+      ['the middle', 200, 150, true, false],
+      ['the left edge', 40, 150, true, true],
+      ['the right edge', 360, 150, true, true],
+      ['the top edge', 200, 40, true, true],
+      ['the bottom edge', 100, 250, true, true],
+      ['behind the tools', 300, 215, true, true],
+      ['beside the tools', 100, 215, true, false],
+      ['out of the bounds', 200, 150, false, true],
+    ] as const) {
+      // To the middle of what is clear, and by no `padding`, which the map would keep.
+      expect(await goesTo(x, y, contained), where).toEqual(
+        goes ? [{ center: [126.978, 37.5665], offset: [0, -26], duration: 250 }] : [],
+      );
+    }
+    await rendered.rerender({
+      pins: samplePins.map((pin) => ({ ...pin, selected: pin.id === 's1' })),
+    });
+    expect(rec.easeTo).toHaveBeenCalledTimes(1);
+
+    // Of a card with two places: neither while one is in clear view, else the nearer.
+    rec.places.set(129.0756, { x: 200, y: 150, contained: true });
+    expect(await goesTo(40, 150, true, ['s1', 's2'])).toEqual([]);
+    rec.places.set(129.0756, { x: 380, y: 215, contained: true });
+    expect(await goesTo(-900, 150, false, ['s1', 's2'])).toMatchObject([
+      { center: [129.0756, 35.1796] },
+    ]);
+  });
+
+  it.each([
+    ['a tall map', { height: 300, toolsAt: 220, top: 56, bottom: 108, covers: true }],
+    ['the low map of a phone', { height: 176, toolsAt: 96, top: 28, bottom: 108, covers: true }],
+    ['two rows of tools', { height: 176, toolsAt: 48, top: 22, bottom: 150, covers: true }],
+    // No pin fits above these: they are not kept clear of, by a fit or by what follows it.
+    ['tools up to the top', { height: 100, toolsAt: 20, top: 26, bottom: 62, covers: false }],
+  ])('leaves a pin where a fit or a move put it: %s', async (_map, at) => {
+    const { rendered, rec, lay, goesTo } = await laidOut();
+    lay(at.height, at.toolsAt);
+    await fireEvent.click(rendered.getByTestId('vector-map-fit'));
+    const padding = { top: at.top, bottom: at.bottom };
+    expect(rec.fitBounds.mock.lastCall?.[1]).toMatchObject({ padding });
+    expect(await goesTo(300, at.top), 'the highest of a fit').toEqual([]);
+    expect(await goesTo(300, at.height - at.bottom), 'the lowest of a fit').toEqual([]);
+    expect(await goesTo(300, at.toolsAt + 5), 'behind').toHaveLength(at.covers ? 1 : 0);
+    const [moved] = await goesTo(300, 0, false);
+    const y = at.height / 2 + (moved?.offset[1] ?? NaN);
+    expect(await goesTo(300, y), 'one gone to').toEqual([]);
+  });
+
+  it('fits alone when what it shows and the pin selected change together', async () => {
+    const { rendered, rec, lay } = await laidOut({ fitKey: 'day 1' });
+    lay(400, 320);
+    rec.places.set('any', { x: 390, y: 200, contained: true });
+    rec.fitBounds.mockClear();
+    const pins = samplePins.map((pin) => ({ ...pin, selected: pin.id === 's2' }));
+    await rendered.rerender({ pins, fitKey: 'day 2' });
+    expect(rec.fitBounds).toHaveBeenCalledTimes(1);
+    expect(rec.easeTo).not.toHaveBeenCalled();
+    await rendered.rerender({ pins: pins.map((pin) => ({ ...pin, selected: pin.id === 's1' })) });
+    expect(rec.easeTo).toHaveBeenCalledTimes(1);
+    expect(rec.fitBounds).toHaveBeenCalledTimes(1);
+  });
+});

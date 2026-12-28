@@ -29,20 +29,18 @@ export interface IcsEvent {
 const encoder = new TextEncoder();
 
 /**
- * The control characters a text of iCalendar does not hold: all but a tab and
- * the line breaks it escapes.
+ * What a text of iCalendar does not hold as it is: `\`, `;`, `,` and a line break, which it
+ * escapes, and every other control character but a tab, which it has no way to write.
  */
 // eslint-disable-next-line no-control-regex -- these are what it finds
-const CONTROLS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+const SPECIAL = /\r\n|[\u0000-\u0008\u000A-\u001F\u007F\\;,]/g;
 
-/** A text as a value of iCalendar has it. */
+/** A text as a value of iCalendar has it, read once, so that nothing is escaped twice. */
 export function icsText(text: string): string {
-  return text
-    .replace(CONTROLS, '')
-    .replace(/\\/g, '\\\\')
-    .replace(/;/g, '\\;')
-    .replace(/,/g, '\\,')
-    .replace(/\r\n|\r|\n/g, '\\n');
+  return text.replace(SPECIAL, (found) => {
+    if (found === '\\' || found === ';' || found === ',') return `\\${found}`;
+    return found.includes('\n') || found === '\r' ? '\\n' : '';
+  });
 }
 
 /**

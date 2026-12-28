@@ -8,6 +8,7 @@ import { expect, waitFor } from 'storybook/test';
 
 import { STORY_TEAM_WS_ID } from './ids.ts';
 import ScreenShell from './ScreenShell.svelte';
+import { keepTodayPlan, STORY_PLAN } from './seed-today-plan.ts';
 
 const SCREEN_TIMEOUT = 15_000;
 
@@ -46,14 +47,16 @@ type Story = StoryObj<typeof meta>;
 /**
  * Unified Today Hub (`/today`) showing the daily routines strip, due goal
  * check-in, unwritten 3-Year Diary prompt, due cards, due learning units, due
- * reviews, upcoming study meeting, and active Jeju workshop trip. Switches to
- * two columns at the `1440×900` wide boundary and `1920×1080`.
+ * reviews, upcoming study meeting, and active Jeju workshop trip, under the
+ * day planned in blocks of time and a focus timer paused in its third round.
+ * Switches to two columns at the `1440×900` wide boundary and `1920×1080`.
  */
 export const TodayAll: Story = {
   args: {
     route: { kind: 'todayHub' },
     diaryWrittenToday: false,
   },
+  beforeEach: keepTodayPlan,
   play: async ({ canvasElement }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(canvasElement, 'today-hub-page');
@@ -67,6 +70,19 @@ export const TodayAll: Story = {
     await waitForTestId(canvasElement, 'today-hub-trips');
     await waitForTestId(canvasElement, 'today-goal-checkins');
     await waitForTestId(canvasElement, 'today-routines');
+    const planner = await waitForTestId(canvasElement, 'day-planner');
+    await waitFor(
+      () =>
+        expect(planner.querySelectorAll('[data-testid="plan-block"]').length).toBe(
+          STORY_PLAN.length,
+        ),
+      { timeout: SCREEN_TIMEOUT },
+    );
+    await expect(await waitForTestId(canvasElement, 'focus-timer')).toHaveAttribute(
+      'data-status',
+      'paused',
+    );
+    await expect(await waitForTestId(canvasElement, 'focus-clock')).toHaveTextContent('15:00');
     await expect(canvasElement.querySelector('[data-testid="today-hub-skeleton"]')).toBeNull();
   },
 };
@@ -107,6 +123,27 @@ export const TodayReviews: Story = {
     await waitForTestId(canvasElement, 'fsrs-deck-panel');
     await waitForTestId(canvasElement, 'fsrs-card-list');
     await expect(canvasElement.querySelector('[data-testid="today-reviews-skeleton"]')).toBeNull();
+  },
+};
+
+/**
+ * Today's Reviews with the connection gone: the deck is a copy and says when it was saved,
+ * one review waits to be sent, and one change that the server refused is told.
+ */
+export const OfflineCachedNotice: Story = {
+  args: {
+    route: { kind: 'reviewsToday', workspaceId: STORY_TEAM_WS_ID },
+    workspaceId: STORY_TEAM_WS_ID,
+    extras: { offline: true },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForScreenReady(canvasElement);
+    await waitForTestId(canvasElement, 'today-reviews-screen');
+    const copy = await waitForTestId(canvasElement, 'offline-cached-notice');
+    // 26 minutes before noon in Seoul, where the story's reader is.
+    await expect(copy).toHaveTextContent('11:34');
+    await waitForTestId(canvasElement, 'offline-refused');
+    await waitForTestId(canvasElement, 'fsrs-offline-waiting');
   },
 };
 
