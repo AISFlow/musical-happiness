@@ -5,9 +5,9 @@
  * somebody else brings back. And a page copied with the pages below it from
  * its menu, right after it, the copy shown, undone.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { openApp, pressInBar } from './shell.support.ts';
+import { atRest, openApp, pressInBar } from './shell.support.ts';
 import {
   deleteBySomebodyElse,
   hideTree,
@@ -21,6 +21,19 @@ import {
   treeShape,
 } from './wiki.support.ts';
 
+// Each test makes a wiki of three pages first: on a busy machine that alone takes a while.
+test.describe.configure({ mode: 'parallel', timeout: 90_000 });
+
+/** The tree as `wikiWithPages` leaves it, and once "Welcome" went with what is below it. */
+const WHOLE = ['Welcome', '  Getting started', 'Policies'];
+const WITHOUT_WELCOME = ['Policies'];
+
+/** Brings the tree into view and waits until it holds these pages, whoever changed them. */
+async function treeIs(page: Page, shape: string[]): Promise<void> {
+  await showTree(page);
+  await expect.poll(() => treeShape(page)).toEqual(shape);
+}
+
 /** A wiki with "Welcome", "Getting started" below it and "Policies" after it. */
 async function wikiWithPages(page: Page): Promise<string> {
   const wikiId = await newWiki(page, 'Handbook');
@@ -30,16 +43,26 @@ async function wikiWithPages(page: Page): Promise<string> {
   await nameThePage(page, 'Getting started');
   await pageAction(page, 'Welcome', 'add-after');
   await nameThePage(page, 'Policies');
-  await showTree(page);
-  await expect.poll(() => treeShape(page)).toEqual(['Welcome', '  Getting started', 'Policies']);
+  await treeIs(page, WHOLE);
   return wikiId;
 }
 
 async function deleteWelcome(page: Page): Promise<void> {
   await pageAction(page, 'Welcome', 'delete');
-  await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Delete' }).click();
-  await showTree(page);
-  await expect.poll(() => treeShape(page)).toEqual(['Policies']);
+  const confirm = page.getByTestId('confirm-dialog');
+  await atRest(confirm);
+  await confirm.getByRole('button', { name: 'Delete' }).click();
+  await expect(confirm).toBeHidden();
+  await treeIs(page, WITHOUT_WELCOME);
+}
+
+/** The dialog of the deleted pages, from the bar, once it stands. */
+async function openTrash(page: Page): Promise<Locator> {
+  await pressInBar(page, 'page-trash');
+  const trash = page.getByTestId('page-trash');
+  await expect(trash.getByRole('button', { name: 'Restore Welcome' })).toBeVisible();
+  await atRest(trash);
+  return trash;
 }
 
 test.describe('the trash of a wiki’s pages', () => {
@@ -49,12 +72,10 @@ test.describe('the trash of a wiki’s pages', () => {
     await deleteWelcome(page);
     await hideTree(page);
     await pressInBar(page, 'undo');
-    await showTree(page);
-    await expect.poll(() => treeShape(page)).toEqual(['Welcome', '  Getting started', 'Policies']);
+    await treeIs(page, WHOLE);
     await hideTree(page);
     await pressInBar(page, 'redo');
-    await showTree(page);
-    await expect.poll(() => treeShape(page)).toEqual(['Policies']);
+    await treeIs(page, WITHOUT_WELCOME);
   });
 
   test('a page deleted is listed with how many below it, and brought back', async ({ page }) => {
@@ -62,8 +83,7 @@ test.describe('the trash of a wiki’s pages', () => {
     await wikiWithPages(page);
     await deleteWelcome(page);
     await hideTree(page);
-    await pressInBar(page, 'page-trash');
-    const trash = page.getByTestId('page-trash');
+    const trash = await openTrash(page);
     await expect(trash.getByRole('heading')).toHaveText('Deleted pages');
     const item = trash.getByTestId('trash-items').locator('li', { hasText: 'Welcome' });
     await expect(item.getByTestId('trash-below')).toHaveText('Pages below: 1');
@@ -74,8 +94,7 @@ test.describe('the trash of a wiki’s pages', () => {
     await expect(trash.getByTestId('trash-empty')).toBeVisible();
     await trash.getByRole('button', { name: 'Close' }).last().click();
     await expect(trash).toBeHidden();
-    await showTree(page);
-    await expect.poll(() => treeShape(page)).toEqual(['Welcome', '  Getting started', 'Policies']);
+    await treeIs(page, WHOLE);
   });
 
   test('the tree follows a page somebody else brings back', async ({ page }) => {
@@ -86,10 +105,11 @@ test.describe('the trash of a wiki’s pages', () => {
       .locator('[data-page][aria-label="Welcome"]')
       .getAttribute('data-page');
     if (!welcome) throw new Error('no page');
+    // Read as it stands: on a phone the drawer is out, and somebody else's change does not close it.
     await deleteBySomebodyElse(page, wikiId, welcome);
-    await expect.poll(() => treeShape(page)).toEqual(['Policies']);
+    await expect.poll(() => treeShape(page)).toEqual(WITHOUT_WELCOME);
     await restoreBySomebodyElse(page, wikiId, welcome);
-    await expect.poll(() => treeShape(page)).toEqual(['Welcome', '  Getting started', 'Policies']);
+    await expect.poll(() => treeShape(page)).toEqual(WHOLE);
   });
 });
 
@@ -103,8 +123,7 @@ test.describe('the trash of a wiki’s pages at a phone’s width', () => {
     await wikiWithPages(page);
     await deleteWelcome(page);
     await hideTree(page);
-    await pressInBar(page, 'page-trash');
-    const trash = page.getByTestId('page-trash');
+    const trash = await openTrash(page);
     const box = await trash.boundingBox();
     expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
     await trash.getByRole('button', { name: 'Restore Welcome' }).click();
@@ -116,8 +135,7 @@ test.describe('the trash of a wiki’s pages at a phone’s width', () => {
     await expect(close).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(trash).toBeHidden();
-    await showTree(page);
-    await expect.poll(() => treeShape(page)).toEqual(['Welcome', '  Getting started', 'Policies']);
+    await treeIs(page, WHOLE);
   });
 });
 
@@ -129,10 +147,7 @@ test.describe('a page copied at a phone’s width', () => {
     await wikiWithPages(page);
     await pageAction(page, 'Policies', 'duplicate');
     await expect(page.getByTestId('page-title')).toHaveValue('Policies (copy)');
-    await showTree(page);
-    await expect
-      .poll(() => treeShape(page))
-      .toEqual(['Welcome', '  Getting started', 'Policies', 'Policies (copy)']);
+    await treeIs(page, [...WHOLE, 'Policies (copy)']);
   });
 });
 
@@ -142,13 +157,15 @@ test.describe('a page copied', () => {
     await wikiWithPages(page);
     await pageAction(page, 'Welcome', 'duplicate');
     await expect(page.getByTestId('page-title')).toHaveValue('Welcome (copy)');
-    await showTree(page);
-    await expect
-      .poll(() => treeShape(page))
-      .toEqual(['Welcome', '  Getting started', 'Welcome (copy)', '  Getting started', 'Policies']);
+    await treeIs(page, [
+      'Welcome',
+      '  Getting started',
+      'Welcome (copy)',
+      '  Getting started',
+      'Policies',
+    ]);
     await hideTree(page);
     await pressInBar(page, 'undo');
-    await showTree(page);
-    await expect.poll(() => treeShape(page)).toEqual(['Welcome', '  Getting started', 'Policies']);
+    await treeIs(page, WHOLE);
   });
 });

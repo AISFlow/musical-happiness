@@ -9,13 +9,15 @@ import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Administered } from '../../../src/app/administered.svelte.ts';
+import LazyView from '../../../src/app/LazyView.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
 import TopBarTools from '../../../src/app/TopBarTools.svelte';
 import WorkspaceShellHost from '../../../src/app/WorkspaceShellHost.svelte';
+import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isOwnSpace, type Account } from '$lib/state/backend.ts';
 
-import { loadTemplates, openFirstBoard, setup } from '../../state/support.ts';
+import { loadTemplates, openFirstBoard, settle, setup } from '../../state/support.ts';
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -102,6 +104,15 @@ describe('cold-mount quiet LazyView hosts', () => {
       (el) => !el.hasAttribute('data-testid'),
     );
     expect(unnamedStatuses).toEqual([]);
+  });
+
+  it('renders neither a loading status nor a failure of a quiet chunk that cannot be loaded', async () => {
+    const chunk = new LazyChunk<unknown>(() => Promise.reject(new Error('offline')));
+    render(LazyView, { chunk, quiet: true, children: (() => undefined) as never });
+    expect(screen.queryByRole('status')).toBeNull();
+    await settle();
+    expect(chunk.failed).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('renders ReconsentBanner eagerly when policy re-consent is required', async () => {

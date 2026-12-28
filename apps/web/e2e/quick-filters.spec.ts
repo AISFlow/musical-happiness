@@ -177,13 +177,9 @@ async function ownOnly(page: Page, title: string): Promise<void> {
   }, title);
 }
 
-/** Undoes the last change, once the backend has answered everything sent before. */
+/** Undoes the last change; one still on its way to the backend is waited for by the undo itself. */
 async function undo(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    const { backend, workspace } = (window as unknown as { fvociDev: Dev }).fvociDev;
-    await new Promise((resolve) => setTimeout(resolve, backend.latency + 20));
-    await workspace.undoLast();
-  });
+  await page.evaluate(() => (window as unknown as { fvociDev: Dev }).fvociDev.workspace.undoLast());
 }
 
 /** Gives a line of the filter its property, and its condition when one is given. */

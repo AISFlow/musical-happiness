@@ -7,7 +7,10 @@
  * rather than the project for its name, so it also holds when it sets a
  * size of its own.
  */
-import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { expect, type CDPSession, type JSHandle, type Locator, type Page } from '@playwright/test';
+
+import type { MemoryBackend } from '../src/lib/state/memory/backend.ts';
+import type { Workspace } from '../src/lib/state/workspace.svelte.ts';
 
 import { SETTLED } from './address.ts';
 import { touchScreen } from './touch.support.ts';
@@ -50,7 +53,8 @@ export async function openApp(page: Page, address = '/'): Promise<void> {
   page.on('pageerror', onPageError);
   try {
     await page.goto(address);
-    await expect(page.getByTestId('board-page')).toBeVisible();
+    // The whole app is read here for the first time: on a busy machine that takes its time.
+    await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
     // The address has settled on the first view of the board, and lazy chunks have finished arriving.
     await expect(page).toHaveURL(SETTLED);
     await page.waitForLoadState('networkidle');
@@ -209,7 +213,7 @@ export async function unfold(toggle: Locator): Promise<void> {
 /** Opens the "…" menu of a board or a category and presses one of its lines. */
 export async function chooseFromMenu(page: Page, menu: Locator, action: string): Promise<void> {
   await menu.click();
-  await page.locator(`[data-action="${action}"]`).click();
+  await pressAtRest(page.locator(`[data-action="${action}"]`));
 }
 
 export const boardMenu = (page: Page, title: string): Locator =>
@@ -320,6 +324,46 @@ export async function barMenuLines(
   await expect(lines).toHaveCount(0);
   return { actions, narrow };
 }
+
+/**
+ * Waits until nothing moves `target` or what holds it: a drawer that slides in, a dialog that
+ * grows. A press on what still moves can end beside it: it has the focus then, and no click.
+ * Playwright presses what stood still for two frames, which on a busy machine is not that.
+ */
+export async function atRest(target: Locator): Promise<void> {
+  const moving = (): Promise<number> =>
+    target.evaluate((element) => {
+      let count = 0;
+      for (let up: Element | null = element; up; up = up.parentElement) {
+        count += up
+          .getAnimations()
+          .filter((one) => Number.isFinite(Number(one.effect?.getComputedTiming().endTime)))
+          .filter((one) => one.playState === 'running').length;
+      }
+      return count;
+    });
+  await expect.poll(moving).toBe(0);
+}
+
+/** Presses a line of a menu that has just opened: on a phone that is a sheet, which slides in. */
+export async function pressAtRest(target: Locator): Promise<void> {
+  await atRest(target);
+  await target.click();
+}
+
+/** What the page gives its tests to ask (`window.fvociDev`). */
+export interface Dev {
+  backend: MemoryBackend;
+  workspace: Workspace;
+  someoneElse: () => MemoryBackend;
+}
+declare global {
+  interface Window {
+    fvociDev: Dev;
+  }
+}
+export const dev = (page: Page): Promise<JSHandle<Dev>> =>
+  page.evaluateHandle(() => window.fvociDev);
 
 export async function nextFrame(page: Page): Promise<void> {
   await page.evaluate(

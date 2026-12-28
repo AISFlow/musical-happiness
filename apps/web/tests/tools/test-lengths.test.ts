@@ -60,7 +60,7 @@ describe('the base a test is held to', () => {
     write('apps/web/tests/long.ts', 600);
     write('apps/web/e2e/moved.ts', 700);
     write('apps/web/e2e/huge.ts', MAX_TEST_FILE_LINES + 1);
-    const huge: unknown = expect.stringContaining('e2e/huge.ts 1801 lines, the limit is 1800');
+    const huge: unknown = expect.stringContaining('e2e/huge.ts 1001 lines, the limit is 1000');
     expect(await refused(app)).toEqual([huge]);
 
     write('apps/web/e2e/huge.ts', MAX_TEST_FILE_LINES);

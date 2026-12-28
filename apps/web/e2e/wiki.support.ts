@@ -5,7 +5,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
-import { showSidebar, sidebar } from './shell.support.ts';
+import { atRest, chooseFromMenu, showSidebar, sidebar } from './shell.support.ts';
 
 const ID = '[0-9a-f-]{36}';
 
@@ -79,7 +79,10 @@ export async function nameThePage(page: Page, title: string): Promise<void> {
   await expect(pageTree(page).locator(`[role="treeitem"][aria-label="${title}"]`)).toBeAttached();
 }
 
-/** Brings the tree into view: nothing to do in a wide pane, the drawer in a narrow one. */
+/**
+ * Brings the tree into view: nothing to do in a wide pane, the drawer in a narrow one; done
+ * once it has slid all the way in, so that what is pressed in it is where it was seen.
+ */
 export async function showTree(page: Page): Promise<void> {
   const opener = page.getByTestId('open-page-tree');
   // Not when the drawer is out already (the button is behind it then).
@@ -87,6 +90,7 @@ export async function showTree(page: Page): Promise<void> {
     await opener.click();
   }
   await expect(pageTree(page)).toBeVisible();
+  await atRest(pageTree(page));
 }
 
 /**
@@ -106,10 +110,11 @@ export async function hideTree(page: Page): Promise<void> {
 /** Opens a page's menu in the tree and presses one of its lines. */
 export async function pageAction(page: Page, name: string, action: string): Promise<void> {
   await showTree(page);
-  await pageTree(page)
-    .getByRole('button', { name: `Menu of the page ${name}` })
-    .click();
-  await page.locator(`[data-action="${action}"]`).click();
+  await chooseFromMenu(
+    page,
+    pageTree(page).getByRole('button', { name: `Menu of the page ${name}` }),
+    action,
+  );
 }
 
 /** The editor of the page shown's body. */
