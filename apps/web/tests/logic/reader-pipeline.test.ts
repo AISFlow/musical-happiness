@@ -220,7 +220,7 @@ describe('where an article may be sent', () => {
       if (status) return Promise.reject(new BackendError(status, { detail: 'no' }));
       return Promise.resolve({ canEdit: id !== 'read-only' });
     };
-    const info = { id: 'ws', kind: 'team' };
+    const info = { id: 'ws', kind: 'shared' };
     const workspace = { entered: 'ready', info, containers, backend: { myPermissions }, ...change };
     return { asked, workspace: workspace as unknown as Workspace };
   }
@@ -249,7 +249,7 @@ describe('where an article may be sent', () => {
 
   it.each([
     ['a personal space', { info: { id: 'ws', kind: 'personal' } }],
-    ['another workspace', { info: { id: 'other', kind: 'team' } }],
+    ['another workspace', { info: { id: 'other', kind: 'shared' } }],
     ['a workspace not entered', { entered: 'locked' }],
   ])('is nowhere in %s', async (_name, change) => {
     const { workspace, asked } = open(change);
