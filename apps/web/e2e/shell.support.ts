@@ -354,8 +354,13 @@ export interface Dev {
   workspace: Workspace;
   someoneElse: () => MemoryBackend;
 }
+declare global {
+  interface Window {
+    fvociDev: Dev;
+  }
+}
 export const dev = (page: Page): Promise<JSHandle<Dev>> =>
-  page.evaluateHandle(() => (window as unknown as { fvociDev: Dev }).fvociDev);
+  page.evaluateHandle(() => window.fvociDev);
 
 /**
  * Waits until the backend has answered what was sent before: only then can a change be undone.
