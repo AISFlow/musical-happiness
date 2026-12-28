@@ -2,19 +2,13 @@
  * What the browser tests of a view's header share: its tools and what they open, the view as
  * the in-memory backend has it, and the way each layout offers a tool.
  */
-import { expect, test, type JSHandle, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import type { BoardView, BoardViewFields } from '../src/lib/logic/wire.ts';
-import type { MemoryBackend } from '../src/lib/state/memory/backend.ts';
-import type { Workspace } from '../src/lib/state/workspace.svelte.ts';
 
 import { boardPath, placeOf } from './address.ts';
 import { cards, header, tool } from './board-insights.support.ts';
-
-interface Dev {
-  backend: MemoryBackend;
-  workspace: Workspace;
-}
+import { answered, dev } from './shell.support.ts';
 
 export const menuItem = (page: Page, name: string): Locator =>
   page.getByRole('menuitem', { name, exact: true });
@@ -38,10 +32,6 @@ export const searchField = (page: Page): Locator =>
 export const desktopOnly = (): void => {
   test.skip(test.info().project.name !== 'desktop', 'a wide window, a mouse and a keyboard');
 };
-
-/** The development handle of the page (`window.fvociDev`), to ask its backend. */
-export const dev = (page: Page): Promise<JSHandle<Dev>> =>
-  page.evaluateHandle(() => (window as unknown as { fvociDev: Dev }).fvociDev);
 
 export async function open(page: Page, address = '/', view?: string): Promise<void> {
   await page.goto(address);
@@ -137,19 +127,10 @@ export async function patchView(
   );
 }
 
-/**
- * Undoes the last change. A change can be undone once the backend has
- * answered it, and the in-memory one takes its time to answer; a timer of the
- * page set now, for longer than that, rings after the answers of everything
- * that was sent before.
- */
+/** Undoes the last change, once the backend has answered it. */
 export async function undo(page: Page): Promise<void> {
-  await (
-    await dev(page)
-  ).evaluate(async ({ backend, workspace }) => {
-    await new Promise((resolve) => setTimeout(resolve, backend.latency + 20));
-    await workspace.undoLast();
-  });
+  await answered(page);
+  await (await dev(page)).evaluate(({ workspace }) => workspace.undoLast());
 }
 
 /** Shows another view of the board, through the list behind the button of the views. */

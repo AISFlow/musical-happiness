@@ -1,382 +1,65 @@
 /**
  * The table view, end to end, on the in-memory backend. Every test runs at
  * the three stages (the projects `desktop`, `middle`, `mobile`) unless it
- * says otherwise: a mouse is needed to drag with, and only `desktop` has one.
+ * says otherwise. Widening and moving its columns and rows is in
+ * `table-moves.spec.ts`.
  *
  * The tests find boards, views, rows and columns by what they are called and
  * read what was stored through the development handle (`window.fvociDev`),
  * so they do not depend on how the sidebar or the header of a view is drawn.
  */
-import { seenResized, type Point } from './kanban.support.ts';
-import { scrollTo } from './scroll.support.ts';
-import { expect, test, type JSHandle, type Locator, type Page } from '@playwright/test';
-import { clipboardPermissions, primaryKey, primaryName, tabKey } from './keyboard.support.ts';
+import { expect, test, type Page } from '@playwright/test';
+
 import { boardPath } from './address.ts';
-import { screensDir } from './screens.ts';
-import { touchScreen } from './touch.support.ts';
-
-interface StoredView {
-  id: string;
-  title: string;
-  fields: {
-    shownProperties: string[];
-    columnWidths: Record<string, number>;
-    columnCalculations: Record<string, string>;
-    collapsedGroups: string[];
-    sort: { propertyId: string; reversed: boolean }[];
-    groupBy?: string;
-  };
-}
-
-interface StoredCard {
-  id: string;
-  title: string;
-  fields: { isTemplate: boolean; order?: string; properties: Record<string, unknown> };
-}
-
-interface Dev {
-  backend: {
-    latency: number;
-    workspaces(): Promise<{ id: string }[]>;
-    boards(workspaceId: string): Promise<{ id: string; title: string }[]>;
-    container(containerId: string): Promise<{
-      cardProperties: { id: string; name: string; options: { id: string; value: string }[] }[];
-    }>;
-    views(boardId: string): Promise<StoredView[]>;
-    cards(boardId: string): Promise<StoredCard[]>;
-    createCard(boardId: string, draft: { title: string }): Promise<StoredCard>;
-    patchView(boardId: string, viewId: string, patch: object): Promise<unknown>;
-  };
-  someoneElse(): {
-    patchView(boardId: string, viewId: string, patch: object): Promise<unknown>;
-  };
-}
-
-interface Opened {
-  boardId: string;
-  viewId: string;
-}
-
-const TITLE = '__title';
-const STAGES: Record<string, string> = { desktop: 'expanded', middle: 'medium', mobile: 'compact' };
+import { seenResized } from './kanban.support.ts';
+import { clipboardPermissions, primaryKey, primaryName, tabKey } from './keyboard.support.ts';
+import { camera } from './screens.ts';
+import { scrollTo } from './scroll.support.ts';
+import { type Dev, dev } from './shell.support.ts';
+import {
+  CUSTOMERS,
+  ISSUES,
+  SCHEDULE,
+  TITLE,
+  addCards,
+  calculation,
+  cardRows,
+  cellOf,
+  centre,
+  columnId,
+  columnsOf,
+  groupAt,
+  header,
+  keeps,
+  listOf,
+  menuItem,
+  openHeaderMenu,
+  openRowMenu,
+  openUnsortedView,
+  openView,
+  patchView,
+  pinnedWidth,
+  press,
+  roomOf,
+  rowId,
+  rowOf,
+  rowTitles,
+  scrolledTo,
+  storedCard,
+  storedCards,
+  storedOrder,
+  storedView,
+  surface,
+  table,
+  titleCell,
+  undo,
+} from './table.support.ts';
 
 test.use({
   permissions: async ({ browserName }, use) => {
     await use(clipboardPermissions(browserName));
   },
 });
-
-/** The seeded views these tests open: a board and a view of it, by their titles. */
-const SCHEDULE = ['Project schedule', 'Task table'] as const;
-const CUSTOMERS = ['Customer contacts', 'All customers'] as const;
-const ISSUES = ['Issue tracker', 'All issues'] as const;
-
-/** The development handle of the page (`window.fvociDev`), to ask its backend. */
-const dev = (page: Page): Promise<JSHandle<Dev>> =>
-  page.evaluateHandle(() => (window as unknown as { fvociDev: Dev }).fvociDev);
-
-/** Opens a view of a seeded board by the titles of both. */
-async function openView(page: Page, boardTitle: string, viewTitle: string): Promise<Opened> {
-  await page.goto('/');
-  await expect(page.getByTestId('app-shell')).toBeVisible();
-  const found = await (
-    await dev(page)
-  ).evaluate(
-    async ({ backend }, [board, view]) => {
-      const [workspace] = await backend.workspaces();
-      const boards = await backend.boards(workspace?.id ?? '');
-      const boardId = boards.find((each) => each.title === board)?.id ?? '';
-      const views = boardId === '' ? [] : await backend.views(boardId);
-      return { boardId, viewId: views.find((each) => each.title === view)?.id ?? '' };
-    },
-    [boardTitle, viewTitle],
-  );
-  expect(found.boardId, `board "${boardTitle}"`).not.toBe('');
-  expect(found.viewId, `view "${viewTitle}"`).not.toBe('');
-  await page.goto(boardPath(found.boardId, found.viewId));
-  await expect(page.getByTestId('table')).toBeVisible();
-  return found;
-}
-
-/** Changes the view as the backend, without the screen: for setting a scene. */
-async function patchView(page: Page, opened: Opened, updatedFields: object): Promise<void> {
-  const handle = await dev(page);
-  await handle.evaluate(
-    async ({ backend }, { boardId, viewId, patch }) => {
-      await backend.patchView(boardId, viewId, patch);
-    },
-    { ...opened, patch: { updatedFields } },
-  );
-}
-
-/** Opens a table view with its sort cleared, so rows stand in manual order and can be dragged. */
-async function openUnsortedView(page: Page, ...titles: readonly [string, string]): Promise<Opened> {
-  const opened = await openView(page, ...titles);
-  await patchView(page, opened, { sort: [] });
-  await keeps(page, opened, { sort: [] });
-  return opened;
-}
-
-/** The view as the backend has it now. */
-async function storedView(page: Page, opened: Opened): Promise<StoredView['fields']> {
-  return (await dev(page)).evaluate(async ({ backend }, { boardId, viewId }) => {
-    const view = (await backend.views(boardId)).find((each) => each.id === viewId);
-    if (!view) throw new Error('the view is gone');
-    return view.fields;
-  }, opened);
-}
-
-/** Waits until the stored view has these fields. */
-async function keeps(
-  page: Page,
-  opened: Opened,
-  fields: Partial<StoredView['fields']>,
-): Promise<void> {
-  await expect.poll(() => storedView(page, opened)).toMatchObject(fields);
-}
-
-async function storedCards(page: Page, opened: Opened): Promise<StoredCard[]> {
-  return (await dev(page)).evaluate(
-    async ({ backend }, { boardId }) =>
-      (await backend.cards(boardId)).filter((card) => !card.fields.isTemplate),
-    opened,
-  );
-}
-
-/** A stored card, by its identifier or its title. */
-const storedCard = async (
-  page: Page,
-  opened: Opened,
-  named: string,
-): Promise<StoredCard | undefined> =>
-  (await storedCards(page, opened)).find((card) => card.id === named || card.title === named);
-
-/** The cards of the board that are no templates, in its manual order (by place, then id). */
-async function storedOrder(page: Page, opened: Opened): Promise<string[]> {
-  const byPlace = (first: StoredCard, second: StoredCard): number => {
-    const a = first.fields.order ?? '';
-    const b = second.fields.order ?? '';
-    if (a !== b) return a < b ? -1 : 1;
-    return first.id < second.id ? -1 : first.id > second.id ? 1 : 0;
-  };
-  return (await storedCards(page, opened)).sort(byPlace).map((card) => card.id);
-}
-
-/** Adds cards as somebody else would: they arrive as changes of the board. */
-async function addCards(page: Page, { boardId }: Opened, wanted: number): Promise<void> {
-  const handle = await dev(page);
-  await handle.evaluate(
-    async ({ backend }, { boardId: board, wanted: count }) => {
-      const latency = backend.latency;
-      backend.latency = 0;
-      for (let at = 0; at < count; at += 1) {
-        await backend.createCard(board, { title: `Extra ${String(at + 1).padStart(3, '0')}` });
-      }
-      backend.latency = latency;
-    },
-    { boardId, wanted },
-  );
-}
-
-const table = (page: Page): Locator => page.getByTestId('table');
-const cardRows = (page: Page): Locator =>
-  table(page).locator('[data-nav-row]:has([data-kind="title"])');
-const header = (page: Page, name: string): Locator =>
-  table(page).getByRole('columnheader', { name, exact: true });
-const rowOf = (page: Page, rowId: string): Locator =>
-  table(page).locator(`[data-nav-row][data-row="${rowId}"]`);
-const titleCell = (page: Page, rowId: string): Locator =>
-  rowOf(page, rowId).locator('[data-kind="title"]');
-const cellOf = (page: Page, rowId: string, columnId: string): Locator =>
-  rowOf(page, rowId).locator(`[data-cell][data-col="${columnId}"]`);
-/** A menu or a picker, whichever way it opened: a dropdown, a popover, or a sheet. */
-const surface = (page: Page): Locator =>
-  page.locator('[data-testid="dropdown"], [data-testid="bottom-sheet"], [data-presentation]');
-const menuItem = (page: Page, action: string): Locator => page.locator(`[data-action="${action}"]`);
-
-/** The cell of the summary row under a column. */
-const calculation = (page: Page, column: string): Locator =>
-  table(page).locator(`[data-kind="calculation"][data-col="${column}"]`);
-/** What the columns of a row, or of the headings, are, from left to right. */
-const columnsOf = (cells: Locator): Promise<(string | null)[]> =>
-  cells.evaluateAll((all) => all.map((cell) => cell.getAttribute('data-col')));
-/** How wide a heading is. */
-const widthOf = (page: Page, name: string): Promise<number> =>
-  header(page, name).evaluate((cell) => cell.getBoundingClientRect().width);
-/** The width of the pinned column of the title. */
-const pinnedWidth = (page: Page): Promise<number | undefined> =>
-  table(page).evaluate(
-    (element) =>
-      element.querySelector('[data-sticky="top"] [data-pinned]')?.getBoundingClientRect().width,
-  );
-/** How far the table can be scrolled each way. */
-const roomOf = (page: Page): Promise<{ x: number; y: number }> =>
-  table(page).evaluate((element) => ({
-    x: element.scrollWidth - element.clientWidth,
-    y: element.scrollHeight - element.clientHeight,
-  }));
-/** A list whose first is moved between the third and the fourth. */
-const firstMoved = <T>(all: T[]): T[] => [...all.slice(1, 3), ...all.slice(0, 1), ...all.slice(3)];
-
-interface Group {
-  heading: Locator;
-  optionId: string;
-  /** The title cells of its rows. */
-  titles: Locator;
-}
-/** The rows of a group, by the option they have. */
-const listOf = (page: Page, optionId: string): Locator =>
-  table(page).locator(`[data-list="group:${optionId}"]`);
-/** A group of the table, by its place. */
-async function groupAt(page: Page, at: number): Promise<Group> {
-  const heading = table(page).locator('[data-group-header]').nth(at);
-  const optionId = ((await heading.getAttribute('data-row')) ?? '').replace('group:', '');
-  return { heading, optionId, titles: listOf(page, optionId).locator('[data-kind="title"]') };
-}
-
-async function columnId(page: Page, name: string): Promise<string> {
-  const id = await header(page, name).getAttribute('data-col');
-  expect(id, `column "${name}"`).not.toBeNull();
-  return id ?? '';
-}
-
-/** The titles of the rows, from top to bottom. */
-async function rowTitles(page: Page): Promise<string[]> {
-  return table(page)
-    .locator('[data-kind="title"]')
-    .evaluateAll((cells) =>
-      cells.map(
-        (cell) =>
-          cell.querySelector('[data-slot="row-title"]')?.textContent ??
-          cell.querySelector('input')?.value ??
-          '',
-      ),
-    );
-}
-
-async function rowId(page: Page, title: string): Promise<string> {
-  const id = await table(page)
-    .locator('[data-slot="row-title"]')
-    .evaluateAll(
-      (titles, wanted) =>
-        titles
-          .find((each) => each.textContent === wanted)
-          ?.closest('[data-row]')
-          ?.getAttribute('data-row') ?? '',
-      title,
-    );
-  expect(id, `row "${title}"`).not.toBe('');
-  return id;
-}
-
-/** Scrolls a cell out from under the pinned row and column, as a person would before pressing it. */
-async function reveal(cell: Locator): Promise<void> {
-  await cell.evaluate((element) => {
-    const root = element.closest<HTMLElement>('[data-testid="table"]');
-    if (!root) return;
-    const box = (selector: string): DOMRect | undefined =>
-      root.querySelector(selector)?.getBoundingClientRect();
-    const pinned = box('[data-sticky="top"] [data-pinned]');
-    if (pinned && !element.hasAttribute('data-pinned')) {
-      root.scrollLeft += element.getBoundingClientRect().left - pinned.right;
-    }
-    const top = box('[data-sticky="top"]');
-    const bottom = box('[data-sticky="bottom"]');
-    const rect = element.getBoundingClientRect();
-    if (top && rect.top < top.bottom) root.scrollTop -= top.bottom - rect.top;
-    else if (bottom && rect.bottom > bottom.top) root.scrollTop += rect.bottom - bottom.top;
-  });
-}
-
-/** Presses a cell near its top left corner: the part that is in view even in a narrow pane. */
-async function press(cell: Locator): Promise<void> {
-  const page = cell.page();
-  // A menu or a picker on its way out still covers the page, and keeps it from being pressed.
-  await expect(surface(page)).toHaveCount(0);
-  await expect
-    .poll(() => page.evaluate(() => getComputedStyle(document.body).pointerEvents))
-    .not.toBe('none');
-  await reveal(cell);
-  // At the point itself: a click on the locator would first scroll the cell to where it likes,
-  // which in a narrow pane can be under the title column.
-  const corner = await cell.evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    return { x: rect.x, y: rect.y };
-  });
-  await page.mouse.click(corner.x + 10, corner.y + 12);
-}
-
-/** Opens the menu of a column's heading, and chooses a line of it. */
-async function openHeaderMenu(page: Page, name: string, action?: string): Promise<void> {
-  await press(header(page, name));
-  await expect(surface(page).first()).toBeVisible();
-  if (action !== undefined) await menuItem(page, action).click();
-}
-
-/** Opens the "more" menu of a row, and chooses a line of it. Where the device hovers, the button shows on hover. */
-async function openRowMenu(page: Page, id: string, action?: string): Promise<void> {
-  await titleCell(page, id).hover();
-  await rowOf(page, id).locator('[data-more]').click();
-  await expect(surface(page).first()).toBeVisible();
-  if (action !== undefined) await menuItem(page, action).click();
-}
-
-/** Ctrl+Z with the focus in the table, on a cell. */
-async function undo(page: Page): Promise<void> {
-  // A change can be undone once the backend has answered it; the in-memory one takes 40 ms.
-  await page.waitForTimeout(150);
-  await table(page).locator('[data-cell][tabindex="0"]').first().focus();
-  await page.keyboard.press(await primaryKey(page, 'z'));
-}
-
-async function scrollPlace(page: Page): Promise<{ x: number; y: number }> {
-  return table(page).evaluate((element) => ({ x: element.scrollLeft, y: element.scrollTop }));
-}
-
-/** Waits until the table is scrolled to a place. */
-async function scrolledTo(
-  page: Page,
-  place: { x: number; y?: number },
-  message?: string,
-): Promise<void> {
-  await expect.poll(() => scrollPlace(page), { message }).toMatchObject(place);
-}
-
-async function centre(locator: Locator): Promise<{ x: number; y: number; box: DOMRect }> {
-  const box = await locator.evaluate(
-    (element) => element.getBoundingClientRect().toJSON() as DOMRect,
-  );
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2, box };
-}
-
-/** Picks something up with the mouse and brings it somewhere: off its place first, so that it is a drag. */
-async function carry(page: Page, from: Point, off: Point, to: Point): Promise<void> {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(from.x + off.x, from.y + off.y, { steps: 2 });
-  await page.mouse.move(to.x, to.y, { steps: 10 });
-}
-
-/** The rows of a table in manual order: their titles, their cards, and where the first is carried. */
-async function rowsToMove(page: Page): Promise<{
-  titles: string[];
-  ids: string[];
-  first: string;
-  fourth: string;
-  from: Awaited<ReturnType<typeof centre>>;
-  /** Past the middle of the third row: it would land above the fourth. */
-  to: Point;
-}> {
-  const titles = await rowTitles(page);
-  const ids = await Promise.all(titles.map((title) => rowId(page, title)));
-  const [first, , third, fourth] = ids;
-  if (!first || !third || !fourth) throw new Error('the board has fewer rows than expected');
-  const { x, y, box } = await centre(titleCell(page, third));
-  const from = await centre(titleCell(page, first));
-  return { titles, ids, first, fourth, from, to: { x, y: y + box.height / 2 - 3 } };
-}
-
-// ------------------------------------------------------------ what it shows
 
 test.describe('what the table shows', () => {
   test('the columns of the view in its order, a row per card, and their values', async ({
@@ -497,8 +180,6 @@ test.describe('what the table shows', () => {
   });
 });
 
-// ------------------------------------------------------------------ cells
-
 test.describe('editing a cell', () => {
   test('a text: pressing the cell gives a field, Enter stores it, undo takes it back, and Escape gives up what was typed', async ({
     page,
@@ -537,7 +218,7 @@ test.describe('editing a cell', () => {
 
   test('a select: pressing the cell opens the options, choosing one stores it, and undo takes it back', async ({
     page,
-  }, testInfo) => {
+  }) => {
     await openView(page, ...SCHEDULE);
     const id = await rowId(page, 'Design the screens');
     const phase = cellOf(page, id, await columnId(page, 'Phase'));
@@ -545,7 +226,7 @@ test.describe('editing a cell', () => {
 
     await press(phase);
     // A sheet on a compact page, a popover elsewhere: lib/layout/presentation.ts.
-    const expected = testInfo.project.name === 'mobile' ? 'sheet' : 'popover';
+    const expected = test.info().project.name === 'mobile' ? 'sheet' : 'popover';
     const picker = page.locator(`[data-presentation="${expected}"]`);
     await expect(picker).toBeVisible();
     await picker.getByText('Building').click();
@@ -602,8 +283,6 @@ test.describe('editing a cell', () => {
   });
 });
 
-// ------------------------------------------------------------------- rows
-
 test.describe('rows', () => {
   test('"+ New" makes a row and puts the caret in its title', async ({ page }) => {
     const opened = await openUnsortedView(page, ...SCHEDULE);
@@ -646,7 +325,7 @@ test.describe('rows', () => {
 
   test('a row opens its card: by "Open" where the device hovers, and from its menu', async ({
     page,
-  }, testInfo) => {
+  }) => {
     await openView(page, ...SCHEDULE);
     const id = await rowId(page, 'Design the screens');
     const open = rowOf(page, id).locator('a[data-open-card]');
@@ -655,7 +334,7 @@ test.describe('rows', () => {
       await expect(page).toHaveURL(new RegExp(`/${id}$`));
     };
 
-    if (testInfo.project.name === 'desktop') {
+    if (test.info().project.name === 'desktop') {
       // Hidden until the pointer is over the row.
       await expect(open).toHaveCSS('opacity', '1');
       const group = open.locator('xpath=..');
@@ -678,11 +357,11 @@ test.describe('rows', () => {
 
   test('a finger gets room: rows and their buttons are 44 pixels where the pointer is coarse', async ({
     page,
-  }, testInfo) => {
+  }) => {
     await openView(page, ...SCHEDULE);
     const id = await rowId(page, 'Design the screens');
     const { box: row } = await centre(rowOf(page, id));
-    if (testInfo.project.name === 'desktop') {
+    if (test.info().project.name === 'desktop') {
       expect(row.height).toBeGreaterThanOrEqual(36);
       return;
     }
@@ -692,169 +371,6 @@ test.describe('rows', () => {
     expect(more.height).toBeGreaterThanOrEqual(44);
   });
 });
-
-// ---------------------------------------------------------------- columns
-
-test.describe('columns', () => {
-  test('the menu of a heading makes the column wider and narrower, and the view keeps it', async ({
-    page,
-  }) => {
-    const opened = await openView(page, ...SCHEDULE);
-    const status = await columnId(page, 'Status');
-    const width = (): Promise<number> => widthOf(page, 'Status');
-    expect(await width()).toBe(150);
-
-    await openHeaderMenu(page, 'Status', 'wider');
-    await expect.poll(width).toBe(198);
-    await keeps(page, opened, { columnWidths: { [status]: 198 } });
-
-    for (const _ of [1, 2, 3]) await openHeaderMenu(page, 'Status', 'narrower');
-    // Never narrower than the least width.
-    await expect.poll(width).toBe(100);
-    await keeps(page, opened, { columnWidths: { [status]: 100 } });
-    // Every row follows.
-    const { box } = await centre(cellOf(page, await rowId(page, 'Agree on the scope'), status));
-    expect(box.width).toBe(100);
-
-    await undo(page);
-    await expect.poll(width).toBe(102);
-  });
-
-  test('the handle at the edge of a heading is moved with the arrow keys', async ({ page }) => {
-    const opened = await openView(page, ...SCHEDULE);
-    const status = await columnId(page, 'Status');
-    const handle = table(page).locator(`[data-resize="${status}"]`);
-    await expect(handle).toHaveAttribute('role', 'separator');
-    await expect(handle).toHaveAttribute('aria-valuenow', '150');
-    await handle.focus();
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await expect(handle).toHaveAttribute('aria-valuenow', '182');
-    await page.keyboard.press('ArrowLeft');
-    await expect(handle).toHaveAttribute('aria-valuenow', '166');
-    await keeps(page, opened, { columnWidths: { [status]: 166 } });
-    // The arrows were the handle's: the focus did not move to another cell.
-    await expect(handle).toBeFocused();
-  });
-
-  test('the handle is dragged with the mouse; the width is stored once, when it is let go', async ({
-    page,
-  }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'dragging the handle needs a mouse');
-    const opened = await openView(page, ...SCHEDULE);
-    const status = await columnId(page, 'Status');
-    const grip = await centre(table(page).locator(`[data-resize="${status}"]`));
-    const width = (): Promise<number> => widthOf(page, 'Status');
-
-    await carry(page, grip, { x: 30, y: 0 }, { x: grip.x + 60, y: grip.y });
-    // The table follows while it is dragged, and nothing is stored yet.
-    await expect.poll(width).toBe(210);
-    expect((await storedView(page, opened)).columnWidths[status]).toBeUndefined();
-    await page.mouse.up();
-    await keeps(page, opened, { columnWidths: { [status]: 210 } });
-    await expect.poll(width).toBe(210);
-    // Letting go of the handle did not open the menu of the heading.
-    await expect(surface(page)).toHaveCount(0);
-
-    // One change, one undo.
-    await undo(page);
-    await expect.poll(width).toBe(150);
-  });
-
-  test('the width of the title column changes from its menu too', async ({ page }) => {
-    const opened = await openView(page, ...SCHEDULE);
-    const shown = async (): Promise<number> => Math.round(await widthOf(page, 'Name'));
-    const before = await shown();
-    await openHeaderMenu(page, 'Name', 'narrower');
-    // From the width it shows (half of the pane where that is less than the default),
-    // and what it shows is again never more than half of the pane.
-    const half = await table(page).evaluate((element) => element.clientWidth / 2);
-    const narrower = Math.max(100, before - 48);
-    await expect.poll(shown).toBe(Math.round(Math.min(narrower, half)));
-    await keeps(page, opened, { columnWidths: { [TITLE]: narrower } });
-  });
-
-  test('the menu of a heading moves the column a step, and hides it', async ({ page }) => {
-    const opened = await openView(page, ...SCHEDULE);
-    const [first, second, ...rest] = (await storedView(page, opened)).shownProperties;
-    const status = await columnId(page, 'Status');
-    expect(first).toBe(status);
-
-    await openHeaderMenu(page, 'Status');
-    await expect(menuItem(page, 'moveLeft')).toBeDisabled();
-    await menuItem(page, 'moveRight').click();
-    await keeps(page, opened, { shownProperties: [second ?? '', status, ...rest] });
-    const shown = await columnsOf(table(page).locator('[data-kind="header"]'));
-    expect(shown).toEqual([TITLE, second, status, ...rest]);
-    // The cells of every row moved with the heading.
-    const row = rowOf(page, await rowId(page, 'Agree on the scope'));
-    expect(await columnsOf(row.locator('[data-cell]'))).toEqual(shown);
-
-    await openHeaderMenu(page, 'Status', 'hide');
-    await expect(header(page, 'Status')).toHaveCount(0);
-    await keeps(page, opened, { shownProperties: [second ?? '', ...rest] });
-
-    await undo(page);
-    await expect(header(page, 'Status')).toHaveCount(1);
-  });
-
-  test('a heading is dragged to another place with the mouse', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'dragging a heading needs a mouse');
-    const opened = await openView(page, ...SCHEDULE);
-    const before = (await storedView(page, opened)).shownProperties;
-    const from = await centre(header(page, 'Status'));
-    const to = await centre(header(page, 'Owner'));
-
-    await carry(page, from, { x: 8, y: 0 }, { x: to.x + 20, y: to.y });
-    await expect(table(page)).toHaveAttribute('data-dragging', 'pointer');
-    // A line shows where it would land: between "Owner" and "Period".
-    await expect(header(page, 'Period')).toHaveAttribute('data-drop', 'before');
-    await expect(page.locator('[data-drag-overlay]')).toBeVisible();
-    await page.mouse.up();
-    await keeps(page, opened, { shownProperties: firstMoved(before) });
-    // The drag was not a click: the menu of the heading did not open.
-    await expect(surface(page)).toHaveCount(0);
-  });
-
-  test('a heading is moved with the keyboard: Space, arrows, Space', async ({ page }) => {
-    const opened = await openView(page, ...SCHEDULE);
-    const before = (await storedView(page, opened)).shownProperties;
-    const announcer = page.getByTestId('table-column-announcer');
-    await header(page, 'Status').focus();
-    await page.keyboard.press('Space');
-    await expect(table(page)).toHaveAttribute('data-dragging', 'keyboard');
-    await expect(announcer).toContainText('Picked up the Status column');
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    await expect(announcer).toContainText('column 3 of 7');
-    await page.keyboard.press('Space');
-    await expect(table(page)).not.toHaveAttribute('data-dragging');
-    await keeps(page, opened, { shownProperties: firstMoved(before) });
-    await expect(header(page, 'Status')).toBeFocused();
-
-    // Escape puts a carried column back.
-    for (const key of ['Space', 'ArrowLeft', 'Escape']) await page.keyboard.press(key);
-    await expect(table(page)).not.toHaveAttribute('data-dragging');
-    expect((await storedView(page, opened)).shownProperties).toEqual(firstMoved(before));
-  });
-
-  test('the menu of a heading sorts the view by its column', async ({ page }) => {
-    const opened = await openView(page, ...SCHEDULE);
-    await openHeaderMenu(page, 'Name', 'sortDescending');
-    await expect(header(page, 'Name')).toHaveAttribute('aria-sort', 'descending');
-    await expect
-      .poll(async () => (await storedView(page, opened)).sort)
-      .toEqual([{ propertyId: TITLE, reversed: true }]);
-    const descending = await rowTitles(page);
-    expect(descending).toEqual([...descending].sort((a, b) => b.localeCompare(a, 'en')));
-
-    await openHeaderMenu(page, 'Name', 'sortAscending');
-    await expect(header(page, 'Name')).toHaveAttribute('aria-sort', 'ascending');
-    await expect.poll(() => rowTitles(page)).toEqual([...descending].reverse());
-  });
-});
-
-// ----------------------------------------------------------------- groups
 
 test.describe('groups', () => {
   test('a heading per group with its count; folding hides its rows and the view keeps that', async ({
@@ -921,8 +437,6 @@ test.describe('groups', () => {
   });
 });
 
-// ----------------------------------------------------------- calculations
-
 test.describe('the summary row', () => {
   /** The numbers a column shows, a cell without one as 0. */
   async function numbersOf(page: Page, column: string): Promise<number[]> {
@@ -984,155 +498,6 @@ test.describe('the summary row', () => {
   });
 });
 
-// --------------------------------------------------------------- dragging
-
-test.describe('moving rows', () => {
-  test('a row is dragged by its title with the mouse, to the place the line shows', async ({
-    page,
-  }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'dragging a row needs a mouse');
-    const opened = await openUnsortedView(page, ...SCHEDULE);
-    const { titles, ids, fourth, from, to } = await rowsToMove(page);
-    await carry(page, from, { x: 2, y: 8 }, to);
-    await expect(table(page)).toHaveAttribute('data-dragging', 'pointer');
-    await expect(rowOf(page, fourth)).toHaveAttribute('data-drop-before', '');
-    await expect(page.locator('[data-drag-overlay]')).toBeVisible();
-    await page.mouse.up();
-
-    await expect.poll(() => rowTitles(page)).toEqual(firstMoved(titles));
-    await expect.poll(() => storedOrder(page, opened)).toEqual(firstMoved(ids));
-    // The drag was not a click: the title is not being edited.
-    await expect(table(page).locator('input')).toHaveCount(0);
-
-    await undo(page);
-    await expect.poll(() => rowTitles(page)).toEqual(titles);
-  });
-
-  test('a finger that rests on the title picks the row up; moving it carries the row', async ({
-    page,
-  }, testInfo) => {
-    test.skip(testInfo.project.name === 'desktop', 'a finger: the projects with a touch screen');
-    const opened = await openUnsortedView(page, ...SCHEDULE);
-    const { titles, first, fourth, from, to } = await rowsToMove(page);
-
-    // Touch events as a touch screen sends them: the mouse of the test runner is not a finger.
-    const client = await touchScreen(page);
-    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: Point) =>
-      client.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: at ? [{ x: Math.round(at.x), y: Math.round(at.y), id: 1 }] : [],
-      });
-    const start = { x: from.box.x + 14, y: from.y };
-    // When the finger lands and when the table says the row is picked up, by
-    // the page's own clock: a busy machine runs the test's steps late, the
-    // page's timers never early.
-    await table(page).evaluate((element) => {
-      const times: { landed?: number; picked?: number } = {};
-      Reflect.set(window, 'restTimes', times);
-      document.addEventListener(
-        'pointerdown',
-        () => {
-          // When the page handles the press, as the rest starts: not when the touch was made.
-          times.landed ??= performance.now();
-        },
-        { capture: true },
-      );
-      new MutationObserver(() => {
-        if (element.hasAttribute('data-dragging')) times.picked ??= performance.now();
-      }).observe(element, { attributes: true, attributeFilter: ['data-dragging'] });
-    });
-    await touch('touchStart', start);
-    await expect(table(page)).toHaveAttribute('data-dragging', 'pointer');
-    // Not at once: a finger that has only just landed may still be about to
-    // scroll. It rests 300ms (drag/settings.ts `touchDelay`) first.
-    const rest = await page.evaluate(() => {
-      const times = Reflect.get(window, 'restTimes') as { landed?: number; picked?: number };
-      return (times.picked ?? 0) - (times.landed ?? Infinity);
-    });
-    expect(rest).toBeGreaterThanOrEqual(295);
-    for (let step = 1; step <= 8; step += 1) {
-      await touch('touchMove', { x: start.x, y: start.y + ((to.y - start.y) * step) / 8 });
-      await page.waitForTimeout(20);
-    }
-    await expect(rowOf(page, fourth)).toHaveAttribute('data-drop-before', '');
-    await touch('touchEnd');
-
-    await expect.poll(() => rowTitles(page)).toEqual(firstMoved(titles));
-    await expect.poll(async () => (await storedOrder(page, opened))[2]).toBe(first);
-    // The long press was not a tap: the title is not being edited.
-    await expect(table(page).locator('input')).toHaveCount(0);
-  });
-
-  test('a row let go outside the table goes back', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop', 'dragging a row needs a mouse');
-    await openUnsortedView(page, ...SCHEDULE);
-    const { titles, from } = await rowsToMove(page);
-    const { box } = await centre(table(page));
-    await carry(page, from, { x: 2, y: 8 }, { x: from.x, y: box.y - 20 });
-    await expect(page.getByTestId('table-notice')).toHaveText('Let go to cancel.');
-    await page.mouse.up();
-    await expect(table(page)).not.toHaveAttribute('data-dragging');
-    expect(await rowTitles(page)).toEqual(titles);
-  });
-
-  test('a row is moved with the keyboard: Space on its title, arrows, Space', async ({ page }) => {
-    const opened = await openUnsortedView(page, ...SCHEDULE);
-    const { titles, first } = await rowsToMove(page);
-    const announcer = page.getByTestId('table-row-announcer');
-
-    await titleCell(page, first).focus();
-    await page.keyboard.press('Space');
-    await expect(table(page)).toHaveAttribute('data-dragging', 'keyboard');
-    await expect(announcer).toContainText(`Picked up ${titles[0]}`);
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    await expect(announcer).toContainText('row 3 of 6');
-    // The row stands where it would land while it is carried.
-    expect(await rowTitles(page)).toEqual(firstMoved(titles));
-    await page.keyboard.press('Space');
-
-    await expect(table(page)).not.toHaveAttribute('data-dragging');
-    await expect.poll(() => rowTitles(page)).toEqual(firstMoved(titles));
-    await expect.poll(async () => (await storedOrder(page, opened))[2]).toBe(first);
-    await expect(titleCell(page, first)).toBeFocused();
-
-    for (const key of ['Space', 'ArrowUp', 'Escape']) await page.keyboard.press(key);
-    expect(await rowTitles(page)).toEqual(firstMoved(titles));
-  });
-
-  test('a row carried into another group takes the value of that group', async ({ page }) => {
-    const opened = await openUnsortedView(page, ...ISSUES);
-    const { groupBy = '' } = await storedView(page, opened);
-    const [from, to] = [await groupAt(page, 0), await groupAt(page, 1)];
-    const moved = from.titles.first();
-    const id = (await moved.locator('xpath=..').getAttribute('data-row')) ?? '';
-    const rowIn = (group: Group): Locator =>
-      listOf(page, group.optionId).locator(`[data-row="${id}"]`);
-
-    await moved.focus();
-    // Left and right go from group to group.
-    for (const key of ['Space', 'ArrowRight', 'Space']) await page.keyboard.press(key);
-    await expect(rowIn(to)).toHaveCount(1);
-    await expect
-      .poll(async () => (await storedCard(page, opened, id))?.fields.properties[groupBy])
-      .toBe(to.optionId);
-    // The value and the place are one step back.
-    await undo(page);
-    await expect(rowIn(from)).toHaveCount(1);
-  });
-
-  test('in a sorted view rows are not moved by hand', async ({ page }) => {
-    await openView(page, ...SCHEDULE);
-    await expect(cardRows(page)).not.toHaveCount(0);
-    await expect(table(page).locator('[data-nav-row][data-drag-item]')).toHaveCount(0);
-    await cardRows(page).first().locator('[data-kind="title"]').focus();
-    await page.keyboard.press('Space');
-    await expect(table(page)).not.toHaveAttribute('data-dragging');
-  });
-});
-
-// -------------------------------------------------------------- read only
-
 test.describe('a board the reader may only look at', () => {
   test('nothing that changes it is offered', async ({ page }) => {
     const opened = await openView(page, 'Study notes', 'Still to review');
@@ -1183,8 +548,6 @@ test.describe('a board the reader may only look at', () => {
     expect((await storedView(page, opened)).collapsedGroups).toEqual([]);
   });
 });
-
-// ------------------------------------------------------------- the window
 
 test.describe('when the window changes size', () => {
   test('the place the table is scrolled to stays, across the three stages and back', async ({
@@ -1339,8 +702,6 @@ test.describe('when the window changes size', () => {
   });
 });
 
-// ------------------------------------------------------------ the keyboard
-
 test.describe('with the keyboard alone', () => {
   test('the table is one stop of the Tab key', async ({ page }) => {
     await openView(page, ...SCHEDULE);
@@ -1441,13 +802,13 @@ test.describe('with the keyboard alone', () => {
     await expect(cardRows(page).last().locator('input')).toBeFocused();
   });
 
-  test('the buttons of a row are reached with Tab from its title', async ({ page }, testInfo) => {
+  test('the buttons of a row are reached with Tab from its title', async ({ page }) => {
     await openView(page, ...SCHEDULE);
     const id = await rowId(page, 'Design the screens');
     const open = rowOf(page, id).locator('a[data-open-card]');
     const more = rowOf(page, id).locator('[data-more]');
     await titleCell(page, id).focus();
-    if (testInfo.project.name === 'desktop') {
+    if (test.info().project.name === 'desktop') {
       await page.keyboard.press(await tabKey(page));
       await expect(open).toBeFocused();
       // Focus shows what hover shows.
@@ -1465,67 +826,46 @@ test.describe('with the keyboard alone', () => {
   });
 });
 
-// ------------------------------------------------------------ screenshots
-
 test.describe('screenshots', () => {
   test.skip(!process.env.FVOCI_SCREENS, 'set FVOCI_SCREENS=1 to take the screenshots');
 
   for (const scheme of ['light', 'dark'] as const) {
-    test(`the table, ${scheme}`, async ({ page }, testInfo) => {
-      const stage = STAGES[testInfo.project.name] ?? testInfo.project.name;
-      const shot = (name: string): Promise<Buffer> =>
-        page.screenshot({ path: `${screensDir('table')}/${name}-${stage}-${scheme}.png` });
-      await page.emulateMedia({ colorScheme: scheme });
-
-      await openView(page, 'Project schedule', 'Task table');
-      await page.waitForLoadState('networkidle');
-      await page.evaluate(() => document.fonts.ready);
-      await shot('table');
+    test(`the table, ${scheme}`, async ({ page }) => {
+      const shoot = await camera(page, 'table', scheme);
+      await openView(page, ...SCHEDULE);
+      await shoot('table');
 
       // Scrolled sideways: the title column stays and casts its shadow.
-      await table(page).evaluate((element) => {
-        element.scrollLeft = 120;
-      });
+      await scrollTo(table(page), 120, 0);
       await expect(table(page)).toHaveAttribute('data-scrolled', '');
-      await page.waitForTimeout(250);
-      await shot('table-scrolled');
+      await shoot('table-scrolled');
 
       // A cell being edited: the options of a select.
-      await table(page).evaluate((element) => {
-        element.scrollLeft = 0;
-      });
+      await scrollTo(table(page), 0, 0);
       const id = await rowId(page, 'Design the screens');
       await press(cellOf(page, id, await columnId(page, 'Phase')));
       await expect(page.locator('[data-presentation]')).toBeVisible();
-      await page.waitForTimeout(350);
-      await shot('table-select');
+      await shoot('table-select');
       await page.keyboard.press('Escape');
 
-      // The menu of a heading.
       await openHeaderMenu(page, 'Status');
-      await page.waitForTimeout(350);
-      await shot('table-column-menu');
+      await shoot('table-column-menu');
       await page.keyboard.press('Escape');
 
-      await openView(page, 'Issue tracker', 'All issues');
-      await page.waitForLoadState('networkidle');
-      await shot('table-grouped');
-
+      await openView(page, ...ISSUES);
+      await shoot('table-grouped');
       await openView(page, 'Study notes', 'Still to review');
-      await page.waitForLoadState('networkidle');
-      await shot('table-read-only');
+      await shoot('table-read-only');
     });
   }
 });
-
-// ------------------------------------------------------------ a big table
 
 test.describe('five hundred rows', () => {
   test.skip(!process.env.FVOCI_MEASURE, 'set FVOCI_MEASURE=1 to measure');
   // Run it with `--trace off --workers 1`: recording a trace takes a snapshot of the page at
   // every step, and that would be what is measured.
 
-  test('how long the first drawing takes, and how scrolling goes', async ({ page }, testInfo) => {
+  test('how long the first drawing takes, and how scrolling goes', async ({ page }) => {
     test.setTimeout(120_000);
     await page.goto('/');
     await expect(page.getByTestId('app-shell')).toBeVisible();
@@ -1606,7 +946,7 @@ test.describe('five hundred rows', () => {
     const round = (value: number | undefined): number => Math.round((value ?? 0) * 10) / 10;
     // A figure for the report, not a check: printed where the test runner shows it.
     console.warn(
-      `[${testInfo.project.name}] 500 rows × 13 columns: ${nodes} elements; ` +
+      `[${test.info().project.name}] 500 rows × 13 columns: ${nodes} elements; ` +
         `first drawing ${round(firstDraw.toRows)} ms to the rows, ${round(firstDraw.toPaint)} ms to the second frame after; ` +
         `scrolling 120 frames: median ${round(scroll.median)} ms, 95th ${round(scroll.p95)} ms, worst ${round(scroll.worst)} ms; ` +
         `pressing a cell: ${round(edit)} ms to the second frame after`,

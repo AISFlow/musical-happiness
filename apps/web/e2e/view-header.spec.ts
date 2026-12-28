@@ -22,6 +22,7 @@ import { placeOf } from './address.ts';
 import { cards, header, tool } from './board-insights.support.ts';
 import { fitPane } from './kanban.support.ts';
 import { camera } from './screens.ts';
+import { dev } from './shell.support.ts';
 import {
   SEED_VIEWS,
   addCondition,
@@ -30,7 +31,6 @@ import {
   boardAddress,
   closeTop,
   desktopOnly,
-  dev,
   fields,
   filterEditor,
   filterRows,

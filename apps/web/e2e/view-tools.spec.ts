@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 import { cards, header, tool } from './board-insights.support.ts';
+import { dev } from './shell.support.ts';
 import {
   addCondition,
   addSort,
@@ -21,7 +22,6 @@ import {
   change,
   closeTop,
   counted,
-  dev,
   fields,
   filterEditor,
   filterRows,

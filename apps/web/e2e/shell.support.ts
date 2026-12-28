@@ -7,7 +7,10 @@
  * rather than the project for its name, so it also holds when it sets a
  * size of its own.
  */
-import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { expect, type CDPSession, type JSHandle, type Locator, type Page } from '@playwright/test';
+
+import type { MemoryBackend } from '../src/lib/state/memory/backend.ts';
+import type { Workspace } from '../src/lib/state/workspace.svelte.ts';
 
 import { SETTLED } from './address.ts';
 import { touchScreen } from './touch.support.ts';
@@ -343,6 +346,26 @@ export async function atRest(target: Locator): Promise<void> {
       return count;
     });
   await expect.poll(moving).toBe(0);
+}
+
+/** What the page gives its tests to ask (`window.fvociDev`). */
+export interface Dev {
+  backend: MemoryBackend;
+  workspace: Workspace;
+  someoneElse: () => MemoryBackend;
+}
+export const dev = (page: Page): Promise<JSHandle<Dev>> =>
+  page.evaluateHandle(() => (window as unknown as { fvociDev: Dev }).fvociDev);
+
+/**
+ * Waits until the backend has answered what was sent before: only then can a change be undone.
+ * The in-memory one answers after its latency, by a timer of the page; one of the page set now,
+ * for longer than that, rings after those.
+ */
+export async function answered(page: Page): Promise<void> {
+  await (
+    await dev(page)
+  ).evaluate(({ backend }) => new Promise((resolve) => setTimeout(resolve, backend.latency + 20)));
 }
 
 export async function nextFrame(page: Page): Promise<void> {
