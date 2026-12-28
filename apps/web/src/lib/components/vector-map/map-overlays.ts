@@ -20,7 +20,18 @@ const PIN_INSET = { side: 48, bottom: 56 };
 /** How near the buttons over the map its middle may come: half a pin, and a gap. */
 const TOOLS_GAP = 20;
 /** The room a fit leaves, more than the inset: a pin at the edge of what was fitted is well in sight. */
-export const FIT_PADDING = { top: 56, right: 56, bottom: 64, left: 56 };
+const FIT_PADDING = { top: 56, right: 56, bottom: 64, left: 56 };
+
+/** The room a fit leaves in `host`: above the buttons too (`tools`), where that leaves a third of the map. */
+export function fitPadding(
+  host: HTMLElement | undefined,
+  tools: HTMLElement | undefined,
+): typeof FIT_PADDING {
+  const height = host?.clientHeight ?? 0;
+  if (height <= 0 || !tools?.offsetWidth) return FIT_PADDING;
+  const bottom = Math.max(FIT_PADDING.bottom, height - tools.offsetTop + TOOLS_GAP);
+  return height - FIT_PADDING.top - bottom < height / 3 ? FIT_PADDING : { ...FIT_PADDING, bottom };
+}
 
 /**
  * Whether a pin at `at` is in sight, clear of the edges of the map and of the buttons over it

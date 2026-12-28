@@ -432,6 +432,9 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     }
     await rendered.rerender({ pins: chosen() });
     expect(rec.easeTo).toHaveBeenCalledTimes(1);
+    // A fit leaves the row of the tools free: 80 px of the map, and half a pin with a gap.
+    await fireEvent.click(rendered.getByTestId('vector-map-fit'));
+    expect(rec.fitBounds.mock.lastCall?.[1]).toMatchObject({ padding: { top: 56, bottom: 100 } });
   });
 
   it('derives localIdeographFontFamily from the document --font-sans-stack for locale-ordered CJK glyphs', async () => {

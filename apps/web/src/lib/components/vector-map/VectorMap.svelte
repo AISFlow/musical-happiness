@@ -28,7 +28,7 @@
   import {
     attachMapObservers,
     clearMapMarkers,
-    FIT_PADDING,
+    fitPadding,
     pinInSight,
     syncMapMarkers,
     type ActiveMarker,
@@ -98,7 +98,7 @@
       return;
     }
     instance.fitBounds(bounds, {
-      padding: FIT_PADDING,
+      padding: fitPadding(canvasHost, toolsHost),
       maxZoom: 15,
       duration: immediate ? 0 : 250,
     });
