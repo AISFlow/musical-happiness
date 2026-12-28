@@ -9,7 +9,7 @@ import type { BoardViewFields, Card } from '../src/lib/logic/wire.ts';
 import { placeOf, type Place } from './address.ts';
 import { openView as openBoardView, type Point } from './kanban.support.ts';
 import { primaryKey } from './keyboard.support.ts';
-import { answered, dev } from './shell.support.ts';
+import { dev, pressAtRest } from './shell.support.ts';
 
 export const TITLE = '__title';
 
@@ -241,7 +241,7 @@ export async function press(cell: Locator): Promise<void> {
 export async function openHeaderMenu(page: Page, name: string, action?: string): Promise<void> {
   await press(header(page, name));
   await expect(surface(page).first()).toBeVisible();
-  if (action !== undefined) await menuItem(page, action).click();
+  if (action !== undefined) await pressAtRest(menuItem(page, action));
 }
 
 /** Opens the "more" menu of a row, and chooses a line of it. Where the device hovers, the button shows on hover. */
@@ -249,12 +249,11 @@ export async function openRowMenu(page: Page, id: string, action?: string): Prom
   await titleCell(page, id).hover();
   await rowOf(page, id).locator('[data-more]').click();
   await expect(surface(page).first()).toBeVisible();
-  if (action !== undefined) await menuItem(page, action).click();
+  if (action !== undefined) await pressAtRest(menuItem(page, action));
 }
 
-/** Ctrl+Z with the focus in the table, on a cell, once the change to undo is answered. */
+/** Ctrl+Z with the focus on a cell of the table. The undo itself waits for the change it takes back. */
 export async function undo(page: Page): Promise<void> {
-  await answered(page);
   await table(page).locator('[data-cell][tabindex="0"]').first().focus();
   await page.keyboard.press(await primaryKey(page, 'z'));
 }

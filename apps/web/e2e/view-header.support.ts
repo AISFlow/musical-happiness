@@ -8,7 +8,7 @@ import type { BoardView, BoardViewFields } from '../src/lib/logic/wire.ts';
 
 import { boardPath, placeOf } from './address.ts';
 import { cards, header, tool } from './board-insights.support.ts';
-import { answered, dev } from './shell.support.ts';
+import { dev } from './shell.support.ts';
 
 export const menuItem = (page: Page, name: string): Locator =>
   page.getByRole('menuitem', { name, exact: true });
@@ -127,9 +127,8 @@ export async function patchView(
   );
 }
 
-/** Undoes the last change, once the backend has answered it. */
+/** Undoes the last change; one still on its way to the backend is waited for by the undo itself. */
 export async function undo(page: Page): Promise<void> {
-  await answered(page);
   await (await dev(page)).evaluate(({ workspace }) => workspace.undoLast());
 }
 

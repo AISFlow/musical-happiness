@@ -105,10 +105,11 @@ test.describe('the trash of a wiki’s pages', () => {
       .locator('[data-page][aria-label="Welcome"]')
       .getAttribute('data-page');
     if (!welcome) throw new Error('no page');
+    // Read as it stands: on a phone the drawer is out, and somebody else's change does not close it.
     await deleteBySomebodyElse(page, wikiId, welcome);
-    await treeIs(page, WITHOUT_WELCOME);
+    await expect.poll(() => treeShape(page)).toEqual(WITHOUT_WELCOME);
     await restoreBySomebodyElse(page, wikiId, welcome);
-    await treeIs(page, WHOLE);
+    await expect.poll(() => treeShape(page)).toEqual(WHOLE);
   });
 });
 

@@ -213,10 +213,7 @@ export async function unfold(toggle: Locator): Promise<void> {
 /** Opens the "…" menu of a board or a category and presses one of its lines. */
 export async function chooseFromMenu(page: Page, menu: Locator, action: string): Promise<void> {
   await menu.click();
-  const line = page.locator(`[data-action="${action}"]`);
-  // On a phone the menu is a sheet that slides in.
-  await atRest(line);
-  await line.click();
+  await pressAtRest(page.locator(`[data-action="${action}"]`));
 }
 
 export const boardMenu = (page: Page, title: string): Locator =>
@@ -348,6 +345,12 @@ export async function atRest(target: Locator): Promise<void> {
   await expect.poll(moving).toBe(0);
 }
 
+/** Presses a line of a menu that has just opened: on a phone that is a sheet, which slides in. */
+export async function pressAtRest(target: Locator): Promise<void> {
+  await atRest(target);
+  await target.click();
+}
+
 /** What the page gives its tests to ask (`window.fvociDev`). */
 export interface Dev {
   backend: MemoryBackend;
@@ -361,17 +364,6 @@ declare global {
 }
 export const dev = (page: Page): Promise<JSHandle<Dev>> =>
   page.evaluateHandle(() => window.fvociDev);
-
-/**
- * Waits until the backend has answered what was sent before: only then can a change be undone.
- * The in-memory one answers after its latency, by a timer of the page; one of the page set now,
- * for longer than that, rings after those.
- */
-export async function answered(page: Page): Promise<void> {
-  await (
-    await dev(page)
-  ).evaluate(({ backend }) => new Promise((resolve) => setTimeout(resolve, backend.latency + 20)));
-}
 
 export async function nextFrame(page: Page): Promise<void> {
   await page.evaluate(

@@ -191,8 +191,9 @@ test.describe('filter', () => {
     await expect(cards(page)).toHaveCount(0);
     await change(changed, 'condition', 'is before');
     await expect(cards(page)).toHaveCount(5);
-    const [stored] = (await fields(page)).filter.filters;
-    expect(stored).toMatchObject({ values: [expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)] });
+    const day: unknown = expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/);
+    const before = { condition: 'isBefore', values: [day] };
+    await expect.poll(async () => (await fields(page)).filter.filters[0]).toMatchObject(before);
 
     // Three of the five cards have a next contact date.
     await change(changed, 'property', 'Next contact');
@@ -241,8 +242,8 @@ test.describe('filter', () => {
     await expect(people.nth(2)).toBeVisible();
     await people.first().click();
     await closeTop(page);
-    const [, owner] = (await fields(page)).filter.filters;
-    expect(owner).toMatchObject({ values: [expect.any(String)] });
+    const owner = { values: [expect.any(String)] };
+    await expect.poll(async () => (await fields(page)).filter.filters[1]).toMatchObject(owner);
   });
 });
 

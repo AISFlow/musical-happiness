@@ -9,7 +9,7 @@ import type { MemoryBackend } from '../src/lib/state/memory/backend.ts';
 
 import { boardPath } from './address.ts';
 import { documentBoundary } from './keyboard.support.ts';
-import { atRest, dev, nextFrame, type Stage } from './shell.support.ts';
+import { atRest, chooseFromMenu, dev, nextFrame, type Stage } from './shell.support.ts';
 
 export interface Place {
   boardId: string;
@@ -28,7 +28,8 @@ export const cardPath = (place: Place): string =>
 /** The identifiers of a board, its first view and one of its cards, by their titles. */
 export async function find(page: Page, board: string, card: string): Promise<Place> {
   await page.goto('/');
-  await expect(page.getByTestId('board-page')).toBeVisible();
+  // The whole app is read here for the first time, as in openApp.
+  await expect(page.getByTestId('board-page')).toBeVisible({ timeout: 20_000 });
   return (await dev(page)).evaluate(
     async ({ backend }, [boardTitle, cardTitle]) => {
       const [workspace] = await backend.workspaces();
@@ -74,8 +75,8 @@ export const wayOut = (page: Page): Locator =>
 
 /**
  * Waits until what a card draws late is there: the editor of its body with the line under it, and
- * the comments. Each pushes what is below it down, "Attach" and "Sub-cards" among it, and a press on what is
- * pushed away meanwhile gives it the focus and no click.
+ * the comments. Each pushes what is below it down, "Attach" and "Sub-cards" among it, and a press
+ * on what is pushed away meanwhile gives it the focus and no click.
  */
 export async function cardStands(page: Page): Promise<Locator> {
   const frame = dialog(page);
@@ -103,8 +104,7 @@ export function property(page: Page, name: string): Locator {
 
 /** Chooses a line of the card's menu. */
 export async function cardMenu(page: Page, action: string): Promise<void> {
-  await page.getByTestId('card-menu').click();
-  await page.locator(`[data-action="${action}"]`).click();
+  await chooseFromMenu(page, page.getByTestId('card-menu'), action);
 }
 
 /** Makes the in-memory backend take this long to answer, in milliseconds. */

@@ -446,6 +446,25 @@ test.describe('views', () => {
     await expect(views).toHaveText('Gantt');
   });
 
+  test('a view is moved by a click on the button at the end of its line, the list staying open', async ({
+    page,
+  }) => {
+    desktopOnly();
+    await open(page);
+    await tool(page, 'views').click();
+    const menu = page.getByRole('menu', { name: 'Views' });
+    await listed(page).first().hover();
+    const down = menu.locator('[data-line-tool][data-action="move-down"]').first();
+    await expect(down).toHaveAttribute('title', 'Move Gantt down (Alt+↓)');
+    // The mouse itself: a button that shows and lets a press through is found here alone.
+    await down.click();
+    const moved = reordered(1, 0, 2, 3, 4);
+    await expect(listed(page)).toHaveText(moved);
+    await expect(menu).toBeVisible();
+    await expect(listed(page).filter({ hasText: 'Gantt' })).toBeFocused();
+    await isStored(page, moved);
+  });
+
   test('on a compact page the sheet of views moves one by the keys alone', async ({ page }) => {
     desktopOnly();
     await open(page);
@@ -724,8 +743,8 @@ test.describe('while the window changes size', () => {
 test.describe('pictures', () => {
   test.skip(!process.env.FVOCI_SCREENS, 'set FVOCI_SCREENS=1 to take the pictures');
 
-  const menuOf = async (page: Page, open: Promise<void>): Promise<void> => {
-    await open;
+  const menuOf = async (page: Page, opening: Promise<void>): Promise<void> => {
+    await opening;
     await expect(page.getByRole('menuitem').first()).toBeVisible();
   };
   const SCENES: Record<string, (page: Page) => Promise<void>> = {
