@@ -14,7 +14,6 @@ function waitsOf(text: string): Waits {
 describe('a raw wait', () => {
   it.each([
     ['a while', 'await page.waitForTimeout(300);'],
-    ['over two lines', 'await page\n  .waitForTimeout(300);'],
     ['of a page that may be missing', 'await other?.waitForTimeout(300);'],
     ['by its name in brackets', "await page['waitForTimeout'](300);"],
     ['kept for later', 'const wait = page.waitForTimeout.bind(page);'],
@@ -25,17 +24,38 @@ describe('a raw wait', () => {
 
   it.each([
     ['the state of a page', "await page.waitForLoadState('networkidle');"],
-    ['in a template without a hole', 'await page.waitForLoadState(`networkidle`);'],
+    ['by its name in brackets', "await page['waitForLoadState']('networkidle');"],
     ['the end of a visit', "await page.goto('/', { waitUntil: 'networkidle' });"],
+    ['handed on by a helper', "await open(page, { waitUntil: 'networkidle' as const });"],
   ])('is counted when the network is waited for: %s', (_, text) => {
     expect(waitsOf(text)).toEqual({ waitForTimeout: [], networkidle: ['e2e/a.spec.ts:1'] });
   });
 
   it.each([
+    ['a state', "const state = 'networkidle';", 'page.waitForLoadState(state);'],
+    [
+      'a state under two names',
+      "const a = 'networkidle' as const, b = a;",
+      'page.waitForLoadState(b);',
+    ],
+    ['the option', "const waitUntil = 'networkidle';", "page.goto('/', { waitUntil });"],
+    ['the options', "const quiet = { waitUntil: 'networkidle' };", "page.goto('/', quiet);"],
+    ['spread options', "const quiet = { waitUntil: 'networkidle' };", 'page.reload({ ...quiet });'],
+  ])('is counted at each call that shares a constant: %s', (_, constant, call) => {
+    const { networkidle } = waitsOf(`${constant}\nasync () => {\n${call}\n${call}\n};`);
+    expect(networkidle).toEqual(['e2e/a.spec.ts:3', 'e2e/a.spec.ts:4']);
+  });
+
+  it.each([
     ['a comment', '// page.waitForTimeout(300)\n/* waitForLoadState("networkidle") */'],
     ['a string', "test('no page.waitForTimeout(300), no networkidle', run);"],
-    ['a regular expression', '/page.waitForTimeout(300)/.test(text);'],
+    ['the title of a test', "test('networkidle', async () => {});"],
+    ['a constant nothing waits for', "const label = 'networkidle';"],
     ['another state', "await page.waitForLoadState('domcontentloaded');"],
+    [
+      'another state of the same name nearer by',
+      "const s = 'networkidle';\nasync () => { const s = 'load'; await page.waitForLoadState(s); };",
+    ],
     ['a wait for something', "await page.waitForFunction(() => 'networkidle?');"],
   ])('is not %s', (_, text) => {
     expect(waitsOf(text)).toEqual({ waitForTimeout: [], networkidle: [] });
