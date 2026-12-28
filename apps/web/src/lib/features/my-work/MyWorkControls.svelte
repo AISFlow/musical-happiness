@@ -1,6 +1,6 @@
 <!--
   Over the list of the reader's work: its headline counts, the lenses with how many cards each
-  has, and what narrows and arranges the one shown.
+  has, the two weeks ahead, what narrows and arranges the one shown, and what chooses its cards.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -11,8 +11,16 @@
 
   import { boardTitle, GROUPING_NAMES, LENS_NAMES, SORTING_NAMES } from './my-work-texts.ts';
   import type { MyWorkView } from './my-work-view.svelte.ts';
+  import MyWorkHorizon from './MyWorkHorizon.svelte';
 
-  let { view, boards }: { view: MyWorkView; boards: readonly Container[] } = $props();
+  interface Props {
+    view: MyWorkView;
+    boards: readonly Container[];
+    locale: string;
+    onChooseShown: () => void;
+  }
+
+  let { view, boards, locale, onChooseShown }: Props = $props();
 
   const uid = $props.id();
   const tiles = $derived([
@@ -71,10 +79,12 @@
       }}
     >
       {LENS_NAMES[lens]()}
-      <span class="text-xs text-muted-foreground tabular-nums">{view.tally.lenses[lens]}</span>
+      <span class="text-xs text-muted-foreground tabular-nums">{view.lenses[lens]}</span>
     </Button>
   {/each}
 </div>
+
+<MyWorkHorizon {view} {locale} />
 
 <div class="tools">
   <div class="field search">
@@ -117,12 +127,21 @@
       view.arrange({ sorting });
     },
   )}
-  {#if view.lens === 'assigned'}
-    <div class="with-done">
+  <div class="last">
+    {#if view.lens === 'assigned'}
       <Checkbox id="{uid}-done" bind:checked={view.withDone} data-testid="my-work-with-done" />
       <label for="{uid}-done" class="text-sm">{m.my_work_with_done()}</label>
-    </div>
-  {/if}
+    {/if}
+    <Button
+      variant="outline"
+      class="ml-auto roomy:min-h-touch"
+      disabled={view.items.length === 0}
+      data-testid="my-work-choose-shown"
+      onclick={onChooseShown}
+    >
+      {m.my_work_choose_shown()}
+    </Button>
+  </div>
 </div>
 
 <style>
@@ -185,7 +204,7 @@
     min-width: 0;
   }
 
-  .with-done {
+  .last {
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -209,7 +228,7 @@
 
   @container my-work (max-width: 47.99rem) {
     .search,
-    .with-done {
+    .last {
       grid-column: 1 / -1;
     }
 

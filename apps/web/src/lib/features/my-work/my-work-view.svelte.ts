@@ -2,6 +2,12 @@
  * How the reader looks at their work: the lens, what narrows it, and for each lens its own
  * grouping and order, with the list and the counts that follow from them.
  */
+import {
+  horizonKeyOf,
+  horizonKeys,
+  horizonOf,
+  type HorizonKey,
+} from '$lib/logic/my-work-horizon.ts';
 import { workEntries, sortWork } from '$lib/logic/my-work-list.ts';
 import {
   filterWork,
@@ -9,6 +15,7 @@ import {
   tallyWork,
   workReader,
   type WorkGrouping,
+  type WorkItem,
   type WorkLens,
   type WorkSorting,
 } from '$lib/logic/my-work.ts';
@@ -33,6 +40,7 @@ export class MyWorkView {
   query = $state('');
   withDone = $state(false);
   #boardId = $state<string | undefined>();
+  #due = $state<HorizonKey | undefined>();
   #arranged = $state.raw<Readonly<Record<WorkLens, Arrangement>>>({
     assigned: BY_DUE,
     due: BY_DUE,
@@ -41,6 +49,10 @@ export class MyWorkView {
     completed: { grouping: 'status', sorting: 'updated' },
   });
 
+  readonly #isShown = (item: WorkItem): boolean =>
+    inLens(item, this.lens, this.reader, this.withDone);
+  readonly #isDue = (item: WorkItem): boolean => horizonKeyOf(item, this.reader) === this.due;
+
   readonly reader = $derived.by(() =>
     workReader(this.#workspace.me?.id ?? '', this.#today.date, this.#workspace.regional.weekStart),
   );
@@ -48,14 +60,28 @@ export class MyWorkView {
   readonly boardId = $derived.by(() =>
     this.#store.boards.some(({ id }) => id === this.#boardId) ? this.#boardId : undefined,
   );
-  readonly narrowed = $derived(this.boardId !== undefined || this.query.trim() !== '');
+  /** What of the horizon is looked at alone; a day that has gone by is on it no more. */
+  readonly due = $derived.by(() => horizonKeys(this.reader.today).find((key) => key === this.#due));
+  readonly narrowed = $derived(
+    this.boardId !== undefined || this.due !== undefined || this.query.trim() !== '',
+  );
   readonly #found = $derived.by(() =>
     filterWork(this.#store.items, { boardId: this.boardId, query: this.query }),
   );
-  readonly tally = $derived(tallyWork(this.#found, this.reader, this.withDone));
-  readonly items = $derived(
-    this.#found.filter((item) => inLens(item, this.lens, this.reader, this.withDone)),
+  readonly #onDay = $derived(
+    this.due === undefined ? this.#found : this.#found.filter(this.#isDue),
   );
+  /** The headline, whatever day is looked at: that is one of those it sums up. */
+  readonly tally = $derived(tallyWork(this.#found, this.reader, this.withDone));
+  /** What each lens shows. */
+  readonly lenses = $derived(
+    this.due === undefined
+      ? this.tally.lenses
+      : tallyWork(this.#onDay, this.reader, this.withDone).lenses,
+  );
+  readonly items = $derived(this.#onDay.filter(this.#isShown));
+  /** The cards of the lens by their day, those of the days not looked at with them. */
+  readonly horizon = $derived(horizonOf(this.#found.filter(this.#isShown), this.reader));
   readonly entries = $derived.by(() => {
     const { locale } = this.#workspace;
     return workEntries(
@@ -65,6 +91,11 @@ export class MyWorkView {
       locale,
     );
   });
+
+  /** The cards of the list in the order it shows them. */
+  readonly shown = $derived(
+    this.entries.flatMap((entry) => (entry.kind === 'card' ? [entry.item] : [])),
+  );
 
   constructor(workspace: Workspace, store: MyWorkStore, today: DeviceToday) {
     this.#workspace = workspace;
@@ -91,8 +122,14 @@ export class MyWorkView {
     this.#boardId = boardId;
   }
 
+  /** Looks at what is late or due on one day alone; or at all of it again, asked for the same. */
+  onlyDue(key: HorizonKey): void {
+    this.#due = this.due === key ? undefined : key;
+  }
+
   clear(): void {
     this.query = '';
     this.#boardId = undefined;
+    this.#due = undefined;
   }
 }
