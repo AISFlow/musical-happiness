@@ -420,6 +420,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
       ['the bottom edge', 100, 250, true, true],
       ['behind the tools', 300, 215, true, true],
       ['beside the tools', 100, 215, true, false],
+      ['at the edge of a fit', 300, 300 - 108, true, false],
       ['out of the bounds', 200, 150, false, true],
     ] as const) {
       await rendered.rerender({ pins: samplePins });
@@ -434,9 +435,10 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     }
     await rendered.rerender({ pins: chosen() });
     expect(rec.easeTo).toHaveBeenCalledTimes(1);
-    // A fit leaves the row of the tools free: 80 px of the map, and half a pin with a gap.
+    // A fit leaves the row of the tools free: 80 px of the map, half a pin with a gap, and
+    // 8 px, so that its lowest pin (the row 'at the edge of a fit') is not gone to again.
     await fireEvent.click(rendered.getByTestId('vector-map-fit'));
-    expect(rec.fitBounds.mock.lastCall?.[1]).toMatchObject({ padding: { top: 56, bottom: 100 } });
+    expect(rec.fitBounds.mock.lastCall?.[1]).toMatchObject({ padding: { top: 56, bottom: 108 } });
   });
 
   it('derives localIdeographFontFamily from the document --font-sans-stack for locale-ordered CJK glyphs', async () => {

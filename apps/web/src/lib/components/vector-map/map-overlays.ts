@@ -29,7 +29,8 @@ export function fitPadding(
 ): typeof FIT_PADDING {
   const height = host?.clientHeight ?? 0;
   if (height <= 0 || !tools?.offsetWidth) return FIT_PADDING;
-  const bottom = Math.max(FIT_PADDING.bottom, height - tools.offsetTop + TOOLS_GAP);
+  const above = height - tools.offsetTop + TOOLS_GAP + FIT_PADDING.bottom - PIN_INSET.bottom;
+  const bottom = Math.max(FIT_PADDING.bottom, above);
   return height - FIT_PADDING.top - bottom < height / 3 ? FIT_PADDING : { ...FIT_PADDING, bottom };
 }
 
