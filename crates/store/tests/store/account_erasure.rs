@@ -727,7 +727,7 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
     // each column to another value, of one that is NULL to a value, and with the
     // identity taken out in the same statement.
     let (workspace, theirs) = (&test.workspace_id, of(&leaver));
-    let changes = [
+    let refusals = [
         "identity = 'somebody.else@example.com'".to_owned(),
         "identity = ''".to_owned(),
         format!("id = '{}'", new_id()),
@@ -743,7 +743,7 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         "action = 'api_token_revoked', issuer = NULL, token_prefix = 'fvoci_pat_abcdef'".to_owned(),
         format!("workspace_id = '{workspace}', action = 'org_admin_joined', issuer = NULL"),
     ];
-    for (idx, change) in changes.into_iter().enumerate() {
+    for (idx, change) in refusals.into_iter().enumerate() {
         let column = change.split(' ').next().unwrap_or_default();
         let alone = format!("UPDATE audit_log SET {change} WHERE {theirs}");
         refused(&format!("{idx}: {column}"), alone).await;
