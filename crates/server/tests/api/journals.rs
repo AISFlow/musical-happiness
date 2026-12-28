@@ -78,7 +78,7 @@ POST {root}/journals/{j}/entries {"title": "Amplification", "recordedAt": 176500
 POST {root}/journals/{j}/entries {"title": "Gel readout", "recordedAt": 1765007200000,
   "tags": ["qc"], "body": {says Clean band}} => 201 | e3=/id
 GET {root}/journals/{j}/entries?limit=2 => 200 | /entries/*/id is ["{e3}", "{e2}"] | /hasMore is true
-  | before=/nextBeforeRecordedAt | before-id=/nextBeforeId
+  | /nextBeforeRecordedAt number | before=/nextBeforeRecordedAt | before-id=/nextBeforeId
 GET {root}/journals/{j}/entries?limit=2&beforeRecordedAt={before}&beforeId={before-id} => 200
   | /entries/*/id is ["{e1}"] | /hasMore is false
 GET {root}/journals/{j}/entries?tag=%23PCR => 200 | /entries len 2

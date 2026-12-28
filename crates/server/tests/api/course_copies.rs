@@ -27,8 +27,8 @@ const NO_TEMPLATE: &str = r#"/kind is "course" | /isTemplate not true | /isBuilt
   | /properties lacks onboarding | /properties lacks templateKey | /properties lacks templateLanguage
   | /properties lacks templateBaseDate | /properties lacks templateSchedule"#;
 
-/// Names the built-in course template in English, or by its key, that `who` lists in `space`
-/// `builtin`.
+/// Names `builtin` the built-in course template in English, or by its key, in the templates of
+/// a workspace. `listed` is who asks for them and where, as in `member: GET {ws}`.
 async fn name_the_builtin(steps: &mut Steps, listed: &str) {
     let listed: Vec<Value> = steps
         .run(&format!("{listed}/templates => 200"))
@@ -97,7 +97,7 @@ POST {ws}/containers/{c}/duplicate {} => 201 | copy=/containers/0/id | /containe
   "visibility": "private", "title": "Rust Systems copy", "description": "Study plan", "icon": "🎓"}
 GET {ws}/courses/{copy}/units => 200 | /*/title is ["Chapter 1", "Ownership", "Borrowing"] | chapter-2=/0/id
   | /*/amount is [null, 45, 20] | /*/amountUnit is [null, "minutes", "pages"]
-  | /*/scheduledDate is [null, "2026-12-02", "2026-12-04"] | /0/parentId not "{chapter}"
+  | /*/scheduledDate is [null, "2026-12-02", "2026-12-04"] | /0/id not "{chapter}"
   | /1/id not "{u1}" | /2/id not "{u2}" | copy-1=/1/id | copy-2=/2/id
   | /1/parentId is "{chapter-2}" | /2/parentId is "{chapter-2}"
 GET {ws}/courses/{copy}/units/{copy-2} => 200 | /body/content/0/attrs/fileId not "{pic}"

@@ -168,7 +168,6 @@ async fn check_removed_public_other_org_and_own_space(ts: &TestServer, steps: &m
     let open = steps.named("c").to_owned();
     steps.name("open", open);
     a_course(steps, "bob", "private", "alice, removed").await;
-    steps.name("password", PASSWORD);
     let asked = r#"
 bob: POST {C}/exams {exam} => 201 | quiz=/id
 alice: PUT {C}/exams/{quiz}/my-score {"score": 95.0, "note": "{note}"} => 200
@@ -268,8 +267,8 @@ guest: PUT {C}/meetings/{m}/attendance/{guest} {"status": "late"} => 200
 guest: PUT {C}/meetings/{m}/attendance/{member} {"status": "absent"} => 403
 unjoined: GET {C}/meetings => 200 | /0/attendance is []
 member: GET {C}/meetings => 200 | /0/attendance/*/updatedAt is [0, 0]
-GET {C}/meetings => 200 | /0/attendance len 2 | /0/attendance/0/updatedAt not 0
-  | /0/attendance/1/updatedAt not 0
+GET {C}/meetings => 200 | /0/attendance len 2 | /0/attendance/0/updatedAt >= 1
+  | /0/attendance/1/updatedAt >= 1
 unjoined: PUT {C}/meetings/{m}/attendance/{unjoined} {"status": "present"} => 403
 editor: PUT {C}/meetings/{m}/attendance/{member} {"status": "excused"} => 200
 editor: PUT {C}/meetings/{m}/attendance/{unjoined} {"status": "present"} => 404"#;

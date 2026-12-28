@@ -290,6 +290,7 @@ async fn what_a_user_cannot_see_answers_as_what_does_not_exist() {
     let mut hidden = Box::pin(Hidden::start()).await;
     for case in requests(CASES) {
         let [there, missing, malformed] = hidden.answers("member", case).await;
+        assert_eq!(there.status, StatusCode::NOT_FOUND, "{case}: hidden");
         there.check_not_found();
         assert_eq!(told(&there), told(&missing), "{case}: hidden and missing");
         assert_eq!(
@@ -324,6 +325,8 @@ async fn a_hidden_thing_next_to_an_own_one_answers_as_one_that_does_not_exist() 
         assert!(there.status.is_client_error(), "{case}: {}", there.text());
         assert_eq!(told(&there), told(&missing), "{case}: hidden and missing");
         if reads_identifiers_first(case) {
+            let status = malformed.status;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: no identifier");
             malformed.check_bad_request();
             let place = malformed.refused_at();
             assert!(
@@ -354,6 +357,7 @@ async fn without_a_session_nothing_is_told_either() {
     let hidden = Box::pin(Hidden::start()).await;
     for case in requests(CASES) {
         let [there, missing, _] = hidden.answers("nobody", case).await;
+        assert_eq!(there.status, StatusCode::UNAUTHORIZED, "{case}: there");
         there.check_unauthorized();
         assert_eq!(told(&there), told(&missing), "{case}: there and missing");
     }
@@ -405,6 +409,7 @@ async fn a_webhook_endpoint_is_its_organizations_administrators_alone() {
                 )
             };
             let answer = steps.ask(&asked(org, endpoint)).await;
+            assert_eq!(answer.status, StatusCode::NOT_FOUND, "{request}: {who}");
             answer.check_not_found();
             let of_nothing = steps.ask(&asked(nowhere, nothing)).await;
             assert_eq!(answer.problem(), of_nothing.problem(), "{request}");

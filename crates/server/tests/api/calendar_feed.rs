@@ -36,8 +36,8 @@ async fn issue_feed(steps: &mut Steps, who: &str) -> IssuedCalendarFeed {
     let (_, route) = issued.https_url.split_once("/api/v1").expect("a route");
     let token = route.strip_prefix("/calendar/");
     let token = token.and_then(|rest| rest.strip_suffix(".ics"));
-    steps.name("token", token.expect("calendar URL ends with .ics"));
-    steps.name("feed", route);
+    steps.name_redacted("token", token.expect("calendar URL ends with .ics"));
+    steps.name_redacted("feed", route);
     issued
 }
 
@@ -64,7 +64,7 @@ fn unfold_ics(ics: &str) -> Vec<String> {
 
 /// The unfolded lines of the feed.
 async fn lines_of_the_feed(steps: &mut Steps) -> Vec<String> {
-    unfold_ics(&steps.run("nobody: GET {feed} => 200").await.text())
+    unfold_ics(&steps.run("nobody: BARE {feed} => 200").await.text())
 }
 
 pub(crate) async fn due_board(client: &Client, ws: &str, visibility: &str, title: &str) -> String {
@@ -166,14 +166,14 @@ GET /users/me/calendar-feed => 200 | is {"active": false}"#;
     );
 
     // The status never tells the token or the URLs again. The feed is read without a session,
-    // under its whole name alone.
-    steps.name("old", steps.named("feed").to_owned());
+    // under its whole name alone, and asked for as a calendar asks: by a plain GET.
+    steps.name_redacted("old", steps.named("feed").to_owned());
     steps.name("made", issued.created_at.to_string());
     let asked = r"
 GET /users/me/calendar-feed => 200 | without {token} | without webcal://
   | /createdAt is {made} | /lastUsedAt is null
-nobody: GET /calendar/{token} => 404
-nobody: GET {feed} => 200";
+nobody: BARE /calendar/{token} => 404
+nobody: BARE {feed} => 200";
     let read = steps.run(asked).await;
     assert_eq!(read.header("content-type"), "text/calendar; charset=utf-8");
     assert_eq!(read.header("cache-control"), "private, no-store");
@@ -188,11 +188,11 @@ nobody: GET {feed} => 200";
     let rotated = issue_feed(&mut steps, "").await;
     assert!(rotated.https_url != issued.https_url, "another URL");
     let asked = r#"
-nobody: GET {old} => 404
-nobody: GET {feed} => 200
-nobody: GET /calendar/not-a-valid-token.ics => 404
+nobody: BARE {old} => 404
+nobody: BARE {feed} => 200
+nobody: BARE /calendar/not-a-valid-token.ics => 404
 DELETE /users/me/calendar-feed => 204
-nobody: GET {feed} => 404
+nobody: BARE {feed} => 404
 GET /users/me/calendar-feed => 200 | is {"active": false}"#;
     steps.run(asked).await;
     th.teardown().await;
@@ -256,7 +256,7 @@ async fn calendar_feed_includes_cards_courses_reviews_blocks_crlf_and_excludes_d
     assert!(!lines.iter().any(|l| l.starts_with("ATTACH:")));
     steps.name("diary", DIARY_SENTINEL);
     steps.name("score", SCORE_SENTINEL);
-    let kept = "nobody: GET {feed} => 200 | without {diary} | without {score} \
+    let kept = "nobody: BARE {feed} => 200 | without {diary} | without {score} \
         | without Completed Card Should Hide";
     steps.run(kept).await;
     let hidden = [DIARY_SENTINEL, SCORE_SENTINEL, "Completed Card"];
@@ -284,11 +284,11 @@ POST {ws}/courses/{c}/meetings {"title": "Seminar Kickoff", "startsAt": {starts}
     steps.run(asked).await;
     issue_feed(&mut steps, "member: ").await;
     let asked = r"
-nobody: GET {feed} => 200 | with Bob Secret Task | with Seminar Kickoff
+nobody: BARE {feed} => 200 | with Bob Secret Task | with Seminar Kickoff
 # Revoke Bob's access to both private containers -> items disappear on next poll.
 DELETE {ws}/containers/{board}/members/{member} => 204
 DELETE {ws}/containers/{c}/members/{member} => 204
-nobody: GET {feed} => 200 | with VCALENDAR | without Bob Secret Task | without Seminar Kickoff";
+nobody: BARE {feed} => 200 | with VCALENDAR | without Bob Secret Task | without Seminar Kickoff";
     steps.run(asked).await;
     th.teardown().await;
 }
@@ -327,7 +327,7 @@ POST {own}/courses/{c}/meetings {"title": "Personal Secret Meeting", "startsAt":
         .await;
     issue_feed(&mut steps, "by provider: ").await;
     let asked = r"
-nobody: GET {feed} => 200 | with Shared Visible Card | without Personal Secret Card
+nobody: BARE {feed} => 200 | with Shared Visible Card | without Personal Secret Card
   | without Personal Secret Meeting";
     steps.run(asked).await;
     th.teardown().await;
@@ -349,7 +349,7 @@ async fn calendar_feed_returns_404_on_invalid_utf8_and_enforces_account_and_pat_
     steps.name("root-workspace", ROOT_WORKSPACE_ID);
     // Personal API tokens are forbidden on account-level calendar feed management routes.
     let asked = r#"
-nobody: GET /calendar/%FF.ics => 404
+nobody: BARE /calendar/%FF.ics => 404
 POST /users/me/api-tokens {"name": "agent", "scope": "write", "workspaceIds": ["{root-workspace}"]} => 201
   | agents=/token"#;
     steps.run(asked).await;
@@ -360,7 +360,7 @@ POST /users/me/api-tokens {"name": "agent", "scope": "write", "workspaceIds": ["
 agent: GET /users/me/calendar-feed => 403 | because token_forbidden_endpoint
 agent: POST /users/me/calendar-feed {} => 403 | because token_forbidden_endpoint
 agent: DELETE /users/me/calendar-feed => 403 | because token_forbidden_endpoint
-nobody: GET {feed} => 200";
+nobody: BARE {feed} => 200";
     steps.run(asked).await;
     // processing_suspended_at blocks both management API (403) and live .ics feed (404).
     let at = time_sql(now());
@@ -371,7 +371,7 @@ nobody: GET {feed} => 200";
 GET /users/me/calendar-feed => 403 | because processing_suspended
 POST /users/me/calendar-feed {} => 403 | because processing_suspended
 DELETE /users/me/calendar-feed => 403 | because processing_suspended
-nobody: GET {feed} => 404";
+nobody: BARE {feed} => 404";
     steps.run(asked).await;
     // Soft-deleted and erased accounts also return 404 on live .ics fetches.
     for members in [
@@ -381,7 +381,7 @@ nobody: GET {feed} => 404";
         format!("erase_started_at = {at}, erased_at = {at}"),
     ] {
         set_the_user(&th, &me, &members).await;
-        steps.run("nobody: GET {feed} => 404").await;
+        steps.run("nobody: BARE {feed} => 404").await;
     }
     th.teardown().await;
 }
@@ -409,18 +409,18 @@ async fn calendar_feed_excludes_trashed_cards_trashed_containers_and_removed_mem
     }
     issue_feed(&mut steps, "member: ").await;
     let asked = r#"
-nobody: GET {feed} => 200 | with Card To Trash | with Card On Trashed Board | with Card Before Workspace Removal
+nobody: BARE {feed} => 200 | with Card To Trash | with Card On Trashed Board | with Card Before Workspace Removal
   | with Card Before Org Removal
 # A card and a board in the trash are out of it at once, then what is of a workspace and of
 # the organization Bob is removed from.
 POST {root}/boards/{one}/cards/batch-delete {"cardIds": ["{trashed}"]} => 204
-nobody: GET {feed} => 200 | without Card To Trash
+nobody: BARE {feed} => 200 | without Card To Trash
 DELETE {root}/containers/{two} => 204
-nobody: GET {feed} => 200 | without Card On Trashed Board
+nobody: BARE {feed} => 200 | without Card On Trashed Board
 DELETE {root}/members/{member} => 204
-nobody: GET {feed} => 200 | without Card Before Workspace Removal | with Card Before Org Removal
+nobody: BARE {feed} => 200 | without Card Before Workspace Removal | with Card Before Org Removal
 DELETE /org/{org}/members/{member} => 204
-nobody: GET {feed} => 200 | without Card Before Org Removal"#;
+nobody: BARE {feed} => 200 | without Card Before Org Removal"#;
     steps.run(asked).await;
     th.teardown().await;
 }
