@@ -24,7 +24,7 @@
     const open = workspace.activeContainer;
     switch (route.kind) {
       case 'wiki':
-        return [route.pageId];
+        return [route.pageId, open?.kind === 'wiki' ? open.besidePageId : undefined];
       case 'trip':
         return [route.tripId, open?.kind === 'trip' ? open.openNoteId : undefined];
       case 'reader':

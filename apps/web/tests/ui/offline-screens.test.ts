@@ -11,6 +11,7 @@ import { BackendError } from '$lib/state/problems.ts';
 import type { ReaderApi } from '$lib/state/reader-types.ts';
 import { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
 import { TripStore } from '$lib/state/trip.svelte.ts';
+import { WikiStore } from '$lib/state/wiki.svelte.ts';
 
 import OfflineStatus from '../../src/app/OfflineStatus.svelte';
 import type { Router } from '../../src/app/router.svelte.ts';
@@ -38,11 +39,18 @@ function kept() {
 describe('the status of the shell', () => {
   const at = (route: object) => ({ route }) as unknown as Router;
 
-  it('says of the page shown alone that it is a copy, and from when', async () => {
+  it('says of the page shown, or of one beside it, that it is a copy, and from when', async () => {
     const { workspace, offline } = kept();
     const router = at({ kind: 'wiki', workspaceId: 'w', wikiId: 'k', pageId: 'p' });
+    const wiki = new WikiStore(workspace, 'k');
+    workspace.activateContainer(wiki);
+    offline.copies.set('beside', 1);
     const { rerender } = render(OfflineStatus, { workspace, router });
     expect(screen.queryByTestId('offline-cached-notice')).toBeNull();
+    wiki.besidePageId = 'beside';
+    await screen.findByTestId('offline-cached-notice');
+    offline.copies.delete('beside');
+    await expect.poll(() => screen.queryByTestId('offline-cached-notice')).toBeNull();
     offline.copies.set('p', new Date(new Date().getFullYear(), 2, 4, 15, 30).getTime());
     const notice = await screen.findByTestId('offline-cached-notice');
     expect(notice).toHaveTextContent('Offline copy (saved at 3:30 PM, March 04)');

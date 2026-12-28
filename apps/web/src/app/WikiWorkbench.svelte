@@ -199,6 +199,15 @@
     }
   });
 
+  // The shell says of a page in sight beside too that it is a copy (OfflineStatus.svelte).
+  $effect(() => {
+    const of = wiki;
+    of.besidePageId = tabbed && tab === 'shown' ? undefined : besideId;
+    return () => {
+      of.besidePageId = undefined;
+    };
+  });
+
   // In tabbed mode, navigating the main pane while viewing `beside` switches focus to the `shown` tab.
   $effect(() => {
     const currentShown = shownId;

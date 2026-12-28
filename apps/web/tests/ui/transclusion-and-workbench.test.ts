@@ -300,10 +300,12 @@ describe('WikiWorkbench split-pane lifecycle and LocalGraphPanel clicks', () => 
     await tick();
     expect(screen.getByTestId('wiki-workbench').getAttribute('data-split')).toBe('tabs');
     expect(screen.getByTestId('wiki-split-tab-beside').getAttribute('aria-selected')).toBe('true');
+    expect(wiki.besidePageId).toBe(b.id);
 
     // Navigating main pane to C while on beside tab switches back to shown tab.
     wiki.showPage(c.id);
     await tick();
+    expect(wiki.besidePageId).toBeUndefined();
     expect(screen.getByTestId('wiki-split-tab-shown').getAttribute('aria-selected')).toBe('true');
 
     // Navigating main pane to B closes split; later navigating back to A must NOT resurrect B.
