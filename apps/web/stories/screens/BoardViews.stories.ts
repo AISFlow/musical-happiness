@@ -6,8 +6,9 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
-import { clickTrigger, refuseFullScreen } from './actions.ts';
+import { clickTrigger, refuseFullScreen, storyLocale } from './actions.ts';
 import {
+  bi,
   STORY_BOARD_ID,
   STORY_CARD_IDS,
   STORY_EFFORT_IDS,
@@ -69,14 +70,21 @@ export const Table: Story = {
     await waitForTestId(canvasElement, 'table');
     await waitForSelector(canvasElement, `[data-card="${STORY_CARD_IDS.releaseChecklist}"]`);
     await waitForSelector(canvasElement, '[data-row="calculations"]');
-    // Three days upstream of the four of the offline queue: seven in all.
-    const row = `[data-card="${STORY_CARD_IDS.offlineSync}"]`;
+    const effortOf = (cardId: string): (string | undefined)[] =>
+      Object.values(STORY_EFFORT_IDS).map((id) =>
+        canvasElement
+          .querySelector(`[data-card="${cardId}"] [data-col="${id}"]`)
+          ?.textContent.trim(),
+      );
     await waitFor(
       async () => {
-        const shown = Object.values(STORY_EFFORT_IDS).map((id) =>
-          canvasElement.querySelector(`${row} [data-col="${id}"]`)?.textContent.trim(),
-        );
-        await expect(shown).toEqual(['4', '3', '7']);
+        // The number a text begins with counts: three days before the four of the queue, seven in all.
+        await expect(effortOf(STORY_CARD_IDS.releaseChecklist)).toEqual([
+          bi(storyLocale(), '3 days', '3일'),
+          '',
+          '3',
+        ]);
+        await expect(effortOf(STORY_CARD_IDS.offlineSync)).toEqual(['4', '3', '7']);
       },
       { timeout: SCREEN_TIMEOUT },
     );
@@ -162,9 +170,9 @@ export const CanvasPresentation: Story = {
   args: {
     route: boardRoute(STORY_VIEW_IDS.canvas),
     workspaceId: STORY_TEAM_WS_ID,
-    onReady: async (root: HTMLElement) => {
-      await clickTrigger(root, '[data-testid="canvas-present"]');
-      await clickTrigger(root, '[data-testid="canvas-slide-next"]:enabled');
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await clickTrigger(root, '[data-testid="canvas-present"]', signal);
+      await clickTrigger(root, '[data-testid="canvas-slide-next"]:enabled', signal);
     },
   },
   beforeEach: refuseFullScreen,

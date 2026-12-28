@@ -50,7 +50,8 @@
     sidebarState?: SidebarStoryState;
     settingsOpen?: boolean;
     shortcutsOpen?: boolean;
-    onReady?: (root: HTMLElement) => Promise<void> | void;
+    /** Opens what the story shows; `signal` aborts once the story is left. */
+    onReady?: (root: HTMLElement, signal: AbortSignal) => Promise<void> | void;
   }
 
   let {
@@ -134,8 +135,8 @@
   }
 
   onMount(() => {
-    let alive = true;
-    const isAlive = (): boolean => alive;
+    const shown = new AbortController();
+    const isAlive = (): boolean => !shown.signal.aborted;
     resetShellStorage(sidebarState);
 
     const created = createStoryWorld({
@@ -181,18 +182,20 @@
         await tick();
         if (!isAlive()) return;
         if (onReady) {
-          await onReady(currentRoot);
+          await onReady(currentRoot, shown.signal);
           await tick();
         }
         if (isAlive()) ready = true;
       })
       .catch((error: unknown) => {
+        // What stops because the story was left is no failure of the one shown now.
+        if (!isAlive()) return;
         console.error('ScreenShell load failed:', error);
-        if (isAlive()) loadError = error instanceof Error ? error.message : String(error);
+        loadError = error instanceof Error ? error.message : String(error);
       });
 
     return () => {
-      alive = false;
+      shown.abort();
       releaseOverlayEntries();
       viewing.forget();
       setFileSource({ url: () => undefined });

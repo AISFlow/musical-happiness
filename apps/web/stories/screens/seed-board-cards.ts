@@ -28,16 +28,19 @@ import {
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-/** The days each card takes, a number kept as it was typed: the table rolls them up over the cards it depends on. */
-const EFFORT_DAYS: Readonly<Record<string, string>> = {
-  [STORY_CARD_IDS.releaseChecklist]: '3',
+/**
+ * The days each card takes, a number kept as it was typed: the table rolls them up over the
+ * cards it depends on, reading the number that a text such as `3 days` begins with.
+ */
+const effortDays = (locale: StoryLocaleCode): Readonly<Record<string, string>> => ({
+  [STORY_CARD_IDS.releaseChecklist]: bi(locale, '3 days', '3일'),
   [STORY_CARD_IDS.mobileDrawer]: '2.5',
   [STORY_CARD_IDS.offlineSync]: '4',
   [STORY_CARD_IDS.searchIndex]: '5',
   [STORY_CARD_IDS.designTokens]: '1.5',
   [STORY_CARD_IDS.fieldAudit]: '1',
   [STORY_CARD_IDS.undatedBacklog]: '2',
-};
+});
 
 interface CardSpec {
   readonly id: string;
@@ -268,6 +271,7 @@ function extraCardSpecs(locale: StoryLocaleCode): CardSpec[] {
 export function seedBoardCards(world: World, locale: StoryLocaleCode): void {
   const specs = [...coreCardSpecs(locale), ...extraCardSpecs(locale)];
   const orders = spreadOrders(specs.length);
+  const effort = effortDays(locale);
 
   specs.forEach((spec, index) => {
     const properties: Record<string, unknown> = {
@@ -275,7 +279,7 @@ export function seedBoardCards(world: World, locale: StoryLocaleCode): void {
       priority: spec.priority,
       owner: spec.owner,
       tags: [...spec.tags],
-      [STORY_EFFORT_IDS.effort]: EFFORT_DAYS[spec.id],
+      [STORY_EFFORT_IDS.effort]: effort[spec.id],
       ...(spec.due ? { due: spec.due } : {}),
       ...(spec.before ? { before: spec.before.map((id) => relationLink(id)) } : {}),
       ...(spec.location ? { location: spec.location } : {}),

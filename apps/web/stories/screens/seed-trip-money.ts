@@ -38,7 +38,7 @@ function arrivalExpenses(locale: StoryLocaleCode): ExpenseSpec[] {
   return [
     {
       id: 'expense-jeju-stay',
-      title: bi(locale, 'Seogwipo Guesthouse', '서귀포 숙소 예약'),
+      title: bi(locale, 'Seogwipo Guesthouse', '서귀포 게스트하우스'),
       category: 'lodging',
       amountMinor: 640_000,
       date: '2026-11-13',

@@ -39,6 +39,40 @@ for (const prefix of REQUIRED_GROUPS) {
   }
 }
 
+/**
+ * What a story opens its screen for, by the end of its id: seen at every viewport, and not
+ * only on the page, as a pane the app hides on a narrow screen still is.
+ */
+const SEEN_EVERYWHERE: Readonly<Record<string, readonly string[]>> = {
+  '--offline-cached-notice': ['offline-cached-notice', 'offline-refused'],
+  '--canvas-presentation': ['canvas-presentation', 'canvas-slide'],
+  '--wiki-slide-show': ['wiki-slide', 'wiki-slides-notes'],
+  '--trip': ['trip-map', 'trip-timeline'],
+  '--trip-expenses-budget': ['trip-budget-meter', 'trip-category-breakdown'],
+  '--trip-passport': ['trip-passport-preview'],
+  '--paper-compare-matrix': ['library-compare-matrix'],
+  '--command-palette-actions': ['command-create'],
+  '--academic-rnr-studio': ['rnr-progress', 'rnr-matrix'],
+  '--ai-copilot-briefing': ['ai-qa-answer', 'workspace-ai-sources'],
+  '--ai-copilot-save-briefing': ['ai-page-form', 'ai-page-preview'],
+};
+/**
+ * Chromium's word on the script Playwright puts in every new document for its trace, where the
+ * document runs none: the page of a trip's passport, drawn anew as the story turns the private
+ * notes off and on. Without a trace nothing is said, and the story asserts that the page itself
+ * brings no script.
+ */
+const TRACE_KEPT_OUT: Readonly<Record<string, readonly string[]>> = {
+  '--trip-passport': [
+    "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.",
+  ],
+};
+for (const ending of [...Object.keys(SEEN_EVERYWHERE), ...Object.keys(TRACE_KEPT_OUT)]) {
+  if (!screenStories.some((story) => story.id.endsWith(ending))) {
+    throw new Error(`No screen story ends in ${ending}`);
+  }
+}
+
 function expectedStageOf(viewport: StoryViewport): 'compact' | 'medium' | 'expanded' {
   return viewport.tier === 'wide' ? 'expanded' : viewport.tier;
 }
@@ -132,7 +166,8 @@ for (const story of overviewStories) {
 
 for (const story of screenStories) {
   test(`6-viewports: ${story.id}`, async ({ page }, info) => {
-    const errors = browserErrors(page);
+    const ending = story.id.slice(story.id.indexOf('--'));
+    const errors = browserErrors(page, TRACE_KEPT_OUT[ending]);
     const { failedRequests, badResponses, settled } = attachNetworkWatchers(page);
     const korean = info.project.name === 'ko-dark-390';
     const globals = korean
@@ -152,6 +187,7 @@ for (const story of screenStories) {
     );
     await settled();
 
+    const seen = SEEN_EVERYWHERE[ending] ?? [];
     for (const vp of STORY_VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await settleFrame(page);
@@ -171,6 +207,9 @@ for (const story of screenStories) {
           'data-stage',
           expectedStageOf(vp),
         );
+      }
+      for (const testId of seen) {
+        await expect(page.getByTestId(testId), `${story.id} @ ${vp.id}`).toBeVisible();
       }
       if ((await page.getByTestId('top-bar').count()) > 0) {
         await expect

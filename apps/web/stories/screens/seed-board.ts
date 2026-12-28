@@ -30,6 +30,7 @@ import {
 } from './ids.ts';
 import { seedBoardCards, seedFlagshipExtras, seedTrashedCard } from './seed-board-cards.ts';
 import { storyCanvasFields } from './seed-canvas.ts';
+import { leadTimeFormula } from './story-computed.ts';
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -138,7 +139,7 @@ function effortProperties(locale: StoryLocaleCode): PropertyTemplate[] {
       name: bi(locale, 'Lead time', '누적 공수'),
       type: 'formula',
       options: [],
-      formula: `prop("${effort}") + coalesce(prop("${upstream}"), 0)`,
+      formula: leadTimeFormula(effort, upstream),
     },
   ];
 }

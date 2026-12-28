@@ -7,8 +7,9 @@
 import type { Meta, StoryObj } from '@storybook/svelte';
 import { expect, waitFor } from 'storybook/test';
 
-import { clickTrigger, refuseFullScreen } from './actions.ts';
+import { clickTrigger, refuseFullScreen, storyLocale } from './actions.ts';
 import {
+  bi,
   STORY_COURSE_ID,
   STORY_COURSE_NODE_IDS,
   STORY_DIARY_ID,
@@ -25,12 +26,12 @@ import {
 import ScreenShell from './ScreenShell.svelte';
 import { SCREEN_TIMEOUT, waitForScreenReady, waitForSelector, waitForTestId } from './wait.ts';
 
-async function openWikiMobileTree(root: HTMLElement): Promise<void> {
-  const screen = await waitForTestId(root, 'wiki-screen');
+async function openWikiMobileTree(root: HTMLElement, signal: AbortSignal): Promise<void> {
+  const screen = await waitForTestId(root, 'wiki-screen', signal);
   if (screen.dataset.narrow === undefined) return;
-  const button = await waitForTestId(root, 'open-page-tree');
+  const button = await waitForTestId(root, 'open-page-tree', signal);
   button.click();
-  await waitForTestId(root, 'page-tree-scrim');
+  await waitForTestId(root, 'page-tree-scrim', signal);
 }
 
 /** How many days the seeded trip has, each with a note of its own. */
@@ -44,10 +45,11 @@ const TRIP_ROUTE = {
 } as const;
 
 /** The page of a passport, once its frame has drawn it. */
-async function passportPage(): Promise<HTMLElement> {
+async function passportPage(signal?: AbortSignal): Promise<HTMLElement> {
   const frame = await waitForSelector<HTMLIFrameElement>(
     document,
     '[data-testid="trip-passport-preview"]',
+    signal,
   );
   return waitFor(
     () => {
@@ -132,13 +134,13 @@ export const WikiSlideShow: Story = {
       pageId: STORY_WIKI_PAGE_IDS.overview,
     },
     workspaceId: STORY_TEAM_WS_ID,
-    onReady: async (root: HTMLElement) => {
-      await clickTrigger(root, '[data-testid="page-present"]');
-      await waitForSelector(document, '[data-testid="wiki-slide"]');
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await clickTrigger(root, '[data-testid="page-present"]', signal);
+      await waitForSelector(document, '[data-testid="wiki-slide"]', signal);
       for (let slide = 1; slide < 4; slide += 1) {
-        await clickTrigger(document, '[data-testid="wiki-slides-next"]:enabled');
+        await clickTrigger(document, '[data-testid="wiki-slides-next"]:enabled', signal);
       }
-      await clickTrigger(document, '[data-testid="wiki-slides-notes-toggle"]');
+      await clickTrigger(document, '[data-testid="wiki-slides-notes-toggle"]', signal);
     },
   },
   beforeEach: refuseFullScreen,
@@ -149,7 +151,14 @@ export const WikiSlideShow: Story = {
     const slide = await waitForTestId(show, 'wiki-slide');
     await waitForSelector(slide, 'h2');
     await waitForSelector(slide, '.katex, math');
-    await expect((await waitForTestId(show, 'wiki-slides-notes')).textContent).not.toBe('');
+    // Its own words: the panel has a heading, and says so when a slide has no note.
+    await expect(await waitForTestId(show, 'wiki-slides-notes')).toHaveTextContent(
+      bi(
+        storyLocale(),
+        'ask the room for a query their last tool could not answer.',
+        '예전 도구로 찾지 못했던 검색어를 청중에게 물어본다.',
+      ),
+    );
   },
 };
 
@@ -221,16 +230,16 @@ export const ThreeYearDiary: Story = {
  * Offline Jeju workshop Trip screen with multi-day itinerary, timed coordinate
  * stops as a timeline linked to its map, budget expenses, packing notes, and
  * offline SVG route map (zero tiles). All days are shown, and the stop chosen on
- * the timeline is chosen on the map.
+ * the timeline is chosen on the map; where one pane is shown at a time, it is theirs.
  */
 export const Trip: Story = {
   args: {
-    route: TRIP_ROUTE,
+    route: { ...TRIP_ROUTE, tripTab: 'map' },
     workspaceId: STORY_TEAM_WS_ID,
-    onReady: async (root: HTMLElement) => {
-      await clickTrigger(root, '[data-testid="trip-map-whole"]');
-      await waitForSelector(root, '[data-testid="trip-timeline-day"]:nth-of-type(3)');
-      await clickTrigger(root, '[data-testid="trip-timeline-stop"]');
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await clickTrigger(root, '[data-testid="trip-map-whole"]', signal);
+      await waitForSelector(root, '[data-testid="trip-timeline-day"]:nth-of-type(3)', signal);
+      await clickTrigger(root, '[data-testid="trip-timeline-stop"]', signal);
     },
   },
   play: async ({ canvasElement }) => {
@@ -238,14 +247,19 @@ export const Trip: Story = {
     await waitForTestId(canvasElement, 'trip-screen');
     await waitForTestId(canvasElement, 'trip-stage');
     await waitForTestId(canvasElement, 'trip-map-pane');
-    await waitForTestId(canvasElement, 'trip-map');
+    const map = await waitForTestId(canvasElement, 'trip-map');
+    await expect(map).toBeVisible();
     await waitForSelector(canvasElement, '.ProseMirror');
     const timeline = await waitForTestId(canvasElement, 'trip-timeline');
+    await expect(timeline).toBeVisible();
     await expect(timeline.querySelectorAll('[data-testid="trip-timeline-day"]').length).toBe(
       TRIP_DAYS,
     );
     await waitForTestId(timeline, 'trip-timeline-leg');
     await waitForTestId(timeline, 'trip-timeline-where');
+    const stop = await waitForSelector(timeline, '[data-stop][data-chosen]');
+    const pins = map.querySelectorAll<SVGElement>('[data-testid="trip-map-pin"][data-selected]');
+    await expect([...pins].map((pin) => pin.dataset.pin)).toEqual([stop.dataset.stop]);
     await expect(canvasElement.querySelector('[data-testid="trip-workbook-bar"]')).toBeNull();
     await expect(canvasElement.querySelector('[data-testid="trip-skeleton"]')).toBeNull();
   },
@@ -256,9 +270,9 @@ export const TripExpensesBudget: Story = {
   args: {
     route: TRIP_ROUTE,
     workspaceId: STORY_TEAM_WS_ID,
-    onReady: async (root: HTMLElement) => {
-      await clickTrigger(root, '[data-testid="trip-tab-money"]');
-      const meter = await waitForSelector(root, '[data-testid="trip-budget-meter"]');
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await clickTrigger(root, '[data-testid="trip-tab-money"]', signal);
+      const meter = await waitForSelector(root, '[data-testid="trip-budget-meter"]', signal);
       meter.scrollIntoView({ block: 'center' });
     },
   },
@@ -284,29 +298,49 @@ export const TripPassport: Story = {
   args: {
     route: TRIP_ROUTE,
     workspaceId: STORY_TEAM_WS_ID,
-    onReady: async (root: HTMLElement) => {
-      await clickTrigger(root, '[data-testid="trip-passport-open"]');
+    onReady: async (root: HTMLElement, signal: AbortSignal) => {
+      await clickTrigger(root, '[data-testid="trip-passport-open"]', signal);
       for (const part of ['money', 'notes']) {
-        const told = await waitForSelector(document, `[data-testid="trip-passport-with-${part}"]`);
+        const told = await waitForSelector(
+          document,
+          `[data-testid="trip-passport-with-${part}"]`,
+          signal,
+        );
         if (told.getAttribute('aria-checked') !== 'true') told.click();
       }
-      await passportPage();
+      await passportPage(signal);
     },
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, abortSignal }) => {
     await waitForScreenReady(canvasElement);
     await waitForTestId(document, 'trip-passport');
-    const korean = document.documentElement.lang === 'ko';
-    const told = korean
-      ? ['제주 팀 워크숍', '서귀포 게스트하우스', '비자림 숲길', '이민준', '1,800,000']
-      : ['Jeju Team Workshop', 'Seogwipo Guesthouse', 'Bijarim', 'Minjun Lee', '1,800,000'];
-    await waitFor(
-      async () => {
-        const page = (await passportPage()).textContent;
-        for (const words of told) await expect(page).toContain(words);
-      },
-      { timeout: SCREEN_TIMEOUT },
+    const locale = storyLocale();
+    const told =
+      locale === 'ko'
+        ? ['제주 팀 워크숍', '서귀포 게스트하우스', '비자림 숲길', '이민준', '1,800,000']
+        : ['Jeju Team Workshop', 'Seogwipo Guesthouse', 'Bijarim', 'Minjun Lee', '1,800,000'];
+    // Of the overview note alone: neither the days nor the money tell it.
+    const packing = bi(
+      locale,
+      'Pack USB-C adapters & windbreakers',
+      'USB-C 어댑터와 바람막이 챙기기',
     );
+    const tells = (withNotes: boolean): Promise<void> =>
+      waitFor(
+        async () => {
+          const page = await passportPage(abortSignal);
+          for (const words of told) await expect(page.textContent).toContain(words);
+          await expect(page.textContent.includes(packing)).toBe(withNotes);
+          await expect(page.ownerDocument.scripts.length).toBe(0);
+        },
+        { timeout: SCREEN_TIMEOUT },
+      );
+    await tells(true);
+    const notes = '[data-testid="trip-passport-with-notes"]';
+    await clickTrigger(document, notes, abortSignal);
+    await tells(false);
+    await clickTrigger(document, notes, abortSignal);
+    await tells(true);
   },
 };
 
