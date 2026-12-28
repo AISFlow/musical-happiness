@@ -175,11 +175,12 @@ pub(crate) fn format_utc_datetime(millis: i64) -> Option<String> {
 }
 
 /// Appends one RFC 5545 content line, folding on UTF-8 character boundaries so neither
-/// the initial line nor any space-prefixed continuation line exceeds 75 octets.
+/// the initial line nor any space-prefixed continuation line exceeds 75 octets. A line
+/// break `line` holds of its own goes: it would begin another property.
 pub(crate) fn push_folded_line(out: &mut String, line: &str) {
     let mut line_octets = 0_usize;
     let mut is_first_segment = true;
-    for ch in line.chars() {
+    for ch in line.chars().filter(|ch| !matches!(ch, '\r' | '\n')) {
         let ch_len = ch.len_utf8();
         let max_octets = if is_first_segment {
             ICS_LINE_LIMIT_OCTETS
