@@ -55,16 +55,22 @@
     const trigger = Array.from(
       list?.querySelectorAll<HTMLElement>('[data-highlight-edit]') ?? [],
     ).find((button) => button.dataset.highlightEdit === highlightId);
-    focusRevealed(trigger);
+    // Changed so that it is not among those shown, it has taken its button along.
+    focusRevealed(trigger ?? wordsField);
   }
 
   const highlights = $derived(inTextOrder(detail.highlights));
   const counts = $derived(countColors(highlights));
   let chosen = $state<HighlightColor>();
   let words = $state('');
-  /** The colour narrowed by: none once its last highlight is gone. */
-  const color = $derived(chosen && counts.has(chosen) ? chosen : undefined);
-  const shown = $derived(narrowHighlights(highlights, color, words));
+  let wordsField = $state<HTMLInputElement | null>(null);
+  $effect(() => {
+    // With its last highlight a colour is given up: one marked in it later narrows nothing unasked.
+    if (chosen && !counts.has(chosen)) chosen = undefined;
+  });
+  const shown = $derived(narrowHighlights(highlights, chosen, words));
+  /** Those shown, and the one being changed: what is typed of it is not lost as others are narrowed. */
+  const listed = $derived(highlights.filter((one) => one.id === editing || shown.includes(one)));
 
   const source = $derived(detail.item.canonicalUrl || detail.item.url);
 
@@ -91,7 +97,7 @@
     type="button"
     class="pill"
     data-color={of}
-    aria-pressed={color === of}
+    aria-pressed={chosen === of}
     data-testid="reader-filter-{of ?? 'all'}"
     onclick={() => {
       chosen = of;
@@ -118,6 +124,7 @@
       </div>
       <Input
         type="search"
+        bind:ref={wordsField}
         bind:value={words}
         aria-label={m.reader_filter_words()}
         placeholder={m.reader_filter_words()}
@@ -127,11 +134,11 @@
   {/if}
   {#if highlights.length === 0}
     <p class="empty">{m.reader_highlights_empty()}</p>
-  {:else if shown.length === 0}
+  {:else if listed.length === 0}
     <p class="empty" role="status" data-testid="reader-filter-none">{m.reader_filter_none()}</p>
   {:else}
     <ul class="list" bind:this={list}>
-      {#each shown as highlight (highlight.id)}
+      {#each listed as highlight (highlight.id)}
         <li class="one" data-color={highlight.color} data-testid="reader-highlight">
           <button
             type="button"
@@ -156,7 +163,7 @@
                 class="roomy:min-h-touch"
                 disabled={store.busy}
                 data-testid="reader-make-card"
-                onclick={() => void store.makeCard(highlight)}
+                onclick={() => void store.highlighting.makeCard(highlight)}
               >
                 {highlight.fsrsCardId ? m.reader_card_exists() : m.reader_make_card()}
               </Button>
@@ -185,7 +192,7 @@
                 label={m.reader_highlight_delete()}
                 disabled={store.busy}
                 data-testid="reader-highlight-delete"
-                onclick={() => void store.deleteHighlight(highlight)}
+                onclick={() => void store.highlighting.remove(highlight)}
               >
                 <Trash2Icon />
               </IconButton>

@@ -152,7 +152,7 @@
   async function keep(note: string, color: HighlightColor): Promise<string | undefined> {
     const chosen = passage;
     if (!chosen) return m.reader_problem_invalid();
-    const made = await store.highlight(chosen, note, color);
+    const made = await store.highlighting.add(chosen, note, color);
     if (!made) return store.notice || m.reader_problem_offline();
     clearPassage();
     document.getSelection()?.removeAllRanges();
@@ -212,8 +212,10 @@
   <ReaderProgress
     {body}
     resume={async () => {
-      read = await (await reader?.())?.progress?.(store.workspaceId, itemId);
-      return read;
+      const kept = await (await reader?.())?.progress?.(store.workspaceId, itemId);
+      // Read further while this was asked, the article is as far as it was last told.
+      read ??= kept;
+      return kept;
     }}
     onRead={(progress: number) => {
       read = progress;

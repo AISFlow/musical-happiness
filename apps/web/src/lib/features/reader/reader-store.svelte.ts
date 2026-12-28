@@ -14,26 +14,26 @@ import {
   NO_READER_COUNTS,
   SNAPSHOTS_AT_ONCE,
   wantsSnapshot,
-  type HighlightColor,
   type ReaderApi,
   type ReaderFeed,
   type ReaderFilter,
-  type ReaderHighlight,
   type ReaderItem,
   type ReaderItemChange,
   type ReaderItemDetail,
   type ReaderImported,
 } from '$lib/state/reader-types.ts';
 
+import { ReaderHighlighting } from './reader-highlighting.ts';
 import { ReaderMarks } from './reader-marks.svelte.ts';
 import { ReaderNarrowing } from './reader-narrowing.svelte.ts';
 import { readerProblem, snapshotProblem } from './reader-problem.ts';
 
 export class ReaderStore {
   readonly workspaceId: string;
-  readonly #api: () => Promise<ReaderApi>;
+  readonly api: () => Promise<ReaderApi>;
   readonly marks = new ReaderMarks(this);
   readonly narrowing = new ReaderNarrowing(this);
+  readonly highlighting = new ReaderHighlighting(this);
 
   feeds = $state.raw<ReaderFeed[]>([]);
   counts = $state.raw(NO_READER_COUNTS);
@@ -48,6 +48,9 @@ export class ReaderStore {
   /** Imported items whose page could not be read; batches move past them and the screen names them. */
   unfetched = $state.raw<ReaderItem[]>([]);
 
+  /** How many changes were taken here: an answer asked for before one of them may lack it. */
+  changes = 0;
+
   #doingCount = $state(0);
   /** The filter `items` and `nextCursor` are of: the last whose first page was read. */
   shown = $state.raw<ReaderFilter | undefined>(undefined);
@@ -61,7 +64,6 @@ export class ReaderStore {
   readonly #mutated: Partial<Record<string, { at: number; item: ReaderItem }>> = {};
   /** Per-item serialization tail for overlapping `change()` writes. */
   readonly #changeQueue: Partial<Record<string, Promise<ReaderItem | undefined>>> = {};
-  #changes = 0;
   #left = false;
   #feeding: AbortController | undefined;
   #listing: AbortController | undefined;
@@ -70,7 +72,7 @@ export class ReaderStore {
 
   constructor(workspaceId: string, api: () => Promise<ReaderApi>) {
     this.workspaceId = workspaceId;
-    this.#api = api;
+    this.api = api;
   }
 
   /** Whether any mutation is currently in flight (ref-counted across overlapping actions). */
@@ -108,7 +110,7 @@ export class ReaderStore {
     const feeding = new AbortController();
     this.#feeding = feeding;
     try {
-      const api = await this.#api();
+      const api = await this.api();
       if (this.#isLeft() || asked !== this.#feedsAsked) return;
       const list = await api.feeds(this.workspaceId, feeding.signal);
       if (this.#isLeft() || asked !== this.#feedsAsked) return;
@@ -129,13 +131,13 @@ export class ReaderStore {
   async list(filter: ReaderFilter = this.filter, more = false): Promise<void> {
     if (this.#isLeft()) return;
     if (!more && filter !== this.filter) this.#filterGen += 1;
-    const [asked, since] = [++this.#listAsked, this.#changes];
+    const [asked, since] = [++this.#listAsked, this.changes];
     this.#listing?.abort();
     const listing = new AbortController();
     [this.#listing, this.filter, this.listing] = [listing, filter, true];
     const paging = more && this.shown === filter;
     try {
-      const api = await this.#api();
+      const api = await this.api();
       if (this.#isLeft() || asked !== this.#listAsked) return;
       const cursor = paging ? (this.nextCursor ?? undefined) : undefined;
       const page = await api.items(
@@ -151,7 +153,7 @@ export class ReaderStore {
           next !== row &&
           (!inView(next, filter.view) ||
             (filter.tag !== undefined && !next.tags.includes(filter.tag)));
-        return drop ? [] : [next];
+        return drop ? [] : [this.highlighting.counted(next, since)];
       });
       this.items = paging ? [...this.items, ...kept] : kept;
       [this.nextCursor, this.shown] = [page.nextCursor, filter];
@@ -179,18 +181,18 @@ export class ReaderStore {
 
   /** Reads the item `itemId` into `open`, for the asking `asked`: a later asking wins. */
   async #read(itemId: string, asked: number, opens = true): Promise<void> {
-    const since = this.#changes;
+    const since = this.changes;
     const opening = new AbortController();
     this.#opening = opening;
     this.opening = true;
     try {
-      const api = await this.#api();
+      const api = await this.api();
       if (this.#isLeft() || asked !== this.#itemAsked) return;
       const held = this.open?.item.id === itemId;
       const detail = await api.item(this.workspaceId, itemId, opening.signal, held);
       if (this.#isLeft() || asked !== this.#itemAsked) return;
       const reconciled = this.#since(detail.item, since);
-      this.open = { ...detail, item: reconciled };
+      this.open = this.highlighting.detail({ ...detail, item: reconciled }, since);
       if (opens && !reconciled.isRead) void this.change(reconciled, { isRead: true });
     } catch (error) {
       if (!this.#isLeft() && asked === this.#itemAsked && !opening.signal.aborted) {
@@ -204,11 +206,13 @@ export class ReaderStore {
     }
   }
 
+  /** Shows `item` as it is after a change of its marks or its page, which is no news of its highlights. */
   #replace(item: ReaderItem): void {
+    const as = ({ highlightCount }: ReaderItem): ReaderItem => ({ ...item, highlightCount });
     this.items = inView(item, this.filter.view)
-      ? this.items.map((one) => (one.id === item.id ? item : one))
+      ? this.items.map((one) => (one.id === item.id ? as(one) : one))
       : this.items.filter((one) => one.id !== item.id);
-    if (this.open?.item.id === item.id) this.open = { ...this.open, item };
+    if (this.open?.item.id === item.id) this.open = { ...this.open, item: as(this.open.item) };
   }
 
   /** Changes an item, and gives it as it is then, or none. Overlapping writes to one run in order: a later failure keeps an earlier write. */
@@ -219,11 +223,11 @@ export class ReaderStore {
       .then(async () => {
         if (this.#isLeft() || this.#removed[item.id]) return undefined;
         try {
-          const api = await this.#api();
+          const api = await this.api();
           if (this.#isLeft() || this.#removed[item.id]) return undefined;
           const changed = await api.patchItem(this.workspaceId, item.id, change);
           if (this.#isLeft() || this.#removed[item.id]) return undefined;
-          this.#mutated[item.id] = { at: ++this.#changes, item: changed };
+          this.#mutated[item.id] = { at: ++this.changes, item: changed };
           this.#replace(changed);
           void this.loadFeeds(true);
           return changed;
@@ -240,7 +244,7 @@ export class ReaderStore {
   }
 
   async remove(item: ReaderItem): Promise<boolean> {
-    const done = await this.#doing(
+    const done = await this.doing(
       (api) => api.deleteItem(this.workspaceId, item.id).then(() => true),
       () => m.reader_notice_deleted(),
     );
@@ -255,7 +259,7 @@ export class ReaderStore {
   }
 
   /** Runs `action` while tracking busy state, saying `done` or the problem. */
-  async #doing<T>(
+  async doing<T>(
     action: (api: ReaderApi) => Promise<T>,
     done: (value: T) => string,
     problem: (error: unknown) => string = readerProblem,
@@ -264,7 +268,7 @@ export class ReaderStore {
     this.#doingCount += 1;
     this.say('');
     try {
-      const api = await this.#api();
+      const api = await this.api();
       if (this.#isLeft()) return undefined;
       const value = await action(api);
       if (this.#isLeft()) return undefined;
@@ -286,7 +290,7 @@ export class ReaderStore {
   }
 
   async clip(url: string): Promise<ReaderItemDetail | undefined> {
-    const kept = await this.#doing(
+    const kept = await this.doing(
       (api) => api.clip(this.workspaceId, url.trim()),
       (detail) => m.reader_notice_clipped({ title: detail.item.title }),
     );
@@ -297,7 +301,7 @@ export class ReaderStore {
   }
 
   async subscribe(url: string, folder = ''): Promise<ReaderFeed | undefined> {
-    const feed = await this.#doing(
+    const feed = await this.doing(
       (api) => api.subscribe(this.workspaceId, url.trim(), folder.trim()),
       (made) => m.reader_notice_subscribed({ title: made.title }),
     );
@@ -307,7 +311,7 @@ export class ReaderStore {
   }
 
   async refreshAll(): Promise<boolean> {
-    const all = await this.#doing(
+    const all = await this.doing(
       (api) => api.refreshAll(this.workspaceId),
       (done) =>
         m.reader_notice_refreshed({
@@ -320,7 +324,7 @@ export class ReaderStore {
   }
 
   async refreshFeed(feed: ReaderFeed): Promise<boolean> {
-    const done = await this.#doing(
+    const done = await this.doing(
       (api) => api.refreshFeed(this.workspaceId, feed.id, true),
       (refresh) =>
         refresh.outcome === 'failed'
@@ -333,7 +337,7 @@ export class ReaderStore {
   }
 
   async unsubscribe(feed: ReaderFeed): Promise<boolean> {
-    const done = await this.#doing(
+    const done = await this.doing(
       (api) => api.deleteFeed(this.workspaceId, feed.id).then(() => true),
       () => m.reader_notice_unsubscribed({ title: feed.title }),
     );
@@ -344,63 +348,9 @@ export class ReaderStore {
     return true;
   }
 
-  #withHighlights(itemId: string, update: (all: ReaderHighlight[]) => ReaderHighlight[]): void {
-    if (this.open?.item.id !== itemId) return;
-    const highlights = update(this.open.highlights);
-    this.open = { ...this.open, highlights };
-    this.#replace({ ...this.open.item, highlightCount: highlights.length });
-  }
-  async highlight(
-    passage: { start: number; end: number; text: string },
-    note: string,
-    color: HighlightColor,
-  ): Promise<ReaderHighlight | undefined> {
-    const itemId = this.open?.item.id;
-    if (!itemId || this.#isLeft()) return undefined;
-    const body = {
-      quoteText: passage.text,
-      note,
-      color,
-      startOffset: passage.start,
-      endOffset: passage.end,
-    };
-    const made = await this.#doing(
-      (api) => api.highlight(this.workspaceId, itemId, body),
-      () => m.reader_notice_highlighted(),
-    );
-    if (!made || this.#isLeft()) return undefined;
-    this.#withHighlights(itemId, (all) => [...all.filter((one) => one.id !== made.id), made]);
-    return made;
-  }
-  #place(h: ReaderHighlight): { itemId: string; highlightId: string } {
-    return { itemId: h.itemId, highlightId: h.id };
-  }
-  async deleteHighlight(highlight: ReaderHighlight): Promise<void> {
-    const done = await this.#doing(
-      (api) => api.deleteHighlight(this.workspaceId, this.#place(highlight)).then(() => true),
-      () => m.reader_notice_unhighlighted(),
-    );
-    if (!done || this.#isLeft()) return;
-    this.#withHighlights(highlight.itemId, (all) => all.filter((one) => one.id !== highlight.id));
-  }
-  /** Changes the note or colour of the reader's own highlight; whether it was kept. */
-  async editHighlight(
-    highlight: ReaderHighlight,
-    change: { note?: string; color?: HighlightColor },
-  ): Promise<boolean> {
-    const kept = await this.#doing(
-      (api) => api.patchHighlight(this.workspaceId, this.#place(highlight), change),
-      () => m.reader_notice_highlight_saved(),
-    );
-    if (!kept || this.#isLeft()) return false;
-    this.#withHighlights(highlight.itemId, (all) =>
-      all.map((one) => (one.id === kept.id ? kept : one)),
-    );
-    return true;
-  }
   /** Renames a feed or files it under another folder (empty for none); whether it was kept. */
   async editFeed(feed: ReaderFeed, patch: { title?: string; folder?: string }): Promise<boolean> {
-    const kept = await this.#doing(
+    const kept = await this.doing(
       (api) => api.patchFeed(this.workspaceId, feed.id, patch),
       (saved) => m.reader_notice_feed_saved({ title: saved.title }),
     );
@@ -409,20 +359,10 @@ export class ReaderStore {
     void this.loadFeeds();
     return true;
   }
-  async makeCard(highlight: ReaderHighlight): Promise<void> {
-    const made = await this.#doing(
-      (api) => api.makeCard(this.workspaceId, this.#place(highlight), 'qa'),
-      (card) => (card.created ? m.reader_notice_card_made() : m.reader_notice_card_kept()),
-    );
-    if (!made || this.#isLeft()) return;
-    this.#withHighlights(highlight.itemId, (all) =>
-      all.map((one) => (one.id === made.highlight.id ? made.highlight : one)),
-    );
-  }
 
   /** Imports OPML feeds or exported bookmarks (nothing fetched) and refreshes feeds and inbox. */
   async importFile(kind: 'opml' | 'bookmarks', file: File): Promise<ReaderImported | undefined> {
-    const done = await this.#doing(
+    const done = await this.doing(
       (api) =>
         kind === 'opml'
           ? api.importOpml(this.workspaceId, file)
@@ -455,8 +395,8 @@ export class ReaderStore {
       .slice(0, SNAPSHOTS_AT_ONCE)
       .map((item) => item.id);
     if (ids.length === 0) return false;
-    const since = this.#changes;
-    const done = await this.#doing(
+    const since = this.changes;
+    const done = await this.doing(
       (api) => api.snapshot(this.workspaceId, ids),
       (read) =>
         read.missed.length === 0

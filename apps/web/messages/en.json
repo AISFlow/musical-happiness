@@ -6007,6 +6007,7 @@
   "reader_narrow_highlighted": "With highlights",
   "reader_narrow_search_all": "Search all articles",
   "reader_narrow_none": "None of the articles loaded so far match.",
+  "reader_step_none": "None of the next articles match. Press J again to look further, or press “{more}”.",
   "reader_export_label": "Use the highlights",
   "reader_digest_download": "Download .md",
   "reader_digest_source": "Source",

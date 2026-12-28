@@ -304,7 +304,7 @@ describe('the reader store', () => {
     });
     expect(store.busy).toBe(true);
 
-    await store.highlight({ start: 0, end: 5, text: 'hello' }, '', 'yellow');
+    await store.highlighting.add({ start: 0, end: 5, text: 'hello' }, '', 'yellow');
     expect(store.busy).toBe(true);
 
     resolveRefresh?.({ refreshed: [], remaining: 0 });

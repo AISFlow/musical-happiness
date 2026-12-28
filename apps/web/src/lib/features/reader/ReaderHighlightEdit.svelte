@@ -63,7 +63,7 @@
       return;
     }
     problem = '';
-    if (await store.editHighlight(highlight, change)) onDone();
+    if (await store.highlighting.edit(highlight, change)) onDone();
     else problem = store.notice;
   }
 </script>

@@ -90,9 +90,13 @@
   /** The article open and the rows of the list it was last in: archived, it is no longer there. */
   let stood: { id: string; list: ReaderFilter; rows: readonly ReaderItem[] } | undefined;
   $effect(() => {
-    const [rows, list] = [store.narrowing.items, store.shown];
+    // All that was read of the list, not what it is narrowed to: that may be narrowed otherwise next.
+    const [rows, list] = [store.items, store.shown];
     if (itemId && list && rows.some((row) => row.id === itemId)) stood = { id: itemId, list, rows };
   });
+
+  /** The most pages one press reads: narrowed, a list may have no more to show in thousands. */
+  const PAGES_A_PRESS = 3;
 
   /**
    * Opens the article after or before the one open. At the end of the list its next page is
@@ -100,9 +104,10 @@
    */
   async function step(by: 1 | -1): Promise<void> {
     const [from, list] = [itemId, store.filter];
+    const { highlighted, unasked } = store.narrowing;
     // The rows of another list are still shown while the first page of this one is read.
     if (store.listing && store.shown !== list) return;
-    for (;;) {
+    for (let read = 0; ; read += 1) {
       const was =
         stood && stood.id === from && sameList(stood.list, store.shown) ? stood : undefined;
       const rows = store.narrowing.items;
@@ -113,9 +118,15 @@
       }
       const cursor = store.nextCursor;
       if (by === -1 || !cursor) return;
+      if (read === PAGES_A_PRESS) {
+        store.say(m.reader_step_none({ more: m.reader_list_more() }));
+        return;
+      }
       await store.list(list, true);
       // Another article or list was chosen meanwhile, or the page could not be read.
       if (itemId !== from || store.filter !== list || store.nextCursor === cursor) return;
+      if (store.narrowing.highlighted !== highlighted || store.narrowing.unasked !== unasked)
+        return;
     }
   }
 

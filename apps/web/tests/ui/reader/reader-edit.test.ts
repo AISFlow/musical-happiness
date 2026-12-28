@@ -213,44 +213,44 @@ describe('a feed of the reader', () => {
   });
 });
 
+async function opened(api: ReaderApi): Promise<{ store: ReaderStore; detail: ReaderItemDetail }> {
+  const store = new ReaderStore('ws', () => Promise.resolve(api));
+  await store.show('art');
+  if (!store.open) throw new Error('the article did not open');
+  return { store, detail: store.open };
+}
+
+const itemOf = (highlights: ReaderHighlight[]) =>
+  vi.fn((): Promise<ReaderItemDetail> =>
+    Promise.resolve({
+      item: {
+        id: 'art',
+        workspaceId: 'ws',
+        feedId: null,
+        savedBy: 'u1',
+        sourceKind: 'clip',
+        url: '',
+        canonicalUrl: '',
+        title: 'Article',
+        siteName: '',
+        author: '',
+        excerpt: '',
+        readingMinutes: 1,
+        publishedAt: null,
+        isRead: true,
+        isStarred: false,
+        isArchived: false,
+        tags: [],
+        highlightCount: highlights.length,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      contentMarkdown: 'Body.',
+      highlights,
+    }),
+  );
+
 describe('a highlight in the reader', () => {
-  async function opened(api: ReaderApi): Promise<{ store: ReaderStore; detail: ReaderItemDetail }> {
-    const store = new ReaderStore('ws', () => Promise.resolve(api));
-    await store.show('art');
-    if (!store.open) throw new Error('the article did not open');
-    return { store, detail: store.open };
-  }
-
-  const itemOf = (highlights: ReaderHighlight[]) =>
-    vi.fn((): Promise<ReaderItemDetail> =>
-      Promise.resolve({
-        item: {
-          id: 'art',
-          workspaceId: 'ws',
-          feedId: null,
-          savedBy: 'u1',
-          sourceKind: 'clip',
-          url: '',
-          canonicalUrl: '',
-          title: 'Article',
-          siteName: '',
-          author: '',
-          excerpt: '',
-          readingMinutes: 1,
-          publishedAt: null,
-          isRead: true,
-          isStarred: false,
-          isArchived: false,
-          tags: [],
-          highlightCount: highlights.length,
-          createdAt: 1,
-          updatedAt: 1,
-        },
-        contentMarkdown: 'Body.',
-        highlights,
-      }),
-    );
-
   it('offers its change only to the one who marked it, and keeps the new note and colour', async () => {
     const patchHighlight = vi.fn(
       (_ws: string, _place: unknown, change: { note?: string; color?: HighlightColor }) =>
@@ -344,5 +344,62 @@ describe('a highlight in the reader', () => {
       expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
     });
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe('a highlight changed while others are narrowed', () => {
+  async function shown() {
+    const patchHighlight = vi.fn(
+      (_ws: string, _place: unknown, change: { note?: string; color?: HighlightColor }) =>
+        Promise.resolve({ ...highlightOf('mine', true), ...change }),
+    );
+    const green = { ...highlightOf('green', true), color: 'green' as const, startOffset: 40 };
+    const { store, detail } = await opened(
+      apiWith({ item: itemOf([highlightOf('mine', true), green]), patchHighlight }),
+    );
+    const { rerender } = render(ReaderHighlights, { props: { store, detail } });
+    return {
+      patchHighlight,
+      /** What the screen does once the store has the change. */
+      follow: () => rerender({ detail: store.open ?? detail }),
+    };
+  }
+  const passages = () =>
+    screen.queryAllByTestId('reader-highlight').map(({ dataset }) => dataset.color);
+  const search = (value: string) =>
+    fireEvent.input(screen.getByTestId('reader-filter-words'), { target: { value } });
+  const [edit, note] = ['reader-highlight-edit-open', 'reader-highlight-edit-note'];
+
+  it('stays with what is typed of it, and is in no file or page of those shown', async () => {
+    const { patchHighlight } = await shown();
+    await fireEvent.click(screen.getAllByTestId(edit)[0] as HTMLElement);
+    await fireEvent.input(screen.getByTestId(note), { target: { value: 'typed' } });
+    await search('Passage green');
+    expect(passages()).toEqual(['yellow', 'green']);
+    expect(screen.getByTestId(note)).toHaveValue('typed');
+    await search('no such words');
+    expect(passages()).toEqual(['yellow']);
+    // It is there to be changed alone: narrowed, there is nothing to copy.
+    expect(screen.queryByTestId('reader-copy-highlights')).toBeNull();
+    await fireEvent.submit(screen.getByTestId('reader-highlight-edit'));
+    expect(patchHighlight.mock.calls[0]?.[2]).toEqual({ note: 'typed' });
+  });
+
+  it('gives the focus to the search once its new colour takes it out of view', async () => {
+    const { follow } = await shown();
+    await fireEvent.click(screen.getByTestId('reader-filter-yellow'));
+    await search('Passage');
+    await fireEvent.click(screen.getByTestId(edit));
+    await fireEvent.input(screen.getByTestId(note), { target: { value: 'typed' } });
+    await search('first note');
+    await fireEvent.submit(screen.getByTestId('reader-highlight-edit'));
+    await follow();
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
+    });
+    expect(passages()).toEqual([]);
+    await waitFor(() => {
+      expect(screen.getByTestId('reader-filter-words')).toHaveFocus();
+    });
   });
 });
