@@ -52,21 +52,29 @@ function lasting(moved: DateValue, had: DateValue): DateValue {
   return to > from ? moved : { from: { instant: from }, to: { instant: from + end - start } };
 }
 
-/** Due on the day of a preset, a range keeping its length and a moment its time; or never. */
-export function duePatch(
+/** Due on `day`, a range keeping its length and a moment its time; without one, on none. */
+export function dueDayPatch(
   { card, on }: WorkItem,
-  preset: (typeof DUE_PRESETS)[number] | undefined,
-  today: CalendarDate,
+  day: CalendarDate | undefined,
   timeZone: string,
 ): WorkPatch | undefined {
   const { due } = on;
   if (!due) return undefined;
-  if (!preset) return valueSet(due.id, undefined);
-  const day = rescheduleDay(preset, today);
+  if (!day) return valueSet(due.id, undefined);
   const had = parseDateValue(cardProperty(card, due.id));
   const from = had.from ? had : { from: { date: day } };
   const moved = lasting(dueOn(from, day, timeZone, due.deadlineTzMode), from);
   return valueSet(due.id, formatDateValue(moved));
+}
+
+/** Due on the day of a preset (`dueDayPatch`); or never. */
+export function duePatch(
+  item: WorkItem,
+  preset: (typeof DUE_PRESETS)[number] | undefined,
+  today: CalendarDate,
+  timeZone: string,
+): WorkPatch | undefined {
+  return dueDayPatch(item, preset && rescheduleDay(preset, today), timeZone);
 }
 
 /**
@@ -81,6 +89,20 @@ export function claimOf(item: WorkItem, me: string): WorkClaim | undefined {
   const held = idsIn(item.card, property);
   if (held.includes(me)) return 'unassign';
   return property.type === 'person' && held.length > 0 ? 'take' : 'claim';
+}
+
+/** The reader's no more, by any of its properties of people; everybody else stays on it. */
+export function leavePatch({ card, on }: WorkItem, me: string): WorkPatch {
+  const updatedProperties: Record<string, PropertyValue> = {};
+  const deletedProperties: string[] = [];
+  for (const property of on.people) {
+    const held = idsIn(card, property);
+    const others = held.filter((id) => id !== me);
+    if (others.length === held.length) continue;
+    if (others.length > 0) updatedProperties[property.id] = others;
+    else deletedProperties.push(property.id);
+  }
+  return { updatedProperties, deletedProperties };
 }
 
 export function claimPatch(item: WorkItem, me: string): WorkPatch | undefined {

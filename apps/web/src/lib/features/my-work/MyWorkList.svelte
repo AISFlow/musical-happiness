@@ -25,10 +25,26 @@
     reader: WorkReader;
     context: DisplayContext;
     saving: ReadonlySet<string>;
+    /** Cards are being changed together. */
+    busy: boolean;
+    isChosen: (cardId: string) => boolean;
+    isPlanned: (cardId: string) => boolean;
     actions: WorkActions;
   }
 
-  let { entries, lens, scroller, above, reader, context, saving, actions }: Props = $props();
+  let {
+    entries,
+    lens,
+    scroller,
+    above,
+    reader,
+    context,
+    saving,
+    busy,
+    isChosen,
+    isPlanned,
+    actions,
+  }: Props = $props();
 
   /** Pixels a row is taken to be until it is measured: between a wide screen's 49 and a phone's 118. */
   const ROW = 76;
@@ -91,6 +107,9 @@
             {reader}
             {context}
             saving={saving.has(entry.item.card.id)}
+            chosen={isChosen(entry.item.card.id)}
+            {busy}
+            planned={isPlanned(entry.item.card.id)}
             {actions}
           />
         {/if}

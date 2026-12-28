@@ -7,10 +7,31 @@ export interface WorkActions {
   /** The address of a card on its board. */
   readonly href: (item: WorkItem) => string;
   readonly open: (item: WorkItem) => void;
+  /** Takes the card in among those chosen, or out. */
+  readonly choose: (item: WorkItem) => void;
   readonly toggle: (item: WorkItem) => void;
   /** Due on the day of a preset; without one, on none. */
   readonly reschedule: (item: WorkItem, preset: (typeof DUE_PRESETS)[number] | undefined) => void;
   readonly claim: (item: WorkItem) => void;
+  /** Puts the card in the reader's plan of today; none where they have no plan here. */
+  readonly plan: ((item: WorkItem) => void) | undefined;
+  /** Sets the reader's focus timer going on the card; none where they have none here. */
+  readonly focus: ((item: WorkItem) => void) | undefined;
   readonly nameOf: (userId: string) => string;
   readonly dateOf: (day: CalendarDate) => string;
+}
+
+/** When a card was put in the plan of today, and whether the browser keeps that plan. */
+export interface PlannedCard {
+  readonly at: number;
+  readonly kept: boolean;
+}
+
+/** What the page has of the reader's own day, which is another feature's (`MyWorkPage`). */
+export interface WorkDay {
+  readonly isPlannedToday?: ((cardId: string) => boolean) | undefined;
+  /** Plans the card at the next free time; undefined where today has none left. */
+  readonly onPlanToday?: ((cardId: string) => PlannedCard | undefined) | undefined;
+  /** Whether the timer was set going. */
+  readonly onFocusCard?: ((item: WorkItem) => Promise<boolean>) | undefined;
 }
