@@ -209,12 +209,16 @@ describe('5d initial container members contract, API, and memory double', () => 
     expect(await backend.members(id)).toHaveLength(INITIAL_MEMBERS_MAX + 1);
     expect(world.containerTeams.get(id)).toEqual(most.teams);
     const containers = world.containers.size;
-    for (const [members, message] of [
-      [{ users, teams: [] }, 'too many initial users'],
-      [{ users: [], teams }, 'too many initial teams'],
-    ] as const) {
-      await expect(create(members)).rejects.toMatchObject({ status: 400, message });
-    }
+    const users201 = create({ users, teams: [] });
+    await expect(users201).rejects.toMatchObject({
+      status: 400,
+      message: 'too many initial users',
+    });
+    const teams201 = create({ users: [], teams });
+    await expect(teams201).rejects.toMatchObject({
+      status: 400,
+      message: 'too many initial teams',
+    });
     expect(world.containers.size).toBe(containers);
   });
 });

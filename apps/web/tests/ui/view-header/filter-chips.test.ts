@@ -77,6 +77,7 @@ describe('the chips of a filter', () => {
     await mount(group('and', ALPHA));
     const tool = document.querySelector('[data-tool="filter"]');
     if (!tool) throw new Error('no tool of the filter');
+    expect(screen.queryByTestId('filter-editor')).toBeNull();
     await fireEvent.click(tool);
     const popover = document.querySelector('[data-presentation="popover"]');
     expect(popover).not.toBeNull();
