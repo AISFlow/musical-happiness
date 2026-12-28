@@ -138,7 +138,7 @@ async fn downgrade_evicts_zero_members_and_gates_invites_mail_and_joins() {
     let (ts, mut steps) = started(setup).await;
     let org_id = steps.named("org").to_owned();
     set_provider(&ts, &org_id, &fake).await;
-    steps.name("link", ts.member_link().await);
+    steps.name_redacted("link", ts.member_link().await);
     let asked = r#"
 POST {root}/boards {"visibility": "open", "minimumRole": "editor", "title": "Shared Board"} => 201 | board=/id"#;
     steps.run(asked).await;

@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::export::import;
-use crate::steps::{Steps, says};
+use crate::rooms::paragraphs;
+use crate::steps::Steps;
 
 /// A server, and the path of the workspace of its first user's own space.
 pub(crate) async fn in_a_space() -> (TestServer, String) {
@@ -64,7 +65,7 @@ pub(crate) async fn written(client: &Client, diary: &str, entry: &Value) -> Valu
 
 /// Writes the body of the entry `made`, as who read it as it was made.
 pub(crate) async fn write_body(client: &Client, entry: &str, made: &Value, text: &str) -> Value {
-    let patch = json!({"readAt": made["updatedAt"], "body": says(text)});
+    let patch = json!({"readAt": made["updatedAt"], "body": paragraphs(&[text])});
     client.patch(entry, &patch).await.ok_json()
 }
 
@@ -653,7 +654,7 @@ PATCH {D}/entries/{e} {"readAt": {first}, "body": {says stale}} => 409"#;
 async fn assert_append_body_limits(steps: &mut Steps) {
     steps.name(
         "half the bytes",
-        says(&"a".repeat(BODY_MAX_BYTES / 2 + 1024)).to_string(),
+        paragraphs(&[&"a".repeat(BODY_MAX_BYTES / 2 + 1024)]).to_string(),
     );
     let rules = vec![json!({"type": "horizontalRule"}); BODY_MAX_NODES / 2];
     steps.name(
@@ -678,10 +679,7 @@ PATCH {D}/entries/{e} {"appendBody": {"type": "doc",
 #[tokio::test]
 async fn append_body_appends_atomically_coordinates_with_room_and_enforces_limits() {
     let (th, mut steps) = with_a_diary().await;
-    let paragraphs = |texts: &[&str]| {
-        let each = texts.iter().map(|text| says(text)["content"][0].clone());
-        json!({"type": "doc", "content": each.collect::<Vec<_>>()}).to_string()
-    };
+    let paragraphs = |texts: &[&str]| paragraphs(texts).to_string();
     steps.name("two", paragraphs(&["첫 문단", "둘째 문단"]));
     let four = ["첫 문단", "둘째 문단", "방에서 쓴 줄", "초안 덧붙임"];
     steps.name("four", paragraphs(&four));

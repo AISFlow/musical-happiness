@@ -8,13 +8,12 @@
 //! what was named before ([`Steps::name`], or a check of a step before), `{password}` for
 //! the password of the tests' accounts, and `{says some words}` for the body of a document
 //! of one paragraph. A name in a path has no blank. An indented line goes on with the step
-//! before it, and one that starts with `#` is a comment. The checks:
+//! in the line before it, and one that starts with `#` is a comment. The checks:
 //!
 //! - `name=/pointer`: the value there is named `name` for the steps that follow, and the
 //!   whole answer by `name=/`;
-//! - `is JSON` and `/pointer is JSON`: the whole answer, or the value there, which is
-//!   null where the answer has nothing. `*` in a pointer is each of a list: `/*/id` are
-//!   the identifiers of a list;
+//! - `is JSON` and `/pointer is JSON`: the whole answer, or the value there, null where there
+//!   is nothing. `*` in a pointer is each of a list: `/*/id` are the identifiers of a list;
 //! - `/pointer not JSON`: the value there is another one, and there is one;
 //! - `/pointer number`: there is a whole number, as a time is;
 //! - `has {…}` and `/pointer has {…}`: it has these members, whatever else it has;
@@ -28,42 +27,44 @@
 //! - `with text` and `without text`: whether the text of the answer has these words, and
 //!   after a pointer whether what is there has them.
 //!
-//! The method `TOOL` calls a tool of the MCP server, whose name is where a path is: its
-//! answer is what the tool says, with 200, or the problem it refuses the call with, with
-//! the status of the problem. `MISCALL` is a call that is none of the tool: its answer is
-//! the error of the protocol, with 200.
+//! The method `TOOL` calls the tool of the MCP server that is named where a path is: its
+//! answer is what the tool says, with 200, or the problem it refuses the call with, with its
+//! status. `MISCALL` is a call that is none of the tool, answered by the error of the
+//! protocol. `BARE` is a GET without the header of the API's clients, as a calendar asks.
 //!
-//! What a step stands for is never printed: a check that fails shows the step as it is
-//! written here, and the answer.
+//! A check that fails shows the step as it is written here, not what its names stand for,
+//! and the answer without what lets one in ([`Steps::name_redacted`], [`REDACTED`]).
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
-use reqwest::StatusCode;
-use reqwest::header::HeaderMap;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::{
     ApiResponse, Client, PASSWORD, ROOT_WS, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
 };
-use crate::mcp::{call, request, send};
+use crate::mcp_writes::{protocol_error, tool_answer};
+use crate::rooms::paragraphs;
+
+/// A header that a person sends with every step: its name and its value.
+type Header = (&'static str, &'static str);
 
 /// Who asks, and what the steps have named so far.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Steps {
     clients: BTreeMap<String, Client>,
-    /// The header that who asks sends with every step, its name and its value.
-    headers: BTreeMap<String, (&'static str, &'static str)>,
+    headers: BTreeMap<String, Header>,
     names: BTreeMap<String, String>,
+    /// What no failure shows.
+    redacted: BTreeSet<String>,
 }
 
 /// The first user of the server, whom a step that names nobody is asked by.
 const FIRST: &str = "";
 
-/// The method of a step that calls a tool of the MCP server.
-const TOOL: &str = "TOOL";
-
-/// The method of a step whose call the protocol refuses, before it is one of a tool.
-const MISCALL: &str = "MISCALL";
+/// How the members of an answer end, in small letters, that hold what lets one in.
+const REDACTED: [&str; 6] = ["token", "secret", "password", "apikey", "cookie", "url"];
 
 impl Steps {
     /// The people of a server: its first user, `member`, who is the second, and
@@ -71,86 +72,49 @@ impl Steps {
     /// workspaces, `workspace` the identifier of the first, and `unknown` one of nothing.
     pub(crate) fn of(ts: &TestServer) -> Self {
         let mut steps = Self::asked_by(&ts.client);
-        steps
-            .person("member", &ts.client2)
-            .person("nobody", &ts.anonymous());
+        steps.person("member", &ts.client2);
+        steps.person("nobody", &ts.anonymous());
         steps
     }
 
     /// The steps that `client` asks where they name nobody.
     pub(crate) fn asked_by(client: &Client) -> Self {
-        let named = [
+        let mut steps = Self::default();
+        for (name, value) in [
             ("ws", TEST_WS),
             ("workspace", TEST_WORKSPACE_ID),
             ("root", ROOT_WS),
             ("unknown", UNKNOWN_ID),
-        ];
-        let named = named.map(|(name, value)| (name.to_owned(), value.to_owned()));
-        Self {
-            clients: BTreeMap::from([(FIRST.to_owned(), client.clone())]),
-            headers: BTreeMap::new(),
-            names: BTreeMap::from(named),
+        ] {
+            steps.name(name, value);
         }
+        steps.redacted.insert(PASSWORD.to_owned());
+        steps.person(FIRST, client);
+        steps
     }
 
     /// Lets `client` ask under `who`.
     pub(crate) fn person(&mut self, who: &str, client: &Client) -> &mut Self {
         self.clients.insert(who.to_owned(), client.clone());
+        self.redacted.insert(client.token.clone());
         self
     }
 
     /// Lets `client` ask under `who` with a header.
-    pub(crate) fn person_with(
-        &mut self,
-        who: &str,
-        client: &Client,
-        header: (&'static str, &'static str),
-    ) -> &mut Self {
+    pub(crate) fn person_with(&mut self, who: &str, client: &Client, header: Header) -> &mut Self {
         self.headers.insert(who.to_owned(), header);
         self.person(who, client)
     }
 
-    /// Makes a new account, which asks as `who` and whose identifier has that name.
-    pub(crate) async fn new_person(&mut self, ts: &TestServer, who: &str) {
-        let client = ts.add_user(who).await;
-        self.person(who, &client).identify(who).await;
-    }
-
-    /// As [`Self::new_person`], who is a guest of the workspace of the tests.
-    pub(crate) async fn new_guest(&mut self, ts: &TestServer, who: &str) {
-        self.new_person(ts, who).await;
-        let guest = format!(
-            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{}' \
-             AND workspace_id = '{TEST_WORKSPACE_ID}'",
-            self.named(who)
-        );
-        let set = ts.app.store().execute_unchecked(&guest).await;
-        assert_eq!(set.expect("the role is set"), 1, "one guest");
-    }
-
-    /// Names the identifier of the account of `who` as they are named.
-    pub(crate) async fn identify(&mut self, who: &str) {
-        let id = self.client(who).me().await.id;
-        self.name(who, id);
-    }
-
-    /// Lets `who` give their password once more, which their session is renewed for.
-    pub(crate) async fn confirm_password(&mut self, ts: &TestServer, who: &str) {
-        let answer = r#"POST /users/me/password/confirm {"password": "{password}"}"#;
-        let answer = self.ask_as(who, answer).await;
-        answer.check_no_content();
-        self.goes_on(ts, who, &answer);
-    }
-
-    /// Lets `who` ask from now on with the session of an answer.
-    #[track_caller]
-    pub(crate) fn goes_on(&mut self, ts: &TestServer, who: &str, answer: &ApiResponse) {
-        let session = answer.session_cookie().expect("a session");
-        self.person(who, &ts.client_with_token(&session));
-    }
-
     pub(crate) fn name(&mut self, name: &str, value: impl Into<String>) {
         self.names.insert(name.to_owned(), value.into());
+    }
+
+    /// As [`Self::name`], for a value that no failure shows.
+    pub(crate) fn name_redacted(&mut self, name: &str, value: impl Into<String>) {
+        let value = value.into();
+        self.redacted.insert(value.clone());
+        self.name(name, value);
     }
 
     /// What `name` stands for.
@@ -183,7 +147,7 @@ impl Steps {
                 continue;
             };
             if let Some(words) = name.strip_prefix("says ") {
-                filled.push_str(&says(words).to_string());
+                filled.push_str(&paragraphs(&[words]).to_string());
             } else if name == "password" {
                 filled.push_str("{password}");
             } else {
@@ -212,26 +176,19 @@ impl Steps {
         let mut words = call.splitn(3, ' ');
         let method = words.next().unwrap_or_default();
         let path = self.filled(words.next().unwrap_or_default());
-        if method == TOOL || method == MISCALL {
-            let arguments = self.json(words.next().unwrap_or_default());
-            let (status, body) = if method == TOOL {
-                self.call_tool(who, &path, &arguments).await
-            } else {
-                self.miscall_tool(who, &path, &arguments).await
-            };
-            return ApiResponse {
-                path,
-                status,
-                headers: HeaderMap::new(),
-                body: body.into_bytes(),
-            };
-        }
-        let method = method.parse();
-        let mut request = self.client(who).request(method.expect("a method"), &path);
+        let client = self.client(who);
+        let body = words.next();
+        let arguments = || self.json(body.unwrap_or_default());
+        let mut request = match method {
+            "TOOL" => return tool_answer(client, &path, &arguments()).await,
+            "MISCALL" => return protocol_error(client, &path, &arguments()).await,
+            "BARE" => client.bare_request(Method::GET, &path),
+            _ => client.request(method.parse().expect("a method"), &path),
+        };
         if let Some((name, value)) = self.headers.get(who) {
             request = request.header(*name, *value);
         }
-        if let Some(body) = words.next() {
+        if let Some(body) = body {
             let body = self.filled(body).replace("{password}", PASSWORD);
             let json: Option<Value> = serde_json::from_str(&body).ok();
             request = request.json(&json.unwrap_or_else(|| panic!("no JSON in {call}")));
@@ -239,44 +196,11 @@ impl Steps {
         Client::send(request).await
     }
 
-    async fn call_tool(&self, who: &str, tool: &str, arguments: &Value) -> (StatusCode, String) {
-        let result = call(self.client(who), tool, arguments).await;
-        let said = result["content"][0]["text"].as_str().expect("a text");
-        if result["isError"] == json!(false) {
-            return (StatusCode::OK, said.to_owned());
-        }
-        let problem: Value = serde_json::from_str(said).expect("the text is JSON");
-        let status = problem["status"].as_u64().map(u16::try_from);
-        let status = status.expect("a status").expect("one of HTTP");
-        assert!(status >= 400, "{tool} is refused: {result}");
-        let status = StatusCode::from_u16(status).expect("a status of HTTP");
-        (status, said.to_owned())
-    }
-
-    async fn miscall_tool(&self, who: &str, tool: &str, arguments: &Value) -> (StatusCode, String) {
-        let params = json!({"name": tool, "arguments": arguments});
-        let answer = send(self.client(who), &request("tools/call", &params)).await;
-        let error = answer.value()["error"].clone();
-        assert!(error.is_object(), "{tool}: no error: {}", answer.text());
-        (answer.status, error.to_string())
-    }
-
     /// Asks each step in its turn, and returns the last answer.
     pub(crate) async fn run(&mut self, steps: &str) -> ApiResponse {
-        let mut lines: Vec<String> = Vec::new();
-        for line in steps.lines().filter(|line| !line.trim().is_empty()) {
-            match lines.last_mut() {
-                Some(step) if line.starts_with(' ') => {
-                    step.push(' ');
-                    step.push_str(line.trim());
-                }
-                _ => lines.push(line.to_owned()),
-            }
-        }
         let mut last = None;
-        for step in lines.iter().filter(|step| !step.starts_with('#')) {
-            let told = step.split_once(" => ");
-            let (asked, told) = told.unwrap_or_else(|| panic!("no `=>` in {step}"));
+        for step in &joined(steps) {
+            let (asked, told) = step.split_once(" => ").expect("one in each");
             let (who, call) = asked_by(asked);
             for who in who.split(", ") {
                 let answer = self.ask_as(who, call).await;
@@ -295,53 +219,78 @@ impl Steps {
         }
     }
 
+    /// The answer as a failure may show it, which is what the checks of [`ApiResponse`] are
+    /// asked of. What it has of [`REDACTED`] is not shown from then on.
+    fn shown(&mut self, answer: &ApiResponse) -> ApiResponse {
+        // A body that is no JSON has no members.
+        let body = serde_json::from_slice(&answer.body).unwrap_or_default();
+        redact(&body, &mut self.redacted);
+        self.redacted.remove("");
+        let mut redacted: Vec<&String> = self.redacted.iter().collect();
+        // The longest first: the address of a server is how that of a feed begins.
+        redacted.sort_by_key(|text| Reverse(text.len()));
+        let shown = |text: String| {
+            let redacted = redacted.iter();
+            redacted.fold(text, |text, one| text.replace(*one, "[redacted]"))
+        };
+        ApiResponse {
+            path: shown(answer.path.clone()),
+            status: answer.status,
+            headers: answer.headers.clone(),
+            body: shown(answer.text()).into_bytes(),
+        }
+    }
+
     /// Holds `answer` to what a step says after its `=>`.
     #[track_caller]
     pub(crate) fn check(&mut self, step: &str, answer: &ApiResponse, told: &str) {
+        let shown = self.shown(answer);
         let mut checks = told.split(" | ");
         let status = checks.next().unwrap_or_default().trim();
-        let is = answer.status.as_str();
-        assert_eq!(is, status, "{step}: {}", answer.text());
+        assert_eq!(answer.status.as_str(), status, "{step}: {}", shown.text());
         if answer.status == StatusCode::NO_CONTENT {
-            answer.check_no_content();
+            shown.check_no_content();
         } else if answer.path.starts_with('/') {
             // What a tool answers has no path, nor the headers of a problem.
-            answer.check_status(answer.status);
+            shown.check_status(answer.status);
         }
         for check in checks {
-            self.hold(step, answer, check.trim());
+            self.hold(step, answer, &shown, check.trim());
         }
     }
 
     #[track_caller]
-    fn hold(&mut self, step: &str, answer: &ApiResponse, check: &str) {
-        let (place, check) = match check.split_once(' ') {
-            Some((place, check)) if place.starts_with('/') => (place, check),
+    fn hold(&mut self, step: &str, answer: &ApiResponse, shown: &ApiResponse, check: &str) {
+        let (place, said) = match check.split_once(' ') {
+            Some((place, said)) if place.starts_with('/') => (place, said),
             _ => ("", check),
         };
         let place = self.filled(place);
-        let place = place.as_str();
-        let (word, rest) = check.split_once(' ').unwrap_or((check, ""));
-        let there = || value_at(&answer.value(), place);
+        let (word, rest) = said.split_once(' ').unwrap_or((said, ""));
+        let whole = || -> Value {
+            let whole = serde_json::from_slice(&answer.body);
+            whole.unwrap_or_else(|error| panic!("{step}: {check}: {error}: {}", shown.text()))
+        };
+        let there = || value_at(&whole(), &place);
         let list = || there().as_array().cloned().unwrap_or_default();
         let text = || match there() {
             Value::String(text) => text,
-            Value::Null => panic!("{step}: nothing is at {place}: {}", answer.text()),
+            Value::Null => panic!("{step}: {check}: nothing is there: {}", shown.text()),
             other => other.to_string(),
         };
         // The whole of an answer need not be JSON.
-        let has_text = |words: String| match place {
+        let has_text = |words: String| match place.as_str() {
             "" => answer.text().contains(&words),
             _ => text().contains(&words),
         };
         let holds = match word {
-            "is" => is_there(&answer.value(), place) && there() == self.json(rest),
+            "is" => is_there(&whole(), &place) && there() == self.json(rest),
             "not" => !there().is_null() && there() != self.json(rest),
             "number" => there().is_i64(),
             "lacks" => there().is_object() && there().get(rest).is_none(),
             ">=" => {
                 let least = if rest.starts_with('/') {
-                    value_at(&answer.value(), rest)
+                    value_at(&whole(), rest)
                 } else {
                     self.json(rest)
                 };
@@ -352,27 +301,75 @@ impl Steps {
             "no" => there().is_array() && !list().iter().any(|one| has(one, &self.json(rest))),
             "holds" => list().contains(&self.json(rest)),
             "len" => there().is_array() && list().len().to_string() == self.filled(rest),
-            "at" => answer.refused_at() == rest,
-            "refuses" => refusals(answer) == self.filled(rest),
-            "because" => answer.error_reason() == rest,
+            "at" => shown.refused_at() == rest,
+            "refuses" => refusals(shown) == self.filled(rest),
+            "because" => shown.error_reason() == rest,
             "with" => has_text(self.filled(rest)),
             "without" => !has_text(self.filled(rest)),
             _ => {
-                let named = check.split_once("=/");
+                let named = said.split_once('=');
+                let named = named.filter(|(_, place)| place.starts_with('/'));
                 let (name, place) = named.unwrap_or_else(|| panic!("{step}: what is {check:?}?"));
-                let place = if place.is_empty() {
-                    place
-                } else {
-                    &check[name.len() + 1..]
-                };
-                let value = value_at(&answer.value(), place);
+                let value = value_at(&whole(), place.trim_end_matches('/'));
                 let text = value.as_str().map(str::to_owned);
                 self.name(name, text.unwrap_or_else(|| value.to_string()));
                 !value.is_null()
             }
         };
-        assert!(holds, "{step}: {place} {check}: {}", answer.text());
+        assert!(holds, "{step}: {check}: {}", shown.text());
     }
+}
+
+/// The steps of a text, a line to each, without its comments. It panics at what would never be
+/// asked: an indented line that goes on with no step, asks one of its own, or lengthens what a
+/// step is to be without; and a step with no `=>`, or with two.
+#[track_caller]
+fn joined(steps: &str) -> Vec<String> {
+    let mut joined: Vec<String> = Vec::new();
+    let mut after_a_step = false;
+    for line in steps.lines().filter(|line| !line.trim().is_empty()) {
+        let part = line.trim();
+        if !line.starts_with(char::is_whitespace) {
+            after_a_step = !line.starts_with('#');
+            joined.extend(after_a_step.then(|| part.to_owned()));
+            continue;
+        }
+        let goes_on = after_a_step && !part.starts_with('#') && !asks(part);
+        let step = joined
+            .last_mut()
+            .filter(|step| goes_on && (part.starts_with('|') || !denies(step)));
+        let step = step.unwrap_or_else(|| panic!("this goes on with no step: {line}"));
+        step.push(' ');
+        step.push_str(part);
+    }
+    for step in &joined {
+        assert_eq!(step.matches(" => ").count(), 1, "one `=>` in {step}");
+    }
+    joined
+}
+
+/// Whether the last check of a step is one that holds the better the more it says.
+fn denies(step: &str) -> bool {
+    let (_, check) = step.rsplit_once(" | ").unwrap_or_default();
+    check.contains("lacks ") || check.contains("without ")
+}
+
+/// Whether a part of a step is one of its own: it begins with a method, whoever asks.
+fn asks(part: &str) -> bool {
+    let method = asked_by(part).1.split_once(' ').map(|(method, _)| method);
+    method.is_some_and(|method| method.chars().all(|letter| letter.is_ascii_uppercase()))
+}
+
+/// Adds to `redacted` what the members of `value` hold that end as [`REDACTED`] says.
+fn redact(value: &Value, redacted: &mut BTreeSet<String>) {
+    for (name, value) in value.as_object().into_iter().flatten() {
+        let name = name.to_lowercase();
+        let hides = REDACTED.iter().any(|end| name.ends_with(end));
+        redacted.extend(value.as_str().filter(|_| hides).map(str::to_owned));
+        redact(value, redacted);
+    }
+    let list = value.as_array().into_iter().flatten();
+    list.for_each(|one| redact(one, redacted));
 }
 
 /// Whether `value` has the members of `wanted`, each as it is there.
@@ -399,23 +396,14 @@ fn value_at(value: &Value, place: &str) -> Value {
     each.unwrap_or_default()
 }
 
-/// Each place a refusal names with the reason there.
+/// Each place a refusal names with the reason there, which every one has.
 #[track_caller]
 fn refusals(answer: &ApiResponse) -> String {
+    let places = answer.refused_places().into_iter();
     let reasons = value_at(&answer.value(), "/errors/*/reason");
-    let reasons = reasons.as_array().expect("the reasons").iter();
-    let of = reasons.map(|reason| reason.as_str().unwrap_or_default());
-    let places = answer.refused_places();
-    assert_eq!(
-        places.len(),
-        of.len(),
-        "a reason for each: {}",
-        answer.text()
-    );
-    let each = places
-        .iter()
-        .zip(of)
-        .map(|(place, reason)| format!("{place} {reason}"));
+    let reasons = reasons.as_array().into_iter().flatten();
+    let each = places.zip(reasons.filter_map(Value::as_str));
+    let each = each.map(|(place, reason)| format!("{place} {reason}"));
     each.collect::<Vec<_>>().join(", ")
 }
 
@@ -427,9 +415,85 @@ fn asked_by(step: &str) -> (&str, &str) {
         .unwrap_or((FIRST, step))
 }
 
-/// The body of a document of one paragraph.
-pub(crate) fn says(words: &str) -> Value {
-    json!({"type": "doc", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": words}]},
-    ]})
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp_writes::{plain, told_by};
+
+    const ANSWER: &str = r#"{"id":"a","n":7,"text":"7","gone":null,"of":{"x":1},"all":[{"x":1}]}"#;
+
+    /// Holds `body` to a check, for steps that name a `{link}`.
+    fn hold(body: &str, check: &str) {
+        let mut steps = Steps::asked_by(&Client::new("http://localhost", "session-1"));
+        steps.name_redacted("link", "link-43");
+        let answer = plain("", (StatusCode::OK, body.to_owned()));
+        steps.check("asked", &answer, &format!("200 | {check}"));
+    }
+
+    fn call(is_error: &Value) -> StatusCode {
+        let content = json!([{"type": "text", "text": r#"{"status": 404}"#}]);
+        told_by("a_tool", &json!({"isError": is_error, "content": content})).0
+    }
+
+    #[test]
+    fn a_step_is_read_and_a_check_holds() {
+        let read = joined("# A comment.\nGET /a\n  => 200\n\nmember: GET /b => 404");
+        assert_eq!(read, ["GET /a => 200", "member: GET /b => 404"]);
+        assert_eq!(call(&json!(true)), StatusCode::NOT_FOUND);
+        assert_eq!(call(&json!(false)), StatusCode::OK);
+        let checks = r#"/id is "a" | /gone is null | /all/*/x is [1] | /id not "b" | /of has {"x": 1}
+            | /all no {"x": 2} | /of lacks y | without {link} | /id without b | /n number | /n >= 7"#;
+        hold(ANSWER, &checks.replace("\n           ", ""));
+    }
+
+    #[test]
+    fn what_lets_one_in_is_not_shown() {
+        let mut steps = Steps::asked_by(&Client::new("http://localhost", "session-1"));
+        steps.name_redacted("link", "link-43");
+        let body = r#"{"id":"a","feedUrl":"http://s/1","of":[{"token":"t-1"}],"by":"link-43 session-1 Pa$$word1"}"#;
+        let shown = steps.shown(&plain("/x/link-43", (StatusCode::OK, body.to_owned())));
+        let without = r#"{"id":"a","feedUrl":"[redacted]","of":[{"token":"[redacted]"}],"by":"[redacted] [redacted] [redacted]"}"#;
+        assert_eq!(shown.path, "/x/[redacted]");
+        assert_eq!(shown.text(), without);
+        // Nor is it of an answer that holds it later.
+        let later = steps.shown(&plain("", (StatusCode::OK, "t-1 http://s/1".to_owned())));
+        assert_eq!(later.text(), "[redacted] [redacted]");
+    }
+
+    /// Tests that fail for the reason given, as they are to.
+    macro_rules! fails {
+        ($($name:ident $why:literal: $body:expr;)+) => {$(
+            #[test]
+            #[should_panic(expected = $why)]
+            fn $name() {
+                $body;
+            }
+        )+};
+    }
+
+    fails! {
+        is_another "asked: /id is": hold(ANSWER, r#"/id is "b""#);
+        is_null_of_nothing "asked: /nothing/id is": hold(ANSWER, "/nothing/id is null");
+        not_of_a_missing_member "asked: /nothing not": hold(ANSWER, "/nothing not 1");
+        has_another "asked: /of has": hold(ANSWER, r#"/of has {"x": 2}"#);
+        has_null_of_nothing "asked: /nothing has": hold(ANSWER, r#"/nothing has {"x": null}"#);
+        no_where_one_is "asked: /all no": hold(ANSWER, r#"/all no {"x": 1}"#);
+        no_of_a_missing_list "asked: /nothing no": hold(ANSWER, r#"/nothing no {"x": 1}"#);
+        lacks_what_is_there "asked: /of lacks": hold(ANSWER, "/of lacks x");
+        lacks_of_nothing "asked: /nothing lacks": hold(ANSWER, "/nothing lacks x");
+        without_of_nothing "nothing is there": hold(ANSWER, "/nothing without b");
+        without_what_is_told r#"asked: without {link}: {"of":"[redacted]"}"#: hold(r#"{"of":"link-43"}"#, "without {link}");
+        number_of_a_text "asked: /text number": hold(ANSWER, "/text number");
+        number_of_a_missing_member "asked: /nothing number": hold(ANSWER, "/nothing number");
+        least_of_a_text "asked: /text >=": hold(ANSWER, "/text >= 1");
+        least_of_less "asked: /n >=": hold(ANSWER, "/n >= 8");
+        no_is_error "no boolean": call(&Value::Null);
+        a_text_for_is_error "no boolean": call(&json!("true"));
+        an_indented_line_first "goes on with no step": joined("  GET /a => 200");
+        an_indented_line_after_a_comment "goes on with no step": joined("GET /a => 200\n# No.\n  | is 1");
+        an_indented_step "goes on with no step": joined("GET /a => 200 | lacks b\n  member: GET /a => 404");
+        a_check_after_lacks "goes on with no step": joined("GET /a => 200 | lacks b\n  /c is 1");
+        two_answers_to_a_step "one `=>`": joined("GET /a => 200\n  => 404");
+        no_answer_to_a_step "one `=>`": joined("GET /a");
+    }
 }

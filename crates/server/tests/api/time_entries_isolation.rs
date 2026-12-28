@@ -97,7 +97,7 @@ async fn nobody_else_can_read_modify_delete_or_target_private_time_entries() {
     let th = Setup::local_mode().start().await.init_basic().await;
     let mut steps = the_people(&th).await;
     seed_victim_scenario(&mut steps, &th).await;
-    steps.name("link", th.share(steps.named("board")).await);
+    steps.name_redacted("link", th.share(steps.named("board")).await);
     let asked = r#"
 nobody: GET /users/me/time/active => 401
 nobody: GET /users/me/time/entries => 401

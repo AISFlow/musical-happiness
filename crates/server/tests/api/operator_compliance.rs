@@ -172,7 +172,7 @@ async fn policy_versions_enforce_consent_and_record_history() {
     let mut steps = with_an_operator(&ts).await;
     name_the_policies(&mut steps);
     steps.run(PUBLISH).await;
-    steps.name("link", ts.member_link().await);
+    steps.name_redacted("link", ts.member_link().await);
     let asked = r#"
 nobody: POST /invitations/accept {"token": "{link}", "account": {"username": "consent_user",
   "email": "consent@sample.com", "password": "{password}"}} => 400

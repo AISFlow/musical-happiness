@@ -444,7 +444,7 @@ member: PATCH {cards}/{c}/comments/{said} {"body": {document}, "readAt": {read}}
 async fn a_changed_comment_says_so_and_its_members_read_what_it_said() {
     let (ts, mut steps) = with_boards().await;
     let share = ts.share(steps.named("b")).await;
-    steps.name("share", share);
+    steps.name_redacted("share", share);
     // Nobody but the members: not who is no member, nor a reader by the token. A card has
     // no versions. In the trash the comment keeps them.
     let asked = r#"

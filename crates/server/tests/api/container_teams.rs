@@ -221,7 +221,7 @@ async fn workspace_demotion_or_departure_revokes_team_access_without_restoring_i
         let (ts, mut steps) = started(Setup::native()).await;
         board_of_a_team(&ts, &mut steps).await;
         steps.run(ends).await;
-        steps.name("link", ts.member_link().await);
+        steps.name_redacted("link", ts.member_link().await);
         let asked = r#"
 member: GET {path} => 404
 member: GET {path}/teams => 404

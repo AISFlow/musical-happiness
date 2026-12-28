@@ -14,12 +14,39 @@ use serde_json::json;
 
 use crate::board_broadcasts::WorkspaceSocket;
 use crate::board_snapshot::make_guest;
-use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
+use crate::common::{ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::diaries::a_diary;
 use crate::own_space::own_workspace;
 use crate::steps::Steps;
 
-/// Makes `who`, already a person of the steps, a guest of the root workspace.
+/// The accounts that the steps of any test ask with.
+impl Steps {
+    /// Makes a new account, which asks as `who` and whose identifier has that name.
+    pub(crate) async fn new_person(&mut self, ts: &TestServer, who: &str) {
+        let client = ts.add_user(who).await;
+        self.person(who, &client).identify(who).await;
+    }
+
+    /// As [`Self::new_person`], who is a guest of the workspace of the tests.
+    pub(crate) async fn new_guest(&mut self, ts: &TestServer, who: &str) {
+        self.new_person(ts, who).await;
+        let guest = format!(
+            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{}' \
+             AND workspace_id = '{TEST_WORKSPACE_ID}'",
+            self.named(who)
+        );
+        let set = ts.app.store().execute_unchecked(&guest).await;
+        assert_eq!(set.expect("the role is set"), 1, "one guest");
+    }
+
+    /// Names the identifier of the account of `who` as they are named.
+    pub(crate) async fn identify(&mut self, who: &str) {
+        let id = self.client(who).me().await.id;
+        self.name(who, id);
+    }
+}
+
+/// Makes a new account, `who`, a guest of the root workspace.
 async fn a_guest(steps: &mut Steps, ts: &TestServer, who: &str) {
     steps.new_person(ts, who).await;
     make_guest(ts, steps.named(who)).await;

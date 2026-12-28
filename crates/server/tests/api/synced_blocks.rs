@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::own_space::own_workspace;
-use crate::steps::{Steps, says};
+use crate::rooms::paragraphs;
+use crate::steps::Steps;
 use crate::websocket::{Event, PATIENCE, QUIET, Socket};
 
 /// A server, and the steps on it. `{syncs}` is where the synced blocks are.
@@ -82,7 +83,7 @@ async fn synced_block_crud_conflicts_nesting_and_size_caps() {
     let (th, mut steps) = on_a_server().await;
     steps.run(WIKI).await;
     steps.name("max", SYNCED_BLOCK_BODY_MAX_BYTES.to_string());
-    let huge = says(&"a".repeat(SYNCED_BLOCK_BODY_MAX_BYTES + 128));
+    let huge = paragraphs(&[&"a".repeat(SYNCED_BLOCK_BODY_MAX_BYTES + 128)]);
     steps.name("huge", huge.to_string());
     let nested = |id: &str| json!({"type": "doc", "content": [{"type": "syncedBlock", "attrs": {"id": id}}]});
     steps.name("nested", nested(&new_id()).to_string());
@@ -332,7 +333,7 @@ async fn an_imported_archive_acts_on_what_came_with_it_and_on_nothing_else() {
     let wiki_lines = [
         container(&wiki, "wiki", "Archived handbook"),
         archived_block(&first, &wiki, "page", "First", &opens),
-        archived_block(&second, &wiki, "page", "Second", &says("Here")),
+        archived_block(&second, &wiki, "page", "Second", &paragraphs(&["Here"])),
     ];
     let before = crate::export::boards_of(&th).await;
     let archive = archive_of(&[&board_lines, &wiki_lines]);

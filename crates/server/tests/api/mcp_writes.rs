@@ -1,16 +1,63 @@
 //! What an agent writes through the MCP server: as the routes write it, kept as the
 //! agent's version after the body before, added to a body people type in without
-//! taking what they typed, and refused where the routes refuse it.
+//! taking what they typed, and refused where the routes refuse it. How the steps of any
+//! test call a tool ([`tool_answer`], [`protocol_error`]) is here too.
 
+use reqwest::StatusCode;
+use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use crate::api_tokens::agent_writing;
 use crate::body_versions::versions;
 use crate::card_recurrence::{chores, weekly};
-use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer, UNKNOWN_ID};
-use crate::mcp::{agent_of, call};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TestServer, UNKNOWN_ID};
+use crate::mcp::{agent_of, call, request, send};
 use crate::rooms::{QUIET, paragraphs, two_in_a_room};
 use crate::steps::Steps;
+
+/// What the result of a call of `tool` says, and its status: 200, or that of the problem.
+///
+/// # Panics
+///
+/// Panics where `isError` is no boolean: whether a call was refused is not to be guessed.
+#[track_caller]
+pub(crate) fn told_by(tool: &str, result: &Value) -> (StatusCode, String) {
+    let said = result["content"][0]["text"].as_str().expect("a text");
+    let refused = result["isError"].as_bool();
+    if !refused.unwrap_or_else(|| panic!("{tool}: `isError` is no boolean")) {
+        return (StatusCode::OK, said.to_owned());
+    }
+    let problem: Value = serde_json::from_str(said).expect("the text is JSON");
+    let status = problem["status"].as_u64().map(u16::try_from);
+    let status = status.expect("a status").expect("one of HTTP");
+    assert!(status >= 400, "{tool} is refused with {status}");
+    let status = StatusCode::from_u16(status).expect("a status of HTTP");
+    (status, said.to_owned())
+}
+
+/// An answer that no route gives: it has no headers, and its path is a name.
+pub(crate) fn plain(name: &str, (status, body): (StatusCode, String)) -> ApiResponse {
+    ApiResponse {
+        path: name.to_owned(),
+        status,
+        headers: HeaderMap::new(),
+        body: body.into_bytes(),
+    }
+}
+
+/// What a tool says to a call, or the problem it refuses it with ([`told_by`]).
+pub(crate) async fn tool_answer(client: &Client, tool: &str, arguments: &Value) -> ApiResponse {
+    plain(tool, told_by(tool, &call(client, tool, arguments).await))
+}
+
+/// The error of the protocol for a call that is none of the tool.
+pub(crate) async fn protocol_error(client: &Client, tool: &str, arguments: &Value) -> ApiResponse {
+    let params = json!({"name": tool, "arguments": arguments});
+    let answer = send(client, &request("tools/call", &params)).await;
+    let error = answer.value()["error"].clone();
+    assert!(error.is_object(), "{tool}: the protocol refuses nothing");
+    plain(tool, (answer.status, error.to_string()))
+}
 
 /// Whether one of `kept` is the agent's, named by its token.
 #[track_caller]

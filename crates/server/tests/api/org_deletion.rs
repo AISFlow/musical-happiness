@@ -28,6 +28,23 @@ use crate::steps::Steps;
 /// The name of the organization the tests delete.
 const DOOMED: &str = "Doomed Co";
 
+/// The sessions that the steps of any test go on with once they confirm who asks.
+impl Steps {
+    /// Lets `who` give their password once more, which their session is renewed for.
+    pub(crate) async fn confirm_password(&mut self, ts: &TestServer, who: &str) {
+        let confirm = r#"POST /users/me/password/confirm {"password": "{password}"} => 204"#;
+        let answer = self.run(&format!("{who}: {confirm}")).await;
+        self.goes_on(ts, who, &answer);
+    }
+
+    /// Lets `who` ask from now on with the session of an answer.
+    #[track_caller]
+    pub(crate) fn goes_on(&mut self, ts: &TestServer, who: &str, answer: &ApiResponse) {
+        let session = answer.session_cookie().expect("a session");
+        self.person(who, &ts.client_with_token(&session));
+    }
+}
+
 fn open(config: &mut Configuration) {
     "open".clone_into(&mut config.org_creation);
 }
@@ -540,7 +557,7 @@ async fn deleting_oidc_or_geo_settings_requires_passkey_step_up_when_org_require
     passkeys_required(&ts, &mut steps).await;
     steps.name("issuer", fake.issuer.as_str());
     steps.name("client", CLIENT_ID);
-    steps.name("secret", CLIENT_SECRET);
+    steps.name_redacted("secret", CLIENT_SECRET);
     let asked = r#"
 keyed: PUT /org/{org}/oidc {"issuer": "{issuer}", "clientId": "{client}", "clientSecret": "{secret}",
   "autoJoin": true, "enabled": true} => 200
