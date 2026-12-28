@@ -223,7 +223,7 @@ describe('a group of clauses', () => {
 });
 
 describe('the value that meets a clause', () => {
-  const option = { id: 'idOption', label: '', color: 'default' };
+  const option = { id: 'idOption', label: '', color: 'default' as const };
 
   test('is none for a property the board does not have, which is reported', () => {
     const { id } = propertyThatMeetsFilterClause(clause('isNotEmpty', ['Status']), []);
