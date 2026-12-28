@@ -28,6 +28,8 @@
   import {
     attachMapObservers,
     clearMapMarkers,
+    FIT_PADDING,
+    pinInSight,
     syncMapMarkers,
     type ActiveMarker,
   } from './map-overlays.ts';
@@ -71,6 +73,7 @@
   }: Props = $props();
 
   let canvasHost = $state<HTMLDivElement | undefined>(undefined);
+  let toolsHost: HTMLDivElement | undefined;
   let mapInstance = $state.raw<maplibregl.Map | undefined>(undefined);
   let loadedEngine = $state.raw<LoadedMapEngine | undefined>(undefined);
   let ready = $state(false);
@@ -95,7 +98,7 @@
       return;
     }
     instance.fitBounds(bounds, {
-      padding: 48,
+      padding: FIT_PADDING,
       maxZoom: 15,
       duration: immediate ? 0 : 250,
     });
@@ -258,16 +261,21 @@
     });
   });
 
-  // Center on a selected pin if it is outside the current viewport.
+  const selectedPin = $derived(pins.find((pin) => pin.selected));
+  /** Which pin is selected and where: a string, so the same one read again leaves a map the reader moved. */
+  const selectedAt = $derived(
+    selectedPin ? `${selectedPin.id}:${selectedPin.lng}:${selectedPin.lat}` : '',
+  );
+
+  // Go to a pin once it is selected (or moved), if it is not well in sight.
   $effect(() => {
     const instance = mapInstance;
-    const selectedPin = pins.find((pin) => pin.selected);
-    if (!instance || !ready || !selectedPin) return;
+    if (!instance || !ready || !selectedAt) return;
     untrack(() => {
-      const bounds = instance.getBounds();
-      if (!bounds.contains([selectedPin.lng, selectedPin.lat])) {
-        instance.easeTo({ center: [selectedPin.lng, selectedPin.lat], duration: 250 });
-      }
+      if (!selectedPin) return;
+      const center: [number, number] = [selectedPin.lng, selectedPin.lat];
+      if (!pinInSight(instance, center, canvasHost, toolsHost))
+        instance.easeTo({ center, duration: 250 });
     });
   });
 
@@ -295,7 +303,7 @@
     <p class="vm-status" data-testid="vector-map-empty">{emptyMessage}</p>
   {/if}
 
-  <div class="vm-tools">
+  <div class="vm-tools" bind:this={toolsHost}>
     <Tooltip.Tip text={m.trip_zoom_in()}>
       {#snippet child({ props: tipProps }: { props: Record<string, unknown> })}
         <button

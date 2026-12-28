@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import type { ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import VectorMap from '$lib/components/vector-map/VectorMap.svelte';
@@ -23,6 +24,8 @@ interface FakeMapRecord {
   resize: SpyFn;
   remove: SpyFn;
   setStyle: SpyFn;
+  /** Where the map says any pin is, and whether that is within its bounds. */
+  pin: { x: number; y: number; contained: boolean };
 }
 
 function createFakeEngine() {
@@ -65,6 +68,7 @@ function createFakeEngine() {
         resize: vi.fn(),
         remove: vi.fn(),
         setStyle: vi.fn(),
+        pin: { x: 0, y: 0, contained: true },
       };
       maps.push(this._record);
     }
@@ -98,7 +102,10 @@ function createFakeEngine() {
       this._record.setStyle(...args);
     }
     getBounds() {
-      return { contains: () => true };
+      return { contains: () => this._record.pin.contained };
+    }
+    project() {
+      return this._record.pin;
     }
   }
 
@@ -159,6 +166,44 @@ const sampleRoutes: VectorMapRoute[] = [
   },
 ];
 
+/** What every test gives the map, but for `props`. */
+const mapProps = (
+  loadEngine: () => Promise<LoadedMapEngine>,
+  props: Partial<ComponentProps<typeof VectorMap>> = {},
+): ComponentProps<typeof VectorMap> => ({
+  basemap: { basePath: '/api/geo', available: true },
+  pins: samplePins,
+  routes: sampleRoutes,
+  ariaLabel: 'Route map',
+  loadEngine,
+  checkWebGL: () => true,
+  ...props,
+});
+
+/** The map over `fake` once its engine made it, and what tells it of an event of the engine's. */
+async function mountMap(
+  fake: ReturnType<typeof createFakeEngine>,
+  props: Partial<ComponentProps<typeof VectorMap>> = {},
+) {
+  const rendered = render(VectorMap, { props: mapProps(async () => fake.engine, props) });
+  await waitFor(() => {
+    expect(fake.maps).toHaveLength(1);
+  });
+  const rec = fake.maps[0];
+  if (!rec) throw new Error('expected fake map');
+  const emit = (name: 'load' | 'error', event: unknown = {}): void => {
+    for (const cb of rec.listeners.get(name) ?? []) cb(event);
+  };
+  return { rendered, rec, emit };
+}
+
+/** Gives `element` the sizes a browser would lay it out at. */
+function layOut(element: HTMLElement, sizes: Record<string, number>): void {
+  for (const [name, value] of Object.entries(sizes)) {
+    Object.defineProperty(element, name, { configurable: true, value });
+  }
+}
+
 describe('VectorMap lifecycle, teardown, and fallback', () => {
   let observeSpy: ReturnType<typeof vi.fn>;
   let disconnectSpy: ReturnType<typeof vi.fn>;
@@ -183,26 +228,12 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     const fake = createFakeEngine();
     const onSelectPin = vi.fn();
 
-    const rendered = render(VectorMap, {
-      props: {
-        basemap: { basePath: '/api/geo', available: true },
-        pins: samplePins,
-        routes: sampleRoutes,
-        ariaLabel: 'Route map',
-        pinTestIdPrefix: 'trip-map',
-        onSelectPin,
-        loadEngine: async () => fake.engine,
-        checkWebGL: () => true,
-      },
+    const { rendered, rec, emit } = await mountMap(fake, {
+      pinTestIdPrefix: 'trip-map',
+      onSelectPin,
     });
-
-    await waitFor(() => {
-      expect(fake.maps).toHaveLength(1);
-    });
-    const rec = fake.maps[0];
-    if (!rec) throw new Error('expected fake map');
     expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
-    for (const cb of rec.listeners.get('load') ?? []) cb({});
+    emit('load');
 
     await waitFor(() => {
       expect(rendered.getByTestId('vector-map').dataset.ready).toBe('true');
@@ -243,16 +274,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
       resolveEngine = resolve;
     });
 
-    const rendered = render(VectorMap, {
-      props: {
-        basemap: { basePath: '/api/geo', available: true },
-        pins: samplePins,
-        routes: sampleRoutes,
-        ariaLabel: 'Cancelled map',
-        loadEngine: () => pendingEngine,
-        checkWebGL: () => true,
-      },
-    });
+    const rendered = render(VectorMap, { props: mapProps(() => pendingEngine) });
 
     // Unmount while dynamic import is still in flight.
     rendered.unmount();
@@ -268,14 +290,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     const onUnavailable = vi.fn();
 
     render(VectorMap, {
-      props: {
-        basemap: { basePath: '/api/geo', available: true },
-        pins: samplePins,
-        ariaLabel: 'Fallback map',
-        loadEngine,
-        checkWebGL: () => false,
-        onUnavailable,
-      },
+      props: mapProps(loadEngine, { checkWebGL: () => false, onUnavailable }),
     });
 
     await waitFor(() => {
@@ -305,27 +320,10 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
       try {
-        const rendered = render(VectorMap, {
-          props: {
-            basemap: { basePath: '/api/geo', available: true },
-            pins: samplePins,
-            routes: sampleRoutes,
-            ariaLabel: 'Failing basemap',
-            loadEngine: async () => fake.engine,
-            checkWebGL: () => true,
-            onUnavailable,
-          },
-        });
-
-        await waitFor(() => {
-          expect(fake.maps).toHaveLength(1);
-        });
-        const rec = fake.maps[0];
-        if (!rec) throw new Error('expected fake map');
-
-        for (const cb of rec.listeners.get('error') ?? []) cb(event);
+        const { rendered, emit } = await mountMap(fake, { onUnavailable });
+        emit('error', event);
         // Even if MapLibre emits a subsequent `load` event after source failure, ready stays false.
-        for (const cb of rec.listeners.get('load') ?? []) cb({});
+        emit('load');
 
         await waitFor(() => {
           expect(onUnavailable).toHaveBeenCalledTimes(1);
@@ -344,36 +342,17 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     try {
-      const rendered = render(VectorMap, {
-        props: {
-          basemap: { basePath: '/api/geo', available: true },
-          pins: samplePins,
-          routes: sampleRoutes,
-          ariaLabel: 'Runtime error map',
-          loadEngine: async () => fake.engine,
-          checkWebGL: () => true,
-          onUnavailable,
-        },
-      });
-
-      await waitFor(() => {
-        expect(fake.maps).toHaveLength(1);
-      });
-      const rec = fake.maps[0];
-      if (!rec) throw new Error('expected fake map');
-
+      const { rendered, rec, emit } = await mountMap(fake, { onUnavailable });
       const routeError = new Error('geojson worker failed');
       rec.setData.mockRejectedValueOnce(routeError);
-      for (const cb of rec.listeners.get('load') ?? []) cb({});
+      emit('load');
 
       await waitFor(() => {
         expect(rendered.getByTestId('vector-map').dataset.ready).toBe('true');
       });
 
       const tileError = new Error('transient tile decode error');
-      for (const cb of rec.listeners.get('error') ?? []) {
-        cb({ error: tileError, sourceId: 'basemap' });
-      }
+      emit('error', { error: tileError, sourceId: 'basemap' });
 
       await waitFor(() => {
         expect(consoleError).toHaveBeenCalledWith(routeError);
@@ -389,30 +368,12 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     const fake = createFakeEngine();
     const firstHandler = vi.fn();
     const secondHandler = vi.fn();
-    const loadEngine = async () => fake.engine;
-    const checkWebGL = () => true;
-    const basemap = { basePath: '/api/geo', available: true };
-
-    const rendered = render(VectorMap, {
-      props: {
-        basemap,
-        pins: samplePins,
-        routes: sampleRoutes,
-        ariaLabel: 'Reused pin callback map',
-        pinTestIdPrefix: 'trip-map',
-        onSelectPin: undefined,
-        loadEngine,
-        checkWebGL,
-      },
+    const { rendered, rec, emit } = await mountMap(fake, {
+      pinTestIdPrefix: 'trip-map',
+      onSelectPin: undefined,
     });
-
-    await waitFor(() => {
-      expect(fake.maps).toHaveLength(1);
-    });
-    const rec = fake.maps[0];
-    if (!rec) throw new Error('expected fake map');
     expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
-    for (const cb of rec.listeners.get('load') ?? []) cb({});
+    emit('load');
 
     await waitFor(() => {
       expect(rendered.getAllByTestId('trip-map-pin')).toHaveLength(2);
@@ -437,26 +398,49 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     expect(firstHandler).toHaveBeenCalledTimes(1);
   });
 
+  it('goes to a pin once selected unless it is well in sight, and not again when the same one is read anew', async () => {
+    const { rendered, rec, emit } = await mountMap(createFakeEngine());
+    emit('load');
+    await waitFor(() => {
+      expect(rendered.getByTestId('vector-map').dataset.ready).toBe('true');
+    });
+    const chosen = (): VectorMapPin[] =>
+      samplePins.map((pin) => ({ ...pin, selected: pin.id === 's1' }));
+    const canvas = rendered.getByTestId('vector-map-canvas');
+    const tools = rendered.getByTestId('vector-map-fit').parentElement;
+    if (!tools) throw new Error('expected the tools');
+    for (const [where, x, y, contained, goes] of [
+      ['anywhere, the map not laid out', 0, 0, true, false],
+      ['the middle', 200, 150, true, false],
+      ['the left edge', 40, 150, true, true],
+      ['the right edge', 360, 150, true, true],
+      ['the top edge', 200, 40, true, true],
+      ['the bottom edge', 100, 250, true, true],
+      ['behind the tools', 300, 215, true, true],
+      ['beside the tools', 100, 215, true, false],
+      ['out of the bounds', 200, 150, false, true],
+    ] as const) {
+      await rendered.rerender({ pins: samplePins });
+      rec.easeTo.mockClear();
+      rec.pin = { x, y, contained };
+      await rendered.rerender({ pins: chosen() });
+      expect(rec.easeTo.mock.calls, where).toEqual(
+        goes ? [[{ center: [126.978, 37.5665], duration: 250 }]] : [],
+      );
+      layOut(canvas, { clientWidth: 400, clientHeight: 300 });
+      layOut(tools, { offsetWidth: 190, offsetLeft: 200, offsetTop: 220 });
+    }
+    await rendered.rerender({ pins: chosen() });
+    expect(rec.easeTo).toHaveBeenCalledTimes(1);
+  });
+
   it('derives localIdeographFontFamily from the document --font-sans-stack for locale-ordered CJK glyphs', async () => {
     const jpStack = "'Noto Sans JP', 'Noto Sans', 'Noto Sans KR', sans-serif";
     document.documentElement.style.setProperty('--font-sans-stack', jpStack);
     try {
       expect(localIdeographFontFamily()).toBe(jpStack);
-      const fake = createFakeEngine();
-      render(VectorMap, {
-        props: {
-          basemap: { basePath: '/api/geo', available: true },
-          pins: samplePins,
-          routes: sampleRoutes,
-          ariaLabel: 'Japanese route map',
-          loadEngine: async () => fake.engine,
-          checkWebGL: () => true,
-        },
-      });
-      await waitFor(() => {
-        expect(fake.maps).toHaveLength(1);
-      });
-      expect(fake.maps[0]?.options.localIdeographFontFamily).toBe(jpStack);
+      const { rec } = await mountMap(createFakeEngine());
+      expect(rec.options.localIdeographFontFamily).toBe(jpStack);
     } finally {
       document.documentElement.style.removeProperty('--font-sans-stack');
     }
@@ -504,31 +488,15 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     const fake = createFakeEngine();
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      const rendered = render(VectorMap, {
-        props: {
-          basemap: { basePath: 'https://maps.fvoci.com', available: true },
-          pins: samplePins,
-          routes: sampleRoutes,
-          ariaLabel: 'Direct R2 basemap',
-          loadEngine: async () => fake.engine,
-          checkWebGL: () => true,
-        },
+      const { rendered, rec, emit } = await mountMap(fake, {
+        basemap: { basePath: 'https://maps.fvoci.com', available: true },
       });
-
-      await waitFor(() => {
-        expect(fake.maps).toHaveLength(1);
-      });
-      const rec = fake.maps[0];
-      if (!rec) throw new Error('expected fake map');
-
       expect(fake.fetchSources).toEqual([
         { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
       ]);
 
       // Error reset also re-registers FetchSource with credentials: 'omit'.
-      for (const cb of rec.listeners.get('error') ?? []) {
-        cb({ error: new Error('HTTP status 500'), sourceId: 'basemap' });
-      }
+      emit('error', { error: new Error('HTTP status 500'), sourceId: 'basemap' });
       expect(fake.fetchSources).toEqual([
         { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
         { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
@@ -556,19 +524,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
 
       // Same-origin /api/geo registers FetchSource with credentials: 'same-origin'.
       const sameOriginFake = createFakeEngine();
-      const sameOriginRendered = render(VectorMap, {
-        props: {
-          basemap: { basePath: '/api/geo', available: true },
-          pins: samplePins,
-          routes: sampleRoutes,
-          ariaLabel: 'Same-origin basemap',
-          loadEngine: async () => sameOriginFake.engine,
-          checkWebGL: () => true,
-        },
-      });
-      await waitFor(() => {
-        expect(sameOriginFake.maps).toHaveLength(1);
-      });
+      const { rendered: sameOriginRendered } = await mountMap(sameOriginFake);
       expect(sameOriginFake.fetchSources).toEqual([
         { url: `${window.location.origin}/api/geo/planet.pmtiles`, credentials: 'same-origin' },
       ]);

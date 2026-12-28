@@ -136,7 +136,7 @@
     showVector ? tripVectorPins(placed, numbers, lodgings, planB, selected) : [],
   );
   const pinsText = $derived(JSON.stringify(readPins));
-  /** Anew only when a pin changes: `VectorMap` goes back to the selected one with each new list. */
+  /** Anew only when a pin changes: `VectorMap` goes over its markers again with each new list. */
   const vectorPins = $derived(pinsText === '[]' ? [] : untrack(() => readPins));
   const vectorRoutes = $derived(showVector ? tripVectorRoutes(legs) : []);
 
