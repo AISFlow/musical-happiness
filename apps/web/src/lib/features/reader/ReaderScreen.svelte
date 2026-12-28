@@ -20,12 +20,14 @@
     type ReaderFilter,
     type ReaderItem,
   } from '$lib/state/reader-types.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
   import ReaderRail from './ReaderRail.svelte';
   import { neighbourAt, readerCommand, sameList } from './reader-keys.ts';
+  import type { SentPlace } from './reader-place.ts';
   import { ReaderStore } from './reader-store.svelte.ts';
   import './reader-panes.css';
 
@@ -38,9 +40,14 @@
     onOpen: (itemId: string | undefined) => void;
     /** Turned when the connection is back: what is shown is read again (`Offline.synced`). */
     synced?: number | undefined;
+    /** Where the articles are: what is made of one goes in it. */
+    workspace?: Workspace | undefined;
+    /** Goes to what was made. */
+    onNavigate?: ((to: SentPlace) => void) | undefined;
   }
 
-  let { reader, workspaceId, itemId, hrefOf, onOpen, synced }: Props = $props();
+  let { reader, workspaceId, itemId, hrefOf, onOpen, synced, workspace, onNavigate }: Props =
+    $props();
 
   const store = $derived(new ReaderStore(workspaceId, reader));
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -83,9 +90,13 @@
   /** The article open and the rows of the list it was last in: archived, it is no longer there. */
   let stood: { id: string; list: ReaderFilter; rows: readonly ReaderItem[] } | undefined;
   $effect(() => {
+    // All that was read of the list, not what it is narrowed to: that may be narrowed otherwise next.
     const [rows, list] = [store.items, store.shown];
     if (itemId && list && rows.some((row) => row.id === itemId)) stood = { id: itemId, list, rows };
   });
+
+  /** The most pages one press reads: narrowed, a list may have no more to show in thousands. */
+  const PAGES_A_PRESS = 3;
 
   /**
    * Opens the article after or before the one open. At the end of the list its next page is
@@ -93,22 +104,29 @@
    */
   async function step(by: 1 | -1): Promise<void> {
     const [from, list] = [itemId, store.filter];
+    const { highlighted, unasked } = store.narrowing;
     // The rows of another list are still shown while the first page of this one is read.
     if (store.listing && store.shown !== list) return;
-    for (;;) {
+    for (let read = 0; ; read += 1) {
       const was =
         stood && stood.id === from && sameList(stood.list, store.shown) ? stood : undefined;
-      const at = neighbourAt(store.items, from, was?.rows, by);
-      const next = store.items[at];
+      const rows = store.narrowing.items;
+      const next = rows[neighbourAt(rows, from, was?.rows, by)];
       if (next) {
         await goTo(next);
         return;
       }
       const cursor = store.nextCursor;
       if (by === -1 || !cursor) return;
+      if (read === PAGES_A_PRESS) {
+        store.say(m.reader_step_none({ more: m.reader_list_more() }));
+        return;
+      }
       await store.list(list, true);
       // Another article or list was chosen meanwhile, or the page could not be read.
       if (itemId !== from || store.filter !== list || store.nextCursor === cursor) return;
+      if (store.narrowing.highlighted !== highlighted || store.narrowing.unasked !== unasked)
+        return;
     }
   }
 
@@ -208,6 +226,8 @@
             {store}
             {reader}
             detail={store.open}
+            {workspace}
+            {onNavigate}
             onBack={() => {
               onOpen(undefined);
             }}

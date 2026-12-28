@@ -3,13 +3,16 @@
   what is unread is marked, then the title, where it is from, how long it takes
   to read and its first lines. A card is a link to the article in the reader,
   so that it opens in another tab as well; a plain click opens it here
-  (`onOpen`). More are asked for a page at a time.
+  (`onOpen`). More are asked for a page at a time. What is typed narrows the
+  articles listed at once, and is asked of the server when it is sent.
 -->
 <script lang="ts">
+  import HighlighterIcon from '@lucide/svelte/icons/highlighter';
   import StarIcon from '@lucide/svelte/icons/star';
 
   import { SEARCH } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { hostOf } from '$lib/logic/reader-filter.ts';
   import type { ReaderItem } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
@@ -25,17 +28,15 @@
 
   let { store, openId, hrefOf, onOpen }: Props = $props();
 
-  // Writable derived resets automatically whenever a view or feed switch replaces store.filter.
-  const activeFilter = $derived(store.filter);
-  let words = $derived(activeFilter.q ?? '');
+  const narrowing = $derived(store.narrowing);
 
   function search(event: SubmitEvent): void {
     event.preventDefault();
-    void store.list({ ...store.filter, q: words.trim() || undefined });
+    void store.list({ ...store.filter, q: narrowing.typed.trim() || undefined });
   }
 
   function onSearchInput(): void {
-    if (words === '' && store.filter.q) {
+    if (narrowing.typed === '' && store.filter.q) {
       void store.list({ ...store.filter, q: undefined });
     }
   }
@@ -48,14 +49,6 @@
     onOpen(item.id);
   }
 
-  function hostOf(url: string): string {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return url;
-    }
-  }
-
   function from(item: ReaderItem): string {
     const site = item.siteName || hostOf(item.url);
     return [site, m.reader_minutes({ minutes: Math.max(item.readingMinutes, 1) })].join(' · ');
@@ -66,13 +59,37 @@
   <form class="search" role="search" onsubmit={search}>
     <Input
       type="search"
-      bind:value={words}
+      bind:value={narrowing.typed}
       oninput={onSearchInput}
       aria-label={m.reader_search_label()}
       placeholder={m.reader_search_label()}
       maxlength={SEARCH.readerQueryMaxChars}
       data-testid="reader-search"
     />
+    <div class="narrow">
+      <Button
+        size="sm"
+        variant={narrowing.highlighted ? 'secondary' : 'ghost'}
+        class="roomy:min-h-touch"
+        aria-pressed={narrowing.highlighted}
+        data-testid="reader-with-highlights"
+        onclick={() => (narrowing.highlighted = !narrowing.highlighted)}
+      >
+        <HighlighterIcon aria-hidden="true" />
+        {m.reader_narrow_highlighted()}
+      </Button>
+      {#if narrowing.unasked}
+        <Button
+          type="submit"
+          size="sm"
+          variant="ghost"
+          class="roomy:min-h-touch"
+          data-testid="reader-search-all"
+        >
+          {m.reader_narrow_search_all()}
+        </Button>
+      {/if}
+    </div>
   </form>
 
   {#if store.items.length === 0 && !store.listing}
@@ -82,8 +99,11 @@
         : m.reader_list_empty()}
     </p>
   {:else}
+    {#if narrowing.items.length === 0 && !store.listing}
+      <p class="empty" role="status" data-testid="reader-narrow-none">{m.reader_narrow_none()}</p>
+    {/if}
     <ul class="cards" aria-busy={store.listing}>
-      {#each store.items as item (item.id)}
+      {#each narrowing.items as item (item.id)}
         <li>
           <a
             class="card"
@@ -137,7 +157,16 @@
   }
 
   .search {
+    display: grid;
+    gap: 0.25rem;
     padding: 0.25rem;
+  }
+
+  .narrow {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem;
   }
 
   .empty {

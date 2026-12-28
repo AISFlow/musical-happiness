@@ -8,7 +8,6 @@ import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ReaderArticle from '$lib/features/reader/ReaderArticle.svelte';
-import { highlightsMarkdown } from '$lib/features/reader/reader-markdown.ts';
 import { minutesToRead, readingProgress } from '$lib/features/reader/reader-outline.ts';
 import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -118,50 +117,6 @@ describe('how far an article was read', () => {
   });
 });
 
-describe('the highlights in Markdown', () => {
-  it('names the article, links to it, and puts each note under its quote', () => {
-    const text = highlightsMarkdown('Calm [layouts]', 'https://example.com/a_(b)', [
-      { quoteText: 'First line\nsecond line', note: 'Why it *matters*' },
-      { quoteText: 'Alone', note: '  ' },
-    ]);
-    expect(text).toBe(
-      [
-        '## [Calm \\[layouts\\]](https://example.com/a_%28b%29)',
-        '> First line\n> second line',
-        'Why it \\*matters\\*',
-        '> Alone\n',
-      ].join('\n\n'),
-    );
-  });
-
-  it.each([
-    ['- item', '\\- item'],
-    ['+ item', '\\+ item'],
-    ['# heading', '\\# heading'],
-    ['> quote', '\\> quote'],
-    ['1. first', '1\\. first'],
-    ['12) twelfth', '12\\) twelfth'],
-    ['Title\n===', 'Title\n\\==='],
-    ['Title\n---', 'Title\n\\---'],
-    ['    code', 'code'],
-    ['  * item', '\\* item'],
-    ['1.5 million - and #1 + more', '1.5 million - and #1 + more'],
-  ])('keeps %j the text it is, in a quote and in a note', (text, escaped) => {
-    const [, quote, note] = highlightsMarkdown('T', 'https://x.test', [
-      { quoteText: text, note: `n\n${text}` },
-    ])
-      .trimEnd()
-      .split('\n\n');
-    expect(quote).toBe(
-      escaped
-        .split('\n')
-        .map((line) => `> ${line}`)
-        .join('\n'),
-    );
-    expect(note).toBe(`n\n${escaped}`);
-  });
-});
-
 describe('the article', () => {
   function show(contentMarkdown: string, highlights: ReaderHighlight[] = []) {
     const { api } = readerOf([]);
@@ -220,7 +175,9 @@ describe('the article', () => {
     await fireEvent.click(screen.getByTestId('reader-copy-highlights'));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledExactlyOnceWith(
-        '## [Title a](https://example.com/a)\n\n> First here.\n\nA note\n\n> Second there.\n',
+        expect.stringMatching(
+          /^# Title a\n\n- [^]+\n\n> First here\.\n\n {2}A note\n\n> Second there\.\n$/,
+        ),
       );
     });
   });

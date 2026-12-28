@@ -18,6 +18,7 @@
   import { Button } from '$lib/ui/button/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
+  import { COLOR_NAMES } from './reader-colors.ts';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
   interface Props {
@@ -50,13 +51,6 @@
     });
   }
 
-  const names: Record<HighlightColor, () => string> = {
-    yellow: m.reader_color_yellow,
-    green: m.reader_color_green,
-    blue: m.reader_color_blue,
-    pink: m.reader_color_pink,
-  };
-
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (store.busy) return;
@@ -69,7 +63,7 @@
       return;
     }
     problem = '';
-    if (await store.editHighlight(highlight, change)) onDone();
+    if (await store.highlighting.edit(highlight, change)) onDone();
     else problem = store.notice;
   }
 </script>
@@ -80,7 +74,7 @@
     {#each HIGHLIGHT_COLORS as one (one)}
       <label class="swatch" data-color={one}>
         <input type="radio" name="{uid}-color" value={one} bind:group={color} />
-        <span>{names[one]()}</span>
+        <span>{COLOR_NAMES[one]()}</span>
       </label>
     {/each}
   </fieldset>

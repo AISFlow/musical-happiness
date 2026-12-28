@@ -20,6 +20,7 @@ import { item, showReader } from './reader-fixtures.ts';
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, 'clipboard');
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
 });
 
@@ -51,6 +52,17 @@ function heldServer(all: ReaderItem[]) {
       return next;
     }),
   );
+  const items = vi.fn((_ws: string, query: ReaderItemQuery) =>
+    answer(query.cursor ? 'page' : 'list', () => {
+      const ids = [...rows.keys()];
+      const after = ids
+        .slice(query.cursor ? ids.indexOf(query.cursor) + 1 : 0)
+        .map(rowOf)
+        .filter((row) => inView(row, query.view ?? 'inbox'));
+      const items = after.slice(0, 2);
+      return { items, nextCursor: after.length > 2 ? (items.at(-1)?.id ?? null) : null };
+    }),
+  );
   const api = {
     feeds: () =>
       Promise.resolve({
@@ -59,16 +71,7 @@ function heldServer(all: ReaderItem[]) {
         feedLimit: 200,
         itemLimit: 20000,
       }),
-    items: (_ws: string, query: ReaderItemQuery) =>
-      answer(query.cursor ? 'page' : 'list', () => {
-        const ids = [...rows.keys()];
-        const after = ids
-          .slice(query.cursor ? ids.indexOf(query.cursor) + 1 : 0)
-          .map(rowOf)
-          .filter((row) => inView(row, query.view ?? 'inbox'));
-        const items = after.slice(0, 2);
-        return { items, nextCursor: after.length > 2 ? (items.at(-1)?.id ?? null) : null };
-      }),
+    items,
     item: (_ws: string, id: string) =>
       answer(`item ${id}`, () => ({
         item: rowOf(id),
@@ -79,6 +82,7 @@ function heldServer(all: ReaderItem[]) {
   } as unknown as ReaderApi;
   return {
     api,
+    items,
     patchItem,
     hold: (kind: string) => held.set(kind, []),
     /** Answers what was held of `kind`, and whatever comes of it from now on. */
@@ -223,6 +227,71 @@ describe('the next article at the end of what is listed', () => {
   });
 });
 
+describe('the next article of a list narrowed', () => {
+  const many = (change: Partial<Record<string, Partial<ReaderItem>>> = {}) =>
+    Array.from('abcdefghijklmnop', (id) => item(id, change[id]));
+  const marked = { highlightCount: 1 };
+  const search = (value: string) =>
+    fireEvent.input(screen.getByTestId('reader-search'), { target: { value } });
+
+  it('is looked for in three pages a press, and none found is said', async () => {
+    const { items, onOpen } = await open(many({ a: marked, p: marked }), 'a');
+    await fireEvent.click(screen.getByTestId('reader-with-highlights'));
+    await press('j');
+    const said = m.reader_step_none({ more: m.reader_list_more() });
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    await settled();
+    expect(items).toHaveBeenCalledTimes(1 + 3);
+    expect(onOpen).not.toHaveBeenCalled();
+    // Pressed again it goes on from there; the seventh page after the first has it.
+    await press('j');
+    await waitFor(() => {
+      expect(items).toHaveBeenCalledTimes(1 + 6);
+    });
+    await settled();
+    await press('j');
+    await waitFor(() => {
+      expect(onOpen).toHaveBeenCalledExactlyOnceWith('p');
+    });
+  });
+
+  it.each([
+    ['with highlights or not', () => fireEvent.click(screen.getByTestId('reader-with-highlights'))],
+    ['by other words', () => search('Title')],
+  ])('is not opened once it is narrowed otherwise, %s', async (_name, change) => {
+    const { items, hold, letGo, onOpen } = await open(many({ a: marked, d: marked }), 'a');
+    await fireEvent.click(screen.getByTestId('reader-with-highlights'));
+    hold('page');
+    await press('j');
+    await settled();
+    await change();
+    await letGo('page');
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(items).toHaveBeenCalledTimes(2);
+  });
+
+  it('is the one after the article archived, though the words leave others out', async () => {
+    const all = [
+      item('a', { author: 'Kim' }),
+      item('b', { author: 'Lee' }),
+      item('c', { author: 'Kim' }),
+      item('d', { author: 'Kim' }),
+    ];
+    const { onOpen } = await open(all, 'a');
+    await fireEvent.click(screen.getByTestId('reader-list-more'));
+    await settled();
+    await search('kim');
+    await press('e');
+    await screen.findByText(m.reader_notice_archived());
+    // Narrowed to every article again, the next is the one the words had left out.
+    await search('');
+    await press('j');
+    await waitFor(() => {
+      expect(onOpen).toHaveBeenCalledExactlyOnceWith('b');
+    });
+  });
+});
+
 describe('the next article in another list', () => {
   it('is none while that list is read, though the rows of the last one are still shown', async () => {
     const all = [item('a'), item('b'), item('x', { isArchived: true })];
@@ -275,6 +344,47 @@ describe('the place of an article that left its list', () => {
 });
 
 describe('the bar of what was read', () => {
+  /** The pane of the article open, 400 pixels of a text that ends at `endOf`. */
+  function paneOf(endOf: () => number): HTMLElement {
+    const pane = screen.getByTestId('reader-article').closest<HTMLElement>('.reader-pane');
+    if (!pane) throw new Error('no pane');
+    Object.defineProperty(pane, 'clientHeight', { value: 400 });
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400));
+    vi.spyOn(screen.getByTestId('reader-body'), 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, 0, 600, endOf() - pane.scrollTop),
+    );
+    return pane;
+  }
+
+  it('is where it was read to since, though what was kept of it is answered later', async () => {
+    const writeText = vi.fn((_text: string) => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    let kept: (at: number) => void = () => undefined;
+    const server = heldServer(four());
+    const highlight = { id: 'h', quoteText: 'Body.', note: '', color: 'yellow', startOffset: 0 };
+    Object.assign(server.api, {
+      item: () =>
+        Promise.resolve({ item: item('a'), contentMarkdown: 'Body.', highlights: [highlight] }),
+      progress: () =>
+        new Promise((resolve) => {
+          kept = resolve;
+        }),
+      keepProgress: vi.fn(() => Promise.resolve()),
+    });
+    await showReader(server.api, 'a');
+    const pane = paneOf(() => 1400);
+    vi.useFakeTimers();
+    pane.scrollTop = 500;
+    await fireEvent.scroll(pane);
+    await vi.advanceTimersByTimeAsync(1500);
+    vi.useRealTimers();
+    kept(0.2);
+    await settled();
+    expect(pane.scrollTop).toBe(500);
+    await fireEvent.click(screen.getByTestId('reader-copy-highlights'));
+    expect(writeText.mock.calls[0]?.[0]).toContain(`${m.reader_digest_read()}: 50%`);
+  });
+
   it('follows what is unfolded over the text, without a scroll', async () => {
     const watched = new Map<Element, () => void>();
     vi.stubGlobal(
@@ -296,14 +406,8 @@ describe('the bar of what was read', () => {
       },
     );
     await open(four(), 'a');
-    const pane = screen.getByTestId('reader-article').closest<HTMLElement>('.reader-pane');
-    if (!pane) throw new Error('no pane');
     let end = 1400;
-    Object.defineProperty(pane, 'clientHeight', { value: 400 });
-    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400));
-    vi.spyOn(screen.getByTestId('reader-body'), 'getBoundingClientRect').mockImplementation(
-      () => new DOMRect(0, 0, 600, end - pane.scrollTop),
-    );
+    const pane = paneOf(() => end);
     pane.scrollTop = 500;
     const bar = () => screen.getByTestId('reader-progress').querySelector<HTMLElement>('span');
     await fireEvent.scroll(pane);

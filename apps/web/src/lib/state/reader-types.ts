@@ -209,6 +209,13 @@ export interface NewReaderHighlight {
   endOffset: number;
 }
 
+/** What a card made of a highlight says instead of what the server would draft, and its deck. */
+export interface ReaderCardText {
+  front?: string;
+  back?: string;
+  deckContainerId?: string | null;
+}
+
 export interface ReaderApi {
   feeds(workspaceId: string, signal?: AbortSignal): Promise<ReaderFeedList>;
   subscribe(workspaceId: string, url: string, folder?: string): Promise<ReaderFeed>;
@@ -252,6 +259,7 @@ export interface ReaderApi {
     workspaceId: string,
     place: { itemId: string; highlightId: string },
     cardKind: FsrsCardKind,
+    text?: ReaderCardText,
   ): Promise<ReaderHighlightCard>;
   /** Subscribes to the feeds of an OPML file, none of them read yet. */
   importOpml(workspaceId: string, file: File): Promise<ReaderImported>;
