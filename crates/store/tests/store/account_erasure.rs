@@ -726,8 +726,8 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
     // Of the record about the account being erased, every other change is refused: of
     // each column to another value, of one that is NULL to a value, and with the
     // identity taken out in the same statement.
-    let workspace = &test.workspace_id;
-    for change in [
+    let (workspace, theirs) = (&test.workspace_id, of(&leaver));
+    let changes = [
         "identity = 'somebody.else@example.com'".to_owned(),
         "identity = ''".to_owned(),
         format!("id = '{}'", new_id()),
@@ -742,17 +742,17 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         "action = 'org_ai_updated', issuer = NULL, changes = ARRAY['enabled']".to_owned(),
         "action = 'api_token_revoked', issuer = NULL, token_prefix = 'fvoci_pat_abcdef'".to_owned(),
         format!("workspace_id = '{workspace}', action = 'org_admin_joined', issuer = NULL"),
-    ] {
-        let (theirs, sets_identity) = (of(&leaver), change.starts_with("identity"));
+    ];
+    for (idx, change) in changes.into_iter().enumerate() {
         let column = change.split(' ').next().unwrap_or_default();
         let alone = format!("UPDATE audit_log SET {change} WHERE {theirs}");
-        refused(column, alone).await;
-        if !sets_identity {
+        refused(&format!("{idx}: {column}"), alone).await;
+        if column != "identity" {
             let with = format!("UPDATE audit_log SET {change}, identity = NULL WHERE {theirs}");
-            refused(&format!("{column} with the identity"), with).await;
+            refused(&format!("{idx}: {column} with the identity"), with).await;
         }
     }
-    let removal = format!("DELETE FROM audit_log WHERE {}", of(&leaver));
+    let removal = format!("DELETE FROM audit_log WHERE {theirs}");
     refused("a removal", removal).await;
     refused("another account's", forget(of(&stays))).await;
     for (act, col, val, change) in [
