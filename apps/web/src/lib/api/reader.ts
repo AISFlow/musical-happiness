@@ -3,6 +3,7 @@
  * (`ServerRequests.reader`) so that no other chunk carries the reader's client.
  */
 import type { FsrsCardKind } from '../state/fsrs-types.ts';
+import { isUnreached, type Offline } from '../state/offline.svelte.ts';
 import type {
   HighlightColor,
   NewReaderHighlight,
@@ -49,9 +50,11 @@ type Place = { itemId: string; highlightId: string };
 
 export class ServerReader implements ReaderApi {
   readonly #http: Http;
+  readonly #offline: Offline;
 
-  constructor(http: Http) {
+  constructor(http: Http, offline: Offline) {
     this.#http = http;
+    this.#offline = offline;
   }
 
   #ask<T>(
@@ -132,25 +135,58 @@ export class ServerReader implements ReaderApi {
     );
   }
 
-  item(workspaceId: string, readerItemId: string, signal?: AbortSignal): Promise<ReaderItemDetail> {
-    return this.#ask(
-      '/reader/items/{readerItemId}',
-      { workspaceId, readerItemId },
-      signal ? { signal } : {},
+  item(
+    workspaceId: string,
+    readerItemId: string,
+    signal?: AbortSignal,
+    held?: boolean,
+  ): Promise<ReaderItemDetail> {
+    return this.#offline.read(
+      { kind: 'readerArticles', workspaceId, ids: [readerItemId] },
+      () =>
+        this.#ask<ReaderItemDetail>(
+          '/reader/items/{readerItemId}',
+          { workspaceId, readerItemId },
+          signal ? { signal } : {},
+        ),
+      signal,
+      held,
     );
   }
 
-  patchItem(
+  progress(workspaceId: string, readerItemId: string): Promise<number | undefined> {
+    return this.#offline.progress(workspaceId, readerItemId);
+  }
+
+  keepProgress(workspaceId: string, readerItemId: string, progress: number): void {
+    this.#offline.keepProgress(workspaceId, readerItemId, progress);
+  }
+
+  /** Changes an item; without a connection, that it was read alone waits on this device. */
+  async patchItem(
     workspaceId: string,
     readerItemId: string,
     change: ReaderItemChange,
   ): Promise<ReaderItem> {
     const json: Schemas['PatchReaderItem'] = change;
-    return this.#ask(
-      '/reader/items/{readerItemId}',
-      { workspaceId, readerItemId },
-      { method: 'PATCH', json },
-    );
+    const { isRead, ...others } = change;
+    const askedAt = Date.now();
+    try {
+      const item = await this.#ask<ReaderItem>(
+        '/reader/items/{readerItemId}',
+        { workspaceId, readerItemId },
+        { method: 'PATCH', json },
+      );
+      this.#offline.keepItem(item, isRead === undefined ? undefined : askedAt);
+      return item;
+    } catch (error) {
+      const kept =
+        isRead !== undefined && Object.keys(others).length === 0 && isUnreached(error)
+          ? await this.#offline.readLater(workspaceId, readerItemId, isRead)
+          : undefined;
+      if (!kept) throw error;
+      return kept;
+    }
   }
 
   async deleteItem(workspaceId: string, readerItemId: string): Promise<void> {

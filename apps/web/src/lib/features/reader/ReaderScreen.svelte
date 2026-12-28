@@ -36,9 +36,11 @@
     itemId: string | undefined;
     hrefOf: (itemId: string | undefined) => string;
     onOpen: (itemId: string | undefined) => void;
+    /** Turned when the connection is back: what is shown is read again (`Offline.synced`). */
+    synced?: number | undefined;
   }
 
-  let { reader, workspaceId, itemId, hrefOf, onOpen }: Props = $props();
+  let { reader, workspaceId, itemId, hrefOf, onOpen, synced }: Props = $props();
 
   const store = $derived(new ReaderStore(workspaceId, reader));
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -62,6 +64,17 @@
     const current = store;
     const id = itemId;
     untrack(() => void current.show(id));
+  });
+
+  let syncedBefore = untrack(() => synced);
+  $effect(() => {
+    if (synced === syncedBefore) return;
+    syncedBefore = synced;
+    untrack(() => {
+      void store.loadFeeds();
+      void store.list();
+      void store.show(itemId, true);
+    });
   });
 
   let screen = $state<HTMLElement>();
@@ -193,6 +206,7 @@
         {#key store.open.item.id}
           <ReaderArticle
             {store}
+            {reader}
             detail={store.open}
             onBack={() => {
               onOpen(undefined);

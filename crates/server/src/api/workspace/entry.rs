@@ -51,6 +51,29 @@ impl InWorkspace {
         Ok(Self::of(entered, caller, workspace_id).reaching(ContainerKinds::TRIPS))
     }
 
+    /// The workspace for a tool of the MCP server that tells of its trips beside the rest,
+    /// let in once: as [`InWorkspace::enter_as`] enters it, and as
+    /// [`InWorkspace::enter_for_trip_tools`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`InWorkspace::enter_for_trip_tools`].
+    pub(crate) async fn enter_with_trips(
+        app: &App,
+        caller: Caller,
+        workspace_id: String,
+    ) -> Result<(Self, Self), AppError> {
+        let (entered, trips) = app
+            .enter_workspace_and_its_trips(caller.asker(), &workspace_id)
+            .await?
+            .ok_or_else(workspace_not_found)?;
+        Ok((
+            Self::of(entered, caller.clone(), workspace_id.clone())
+                .reaching(ContainerKinds::BOARDS),
+            Self::of(trips, caller, workspace_id).reaching(ContainerKinds::TRIPS),
+        ))
+    }
+
     /// The workspace `entered` for `caller`, its handle narrowed to that workspace.
     fn of(entered: Entered, caller: Caller, workspace_id: String) -> Self {
         let Entered {

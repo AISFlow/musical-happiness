@@ -4,7 +4,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ExpensesTab from '$lib/features/trip/ExpensesTab.svelte';
 import type { TripFiles } from '$lib/features/trip/trip-files.ts';
@@ -18,6 +18,9 @@ import { EXPENSES, shownTrip, TRAVELERS } from './trip-shown.ts';
 
 const FILES: TripFiles = { details: vi.fn(), open: vi.fn() };
 
+beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 afterEach(() => {
   cleanup();
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
@@ -269,7 +272,12 @@ describe('an expense added while the list is narrowed', () => {
 });
 
 describe('where the money went', () => {
-  it('has each kind from the most spent on, in the home currency, with its part', () => {
+  const pressed = (): string[] =>
+    [...screen.getByTestId('trip-spend').querySelectorAll('[aria-pressed="true"]')].map((one) =>
+      (one.ariaLabel ?? one.textContent).replace(/\s+/g, ' ').trim(),
+    );
+
+  it('has every kind from the most spent on, in the home currency, with its part', () => {
     show();
     const rows = within(screen.getByTestId('trip-category-breakdown')).getAllByTestId(
       'trip-category-share',
@@ -278,11 +286,70 @@ describe('where the money went', () => {
       'Lodging ₩200,000 71.4%',
       'Transport ₩60,000 21.4%',
       'Food ₩20,000 7.1%',
+      ...['Tickets', 'Shopping', 'Insurance', 'Other'].map((name) => `${name} ₩0 0%`),
     ]);
     const widths = rows.map((row) =>
-      row.querySelector<HTMLElement>('.bar')?.style.getPropertyValue('--share'),
+      Math.round(
+        Number.parseFloat(
+          row.querySelector<HTMLElement>('.bar')?.style.getPropertyValue('--share') ?? '',
+        ),
+      ),
     );
-    expect(widths.map((width) => Math.round(Number.parseFloat(width ?? '')))).toEqual([71, 21, 7]);
+    expect(widths).toEqual([71, 21, 7, 0, 0, 0, 0]);
+    expect(rows.filter((row) => row.querySelector('button'))).toHaveLength(3);
+  });
+
+  it('narrows the list to a day or a kind pressed, whatever else narrowed it, and back', async () => {
+    show(shownTrip({ settings: { ...shownTrip().settings, budgetHomeMinor: 500_000 } }));
+    expect(screen.getByTestId('trip-pace-words')).toHaveTextContent(
+      'Average ₩93,333 a day · Budget ₩100,000 a day',
+    );
+    await fireEvent.click(kind('lodging'));
+    const second = screen.getByRole('button', { name: '5/2: ₩80,000' });
+    await fireEvent.click(second);
+    expect(titles()).toEqual(['Soup', 'Fuel']);
+    expect(result()).toBe('5/2 · 2 of 3 expenses · ₩60,000 · $12.50');
+    expect(screen.getByRole('heading', { name: 'Expenses' })).toHaveFocus();
+    expect(pressed()).toEqual(['5/2: ₩80,000']);
+    await fireEvent.click(screen.getByRole('button', { name: /^Lodging ₩/ }));
+    expect(titles()).toEqual(['Example Inn']);
+    expect(pressed()).toEqual(['Lodging ₩200,000 71.4%']);
+    await fireEvent.click(screen.getByRole('button', { name: /^Lodging ₩/ }));
+    expect(titles()).toHaveLength(3);
+    expect(
+      screen.getByRole('button', { name: '5/1: ₩200,000, over the day’s budget' }),
+    ).toBeVisible();
+  });
+});
+
+describe('the budget', () => {
+  const withBudget = (
+    budgetHomeMinor: number | null,
+    exchangeRates: Record<string, number> = { USD: 1_600 },
+  ) => shownTrip({ settings: { ...shownTrip().settings, budgetHomeMinor, exchangeRates } });
+
+  it.each([
+    [400_000, 280_000, '₩280,000 of ₩400,000 spent (70%)', '₩120,000 left'],
+    [200_000, 200_000, '₩280,000 of ₩200,000 spent (140%)', '₩80,000 over'],
+  ])('of %i is a gauge, in words too', (budget, now, words, left) => {
+    show(withBudget(budget));
+    const meter = screen.getByRole('meter', { name: 'Budget used' });
+    expect(meter).toHaveAttribute('aria-valuemin', '0');
+    expect(meter).toHaveAttribute('aria-valuemax', String(budget));
+    expect(meter).toHaveAttribute('aria-valuenow', String(now));
+    expect(meter).toHaveAttribute('aria-valuetext', words);
+    expect(screen.getByTestId('trip-budget-left')).toHaveTextContent(left);
+    expect(screen.queryByTestId('trip-spend-unmapped')).toBeNull();
+  });
+
+  it('names what its sums leave out, and brings a day of that alone into view', async () => {
+    const euro = expense({ id: 'e', amountMinor: 1, currency: 'EUR', expenseDate: '2031-06-20' });
+    show(shownTrip({ expenses: [...EXPENSES, { ...euro, title: 'Late fee' }] }));
+    expect(screen.queryByRole('meter')).toBeNull();
+    expect(screen.getByTestId('trip-spend-unmapped')).toHaveTextContent('EUR expenses');
+    expect(screen.getAllByTestId('trip-pace-unknown')).toHaveLength(1);
+    await fireEvent.click(screen.getByRole('button', { name: /^6\/20: not converted/ }));
+    expect(titles()).toEqual(['Late fee']);
   });
 });
 
@@ -385,6 +452,8 @@ describe('copying the settlement', () => {
     const button = screen.getByTestId('trip-settle-copy');
     expect(button).toBeDisabled();
     expect(button).toHaveTextContent('Updating the settlement…');
+    expect(screen.getByTestId('trip-spend')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('trip-spend-stale')).toBeNull();
     // As a person presses it: an event made by hand reaches a disabled button, a press does not.
     button.click();
     expect(writeText).not.toHaveBeenCalled();
@@ -393,6 +462,7 @@ describe('copying the settlement', () => {
     await rerender({ ...props, edit: editing({ settlementState: 'unread', load }) });
     expect(button).toBeDisabled();
     expect(screen.getByTestId('trip-settle-unread')).toHaveTextContent('Could not read the latest');
+    expect(screen.getByTestId('trip-spend-stale')).toHaveTextContent('before the latest change');
     await fireEvent.click(screen.getByTestId('trip-settle-reread'));
     expect(load).toHaveBeenCalledOnce();
     expect(screen.getByRole('heading', { name: 'Settle up' })).toHaveFocus();

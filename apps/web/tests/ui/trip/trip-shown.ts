@@ -79,6 +79,8 @@ export function shownTrip(fields: Partial<TripShown> = {}): TripShown {
   };
   const travelers = fields.travelers ?? TRAVELERS;
   const expenses = fields.expenses ?? EXPENSES;
+  const settlement = computeSettlement(settings, travelers, expenses);
+  const budgetHomeMinor = settings.budgetHomeMinor ?? null;
   return {
     container: {
       id: 'trip-1',
@@ -107,7 +109,12 @@ export function shownTrip(fields: Partial<TripShown> = {}): TripShown {
     ],
     extractedPlaces: [],
     daySummaries: [],
-    settlement: computeSettlement(settings, travelers, expenses),
+    settlement: {
+      ...settlement,
+      budgetHomeMinor,
+      remainingBudgetHomeMinor:
+        budgetHomeMinor === null ? null : budgetHomeMinor - settlement.totalHomeMinor,
+    },
     ...fields,
     settings,
     travelers,

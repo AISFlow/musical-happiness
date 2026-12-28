@@ -65,6 +65,27 @@ pub(in crate::api::mcp) async fn enter_trips(
     Ok(ws)
 }
 
+/// As [`enter`] with `kinds`, and beside it as [`enter_trips`], for a tool that tells of
+/// both: the two of one request, which is counted once (`InWorkspace::enter_with_trips`).
+///
+/// # Errors
+///
+/// As [`enter`].
+pub(in crate::api::mcp) async fn enter_with_trips(
+    app: &App,
+    caller: &Caller,
+    workspace_id: &str,
+    needs: ApiTokenScope,
+    kinds: ContainerKinds,
+) -> Result<(InWorkspace, InWorkspace), AppError> {
+    caller.require_scope(needs)?;
+    let (ws, trips) =
+        InWorkspace::enter_with_trips(app, caller.clone(), workspace_id.to_owned()).await?;
+    let ws = ws.reaching(kinds);
+    note_shared(&ws);
+    Ok((ws, trips))
+}
+
 /// Keeps the application of `ws` for [`call`](super::call) where people work in it
 /// together.
 fn note_shared(ws: &InWorkspace) {

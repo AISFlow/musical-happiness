@@ -1,6 +1,8 @@
 //! Account-wide (`GET /users/me/today`) and single-workspace (`GET /w/{ws}/today`)
 //! `'Today'` hub logic.
 
+mod agenda;
+
 use fvoci_model::{
     AccountToday, DiaryDate, OrgKind, Session, TODAY_SECTION_LIMIT, TimeZone, TodayWorkspaceMeta,
     WorkspaceRole, WorkspaceToday, add_days, day_at,

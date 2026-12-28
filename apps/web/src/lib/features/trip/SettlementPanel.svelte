@@ -1,6 +1,5 @@
 <!--
-  Settling up, in the home currency: the whole spent, by currency and by
-  kind; who paid and who owes what (a table); and the fewest transfers that
+  Settling up, in the home currency: the whole spent, by currency; who paid and who owes what (a table); and the fewest transfers that
   settle it, `A → B: 금액`. Then the rates to the home currency: those saved
   and those missing (named, as their expenses are left out of the sums), each
   in a field for one who may change the trip, so a mistyped rate is put right;
@@ -17,8 +16,6 @@
   import type { TripSettlementSummary } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
-
-  import CategoryBreakdown from './CategoryBreakdown.svelte';
 
   interface Props {
     settlement: TripSettlementSummary;
@@ -113,32 +110,19 @@
   <p class="settle-total" data-testid="trip-settle-total">
     {m.trip_settle_total({ amount: money(settlement.totalHomeMinor) })}
   </p>
-  {#if settlement.budgetHomeMinor !== undefined && settlement.budgetHomeMinor !== null}
-    {@const left = settlement.remainingBudgetHomeMinor ?? 0}
-    <p class={['settle-budget', { over: left < 0 }]} data-testid="trip-budget-left">
-      {left < 0
-        ? m.trip_budget_over({ budget: money(settlement.budgetHomeMinor), amount: money(-left) })
-        : m.trip_budget_left({ budget: money(settlement.budgetHomeMinor), amount: money(left) })}
-    </p>
-  {/if}
-  {#if settlement.totalsByCurrency.length > 1 || settlement.totalsByCategory.length > 0}
-    <div class="settle-split">
-      <ul class="settle-list" aria-label={m.trip_by_currency()}>
-        {#each settlement.totalsByCurrency as total (total.currency)}
-          {@const part = partOf(total.currency)}
-          <li>
-            <span>{formatMoney(total.amountMinor, total.currency, locale)}</span>
-            <!-- What is not converted comes to nothing known, not to 0: the rates below say so. -->
-            {#if total.currency !== home && (part === 'all' || (part === 'some' && total.homeMinor > 0))}
-              <span class="muted">≈ {money(total.homeMinor)}</span>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      {#if settlement.totalsByCategory.length > 0}
-        <CategoryBreakdown totals={settlement.totalsByCategory} currency={home} {locale} />
-      {/if}
-    </div>
+  {#if settlement.totalsByCurrency.length > 0}
+    <ul class="settle-list" aria-label={m.trip_by_currency()}>
+      {#each settlement.totalsByCurrency as total (total.currency)}
+        {@const part = partOf(total.currency)}
+        <li>
+          <span>{formatMoney(total.amountMinor, total.currency, locale)}</span>
+          <!-- What is not converted comes to nothing known, not to 0: the rates below say so. -->
+          {#if total.currency !== home && (part === 'all' || (part === 'some' && total.homeMinor > 0))}
+            <span class="muted">≈ {money(total.homeMinor)}</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   {/if}
   {#if settlement.travelerBalances.length > 0}
     <!-- Focusable, so that the keys scroll it sideways where it is wider than the panel (Safari). -->
@@ -267,22 +251,9 @@
   .settle-title {
     font-weight: 500;
   }
-  .settle-budget {
-    color: var(--muted-foreground);
-    font-size: var(--text-sm);
-    font-variant-numeric: tabular-nums;
-  }
-  .settle-budget.over {
-    color: var(--destructive);
-  }
   .settle-total {
     font-size: var(--text-xl);
     font-weight: 600;
-  }
-  .settle-split {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
-    gap: 0.75rem;
   }
   .settle-list {
     display: grid;

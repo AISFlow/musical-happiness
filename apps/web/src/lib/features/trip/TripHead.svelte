@@ -1,10 +1,12 @@
 <!--
   The head of a trip: its title and sums, its offline files (the workbook, GPX,
-  GeoJSON and a calendar, the workbook's template) and, for an editor, a
-  workbook written over the trip and the trip's settings; the tabs that choose
+  GeoJSON and a calendar, the workbook's template; of a trip read by its link,
+  the calendar alone) and, for an editor, a workbook written over the trip and
+  the trip's settings; the tabs that choose
   the pane on a phone; and what went wrong, or what a workbook gave.
 -->
 <script lang="ts">
+  import CalendarIcon from '@lucide/svelte/icons/calendar';
   import DownloadIcon from '@lucide/svelte/icons/download';
   import SettingsIcon from '@lucide/svelte/icons/settings';
   import UploadIcon from '@lucide/svelte/icons/upload';
@@ -16,7 +18,7 @@
   import type { MenuAction } from '$lib/components/menu/actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
-  import { saveBlob } from '$lib/save.ts';
+  import { fileName, saveBlob } from '$lib/save.ts';
   import type { TripExportFormat } from '$lib/state/trip-types.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -25,6 +27,7 @@
   import TripSettingsDrawer from './TripSettingsDrawer.svelte';
 
   interface Props {
+    /** The trip, its open note as it is being written. */
     trip: TripShown;
     edit?: TripStore | undefined;
     own: boolean;
@@ -59,6 +62,8 @@
   let workbook = $state<HTMLInputElement | null>(null);
   let downloadingTemplate = $state(false);
   let dismissedTripId = $state<string | undefined>(undefined);
+  /** Why no calendar was saved. */
+  let calendarProblem = $state<(() => string) | undefined>();
 
   const uid = $props.id();
   const TABS: readonly { id: TripTabName; label: () => string }[] = [
@@ -66,6 +71,23 @@
     { id: 'map', label: m.trip_tab_map },
     { id: 'money', label: m.trip_tab_money },
   ];
+
+  /** Saves the calendar of the trip as it is on the screen, made here: a link has no other. */
+  async function saveCalendar(): Promise<void> {
+    calendarProblem = undefined;
+    try {
+      const { tripCalendar } = await import('./trip-calendar.ts');
+      const calendar = tripCalendar(trip, Date.now());
+      if (calendar === undefined) {
+        calendarProblem = m.trip_calendar_no_dates;
+        return;
+      }
+      const name = fileName(trip.container.title || m.trip_untitled(), '.ics', 'trip');
+      saveBlob(new Blob([calendar], { type: 'text/calendar;charset=utf-8' }), name);
+    } catch {
+      calendarProblem = m.trip_calendar_failed;
+    }
+  }
 
   async function save(format: TripExportFormat | 'template'): Promise<void> {
     if (!edit) return;
@@ -107,7 +129,7 @@
     ...(['xlsx', 'gpx', 'geojson', 'ics'] as const).map((format) => ({
       id: format,
       label: m.trip_export_as({ format: `.${format}` }),
-      run: () => void save(format),
+      run: () => void (format === 'ics' ? saveCalendar() : save(format)),
     })),
     {
       id: 'template',
@@ -166,14 +188,22 @@
               {...props}
               variant="ghost"
               size="sm"
-              class="roomy:min-h-touch"
+              class="roomy:min-h-touch roomy:min-w-touch"
               data-testid="trip-export"
             >
               <DownloadIcon />
-              {m.trip_offline_files()}
+              <span class="trip-tool-words">{m.trip_offline_files()}</span>
             </Button>
           {/snippet}
         </ActionMenu>
+      {:else}
+        <IconButton
+          label={m.trip_export_as({ format: '.ics' })}
+          data-testid="trip-calendar"
+          onclick={() => void saveCalendar()}
+        >
+          <CalendarIcon />
+        </IconButton>
       {/if}
       {@render tools?.()}
       {#if edit?.canEdit}
@@ -215,6 +245,10 @@
       </button>
     </p>
   {/if}
+  <!-- On the page from the start: a live region that appears with its words is often not read. -->
+  <p class="trip-notice" role="status" data-testid="trip-calendar-problem">
+    {calendarProblem?.() ?? ''}
+  </p>
   {#if notice}
     <div class="trip-notice" role="status" data-testid="trip-notice">{@render notice()}</div>
   {/if}
@@ -334,6 +368,17 @@
     align-items: center;
     margin-inline-start: auto;
   }
+  /* On a phone the icon alone, so that the tools stay in one line; the words are still its name. */
+  @media (max-width: 27rem) {
+    .trip-tool-words {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
   .trip-file {
     display: none;
   }
@@ -373,6 +418,9 @@
   .trip-notice,
   .trip-workbook-bar {
     background: var(--muted);
+  }
+  .trip-notice:empty {
+    display: none;
   }
   .trip-workbook-hint {
     min-width: 0;

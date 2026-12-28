@@ -14,6 +14,7 @@
 
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Room } from '$lib/layout/room.svelte.ts';
@@ -131,22 +132,55 @@
     }),
   );
 
-  const vectorPins = $derived(
+  const readPins = $derived(
     showVector ? tripVectorPins(placed, numbers, lodgings, planB, selected) : [],
   );
+  const pinsText = $derived(JSON.stringify(readPins));
+  /** Anew only when a pin changes: `VectorMap` goes back to the selected one with each new list. */
+  const vectorPins = $derived(pinsText === '[]' ? [] : untrack(() => readPins));
   const vectorRoutes = $derived(showVector ? tripVectorRoutes(legs) : []);
 
-  // Brings the pin of a stop selected (from its card) to the middle when it is off the map.
+  const GLIDE_MS = 250;
+  /** The next step of a glide on its way. */
+  let gliding = 0;
+  /** Moves the map at once: what the reader does ends a glide. */
+  function move(to: MapView | undefined): void {
+    cancelAnimationFrame(gliding);
+    moved = to;
+  }
+  /** Moves the map by so many pixels, over a moment unless the reader asked for less motion. */
+  function glide(x: number, y: number): void {
+    const from = view;
+    if (prefersReducedMotion.current) {
+      move(panBy(from, x, y));
+      return;
+    }
+    const start = performance.now();
+    const step = (now: number): void => {
+      const part = Math.min(1, Math.max(0, now - start) / GLIDE_MS);
+      const done = 1 - (1 - part) ** 3;
+      moved = panBy(from, x * done, y * done);
+      if (part < 1) gliding = requestAnimationFrame(step);
+    };
+    gliding = requestAnimationFrame(step);
+  }
+
+  // Brings the pin of a stop chosen (here or in the timeline) to the middle when it is off the
+  // map: as it is chosen or other days are shown, not as the trip is read again.
   $effect(() => {
-    const stop = placed.find((one) => one.id === selected);
-    if (!stop) return;
+    const [chosen, shownNow] = [selected, shownKey];
+    if (chosen === undefined || shownNow === '') return;
     untrack(() => {
-      if (box.width === 0) return;
+      const stop = placed.find((one) => one.id === chosen);
+      if (!stop || box.width === 0) return;
       const point = toScreen(stop, view, box.width, box.height);
       if (point.x < 24 || point.y < 24 || point.x > box.width - 24 || point.y > box.height - 24) {
-        moved = panBy(view, box.width / 2 - point.x, box.height / 2 - point.y);
+        glide(box.width / 2 - point.x, box.height / 2 - point.y);
       }
     });
+    return () => {
+      cancelAnimationFrame(gliding);
+    };
   });
 
   let dragging: { x: number; y: number; id: number } | undefined;
@@ -157,7 +191,7 @@
   }
   function onpointermove(event: PointerEvent): void {
     if (dragging?.id !== event.pointerId) return;
-    moved = panBy(view, event.clientX - dragging.x, event.clientY - dragging.y);
+    move(panBy(view, event.clientX - dragging.x, event.clientY - dragging.y));
     dragging = { ...dragging, x: event.clientX, y: event.clientY };
   }
   function onpointerup(): void {
@@ -166,17 +200,19 @@
   function onwheel(event: WheelEvent): void {
     event.preventDefault();
     const rect = (event.currentTarget as Element).getBoundingClientRect();
-    moved = zoomAt(
-      view,
-      event.deltaY < 0 ? 1.25 : 0.8,
-      event.clientX - rect.left,
-      event.clientY - rect.top,
-      box.width,
-      box.height,
+    move(
+      zoomAt(
+        view,
+        event.deltaY < 0 ? 1.25 : 0.8,
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+        box.width,
+        box.height,
+      ),
     );
   }
   const zoom = (factor: number): void => {
-    moved = zoomAt(view, factor, box.width / 2, box.height / 2, box.width, box.height);
+    move(zoomAt(view, factor, box.width / 2, box.height / 2, box.width, box.height));
   };
 
   async function askPicture(
@@ -325,7 +361,9 @@
         type="button"
         class="map-tool map-fit"
         data-testid="trip-map-fit"
-        onclick={() => (moved = undefined)}
+        onclick={() => {
+          move(undefined);
+        }}
       >
         {m.trip_fit_day()}
       </button>
@@ -365,11 +403,19 @@
     position: relative;
     width: 100%;
     height: 100%;
-    min-height: 16rem;
+    /* Lower where the pane says so (`TripMapPane`), and the vector map in it. */
+    min-height: var(--trip-map-min, 16rem);
     overflow: hidden;
     border-radius: var(--radius-lg);
     background: color-mix(in oklab, var(--option-blue) 8%, var(--background));
     touch-action: none;
+  }
+  .map :global(.vm-root) {
+    min-height: 0;
+  }
+  /* The chosen pin over those beside it: MapLibre puts them in the order they came. */
+  .map :global(.vm-pin[data-selected]) {
+    z-index: 1;
   }
   .map-picture {
     width: 100%;

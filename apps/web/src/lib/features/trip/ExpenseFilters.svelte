@@ -1,8 +1,9 @@
 <!--
   What the list of a trip's expenses is narrowed to: the kinds there are, who
-  paid, the currency (where there are several) and words to look for. While it
-  narrows anything it says how many expenses are left and what they come to in
-  each currency, and offers to be cleared.
+  paid, the currency (where there are several) and words to look for; and one day,
+  chosen above it in the strip of days (`DailyPace`). While it narrows anything it
+  says how many expenses are left and what they come to in each currency, and
+  offers to be cleared.
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
@@ -20,7 +21,7 @@
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
-  import { categoryName, EXPENSE_CATEGORIES } from './trip-format.ts';
+  import { categoryName, EXPENSE_CATEGORIES, shortDate } from './trip-format.ts';
 
   interface Props {
     expenses: readonly TripExpense[];
@@ -50,6 +51,7 @@
   const result = $derived(
     isFiltering(filter)
       ? [
+          ...(filter.day ? [shortDate(filter.day)] : []),
           m.trip_filter_count({ count: shown.length, total: expenses.length }),
           ...sumsByCurrency(shown).map((sum) => formatMoney(sum.amountMinor, sum.currency, locale)),
         ].join(' · ')

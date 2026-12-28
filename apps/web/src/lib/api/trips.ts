@@ -9,6 +9,7 @@
  */
 import { clampStaticMapSize } from '../logic/trip-map.ts';
 import type { DownloadedFile } from '../state/backend-model.ts';
+import type { Offline } from '../state/offline.svelte.ts';
 import type {
   TripDraft,
   TripListName,
@@ -60,14 +61,20 @@ export function noteDetailOf(note: Schemas['TripNote']): TripNoteDetail {
 
 export class ServerTrips implements Trips {
   readonly #http: Http;
+  readonly #offline: Offline;
   readonly #learn: (containers: readonly Schemas['Container'][]) => void;
   /** The workspace of each trip asked about, for the calls that name only the trip. */
   readonly #places = new Map<string, string>();
   readonly noteComments: TripNoteComments;
   readonly bodyVersions: ServerNoteVersions<TripNoteDetail>;
 
-  constructor(http: Http, learn: (containers: readonly Schemas['Container'][]) => void) {
+  constructor(
+    http: Http,
+    offline: Offline,
+    learn: (containers: readonly Schemas['Container'][]) => void,
+  ) {
     this.#http = http;
+    this.#offline = offline;
     this.#learn = learn;
     const inTrip = <T>(
       path: WorkspacePath,
@@ -148,14 +155,26 @@ export class ServerTrips implements Trips {
     return downloadWithProgress(this.#http, path, { workspaceId }, 'trip-template.xlsx');
   }
 
-  async snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot> {
-    const read = await this.#ask<Schemas['TripSnapshot']>(
-      '/trips/{tripId}',
-      { workspaceId, tripId },
-      signal ? { signal } : {},
+  snapshot(
+    workspaceId: string,
+    tripId: string,
+    signal?: AbortSignal,
+    held?: boolean,
+  ): Promise<TripSnapshot> {
+    return this.#offline.read(
+      { kind: 'tripSnapshots', workspaceId, ids: [tripId] },
+      async () => {
+        const read = await this.#ask<Schemas['TripSnapshot']>(
+          '/trips/{tripId}',
+          { workspaceId, tripId },
+          signal ? { signal } : {},
+        );
+        this.#learn([read.container]);
+        return { ...read, container: containerOf(read.container) };
+      },
+      signal,
+      held,
     );
-    this.#learn([read.container]);
-    return { ...read, container: containerOf(read.container) };
   }
 
   putSettings(workspaceId: string, tripId: string, update: Schemas['TripSettingsUpdate']) {
@@ -191,13 +210,20 @@ export class ServerTrips implements Trips {
     await this.#ask(path, { workspaceId, tripId, [key]: id }, { method: 'DELETE' });
   }
 
-  async note(workspaceId: string, tripId: string, noteId: string) {
-    const read = await this.#ask<Schemas['TripNote']>('/trips/{tripId}/notes/{noteId}', {
-      workspaceId,
-      tripId,
-      noteId,
-    });
-    return noteDetailOf(read);
+  note(
+    workspaceId: string,
+    tripId: string,
+    noteId: string,
+    held?: boolean,
+  ): Promise<TripNoteDetail> {
+    const path = '/trips/{tripId}/notes/{noteId}';
+    const place = { workspaceId, tripId, noteId };
+    return this.#offline.read(
+      { kind: 'tripNotes', workspaceId, ids: [tripId, noteId] },
+      async () => noteDetailOf(await this.#ask<Schemas['TripNote']>(path, place)),
+      undefined,
+      held,
+    );
   }
 
   addNote(workspaceId: string, tripId: string, draft: Schemas['NewTripNote']) {

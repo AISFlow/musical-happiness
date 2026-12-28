@@ -75,10 +75,13 @@ fn a_token_that_reads_is_told_of_every_tool_but_those_that_write() {
             "record_goal_checkin",
             "clip_reader_url",
             "save_catalog_entry",
+            "review_fsrs_card",
+            "update_review_card",
+            "set_booking_status",
         ]
     );
-    assert_eq!(all.len(), 49);
-    assert_eq!(read.len(), 31);
+    assert_eq!(all.len(), 66);
+    assert_eq!(read.len(), 45);
     for tool in TOOLS {
         assert_eq!(
             read.iter().any(|name| name == tool.name()),
@@ -95,6 +98,32 @@ fn each_tool_is_found_by_its_name() {
         assert_eq!(Tool::named(tool.name()), Some(tool));
     }
     assert_eq!(Tool::named("log_time"), None);
+}
+
+#[test]
+fn each_of_at_least_65_tools_is_listed_in_order_with_a_description_and_a_schema() {
+    let listed = listed_for(ApiTokenScope::Write);
+    let listed = listed.0["tools"].as_array().expect("tools");
+    assert!(listed.len() >= 65, "{}", listed.len());
+    assert_eq!(listed.len(), TOOLS.len());
+    for (tool, listed) in TOOLS.into_iter().zip(listed) {
+        let name = tool.name();
+        assert_eq!(listed["name"], name);
+        for said in ["title", "description"] {
+            let said = listed[said].as_str().expect("a text");
+            assert!(!said.trim().is_empty(), "{name}");
+        }
+        let schema = &listed["inputSchema"];
+        assert_eq!(schema["type"], "object", "{name}");
+        let taken = schema["properties"].as_object();
+        for required in schema["required"].as_array().into_iter().flatten() {
+            let required = required.as_str().expect("the name of an argument");
+            assert!(
+                taken.is_some_and(|taken| taken.contains_key(required)),
+                "{name} asks for {required} and takes none"
+            );
+        }
+    }
 }
 
 /// Whether `value` has a member called `member` anywhere in it.

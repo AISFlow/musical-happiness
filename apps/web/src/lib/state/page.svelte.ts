@@ -65,10 +65,10 @@ export class PageStore extends OpenTreeItem<WikiPage, WikiPageDetail> {
     return this.meta?.title ?? '';
   }
 
-  protected override readItem(): Promise<WithReactions<WikiPageDetail>> {
+  protected override readItem(held: boolean): Promise<WithReactions<WikiPageDetail>> {
     const wikis = this.wiki.workspace.backend.wiki;
     if (!wikis) return Promise.reject(new Error('this backend has no wikis'));
-    return wikis.page(this.wiki.wikiId, this.pageId);
+    return wikis.page(this.wiki.wikiId, this.pageId, held);
   }
 
   protected override isStillSpeculative(): boolean {

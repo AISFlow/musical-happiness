@@ -11,13 +11,13 @@ mod seeded;
 pub(crate) mod write;
 
 use fvoci_model::fsrs::{
-    FsrsCard, FsrsCardFilter, FsrsExportCursor, FsrsReviewLog, FsrsSourceKind,
+    FsrsCard, FsrsCardFilter, FsrsExportCursor, FsrsReviewLog, FsrsSourceKind, FsrsState,
 };
 use fvoci_model::{Capability, is_id};
 
 use self::decode::decode_u64;
 use crate::Store;
-use crate::db::{Id, Param, Scope, Time};
+use crate::db::{Id, Param, Row, Scope, Time};
 use crate::entitlements::{OverPlan, can_use_fsrs};
 use crate::error::StoreError;
 
@@ -119,6 +119,72 @@ impl Store {
             );
             let cards: Vec<FsrsCard> = scope.all(sql).await?;
             Ok((cards, due_count, total_count, allowed))
+        })
+        .await
+    }
+
+    /// Counts `user_id`'s personal FSRS cards in `workspace_id` by their state, of all or of
+    /// the deck `deck_container_id` alone: each state with how many are in it and how many
+    /// of those are due at `now_ms`, one no card is in left out. With it the workspace-wide
+    /// due/total counts and whether the plan enables `can_use_fsrs`, as
+    /// [`Store::list_my_fsrs_cards`] gives them, all of one snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
+    /// [`StoreError::Database`] or [`StoreError::Corrupt`] if the query fails.
+    pub async fn count_my_fsrs_cards(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        deck_container_id: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(Vec<(FsrsState, u64, u64)>, u64, u64, bool), StoreError> {
+        if !is_id(workspace_id) || !is_id(user_id) || deck_container_id.is_some_and(|id| !is_id(id))
+        {
+            return Ok((Vec::new(), 0, 0, false));
+        }
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
+            let org = scope.org()?;
+            let allowed = can_use_fsrs(scope).await?;
+            let (due_count, total_count) =
+                count_user_cards(scope, workspace_id, user_id, org.clone(), now_ms).await?;
+            let mut sql = scope.sql("SELECT fc.state, COUNT(*), COUNT(*) FILTER (WHERE ");
+            sql.push_bind("fc.due_at <= ", Time(now_ms))
+                .push(
+                    ") FROM fsrs_cards AS fc \
+                      JOIN workspaces AS w ON w.id = fc.workspace_id \
+                      JOIN organizations AS o ON o.id = w.org_id \
+                      WHERE fc.workspace_id = ",
+                )
+                .bind(Id(workspace_id))
+                .push_bind(" AND fc.user_id = ", Id(user_id))
+                .push_bind(" AND fc.org_id = ", org.clone())
+                .push_bind(" AND w.org_id = ", org)
+                .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL")
+                .push(&scope.same_organization(&[("fc", "w")]));
+            if let Some(deck_id) = deck_container_id {
+                sql.push_bind(" AND fc.deck_container_id = ", Id(deck_id));
+            }
+            sql.push(" GROUP BY fc.state");
+            let counted = |row: &Row| {
+                let state = FsrsState::from_code(row.smallint(0)?);
+                Ok((
+                    state.map_err(|error| StoreError::Corrupt {
+                        column: "fsrs_cards.state",
+                        reason: error.to_string(),
+                    })?,
+                    decode_u64(row.int(1)?, "fsrs_cards.count")?,
+                    decode_u64(row.int(2)?, "fsrs_cards.due_count")?,
+                ))
+            };
+            let rows = scope.fetch_all(sql).await?;
+            let by_state = rows
+                .iter()
+                .map(counted)
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            Ok((by_state, due_count, total_count, allowed))
         })
         .await
     }
