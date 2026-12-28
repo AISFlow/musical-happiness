@@ -10,6 +10,7 @@ import { forgetStored, readStored, writeStored } from '$lib/device-storage.ts';
 import { forgetCommentDrafts } from '$lib/features/card/comment-drafts.ts';
 import { QUICK_FILTERS_KEY, quickFilters } from '$lib/state/board-quick.svelte.ts';
 import { forgetCopyOut } from '$lib/state/copy-out.svelte.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { forgetRecentPlaces } from './recent-places.ts';
 import { forgetWriteToday } from './write-today.ts';
@@ -47,8 +48,11 @@ const VIEW_READER = `${VIEW_KEYS}reader`;
 /**
  * What the hub of today keeps of a reader's day: the plan of each day, `fvoci:day-plan:<user>:
  * <workspace>:<day>` (features/today/day-plan.svelte.ts), and what the focus timer is set on,
- * `fvoci:focus:<user>` (focus-session.svelte.ts). Written out rather than imported, as
- * `STUDIO_KEYS` is; tests/ui/today/forgotten.test.ts has both written and forgotten.
+ * `fvoci:focus:<user>` (focus-session.svelte.ts). This browser has the only copy, of identifiers
+ * and times alone: as `STUDIO_DRAFTS`, both stay when a session ends by itself (401), and go when
+ * their reader signs out, when someone else signs in (`forgetTodayKept`) and with a deleted
+ * account (`forgetUser`). Written out rather than imported, as `STUDIO_KEYS` is;
+ * tests/ui/today/forgotten.test.ts has both written and forgotten.
  */
 const DAY_PLANS = 'fvoci:day-plan:';
 const FOCUS = 'fvoci:focus:';
@@ -85,8 +89,9 @@ export function rememberPlace(userId: string, workspaceId: string, boardId: stri
  * Clears unscoped UI state in `localStorage` on sign-out while preserving per-user workspace memory.
  * The quick filters go too, from storage and from the page: they narrow what the next reader sees;
  * and what each reader opened last, which the search starts with (`recent-places.ts`), and how they
- * looked at each view (`VIEW_KEYS`), and their plans of the day and focus timer (`DAY_PLANS`,
- * `FOCUS`). The studio's open tabs go; its drafts stay (`STUDIO_DRAFTS`).
+ * looked at each view (`VIEW_KEYS`). The studio's open tabs go; its drafts stay (`STUDIO_DRAFTS`),
+ * and so do the plans of the day and the focus timer (`DAY_PLANS`, `FOCUS`): a session that ends
+ * by itself comes here too.
  */
 export function forgetUnscoped(): void {
   quickFilters.forget();
@@ -99,8 +104,6 @@ export function forgetUnscoped(): void {
     (key) =>
       key.startsWith(VIEW_KEYS) ||
       key.startsWith(QUICK_FILTERS_KEY) ||
-      key.startsWith(DAY_PLANS) ||
-      key.startsWith(FOCUS) ||
       (key.startsWith(STUDIO_KEYS) && !key.startsWith(STUDIO_DRAFTS)),
   );
   // The document studio's open tabs.
@@ -114,6 +117,33 @@ export function forgetUnscoped(): void {
 export function forgetStudioDrafts(keep?: string): void {
   const own = keep ? `${STUDIO_DRAFTS}${keep}:` : undefined;
   forgetStored((key) => key.startsWith(STUDIO_DRAFTS) && !(own && key.startsWith(own)));
+}
+
+/**
+ * Forgets the plans of the day and the focus timers kept on this browser: every one (signing
+ * out), or all but those of `keep`, the reader signed in now.
+ */
+export function forgetTodayKept(keep?: string): void {
+  forgetStored(
+    (key) =>
+      (key.startsWith(DAY_PLANS) && !(keep && key.startsWith(`${DAY_PLANS}${keep}:`))) ||
+      (key.startsWith(FOCUS) && !(keep && key === `${FOCUS}${keep}`)),
+  );
+}
+
+/**
+ * Ends the entry of the time log that a focus under way runs, for the reader of `workspace` about
+ * to sign out: what would end it later is forgotten then. The timer's module is fetched only
+ * where the browser keeps one, and a failure keeps nobody from signing out.
+ */
+export async function endFocus(workspace: Workspace): Promise<void> {
+  if (readStored(`${FOCUS}${workspace.me?.id ?? ''}`) === null) return;
+  try {
+    const { focusSession } = await import('$lib/features/today/focus-session.svelte.ts');
+    await focusSession(workspace)?.endForSignOut();
+  } catch (error) {
+    console.error(error);
+  }
 }
 
 /** Forgets every account-scoped identifier kept on this browser for `userId` (on account deletion). */

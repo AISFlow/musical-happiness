@@ -183,6 +183,17 @@ export class FocusSession {
     this.#set(reset(this.state, now));
   }
 
+  /**
+   * Pauses what is under way and ends its entry, for a reader about to sign out: the browser then
+   * forgets what would have ended it. The timer is the one it keeps, which a page that has shown
+   * none yet has not read. Paused, it goes on from there if they could not be signed out.
+   */
+  async endForSignOut(): Promise<void> {
+    this.#read();
+    this.pause();
+    await this.closeEntries();
+  }
+
   skip(): void {
     const { runningSince } = this.state;
     const now = this.#look();

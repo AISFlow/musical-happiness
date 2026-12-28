@@ -1,6 +1,6 @@
-//! No tool finds a diary by an identifier: every tool the server lists is asked about one by
-//! each identifier it takes, and those that take several by one at a time, the others being of
-//! what the token reaches.
+//! No tool finds a diary by an identifier: every tool the server lists is asked by each it takes.
+//! `asked_with_others` holds tools that take several, asked by one at a time beside others of what
+//! the token reaches; of the rest, the 404 of the parent, a diary too, may answer for the child.
 
 use std::collections::BTreeMap;
 
