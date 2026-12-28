@@ -6007,7 +6007,7 @@
   "reader_narrow_highlighted": "하이라이트 있는 글",
   "reader_narrow_search_all": "전체 글에서 검색",
   "reader_narrow_none": "지금까지 불러온 글 중에는 맞는 글이 없습니다.",
-  "reader_step_none": "이어지는 글 중에는 맞는 글이 없습니다. 더 찾으려면 J를 다시 누르거나 “{more}”를 눌러 주세요.",
+  "reader_step_none": "이어지는 글 중에는 맞는 글이 없습니다. 더 찾으려면 J를 다시 누르거나 “{more}” 버튼을 눌러 주세요.",
   "reader_export_label": "하이라이트 활용",
   "reader_digest_download": ".md 내려받기",
   "reader_digest_source": "출처",
